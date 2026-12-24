@@ -76,8 +76,7 @@ func (g *guarding) unanswered(t *testing.T, c *panel, f browser.FrameMeta, what,
 // field the Tab reached there. Neither page hears any of them. On each pin, on
 // the probe's clock, moved once the guard waits for the frame.
 //
-// Mutations, each red: read a frame of another process as an unknown field;
-// refuse a check that outlasts control.event_ms unknown_field.
+// Mutation: refuse a check that outlasts control.event_ms unknown_field.
 func TestAKeyIsJudgedOnceTheBrowserHasSettledWhereTheFocusIs(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		g := guardOn(t, env)
@@ -217,6 +216,7 @@ type passed struct {
 	Field  string         `json:"field"`
 	Asked  map[string]int `json:"asked"`
 	Logged []string       `json:"logged"`
+	Gave   []string       `json:"gave"`
 }
 
 // A TAB IS FOLLOWED THROUGH EVERY FRAME IT MAY PASS: on a page whose frames
@@ -249,14 +249,15 @@ func TestATabIsFollowedThroughEveryFrameItMayPass(t *testing.T) {
 				t.Errorf("a Tab through %s was found %+v, want the password field it ends in", what, p)
 			}
 		}
-		// A page brought to the front is asked a round more.
+		// A page is asked a round more once brought to the front, and once more
+		// where it was given the focus after.
 		for what, page := range map[string]struct {
 			checks []passed
 			rounds []int
 		}{
 			"with nothing focused":                      {got.Still, []int{1, 3, 0}},
 			"a Tab ran off, and brought to the front":   {got.Ended, []int{2}},
-			"that lost the focus for good before a Tab": {got.Adrift, []int{2, 4, 0}},
+			"that lost the focus for good before a Tab": {got.Adrift, []int{3, 5, 0}},
 		} {
 			if len(page.checks) != len(page.rounds) {
 				t.Fatalf("the probe checked a page %s %d times, want %d", what, len(page.checks), len(page.rounds))
@@ -339,7 +340,7 @@ func TestASilentFrameHoldsAKeyUpOnlyWhereTheFocusMayBeInIt(t *testing.T) {
 		asked, held := beside{"waits", 0, 0, 0, "sensitive"}, beside{"waits", 0, 1, 0, "sensitive"}
 		for what, want := range map[string]beside{
 			"own": near, "none": judged, "ended": held, "ended_released": held, "ended_pressed": near,
-			"ended_pressed_other": held, "named": held, "stale": {"sensitive", 0, 1, 0, "sensitive"},
+			"named": held, "stale": {"sensitive", 0, 1, 0, "sensitive"},
 			"tabbed": held, "tabbed_past": near, "tabbed_pressed": held, "tabbed_rested": near, "tabbed_resting": held,
 			"pressed": asked, "pressed_other": near, "pressed_unread": held, "released": asked,
 			"lost": {"waits", 1, 1, 0, "sensitive"}, "lost_given_page": {"safe", 1, 1, 0, "sensitive"},
@@ -357,13 +358,255 @@ func TestASilentFrameHoldsAKeyUpOnlyWhereTheFocusMayBeInIt(t *testing.T) {
 	})
 }
 
-// WHERE NO DOCUMENT HAS THE FOCUS WHAT THEY NAME IS JUDGED: with the page
-// brought to the front and none having it still, a password field a frame names
-// is the finding, and beside a text field of a frame's the page itself is, which
-// hears the key. On the probe, on each Node.
+// A PRESS THAT GIVES A FRAME'S ELEMENT THE FOCUS SETTLES A HOLD'S START: beside
+// a frame that hangs or answers errors, once a press landed in another frame and
+// an element there says it has the focus, that element is judged with no other
+// frame asked, also where it says so only at the second key. A key waits, or is
+// refused past an error, where the frame's document alone says so or the page's
+// own field does, the press came before the hold's start, or it was a release
+// alone. On the probe, on each Node.
 //
-// Mutations, each red: judge the page alone; take a frame's text field for the
-// focus.
+// Mutations, each red: settle a hold's start at no press in a frame; at a
+// release, at one before it, on the document's word or wherever the focus is;
+// forget the press at a key it did not settle.
+func TestAPressThatGivesAFrameTheFocusSettlesAHoldsStart(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Found map[string]map[string]beside `json:"found"`
+			Late  string                       `json:"entered_late"`
+		}
+		probe.Do(map[string]any{"op": "focus_beside"}, &got)
+		held := beside{"waits", 0, 1, 0, "sensitive"}
+		for what, want := range map[string]beside{
+			"ended_entered": {"sensitive", 0, 0, 0, "sensitive"}, "ended_entered_unfocused": held,
+			"ended_entered_before": held, "ended_released_other": held, "ended_pressed_other": held,
+		} {
+			if silent := got.Found[what]["silent"]; silent != want {
+				t.Errorf("%s: beside a frame that hangs the guard found %+v, want %+v", what, silent, want)
+			}
+			first := strings.Replace(want.First, "waits", "refused", 1)
+			if failing := got.Found[what]["failing"]; failing.First != first {
+				t.Errorf("%s: beside a frame that answers errors the guard found %+v, want %s", what, failing, first)
+			}
+		}
+		if got.Late != "sensitive" {
+			t.Errorf("once the frame said it has the focus, a key after one that waits was found %q, want its password field", got.Late)
+		}
+	})
+}
+
+// THE GUARD IS TOLD OF A TAB THE MODEL SENDS BEFORE THE SERVER HAS THE CALL: a
+// browser_press_key whose keys, split at each +, hold a Tab, in the server's
+// current tab, or every tab where another call runs or the box lost track of
+// which it is; any other call as one that crosses a Tab; one the gate answers,
+// under a hold or with its end, as nothing. The server's answer alone says it is
+// over, in the tabs told, whichever is current by then; an error only where the
+// Tab was the first key. On each Node.
+//
+// Mutations, each red: tell no Tab of the model's; tell a chord's not, or every
+// key; tell a refused call's, or one's told of an end; the tab in view; the
+// current alone beside another call, or astray; no crossing; an end with no
+// answer, at every error or at none; an end in the tab current by then.
+func TestTheGuardIsToldOfATabTheModelSendsBeforeTheServerHasTheCall(t *testing.T) {
+	t.Parallel()
+	urls := []string{"http://a/", "http://b/"}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+		controlDo(t, p, "new")
+		controlDo(t, p, "record", jobA, holdOf(jobA, 1))
+		controlDo(t, p, "record", jobA, released)
+		controlDo(t, p, "tabs", jobA, urls, 0, 1)
+		asked, seen := 0, 0
+		calls := func(tool string, args map[string]any) func() holdSeen {
+			return func() holdSeen {
+				asked++
+				return controlDo(t, p, "gate", jobA, boundary, tool, args)
+			}
+		}
+		press := func(key string) func() holdSeen {
+			return calls("browser_press_key", map[string]any{"key": key})
+		}
+		answers := func(failed bool) func() holdSeen {
+			return func() holdSeen { return controlDo(t, p, "flown", jobA, 0, asked-1, failed) }
+		}
+		does := func(call string, args ...any) func() holdSeen {
+			return func() holdSeen { return controlDo(t, p, call, args...) }
+		}
+		for _, step := range []struct {
+			what string
+			do   func() holdSeen
+			want []string
+		}{
+			{"a Tab answered with a hold's end", press("Tab"), nil},
+			{"a Tab", press("Tab"), []string{"tabbed t1"}},
+			{"it runs", does("flown", jobA, 1), nil},
+			{"the second tab current", does("tabs", jobA, urls, 1, 1), nil},
+			{"it is answered", answers(false), []string{"over t1"}},
+			{"a Tab under Shift", press("Shift+Tab"), []string{"tabbed t2"}},
+			{"it fails", answers(true), nil},
+			{"another", press("Shift+Tab"), []string{"tabbed t2"}},
+			{"it is answered well", answers(false), []string{"over t2"}},
+			{"a chord that begins with a Tab", press("Tab+a"), []string{"tabbed t2"}},
+			{"it fails too", answers(true), []string{"over t2"}},
+			{"a letter", press("a"), []string{"crossed t2"}},
+			{"a key only named like one", press("Table"), []string{"crossed t2"}},
+			{"a tab character typed slowly", calls("browser_type", map[string]any{"text": "\t", "slowly": true}),
+				[]string{"crossed t2"}},
+			{"a call without arguments", calls("browser_press_key", nil), []string{"crossed t2"}},
+			{"a call running", does("flown", jobA, 1), nil},
+			{"a Tab beside it", press("Tab"), []string{"tabbed t1", "tabbed t2", "crossed t1", "crossed t2"}},
+			{"another call beside it", press("a"), []string{"crossed t1", "crossed t2"}},
+			{"both cut off", does("flown", jobA, 0), nil},
+			{"a tab move the box cannot follow", does("moved", jobA, "### Result\n- 0: (current) [A](http://a/)"), nil},
+			{"a Tab astray", press("Tab"), []string{"tabbed t1", "tabbed t2"}},
+			{"its answer", answers(false), []string{"over t1", "over t2"}},
+			{"a tab move it can follow", does("moved", jobA, "### Result\n- 0: (current) [A](http://a/)\n- 1: [B](http://b/)"), nil},
+			{"a Tab after it", press("Tab"), []string{"tabbed t1"}},
+			{"a hold", does("record", jobA, holdOf(jobA, 2)), nil},
+			{"a Tab refused under it", press("Tab"), nil},
+		} {
+			got := step.do().Guarded
+			if told := got[seen:]; !slices.Equal(told, step.want) {
+				t.Errorf("%s: the guard was told %q, want %q", step.what, told, step.want)
+			}
+			seen = len(got)
+		}
+	})
+}
+
+// A TAB THE MODEL SENT IS OWED FOR AS A PERSON'S IS: beside a frame that hangs, a
+// person's click on the page's own field settles no key where the Tab was not
+// seen at rest once its call was answered, no answer came, a later call crossed
+// it, or a later Tab of the model's was sent; it does where the Tab was at rest,
+// or the page has a new document since that answer, never for a frame's new one
+// or with no answer. On the probe, on each Node.
+//
+// Mutations, each red: take a call's end for the Tab at rest; look for a crossed
+// Tab, or a later one; forget it at no new document, at a frame's, or at one with
+// no answer before.
+func TestATabTheModelSentIsOwedForAsAPersonsIs(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Found map[string]map[string]beside `json:"found"`
+		}
+		probe.Do(map[string]any{"op": "focus_beside"}, &got)
+		near, held := beside{"safe", 0, 0, 0, "sensitive"}, beside{"waits", 0, 1, 0, "sensitive"}
+		for what, want := range map[string]beside{
+			"model_rested": near, "model_unanswered": held, "model_moving": held, "model_crossed": held,
+			"model_again": held, "model_left": near, "model_left_unanswered": held, "model_frame_left": held,
+		} {
+			if silent := got.Found[what]["silent"]; silent != want {
+				t.Errorf("%s: beside a frame that hangs the guard found %+v, want %+v", what, silent, want)
+			}
+		}
+	})
+}
+
+// THE MODEL HAS THE ANSWER OF ITS TAB ONCE THE GUARD LOOKED: its next call may
+// follow at once and move the focus first, so the answer waits, a failed one too,
+// but never past PAUSE_MS on a page that says nothing, and no longer than a page
+// that closed takes to say so. The answer of any other call, of a Tab that may be
+// sent yet, or a count that says no call was answered, waits for nothing. On the
+// probe's clock, on each Node.
+//
+// Mutations, each red: wait for no look; wait for as long as it takes; wait for
+// none of a failed Tab's; wait after every call.
+func TestTheModelHasTheAnswerOfItsTabOnceTheGuardLooked(t *testing.T) {
+	t.Parallel()
+	urls := []string{"http://a/", "http://b/"}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+		controlDo(t, p, "new")
+		asked := 0
+		for _, step := range []struct {
+			what, says, key string
+			failed          bool
+			after           string
+		}{
+			{"a Tab, the page saying nothing", "never", "Tab", false, "waits"},
+			{"a Tab that failed", "never", "Tab", true, "waits"},
+			{"a Tab that may be sent yet", "never", "Shift+Tab", true, ""},
+			{"a letter", "never", "a", false, ""},
+			{"a Tab, the page saying what it shows", "its_document", "Tab", false, "done"},
+			{"a Tab, the page closed", "its_end", "Tab", false, "done"},
+		} {
+			controlDo(t, p, "tabs", jobA, urls, 0, 0, step.says)
+			controlDo(t, p, "gate", jobA, boundary, "browser_press_key", map[string]any{"key": step.key})
+			if got := controlDo(t, p, "flown", jobA, 1); got.After != "" {
+				t.Errorf("%s: a call that began left %q, want nothing to wait for", step.what, got.After)
+			}
+			got := controlDo(t, p, "flown", jobA, 0, asked, step.failed)
+			asked++
+			if got.After != step.after {
+				t.Errorf("%s: its answer %q, want %q", step.what, got.After, step.after)
+			}
+			if step.after != "waits" {
+				continue
+			}
+			if got := controlDo(t, p, "advance", 99); got.After != "waits" {
+				t.Errorf("%s: 99 ms on, its answer %q, want it to wait", step.what, got.After)
+			}
+			if got := controlDo(t, p, "advance", 1); got.After != "done" {
+				t.Errorf("%s: 100 ms on, its answer %q, want it to wait no longer", step.what, got.After)
+			}
+		}
+	})
+}
+
+// A PERSON'S TAB IS OWED FOR NO LONGER ONCE THEY LEFT THE PAGE: beside a frame
+// that hangs in the next document too, their click on its own field lets keys go
+// on, in the same hold and past its end; where the page did not say in time what
+// it showed, it was left all the same and the Tab is owed for. On the probe, on
+// each Node.
+//
+// Mutations, each red: read nothing before the page is left; read the document
+// again at the hold's end; wait for as long as the page takes.
+func TestAPersonsTabIsOwedForNoLongerOnceTheyLeftThePage(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Found map[string]map[string]beside `json:"found"`
+		}
+		probe.Do(map[string]any{"op": "focus_beside"}, &got)
+		near, held := beside{"safe", 0, 0, 0, "sensitive"}, beside{"waits", 0, 1, 0, "sensitive"}
+		for what, want := range map[string]beside{
+			"person_left": near, "person_left_ended": near, "person_left_unread": held,
+		} {
+			if silent := got.Found[what]["silent"]; silent != want {
+				t.Errorf("%s: beside a frame that hangs the guard found %+v, want %+v", what, silent, want)
+			}
+		}
+	})
+}
+
+// A CHECK WHOSE ANSWER NOBODY WAITS FOR STOPS: one that waited for a frame as
+// its hold ended, or past its bound, brings no page to the front once the frame
+// answers, where one still waited for does. On the probe, on each Node.
+//
+// Mutations, each red: stop none at a hold's end; none past its bound.
+func TestACheckWhoseAnswerNobodyWaitsForStops(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Stopped map[string]int `json:"stopped"`
+		}
+		probe.Do(map[string]any{"op": "focus_beside"}, &got)
+		if want := map[string]int{"waited": 1, "ended": 0, "left": 0}; !maps.Equal(got.Stopped, want) {
+			t.Errorf("the checks brought the page to the front %v times, want %v", got.Stopped, want)
+		}
+	})
+}
+
+// WHERE NO DOCUMENT HAS THE FOCUS THE PAGE IS GIVEN IT, ELSE WHAT THEY NAME IS
+// JUDGED: brought to the front and none having it still, the page's window takes
+// it, once, and the page itself is the finding, whatever a frame names. Where it
+// does not, a password field a frame names is, and beside a text field of a
+// frame's the page itself, which hears the key. On the probe, on each Node.
+//
+// Mutations, each red: give the page no focus; judge the page alone; take a
+// frame's text field for the focus.
 func TestWhereNoDocumentHasTheFocusWhatTheyNameIsJudged(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
@@ -374,8 +617,16 @@ func TestWhereNoDocumentHasTheFocusWhatTheyNameIsJudged(t *testing.T) {
 		if p := got.Nobody["password"]; p.Class != "sensitive" {
 			t.Errorf("beside a frame naming its password field, none with the focus, the guard found %+v, want that field", p)
 		}
-		if p := got.Nobody["text"]; p.Class != "safe" || !docID.MatchString(p.Field) {
-			t.Errorf("beside a frame naming its text field, none with the focus, the guard found %+v, want the page's document", p)
+		for what, name := range map[string]string{"naming its text field, none with the focus": "text",
+			"naming its password field, the page having taken the focus": "taken"} {
+			if p := got.Nobody[name]; p.Class != "safe" || !docID.MatchString(p.Field) {
+				t.Errorf("beside a frame %s, the guard found %+v, want the page's document", what, p)
+			}
+		}
+		for name, p := range got.Nobody {
+			if want := []string{"front", "page"}; !slices.Equal(p.Gave, want) {
+				t.Errorf("%s: the page was given the focus by %q, want %q", name, p.Gave, want)
+			}
 		}
 	})
 }
@@ -526,6 +777,167 @@ fetch('/beacon/freezing-ready')
 		refusedAt(t, "text once the frame goes on", c.apply(t, f, typed("go")), 0, browser.RefusedSensitiveField)
 		if slices.Contains(g.page.Beacons(0), "leaked") {
 			t.Error("text reached the password field of a frame that froze")
+		}
+	})
+}
+
+// TYPING WORKS AFTER A CLICK INTO A LIVE FRAME BESIDE ONE THAT HANGS: as a hold
+// begins, another site's frame held, text is refused no_answer; after a click
+// into a field of a second frame, in a process of its own, or of a frame inside
+// it, the text sent with it goes there, and in its password field is refused
+// sensitive_field. On each pin, on the probe's clock.
+//
+// Mutations, each red: settle a hold's start at no press in a frame; only where
+// its own document has the focus.
+func TestTypingWorksAfterAClickIntoALiveFrameBesideOneThatHangs(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		g := guardOn(t, env)
+		frame := g.page.Other() + "live-hung"
+		g.page.Serve("/live", `<!doctype html><title>Live</title><style>body{margin:0}iframe{position:absolute;left:0;border:0}</style>
+<iframe src="`+frame+`" style="top:0" width=300 height=100></iframe>
+<iframe src="`+g.page.Other()+`live-frame" style="top:100px" width=300 height=200 sandbox=allow-scripts></iframe>`)
+		g.page.Serve("/live-hung", `<!doctype html><input id=p type=password><script>
+fetch('/held/stop').then(() => {
+	const wait = new XMLHttpRequest()
+	wait.open('GET', '/held/frame', false)
+	wait.send()
+})
+</script>`)
+		const field = `<!doctype html><style>body{margin:0}input,iframe{position:absolute;left:0;width:200px;height:40px;border:0}</style>
+<script>addEventListener('input', (e) => fetch('/beacon/' + e.target.id + '-' + e.target.value))</script>`
+		g.page.Serve("/live-frame", field+`<input id=own style="top:0"><input id=secret type=password style="top:50px">
+<iframe src="live-inner" style="top:100px"></iframe>`)
+		g.page.Serve("/live-inner", field+`<input id=inner style="top:0"><script>fetch('/beacon/live-ready')</script>`)
+		g.open(t, "live")
+		awaitBeacon(t, g.page, "live-ready")
+		c := g.panel(t)
+		g.page.Release("stop")
+		g.page.Arrived("frame")
+		for _, into := range []struct {
+			what string
+			y    float64
+			hear string
+		}{
+			{"the live frame's field", 120, "own-x"},
+			{"a field of the frame inside it", 220, "inner-x"},
+			{"the live frame's password field", 170, ""},
+		} {
+			c.take(t, 30_000)
+			f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+			g.unanswered(t, c, f, "text before a click into "+into.what, frame, typed("w"))
+			o := c.apply(t, f, clickAt(100, into.y), typed("x"))
+			if into.hear == "" {
+				refusedAt(t, "text with a click into "+into.what, o, 1, browser.RefusedSensitiveField)
+			} else {
+				ok(t, "a click into "+into.what+" and text", o, 2)
+				awaitBeacon(t, g.page, into.hear)
+			}
+			c.relay.Send(released)
+			c.asked(t, "the hold handed back", func(s browser.State) bool { return s.Hold == nil })
+		}
+		if slices.ContainsFunc(g.page.Beacons(0), func(b string) bool { return strings.HasPrefix(b, "secret-") }) {
+			t.Error("text reached the password field")
+		}
+	})
+}
+
+// A TAB THE MODEL SENT INTO A FRAME THAT HANGS HOLDS A PERSON'S TEXT UP: once
+// they took over and clicked into the page's own field, or into another frame's,
+// text is refused no_answer until the frame goes on, and once the Tab came there
+// it goes where they click; a Tab that stayed on the page holds nothing up. On
+// each pin, on the probe's clock.
+//
+// Mutations, each red: tell the guard no Tab of the model's; take its call's end
+// for the Tab at rest.
+func TestATabTheModelSentIntoAFrameThatHangsHoldsAPersonsTextUp(t *testing.T) {
+	const field = `<!doctype html><style>body{margin:0}input,iframe{position:absolute;left:0;width:200px;height:40px;border:0}</style>
+<script>addEventListener('input', (e) => fetch('/beacon/' + e.target.id + '-' + e.target.value))</script>`
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		for _, into := range []struct {
+			what, id, key string
+			y             float64
+			holds         bool
+		}{
+			{"the page's field past a Tab into the frame", "own", "Tab", 70, true},
+			{"a live frame's field past a Tab into the frame", "live", "Tab", 220, true},
+			{"a live frame's field past a Tab on the page", "live", "Shift+Tab", 220, false},
+		} {
+			g := guardOn(t, env)
+			hung := g.page.Other() + "sent-hung"
+			g.page.Serve("/sent", field+`<input id=first style="top:0"><input id=own style="top:50px">
+<iframe src="`+hung+`" style="top:100px"></iframe>
+<iframe src="`+g.page.Other()+`sent-live" style="top:200px" sandbox=allow-scripts></iframe>`)
+			g.page.Serve("/sent-live", field+`<input id=live style="top:0"><script>fetch('/beacon/live-ready')</script>`)
+			g.page.Serve("/sent-hung", field+`<input id=hung style="top:0"><script>
+hung.addEventListener('focus', () => fetch('/beacon/tab-came'))
+fetch('/held/stop').then(() => {
+	const wait = new XMLHttpRequest()
+	wait.open('GET', '/held/frame', false)
+	wait.send()
+})
+</script>`)
+			g.open(t, "sent")
+			awaitBeacon(t, g.page, "live-ready")
+			acted(t, g.model.Call("browser_click", map[string]any{"target": "#own"}), "the model's click into the page's field")
+			g.page.Release("stop")
+			g.page.Arrived("frame")
+			g.model.Call("browser_press_key", map[string]any{"key": into.key})
+
+			c := g.panel(t)
+			c.take(t, 30_000)
+			f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+			click := clickAt(100, into.y)
+			if into.holds {
+				g.unanswered(t, c, f, "text with a click into "+into.what, hung, click, typed("x"))
+				g.page.Release("frame")
+				awaitBeacon(t, g.page, "tab-came")
+			}
+			ok(t, "text with a click into "+into.what, c.apply(t, f, click, typed("x")), 2)
+			awaitBeacon(t, g.page, into.id+"-x")
+			if slices.ContainsFunc(g.page.Beacons(0), func(b string) bool { return strings.HasPrefix(b, "hung-") }) {
+				t.Errorf("text with a click into %s reached the frame that hung", into.what)
+			}
+			g.page.Release("frame")
+		}
+	})
+}
+
+// THE PAGE HEARS THE TEXT A PERSON'S WORD LETS INTO IT: Tabs through the page
+// and a frame of another site and past their end leave no document with the
+// focus; text is then refused unknown_field naming the page's document, and once
+// the person's word is on that, the page hears the text, each time round. On
+// each pin, on the probe's clock.
+//
+// Mutation: give the page no focus.
+func TestThePageHearsTheTextAPersonsWordLetsIntoIt(t *testing.T) {
+	const rounds = 8
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		g := guardOn(t, env)
+		g.page.Serve("/round", `<!doctype html><title>Round</title><style>body{margin:0}</style>
+<input id=a style="position:absolute;left:0;top:0;width:100px;height:40px">
+<iframe src="`+g.page.Other()+`round-frame" style="position:absolute;left:0;top:60px;width:300px;height:80px;border:0"></iframe>
+<script>addEventListener('keydown', (e) => e.key === 'x' && fetch('/beacon/page-heard'))</script>`)
+		g.page.Serve("/round-frame", `<!doctype html><input id=f><script>
+addEventListener('keydown', (e) => e.key === 'x' && fetch('/beacon/frame-heard'))
+fetch('/beacon/round-ready')
+</script>`)
+		g.open(t, "round")
+		awaitBeacon(t, g.page, "round-ready")
+		c := g.panel(t)
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		tab := pressed(browser.KeyTab)
+		said := len(g.page.Beacons(1))
+		for i := range rounds {
+			ok(t, "a click into the page's field and Tabs", c.apply(t, f, clickAt(50, 20), tab, tab, tab, tab, tab), 6)
+			if i == 0 {
+				id := askedFor(t, "text past the page's end", c.apply(t, f, typed("x")), 0, docID)
+				ok(t, "the person's word on the page", c.apply(t, f, word(id)), 1)
+			}
+			ok(t, "text the person let into the page", c.apply(t, f, typed("x")), 1)
+			if heard := g.page.Beacons(said + i + 1)[said+i]; heard != "page-heard" {
+				t.Fatalf("round %d: the text the person let into the page was %s", i+1, heard)
+			}
 		}
 	})
 }
@@ -687,13 +1099,15 @@ fetch('/beacon/named-ready')
 // THE GUARD IS TOLD WHAT MAY MOVE THE FOCUS: each Tab a person sends, down,
 // pressed or under Shift; each press and release and whose process draws what it
 // lands on, after a look at whether a Tab came to rest, one that offers a select,
-// one held back and one let go among them; and each hold's end. No other key, a
-// move or a wheel turn tells it. On the probe, on each Node.
+// one held back and one let go among them; that a page a Tab was sent is left,
+// before it goes back, forward or reloads; and each hold's end, then that the
+// Tabs sent under it are over. No other key, a move or a wheel turn tells it. On
+// the probe, on each Node.
 //
 // Mutations, each red: tell it of no Tab; of none under a modifier; of every
 // key; of no press, none that offers, none held back; of a press as the page's
-// wherever it lands; of no release, or none let go; of no hold's end; look at no
-// Tab first.
+// wherever it lands; of no release, or none let go; of no page left, or as it
+// goes; of no hold's end, or no Tab over; look at no Tab first.
 func TestTheGuardIsToldWhatMayMoveTheFocus(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := inputOn(t, env, nil)
@@ -702,6 +1116,9 @@ func TestTheGuardIsToldWhatMayMoveTheFocus(t *testing.T) {
 		mouse := func(button browser.MouseButton, action browser.MouseAction, x float64) browser.Event {
 			return browser.Event{Kind: browser.EventMouse, Action: string(action), X: &x, Y: &y,
 				Button: button, Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
+		}
+		nav := func(action browser.NavAction) browser.Event {
+			return browser.Event{Kind: browser.EventNav, Action: string(action)}
 		}
 		left, right := browser.ButtonLeft, browser.ButtonRight
 		wheel, dx, dy := moveTo(50), 0.0, 10.0
@@ -713,7 +1130,11 @@ func TestTheGuardIsToldWhatMayMoveTheFocus(t *testing.T) {
 			told  []string
 		}{
 			{"an arrow key", pressed(browser.KeyArrowDown), nil},
+			{"a reload before any Tab", nav(browser.NavReload), []string{"reload"}},
 			{"a Tab", pressed(browser.KeyTab), []string{"tab"}},
+			{"a reload", nav(browser.NavReload), []string{"leaving", "reload"}},
+			{"a way back", nav(browser.NavBack), []string{"leaving", "back"}},
+			{"a way forward", nav(browser.NavForward), []string{"leaving", "forward"}},
 			{"a Tab under Shift", pressed(browser.KeyTab, browser.ModifierShift), []string{"tab"}},
 			{"a Tab held down", browser.Event{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyTab}, []string{"tab"}},
 			{"a press on the page", mouse(right, browser.MouseDown, 300), []string{"resting", "a press on the page"}},
@@ -734,8 +1155,8 @@ func TestTheGuardIsToldWhatMayMoveTheFocus(t *testing.T) {
 				t.Fatalf("after %s the guard was told %q, want %q", step.what, p.last.Told, want)
 			}
 		}
-		if p.do("held"); !slices.Equal(p.last.Told, append(want, "ended")) {
-			t.Errorf("after the hold's end the guard was told %q, want %q and its end", p.last.Told, want)
+		if p.do("held"); !slices.Equal(p.last.Told, append(want, "ended", "over")) {
+			t.Errorf("after the hold's end the guard was told %q, want %q, its end and a look where its Tabs came to", p.last.Told, want)
 		}
 	})
 }
