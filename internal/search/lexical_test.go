@@ -890,6 +890,35 @@ func TestAWorkItemIsFoundByItsOwnWords(t *testing.T) {
 	}
 }
 
+// A SEARCH HELD TO ONE SOURCE ANSWERS NOTHING OF ANOTHER. A source is a range of
+// the keys in a word's list, so a bound out of place answers a search for pages
+// with work items.
+//
+// Mutation: begin a source's range before its first key, or end it past its last.
+func TestASearchHeldToASourceAnswersNothingOfAnother(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	page(t, db, "1", "ENG", "Rollback", "undo the last deploy", 1)
+	item(t, db, "1", "ENG", "Rollback", "undo the last deploy", 1)
+	indexAll(t, x)
+
+	for _, c := range []struct{ sources, want []string }{
+		{nil, []string{"page:1", "task:1"}},
+		{[]string{"page"}, []string{"page:1"}},
+		{[]string{"task"}, []string{"task:1"}},
+		{[]string{"page", "task"}, []string{"page:1", "task:1"}},
+	} {
+		got, err := x.Search(t.Context(), search.LexicalQuery{Text: "deploy", Sources: c.sources})
+		if err != nil {
+			t.Fatalf("a search held to %v: %v", c.sources, err)
+		}
+		if !slices.Equal(keysOf(got), c.want) {
+			t.Errorf("a search held to %v answers %v, want %v", c.sources, keysOf(got), c.want)
+		}
+	}
+}
+
 // THE GATE WAITS FOR EVERY CORPUS. A node whose pages have been walked and
 // whose items have not is one that would report itself ready and answer an
 // item search empty — which is the "nothing written down" lie the gate exists
