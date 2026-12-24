@@ -1,0 +1,14 @@
+#!/bin/bash
+# The harness's own program with what it prints stamped, as the engine starts it.
+V=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd); began=$(date +%s.%N); T=$V/trace/$began-$$; mkdir -p "$T"
+printf '%s\n' "$@" > "$T/args"; env | cut -d= -f1 | sort > "$T/env"
+exec 3>&1 4>&2
+$V/.local/bin/agy.real "$@" > >(exec python3 -I $V/rig/stamp.py "$T/out" "$began" >&3) \
+  2> >(exec python3 -I $V/rig/stamp.py "$T/err" "$began" >&4) &
+real=$!
+trap 'kill -TERM $real' TERM; trap 'kill -INT $real' INT
+wait $real; status=$?
+while kill -0 $real 2>/dev/null; do wait $real; status=$?; done
+echo "$status after $(python3 -c "import time;print(round(time.time()-$began,2))")" > "$T/status"
+sleep 0.3
+exit $status
