@@ -55,6 +55,10 @@ type memorySavesText struct {
 	Kept   bool   `json:"kept,omitempty"`
 	Told   bool   `json:"told,omitempty"`
 	Lines  bool   `json:"lines,omitempty"`
+	Merged bool   `json:"merged,omitempty"`
+
+	Deleted int64 `json:"deleted,omitempty"`
+	Knows   bool  `json:"knows,omitempty"`
 }
 
 // savesClaudeMemory reports whether req's run saves its notes as it works: its launch
@@ -155,10 +159,11 @@ func claudeMemorySavesRoute(req sandbox.RunRequest, session Session, paths Paths
 }
 
 // takeTexts adds to take what the run's agent did with each text it was handed, as the
-// helper's state and the texts' files say: one whose file is gone was merged. Of a note
-// deleted meanwhile there is no file, and only one that is no longer as the save sent
-// it was written again: the box still holds it, and said to be, it would undo the
-// delete. A state that does not read says nothing, and each text waits for the seat's next run.
+// helper's state and the texts' files say: one whose file is gone was merged. Of a note a run deleted meanwhile there is no
+// file, and only one that is no longer as the save sent it was written again: the box
+// still holds it, and said to be, it would undo the delete. Of one a person deleted
+// the helper says whether it was (Knows). A state that does not read says nothing, and
+// each text waits for the seat's next run.
 func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths, dir string,
 	take *sandbox.MemoryTake) error {
 
@@ -168,6 +173,7 @@ func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths
 	}
 	var state struct {
 		Texts []memorySavesText `json:"texts"`
+		Known map[string]int64  `json:"known"`
 	}
 	if err = json.Unmarshal(raw, &state); err != nil {
 		return fmt.Errorf("executor: the run's saves left a state that does not read: %w", err)
@@ -178,10 +184,19 @@ func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths
 		return fmt.Errorf("executor: listing the texts the run was to merge: %w", err)
 	}
 	names := strings.Split(left.Stdout, "\n")
+	for p, at := range state.Known {
+		if take.Deleted == nil {
+			take.Deleted = map[string]int64{}
+		}
+		take.Deleted[dir+"/"+p] = at
+	}
 	for _, t := range state.Texts {
 		at := dir + "/" + t.Path
-		merged := t.File != "" && !slices.Contains(names, path.Base(t.File))
-		if t.File == "" {
+		merged := t.Merged || t.File != "" && !slices.Contains(names, path.Base(t.File))
+		switch {
+		case t.Deleted != 0:
+			merged = t.Knows
+		case t.File == "" && !t.Merged:
 			merged = slices.ContainsFunc(take.Changes, func(f executorkeep.FileChange) bool {
 				return f.Path == at && !f.Removed() && f.Digest != t.Wrote
 			})
@@ -197,7 +212,7 @@ func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths
 				take.Handed = map[string]sandbox.MemoryHanded{}
 			}
 			take.Handed[at] = sandbox.MemoryHanded{Digest: t.Digest, Merged: true}
-			if t.Wrote != "" {
+			if t.Wrote != "" && t.Deleted == 0 {
 				take.Past = append(take.Past, sandbox.MemoryText{Path: at, Digest: t.Wrote})
 			}
 		}

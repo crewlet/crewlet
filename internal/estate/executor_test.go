@@ -584,7 +584,8 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
 		Together: []executorkeep.Together{{Path: "memory.sqlite", Digest: executorkeep.FileDigest(captured),
 			With: []string{"summaries"}, Again: []string{"summaries"}}},
-		Job: &executordomain.HarnessJob{Launch: "l1", Running: true,
+		SetAt: 7,
+		Job: &executordomain.HarnessJob{Launch: "l1", Running: true, Deleted: map[string]int64{"MEMORY.md": 6},
 			Handed: map[string]executordomain.HandedText{"MEMORY.md": {Digest: executorkeep.FileDigest(captured), Merged: true}},
 			Past:   []executordomain.HarnessUnmergedText{{Path: "MEMORY.md", Digest: "d1"}}},
 		Unless: "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}
@@ -601,7 +602,7 @@ func (l *logbook) HarnessInstants(_ context.Context, _, _ string, fresh statelog
 	l.asked("harness_instants", fresh)
 	at := time.Unix(1_700_000_000, 0).UTC()
 	return executordomain.HarnessInstants{Version: "1.5", Files: map[string]time.Time{"MEMORY.md": at},
-		Turns: map[string]time.Time{endedTurn: at}, Lost: map[string]time.Time{"gone.md": at}, SeatRemovedAt: at, Complete: true}, nil
+		Turns: map[string]time.Time{endedTurn: at}, Lost: map[string]time.Time{"gone.md": at}, Deletes: map[string]int64{"gone.md": 5}, SeatRemovedAt: at, Complete: true}, nil
 }
 
 func (l *logbook) HarnessSets(_ context.Context, handle, after string,
@@ -634,7 +635,7 @@ func (l *logbook) HarnessSaved(_ context.Context, _, _, launch string, fresh sta
 	l.asked("harness_saved", fresh)
 	base := *harnessTurnOf("claude-code").Files[0].Base
 	return executordomain.HarnessSavedCopies{Files: map[string]executordomain.HarnessSavedFile{
-		launch + ".md": {Path: launch + ".md", Base: &base, Stored: "d1", Refused: "d2"}}, Complete: true}, nil
+		launch + ".md": {Path: launch + ".md", Base: &base, Stored: "d1", Refused: "d2", Unkept: true}}, Complete: true}, nil
 }
 
 func (l *logbook) HarnessUnmerged(_ context.Context, handle, harness, path, digest string,
@@ -659,7 +660,7 @@ func unmergedOf(path, digest string) executordomain.HarnessUnmerged {
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
 	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true,
 		RecordsKept: []string{"skills/.usage.json"}, Yielded: true, Standing: []executordomain.HarnessStanding{
-			{Path: "memory/a.md", Wrote: "d1", Stored: "d2", Content: "- [A](a.md)\n", ByPerson: true, Lines: true}}}
+			{Path: "memory/a.md", Wrote: "d1", Stored: "d2", Content: "- [A](a.md)\n", Deleted: 9, NoRoom: true, Lines: true}}}
 }
 
 func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,

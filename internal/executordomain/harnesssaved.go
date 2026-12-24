@@ -42,6 +42,11 @@ type HarnessJob struct {
 	// so the file replaces it.
 	Handed map[string]HandedText
 
+	// Deleted is each person's delete the agent was told of and has written the file
+	// again since, by path, as [HarnessStanding]'s Deleted named it. EVERY CAPTURE
+	// SAYS IT, not the next alone: a later delete holds its change back again.
+	Deleted map[string]int64
+
 	// Past is each text kept beside the set that this capture's own holds now: one
 	// the job left there itself and has written on since, or one an earlier run left
 	// that its agent merged. It goes with the change that holds it, never before.
@@ -85,8 +90,14 @@ type HarnessStanding struct {
 	Stored  string `json:"stored,omitempty"`
 	Content string `json:"content,omitempty" untrusted:"fence"`
 
-	// ByPerson is that a person removed it, so what the job wrote is kept nowhere.
-	ByPerson bool `json:"by_person,omitempty"`
+	// Deleted is the position a person removed it at, 0 for none, so what the job
+	// wrote is kept nowhere; Stored is then what another run has written there since.
+	// Of an index, where a person last removed an entry the job's copy had.
+	Deleted int64 `json:"deleted,omitempty"`
+
+	// NoRoom is that the job's text was to replace what is stored, unmerged, and there
+	// is no room to keep that beside the set.
+	NoRoom bool `json:"no_room,omitempty"`
 
 	// Lines is that Content is the lines of the stored index that name a note that
 	// stands and the job's own lacks ([executorkeep.LinedIndex]), "" for none lacking.
@@ -218,6 +229,12 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 		if saved {
 			f.Base = row.Base
 		}
+		if p.deletes[f.Path] != 0 {
+			if !saved || !asSavedLast(f, row.Base) {
+				files = append(files, f)
+			}
+			continue
+		}
 		handed, told := t.Job.Handed[f.Path]
 		if told && was == nil && handed.Digest == "" {
 			// TOLD IT WAS REMOVED, and written again since: a file of its own.
@@ -226,7 +243,11 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 			continue
 		}
 		told = told && was != nil && !was.Binary && was.Digest == handed.Digest
-		if !told && saved && asSavedLast(f, row.Base) {
+		again, err := p.linesAgain(t, f)
+		if err != nil {
+			return HarnessTurn{}, err
+		}
+		if !told && len(again) == 0 && (saved || f.Base != nil) && asSavedLast(f, f.Base) {
 			continue
 		}
 		// A COPY THAT DOES NOT SPLIT MERGES WHOLE, by its digest, the one saved or the
@@ -253,9 +274,12 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 					Size: was.Size, Content: *text, Turn: cmp.Or(whoseText(was), t.Provenance.Turn)})
 			}
 		}
-		if t.Job.Cut || t.Job.Running {
-			f.Base = p.withoutLostLines(t, f)
+		if len(again) > 0 && f.Base != nil {
+			base := *f.Base
+			base.Entries = slices.DeleteFunc(slices.Clone(base.Entries), func(e executorkeep.EntryDigest) bool { return again[e.Key] })
+			f.Base = &base
 		}
+		f.Base = p.withoutLostLines(t, f)
 		files = append(files, f)
 	}
 	t.Files = files
@@ -275,8 +299,9 @@ func whoseText(f *HarnessFile) string {
 }
 
 // withoutLostLines is the base of f less each line f lost of a note that stands, so
-// the merge leaves the line as stored: a cut job's ([HarnessJob.Cut]), and a running
-// one's, which may be about to write the line again. linesKept is each of them.
+// the merge leaves the line as stored: a cut job's ([HarnessJob.Cut]), a running one's,
+// which may be about to write the line again, and any job's of a note it has none
+// stored of, which is another's. linesKept is each of them.
 func (p *harnessPlanner) withoutLostLines(t HarnessTurn, f executorkeep.FileChange) *executorkeep.FileBase {
 	index, ok := p.format(f.Format).(executorkeep.Index)
 	if !ok || f.Base == nil {
@@ -292,14 +317,62 @@ func (p *harnessPlanner) withoutLostLines(t HarnessTurn, f executorkeep.FileChan
 	base := *f.Base
 	base.Entries = slices.DeleteFunc(slices.Clone(base.Entries), func(was executorkeep.EntryDigest) bool {
 		note, names := index.Refers(f.Path, executorkeep.Entry{Key: was.Key})
-		removed := slices.ContainsFunc(t.Files, func(o executorkeep.FileChange) bool { return o.Path == note && o.Removed() })
-		kept := names && !has(now, was.Key) && !removed && p.stored(note) != nil
+		if !names || has(now, was.Key) || p.stored(note) == nil {
+			return false
+		}
+		row, saved := p.snap.saved[note]
+		others := saved && row.Base == nil
+		removed := !others && slices.ContainsFunc(t.Files, func(o executorkeep.FileChange) bool {
+			return o.Path == note && o.Removed() && (saved || o.Base != nil)
+		})
+		kept := !removed && (others || t.Job.Cut || t.Job.Running)
 		if kept {
 			p.linesKept[f.Path] = append(p.linesKept[f.Path], was)
 		}
 		return kept
 	})
 	return &base
+}
+
+// linesAgain is each line of f, an index, that its job's copy had before and the set
+// has lost, though the note it names is there by this job's hand: one the turn writes
+// where nothing is stored, or that the job saved after its index and after a person
+// last took an entry out of it. The note went with its line, and is back.
+func (p *harnessPlanner) linesAgain(t HarnessTurn, f executorkeep.FileChange) (map[string]bool, error) {
+	index, ok := p.format(f.Format).(executorkeep.Index)
+	if !ok || f.Base == nil || f.Removed() {
+		return nil, nil
+	}
+	deleted := p.snap.basis.deletes[f.Path]
+	after := max(p.snap.saved[f.Path].version, deleted.file, deleted.entry)
+	back := func(note string) bool {
+		if p.stored(note) == nil {
+			return !p.lostHere(note) && p.deletes[note] == 0 && slices.ContainsFunc(t.Files,
+				func(o executorkeep.FileChange) bool { return o.Path == note && !o.Removed() })
+		}
+		at := p.snap.saved[note].version
+		return at > after && slices.ContainsFunc(p.snap.basis.versions,
+			func(v harnessFileVersion) bool { return v.path == note && v.version == at })
+	}
+	out := map[string]bool{}
+	for _, e := range f.Base.Entries {
+		if note, names := index.Refers(f.Path, executorkeep.Entry{Key: e.Key}); names && back(note) {
+			out[e.Key] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	if was := p.stored(f.Path); was != nil {
+		stored, err := p.content(was)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range executorkeep.BaseOf(index, *stored).Entries {
+			delete(out, e.Key)
+		}
+	}
+	return out, nil
 }
 
 // asSavedLast reports whether f leaves its file as base, the copy its job saved
@@ -331,6 +404,11 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 	out := &HarnessSaved{Launch: t.Job.Launch}
 	for _, path := range slices.Sorted(maps.Keys(p.changes)) {
 		f := p.changes[path]
+		if p.deletes[path] != 0 || f.Removed() && p.digestAfter(path) != "" {
+			// Its text was kept nowhere, which a row would deny, and a removal held is still
+			// the job's to make.
+			continue
+		}
 		if p.lostHere(path) {
 			row := p.snap.saved[path]
 			base := f.Base
@@ -359,9 +437,11 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 			base.Executable = f.Executable
 			if kept := p.linesKept[path]; len(kept) != 0 && !base.Unsplit && file.Stored != "" {
 				// A LINE THE SAVE KEPT IS STILL THE JOB'S TO LOSE: said to be in its copy,
-				// whose digest is then the set's, or its final take would find the file as
-				// saved and the line would outlive a run that ended by itself.
-				base.Entries, base.Digest = append(base.Entries, kept...), file.Stored
+				// whose digest is then of no text, or its final take would find the file as
+				// saved and the line would outlive a run that ended by itself. Nor is it the
+				// set's: the job may write that very text yet.
+				base.Entries, base.Digest = append(base.Entries, kept...),
+					executorkeep.FileDigest("lines kept beside "+base.Digest)
 			}
 			file.Base = &base
 		}
@@ -407,7 +487,12 @@ func (p *harnessPlanner) standingFor(t HarnessTurn) ([]HarnessStanding, error) {
 		if f.Binary || !p.isOvertaken(path) || p.digestAfter(path) == f.Digest {
 			continue
 		}
-		s := HarnessStanding{Path: path, Wrote: f.Digest, ByPerson: p.deletedByPerson(path)}
+		s := HarnessStanding{Path: path, Wrote: f.Digest, Deleted: p.deletedByPerson(path), NoRoom: p.losses.full[path]}
+		if _, index := p.format(f.Format).(executorkeep.Index); index && s.Deleted == 0 {
+			if at := p.snap.basis.deletes[path].entry; at > max(p.known[path], p.snap.saved[path].version) {
+				s.Deleted = at
+			}
+		}
 		if was := p.stored(path); was != nil && !was.Binary {
 			text, err := p.content(was)
 			if err != nil {

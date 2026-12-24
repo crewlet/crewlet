@@ -100,26 +100,40 @@ type memoryFile struct {
 	Exec bool  `json:"executable,omitempty"`
 }
 
-// memoryText is one text the agent merges into the note at Path: Digest the text's,
-// empty for a note removed meanwhile; File where it is written, whose removal ends the
-// merge; Wrote the digest of the note's own text it stood in the place of. Kept is a
-// text the engine keeps beside the notes rather than as the note, an earlier run's or
-// one this run's note replaced unmerged. ByPerson is a note a person removed, and Gone
-// one that was not there as the run began, its text an earlier run's. Lines is that File
-// holds the lines of an index the run's own lacks. AtEnd is a kept text whose merge the
-// engine may not hold, so the run's end alone says it is over.
+// memoryText is one text the agent merges into the note at Path: Digest the text's, empty
+// for a note removed meanwhile, File where it is written, whose removal ends the merge,
+// and Wrote the digest of the note's own text it stood in the place of.
 type memoryText struct {
 	Path   string `json:"path"`
 	Digest string `json:"digest,omitempty"`
 	File   string `json:"file,omitempty"`
 	Wrote  string `json:"wrote,omitempty"`
-	Kept   bool   `json:"kept,omitempty"`
 	Told   bool   `json:"told,omitempty"`
 
-	ByPerson bool `json:"by_person,omitempty"`
-	Gone     bool `json:"gone,omitempty"`
+	// Kept is a text the engine keeps beside the notes, an earlier run's or one this
+	// run's note replaced unmerged. AtEnd is one whose merge the engine may not hold, so
+	// the run's end alone says it is over.
+	Kept  bool `json:"kept,omitempty"`
+	AtEnd bool `json:"at_end,omitempty"`
+
+	// Gone is a note that was not there as the run began, its text an earlier run's. Full
+	// is that the note was to replace the text unmerged, with no room to keep it aside.
+	Gone bool `json:"gone,omitempty"`
+	Full bool `json:"full,omitempty"`
+
+	// Lines is that File holds the lines of an index the run's own lacks, Merged that it
+	// lacks none, and ByPerson that a person removed an entry of it.
 	Lines    bool `json:"lines,omitempty"`
-	AtEnd    bool `json:"at_end,omitempty"`
+	Merged   bool `json:"merged,omitempty"`
+	ByPerson bool `json:"by_person,omitempty"`
+
+	// Deleted is where in the log a person removed the note, 0 for none: Digest is then
+	// what another run has written there since, and Was the note as its agent was told.
+	// Knows is that the agent wrote the note after that, the new text's file gone: THE
+	// ENGINE TAKES NO OTHER TEXT OF THE NOTE, so nothing less may say so.
+	Deleted int64      `json:"deleted,omitempty"`
+	Was     memoryFile `json:"was,omitzero"`
+	Knows   bool       `json:"knows,omitempty"`
 }
 
 // memoryState is what one firing leaves the next.
@@ -127,9 +141,17 @@ type memoryState struct {
 	Files map[string]memoryFile `json:"files"`
 	Texts []memoryText          `json:"texts,omitempty"`
 	Asked map[string]int        `json:"asked,omitempty"`
-	Saves int                   `json:"saves,omitempty"`
-	Slow  int                   `json:"slow,omitempty"`
-	Next  time.Time             `json:"next,omitzero"`
+
+	// Known is each note a person removed that the agent has written since it was told,
+	// and where in the log: every later save says so. Unkept is each note as it was sent
+	// that the engine keeps nowhere, another's or none in its place: NOTHING IS REMOVED
+	// WHILE ONE IS THERE, since what it said may have moved into that one.
+	Known  map[string]int64 `json:"known,omitempty"`
+	Unkept map[string]bool  `json:"unkept,omitempty"`
+
+	Saves int       `json:"saves,omitempty"`
+	Slow  int       `json:"slow,omitempty"`
+	Next  time.Time `json:"next,omitzero"`
 }
 
 // The memory route's request and answer, as internal/api/mcpbridge declares them.
@@ -139,6 +161,8 @@ type (
 		Handed map[string]memoryHanded `json:"handed,omitempty"`
 		Past   []memoryPast            `json:"past,omitempty"`
 		There  []string                `json:"there,omitempty"`
+
+		Deleted map[string]int64 `json:"deleted,omitempty"`
 	}
 	memorySent struct {
 		Path       string `json:"path"`
@@ -165,8 +189,10 @@ type (
 		Stored  string `json:"stored"`
 		Content string `json:"content"`
 
-		ByPerson bool `json:"by_person"`
-		Lines    bool `json:"lines"`
+		Deleted int64 `json:"deleted"`
+		Unkept  bool  `json:"unkept"`
+		NoRoom  bool  `json:"no_room"`
+		Lines   bool  `json:"lines"`
 	}
 )
 
@@ -286,10 +312,14 @@ func (m memorySaver) fire(ctx context.Context, event string, main bool) (string,
 	if err != nil {
 		return "", err
 	}
-	saveErr := m.save(ctx, dir, event, &s)
+	now, unread, saveErr := lookAt(dir)
+	if saveErr == nil {
+		s.learn(m.c.Merge, now)
+		saveErr = m.save(ctx, dir, event, now, unread, &s)
+	}
 	told := ""
 	if main {
-		told = m.tell(&s)
+		told = m.tell(&s, now)
 	}
 	after, err := json.Marshal(s)
 	if err == nil && !bytes.Equal(after, raw) {
@@ -316,12 +346,11 @@ func lockMemory(lock *os.File, must bool, within time.Duration) bool {
 	}
 }
 
-// save sends what changed since s, where its pause is over, and takes the answer into s.
-func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState) error {
-	now, unread, err := lookAt(dir)
-	if err != nil {
-		return err
-	}
+// save sends what changed since s of what the look found, now and unread, where its
+// pause is over, and takes the answer into s.
+func (m memorySaver) save(ctx context.Context, dir, event string, now map[string]memoryFile, unread []string,
+	s *memoryState) error {
+
 	behind := map[string]bool{}
 	for p, f := range s.Files {
 		// A NOTE BEHIND A LINK IS NOT GONE: it is as it was last seen, and the run's
@@ -330,11 +359,19 @@ func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState
 			now[p], behind[p] = f, true
 		}
 	}
-	merged := s.mergedNow()
+	merged := s.mergedNow(m.c.Merge)
 	changed := map[string]bool{}
+	// waits is that a note's change is not in this save, or may lie behind a link, as a
+	// take holds its removals for one.
+	waits := len(behind) > 0 || s.nowhere(now)
 	for p, f := range now {
-		if was, had := s.Files[p]; (!had || was != f) && f.Size <= memoryFileBytes {
+		if was, had := s.Files[p]; had && was == f {
+			continue
+		}
+		if f.Size <= memoryFileBytes {
 			changed[p] = true
+		} else if memoryIndexOther(p) == "" {
+			waits = true
 		}
 	}
 	for p := range s.Files {
@@ -347,6 +384,20 @@ func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState
 		if t := s.Texts[i]; !t.Kept && now[t.Path].Size <= memoryFileBytes {
 			changed[t.Path] = true
 		}
+	}
+	asIs := map[string]bool{}
+	for p := range maps.Clone(changed) {
+		if _, still := now[p]; !still || memoryIndexOther(p) != "" {
+			continue
+		}
+		// THE INDEX GOES WITH EACH NOTE, changed or not: the set may have lost the note's
+		// line with another's delete of it.
+		for index, f := range now {
+			if memoryIndexOther(index) != "" && !changed[index] && f.Size <= memoryFileBytes {
+				changed[index], asIs[index] = true, true
+			}
+		}
+		break
 	}
 	for p := range maps.Clone(changed) {
 		if other := memoryIndexOther(p); other != "" {
@@ -361,7 +412,11 @@ func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState
 	if len(changed) == 0 && len(merged) == 0 || event != claudeFinishEvent && m.now().Before(s.Next) {
 		return nil
 	}
-	req, sent, err := s.request(dir, changed, merged, now, unread)
+	maps.DeleteFunc(asIs, func(p string, _ bool) bool {
+		other := memoryIndexOther(p)
+		return changed[other] && !asIs[other] // one index, of which a part changed
+	})
+	req, sent, err := s.request(dir, changed, asIs, merged, now, unread, waits)
 	if err != nil || len(req.Files)+len(req.Past) == 0 {
 		return err
 	}
@@ -405,39 +460,88 @@ func (s *memoryState) leave(over func(memoryText) bool) {
 	}
 }
 
-// mergedNow is each text of s the agent was told of and removed, by its place.
-func (s *memoryState) mergedNow() []int {
-	var out []int
+// removed answers whether a text's file, written in merge, is there no more.
+func removed(merge string) func(file string) bool {
+	left, _ := os.ReadDir(merge)
+	return func(file string) bool {
+		return !slices.ContainsFunc(left, func(e fs.DirEntry) bool { return e.Name() == filepath.Base(file) })
+	}
+}
+
+// learn marks each note a person removed that the agent has written since it was told,
+// the text that stands there now read and its file gone.
+func (s *memoryState) learn(merge string, now map[string]memoryFile) {
+	gone := removed(merge)
 	for i, t := range s.Texts {
-		if !t.Told || t.File == "" || t.AtEnd {
+		if t.Deleted == 0 || !t.Told || t.Knows || t.File != "" && !gone(t.File) {
 			continue
 		}
-		if _, err := os.Lstat(t.File); errors.Is(err, fs.ErrNotExist) {
+		f, there := now[t.Path]
+		if there && f != t.Was {
+			if s.Known == nil {
+				s.Known = map[string]int64{}
+			}
+			s.Texts[i].Knows, s.Known[t.Path] = true, t.Deleted
+		}
+	}
+}
+
+// mergedNow is each text of s the agent was told of and merged, by its place: its file
+// in merge is gone.
+func (s *memoryState) mergedNow(merge string) []int {
+	gone := removed(merge)
+	var out []int
+	for i, t := range s.Texts {
+		if !t.Told || t.AtEnd || t.File == "" || t.Deleted != 0 && !t.Knows {
+			continue
+		}
+		if t.Merged || gone(t.File) {
 			out = append(out, i)
 		}
 	}
 	return out
 }
 
-// request is the save of changed, with what the agent was handed and merged of it, and
-// each file sent as it was read. The index goes last, and a save past its room leaves
-// the rest for the next.
-func (s *memoryState) request(dir string, changed map[string]bool, merged []int, now map[string]memoryFile,
-	unread []string) (memorySave, map[string]memoryFile, error) {
+// nowhere reports whether a note is in the box that the engine keeps nowhere: until it is
+// saved, or gone too, no save says that a text is over.
+func (s *memoryState) nowhere(now map[string]memoryFile) bool {
+	for p := range s.Unkept {
+		if _, there := now[p]; there {
+			return true
+		}
+	}
+	return false
+}
+
+// request is the save of changed, asIs of it the index sent though it did not change,
+// with what the agent was handed and merged of it, and each file sent as it was read. A
+// REMOVAL GOES ONLY WHERE NO CHANGED NOTE WAITS, since what the note said may have moved
+// into that one; the index goes last, and a save past its room leaves the rest for the
+// next.
+func (s *memoryState) request(dir string, changed, asIs map[string]bool, merged []int, now map[string]memoryFile,
+	unread []string, waits bool) (memorySave, map[string]memoryFile, error) {
 
 	req, sent := memorySave{Files: []memorySent{}, Handed: map[string]memoryHanded{}}, map[string]memoryFile{}
-	order := slices.SortedFunc(maps.Keys(changed), func(a, b string) int {
-		if index := memoryIndexOther(a) != ""; index != (memoryIndexOther(b) != "") {
-			if index {
-				return 1
-			}
-			return -1
+	last := func(p string) int {
+		if memoryIndexOther(p) != "" {
+			return 2
 		}
-		return cmp.Compare(a, b)
+		if _, still := now[p]; !still {
+			return 1
+		}
+		return 0
+	}
+	order := slices.SortedFunc(maps.Keys(changed), func(a, b string) int {
+		return cmp.Or(cmp.Compare(last(a), last(b)), cmp.Compare(a, b))
 	})
 	room := memorySaveBytes
+	var held []string
 	for _, p := range order {
 		f, still := now[p]
+		if waits && last(p) == 1 {
+			held = append(held, p)
+			continue
+		}
 		if !still {
 			req.Files, sent[p] = append(req.Files, memorySent{Path: p, Removed: true}), memoryFile{Size: -1}
 			continue
@@ -447,9 +551,11 @@ func (s *memoryState) request(dir string, changed map[string]bool, merged []int,
 			return memorySave{}, nil, err
 		}
 		if !whole {
+			waits = waits || last(p) == 0
 			continue // written as it was read: the next look finds it changed
 		}
 		if len(content) > room {
+			waits = true
 			break
 		}
 		room -= len(content)
@@ -469,29 +575,40 @@ func (s *memoryState) request(dir string, changed map[string]bool, merged []int,
 	})
 	if slices.ContainsFunc(req.Files, func(f memorySent) bool { return memoryIndexOther(f.Path) != "" }) {
 		// AN INDEX MID-WORK MAY LACK A LINE IT WILL HOLD AGAIN: the engine keeps the
-		// line of each note that is there, or behind a link.
+		// line of each note that is there, behind a link, or not said to be gone yet.
 		req.There = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(slices.AppendSeq(
-			slices.Clone(unread), maps.Keys(now))))), func(p string) bool { return memoryIndexOther(p) != "" })
+			slices.Concat(unread, held), maps.Keys(now))))), func(p string) bool { return memoryIndexOther(p) != "" })
 	}
+	nowhere := s.nowhere(now)
 	for i, t := range s.Texts {
 		sends := slices.ContainsFunc(req.Files, func(f memorySent) bool { return f.Path == t.Path })
 		done := slices.Contains(merged, i)
 		if t.Kept {
-			// NEVER AHEAD OF THE NOTE THAT HOLDS IT, or the text would be in the box alone.
+			// NEVER AHEAD OF THE NOTE THAT HOLDS IT, or the text would be in the box alone:
+			// any of them, for the text of a note that was gone.
 			was, had := s.Files[t.Path]
 			f, still := now[t.Path]
-			if done && (sends || had == still && was == f && !behindLink(t.Path, unread)) {
+			if done && (sends || had == still && was == f && !behindLink(t.Path, unread)) &&
+				(still && !t.Gone || !waits) && !nowhere {
 				req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: t.Digest})
 			}
 			continue
 		}
-		if !t.Told || !sends {
+		if !t.Told || !sends || asIs[t.Path] && !done || t.Deleted != 0 && !t.Knows {
 			continue
 		}
 		req.Handed[t.Path] = memoryHanded{Digest: t.Digest, Merged: done || t.Digest == ""}
-		if t.Wrote != "" {
+		if t.Wrote != "" && t.Deleted == 0 && !nowhere { // of a deleted one it is kept nowhere
 			// ITS OWN EARLIER TEXT, kept while the other stood: the note holds it now.
 			req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: t.Wrote})
+		}
+	}
+	for _, f := range req.Files {
+		if at := s.Known[f.Path]; at != 0 {
+			if req.Deleted == nil {
+				req.Deleted = map[string]int64{}
+			}
+			req.Deleted[f.Path] = at
 		}
 	}
 	return req, sent, nil
@@ -514,18 +631,36 @@ func (s *memoryState) took(sent map[string]memoryFile, later []string) {
 }
 
 // settle has s's texts be what they are once req was answered: one the save merged is
-// over, and one it replaced unmerged is kept beside the notes until its file goes. One
-// merged into a note that waits is asked again with it, and one merged into a note
+// over, and one it replaced unmerged is kept beside the notes until its file goes. While
+// a file of the save waits, no text but one handed in its note's place is over: the
+// merge may be in that file, and the engine keeps the text too. One merged into a note
 // another's stands in the place of is over at the run's end.
 func (s *memoryState) settle(req memorySave, answer memorySaved) {
 	left := func(p string) bool {
 		return slices.Contains(answer.Later, p) ||
 			slices.ContainsFunc(answer.Standing, func(at memoryStanding) bool { return at.Path == p })
 	}
-	s.leave(func(t memoryText) bool { return req.ends(t) && left(t.Path) && !slices.Contains(answer.Later, t.Path) })
+	again := func(t memoryText) bool {
+		_, handed := req.Handed[t.Path]
+		return slices.Contains(answer.Later, t.Path) || len(answer.Later) > 0 && !handed
+	}
+	for _, f := range req.Files {
+		if !slices.Contains(answer.Later, f.Path) {
+			delete(s.Unkept, f.Path)
+		}
+	}
+	for _, at := range answer.Standing {
+		if at.Unkept && memoryIndexOther(at.Path) == "" {
+			if s.Unkept == nil {
+				s.Unkept = map[string]bool{}
+			}
+			s.Unkept[at.Path] = true
+		}
+	}
+	s.leave(func(t memoryText) bool { return req.ends(t) && left(t.Path) && !again(t) })
 	s.Texts = slices.DeleteFunc(s.Texts, func(t memoryText) bool {
 		if t.Kept {
-			return req.ends(t) && !left(t.Path)
+			return req.ends(t) && !left(t.Path) && !again(t)
 		}
 		h, handed := req.Handed[t.Path]
 		return handed && h.Merged && !left(t.Path)
@@ -538,27 +673,36 @@ func (s *memoryState) settle(req memorySave, answer memorySaved) {
 }
 
 // stand takes each text answered in a note's place into s, written to its file, for the
-// main agent's next firing to be told: once a text, and at most [memoryAsks] a note.
+// main agent's next firing to be told: once a text, and at most [memoryAsks] a note, but
+// each delete by a person, without which the note would be saved no more.
 func (m memorySaver) stand(s *memoryState, answer memorySaved) error {
 	var errs []error
 	for _, at := range answer.Standing {
 		i := slices.IndexFunc(s.Texts, func(t memoryText) bool { return t.Path == at.Path && !t.Kept })
-		if i >= 0 && s.Texts[i].Digest == at.Stored {
+		deleted := at.Deleted
+		if at.Lines {
+			deleted = 0 // an index is merged by its entries, and never held back
+		}
+		if i >= 0 && s.Texts[i].Digest == at.Stored && s.Texts[i].Deleted == deleted {
 			s.Texts[i].Wrote = at.Wrote
+			if at.NoRoom && !s.Texts[i].Full {
+				s.Texts[i].Full, s.Texts[i].Told = true, false
+			}
 			continue
 		}
 		if i >= 0 {
 			s.Texts = slices.Delete(s.Texts, i, i+1) // another text took that one's place
 		}
-		if s.Asked[at.Path] >= memoryAsks || at.Stored != "" && at.Content == "" && !at.Lines {
+		if deleted == 0 && s.Asked[at.Path] >= memoryAsks || at.Stored != "" && at.Content == "" && !at.Lines {
 			continue // the engine keeps the run's own text for the seat's next run
 		}
-		t := memoryText{Path: at.Path, Digest: at.Stored, Wrote: at.Wrote, ByPerson: at.ByPerson, Lines: at.Lines}
+		t := memoryText{Path: at.Path, Digest: at.Stored, Wrote: at.Wrote, Lines: at.Lines,
+			ByPerson: at.Lines && at.Deleted != 0, Deleted: deleted, Was: s.Files[at.Path]}
 		if at.Stored != "" {
 			t.File = filepath.Join(m.c.Merge, mergeName(at.Path, at.Stored))
 		}
 		if t.Lines && at.Content == "" {
-			t.Told = true // the run's own index lacks nothing: merged as it is, its file never there
+			t.Told, t.Merged = true, true // the run's own index lacks nothing
 		} else if t.File != "" {
 			if err := errors.Join(os.MkdirAll(m.c.Merge, 0o700), replaceMemoryFile(t.File, []byte(at.Content))); err != nil {
 				errs = append(errs, err)
@@ -581,8 +725,8 @@ func mergeName(p, digest string) string {
 }
 
 // tell is what the main agent is told of each text of s it was not told of yet, the
-// texts themselves while they fit.
-func (m memorySaver) tell(s *memoryState) string {
+// texts themselves while they fit. now is the notes as the firing found them.
+func (m memorySaver) tell(s *memoryState, now map[string]memoryFile) string {
 	var said []string
 	room := memoryShown
 	for i, t := range s.Texts {
@@ -591,7 +735,7 @@ func (m memorySaver) tell(s *memoryState) string {
 		}
 		var say, text string
 		switch {
-		case t.File == "" && t.ByPerson:
+		case t.File == "" && t.Deleted != 0:
 			say = fmt.Sprintf("A person deleted your note `%s` while you worked. It stays deleted, and what you wrote in "+
 				"it is not kept. Write it again only if somebody asks you to.", t.Path)
 		case t.File == "":
@@ -615,8 +759,21 @@ func (m memorySaver) tell(s *memoryState) string {
 					"delete that file."
 			}
 			has := " Its text is in `%s`. "
+			if t.Full {
+				who = "Your note `%s` is not saved: it would replace the text another run of yours wrote there, and there " +
+					"is no room to keep that aside."
+			}
+			if t.Deleted != 0 {
+				who = "A person deleted your note `%s` while you worked, so what it said stays deleted. Another run of " +
+					"yours has written a new note there since, and that one stands."
+				do = "Make your note that text, with what you have to add that the person did not delete, then delete " +
+					"that file. What your note said before is not kept."
+			}
 			if t.Lines {
 				who = "Another run of yours changed your index `%s` while you worked, and that text stands."
+				if t.ByPerson {
+					who = "A person deleted an entry of your index `%s` while you worked, and what is left stands."
+				}
 				if t.Kept {
 					who = "An earlier run of yours left lines of your index `%s` that nobody merged."
 				}
@@ -636,6 +793,9 @@ func (m memorySaver) tell(s *memoryState) string {
 			say, room = say+" It reads:"+text, room-n
 		}
 		said, s.Texts[i].Told = append(said, say), true
+		if now != nil {
+			s.Texts[i].Was = now[t.Path]
+		}
 	}
 	return strings.Join(said, "\n\n")
 }

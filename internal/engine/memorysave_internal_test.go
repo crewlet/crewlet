@@ -21,6 +21,11 @@ func savedOf(id string, files map[string]int) sandbox.MemoryCapture {
 		Provenance: executorkeep.TurnProvenance{Turn: "t1"}, State: executorkeep.TakeFinal,
 		Job: &sandbox.MemoryJob{Running: true, ID: id}}
 	for path, size := range files {
+		if size < 0 {
+			c.Changes = append(c.Changes, executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory,
+				Format: executorkeep.WholeFile.Name(), Base: &executorkeep.FileBase{}})
+			continue
+		}
 		content, format := strings.Repeat("x", size), executorkeep.WholeFile.Name()
 		if path == "MEMORY.md" {
 			format = executorkeep.ClaudeMemoryIndex.Name()
@@ -35,13 +40,14 @@ func savedOf(id string, files map[string]int) sandbox.MemoryCapture {
 type standingLog struct {
 	harnessLog
 	standing  []executordomain.HarnessStanding
+	leftOut   executorkeep.LeftOuts
 	collapsed bool
 }
 
 func (l *standingLog) ApplyHarnessTurn(ctx context.Context, call executordomain.Call,
 	t executordomain.HarnessTurn) (executordomain.HarnessResult, error) {
 	res, err := l.harnessLog.ApplyHarnessTurn(ctx, call, t)
-	res.Standing, res.Collapsed = l.standing, l.collapsed
+	res.Standing, res.Collapsed, res.LeftOut = l.standing, l.collapsed, l.leftOut
 	return res, err
 }
 
@@ -110,20 +116,24 @@ func TestASaveNobodySawLandIsNoAnswer(t *testing.T) {
 	}
 }
 
-// WHAT ONE RECORD HAS NO ROOM FOR WAITS, THE INDEX WITH IT: an index saved ahead of a
-// note it names would point a reader at nothing.
+// WHAT ONE RECORD HAS NO ROOM FOR WAITS, EACH REMOVAL AND THE INDEX WITH IT: what a
+// removed note said may have moved into the one that waits, and an index saved ahead of
+// a note it names would point a reader at nothing.
 //
-// Mutation: keep the index while a note waits.
+// Mutations, each red: keep the index while a note waits; keep a removal while one does;
+// take a removal before a note.
 func TestTheIndexWaitsForEveryNoteItNames(t *testing.T) {
 	t.Parallel()
 	half := executordomain.HarnessInlineMaxBytes/2 + 1
 	for name, tc := range map[string]struct {
-		files       map[string]int
+		files       map[string]int // a size below 0 a removal
 		kept, later []string
 	}{
-		"all fit":        {map[string]int{"MEMORY.md": 10, "b.md": 20, "a.md": 30}, []string{"b.md", "a.md", "MEMORY.md"}, nil},
-		"a note waits":   {map[string]int{"MEMORY.md": 10, "a.md": half, "b.md": half + 1}, []string{"a.md"}, []string{"b.md", "MEMORY.md"}},
-		"the index does": {map[string]int{"MEMORY.md": half + 1, "a.md": half}, []string{"a.md"}, []string{"MEMORY.md"}},
+		"a removal goes after the notes": {map[string]int{"MEMORY.md": 10, "b.md": -1, "c.md": 30}, []string{"c.md", "b.md", "MEMORY.md"}, nil},
+		"a removal waits":                {map[string]int{"MEMORY.md": 10, "b.md": -1, "c.md": half, "d.md": half + 1}, []string{"c.md"}, []string{"d.md", "b.md", "MEMORY.md"}},
+		"all fit":                        {map[string]int{"MEMORY.md": 10, "b.md": 20, "a.md": 30}, []string{"b.md", "a.md", "MEMORY.md"}, nil},
+		"a note waits":                   {map[string]int{"MEMORY.md": 10, "a.md": half, "b.md": half + 1}, []string{"a.md"}, []string{"b.md", "MEMORY.md"}},
+		"the index does":                 {map[string]int{"MEMORY.md": half + 1, "a.md": half}, []string{"a.md"}, []string{"MEMORY.md"}},
 	} {
 		kept, later := oneRecordOf(savedOf("", tc.files).Changes)
 		var names []string
@@ -203,10 +213,12 @@ func TestALaunchHandsTheLinesAnOldIndexHas(t *testing.T) {
 	}
 }
 
-// A TEXT WAITS WITH THE NOTE THAT HOLDS IT: a save whose record has no room for the note
-// does not say the text merged into it is over.
+// A TEXT WAITS WHILE A NOTE DOES: a save whose record has no room for one does not say
+// a text is over, which may have been merged into any; the job's own text of a note its
+// agent was handed is, the note replacing it.
 //
-// Mutation, red: say it of every text the box names.
+// Mutations, each red: say it of every text the box names; say it of none; say it of
+// those in the notes that are kept.
 func TestAMergedTextWaitsWithItsNote(t *testing.T) {
 	t.Parallel()
 	log := &standingLog{}
@@ -215,15 +227,50 @@ func TestAMergedTextWaitsWithItsNote(t *testing.T) {
 	w.log = log
 	half := executordomain.HarnessInlineMaxBytes/2 + 1
 	c := savedOf("one", map[string]int{"a.md": half, "b.md": half + 1})
-	c.Job.Past = []sandbox.MemoryText{{Path: "a.md", Digest: "in a"}, {Path: "b.md", Digest: "in b"}}
+	c.Job.Past = []sandbox.MemoryText{{Path: "a.md", Digest: "in a"}, {Path: "b.md", Digest: "in b"},
+		{Path: "c.md", Digest: "in any"}}
+	c.Job.Handed = map[string]sandbox.MemoryHanded{"a.md": {Digest: "theirs", Merged: true}}
 	saved, err := w.SaveMemory(t.Context(), c)
 	if err != nil || !slices.Equal(saved.Later, []string{"b.md"}) {
 		t.Fatalf("SaveMemory = %+v, %v; want b.md to wait", saved, err)
 	}
 	if past := log.turns[0].Job.Past; len(past) != 1 || past[0].Path != "a.md" {
-		t.Errorf("the save says %+v is over, want the text in a.md alone", past)
+		t.Errorf("the save says %+v is over, want the text of a.md alone", past)
 	}
-	if len(c.Job.Past) != 2 {
+	if len(c.Job.Past) != 3 {
 		t.Errorf("the capture's own texts are now %+v", c.Job.Past)
+	}
+}
+
+// WHAT A SAVE COULD NOT KEEP IS ASKED FOR AGAIN: a removal held back, and a note the
+// record had no room for. One another's text stands against is answered as that.
+//
+// Which texts are kept nowhere is said, for the box to remove nothing meanwhile.
+//
+// Mutations, each red: leave them for the run's end; say it of no text, or of each.
+func TestASaveAsksAgainForWhatItHeldBack(t *testing.T) {
+	t.Parallel()
+	log := &standingLog{}
+	log.outcome = statelog.OutcomeApplied
+	log.leftOut.Add("gone.md", executorkeep.LeftRemovalHeld)
+	log.leftOut.Add("crowded.md", executorkeep.LeftNoRoom)
+	log.leftOut.Add("theirs.md", executorkeep.LeftChangedMeanwhile)
+	log.leftOut.Add("large.md", executorkeep.LeftChangedUnkept)
+	log.standing = []executordomain.HarnessStanding{{Path: "theirs.md", Stored: "s"}, {Path: "large.md", Stored: "s"},
+		{Path: "deleted.md", Deleted: 7}}
+	w := writesOver(&log.harnessLog, &harnessSeals{}, true)
+	w.log = log
+	saved, err := w.SaveMemory(t.Context(), savedOf("one", map[string]int{"a.md": 10}))
+	if err != nil || !slices.Equal(saved.Later, []string{"gone.md", "crowded.md"}) {
+		t.Errorf("SaveMemory = %+v, %v; want the removal and the note without room to come again", saved, err)
+	}
+	var unkept []string
+	for _, s := range saved.Standing {
+		if s.Unkept {
+			unkept = append(unkept, s.Path)
+		}
+	}
+	if !slices.Equal(unkept, []string{"large.md", "deleted.md"}) {
+		t.Errorf("the save says the run's text of %v is kept nowhere; want the one without room, and the deleted note's", unkept)
 	}
 }

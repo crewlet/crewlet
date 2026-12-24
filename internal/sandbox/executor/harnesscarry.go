@@ -80,6 +80,9 @@ func (p Paths) memoryStoreRead() string { return p.WorkDir() + "/harness-memory-
 type memoryLaunch struct {
 	Harness string `json:"harness"`
 
+	// SetAt is the log position the launch read the seat's set as of, packed.
+	SetAt int64 `json:"set_at,omitempty"`
+
 	// Delivered is each file the launch's config left in a scope, by its
 	// digest, empty where the file was past what a listing reads: the
 	// launch's, never the seat's ([executorkeep.LeftDelivered]).
@@ -1923,7 +1926,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	setup.uncleared = append(setup.uncleared, links...)
 	logLeft(ctx, box, r.harness.Name(), links, "a link stands at the directory, and what it leads to is not the launch's: "+
 		"nothing is restored behind it, and nothing is taken from it")
-	rec := memoryLaunch{Harness: r.harness.Name(), Delivered: map[string]string{},
+	rec := memoryLaunch{Harness: r.harness.Name(), SetAt: mem.At, Delivered: map[string]string{},
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
 		Home: placing.home, Release: placing.release, Moved: placing.moved, Setup: setup.Files,
 		SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)),
@@ -2476,6 +2479,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if rec.Unread {
 		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
 	}
+	take.SetAt = rec.SetAt
 	row = row.recorded(rec)
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
@@ -2651,6 +2655,9 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if err = r.nameChangedSkills(ctx, box, paths, rec.Installed, read, &take); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
+	// unchanged is each index the job left as it saved it: sent beside what else it
+	// changed, since the set may have lost a line of it with a note this job writes again.
+	var unchanged []executorkeep.FileChange
 	launched := maps.Clone(rec.Delivered)
 	if launched == nil {
 		launched = map[string]string{}
@@ -2705,6 +2712,11 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			}
 			base = kept
 		case had && base.Digest == digest && base.Executable == read.executable[p]:
+			if _, index := formats[row.formatOf(p)].(executorkeep.Index); index && saved != nil {
+				unchanged = append(unchanged, executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p),
+					Digest: digest, Size: int64(len(content)), Executable: base.Executable, Captured: &content, Base: rec.onStored(p, base),
+					Unloaded: row.unloaded(paths, p), StateFile: row.stateFile(paths, p)})
+			}
 			continue
 		}
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
@@ -2717,6 +2729,9 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			change.Base = rec.onStored(p, base)
 		}
 		take.Changes = append(take.Changes, change)
+	}
+	if len(take.Changes) > 0 {
+		take.Changes = append(take.Changes, unchanged...)
 	}
 	// others passes over p, a file not the seat's the take read no content of,
 	// naming one the launch or the setup left that the run changed; one kept

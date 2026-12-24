@@ -2,6 +2,7 @@ package estate
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -127,12 +128,12 @@ func TestASetsInstantsAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 		return strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
 	}
 	instants := executordomain.HarnessInstants{Files: map[string]time.Time{}, Version: "1024.9223372036854775807",
-		Turns: map[string]time.Time{}, Lost: map[string]time.Time{}, SeatRemovedAt: at, Complete: true}
+		Turns: map[string]time.Time{}, Lost: map[string]time.Time{}, Deletes: map[string]int64{}, SeatRemovedAt: at, Complete: true}
 	for i := range executorkeep.HarnessSetMaxFiles {
 		instants.Files[path(i)] = at
 	}
 	for i := range executorkeep.HarnessSetMaxRemovals {
-		instants.Lost[path(i)] = at
+		instants.Lost[path(i)], instants.Deletes[path(i)] = at, math.MaxInt64
 	}
 	for i := range executorkeep.HarnessSetMaxEntries {
 		instants.Turns[fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i)] = at

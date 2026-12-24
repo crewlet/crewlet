@@ -268,7 +268,7 @@ func TestATextThatAddsNothingIsAnswered(t *testing.T) {
 	r.begin()
 	r.note("deploy.md", "ours")
 	r.batch()
-	if err := os.RemoveAll(r.m.c.Merge); err != nil {
+	if err := os.Remove(r.state().Texts[0].File); err != nil {
 		t.Fatal(err)
 	}
 	r.batch()
@@ -291,7 +291,7 @@ func TestAnUnmergedTextStaysOpen(t *testing.T) {
 	if h := r.asked()[1].Handed["deploy.md"]; h != (memoryHanded{Digest: "abcdef0123"}) {
 		t.Fatalf("a note written on was sent as %+v", h)
 	}
-	if err := os.RemoveAll(r.m.c.Merge); err != nil {
+	if err := os.Remove(r.state().Texts[0].File); err != nil {
 		t.Fatal(err)
 	}
 	r.batch()
@@ -304,7 +304,8 @@ func TestAnUnmergedTextStaysOpen(t *testing.T) {
 	}
 }
 
-// ONE NOTE IS ASKED FOR AT MOST THREE TIMES A RUN, however often others write it.
+// ONE NOTE IS ASKED FOR AT MOST THREE TIMES A RUN, however often others write it; a
+// person's delete is told all the same, or the note would be saved no more.
 func TestANoteIsAskedForAtMostThreeTimes(t *testing.T) {
 	r := newMemoryRig(t)
 	n := 0
@@ -324,6 +325,13 @@ func TestANoteIsAskedForAtMostThreeTimes(t *testing.T) {
 	if asked != memoryAsks {
 		t.Errorf("the agent was asked %d times, want %d", asked, memoryAsks)
 	}
+	r.answer = func(memorySave) memorySaved {
+		return memorySaved{Standing: []memoryStanding{{Path: "deploy.md", Wrote: "mine", Deleted: 9}}}
+	}
+	r.note("deploy.md", "written on")
+	if told := r.batch(); !strings.Contains(told, "A person deleted") {
+		t.Errorf("after %d asks the agent was told %q of a person's delete", memoryAsks, told)
+	}
 }
 
 // WHO DELETED A NOTE DECIDES WHAT ITS AGENT IS TOLD: a person's delete stands and the
@@ -333,16 +341,16 @@ func TestANoteIsAskedForAtMostThreeTimes(t *testing.T) {
 // Mutations, each red: tell both deletes alike; call every earlier run's note there.
 func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
 	for name, tc := range map[string]struct {
-		byPerson  bool
+		deleted   int64
 		says, not string
 	}{
-		"a person":    {true, "only if somebody asks you to", "Another run"},
-		"another run": {false, "look there first", "A person"},
+		"a person":    {7, "only if somebody asks you to", "Another run"},
+		"another run": {0, "look there first", "A person"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newMemoryRig(t)
 			r.answer = func(memorySave) memorySaved {
-				return memorySaved{Standing: []memoryStanding{{Path: "deploy.md", Wrote: "mine", ByPerson: tc.byPerson}}}
+				return memorySaved{Standing: []memoryStanding{{Path: "deploy.md", Wrote: "mine", Deleted: tc.deleted}}}
 			}
 			r.begin()
 			r.note("deploy.md", "ours")
@@ -358,7 +366,7 @@ func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := memoryState{Texts: []memoryText{{Path: "a.md", Digest: "d1", File: file, Kept: true, Gone: gone}}}
-		if told := m.tell(&s); strings.Contains(told, "another run deleted the note") != gone {
+		if told := m.tell(&s, nil); strings.Contains(told, "another run deleted the note") != gone {
 			t.Errorf("of a note gone (%t) the agent was told %q", gone, told)
 		}
 	}
@@ -521,7 +529,7 @@ func TestALinkedMemoryDirectoryIsNotEmpty(t *testing.T) {
 
 // A NOTE A RUN PUT BEHIND A LINK IS NOT REMOVED, itself or with its directory: no save
 // says so, and one that sends the index says the note is there, so its line stays. One
-// removed for good beside them is.
+// removed beside them waits, its line kept: what it said may have moved behind the link.
 //
 // Mutations, each red: take what the look passes over for gone; leave it out of what
 // is there.
@@ -551,9 +559,9 @@ func TestANoteBehindALinkIsNotRemoved(t *testing.T) {
 	}
 	r.note("MEMORY.md", "")
 	r.batch()
-	if len(r.asked()) != 1 || !slices.Equal(paths(r.asked()[0]), []string{"gone.md", "MEMORY.md"}) ||
-		!r.asked()[0].Files[0].Removed || !slices.Equal(r.asked()[0].There, []string{"a.md", "team", "team/b.md"}) {
-		t.Errorf("the save was %+v; want gone.md removed, the index sent, and both linked notes there", r.asked())
+	if len(r.asked()) != 1 || !slices.Equal(paths(r.asked()[0]), []string{"MEMORY.md"}) ||
+		!slices.Equal(r.asked()[0].There, []string{"a.md", "gone.md", "team", "team/b.md"}) {
+		t.Errorf("the save was %+v; want the index alone, and every note said to be there", r.asked())
 	}
 }
 
@@ -774,4 +782,267 @@ func TestAMergeIsOverWithItsNote(t *testing.T) {
 		}
 		check(t, r, []int{1, 1, 1, 1}, 1)
 	})
+}
+
+// A PERSON'S DELETE IS SAID TO BE KNOWN ONLY BY A NOTE WRITTEN SINCE THE AGENT WAS TOLD, the
+// new note that stands there read and its file gone: the engine then takes the run's
+// text in that one's place. A note as it was, or written with the file still there, or
+// before the agent was told, says nothing of it.
+//
+// Mutations, each red: say it once told; say it of a note as it was; say it with the
+// file there; say the note's earlier text is over.
+func TestAPersonsDeleteIsKnownOnceTheNoteIsWrittenAgain(t *testing.T) {
+	for _, stored := range []string{"", "abcdef0123"} {
+		t.Run("stored "+stored, func(t *testing.T) {
+			r := newMemoryRig(t)
+			stands := memorySaved{Standing: []memoryStanding{{Path: "a.md", Wrote: "mine", Stored: stored,
+				Content: "another's new note", Deleted: 7}}}
+			r.answer = func(in memorySave) memorySaved {
+				if in.Deleted["a.md"] != 7 {
+					return stands
+				}
+				return memorySaved{}
+			}
+			r.begin()
+			r.note("a.md", "ours")
+			r.at = r.at.Add(time.Hour)
+			if told, err := r.m.fire(t.Context(), "PostToolBatch", false); err != nil || told != "" {
+				t.Fatalf("a sub-agent was told %q (%v)", told, err)
+			}
+			r.note("a.md", "ours, written on")
+			told := r.batch()
+			if !strings.Contains(told, "A person deleted your note `a.md`") ||
+				strings.Contains(told, "another's new note") != (stored != "") {
+				t.Fatalf("the agent was told %q", told)
+			}
+			silent := func(when string) {
+				t.Helper()
+				r.batch()
+				for _, in := range r.asked() {
+					if _, handed := in.Handed["a.md"]; handed || len(in.Deleted) != 0 || len(in.Past) != 0 {
+						t.Fatalf("%s a save says %+v", when, in)
+					}
+				}
+			}
+			silent("the note as it was,")
+			if stored != "" {
+				r.note("a.md", "another's new note")
+				silent("the text's file there,")
+				if err := os.Remove(r.state().Texts[0].File); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.note("a.md", "written again")
+			}
+			r.batch()
+			in := r.asked()[len(r.asked())-1]
+			if in.Deleted["a.md"] != 7 || in.Handed["a.md"] != (memoryHanded{Digest: stored, Merged: true}) || len(in.Past) != 0 {
+				t.Errorf("the note written by an agent that knows was sent as %+v", in)
+			}
+			if left := r.state().Texts; len(left) != 0 {
+				t.Errorf("a delete the agent knows of is still open: %+v", left)
+			}
+		})
+	}
+}
+
+// AN AGENT THAT ONLY REMOVED THE NEW TEXT'S FILE KNOWS OF THE DELETE AND WROTE NOTHING: its
+// note is as it was, so nothing is said of it, nor sent again.
+func TestARemovedFileAloneSaysNothingOfADelete(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = func(memorySave) memorySaved {
+		return memorySaved{Standing: []memoryStanding{{Path: "a.md", Wrote: "mine", Stored: "abcdef0123",
+			Content: "another's", Deleted: 7}}}
+	}
+	r.begin()
+	r.note("a.md", "ours")
+	r.batch()
+	if err := os.Remove(r.state().Texts[0].File); err != nil {
+		t.Fatal(err)
+	}
+	r.batch()
+	if len(r.asked()) != 1 {
+		t.Errorf("the note was sent again as %+v", r.asked()[1:])
+	}
+}
+
+// NO REMOVAL IS SAVED WHILE A CHANGED NOTE WAITS, since what it said may have moved into
+// that one; its line stays meanwhile. Nor is a kept text of a note that was gone called
+// merged, which may have gone into any note, whether the helper leaves one or the engine
+// does.
+//
+// Mutations, each red: remove beside a note too large; leave the removal out of what is
+// there; say the text is over; drop it with an answer that leaves a note.
+func TestARemovalWaitsForEveryChangedNote(t *testing.T) {
+	r := newMemoryRig(t)
+	file := filepath.Join(r.m.c.Merge, "1-gone.md")
+	r.file(file, "left behind")
+	open, _ := json.Marshal([]memoryText{{Path: "gone.md", Digest: "abcdef0123", File: file, Kept: true}})
+	r.file(filepath.Join(r.m.c.State, "open.json"), string(open))
+	r.note("a.md", "moves")
+	r.note("MEMORY.md", "- [A](a.md)\n")
+	r.begin()
+	r.batch()
+	if err := errors.Join(os.Remove(file), os.Remove(filepath.Join(r.dir, "a.md"))); err != nil {
+		t.Fatal(err)
+	}
+	r.note("other.md", "moves, left behind "+strings.Repeat("x", memoryFileBytes))
+	r.note("MEMORY.md", "- [Other](other.md)\n")
+	r.batch()
+	last := func() memorySave { return r.asked()[len(r.asked())-1] }
+	if in := last(); len(r.asked()) != 1 || !slices.Equal(paths(in), []string{"MEMORY.md"}) || len(in.Past) != 0 ||
+		!slices.Equal(in.There, []string{"a.md", "other.md"}) {
+		t.Fatalf("beside a note too large the saves were %+v; want the index alone, a.md said to be there", r.asked())
+	}
+	r.answer = func(memorySave) memorySaved { return memorySaved{Later: []string{"a.md", "other.md"}} }
+	r.note("other.md", "moves, left behind")
+	r.batch()
+	if in := last(); !slices.Equal(paths(in), []string{"other.md", "a.md", "MEMORY.md"}) || len(in.Past) != 1 {
+		t.Fatalf("once it is small the save was %+v; want the note, then the removal, then the index", in)
+	}
+	r.answer = nil
+	r.batch()
+	if in := last(); len(r.asked()) != 3 || !slices.Contains(paths(in), "a.md") || len(in.Past) != 1 {
+		t.Fatalf("after an answer that left the note the save was %+v; want it all again", in)
+	}
+	if r.batch(); len(r.asked()) != 3 || len(r.state().Texts) != 0 {
+		t.Errorf("saved, there was more to send: %+v, %+v", r.asked()[3:], r.state().Texts)
+	}
+}
+
+// THE INDEX GOES WITH EACH NOTE, changed or not, or a note the set lost with its line
+// comes back without it. A text of the index the agent has not merged is not said to be
+// handed with an index that did not change: the engine would put that one in its place.
+//
+// Mutations, each red: send a note alone; send the index beside a removal; hand the
+// index's text with the index as it was.
+func TestTheIndexGoesWithEachNote(t *testing.T) {
+	r := newMemoryRig(t)
+	r.note("a.md", "a")
+	r.note("b.md", "b")
+	r.note("MEMORY.md", "- [A](a.md)\n- [B](b.md)\n")
+	r.begin()
+	r.answer = func(memorySave) memorySaved {
+		return memorySaved{Standing: []memoryStanding{{Path: "MEMORY.md", Wrote: "mine", Stored: "abcdef0123",
+			Content: "- [C](c.md)\n", Lines: true}}}
+	}
+	r.note("a.md", "a, more")
+	r.batch()
+	r.note("a.md", "a, and more")
+	r.batch()
+	for i, in := range r.asked() {
+		if !slices.Equal(paths(in), []string{"a.md", "MEMORY.md"}) || len(in.Handed) != 0 {
+			t.Errorf("save %d was %+v; want the index with the note, and nothing handed", i, in)
+		}
+	}
+	if err := os.Remove(filepath.Join(r.dir, "b.md")); err != nil {
+		t.Fatal(err)
+	}
+	if r.batch(); !slices.Equal(paths(r.asked()[2]), []string{"b.md"}) {
+		t.Errorf("a removal was sent as %v; want it alone", paths(r.asked()[2]))
+	}
+	r.note("MEMORY.md", "- [A](a.md)\n- [D](d.md)\n")
+	if r.batch(); r.asked()[3].Handed["MEMORY.md"].Digest != "abcdef0123" {
+		t.Errorf("the changed index was sent as %+v; want the text it was handed", r.asked()[3])
+	}
+}
+
+// WHERE THE TEXT A NOTE WOULD REPLACE HAS NO ROOM ASIDE, THE AGENT IS TOLD WHY its note is
+// not saved, once.
+//
+// Mutations, each red: say nothing of it; say it at every save.
+func TestTheAgentIsToldThatATextHasNoRoomAside(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = func(in memorySave) memorySaved {
+		return memorySaved{Standing: []memoryStanding{{Path: "a.md", Wrote: "mine", Stored: "abcdef0123", Content: "theirs",
+			NoRoom: len(in.Handed) > 0}}}
+	}
+	r.begin()
+	said := 0
+	for i := range 4 {
+		r.note("a.md", strings.Repeat("ours ", i+1))
+		if strings.Contains(r.batch(), "there is no room to keep that aside") {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("the agent was told of the room %d times, want once", said)
+	}
+}
+
+// NOTHING IS REMOVED OR SAID TO BE MERGED WHILE A NOTE THE ENGINE KEEPS NOWHERE IS IN THE
+// BOX: what the one or the text said may have moved there. Once that note is saved, or
+// gone too, both go.
+//
+// Mutations, each red: count it as saved; hold the removal once it is saved; hold it
+// with the note gone; say the text is merged all the same.
+func TestARemovalWaitsForANoteKeptNowhere(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		r := newMemoryRig(t)
+		file := filepath.Join(r.m.c.Merge, "1-a.md")
+		r.file(file, "left behind")
+		open, _ := json.Marshal([]memoryText{{Path: "kept.md", Digest: "abcdef0123", File: file, Kept: true}})
+		r.file(filepath.Join(r.m.c.State, "open.json"), string(open))
+		r.note("a.md", "moves")
+		r.note("kept.md", "stands")
+		r.begin()
+		r.answer = func(in memorySave) memorySaved {
+			if slices.Contains(paths(in), "b.md") && in.Deleted["b.md"] == 0 && !in.Files[0].Removed {
+				return memorySaved{Standing: []memoryStanding{{Path: "b.md", Wrote: "mine", Deleted: 7, Unkept: true}}}
+			}
+			return memorySaved{}
+		}
+		r.note("b.md", "moves here")
+		r.batch()
+		if err := errors.Join(os.Remove(file), os.Remove(filepath.Join(r.dir, "a.md"))); err != nil {
+			t.Fatal(err)
+		}
+		if r.batch(); len(r.asked()) != 1 {
+			t.Fatalf("with its text kept nowhere the note was removed: %+v", r.asked()[1:])
+		}
+		want := [][]string{{"b.md"}, {"a.md"}}
+		if gone {
+			if err := os.Remove(filepath.Join(r.dir, "b.md")); err != nil {
+				t.Fatal(err)
+			}
+			want = [][]string{{"a.md", "b.md"}}
+		} else {
+			r.note("b.md", "asked for again")
+		}
+		for i, save := range want {
+			if r.batch(); len(r.asked()) != i+2 || !slices.Equal(paths(r.asked()[i+1]), save) {
+				t.Fatalf("with that note gone: %t the saves were %+v; want %v", gone, r.asked()[1:], want)
+			}
+			if says := len(r.asked()[i+1].Past) == 1; says != (i == len(want)-1) {
+				t.Errorf("with that note gone: %t save %d says the text is merged: %t", gone, i, says)
+			}
+		}
+		if gone {
+			continue
+		}
+		r.note("b.md", "and on")
+		if r.batch(); r.asked()[3].Deleted["b.md"] != 7 {
+			t.Errorf("a later save says of the delete %v; want it said again", r.asked()[3].Deleted)
+		}
+	}
+}
+
+// AN AGENT IS TOLD WHO TOOK THE LINE ITS INDEX LACKS: a person's delete of an entry is not
+// another run's edit.
+//
+// Mutations, each red: call each another run's; call each a person's.
+func TestTheAgentIsToldWhoChangedItsIndex(t *testing.T) {
+	for at, who := range map[int64]string{0: "Another run of yours changed your index `MEMORY.md`",
+		7: "A person deleted an entry of your index `MEMORY.md`"} {
+		r := newMemoryRig(t)
+		r.answer = func(memorySave) memorySaved {
+			return memorySaved{Standing: []memoryStanding{{Path: "MEMORY.md", Wrote: "mine", Stored: "abcdef0123",
+				Content: "- [C](c.md)\n", Lines: true, Deleted: at}}}
+		}
+		r.begin()
+		r.note("MEMORY.md", "- [A](a.md)\n")
+		if told := r.batch(); !strings.Contains(told, who) {
+			t.Errorf("with a person's delete at %d the agent was told %q; want %q", at, told, who)
+		}
+	}
 }

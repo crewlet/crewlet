@@ -46,9 +46,13 @@ type MemorySave struct {
 	Handed map[string]MemoryHanded `json:"handed,omitempty"`
 	Past   []MemoryText            `json:"past,omitempty"`
 
-	// There is each note the directory holds, changed or not, and each link in it, sent
-	// beside an index: a line it lacks of one of these is not taken for removed while
-	// the run works.
+	// Deleted is each person's delete the agent was told of and has written the note
+	// again since, by its file, as [MemoryStanding]'s Deleted named it.
+	Deleted map[string]int64 `json:"deleted,omitempty"`
+
+	// There is each note the directory holds, changed or not, each link in it, and each
+	// note removed whose removal waits, sent beside an index: a line it lacks of one of
+	// these is not taken for removed while the run works.
 	There []string `json:"there,omitempty"`
 }
 
@@ -76,7 +80,9 @@ type MemoryText struct {
 type MemorySaved struct {
 	Standing []MemoryStanding `json:"standing,omitempty"`
 
-	// Later is each file one save had no room for: the box sends it with its next.
+	// Later is each file one save had no room for, and each removal it held back: the
+	// box sends it with its next, and says of no text it was not handed in a note's
+	// place that it is over.
 	Later []string `json:"later,omitempty"`
 
 	// Declined says nothing was saved, nor will be by asking again at once: the run's
@@ -86,16 +92,22 @@ type MemorySaved struct {
 
 // MemoryStanding is a file the save changed that stands as stored: Stored is that
 // text's digest, empty for a file removed meanwhile, and Content the text, empty
-// where the answer has no room for it. ByPerson is that a person removed it. Lines is
-// that Content is the lines of an index the run's own lacks, empty for none.
+// where the answer has no room for it. Deleted is where in the log a person removed it,
+// 0 for none, Stored then being what another run has written there since; of an index,
+// where one last removed an entry of it. Unkept is that the run's text is kept nowhere, so
+// the box removes nothing, and says of no text that it is over, while it holds it. NoRoom is that the run's text was to replace
+// that one unmerged and there is no room to keep both. Lines is that Content is the
+// lines of an index the run's own lacks, empty for none.
 type MemoryStanding struct {
 	Path    string `json:"path" untrusted:"name"`
 	Wrote   string `json:"wrote"`
 	Stored  string `json:"stored,omitempty"`
 	Content string `json:"content,omitempty" untrusted:"fence"`
 
-	ByPerson bool `json:"by_person"`
-	Lines    bool `json:"lines"`
+	Deleted int64 `json:"deleted"`
+	Unkept  bool  `json:"unkept"`
+	NoRoom  bool  `json:"no_room"`
+	Lines   bool  `json:"lines"`
 }
 
 // MemoryHandler serves the memory route ([MemoryPattern]).

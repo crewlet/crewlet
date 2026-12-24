@@ -49,7 +49,7 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	if err = json.Unmarshal(raw, &rec); err != nil || rec.Unread {
 		return sandbox.MemoryTake{}, nil //nolint:nilerr // none, or one that does not read: nothing is known to be the seat's
 	}
-	take := sandbox.MemoryTake{Harness: r.harness.Name(), Launch: memoryLaunchDigest(raw)}
+	take := sandbox.MemoryTake{Harness: r.harness.Name(), Launch: memoryLaunchDigest(raw), SetAt: rec.SetAt}
 	row = row.recorded(rec)
 	places, _ := row.recordedPlaces(rec.Places, rec.Left)
 	if _, placed := places[dir]; !placed ||

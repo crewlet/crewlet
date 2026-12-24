@@ -77,8 +77,12 @@ type MemorySave struct {
 	Handed map[string]MemoryHanded
 	Past   []MemoryText
 
-	// There is each note the memory holds, changed or not, beside an index, and each
-	// link there, behind which notes may lie.
+	// Deleted is each person's delete the agent was told of and has written the file
+	// again since, by path ([MemoryStanding]'s).
+	Deleted map[string]int64
+
+	// There is each note the memory holds, changed or not, beside an index, each link
+	// there, behind which notes may lie, and each whose removal waits.
 	There []string
 }
 
@@ -97,6 +101,9 @@ type MemoryJob struct {
 	Handed map[string]MemoryHanded
 	Past   []MemoryText
 
+	// Deleted is [MemorySave]'s.
+	Deleted map[string]int64
+
 	// Shown is each text an earlier run left that the job was shown and did not
 	// merge: a final take's.
 	Shown []MemoryText
@@ -104,17 +111,18 @@ type MemoryJob struct {
 
 // MemoryStanding is a file a save changed that stands as stored: Wrote the digest of
 // what the job wrote, Stored that of what is stored ("" for a file removed
-// meanwhile) and Content its text, empty where the answer has no room for it. ByPerson
-// is that a person removed it, so what the job wrote is kept nowhere. Lines is that
-// Content is the lines of a stored index the job's own lacks, "" for none.
+// meanwhile) and Content its text, empty where the answer has no room for it. Deleted,
+// NoRoom and Lines are internal/executordomain's HarnessStanding's.
 type MemoryStanding struct {
 	Path    string
 	Wrote   string
 	Stored  string
 	Content string `untrusted:"fence"`
 
-	ByPerson bool
-	Lines    bool
+	Deleted int64
+	Unkept  bool // what the run wrote there is kept nowhere
+	NoRoom  bool
+	Lines   bool
 }
 
 // MemorySaved is what came of a save: what stands in its place, and each file that
@@ -267,7 +275,8 @@ func (c *Coordinator) saveMemory(ctx context.Context, turnID, launch string, sav
 		return MemorySaved{}, nil
 	}
 	capture := due.capture(take, "")
-	capture.Job = &MemoryJob{Running: true, ID: uuid.NewString(), Handed: save.Handed, Past: save.Past}
+	capture.Job = &MemoryJob{Running: true, ID: uuid.NewString(), Handed: save.Handed, Deleted: save.Deleted,
+		Past: save.Past}
 	saved, err := c.memory.SaveMemory(ctx, capture)
 	if err != nil {
 		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)

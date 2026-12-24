@@ -97,6 +97,7 @@
   - `internal/executordomain.TestASaveKeepsTheLineOfANoteThatStands`
   - `internal/executordomain.TestATextRefusedOnceIsLeftBesideTheSetOnce`
   - `internal/executordomain.TestWhoDeletedANoteDecidesWhatBecomesOfARunsText`
+  - `internal/executordomain.TestADeletedNoteComesBackByNoJobThatDidNotKnow`
   - `internal/executordomain.TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored`
   - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
   - `internal/executordomain.TestATakesOperationIsWhatNamesIt`
@@ -661,12 +662,21 @@ next runs are handed, a few at most, and then a person's page alone.
 **Who deleted a note decides what becomes of a run's text of it.** A person's
 delete stands: the text is kept nowhere, or the next run would be handed what
 they deleted. Another run often deletes a note whose text it moved, so there the
-text is kept and handed over with the deletion said. The log knows which it was,
-and the row keeps it. Where the row aged out it counts as a run's: a text too
-many costs less than one lost.
+text is kept and handed over with the deletion said. The set keeps each person's
+delete by its position in the log, past another run's writing the file again and
+up to the removals' horizon. A job launched before that position is held back at
+the path until its agent, told of that very delete, writes there again; judged by
+what is stored there alone, a stale copy would come back as soon as anybody wrote
+a new note. A harness that saves nothing as it works cannot be told, so its take
+is held back only where its run had the note. Past the horizon a delete counts as
+a run's: a text too many costs less than one lost.
 
 **A text is refused once.** The job's copy keeps which, so a person's delete of
 it from beside the set is not undone by the job's next save.
+
+**Nothing goes before what may hold it.** A removal, the index, and the word that
+a text is merged wait for every changed note, since an agent moves text between
+notes and the log would else have it in none.
 
 **A line an index lost while its run works, or as it was cut off, stays while
 its note does**: a rewrite half done reads as a removal. The job's copy goes on

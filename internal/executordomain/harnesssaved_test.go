@@ -343,12 +343,12 @@ func TestATextRefusedOnceIsLeftBesideTheSetOnce(t *testing.T) {
 // WHO DELETED A NOTE DECIDES WHAT BECOMES OF A RUN'S TEXT OF IT: a person's delete
 // stands, so the text is kept nowhere and the job is told a person did it; another run
 // may only have moved what the note said, so the text is kept for the next run. A
-// person's delete of a note a run had deleted already is the person's, and the note
-// written again ends it.
+// person's delete of a note a run had deleted already is the person's, and one the job
+// was launched before stays so for it, though the note was written again since.
 //
 // Mutations, each red: keep a text a person's delete stands against; drop one another
-// run's stands against; let the first delete decide; keep a person's delete past the
-// file written again.
+// run's stands against; let the first delete decide; forget a person's delete once the
+// file is written again; ask no job when it was launched.
 func TestWhoDeletedANoteDecidesWhatBecomesOfARunsText(t *testing.T) {
 	t.Parallel()
 	const path = "memory/a.md"
@@ -357,31 +357,43 @@ func TestWhoDeletedANoteDecidesWhatBecomesOfARunsText(t *testing.T) {
 	}
 	person := func(t *testing.T, w *executordomain.Writer) { deletes(t, w, path) }
 	gone, theirs := memory(path, some("given"), nil), memory(path, some("never given"), some("another's"))
+	again, gone2 := memory(path, nil, some("given")), memory(path, some("given"), nil)
 	for name, tc := range map[string]struct {
 		deletes  []func(*testing.T, *executordomain.Writer)
+		launched int // after how many of them
 		byPerson bool
 		keeps    []string
 	}{
 		"another run":                       {deletes: []func(*testing.T, *executordomain.Writer){run(gone)}, keeps: []string{"ours"}},
 		"a person":                          {deletes: []func(*testing.T, *executordomain.Writer){person}, byPerson: true},
 		"another run, then a person":        {deletes: []func(*testing.T, *executordomain.Writer){run(gone), run(theirs), person}, byPerson: true},
-		"a person, written again, then run": {deletes: []func(*testing.T, *executordomain.Writer){person, run(memory(path, nil, some("again"))), run(memory(path, some("again"), nil))}, keeps: []string{"ours"}},
+		"a person, written again, then run": {deletes: []func(*testing.T, *executordomain.Writer){person, run(again), run(gone2)}, byPerson: true},
+		"launched after a person, then run": {deletes: []func(*testing.T, *executordomain.Writer){person, run(again), run(gone2)}, launched: 2, keeps: []string{"ours"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n := newWriteNode(t, openExecutorLog(t), "node-a")
 			objects, _ := sessionStore(t, "k1")
 			w := harnessWriter(t, n, objects)
+			turn := newTurnID()
 			applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
-			for _, d := range tc.deletes {
+			var launched int64
+			for i, d := range tc.deletes {
+				if i == tc.launched {
+					launched = readAt(t, n)
+				}
 				d(t, w)
 			}
-			turn := newTurnID()
-			res := applyTurn(t, w, savedBy("l1", turn, true, memory(path, some("given"), some("ours"))))
-			if len(res.Standing) != 1 || res.Standing[0].Stored != "" || res.Standing[0].ByPerson != tc.byPerson {
+			save := func(running bool) executordomain.HarnessResult {
+				turn := savedBy("l1", turn, running, memory(path, some("given"), some("ours")))
+				turn.SetAt = launched
+				return applyTurn(t, w, turn)
+			}
+			res := save(true)
+			if len(res.Standing) != 1 || res.Standing[0].Stored != "" || (res.Standing[0].Deleted != 0) != tc.byPerson {
 				t.Errorf("the save answered %+v; want the note gone, by a person: %t", res.Standing, tc.byPerson)
 			}
-			applyTurn(t, w, savedBy("l1", turn, false, memory(path, some("given"), some("ours"))))
+			save(false)
 			if got := unmergedTexts(t, n)[path]; !slices.Equal(got, tc.keeps) {
 				t.Errorf("the set keeps %q; want %q", got, tc.keeps)
 			}
@@ -389,37 +401,6 @@ func TestWhoDeletedANoteDecidesWhatBecomesOfARunsText(t *testing.T) {
 				t.Error("the deleted note is back")
 			}
 		})
-	}
-}
-
-// A NEW NOTE A PERSON DELETED COMES BACK BY NO SAVE OF THE SAME TEXT: two runs made one
-// at the same path, a person deletes the one that stands, and the other run's text,
-// refused before, does not land in its place as if it were new. Written again by an
-// agent told of the delete, it does.
-//
-// Mutations, each red: let a refused text land where nothing stands; refuse what a told
-// agent wrote again.
-func TestARefusedNewNoteDoesNotLandOnceAPersonDeletedTheOther(t *testing.T) {
-	t.Parallel()
-	n := newWriteNode(t, openExecutorLog(t), "node-a")
-	objects, _ := sessionStore(t, "k1")
-	w := harnessWriter(t, n, objects)
-	const path = "memory/a.md"
-	turn := newTurnID()
-	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("theirs"))))
-	ours := savedBy("l1", turn, true, memory(path, nil, some("ours")))
-	applyTurn(t, w, ours)
-	deletes(t, w, path)
-	res := applyTurn(t, w, ours)
-	if f, held := fileIn(harnessSet(t, n), path); held || len(unmergedOf(t, n)) != 0 ||
-		len(res.Standing) != 1 || !res.Standing[0].ByPerson {
-		t.Errorf("saved again the text is %+v, beside it %+v, answered %+v; want it nowhere, and the job told", f,
-			unmergedOf(t, n), res.Standing)
-	}
-	ours.Job.Handed = map[string]executordomain.HandedText{path: {Merged: true}}
-	applyTurn(t, w, ours)
-	if f, _ := fileIn(harnessSet(t, n), path); f.Content != "ours" {
-		t.Errorf("the note a told agent wrote again is %+v; want it kept", f)
 	}
 }
 
@@ -536,10 +517,11 @@ func TestAnIndexIsAnsweredByTheLinesItLacks(t *testing.T) {
 
 // A TEXT STAYS BESIDE THE SET UNTIL THE NOTE THAT HOLDS IT IS IN IT: a job that merged it
 // into a note its capture left out, by name or past what it names, has it in its box
-// alone, and one that merged it into the note as stored is done with it.
+// alone; into which it did nobody knows, so any holds it. One that merged it into the
+// note as stored is done with it.
 //
 // Mutations, each red: take every merged text for landed; pass over the files counted
-// without a name.
+// without a name; ask of the note at its path alone.
 func TestAMergedTextStaysUntilItsNoteIsKept(t *testing.T) {
 	t.Parallel()
 	const path = "memory/a.md"
@@ -551,10 +533,10 @@ func TestAMergedTextStaysUntilItsNoteIsKept(t *testing.T) {
 		"left out by name": {left: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: path,
 			Why: executorkeep.LeftTooLarge}}}, stays: true},
 		"left out unnamed":    {left: executorkeep.LeftOuts{More: 1}, stays: true},
-		"another left out":    {left: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "memory/b.md", Why: executorkeep.LeftTooLarge}}}},
+		"another left out":    {left: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "memory/b.md", Why: executorkeep.LeftTooLarge}}}, stays: true},
+		"another as given":    {left: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "memory/b.md", Why: executorkeep.LeftNeverCarried}}}},
 		"the note is as kept": {},
-		"the note is written": {left: executorkeep.LeftOuts{More: 1},
-			files: []executorkeep.FileChange{memory(path, some("theirs"), some("both"))}},
+		"the note is written": {files: []executorkeep.FileChange{memory(path, some("theirs"), some("both"))}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -762,4 +744,92 @@ func TestAReplacedDraftIsNotTheOneMerged(t *testing.T) {
 		applyTurn(t, w, end)
 		keeps(t, n, "draft 2")
 	})
+}
+
+// A TEXT THE JOB SAYS ITS NOTE HOLDS IS NOT KEPT AS ONE IT REPLACED UNMERGED, though it is
+// both: its own first text, which another run then wrote the note as. A record that drops
+// and keeps one text is none.
+//
+// Mutation, red: keep every replaced text the agent did not say it merged.
+func TestAReplacedTextTheNoteHoldsIsNotKept(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	theirs, turn := newTurnID(), newTurnID()
+	applyTurn(t, w, savedBy("l2", theirs, true, memory(path, nil, some("theirs"))))
+	applyTurn(t, w, savedBy("l1", turn, true, memory(path, nil, some("ours"))))
+	merged := savedBy("l2", theirs, true, memory(path, nil, some("ours")))
+	applyTurn(t, w, merged)
+	first := executorkeep.FileDigest("ours")
+	next := savedBy("l1", turn, true, memory(path, nil, some("ours, more")))
+	next.Job.Handed = map[string]executordomain.HandedText{path: {Digest: first}}
+	next.Job.Past = []executordomain.HarnessUnmergedText{{Path: path, Digest: first}}
+	applyTurn(t, w, next)
+	if f, _ := fileIn(harnessSet(t, n), path); f.Content != "ours, more" || len(unmergedOf(t, n)) != 0 {
+		t.Errorf("the note holds %q, beside it %+v; want the job's text alone", f.Content, unmergedOf(t, n))
+	}
+}
+
+// A JOB THAT REMOVES ITS NOTE OF A NAME, never stored for another's stood there, takes no
+// line of the index with it, as it works or as it ends: the line is the other note's.
+//
+// Mutations, each red: take the line of every note the job removed; ask only as it works.
+func TestANoteNeverStoredTakesNoLineWithIt(t *testing.T) {
+	t.Parallel()
+	const line, path, at = "- [A](a.md)\n", "memory/a.md", "memory/MEMORY.md"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	index := func(base, says string) executorkeep.FileChange {
+		return change(at, executorkeep.ClaudeMemoryIndex, some(base), some(says))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), change(at, executorkeep.ClaudeMemoryIndex, nil, some("# Notes\n"))))
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("theirs")), index("# Notes\n", "# Notes\n"+line)))
+	turn := newTurnID()
+	applyTurn(t, w, savedBy("l1", turn, true, memory(path, nil, some("ours")), index("# Notes\n", "# Notes\n"+line)))
+	for _, running := range []bool{true, false} {
+		applyTurn(t, w, savedBy("l1", turn, running, memory(path, nil, nil), index("# Notes\n"+line, "# Notes\n")))
+		set := harnessSet(t, n)
+		if f, _ := fileIn(set, at); !strings.Contains(f.Content, line) {
+			t.Errorf("with the job at work: %t the index says %q; want the line of the note that stands", running, f.Content)
+		}
+		if f, _ := fileIn(set, path); f.Content != "theirs" {
+			t.Errorf("the note holds %q; want the other's", f.Content)
+		}
+	}
+}
+
+// AN INDEX THAT COMES TO SAY WHAT THE SET'S SAID AT A SAVE IS STILL A CHANGE, where that
+// save kept a line the job's own lacked: the set's has lost a line since, with the note
+// whose removal waited then and that the job writes again.
+//
+// Mutation, red: take the set's index for the job's own copy.
+func TestAnIndexIsNotTakenForTheOneItsSaveMet(t *testing.T) {
+	t.Parallel()
+	const a, c, at = "- [A](a.md)\n", "- [C](c.md)\n", "memory/MEMORY.md"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w, turn := harnessWriter(t, n, objects), newTurnID()
+	index := func(says string) executorkeep.FileChange {
+		return change(at, executorkeep.ClaudeMemoryIndex, some(a+c), some(says))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("a")), memory("memory/c.md", nil, some("c")),
+		change(at, executorkeep.ClaudeMemoryIndex, nil, some(a+c))))
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/x.md", nil, some("theirs"))))
+	removes := memory("memory/a.md", some("a"), nil)
+	if res := applyTurn(t, w, savedBy("l1", turn, true, memory("memory/x.md", nil, some("ours")), removes,
+		index("\n"))); len(res.LeftOut.Files) != 2 {
+		t.Fatalf("the save left out %+v; want the note another's stands at, and the removal", res.LeftOut)
+	}
+	stored, _ := fileIn(harnessSet(t, n), at)
+	met := stored.Content
+	applyTurn(t, w, savedBy("l1", turn, true, removes, index("\n")))
+	applyTurn(t, w, savedBy("l1", turn, true, memory("memory/a.md", some("a"), some("again")), index(met)))
+	set := harnessSet(t, n)
+	_, there := fileIn(set, "memory/a.md")
+	if f, _ := fileIn(set, at); !there || !strings.Contains(f.Content, a) {
+		t.Errorf("with the note there: %t the index says %q; want both", there, f.Content)
+	}
 }

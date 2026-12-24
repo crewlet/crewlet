@@ -36,7 +36,7 @@ func TestTheExecutorStatementsArePlanned(t *testing.T) {
 		"executor_session_media", "executor_session_summaries",
 		"executor_box_archives", "executor_harness_files", "executor_harness_entries",
 		"executor_harness_turns", "executor_harness_left_out",
-		"executor_harness_removals", "executor_plan_resets",
+		"executor_harness_removals", "executor_harness_deletes", "executor_plan_resets",
 		"executor_followups"}
 
 	used := map[string]bool{}
@@ -322,7 +322,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"when a turn was as of":           seek(harnessTurnsKey, harnessTurnAsOfStatement, seat, "claude-code", turn),
 		"a harness set's version":         seek(harnessFilesKey, harnessSetVersionStatement, seat, "claude-code"),
 		"when a set's files went":         seek(harnessRemovalsKey, harnessRemovalsStatement, seat, "claude-code"),
-		"what a person deleted of a set":  seek(harnessRemovalsKey, harnessRefusedStatement, seat, "claude-code"),
+		"what a person deleted of a set":  seek(harnessDeletesKey, harnessDeletesStatement, seat, "claude-code"),
 		"when a harness file went":        seek(harnessRemovalsKey, harnessRemovalStatement, seat, "claude-code", "a.md"),
 		"a removed file's instant gone":   seek(harnessRemovalsKey, dropHarnessRemovalStatement, seat, "claude-code", "a.md"),
 		"a harness set's left-out files":  inOrder(harnessLeftIdx, harnessLeftOutsStatement, seat, "claude-code"),
@@ -335,8 +335,10 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a seat's next harness unmerged":  inOrder(harnessUnmergedKey, harnessNextUnmergedStatement, seat, ""),
 		"an unmerged text shown": seek(harnessUnmergedKey, showHarnessUnmergedStatement, 1, seat, "claude-code", "a.md",
 			"d1", 1),
-		"what a job saved":           inOrder(harnessSavedKey, harnessSavedStatement, seat, "claude-code", "l1"),
-		"a job's saved copies ended": seek(harnessSavedKey, endHarnessSavedStatement, seat, "claude-code", "l1", int64(9)),
+		"what a job saved":             inOrder(harnessSavedKey, harnessSavedStatement, seat, "claude-code", "l1"),
+		"when a person's deletes were": seek(harnessDeletesKey, harnessDeletesAtStatement, seat, "claude-code"),
+		"a person's delete forgotten":  seek(harnessDeletesKey, dropHarnessDeleteStatement, seat, "claude-code", "a.md"),
+		"a job's saved copies ended":   seek(harnessSavedKey, endHarnessSavedStatement, seat, "claude-code", "l1", int64(9)),
 		"a refused text unkept": seek(harnessSavedKey, unkeptHarnessSavedStatement, 1, seat, "claude-code", "a.md",
 			"d1", int64(9)),
 		"a dead job's copies forgotten": seek(harnessSavedKey, forgetHarnessSavedStatement, seat, "claude-code", int64(9)),
@@ -437,6 +439,7 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's harness removals":    {seatHarnessRemovalsStatement, []any{"ana"}},
 		"a removed seat's unmerged texts":      {seatHarnessUnmergedStatement, []any{"ana"}},
 		"a removed seat's saved copies":        {seatHarnessSavedStatement, []any{"ana"}},
+		"a removed seat's person deletes":      {seatHarnessDeletesStatement, []any{"ana"}},
 		// A set's few, thirty-two at most.
 		"whether an unmerged text names a turn": {harnessUnmergedTurnStatement, []any{"ana", "claude-code", "turn"}},
 		"a removed seat's box archives":         {seatArchivesStatement, []any{"ana"}},

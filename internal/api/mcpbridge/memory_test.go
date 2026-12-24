@@ -42,7 +42,7 @@ func TestABoxSavesItsNotes(t *testing.T) {
 	t.Parallel()
 	var got mcpbridge.MemorySave
 	want := mcpbridge.MemorySaved{Standing: []mcpbridge.MemoryStanding{{Path: "a.md", Wrote: "w", Stored: "s",
-		Content: "theirs"}}, Later: []string{"b.md"}}
+		Content: "theirs", Deleted: 7, Unkept: true, NoRoom: true, Lines: true}}, Later: []string{"b.md"}}
 	endpoint := openHold(t, func(s *mcpbridge.Session) {
 		s.Memory = func(_ context.Context, in mcpbridge.MemorySave) (mcpbridge.MemorySaved, error) {
 			got = in
@@ -51,7 +51,7 @@ func TestABoxSavesItsNotes(t *testing.T) {
 	})
 	sent := mcpbridge.MemorySave{Files: []mcpbridge.MemoryFile{{Path: "a.md", Content: "ours", Executable: true},
 		{Path: "b.md", Removed: true}}, Handed: map[string]mcpbridge.MemoryHanded{"a.md": {Digest: "s", Merged: true}},
-		Past: []mcpbridge.MemoryText{{Path: "a.md", Digest: "w"}}, There: []string{"a.md"}}
+		Deleted: map[string]int64{"a.md": 7}, Past: []mcpbridge.MemoryText{{Path: "a.md", Digest: "w"}}, There: []string{"a.md"}}
 	raw, err := json.Marshal(sent)
 	if err != nil {
 		t.Fatal(err)

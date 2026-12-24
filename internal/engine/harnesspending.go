@@ -146,6 +146,10 @@ type pendingBody struct {
 	// did not read it would keep the capture's files without their stores.
 	Together []executorkeep.Together `json:"together,omitempty"`
 
+	// SetAt is the log position the job's launch read the set as of. Under no version of
+	// its own either: without it, each delete by a person reads as one the job did not know of.
+	SetAt int64 `json:"set_at,omitempty"`
+
 	// Job is the word of a job that saved while it ran on the texts beside the set.
 	// UNDER NO VERSION OF ITS OWN: a build that does not read it applies the same
 	// files, and leaves the job's saved copies to age out.
@@ -156,6 +160,8 @@ type pendingBody struct {
 type pendingJob struct {
 	Cut    bool                            `json:"cut,omitempty"`
 	Handed map[string]sandbox.MemoryHanded `json:"handed,omitempty"`
+
+	Deleted map[string]int64 `json:"deleted,omitempty"`
 
 	Past  []executordomain.HarnessUnmergedText `json:"past,omitempty"`
 	Shown []executordomain.HarnessUnmergedText `json:"shown,omitempty"`
@@ -182,10 +188,10 @@ func sealPending(cipher secrets.Cipher, id coord.HarnessPendingID, c sandbox.Mem
 		return coord.HarnessPending{}, secrets.ErrNoKeyring
 	}
 	body := pendingBody{Provenance: c.Provenance, MintedAt: c.MintedAt, LeftOut: c.LeftOut, Beside: c.Beside,
-		Together: c.Together, Changes: make([]pendingChange, 0, len(c.Changes))}
+		Together: c.Together, SetAt: c.SetAt, Changes: make([]pendingChange, 0, len(c.Changes))}
 	if c.Job != nil {
-		body.Job = &pendingJob{Cut: c.Job.Cut, Handed: c.Job.Handed, Past: unmergedTexts(c.Job.Past),
-			Shown: unmergedTexts(c.Job.Shown)}
+		body.Job = &pendingJob{Cut: c.Job.Cut, Handed: c.Job.Handed, Deleted: c.Job.Deleted,
+			Past: unmergedTexts(c.Job.Past), Shown: unmergedTexts(c.Job.Shown)}
 	}
 	head := coord.HarnessPendingHead{ID: id, V: coord.HarnessPendingVersion, Turn: c.Provenance.Turn,
 		Launch: c.Launch, Changes: len(c.Changes)}
@@ -236,10 +242,11 @@ func openPending(cipher secrets.Cipher, p coord.HarnessPending) (sandbox.MemoryC
 		return sandbox.MemoryCapture{}, fmt.Errorf("%w: %w", errPendingUnreadable, err)
 	}
 	c := sandbox.MemoryCapture{Handle: p.ID.Handle, Harness: p.ID.Harness, Provenance: body.Provenance,
-		LeftOut: body.LeftOut, Beside: body.Beside, Together: body.Together, Launch: p.Launch, State: executorkeep.TakeFinal,
-		MintedAt: body.MintedAt, Changes: make([]executorkeep.FileChange, 0, len(body.Changes))}
+		LeftOut: body.LeftOut, Beside: body.Beside, Together: body.Together, SetAt: body.SetAt, Launch: p.Launch,
+		State: executorkeep.TakeFinal, MintedAt: body.MintedAt, Changes: make([]executorkeep.FileChange, 0, len(body.Changes))}
 	if j := body.Job; j != nil {
-		c.Job = &sandbox.MemoryJob{Cut: j.Cut, Handed: j.Handed, Past: memoryTexts(j.Past), Shown: memoryTexts(j.Shown)}
+		c.Job = &sandbox.MemoryJob{Cut: j.Cut, Handed: j.Handed, Deleted: j.Deleted, Past: memoryTexts(j.Past),
+			Shown: memoryTexts(j.Shown)}
 	}
 	for _, change := range body.Changes {
 		f := change.File

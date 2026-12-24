@@ -1,0 +1,528 @@
+package executordomain_test
+
+import (
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// readAt is the packed position a launch reading ana's set now reads it as of.
+func readAt(t *testing.T, n *writeNode) int64 {
+	t.Helper()
+	n.drain()
+	read, err := n.reader().HarnessSet(t.Context(), "ana", "claude-code", stale)
+	if err != nil {
+		t.Fatalf("read the set: %v", err)
+	}
+	return read.Position.Packed()
+}
+
+// WHAT A PERSON DELETED COMES BACK BY NO JOB THAT DID NOT KNOW OF THE DELETE, however it
+// came by the text and whatever another run has written at the path since: its change
+// is held back and kept nowhere, and the job is answered both the delete and what
+// stands there now. Told, it writes there as anyone does; so does one launched after
+// the delete, and one of a harness that cannot be told, where it never had the note.
+//
+// Mutations, each red: forget the delete with the file written again; hold no job that
+// was refused, or saved the text itself; take a job's own
+// removal for knowing; hold one launched after, or one that cannot be told whatever it
+// had; keep the held text beside the set.
+func TestADeletedNoteComesBackByNoJobThatDidNotKnow(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	big := strings.Repeat("o", executordomain.HarnessInlineMaxBytes+1)
+	for name, tc := range map[string]struct {
+		given   *string // what the set held at the launch
+		first   string  // what the job saved before the delete
+		stood   bool    // another run's stood in its place
+		removed bool    // the job removed the note first
+		removes bool    // it removes its own once a person did, untold
+		theirs  bool    // another run wrote the one that is deleted
+		after   bool    // launched after the delete
+		running bool
+		untold  bool // of a harness that saves nothing as it works
+		lands   bool
+	}{
+		"given at the launch":            {given: some("given"), running: true},
+		"given, at its end":              {given: some("given")},
+		"saved by the job":               {first: "ours", running: true},
+		"refused, then merged":           {first: "ours", stood: true, running: true},
+		"refused, then merged, its end":  {first: "ours", stood: true},
+		"refused without room":           {first: big, stood: true, running: true},
+		"launched after the delete":      {given: some("given"), after: true, running: true, lands: true},
+		"its own, another's deleted":     {theirs: true, running: true},
+		"its own, at its end":            {theirs: true},
+		"removed since, then written":    {given: some("given"), removes: true, running: true},
+		"untold, given at the launch":    {given: some("given"), untold: true},
+		"untold, its own":                {theirs: true, untold: true, lands: true},
+		"removed by the job, then again": {given: some("given"), removed: true, theirs: true, running: true},
+	} {
+		for _, again := range []bool{false, true} {
+			if tc.lands && again {
+				continue // another's note stands in its place, as any other's does
+			}
+			t.Run(fmt.Sprintf("%s, written again %t", name, again), func(t *testing.T) {
+				t.Parallel()
+				n := newWriteNode(t, openExecutorLog(t), "node-a")
+				objects, _ := sessionStore(t, "k1")
+				w := harnessWriter(t, n, objects)
+				turn := newTurnID()
+				if tc.given != nil {
+					applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, tc.given)))
+				}
+				launched := readAt(t, n)
+				save := func(running bool, says string) executordomain.HarnessTurn {
+					ht := savedBy("l1", turn, running, memory(path, tc.given, &says))
+					ht.SetAt = launched
+					if tc.untold {
+						ht.Job = nil
+					}
+					return ht
+				}
+				remove := func() {
+					gone := savedBy("l1", turn, true, memory(path, tc.given, nil))
+					gone.SetAt = launched
+					applyTurn(t, w, gone)
+				}
+				if tc.removed {
+					remove()
+				}
+				if tc.stood || tc.theirs {
+					applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("theirs"))))
+				}
+				if tc.first != "" {
+					applyTurn(t, w, save(true, tc.first))
+				}
+				deletes(t, w, path)
+				if tc.removes {
+					remove()
+				}
+				if tc.after {
+					launched = readAt(t, n)
+					tc.given = nil
+				}
+				if again {
+					applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("a new note"))))
+				}
+				next := save(tc.running, "ours, with the deleted text")
+				res := applyTurn(t, w, next)
+				f, _ := fileIn(harnessSet(t, n), path)
+				want := ""
+				if again {
+					want = "a new note"
+				}
+				if tc.lands {
+					want = "ours, with the deleted text"
+				}
+				if f.Content != want || len(unmergedOf(t, n)) != 0 {
+					t.Fatalf("the note holds %q, beside it %+v; want %q alone", f.Content, unmergedOf(t, n), want)
+				}
+				if tc.lands {
+					return
+				}
+				if !names(res, path) {
+					t.Errorf("the job is told %+v was left out; want the note", res.LeftOut)
+				}
+				if !tc.running {
+					return
+				}
+				if len(res.Standing) != 1 || res.Standing[0].Deleted == 0 || res.Standing[0].Content != want {
+					t.Fatalf("the save answered %+v; want the delete and what stands, %q", res.Standing, want)
+				}
+				if res = applyTurn(t, w, next); len(res.Standing) != 1 || res.Standing[0].Deleted == 0 {
+					t.Errorf("saved again untold it answered %+v; want it held still", res.Standing)
+				}
+				told := res.Standing[0]
+				next = save(true, "written by one who knows")
+				next.Job.Deleted = map[string]int64{path: told.Deleted}
+				next.Job.Handed = map[string]executordomain.HandedText{path: {Digest: told.Stored, Merged: true}}
+				applyTurn(t, w, next)
+				if f, _ = fileIn(harnessSet(t, n), path); f.Content != "written by one who knows" {
+					t.Errorf("the note a told job wrote is %+v; want it kept", f)
+				}
+				deletes(t, w, path)
+				next = save(true, "written on")
+				next.Job.Deleted = map[string]int64{path: told.Deleted}
+				next.Job.Handed = map[string]executordomain.HandedText{path: {Merged: true}}
+				if res = applyTurn(t, w, next); len(res.Standing) != 1 || res.Standing[0].Deleted <= told.Deleted {
+					t.Errorf("after a second delete the save answered %+v; want the later one", res.Standing)
+				}
+			})
+		}
+	}
+}
+
+// THE LAST TEXT OF A NOTE A PERSON DELETES IS THE NOTE'S DELETE, though a run deleted the
+// file before: a job told of the run's delete alone does not write the text back. While
+// the file, or another of its texts, is there, the note is not deleted.
+//
+// Mutations, each red: count no text's delete as the note's; count each.
+func TestTheLastTextDeletedIsTheNotesDelete(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	for name, tc := range map[string]struct {
+		more, stands, lands bool
+	}{
+		"the last": {}, "one of two": {more: true, lands: true}, "the file stands": {stands: true, lands: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			turn := newTurnID()
+			applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
+			launched := readAt(t, n)
+			stored := ""
+			if tc.stands {
+				applyTurn(t, w, turnOf(newTurnID(), memory(path, some("given"), some("theirs"))))
+				stored = executorkeep.FileDigest("theirs")
+			} else {
+				applyTurn(t, w, turnOf(newTurnID(), memory(path, some("given"), nil)))
+			}
+			save := func(says string) executordomain.HarnessTurn {
+				ht := savedBy("l1", turn, true, memory(path, some("given"), &says))
+				ht.SetAt = launched
+				return ht
+			}
+			applyTurn(t, w, save("ours"))
+			if tc.more {
+				applyTurn(t, w, turnOf(newTurnID(), memory(path, some("never given"), some("a third's"))))
+			}
+			if err := removeUnmerged(t, w, path, executorkeep.FileDigest("ours")); err != nil {
+				t.Fatal(err)
+			}
+			next := save("ours and more")
+			next.Job.Handed = map[string]executordomain.HandedText{path: {Digest: stored, Merged: true}}
+			res := applyTurn(t, w, next)
+			f, _ := fileIn(harnessSet(t, n), path)
+			if lands := f.Content == "ours and more"; lands != tc.lands {
+				t.Errorf("the job's note landed: %t, want %t", lands, tc.lands)
+			}
+			if !tc.lands && (len(res.Standing) != 1 || res.Standing[0].Deleted == 0) {
+				t.Errorf("the save answered %+v; want the person's delete", res.Standing)
+			}
+		})
+	}
+}
+
+// A PERSON'S DELETE IS KEPT WITHIN BOUNDS, the same on every node, and goes with the
+// seat: past the horizon no job launched before it still writes, and past the bound the
+// oldest goes.
+//
+// Mutations, each red: drop none past the horizon; drop none past the bound; leave a
+// removed seat's.
+func TestAPersonsDeletesAreKeptWithinBounds(t *testing.T) {
+	t.Parallel()
+	log := openExecutorLog(t)
+	n, other := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	kept := func(n *writeNode) []string {
+		t.Helper()
+		n.drain()
+		var out []string
+		if err := n.db.Read(t.Context(), func(tx *sql.Tx) error {
+			out = nil
+			rows, err := tx.QueryContext(t.Context(), `SELECT path || ' ' || file || ' ' || entry || ' ' || at
+				FROM executor_harness_deletes ORDER BY path`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var row string
+				if err = rows.Scan(&row); err != nil {
+					return err
+				}
+				out = append(out, row)
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	make := func(paths ...string) {
+		for _, path := range paths {
+			applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("a note"))))
+		}
+	}
+	make("memory/a.md", "memory/b.md", "memory/c.md")
+	deletes(t, w, "memory/a.md")
+	now := takenNow(t, n)
+	for _, node := range []*writeNode{n, other} {
+		node.drain()
+		alter(t, node, `UPDATE executor_harness_deletes SET at = ?`, store.EncodeTime(now.Add(-statelog.MintHorizon-time.Hour)))
+	}
+	deletes(t, w, "memory/b.md")
+	if got := kept(n); len(got) != 1 || !strings.HasPrefix(got[0], "memory/b.md ") {
+		t.Fatalf("past the horizon the set keeps %q; want b's alone", got)
+	}
+	for _, node := range []*writeNode{n, other} {
+		node.drain()
+		for i := range executorkeep.HarnessSetMaxRemovals - 1 {
+			alter(t, node, `INSERT INTO executor_harness_deletes (agent_handle, harness, path, file, entry, at)
+				VALUES ('ana', 'claude-code', ?, 1, 0, ?)`, fmt.Sprintf("later/%03d.md", i),
+				store.EncodeTime(now.Add(time.Hour)))
+		}
+	}
+	deletes(t, w, "memory/c.md")
+	got := kept(n)
+	if len(got) != executorkeep.HarnessSetMaxRemovals || slices.ContainsFunc(got, func(row string) bool {
+		return strings.HasPrefix(row, "memory/b.md ")
+	}) {
+		t.Errorf("past the bound the set keeps %d, b's among them; want the oldest gone", len(got))
+	}
+	if there := kept(other); !slices.Equal(there, got) {
+		t.Errorf("another node keeps %d deletes, this one %d; want the same", len(there), len(got))
+	}
+	if _, err := n.writer.DeleteSeat(t.Context(), engineCall(), "ana"); err != nil {
+		t.Fatal(err)
+	}
+	if got = kept(n); len(got) != 0 {
+		t.Errorf("a removed seat keeps %d deletes", len(got))
+	}
+}
+
+// AN INDEX SAVE SAYS A PERSON TOOK AN ENTRY OUT where one did since the job's copy, and
+// that another run changed it where none did.
+//
+// Mutation: say nothing of a person of an index that is there.
+func TestAnIndexSaveSaysAPersonTookAnEntry(t *testing.T) {
+	t.Parallel()
+	const index = "memory/MEMORY.md"
+	for _, person := range []bool{false, true} {
+		t.Run(fmt.Sprintf("person %t", person), func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			line := func(note, says string) string { return "- [" + note + "](" + note + ".md) — " + says + "\n" }
+			given, less := line("a", "one")+line("b", "one"), line("a", "one")
+			applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("a")), memory("memory/b.md", nil, some("b")),
+				change(index, executorkeep.ClaudeMemoryIndex, nil, &given)))
+			launched := readAt(t, n)
+			if person {
+				if _, err := w.RemoveHarnessEntry(t.Context(), personDelete(index, "b.md"), "ana", "claude-code", index,
+					"b.md"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				applyTurn(t, w, turnOf(newTurnID(), change(index, executorkeep.ClaudeMemoryIndex, &given, &less)))
+			}
+			mine := given + line("a", "again") // two lines of one note: the file is judged whole
+			ht := savedBy("l1", newTurnID(), true, change(index, executorkeep.ClaudeMemoryIndex, &given, &mine))
+			ht.SetAt = launched
+			res := applyTurn(t, w, ht)
+			if len(res.Standing) != 1 || (res.Standing[0].Deleted != 0) != person {
+				t.Errorf("the save answered %+v; want the index, a person's: %t", res.Standing, person)
+			}
+		})
+	}
+}
+
+// WHAT A TEXT WAS TO REPLACE STAYS WHERE IT HAS NO ROOM BESIDE THE SET, its agent not
+// having said it merged it: the job's own is still in its box, the other is in the set
+// alone. The job is told why its own is not saved.
+//
+// Mutations, each red: let the job's take its place; keep the job's own before it, by
+// the set's room or a record's; say nothing of the room.
+func TestAReplacedTextWithNoRoomStands(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	for name, tc := range map[string]struct {
+		theirs string
+		others int // notes of the same save another's text stands in the place of
+		lines  int // of the index saved beside it, each of which the record names
+		stands bool
+	}{
+		"room":                       {theirs: "theirs"},
+		"past what a record carries": {theirs: strings.Repeat("t", executordomain.HarnessInlineMaxBytes+1), stands: true},
+		"beside a long index":        {theirs: strings.Repeat("t", 95<<10), lines: 400, stands: true},
+		"beside the job's own":       {theirs: strings.Repeat("t", 60<<10), others: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			turn := newTurnID()
+			files := []executorkeep.FileChange{memory(path, nil, some("ours"))}
+			applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, &tc.theirs)))
+			for i := range tc.others {
+				other := fmt.Sprintf("memory/%d.md", i)
+				applyTurn(t, w, turnOf(newTurnID(), memory(other, nil, some("another's"))))
+				files = append(files, memory(other, nil, some(strings.Repeat(fmt.Sprint(i), 40<<10))))
+			}
+			if tc.lines > 0 {
+				var index strings.Builder
+				for i := range tc.lines {
+					fmt.Fprintf(&index, "- [Note %d](%[1]d.md)\n", i)
+				}
+				files = append(files, change("memory/MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, some(index.String())))
+			}
+			next := savedBy("l1", turn, true, files...)
+			next.Job.Handed = map[string]executordomain.HandedText{path: {Digest: executorkeep.FileDigest(tc.theirs)}}
+			res := applyTurn(t, w, next)
+			f, _ := fileIn(harnessSet(t, n), path)
+			at := slices.IndexFunc(res.Standing, func(s executordomain.HarnessStanding) bool { return s.Path == path })
+			if tc.stands {
+				if f.Digest != executorkeep.FileDigest(tc.theirs) || at < 0 || !res.Standing[at].NoRoom {
+					t.Errorf("the note holds %.20q and the save answered %+.80v; want the other's, and why", f.Content, res.Standing)
+				}
+				return
+			}
+			if f.Content != "ours" || at >= 0 || !slices.Contains(unmergedTexts(t, n)[path], tc.theirs) {
+				t.Errorf("the note holds %.20q, answered %t; want the job's, the other's kept beside it", f.Content, at >= 0)
+			}
+		})
+	}
+}
+
+// A NOTE WRITTEN AGAIN HAS ITS LINE AGAIN: the set lost both with another's delete, and
+// the job's index, as it saved it last, still names the note. So does one whose index
+// comes a save later. A line a person took out of the index since stays out.
+//
+// Mutations, each red: take the job's index for unchanged; ask only of notes in the same
+// save; let the line back over a person's delete of it.
+func TestANoteWrittenAgainHasItsLineAgain(t *testing.T) {
+	t.Parallel()
+	const path, index = "memory/a.md", "memory/MEMORY.md"
+	line := "- [a](a.md) — one\n"
+	for name, tc := range map[string]struct {
+		later, entry, want bool
+	}{
+		"in one save": {want: true}, "the index a save later": {later: true, want: true},
+		"its line deleted since": {later: true, entry: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			turn := newTurnID()
+			mine := change(index, executorkeep.ClaudeMemoryIndex, nil, &line)
+			applyTurn(t, w, savedBy("l1", turn, true, memory(path, nil, some("ours")), mine))
+			applyTurn(t, w, turnOf(newTurnID(), memory(path, some("ours"), nil),
+				change(index, executorkeep.ClaudeMemoryIndex, &line, nil)))
+			files := []executorkeep.FileChange{memory(path, nil, some("ours again"))}
+			if !tc.later {
+				files = append(files, mine)
+			}
+			next := savedBy("l1", turn, true, files...)
+			next.Job.Handed = map[string]executordomain.HandedText{path: {Merged: true}}
+			applyTurn(t, w, next)
+			if tc.entry {
+				applyTurn(t, w, turnOf(newTurnID(), change(index, executorkeep.ClaudeMemoryIndex, nil, &line)))
+				if _, err := w.RemoveHarnessEntry(t.Context(), personDelete(index, "a.md"), "ana", "claude-code", index,
+					"a.md"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.later {
+				applyTurn(t, w, savedBy("l1", turn, true, mine))
+			}
+			f, _ := fileIn(harnessSet(t, n), index)
+			if got := strings.Contains(f.Content, "(a.md)"); got != tc.want {
+				t.Errorf("the index holds %q; want the note's line: %t", f.Content, tc.want)
+			}
+		})
+	}
+}
+
+// A REMOVAL HELD IS THE JOB'S TO MAKE STILL: a save that could not keep one of its
+// changes keeps the notes it removed, and the next save, nothing in its way, takes them.
+//
+// Mutation: say the job's copy has the note gone.
+func TestAHeldRemovalIsMadeByTheNextSave(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("moves"))))
+	turn := newTurnID()
+	first := savedBy("l1", turn, true, memory("memory/a.md", some("moves"), nil))
+	first.LeftOut.Add("memory/b.md", executorkeep.LeftTooLarge)
+	if res := applyTurn(t, w, first); !slices.ContainsFunc(res.LeftOut.Files, func(f executorkeep.LeftOut) bool {
+		return f.Path == "memory/a.md" && f.Why == executorkeep.LeftRemovalHeld
+	}) {
+		t.Fatalf("the premise: the removal is held, %+v", res.LeftOut)
+	}
+	applyTurn(t, w, savedBy("l1", turn, true, memory("memory/a.md", some("moves"), nil)))
+	if _, held := fileIn(harnessSet(t, n), "memory/a.md"); held {
+		t.Error("the note the job removed stands after a save that held nothing")
+	}
+}
+
+// A TEXT THE JOB SAYS IT MERGED STAYS BESIDE THE SET while a note of the same capture is
+// kept nowhere: what it said may have moved into that one. It goes with the first save
+// that keeps every note.
+//
+// Mutation, red: have it go with the note at its own path.
+func TestAMergedTextStaysWhileANoteIsKeptNowhere(t *testing.T) {
+	t.Parallel()
+	const deleted, merged = "memory/a.md", "memory/b.md"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), memory(deleted, nil, some("given"))))
+	launched, turn := readAt(t, n), newTurnID()
+	applyTurn(t, w, turnOf(newTurnID(), memory(merged, nil, some("theirs"))))
+	save := func(files ...executorkeep.FileChange) executordomain.HarnessTurn {
+		ht := savedBy("l1", turn, true, files...)
+		ht.SetAt = launched
+		return ht
+	}
+	applyTurn(t, w, save(memory(merged, nil, some("moves"))))
+	deletes(t, w, deleted)
+	past := []executordomain.HarnessUnmergedText{{Path: merged, Digest: executorkeep.FileDigest("moves")}}
+	says := save(memory(deleted, some("given"), some("moves here")), memory(merged, nil, some("theirs, merged")))
+	says.Job.Handed = map[string]executordomain.HandedText{merged: {Digest: executorkeep.FileDigest("theirs"), Merged: true}}
+	says.Job.Past = past
+	res := applyTurn(t, w, says)
+	if f, _ := fileIn(harnessSet(t, n), merged); f.Content != "theirs, merged" || len(unmergedOf(t, n)) != 1 {
+		t.Fatalf("the note holds %q, beside it %+v; want the merge, and the text still kept", f.Content, unmergedOf(t, n))
+	}
+	knows := save(memory(deleted, some("given"), some("moves here, needed still")))
+	knows.Job.Deleted, knows.Job.Past = map[string]int64{deleted: res.Standing[0].Deleted}, past
+	knows.Job.Handed = map[string]executordomain.HandedText{deleted: {Merged: true}}
+	applyTurn(t, w, knows)
+	if len(unmergedOf(t, n)) != 0 {
+		t.Errorf("with every note kept the text is still beside the set: %+v", unmergedOf(t, n))
+	}
+}
+
+// A TEXT HELD BACK FOR A PERSON'S DELETE IS KEPT BESIDE THE SET ONCE ITS JOB KNOWS OF THE
+// DELETE and another's stands in its place: it was kept nowhere before.
+//
+// Mutation, red: write a saved copy as the text is held back, which says it was.
+func TestAHeldTextIsKeptOnceItsJobKnows(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
+	ht := savedBy("l1", newTurnID(), true, memory(path, some("given"), some("ours")))
+	ht.SetAt = readAt(t, n)
+	deletes(t, w, path)
+	res := applyTurn(t, w, ht)
+	if len(res.Standing) != 1 || len(unmergedOf(t, n)) != 0 {
+		t.Fatalf("the save answered %+v and keeps %+v; want the delete, and nothing kept", res.Standing, unmergedOf(t, n))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("a new note"))))
+	ht.Job.Deleted = map[string]int64{path: res.Standing[0].Deleted}
+	applyTurn(t, w, ht)
+	if kept := unmergedTexts(t, n)[path]; !slices.Equal(kept, []string{"ours"}) {
+		t.Errorf("beside the set is %q; want the job's own text", kept)
+	}
+}

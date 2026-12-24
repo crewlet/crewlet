@@ -405,8 +405,10 @@ func TestOnlyASkillsDirectoryNamesTheTextsBelowIt(t *testing.T) {
 	w := harnessWriter(t, n, objects)
 	const md, script = "skills/x/SKILL.md", "skills/x/scripts/run.sh"
 	lose := func() {
-		applyTurn(t, w, turnOf(newTurnID(), skillFile(md, some("never given"), some("lost")),
-			skillFile(script, some("never given"), some("lost")), memory("memory/a.md", some("never given"), some("lost"))))
+		lost := turnOf(newTurnID(), skillFile(md, some("never given"), some("lost")),
+			skillFile(script, some("never given"), some("lost")), memory("memory/a.md", some("never given"), some("lost")))
+		lost.SetAt = readAt(t, n)
+		applyTurn(t, w, lost)
 		if got := unmergedTexts(t, n); len(got) != 3 {
 			t.Fatalf("the premise: the set keeps %q; want three texts", got)
 		}

@@ -94,7 +94,7 @@ func (w harnessMemoryWrites) SaveMemory(ctx context.Context, c sandbox.MemoryCap
 	}
 	var later []string
 	c.Changes, later = oneRecordOf(c.Changes)
-	c.Job = withoutLater(c.Job, later)
+	c.Job = withoutLater(c.Job, len(later) > 0)
 	final := c
 	final.State = executorkeep.TakeFinal
 	turn := harnessTurnOf(c, c.Changes, time.Time{})
@@ -109,40 +109,53 @@ func (w harnessMemoryWrites) SaveMemory(ctx context.Context, c sandbox.MemoryCap
 		// WHAT STANDS IN ITS PLACE IS NOT KNOWN of a save this call did not see land.
 		return sandbox.MemorySaved{}, errors.New("the executor log did not say what became of the save")
 	}
+	unkept := map[string]bool{}
+	for _, f := range res.LeftOut.Files {
+		if f.Why == executorkeep.LeftRemovalHeld || f.Why == executorkeep.LeftNoRoom {
+			later = append(later, f.Path) // its job's box still says it, and nothing stands in its place
+		}
+		unkept[f.Path] = unkept[f.Path] || f.Why == executorkeep.LeftChangedUnkept
+	}
 	saved := sandbox.MemorySaved{Later: later}
 	for _, s := range res.Standing {
-		saved.Standing = append(saved.Standing, sandbox.MemoryStanding(s))
+		saved.Standing = append(saved.Standing, sandbox.MemoryStanding{Path: s.Path, Wrote: s.Wrote, Stored: s.Stored,
+			Content: s.Content, Deleted: s.Deleted, Unkept: s.Deleted != 0 || unkept[s.Path], NoRoom: s.NoRoom, Lines: s.Lines})
 	}
 	return saved, nil
 }
 
-// withoutLater is j without each text a file of later holds now: it stays beside the
-// set until that file is saved.
-func withoutLater(j *sandbox.MemoryJob, later []string) *sandbox.MemoryJob {
+// withoutLater is j, where files of its save wait for the next, without each text that is
+// said to be over and is not one the agent was handed in its note's place: ITS MERGE
+// MAY BE IN ANY NOTE, one that waits among them, and until that is saved the text is
+// in the box alone. The helper asks again (internal/notehelper's settle).
+func withoutLater(j *sandbox.MemoryJob, waits bool) *sandbox.MemoryJob {
 	out := *j
-	out.Past = slices.DeleteFunc(slices.Clone(out.Past), func(t sandbox.MemoryText) bool {
-		return slices.Contains(later, t.Path)
-	})
+	if waits {
+		out.Past = slices.DeleteFunc(slices.Clone(out.Past), func(t sandbox.MemoryText) bool {
+			_, handed := j.Handed[t.Path]
+			return !handed
+		})
+	}
 	return &out
 }
 
 // oneRecordOf is what of changes one record holds inline, smallest first, and the
 // paths of the rest: a save seals nothing into an object, which a store of files
-// written every few seconds would fill with. AN INDEX GOES LAST, and with none of the
-// notes left waiting: it names them, so it never says what the set does not hold.
+// written every few seconds would fill with. A REMOVAL GOES AFTER EVERY NOTE, AND AN
+// INDEX LAST, each with none of the notes left waiting: what a removed note said may
+// have moved into one of them, and an index names them.
 func oneRecordOf(changes []executorkeep.FileChange) (kept []executorkeep.FileChange, later []string) {
-	index := func(f executorkeep.FileChange) bool {
-		_, ok := executorkeep.BuiltinFormats()[f.Format].(executorkeep.Index)
-		return ok
+	last := func(f executorkeep.FileChange) int {
+		if _, index := executorkeep.BuiltinFormats()[f.Format].(executorkeep.Index); index {
+			return 2
+		}
+		if f.Removed() {
+			return 1
+		}
+		return 0
 	}
 	order := slices.SortedStableFunc(slices.Values(changes), func(a, b executorkeep.FileChange) int {
-		if index(a) != index(b) {
-			if index(a) {
-				return 1
-			}
-			return -1
-		}
-		return cmp.Compare(a.Size, b.Size)
+		return cmp.Or(cmp.Compare(last(a), last(b)), cmp.Compare(a.Size, b.Size))
 	})
 	room := executordomain.HarnessInlineMaxBytes
 	for _, f := range order {
@@ -151,7 +164,7 @@ func oneRecordOf(changes []executorkeep.FileChange) (kept []executorkeep.FileCha
 			raw, _ := json.Marshal(*f.Captured) // a string cannot fail to encode
 			n = len(raw)
 		}
-		if n > room || index(f) && len(later) > 0 {
+		if n > room || last(f) > 0 && len(later) > 0 {
 			later = append(later, f.Path)
 			continue
 		}
@@ -187,7 +200,7 @@ func harnessJobOf(launch string, j *sandbox.MemoryJob) *executordomain.HarnessJo
 	if j == nil {
 		return nil
 	}
-	out := &executordomain.HarnessJob{Launch: launch, Running: j.Running, Cut: j.Cut,
+	out := &executordomain.HarnessJob{Launch: launch, Running: j.Running, Cut: j.Cut, Deleted: j.Deleted,
 		Past: unmergedTexts(j.Past), Shown: unmergedTexts(j.Shown)}
 	for path, h := range j.Handed {
 		if out.Handed == nil {

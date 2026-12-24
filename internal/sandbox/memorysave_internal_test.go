@@ -39,7 +39,7 @@ func saveRig(t *testing.T) (*coordRig, *memoryApplies, *savingRunner) {
 	t.Helper()
 	rig, writes, _ := memoryRig(t)
 	runner := &savingRunner{FakeRunner: rig.runner, save: func(_ context.Context, save MemorySave) (MemoryTake, error) {
-		take := MemoryTake{Harness: "claude-code", Launch: "launch-digest"}
+		take := MemoryTake{Harness: "claude-code", Launch: "launch-digest", SetAt: 5}
 		for _, f := range save.Files {
 			take.Changes = append(take.Changes, memoryChange(f.Path, f.Content))
 		}
@@ -72,7 +72,8 @@ func TestARunningJobsNotesAreSaved(t *testing.T) {
 		writes.standing = MemorySaved{Standing: []MemoryStanding{{Path: "notes/a.md", Stored: "theirs"}}}
 		job := rig.get("t1").LaunchID
 		save := MemorySave{Files: []MemorySent{{Path: "notes/a.md", Content: "a"}},
-			Handed: map[string]MemoryHanded{"notes/a.md": {Digest: "d", Merged: true}}, Past: []MemoryText{{Path: "notes/a.md"}}}
+			Handed: map[string]MemoryHanded{"notes/a.md": {Digest: "d", Merged: true}}, Past: []MemoryText{{Path: "notes/a.md"}},
+			Deleted: map[string]int64{"notes/a.md": 7}}
 		var ids []string
 		for range 2 {
 			got, err := rig.coordinator.SaveMemory(ctx, "t1", job, save)
@@ -81,7 +82,8 @@ func TestARunningJobsNotesAreSaved(t *testing.T) {
 			}
 		}
 		for _, c := range writes.saves {
-			if c.Job == nil || !c.Job.Running || c.Launch != job || !c.Job.Handed["notes/a.md"].Merged || len(c.Job.Past) != 1 {
+			if c.Job == nil || !c.Job.Running || c.Launch != job || !c.Job.Handed["notes/a.md"].Merged || len(c.Job.Past) != 1 ||
+				c.Job.Deleted["notes/a.md"] != 7 || c.SetAt != 5 {
 				t.Fatalf("the save was handed over as %+v of %+v", c, c.Job)
 			}
 			ids = append(ids, c.Job.ID)

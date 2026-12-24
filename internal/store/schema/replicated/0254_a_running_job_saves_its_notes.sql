@@ -32,6 +32,17 @@ CREATE TABLE executor_harness_saved (
 -- it: past executorkeep.HarnessUnmergedRuns no launch shows it any more.
 ALTER TABLE executor_harness_unmerged ADD COLUMN shown INTEGER NOT NULL DEFAULT 0;
 
--- Whether a person deleted the file, 0 for a run or where no record said: no text of
--- one is kept beside the set, where a run's delete keeps it for the next run.
-ALTER TABLE executor_harness_removals ADD COLUMN by_person INTEGER NOT NULL DEFAULT 0;
+-- Where a person last deleted a file of a set, and an entry of one: a job launched
+-- before that and not told of it writes back nothing it had there, whoever has written
+-- the file again since. `file` and `entry` are the packed position of each delete, 0
+-- for none, and `at` the newer one's broker instant, by which a row goes once it is
+-- past the operation ledger's horizon, or past what a set keeps, and with the seat.
+CREATE TABLE executor_harness_deletes (
+    agent_handle TEXT    NOT NULL,
+    harness      TEXT    NOT NULL,
+    path         TEXT    NOT NULL,
+    file         INTEGER NOT NULL,
+    entry        INTEGER NOT NULL,
+    at           INTEGER NOT NULL,
+    PRIMARY KEY (agent_handle, harness, path)
+);

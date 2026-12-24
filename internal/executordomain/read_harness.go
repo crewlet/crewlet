@@ -275,14 +275,16 @@ func readHarnessSetVersion(ctx context.Context, tx *sql.Tx, handle, harness stri
 // HarnessInstants is the instant each part of a set was last changed as of, what a
 // capture that waited is judged by ([HarnessOverlay]): before it was written, where a
 // late capture wrote it. Files is each file's, by its path, Turns each turn's its
-// entries name, Lost that of each file the set lost and still keeps one for, and
-// SeatRemovedAt when the seat was last removed, zero for never.
+// entries name, Lost that of each file the set lost and still keeps one for, Deletes
+// the packed position a person last deleted each file at, and SeatRemovedAt when the
+// seat was last removed, zero for never.
 //
 // A READ OF ITS OWN, never a part of the set's, whose answer at its caps leaves it
 // no room; so it names the set it is of ([HarnessSet.Version]).
 type HarnessInstants struct {
 	Version            string
 	Files, Turns, Lost map[string]time.Time
+	Deletes            map[string]int64
 	SeatRemovedAt      time.Time
 	Complete           bool
 }
@@ -315,7 +317,12 @@ func readInstants(ctx context.Context, tx *sql.Tx, handle, harness string) (Harn
 		return HarnessInstants{}, err
 	}
 	out := HarnessInstants{Files: map[string]time.Time{}, Turns: decodedInstants(basis.turns),
-		Lost: decodedInstants(basis.lost)}
+		Lost: decodedInstants(basis.lost), Deletes: map[string]int64{}}
+	for path, at := range basis.deletes {
+		if at.file != 0 {
+			out.Deletes[path] = at.file
+		}
+	}
 	if out.SeatRemovedAt, err = readRemovedAt(ctx, tx, handle); err != nil {
 		return HarnessInstants{}, err
 	}

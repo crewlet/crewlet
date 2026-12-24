@@ -28,6 +28,9 @@ import (
 type HarnessMemory struct {
 	Files []HarnessMemoryFile
 
+	// At is the log position the set was read as of, packed.
+	At int64
+
 	// Open is each text beside the set that the run's agent is handed to merge, for a
 	// harness that saves as it works ([MemorySaver]).
 	Open []MemoryOpenText
@@ -120,9 +123,14 @@ type MemoryTake struct {
 	// nothing, which ends what the log keeps of its saves.
 	Saved bool
 
-	// Handed, Past and Shown are what a job that saves says of the texts its agent
-	// was handed ([MemoryJob]).
+	// SetAt is the log position the job's launch read the set as of, packed, 0 where it
+	// is not known: a person's delete past it is one the run does not know of.
+	SetAt int64
+
+	// Handed, Deleted, Past and Shown are what a job that saves says of the texts its
+	// agent was handed, and of the deletes it was told of ([MemoryJob]).
 	Handed      map[string]MemoryHanded
+	Deleted     map[string]int64
 	Past, Shown []MemoryText
 
 	// Web says the run's stream shows the harness's own web tool, which reads
@@ -246,6 +254,9 @@ type MemoryCapture struct {
 
 	// Together is [MemoryTake]'s.
 	Together []executorkeep.Together
+
+	// SetAt is [MemoryTake]'s.
+	SetAt int64
 
 	// Launch is the job's launch, State what the take found the job in and
 	// MintedAt the instant [MemoryWrites.MintedAt] answered: with the seat, the
@@ -612,9 +623,10 @@ func (d *memoryDue) capture(take MemoryTake, state executorkeep.TakeState) Memor
 	prov.Turn, prov.Web = d.row.TurnID, prov.Web || take.Web
 	out := MemoryCapture{Handle: d.row.AgentHandle, Harness: take.Harness, Provenance: prov, Changes: take.Changes,
 		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Together: take.Together,
-		Launch: d.row.LaunchID, State: state, MintedAt: d.mintedAt}
+		SetAt: take.SetAt, Launch: d.row.LaunchID, State: state, MintedAt: d.mintedAt}
 	if state == executorkeep.TakeFinal && (take.Saved || len(take.Handed)+len(take.Past)+len(take.Shown) > 0) {
-		out.Job = &MemoryJob{Cut: !d.ended, Handed: take.Handed, Past: take.Past, Shown: take.Shown}
+		out.Job = &MemoryJob{Cut: !d.ended, Handed: take.Handed, Deleted: take.Deleted, Past: take.Past,
+			Shown: take.Shown}
 	}
 	return out
 }

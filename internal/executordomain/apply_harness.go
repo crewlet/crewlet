@@ -62,15 +62,10 @@ const (
 		WHERE agent_handle = ? AND harness = ?`
 	harnessRemovalStatement = `SELECT as_of FROM executor_harness_removals INDEXED BY ` + harnessRemovalsKey + `
 		WHERE agent_handle = ? AND harness = ? AND path = ?`
-	// A PERSON'S DELETE STAYS ONE until the file is written again, whoever removed
-	// it before or since; harnessRefusedStatement is a set's.
 	putHarnessRemovalStatement = `
-		INSERT INTO executor_harness_removals (agent_handle, harness, path, as_of, by_person) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (agent_handle, harness, path) DO UPDATE SET
-			as_of = max(excluded.as_of, executor_harness_removals.as_of), by_person = max(excluded.by_person, executor_harness_removals.by_person)
-		WHERE excluded.as_of > executor_harness_removals.as_of OR excluded.by_person > executor_harness_removals.by_person`
-	harnessRefusedStatement = `SELECT path, as_of FROM executor_harness_removals INDEXED BY ` + harnessRemovalsKey + `
-		WHERE agent_handle = ? AND harness = ? AND by_person = 1`
+		INSERT INTO executor_harness_removals (agent_handle, harness, path, as_of) VALUES (?, ?, ?, ?)
+		ON CONFLICT (agent_handle, harness, path) DO UPDATE SET as_of = excluded.as_of
+		WHERE excluded.as_of > executor_harness_removals.as_of`
 	dropHarnessRemovalStatement = `DELETE FROM executor_harness_removals INDEXED BY ` + harnessRemovalsKey + `
 		WHERE agent_handle = ? AND harness = ? AND path = ?`
 
@@ -205,6 +200,16 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 		if err = w.put(put); err != nil {
 			return w.written, err
 		}
+		if c.record.Op == OpHarnessRemoveEntry {
+			if err = w.deletedByPerson(put.Path, 0, c.packed); err != nil {
+				return w.written, err
+			}
+		}
+	}
+	if c.record.Op != OpHarnessApply {
+		if err = w.forgetDeletes(); err != nil {
+			return w.written, err
+		}
 	}
 	if err = w.unmerged(); err != nil {
 		return w.written, err
@@ -322,15 +327,20 @@ func (w *harnessApply) clearEntries(path string) error {
 
 // remove takes one file and its entries off the set, which keeps the instant that
 // file was last changed as of: a person may have deleted an entry of it after a
-// late record that empties it was filed. A person's delete of one gone already is
-// kept as theirs.
+// late record that empties it was filed.
 func (w *harnessApply) remove(path string) error {
+	if w.p.ByPerson {
+		// OF ONE GONE ALREADY TOO: a run may still have its text.
+		if err := w.deletedByPerson(path, w.c.packed, 0); err != nil {
+			return err
+		}
+	}
 	was, done, err := w.file(path)
-	if err != nil || done || was.version == 0 && !w.p.ByPerson {
+	if err != nil || done || was.version == 0 {
 		return err
 	}
-	if err = w.exec(putHarnessRemovalStatement, w.p.Handle, w.p.Harness, path, max(was.asOf, w.change()),
-		flag(w.p.ByPerson)); err != nil {
+	if err = w.exec(putHarnessRemovalStatement, w.p.Handle, w.p.Harness, path,
+		max(was.asOf, w.change())); err != nil {
 		return err
 	}
 	if err = w.clearEntries(path); err != nil {

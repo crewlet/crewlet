@@ -183,7 +183,10 @@ func helperStub(t *testing.T, p Paths, does string) {
 //
 // Mutations, each red: write the texts by the path the set names; read a text whose
 // file is still there as merged; pass over one the agent was never told of; read a
-// deleted note the agent left alone as written again.
+// deleted note the agent left alone as written again; read a note a person deleted as
+// written by an agent that knows, though it wrote it before it was told; read a merge
+// directory that is gone as every text merged; an index the job lacked nothing of as
+// unmerged.
 func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	t.Parallel()
 	r, box, dir, _ := restoredBox(t, map[string]string{"deploy.md": "as restored\n"})
@@ -194,7 +197,8 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 		saves = append(saves, string(raw))
 		_, _ = io.WriteString(w, `{"standing":[{"path":"deploy.md","wrote":"mine","stored":"abcdef0123","content":"theirs"},
 			{"path":"alone.md","wrote":"`+executorkeep.FileDigest("alone\n")+`"},
-			{"path":"again.md","wrote":"`+executorkeep.FileDigest("at first\n")+`","by_person":true}]}`)
+			{"path":"again.md","wrote":"`+executorkeep.FileDigest("at first\n")+`"},
+			{"path":"person.md","wrote":"mine","deleted":7},{"path":"unread.md","wrote":"mine","deleted":8}]}`)
 	}))
 	t.Cleanup(server.Close)
 	open := func(name, digest string) sandbox.MemoryOpenText {
@@ -223,6 +227,8 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	put(t, dir, "deploy.md", "ours, longer\n")
 	put(t, dir, "alone.md", "alone\n")
 	put(t, dir, "again.md", "at first\n")
+	put(t, dir, "person.md", "at first\n")
+	put(t, dir, "unread.md", "at first\n")
 	told := fire(`{}`, "-event "+claudeEventFinish)
 	if len(saves) != 1 || !strings.Contains(saves[0], "ours, longer") {
 		t.Fatalf("the notes were saved as %q", saves)
@@ -235,28 +241,39 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	if strings.Contains(told, "text d3") {
 		t.Error("the agent was handed a text of a file no save covers")
 	}
-	// ONE THE AGENT WAS NEVER TOLD OF, its file lost, is no merge.
+	// ONE THE AGENT WAS NEVER TOLD OF, its file lost, is no merge; an index whose lines
+	// the job's own all had is one, and has no file.
 	raw, err := box.ReadFile(t.Context(), p.memorySavesState())
 	if err != nil {
 		t.Fatal(err)
 	}
-	untold := strings.Replace(string(raw), `"texts":[`, `"texts":[{"path":"a.md","digest":"d4","file":"9-a.md","kept":true},`, 1)
+	untold := strings.Replace(string(raw), `"texts":[`, `"texts":[{"path":"a.md","digest":"d4","file":"9-a.md","kept":true},
+		{"path":"MEMORY.md","digest":"d5","wrote":"w5","told":true,"merged":true},`, 1)
 	if err = box.WriteFile(t.Context(), p.memorySavesState(), []byte(untold)); err != nil || untold == string(raw) {
 		t.Fatalf("add a text to the state %s: %v", raw, err)
 	}
 	remove(t, path.Join(p.memoryMerge(), "1-a.md"))
 	remove(t, path.Join(p.memoryMerge(), "deploy.abcdef01.md"))
 	put(t, dir, "again.md", "again, somebody asked\n")
+	put(t, dir, "person.md", "again, somebody asked\n")
+	fire(`{}`, "-event "+claudeEventToolBatch) // within the pause: it saves nothing, and sees the note written
+	put(t, dir, "unread.md", "written since, unseen\n")
+	if len(saves) != 1 {
+		t.Fatalf("the notes were saved %d times", len(saves))
+	}
 	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(take.Past, []sandbox.MemoryText{{Path: cm + "a.md", Digest: "d1"}, {Path: cm + "deploy.md", Digest: "mine"},
+	if !slices.Equal(take.Past, []sandbox.MemoryText{{Path: cm + "MEMORY.md", Digest: "w5"},
+		{Path: cm + "a.md", Digest: "d1"}, {Path: cm + "deploy.md", Digest: "mine"},
 		{Path: cm + "again.md", Digest: executorkeep.FileDigest("at first\n")}}) ||
 		!slices.Equal(take.Shown, []sandbox.MemoryText{{Path: cm + "a.md", Digest: "d2"}}) ||
 		!maps.Equal(take.Handed, map[string]sandbox.MemoryHanded{cm + "deploy.md": {Digest: "abcdef0123", Merged: true},
-			cm + "again.md": {Merged: true}}) {
-		t.Errorf("the take says past %+v, shown %+v, handed %+v", take.Past, take.Shown, take.Handed)
+			cm + "MEMORY.md": {Digest: "d5", Merged: true}, cm + "again.md": {Merged: true}, cm + "person.md": {Merged: true}}) ||
+		!maps.Equal(take.Deleted, map[string]int64{cm + "person.md": 7}) {
+		t.Errorf("the take says past %+v, shown %+v, handed %+v, deleted %+v", take.Past, take.Shown, take.Handed,
+			take.Deleted)
 	}
 }
 
@@ -423,5 +440,68 @@ func TestACutRunsIndexLosesTheLineOfANoteItSavedAsRemoved(t *testing.T) {
 	index := changesByPath(take)[cm+claudeMemoryIndex]
 	if index.Captured == nil || *index.Captured != a {
 		t.Errorf("the take read the index as %+v, want %q", index, a)
+	}
+}
+
+// THE POSITION THE LAUNCH READ THE SET AS OF RIDES EACH SAVE AND THE TAKE, from the box's
+// record of the launch.
+//
+// Mutations, each red: leave it off a save; off the take.
+func TestASaveAndATakeSayWhatTheLaunchRead(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	p := PathsFor(box)
+	req := sandbox.RunRequest{MemorySaves: "https://engine.example.com/memory",
+		Memory: &sandbox.HarnessMemory{At: 7, Files: []sandbox.HarnessMemoryFile{{Path: cm + "a.md", Content: "a"}},
+			Open: []sandbox.MemoryOpenText{{MemoryText: sandbox.MemoryText{Path: cm + "b.md", Digest: "d"}, Content: "b"}}}}
+	cleared, err := r.clearMemory(t.Context(), box, p, req, "")
+	if err == nil {
+		_, err = r.restoreMemory(t.Context(), box, p, req, cleared)
+	}
+	if err == nil {
+		err = writeClaudeMemorySaves(t.Context(), box, req, Session{ID: "s"}, p)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "a.md", "a, more")
+	saved, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{Files: []sandbox.MemorySent{{Path: cm + "a.md",
+		Content: "a, more"}}})
+	if err != nil || saved.SetAt != 7 {
+		t.Errorf("the save says the launch read the set as of %d (%v), want 7", saved.SetAt, err)
+	}
+	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil)
+	if err != nil || take.SetAt != 7 {
+		t.Errorf("the take says the launch read the set as of %d (%v), want 7", take.SetAt, err)
+	}
+}
+
+// A SAVING JOB'S TAKE HOLDS ITS INDEX BESIDE EACH NOTE IT CHANGED SINCE, changed or not:
+// the set may have lost the note's line. One that changed nothing takes nothing.
+//
+// Mutations, each red: leave an unchanged index out; take it alone.
+func TestATakeHoldsTheIndexBesideANoteItsJobWrote(t *testing.T) {
+	t.Parallel()
+	const line = "- [A](a.md)\n"
+	r, box, dir, _ := restoredBox(t, map[string]string{claudeMemoryIndex: line, "a.md": "a"})
+	base := executorkeep.BaseOf(executorkeep.ClaudeMemoryIndex, line)
+	saved := map[string]*executorkeep.FileBase{cm + claudeMemoryIndex: &base}
+	for _, writes := range []bool{false, true} {
+		var want []string
+		if writes {
+			put(t, dir, "a.md", "a, more")
+			want = []string{cm + "a.md", cm + claudeMemoryIndex}
+		}
+		take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range take.Changes {
+			got = append(got, f.Path)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the take of a run that wrote a note: %t holds %v, want %v", writes, got, want)
+		}
 	}
 }
