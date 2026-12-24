@@ -76,7 +76,7 @@ func TestNewWorkASeatGivesToARunIsThatRuns(t *testing.T) {
 		t.Errorf("the writer was told %q, want %q", told, asideRunLine)
 	}
 	if read := readBy(t, r, "run-2"); !strings.Contains(read, "the sign-in page still breaks") ||
-		!strings.Contains(read, "this seat judged what it is about part of what this run is doing") {
+		!strings.Contains(read, "This seat judged it part of what this run is doing") {
 		t.Errorf("the run was handed %q, want the message and that its seat gave it", read)
 	}
 	next := r.post(t, "lead", "chat:C2", "on staging too", 8)

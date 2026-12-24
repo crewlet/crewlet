@@ -417,16 +417,19 @@ func copilotMemoryOff(read copilotRead, paths Paths) string {
 func copilotGuardVerdict(read copilotRead, req sandbox.RunRequest, paths Paths, file string,
 	managed *copilotManaged, servers []string, notes bool) []string {
 	settings := paths.CopilotSettings()
-	extension := "user:" + path.Base(paths.CopilotExtension())
 	var said []string
 	if notes && (string(read.enabled) == "false" || string(read.mode) == `"disabled"`) {
 		said = append(said, fmt.Sprintf(`%s turns extensions off (extensions.enabled false, or a legacy `+
 			"extensions.mode of disabled or load_only), which loads no extension, the run's notes extension among "+
 			"them", settings))
 	}
-	if notes && slices.Contains(read.disabledExtensions, extension) {
-		said = append(said, fmt.Sprintf("%s lists %s, the run's notes extension, in extensions.disabledExtensions",
-			settings, extension))
+	// EITHER NAME: the box's own, which Copilot obeys, or the one every box's begins
+	// with, which a person can list for all of them and keep listed.
+	for _, name := range []string{copilotExtensionName, path.Base(paths.CopilotExtension())} {
+		if notes && slices.Contains(read.disabledExtensions, "user:"+name) {
+			said = append(said, fmt.Sprintf("%s lists user:%s, the run's notes extension, in extensions.disabledExtensions",
+				settings, name))
+		}
 	}
 	// ONLY THE BOOLEAN false LEAVES --yolo ON (measured on 1.0.129).
 	if read.bypass != nil && string(read.bypass) != "false" {

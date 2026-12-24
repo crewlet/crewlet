@@ -98,7 +98,7 @@ func TestEveryChatMetadataKeyHasAReader(t *testing.T) {
 		{notify.ThreadField, "ChatPrompt.Build, which sends a thread reply to its thread", func() bool {
 			return !strings.Contains(build(meta(func(m map[string]string) {
 				m[notify.ThreadField] = ""
-			})), "## Thread context")
+			})), "This message is a reply in a thread")
 		}},
 		{notify.ThreadAnchorField, "Anchor, which is where the reply and the indicator both go", func() bool {
 			return metaPrompt().PartitionKey(meta(func(m map[string]string) {

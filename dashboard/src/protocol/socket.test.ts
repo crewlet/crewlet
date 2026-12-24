@@ -663,6 +663,53 @@ describe("a handshake the engine could not decide yet", () => {
   });
 });
 
+// A SERVER WHOSE ENGINE CAN'T RUN SAYS SO to a dial it refuses, and the tab with it
+// for as long as the server does. Mutations: read it from a proxy's answer too, or
+// keep it when the next dial is refused for something else.
+describe("a server whose engine can't run", () => {
+  const failed = { tries: 3, since: "2026-11-02T10:00:00Z", next_try: "2026-11-02T10:05:00Z" };
+  const cannotRun = () => {
+    probeStatus = 503;
+    probeBody = { error: "engine_failed", message: "This node's engine can't run.", failed };
+    probeHeaders = { "Retry-After": "12" };
+  };
+
+  test("is said until the server answers something else, and dialled when it says", async () => {
+    cannotRun();
+    const { store } = started();
+    dial(0).closeWith(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.state.engineFailed).toEqual(failed);
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(ScriptedWebSocket.dials).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    // The next engine is starting, which isn't a failure.
+    probeBody = { error: "starting", message: "This node is still starting." };
+    dial(1).closeWith(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.state.engineFailed).toBeNull();
+  });
+
+  test("is not what a proxy in front of it says", async () => {
+    cannotRun();
+    engineAnswers = false;
+    const { store } = started();
+    dial(0).closeWith(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.state.engineFailed).toBeNull();
+  });
+
+  // A NEWER ENGINE MAY SAY IT ANOTHER WAY: nothing is made up of what isn't there.
+  test("says nothing of a failure it can't read", async () => {
+    cannotRun();
+    probeBody = { error: "engine_failed", failed: { tries: "3" } };
+    const { store } = started();
+    dial(0).closeWith(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.state.engineFailed).toBeNull();
+  });
+});
+
 // THE COOKIE IS THE CREDENTIAL, on the dial and on the probe alike. A
 // handshake URL is written into every proxy's access log, which is why the
 // engine reads no credential there; a client that put one there anyway would

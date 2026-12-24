@@ -76,7 +76,7 @@ await fire("agent_start", {})
 await fire("turn_start", {})
 if (existsSync(join(home, "clone-src"))) {
   cpSync(readFileSync(join(home, "clone-src"), "utf8"), readFileSync(join(home, "clone-dst"), "utf8"), { recursive: true })
-  if (existsSync(join(home, "break-nested"))) rmSync(join(home, ".pi/crewlet/checkouts/nested.json"), { force: true })
+  if (existsSync(join(home, "break-nested"))) rmSync(join(home, ".crewlet/pi/checkouts/nested.json"), { force: true })
   for (const i of [1, 2]) {
     record("nested-" + i, await fire("tool_result", { toolName: "bash", toolCallId: "call-" + i,
       input: { command: "git clone" }, content: [{ type: "text", text: "cloned" }], isError: false }))
@@ -370,7 +370,7 @@ exit 2
 // piGateFails is a `mkdir` that fails for the run's checkout state, so the
 // gate stops after it has held the home's file.
 const piGateFails = `#!/bin/sh
-for a; do case "$a" in */.pi/crewlet/checkouts) exit 1;; esac; done
+for a; do case "$a" in */.crewlet/pi/checkouts) exit 1;; esac; done
 exec /bin/mkdir "$@"
 `
 

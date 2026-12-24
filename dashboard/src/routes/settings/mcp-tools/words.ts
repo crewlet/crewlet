@@ -30,7 +30,7 @@ import type {
 } from "~/contract/mcp.ts";
 import type { StepState } from "@crewlethq/ui";
 import type { BuiltinGate, ToolAnnotations } from "~/contract/tools.ts";
-import { managedSentence, unsettledSentence } from "~/protocol/configAnswer.ts";
+import { managedSentence, notServingSentence, unsettledSentence } from "~/protocol/configAnswer.ts";
 import type { ConfigWriteOutcome } from "~/protocol/configWrite.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
 
@@ -454,9 +454,9 @@ export function writeRefusalWords(
         ? "No company is configured any more, so there is no server to change."
         : "The configuration changed while this was open, so nothing was stored. Close this and try again.";
     case "draining":
-      return `This node is draining and stored nothing${outcome.detail ? `: ${outcome.detail}` : "."}`;
     case "starting":
-      return `This node is still starting and stored nothing${outcome.detail ? `: ${outcome.detail}` : "."}`;
+    case "engine_failed":
+      return notServingSentence(outcome);
     case "unavailable":
       return `Nothing was stored${outcome.detail ? `: ${outcome.detail}` : "."} Try again in a moment.`;
     case "unsettled":

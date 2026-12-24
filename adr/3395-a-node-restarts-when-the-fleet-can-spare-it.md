@@ -51,5 +51,6 @@ restarted too.
 
 ## What this does not decide
 
-Who may give the order. What a node does while its engine can't start. In what
+Who may give the order. What a node does while its engine can't start
+([ADR-3451](3451-a-node-whose-engine-cannot-run-says-so-and-tries-again.md)). In what
 order a fleet is upgraded.

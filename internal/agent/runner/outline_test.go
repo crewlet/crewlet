@@ -10,16 +10,15 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 )
 
-// chatTask is a chat trigger's body as internal/notify renders it, with the
-// engine's own "##" sections INTO the body, which a reader splitting on
-// headings files outside the task.
-const chatTask = "Ana in #eng — \"post the deploy summary? 🚀\"\n" +
-	"\n## Triage — decide BEFORE replying\n1. Is this addressed to you?\n" +
-	"\n## Thread context\n- Bo: café rollout done ✅\n"
+// chatTask is a chat trigger's body, with the engine's own "##" section INTO
+// the body, which a reader splitting on headings files outside the task.
+var chatTask = notify.ChatPrompt{Backend: "native", Label: "Native"}.Build(notify.Inbound{
+	Sender: "Ana", Body: "post the deploy summary? 🚀 the café rollout is done ✅"}, nil)
 
 // outline is a published section map back in the builder's shape, so the
 // assertion is the builder's own tiling check rather than a second copy of it.
@@ -97,7 +96,7 @@ func TestThePromptsAPhaseSendsCarryTheirOutlines(t *testing.T) {
 				tc.phase, usr.Sections, tc.userKeys)
 		}
 		task := sectionText(user, "task")
-		for _, embedded := range []string{"## Triage — decide BEFORE replying", "## Thread context", "café"} {
+		for _, embedded := range []string{"\n## Triage", "café"} {
 			if !strings.Contains(task, embedded) {
 				t.Errorf("%s: %q is not inside the task section:\n%s", tc.phase, embedded, task)
 			}

@@ -12,6 +12,10 @@ func (p Paths) KimiHome() string { return p.Home + "/.kimi-code" }
 // profile is written under a name of its own ([kimiProfileName]).
 func (p Paths) KimiAgents() string { return p.KimiHome() + "/agents" }
 
+// KimiProfileLeased names the run's profile where [Paths.KimiAgents] is not known to
+// lie in the box's home ([kimiLeasedProfile]).
+func (p Paths) KimiProfileLeased() string { return p.WorkDir() + "/kimi-profile" + stagingRecord }
+
 // KimiMCPConfig is the home's MCP servers file, the first of the layers Kimi
 // merges: while a run's servers stand in it beside the home's own
 // ([kimiMCPOver]), the home's own file is held at [Paths.KimiHomeMCPConfig].

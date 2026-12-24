@@ -321,9 +321,7 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	b.Heading(KeyYourMemory, memorySection(in.Memory)...)
 
 	// First of the prefetched blocks: the trigger's own context before what
-	// is retrieved about it. Not "Thread context", which the chat trigger's
-	// body in the user message already uses: two sections under one heading
-	// leave the model reading whichever it saw last.
+	// is retrieved about it.
 	if in.ThreadContext != "" {
 		b.Heading(KeyThreadContext, "\n## The thread so far", in.ThreadContext)
 	}

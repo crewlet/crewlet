@@ -920,9 +920,9 @@ The refusal judges only the server a connection is on when its dial completes, w
 - the server refusing this node's credentials, and again on the reconnect after it: `credentials` or `token` changed, revoked or expired, or the server's authorization reloaded so it no longer admits them;
 - any other error the server sends that the client does not treat as transient.
 
-The node **stops itself**: it logs `jetstream_connection_closed_for_good` and `engine_fatal`, drains and tears down in the order of `SIGTERM`, and exits with status **1**, printing on stderr what closed, why, and what to change. The one difference from `SIGTERM` is the drain over a lost stream connection: every delivery is acknowledged over it, so no running turn can be, and whichever node takes the seat runs it again; the drain cancels those turns rather than finishing them twice, and ends at once (`drain_cut`). A node still **starting** fails its boot the same way, exit status 1 with the same sentence, `crewlet: engine: stream: jetstream: … closed this node's connection
+The engine **stops itself**: it logs `jetstream_connection_closed_for_good` and `engine_fatal`, drains and tears down in the order of `SIGTERM`, and exits with status **1**, printing on stderr what closed, why, and what to change. The one difference from `SIGTERM` is the drain over a lost stream connection: every delivery is acknowledged over it, so no running turn can be, and whichever node takes the seat runs it again; the drain cancels those turns rather than finishing them twice, and ends at once (`drain_cut`). An engine still **starting** fails its boot the same way, exit status 1 with the same sentence, `crewlet: engine: stream: jetstream: … closed this node's connection
 for good …` — followed by `; the start failed on it at:` and the step that met the closed
-connection, rather than that step's bare `nats: connection closed`. Run it under something that restarts a process exiting non-zero (a systemd unit with `Restart=on-failure`, a container restart policy, a Kubernetes deployment) and it comes back by itself once the cause is fixed. The same applies to the second connection the coordination store holds on an embedded broker, whose loss alone leaves every acknowledgement landing, so that drain waits for the running turns as `SIGTERM`'s does, and to this node's own embedded broker going away: a connection to it tries again once a second for as long as a boot gives that broker's listeners once started (30 seconds, solo or clustered), and nothing but a restart brings a broker in this process back. It tries that member and no other: a cluster member advertises its peers' client addresses and a node's connections ignore them, so a node whose own member has stopped exits for its supervisor to restart the two together rather than running a replica short. A snapshot donor's connection is the exception: it serves *peers*, and a node whose donor is down still serves its own company, so its closing never stops the node; the donor [dials again](retention.md) by itself.
+connection, rather than that step's bare `nats: connection closed`. Either way the node comes back by itself once the cause is fixed: `crewlet run` [starts the engine again](../reference/cli.md#when-the-engine-fails), and under `crewlet engine` whatever runs it does, as Kubernetes. The same applies to the second connection the coordination store holds on an embedded broker, whose loss alone leaves every acknowledgement landing, so that drain waits for the running turns as `SIGTERM`'s does, and to this node's own embedded broker going away: a connection to it tries again once a second for as long as a boot gives that broker's listeners once started (30 seconds, solo or clustered), and nothing but a restart brings a broker in this process back. It tries that member and no other: a cluster member advertises its peers' client addresses and a node's connections ignore them, so a node whose own member has stopped ends its engine, and the next one starts the two together, rather than running a replica short. A snapshot donor's connection is the exception: it serves *peers*, and a node whose donor is down still serves its own company, so its closing never stops the node; the donor [dials again](retention.md) by itself.
 
 **The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the seven engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the fourteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_TRACKER_VECTORS`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the thirty `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-seven in the fleet store holding the shared records (the object store's backend record and its collector's report among them; `crewlet_harness_pending` only where the account has [room for it](#the-minimum-room-for-a-fresh-node)), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
 
@@ -1030,7 +1030,7 @@ resources available` on every create that reserves bytes.
 
 What that does to a node depends on **whether its objects already exist**:
 
-*A node that has not provisioned them does not start.* `crewlet run` creates its streams while opening its broker client, and its coordination buckets straight after, all before anything sizes a ceiling, so the first create is refused and the process exits. The first refusal names the class the account carries no limit for and the two levers that move it: `R3` and `stream.replicas`, not `(and it is not
+*A node that has not provisioned them does not start.* `crewlet run` creates its streams while opening its broker client, and its coordination buckets straight after, all before anything sizes a ceiling, so the first create is refused and the start fails. The first refusal names the class the account carries no limit for and the two levers that move it: `R3` and `stream.replicas`, not `(and it is not
 there: stream not found)` appended to the broker's bare text.
 
 *A node whose objects are all already there boots, on numbers the broker never agreed to.* Nothing is created, so nothing is refused. The `statelog_broker_states_no_limit` warning says which shape it is and which lever to move, and the `statelog_ceilings` line below it carries `broker_source=account_no_tier` (or `account_tier_no_limit`) with `broker_limit=0`: the logs are sized against nothing but what they already hold between them, floored at a gibibyte each. It keeps working until it has to make something new (a state-log stream a new version adds, the mailbox for a seat you just added, a coordination bucket), and that create is refused as above.
@@ -1070,7 +1070,7 @@ crewlet run -config crewlet.yaml    # engine + embedded API on :80
 
 A company with no inbound webhook at all (chat on the engine's own, no vendor code host or tracker) gets nothing for the privileged bind: the bundled example, `examples/nimbus.config.yaml`, runs every surface on the engine itself and takes `api.port: 8000`. A company that registers a vendor's webhooks is the one port 80 pays for. Either way the seats' `direct` boxes dial that port on loopback for their tools, at the address the node derives from the socket it binds, so nothing has to match it; `CREWLET_MCP_BRIDGE_URL` comes in only once an entry places its runs in `container`, or on a node without `ingress`. Make sure nothing else already owns the port you pick.
 
-Do **not** also start a second node on the same host with such a file: both read the same `api.port`, and the second binder hits `EADDRINUSE` and fails its boot at once, naming the address, before it has recovered anything.
+Do **not** also start a second node on the same host with such a file: both read the same `api.port`, and the second binder hits `EADDRINUSE` and fails its boot at once, naming the address, before it has recovered anything. (A node that has run before [tries again](../reference/cli.md#when-the-engine-fails), so whoever holds its port has only to give it up.)
 
 **The listener comes up before the boot does, and serves before the seats do.** `crewlet run` binds `api.port` (and `api.public` and `api.artifacts`, where this node serves them) as soon as it has read its Tier A, before it opens its store. Until the node has started, that socket answers as a starting node: `/health` `503` while the node recovers what it holds and `200` once it has, `/ready` `503`, and every route it will serve `503 starting` with a `Retry-After`, so a vendor or client meets a node about to serve rather than a refused connection (see [While a node is starting](../reference/api-endpoints.md#while-a-node-is-starting)). Then the node's own surface takes the same socket over, logged as `api_listening`, and only after that does it start claiming seats, so `/dashboard` and every webhook route are served before the first seat is claimed. That matters because claiming a seat starts its per-role MCP servers (one subprocess per server per seat, each a spawn, a handshake and a `tools/list`): seven seats and three vendors is twenty-one children.
 
@@ -1326,7 +1326,8 @@ the engine. Two supervisor defaults take the engine down with the box anyway:
   (`OOMPolicy=stop`, the default), and a `direct` box's processes are in the
   engine's unit. Set `OOMPolicy=continue` on the engine's unit so a box's
   OOM kill ends only that run; an OOM kill of the engine
-  itself still ends the unit, for `Restart=` to bring back. systemd-oomd,
+  itself still ends the unit, for `Restart=` to bring back, since a [killed engine
+  isn't started again](../reference/cli.md#when-the-engine-fails) by `crewlet run`. systemd-oomd,
   where enabled for the engine's slice, kills whole units by
   design.
 - **Kubernetes** on cgroup v2 sets `memory.oom.group` on every container, so
@@ -1602,6 +1603,11 @@ a caller on its own host), and every other path is the
 `404` it answers once it serves. Bodies:
 [While a node is starting](../reference/api-endpoints.md#while-a-node-is-starting).
 
+**While its engine can't run**, a node under `crewlet run` answers both `503`,
+as `engine_failed`, and [starts the engine
+again](../reference/cli.md#when-the-engine-fails) by itself. What runs the node
+sees it running all the while, so alert on its `/health`.
+
 On Kubernetes that is one probe block for every node, with `api.host: 0.0.0.0`
 so the kubelet can reach the pod's address, and `api.port: 8000` (the port the
 image's `EXPOSE` documents):
@@ -1788,8 +1794,8 @@ in the store with no byte ceiling, so revisit the number as the store grows.
 **Err long.** A probe that is too short is a restart loop that never ends; one
 too long only delays the restart of a recovery that is genuinely
 stuck. A boot that fails outright, such as one with an unusable store
-directory, a taken port or a bad config, exits at once with its reason
-whatever the probe says.
+directory, a taken port or a bad config, ends the engine at once with its
+reason whatever the probe says.
 
 A StatefulSet of [clustered broker members](fleet.md#the-broker-members-and-leaves)
 needs `podManagementPolicy: Parallel`. The default, `OrderedReady`, starts a

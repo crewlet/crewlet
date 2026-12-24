@@ -182,7 +182,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const org = useOrg();
   const agents = useAgents();
   const health = useEngineHealth();
-  const { connected, authRejected, accessRefused, lostAt, everConnected } = useConnection();
+  const { connected, authRejected, accessRefused, lostAt, everConnected, engineFailed } =
+    useConnection();
   // THE NAME AND SERVICES THIS BROWSER LAST HEARD, until the engine says them
   // again, and never for a tab it turned away.
   const turnedAway = authRejected || accessRefused !== null;
@@ -403,6 +404,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               accessRefused,
               lostAt,
               everConnected,
+              engineFailed,
               health,
             })}
             readsReport={readsReport}

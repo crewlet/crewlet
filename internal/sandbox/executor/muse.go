@@ -170,7 +170,9 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// ([checkoutHome.ended]); a run killed outright leaves them to the next
 	// run's clear ([Muse.homeRestore]).
 	home := Muse{}.checkoutHome(paths)
-	line(`museput() { %s; }; trap museput EXIT`, home.ended(Muse{}.homeRestore(paths)))
+	// ITS PLUGIN OUT OF A SHARED STORE FIRST, whose approval lies in the settings
+	// put back after it ([musePluginRelease]).
+	line(`museput() { %s; %s; }; trap museput EXIT`, musePluginRelease(paths), home.ended(Muse{}.homeRestore(paths)))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(endHarness(""))
 	// A TEARDOWN'S SIGNAL ends muse first, then puts the home back.
@@ -187,6 +189,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// WIRED INTO WHAT THIS RUN'S LAUNCH WROTE, and the file looked at again as
 	// Muse starts.
 	b.WriteString(launchedStands(paths.MuseSettings(), paths.MuseHeldSettings(), paths))
+	b.WriteString(musePlugged(paths))
 	line("musewire() {\n%s}\nownhome musewire", museWiring(paths))
 	// THE CHECKOUTS IN THE WORKSPACE ([Muse.checkoutHome]), once the
 	// plugin whose hook hands a later one is installed.
@@ -206,6 +209,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(museHeldOpen(paths))
 	b.WriteString(recordsDue())
 	line(`ownhome`)
+	b.WriteString(musePluginStands(paths))
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	// ENDED HELD OPEN, its answer given and every result in it: the run's
 	// status is the answer's, never the end's ([museHeldOpen]).
@@ -728,12 +732,12 @@ func museMergeSystem(ctx context.Context, box sandbox.Sandbox, paths Paths, raw 
 // the lines naming why are returned for the run's skip log. The records are
 // read before the script's remove and install, which would reset them; a run
 // that needs the plugin for nothing else leaves it alone
-// ([Paths.MusePluginOff]). raw is the home's own settings as held; settings
-// that do not read are Muse's to refuse.
+// ([Paths.MusePluginOff]). raws is the home's settings as held and, over a shared
+// store, as they stand: an off on any run's plugin there is one for every run's.
 func museSwitchedOff(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	raw []byte) ([]string, error) {
+	raws [][]byte) ([]string, error) {
 	path := paths.MuseSettings()
-	var settings struct {
+	type museOffs struct {
 		Plugins struct {
 			Activation map[string]json.RawMessage `json:"activation"`
 		} `json:"plugins"`
@@ -746,33 +750,39 @@ func museSwitchedOff(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 			} `json:"activation"`
 		} `json:"skills"`
 	}
-	_ = json.Unmarshal(raw, &settings) // a value that does not decode switches nothing off
-	rejected := func(id string) string {
-		key := "plugin:" + museNotesPlugin + ":hook:" + id
-		if c, ok := settings.Capabilities[key]; ok && c.Enabled != nil && !*c.Enabled {
-			return fmt.Sprintf("%s sets runtime_capabilities.%q.enabled to false (`muse plugins reject`)", path, key)
+	settings := make([]museOffs, len(raws))
+	for i, raw := range raws {
+		_ = json.Unmarshal(raw, &settings[i]) // a value that does not decode switches nothing off
+	}
+	rejected := func(id string) (whys []string) {
+		for _, s := range settings {
+			for key, c := range s.Capabilities {
+				plugin, hook, _ := strings.Cut(strings.TrimPrefix(key, "plugin:"), ":hook:")
+				if hook == id && museOwnID.MatchString(plugin) && c.Enabled != nil && !*c.Enabled {
+					whys = append(whys, fmt.Sprintf("%s sets runtime_capabilities.%q.enabled to false (`muse plugins reject`)", path, key))
+				}
+			}
 		}
-		return ""
+		return whys
 	}
 	var off []string
-	if string(settings.Plugins.Activation[museNotesPlugin]) == `"off"` {
-		off = append(off, fmt.Sprintf(`%s sets plugins.activation.%s to "off"`, path, museNotesPlugin))
+	for _, s := range settings {
+		for plugin, set := range s.Plugins.Activation {
+			if museOwnID.MatchString(plugin) && string(set) == `"off"` {
+				off = append(off, fmt.Sprintf(`%s sets plugins.activation.%s to "off"`, path, plugin))
+			}
+		}
 	}
 	for _, h := range museNoteHooks {
-		if why := rejected(h.id); why != "" {
-			off = append(off, why)
-		}
+		off = append(off, rejected(h.id)...)
 	}
 	installed, err := museInstalledOff(ctx, box, paths)
 	if err != nil {
 		return nil, err
 	}
-	off = append(off, installed...)
+	off = saidOnce(append(off, installed...))
 	notes := req.Steer.Set() || req.SkillLoads.Set()
-	nestedOff := slices.Clone(off)
-	if why := rejected(museNestedHookID); why != "" {
-		nestedOff = append(nestedOff, why)
-	}
+	nestedOff := saidOnce(slices.Concat(off, rejected(museNestedHookID)))
 	// A PERSON'S RECORD STAYS: the remove and install would reset it, so a run
 	// that needs the plugin for nothing the person left on leaves it alone.
 	if err = museMarkPluginOff(ctx, box, paths, len(off) > 0 || len(nestedOff) > 0 && !notes); err != nil {
@@ -784,7 +794,7 @@ func museSwitchedOff(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 	}
 	for _, s := range req.Skills {
 		file := paths.MuseSkills() + "/" + s.Listed() + "/SKILL.md"
-		if string(settings.Skills.Activation.User[file]) == `"off"` {
+		if string(settings[0].Skills.Activation.User[file]) == `"off"` {
 			said = append(said, fmt.Sprintf(`%s sets skills.activation.user[%q] to "off", the seat skill %s`,
 				path, file, s.Listed()))
 		}
@@ -793,7 +803,7 @@ func museSwitchedOff(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 		return nil, fmt.Errorf("executor: the box home switches off what the run brings of its own, which Muse "+
 			"Code would then go without unseen, and the run never switches back on what a person switched off: "+
 			"%s; undo that there (`muse plugins enable` or `approve`, `muse skills enable`), or run without "+
-			"notes, skill loads and skills", strings.Join(said, "; "))
+			"notes, skill loads and skills%s", strings.Join(said, "; "), museOffLasts(said))
 	}
 	return nestedOff, nil
 }
@@ -831,11 +841,13 @@ func museInstalledOff(ctx context.Context, box sandbox.Sandbox, paths Paths) ([]
 	if read := json.Unmarshal([]byte(body), &store) == nil; !read {
 		return []string{file + " does not read as JSON, which leaves Muse Code no plugin"}, nil
 	}
-	if p, ok := store.Plugins[museNotesPlugin]; ok && p.Enabled != nil && !*p.Enabled {
-		return []string{fmt.Sprintf("%s sets plugins.%s.enabled to false (`muse plugins disable`)", file,
-			museNotesPlugin)}, nil
+	var off []string
+	for id, p := range store.Plugins {
+		if museOwnID.MatchString(id) && p.Enabled != nil && !*p.Enabled {
+			off = append(off, fmt.Sprintf("%s sets plugins.%s.enabled to false (`muse plugins disable`)", file, id))
+		}
 	}
-	return nil, nil
+	return off, nil
 }
 
 // museMarkPluginOff records for the run's script whether a person switched the
@@ -984,7 +996,25 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if err != nil {
 		return "", err
 	}
-	nestedOff, offErr := museSwitchedOff(ctx, box, req, paths, held)
+	// A STORE OUT OF THE HOME is other boxes' too, and its runs' plugins carry an id
+	// each ([Paths.MuseOwnPlugin]). A person's off is read once the dead runs' are out.
+	store := museLeasedPlugin(paths).dir
+	sides, err := homeSides(ctx, box, paths.Home, map[string]string{store: store})
+	if err != nil {
+		return "", err
+	}
+	shared, off := sides[store] == homeOutside, [][]byte{held}
+	if shared {
+		if err = museLookOver(ctx, box, paths); err != nil {
+			return "", err
+		}
+		live, readErr := museLiveSettings(ctx, box, paths)
+		if readErr != nil {
+			return "", readErr
+		}
+		off = append(off, live)
+	}
+	nestedOff, offErr := museSwitchedOff(ctx, box, req, paths, off)
 	if offErr != nil {
 		return "", offErr
 	}
@@ -1017,7 +1047,7 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 			"skills: the box home switches off the hook that hands it, and the run never switches it back on: " +
 			strings.Join(nestedOff, "; ")}
 	}
-	if err := writeMuseCheckouts(ctx, box, req, paths, held, nested, skipped); err != nil {
+	if err := writeMuseCheckouts(ctx, box, req, paths, held, nested, shared, skipped); err != nil {
 		return "", err
 	}
 	if f := freshSessionWiring(req, session); f != nil {
@@ -1071,7 +1101,7 @@ func museAsks(req sandbox.RunRequest, paths Paths) []string {
 // home's own as held. A box with no helper starts without the checkouts, its
 // gate saying so.
 func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	settings []byte, hooked bool, skipped []string) error {
+	settings []byte, hooked, shared bool, skipped []string) error {
 	notes, loads, hold := req.Steer.Set(), req.SkillLoads.Set(), req.Hold != ""
 	var nested []string
 	if hooked {
@@ -1100,7 +1130,18 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	if !notes && !loads && !hold && nested == nil {
 		return nil
 	}
-	manifest, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), notes, loads, nested,
+	id, through := museNotesPlugin, []string(nil)
+	if shared {
+		id = paths.MuseOwnPlugin()
+		through = []string{paths.MuseOwnHook(), id}
+		if err = box.WriteFile(ctx, paths.MuseOwnHook(), []byte(museOwnHook(paths))); err != nil {
+			return fmt.Errorf("executor: writing what keeps the run's plugin to its own sessions: %w", err)
+		}
+		if err = museLeasedPlugin(paths).claim(ctx, box, id+museMarked); err != nil {
+			return err
+		}
+	}
+	manifest, err := musePluginManifest(id, through, paths.MuseNoteHelper(), paths.MuseTakeConfig(), notes, loads, nested,
 		museAsks(req, paths))
 	if err != nil {
 		return err
@@ -1134,14 +1175,12 @@ func museWiring(paths Paths) string {
 	// NOT OVER A PERSON'S OFF ([museSwitchedOff]): the remove and install
 	// reset a disable and a reject, so where one stands they are skipped.
 	off := q(paths.MusePluginOff())
-	line(`[ -e %s ] || muse plugins remove %s --json < /dev/null > /dev/null 2>&1; rm -f %s`, off, museNotesPlugin, installed)
+	own := museLeasedPlugin(paths)
+	line(`if [ -f %s ]; then mn=%s; else mn=%s; fi`, q(own.record), paths.MuseOwnPlugin(), museNotesPlugin)
+	line(`[ -e %s ] || muse plugins remove "$mn" --json < /dev/null > /dev/null 2>&1; rm -f %s`, off, installed)
 	line(`if [ ! -e %s ] && [ -f %s ]; then`, off, q(plugin+"/.muse-plugin/plugin.json"))
-	line(`  chmod 0755 %s 2> /dev/null`, q(paths.MuseNoteHelper()))
-	line(`  if ! { muse plugins install %s --scope user --json < /dev/null > %s 2> %s && muse plugins approve %s --json < /dev/null > /dev/null 2>> %s; }; then`,
-		q(plugin), installed, errs, museNotesPlugin, errs)
-	line(`    echo "crewlet: the run's notes plugin could not be installed, so the run takes no notes between its steps and hands a repository cloned during it nothing: $(head -c 400 %s 2> /dev/null)" >&2`, errs)
-	line(`    rm -f %s`, installed)
-	line(`  fi`)
+	line(`  chmod 0755 %s %s 2> /dev/null`, q(paths.MuseNoteHelper()), q(paths.MuseOwnHook()))
+	line(`  museplug || { museunplugged; rm -f %s; }`, installed)
 	line(`fi`)
 	line(`for f in %s/*.json; do`, q(paths.MuseServers()))
 	line(`  [ -f "$f" ] || continue`)
@@ -1180,7 +1219,7 @@ func (m Muse) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, 
 func (Muse) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords()+".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
-		p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded())
+		p.MusePluginLeased(), p.MuseOwnHook(), p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded())
 }
 
 // artifactDirs is the directories a Muse Code run leaves of its own

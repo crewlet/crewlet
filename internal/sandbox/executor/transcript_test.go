@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -344,6 +345,11 @@ const openCodeSubagent = "The subagent is working in the background (sessionID: 
 	"Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.\n" +
 	"To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
 
+// openCodeFixtureNote is the note a person sent the fixture's session, in the
+// words the recording holds, which the engine's own ([note]) have moved on from.
+const openCodeFixtureNote = "## A note from ada, sent while this turn was running\n" +
+	"ada sent this through Crewlet while the work was under way.\n\nTarget the release branch."
+
 // openCodeFixtureTranscript is the transcript the fixture's session reads as
 // on the release version, each entry beside the message it was read from
 // (OpenCode's own messages, which read as none, are named where they fall).
@@ -377,8 +383,7 @@ func openCodeFixtureTranscript(version string) []shown {
 	}
 	return slices.Concat(
 		[]shown{{kind: executor.EntryBrief, text: "Fix the flaky test in ENG-7."}},
-		steps([]shown{{kind: executor.EntryNote,
-			text: note("ada", "Target the release branch.")}}, pids[0]),
+		steps([]shown{{kind: executor.EntryNote, text: openCodeFixtureNote}}, pids[0]),
 		// The execution's end; the subagent's notice and the step it woke;
 		// the end; the background call's notice and the step it woke; the end.
 		[]shown{fixed, fixed},
@@ -666,10 +671,7 @@ func TestAnInstantAnAnswerCannotCarryIsNoTime(t *testing.T) {
 
 // note is a note as the engine renders one for a running turn: its heading,
 // naming who sent it, its framing line, and the words.
-func note(who, words string) string {
-	return "## A note from " + who + ", sent while this turn was running\n" + who +
-		" sent this through Crewlet while the work was under way.\n\n" + words
-}
+func note(who, words string) string { return prompts.SteerMessage(who, words) }
 
 // jsonText is text as a JSON string, quotes included.
 func jsonText(t *testing.T, text string) string {

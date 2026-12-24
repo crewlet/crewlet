@@ -1,5 +1,5 @@
 // crewlet-notes — the extension a Copilot run loads from its own
-// $COPILOT_HOME/extensions/crewlet-notes/extension.mjs: it hands the run a
+// $COPILOT_HOME/extensions/crewlet-notes-<12 hex>/extension.mjs: it hands the run a
 // person's notes between its steps, holds it to its seat's turn cap, keeps every
 // other MCP server off the bridge's names, and holds it open while the engine
 // is asked what becomes of work still running (copilot_hold.mjs, beside it).
@@ -68,6 +68,10 @@
 // abort), and a call that agent makes under those names meanwhile is refused
 // (onPreToolUse).
 //
+// ANOTHER BOX'S RUN, OR A PERSON'S OWN SESSION, over the same home loads this file too.
+// The run's script exports the name of its own extension (nameVar), so in any session
+// told another name, or none, this one joins with no hooks and does nothing.
+//
 // Bounded, paced and refused as opencode_steer.js: every request is bounded,
 // a failure waits a second doubling to thirty, an empty answer is never
 // followed sooner than a second after its poll began, and a 401 or 404 ends
@@ -135,6 +139,10 @@ import { holding } from "./copilot_hold.mjs"
 // config is the run's: {url, cap, state, run}, written over the placeholder by
 // the runner. null in the file as embedded, where the extension does nothing.
 const config = /*crewlet:config*/ null
+
+// nameVar is the variable naming the extension of the run Copilot serves
+// (copilotsteer.go, copilotExtensionVar).
+const nameVar = "CREWLET_COPILOT_EXTENSION"
 
 // pollAbortMs bounds one poll: the route holds an empty one ten seconds
 // (internal/api/mcpbridge, pollHold), and the same again is room for a relay.
@@ -230,7 +238,8 @@ const unbridgedMessage =
 const heldKinds = ["user.message", "assistant.message", "session.compaction_complete"]
 
 if (config !== null && typeof config === "object") {
-  await arm(config)
+  if (process.env[nameVar] === config.name) await arm(config)
+  else await joinSession({})
 }
 
 // continued is whether the run continues a session, as its script recorded

@@ -763,7 +763,7 @@ func TestTheTriggerIsAnExtractAndAPointer(t *testing.T) {
 		t.Errorf("url = %q", got[0].Metadata["url"])
 	}
 	rendered := (confluence.Prompt{}).Build(got[0].Inbound, nil)
-	if !strings.Contains(rendered, "## Get full context") {
+	if !strings.Contains(rendered, "The text above is an EXTRACT: fetch page `1001`") {
 		t.Errorf("the prompt does not send the seat to the page:\n%s", rendered)
 	}
 }
@@ -808,7 +808,8 @@ func TestASubscriberIsNotGivenTheLeadsPrompt(t *testing.T) {
 	leadText := (confluence.Prompt{}).Build(lead[0].Inbound, nil)
 	notifytest.States(t, got[0].Inbound, subscriber, true)
 	notifytest.States(t, lead[0].Inbound, leadText, true)
-	for _, leadOnly := range []string{"lead of the team that owns the space", "@mention them"} {
+	for _, leadOnly := range []string{"you lead the team that owns the space", "@mention them",
+		"Editing the page subscribes YOU"} {
 		if strings.Contains(subscriber, leadOnly) {
 			t.Errorf("the subscriber was told %q:\n%s", leadOnly, subscriber)
 		}

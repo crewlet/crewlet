@@ -1082,7 +1082,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	var (
 		held, late, after, owe, readHeld []BridgedCall
 		subs                             []subagentCalls
-		out                              = prompts.AfterSave{Interrupted: as.mayShow, Read: as.read != nil}
+		out                              = prompts.AfterSave{Interrupted: as.mayShow}
 	)
 	if through != nil {
 		out.Dropped = droppedAfterSave(round, *through)

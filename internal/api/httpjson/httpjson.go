@@ -216,6 +216,10 @@ const (
 	// opposite: a starting node is about to serve, a draining one is going away.
 	CodeStarting Code = "starting"
 
+	// CodeEngineFailed is a request that reached a node whose engine can't run: what
+	// stands in for it answers until another is started, which the Retry-After says.
+	CodeEngineFailed Code = "engine_failed"
+
 	// CodeNoRoute is a path nothing on this node serves: an unregistered route, a
 	// surface this build or configuration does not mount, an asset not in the
 	// build. Answered by [Mux] for the mux's own 404.
@@ -1349,6 +1353,7 @@ var codes = map[Code]string{
 		"node, or this one once it has restarted.",
 	CodeStarting: "This node is still starting and is not serving yet. " +
 		"Try again in a moment.",
+	CodeEngineFailed: "This node's engine can't run. It is started again by itself.",
 	CodeNoRoute: "Nothing here at that path. Check the address, or whether " +
 		"this node runs it.",
 	CodeMethodNotAllowed: "That path does not take this method. The Allow " +

@@ -239,7 +239,7 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	if order.Op == NodeRestart {
 		// BEFORE THE NODE IS TOLD TO GO, or it comes back at work where somebody
 		// asked for maintenance.
-		if err := e.startMode.Ask(order.Mode); err != nil {
+		if err := e.starts.AskMode(order.Mode); err != nil {
 			e.away.set(func(*coord.NodeAway) *coord.NodeAway {
 				if !told {
 					return nil

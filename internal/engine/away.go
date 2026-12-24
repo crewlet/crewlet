@@ -356,9 +356,14 @@ func (e *Engine) answerForNode(ctx context.Context) error {
 // takeOrders has a node that has started take orders of its own. In this order, or an
 // order taken here would lose its mode or its entry to the start it followed.
 func (e *Engine) takeOrders(ctx context.Context) {
-	if err := e.startMode.Ask(""); err != nil {
+	if err := e.starts.AskMode(""); err != nil {
 		log.WarnContext(ctx, "start_mode_not_forgotten", "error", err.Error(),
 			"detail", "the mode this start was asked to run in is kept, so the next start runs in it too")
+	}
+	if err := e.starts.Started(); err != nil {
+		log.WarnContext(ctx, "start_not_recorded", "error", err.Error(),
+			"detail", "that this node has run isn't kept, so it ends where its engine can't start again, "+
+				"instead of trying")
 	}
 	e.away.started()
 	e.orders.started.say()

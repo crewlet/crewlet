@@ -102,7 +102,6 @@ var allowed = []Entry{
 	{File: "cmd/crewlet/listeners_test.go", Func: "TestTheProbesOutliveThePublicListener", ExemptWait: 2, ExemptElapsed: 1, Piece: 14},
 	{File: "cmd/crewlet/listeners_test.go", Func: "TestTheShutdownFinishesGitBeforeTheListenerCloses", ExemptWait: 2, Piece: 14},
 	{File: "cmd/crewlet/listeners_test.go", Func: "answer", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
-	{File: "cmd/crewlet/lostbroker_test.go", Func: "TestANodeWhoseBrokerConnectionIsClosedForGoodExitsNamingIt", ExemptWait: 1, Piece: 14},
 	{File: "cmd/crewlet/main_test.go", Func: "getJSON", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "cmd/crewlet/main_test.go", Func: "statusOf", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "cmd/crewlet/nativelate_test.go", Func: "TestANodeWhoseGitletCannotStartSaysSo", ExemptWait: 1, ElapsedBound: 1, ExemptElapsed: 1, Piece: 14},
