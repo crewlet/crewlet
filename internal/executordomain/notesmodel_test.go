@@ -52,7 +52,6 @@ type modelJob struct {
 	asked      map[string]int
 	told       map[string]int // the step of the person's delete its agent knows of
 	known      map[string]int64
-	said       map[string]modelSaid
 	stays      map[string]bool
 	unkept     map[string]bool
 	open       []string
@@ -243,7 +242,7 @@ func (m *notesModel) launch() {
 	j := &modelJob{name: fmt.Sprintf("j%d", m.step), turn: newTurnID(), since: m.step,
 		launched: at, base: map[string]executorkeep.FileBase{}, box: maps.Clone(set),
 		sent: maps.Clone(set), asked: map[string]int{}, told: map[string]int{}, stays: map[string]bool{},
-		known: map[string]int64{}, said: map[string]modelSaid{}, unkept: map[string]bool{},
+		known: map[string]int64{}, unkept: map[string]bool{},
 		had: map[string]int{}}
 	for p, s := range set {
 		j.first(p, m.step)
@@ -329,8 +328,7 @@ func (m *notesModel) merge(j *modelJob) {
 			}
 			continue
 		case t.deleted != 0:
-			kept := m.since(j.box[t.path], j.said[t.path].box)
-			m.writes(j, t.path, together(t.content, kept, " "))
+			m.writes(j, t.path, together(t.content, together(m.own(j, t.path), m.word(), " "), " "))
 		case t.lines:
 			j.box[t.path] = together(j.box[t.path], t.content, "\n") + "\n"
 		case j.stays[into]:
@@ -348,21 +346,6 @@ func (m *notesModel) own(j *modelJob, path string) string {
 	own := wordsOf(j.box[path])
 	maps.DeleteFunc(own, func(w string, _ bool) bool { return m.deleted[path][w] != 0 })
 	return strings.Join(slices.Sorted(maps.Keys(own)), " ")
-}
-
-// modelSaid is what a note said as its agent was first told of a person's delete of it.
-type modelSaid struct {
-	at  int64
-	box string
-}
-
-// since is a word more, and each of box the agent wrote after it was told, the note then
-// saying was: what is its own, and nobody deleted.
-func (m *notesModel) since(box, was string) string {
-	own := wordsOf(box)
-	maps.DeleteFunc(own, func(w string, _ bool) bool { return wordsOf(was)[w] })
-	own[m.word()] = true
-	return strings.Join(slices.Collect(maps.Keys(own)), " ")
 }
 
 func (m *notesModel) apply(j *modelJob, what string, t executordomain.HarnessTurn) executordomain.HarnessResult {
@@ -451,9 +434,6 @@ func (m *notesModel) save(j *modelJob, main bool) {
 			continue
 		}
 		t.told, t.was = true, j.box[t.path]
-		if t.deleted != 0 && j.said[t.path].at != t.deleted {
-			j.said[t.path] = modelSaid{at: t.deleted, box: j.box[t.path]}
-		}
 		if t.deleted != 0 {
 			j.told[t.path], j.stays[t.path] = t.since, t.digest == ""
 		}
