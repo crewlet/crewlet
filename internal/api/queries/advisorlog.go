@@ -113,11 +113,13 @@ type AdvisorFinding struct {
 	Area     advisor.Area         `json:"area"`
 	Severity advisor.Severity     `json:"severity"`
 	Subject  AdvisorSubject       `json:"subject"`
-	Title    string               `json:"title"`
-	Why      string               `json:"why"`
-	Item     string               `json:"item"`
-	Names    []string             `json:"names"`
-	Path     string               `json:"path"`
+	// Alarm is the kind of the alarm it is about, null for a finding of any other class.
+	Alarm *string  `json:"alarm"`
+	Title string   `json:"title"`
+	Why   string   `json:"why"`
+	Item  string   `json:"item"`
+	Names []string `json:"names"`
+	Path  string   `json:"path"`
 	// Entries is what an atlas fix acts on, for an asker who holds the atlas
 	// app; null for any other fix or asker (ADR-0141).
 	Entries         []advisor.AtlasEntry `json:"entries"`
@@ -195,6 +197,9 @@ func (v findingView) finding(row advisordomain.FindingRow) (AdvisorFinding, erro
 		Subject: AdvisorSubject{Kind: f.Subject.Kind, ID: advisor.SubjectID(f.Subject), Name: advisor.SubjectName(f.Subject),
 			Seat: f.Subject.Seat, Unit: f.Subject.Unit, Schedule: f.Subject.Schedule},
 		Evidence: AdvisorEvidence{Window: o.Window, Facts: []AdvisorFact{}, Records: []AdvisorRecordRef{}}}
+	if kind := advisor.AlarmOf(f); kind != "" {
+		out.Alarm = &kind
+	}
 	// THE ENTRIES AN ATLAS FIX ACTS ON, filled at the read for an asker who
 	// holds the atlas app, from the atlas as they read it; null for any other.
 	if f.Fix.Kind == advisor.FixAtlasAct && v.entries != nil {

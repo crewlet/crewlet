@@ -64,7 +64,17 @@ export interface AdvisorRecordRef {
 
 /** What a finding is about. */
 export interface AdvisorFindingSubject {
-  kind: "company" | "seat" | "schedule" | "integration" | "repository" | "atlas" | (string & {});
+  kind:
+    | "company"
+    | "seat"
+    | "schedule"
+    | "integration"
+    | "repository"
+    | "alarm"
+    | "model"
+    | "tool_server"
+    | "atlas"
+    | (string & {});
   /** Its id within its kind: a handle, `<seat or unit/id>/<schedule>`, a name. */
   id: string;
   name: string;
@@ -86,6 +96,8 @@ export interface AdvisorKeptFinding {
   area: string;
   severity: AdvisorSeverity;
   subject: AdvisorFindingSubject;
+  /** The kind of the alarm it is about, null for a finding of any other class. */
+  alarm: string | null;
   title: string;
   why: string;
   item: string;

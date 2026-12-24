@@ -125,10 +125,10 @@ function writeControls(): string[] {
   return found;
 }
 
-function mountAt(address: { hash: string; server?: string }) {
+function mountAt(address: { hash: string; server?: string }, findings: unknown[] = []) {
   location.hash = address.hash;
   render(
-    <TestClient>
+    <TestClient answers={{ advisor_findings: { findings } }}>
       <ViewerProvider>
         <LayerHost>
           <Router>
@@ -280,6 +280,29 @@ test("each alarm's row carries the fix the engine names for it", () => {
   expect(edit.getAttribute("href")).toBe(
     "#/settings/mcp-tools/servers/search?flow=edit&step=connection",
   );
+});
+
+// A SERVER'S ALARM LINKS WHAT THE ADVISOR MAKES OF IT, and says so where a cause was found. An
+// alarm it found nothing of and another server's finding have no link.
+//
+// Mutations, each red: link by the alarm's kind alone; by the server alone.
+test("a server's alarm links the Advisor's finding of it", async () => {
+  const finding = (id: string, alarm: string, name: string) => ({
+    id,
+    alarm,
+    subject: { kind: "tool_server", id: name },
+    look: { outcome: "by_hand", cause: "The key was revoked." },
+  });
+  const findings = [
+    finding("f1", "mcp_server_failing", "linear"),
+    finding("f2", "mcp_server_partial", "search"),
+    finding("f3", "mcp_server_partial", "linear"),
+  ];
+  current = mcpData("admin");
+  mountAt({ hash: "#/settings/mcp-tools" }, findings);
+  const link = await screen.findByRole("link", { name: "See what causes it" });
+  expect(link.getAttribute("href")).toBe("#/advisor/findings/f3");
+  expect(link.closest("li")?.textContent).toContain("Linear is not running on node-b");
 });
 
 // A SIGN-IN ALARM'S FIX IS THE SIGN-IN, opened in place rather than a link to

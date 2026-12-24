@@ -63,6 +63,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
     area: "wakes",
     severity: "costs",
     subject: { kind: "seat", id: "pm", name: "Agent PM", seat: "pm", unit: "", schedule: "" },
+    alarm: null,
     title: "An agent was woken for turns that changed nothing.",
     why: "Most of its turns moved no work. Each one costs tokens.",
     item: "",

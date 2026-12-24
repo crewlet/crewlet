@@ -175,6 +175,7 @@ func (f *fakeRuntime) AlarmsEvaluated() bool          { return f.alarms != nil }
 func (f *fakeRuntime) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
 	return nil, nil, f.alarms != nil
 }
+func (f *fakeRuntime) AlarmEntries() ([]statelog.EntryRun, bool) { return nil, f.alarms != nil }
 
 // MCPChecker is the checker a case set, else one that finds every server
 // serving: what a test does is held by mcpapi's own suite and the engine's.

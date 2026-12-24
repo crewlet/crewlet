@@ -168,7 +168,7 @@ func (o advisorObserver) engineSignature(ctx context.Context) (engineSignature, 
 		return engineSignature{}, err
 	}
 	fleet := o.s.alarmsOf(leases)
-	logged, alarms := engineErrorsOf(leases, fleet, records), standing(fleet)
+	logged, alarms := engineErrorsOf(leases, fleet, records), standing(fleet, o.s.entryRuns())
 	for _, e := range logged.Errors {
 		if e.Recurring && len(e.ExplainedBy) == 0 {
 			sig.Errors = append(sig.Errors, e.Name)
@@ -176,9 +176,11 @@ func (o advisorObserver) engineSignature(ctx context.Context) (engineSignature, 
 	}
 	slices.Sort(sig.Errors)
 	for _, a := range alarms.Settled {
-		sig.Alarms = append(sig.Alarms, a.Kind)
+		sig.Alarms = append(sig.Alarms, a.Key())
 	}
-	sig.Alarms = append(sig.Alarms, alarms.Lapsed...)
+	for _, a := range alarms.Lapsed {
+		sig.Alarms = append(sig.Alarms, a.Key())
+	}
 	slices.Sort(sig.Alarms)
 	sig.Silent = slices.Compact(slices.Sorted(slices.Values(append(logged.Silent, alarms.Silent...))))
 	return sig, nil

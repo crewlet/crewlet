@@ -64,6 +64,19 @@ export function useFleetAlarms() {
   return useQuery("fleet", undefined, { pollMs: FINDINGS_POLL_MS });
 }
 
+/** What each alarm says of each tool server, or of each model, where a finding is about one of them. */
+export function useEntryAlarms(servers: boolean) {
+  const tools = useQuery("mcp_servers_status", undefined, {
+    pollMs: FINDINGS_POLL_MS,
+    enabled: servers,
+  });
+  const models = useQuery("llm_entries", undefined, {
+    pollMs: FINDINGS_POLL_MS,
+    enabled: !servers,
+  });
+  return servers ? tools : models;
+}
+
 /** What changed in the day before an instant, the engine's own default span. */
 export function useChangesBefore(until: string) {
   return useQuery("changes", { until });

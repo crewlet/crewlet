@@ -28,6 +28,7 @@ import type { ReactNode } from "react";
 import { ChevronDownGlyph } from "@crewlethq/icons/glyphs";
 import { Button, Callout, Disclosure, InlineCode, Menu, RelativeTime, Text } from "@crewlethq/ui";
 import type { ModelAlarmKind } from "~/contract/models.ts";
+import { AlarmFinding, useAlarmFindings } from "~/lib/alarmFindings.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { fmtClock, fmtDate, listed, plural, tsKey } from "~/lib/format.ts";
 import {
@@ -504,6 +505,7 @@ function MoveMenu({ move, onFlow }: { move: AlarmMove; onFlow: OnFlow }) {
 /** The alarms, worst first, each with its one fixing gesture. An admin's alone: a member's reading carries none. */
 export function Alarms({ data, onFlow }: { data: ModelsData; onFlow: OnFlow }) {
   const now = useNow();
+  const findingOf = useAlarmFindings(data.admin);
   const cards = alarmCards(data, now);
   if (!data.admin || cards.length === 0) return null;
   return (
@@ -532,6 +534,15 @@ export function Alarms({ data, onFlow }: { data: ModelsData; onFlow: OnFlow }) {
         >
           <div className="models-alarm">
             {card.body ? <span>{card.body}</span> : null}
+            {/* EACH MODEL'S OWN, since the Advisor finds a cause for each. */}
+            {card.keys.map((key) => {
+              const finding = findingOf(card.kind, key);
+              return finding ? (
+                <span key={key}>
+                  <AlarmFinding finding={finding} of={card.keys.length > 1 ? key : ""} />
+                </span>
+              ) : null;
+            })}
             {card.recorded.length > 0 || card.stops.length > 0 ? (
               <Disclosure title="Details" size="compact" headingLevel="none">
                 <div className="models-alarm__details">
