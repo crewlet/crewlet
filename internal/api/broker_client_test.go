@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
@@ -39,6 +40,20 @@ func TestTheDashboardKnowsEveryBrokerFinding(t *testing.T) {
 	}
 	holdStrings(t, clientsource.Tree(t), "BROKER_FINDING_KINDS", want,
 		"broker finding")
+}
+
+// AND WHY A NODE TAKES NO WORK, AND HOW FAR IT HAS GOT.
+func TestTheDashboardKnowsWhatANodeAwayIsDoing(t *testing.T) {
+	t.Parallel()
+	var reasons, states []string
+	for _, r := range coord.AwayReasons {
+		reasons = append(reasons, string(r))
+	}
+	for _, s := range coord.AwayStates {
+		states = append(states, string(s))
+	}
+	holdStrings(t, clientsource.Tree(t), "AWAY_REASONS", reasons, "reason a node is away")
+	holdStrings(t, clientsource.Tree(t), "AWAY_STATES", states, "state of a node that is away")
 }
 
 // THE REMOVAL DIALOG WAITS PAST THE NODE'S OWN WAIT ON THE MEMBER CARRYING IT:

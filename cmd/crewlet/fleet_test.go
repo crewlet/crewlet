@@ -89,7 +89,7 @@ func TestFleetBrokerListNamesTheDeadMemberAndTheRemedy(t *testing.T) {
 		t.Fatalf("fleet broker list: %v\n%s", err, stderr)
 	}
 	for _, want := range []string{
-		"Metadata group of acme, as node-a reports it: 3 voters, led by node-a.",
+		"Metadata group of acme, as node-a reports it: 4 voters, led by node-a.",
 		"NODE", "ADVERTISES", "VOTER", "PEER",
 		"old-1", "unknown",
 		"sat-eu-1", "leaf",
@@ -97,6 +97,8 @@ func TestFleetBrokerListNamesTheDeadMemberAndTheRemedy(t *testing.T) {
 		"DEAD MEMBER node-c",
 		"crewlet fleet broker remove node-c -confirm node-c",
 		"UNKNOWN old-1",
+		// NOR IS A VOTER WHOSE NODE IS RESTARTING ONE TO REMOVE.
+		"AWAY node-d: it is restarting (down now). The group goes on counting it, and there is nothing to remove.",
 		// THE ANSWERING NODE'S CLIENT LISTENER, where `crewlet fleet broker
 		// credential` points the nats tool from that node's own host.
 		"node-a's client listener (its own host only): 127.0.0.1:41234",

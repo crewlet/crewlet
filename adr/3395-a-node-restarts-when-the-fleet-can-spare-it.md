@@ -1,0 +1,55 @@
+# ADR-3395: A node restarts when the fleet can spare it
+
+- **Status:** accepted
+- **Authority:** `internal/engine`
+- **Enforced-by:**
+  - `internal/engine.TestOfNodesToldAtOnceOneGoes`
+  - `internal/engine.TestARestartTheBrokerCannotSpareIsRefused`
+  - `internal/engine.TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt`
+  - `internal/engine.TestADrainedNodeGoesOnceTheFleetCanSpareIt`
+  - `internal/engine.TestAStopIsNotHeldUpByTheFleet`
+  - `internal/engine.TestAnOrderReplayedAfterTheNodeRestartedDoesNothing`
+  - `internal/coord.TestOnlyANodeThatStandsAwayHoldsTheOthers`
+- **Tag-status:** unreleased
+
+## The decision
+
+A person tells any node to restart or drain, through any other. The node told
+judges the order and carries it out itself.
+
+It goes while no other node is away and, to go down, while the broker keeps a
+majority of the copies of everything the node holds one of. It asks when it is
+told, and again once it has drained, and waits for the second answer still
+serving. A person can force either. Whatever runs the node can stop it at any
+time: the rule holds up an order, never a machine.
+
+Who is away is one record for the whole fleet, written by compare-and-set, with
+an entry for every node that takes no work, whatever sent it away. An entry
+stands while the node's process renews it, and a restart's last write gives the
+node ten minutes to come back.
+
+Nothing is refused where waiting wouldn't help: what is kept in one copy or two
+stops without any one of them, whenever it goes.
+
+## Why the obvious alternatives are wrong
+
+**Leaving it to what runs the nodes** works until two things run them. A
+Kubernetes disruption budget counts pods. It doesn't know which copies of a
+stream are level, and nothing outside it knows what it is doing.
+
+**A lock the restarting node takes** is held by nobody while a machine stops a
+node, which is when a second one mustn't go. And once its holder dies, it either
+stays held or is given up with the node still down.
+
+**Counting who is present** isn't one step with going: of two nodes told at
+once, each finds the other there and goes.
+
+**One node that restarts the others** has to be running to do it, and has to be
+restarted too.
+
+**Asking once** isn't enough, since a drain takes as long as an agent's turn.
+
+## What this does not decide
+
+Who may give the order. What a node does while its engine can't start. In what
+order a fleet is upgraded.

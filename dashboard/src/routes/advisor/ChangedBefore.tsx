@@ -1,6 +1,6 @@
 /**
  * What changed in the day before a finding opened (`changes`): the company's
- * configuration, what each node runs on, and each node's starts.
+ * configuration, what each node runs on, each node's starts and what a person told it.
  *
  * ONLY FOR A FINDING WITH NO READY FIX, since what broke something is most often what
  * moved just before it. NOTHING CHANGED IS SAID, not left out: it rules that out.
@@ -66,7 +66,7 @@ function Left({ answer: a, whole }: { answer: ChangesAnswer; whole: boolean }) {
     Date.parse(a.kept_from) > Date.parse(a.since)
       ? "The event log no longer reaches back over all of that day."
       : a.changes.length === 0 && a.coverage.complete
-        ? "Nothing: neither the configuration nor what any node runs on, and none started."
+        ? "Nothing: neither the configuration nor what any node runs on, and no node started, restarted or drained."
         : a.more && whole
           ? "These are the newest: that day holds more than one list does."
           : "";

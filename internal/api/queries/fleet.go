@@ -26,6 +26,18 @@ import (
 
 // fleet answers the fleet question.
 func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
+	// WHICH NODES TAKE NO WORK, and why: one that restarts holds no lease for a while,
+	// and one that drains gives its own up. READ BEFORE THE LEASES, since a node comes
+	// off this record only once it holds its presence again: read after them, one that
+	// came back in between is in neither, which is a node that is gone. An unreadable
+	// record fails the answer for the same reason.
+	var away []engine.AwayNode
+	if s.FleetNodes != nil {
+		var err error
+		if away, err = s.FleetNodes.Away(ctx); err != nil {
+			return nil, err
+		}
+	}
 	// The listings through ONE error path. Written out, they were
 	// three identical checks of which a test could only ever exercise the
 	// first — and three copies of "the lease table IS the fleet, so an
@@ -248,6 +260,9 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 		"target_epoch": target.epoch,
 		"activation":   target.detail,
 	}
+	if s.FleetNodes != nil {
+		out["away"] = away
+	}
 	if s.Objects != nil {
 		out["objects"] = s.objects(ctx)
 	}
@@ -263,6 +278,12 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 // reads it — see [engine.FleetBroker.List]. Declared here, by the consumer.
 type BrokerLister interface {
 	List(ctx context.Context) (engine.BrokerView, error)
+}
+
+// AwayLister is the nodes that take no work as the fleet question reads them — see
+// [engine.FleetNodes.Away].
+type AwayLister interface {
+	Away(ctx context.Context) ([]engine.AwayNode, error)
 }
 
 // fleetBroker answers the fleet_broker question.

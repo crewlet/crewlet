@@ -916,6 +916,41 @@ const (
 	// lost.
 	CodeBrokerRemoveFailed Code = "broker_remove_failed"
 
+	// A NODE TOLD TO RESTART OR TO DRAIN (/fleet/restart, /fleet/drain). Each refusal
+	// carries `detail` and `hint`; `crewlet fleet restart` and `drain` read them.
+
+	// CodeNodeOrderInvalid is an order naming no node id, or a mode no node runs in. 400.
+	CodeNodeOrderInvalid Code = "node_order_invalid"
+	// CodeNodeNotRunning is an order for a node no process answers for. 404.
+	CodeNodeNotRunning Code = "node_not_running"
+	// CodeNodeStarting is an order for a node that hasn't started yet. 409.
+	CodeNodeStarting Code = "node_starting"
+	// CodeNodeRestarting is a drain of a node that is restarting. 409.
+	CodeNodeRestarting Code = "node_restarting"
+	// CodeNodeStopping is an order for a node that is being stopped by what runs it. 409.
+	CodeNodeStopping Code = "node_stopping"
+	// CodeNodeRestarted is an order for a node that restarted while it was asked, so
+	// that the process it was for is gone. 409: nothing was done, and asking again is
+	// the caller's to decide.
+	CodeNodeRestarted Code = "node_restarted"
+	// CodeNodesAway is an order refused because another node takes no work now, one
+	// going at a time. 409: wait for it, or force the order.
+	CodeNodesAway Code = "nodes_away"
+	// CodeNodeNeeded is a restart refused because the fleet's broker would lose its
+	// majority with the node. 409: wait for the copies the detail names, or force it.
+	CodeNodeNeeded Code = "node_needed"
+	// CodeNodeUndecided is an order nobody could judge: who else is away or what the
+	// broker needs couldn't be read. 503, Retry-After of one election.
+	CodeNodeUndecided Code = "node_undecided"
+	// CodeNodeNotAsked is an order that never reached its node, or that it didn't take.
+	// 503, Retry-After of one election.
+	CodeNodeNotAsked Code = "node_not_asked"
+	// CodeNodeUnanswered is an order the node gave no answer to. 504: it may be doing
+	// it, so read GET /fleet first.
+	CodeNodeUnanswered Code = "node_unanswered"
+	// CodeNodeOrderFailed is an order that failed otherwise. 500.
+	CodeNodeOrderFailed Code = "node_order_failed"
+
 	// THE WAKE FEEDS' DEAD LETTERS: an operator's discard of one entry under
 	// /feeds/dead-letters. Refusals carry `detail` and `hint` (`crewlet feeds
 	// discard` reads them); an unlistable feed is `unavailable`, never read as empty.
@@ -1310,8 +1345,8 @@ var codes = map[Code]string{
 		"segment in it. Send the path it resolves to instead.",
 	CodeInternalError: "Something went wrong inside the engine. The reason is " +
 		"in this node's log.",
-	CodeDraining: "This node is shutting down and is not taking new work. " +
-		"Try another node, or this one once it has restarted.",
+	CodeDraining: "This node is draining and takes no new work. Try another " +
+		"node, or this one once it has restarted.",
 	CodeStarting: "This node is still starting and is not serving yet. " +
 		"Try again in a moment.",
 	CodeNoRoute: "Nothing here at that path. Check the address, or whether " +
@@ -1552,6 +1587,31 @@ var codes = map[Code]string{
 		"one, or ask again once one answers.",
 	CodeBrokerRemoveFailed: "The removal failed. Read the broker listing before " +
 		"asking again: it may have been made although its answer was lost.",
+
+	CodeNodeOrderInvalid: "That order names no node, or a mode no node runs in, " +
+		"so nothing was asked of anything. The detail says which.",
+	CodeNodeNotRunning: "No process answers for that node, so there was nothing " +
+		"to tell. Read who is live from the fleet view.",
+	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +
+		"yet. Ask again once it has.",
+	CodeNodeRestarting: "That node is already restarting, so it was not told to " +
+		"drain. Wait until it is back.",
+	CodeNodeStopping: "That node is being stopped by what runs it, so it takes no " +
+		"order.",
+	CodeNodeRestarted: "That node restarted while it was asked, so nothing was " +
+		"done. Read the fleet view, and ask again if you still want it.",
+	CodeNodesAway: "Another node takes no work now, and nodes go one at a time. " +
+		"The detail says which: wait for it, or force this.",
+	CodeNodeNeeded: "The fleet's broker would stop without that node, so it was " +
+		"not restarted. The detail says what it is waiting for.",
+	CodeNodeUndecided: "Couldn't read whether that node can go now, so nothing " +
+		"was done. Ask again in a moment.",
+	CodeNodeNotAsked: "The order didn't reach that node, or it didn't take it, " +
+		"so nothing was done. Ask again in a moment.",
+	CodeNodeUnanswered: "That node gave no answer, so it may be doing it. Read " +
+		"the fleet view before asking again.",
+	CodeNodeOrderFailed: "The order failed, and this node's log says why. Read " +
+		"the fleet view before asking again.",
 
 	CodeDeadLetterInvalid: "That is not a dead letter's id, so nothing was " +
 		"discarded. Name the entry by the id the dead-letter listing shows.",

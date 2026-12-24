@@ -661,8 +661,8 @@ func TestTheShutdownFinishesGitBeforeTheListenerCloses(t *testing.T) {
 	case <-time.After(3 * apiShutdownGrace):
 		t.Fatal("the shutdown never ended once its git requests had")
 	}
-	if got := taken(); !slices.Equal(got, []string{"drain", "git", "stop"}) {
-		t.Errorf("the shutdown ran %v, want the drain, the git requests and then the teardown", got)
+	if got := taken(); !slices.Equal(got, []string{"drain", "git", "spared", "stop"}) {
+		t.Errorf("the shutdown ran %v, want the drain, the git requests, the fleet's leave and then the teardown", got)
 	}
 	if listening(t, admin.socket) {
 		t.Error("api.port is still listening after the shutdown")
@@ -710,11 +710,17 @@ func TestAConnectionThatSentNothingDoesNotHoldTheStop(t *testing.T) {
 	}
 }
 
-// recordingEngine is a [drainingEngine] that records each half of its stop.
+// recordingEngine is a [drainingEngine] that records each step of its stop, and that
+// nobody told not to wait.
 type recordingEngine struct{ step func(string) }
 
-func (e *recordingEngine) Drain(context.Context) { e.step("drain") }
-func (e *recordingEngine) Stop(context.Context)  { e.step("stop") }
+func (e *recordingEngine) Drain(context.Context)       { e.step("drain") }
+func (e *recordingEngine) AwaitSpared(context.Context) { e.step("spared") }
+func (e *recordingEngine) Stop(context.Context)        { e.step("stop") }
+
+func (e *recordingEngine) UntilHurried(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(ctx)
+}
 
 // A STOPPED LISTENER HAS STOPPED SERVING AND ACCEPTS NOTHING, HOWEVER SOON AFTER
 // ITS START IT STOPS. [http.Server.Shutdown] waits only for Serve calls that
