@@ -3,6 +3,7 @@ package executor
 import (
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -92,8 +93,8 @@ func TestAKimiRunsLinkedProfileOutlivesAnotherBoxsLaunch(t *testing.T) {
 // together, the launch looking first), a link, or a file no run's name matches however
 // old. With none lapsed it looks once.
 //
-// Mutations, each red: drop the look, turn its comparison about, widen the names, or
-// remove at the first look.
+// Mutations, each red: drop the look, turn its comparison about, widen the names,
+// remove at the first look, or take a link.
 func TestADeadRunsLeasedFileGoesByItsLease(t *testing.T) {
 	t.Parallel()
 	const live, dead, linked = "crewlet-run-00000000000a.md", "crewlet-run-00000000000b.md", "crewlet-run-00000000000c.md"
@@ -114,7 +115,7 @@ func TestADeadRunsLeasedFileGoesByItsLease(t *testing.T) {
 				p, bin := Paths{Home: t.TempDir()}, t.TempDir()
 				at := p.KimiAgents() + "/"
 				writeHostProgram(t, bin+"/sleep", []byte("#!/bin/sh\necho \"$1\" >> "+shellword.Quote(bin+"/calls-sleep")+
-					"\ntouch "+shellword.Quote(at+wakes)+"\n"), 0o700)
+					"\ntouch -c "+shellword.Quote(at+wakes)+"\n"), 0o700)
 				ages := maps.Clone(c.ages)
 				ages["crewlet-run-notes.md"], ages["crewlet-run-00000000000B.md"], ages["reviewer.md"] = time.Hour, time.Hour, time.Hour
 				for name, age := range ages {
@@ -122,6 +123,9 @@ func TestADeadRunsLeasedFileGoesByItsLease(t *testing.T) {
 					aged(t, at+name, age)
 				}
 				link(t, at+"reviewer.md", at+linked)
+				if said, err := exec.CommandContext(t.Context(), "touch", "-h", "-t", "202001010000", at+linked).CombinedOutput(); err != nil {
+					t.Fatalf("ageing the link itself: %v %s", err, said)
+				}
 				if code, _, said := saidUnder(t, argv, bin, kimiLeasedProfile(p).look()); code != 0 || said != "" {
 					t.Fatalf("the look ended %d saying %q", code, said)
 				}
