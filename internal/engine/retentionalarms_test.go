@@ -149,6 +149,9 @@ func TestTheHealthAlarmsCountAKindOnTwoLogsOnce(t *testing.T) {
 	ctx := t.Context()
 	e := bootDirectoryNode(t, nil)
 	r := quietRetention(t, e)
+	// NO POSITION HEARTBEAT JUDGES THE FLOORS BELOW, which hands them to `log_stopped`.
+	r.state.publishing.Lock()
+	defer r.state.publishing.Unlock()
 	logs := []string{worklet.Domain{}.Name(), iamdomain.Domain{}.Name()}
 	for _, name := range logs {
 		generation := r.state.Domain(name).runner.Committed().Generation
@@ -163,7 +166,10 @@ func TestTheHealthAlarmsCountAKindOnTwoLogsOnce(t *testing.T) {
 	r.beat(ctx)
 	r.now = func() time.Time { return t0.Add(statelog.FloorCacheStale + statelog.AlarmInterval) }
 	r.beat(ctx)
+	// ONE EVALUATION, READ TWICE: the envelope is fed the report it is compared with,
+	// since a running node's next one can find something the last did not.
 	report := r.Report(ctx)
+	r.alarms.Observe(ctx, report.Alarms, report.Unjudged...)
 	want := make([]statelog.Kind, 0, len(report.Alarms))
 	for _, a := range report.Alarms {
 		want = append(want, a.Kind)
