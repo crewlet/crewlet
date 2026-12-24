@@ -440,7 +440,7 @@ func (c *Cluster) overQuotaLocked(pvc *corev1.PersistentVolumeClaim) error {
 				total.Add(held.Spec.Resources.Requests[corev1.ResourceStorage])
 			}
 		}
-		sum := total.DeepCopy()
+		sum := *total
 		sum.Add(asks)
 		if sum.Value() > q.Bytes {
 			requested[key], used[key] = asks, *total
