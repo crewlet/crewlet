@@ -475,6 +475,7 @@ export class Guard {
     const frames = record.page.frames()
     const pressed = [...owed.frames].filter((frame) => frames.includes(frame))
     await Promise.all(pressed.map((frame) => this.ask(record, kept, frame, true)))
+    if (this.latest.get(record) !== at.turn) return undefined
     owed = this.answered(record, owed, { frames: new Set() })
     if (owed === undefined) return undefined
     const tree = await frameTree(record.session)
