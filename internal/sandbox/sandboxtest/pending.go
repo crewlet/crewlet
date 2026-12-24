@@ -335,6 +335,7 @@ type timedCase struct {
 // timedCases are the timed cases of no other list.
 var timedCases = []timedCase{
 	{"ALaunchAnswersTheJobItOpened", testALaunchAnswersTheJobItOpened},
+	{"AReservedJobIsDatedAsItIsReservedAndAsItOpens", testAReservedJobIsDatedAsItIsReservedAndAsItOpens},
 	{"CollectPublishesThePhase", testCollectPublishesThePhase},
 	{"ATurnTakesTheAnswerItsClaimDrives", testATurnTakesTheAnswerItsClaimDrives},
 	{"ADeadClaimsAnswerIsRevivedOnceFencedAndCounted", testADeadClaimsAnswerIsRevivedOnceFencedAndCounted},
