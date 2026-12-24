@@ -932,6 +932,66 @@ func TestABoxOwedToTheSweepCountsAsLeavingTheDisk(t *testing.T) {
 	}
 }
 
+// A BOX THAT CANNOT BE DELETED DOES NOT KEEP A FULL DISK FULL: it counts as leaving for
+// [refusedOwedFor], then the next longest idle one goes, whose own refused kill counts as
+// long. One deleted meanwhile counts no more, so a disk still short then takes the next.
+//
+// Mutations: count it for good; stamp no time on its record.
+func TestABoxThatCannotBeDeletedIsOwedForABoundedTime(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		steps []time.Duration // the host's clock moved on before each pass past the first
+		swept bool
+		gone  []int // the boxes gone after each pass
+	}{
+		"its kill refused on": {steps: []time.Duration{refusedOwedFor - time.Second, time.Second,
+			refusedOwedFor - time.Second, time.Second}, gone: []int{1, 1, 2, 2, 3}},
+		"the clock set back":    {steps: []time.Duration{-time.Minute}, gone: []int{1, 2}},
+		"it is deleted in time": {steps: []time.Duration{time.Minute}, swept: true, gone: []int{1, 2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, provider, store, _, m := keepingNode(t, 8<<30)
+				boxes := []string{"box-1", "box-2", "box-3"}
+				for i, id := range boxes {
+					if _, err := provider.Create(t.Context(), Spec{}); err != nil {
+						t.Fatalf("Create: %v", err)
+					}
+					_ = store.Keep(t.Context(), KeptBox{Box: id, Turn: "left-" + id, Bytes: 1 << 30,
+						KeptAt: rig.now.Add(time.Duration(i-5) * time.Minute), BoxSince: coord.StoredOn[coord.InRuns](rig.now),
+						Placement: Direct})
+					provider.hosts(id, "left-"+id)
+				}
+				provider.free, provider.KillErr = keptFreeFloor-1<<30, errRefusedCall
+				pass := func(n int) {
+					t.Helper()
+					rig.coordinator.roomFor(t.Context(), m, rig.coordinator.diskKeeperOf(Direct), 0)
+					var gone []string
+					for _, id := range boxes {
+						if r, _ := store.record(id); r.Gone != "" {
+							gone = append(gone, id)
+						}
+					}
+					if !slices.Equal(gone, boxes[:tc.gone[n]]) {
+						t.Fatalf("after pass %d the boxes %v are gone, want the %d longest idle", n+1, gone, tc.gone[n])
+					}
+				}
+				pass(0)
+				if tc.swept {
+					provider.KillErr = nil
+					sweepAfterRestart(t, rig, m)
+					provider.KillErr = errRefusedCall
+				}
+				for i, step := range tc.steps {
+					rig.now = rig.now.Add(step)
+					pass(i + 1)
+				}
+			})
+		})
+	}
+}
+
 // A LAUNCH WITH NO LEAD FOR THE BOX KEPT HERE TAKES IT NOT: its caller read no
 // box kept on this node (the read failed), so it wrote no in-place lead; the
 // launch starts in a new box, handed the lead for any box, and leaves the

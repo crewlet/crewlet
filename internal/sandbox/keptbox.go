@@ -87,6 +87,11 @@ type KeptBox struct {
 	TakenBy string
 	Gone    executorkeep.BoxLoss
 
+	// GoneAt is when Gone was written, which bounds how long the box, its kill
+	// refused, counts as leaving the disk ([refusedOwedFor]).
+	//fleettime:local stamped and judged by this host, in its own record.
+	GoneAt time.Time `json:",omitzero"`
+
 	// MemoryLaunch is the digest of the record of what its last job's
 	// launch restored of its harness's memory ([LaunchRecord.MemoryLaunch]),
 	// whose setup a take brings the box back to before its steps run again
@@ -143,6 +148,13 @@ type KeptBox struct {
 	// second time, which would hold the launch dropping it as long again.
 	noted bool
 }
+
+// refusedOwedFor is how long a box whose kill was refused counts as leaving the disk
+// ([owedBytes]). TEN MINUTES: the host's sweep tries the kill again every
+// [DefaultPollInterval], some forty times by then, so one that still stands may never go,
+// and counted for good it would stop every eviction on a full disk. Past it the next box may
+// go, so a runtime that is away costs the room of one round of evictions in that time.
+const refusedOwedFor = 10 * time.Minute
 
 // maxKeptCuts is how many launches in a row may fail in a kept box before it is given up.
 // THREE: one or two are what a passing fault takes, while a fault in the box itself (a
@@ -822,7 +834,7 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 		}
 	}
 	sealing, leaving := c.sealing()
-	owed := owedBytes(ctx, keeper, records)
+	owed := owedBytes(ctx, keeper, records, c.now())
 	total = parked
 	for _, r := range records {
 		if r.Gone == "" && !sealing[r.Box] {
@@ -860,14 +872,16 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 }
 
 // owedBytes is what the boxes of records marked gone still hold on keeper's disk
-// and the host's sweep has yet to delete, a kill of theirs refused. LISTED BY THE
-// RUN THEY WERE MADE FOR, as the sweep lists them: a box that only left files
-// ([ErrBoxFilesLeft]) lost that record, and its bytes may never leave. One whose
-// kept record went for want of space ([closeKept]) is not counted.
-func owedBytes(ctx context.Context, keeper diskKeeper, records []KeptBox) int64 {
+// and the host's sweep has yet to delete, a kill of theirs refused within the last
+// [refusedOwedFor]. LISTED BY THE RUN THEY WERE MADE FOR, as the sweep lists them: a
+// box that only left files ([ErrBoxFilesLeft]) lost that record, and its bytes may
+// never leave. One with no kept record left is not counted: it went for want of space
+// ([closeKept]), or as the box's archive was named ([Coordinator.sealKept]).
+func owedBytes(ctx context.Context, keeper diskKeeper, records []KeptBox, now time.Time) int64 {
 	marked := map[string]int64{}
 	for _, r := range records {
-		if r.Gone != "" && r.Bytes > 0 {
+		since := now.Sub(r.GoneAt) // NEGATIVE after the host's clock was set back: counted no more
+		if r.Gone != "" && r.Bytes > 0 && since >= 0 && since < refusedOwedFor {
 			marked[r.Box] = r.Bytes
 		}
 	}
@@ -991,6 +1005,7 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 	defer cancel()
 	keeper, store := keeperAndRecordsIn(m, r.Placement)
 	_, own := keeper.(SelfRecording)
+	r.GoneAt = c.now().UTC()
 	if !own {
 		if err := closeKept(killCtx, store, r, reason); err != nil {
 			log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", r.runs(), "turn_id", r.Turn,
