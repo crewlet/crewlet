@@ -206,6 +206,11 @@ func groupDir(storeDir, group string) string {
 	return filepath.Join(storeDir, server.JetStreamStoreDir, server.DEFAULT_SYSTEM_ACCOUNT, raftDir, group)
 }
 
+// asideName is the directory of what is set aside of stream at now.
+func asideName(storeDir, stream string, now time.Time) string {
+	return filepath.Join(storeDir, AsideDir, stream, now.UTC().Format("20060102T150405.000Z"))
+}
+
 // setAside gives the blocks of a short copy a second name each in a directory
 // of their own, while the server uses them. It appends to the last one, which is
 // copied; one it compacts or removes meanwhile keeps its content here, or is skipped
@@ -220,7 +225,7 @@ func setAside(storeDir string, s Short, group string, now time.Time) (*aside, er
 		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", s.Stream, err)
 	}
 	a := &aside{Stream: s.Stream, At: now.UTC(), Since: s.Since, Missing: s.Missing, Member: s.Member, Group: group,
-		dir: filepath.Join(storeDir, AsideDir, s.Stream, now.UTC().Format("20060102T150405.000Z"))}
+		dir: asideName(storeDir, s.Stream, now)}
 	part := *a
 	part.dir += unfinished
 	if err = part.fill(from, blocks, last); err == nil {

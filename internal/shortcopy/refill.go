@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 const (
@@ -450,6 +451,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 	if !ok || judge(mine, leader).missing == 0 {
 		return leader, "no member that holds more leads the stream"
 	}
+	short := []string{r.self}
 	for _, member := range mine.members {
 		c := copies[member]
 		if member == r.self || member == leader.member {
@@ -459,11 +461,18 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 			return leader, "member " + member + " holds messages the leader doesn't"
 		}
 		if judge(c, leader).missing > 0 {
-			return leader, "member " + member + "'s copy is short too"
+			short = append(short, member)
+			continue
 		}
 		if ends.ahead(c, stream) {
 			return leader, "member " + member + " is still catching up"
 		}
+	}
+	if len(short) > 1 {
+		// Each of them says so, and names the same one.
+		slices.Sort(short)
+		return leader, "members " + words.And(short) + " have short copies: restart member " + short[0] +
+			", which is then filled at its start, and no other until its copy is whole"
 	}
 	return leader, ""
 }
@@ -524,6 +533,7 @@ func (w *Watch) fills(a *aside) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.record.filling[a.Stream] = a.short()
+	delete(w.record.known, a.Stream)
 }
 
 // unwritten is why this member's broker couldn't fill a new copy: the volume that lost
@@ -819,7 +829,10 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 	}
 	m.w.record.filling = filling
+	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
+	m.forgetDeleted(ctx, own, now)
+	m.w.remember()
 	m.keeping = len(out) > 0
 	if m.keeping && now.Sub(m.warned) >= awayFor {
 		if free, freeErr := machine.FreeBytes(m.w.storeDir); freeErr == nil && free < roomLeft {
@@ -829,6 +842,33 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 	}
 	return out, err
+}
+
+// settle drops what was known of copies that are being filled, and of ones that the
+// leader's group no longer counts and this member no longer holds.
+func (r *record) settle(own map[string]streamCopy, now time.Time) {
+	maps.DeleteFunc(r.known, func(stream string, _ known) bool {
+		if _, filling := r.filling[stream]; filling {
+			return true
+		}
+		_, held := own[stream]
+		leader, led := leading(r.copiesOf(stream, own, now))
+		return !held && led && !slices.Contains(leader.members, r.self)
+	})
+}
+
+// forgetDeleted drops what was known of a copy whose stream is gone from the cluster.
+func (m *mender) forgetDeleted(ctx context.Context, own map[string]streamCopy, now time.Time) {
+	m.w.mu.Lock()
+	streams := slices.Collect(maps.Keys(m.w.record.known))
+	m.w.mu.Unlock()
+	for _, stream := range streams {
+		if m.w.deleted(ctx, stream, own, now) {
+			m.w.mu.Lock()
+			delete(m.w.record.known, stream)
+			m.w.mu.Unlock()
+		}
+	}
 }
 
 // outcome is what became of the copy made in the place of a's, by one look. Where this

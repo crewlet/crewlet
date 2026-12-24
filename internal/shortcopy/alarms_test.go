@@ -82,6 +82,7 @@ func TestTheAlarmsOfTwoMembersNeverContradictEachOther(t *testing.T) {
 		short   = "this node's broker holds fewer messages of 1 stream(s) than another member's: S lacks 69 that b holds, for 1m; "
 		stopped = "this node's broker no longer writes its copy of stream S, one of 3: the stream goes on while most copies are written"
 		still   = "'s copy has stood still since 2026-12-23T11:00:00Z: restart that member, once its volume is well"
+		both    = `members "a" and "c" have short copies: restart member a, which is then filled at its start, and no other until its copy is whole`
 		being   = "being refilled since 2026-12-23T12:00:00Z"
 	)
 	whole, lost, behind := held("", 266, 1, 266), held("", 197, 70, 266), held("", 200, 1, 200)
@@ -119,8 +120,8 @@ func TestTheAlarmsOfTwoMembersNeverContradictEachOther(t *testing.T) {
 		"the third stopped writing during the refill": {b: leader(left), c: left, stopped: "c", filling: true,
 			want: short + `held whole by "b" and "c"; ` + being, others: map[string]string{"c": stopped}},
 		"the third is short too": {a: lost, b: leader(whole), c: lost,
-			want:   short + `held whole by "b"; not refilled: member c's copy is short too`,
-			others: map[string]string{"c": short + `held whole by "b"; not refilled: member a's copy is short too`}},
+			want:   short + `held whole by "b"; not refilled: ` + both,
+			others: map[string]string{"c": short + `held whole by "b"; not refilled: ` + both}},
 		"the third is short too, and stopped writing": {a: lost, b: leader(whole), c: held("", 131, 70, 200), stopped: "c",
 			want: short + `held whole by "b"; not refilled: member c` + still,
 			others: map[string]string{"c": short + `held whole by "b"; not refilled: this node's broker has stopped writing ` +
@@ -153,7 +154,7 @@ func TestTheRestOfTheFleetIsLeftAloneButForTheOneThatStoppedWriting(t *testing.T
 		remedies[alarm.Kind] = alarm.Remedy
 	}
 	for kind, parts := range map[statelog.Kind][]string{
-		statelog.KindStreamCopyShort: {"no other member until this alarm is gone, with two exceptions", "start one that is stopped",
+		statelog.KindStreamCopyShort: {"no other member until this alarm is gone, with three exceptions", "start one that is stopped", "restart the one that both alarms name",
 			"restart one that raises stream_writes_stopped", "no refill is under way", "copy its stream.store_dir before it starts"},
 		statelog.KindStreamWritesStopped: {"even while another node raises stream_copy_short", "no refill under way",
 			"copy stream.store_dir while the node is stopped"},

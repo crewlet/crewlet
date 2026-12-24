@@ -2,12 +2,15 @@ package jetstreamtest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
 // A MEMBER WHOSE COPY LOST MESSAGES DOESN'T KEEP A STREAM'S LEAD. It rejoins with the last
@@ -203,16 +207,29 @@ func bucketOfClaims(t *testing.T, api jetstream.JetStream, bucket string, claims
 	return kv
 }
 
-// loseFirstBlock removes the first block file of a stopped member's copy of stream.
+// loseFirstBlock removes the first block file of a stopped member's copy of stream, and
+// what the member's stop left for its next start, as after a crash: it starts with what it has.
 func loseFirstBlock(t *testing.T, c *Cluster, member int, stream string) {
 	t.Helper()
-	blocks, err := filepath.Glob(filepath.Join(c.Configs[member].StoreDir, "jetstream", "*", "streams", stream, "msgs", "1.blk"))
-	if err != nil || len(blocks) != 1 {
-		t.Fatalf("member %d's first block of %s is %q (%v), want one file", member, stream, blocks, err)
-	}
-	if err := os.Remove(blocks[0]); err != nil {
+	removeFirstBlock(t, c, member, stream)
+	if err := shortcopy.Forget(c.Configs[member].StoreDir); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// removeFirstBlock removes the first block file there is: a copy that was filled may begin at
+// a later one than 1.blk.
+func removeFirstBlock(t *testing.T, c *Cluster, member int, stream string) {
+	t.Helper()
+	blocks, err := filepath.Glob(filepath.Join(c.Configs[member].StoreDir, "jetstream", "*", "streams", stream, "msgs", "*.blk"))
+	if err != nil || len(blocks) == 0 {
+		t.Fatalf("member %d has no block of %s (%v)", member, stream, err)
+	}
+	first := slices.MinFunc(blocks, func(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b)) })
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("member %d lost %s of %d blocks of %s", member, filepath.Base(first), len(blocks), stream)
 }
 
 // askToLead asks stream's leader, whichever it is, to hand its lead to the member name.

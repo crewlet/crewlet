@@ -56,7 +56,7 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 		"an answer of long ago":     {short, whole, held("c", 266, 1, 266), time.Minute, "member b is stopped or can't be reached: start it"},
 		"the third of another group": {short, whole, with(held("c", 266, 1, 266), func(c *streamCopy) { c.group = "S-2" }), 0,
 			"member c doesn't show its copy yet"},
-		"the third short too":  {short, whole, held("c", 197, 70, 266), 0, "member c's copy is short too"},
+		"the third short too":  {short, whole, held("c", 197, 70, 266), 0, `members "a" and "c" have short copies: restart member a`},
 		"this one leads":       {leader(short), held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
 		"nobody leads":         {short, held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
 		"as short a one leads": {short, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, "no member that holds more"},

@@ -2136,9 +2136,12 @@ var table = []rule{
 		person: "A server lost part of its copy of the company's shared data. Another has it: " +
 			"restart no other server unless a notice asks you to.",
 		fires: func(r Reading) (string, bool) {
+			lacks := fmt.Sprintf("%s lacks %d that %s holds", r.ShortCopyStream, r.ShortCopyMissing, r.ShortCopyMember)
+			if r.ShortCopyMember == "" {
+				lacks = r.ShortCopyStream + " lost files while this node was stopped"
+			}
 			says := fmt.Sprintf("this node's broker holds fewer messages of %d stream(s) than another member's: "+
-				"%s lacks %d that %s holds, for %s", r.ShortCopies, r.ShortCopyStream, r.ShortCopyMissing,
-				r.ShortCopyMember, spoken(r.ShortCopyFor))
+				"%s, for %s", r.ShortCopies, lacks, spoken(r.ShortCopyFor))
 			if len(r.ShortCopyWhole) > 0 {
 				says += "; held whole by " + words.And(r.ShortCopyWhole)
 			}
@@ -2156,9 +2159,10 @@ var table = []rule{
 			}
 			return says, r.ShortCopies > 0
 		},
-		remedy: "Stop, restart or upgrade no other member until this alarm is gone, with two exceptions: start one " +
-			"that is stopped, and restart one that raises stream_writes_stopped, once its volume is well and no " +
-			"refill is under way. Leave alone above all one that holds the stream whole, which the alarm names: a " +
+		remedy: "Stop, restart or upgrade no other member until this alarm is gone, with three exceptions: start one " +
+			"that is stopped, restart one that raises stream_writes_stopped, once its volume is well and no " +
+			"refill is under way, and where two members have short copies restart the one that both alarms name. " +
+			"Leave alone above all one that holds the stream whole, which the alarm names: a " +
 			"whole copy that was away, however briefly, can come back as short as this node's, and nothing is left " +
 			"to refill it from. Where such a one has to be restarted, or is stopped, and no other holds the stream " +
 			"whole, copy its stream.store_dir before it starts. " +

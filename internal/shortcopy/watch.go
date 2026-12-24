@@ -3,7 +3,9 @@ package shortcopy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -54,6 +56,12 @@ type Watch struct {
 	mu     sync.Mutex
 	record *record
 
+	// noting orders the writes of what the next start is told of ([known]), noted is what
+	// it was told last, and unnoted whether the last write failed.
+	noting  sync.Mutex
+	noted   map[string]known
+	unnoted bool
+
 	stop context.CancelFunc
 	done chan struct{}
 
@@ -71,6 +79,10 @@ type Watch struct {
 func Start(ctx context.Context, ns *server.Server, storeDir string, system, engine *nats.Conn) (*Watch, error) {
 	w := &Watch{ns: ns, storeDir: storeDir, system: system, engine: engine, answers: system.NewInbox(),
 		wake: make(chan struct{}, 1), record: newRecord(ns.Name()), done: make(chan struct{})}
+	if err := w.recall(); err != nil {
+		logging.Get("shortcopy").Warn("short_copies_unread", "error", err,
+			"detail", "what this member knew of its short copies can't be read; they are found again within a minute")
+	}
 	var err error
 	if w.streams, err = jetstream.New(engine); err == nil {
 		for subject, handle := range map[string]nats.MsgHandler{w.answers: w.answered, announcements: w.announced,
@@ -123,6 +135,42 @@ func (w *Watch) Short() []Short {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.record.short()
+}
+
+// recall takes over what the last run and the start before this one left, so that the
+// alarm stands from the first second.
+func (w *Watch) recall() error {
+	if w.storeDir == "" {
+		return nil
+	}
+	short, err := readKnown(w.storeDir)
+	kept, keptErr := setAsideIn(w.storeDir, func(string) bool { return true }, time.Now())
+	w.noted = maps.Clone(short)
+	w.record.recall(short, kept)
+	return errors.Join(err, keptErr)
+}
+
+// remember tells the next start of the copies known to be short, where that changed.
+func (w *Watch) remember() {
+	if w.storeDir == "" {
+		return
+	}
+	w.noting.Lock()
+	defer w.noting.Unlock()
+	w.mu.Lock()
+	short := w.record.remembers()
+	w.mu.Unlock()
+	if sameKnown(short, w.noted) {
+		return
+	}
+	err := writeKnown(w.storeDir, short)
+	if err == nil {
+		w.noted = short
+	} else if !w.unnoted {
+		logging.Get("shortcopy").Warn("short_copies_unnoted", "error", err,
+			"detail", "a restart of this member won't know which of its copies are short; tried again at each look")
+	}
+	w.unnoted = err != nil
 }
 
 func (w *Watch) run(ctx context.Context) {
@@ -231,11 +279,18 @@ func (w *Watch) announced(m *nats.Msg) {
 	}
 }
 
+// fromAnother is whether resp is another member's answer. A server without JetStream holds
+// no copy, as the one a member asks through before its own starts ([Join]): counted as a
+// member, it would be waited for at each look once it is gone.
+func fromAnother(resp server.ServerAPIJszResponse, self string) bool {
+	return resp.Server != nil && resp.Data != nil && !resp.Data.Disabled && resp.Server.Name != self
+}
+
 // answered judges this member's copies by one other member's answer. The own half
 // is read after it came in, so a lead handed over since is seen as gone.
 func (w *Watch) answered(m *nats.Msg) {
 	var resp server.ServerAPIJszResponse
-	if json.Unmarshal(m.Data, &resp) != nil || resp.Server == nil || resp.Data == nil || resp.Server.Name == w.ns.Name() {
+	if json.Unmarshal(m.Data, &resp) != nil || !fromAnother(resp, w.ns.Name()) {
 		return
 	}
 	opts := asked
@@ -249,6 +304,7 @@ func (w *Watch) answered(m *nats.Msg) {
 	hand, again := w.record.look(copiesIn(info, w.ns.Name()), theirs, now)
 	giveUp := w.record.giveUp(now)
 	w.mu.Unlock()
+	w.remember()
 	for _, h := range hand {
 		w.handOver(h)
 	}

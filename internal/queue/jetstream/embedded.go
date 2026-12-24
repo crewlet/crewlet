@@ -400,6 +400,12 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 	return q.embedded.copies.Short()
 }
 
+// ShortCopies is [Queue.ShortCopies] of a member no client can use yet.
+//
+// Test-facing, for jetstreamtest's cases of what a member says as it starts: a client
+// waits until the member is routed to enough others.
+func (s *Server) ShortCopies() []shortcopy.Short { return s.embedded.copies.Short() }
+
 // RefillShortCopies lets this node's embedded broker take a copy that stays short
 // anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
 func (q *Queue) RefillShortCopies(ctx context.Context) {
@@ -468,7 +474,7 @@ func (e *embeddedServer) routePeers() []string {
 	}
 	seen := map[string]struct{}{}
 	for _, r := range rz.Routes {
-		if r.RemoteName != "" {
+		if r.RemoteName != "" && !strings.HasSuffix(r.RemoteName, askerSuffix) {
 			seen[r.RemoteName] = struct{}{}
 		}
 	}
@@ -843,6 +849,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 		if dirLock, err = lockStoreDir(opts.StoreDir); err != nil {
 			return nil, err
 		}
+		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
 	}
 
 	// The death is made before what can declare it: the logger and a leaf's
@@ -1386,8 +1393,13 @@ func (e *embeddedServer) shutdown() {
 // other broker writes there meanwhile. A nil sync, or no configured store
 // directory, syncs nothing.
 func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
+	stopped := e.copies.LeaveList()
 	e.copies.Close()
 	shutdownAndClean(e.ns, e.started, e.scratch)
+	if err := stopped(); err != nil {
+		logging.Get("queue.jetstream").Warn("stream_blocks_unlisted", "error", err,
+			"detail", "the next start can't tell whether files of this member's streams went missing while it was stopped")
+	}
 	e.tunnel.close()
 	var err error
 	if sync != nil && e.storeDir != "" {
