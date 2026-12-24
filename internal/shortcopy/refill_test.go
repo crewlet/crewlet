@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +22,7 @@ func threeCopies(a, b, c streamCopy, now time.Time) (*record, map[string]streamC
 	}
 	for _, m := range []streamCopy{b, c} {
 		if m.group != "" {
-			r.said[m.member] = report{now, map[string]streamCopy{"S": m}}
+			r.said[m.member] = report{now, map[string]streamCopy{"S": m}, m.server, now.Add(-settledFor)}
 		}
 	}
 	return r, map[string]streamCopy{"S": a}
@@ -76,6 +78,14 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 	own["S"] = with(own["S"], func(c *streamCopy) { c.copies, c.members = 1, []string{"a"} })
 	if _, why := r.spare("S", own, before(250), noon); why == "" {
 		t.Error("the only copy goes")
+	}
+	// One that has just started may be the first of a rolling restart.
+	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
+	just := r.said["c"]
+	just.since = noon.Add(time.Second - settledFor)
+	r.said["c"] = just
+	if _, why := r.spare("S", own, before(250), noon); why != "member c has been up for less than two minutes" {
+		t.Errorf("a member just started: %q", why)
 	}
 	// The first look says nothing of where the others stand.
 	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
@@ -188,21 +198,17 @@ func TestADeletedStreamLacksNothing(t *testing.T) {
 func TestAMenderAsksForWhatItJudgesBy(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		short, filling, keeping bool
-		after                   time.Duration
-		want                    bool
+		short, keeping bool
+		after          time.Duration
+		want           bool
 	}{
 		"nothing to judge":    {after: time.Hour},
 		"short":               {short: true, want: true},
-		"filling":             {filling: true, want: true},
 		"keeping, just asked": {keeping: true, after: lookEvery - time.Second},
 		"keeping":             {keeping: true, after: lookEvery, want: true},
 	} {
 		m := newMender(nil)
 		m.heard, m.keeping = noon, c.keeping
-		if c.filling {
-			m.filling = &refilling{"S", noon}
-		}
 		if got := m.asks(c.short, noon.Add(c.after)); got != c.want {
 			t.Errorf("%s: asks %t, want %t", name, got, c.want)
 		}
@@ -214,11 +220,11 @@ func TestAMenderAsksForWhatItJudgesBy(t *testing.T) {
 func TestAMemberKeepsWhatItSetAsideForThreeWholeDays(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-	a, err := setAside(storeDir, "S", noon)
+	a, err := setAside(storeDir, Short{Stream: "S"}, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(msgs); err != nil {
+	if err := os.RemoveAll(filepath.Dir(msgs)); err != nil {
 		t.Fatal(err)
 	}
 	whole, short := held("b", 266, 1, 266), held("b", 197, 70, 266)
@@ -257,6 +263,128 @@ func TestAMemberKeepsWhatItSetAsideForThreeWholeDays(t *testing.T) {
 	}
 }
 
+// THE ALARM STANDS UNTIL THE NEW COPY HAS BEEN SEEN WHOLE, however long it is filled and
+// through a restart of this member: the short copy is gone, and what it lacked still lacks
+// here. One that comes out short itself is an ordinary short copy again, which the next try
+// may take. A difference found of the old copy says nothing about the new one.
+func TestAShortCopyStaysReportedUntilTheNewOneIsWhole(t *testing.T) {
+	t.Parallel()
+	at := func(d time.Duration) time.Time { return noon.Add(d) }
+	whole, stuck, short := held("a", 266, 1, 266), held("a", 40, 1, 40), held("a", 197, 70, 266)
+	for name, c := range map[string]struct {
+		later streamCopy
+		// found is since when the new copy has been found short, if it was.
+		found time.Duration
+		// late is a copy that is seen gone only now.
+		late  bool
+		want  outcome
+		still bool
+	}{
+		"filled whole":                          {later: whole, want: outcomeWhole},
+		"stuck":                                 {later: stuck, want: outcomeOpen, still: true},
+		"short for a look":                      {later: short, found: 2 * time.Hour, want: outcomeOpen, still: true},
+		"short again":                           {later: short, found: 2*time.Hour - lookEvery, want: outcomeShort, still: true},
+		"found of the old one, which went late": {later: stuck, found: time.Minute, late: true, want: outcomeOpen, still: true},
+	} {
+		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
+		a, err := setAside(storeDir, Short{Stream: "S", Member: "b", Missing: 69, Since: at(-time.Hour)}, noon)
+		if err == nil {
+			err = os.RemoveAll(filepath.Dir(msgs))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		look := func(m *mender, copy streamCopy, d time.Duration) (*aside, []Short) {
+			r, own := threeCopies(copy, leader(held("b", 266, 1, 266)), held("c", 266, 1, 266), at(d))
+			m.w.record.said = r.said
+			m.ends.next()
+			kept := m.keep(t.Context(), own, at(d))["S"]
+			if len(kept) != 1 {
+				t.Fatalf("%s: %d kept, want 1", name, len(kept))
+			}
+			return kept[0], m.w.Short()
+		}
+		reported := []Short{{Stream: "S", Member: "b", Missing: 69, Since: at(-time.Hour), Whole: []string{"b", "c"},
+			Refill: "being refilled since 2026-12-23T12:00:00Z"}}
+		m := menderOf(newRecord("a"), storeDir)
+		for _, d := range []time.Duration{time.Minute, time.Hour} {
+			if got, says := look(m, stuck, d); got.Outcome != outcomeOpen || !reflect.DeepEqual(says, reported) {
+				t.Errorf("%s: %s into the refill it is %q and reported as %+v, want %+v", name, d, got.Outcome, says, reported)
+			}
+		}
+		m = menderOf(newRecord("a"), storeDir) // The member started anew.
+		if !c.late {
+			look(m, stuck, 2*time.Hour-time.Minute)
+		}
+		if c.found > 0 {
+			m.w.record.differs[pair{"S", "b"}] = difference{since: at(c.found), last: at(2 * time.Hour), missing: 69}
+		}
+		got, says := look(m, c.later, 2*time.Hour)
+		if got.Outcome != c.want || (len(says) > 0) != c.still {
+			t.Errorf("%s: %q, reported as %+v; want %q, reported %t", name, got.Outcome, says, c.want, c.still)
+		}
+		if c.want == outcomeOpen {
+			// A second look, and one at a note that can't be read: not known is not whole.
+			if got, _ := look(m, stuck, 2*time.Hour+relookEvery); got.Outcome != outcomeOpen {
+				t.Errorf("%s: %q a look later", name, got.Outcome)
+			}
+			note := filepath.Join(a.dir, noteFile)
+			if err := errOf(os.Remove(note), os.Mkdir(note, 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			m.keep(t.Context(), map[string]streamCopy{}, at(3*time.Hour))
+			if says := m.w.Short(); !reflect.DeepEqual(says, reported) {
+				t.Errorf("%s: with its note unreadable it is reported as %+v, want %+v", name, says, reported)
+			}
+			continue
+		}
+		if filling := m.filling(); filling != "" {
+			t.Errorf("%s: %s still holds up the next refill", name, filling)
+		}
+		if again, err := setAsideIn(storeDir, never, at(2*time.Hour)); err != nil || len(again) != 1 || again[0].Outcome != c.want {
+			t.Errorf("%s: the note in %s says %+v (%v), want %q", name, a.dir, again, err, c.want)
+		}
+	}
+}
+
+// One stream is refilled at a time, since each leaves another stream two copies for a while.
+// The alarm of the next says what it waits for.
+func TestTheNextStreamWaitsForTheOneBeingRefilled(t *testing.T) {
+	t.Parallel()
+	r, own := threeCopies(held("a", 197, 70, 266), leader(held("b", 266, 1, 266)), held("c", 266, 1, 266), noon)
+	m := menderOf(r, t.TempDir())
+	r.filling["R"] = Short{Stream: "R", Refill: "being refilled"}
+	r.differs[pair{"S", "b"}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	m.takeNext(t.Context(), own, nil, noon)
+	got := m.w.Short()
+	if len(got) != 2 || got[0].Refill != "being refilled" || got[1].Refill != "not refilled: stream R is refilled first" {
+		t.Errorf("reported %+v", got)
+	}
+}
+
+// How long a member has been up is counted from the first answer of its server's start, and
+// anew where it missed a regular question.
+func TestAMemberIsUpSinceItsServerFirstAnswered(t *testing.T) {
+	t.Parallel()
+	r := newRecord("a")
+	for _, c := range []struct {
+		server      string
+		after, want time.Duration
+	}{
+		{"1", 0, 0},
+		{"1", time.Minute, 0},
+		{"1", 2 * time.Minute, 0},
+		{"2", 2*time.Minute + time.Second, 2*time.Minute + time.Second},
+		{"2", 3 * time.Minute, 2*time.Minute + time.Second},
+		{"2", 5 * time.Minute, 5 * time.Minute},
+	} {
+		r.hears("b", c.server, nil, noon.Add(c.after))
+		if got, want := r.said["b"].since, noon.Add(c.want); !got.Equal(want) {
+			t.Errorf("server %s heard %s in: up since %s, want %s", c.server, c.after, got, want)
+		}
+	}
+}
+
 // A copy is not taken anew twice while its old blocks are there, nor onto a volume without
 // the room for both, nor again right after a try that failed; the alarm is told why.
 func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
@@ -266,7 +394,7 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 		held("c", 266, 1, 266), now)
 	m, s := menderOf(r, t.TempDir()), Short{Stream: "S"}
 	m.ends = before(250)
-	if why := m.takeAnew(t.Context(), s, own, &aside{dir: "/kept/here"}, now); !strings.Contains(why, "/kept/here") {
+	if why := m.takeAnew(t.Context(), s, own, []*aside{{Outcome: outcomeWhole, dir: "/kept/here"}}, now); !strings.Contains(why, "/kept/here") {
 		t.Errorf("refilled days ago: %q", why)
 	}
 	if why := m.takeAnew(t.Context(), s, own, nil, now); !strings.Contains(why, "MiB free") {

@@ -137,14 +137,14 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 		}
 		return out
 	}
-	deadline := time.After(4 * time.Minute) //fixedwait:liveness
+	deadline := time.After(8 * time.Minute) //fixedwait:liveness
 	look := time.NewTicker(time.Second)     //fixedwait:liveness
 	defer look.Stop()
 	for len(queues[short].ShortCopies()) > 0 || len(left()) > 0 {
 		select {
 		case <-look.C:
 		case <-deadline:
-			t.Fatalf("four minutes later still short: %+v; nothing set aside of %v", queues[short].ShortCopies(), left())
+			t.Fatalf("eight minutes later still short: %+v; nothing set aside of %v", queues[short].ShortCopies(), left())
 		}
 	}
 	close(stop)
@@ -177,59 +177,88 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 }
 
 // A STREAM LEFT ONE COPY SHORT GETS IT BACK, wherever the member that lowered it for a refill
-// stopped: before it left the group, or after. It is gone for good, so the stream's leader
-// raises the count again, takes the mark off, and the stream has three copies.
+// stopped: before it left the group, or after. Its leader raises the count again, takes the
+// mark off, and the stream has three copies. So it does where the leader itself stopped once
+// that member had left, which stops the stream until it is back, and where the member that
+// lowered it did, whose copy the server then lets go or another's.
 //
-// Mutation: raise nothing in shortcopy's raiseLeft, and the stream keeps two copies.
+// NOT PARALLEL, as the case above.
+//
+// Mutation: raise nothing in shortcopy's raiseLeft, and the streams keep two copies.
 func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
-	const lowered, left, gone = "LEFT_LOWERED", "LEFT_THE_GROUP", 1
+	const lowered, left, leaderStopped, memberStopped = "LEFT_LOWERED", "LEFT_THE_GROUP", "LEFT_AND_ITS_LEADER_STOPPED", "LOWERED_AND_STOPPED"
+	const gone, leads = 1, 2
 	c := StartCluster(t, 3, js.Config{})
 	conn, api := memberAPI(t, c, 0)
 	was := map[string]jetstream.StreamConfig{}
-	for _, name := range []string{lowered, left} {
+	ask := time.NewTicker(200 * time.Millisecond) //fixedwait:liveness
+	defer ask.Stop()
+	deadline := time.After(3 * time.Minute) //fixedwait:liveness
+	// Made before any member stops: a stream is placed only on members that have been heard.
+	for _, name := range []string{lowered, left, leaderStopped, memberStopped} {
 		if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name + ".>"}, Replicas: 3,
 			Metadata: map[string]string{"kept": "yes"}}); err != nil {
 			t.Fatalf("make %s: %v", name, err)
 		}
 		was[name] = streamConfig(t, api, name)
+	}
+	lower := func(name string) {
+		t.Helper()
+		for !c.Servers[leads].LeadsStream(name) {
+			askToLead(t, conn, name, c.Configs[leads].ServerName)
+			select {
+			case <-ask.C:
+			case <-deadline:
+				t.Fatalf("member %d doesn't get the lead of %s", leads, name)
+			}
+		}
 		cfg := was[name]
 		cfg.Replicas, cfg.Metadata = 2, map[string]string{"kept": "yes", jsprovision.RefillCopies: "3"}
 		if _, err := api.UpdateStream(t.Context(), cfg); err != nil {
 			t.Fatalf("lower %s: %v", name, err)
 		}
 	}
-	body, err := json.Marshal(server.JSApiStreamRemovePeerRequest{Peer: c.Configs[gone].ServerName})
-	if err != nil {
-		t.Fatal(err)
+	leave := func(name string) {
+		t.Helper()
+		body, err := json.Marshal(server.JSApiStreamRemovePeerRequest{Peer: c.Configs[gone].ServerName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := conn.Request(fmt.Sprintf(server.JSApiStreamRemovePeerT, name), body, 5*time.Second)
+		if err != nil {
+			t.Fatalf("leave the group of %s: %v", name, err)
+		}
+		var resp server.JSApiStreamRemovePeerResponse
+		if err := json.Unmarshal(reply.Data, &resp); err != nil || !resp.Success {
+			t.Fatalf("leave the group of %s: %s (%v)", name, reply.Data, err)
+		}
 	}
-	reply, err := conn.Request(fmt.Sprintf(server.JSApiStreamRemovePeerT, left), body, 5*time.Second)
-	if err != nil {
-		t.Fatalf("leave the group of %s: %v", left, err)
-	}
-	var resp server.JSApiStreamRemovePeerResponse
-	if err := json.Unmarshal(reply.Data, &resp); err != nil || !resp.Success {
-		t.Fatalf("leave the group of %s: %s (%v)", left, reply.Data, err)
-	}
+	lower(leaderStopped)
+	leave(leaderStopped)
+	c.StopMember(leads)
+	c.restartServer(t, leads)
+	lower(memberStopped)
+	c.StopMember(gone)
+	c.restartServer(t, gone)
+	lower(lowered)
+	lower(left)
+	leave(left)
 	for i := range c.Servers {
 		c.Client(t, i).RefillShortCopies(t.Context())
 	}
-	deadline := time.After(2 * time.Minute) //fixedwait:liveness
-	look := time.NewTicker(time.Second)     //fixedwait:liveness
-	defer look.Stop()
-	for _, name := range []string{lowered, left} {
+	for name, want := range was {
 		for {
+			var now *jetstream.StreamInfo
 			s, err := api.Stream(t.Context(), name)
-			if err != nil {
-				t.Fatalf("read %s: %v", name, err)
-			}
-			now := s.CachedInfo()
-			if reflect.DeepEqual(now.Config, was[name]) && now.Cluster != nil && len(now.Cluster.Replicas) == 2 {
-				break
+			if err == nil {
+				if now = s.CachedInfo(); reflect.DeepEqual(now.Config, want) && now.Cluster != nil && len(now.Cluster.Replicas) == 2 {
+					break
+				}
 			}
 			select {
-			case <-look.C:
+			case <-ask.C:
 			case <-deadline:
-				t.Fatalf("two minutes later %s is configured as %+v in the group %+v, want %+v", name, now.Config, now.Cluster, was[name])
+				t.Fatalf("three minutes later %s is %+v (%v), want the configuration %+v and three copies", name, now, err, want)
 			}
 		}
 	}

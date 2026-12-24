@@ -1,7 +1,6 @@
 package shortcopy
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,7 +32,7 @@ func TestWhatIsSetAsideStaysAsItWas(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"2.blk": "two", "9.blk": "nine", "10.blk": "ten",
 		"index.db": "i", "x.blk": "no block"})
-	a, err := setAside(storeDir, "S", noon)
+	a, err := setAside(storeDir, Short{Stream: "S"}, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,14 +72,14 @@ func TestWhatIsSetAsideStaysAsItWas(t *testing.T) {
 func TestNothingIsLeftOfACopyThatCannotBeSetAside(t *testing.T) {
 	t.Parallel()
 	storeDir := t.TempDir()
-	if _, err := setAside(storeDir, "S", noon); err == nil {
+	if _, err := setAside(storeDir, Short{Stream: "S"}, noon); err == nil {
 		t.Error("a stream this member doesn't keep was set aside")
 	}
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
 	if err := os.Mkdir(filepath.Join(msgs, "2.blk"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setAside(storeDir, "S", noon); err == nil {
+	if _, err := setAside(storeDir, Short{Stream: "S"}, noon); err == nil {
 		t.Error("a last block that can't be read was set aside")
 	}
 	if left, _ := filepath.Glob(filepath.Join(storeDir, AsideDir, "S", "*")); len(left) > 0 {
@@ -88,13 +87,15 @@ func TestNothingIsLeftOfACopyThatCannotBeSetAside(t *testing.T) {
 	}
 }
 
-// Wherever the member stopped, its next start sorts out what it finds: half a set-aside and
-// one whose copy the server still uses go, and one whose copy is gone, or may be about to
-// go, stays with the time it has. What the engine didn't put there is left alone.
+// Wherever the member stopped, its next start sorts out what it finds: half a set-aside goes,
+// and so does one whose copy the server still uses, once nothing can let that copy go any
+// more. One whose copy is gone stays with the time it has. The files say nothing of it: the
+// server replaces the last block of a copy in use too. What the engine didn't put there is
+// left alone.
 func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-	a, err := setAside(storeDir, "S", noon)
+	a, err := setAside(storeDir, Short{Stream: "S"}, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,39 +112,49 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	}
 	there := func(dir string) bool { _, err := os.Stat(dir); return err == nil }
 
-	got, err := setAsideIn(storeDir, func(stream string) bool { return stream == "S" })
-	if err != nil || len(got) != 1 || got[0].dir != a.dir || !got[0].Whole.Equal(a.Whole) || !got[0].Seen.Equal(a.Seen) || got[0].Bytes != 6 {
-		t.Errorf("while S is lowered: %+v (%v), want what was noted of it", got, err)
+	mark := filepath.Join(streamDir(storeDir, "S"), markFile)
+	lowered := func(stream string) bool { return stream == "S" }
+	got, err := setAsideIn(storeDir, lowered, noon.Add(24*time.Hour))
+	if err != nil || len(got) != 1 || got[0].dir != a.dir || !got[0].used || !got[0].Whole.Equal(a.Whole) || !got[0].Seen.Equal(a.Seen) || got[0].Bytes != 6 {
+		t.Errorf("while S is lowered: %+v (%v), want what was noted of it, in use", got, err)
 	}
 	if there(half) || there(filepath.Dir(half)) || !there(other) {
 		t.Errorf("half a set-aside is there: %t, another's directory: %t; want false, true", there(half), there(other))
 	}
-	// The server replaced the copy: the blocks are the only ones left of it.
-	if err := os.RemoveAll(msgs); err != nil {
-		t.Fatal(err)
-	}
-	if got, err = setAsideIn(storeDir, never); err != nil || len(got) != 1 {
-		t.Errorf("with its copy gone: %+v (%v), want it kept", got, err)
-	}
-	if err := os.MkdirAll(msgs, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(msgs, "2.blk"), []byte("two"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err = setAsideIn(storeDir, never); err != nil || len(got) != 1 {
-		t.Errorf("with a new copy in its place: %+v (%v), want it kept", got, err)
-	}
-	// Nothing came of it: the server still has the very file.
+	// The copy is in use, and its last block another file by now.
 	if err := errOf(os.Remove(filepath.Join(msgs, "2.blk")),
-		os.Link(filepath.Join(a.dir, lastFile), filepath.Join(msgs, "2.blk"))); err != nil {
+		os.WriteFile(filepath.Join(msgs, "3.blk"), []byte("three"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = setAsideIn(storeDir, never); err != nil || len(got) != 0 || there(a.dir) || !there(other) {
-		t.Errorf("with its copy still in use: %+v (%v), directory there %t; want it gone", got, err, there(a.dir))
+	if got, err = setAsideIn(storeDir, never, noon.Add(againAfter-time.Second)); err != nil || len(got) != 1 || !got[0].used {
+		t.Errorf("right after the try: %+v (%v), want it kept, in use", got, err)
 	}
-	if body, err := os.ReadFile(filepath.Join(msgs, "2.blk")); err != nil || !bytes.Equal(body, []byte("two")) {
-		t.Errorf("the server's own block reads %q (%v)", body, err)
+	if got, err = setAsideIn(storeDir, never, noon.Add(againAfter)); err != nil || len(got) != 0 || there(a.dir) || there(mark) || !there(other) {
+		t.Errorf("with its copy still in use: %+v (%v), directory there %t, mark there %t; want them gone", got, err, there(a.dir), there(mark))
+	}
+
+	if _, err = setAside(storeDir, Short{Stream: "S"}, noon); err != nil {
+		t.Fatal(err)
+	}
+	// The server replaced the copy: the blocks are the only ones left of it.
+	if err := os.RemoveAll(filepath.Dir(msgs)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = setAsideIn(storeDir, never, noon.Add(time.Hour)); err != nil || len(got) != 1 || got[0].used {
+		t.Errorf("with its copy gone: %+v (%v), want it kept, not in use", got, err)
+	}
+	if err := errOf(os.MkdirAll(msgs, 0o700), os.WriteFile(filepath.Join(msgs, "2.blk"), []byte("two"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = setAsideIn(storeDir, never, noon.Add(time.Hour)); err != nil || len(got) != 1 || got[0].used {
+		t.Errorf("with a new copy in its place: %+v (%v), want it kept, not in use", got, err)
+	}
+	// Another try sets the new copy aside too.
+	if _, err = setAside(storeDir, Short{Stream: "S"}, noon.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = setAsideIn(storeDir, never, noon.Add(time.Hour)); err != nil || len(got) != 2 || got[0].used || !got[1].used {
+		t.Errorf("with a second one set aside: %+v (%v), want both, the second in use", got, err)
 	}
 }
 
@@ -152,6 +163,44 @@ func errOf(errs ...error) error {
 		return errs[i]
 	}
 	return nil
+}
+
+// A copy that lost messages after it had been made anew whole is on a volume that loses files.
+// One that came out short itself is made anew once more, and then no more.
+func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
+	t.Parallel()
+	of := func(outcomes ...outcome) (kept []*aside) {
+		for _, o := range outcomes {
+			kept = append(kept, &aside{Outcome: o, At: noon, dir: "/kept/S/here"})
+		}
+		return kept
+	}
+	used := of(outcomeOpen)
+	used[0].used = true
+	for name, c := range map[string]struct {
+		kept []*aside
+		want string
+	}{
+		"nothing kept":          {nil, ""},
+		"short":                 {of(outcomeShort), ""},
+		"short twice":           {of(outcomeShort, outcomeShort), "it was refilled 2 times and came out short each time; the old blocks are in /kept/S"},
+		"whole":                 {of(outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
+		"whole the second time": {of(outcomeShort, outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
+		"a try not finished":    {used, "the last try was not finished, and is given up at 2026-12-23T12:10:00Z"},
+	} {
+		if got := refusal(c.kept); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A clock set back leaves a time to come in the note: the three days begin anew from now.
+func TestOldBlocksOutliveAClockSetBack(t *testing.T) {
+	t.Parallel()
+	a := &aside{Whole: noon.Add(time.Hour), Seen: noon.Add(time.Hour)}
+	if a.look(groupWhole, noon) || !a.Whole.Equal(noon) {
+		t.Errorf("whole since %s at %s", a.Whole, noon)
+	}
 }
 
 // Old blocks go after three days in a row of a whole group. A copy found short starts the

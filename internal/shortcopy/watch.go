@@ -242,7 +242,7 @@ func (w *Watch) answered(m *nats.Msg) {
 	}
 	now, theirs := time.Now(), copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
-	w.record.said[resp.Server.Name] = report{now, theirs}
+	w.record.hears(resp.Server.Name, resp.Server.ID, theirs, now)
 	hand, again := w.record.look(copiesIn(info, w.ns.Name()), theirs, now)
 	giveUp := w.record.giveUp(now)
 	w.mu.Unlock()

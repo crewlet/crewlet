@@ -279,8 +279,9 @@ var alarmMeaning = map[Kind]string{
 	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +
 		"another member for a minute or longer. The member compares its count with the others' " +
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
-		"names the stream missing the most, how many messages, who holds them and what keeps the node " +
-		"from refilling it, and stands until the copy holds as much again. An external cluster's copies are " +
+		"names the stream missing the most, how many messages, who holds them, which members hold it whole " +
+		"and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
+		"as much again. Stop or restart no other member meanwhile. An external cluster's copies are " +
 		"its operator's, and raise nothing.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +

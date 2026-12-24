@@ -1,6 +1,8 @@
 package shortcopy
 
 import (
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -292,7 +294,7 @@ func TestAShortCopyIsReportedUntilItIsWhole(t *testing.T) {
 		t.Errorf("before a minute %+v is reported, unsettled %t; want nothing and true", r.short(), r.unsettled(later))
 	}
 	r := start(later)
-	if got := r.short(); len(got) != 1 || got[0] != (Short{Stream: "S", Member: "b", Missing: 69, Since: noon}) {
+	if got := r.short(); len(got) != 1 || !reflect.DeepEqual(got[0], Short{Stream: "S", Member: "b", Missing: 69, Since: noon, Whole: []string{"b"}}) {
 		t.Fatalf("after a minute %+v is reported, want S, 69 that b holds", got)
 	}
 	if !r.unsettled(later) {
@@ -384,6 +386,29 @@ func TestAShortCopyNamesTheMemberThatHoldsTheMost(t *testing.T) {
 	}
 	if got := r.short(); len(got) != 1 || got[0].Member != "c" || got[0].Missing != 166 {
 		t.Errorf("%+v is reported, want S once, 166 that c holds", got)
+	}
+}
+
+// The members nobody may stop are named: the one that holds the most, whether it answers
+// or not, and each whose last answer holds as much. One that is short as well, whose
+// counts are open or that holds none isn't.
+func TestAShortCopyNamesTheWholeOnes(t *testing.T) {
+	t.Parallel()
+	other := held("e", 266, 1, 266)
+	other.group = "another"
+	r := newRecord("a")
+	for _, c := range []streamCopy{held("b", 266, 1, 266), held("c", 197, 70, 266), held("d", 270, 1, 270), other, held("f", 260, 1, 260)} {
+		c.members = []string{"a", "b", "c", "d", "e", "f"}
+		r.said[c.member] = report{at: noon, copies: copies(c, false)}
+	}
+	r.said["g"] = report{at: noon, copies: map[string]streamCopy{}}
+	r.differs[pair{"S", "b"}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	if got := r.short(); len(got) != 1 || !slices.Equal(got[0].Whole, []string{"b", "d"}) {
+		t.Errorf("reported %+v, want b and d named as whole", got)
+	}
+	r.said["b"] = report{}
+	if got := r.short(); len(got) != 1 || !slices.Equal(got[0].Whole, []string{"b"}) {
+		t.Errorf("with b's copy not reported %+v, want b alone named", got)
 	}
 }
 

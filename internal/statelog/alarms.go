@@ -678,15 +678,16 @@ type Reading struct {
 	// ShortCopies is how many streams this node's embedded broker holds fewer
 	// messages of than another member, as internal/shortcopy judged it;
 	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
-	// ShortCopyMember who holds them, ShortCopyFor how long it has stood and
-	// ShortCopyHeld why the node has not refilled it, where it says. Zero where there
-	// is none.
+	// ShortCopyMember who holds them, ShortCopyWhole every member known to hold the
+	// stream whole, ShortCopyFor how long it has stood and ShortCopyRefill where its
+	// refill stands, where it says. Zero where there is none.
 	ShortCopies      int
 	ShortCopyStream  string
 	ShortCopyMember  string
 	ShortCopyMissing uint64
+	ShortCopyWhole   []string
 	ShortCopyFor     time.Duration
-	ShortCopyHeld    string
+	ShortCopyRefill  string
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -2112,26 +2113,32 @@ var table = []rule{
 		kind:        KindStreamCopyShort,
 		environment: true,
 		title:       "A server's copy of company data is incomplete",
-		person: "A server lost part of its copy of the company's shared data. Another server still " +
-			"has it: keep that one running.",
+		person: "A server lost part of its copy of the company's shared data. Another still has it: " +
+			"don't stop or restart any other server meanwhile.",
 		fires: func(r Reading) (string, bool) {
 			says := fmt.Sprintf("this node's broker holds fewer messages of %d stream(s) than another member's: "+
 				"%s lacks %d that %s holds, for %s", r.ShortCopies, r.ShortCopyStream, r.ShortCopyMissing,
 				r.ShortCopyMember, spoken(r.ShortCopyFor))
-			if r.ShortCopyHeld != "" {
-				says += "; not refilled: " + r.ShortCopyHeld
+			if len(r.ShortCopyWhole) > 0 {
+				says += "; held whole by " + words.And(r.ShortCopyWhole)
+			}
+			if r.ShortCopyRefill != "" {
+				says += "; " + r.ShortCopyRefill
 			}
 			return says, r.ShortCopies > 0
 		},
-		remedy: "Keep the member the alarm names running, and restart no other member while this stands: it may " +
-			"hold the only whole copy. A file of this node's stream store went missing or could not be read, so " +
+		remedy: "Stop, restart or upgrade no other member until this alarm is gone, least of all one that holds " +
+			"the stream whole, which the alarm names: a whole copy that was away, however briefly, can come back " +
+			"as short as this node's, and nothing is left to refill it from. " +
+			"A file of this node's stream store went missing or could not be read, so " +
 			"look at the volume under stream.store_dir and at the node's log around its last start. The node " +
 			"refills the copy from the stream's leader by itself (stream_copy_set_aside, then " +
-			"stream_copy_refilled), once every other member is up and whole and the volume has room for the stream a " +
-			"second time; where the alarm says why it has not, act on that. Until then the node gives up the " +
+			"stream_copy_refilled), once every other member is whole and has been up for two minutes and the volume " +
+			"has room for the stream a second time; where the alarm says why it has not, act on that. While it is " +
+			"being refilled the stream stops if another member of it does. Until then the node gives up the " +
 			"leads it holds on the stream while a fuller copy is up (stream_lead_handed_over); with that member " +
-			"down it can lead, and what it lacks then reads as never written. The alarm clears once this copy " +
-			"holds as much again. See " +
+			"down it can lead, and what it lacks then reads as never written. The alarm clears once this copy, " +
+			"or the new one, has been compared and holds as much again. See " +
 			"docs/guides/deployment.md, A member whose copy is short.",
 	},
 	{

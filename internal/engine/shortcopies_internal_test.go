@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,14 +19,15 @@ func TestTheShortCopyAlarmNamesTheStreamMissingTheMost(t *testing.T) {
 	now := time.Now().UTC()
 	var out statelog.Reading
 	shortCopies([]shortcopy.Short{
-		{Stream: "A", Member: "node-b", Missing: 3, Since: now.Add(-time.Hour), Held: "node-c is away"},
-		{Stream: "B", Member: "node-c", Missing: 69, Since: now.Add(-2 * time.Minute), Held: "no room"},
+		{Stream: "A", Member: "node-b", Missing: 3, Since: now.Add(-time.Hour), Refill: "node-c is away"},
+		{Stream: "B", Member: "node-c", Missing: 69, Since: now.Add(-2 * time.Minute), Whole: []string{"node-c"}, Refill: "no room"},
 		{Stream: "C", Member: "node-b", Missing: 5, Since: now.Add(-time.Minute)},
 	}, now, &out)
 	if out.ShortCopies != 3 || out.ShortCopyStream != "B" || out.ShortCopyMember != "node-c" ||
-		out.ShortCopyMissing != 69 || out.ShortCopyFor != 2*time.Minute || out.ShortCopyHeld != "no room" {
-		t.Errorf("the reading is %d stream(s), %s lacks %d that %s holds, for %s, held by %q; want 3, B, 69, node-c, 2m, no room",
-			out.ShortCopies, out.ShortCopyStream, out.ShortCopyMissing, out.ShortCopyMember, out.ShortCopyFor, out.ShortCopyHeld)
+		out.ShortCopyMissing != 69 || out.ShortCopyFor != 2*time.Minute || out.ShortCopyRefill != "no room" ||
+		!slices.Equal(out.ShortCopyWhole, []string{"node-c"}) {
+		t.Errorf("the reading is %d stream(s), %s lacks %d that %s holds, for %s, %q, whole %v; want 3, B, 69, node-c, 2m, no room, node-c",
+			out.ShortCopies, out.ShortCopyStream, out.ShortCopyMissing, out.ShortCopyMember, out.ShortCopyFor, out.ShortCopyRefill, out.ShortCopyWhole)
 	}
 	var none statelog.Reading
 	shortCopies(nil, now, &none)

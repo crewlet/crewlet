@@ -27,9 +27,11 @@ const (
 	// noteFile is what is known of a copy set aside, beside its blocks.
 	noteFile = "note.json"
 
-	// lastFile is a second name of the copy's last block, so that it can be told
-	// whether the server still uses the files ([aside.inUse]).
-	lastFile = "last"
+	// markFile, in the server's directory of a stream, holds the name of the
+	// directory its blocks were last set aside in. The server removes it with the
+	// copy, so a copy that still has it never left ([aside.inUse]). The files don't
+	// tell: a copy in use rolls and compacts its last block within seconds.
+	markFile = "crewlet-set-aside"
 
 	// unfinished ends the name of a directory not all blocks are in yet.
 	unfinished = ".part"
@@ -56,18 +58,62 @@ const (
 	noteEvery = awayFor / 6
 )
 
+// outcome is what became of the copy made in the place of one set aside.
+type outcome string
+
+const (
+	// outcomeOpen is a copy on its way, or not seen whole yet.
+	outcomeOpen  outcome = ""
+	outcomeWhole outcome = "whole"
+	// outcomeShort is one that came out short like the old one.
+	outcomeShort outcome = "short"
+)
+
 // aside is a copy set aside, and what its note says.
 type aside struct {
 	Stream string `json:"stream"`
 	Bytes  int64  `json:"bytes"`
+	// At is when it was. It had been short since Since, of Missing messages that
+	// Member held: what the alarm goes on saying until the new copy is whole.
+	At      time.Time `json:"at"`
+	Since   time.Time `json:"since"`
+	Missing uint64    `json:"missing"`
+	Member  string    `json:"member"`
+	Outcome outcome   `json:"outcome"`
 	// Whole is since when the looks found the stream's group whole, Seen the last
 	// one that did.
 	Whole time.Time `json:"whole"`
 	Seen  time.Time `json:"seen"`
 
 	dir string
+	// used is whether the server still keeps the copy ([aside.inUse]).
+	used bool
 	// noted is Seen as the note has it.
 	noted time.Time
+}
+
+// short is what the alarm says while the new copy hasn't been seen whole.
+func (a *aside) short() Short {
+	return Short{Stream: a.Stream, Member: a.Member, Missing: a.Missing, Since: a.Since,
+		Refill: "being refilled since " + a.At.Format(time.RFC3339)}
+}
+
+// refusal is why a stream whose old blocks are in kept isn't taken anew again: one
+// that lost messages after a new copy was whole loses files. Where the new copy
+// came out short itself, that says nothing of the volume, and it is tried once more.
+func refusal(kept []*aside) string {
+	for _, a := range kept {
+		switch {
+		case a.used:
+			return "the last try was not finished, and is given up at " + a.At.Add(againAfter).Format(time.RFC3339)
+		case a.Outcome == outcomeWhole:
+			return fmt.Sprintf("it was refilled within the last days and the old blocks are still in %s, so this volume keeps losing files", a.dir)
+		}
+	}
+	if len(kept) > 1 {
+		return fmt.Sprintf("it was refilled %d times and came out short each time; the old blocks are in %s", len(kept), filepath.Dir(kept[0].dir))
+	}
+	return ""
 }
 
 // goes is the earliest its blocks are removed.
@@ -85,7 +131,8 @@ func (a *aside) look(state groupState, now time.Time) (over bool) {
 	case groupShort:
 		a.Whole = time.Time{}
 	case groupWhole:
-		if a.Whole.IsZero() || now.Sub(a.Seen) > awayFor {
+		// A time to come is a clock that has been set back since.
+		if a.Whole.IsZero() || now.Sub(a.Seen) > awayFor || a.Whole.After(now) {
 			a.Whole = now
 		}
 		a.Seen = now
@@ -108,23 +155,10 @@ func (a *aside) note() error {
 }
 
 // inUse is whether the server at storeDir still keeps the copy these blocks are
-// of: a refill that never began left them, or is about to begin.
+// of: a refill that failed left them, or one is about to begin.
 func (a *aside) inUse(storeDir string) bool {
-	last, err := os.Stat(filepath.Join(a.dir, lastFile))
-	if err != nil {
-		return false
-	}
-	blocks, _, err := blocksIn(filepath.Join(streamDir(storeDir, a.Stream), blocksDir))
-	if err != nil {
-		return false
-	}
-	for _, name := range blocks {
-		now, err := os.Stat(filepath.Join(streamDir(storeDir, a.Stream), blocksDir, name))
-		if err == nil && os.SameFile(last, now) {
-			return true
-		}
-	}
-	return false
+	name, err := os.ReadFile(filepath.Join(streamDir(storeDir, a.Stream), markFile))
+	return err == nil && string(name) == filepath.Base(a.dir)
 }
 
 // streamDir is where the server of a member keeps a stream.
@@ -132,22 +166,28 @@ func streamDir(storeDir, stream string) string {
 	return filepath.Join(storeDir, server.JetStreamStoreDir, server.DEFAULT_GLOBAL_ACCOUNT, "streams", stream)
 }
 
-// setAside gives the blocks of a stream's copy a second name each in a directory
+// setAside gives the blocks of a short copy a second name each in a directory
 // of their own, while the server uses them. A block is never changed in place but
 // the last one, which it appends to and is copied (nats-server 2.15.3,
 // filestore.go); one it compacts or removes meanwhile keeps its content here, or is
 // skipped. The index beside them is left: a server makes it anew.
-func setAside(storeDir, stream string, now time.Time) (*aside, error) {
-	from := filepath.Join(streamDir(storeDir, stream), blocksDir)
+func setAside(storeDir string, s Short, now time.Time) (*aside, error) {
+	from := filepath.Join(streamDir(storeDir, s.Stream), blocksDir)
 	blocks, last, err := blocksIn(from)
 	if err != nil {
-		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", stream, err)
+		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", s.Stream, err)
 	}
-	a := &aside{Stream: stream, dir: filepath.Join(storeDir, AsideDir, stream, now.UTC().Format("20060102T150405.000Z"))}
+	a := &aside{Stream: s.Stream, At: now.UTC(), Since: s.Since, Missing: s.Missing, Member: s.Member,
+		dir: filepath.Join(storeDir, AsideDir, s.Stream, now.UTC().Format("20060102T150405.000Z"))}
 	part := *a
 	part.dir += unfinished
 	if err = part.fill(from, blocks, last); err == nil {
-		err = os.Rename(part.dir, a.dir)
+		// Before the directory has its name: one in use without the mark would pass
+		// for the blocks of a copy that is gone.
+		err = hostbox.ReplaceFile(filepath.Join(filepath.Dir(from), markFile), strings.NewReader(filepath.Base(a.dir)))
+	}
+	if err == nil {
+		err = errors.Join(hostbox.SyncDir(filepath.Dir(from)), os.Rename(part.dir, a.dir))
 	}
 	for _, dir := range []string{filepath.Dir(a.dir), filepath.Join(storeDir, AsideDir), storeDir} {
 		if err == nil {
@@ -155,7 +195,7 @@ func setAside(storeDir, stream string, now time.Time) (*aside, error) {
 		}
 	}
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("shortcopy: set the blocks of stream %s aside: %w", stream, err),
+		return nil, errors.Join(fmt.Errorf("shortcopy: set the blocks of stream %s aside: %w", s.Stream, err),
 			os.RemoveAll(part.dir), os.RemoveAll(a.dir))
 	}
 	a.Bytes = part.Bytes
@@ -171,9 +211,7 @@ func (a *aside) fill(from string, blocks []string, last string) error {
 		at := filepath.Join(from, name)
 		var err error
 		if name == last {
-			if err = os.Link(at, filepath.Join(a.dir, lastFile)); err == nil {
-				err = copyFile(at, filepath.Join(to, name))
-			}
+			err = copyFile(at, filepath.Join(to, name))
 		} else {
 			err = os.Link(at, filepath.Join(to, name))
 		}
@@ -235,11 +273,11 @@ func blocksIn(dir string) (names []string, last string, err error) {
 }
 
 // setAsideIn reads what a member has set aside, and removes what one that stopped
-// halfway left: a directory without all its blocks, or one whose copy the server
-// still uses, unless its stream is lowered: that copy may be about to go. A
-// directory without a note is somebody else's. Only the one that sets aside may
-// call it.
-func setAsideIn(storeDir string, lowered func(stream string) bool) ([]*aside, error) {
+// halfway left: a directory without all its blocks, or after againAfter one whose
+// copy the server still uses, unless its stream is lowered. Until then what the
+// last try sent may still let that copy go. A directory without a note is somebody
+// else's. Only the one that sets aside may call it.
+func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time) ([]*aside, error) {
 	dirs, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
 	if err != nil {
 		return nil, err
@@ -253,17 +291,29 @@ func setAsideIn(storeDir string, lowered func(stream string) bool) ([]*aside, er
 			continue
 		}
 		body, err := os.ReadFile(filepath.Join(dir, noteFile)) //nolint:gosec // the node's own store directory
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 		if err != nil || json.Unmarshal(body, a) != nil || a.Stream != filepath.Base(filepath.Dir(dir)) {
 			continue
 		}
-		if !lowered(a.Stream) && a.inUse(storeDir) {
-			errs = append(errs, a.remove())
+		a.used, a.noted = a.inUse(storeDir), a.Seen
+		if a.used && !lowered(a.Stream) && now.Sub(a.At).Abs() >= againAfter {
+			errs = append(errs, a.discard(storeDir))
 			continue
 		}
-		a.noted = a.Seen
 		out = append(out, a)
 	}
 	return out, errors.Join(errs...)
+}
+
+// discard removes the blocks of a copy that never left, then its mark: the other
+// way round, one stopped in between would pass for a copy that is gone.
+func (a *aside) discard(storeDir string) error {
+	if err := a.remove(); err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(streamDir(storeDir, a.Stream), markFile))
 }
 
 // remove deletes the blocks, and the stream's directory with the last of them.
