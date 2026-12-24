@@ -714,7 +714,7 @@ type fakeMeets struct {
 	purged  int64
 }
 
-func (f *fakeMeets) SweepIdle(_ context.Context, cutoff time.Time) (int, error) {
+func (f *fakeMeets) Sweep(_ context.Context, cutoff time.Time) (int, error) {
 	f.cutoffs = append(f.cutoffs, cutoff)
 	return f.closed, nil
 }

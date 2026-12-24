@@ -47,7 +47,9 @@ Every message is one durable wake on the recipient seat's inbox, stating who wro
 
 **A run that goes on in a fresh session** (its relaunch continued no session of its own, or its box could not take up the one it was handed) does not hold the meet's earlier words. The engine says so in each meet the run is in, by its key, and `read_meet` has them.
 
-**Leaving.** `leave_meet` takes a seat out, and the others are told. Its reason, where it gives one, is its own last message in the meet, counted as any of its messages is. A member whose turn ends, is lost or is stopped is left by the engine, which tells the rest. A meet with fewer than two members closes.
+**Leaving.** `leave_meet` takes a seat out, and the others are told. Its reason, where it gives one, is its own last message in the meet, counted as any of its messages is. A member whose turn ends, is lost or is stopped is left by the engine, which tells the rest. A meet with fewer than two members closes. Where that happens before `call_meet` has answered, because nobody it named could be started, the call says that nobody could be reached and that the meet is closed.
+
+**Crewlet's own words are not lost.** That a member left or cannot join, goes on in a fresh session, or that the meet closed is owed to the others from the write that records it, and is sent again until each of them has it: when the next member's message in the meet is delivered, and at the latest by the next [maintenance sweep](seat-ownership.md#singleton-duties), 15 minutes. Each hears it once.
 
 ---
 

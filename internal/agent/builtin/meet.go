@@ -117,10 +117,12 @@ type MeetRun struct {
 }
 
 // MeetCalled is a call's answer: the meet it started, uuid.Nil where it
-// started none, and every seat's answer.
+// started none, and every seat's answer. Closed is a meet nobody else could be
+// reached for, over before the call answered.
 type MeetCalled struct {
-	Meet  uuid.UUID
-	Seats []MeetSeat
+	Meet   uuid.UUID
+	Seats  []MeetSeat
+	Closed bool
 }
 
 // MeetSeat is one member of a meet as the engine answers it, by its key: a
@@ -501,6 +503,9 @@ func (t *callMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 		return refused(tools.RefusalNotReady, "Nothing started, and nothing waits: "+seatsSaid(called.Seats, true)+
 			" "+MeetFallback), nil
 	}
+	if called.Closed {
+		return refused(tools.RefusalNotReady, "Nobody could be reached, so the meet is closed: "+seatsSaid(called.Seats, false)+" Now "+meetWrite), nil
+	}
 	return jsonAnswer(meetCalledAnswer{Meet: called.Meet.String(), Seats: called.Seats,
 		Next: calledNext(ctx, called)}, "")
 }
@@ -509,8 +514,11 @@ func (t *callMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 // caller to do instead: the contract's third and fourth sentences
 // (internal/agent/prompts' meet section), each with a person's alternative.
 const MeetFallback = "Either meet those who can, and afterwards post the outcome where the work lives for " +
-	"whoever missed it, with what is still needed from them; or write your question where you would without " +
-	"a meet (the work item, the change, the page, or chat where it belongs to none)."
+	"whoever missed it, with what is still needed from them; or " + meetWrite
+
+// meetWrite is the way on without a meet.
+const meetWrite = "write your question where you would without a meet (the work item, the change, the page, or " +
+	"chat where it belongs to none)."
 
 // meetCalledAnswer is a started meet's answer.
 type meetCalledAnswer struct {

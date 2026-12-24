@@ -48,7 +48,8 @@
 // [Meet.Send] returns the new seq, and the caller builds the message's row
 // with [MessageSent], which carries the words the record never holds. So a
 // writer cannot change the record without the row that says so, nor publish a
-// row for a change that did not land. The usage is: run the transition inside
+// row for a change that did not land. The usage, but for the changes whose word
+// is owed (below), is: run the transition inside
 // [Store.Update]'s apply (or on [Open]'s value before [Store.Create]), keep
 // the row in the closure, and publish it once the write returns nil. The store
 // publishes nothing. The two wakes are built off the record too
@@ -60,6 +61,19 @@
 // already left, closing one already closed): Update writes nothing and the
 // caller publishes nothing. That is what makes the hold guard, the router's
 // stale-delivery rules and an idle close safe to race one another.
+//
+// # A word is owed until it is sent
+//
+// A change the rest of the meet must hear (somebody out, a run in a fresh session,
+// the close) owes them the engine's word of it in the same write: [Meet.LeaveSaid],
+// [Meet.DeclineSaid], [Meet.FreshSessionSaid] and [Meet.CloseSaid] number the word
+// and put it on [Meet.Unsent], with whom it is for and whether its rows are out, and
+// [Meet.Told] takes it off, by its number, as it is sent. So a word outlives the
+// process that wrote the change, and a write whose answer was lost: any node sends
+// what the record owes, a copy being the same delivery and the same row
+// (internal/engine). The words themselves are read off the record, which holds
+// none. A build older than [Meet.Unsent] drops what is owed when it writes the
+// record, and a word is then lost as it was before.
 //
 // # A run of the caller's seat is a participant too
 //

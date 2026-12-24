@@ -308,9 +308,13 @@ Beside a seat's own close, the engine closes a meet in three cases:
 
 - its 16 messages are spent;
 - nothing was said in it for an hour, unless a joined seat's run still holds its slot and waits on nothing;
-- a leave leaves fewer than two seats in it.
+- a leave, or a called seat that cannot join, leaves fewer than two seats in it.
 
-Each close, a seat's own included, is the engine's closing word and the close in one write, the word then delivered to every member joined but the closer, so every waiting run hears it. The word is read off the closed record: who closed the meet or why the engine did, and whether the member it is delivered to is asked to [answer the outcome](meets.md#ending-a-meet). So a run whose own call in the meet finds it closed first is told the same word, and the meet leaves its row; the word then finds the run out of the meet and is settled unrun. A run that ends (`ended`), is lost (`lost`) or is stopped by a person (`stopped`) leaves every meet its row names, and the engine tells the rest. The [`maintenance` duty](seat-ownership.md#singleton-duties) runs the idle close and deletes a meet seven days after it closed.
+Each close, a seat's own included, is the engine's closing word and the close in one write, the word then delivered to every member joined but the closer, so every waiting run hears it. The word is read off the closed record: who closed the meet or why the engine did, and whether the member it is delivered to is asked to [answer the outcome](meets.md#ending-a-meet). So a run whose own call in the meet finds it closed first is told the same word, and the meet leaves its row; the word then finds the run out of the meet and is settled unrun. A run that ends (`ended`), is lost (`lost`) or is stopped by a person (`stopped`) leaves every meet its row names, and the engine tells the rest.
+
+**A word of the engine's is owed on the meet's record until it is sent.** The write that makes the change also records the word, whom it is for and that its rows are due, so neither a node that stops after the write nor a store whose answer was lost leaves a parked run waiting. The writer sends it, then whichever node decides the next message a member of the meet sent, then the `maintenance` duty, every 15 minutes, which is the longest a word waits while the broker answers. A copy carries the same id, so it is heard and recorded once. A word still unsent when its meet is deleted goes with it, and a node running a build from before this drops what is owed when it writes the record, so during a rolling upgrade a word can still be lost.
+
+The [`maintenance` duty](seat-ownership.md#singleton-duties) runs the idle close and deletes a meet seven days after it closed.
 
 ### A seat's mailbox exists before the seat is running
 

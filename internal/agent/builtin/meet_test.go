@@ -204,6 +204,27 @@ func (d *meetDesk) Answer(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.U
 	return d.refuse
 }
 
+// A CALL THAT REACHED NOBODY IS NEVER ANSWERED AS A MEET TO TALK IN: the run is told the
+// meet is closed, why each seat is not in it, and to write its question instead, with no
+// meet's id to speak in.
+//
+// Mutation: answer a closed meet as a started one, and this goes red.
+func TestACallThatReachedNobodyIsToldTheMeetIsClosed(t *testing.T) {
+	t.Parallel()
+	turn, _ := readerTurn(t)
+	turn.RunID = "0190f3a8-0000-7000-8000-0000000000a1"
+	desk := &meetDesk{answer: builtin.MeetCalled{Meet: uuid.MustParse(sweepMeet), Closed: true, Seats: []builtin.MeetSeat{
+		{Seat: "agent-ceo", State: meet.StateDeclined, Reason: meet.ReasonUnavailable}}}}
+	got, _ := meetTool(t, desk, builtin.CallMeetTool).CallForTurn(turnctx.WithJob(t.Context(), sweepJob), turn,
+		map[string]any{"summary": "settle the release date", "message": "Can we ship on Friday?",
+			"colleagues": []any{map[string]any{"handle": "agent-ceo"}}})
+	if tools.RefusalOf(got) != tools.RefusalNotReady || strings.Contains(got.Output, sweepMeet) ||
+		!strings.Contains(got.Output, "Nobody could be reached, so the meet is closed: agent-ceo cannot join") ||
+		!strings.Contains(got.Output, "write your question") {
+		t.Errorf("a call that reached nobody answered %v %q", tools.RefusalOf(got), got.Output)
+	}
+}
+
 // A CALL SOME NEEDED SEAT CANNOT JOIN STARTS NOTHING AND NAMES EVERY SEAT. The
 // engine's answer of no meet is a refusal the run is told as not ready: each
 // seat named with what it could do or why it cannot, and the caller's two
