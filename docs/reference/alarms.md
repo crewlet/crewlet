@@ -23,9 +23,9 @@ every agent seat whose role carries `health_tools` is notified once and pointed 
 what is firing now (see [Alarm wakes](../concepts/event-system.md#alarm-wakes)).
 Nothing has to be polled for any of them: every data node evaluates the whole
 table on its own position heartbeat, every 10s, and again the moment
-the measurements it takes every 15m (each log's daily intake, the vector
-coverage, the store's connection-pool waits) land, so an alarm whose
-threshold is 1m is raised within a beat of passing it.
+the measurements it takes every 15m (each log's daily intake, the store's
+connection-pool waits) land, so an alarm whose threshold is 1m is raised
+within a beat of passing it.
 
 A node without `data` (a satellite, or an operator's seat pod) runs no
 state log, so it evaluates the alarms it measures of itself alone, on a loop of

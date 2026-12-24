@@ -13,8 +13,8 @@ Gitlet is not exclusive: the [GitHub](../integrations/github.md) and
 
 ## What it is
 
-A repository is **rows on the code log** (`CREWLET_CODE_LOG`), the state
-log's eleventh domain (see [Replication](../guides/replication.md)): every change is one record on that ordered log, arbitrated at the broker, and every data node applies it into its own identical copy. There is no primary repository: no node's disk holds "the" repository and no node's loss loses one.
+A repository is **rows on the code log** (`CREWLET_CODE_LOG`), one of the
+engine's state logs (see [Replication](../guides/replication.md)): every change is one record on that ordered log, arbitrated at the broker, and every data node applies it into its own identical copy. There is no primary repository: no node's disk holds "the" repository and no node's loss loses one.
 
 The **bytes are not rows.** Every push stores **one object**: its pack with the index and reverse index the receiving node's git wrote, back to back, named by a `code_packs` row. A node catching up reads one object a push and indexes nothing; backup, collector and audit treat a repository's packs like a project's files: a required reference, kept while a live row names it (see
 [One object per upload](object-store.md#one-object-per-upload)).
