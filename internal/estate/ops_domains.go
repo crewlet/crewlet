@@ -433,6 +433,21 @@ var opUsageScheduleRuns = define("usage.schedule_runs", opRead, usageDomain, fal
 		return scheduleRunsPage{Runs: runs, More: more}, err
 	}).rowsTo(statelog.AnswerBytes).floorless()
 
+// scheduleHistoryPage is [UsageReader.ScheduleHistory]'s two answers, named.
+type scheduleHistoryPage struct {
+	Rows []usage.ScheduleHistoryRow
+	More bool
+}
+
+var opUsageScheduleHistory = define("usage.schedule_history", opRead, usageDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, q usage.ScheduleHistoryQuery) (scheduleHistoryPage, error) {
+		if b.Usage == nil {
+			return scheduleHistoryPage{}, errNoHalf
+		}
+		rows, more, err := b.Usage.ScheduleHistory(ctx, q)
+		return scheduleHistoryPage{Rows: rows, More: more}, err
+	}).rowsTo(statelog.AnswerBytes).floorless()
+
 var opUsagePageReads = define("usage.page_reads", opRead, usageDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a usagePageArgs[usage.PageReadsQuery]) (usage.Page[usage.PageRead], error) {
 		if b.Usage == nil {
