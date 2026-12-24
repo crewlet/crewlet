@@ -14,7 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestAPeerThatOpenedAGenerationMeanwhileOnARestoredLogIsGonePast'
+          - 'suite ./internal/statelog'
+          - 'one TestAReadmissionSentAgainAfterAnEvictionIsSuperseded TestANodeAloneOnATrimmedLogCountsItself'
+          - 'brkone through-what-it-passed ^TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords$'
+          - 'brkone probe-evicted-since ^Test'
+          - 'brk probe-evicted-since 600000-600500 1000000-1000300'
+          - 'brk through-what-it-passed 600000-601000'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c10f41f5feac55977d7f57a8d910c38f389d005f
+          ref: b855c349a66ead0aa625530e48cc12bc4d2df44d
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

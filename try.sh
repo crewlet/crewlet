@@ -27,9 +27,14 @@ brk)
 	for s in "$@"; do
 		a=${s%-*} b=${s#*-}; [ "$a" = "$b" ] && b=$((a + 1))
 		CREWLET_FLEET_SEEDS=$a-$b run '^TestAFleetAgreesWhoIsEvicted$' 40m
+		echo "reached $(grep -c REACHED /tmp/m.log)"
 		echo "== $a-$b red: $(grep -oE '^    --- FAIL: [^ ]*' /tmp/m.log | sed 's#.*/##' | head -20 | tr '\n' ' ')"
 		grep -oE '(!!|##) (LOST|READS|BOTH|DEAD|[A-Z]+).*' /tmp/m.log | cut -c1-200 | sort -u | head -3
 	done ;;
+brkone)
+	python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$1" || exit 4
+	model; echo "BREAK $1"; CREWLET_FLEET_SEEDS=0-1 run "$2" 10m; grep -c REACHED /tmp/m.log
+	grep -oE '^\s*--- FAIL: [^ ]*' /tmp/m.log; clean | grep -v REACHED | tail -n 50 ;;
 one)
 	model
 	for t in "$@"; do CREWLET_FLEET_SEEDS=0-1 run "^$t\$" 5m; echo "== ONE $t $(grep -c '^--- PASS' /tmp/m.log)"; clean | tail -n 60; done ;;
