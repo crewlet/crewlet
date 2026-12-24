@@ -43,7 +43,7 @@ func (n *bubbleNotes) file(text string) {
 }
 
 //fixedwait:bubble
-func (n *bubbleNotes) due(ctx context.Context, _ takeConfig, bound time.Duration) (bool, error) {
+func (n *bubbleNotes) waitsInBubble(ctx context.Context, _ takeConfig, bound time.Duration) (bool, error) {
 	n.mu.Lock()
 	n.asks++
 	waiting, changed, failing, refused := n.waiting != "", n.changed, n.failing > 0, n.refused
@@ -90,8 +90,10 @@ func (n *bubbleNotes) take(_ context.Context, _ takeConfig, boundary string) (st
 }
 
 // on is ask with its notes n's.
+//
+//fixedwait:bubble
 func (n *bubbleNotes) on(ask stopAsk) stopAsk {
-	ask.due, ask.take = n.due, n.take
+	ask.due, ask.take = n.waitsInBubble, n.take
 	return ask
 }
 
