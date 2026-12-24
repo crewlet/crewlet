@@ -85,7 +85,7 @@ func TestTheDashboardWaitsPastAnOrderToANode(t *testing.T) {
 
 // clientMillis is a wait the dashboard's source names in milliseconds. The tree is the
 // caller's, as [holdStrings]' is.
-func clientMillis(t *testing.T, tree, name string) time.Duration {
+func clientMillis(t *testing.T, tree *clientsource.Source, name string) time.Duration {
 	t.Helper()
 	body, err := clientsource.Scalar(tree, name)
 	if err != nil {
