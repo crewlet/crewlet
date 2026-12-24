@@ -275,16 +275,16 @@ func TestTheTestBrokerSizeHoldsAFreshNode(t *testing.T) {
 }
 
 // THE EXECUTOR LOG FITS BESIDE THE OTHER LOGS AT THE OPERATOR'S SMALLEST
-// VOLUMES, fresh or with the other logs already there: 12Gi with objects in S3
-// and 16Gi on the nats bucket, three quarters stated as the broker's limit. A
+// VOLUMES, fresh or with the other logs already there: 11Gi with objects in S3
+// and 14Gi on the nats bucket, three quarters stated as the broker's limit. A
 // log the register gains is created at an existing node's next boot from what
-// the others leave (448 MiB on either), so it scales to its 64 MiB floor
+// the others leave (512 MiB and 128), so it scales to its 64 MiB floor
 // ([config.ExecutorLogMaxBytesFloor]); the 85.3 MiB it adds to a fresh node's
 // floor (the bucket's quarter included) crewlet-operator's own floors follow.
 // The others are read off the register, so a later log is held without an edit.
 //
 // Mutation: drop ScalesTo from the executor's register entry, or raise its
-// floor past 448 MiB, and the node whose other logs exist is refused it on
+// floor past 512 MiB, and the node whose other logs exist is refused it on
 // both volumes.
 func TestTheExecutorLogFitsBesideTheOtherLogsAtTheOperatorsSmallestVolumes(t *testing.T) {
 	t.Parallel()
@@ -304,8 +304,8 @@ func TestTheExecutorLogFitsBesideTheOtherLogsAtTheOperatorsSmallestVolumes(t *te
 		volume int64
 		nats   bool
 	}{
-		"12Gi with the objects in S3":              {volume: 12 << 30},
-		"16Gi with the objects on the nats bucket": {volume: 16 << 30, nats: true},
+		"11Gi with the objects in S3":              {volume: 11 << 30},
+		"14Gi with the objects on the nats bucket": {volume: 14 << 30, nats: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
