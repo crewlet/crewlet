@@ -63,14 +63,30 @@ func TestAWaitsLeadIsToldAgainAsTheRunItWaitedForNeverAsAnAnswer(t *testing.T) {
 	}
 }
 
+// A PARKED CALL THAT FAILED IS TOLD AS A FAILURE, with what its tool said: a run told only what
+// it returned could take a refusal for the work done.
+//
+// Mutation: tell a failed call's result as any other's.
+func TestAParkedCallThatFailedIsToldAsAFailure(t *testing.T) {
+	t.Parallel()
+	for failed, want := range map[bool]string{true: "It returned a failure:\n\nthe disk is full",
+		false: "It returned:\n\nthe disk is full"} {
+		asked := Asked{Called: []types.CallReturned{{Tool: "run_report", Seq: 4}}, CallsReturned: true}.withReturned(
+			[]BridgedCall{{Call: ledger.Call{Name: "run_report", Result: "the disk is full", Failed: failed}, Seq: 4}}, nil)
+		if got := asked.resultText(0); got != want {
+			t.Errorf("a call that failed: %t, is told as %q, want %q", failed, got, want)
+		}
+	}
+}
+
 // AN EARLIER LEAD NOBODY ANSWERED IS NEVER INTRODUCED AS AN ANSWER. A fresh
 // run, and a task told again, tell every earlier lead that carried the work
 // on. Where the engine carried a run on with the calls it parked on or the run
 // it waited for, the section tells what was waited for: never that a run
 // stopped to ask, nor any answer, since nobody was asked anything.
 //
-// Mutation: introduce every earlier lead as an answer (earlierKind answering
-// EarlierAnswer), and the section says a run stopped to ask.
+// Mutation: head or introduce the section as answers (prompts.EarlierAnswers),
+// and it says one was given.
 func TestAnEarlierLeadNobodyAnsweredIsNeverIntroducedAsAnAnswer(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
@@ -86,8 +102,7 @@ func TestAnEarlierLeadNobodyAnsweredIsNeverIntroducedAsAnAnswer(t *testing.T) {
 		lead.Round = 1
 		for _, fresh := range []bool{true, false} {
 			section := earlierAnswers([]ResumeLead{{Lead: *lead}}, 1, nil, 0, fresh, b).section.Text
-			if section == "" || strings.Contains(section, "stopped to ask") ||
-				strings.Contains(strings.ToLower(section), "answer") {
+			if section == "" || strings.Contains(strings.ToLower(section), "answer") {
 				t.Errorf("%s, fresh %v: the earlier lead is told as an answer:\n%s", name, fresh, section)
 			}
 		}

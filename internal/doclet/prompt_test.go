@@ -2,6 +2,7 @@ package doclet_test
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -83,6 +84,11 @@ func TestThePromptNamesOnlyRegisteredPageTools(t *testing.T) {
 					doclet.MetaChangeKind: string(kind), doclet.MetaVersion: "3",
 				},
 			}, nil)
+			gone := kind == doclet.ChangeRemoved
+			if told := strings.Contains(text, "If work of yours depended on what it said, say so"); told != gone {
+				t.Errorf("%s/%s says what to do about work that rested on the page: %t, want %t:\n%s", via, kind,
+					told, gone, text)
+			}
 			for _, m := range tool.FindAllStringSubmatch(text, -1) {
 				named[m[1]] = true
 				if !registered[m[1]] {

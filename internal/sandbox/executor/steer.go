@@ -10,9 +10,9 @@ package executor
 // ONE PER HARNESS ([ClaudeCodeSteerInstruction], [OpenCodeSteerInstruction]),
 // since where a note appears differs (a hook's context; a user message).
 //
-// IT SAYS HOW TO TELL ONE, NOT WHAT TO DO WITH IT: each message says that of
-// itself as it arrives (internal/agent/prompts' SteerMessage, WakeMessage and
-// LateCallArrived), and what no message can say is which text is never one.
+// IT SAYS HOW TO TELL ONE, NOT WHAT TO DO WITH IT: a note and a late call's
+// account say that of themselves (internal/agent/prompts' SteerMessage and
+// LateCallArrived), and the seat's contract of another writer's message.
 // FACTUAL, NOT A COMMAND: Claude Code's hooks reference warns that hook text
 // phrased as an instruction can trip a model's defences against steering.
 //
@@ -36,8 +36,8 @@ const (
 	wakeHeadClose = " about this work, sent while this turn was running"
 
 	steerInstructionHead = "## Messages while you work\n\n" +
-		"Crewlet may hand you three things about this work while you do it, each saying how to take it: a note " +
-		"from a person who leads this seat or an administrator, opening \"" + noteHeadOpen + "<name>" +
+		"Crewlet may hand you three things about this work while you do it: a note from a person who leads " +
+		"this seat or an administrator, opening \"" + noteHeadOpen + "<name>" +
 		noteHeadClose + "\"; a message somebody else wrote, its words fenced, opening \"" + wakeHeadOpen +
 		"<name>" + wakeHeadClose + "\"; and its own account of a call that finished late, opening \"" +
 		lateCallHead + "\". "

@@ -457,7 +457,7 @@ The prompt dispatches on the **routing reason**, not the event type, because one
 | `merge_request.assigned` / `issue.assigned` | The item, and how an assignment is declined here: reassign it. For an issue it also says the agent itself makes the change, in its own checkout (its harness runs in its box with its own shell and git), opening the MR under its own identity |
 | `note.mention`, `issue.mention`, `merge_request.mention` | Who named the agent and what they wrote. A mention is addressed, so the turn engine holds it to an answer and the prompt does not ask whether the agent was really asked |
 | `issue.close`, to the assignee | **Stop** any in-flight work: a closed issue's deliverable has no taker. A participant is told that an issue they take part in was closed |
-| `pipeline.failed` | The pipeline and who triggered it. The prompt states that the agent is deliberately told about its own action, so a seat does not read its own name as a routing mistake |
+| `pipeline.failed` | The pipeline, that the agent itself triggered it, and that it is the agent's to fix, so a seat does not read its own name as a routing mistake |
 | Everything else (approvals, non-mention comments, merges, participant thread activity, and any reason a later release adds) | You are informed because you take part in this thread, not asked to act; act only if it asks something of you or changes work you have in hand |
 
 The prompt states only what the engine knows (why the agent is reading this, the item by the reference a person would paste, the product facts and decline gestures above); that a direct ask may not end in silence is the executor's contract, which the [turn engine enforces](../concepts/turn-engine.md#who-is-waiting-and-how-they-get-an-answer).

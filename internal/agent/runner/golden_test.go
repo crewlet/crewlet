@@ -210,7 +210,7 @@ func TestGoldenAnUndeliveredDoneIsOverturnedAndTheSecondRoundDelivers(t *testing
 		t.Fatalf("%d runs were launched, want two", len(plays))
 	}
 	second := plays[1].req.Brief
-	if !strings.Contains(second, "requester will never see it") {
+	if !strings.Contains(second, "The requester will never see this turn's answer") {
 		t.Fatalf("the override's correction never reached the second run:\n%s", second)
 	}
 	// And the ledger told the second round what round one already did, so

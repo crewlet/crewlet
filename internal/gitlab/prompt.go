@@ -235,9 +235,8 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 		// something that does not exist. The request opens under the seat's
 		// own identity, so what the code host says about it afterwards — a
 		// review, a merge — reaches the seat that wrote it.
-		b.WriteString("You make any code change the issue needs yourself, in" +
-			" your own checkout, and open the merge request under your own" +
-			" identity on the code host. ")
+		b.WriteString("Make any code change it needs in your own checkout, and open the merge request under your own" +
+			" identity. ")
 	}
 	b.WriteString("If the work is not yours, reassign it to whoever it belongs to.\n")
 }
@@ -246,10 +245,9 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 //
 // One of the few wakes in the engine addressed to the party who caused it
 // (the hosted host's failed run and the tracker's unblocked notice are the
-// others), which is why it says so explicitly: a seat that has learned "I am
-// not told about my own actions" needs to be told why this one is different,
-// or it reads its own name as a routing mistake. How to debug a red pipeline
-// is the model's own, and is not restated.
+// others), which is why it says so: a seat that has learned "I am not told
+// about my own actions" would read its own name as a routing mistake. How to
+// debug a red pipeline is the model's own, and is not restated.
 //
 // LABELLED "Pipeline", because the reference is the merge request the
 // pipeline ran for or, on a branch push, the bare project — and "Merge
@@ -258,10 +256,7 @@ func pipelineFailed(b *strings.Builder, n notify.Inbound, parties notify.Parties
 	b.WriteString(opening(n))
 	writeRef(b, "Pipeline", n)
 	b.WriteString("**Triggered by:** " + senderLabel(n, parties) + "\n")
-	b.WriteString("\nYou are being told about your own action deliberately." +
-		" You are not normally notified of what you did — but a build runs" +
-		" minutes after the push and reports something nobody could have" +
-		" predicted, and you are the one who can fix it.\n")
+	b.WriteString("\nYou triggered it, so it is yours to fix.\n")
 }
 
 // mentioned: somebody wrote this seat's name.
@@ -325,10 +320,7 @@ func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	if n.Body != "" {
 		b.WriteString("\n**Body:**\n" + n.Body + "\n")
 	}
-	b.WriteString("\nYou are receiving this because you take part in this" +
-		" thread — you authored it, are assigned to it, review it, or have" +
-		" commented on it before. That is a reason to be informed, not a" +
-		" request to act.\n")
+	b.WriteString("\nYou take part in this thread: this is news, not a request.\n")
 	b.WriteString(notify.EvaluationBlock())
 }
 

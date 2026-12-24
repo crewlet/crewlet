@@ -122,8 +122,7 @@ func digest(prompt Prompt, ordered []constituent, superseded map[int]bool) strin
 	var b strings.Builder
 	b.WriteString("## Coalesced updates (" + strconv.Itoa(len(ordered)) +
 		" events in this conversation)\n")
-	b.WriteString("The earlier events are listed oldest first; the MOST RECENT is " +
-		"rendered in full after them. Handle them as ONE piece of work, and " +
+	b.WriteString("Oldest first, the MOST RECENT in full after them. Handle them as ONE piece of work, and " +
 		"reply at most once.\n\n")
 	// ONE TOKEN FOR THE DIGEST: the latest constituent's, which its body —
 	// rendered whole below — is already fenced under and which the merged
@@ -164,11 +163,11 @@ func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.B
 	label += ")"
 
 	if duplicate {
-		return label + ": (no new content — identical to a later update)"
+		return label + ": (the same as a later update)"
 	}
 	body := strings.TrimSpace(effectiveBody(prompt, c.event))
 	if body == "" {
-		return label + ": (no message body — superseded by later state)"
+		return label + ": (no message body)"
 	}
 	own := provenance.Boundary(c.event.FenceBoundary)
 	if fenced := provenance.Fences(c.event.Body, own); len(fenced) > 0 {

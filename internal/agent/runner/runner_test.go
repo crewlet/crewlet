@@ -234,7 +234,7 @@ func TestNothingDeliveredYetSaysSoRatherThanListingNothing(t *testing.T) {
 	if !strings.Contains(err.Error(), "nothing has been delivered yet") {
 		t.Errorf("err = %v", err)
 	}
-	if !strings.Contains(err.Error(), "Call the tool that delivers") {
+	if !strings.Contains(err.Error(), "Reply with the tool for where the request came from") {
 		t.Errorf("the refusal does not say how to deliver: %v", err)
 	}
 }

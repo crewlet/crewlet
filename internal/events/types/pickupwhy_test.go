@@ -9,13 +9,12 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
-// THE BRIEF SAYS WHERE AN ITEM SITS AS THE ORDER PUTS IT (ADR-0159). An urgent
-// item the seat has not started comes before started work, and its brief says
-// so; started work and a review come before unstarted work only where that
-// work is not urgent, and their briefs say that too.
+// THE BRIEF SAYS WHERE AN URGENT ITEM SITS AS THE ORDER PUTS IT (ADR-0159): one
+// the seat has not started comes before started work, and its brief says so. No
+// other brief claims a place, since urgent work comes before each of them.
 //
-// Mutation: say the old in-progress sentence, and the brief claims started
-// work comes before an urgent item the pickup hands over first.
+// Mutation: say in the in-progress sentence that it comes before work not
+// started, and the brief claims a place an urgent item takes from it.
 func TestAPickupsBriefSaysWhereUrgentWorkSits(t *testing.T) {
 	t.Parallel()
 	brief := func(why types.PickupWhy) string {
@@ -25,12 +24,12 @@ func TestAPickupsBriefSaysWhereUrgentWorkSits(t *testing.T) {
 		t.Fatal("the urgent reason is not one this build knows")
 	}
 	if got := brief(types.PickupUrgent); !strings.Contains(got,
-		"It is urgent, so it comes before every item that is not, work you already started included.") {
+		"It is urgent, so it comes before work you already started.") {
 		t.Errorf("urgent brief = %q, want it to say it comes before started work", got)
 	}
-	for _, why := range []types.PickupWhy{types.PickupInProgress, types.PickupReview} {
-		if got := brief(why); !strings.Contains(got, "unless that work is urgent") {
-			t.Errorf("%s brief = %q, want it to say urgent work comes first", why, got)
+	for _, why := range []types.PickupWhy{types.PickupInProgress, types.PickupDue, types.PickupReview} {
+		if got := brief(why); strings.Contains(got, "comes before") {
+			t.Errorf("%s brief = %q, want no place claimed: urgent work comes first", why, got)
 		}
 	}
 }
