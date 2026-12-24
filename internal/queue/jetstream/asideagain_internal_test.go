@@ -175,7 +175,7 @@ func TestANewerDeliveryTakesTheOlderOnesPlace(t *testing.T) {
 				md: &jetstream.MsgMetadata{NumDelivered: 2, Sequence: older.md.Sequence}}
 			cons := &scriptedConsumer{t: t, answers: tc.topic(older, newer)}
 			if tc.waiting != nil {
-				cons.waiting = tc.waiting(older, newer)
+				cons.leave(tc.waiting(older, newer))
 			}
 			a := spacingAttachment(t, cons)
 			if tc.lane != nil {
@@ -281,7 +281,7 @@ func TestAHandlersAnswerSettlesTheDeliveryThatCameMeanwhile(t *testing.T) {
 				h := func(_ context.Context, ev *events.Event) queue.Result {
 					handed = append(handed, ev.Type)
 					if len(handed) == 1 {
-						cons.waiting = []mail{newer, other}
+						cons.leave([]mail{newer, other})
 						return tc.res
 					}
 					return queue.Ack()

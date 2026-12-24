@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -39,7 +40,9 @@ type scriptedConsumer struct {
 	emptied uint64
 
 	// waiting is what an earlier pull left in the mailbox, handed over ahead
-	// of the next take's answer.
+	// of the next take's answer ([scriptedConsumer.leave]). Under mu, as the
+	// loop takes it while the keeper reads it ([attachment.keepHeld]).
+	mu      sync.Mutex
 	waiting []mail
 }
 
@@ -81,18 +84,34 @@ func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bo
 
 func (c *scriptedConsumer) asked() uint64                  { return uint64(len(c.fetches)) }
 func (c *scriptedConsumer) emptiedAfter(asked uint64) bool { return c.emptied > asked }
-func (c *scriptedConsumer) held() []mail                   { return slices.Clone(c.waiting) }
 func (*scriptedConsumer) lend(func(mail))                  {}
 func (*scriptedConsumer) release(func(mail))               {}
 func (*scriptedConsumer) end(func(mail))                   {}
 
+// leave puts left in the mailbox, in place of what waited there.
+func (c *scriptedConsumer) leave(left []mail) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting = left
+}
+
+func (c *scriptedConsumer) held() []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.waiting)
+}
+
 func (c *scriptedConsumer) late() []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	out := c.waiting
 	c.waiting = nil
 	return out
 }
 
 func (c *scriptedConsumer) again(seq uint64) []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var out []mail
 	c.waiting = slices.DeleteFunc(c.waiting, func(m mail) bool {
 		md, err := m.Metadata()

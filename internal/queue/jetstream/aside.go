@@ -59,7 +59,8 @@ const (
 // STANDS FOR THE MESSAGE: it carries the count the broker has spent, and what
 // answers it settles the message, by its sequence. Kept beside it, the older
 // would take a second of [queue.MaxAside]'s places and reach a handler too, and
-// its return would reschedule the newer under its handler.
+// its return would reschedule the newer under its handler. LOCKED IN THIS ORDER,
+// aside, then what is owed, then a mailbox, wherever two are held.
 func (a *attachment) supersede(d delivery) {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
