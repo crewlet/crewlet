@@ -665,8 +665,13 @@ func claudeVersionOf(model string) string {
 }
 
 // Skipped counts a line past the stream's bound into the transcript and clears
-// the newest request's figure ([claudeEvents.lost]).
+// the newest request's figure ([claudeEvents.lost]). A hook's own line, as long as
+// what the hook printed ([ClaudeCode.asksHold]'s --include-hook-events), says
+// nothing at any length.
 func (d *claudeEvents) Skipped(line LongLine) {
+	if lineType(line) == "system" && strings.HasPrefix(windowField(line.Head, "subtype", false), "hook_") {
+		return
+	}
 	n, bound := line.Size, line.Bound
 	d.transcript.skip(n, bound)
 	d.lost(fmt.Sprintf("a line of %s, past the %s a line of the stream is read within,", humanSize(n),

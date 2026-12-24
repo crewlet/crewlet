@@ -60,12 +60,9 @@ var _ tools.SeatCallable = (*searchKnowledge)(nil)
 func (t *searchKnowledge) Name() string { return SearchKnowledgeTool }
 
 func (t *searchKnowledge) Description() string {
-	return "Search your team's knowledge base — the shared docs, runbooks " +
-		"and conventions the company has written down. Returns ranked " +
-		"page titles with a one-line snippet each, so you can decide what " +
-		"to open; read a page in full with your knowledge-base MCP tools. " +
-		"Nothing is searched for you: search before writing a page or a " +
-		"procedure that may already exist."
+	return "Search the company's knowledge base: its docs, runbooks and conventions. Returns ranked " +
+		"titles with a snippet each; read a page whole with your knowledge-base tools. Nothing is " +
+		"searched for you, so look before you write a page or a procedure that may exist."
 }
 
 func (t *searchKnowledge) Parameters() map[string]any {
@@ -74,12 +71,9 @@ func (t *searchKnowledge) Parameters() map[string]any {
 		"properties": map[string]any{
 			"query": map[string]any{
 				"type": "string",
-				"description": "2-8 keywords or key phrases describing what you " +
-					"are looking for. Keep identifiers verbatim — error codes, " +
-					"ticket keys, service and function names. Not a question, " +
-					"and not the whole task. A page is found by its words, in any " +
-					"of their forms, so where one word finds nothing, try another " +
-					"name for the same thing.",
+				"description": "2 to 8 keywords, not a question; error codes, ticket keys and names " +
+					"verbatim. A page is found by its words, in any form, so where nothing is found " +
+					"try another name for the same thing.",
 			},
 		},
 		"required": []any{"query"},

@@ -28,6 +28,8 @@
   - `internal/sandbox/executor.TestAQwenNoteQwenCodeHoldsIsNotLost`
   - `internal/sandbox/executor.TestAnOpenCodeNoteQueuedBehindALongTurnIsNotLost`
   - `internal/notehelper.TestANoteSentWhileTheHookHoldsReachesTheAgentAtOnce`
+  - `internal/sandbox/executor.TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold`
+  - `internal/sandbox/executor.TestAClaudeRunEndedWithASubAgentAtWorkEndedWellOnlyByItsMark`
   - `internal/notehelper.TestANoteThatCrossesTheRunsEndIsReadBeforeIt`
 - **Tag-status:** unreleased
 

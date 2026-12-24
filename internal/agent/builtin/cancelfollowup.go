@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -93,23 +92,13 @@ func (t *cancelFollowUp) Name() string { return CancelFollowUpTool }
 // nothing beside it.
 func (t *cancelFollowUp) Description() string { return t.DescriptionAmong(nil) }
 
-// DescriptionAmong is the tool as a reader offered the tools named in offered
-// reads it: the list a follow-up's id is read off, and the harness note beside
-// the tool that schedules, each named where the reader holds that tool, as a
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the list a follow-up's id is read off named where the reader holds it, as a
 // seat does, and a person's assistant, whose catalogue holds this one alone of
 // the seat's three, does not (ADR-0214).
 func (t *cancelFollowUp) DescriptionAmong(offered []string) string {
-	listed, harness := "", ""
-	if slices.Contains(offered, ListFollowUpsTool) {
-		listed = " (" + ListFollowUpsTool + ")"
-	}
-	if slices.Contains(offered, ScheduleFollowUpTool) {
-		harness = " " + harnessScheduling(ScheduleFollowUpTool)
-	}
-	return "Cancel a follow-up an agent seat scheduled for itself: it fires no more, on any " +
-		"node. A turn it already started runs on. Name it by the follow-up's id, as the seat's " +
-		"follow-ups list them" + listed + ", and a person names the seat too. An " +
-		"agent cancels its own follow-ups alone: one whose work is done or no longer wanted." + harness
+	return "Cancel a follow-up an agent scheduled for itself: it fires no more. A turn it already " +
+		"started runs on." + ifOffered(offered, ListFollowUpsTool, " "+ListFollowUpsTool+" shows each one's id.")
 }
 
 func (t *cancelFollowUp) Parameters() map[string]any {
@@ -118,12 +107,12 @@ func (t *cancelFollowUp) Parameters() map[string]any {
 		"properties": map[string]any{
 			"handle": map[string]any{
 				"type": "string",
-				"description": "The handle of the agent seat that scheduled it. A person names it; " +
-					"an agent's call is about its own seat and may leave it out.",
+				"description": "The agent seat that scheduled it. A person names it; an agent, which " +
+					"cancels only its own, may leave it out.",
 			},
 			"followup_id": map[string]any{
 				"type":        "string",
-				"description": "The follow-up's id, as the seat's follow-ups list it.",
+				"description": "As the seat's follow-ups list it.",
 			},
 		},
 		"required": []any{"followup_id"},

@@ -162,6 +162,9 @@ func liveWritesSecrets(t *testing.T, reads func(liveText) bool) {
 	// Judged once every text ends, as a cleanup: a sequential group around the
 	// texts would take a parallel slot again after them, behind every test queued.
 	t.Cleanup(func() {
+		if read == 0 {
+			t.Error("this test's part of the texts holds none, so nothing was held to Secrets")
+		}
 		if never && early == 0 {
 			t.Errorf("no flushed reading of a text in no layout that can refuse decided a window early, so none of them could be refused")
 		}

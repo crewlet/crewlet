@@ -398,13 +398,30 @@ func handsWhole(n RunNote, wakes map[string]int) bool {
 	return !n.IsWake() || wakes[n.ID] == len(n.Wake.Wakes)
 }
 
-// unreadWakes is every wake item of notes no step read: what the write that
-// opens the next job removes ([openNotes]), whose ending reports them
-// ([PriorBox.Wakes]).
-func unreadWakes(notes []RunNote) []RunNote {
+// briefWake is the telling of wake item held by the brief of the job r opens
+// ([PendingRun.BriefWakes]), nil where it tells it not. A MEET'S ITEM ALONE, and one
+// no step read: any other's delivery still runs as a turn of its own.
+func (r PendingRun) briefWake(held RunNote) *RunNote {
+	if !held.IsWake() || !held.Wake.Meet || held.Read != nil {
+		return nil
+	}
+	if i := slices.IndexFunc(r.BriefWakes, func(told RunNote) bool { return told.ID == held.ID }); i >= 0 {
+		return &r.BriefWakes[i]
+	}
+	return nil
+}
+
+// briefTells reports whether the brief of the job r opens tells held
+// ([PendingRun.briefWake]).
+func (r PendingRun) briefTells(held RunNote) bool { return r.briefWake(held) != nil }
+
+// unreadWakes is every wake item of notes that no step read and the brief of the
+// job opening tells not: what the write that opens it removes ([openNotes]), whose
+// ending reports them ([PriorBox.Wakes]).
+func unreadWakes(notes []RunNote, opening PendingRun) []RunNote {
 	var out []RunNote
 	for _, n := range notes {
-		if n.IsWake() && n.Read == nil {
+		if n.IsWake() && n.Read == nil && !opening.briefTells(n) {
 			out = append(out, n)
 		}
 	}

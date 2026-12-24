@@ -1466,6 +1466,12 @@ type HoldAsker interface {
 	HoldTries(ctx context.Context, box Sandbox, run RunHandle) (HoldTries, error)
 }
 
+// ShellLimiter is the optional word of a runner whose harness ends a background
+// shell on a bound of its own, whoever waits for it: what the run's agent is told
+// of it, where it chooses what becomes of its work ([workLeftRunning]) and where
+// it is asked about a shell; empty for one that ends none.
+type ShellLimiter interface{ ShellLimit() string }
+
 // CallCeilinged is a [Runner] that states how long its harness waits for one
 // call over the bridge whatever its box's settings say: MCPCallCeiling is that
 // wait, which the bridge answers a call still running before

@@ -353,20 +353,59 @@ func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, te
 	took, heard, err = page(ctx, l.conn, l.info,
 		server.JSApiStreamInfoRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset},
 			SubjectsFilter: filter}, term, l.timeout, &resp)
-	switch {
-	case err != nil:
-	case resp.Error != nil:
-		err = resp.Error
-	case resp.StreamInfo == nil:
-		err = errors.New("it answered with neither a stream nor an error")
-	case resp.Cluster != nil && resp.Cluster.Leader == "":
-		err = LeaderlessInfo()
+	if err == nil {
+		err = refused(&resp)
 	}
 	if err != nil {
 		return nil, took, heard, fmt.Errorf("jsapi: list %s's subjects under %q from its leader: %w",
 			l.stream, filter, err)
 	}
 	return &resp, took, heard, nil
+}
+
+// refused is why an answer to a request for the stream's info states no leader's
+// reading of it, nil where it does.
+func refused(resp *server.JSApiStreamInfoResponse) error {
+	switch {
+	case resp.Error != nil:
+		return resp.Error
+	case resp.StreamInfo == nil:
+		return errors.New("it answered with neither a stream nor an error")
+	case resp.Cluster != nil && resp.Cluster.Leader == "":
+		return LeaderlessInfo()
+	}
+	return nil
+}
+
+// Removed is the stream's state as its leader states it, with the sequences it lacks from
+// between its ends (Deleted), in one answer given arrival to be heard whole.
+//
+// THE CALLER BOUNDS THE LIST FIRST, by the count a plain reading of the stream gives: the
+// leader names every one in this one answer, and one past the transport's limit closes a
+// leaf's whole link ([ReplyBytes]).
+func (l *Leader) Removed(ctx context.Context, arrival time.Duration) (server.StreamState, error) {
+	body, err := json.Marshal(server.JSApiStreamInfoRequest{DeletedDetails: true})
+	if err != nil {
+		return server.StreamState{}, fmt.Errorf("jsapi: encode the request for what %s lacks: %w", l.stream, err)
+	}
+	state, err := jsprovision.ThroughElection(ctx, l.stream, func(ctx context.Context) (server.StreamState, error) {
+		reply, askErr := ask(ctx, l.conn, l.info, body, arrival, l.timeout+arrival)
+		if askErr != nil {
+			return server.StreamState{}, askErr
+		}
+		var resp server.JSApiStreamInfoResponse
+		if decodeErr := json.Unmarshal(reply.Data, &resp); decodeErr != nil {
+			return server.StreamState{}, fmt.Errorf("decode the answer: %w", decodeErr)
+		}
+		if refusal := refused(&resp); refusal != nil {
+			return server.StreamState{}, refusal
+		}
+		return resp.State, nil
+	})
+	if err != nil {
+		return server.StreamState{}, fmt.Errorf("jsapi: read what %s lacks from its leader: %w", l.stream, err)
+	}
+	return state, nil
 }
 
 // Names reports whether the leader's subject index names anything under filter,

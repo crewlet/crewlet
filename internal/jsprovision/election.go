@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -19,7 +20,8 @@ import (
 const Election = 9*time.Second + time.Second
 
 // Leaderless reports a broker ANSWERING that the group a request needs has no
-// leader: 503, err_code 10008, as the client decodes it (*jetstream.APIError;
+// leader: 503, err_code 10008, as either of the client's packages decodes it
+// (*jetstream.APIError, and *nats.APIError where a push consumer was asked for;
 // internal/jsapi's raw reads hand theirs over so, jsapi.ClientError, and an
 // info that names no leader, jsapi.LeaderlessInfo), or a publish nobody
 // heard to a stream its caller found there ([Unheard]). Not
@@ -30,7 +32,11 @@ func Leaderless(err error) bool {
 		return true
 	}
 	var client *jetstream.APIError
-	return errors.As(err, &client) && client.ErrorCode == errCodeNoLeader
+	if errors.As(err, &client) {
+		return client.ErrorCode == errCodeNoLeader
+	}
+	var legacy *nats.APIError
+	return errors.As(err, &legacy) && legacy.ErrorCode == nats.ErrorCode(errCodeNoLeader)
 }
 
 // Unheard is err, a publish's [jetstream.ErrNoStreamResponse], once its caller

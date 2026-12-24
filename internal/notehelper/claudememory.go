@@ -246,6 +246,9 @@ func runClaudeMemory(ctx context.Context, f flags, stdin io.Reader, stdout, stde
 		fmt.Fprintf(stderr, "notehelper: saving the run's notes: %v\n", err)
 	}
 	if told != "" {
+		// SAID ON THE RUN'S STREAM TOO, where it names the answer as the run's own
+		// ([claudeOwnHook]).
+		fmt.Fprintln(stderr, "notehelper: the agent was told of its notes")
 		out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 			"hookEventName": f.event, "additionalContext": told}})
 		_, _ = stdout.Write(append(out, '\n'))
@@ -316,7 +319,12 @@ func (m memorySaver) fire(ctx context.Context, event string, main bool) (string,
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = lock.Close() }()
+	defer func() {
+		// UNLOCKED, NOT ONLY CLOSED: a child forked meanwhile holds a copy of the
+		// descriptor until it execs, and the lock would stay with it.
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		_ = lock.Close()
+	}()
 	if !lockMemory(lock, event == claudeFinishEvent, m.wait/2) {
 		return "", nil // another agent's firing is saving, and it or the next takes what this saw
 	}

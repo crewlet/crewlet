@@ -370,18 +370,18 @@ type LaunchRequest struct {
 	// ([Result.Continued]).
 	Decided func(LaunchDecision)
 
-	// Fence is the launching turn's own seat fence: its seat still held under
-	// the grant the turn was admitted on, and no person's pause asking its
-	// running work to stop. Asked AGAIN once the job's row exists, after every
-	// wait the seat may move in ([launchHolds.wait]'s too) and after the read of
-	// Given, all before any box does; NEVER ONCE ONE IS TAKEN, whose home a
-	// refusal would cost. Nil asks nothing: a launch no turn makes.
+	// Fence is the launching turn's own seat fence: its seat still held under the
+	// grant the turn was admitted on, and no person's pause asking its running work
+	// to stop. Asked AGAIN once the job's row exists, after every wait the seat may
+	// move in ([launchHolds.wait]'s too) and the read of Given, then as the box is
+	// prepared and before its job begins, a refusal costing the box. FROM A GOROUTINE
+	// OF ITS OWN while the launch waits or prepares ([Coordinator.endOnceOver]), as
+	// Draining is, so safe for concurrent use. Nil, a launch no turn makes, asks nothing.
 	//
-	// ASKED AFTER THE ROW, not only before the launch, because a stop lists the
-	// seat's rows ([Coordinator.StopSeat]): one landing between the first check
-	// and the row finds none to end, and the launch would start a job on a seat
-	// just stopped. Now every stop finds the row or is refused here, since the
-	// node takes the pause into its copy before it lists.
+	// ASKED AFTER THE ROW because a stop lists the seat's rows ([Coordinator.StopSeat]):
+	// one landing before it would find none to end, and the launch start a job on the
+	// seat just stopped. Every stop finds the row or is refused here, since the node
+	// takes the pause into its copy before it lists.
 	Fence func() error
 
 	// Draining answers why once the launch's node drains, nil before, and ends its
@@ -391,20 +391,19 @@ type LaunchRequest struct {
 	// on through a drain.
 	Draining func() error
 
-	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
-	// person's authority to send the turn a note is decided on
-	// ([RunSteer.Seat]) — and BriefNotes the notes the job's brief carries,
-	// each sealed, which the write that opens the job records read by it
-	// ([PendingRun.BriefNotes]). RetoldNotes are the notes the turn has read
-	// whose read the record marked unanswered, which the brief tells again,
-	// by ID: the same write records each read by the job, told again, where
-	// the record still marks it ([PendingRun.RetoldNotes]). HandedNotes are
-	// the notes the turn's first segment's box still held unread as the
-	// launch began, each sealed, which the same write files WAITING after them
-	// ([PendingRun.HandedNotes]). All written onto the record the launch
-	// opens, never anywhere else. Empty writes no anchor and files nothing.
+	// SteerSeat is the turn's seat, sealed by the engine, the anchor a person's
+	// authority to send the turn a note is decided on ([RunSteer.Seat]). The rest
+	// are what the write that opens the job does with the turn's notes: BriefNotes,
+	// sealed, are the notes its brief carries, read by it ([PendingRun.BriefNotes]);
+	// BriefWakes the unread meets' messages it tells, by ID, read by it too
+	// ([PendingRun.BriefWakes]); RetoldNotes the notes whose read the record marked
+	// unanswered, by ID, told again ([PendingRun.RetoldNotes]); HandedNotes, sealed,
+	// those the first segment's box still held unread, filed WAITING after them
+	// ([PendingRun.HandedNotes]). All written onto the record the launch opens,
+	// never anywhere else. Empty writes no anchor and files nothing.
 	SteerSeat   []byte
 	BriefNotes  []RunNote
+	BriefWakes  []RunNote
 	RetoldNotes []RunNote
 	HandedNotes []RunNote
 
@@ -658,6 +657,10 @@ type OpenedJob struct {
 	// agent leaves running ([HoldAsker]): the runner's, as CallIDMeta is.
 	AsksHold bool
 
+	// ShellLimit is what the job's agent is told of its harness's bound on a
+	// background shell ([ShellLimiter]): the runner's, as CallIDMeta is.
+	ShellLimit string
+
 	// SavedMemoryDir is where the job's harness keeps the notes its box sends while
 	// it works ([MemorySaver]), empty for a job whose box sends none: the runner's.
 	SavedMemoryDir string
@@ -694,8 +697,10 @@ const (
 type JobTerms struct {
 	CallIDMeta  string
 	CallCeiling time.Duration
-	// AsksHold is [HoldAsker]'s, and SavedMemoryDir [MemorySaver]'s.
+	// AsksHold is [HoldAsker]'s, ShellLimit [ShellLimiter]'s, and SavedMemoryDir
+	// [MemorySaver]'s.
 	AsksHold       bool
+	ShellLimit     string
 	SavedMemoryDir string
 }
 
@@ -710,7 +715,7 @@ type JobTerms struct {
 func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
 		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold,
-		SavedMemoryDir: terms.SavedMemoryDir}
+		ShellLimit: terms.ShellLimit, SavedMemoryDir: terms.SavedMemoryDir}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}
@@ -1133,6 +1138,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// waiting after them. See [PendingStore.BeginLaunch].
 		Steer:       RunSteer{Seat: req.SteerSeat},
 		BriefNotes:  req.BriefNotes,
+		BriefWakes:  req.BriefWakes,
 		RetoldNotes: req.RetoldNotes,
 		HandedNotes: req.HandedNotes,
 		// WHAT THE TURN HOLDS FROM GITLET'S EXPIRY, on the row before
@@ -1324,8 +1330,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	req.handed = &launchHanded{c: c, set: handedSecrets(req, req.Spec.Env)}
 	req.Spec.Secrets, req.Spec.Handing = req.handed.set.Values, req.handed.login
 	// STILL NOT OVER, asked right before a box is taken or made: the read above
-	// may have waited on a vendor. NEVER AFTER A TAKE, whose refusal would
-	// delete the box it took and what a person's work left in it.
+	// may have waited on a vendor. NEXT ONLY AS THE BOX IS PREPARED
+	// ([launchOpening.whilePreparing]): a refusal past a take may cost the box it
+	// took and what a person's work left in it.
 	if err = c.launchOver(ctx, req); err != nil {
 		admission.Release() // Before the ending, as above.
 		opening.fail(ctx, err)
@@ -1539,7 +1546,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	loginFiles, logins := loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules)
 	handle, err := runner.Start(startCtx, box, RunRequest{
 		Begin:        func(ctx context.Context) error { return opening.begins(ctx, &opened, ref, admission) },
-		System:       buildSystem(req, Workspace(box.Home()), browserOut),
+		System:       buildSystem(req, Workspace(box.Home()), browserOut, shellLimitOf(runner)),
 		Brief:        memory.noted(continued.brief),
 		FreshBrief:   memory.noted(continued.fresh),
 		RefusedBrief: memory.noted(continued.refused),
@@ -2117,13 +2124,12 @@ func summarise(brief string) string {
 // prompt), what the environment provides (the setup steps' own briefs, so the
 // agent does not rediscover that git auth is wired, and a browser seat's
 // browser, browserOut's), how to ask a person, and what becomes of the work its
-// agent leaves running ([workLeftRunning]). Not the brief: these hold for every
-// round. The runner adds the report it must write (only it knows the box's
-// path). THE RUN'S OWN TEXT FIRST: it is who the model is. The environment
-// lists the operator's steps alone: a Gitlet repository is not the box's at
-// launch, and `code_checkout` tells the run where each checkout is and how it
-// pushes.
-func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome) string {
+// agent leaves running, shellLimit its harness's bound on it ([workLeftRunning]).
+// Not the brief: these hold for every round. The runner adds the report it must
+// write (only it knows the box's path). THE RUN'S OWN TEXT FIRST: it is who the
+// model is. The environment lists the operator's steps alone: a Gitlet repository
+// is not the box's at launch, and `code_checkout` tells the run where each is.
+func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome, shellLimit string) string {
 	own := strings.TrimSpace(req.System)
 	if own != "" {
 		own = agentRunNote + "\n\n" + own
@@ -2134,7 +2140,7 @@ func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome
 		strings.TrimSpace(EnvironmentBrief(workspace, req.given.Setup, req.given.MCPServers,
 			browserOut.Brief(listed, req.Ask.Leads))),
 		strings.TrimSpace(req.Ask.text(listed)),
-		workLeftRunning(listed),
+		workLeftRunning(listed, shellLimit),
 	}
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n\n")
 }

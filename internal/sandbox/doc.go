@@ -407,8 +407,8 @@
 // item ([PendingStore.FileWake], ADR-3065), sealed in a domain of its own.
 // Wakes between two steps join one unserved item, a meet's in room apart
 // ([MaxMeetWakes]); a hook serves an item once.
-// A read item is the turn's and outlives its job; an unread one goes with it,
-// its delivery left to a turn of its own.
+// A read item is the turn's; an unread one is left to a turn of its own, a
+// meet's to the next job's brief ([PendingRun.BriefWakes]).
 //
 // # Stopping a seat's running work
 //

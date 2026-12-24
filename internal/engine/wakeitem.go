@@ -573,21 +573,60 @@ func (s *runSteers) wakesEnded(ctx context.Context, run sandbox.PendingRun, wake
 	}()
 }
 
+// endedWakes is every wake item of run's record as its ending reports it: one a
+// brief read whose job never started was handed to nobody
+// ([sandbox.PendingRun.BriefNeverRan]), so it is as it stood before.
+func endedWakes(run sandbox.PendingRun) []sandbox.RunNote {
+	out := wakeItems(run.Steer.Notes)
+	for i, n := range out {
+		if run.BriefNeverRan(n) {
+			out[i].Read = nil
+		}
+	}
+	return out
+}
+
+// briefedWakes reports delivered the meets' messages the brief of run's next job
+// told, items by id, once that job started: their one record, as a step's read is
+// ([runSteers.joined]). run is the record the brief was built from.
+func (s *runSteers) briefedWakes(ctx context.Context, run sandbox.PendingRun, launch string, round int,
+	items []string) {
+	if s == nil || len(items) == 0 {
+		return
+	}
+	var told []openedNote
+	for _, n := range run.Steer.Notes {
+		if !slices.Contains(items, n.ID) {
+			continue
+		}
+		n.Read = briefRead(round)
+		n.Read.At, n.Read.Launch = s.now().UTC(), launch
+		told = append(told, openedNote{held: n, wakes: s.openWakes(run.TurnID, n)})
+	}
+	s.joined(ctx, identityOfRun(run), told)
+}
+
 // carriedWakes is every wake on run's record a session continued from it may
 // hold, opened, in the order filed ([runner.Resume.Wakes]): each a step read,
 // the turn's whichever job read it, at its read's place, and each its job was
-// served and never shown reading, at its serve's. One never served is left to
-// a turn of its own and never told.
+// served and never shown reading, at its serve's; and every meet's message no step
+// read, served or not, which the next brief tells ([runner.HeldWake.Item]): its
+// delivery was settled as the run took it. Any other never served is left to a turn
+// of its own and never told.
 func (s *runSteers) carriedWakes(run sandbox.PendingRun) []runner.HeldWake {
 	if s == nil {
 		return nil
 	}
 	var out []runner.HeldWake
 	for _, n := range run.Steer.Notes {
-		if end := n.WakeEnd(); end == "" || end == types.JoinUnread {
+		end := n.WakeEnd()
+		if end == "" || (end == types.JoinUnread && !n.Wake.Meet) {
 			continue
 		}
 		held := runner.HeldWake{Place: n.Place}
+		if n.Read == nil && n.Wake.Meet {
+			held.Item, held.Unserved = n.ID, end == types.JoinUnread
+		}
 		if n.Read != nil {
 			held.Place, held.Read, held.Restarted = n.Read.Order, true, n.Read.Restarted
 			held.Hook = n.Read.Boundary == string(types.SteerBoundaryToolBatch) ||

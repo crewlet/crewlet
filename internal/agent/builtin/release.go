@@ -243,12 +243,10 @@ var (
 func (t *askToMerge) Name() string { return AskToMergeTool }
 
 func (t *askToMerge) Description() string {
-	return "Ask for approval to merge a change at exactly the head you read, where your work or the company " +
-		"asks for one before a merge: a Gitlet change (web!42) or a GitHub pull request by its address. The " +
-		"call is put to the company's delegate for merges where it names one, or else to a person, and your " +
-		"run is parked until they answer: end your turn when this says it was put to them. Once approved, " +
-		"the engine merges exactly that head, as you; a change pushed to since is not merged, and you ask " +
-		"again."
+	return "Ask for approval to merge a change, where your work or the company asks for one first. It is put to " +
+		"the company's delegate for merges, or to a person, and parks your run until they answer: end your turn " +
+		"when this says it was put to them. Once approved, the engine merges exactly the `head` you gave, as " +
+		"you. If the change is pushed to first, ask again."
 }
 
 func (t *askToMerge) Parameters() map[string]any {
@@ -256,13 +254,13 @@ func (t *askToMerge) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"change": map[string]any{"type": "string",
-				"description": "The change: a Gitlet change's reference (web!42), or a GitHub pull request's address."},
+				"description": "A Gitlet change (web!42), or a GitHub pull request's address."},
 			"head": map[string]any{"type": "string",
-				"description": "The change's head commit as you read it, a whole commit id: exactly this is merged."},
+				"description": "Its head as you read it, a whole commit id."},
 			"method": map[string]any{"type": "string", "enum": []string{releaseMerge, releaseSquash},
-				"description": "A merge commit (the default) or one squashed commit."},
+				"description": "A merge commit by default."},
 			"reason": map[string]any{"type": "string",
-				"description": "Why it should merge now, in one line of up to 500 characters the approver reads."},
+				"description": "Why now: one line of at most 500 characters the approver reads."},
 		},
 		"required":             []string{"change", "head", "reason"},
 		"additionalProperties": false,
@@ -517,11 +515,10 @@ var (
 func (t *askToDeploy) Name() string { return AskToDeployTool }
 
 func (t *askToDeploy) Description() string {
-	return "Ask for approval to deploy one commit, holding changes that are already merged, to an environment, " +
-		"with how to roll it back. The call is put to the company's delegate for deploys where it names one, " +
-		"or else to a person, and your run is parked until they answer: end your turn when this says it was " +
-		"put to them. Once approved, you are told so, and you deploy exactly that commit with your own " +
-		"tools; Crewlet does not deploy it for you."
+	return "Ask for approval to deploy one commit of merged changes. It is put to the company's delegate for " +
+		"deploys, or to a person, and parks your run until they answer: end your turn when this says it was put " +
+		"to them. Once approved, deploy exactly that commit with your own tools: Crewlet does not deploy it for " +
+		"you."
 }
 
 func (t *askToDeploy) Parameters() map[string]any {
@@ -529,18 +526,18 @@ func (t *askToDeploy) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"repo": map[string]any{"type": "string",
-				"description": "The repository: a Gitlet repository's name, or a GitHub repository's address."},
+				"description": "A Gitlet repository's name, or a GitHub repository's address."},
 			"commit": map[string]any{"type": "string",
-				"description": "The commit to deploy, a whole commit id on the branch the changes merged into."},
+				"description": "A whole commit id, on the branch the changes merged into."},
 			"changes": map[string]any{"type": "array", "minItems": 1, "maxItems": deployMaxChanges,
 				"items":       map[string]any{"type": "string"},
-				"description": "The merged changes it ships, by number on `repo` (42, or web!42 on Gitlet)."},
-			"environment": map[string]any{"type": "string",
-				"description": "Where it is deployed, such as production or staging."},
+				"description": "The changes it ships, by number on `repo` (42, or web!42 on Gitlet)."},
+			"environment": map[string]any{"type": "string", "description": "Such as production or staging."},
 			"rollback": map[string]any{"type": "string",
-				"description": "How to roll it back if it goes wrong: what to run or redeploy, and how to tell it worked. Up to 1000 characters."},
+				"description": "If it goes wrong, what to run or redeploy, and how to tell it worked. At most 1000 " +
+					"characters."},
 			"reason": map[string]any{"type": "string",
-				"description": "Why it should deploy now, in one line of up to 500 characters the approver reads."},
+				"description": "Why now: one line of at most 500 characters the approver reads."},
 		},
 		"required":             []string{"repo", "commit", "changes", "environment", "rollback", "reason"},
 		"additionalProperties": false,

@@ -157,17 +157,10 @@ var _ tools.SeatCallable = (*listRuns)(nil)
 func (t *listRuns) Name() string { return ListRunsTool }
 
 func (t *listRuns) Description() string {
-	return "List the other runs in flight around this one, your seat's and other seats' on the same work item, " +
-		"in the same conversation, on a work item linked to yours, on a work item or conversation you filed or " +
-		"wrote, or that filed or wrote yours: each one's turn id, seat and how it " +
-		"relates to your work (`relation`), where it stands (launching, running, parked on a question or a held call, " +
-		"waiting for another run), its work item, and, for a run of your own seat or one working for the same " +
-		"requester as you, whom it works for (`works_for`), its conversation, the branch it named and its " +
-		"task's title. Another seat's run for another requester shows its stage, its item and whether it is in " +
-		"your conversation. " +
-		"Use it to tell whether a run " +
-		"works on the same item, branch or conversation as you before you duplicate or collide with its " +
-		"work; then `" + WaitForRunTool + "` where your work has to come after its."
+	return "List the other runs in flight near this one: your seat's, and other seats' on the same or a linked " +
+		"work item, in the same conversation, or on work one of you filed or wrote. Each says how it relates to " +
+		"yours (`relation`) and where it stands. Use it before you duplicate or collide with another run's " +
+		"work, then `" + WaitForRunTool + "` where yours has to come after."
 }
 
 func (t *listRuns) Parameters() map[string]any {
@@ -251,28 +244,21 @@ var _ tools.SeatCallable = (*waitForRun)(nil)
 func (t *waitForRun) Name() string { return WaitForRunTool }
 
 func (t *waitForRun) Description() string {
-	return "Park this run until another run in flight leaves its seat (it finishes, fails, or stops to wait " +
-		"on a person), when its work and yours would collide: the same branch, the same work item, or work " +
-		"that has to come after it. Before you call it, commit and push your work in progress and name the " +
-		"branch. After it is recorded, END YOUR TURN at once: do not call `" + toolname.SubmitWork + "`. How " +
-		"the other run went (how it ended, what it pushed and what its reviewer said " +
-		"landed) arrives as your next prompt. Another seat's run is waited for only where it " +
-		"works for the same requester and your seat may ask that seat as a colleague. A wait that would close " +
-		"a cycle of runs waiting on each other is refused."
+	return "Park this run until another one in flight finishes, fails or stops to wait on a person, where your " +
+		"work would collide with its or has to come after. First commit and push your work in progress. How the " +
+		"other run went arrives as your next prompt. Another seat's run must be working for your requester, and " +
+		"its seat be one you may ask as a colleague."
 }
 
 func (t *waitForRun) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"turn_id": map[string]any{"type": "string",
-				"description": "The run to wait for, by its turn id as `" + ListRunsTool + "` shows it."},
+			"turn_id": map[string]any{"type": "string", "description": "As `" + ListRunsTool + "` shows it."},
 			"reason": map[string]any{"type": "string",
-				"description": fmt.Sprintf("Why this run waits for it, in one sentence of at most %d bytes: "+
-					"what of its work yours has to come after.", sandbox.MaxRunWaitReasonBytes)},
-			"branch": map[string]any{"type": "string",
-				"description": "The branch you pushed your work in progress to, exactly as you pushed it. " +
-					"Leave it out only if you pushed nothing."},
+				"description": fmt.Sprintf("What of its work yours has to come after, in one sentence of at most "+
+					"%d bytes.", sandbox.MaxRunWaitReasonBytes)},
+			"branch": pushedBranchParam(),
 		},
 		"required": []any{"turn_id", "reason"},
 	}
