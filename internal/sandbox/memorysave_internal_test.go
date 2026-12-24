@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func saveRig(t *testing.T) (*coordRig, *memoryApplies, *savingRunner) {
 	t.Helper()
 	rig, writes, _ := memoryRig(t)
 	runner := &savingRunner{FakeRunner: rig.runner, save: func(_ context.Context, save MemorySave) (MemoryTake, error) {
-		take := MemoryTake{Harness: "claude-code", Launch: "launch-digest", SetAt: 5}
+		take := MemoryTake{Harness: "claude-code", Launch: "launch-digest", SetAt: 5, Open: []string{"notes/b.md"}}
 		for _, f := range save.Files {
 			take.Changes = append(take.Changes, memoryChange(f.Path, f.Content))
 		}
@@ -83,7 +84,8 @@ func TestARunningJobsNotesAreSaved(t *testing.T) {
 		}
 		for _, c := range writes.saves {
 			if c.Job == nil || !c.Job.Running || c.Launch != job || !c.Job.Handed["notes/a.md"].Merged || len(c.Job.Past) != 1 ||
-				c.Job.Deleted["notes/a.md"] != 7 || c.SetAt != 5 {
+				c.Job.Deleted["notes/a.md"] != 7 || c.SetAt != 5 ||
+				!slices.Equal(c.Open, []string{"notes/b.md"}) {
 				t.Fatalf("the save was handed over as %+v of %+v", c, c.Job)
 			}
 			ids = append(ids, c.Job.ID)

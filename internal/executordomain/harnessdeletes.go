@@ -4,15 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // WHAT A PERSON DELETED STAYS DELETED for each job that still has it. A set forgets a
 // removal once the file is written again; a person's is kept past that, by the
-// position its record landed at, and each job is judged by whether it knew of it: it
-// was launched from a read past that position, or its agent was told ([HarnessJob]'s
-// Deleted). One that knew writes there as anyone does.
+// position its record landed at, and holds back each run that HAD the note by then
+// ([harnessPlanner.had]) and did not know of the delete: it was launched from a read
+// before that position, and its agent was not told ([HarnessJob]'s Deleted). A note of a
+// run's own where a person deleted another's is not the one they deleted.
 
 // harnessDelete is where a person last deleted a file of a set, and an entry of it:
 // each record's packed position, 0 for none.
@@ -47,32 +49,51 @@ func readHarnessDeletes(ctx context.Context, tx *sql.Tx, handle, harness string)
 }
 
 // deletesHeld fills deletes, as this plan starts: the person's delete that holds back
-// each change of t's to a file kept whole, whatever is stored there now. A JOB THAT
-// SAVES AS IT WORKS IS HELD AT THE PATH, however it came by its text, since its agent is
-// told and may write there again. One that cannot be told is held where it had the
-// file: a note of its own beside another run's, deleted since, says nothing of that one.
+// each change of t's to a file kept whole, whatever is stored there now.
 func (p *harnessPlanner) deletesHeld(t HarnessTurn) {
-	p.known, p.deletes = map[string]int64{}, map[string]int64{}
+	p.known, p.deletes, p.untold = map[string]int64{}, map[string]int64{}, map[string]int64{}
 	for _, f := range t.Files {
 		p.known[f.Path] = t.SetAt
 		if t.Job != nil {
 			p.known[f.Path] = max(t.SetAt, t.Job.Deleted[f.Path])
 		}
-		asGiven := f.Base != nil && f.Base.Digest == f.Digest
+		at := p.snap.basis.deletes[f.Path].file
+		if at > p.known[f.Path] && p.had(t, f, at) {
+			p.untold[f.Path] = at
+		}
+		// AS THE JOB HAD IT LAST, never as its launch gave it: one it removed since and
+		// put back is a change.
+		base := f.Base
+		if row, saved := p.snap.saved[f.Path]; saved {
+			base = row.Base
+		}
+		asGiven := base != nil && base.Digest == f.Digest
 		if f.Removed() || f.Binary || asGiven || p.format(f.Format).Name() != executorkeep.WholeFile.Name() {
 			continue
 		}
-		at := p.snap.basis.deletes[f.Path].file
+		held := p.untold[f.Path]
 		if at == 0 && p.snap.saved[f.Path].Refused != "" {
-			at = p.skillDeleted(f.Path)
+			held = p.skillDeleted(f.Path)
 		}
-		if was := p.stored(f.Path); at <= p.known[f.Path] || was != nil && was.Digest == f.Digest {
-			continue
-		}
-		if t.Job != nil || f.Base != nil {
-			p.deletes[f.Path] = at
+		if was := p.stored(f.Path); held != 0 && (was == nil || was.Digest != f.Digest) {
+			p.deletes[f.Path] = held
 		}
 	}
+}
+
+// had reports whether t's run had a text of the file f changes before at: its launch
+// gave it one, in the set or beside it, or it saved one, or was answered another's.
+func (p *harnessPlanner) had(t HarnessTurn, f executorkeep.FileChange, at int64) bool {
+	if row, saved := p.snap.saved[f.Path]; saved {
+		return row.since < at
+	}
+	return givenAtLaunch(t, f)
+}
+
+// givenAtLaunch reports whether t's launch gave its run a text of the file f changes, f
+// being the first change to it that the log is told of.
+func givenAtLaunch(t HarnessTurn, f executorkeep.FileChange) bool {
+	return f.Base != nil || slices.Contains(t.Open, f.Path)
 }
 
 // deletedByPerson is the position of the person's delete that the turn's change at
@@ -86,7 +107,7 @@ func (p *harnessPlanner) deletedByPerson(path string) int64 {
 	if p.stored(path) != nil {
 		return 0
 	}
-	if at := p.snap.basis.deletes[path].file; at > p.known[path] {
+	if at := p.untold[path]; at != 0 {
 		return at
 	}
 	return p.skillDeleted(path)

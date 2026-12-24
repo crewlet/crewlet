@@ -139,19 +139,23 @@ type HarnessSavedFile struct {
 
 	Refused string `json:"refused,omitempty"`
 	Unkept  bool   `json:"unkept,omitempty"`
+
+	// Given is that the job's launch gave it a text of the file ([givenAtLaunch]).
+	Given bool `json:"given,omitempty"`
 }
 
-// savedRow is a saved copy's row and the position that wrote it.
+// savedRow is a saved copy's row, the position that wrote it, and since the one the job
+// had a text of the file by: 0 where its launch gave it one.
 type savedRow struct {
 	HarnessSavedFile
-	version int64
+	version, since int64
 }
 
 // How the saved copies are read; the applier writes them (apply_harnesssaved.go).
 const (
 	harnessSavedKey = "sqlite_autoindex_executor_harness_saved_1"
 
-	harnessSavedStatement = `SELECT path, base, stored, refused, unkept, version FROM executor_harness_saved INDEXED BY ` +
+	harnessSavedStatement = `SELECT path, base, stored, refused, unkept, since, version FROM executor_harness_saved INDEXED BY ` +
 		harnessSavedKey + ` WHERE agent_handle = ? AND harness = ? AND launch = ? ORDER BY path`
 )
 
@@ -168,7 +172,8 @@ func readHarnessSaved(ctx context.Context, tx *sql.Tx, handle, harness, launch s
 	for rows.Next() {
 		var r savedRow
 		var base string
-		err = rows.Scan(&r.Path, &base, &r.Stored, &r.Refused, &r.Unkept, &r.version)
+		err = rows.Scan(&r.Path, &base, &r.Stored, &r.Refused, &r.Unkept, &r.since, &r.version)
+		r.Given = r.since == 0
 		if err == nil && base != "" {
 			err = json.Unmarshal([]byte(base), &r.Base)
 		}
@@ -404,15 +409,16 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 	out := &HarnessSaved{Launch: t.Job.Launch}
 	for _, path := range slices.Sorted(maps.Keys(p.changes)) {
 		f := p.changes[path]
+		row, saved := p.snap.saved[path]
+		given := row.Given || !saved && givenAtLaunch(t, f)
 		if p.deletes[path] != 0 || f.Removed() && p.digestAfter(path) != "" {
 			// Its text was kept nowhere, which a row would deny, and a removal held is still
 			// the job's to make.
 			continue
 		}
 		if p.lostHere(path) {
-			row := p.snap.saved[path]
 			base := f.Base
-			if row.Path != "" {
+			if saved {
 				base = row.Base
 			}
 			unkept := slices.ContainsFunc(p.unkept, func(u HarnessUnmerged) bool { return u.Path == path })
@@ -420,11 +426,11 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 			if p.isOvertaken(path) && !f.Removed() && (row.Refused != f.Digest || row.Unkept != unkept) &&
 				(!unkept || !draft) {
 				out.Files = append(out.Files, HarnessSavedFile{Path: path, Base: base, Stored: row.Stored,
-					Refused: f.Digest, Unkept: unkept})
+					Refused: f.Digest, Unkept: unkept, Given: given})
 			}
 			continue
 		}
-		file := HarnessSavedFile{Path: path, Stored: p.digestAfter(path)}
+		file := HarnessSavedFile{Path: path, Stored: p.digestAfter(path), Given: given}
 		if !f.Removed() {
 			text, err := p.captured(t, f)
 			if err != nil {
@@ -445,7 +451,7 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 			}
 			file.Base = &base
 		}
-		if row, saved := p.snap.saved[path]; saved && reflect.DeepEqual(row.HarnessSavedFile, file) {
+		if saved && reflect.DeepEqual(row.HarnessSavedFile, file) {
 			continue
 		}
 		out.Files = append(out.Files, file)

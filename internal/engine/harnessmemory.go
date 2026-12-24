@@ -375,7 +375,7 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 func harnessTurnOf(c sandbox.MemoryCapture, changes []executorkeep.FileChange, filedAt time.Time) executordomain.HarnessTurn {
 	return executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
 		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt,
-		SetAt: c.SetAt, Job: harnessJobOf(c.Launch, c.Job)}
+		SetAt: c.SetAt, Open: c.Open, Job: harnessJobOf(c.Launch, c.Job)}
 }
 
 // sealStores is c with each store it changed sealed into its object. One that

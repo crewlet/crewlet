@@ -10,10 +10,12 @@ import (
 // The statements the applier writes a job's saved copies by ([HarnessSaved]), and
 // counts the runs an unmerged text was shown to.
 const (
+	// putHarnessSavedStatement leaves the since of a row there is: the job had the file by
+	// then, whatever it saved after.
 	putHarnessSavedStatement = `
 		INSERT INTO executor_harness_saved (agent_handle, harness, launch, path, base, stored, refused, unkept,
-			saved_at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			since, saved_at, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, harness, launch, path) DO UPDATE SET base = excluded.base,
 			stored = excluded.stored, refused = excluded.refused, unkept = excluded.unkept, saved_at = excluded.saved_at,
 			version = excluded.version
@@ -59,8 +61,12 @@ func (w *harnessApply) saved() error {
 			raw, _ := json.Marshal(f.Base) // strings and flags cannot fail to encode
 			base = string(raw)
 		}
+		since := w.c.packed
+		if f.Given {
+			since = 0
+		}
 		if err := w.exec(putHarnessSavedStatement, w.p.Handle, w.p.Harness, s.Launch, f.Path, base, f.Stored, f.Refused,
-			f.Unkept, w.c.at(), w.c.packed); err != nil {
+			f.Unkept, since, w.c.at(), w.c.packed); err != nil {
 			return err
 		}
 	}

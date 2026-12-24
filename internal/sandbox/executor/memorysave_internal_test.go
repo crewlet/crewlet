@@ -476,12 +476,12 @@ func TestASaveAndATakeSayWhatTheLaunchRead(t *testing.T) {
 	put(t, dir, "a.md", "a, more")
 	saved, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{Files: []sandbox.MemorySent{{Path: cm + "a.md",
 		Content: "a, more"}}})
-	if err != nil || saved.SetAt != 7 {
-		t.Errorf("the save says the launch read the set as of %d (%v), want 7", saved.SetAt, err)
+	if err != nil || saved.SetAt != 7 || !slices.Equal(saved.Open, []string{cm + "b.md"}) {
+		t.Errorf("the save says the launch read the set as of %d and handed %q (%v), want 7 and b.md", saved.SetAt, saved.Open, err)
 	}
 	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil)
-	if err != nil || take.SetAt != 7 {
-		t.Errorf("the take says the launch read the set as of %d (%v), want 7", take.SetAt, err)
+	if err != nil || take.SetAt != 7 || !slices.Equal(take.Open, []string{cm + "b.md"}) {
+		t.Errorf("the take says the launch read the set as of %d and handed %q (%v), want 7 and b.md", take.SetAt, take.Open, err)
 	}
 	raw, err := box.ReadFile(t.Context(), p.memorySaves()+"/config.json")
 	if err != nil || !strings.Contains(string(raw), `"capped": true`) {

@@ -665,11 +665,12 @@ delete stands: the text is kept nowhere, or the next run would be handed what
 they deleted. Another run often deletes a note whose text it moved, so there the
 text is kept and handed over with the deletion said. The set keeps each person's
 delete by its position in the log, past another run's writing the file again and
-up to the removals' horizon. A job launched before that position is held back at
-the path until its agent, told of that very delete, writes there again; judged by
-what is stored there alone, a stale copy would come back as soon as anybody wrote
-a new note. A harness that saves nothing as it works cannot be told, so its take
-is held back only where its run had the note. Past the horizon a delete counts as
+up to the removals' horizon. A run that had the note before that position, from its
+launch or a save of its own, is held back at the path until its agent, told of that
+very delete, writes there again; judged by what is stored there alone, a stale copy
+would come back as soon as anybody wrote a new note. One that never had it keeps its
+own note of that name: the person deleted another, and a run's own knowledge lost
+without a word is the worse mistake. Past the horizon a delete counts as
 a run's: a text too many costs less than one lost.
 
 **A text is refused once.** The job's copy keeps which, so a person's delete of

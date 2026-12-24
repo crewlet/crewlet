@@ -842,6 +842,37 @@ func TestWhatWaitsIsSealedAndSaysItsKeys(t *testing.T) {
 	}
 }
 
+// WHAT WAITED IS APPLIED AS IT WAS TAKEN: which texts its launch gave the run, and what
+// its job says of them, decide what becomes of its notes a person deleted meanwhile.
+//
+// Mutations, each red: file it without the launch's position, the texts it handed, or its
+// job's word.
+func TestACaptureThatWaitedSaysWhatItsRunHad(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	c := r.run("t1")
+	c.SetAt, c.Open = 7, []string{"memory/b.md"}
+	c.Job = &sandbox.MemoryJob{Cut: true, Deleted: map[string]int64{"memory/a.md": 6},
+		Handed: map[string]sandbox.MemoryHanded{"memory/a.md": {Digest: "theirs", Merged: true}},
+		Past:   []sandbox.MemoryText{{Path: "memory/a.md", Digest: "one"}},
+		Shown:  []sandbox.MemoryText{{Path: "memory/b.md", Digest: "left"}}}
+	if err := r.file(t.Context(), r.writes.OpID(c), c); err != nil {
+		t.Fatal(err)
+	}
+	entry, _, err := r.store.HarnessPending(t.Context(), r.heads()[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := openPending(r.cipher(), entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SetAt != c.SetAt || !slices.Equal(got.Open, c.Open) || !reflect.DeepEqual(got.Job, c.Job) {
+		t.Errorf("what waited is opened as %d, %q and %+v; want %d, %q and %+v", got.SetAt, got.Open, got.Job, c.SetAt,
+			c.Open, c.Job)
+	}
+}
+
 // A DATABASE THAT WAITED PAST ITS KEY'S AGE IS COPIED TO A FRESH ONE FIRST, its
 // record naming the copy before the row does, so no collector pass deletes what
 // the row names. One whose object is gone is named, and the rest applied.

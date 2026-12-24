@@ -90,6 +90,10 @@ type HarnessTurn struct {
 	// is not known: a person's delete past it is one the run does not know of.
 	SetAt int64
 
+	// Open is the path of each text kept beside the set that the turn's launch handed
+	// it: with its files' bases, which notes it had when a person deleted one.
+	Open []string
+
 	// Job is the job the capture is of, for one that saves while it runs
 	// ([HarnessJob]); nil for one that is taken once, at its end. Like Unless, no
 	// record carries it as asked.
@@ -1215,6 +1219,10 @@ type harnessPlanner struct {
 	// of its paths, and deletes the one that holds each change of it back
 	// ([harnessPlanner.deletesHeld]).
 	known, deletes map[string]int64
+
+	// untold is where a person deleted each file its run had and does not know of
+	// ([harnessPlanner.had]).
+	untold map[string]int64
 
 	// linesKept is each line of an index its job's copy lost and the set keeps, by the
 	// index's path ([harnessPlanner.withoutLostLines]).

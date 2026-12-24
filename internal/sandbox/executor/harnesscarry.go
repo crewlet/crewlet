@@ -83,6 +83,9 @@ type memoryLaunch struct {
 	// SetAt is the log position the launch read the seat's set as of, packed.
 	SetAt int64 `json:"set_at,omitempty"`
 
+	// Open is the path of each text kept beside the set that the launch handed the run.
+	Open []string `json:"open,omitempty"`
+
 	// Delivered is each file the launch's config left in a scope, by its
 	// digest, empty where the file was past what a listing reads: the
 	// launch's, never the seat's ([executorkeep.LeftDelivered]).
@@ -1931,6 +1934,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		Home: placing.home, Release: placing.release, Moved: placing.moved, Setup: setup.Files,
 		SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)),
 		Unlisted: delivered.unlisted, Uncleared: setup.uncleared, InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
+	for _, t := range mem.Open {
+		rec.Open = append(rec.Open, t.Path)
+	}
 	if len(placing.also) > 0 {
 		rec.Also, rec.AlsoFiles = placing.also, map[string][]string{}
 	}
@@ -2479,7 +2485,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if rec.Unread {
 		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
 	}
-	take.SetAt = rec.SetAt
+	take.SetAt, take.Open = rec.SetAt, rec.Open
 	row = row.recorded(rec)
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
