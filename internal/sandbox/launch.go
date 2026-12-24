@@ -2154,11 +2154,9 @@ func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome
 // own host runs open with the same note (internal/providers/llm/harness
 // harnessNote), less its tools sentence: here the box's shell and editor are
 // the point. Constant, so it stays part of the prefix a vendor caches.
-const agentRunNote = "You are running inside a command-line coding tool as one seat of a " +
-	"Crewlet company, and Crewlet — not a person at a terminal — reads what you " +
-	"report. The tool's own instructions describe the program you run in, not your " +
-	"role: who you are and what you do are the instructions that follow, and they " +
-	"win wherever the two disagree."
+const agentRunNote = "You run inside a command-line coding tool as one seat of a Crewlet company: " +
+	"Crewlet, not a person at a terminal, reads what you report. The tool's own instructions describe " +
+	"the program. The ones that follow are your role, and win where the two disagree."
 
 // withTelemetry adds the run's OTel environment to the spec's, PER LAUNCH:
 // the token is scoped to THIS run with a TTL, so a resume is never handed one

@@ -1012,10 +1012,9 @@ func TestAStoppedSeatLaunchesNothing(t *testing.T) {
 // A LAUNCHED RUN IS TOLD HOW TO GET A PERSON'S ANSWER. The run's surface
 // carries `ask_and_wait` and the collection parks on what it records, and the
 // run's system text is the only place that says when to use it: without it a
-// run guessed rather than parked. Both ways are said (the tools for a question
-// the run can go on without, `ask_and_wait` with its options for one it
-// cannot) with the names the chart gives the seat; this run, offered no comment
-// tool, asks in a message and is told of no such tool.
+// run guessed rather than parked. Both ways are said: a message for a question
+// the run can go on without, `ask_and_wait` for one it cannot. This run, offered
+// no comment tool, is told of no such tool.
 func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
@@ -1030,8 +1029,8 @@ func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 	if len(started) != 1 {
 		t.Fatalf("%d jobs started, want 1", len(started))
 	}
-	for _, said := range []string{"`" + builtin.AskAndWaitTool + "` with", "`options`",
-		"send whoever owes the answer a message. Then"} {
+	for _, said := range []string{"ask whoever owes it with a message, and finish as usual",
+		"park this run with `" + builtin.AskAndWaitTool + "`"} {
 		if !strings.Contains(started[0].System, said) {
 			t.Errorf("the run's system text does not say %q:\n%s", said, started[0].System)
 		}
