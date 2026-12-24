@@ -88,7 +88,7 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 // what it stored durable once, at the end. nats-server ends a stream restore
 // whose next chunk it has not taken in five seconds, and it takes none while
 // it stores the messages of the block before (server/jetstream_api.go
-// processStreamRestore, v2.15.3): an fsync per message made every events
+// processStreamRestore, v2.15.4): an fsync per message made every events
 // stream of a few megabytes stall past that (crewlet/crewlet#2780). Nothing
 // is acknowledged to anybody mid-restore; internal/engine's restore marker
 // stands for an unsealed one. An external broker's sync is its own.
