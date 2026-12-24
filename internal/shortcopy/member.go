@@ -1,6 +1,8 @@
 package shortcopy
 
 import (
+	"cmp"
+	"slices"
 	"strconv"
 
 	"github.com/crewlet/crewlet/internal/raftpeer"
@@ -40,6 +42,16 @@ func (n names) said(id peerID) words.Said {
 		return words.Said(strconv.Quote(name))
 	}
 	return words.Said(n.of(id))
+}
+
+// list is members in order, each by its name, or by its peer id where nobody told one.
+func (n names) list(members []peerID) []string {
+	var out []string
+	for _, id := range members {
+		out = append(out, cmp.Or(n[id], string(id)))
+	}
+	slices.Sort(out)
+	return out
 }
 
 // fullness is how a member's copy compared with the fullest one of its stream, at the last look

@@ -63,4 +63,5 @@ command.
 ## What this does not decide
 
 What asks for a restart, and who may. What a node does while its engine can't
-start. How a release is replaced.
+start ([ADR-3451](3451-a-node-whose-engine-cannot-run-says-so-and-tries-again.md)).
+How a release is replaced.

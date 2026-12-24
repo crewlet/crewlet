@@ -2243,75 +2243,30 @@ func TestEveryNilMeansTrustOptionIsWiredAtTheOneAPICall(t *testing.T) {
 	}
 }
 
-// EVERY FLAG `run` REGISTERS APPEARS IN ITS OWN USAGE SYNOPSIS: the only help
-// an operator sees on a wrong argument, and it has been short three times
-// with nothing watching it. A SOURCE ASSERTION because a missing flag parses,
-// runs and works; the only symptom is somebody not knowing it exists.
+// EVERY FLAG `run` TAKES IS IN ITS OWN USAGE SYNOPSIS: the only help an operator sees on
+// a wrong argument, and it has been short three times with nothing watching it. A flag
+// missing from it parses, runs and works; the only symptom is somebody not knowing it.
 //
-// -config is the one exclusion, and the synopsis says why: its value is the
-// leading positional, and naming it a second time is the error being reported.
+// -config is the one exclusion: its value is the leading positional, and naming it a
+// second time is the error being reported.
 func TestRunsUsageSynopsisNamesEveryFlagItRegisters(t *testing.T) {
 	t.Parallel()
-	fset := token.NewFileSet()
-	parsed, err := parser.ParseFile(fset, "main.go", nil, parser.SkipObjectResolution)
+	var printed bytes.Buffer
+	if _, err := parseNodeFlags("run", []string{"one.yaml", "two.yaml"}, &printed); err == nil {
+		t.Fatal("run took two config documents, and printed no synopsis")
+	}
+	flags, err := parseNodeFlags("run", nil, t.Output())
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	var registered []string
-	var synopsis string
-	for _, decl := range parsed.Decls {
-		fn, isFunc := decl.(*ast.FuncDecl)
-		if !isFunc || fn.Name.Name != "runEngine" || fn.Body == nil {
-			continue
+	// Word by word, since one flag's name can end another's: -company and -import-company.
+	synopsis := strings.FieldsFunc(printed.String(), func(r rune) bool { return strings.ContainsRune(" []|\n", r) })
+	flags.set.VisitAll(func(f *flag.Flag) {
+		if f.Name != "config" && !slices.Contains(synopsis, "-"+f.Name) {
+			t.Errorf("-%s is a flag of `run` and missing from its usage synopsis, so an operator who needs it "+
+				"is never told it exists:\n%s", f.Name, printed.String())
 		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			call, isCall := n.(*ast.CallExpr)
-			if !isCall || len(call.Args) == 0 {
-				return true
-			}
-			sel, isSel := call.Fun.(*ast.SelectorExpr)
-			if !isSel {
-				return true
-			}
-			switch sel.Sel.Name {
-			case "String", "Bool", "Int", "Duration", "Float64":
-				if name, ok := stringLiteral(call.Args[0]); ok {
-					registered = append(registered, name)
-				}
-			}
-			// The synopsis is the concatenated literal the Fprintln that
-			// starts "usage: crewlet" ends with, the command's name between.
-			if sel.Sel.Name == "Fprintln" && len(call.Args) == 4 {
-				if text, ok := stringLiteral(call.Args[1]); ok && text == "usage: crewlet" {
-					synopsis, _ = concatLiterals(call.Args[3])
-				}
-			}
-			return true
-		})
-	}
-
-	// THE CONTROLS. A walk that found no flags, or no synopsis, passes
-	// every assertion below and protects nothing.
-	if len(registered) < 8 {
-		t.Fatalf("found %d flags on run's set (%v); the walk is not reading it",
-			len(registered), registered)
-	}
-	if synopsis == "" {
-		t.Fatal("run's usage synopsis was not found; this case is reading the " +
-			"wrong function or the string was reshaped")
-	}
-
-	for _, name := range registered {
-		if name == "config" {
-			continue
-		}
-		if !strings.Contains(synopsis, "-"+name) {
-			t.Errorf("-%s is registered by `run` and missing from its usage "+
-				"synopsis, so an operator who needs it is never told it "+
-				"exists:\n%s", name, synopsis)
-		}
-	}
+	})
 }
 
 // stringLiteral is an unquoted string literal, or false for anything else.
@@ -2322,24 +2277,6 @@ func stringLiteral(e ast.Expr) (string, bool) {
 	}
 	v, err := strconv.Unquote(lit.Value)
 	return v, err == nil
-}
-
-// concatLiterals flattens a `"a" + "b" + "c"` chain, which is how a long
-// message is written in this tree. Anything else in the chain gives up rather
-// than guessing.
-func concatLiterals(e ast.Expr) (string, bool) {
-	switch v := e.(type) {
-	case *ast.BasicLit:
-		return stringLiteral(v)
-	case *ast.BinaryExpr:
-		if v.Op != token.ADD {
-			return "", false
-		}
-		left, okL := concatLiterals(v.X)
-		right, okR := concatLiterals(v.Y)
-		return left + right, okL && okR
-	}
-	return "", false
 }
 
 // bridgeFor is [mcpbridge.New] for a keyring a case expects to be usable.

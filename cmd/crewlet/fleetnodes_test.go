@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/engineparent"
 )
 
 // fakeFleet is a node that tells node-b what to do and says how the fleet stands, with
@@ -30,11 +31,12 @@ type fakeFleet struct {
 }
 
 // fleetStands is one answer of GET /fleet: the nodes that run and the one that is away,
-// or no answer.
+// no answer, or that of what stands in for a node whose engine failed.
 type fleetStands struct {
 	runs   []string
 	away   *engine.AwayNode
 	silent bool
+	failed http.Handler
 }
 
 func newFakeFleet(t *testing.T, stands ...fleetStands) *fakeFleet {
@@ -61,6 +63,10 @@ func newFakeFleet(t *testing.T, stands ...fleetStands) *fakeFleet {
 		if now.silent {
 			// AS A NODE THAT GOES DOWN LEAVES IT: the connection ends with no answer.
 			panic(http.ErrAbortHandler)
+		}
+		if now.failed != nil {
+			now.failed.ServeHTTP(w, r)
+			return
 		}
 		answer := struct {
 			Nodes []map[string]string `json:"nodes"`
@@ -137,11 +143,12 @@ func TestARefusedFleetOrderSaysWhatToDo(t *testing.T) {
 
 // -wait FOLLOWS THE NODE UNTIL IT HAS DONE WHAT IT WAS TOLD, saying each thing once, past
 // the silence of a node that is itself the one asked. It fails where the node won't do
-// it: one that was to be back and isn't, one its machine stopped instead, and a drained
-// one that somebody brought back.
+// it: one that was to be back and isn't, one its machine stopped instead, a drained one
+// that somebody brought back, and one whose engine can't run, with what keeps it.
 //
 // Mutation: end at the first silence; read a node in neither list as back; follow a node
-// that is overdue; end a drain before it is drained, or a restart once it is.
+// that is overdue, or whose engine can't run; end a drain before it is drained, or a
+// restart once it is.
 func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 	t.Parallel()
 	is := func(reason coord.AwayReason, state coord.AwayState, over ...func(*engine.AwayNode)) fleetStands {
@@ -155,6 +162,11 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 	silent, back, neither := fleetStands{silent: true}, fleetStands{runs: []string{"node-a", "node-b"}},
 		fleetStands{runs: []string{"node-a"}}
 	restart, drain := coord.AwayRestart, coord.AwayDrain
+	standIn, err := api.NewStandIn(bootstrapFor(t, 1), "node-b", engineparent.Waiting{
+		Failure: engineparent.Failure{Error: "the broker didn't answer"}, Tries: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		op     engine.NodeOp
 		stands []fleetStands
@@ -177,6 +189,10 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 		"one that was stopped": {op: engine.NodeRestart, stands: []fleetStands{
 			is(coord.AwayStop, coord.AwayDraining), neither}, says: []string{"node-b is stopping."}, fails: "isn't running"},
 		"a drained one that was restarted": {op: engine.NodeDrain, stands: []fleetStands{back}, fails: "takes work again"},
+		"one whose engine can't run": {op: engine.NodeRestart, stands: []fleetStands{
+			is(restart, coord.AwayGone), silent, silent, {failed: standIn.Handler()}},
+			says: []string{"node-b is restarting (down now).",
+				"BASE doesn't answer now. It is asked again until it does."}, fails: "The broker didn't answer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -186,8 +202,11 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// One that would ask on for good is cut short, and fails the case.
+			ctx, cancel := context.WithTimeout(t.Context(), drainProbeBudget)
+			defer cancel()
 			var out strings.Builder
-			err = followOrder(t.Context(), client, tc.op, awayNodeView{Node: "node-b", Reason: restart,
+			err = followOrder(ctx, client, tc.op, awayNodeView{Node: "node-b", Reason: restart,
 				State: coord.AwayDraining, InFlight: 2}, time.Millisecond, &out)
 			if (err != nil) != (tc.fails != "") || err != nil && !strings.Contains(err.Error(), tc.fails) {
 				t.Errorf("it ended with %v, want %q", err, tc.fails)

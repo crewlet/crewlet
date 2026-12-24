@@ -229,10 +229,6 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 		"\n## Your open questions to them\n",
 		"\n## Systems in this work\n",
 	)
-	// NOT `## Thread context`: the chat prompt titles its section in the
-	// user message so, and two sections under one heading leave the model
-	// reading whichever it saw last.
-	excludes(t, p, "## Thread context")
 	// Each block is dropped whole when empty.
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text,
 		"\n## The thread so far\n",

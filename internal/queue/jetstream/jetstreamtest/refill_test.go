@@ -26,11 +26,13 @@ import (
 // mailbox and a state log whose first block one member lost, written to and read from
 // meanwhile. Each write goes through, each letter is handed out, and the log's reader gets
 // every record in its order; afterwards that member leads the bucket with every claim still
-// held, each stream's settings are what they were, and the old blocks are set aside.
+// held, each stream's settings are what they were, and the old blocks are set aside. The
+// members that hold what that one lacks know it from the start, and until it has it again.
 //
 // NOT PARALLEL, as the case above.
 //
-// Mutation: take no copy anew in shortcopy's mender, and it stays short.
+// Mutation: take no copy anew in shortcopy's mender, and it stays short; compare what the
+// others hold with nothing of this member's own, and no member lacks a thing.
 func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	const bucket, stream, mail, claims, letters, short = "refill_claims", "KV_refill_claims", "REFILL_MAIL", 50, 300, 1
 	records := js.DomainStream{Name: "REFILL_LOG", Subjects: []string{"refill.log.>"}, MaxBytes: 64 << 20, Duplicates: time.Minute}
@@ -68,9 +70,28 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	restartShort(t, c, api, short, stream, mail, records.Name)
 	var queues []*js.Queue
 	for i := range c.Servers {
-		q := c.Client(t, i)
+		queues = append(queues, c.Client(t, i))
+	}
+	// othersLack holds every member to what the others' copies lack of its own.
+	othersLack := func(when string, streams ...string) {
+		t.Helper()
+		for member, q := range queues {
+			want := map[string][]string{}
+			for _, name := range streams {
+				if member != short {
+					want[name] = []string{c.Configs[short].ServerName}
+				}
+			}
+			got, silent, err := q.OthersLack(t.Context())
+			if err != nil || len(silent) > 0 || !maps.EqualFunc(got, want, slices.Equal) {
+				t.Errorf("%s member %d finds that the others lack %v (%v), with no answer from %v; want %v",
+					when, member, got, err, silent, want)
+			}
+		}
+	}
+	othersLack("right after the start", stream, mail, records.Name)
+	for _, q := range queues {
 		q.RefillShortCopies(t.Context())
-		queues = append(queues, q)
 	}
 
 	stop := make(chan struct{})
@@ -151,6 +172,7 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	writes.Wait()
 	written <- appended
 	reads.Wait()
+	othersLack("once the copies are made anew")
 	for name, was := range before {
 		if now := streamConfig(t, api, name); !reflect.DeepEqual(now, was) {
 			t.Errorf("%s is configured as %+v now, and was %+v", name, now, was)

@@ -169,7 +169,10 @@ func (w *Watch) Refill(ctx context.Context, stopped func() ([]stoppedwrites.Stop
 // what is set aside, and take one short copy anew.
 func (m *mender) mend(ctx context.Context, now time.Time) {
 	if m.asks(len(m.w.Short()) > 0, now) {
-		m.w.hear(ctx)
+		asked := m.w.hear(ctx)
+		m.w.mu.Lock()
+		m.w.record.asked = asked
+		m.w.mu.Unlock()
 		now = time.Now()
 		m.heard = now
 	}
@@ -292,38 +295,38 @@ func (m *mender) asks(short bool, now time.Time) bool {
 }
 
 // hear asks every member for its counts and waits for the answers, for a member
-// that has not answered since the last ask but one no longer than hearWait.
-func (w *Watch) hear(ctx context.Context) {
-	at := time.Now()
-	w.mu.Lock()
-	w.record.asked = at
-	w.mu.Unlock()
+// that has not answered since the last ask but one no longer than hearWait. It answers
+// when it asked.
+func (w *Watch) hear(ctx context.Context) (asked time.Time) {
+	asked = time.Now()
 	w.askEveryone()
-	for time.Since(at) < hearWait {
+	for time.Since(asked) < hearWait {
 		select {
 		case <-ctx.Done():
-			return
+			return asked
 		case <-time.After(askSpacing):
 		}
 		w.mu.Lock()
-		waiting := slices.ContainsFunc(slices.Collect(maps.Values(w.record.said)), func(r report) bool { return r.at.Before(at) })
+		waiting := slices.ContainsFunc(slices.Collect(maps.Values(w.record.said)), func(r report) bool { return r.at.Before(asked) })
 		w.mu.Unlock()
 		if !waiting {
-			return
+			return asked
 		}
 	}
+	return asked
 }
 
 // others is the other members' copies of stream, asked for now, by member. One that
 // doesn't answer in time isn't among them, nor one that has its streams off, and one that
 // holds none has the zero copy.
 func (w *Watch) others(ctx context.Context, stream string) map[peerID]streamCopy {
-	w.hear(ctx)
+	asked := w.hear(ctx)
 	out := map[peerID]streamCopy{}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.record.asked = asked
 	for member, said := range w.record.said {
-		if !said.at.Before(w.record.asked) && !said.off {
+		if !said.at.Before(asked) && !said.off {
 			c := said.copies[stream]
 			c.server = said.server
 			out[member] = c
@@ -356,7 +359,10 @@ func (w *Watch) ownCopies() (map[string]streamCopy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("shortcopy: read this member's copies: %w", err)
 	}
-	own, _ := copiesIn(info, w.ns.Name())
+	own, told := copiesIn(info, w.ns.Name())
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	maps.Copy(w.record.names, told)
 	return own, nil
 }
 

@@ -1918,7 +1918,7 @@ func TestAKilledExporterLeavesNothing(t *testing.T) {
 		{name: "before its trap acts", exporter: []cut{atTrap},
 			export: `: > ready; exec sleep 3600`},
 		{name: "in unbound", export: `trap '' TERM; : > ready; exec sleep 3600`,
-			bounded: []cut{{`kill "$bp" 2> /dev/null; bi=0;`, `kill "$bp" 2> /dev/null; [ -z "$me" ] || kill -STOP "$me"; bi=0;`}}},
+			bounded: []cut{{`kill "$bp" 2> /dev/null; sleep`, `kill "$bp" 2> /dev/null; [ -z "$me" ] || kill -STOP "$me"; sleep`}}},
 		{name: "before the status is written", export: `:`, exporter: []cut{atTrap},
 			bounded: []cut{{`wait $!; bc=$?;`, `wait $!; bc=$?; [ -z "$me" ] || { me=` + ownPid +
 				`; echo "$me" > stopped; : > ready; kill -STOP "$me"; };`}}},
@@ -1968,12 +1968,14 @@ func TestAKilledExporterLeavesNothing(t *testing.T) {
 // A STOP AS A CALL STARTS ENDS IT, and at once: right after the fork, before the
 // script holds the pid of the call's subshell, and where that subshell, signalled
 // too, said the call was over before it started one, so no pid will come. The
-// script signals itself at each point, since no signal can be timed into them.
+// script signals itself at each point, since no signal can be timed into them;
+// and a call that drops the first signal, as one does before it clears the
+// handler it was forked with, is played by one that takes it and runs on.
 // The stop wait is a minute, so one waited out cannot pass for a prompt end.
 //
-// Mutations: record the call after its fork, and both leave its files, the first
-// the call too; wait for its pid whatever its status says, and the second waits
-// out the minute.
+// Mutations: record the call after its fork, and the first two leave its files,
+// the first the call too; wait for its pid whatever its status says, and the
+// second waits out the minute; tell the call once, and the third does.
 func TestAStopAsACallStartsEndsIt(t *testing.T) {
 	t.Parallel()
 	const forked = "& } 8>"
@@ -1985,12 +1987,15 @@ func TestAStopAsACallStartsEndsIt(t *testing.T) {
 		{"over before it started", []cut{
 			{`TERM HUP; "$@"`, `TERM HUP; kill -TERM ` + ownPid + `; sleep 0; "$@"`},
 			{forked, `& until [ -s "$bf.done" ]; do sleep 0.1; done; kill -TERM $$; sleep 0; } 8>`}}},
+		{"dropped by the call", []cut{{`"$@" < /dev/null`, `dropsone "$@" < /dev/null`},
+			{forked, "& until [ -e ready ]; do sleep 0.1; done; kill -TERM $$; sleep 0; } 8>"}}},
 	} {
 		t.Run(point.name, func(t *testing.T) {
 			t.Parallel()
 			paths := executor.Paths{Home: "."}
 			body := "mkdir -p " + paths.WorkDir() + "\nendasked=\n" +
 				cutInto(t, executor.OpenCodeBounded(paths, executor.OpenCodeTimes{Stop: stretchedStop}), point.cuts...) +
+				"dropsone() { told=; trap 'told=1' TERM; : > ready; until [ -n \"$told\" ]; do sleep 0.1; done; trap - TERM; exec \"$@\"; }\n" +
 				"trap 'unbound; exit 0' TERM\nexec > /dev/null 2>&1\nbounded call 60 - sleep 3600\nexit 1\n"
 			forEachShell(t, func(t *testing.T, sh boxShell) {
 				j := startPieces(t, sh, body)

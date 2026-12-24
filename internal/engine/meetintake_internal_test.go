@@ -164,10 +164,12 @@ func (s *readAgain) Get(ctx context.Context, turn string) (sandbox.PendingRun, b
 	return s.PendingStore.Get(ctx, turn)
 }
 
-// intakesAsked is each intake put to model, in order.
+// intakesAsked is each intake of a call put to model, in order, known by how its contract
+// opens: read off the contract, or a test that wants none asked would pass once it is reworded.
 func intakesAsked(model *llmtest.Script) []llm.Request {
+	opening, _, _ := strings.Cut(prompts.Intake{Meet: &prompts.IntakeMeet{}}.Contract(), ".")
 	return slices.DeleteFunc(model.Seen(), func(req llm.Request) bool {
-		return !strings.HasPrefix(req.Messages[0].Content, "You decide for one seat")
+		return !strings.HasPrefix(req.Messages[0].Content, opening+".")
 	})
 }
 

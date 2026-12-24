@@ -60,12 +60,15 @@ let settling = Promise.resolve()
 process.on("SIGTERM", () => settling.then(() => over(143)))
 const bash = (file, argv) => new Promise((done) => spawn(file, argv, { detached: true, stdio: "ignore",
   env: { ...process.env, PI_SESSION_ID: id } }).on("exit", done))
+// A COMMAND LEFT BEHIND IS ITSELF BEFORE ITS CALL ENDS: forked and not yet run, it is
+// still listed as the shell that forked it.
+const started = ' while case "$(ps -o args= -p $!)" in "/bin/sh -c "*) :;; *) false;; esac; do sleep 0.01; done'
 const turn = async (calls) => {
   await fire("turn_start", {})
   for (const command of calls) {
     if (command.service) await bash(process.execPath, ["-e",
       "require('child_process').spawn(" + JSON.stringify(command.service[0]) + "," + JSON.stringify(command.service.slice(1)) + ",{detached:true,stdio:'ignore'}).unref()"])
-    else await bash("/bin/sh", ["-c", command])
+    else await bash("/bin/sh", ["-c", command.endsWith("&") ? command + started : command])
   }
   out({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop" } })
   await fire("turn_end", { outcome: "completed", entries: [] })

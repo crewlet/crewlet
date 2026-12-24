@@ -290,7 +290,7 @@ func TestACarriedOnSessionIsToldWhatCameAfterItWasSaved(t *testing.T) {
 				fromStart.Session.Brief)
 		}
 	}
-	if strings.Contains(fromStart.Session.Brief, "so they are not in it") {
+	if strings.Contains(fromStart.Session.Brief, "past the point it ends") {
 		t.Errorf("placed at the round's start, the carried-on session is told calls it may hold are not in "+
 			"it:\n%s", fromStart.Session.Brief)
 	}
@@ -416,7 +416,7 @@ func TestAKeptSessionCutOffIsToldAgainEveryNoteTheTurnRead(t *testing.T) {
 				t.Errorf("a session whose harness ended its own run is told its notes as ones it may "+
 					"already show:\n%s", brief)
 			case tc.again && (header < strings.Index(brief, cutOffHeader) ||
-				!strings.Contains(brief[max(header, 0):], "the 4 notes below")):
+				!strings.Contains(brief[max(header, 0):], "The 4 notes below, in order, were")):
 				t.Errorf("the notes told again are not headed, after the calls it may not show, as the 4 "+
 					"notes below the session may not show:\n%s", brief)
 			}
@@ -482,16 +482,16 @@ func TestAKeptSessionIsToldAgainEveryNoteFromAReadItsHarnessNeverHad(t *testing.
 	}{
 		"two reads marked around an answered one": {cursor: 4, steered: twice,
 			told: []string{msg(twice[1]), msg(twice[2]), msg(twice[3])}, not: []string{msg(twice[0])},
-			count: "the 3 notes below"},
+			count: "The 3 notes below, in order, were"},
 		"marked after the segment resumed, its brief reading the mark": {cursor: 3, steered: unmarked,
 			marks: []string{"lost"}, told: []string{msg(unmarked[1]), msg(unmarked[2])},
-			not: []string{msg(unmarked[0])}, count: "the 2 notes below"},
+			not: []string{msg(unmarked[0])}, count: "The 2 notes below, in order, were"},
 		"its cursor stopped before the read": {cursor: 1, steered: steered,
 			told: []string{msg(steered[1]), msg(steered[2])}, not: []string{msg(steered[0])},
-			count: "the 2 notes below"},
+			count: "The 2 notes below, in order, were"},
 		"its cursor counting the read, marked after the stamp": {cursor: 3, steered: steered,
 			told: []string{msg(steered[1]), msg(steered[2])}, not: []string{msg(steered[0])},
-			count: "the 2 notes below"},
+			count: "The 2 notes below, in order, were"},
 		// MARKED AFTER THE SAVE, the session saved holding the brief's note
 		// alone: past where the cursor reaches, as every read after the save.
 		"a read marked after the session was saved": {cursor: 1, steered: []steer.Read{
@@ -739,7 +739,7 @@ func TestASessionIsToldANoteItsHarnessWasServedAsOneItMayAlreadyShow(t *testing.
 			case len(tc.again) == 0 && header >= 0:
 				t.Errorf("a session no note was served to is told notes it may already show:\n%s", brief)
 			case len(tc.again) > 0 && (header < 0 || !strings.Contains(brief[header:],
-				map[int]string{1: "the note below", 2: "the 2 notes below"}[len(tc.again)])):
+				map[int]string{1: "The note below was", 2: "The 2 notes below, in order, were"}[len(tc.again)])):
 				t.Fatalf("the notes it may already show are not headed and counted, %d of them:\n%s",
 					len(tc.again), brief)
 			}
@@ -829,6 +829,16 @@ func TestAnAnsweredOrARefusedRunsSessionIsContinuedToldWhatCarriesItOn(t *testin
 	}
 }
 
+// What a session continued in a new box is told of it (prompts' newBox): what
+// went with the old one, then what this one holds, a fresh checkout or, where
+// the run is offered Gitlet's checkout, nothing until it checks each out again.
+const (
+	unpushedGone  = "Anything the session above had not committed and pushed went with its box"
+	hasCheckout   = "This box has a FRESH checkout of the repository."
+	checkOutAgain = "Check out again with `code_checkout` each repository the session checked out of Gitlet, " +
+		"naming the same branch and access and no `base`: it comes at that branch's head"
+)
+
 // A SESSION CONTINUED IN A NEW BOX IS TOLD WHAT THAT BOX HOLDS. Where the
 // run's surface offers Gitlet's checkout, a new box holds none of the
 // repositories the session checked out of it (nothing is cloned at launch), so
@@ -838,7 +848,7 @@ func TestAnAnsweredOrARefusedRunsSessionIsContinuedToldWhatCarriesItOn(t *testin
 // checkout. The form for the box last worked in says neither.
 //
 // Mutations: hand the new-box form no checkout whatever the surface offers →
-// Gitlet's case, red; keep "on a FRESH checkout of the repository"
+// Gitlet's case, red; keep "This box has a FRESH checkout of the repository"
 // beside a checkout → red; write the checkout's paragraph for a run offered
 // none → the other case, red.
 func TestASessionContinuedInANewBoxIsToldWhatThatBoxHolds(t *testing.T) {
@@ -855,15 +865,12 @@ func TestASessionContinuedInANewBoxIsToldWhatThatBoxHolds(t *testing.T) {
 	}{
 		"in a company that hosts code": {
 			checkout: stubTool{name: "code_checkout"},
-			want: []string{"you are in a new one. Anything it had not committed",
-				"is not in this box until you check it out again with `code_checkout`, naming the same " +
-					"branch and access and no `base`: it is cloned at that branch's head",
-				"A repository the box's setup clones is a FRESH checkout."},
-			not: []string{"on a FRESH checkout of the repository"},
+			want:     []string{unpushedGone, checkOutAgain, "A repository the box's setup clones is a FRESH checkout."},
+			not:      []string{hasCheckout},
 		},
 		"in a company that hosts none": {
-			want: []string{"you are in a new one, on a FRESH checkout of the repository."},
-			not:  []string{"Gitlet", "check it out again"},
+			want: []string{unpushedGone, hasCheckout},
+			not:  []string{"Gitlet", "Check out again"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -896,7 +903,7 @@ func TestASessionContinuedInANewBoxIsToldWhatThatBoxHolds(t *testing.T) {
 				}
 			}
 			if strings.Contains(again.Session.Brief, "## This run is in a new box") ||
-				strings.Contains(again.Session.Brief, "check it out again") {
+				strings.Contains(again.Session.Brief, "Check out again") {
 				t.Errorf("the continuation for the session's own box speaks of a new one:\n%s",
 					again.Session.Brief)
 			}
@@ -1460,7 +1467,7 @@ func TestAConversationsNextTurnIsToldWhereItBegins(t *testing.T) {
 	}
 	for _, said := range []string{
 		"## A new turn of this conversation begins here", "through turn `t-0`",
-		"which ended at 2026-10-01T09:00:00Z", "may be stale", "set up anew for this turn",
+		"which ended at 2026-10-01T09:00:00Z", "may be stale", "were set up anew",
 		"FRESH checkout", "/boxes/old/home", prompts.InterruptedSession,
 	} {
 		if !strings.Contains(s.Replaced, said) {
@@ -1514,14 +1521,13 @@ func TestAScheduledFireIsToldWhereItBegins(t *testing.T) {
 	lead := strings.TrimSuffix(s.Replaced, strings.TrimSpace(req.Brief))
 	for _, said := range []string{
 		"## A new fire of this schedule begins here", "as your fires left it", "through fire `t-0`",
-		"The schedule has fired again", "the task below is this fire's", "set up anew for this fire",
-		"## This fire is in a new box",
+		"then this fire's task", "## This fire is in a new box",
 	} {
 		if !strings.Contains(lead, said) {
 			t.Errorf("the fire's lead does not say %q:\n%s", said, lead)
 		}
 	}
-	for _, unsaid := range []string{"A new message has woken you", "of this conversation", "this turn"} {
+	for _, unsaid := range []string{"this conversation", "this turn", "your last turn"} {
 		if strings.Contains(lead, unsaid) {
 			t.Errorf("the fire's lead says %q, a conversation's words:\n%s", unsaid, lead)
 		}
@@ -1537,8 +1543,8 @@ func TestAScheduledFireIsToldWhereItBegins(t *testing.T) {
 // as before.
 //
 // Mutations: hand the next turn's lead no checkout whatever the surface offers
-// → Gitlet's case, red; keep "on a FRESH checkout of the repository"
-// beside a checkout → red; write the checkout's paragraph for a run offered
+// → Gitlet's case, red; keep "This box has a FRESH checkout of the
+// repository" beside a checkout → red; write the checkout's paragraph for a run offered
 // none → the other case, red.
 func TestAConversationsNextTurnIsToldWhatItsNewBoxHolds(t *testing.T) {
 	t.Parallel()
@@ -1550,15 +1556,12 @@ func TestAConversationsNextTurnIsToldWhatItsNewBoxHolds(t *testing.T) {
 	}{
 		"in a company that hosts code": {
 			checkout: stubTool{name: "code_checkout"},
-			want: []string{"You are in a new box: anything the session above had not committed",
-				"is not in this box until you check it out again with `code_checkout`, naming the same " +
-					"branch and access and no `base`: it is cloned at that branch's head",
-				"A repository the box's setup clones is a FRESH checkout."},
-			not: []string{"on a FRESH checkout of the repository"},
+			want:     []string{unpushedGone, checkOutAgain, "A repository the box's setup clones is a FRESH checkout."},
+			not:      []string{hasCheckout},
 		},
 		"in a company that hosts none": {
-			want: []string{"You are in a new box, on a FRESH checkout of the repository: anything"},
-			not:  []string{"Gitlet", "check it out again"},
+			want: []string{unpushedGone, hasCheckout},
+			not:  []string{"Gitlet", "Check out again"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1579,7 +1582,7 @@ func TestAConversationsNextTurnIsToldWhatItsNewBoxHolds(t *testing.T) {
 			if !found {
 				t.Fatalf("the next turn's lead does not say it is in a new box:\n%s", s.Replaced)
 			}
-			box, _, found = strings.Cut(box, "Absolute paths in the session above")
+			box, _, found = strings.Cut(box, "Paths above under `")
 			if !found {
 				t.Fatalf("the next turn's lead does not say whose its old paths were:\n%s", s.Replaced)
 			}

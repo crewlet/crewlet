@@ -216,6 +216,10 @@ const (
 	// opposite: a starting node is about to serve, a draining one is going away.
 	CodeStarting Code = "starting"
 
+	// CodeEngineFailed is a request that reached a node whose engine can't run: what
+	// stands in for it answers until another is started, which the Retry-After says.
+	CodeEngineFailed Code = "engine_failed"
+
 	// CodeNoRoute is a path nothing on this node serves: an unregistered route, a
 	// surface this build or configuration does not mount, an asset not in the
 	// build. Answered by [Mux] for the mux's own 404.
@@ -937,7 +941,8 @@ const (
 	// going at a time. 409: wait for it, or force the order.
 	CodeNodesAway Code = "nodes_away"
 	// CodeNodeNeeded is a restart refused because the fleet's broker would lose its
-	// majority with the node. 409: wait for the copies the detail names, or force it.
+	// majority with the node, or messages that another copy lacks. 409: wait for the
+	// copies the detail names, or force it.
 	CodeNodeNeeded Code = "node_needed"
 	// CodeNodeUndecided is an order nobody could judge: who else is away or what the
 	// broker needs couldn't be read. 503, Retry-After of one election.
@@ -1349,6 +1354,7 @@ var codes = map[Code]string{
 		"node, or this one once it has restarted.",
 	CodeStarting: "This node is still starting and is not serving yet. " +
 		"Try again in a moment.",
+	CodeEngineFailed: "This node's engine can't run. It is started again by itself.",
 	CodeNoRoute: "Nothing here at that path. Check the address, or whether " +
 		"this node runs it.",
 	CodeMethodNotAllowed: "That path does not take this method. The Allow " +
@@ -1602,8 +1608,9 @@ var codes = map[Code]string{
 		"done. Read the fleet view, and ask again if you still want it.",
 	CodeNodesAway: "Another node takes no work now, and nodes go one at a time. " +
 		"The detail says which: wait for it, or force this.",
-	CodeNodeNeeded: "The fleet's broker would stop without that node, so it was " +
-		"not restarted. The detail says what it is waiting for.",
+	CodeNodeNeeded: "Without that node the fleet's broker would stop, or lose " +
+		"messages that another copy lacks, so it was not restarted. The detail says " +
+		"what to wait for.",
 	CodeNodeUndecided: "Couldn't read whether that node can go now, so nothing " +
 		"was done. Ask again in a moment.",
 	CodeNodeNotAsked: "The order didn't reach that node, or it didn't take it, " +

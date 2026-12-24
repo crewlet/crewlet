@@ -38,6 +38,7 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 		t.Errorf("the runs are listed as:\n%s", got)
 	}
 	for _, want := range []string{
+		"rather than duplicate or collide with its work. Leave the others be.",
 		"turn `run-b` (this seat), running, on work item ENG-1, in this conversation, branch `logout`:\n",
 		"turn `run-c` (this seat), a run for `bob`, parked on question, on work item ENG-2, in a chatlet conversation, branch `plan`:\n",
 		"turn `run-d` (this seat), your seat's own work, parked on question",
@@ -56,7 +57,7 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 			break
 		}
 	}
-	const judged = "You are shown your own seat's runs whole"
+	const judged = "Your own seat's are shown whole"
 	if !strings.Contains(got, judged) || strings.Contains(RunsAround([]RunAround{same, runs[4]}, token, RunsMeet{}), judged) {
 		t.Errorf("a run is told that it sees its seat's runs whoever asked, with one for somebody else and without:\n%s", got)
 	}
@@ -73,7 +74,7 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 func TestTheRunsAroundOfferAMeetWhereCallMeetReachesThem(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
-	byTurn, byHandle := "with its turn id in `runs`", "`"+toolname.CallMeet+"` with its seat's handle"
+	byTurn, byHandle := "its turn id in `runs`", "`"+toolname.CallMeet+"` with its seat's handle"
 	own := RunAround{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running"}
 	other := RunAround{Turn: "run-q", Seat: "qa", Stage: "running", Relation: RelationSameItem}
 	for name, tc := range map[string]struct {

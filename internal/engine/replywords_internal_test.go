@@ -34,7 +34,7 @@ func TestAReplysWordsAreItsWritersEachUnderTheirOwnName(t *testing.T) {
 		return events.New(types.ExternalNotification{
 			NotificationSource: "slack", SourceEventType: "message", Sender: sender,
 			Subject: "Slack message", SubjectIsLabel: true,
-			Body:        "A chat message was posted. **Message:** " + body + "\n## How to handle this",
+			Body:        "A chat message was posted. **Message:** " + body + "\n\n**Answer where you were asked**",
 			SalientBody: &salient,
 		}, events.TraceContext{})
 	}

@@ -60,6 +60,10 @@ const MODES = [
   ...NODE_MODES.map((mode) => ({ value: mode, ...MODE_WORDS[mode] })),
 ];
 
+/** What a restart can cost where the fleet can't spare the node (`engine.BrokerNeedsNode`). */
+const UNSPARED =
+  "The broker may stop writing until enough of its members are back, and messages that only this node’s copy holds may be lost for good.";
+
 /** What the last order came back with, where the node didn't take it. */
 interface Refused {
   words: string;
@@ -236,8 +240,7 @@ export function NodeOrderDialog({
       kind: "choice",
       key: "now",
       label: "Go down without waiting",
-      description:
-        "The broker may lose its majority, and nothing is written until enough members are back.",
+      description: UNSPARED,
       tone: "danger",
       checked: how.now,
       onCheckedChange: (now) => setHow({ ...how, now }),
@@ -260,10 +263,7 @@ export function NodeOrderDialog({
       kind: "choice",
       key: "force",
       label: `${VERB[op]} it all the same`,
-      description:
-        op === "restart"
-          ? "The broker may lose its majority, and nothing is written until enough members are back."
-          : "Fewer nodes are left to do the work.",
+      description: op === "restart" ? UNSPARED : "Fewer nodes are left to do the work.",
       tone: "danger",
       checked: how.force,
       onCheckedChange: (force) => setHow({ ...how, force }),
