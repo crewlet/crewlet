@@ -172,18 +172,3 @@ export function weekSpan(week: string): string | null {
 }
 
 const DAY_MS = 86_400_000;
-
-/** What a week moved, in one line: "3 opened · 1 resolved · 0 applied · 0 dismissed". */
-export function weekMoved(r: {
-  opened: number;
-  resolved: number;
-  applied: number;
-  dismissed: number;
-}): string {
-  return [
-    `${fmtCount(r.opened)} opened`,
-    `${fmtCount(r.resolved)} resolved`,
-    `${fmtCount(r.applied)} applied`,
-    `${fmtCount(r.dismissed)} dismissed`,
-  ].join(" · ");
-}
