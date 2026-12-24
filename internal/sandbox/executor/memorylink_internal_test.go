@@ -1230,8 +1230,8 @@ func TestAListingJudgesEachFileAsItReadsIt(t *testing.T) {
 				"notes/gone.md", "notes/huge.md", "notes/a.md", "notes/closed.md", "notes/a.md\nb", "notes/link.md")...)
 			cmd.Dir = home
 			out, err := cmd.Output()
-			want := "Lnotes/closed.md\x00Lnotes/a.md\nb\x00Lnotes/link.md\x00" +
-				"Lnotes/gone.md\x00Bnotes/huge.md\x00Fnotes/a.md\x002\x00a\n"
+			want := "Unotes/closed.md\x00Unotes/a.md\nb\x00Lnotes/link.md\x00" +
+				"Unotes/gone.md\x00Bnotes/huge.md\x00Fnotes/a.md\x002\x00a\n"
 			if err != nil || string(out) != want {
 				t.Errorf("the listing wrote %q (%v), want %q", out, err, want)
 			}
