@@ -46,8 +46,8 @@ func TestAnEndingFinishedAfterTheGiveBackLeavesTheBox(t *testing.T) {
 		"a person's stop, its collection failing once": {
 			before: func(t *testing.T, rig *coordRig, away *awayFor) {
 				away.stops.Store(true)
-				rig.runner.Begun = func(context.Context) {
-					if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+				rig.runner.Begun = func(ctx context.Context) {
+					if err := rig.coordinator.StopSeat(ctx, "swe", RunStop{By: "founder"}); err != nil {
 						t.Logf("the stop is kept for its retry: %v", err)
 					}
 				}
