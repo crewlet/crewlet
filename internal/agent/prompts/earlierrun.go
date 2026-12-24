@@ -55,8 +55,8 @@ func earlierRead(r EarlierRun, read string, fence provenance.Boundary) string {
 		return fmt.Sprintf("Your earlier turn %s gave %s to your run %s as it ended, and that run has not "+
 			"answered. Either may already have acted on what it read.", r.Turn, read, r.GaveTo)
 	}
-	return fmt.Sprintf("Your earlier turn %s read %s while it was working and ended without answering. %s It "+
-		"may already have acted on what it read.", r.Turn, read, endedAs(r, fence))
+	return fmt.Sprintf("Your earlier turn %s read %s and ended without answering. %s It may already have acted on "+
+		"what it read.", r.Turn, read, endedAs(r, fence))
 }
 
 // endedAs is how r ended, as a sentence.

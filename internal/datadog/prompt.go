@@ -188,20 +188,16 @@ func isRecovery(transition string) bool {
 func writeWhyYou(b *strings.Builder, via, tags string) {
 	switch via {
 	case RoutedViaFallback:
-		b.WriteString("## Why you\n\n")
-		b.WriteString("No monitor tag named an owner for this alert, so it came to " +
-			"you as this company's fallback for Datadog. Establish whether it " +
-			"belongs to you before you work it, and hand it to the colleague it " +
-			"belongs to if it does not.\n")
+		b.WriteString("No monitor tag names an owner for this alert, so it came to you as the company's " +
+			"fallback. If it isn't yours, hand it to the colleague it belongs to.\n")
 	default:
-		b.WriteString("## Why you\n\n")
 		b.WriteString("This monitor is tagged as yours")
 		if tags != "" {
 			b.WriteString(" (")
 			b.WriteString(tags)
 			b.WriteString(")")
 		}
-		b.WriteString(". It is your service and your call.\n")
+		b.WriteString(".\n")
 	}
 }
 
@@ -212,12 +208,9 @@ func writeWhyYou(b *strings.Builder, via, tags string) {
 // said where the team will see it, or the threshold named as the thing to fix,
 // either of which ends an owner's turn ([Prompt.Addressed]).
 func writeAlertAsk(b *strings.Builder) {
-	b.WriteString("## What to do\n\n")
-	b.WriteString("Decide whether this is real. If it is, say what is affected " +
-		"and what you are doing about it in the channel your team reads, and " +
-		"escalate to your manager if it is beyond what you can safely act on. " +
-		"A monitor firing on a threshold nobody has revisited is a monitor to " +
-		"fix, not an incident, and saying so is a complete answer.\n")
+	b.WriteString("Decide whether this is real. If it is, say what is affected and what you are doing about it " +
+		"in the channel your team reads, and escalate to your manager if it is beyond what you can safely act " +
+		"on. If it is the threshold that is wrong, saying so is a complete answer.\n")
 }
 
 // writeRecoveryAsk is the ask for a monitor that has cleared.
@@ -228,9 +221,6 @@ func writeAlertAsk(b *strings.Builder) {
 // model would not assume is said: a monitor that stops receiving data
 // recovers exactly like one whose problem was fixed.
 func writeRecoveryAsk(b *strings.Builder) {
-	b.WriteString("## What to do\n\n")
-	b.WriteString("Confirm the recovery is real — a monitor with no data " +
-		"recovers exactly like one whose problem was fixed — then close out " +
-		"anything you or a colleague reported about it, where it was reported, " +
-		"with the cause if you know it.\n")
+	b.WriteString("Confirm the recovery is real, since a monitor with no data recovers too. Then close out " +
+		"anything you or a colleague reported about it, where it was reported, with the cause if you know it.\n")
 }

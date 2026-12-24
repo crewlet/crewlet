@@ -74,8 +74,7 @@ func outlineCorpus() []outlined {
 			prompt: BuildPhaseUserMessage(richUserMessage()),
 			keys:   []string{"conversation_endings", KeyCapabilityChanges, "task", "prior_work"},
 			nested: map[string][]string{
-				"task": {"## Triage — decide BEFORE replying", "## Thread context",
-					"naïve cache warmed ✅"},
+				"task":                 {"## Shipped", "naïve cache warmed ✅", "## Triage: decide BEFORE replying"},
 				"prior_work":           {"### Round 2", "résumé"},
 				"conversation_endings": {"\"## Done ✅\""},
 			},
@@ -108,7 +107,7 @@ func outlineCorpus() []outlined {
 				Review: "## Missing\n- the summary was never posted — post it in the thread 🧵"}),
 			keys: []string{"sent_back", "task", "prior_work", "review"},
 			nested: map[string][]string{
-				"task":   {"## Triage — decide BEFORE replying", "## Thread context", "naïve cache warmed ✅"},
+				"task":   {"## Shipped", "naïve cache warmed ✅", "## Triage: decide BEFORE replying"},
 				"review": {"## Missing", "🧵"},
 			},
 		},

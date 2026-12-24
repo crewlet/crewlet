@@ -340,7 +340,7 @@ func TestTheUserMessagesBlocksAreAllPeers(t *testing.T) {
 	msg := BuildPhaseUserMessage(UserMessage{
 		TaskDescription: "THE-ASK",
 		PriorWork:       "PRIOR-WORK",
-		Endings:         endingsHeader + "\n\nHOW-EARLIER-TURNS-ENDED",
+		Endings:         turnWords.header + "\n\nHOW-EARLIER-TURNS-ENDED",
 	}).Text
 	var levels []int
 	var texts []string

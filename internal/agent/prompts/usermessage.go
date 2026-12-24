@@ -3,8 +3,6 @@ package prompts
 import (
 	"fmt"
 	"strings"
-
-	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // PriorWorkHeader introduces the prior-work ledger: what an EARLIER ROUND of
@@ -19,24 +17,11 @@ import (
 // a line counting calls by tool (ledger.FormatElided) is read by the same
 // rules, or a counted call is made again.
 const PriorWorkHeader = "## Already done earlier in this turn" +
-	"\nAn earlier round of this turn was sent back. Every call below marked" +
-	" `→ success` ALREADY RAN:" +
-	"\n- **`(read)`** fetched data only, and its results are not carried" +
-	" over: re-run it if you need the data, never invent it." +
-	"\n- **Everything else** changed something outside the engine: do NOT" +
-	" issue it again — a person sees the second one as a duplicate. If it" +
-	" was the delivery, it still counts: name it in `" + toolname.SubmitWork + "`'s" +
-	" `deliveries`." +
-	"\n- **`→ error`** did not take effect, unless it says its outcome is unknown: that one may have, so" +
-	" check whether it did before making it again. Retry any other, fixed." +
-	"\n- **A line counting calls by tool** (`some_tool ×3 (1 failed)`)" +
-	" stands for calls the record no longer lists one by one, and they ran" +
-	" all the same: those it does not count as failed ALREADY RAN, read by" +
-	" the rules above, and one it says has an unknown outcome may have taken" +
-	" effect: check whether it did before making it again." +
-	"\nDeliver only what is still missing. A follow-up to an earlier" +
-	" delivery ADDS to it — reply in its thread, edit the item — rather than" +
-	" re-sending it, and is not a duplicate."
+	"\nAn earlier round of this turn was sent back. Every call below marked `→ success` ALREADY RAN:" +
+	"\n- **`(read)`** may be run again: its results are not carried over, so never invent them." +
+	notMadeAgain + "\n- **`→ error`**" + failedCall +
+	"\n- **A line counting calls by tool** (`some_tool ×3 (1 failed)`) is read the same way: those it does not" +
+	" count as failed ran." + stillMissing
 
 // UserMessage is the per-round content of an executor turn: the half of the
 // prompt ALLOWED to move (package doc, "Byte-stability across rounds"). The
@@ -128,11 +113,9 @@ func BuildPhaseUserMessage(m UserMessage) Prompt {
 func SteerMessage(sender, note string) string {
 	who, lead := steerSender(sender)
 	return carried("## A note from " + who + ", sent while this turn was running" +
-		"\n" + lead + " sent this through Crewlet while the work was under way." +
-		" It is not a new request and not a repeat of the task: it corrects or" +
-		" adds to the work in hand and stands for the rest of this turn; where" +
-		" it and the task disagree, the note is the later word. What has" +
-		" already been done stays unless the note says otherwise." +
+		"\n" + lead + " sent this through Crewlet. It is not a new request: it corrects or adds to the work in" +
+		" hand and stands for the rest of this turn. Where it and the task disagree, it is the later word; what" +
+		" is already done stays unless it says otherwise." +
 		"\n\n" + strings.TrimSpace(note))
 }
 
@@ -146,9 +129,9 @@ func SteerMessage(sender, note string) string {
 func SteerMessageSentBefore(sender, note string) string {
 	who, lead := steerSender(sender)
 	return carried("## A note from " + who + ", sent while this turn was running" +
-		"\n" + lead + " sent this through Crewlet while the work was under way, before a later note" +
-		" already handed to this turn: where the two disagree, the later note stands; otherwise this" +
-		" note corrects or adds to the work in hand and stands for the rest of this turn." +
+		"\n" + lead + " sent this through Crewlet before a later note this turn was already handed: where the" +
+		" two disagree, the later one stands. Otherwise this one corrects or adds to the work in hand and stands" +
+		" for the rest of this turn." +
 		"\n\n" + strings.TrimSpace(note))
 }
 

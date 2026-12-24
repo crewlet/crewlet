@@ -339,7 +339,7 @@ func TestASeatsOwnOutcomeAndTheEnginesRecordAreStatedAsSuch(t *testing.T) {
 		}
 		msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C1")
 		if !strings.HasPrefix(msg, prompts.WakeHeadOpen+tc.heading+prompts.WakeHeadClose) ||
-			strings.Contains(msg, "a colleague in the company") || strings.Contains(msg, "is whom this turn works for") {
+			strings.Contains(msg, "is a colleague") || strings.Contains(msg, "is whom this turn works for") {
 			t.Errorf("%s is not headed as %q's own record:\n%s", tc.name, tc.heading, msg)
 		}
 	}
