@@ -14,11 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
+          - 'hist 600582'
           - 'suite ./internal/statelog'
-          - 'suite ./internal/engine -run Reanchor|RestoreLeftBehind|Remedy'
-          - 'onmain 2dfc2f7fbe47ba534f93f3819b352b713fe1b18c'
-          - 'suite ./internal/statelog/statelogtest ./internal/coord/... ./internal/worklet ./internal/doclet'
-          - 'suite ./cmd/crewlet -run Retention|Evict|Reanchor'
+          - 'cases'
+          - 'seeds 600000-600500'
+          - 'seeds 1000000-1000400'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: de136499a19a2243b757a17c36a9be3cfc8bd15e
+          ref: d5b37ecd01b9c4fbcb27874e6d74f41f7d6f6eef
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

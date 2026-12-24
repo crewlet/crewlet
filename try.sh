@@ -20,7 +20,7 @@ cases)
 	test ! -s /tmp/fails ;;
 hist)
 	model
-	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; clean | cut -c1-330 | tail -n 75; done ;;
+	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; clean | cut -c1-330 | tail -n 170; done ;;
 brk)
 	python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$1" || exit 4
 	name=$1; shift; model; echo "BREAK $name"
