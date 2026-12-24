@@ -164,13 +164,7 @@ func (c *Cache) AdmitVerify(repoID string) (*Verification, error) {
 	if err := c.admitCheck(label, mem, 0); err != nil {
 		slot.Release()
 		held.Release()
-		if errors.Is(err, ErrNoMemory) {
-			e.mu.Lock()
-			if standsDamaged(inc) != "" {
-				leaveDamaged(inc, UnrepairedNoMemory)
-			}
-			e.mu.Unlock()
-		}
+		uncheckable(e, inc, err)
 		return nil, err
 	}
 	return &Verification{c: c, e: e, label: label, held: held, slot: slot, unhold: c.holdMaintainer(e), mem: mem},
@@ -277,6 +271,7 @@ func (v *Verification) Run(ctx context.Context, how VerifyRun) (VerifyReport, er
 	defer s.Release()
 	report := VerifyReport{Repo: v.e.id, Name: cmp.Or(s.Repo.Name, v.held.Repo.Name), Position: s.Position}
 	if err = v.charge(s); err != nil {
+		uncheckable(s.entry, s.inc, err)
 		return report, err
 	}
 	report, whole, err := v.pass(ctx, s, how.Checking)
@@ -288,7 +283,11 @@ func (v *Verification) Run(ctx context.Context, how VerifyRun) (VerifyReport, er
 	// repaired as its own damage asks.
 	report.met("the sync before the check", damage)
 	if err != nil || !repair || len(report.Problems) == 0 {
-		settleDamage(s, report, err, UnrepairedChecked)
+		why := UnrepairedChecked
+		if repair {
+			why = unrepairedBy(err) // cut short with what it found unrepaired
+		}
+		settleDamage(s, report, err, why)
 		return report, err
 	}
 	first := report

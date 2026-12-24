@@ -171,7 +171,8 @@ func TestARebuildThatEndedNothingIsSaidFromTheFirstRefusal(t *testing.T) {
 // repair now; the node's memory alone says nothing of a copy that is whole.
 //
 // Mutations: record nothing of a check that repairs nothing; carry nothing over
-// the swap; say it of a whole copy the memory refuses.
+// the swap; say it of a whole copy the memory refuses; record nothing where the
+// memory refuses a repair it had admitted.
 func TestWhatACheckLeftStandsAcrossASwap(t *testing.T) {
 	t.Parallel()
 	k := newCompactable(t, true)
@@ -200,11 +201,51 @@ func TestWhatACheckLeftStandsAcrossASwap(t *testing.T) {
 	}
 	damagedAs(t, c, "after a swap that linked the damaged pack", name+" checked")
 
+	// The memory refuses a repair as it is admitted, and again once its sync has
+	// told what there is to check.
 	cache.SetMaintenanceBudget(c, 1)
 	if _, err := verify(t.Context(), c, repo, true); !errors.Is(err, cache.ErrNoMemory) {
 		t.Fatalf("a repair on a budget of a byte = %v, want ErrNoMemory", err)
 	}
 	damagedAs(t, c, "once this node's memory refused the repair", name+" no_memory")
+	cache.SetMaintenanceBudget(c, 1<<40)
+	if _, err := verify(t.Context(), c, repo, false); err != nil {
+		t.Fatal(err)
+	}
+	damagedAs(t, c, "after another check that repairs nothing", name+" checked")
+	v, err := c.AdmitVerify(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.SetMaintenanceBudget(c, 1)
+	_, err = v.Run(t.Context(), cache.VerifyRun{Repair: true})
+	v.Release()
+	if !errors.Is(err, cache.ErrNoMemory) {
+		t.Fatalf("a repair whose budget fell to a byte once it was admitted = %v, want ErrNoMemory", err)
+	}
+	damagedAs(t, c, "once this node's memory refused a repair it had admitted", name+" no_memory")
+}
+
+// A REPAIR CUT SHORT IS SAID TO HAVE FAILED, never to be a check nobody asked to
+// repair anything: the check it begins with found the damage and ended before
+// anything was repaired, as one past its bound over a large repository does.
+//
+// Mutation: tell what every first check left alike.
+func TestARepairCutShortIsSaidToHaveFailed(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, onMemory)
+	repo := w.repo(t, 1)
+	_, row := w.push(t, repo, "refs/heads/main", nil)
+	ctx, cut := context.WithCancel(t.Context())
+	defer cut()
+	c := w.open(t, func(o *cache.Options) { cache.BeforeVerifyFsck(o, func(string) { cut() }) })
+	w.sync(t, c, repo).Release()
+	damage(t, filepath.Join(w.dir(t, c, repo), "objects", "pack", "pack-"+row.GitChecksum+".pack"), 28,
+		[]byte{0xff, 0xff, 0xff, 0xff})
+	if r, err := verify(ctx, c, repo, true); !errors.Is(err, context.Canceled) || len(r.Problems) == 0 {
+		t.Fatalf("a repair cut short once its check had read the packs = %+v, %v; want what it found and the cut", r, err)
+	}
+	damagedAs(t, c, "once the repair was cut short", "repo-1 failed")
 }
 
 // A DAMAGED PACK THE STORE DID NOT HAND OVER STANDS UNTIL IT IS INSTALLED, and a

@@ -98,6 +98,20 @@ func leaveDamaged(inc *incarnation, why Unrepaired) {
 	inc.unrepaired = unrepaired{why: why, found: time.Now()}
 }
 
+// uncheckable records a check of inc refused with err: where inc stands damaged
+// and the node's memory refused it, the memory is what stops its repair now. Of
+// a copy that is whole the memory says nothing.
+func uncheckable(e *entry, inc *incarnation, err error) {
+	if !errors.Is(err, ErrNoMemory) {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if standsDamaged(inc) != "" {
+		leaveDamaged(inc, UnrepairedNoMemory)
+	}
+}
+
 // standsDamaged is why inc stands damaged, "" where nothing this process knows
 // says that it does; e.mu is held. What was found before the last repair
 // written into inc may be of what that repair replaced, as a failure is
