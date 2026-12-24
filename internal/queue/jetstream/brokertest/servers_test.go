@@ -30,10 +30,10 @@ import (
 // (jetstream.ErrUndeclaredSize), and with JetStream on and no limit nats-server
 // takes three quarters of its store volume's free space. So this gate reads
 // every Go file, tests included, and fails an Options literal setting StoreDir
-// or JetStream without JetStreamMaxStore, a function assigning such a field
-// and setting the limit nowhere, and a configuration literal enabling
-// JetStream with no max_file_store. Types are decltype's reading; a field on a
-// value it cannot type FAILS, since an absence gate that skipped what it could
+// or JetStream without JetStreamMaxStore, a function assigning such a field and
+// no limit (one that turns JetStream off may clear StoreDir), and a configuration
+// literal enabling JetStream with no max_file_store. Types are decltype's reading; a
+// field on a value it cannot type FAILS, since a gate that skipped what it could
 // not read certifies nothing. Not seen: a configuration read from disk or built
 // at run time. Declare brokertest.StoreMaxBytes. Mutation: drop it from
 // externaltest's server, or max_file_store from the max_payload configuration.
@@ -382,8 +382,8 @@ func judgeServers(w *decltype.World, f *decltype.File, out *serverWalk) {
 		label := declLabel(decl)
 		// What the declaration does to Options values, for the assignment
 		// rule: every store it assigns, and whether it sets a limit anywhere.
-		var stores []serverSite
-		sized := false
+		var stores, cleared []serverSite
+		sized, off := false, false
 		ast.Inspect(decl, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.CompositeLit:
@@ -439,11 +439,16 @@ func judgeServers(w *decltype.World, f *decltype.File, out *serverWalk) {
 						case field == "JetStreamMaxStore":
 							sized = true
 						case field == "JetStream" && isFalse(value):
-							// Turns JetStream off.
+							off = true
 						default:
-							stores = append(stores, serverSite{file: f.Rel, line: line(sel), fn: label,
+							site := serverSite{file: f.Rel, line: line(sel), fn: label,
 								what: "it assigns a nats-server Options value's " + field +
-									" and sets no JetStreamMaxStore"})
+									" and sets no JetStreamMaxStore"}
+							if isEmptyString(value) {
+								cleared = append(cleared, site)
+							} else {
+								stores = append(stores, site)
+							}
 						}
 					case member.Kind == decltype.Field:
 						// A field of another type: a store of the module's own.
@@ -455,6 +460,9 @@ func judgeServers(w *decltype.World, f *decltype.File, out *serverWalk) {
 			}
 			return true
 		})
+		if !off { // With JetStream on, no directory means one that nats-server picks.
+			stores = append(stores, cleared...)
+		}
 		switch {
 		case len(stores) > 0 && !sized:
 			out.hits = append(out.hits, stores...)
@@ -625,6 +633,11 @@ func isFalse(e ast.Expr) bool {
 	return ok && id.Name == "false"
 }
 
+func isEmptyString(e ast.Expr) bool {
+	lit, ok := ast.Unparen(e).(*ast.BasicLit)
+	return ok && (lit.Value == `""` || lit.Value == "``")
+}
+
 // declLabel names the declaration a site sits in.
 func declLabel(decl ast.Decl) string {
 	switch d := decl.(type) {
@@ -745,6 +758,14 @@ func undeclaredAssignment(t *testing.T, opts *natsserver.Options) {
 
 func jetStreamTurnedOff(opts *natsserver.Options) {
 	opts.JetStream = false
+}
+
+func storeTakenAway(opts *natsserver.Options) {
+	opts.JetStream, opts.StoreDir = false, ""
+}
+
+func storeLeftToTheServer(opts *natsserver.Options) {
+	opts.StoreDir = ""
 }
 
 func declaredAssignment(t *testing.T, opts *natsserver.Options) {
@@ -1055,6 +1076,7 @@ var (
 		// One statement, two stores.
 		"internal/a.undeclaredAssignment", "internal/a.undeclaredAssignment",
 		"internal/a.viaTestHelper",
+		"internal/a.storeLeftToTheServer",
 		"internal/a.externalUndeclared",
 		"internal/a.undeclaredConfiguration",
 		"internal/a.enabledWithoutABlock",
