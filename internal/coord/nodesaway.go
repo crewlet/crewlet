@@ -2,6 +2,7 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsoncarry"
 )
 
 // THE NODES AWAY: every node that takes no work now, with why, who asked and how
@@ -17,11 +19,19 @@ import (
 // told to restart at once, one goes. A node's own process writes its entry and no
 // other's, for as long as it answers for the node, and an entry nobody renews
 // lapses, so a node that died or was taken away holds nobody up (ADR-3395).
+//
+// WHAT A LATER BUILD WROTE STAYS AS IT IS: every write is of the whole record, so in a
+// fleet of two releases each writes again what the other's nodes say of themselves. An
+// entry is judged as its node puts it on the record ([NodesAway.With]), never one that
+// was read, and what this build can't read of one is kept beside it.
 
 // NodesAway is the record.
 type NodesAway struct {
 	// Nodes is an entry for each node, in the order they went.
 	Nodes []NodeAway `json:"nodes,omitempty"`
+
+	// Extra is what a later build keeps on the record that this one can't read.
+	Extra map[string]json.RawMessage `json:"-"`
 
 	// Version is the store's version of the record as it was read. Not on
 	// the wire.
@@ -62,6 +72,52 @@ type NodeAway struct {
 
 	// Until is when the entry lapses unless its node writes it again.
 	Until fleettime.Deadline `json:"until"`
+
+	// Extra is what a later build says of its node that this one can't read.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+var (
+	nodesAwayFields = jsoncarry.Names(NodesAway{})
+	nodeAwayFields  = jsoncarry.Names(NodeAway{})
+)
+
+// MarshalJSON writes the record with what a later build keeps on it.
+func (a NodesAway) MarshalJSON() ([]byte, error) {
+	type plain NodesAway
+	return jsoncarry.Encode(plain(a), a.Extra)
+}
+
+// UnmarshalJSON reads the record, and keeps what this build can't read.
+func (a *NodesAway) UnmarshalJSON(data []byte) error {
+	type plain NodesAway
+	var p plain
+	extra, err := jsoncarry.Decode(data, &p, nodesAwayFields)
+	if err != nil {
+		return err
+	}
+	*a = NodesAway(p)
+	a.Extra = extra
+	return nil
+}
+
+// MarshalJSON writes the entry with what a later build says in it.
+func (n NodeAway) MarshalJSON() ([]byte, error) {
+	type plain NodeAway
+	return jsoncarry.Encode(plain(n), n.Extra)
+}
+
+// UnmarshalJSON reads the entry, and keeps what this build can't read.
+func (n *NodeAway) UnmarshalJSON(data []byte) error {
+	type plain NodeAway
+	var p plain
+	extra, err := jsoncarry.Decode(data, &p, nodeAwayFields)
+	if err != nil {
+		return err
+	}
+	*n = NodeAway(p)
+	n.Extra = extra
+	return nil
 }
 
 // AwayReason is why a node takes no work.
@@ -163,15 +219,16 @@ func (n NodeAway) Validate() error {
 	return nil
 }
 
-// Validate refuses a record holding an entry [NodeAway.Validate] refuses, one node
-// twice, or more nodes than it has room for.
+// Validate refuses a record that says more than one thing of a node, says it of none, or
+// holds more nodes than it has room for. What each entry says is its own node's to answer
+// for ([NodesAway.With]).
 func (a NodesAway) Validate() error {
 	if len(a.Nodes) > MaxNodesAway {
 		return fmt.Errorf("%w: it holds %d nodes, and at most %d", ErrInvalidNodesAway, len(a.Nodes), MaxNodesAway)
 	}
 	for i, n := range a.Nodes {
-		if err := n.Validate(); err != nil {
-			return err
+		if n.Node == "" {
+			return fmt.Errorf("%w: an entry names no node", ErrInvalidNodesAway)
 		}
 		if _, twice := (NodesAway{Nodes: a.Nodes[:i]}).Of(n.Node); twice {
 			return fmt.Errorf("%w: %s is on it twice", ErrInvalidNodesAway, n.Node)
@@ -217,9 +274,13 @@ func (a NodesAway) Others(node string, now fleettime.Clock) []NodeAway {
 }
 
 // With is the record with entry in its node's place, or last where the node had
-// none, and without what no longer belongs on it. A full record gives up its oldest
-// overdue restart, which holds nobody up, and with none is [ErrNodesAwayFull].
+// none, and without what no longer belongs on it. An entry [NodeAway.Validate] refuses
+// isn't put on it. A full record gives up its oldest overdue restart, which holds nobody
+// up, and with none is [ErrNodesAwayFull].
 func (a NodesAway) With(entry NodeAway, now fleettime.Clock) (NodesAway, error) {
+	if err := entry.Validate(); err != nil {
+		return a, err
+	}
 	out := a.trimmed(now, "")
 	if i := slices.IndexFunc(out.Nodes, func(n NodeAway) bool { return n.Node == entry.Node }); i >= 0 {
 		out.Nodes[i] = entry
