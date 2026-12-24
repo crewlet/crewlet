@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -460,5 +461,42 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 					removed, newest, from, tc.want, tc.newest)
 			}
 		})
+	}
+}
+
+// A BACKUP JUDGES THE USAGE LOG AS THE NODE RESTORING IT DOES, and every other log by
+// where it starts; a row about another stream than the copy's says nothing of either.
+//
+// Mutation: take that row for "nothing was removed".
+func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
+	t.Parallel()
+	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	now := made.Add(48 * time.Hour)
+	at := statelog.FileCursor{Position: statelog.Position{Seq: 6}, StreamCreatedAt: made, StoredAt: made.Add(time.Hour)}
+	row := func(removed uint64, from time.Time) *coord.TrimFloor {
+		return &coord.TrimFloor{Domain: usage.Domain{}.Name(), Removed: removed, RemovedFrom: from}
+	}
+	for name, tc := range map[string]struct {
+		domain statelog.Domain
+		row    *coord.TrimFloor
+		want   uint64
+	}{
+		"another log":             {domain: worklet.Domain{}, row: row(3, made), want: 9},
+		"no tick has run":         {domain: usage.Domain{}},
+		"a row that doesn't say":  {domain: usage.Domain{}, row: row(0, time.Time{}), want: 9},
+		"removed below it":        {domain: usage.Domain{}, row: row(3, made), want: 3},
+		"of a stream made since":  {domain: usage.Domain{}, row: row(3, made.Add(time.Hour)), want: 9},
+		"of a stream gone before": {domain: usage.Domain{}, row: row(3, made.Add(-time.Hour)), want: 9},
+	} {
+		fleet := coordmem.NewFleet()
+		if tc.row != nil {
+			if err := fleet.PutFloor(t.Context(), *tc.row); err != nil {
+				t.Fatalf("%s: publish the row: %v", name, err)
+			}
+		}
+		got, err := goneFromLog(t.Context(), fleet, tc.domain.Stream().Name, at, 9, 20, now)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: gone below %d (%v), want %d", name, got, err, tc.want)
+		}
 	}
 }
