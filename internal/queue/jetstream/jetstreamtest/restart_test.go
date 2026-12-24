@@ -2,6 +2,7 @@ package jetstreamtest
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,12 +11,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/logging"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 )
 
@@ -100,41 +103,71 @@ func TestARestartedMemberRejoinsAsItself(t *testing.T) {
 	}
 }
 
-// A SURVIVOR RESTARTS WHILE ANOTHER MEMBER IS LOST: three members survive one, so the two
-// that are left start on each other, one after the other as a rolling upgrade restarts
-// them, and write to the streams the fleet holds. Held up for the lost one, the first
-// restart after a machine died would have stopped the whole fleet.
+// A SURVIVOR RESTARTS WHILE ANOTHER MEMBER IS LOST: the two that are left of three start
+// on each other, one after the other as a rolling upgrade restarts them. Held up for the
+// lost one, the first restart after a machine died would have stopped the whole fleet.
 //
-// NOT PARALLEL, for the reason TestARestartedMemberRejoinsAsItself gives.
+// WITH EVERY COPY IT HOLDS LED: the one still up had no majority without it, so what the
+// stopped one led is elected again, four to nine seconds on, and a boot reads at once.
 //
-// Mutation: have a start wait for every member ([js] neededPeers), and the first survivor
-// that restarts never opens.
+// NOT PARALLEL, as TestARestartedMemberRejoinsAsItself is not: this reads the process's log.
+//
+// Mutations: have a start wait for every member ([js] startNeeds); have it look for no
+// leader; have it go on without a member and say nothing.
 func TestASurvivorRestartsBesideALostMember(t *testing.T) {
+	var said unreachedLines
+	logging.SetFile(logging.FileSink{Writer: &said})
+	t.Cleanup(func() { logging.SetFile(logging.FileSink{}) })
 	c := StartCluster(t, 3, js.Config{})
-	leaderOf(t, c)
-	const lost = 2
-	spec := js.DomainStream{Name: "CREWLET_SURVIVOR_LOG", Subjects: []string{"crewlet.survivor.>"},
-		MaxBytes: 1 << 20, Duplicates: time.Minute}
-	q := c.Client(t, 0)
-	if err := q.EnsureDomainStream(t.Context(), spec); err != nil {
-		t.Fatalf("provision a replicated log: %v", err)
+	// THE LEADER OF THE METADATA RESTARTS LAST: it answers the first at once, so nothing
+	// but the wait for the logs' leaders holds that one up while they elect. Enough logs
+	// that it led some.
+	leader := leaderOf(t, c)
+	first, lost := (leader+1)%3, (leader+2)%3
+	specs := make([]js.DomainStream, 24)
+	q := c.Client(t, first)
+	for n := range specs {
+		specs[n] = js.DomainStream{Name: fmt.Sprintf("CREWLET_SURVIVOR_LOG_%d", n),
+			Subjects: []string{fmt.Sprintf("crewlet.survivor.%d.>", n)}, MaxBytes: 1 << 20, Duplicates: time.Minute}
+		if err := q.EnsureDomainStream(t.Context(), specs[n]); err != nil {
+			t.Fatalf("provision a replicated log: %v", err)
+		}
 	}
 	if err := q.Stop(t.Context()); err != nil {
 		t.Fatalf("stop the client of the member to restart: %v", err)
 	}
-	c.StopMember(lost)
-	for i := range lost {
+	for n, i := range []int{first, first, leader} {
+		// ONCE WITH EVERY MEMBER THERE, where nothing is waited five seconds for.
+		if n == 1 {
+			c.StopMember(lost)
+		}
 		c.StopMember(i)
 		back := c.RestartMember(t, i)
-		log, err := back.DomainLog(t.Context(), spec.Name)
-		if err != nil {
-			t.Fatalf("open the log through member %d, restarted beside a lost one: %v", i, err)
+		if led, unled, err := c.Servers[i].Held(); err != nil || len(unled) > 0 || len(led) < len(specs) {
+			t.Errorf("start %d: member %d is ready with %d of %d logs led, and %v without a leader (%v)",
+				n, i, len(led), len(specs), unled, err)
 		}
-		if err := landAppend(t.Context(), c, log, spec.Name, "crewlet.survivor.a", fmt.Sprintf("m-%d", i),
-			[]byte("a record")); err != nil {
-			t.Fatalf("append through member %d, restarted beside a lost one: %v", i, err)
+		log, err := back.DomainLog(t.Context(), specs[n].Name)
+		if err != nil {
+			t.Fatalf("start %d: open the log through member %d: %v", n, i, err)
+		}
+		if err := landAppend(t.Context(), c, log, specs[n].Name, fmt.Sprintf("crewlet.survivor.%d.a", n),
+			"m", []byte("a record")); err != nil {
+			t.Fatalf("start %d: append through member %d: %v", n, i, err)
+		}
+		if got := said.Load(); got != int64(n) {
+			t.Errorf("start %d: %d lines so far say a start goes on without a member, want one for each that did",
+				n, got)
 		}
 	}
+}
+
+// unreachedLines counts the log's lines that say a start goes on without a member.
+type unreachedLines struct{ atomic.Int64 }
+
+func (l *unreachedLines) Write(lines []byte) (int, error) {
+	l.Add(int64(bytes.Count(lines, []byte("jetstream_member_unreached"))))
+	return len(lines), nil
 }
 
 // A FLEET'S READER RESET ON A TRIMMED LOG STARTS WHERE THE LOG DOES, and one reset past the

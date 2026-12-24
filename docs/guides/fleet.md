@@ -84,7 +84,9 @@ on a solo node (the two creates differ underneath). See
 **A member restarts beside a lost one.** Making the fleet's streams takes every
 member their copies go to; once they stand, a start needs a majority. A member
 that finds one waits five more seconds for the others, then starts without them
-and says which it reached (`jetstream_member_unreached`). What waits for the
+and says which it reached (`jetstream_member_unreached`). It waits for each
+stream it holds to have a leader too, since its own restart may have taken their
+majority away and they elect one again within ten seconds. What waits for the
 lost member, or for one in its place, is a start that has a stream to add, as an
 upgrade may.
 
