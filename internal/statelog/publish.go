@@ -1712,7 +1712,8 @@ func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) er
 func (p *Publisher) Reached() Position { return p.waiter.Reached() }
 
 // Covers reports whether rows read once this node had reached at hold every record on
-// subject, and where they may not, returns once this node has applied the rest. FOR A
+// subject but one it deferred, which it passes unapplied and a read says so of; where they
+// may not, it returns once this node has reached the rest. FOR A
 // WRITE PLANNED OUTSIDE ITS DECISION THAT FINDS NOTHING TO PUBLISH: the broker arbitrates
 // none, so a node behind a peer's record would answer from rows the caller's own last
 // write is not in. The caller plans again on false.
