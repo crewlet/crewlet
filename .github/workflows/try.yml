@@ -14,15 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'seeds 1000000-1000500'
-          - 'seeds 1000500-1001000'
-          - 'seeds 1001000-1001500'
-          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000150'
-          - 'suite ./internal/chatlet -run FleetAgrees'
-          - 'suite ./internal/engine'
-          - 'suite ./cmd/crewlet'
-          - 'suite ./internal/statelog ./internal/statelog/statelogtest ./internal/coord/... ./internal/iamdomain'
-          - 'suite ./internal/worklet ./internal/doclet ./internal/gitlet'
+          - 'suite -v ./internal/chatlet -run TestAPeerThatOpened'
+          - 'suite ./internal/statelog -run Reanchor'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f6bdeea1682f91edc4ce763530f7793275e54115
+          ref: d52cdcd1150f7d9caa3afeff72b5353bdc270942
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
