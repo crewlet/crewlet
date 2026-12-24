@@ -107,6 +107,31 @@ func TestEveryAnswerNamesACopiedSkillWhateverWasLeftOut(t *testing.T) {
 	}
 }
 
+// NEITHER LISTING HIDES THE OTHER WHERE BOTH ARE TOO LONG: beside a list of skills that
+// passes every answer, the left-out lines hold at most half, so each is named from its
+// first on, and the answer stays within its bound.
+//
+// Mutation: take the left-out lines whole beside such a list.
+func TestAnAnswerOfTwoLongListingsNamesOfBoth(t *testing.T) {
+	t.Parallel()
+	h := handedCheckout{name: "app", root: "/w/app"}
+	var skipped []string
+	for i := range 700 {
+		h.skills = append(h.skills, handedSkill{name: fmt.Sprintf("app:s%d", i), description: strings.Repeat("d", 100), path: "/h/s/SKILL.md"})
+		skipped = append(skipped, fmt.Sprintf("the skill /w/app/.agents/skills/other-%d is left out: %s", i, strings.Repeat("w", 100)))
+	}
+	for name, answer := range nestedAnswers {
+		if answer == nil {
+			continue
+		}
+		got, used, bound := answer(t, []handedCheckout{h}, skipped)
+		if !strings.Contains(got, "\n- app:s0: ") || !strings.Contains(got, "/other-0 is left out") || used > bound {
+			t.Errorf("%s: %d of a bound of %d, the first skill named %v, the first line %v", name, used, bound,
+				strings.Contains(got, "\n- app:s0: "), strings.Contains(got, "/other-0 is left out"))
+		}
+	}
+}
+
 // SKILLS AN ANSWER CANNOT NAME BESIDE THE REST WAIT FOR ONE THAT CAN: of two clones whose
 // lists fit an answer one at a time, one firing names the one whole and the next the
 // other, all of them copied in the end; a list longer than any answer is cut, saying so,
