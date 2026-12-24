@@ -14,9 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 1000057 1000145 1000334'
-          - 'seeds 1000000-1000200'
+          - 'cases'
+          - 'suite ./internal/statelog'
+          - 'suite ./internal/engine -run Reanchor|Rebuilt|Restor|Evict|Gate|Generation|Peer'
+          - 'seeds 1000000-1000200 1000393'
           - 'seeds 1000200-1000400'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000250'
+          - 'brk a-lost-eviction-of-it-not-said 1000000-1000250'
+          - 'brkone rows-asked-of-a-node-with-none ^TestNone'
+          - 'suite ./internal/docsgate ./internal/commentgate'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 1128a2d65946bdd3af7cdcb1e9219a61dd5f3607
+          ref: 3cf5c200a6195e95549ca9e563aabed258d4c8fe
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
