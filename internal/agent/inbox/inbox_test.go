@@ -283,8 +283,8 @@ func TestAnOpenQuestionOffersTheDeliveryOnTheOrdinaryPath(t *testing.T) {
 // never-stopped consumer would fetch the copy at once, looping every message
 // for the length of the run. What reaches here raced the coordinator's sandbox
 // hold or found it refused: the hold is named so the dispatcher asks again, the
-// delivery is deferred to keep its place at the head, and the deferral is noted
-// so the next renew lifts the quiesce, leaving the hold as the one stop.
+// delivery is deferred to keep its place at the head, and the next renew lifts
+// the quiesce, leaving the hold as the one stop.
 //
 // AND NOTHING IS OFFERED, even with another of the seat's runs waiting for a
 // person: the answer is offered first when the run stops holding the seat.

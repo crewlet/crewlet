@@ -746,7 +746,10 @@ func (n *Node) OnAdmission(ctx context.Context, s placement.Seat, admitted bool)
 	if inbox == "" {
 		return nil
 	}
-	changed, err := false, error(nil)
+	var (
+		changed bool
+		err     error
+	)
 	if admitted {
 		changed, err = n.cfg.Queue.Unquiesce(ctx, inbox, group)
 	} else {

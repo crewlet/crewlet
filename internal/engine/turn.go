@@ -1066,7 +1066,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// See providerpark.go. Below [turn.Abandon] for the reason the
 			// budget's branch is.
 			if limit, limited := llmchain.Limited(err); limited && d.Provider != nil {
-				result, parked := d.parkOn(ctx, handle, "provider park", func(ctx context.Context) (string, bool, error) {
+				result, parked := d.parkOn(ctx, "provider park", func(ctx context.Context) (string, bool, error) {
 					return d.Provider(ctx, handle, limit)
 				})
 				if parked {
@@ -1079,7 +1079,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// redelivery can bring about.
 			var empty *phase.EmptyFleetError
 			if errors.As(err, &empty) && d.FleetEmpty != nil {
-				result, held := d.parkOn(ctx, handle, "empty fleet hold", func(ctx context.Context) (string, bool, error) {
+				result, held := d.parkOn(ctx, "empty fleet hold", func(ctx context.Context) (string, bool, error) {
 					return d.FleetEmpty(ctx, handle, empty.Fleet)
 				})
 				if held {
@@ -1092,7 +1092,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// its seat is paused until its settings change or a person
 			// resumes it, rather than spending its deliveries on the refusal.
 			if d.Failure != nil {
-				result, held := d.parkOn(ctx, handle, "failure pause", func(ctx context.Context) (string, bool, error) {
+				result, held := d.parkOn(ctx, "failure pause", func(ctx context.Context) (string, bool, error) {
 					return d.Failure(ctx, handle, err)
 				})
 				if held {
@@ -1134,8 +1134,8 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 // refusal the delivery's turn met, nil before any ran, and delivery the events
 // that turn was dispatched for, nil with it ([Dispatcher.Budget]).
 //
-// A PARK IS A DEFERRAL, and noted as one, so the seat host resumes the
-// attachment the deferral quiesces on its next renew — the park's own hold is
+// A PARK IS A DEFERRAL, so the seat host resumes the attachment the deferral
+// quiesces on its next renew — the park's own hold is
 // what keeps the resumed attachment from being handed anything until the
 // window turns over. See budgetpark.go for why the two stops have two owners.
 func (d *Dispatcher) parkOnBudget(ctx context.Context, handle string, delivery []*events.Event,
@@ -1144,7 +1144,7 @@ func (d *Dispatcher) parkOnBudget(ctx context.Context, handle string, delivery [
 	if d.Budget == nil {
 		return queue.Result{}, false
 	}
-	return d.parkOn(ctx, handle, "budget park", func(ctx context.Context) (string, bool, error) {
+	return d.parkOn(ctx, "budget park", func(ctx context.Context) (string, bool, error) {
 		return d.Budget(ctx, handle, delivery, refused)
 	})
 }
@@ -1152,7 +1152,7 @@ func (d *Dispatcher) parkOnBudget(ctx context.Context, handle string, delivery [
 // parkOn runs one park stage, reporting the disposition when it parked the
 // seat or could not take the park it decided on. what names the park in a
 // deferral that could not take it.
-func (d *Dispatcher) parkOn(ctx context.Context, handle, what string,
+func (d *Dispatcher) parkOn(ctx context.Context, what string,
 	stage func(context.Context) (string, bool, error)) (queue.Result, bool) {
 
 	reason, parked, err := stage(ctx)
