@@ -822,7 +822,7 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 		}
 	}
 	sealing, leaving := c.sealing()
-	var owed int64 // what the boxes hold whose kill was refused, which the host's sweep deletes
+	owed := owedBytes(ctx, keeper, records)
 	total = parked
 	for _, r := range records {
 		if r.Gone == "" && !sealing[r.Box] {
@@ -843,7 +843,8 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 			break
 		}
 		// ONE KILL REFUSED TAKES NO OTHER BOX WITH IT: a runtime that is away
-		// would else cost every conversation of the node its box in one pass.
+		// would else cost every conversation of the node its box, one pass after
+		// another where the disk is what is short ([owedBytes]).
 		left, gone := c.evictKept(ctx, m, keeper, r)
 		if left && !gone {
 			owed += r.Bytes
@@ -856,6 +857,34 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 		}
 	}
 	return total+need <= budget
+}
+
+// owedBytes is what the boxes of records marked gone still hold on keeper's disk
+// and the host's sweep has yet to delete, a kill of theirs refused. LISTED BY THE
+// RUN THEY WERE MADE FOR, as the sweep lists them: a box that only left files
+// ([ErrBoxFilesLeft]) lost that record, and its bytes may never leave. One whose
+// kept record went for want of space ([closeKept]) is not counted.
+func owedBytes(ctx context.Context, keeper diskKeeper, records []KeptBox) int64 {
+	marked := map[string]int64{}
+	for _, r := range records {
+		if r.Gone != "" && r.Bytes > 0 {
+			marked[r.Box] = r.Bytes
+		}
+	}
+	lister, ok := keeper.(runBoxLister)
+	if len(marked) == 0 || !ok {
+		return 0
+	}
+	boxes, err := lister.RunBoxes(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_host_boxes_unlisted", "error", err.Error(),
+			"detail", "a box still to be deleted may not be counted as leaving the disk, so another may be evicted")
+	}
+	var owed int64
+	for _, box := range boxes {
+		owed += marked[box.SandboxID]
+	}
+	return owed
 }
 
 // parkedBytes is what the boxes of this node's runs at rest hold on its box disk
@@ -1001,7 +1030,7 @@ func closeKept(ctx context.Context, store KeptBoxes, r KeptBox, reason executork
 	if reason == "" {
 		return store.Forget(ctx, r)
 	}
-	r.Gone, r.Bytes, r.Handed = reason, 0, ""
+	r.Gone, r.Handed = reason, "" // ITS BYTES STAY, for as long as its box does ([owedBytes])
 	err := store.Keep(ctx, r)
 	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
 		return store.Forget(ctx, r)

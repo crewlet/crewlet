@@ -879,6 +879,59 @@ func TestARefusedEvictionEvictsNoOtherBox(t *testing.T) {
 	}
 }
 
+// A RUNTIME AWAY FOR PASS AFTER PASS COSTS ONE BOX, NOT ONE A PASS: what the sweep has yet to
+// delete counts as leaving the disk, and once the runtime answers it goes alone. A box that
+// only left files makes no room, so it counts for none.
+//
+// Mutations: count only what this pass was refused; count every box marked gone.
+func TestABoxOwedToTheSweepCountsAsLeavingTheDisk(t *testing.T) {
+	t.Parallel()
+	for name, listed := range map[string]bool{"its kill refused": true, "only its files left": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, provider, store, _, m := keepingNode(t, 3<<30)
+				at := time.Date(2026, 8, 23, 9, 0, 0, 0, time.UTC)
+				for i, id := range []string{"box-1", "box-2"} {
+					if _, err := provider.Create(t.Context(), Spec{}); err != nil {
+						t.Fatalf("Create: %v", err)
+					}
+					_ = store.Keep(t.Context(), KeptBox{Box: id, Turn: "left-" + id, Bytes: 1 << 30,
+						KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at), Placement: Direct})
+				}
+				if listed {
+					provider.hosts("box-1", "left-box-1")
+				}
+				provider.hosts("box-2", "left-box-2")
+				provider.free, provider.KillErr = keptFreeFloor-1<<30, errRefusedCall
+				room := func() { rig.coordinator.roomFor(t.Context(), m, rig.coordinator.diskKeeperOf(Direct), 0) }
+				for range 3 {
+					room()
+				}
+				if first, _ := store.record("box-1"); first.Gone != executorkeep.BoxEvicted {
+					t.Fatalf("the premise: the longest idle box is recorded as %+v, want it evicted", first)
+				}
+				if second, _ := store.record("box-2"); second.waiting() != listed {
+					t.Fatalf("after three passes the other box is recorded as %+v, want it waiting: %v", second, listed)
+				}
+				if !listed {
+					return
+				}
+				provider.KillErr = nil
+				sweepAfterRestart(t, rig, m)
+				provider.free += 1 << 30
+				room()
+				if killed := provider.KilledIDs(); killed[len(killed)-1] != "box-1" {
+					t.Errorf("the boxes killed are %v, want the owed one last", killed)
+				}
+				if second, _ := store.record("box-2"); !second.waiting() {
+					t.Errorf("with room enough the other box is recorded as %+v, want it waiting", second)
+				}
+			})
+		})
+	}
+}
+
 // A LAUNCH WITH NO LEAD FOR THE BOX KEPT HERE TAKES IT NOT: its caller read no
 // box kept on this node (the read failed), so it wrote no in-place lead; the
 // launch starts in a new box, handed the lead for any box, and leaves the
