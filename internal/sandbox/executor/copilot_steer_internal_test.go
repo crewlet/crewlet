@@ -758,6 +758,31 @@ func TestARestartedCopilotExtensionKeepsItsRunsCap(t *testing.T) {
 	second.expect("abort")
 }
 
+// EXTENSIONS_RELOAD IS REFUSED ONCE THE MAIN AGENT HAS RESTED, when Copilot
+// never returns from it, and never before.
+//
+// Mutation: refuse it from the start, or never.
+func TestACopilotReloadIsRefusedOnlyOnceItsAgentHasRested(t *testing.T) {
+	p := startCopilotProbe(t, copilotExtensionSettings{Cap: 9})
+	p.expect("joined")
+	p.expectArmed()
+	reload := func() any {
+		p.hook("onPreToolUse", map[string]any{"toolName": "extensions_reload"})
+		return p.expect("hooked").Output["permissionDecision"]
+	}
+	if got := reload(); got != nil {
+		t.Errorf("a reload in the first turn is answered %v, want it let be", got)
+	}
+	p.event("assistant.idle", "sub-1", nil)
+	if got := reload(); got != nil {
+		t.Errorf("a reload as a sub-agent rests is answered %v, want it let be", got)
+	}
+	p.event("assistant.idle", "", nil)
+	if got := reload(); got != "deny" {
+		t.Errorf("a reload once the main agent has rested is answered %v, want deny", got)
+	}
+}
+
 // A RESTARTED EXTENSION NEVER SENDS A NOTE ITS RUN SENT: the cursor and every
 // inbox id sent are in the run's state, the id kept before its send, so a
 // note sent before the restart is passed over whether its send had gone (the

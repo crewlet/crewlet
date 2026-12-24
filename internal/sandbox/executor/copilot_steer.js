@@ -83,6 +83,10 @@
 // below), so one writer at a time. FAILING CLOSED: a note whose id cannot be
 // kept is not sent, and a capped run whose count cannot be kept, or whose file
 // cannot be read, is stopped (unkeptMessage); no restart counts from nothing.
+// ONLY BEFORE THE MAIN AGENT FIRST RESTS: called in a later turn,
+// extensions_reload never returns and the run hangs, whatever extension is
+// loaded, one that does nothing too (measured on 1.0.129 and 1.0.130-6), so it
+// is refused from then on (onPreToolUse).
 //
 // A CHECKOUT CLONED DURING THE RUN. After each of the main agent's tool calls
 // (a subagent's input carries an agentId) the note helper hands each checkout
@@ -188,6 +192,13 @@ const nestedMaxBuffer = 1 << 20
 // failed, so what it claimed is not listed.
 const nestedFailedMessage =
   "crewlet: the note helper handing a checkout cloned during the run failed, so its skills are not listed: "
+
+// reloadTool is Copilot's tool that restarts its extensions, and reloadMessage
+// the reason a call of it is refused with once the main agent has rested.
+const reloadTool = "extensions_reload"
+const reloadMessage =
+  "crewlet: extensions_reload is refused from here on: once the main agent has rested, this Copilot never returns " +
+  "from it, and the run would hang. Extensions are loaded again as the next run starts"
 
 // blockedWarning is the warningType of Copilot's refusal of a launch, or of a
 // request, past its static budget (measured on 1.0.129).
@@ -559,6 +570,7 @@ async function arm({
 
   // JOINED LAST, every function it can call defined: the hook may fire as
   // soon as the session is joined.
+  let rested = false // the main agent has been idle
   const session = await joinSession({
     hooks: {
       onSessionStart: async (input) => {
@@ -582,6 +594,9 @@ async function arm({
         if (await holdsNothing()) return { decision: "block", reason: unheldMessage }
       },
       onPreToolUse: async (input) => {
+        if (rested && input?.toolName === reloadTool) {
+          return { permissionDecision: "deny", permissionDecisionReason: reloadMessage }
+        }
         if (mainAgent(input) !== false && stopped) {
           quietly(capNow())
           return { permissionDecision: "deny", permissionDecisionReason: spentMessage }
@@ -635,6 +650,7 @@ async function arm({
         open()
         return
       case "assistant.idle":
+        rested = true
         close()
         return
     }
