@@ -1287,7 +1287,8 @@ func TestAGenerationNobodyStandsInKeepsNobodyOut(t *testing.T) {
 // A NODE THAT GOES ON ALONE OVER A LOG THAT LOST ITS BEGINNING counts there, though an eviction
 // of it by a node left behind is still on it, or its own rows hold one: nobody is left to take
 // it back. It keeps every other eviction its rows brought, where the record of the peer that
-// had carried them is gone.
+// had carried them is gone. One written after its record counts, and whoever adopts its rows
+// answers as whoever reads the log.
 //
 // Mutations: let the rows apply the eviction; carry nothing onto a log that lost its beginning;
 // carry this node's own.
@@ -1329,13 +1330,64 @@ func TestANodeAloneOnATrimmedLogCountsItself(t *testing.T) {
 			}
 			d.goesOn(tc.force)
 			d.takes("z3", false)
-			d.reads("c")
 			a.sync()
+			for _, n := range []*fleetNode{a, b, d} {
+				n.reads("c") // off the log, but for d
+			}
 			a.adoptsFrom("d")
 			b.adoptsFrom("d")
 			a.takes("z4", false)
 			d.sync()
 			b.sync()
+			for _, n := range []*fleetNode{a, b, d} {
+				n.reads("c")
+			}
+			w.agrees()
+			a.takes("d", false)
+			for _, n := range []*fleetNode{a, b, d} {
+				n.sync()
+				n.reads("c", "d")
+			}
+			d.refusedGate("z5", statelog.ReasonEvicted)
+			w.agrees()
+		})
+	}
+}
+
+// A LOG DELETED AGAIN BEFORE THE NODE THAT RE-ANCHORED IT APPLIED ITS OWN RECORD loses no
+// eviction: the rows hold what that record carries as soon as the reanchor stands, and whoever
+// asks in that moment is answered as before it.
+//
+// Mutations: leave the rows empty until the record is applied; hold the evictions from below it.
+func TestALogDeletedAgainKeepsTheEvictionsItsNodeHadYetToApply(t *testing.T) {
+	t.Parallel()
+	for name, applied := range map[string]bool{"applied": true, "not yet": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			a.takes("c", false)
+			a.sync()
+			w.deleted()
+			a.reads("c")
+			if err := a.reanchors(false); err != nil {
+				w.fails("a can't re-anchor: %v", err)
+			}
+			a.reads("c")
+			if rows := a.rows(); !applied && !rows["c"] {
+				w.fails("a's rows hold %v before it applies its record, want c evicted", rows)
+			}
+			if applied {
+				a.sync()
+			}
+			b.adoptsFrom("a")
+			b.reads("c")
+			w.deleted()
+			a.reads("c")
+			a.goesOn(false)
+			a.reads("c")
+			c.adoptsFrom("a")
+			c.refusedGate("z1", statelog.ReasonEvicted)
+			b.adoptsFrom("a")
 			w.agrees()
 		})
 	}

@@ -1385,19 +1385,22 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	}
 
 	// THE ONE CHECKPOINT, and with it who is evicted. A log built again is read from its
-	// beginning, so the deleted one's go, and the generation record brings them back. Where
-	// that beginning is gone these rows hold this node back as of its record, as that says
-	// ([DecidedGates.Back]), or they would apply an eviction of it from below. A restored log is followed from that record on, so the rows take what
-	// it says of every gate below. Any other's are what the rows went on from.
+	// beginning, so of the deleted one's only those this record carries stay, each from the
+	// record on: a log deleted again before the applier comes to it would lose them. Where
+	// that beginning is gone these rows also hold this node back as of its record, as that
+	// says ([DecidedGates.Back]), or they would apply an eviction of it from below. A
+	// restored log is followed from that record on, so the rows take what it says of every
+	// gate below. Any other's are what the rows went on from.
 	if err := d.DB.Tx(post, func(tx *sql.Tx) error {
 		if probe, gated := d.Domain.(EvictionProbe); gated && keeps &&
 			(plan.Case == ReanchorRecreated || plan.Case == ReanchorRestored) {
 			set := evicted
 			if plan.Case == ReanchorRecreated {
-				set = nil
+				own := uint64(Position{Stream: spec.Name, Generation: gen, Seq: opened}.Packed())
+				set = slices.DeleteFunc(set, func(row EvictionRow) bool { return row.From != own })
 				if says.Back {
-					own := uint64(Position{Stream: spec.Name, Generation: gen, Seq: opened}.Packed())
-					set = []EvictionRow{{NodeID: d.NodeID, At: opener.StoredAt, From: own - 1, Readmitted: own, Back: true}}
+					set = append(set, EvictionRow{NodeID: d.NodeID, At: opener.StoredAt, From: own - 1,
+						Readmitted: own, Back: true})
 				}
 			}
 			if err := probe.SetEvictions(post, tx, spec.Name, set); err != nil {

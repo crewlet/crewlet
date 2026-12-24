@@ -41,10 +41,10 @@ type EvictionProbe interface {
 	Generations() GenerationEncoder
 
 	// SetEvictions leaves the rows holding exactly evicted on stream, in the
-	// transaction that re-anchors them: none on a log built again, since they
-	// come back from that log, whose generation record carries them, but that
-	// where it lost its beginning the one that re-anchors it is back there; and
-	// on a restored one what that record says and the log since ([Reanchor]).
+	// transaction that re-anchors them: on a log built again those its
+	// generation record carries, from that record on, and where it lost its
+	// beginning that the one that re-anchors it is back there; on a restored
+	// one what that record says and the log since ([Reanchor]).
 	SetEvictions(ctx context.Context, tx *sql.Tx, stream string, evicted []EvictionRow) error
 }
 
