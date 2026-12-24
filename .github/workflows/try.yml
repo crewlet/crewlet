@@ -14,10 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suiteof 5825931414d5fb271be04be1b6839c65c567ee63 ./internal/engine -run Meet -count=15'
-          - 'suiteof 5825931414d5fb271be04be1b6839c65c567ee63 ./internal/engine -run Meet -count=15'
-          - 'suiteof 3bcff21657c223dd4e873fe3a37e9657268c4d04 ./internal/engine -run Meet -count=15'
-          - 'suiteof 3bcff21657c223dd4e873fe3a37e9657268c4d04 ./internal/engine -run Meet -count=15'
+          - 'step be1955f44991eee372755e7f97b1d7695cd54a52'
+          - 'suite ./internal/engine -run Reanchor|Rebuilt|Restor|Evict|Gate|Generation|Peer|Retention|Report|Alarm'
+          - 'suite ./internal/docsgate ./internal/commentgate ./internal/words ./internal/api ./cmd/crewlet'
+          - 'suiteof be1955f44991eee372755e7f97b1d7695cd54a52 ./internal/statelog -run Report|Stream|Reanchor'
+          - 'cases'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 8c5bd301cd3697009a3fad0320afa3a41391b805
+          ref: f39db1c1b33488268e323fe806b5111bb3ea7b42
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
