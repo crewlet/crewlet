@@ -1139,7 +1139,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		CodeWorkingFor: req.CodeWorkingFor,
 		CreatedAt:      now(),
 	}
-	// A RELAUNCH'S ROW STAYS THE CLAIM IT IS until its box is made: what the
+	// A RELAUNCH'S ROW STAYS THE CLAIM IT IS until its job starts: what the
 	// claim holds is given back where it gets none ([launchOpening]).
 	opening := &launchOpening{c: c, m: m, req: req, row: row, from: from, fence: fence}
 	opened, err := opening.begin(ctx)
@@ -1168,7 +1168,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// [LaunchRequest.Fence]. Refused, the launch is over before any box
 	// exists, and the error is the fence's own, so the turn reads it as the
 	// stop or the move it is.
-	if err = req.fenced(); err != nil {
+	if err = c.fencedOff(req); err != nil {
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
@@ -1506,27 +1506,16 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxRoom: admission.Holds()}
 	ref.Since = took.since
-	if opened, err = opening.attach(ctx, opened, ref); err != nil {
+	if err = opening.preparing(ctx); err != nil {
 		opening.fail(ctx, err)
-		return LaunchResult{}, fmt.Errorf("sandbox: attaching the box: %w", err)
+		return LaunchResult{}, fmt.Errorf("sandbox: preparing the box: %w", err)
 	}
-	// THE BOX HOLDS THE ROOM FROM HERE, as its row now says.
-	admission.Bind(box.ID(), opened.LaunchID)
-	// A BOX RESTORED FROM ITS SEALED ARCHIVE is the row's now, so its archive
-	// goes: a relaunch before here restores it again (boxrestore.go).
-	if took.sealed != nil {
-		c.releaseSealed(ctx, *took.sealed, executorkeep.BoxReleaseRestored)
-	}
-	// THE PREVIOUS JOB'S BOX ON ANOTHER NODE'S HOST is named by nothing from
-	// here, which is the moment its host may reclaim it: told now rather
-	// than found at its next pass ([Coordinator.acquire]).
-	if prior := opened.Prior; prior.SandboxID != "" && !prior.ReachableFrom(c.node) {
-		c.tellHost(ctx, PendingRun{TurnID: req.Turn.TurnID, LaunchID: opened.LaunchID})
-	}
+	startCtx, prepared := opening.whilePreparing(ctx)
+	defer prepared()
 	memoryRoom := memorySpool{c: c}
 	loginFiles, logins := loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules)
-	opening.started = true
-	handle, err := runner.Start(ctx, box, RunRequest{
+	handle, err := runner.Start(startCtx, box, RunRequest{
+		Begin:        func(ctx context.Context) error { return opening.begins(ctx, &opened, ref, admission) },
 		System:       buildSystem(req, Workspace(box.Home()), browserOut),
 		Brief:        memory.noted(continued.brief),
 		FreshBrief:   memory.noted(continued.fresh),
@@ -1591,6 +1580,24 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			Seat: req.Turn.AgentHandle, WorkItem: req.Turn.WorkItem}),
 	})
 	memoryRoom.release()
+	if opening.begun {
+		// A BOX RESTORED FROM ITS SEALED ARCHIVE is the row's now, so its archive
+		// goes: a relaunch before that restores it again (boxrestore.go).
+		if took.sealed != nil {
+			c.releaseSealed(ctx, *took.sealed, executorkeep.BoxReleaseRestored)
+		}
+		// THE PREVIOUS JOB'S BOX ON ANOTHER NODE'S HOST is named by nothing any
+		// more, so its host may reclaim it: told now rather than found at its next
+		// pass ([Coordinator.acquire]).
+		if prior := opened.Prior; prior.SandboxID != "" && !prior.ReachableFrom(c.node) {
+			c.tellHost(ctx, PendingRun{TurnID: req.Turn.TurnID, LaunchID: opened.LaunchID})
+		}
+	} else if err == nil {
+		err = errNeverBegun
+	} else if why := context.Cause(startCtx); why != nil && !errors.Is(err, why) {
+		// CUT SHORT BY THE LAUNCH'S OWN END, which is what the turn is told.
+		err = fmt.Errorf("%w: %w", why, err)
+	}
 	if err != nil {
 		opening.fail(ctx, err)
 		return LaunchResult{}, fmt.Errorf("sandbox: starting the harness: %w", err)
@@ -1953,6 +1960,21 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 	return true
 }
 
+// fencedOff is what the launch's fence refuses it with, nil while it may go on. A
+// seat this node's lease is gone from is [ErrSeatNotHeld] too, as the store would
+// refuse the write: by it a resumed relaunch's delivery is handed to the seat's
+// holder ([Coordinator.lost]), which the fence's own error says to nobody here.
+func (c *Coordinator) fencedOff(req LaunchRequest) error {
+	err := req.fenced()
+	if err == nil || errors.Is(err, ErrSeatNotHeld) {
+		return err
+	}
+	if _, held := c.leaseOf(req.Turn.AgentHandle); !held {
+		return fmt.Errorf("%w: %w", err, ErrSeatNotHeld)
+	}
+	return err
+}
+
 // launchOver is why a launch that has waited goes no further, nil where it
 // does: a stop decided on its run meanwhile, its turn's own fence, or its
 // caller's end, LAST, since a stop may end the caller too and is told as the
@@ -1964,13 +1986,13 @@ func (c *Coordinator) launchOver(ctx context.Context, req LaunchRequest) error {
 	_, stopped := c.launchStops[req.Turn.TurnID]
 	c.mu.Unlock()
 	if stopped {
-		return fmt.Errorf("sandbox: a person stopped the run before its box was made: %w", ErrRunEnding)
+		return fmt.Errorf("sandbox: a person stopped the run before its job started: %w", ErrRunEnding)
 	}
-	if err := req.fenced(); err != nil {
+	if err := c.fencedOff(req); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("sandbox: the launch ended before its box was made: %w", err)
+		return fmt.Errorf("sandbox: the launch ended before its job started: %w", err)
 	}
 	return nil
 }

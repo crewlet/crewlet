@@ -62,7 +62,7 @@ func TestARelaunchAbandonedUnderItsFrameLeavesTheTurnsEndToIt(t *testing.T) {
 		rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &session.Archive})
 		var kept, owed bool
 		rig.resumer.during = func(ctx context.Context, r PendingRun) {
-			rig.runner.StartErr = errors.New("the harness would not start")
+			rig.runner.ProcessErr = errors.New("the harness would not start")
 			if _, err := rig.coordinator.Launch(ctx, rig.manager, launchReq(r.TurnID)); err == nil {
 				t.Error("the relaunch started though its harness would not")
 			}

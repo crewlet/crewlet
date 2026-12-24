@@ -79,9 +79,9 @@ func (s *crossingWrites) writes(write string) []handed {
 }
 
 func (s *crossingWrites) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry, steps *RoundSteps) (bool, error) {
+	begun ResumeBegun) (bool, error) {
 	s.note(ctx, "MarkResumeBegun")
-	return s.PendingStore.MarkResumeBegun(ctx, turnID, launch, fence, carry, steps)
+	return s.PendingStore.MarkResumeBegun(ctx, turnID, launch, fence, begun)
 }
 
 func (s *crossingWrites) StampCapture(ctx context.Context, turnID string, capture SessionCapture) (bool, error) {

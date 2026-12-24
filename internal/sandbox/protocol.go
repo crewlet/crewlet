@@ -1667,6 +1667,14 @@ type RunRequest struct {
 	// endpoint, and a resumed turn's next launch is handed its own.
 	Steer SteerWiring
 
+	// Begin opens the job on its run's row, and refuses it where it cannot. A
+	// runner calls it ONCE, with everything the job needs in the box, RIGHT BEFORE
+	// it starts the job's process, and starts none where it fails: until it is
+	// called the run is still what it was, and from then on the job may have run.
+	// The launch refuses a job whose runner started it without ([Coordinator.Launch]).
+	// Nil for a run no row records.
+	Begin func(ctx context.Context) error
+
 	// Hold is where the run's box asks what to do once its main agent rests
 	// with work of its own still running ([HoldAsker]): the URL of the job's
 	// hold route, which holds the run's token, so a runner writes it to a file

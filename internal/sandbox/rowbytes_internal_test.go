@@ -958,10 +958,12 @@ func worstRow(t *testing.T) PendingRun {
 		FellBackRefusal: executorkeep.Loss(plain(executorkeep.WordMaxBytes)), BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
+		Spent: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt, CacheReadTokens: math.MaxInt,
+			CacheWriteTokens: math.MaxInt, Turns: math.MaxInt, Gap: types.SpendUnknown},
 		// Seen over beside the failures, one of which marks it ([Release.SeenOver]).
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(), SeenOver: true,
 		ResumeFailures: math.MaxInt, ResumeFailingSince: worstAt, ResumeFailingOn: worstWindow(),
-		Collected: true, CollectedAt: worstAt,
+		Collected: true, CollectedAt: worstAt, TookAnswer: true,
 		// THE WIDEST WINDOW A RELEASE COUNTS ONTO THE RECORD, a day's: a
 		// release writes none that is no window (BudgetWindow.Valid), and of
 		// the three periods a day spells the widest pair, written as itself.
@@ -1183,7 +1185,7 @@ func worstRow(t *testing.T) PendingRun {
 			Collector: &PassCollector{ID: plain(maxIncarnationBytes), Owner: plain(maxIncarnationBytes),
 				Epoch: math.MaxInt64},
 			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,
-				CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, Turns: math.MaxInt},
+				CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, Turns: math.MaxInt, Gap: types.SpendUnknown},
 			Verdict: &AnswerVerdict{Success: true, Error: markup(AnswerErrorMax), ErrorKind: plain(32),
 				Report: plain(64)}},
 		// The widest labels each period spells, and the most tokens either counter holds.
@@ -1197,7 +1199,7 @@ func worstRow(t *testing.T) PendingRun {
 		// THE ROOM ITS BOX HOLDS on its node, and when its launch began waiting
 		// for it.
 		BoxRoom: BoxRoom{Memory: math.MaxInt64, CPU: math.MaxInt64}, RoomWaitSince: worstAt,
-		Relaunch: &RunRelaunch{Launch: uuid.NewString(), Continues: true},
+		Relaunch: &RunRelaunch{Launch: uuid.NewString(), Continues: true, Box: plain(128)},
 		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
 		// time counts its park from.
 		ParkedAt: worstAt, ClaimedAt: worstAt,

@@ -68,7 +68,8 @@ func relaunchReq() LaunchRequest {
 //
 // Mutations, each red: open the job as the launch begins, and the claim is gone
 // while its box is made; open it with no box, and the row names the job before's;
-// date the box by the write that names it, and a checkout reads older than its box.
+// date a fresh box by the write that names it, and a checkout reads older than its box;
+// date the job before's again, and it never reaches [KeptBoxMaxAge].
 func TestARelaunchsRowStaysItsClaimUntilItsBoxIsMade(t *testing.T) {
 	t.Parallel()
 	for name, fresh := range map[string]bool{"in the job before's box": false, "in a fresh box": true} {
@@ -78,6 +79,7 @@ func TestARelaunchsRowStaysItsClaimUntilItsBoxIsMade(t *testing.T) {
 			claim := claimedRun(t, rig, true)
 			req := relaunchReq()
 			dated := claim.BoxSince.Shown()
+			rig.now = rig.now.Add(time.Hour)
 			if fresh {
 				req.Spec.Placement = Direct
 				dated = rig.now
@@ -183,8 +185,9 @@ func TestARelaunchThatStopsBeforeItsJobGivesTheClaimBack(t *testing.T) {
 					slices.ContainsFunc(boxes, func(b HostBox) bool { return b.SandboxID != claim.SandboxID }) {
 					t.Errorf("the host still holds %+v, %v: the launch left its own box", boxes, err)
 				}
-				if killed := rig.provider.KilledIDs(); slices.Contains(killed, claim.SandboxID) && !tc.fresh {
-					t.Errorf("the job before's box was killed though the launch was to continue in it (%v)", killed)
+				if killed := rig.provider.KilledIDs(); !tc.fresh &&
+					slices.Contains(killed, claim.SandboxID) != (name == "its opening write") {
+					t.Errorf("killed %v; want the job before's box killed only once it was prepared for the next", killed)
 				}
 				if started := rig.runner.Started(); len(started) != 0 {
 					t.Errorf("%d jobs were started by a launch that gave its claim back", len(started))
@@ -293,15 +296,21 @@ func TestAKeptBoxARelaunchGaveBackIsTheNextOnes(t *testing.T) {
 			t.Fatalf("ClaimForResume = %v, %v", won, err)
 		}
 
-		inner := c.pending
-		c.pending = &openingStore{PendingStore: inner,
-			open: func(func() (PendingRun, error)) (PendingRun, error) { return PendingRun{}, cause }}
 		req := continuingBase("t3", frozenReadOf(logbook, base))
 		req.Session = runnerWrote(t, rig, req.Base, "t3", nil)
+		req.RunEnv = func(string, EngineHost, map[string]string) (LaunchEnv, error) {
+			return LaunchEnv{GitAccess: "access"}, nil
+		}
+		provider.Box(kept.Box).WriteErr = func(p string) error {
+			if strings.HasSuffix(p, GitAccessFile) {
+				return cause
+			}
+			return nil
+		}
 		if _, err := c.Launch(t.Context(), m, req); !errors.Is(err, cause) {
 			t.Fatalf("Launch = %v, want %v", err, cause)
 		}
-		c.pending = inner
+		provider.Box(kept.Box).WriteErr = nil
 		if r, _ := store.record(kept.Box); r.TakenBy != "t3" || rig.get("t3").HasBox() {
 			t.Fatalf("the premise: a relaunch took the kept box and stopped; it is taken by %q, the claim names %q, "+
 				"counted %v", r.TakenBy, rig.get("t3").SandboxID, meter.next)
@@ -475,10 +484,9 @@ func TestABoxWhoseSignInChangedIsNotKeptForTheNextLaunch(t *testing.T) {
 				rig.provider.KillFunc = func(context.Context, string) error { return cause }
 			}
 			inner := rig.coordinator.pending
-			rig.coordinator.pending = &openingStore{PendingStore: inner,
-				open: func(func() (PendingRun, error)) (PendingRun, error) { return PendingRun{}, cause }}
-			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, relaunchReq()); !errors.Is(err, cause) {
-				t.Fatalf("Launch = %v, want %v", err, cause)
+			rig.coordinator.pending = &refusingStore{inner: inner, refuse: []string{"MarkRelaunchBox"}}
+			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, relaunchReq()); !errors.Is(err, errRefusedCall) {
+				t.Fatalf("Launch = %v, want %v", err, errRefusedCall)
 			}
 			rig.coordinator.pending = inner
 			if now := rig.get("t1"); now.Relaunch != nil || now.Answer == nil || now.HasBox() != refused {

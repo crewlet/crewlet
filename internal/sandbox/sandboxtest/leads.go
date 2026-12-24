@@ -283,18 +283,18 @@ func testAResumedTurnsCarryIsItsClaimsOwn(t *testing.T, s sandbox.PendingStore) 
 	ctx := t.Context()
 	launch := mustLaunched(t, s, run("t-carry"))
 	fence := sandbox.Fence{}
-	if ok, err := s.MarkResumeBegun(ctx, "t-carry", launch, fence, sandbox.ResumeCollects, nil); err != nil || ok {
+	if ok, err := s.MarkResumeBegun(ctx, "t-carry", launch, fence, sandbox.ResumeBegun{Carry: sandbox.ResumeCollects}); err != nil || ok {
 		t.Errorf("a carry on a running row nobody claimed = %v, %v, want nothing written", ok, err)
 	}
 	claimed := mustClaim(t, s, "t-carry")
-	if _, err := s.MarkResumeBegun(ctx, "t-carry", launch, fence, "collected", nil); err == nil {
+	if _, err := s.MarkResumeBegun(ctx, "t-carry", launch, fence, sandbox.ResumeBegun{Carry: "collected"}); err == nil {
 		t.Error("a carry that is none was taken")
 	}
-	if ok, err := s.MarkResumeBegun(ctx, "t-carry", "another-job", fence, sandbox.ResumeCollects, nil); err != nil || ok {
+	if ok, err := s.MarkResumeBegun(ctx, "t-carry", "another-job", fence, sandbox.ResumeBegun{Carry: sandbox.ResumeCollects}); err != nil || ok {
 		t.Errorf("a carry for a job the claim does not hold = %v, %v", ok, err)
 	}
 	if ok, err := s.MarkResumeBegun(ctx, "t-carry", launch, sandbox.Fence{Owner: "node-x", Epoch: 7},
-		sandbox.ResumeCollects, nil); err != nil || !ok {
+		sandbox.ResumeBegun{Carry: sandbox.ResumeCollects}); err != nil || !ok {
 		t.Fatalf("MarkResumeBegun under the claim = %v, %v", ok, err)
 	}
 	if got := mustGet(t, s, "t-carry").Launch.ResumeCarry; got != sandbox.ResumeCollects {
@@ -304,7 +304,7 @@ func testAResumedTurnsCarryIsItsClaimsOwn(t *testing.T, s sandbox.PendingStore) 
 		t.Fatalf("ClaimOwnership: %v", err)
 	}
 	if ok, err := s.MarkResumeBegun(ctx, "t-carry", launch, sandbox.Fence{Owner: "node-x", Epoch: 7},
-		sandbox.ResumeCarriesOn, nil); err != nil || ok {
+		sandbox.ResumeBegun{Carry: sandbox.ResumeCarriesOn}); err != nil || ok {
 		t.Errorf("a carry under a lease the row's newer one outranks = %v, %v", ok, err)
 	}
 	claimed.Owner, claimed.OwnerEpoch = "node-y", 9
@@ -314,14 +314,14 @@ func testAResumedTurnsCarryIsItsClaimsOwn(t *testing.T, s sandbox.PendingStore) 
 	}
 	mustClaim(t, s, "t-carry")
 	if ok, err := s.MarkResumeBegun(ctx, "t-carry", launch, sandbox.Fence{Owner: "node-y", Epoch: 9},
-		sandbox.ResumeCarriesOn, nil); err != nil || !ok {
+		sandbox.ResumeBegun{Carry: sandbox.ResumeCarriesOn}); err != nil || !ok {
 		t.Fatalf("MarkResumeBegun under the next claim = %v, %v", ok, err)
 	}
 	mustBeginLaunch(t, s, run("t-carry"))
 	if got := mustGet(t, s, "t-carry").Launch.ResumeCarry; got != "" {
 		t.Errorf("the next job's record says %q, want nothing said", got)
 	}
-	if ok, err := s.MarkResumeBegun(ctx, "t-none", "job-1", fence, sandbox.ResumeCollects, nil); err != nil || ok {
+	if ok, err := s.MarkResumeBegun(ctx, "t-none", "job-1", fence, sandbox.ResumeBegun{Carry: sandbox.ResumeCollects}); err != nil || ok {
 		t.Errorf("a carry for a run with no record = %v, %v", ok, err)
 	}
 }
