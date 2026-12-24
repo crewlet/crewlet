@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -186,6 +189,53 @@ func TestAWeekOfManyFiresIsCountedWhole(t *testing.T) {
 	if most != firesPage {
 		t.Errorf("the tracker was asked about %d turns at once, want a page's %d", most, firesPage)
 	}
+}
+
+// endlessFires is a week with always one page more, each as long in coming as
+// arrives takes.
+type endlessFires struct {
+	UsageReads
+	arrives func(context.Context) error
+}
+
+func (e endlessFires) ScheduleRuns(ctx context.Context, _ usage.ScheduleRunsQuery) ([]usage.ScheduleRun, bool, error) {
+	if err := e.arrives(ctx); err != nil {
+		return nil, false, err
+	}
+	return []usage.ScheduleRun{{ScopeType: "unit", ScopeID: "night", Name: "poll", TurnID: "t", Outcome: "fired",
+		FiredAt: fleettime.StoredStarted(time.Now().Add(-24 * time.Hour))}}, true, nil
+}
+
+// A WEEK TOO LONG TO COUNT IS UNREAD, AND COSTS ONLY ITSELF: no share of the part
+// that was counted, and the sources read after it still have their time. Mutation:
+// answer what was counted so far, and a schedule is judged on half a week; or bound
+// it by the reading's own deadline, and every source after it is unread too.
+func TestAWeekTooLongToCountCostsOnlyItself(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		reading, cancel := context.WithTimeout(t.Context(), duty.ObserveFor)
+		defer cancel()
+		tenSeconds := func(ctx context.Context) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(10 * time.Second):
+				return nil
+			}
+		}
+		s := Sources{FleetTime: fleettime.New(nil, nil), Usage: endlessFires{arrives: tenSeconds},
+			Work: manyMoves{most: new(int)}}
+		began := time.Now()
+		got, err := s.scheduleFires(reading, began)
+		if err == nil || got != nil {
+			t.Errorf("fires = %+v, %v, want none and the reason", got, err)
+		} else if !strings.Contains(err.Error(), "within 90 seconds") {
+			t.Errorf("the reason is %q, want the time it had", err)
+		}
+		if took := time.Since(began); took != firesFor || reading.Err() != nil {
+			t.Errorf("it took %v and left the reading %v, want %v and time for the rest", took, reading.Err(), firesFor)
+		}
+	})
 }
 
 // manyMoves is a tracker that keeps the most turns it was asked about at once.

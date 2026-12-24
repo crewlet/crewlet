@@ -26,6 +26,13 @@ import (
 // longer, 2,000 saves no more, and none holds more than 8 MiB.
 const firesPage = 1000
 
+// firesFor bounds the read of the week's fires, whose length is the company's to
+// set: past it the source is unread, and the ones read after it still have their
+// time. Ninety seconds, of the five minutes a reading has (duty.ObserveFor) and the
+// half of it the other sources take at worst: the week [firesPage] was measured over
+// takes 49 on the node that holds the data.
+const firesFor = 90 * time.Second
+
 // fireSettles is how long a fire's turn is given to finish before its fire is
 // counted: a turn still running has not moved anything yet, so counting its
 // fire as moving nothing would be false advice. Aged on the fleet's time from
@@ -56,8 +63,9 @@ type movesOf func(ctx context.Context, turns []string) (map[string]bool, error)
 // vendor's is not judged: its fires are none. Settled is judged on the run's fleet
 // reading ([advisor.FleetReading]), never on now.
 //
-// COUNTED A PAGE AT A TIME and no fire kept, so the week has no bound but its
-// length: what is held grows with the schedules, never with how often they ran.
+// COUNTED A PAGE AT A TIME and no fire kept: what is held grows with the schedules,
+// never with how often they ran. A week not counted whole within [firesFor] is an
+// error, never a share of the part that was.
 func (s Sources) scheduleFires(ctx context.Context, now time.Time) ([]advisor.ScheduleFire, error) {
 	if s.Usage == nil {
 		return nil, errors.New("queries: no usage half to read the schedules' fires from")
@@ -66,6 +74,9 @@ func (s Sources) scheduleFires(ctx context.Context, now time.Time) ([]advisor.Sc
 	if err != nil || !judged {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeoutCause(ctx, firesFor,
+		fmt.Errorf("the week's fires were not counted within %d seconds", int(firesFor/time.Second)))
+	defer cancel()
 	fleet, chart := advisor.FleetReading(s.FleetTime), s.chartHandles()
 	type schedule struct{ seat, unit, name string }
 	tallies := map[schedule]advisor.ScheduleFire{}
@@ -111,6 +122,9 @@ func (s Sources) scheduleFires(ctx context.Context, now time.Time) ([]advisor.Sc
 		return nil
 	})
 	if err != nil {
+		if ctx.Err() != nil {
+			err = fmt.Errorf("%w (%w)", context.Cause(ctx), err)
+		}
 		return nil, err
 	}
 	return slices.SortedFunc(maps.Values(tallies), func(a, b advisor.ScheduleFire) int {
