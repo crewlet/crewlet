@@ -66,6 +66,7 @@ import (
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -84,7 +85,6 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
-	"github.com/crewlet/crewlet/internal/startmode"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -859,8 +859,8 @@ type Engine struct {
 	// failed before New reached it.
 	away *awayKept
 
-	// startMode is where the mode of this node's next start is kept.
-	startMode startmode.File
+	// starts is what this start leaves for the node's next one.
+	starts nodestart.Files
 
 	// brokerTwins is the last pair of boots logged answering as each member
 	// at once ([FleetBroker.twinBoots]).
@@ -1945,7 +1945,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		id:                  nodeID,
 		orders:              newNodeOrders(),
 		nodeWire:            nodeWire,
-		startMode:           startmode.Beside(opts.Bootstrap.Store.Path),
+		starts:              nodestart.Beside(opts.Bootstrap.Store.Path),
 		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before

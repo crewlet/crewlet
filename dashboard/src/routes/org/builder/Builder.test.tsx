@@ -1278,6 +1278,11 @@ describe("the selection in the URL", () => {
       () => json({ error: "starting", detail: "recovering" }, 503),
       "Not checked: this node is starting",
     ],
+    [
+      "a node whose engine can't run",
+      () => json({ error: "engine_failed", detail: "in the log" }, 503),
+      "Not checked: this node’s engine can’t run",
+    ],
   ])("a check met by %s is labelled as what happened", async (_, fail, label) => {
     const engine = new Engine(company());
     const { checkChange } = mountBuilder({ engine });

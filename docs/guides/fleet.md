@@ -39,8 +39,8 @@ Nothing else to deploy: the KV lives on the **stream's own NATS broker**, on
 every topology, over the queue's own connection on an external cluster and over
 a second connection to the same server on an embedded one; the node's holds
 ride a lease connection of their own on both. Every one of them is watched: the
-NATS client closing any for good stops the node for its supervisor to
-restart.
+NATS client closing any for good stops the engine, to be
+[started again](../reference/cli.md#when-the-engine-fails).
 
 **One stream every node can reach.** The default embedded server binds no
 socket, so two nodes started side by side are two private brokers, sharing

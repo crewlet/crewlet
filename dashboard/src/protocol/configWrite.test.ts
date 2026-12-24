@@ -10,6 +10,7 @@ import {
   classifyConfigRefusal,
   introducedWarnings,
   isUnsealedRefusal,
+  notServingSentence,
   unsettledSentence,
   warningWords,
   type ConfigUnsettled,
@@ -341,6 +342,11 @@ describe("one reading of a /config refusal", () => {
       { kind: "draining", detail: "shutting down" },
     ],
     [503, { error: "starting", detail: "recovering" }, { kind: "starting", detail: "recovering" }],
+    [
+      503,
+      { error: "engine_failed", detail: "in the log" },
+      { kind: "engine_failed", detail: "in the log" },
+    ],
     // NOT THE ENGINE'S ANSWER: no engine code, or nothing came back.
     [502, {}, { kind: "unsettled", answered: false, status: 502, detail: "" }],
     [
@@ -382,20 +388,34 @@ describe("one reading of a /config refusal", () => {
     });
   });
 
-  // A DRAIN AND A START ARE THE TWO 5xx THAT ARE CERTAIN: each refused before
-  // the handler ran, so it stored nothing. Every other 5xx may have been
+  // THE 5xx OF A NODE THAT SERVES NO WRITE ARE THE CERTAIN ONES: each refused
+  // before the handler ran, so it stored nothing. Every other 5xx may have been
   // raised after the revision was stored, and reading it as a refusal is how
-  // a save that landed gets replayed on top of itself.
-  test("only the drain gate's and a starting node's 503 are refusals that stored nothing", () => {
-    expect(
-      classifyConfigRefusal({ status: 503, body: { error: "draining" }, fromEngine: true }).kind,
-    ).toBe("draining");
-    expect(
-      classifyConfigRefusal({ status: 503, body: { error: "starting" }, fromEngine: true }).kind,
-    ).toBe("starting");
-    expect(
-      classifyConfigRefusal({ status: 503, body: { error: "unavailable" }, fromEngine: true }).kind,
-    ).toBe("unsettled");
+  // a save that landed gets replayed on top of itself. Nor is one certain that
+  // a proxy wrote under the same code.
+  test("only a node that serves nothing refuses with a 503 that stored nothing", () => {
+    const kindOf = (error: string, fromEngine = true) =>
+      classifyConfigRefusal({ status: 503, body: { error }, fromEngine }).kind;
+    for (const code of ["draining", "starting", "engine_failed"] as const) {
+      expect(kindOf(code)).toBe(code);
+      expect(kindOf(code, false)).toBe("unsettled");
+      expect(notServingSentence({ kind: code, detail: "" })).toMatch(/stored/);
+    }
+    expect(kindOf("unavailable")).toBe("unsettled");
+  });
+
+  // THE NODE'S OWN WORDS, but for an engine that can't run: its detail says how
+  // whoever built the request reads the reason, which no session can.
+  test("a node that serves nothing says why, in a sentence", () => {
+    expect(notServingSentence({ kind: "draining", detail: "shutting down" })).toBe(
+      "This node is draining and stored nothing: shutting down",
+    );
+    expect(notServingSentence({ kind: "starting", detail: "" })).toBe(
+      "This node is still starting and stored nothing.",
+    );
+    expect(notServingSentence({ kind: "engine_failed", detail: "a token (api.auth.tokens)" })).toBe(
+      "This node’s engine can’t run, so nothing was stored. It is started again by itself.",
+    );
   });
 
   // A PROXY'S REFUSAL IS NO REFUSAL OF THE ENGINE'S, however it is spelled: a
