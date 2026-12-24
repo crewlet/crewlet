@@ -39,8 +39,8 @@ Nothing else to deploy: the KV lives on the **stream's own NATS broker**, on
 every topology, over the queue's own connection on an external cluster and over
 a second connection to the same server on an embedded one; the node's holds
 ride a lease connection of their own on both. Every one of them is watched: the
-NATS client closing any for good stops the node for its supervisor to
-restart.
+NATS client closing any for good stops the engine, to be
+[started again](../reference/cli.md#when-the-engine-fails).
 
 **One stream every node can reach.** The default embedded server binds no
 socket, so two nodes started side by side are two private brokers, sharing
@@ -668,13 +668,16 @@ either down), and a returning member is caught up by the broker. On `s3` no node
 holds an object. So between one data node and the next, wait for what the logs
 need, and on an embedded broker of several members for its copies too: two
 minutes, and until no node raises `stream_copy_short`. `/ready` doesn't show a
-short copy, so nothing else holds the rollout back (see
+short copy, so nothing holds back a rollout that goes by it (see
 [A member whose copy is short](deployment.md#a-member-whose-copy-is-short)).
+[`crewlet fleet restart`](#restarting-or-draining-a-node) checks both itself, so
+one can follow another as soon as the node before is back.
 
 ### Restarting or draining a node
 
 An admin restarts or drains any node through any other, with no account on its
-machine:
+machine: on the node's page in the dashboard (**Settings › Nodes**), or from a
+terminal:
 
 ```sh
 crewlet fleet restart node-b -wait
@@ -693,12 +696,24 @@ crewlet fleet drain node-b
 **One node goes at a time.** Either is refused while another node is restarting,
 draining, drained or stopping, whoever sent it away.
 
-**A node the broker needs doesn't go down.** A restart is refused while it would
-leave the metadata group, or a stream the node holds a copy of, without a majority
-of its copies, since another member is down or still catching up. What is kept in
-one copy or two stops without any one of them whenever it goes, so a fleet of one or
-two members is never refused for that. A drain can take as long as a turn, so the
-node asks both again once it has drained, and waits, still serving, until it may go.
+**A node the broker needs doesn't go down.** On an embedded broker of several
+members a restart is refused:
+
+- **while the metadata group, or a stream the node holds a copy of, would be left
+  without a majority** of its copies, since another member is down, is still
+  catching up or is being given its copy. What is kept in one copy or two stops
+  without any one of them whenever it goes, so a fleet of one or two members is
+  never refused for that;
+- **while another member's copy of a stream lacks messages** that the node's own
+  copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
+  The member with that copy fills it by itself, and its `stream_copy_short` alarm
+  says how far that is.
+
+A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
+counts for neither, since only a restart mends that.
+
+A drain can take as long as a turn, so the node asks all of it again once it has
+drained, and waits, still serving, until it may go.
 
 `-force` goes all the same. A stop by the machine itself (`SIGTERM`) is never held
 up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).

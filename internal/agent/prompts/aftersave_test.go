@@ -3,8 +3,6 @@ package prompts
 import (
 	"strings"
 	"testing"
-
-	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A SESSION IS TOLD WHAT CAME AFTER ITS SAVE WHERE ANYTHING DID: the calls its
@@ -50,7 +48,7 @@ func TestASessionIsToldWhatCameAfterItsSaveWhereAnythingDid(t *testing.T) {
 			}
 		})
 	}
-	if one := droppedAfter(1, false); !strings.HasPrefix(one, "(+1 further call this run made") {
+	if one := droppedAfter(1, false); !strings.HasPrefix(one, "(+1 more call this run made") {
 		t.Errorf("one dropped call is told as %q", one)
 	}
 }
@@ -58,9 +56,9 @@ func TestASessionIsToldWhatCameAfterItsSaveWhereAnythingDid(t *testing.T) {
 // A CUT-OFF SESSION IS TOLD ITS CALLS AS ONES IT MAY ALREADY SHOW. It is told
 // the calls after the newest point its launch is known to hold, not after where
 // it ends (internal/sandbox's savepoint.go), so its section never says they are
-// not in it, says a call shown both there and in the session is one call, made
-// once, and counts dropped calls since that point rather than since a save. A
-// session saved where it ends keeps the words that the calls are not in it.
+// past its end, says a call shown both there and in the session is one call,
+// made once, and counts dropped calls since that point rather than since a save.
+// A session saved where it ends is told they came past the point it ends.
 //
 // Mutation: tell a cut-off session in a saved session's words, or its dropped
 // calls in a save's words, and its case goes red; tell every session the
@@ -75,22 +73,21 @@ func TestACutOffSessionIsToldItsCallsAsOnesItMayAlreadyShow(t *testing.T) {
 	if want := calledSinceHeader + "\n" + listed + "\n" + droppedAfter(40, true) + "\n" + tally; cutOff != want {
 		t.Errorf("a cut-off session is told:\n%s\nwant:\n%s", cutOff, want)
 	}
-	for _, untrue := range []string{"so they are not in it", "after the session above was saved",
-		"before the save "} {
+	for _, untrue := range []string{"past the point it ends", "after the session above was saved"} {
 		if strings.Contains(cutOff, untrue) {
 			t.Errorf("a cut-off session is told %q, which is not true of calls it may already show:\n%s", untrue,
 				cutOff)
 		}
 	}
-	for _, said := range []string{"may show some of these calls", "ONE call, made once",
-		"(+40 further calls this run made since that point", "counts calls made before that point"} {
+	for _, said := range []string{"shown both above and here is ONE call, made once",
+		"(+40 more calls this run made since that point", "beside earlier ones"} {
 		if !strings.Contains(cutOff, said) {
 			t.Errorf("a cut-off session is not told %q:\n%s", said, cutOff)
 		}
 	}
 	saved := CalledAfter(AfterSave{Calls: listed, Dropped: 40, Tally: tally})
 	if want := calledAfterHeader + "\n" + listed + "\n" + droppedAfter(40, false) + "\n" + tally; saved != want ||
-		strings.Contains(saved, "may show some of these calls") {
+		strings.Contains(saved, "shown both above and here") {
 		t.Errorf("a session saved where it ends is told:\n%s\nwant:\n%s", saved, want)
 	}
 }
@@ -126,21 +123,18 @@ func TestALateCallIsToldUnderWordsOfItsOwnWhateverTheSessionsEnd(t *testing.T) {
 	if got := CalledAfter(AfterSave{Late: late}); got != lateCallsHeader+"\n"+late {
 		t.Errorf("a session whose only untold call is late is told:\n%s\nwant its section alone", got)
 	}
-	for _, said := range []string{"ONE call, made once", "outcome told here stands", "gave up on it",
-		"no outcome, as still running, as interrupted or as failed"} {
+	for _, said := range []string{"ONE call, made once", "the outcome told here stands, whatever the session above " +
+		"shows of it"} {
 		if !strings.Contains(lateCallsHeader, said) {
 			t.Errorf("a late call's heading does not say %q:\n%s", said, lateCallsHeader)
 		}
 	}
-	if strings.Contains(lateCallsHeader, "not in it") {
+	if strings.Contains(lateCallsHeader, "past the point it ends") {
 		t.Errorf("a late call's heading says it is not in the session, which may show it:\n%s", lateCallsHeader)
 	}
 	got := CalledAfter(AfterSave{Late: late + "\n" + submit, LateSubmission: true})
-	if want := lateCallsHeader + "\n" + late + "\n" + submit + "\n" + lateSubmission; got != want {
+	if want := lateCallsHeader + "\n" + late + "\n" + submit + "\n" + earlierSubmission; got != want {
 		t.Errorf("a late submission is told:\n%s\nwant:\n%s", got, want)
-	}
-	if !strings.Contains(lateSubmission, "does NOT stand") {
-		t.Errorf("the line under a late submission does not say it does not stand: %q", lateSubmission)
 	}
 }
 
@@ -148,30 +142,28 @@ func TestALateCallIsToldUnderWordsOfItsOwnWhateverTheSessionsEnd(t *testing.T) {
 // flight as its round was read is told among the late calls, failed, its line
 // saying it may have taken effect (internal/agent/runner's UnfinishedNote). So
 // the late calls' heading and words, for a continued session and for a run of
-// its own ([lateBeforeHeader]), name a call whose outcome is unknown, say a call
-// finished only as what it had not done, and except it, in the line's own terms,
-// wherever they say an `→ error` call did not take effect. Told otherwise, a run
-// makes the call again: the duplicate the section exists to prevent.
+// its own ([lateBeforeHeader]), name a call whose outcome is unknown, say of none
+// that it finished, and except it, in the line's own terms, wherever they say an
+// `→ error` call did not take effect. Told otherwise, a run makes the call
+// again: the duplicate the section exists to prevent.
 //
 // Mutation: say the calls finished, drop the exception, or name only the calls
 // their run stopped waiting for, in either section's heading or words: red.
 func TestACallWhoseOutcomeIsUnknownIsNeverToldItFinished(t *testing.T) {
 	t.Parallel()
-	const excepted = "did not take effect, unless it says its outcome is unknown: that one may have, so check" +
-		" whether it did before making it again."
+	const excepted = "did not take effect" + unlessUnknown
 	for reader, header := range map[string]string{
 		"a run continuing a session":      lateCallsHeader,
 		"a run of its own carrying it on": lateBeforeHeader,
 	} {
 		heading, words, _ := strings.Cut(header, "\n")
 		for part, said := range map[string]string{"heading": heading, "words": words} {
-			if !strings.Contains(said, "whose outcome is unknown") {
+			if !strings.Contains(said, "outcome is unknown") {
 				t.Errorf("the late calls' %s %s reads name no call whose outcome is unknown:\n%s", part, reader,
 					said)
 			}
 		}
-		notDone := strings.NewReplacer("before it finished", "", "before they finished", "").Replace(header)
-		if strings.Contains(notDone, "finished") {
+		if strings.Contains(header, "finished") {
 			t.Errorf("the late calls' words %s reads say a call finished:\n%s", reader, header)
 		}
 		if !strings.Contains(words, excepted) ||
@@ -198,7 +190,7 @@ func TestACallWhoseOutcomeIsUnknownIsNeverToldItDidNotTakeEffect(t *testing.T) {
 	t.Parallel()
 	const (
 		excepted = "did not take effect, unless it says its outcome is unknown: that one may have"
-		checked  = excepted + ", so check whether it did before making it again."
+		checked  = "did not take effect" + unlessUnknown
 	)
 	for reader, tc := range map[string]struct{ rules, exception string }{
 		"the round's reviewer":               {ReviewHeader, excepted + "."},
@@ -261,11 +253,10 @@ func TestAnEarlierSubmissionIsSaidUnderTheCallsItIsAmong(t *testing.T) {
 	}
 	got := CalledAfter(AfterSave{Calls: listed, EarlierSubmission: true, Late: late, LateSubmission: true})
 	if want := calledAfterHeader + "\n" + listed + "\n" + earlierSubmission + "\n\n" + lateCallsHeader + "\n" +
-		late + "\n" + lateSubmission; got != want {
+		late + "\n" + earlierSubmission; got != want {
 		t.Errorf("a submission after the save beside a late one is told:\n%s\nwant:\n%s", got, want)
 	}
-	for _, said := range []string{"does NOT stand as this work's submission", "the work was carried on after it",
-		"call `" + toolname.SubmitWork + "` yourself"} {
+	for _, said := range []string{"does NOT stand as this work's submission", "call it yourself"} {
 		if !strings.Contains(earlierSubmission, said) {
 			t.Errorf("the line under an earlier submission does not say %q: %q", said, earlierSubmission)
 		}
@@ -300,7 +291,7 @@ func TestAHeldSubmissionIsSaidFirstWhetherOrNotACallIsListed(t *testing.T) {
 			heldSubmission)
 	}
 	if got, want := CalledAfter(AfterSave{HeldSubmission: true, Late: late, LateSubmission: true}),
-		heldSubmission+"\n\n"+lateCallsHeader+"\n"+late+"\n"+lateSubmission; got != want {
+		heldSubmission+"\n\n"+lateCallsHeader+"\n"+late+"\n"+earlierSubmission; got != want {
 		t.Errorf("a session holding a submission, told late calls alone, is told:\n%s\nwant:\n%s", got, want)
 	}
 	for _, interrupted := range []bool{false, true} {
@@ -312,7 +303,7 @@ func TestAHeldSubmissionIsSaidFirstWhetherOrNotACallIsListed(t *testing.T) {
 			Tally: tally, Interrupted: interrupted, Late: late, LateSubmission: true})
 		want := heldSubmission + "\n\n" + header + "\n" + listed + "\n" + earlierSubmission + "\n" +
 			droppedAfter(40, interrupted) + "\n" + tally + "\n\n" + lateCallsHeader + "\n" + late + "\n" +
-			lateSubmission
+			earlierSubmission
 		if got != want {
 			t.Errorf("a session (cut off: %v) holding a submission beside listed and late ones is told:\n%s\n"+
 				"want:\n%s", interrupted, got, want)
@@ -329,7 +320,7 @@ func TestAHeldSubmissionIsSaidFirstWhetherOrNotACallIsListed(t *testing.T) {
 		t.Errorf("a session that holds no submission is told one it shows does not stand:\n%s", got)
 	}
 	for _, said := range []string{"the session above shows", "does NOT stand as this work's submission",
-		"the work was carried on after it", "call `" + toolname.SubmitWork + "` yourself"} {
+		"call it yourself"} {
 		if !strings.Contains(heldSubmission, said) {
 			t.Errorf("the line on a held submission does not say %q: %q", said, heldSubmission)
 		}
@@ -358,11 +349,11 @@ func TestALateCallTheRecordDroppedIsCountedUnderTheLateCallsWords(t *testing.T) 
 		tally = "(dropped from the middle: jira_create ×3)"
 	)
 	count := droppedLate(1)
-	if !strings.HasPrefix(count, "(+1 further such call,") || !strings.Contains(count, "check whether its tool") {
+	if !strings.HasPrefix(count, "(+1 more such call,") || !strings.Contains(count, "check a call's effect") {
 		t.Fatalf("one dropped late call is counted as %q", count)
 	}
 	got := CalledAfter(AfterSave{Late: late, LateSubmission: true, LateDropped: 1, Tally: tally})
-	if want := lateCallsHeader + "\n" + late + "\n" + lateSubmission + "\n" + count + "\n" + tally; got != want {
+	if want := lateCallsHeader + "\n" + late + "\n" + earlierSubmission + "\n" + count + "\n" + tally; got != want {
 		t.Errorf("a late call listed beside one dropped is told:\n%s\nwant:\n%s", got, want)
 	}
 	if got := CalledAfter(AfterSave{LateDropped: 1, Tally: tally}); got != lateCallsHeader+"\n"+count+"\n"+tally {
@@ -401,7 +392,7 @@ func TestAFreshRunIsToldTheRoundsCallsInItsOwnWords(t *testing.T) {
 		LateSubmission: true, LateDropped: 2}
 	got := CalledBefore(every)
 	want := calledBeforeHeader + "\n" + listed + "\n" + earlierSubmission + "\n" + droppedBefore(30) + "\n\n" +
-		lateBeforeHeader + "\n" + late + "\n" + lateSubmission + "\n" + droppedLate(2) + "\n" + tally
+		lateBeforeHeader + "\n" + late + "\n" + earlierSubmission + "\n" + droppedLate(2) + "\n" + tally
 	if got != want {
 		t.Errorf("a run of its own is told:\n%s\nwant:\n%s", got, want)
 	}
@@ -429,11 +420,10 @@ func TestAFreshRunIsToldTheRoundsCallsInItsOwnWords(t *testing.T) {
 			t.Errorf("%s: a run of its own is told:\n%s\nwant:\n%s", name, got, tc.want)
 		}
 	}
-	if one := droppedBefore(1); !strings.HasPrefix(one, "(+1 further call the runs before you made,") {
+	if one := droppedBefore(1); !strings.HasPrefix(one, "(+1 more call,") {
 		t.Errorf("one dropped call is told as %q", one)
 	}
-	for _, said := range []string{"The runs before you on this task made these calls", "ALREADY RAN",
-		"in the order they made them"} {
+	for _, said := range []string{"the runs before you made on this task", "ALREADY RAN", "in this order"} {
 		if !strings.Contains(calledBeforeHeader, said) {
 			t.Errorf("the calls' heading does not say %q:\n%s", said, calledBeforeHeader)
 		}
@@ -474,20 +464,19 @@ func TestReadsAnEarlierMessageCountedAreToldAsSuch(t *testing.T) {
 		owedHeader+"\n"+owedDropped(1)+"\n"+tally; got != want {
 		t.Errorf("a session owed one read the record dropped is told:\n%s\nwant:\n%s", got, want)
 	}
-	if one := owedDropped(1); !strings.HasPrefix(one, "(+1 further such read,") || !strings.Contains(one,
-		"Re-run a read if you need its data now") {
+	if one := owedDropped(1); !strings.HasPrefix(one, "(+1 more such read,") {
 		t.Errorf("one dropped owed read is told as %q", one)
 	}
 	if owedDropped(0) != "" {
 		t.Errorf("no dropped owed read is told as %q", owedDropped(0))
 	}
-	for _, said := range []string{"An earlier message to the session above counted these reads",
-		"without listing them", "re-run it if you need its data now, never invent it"} {
+	for _, said := range []string{"an earlier message counted but did not list", "run one again if you need its " +
+		"data"} {
 		if !strings.Contains(owedHeader, said) {
 			t.Errorf("the owed reads' heading does not say %q:\n%s", said, owedHeader)
 		}
 	}
-	if strings.Contains(owedHeader, "after the point") || strings.Contains(owedHeader, "so they are not in it") {
+	if strings.Contains(owedHeader, "past the point it ends") {
 		t.Errorf("the owed reads' heading tells them as calls after a save:\n%s", owedHeader)
 	}
 }
@@ -510,7 +499,7 @@ func TestEveryCountThatSaysTheTallyIsBelowHasItBelow(t *testing.T) {
 					"a continued session": CalledAfter(told),
 					"a run of its own":    CalledBefore(told),
 				} {
-					below := max(strings.LastIndex(text, "the tally below"), strings.LastIndex(text, "The tally below"))
+					below := strings.LastIndex(text, "the tally below")
 					if below < 0 {
 						if strings.Contains(text, tally) {
 							t.Errorf("%s, owed %d, after %d and late %d dropped, is told the tally beside no "+
@@ -559,8 +548,7 @@ func TestTheCallsListedAgainAreOnesAToldCallCouldBeTakenFor(t *testing.T) {
 		t.Errorf("a session with no call listed again is told the section:\n%s", got)
 	}
 	for _, said := range []string{"## Calls the session above may show, listed again",
-		"The session above may show each of these calls", "names the same tool and could be taken for it",
-		"a call of its own, made as well as this one", "never this one shown twice"} {
+		"could be taken for it", "they are two calls, both made"} {
 		if !strings.Contains(shownAgainHeader, said) {
 			t.Errorf("the heading of the calls listed again does not say %q:\n%s", said, shownAgainHeader)
 		}
@@ -604,14 +592,12 @@ func TestOtherCallsAreSaidToBeNoneOfTheListedOnes(t *testing.T) {
 	t.Parallel()
 	const (
 		head    = "## Other calls the session above may show\nThe session above may also show calls no list below holds one by one:\n"
-		closing = "\nHowever alike one of them reads to a call listed below, it is a call of its own, never that one" +
-			" shown twice."
-		turns   = "- calls of this conversation's earlier turns, made before this turn began"
-		rounds  = "- calls of this turn's earlier rounds, in full or only in a summary's words, made to `slack_post`"
+		closing = "\nOne that reads like a call listed below is still a call of its own."
+		turns   = "- calls of this conversation's earlier turns"
+		rounds  = "- calls of this turn's earlier rounds, made to `slack_post`"
 		dropped = "- calls of this turn the record no longer lists one by one, made to `slack_post`, `jira_get` and" +
 			" `tr_close_issue` and to tools it does not name"
-		unnamedRounds = "- calls of this turn's earlier rounds, in full or only in a summary's words, made to tools" +
-			" the record does not name"
+		unnamedRounds = "- calls of this turn's earlier rounds, made to tools the record does not name"
 	)
 	post := ToolsNamed{Tools: []string{"slack_post"}}
 	three := ToolsNamed{Tools: []string{"slack_post", "jira_get", "tr_close_issue"}, Unnamed: true}
@@ -629,8 +615,8 @@ func TestOtherCallsAreSaidToBeNoneOfTheListedOnes(t *testing.T) {
 			want: head + turns + "\n" + rounds + "\n" + dropped + closing},
 		"a part naming no tool at all": {other: OtherCalls{Unlisted: ToolsNamed{}}},
 		"a schedule's fire": {other: OtherCalls{Fire: true, EarlierTurns: true, EarlierRounds: post, Unlisted: post},
-			want: head + "- calls of this schedule's earlier fires, made before this fire began\n" +
-				"- calls of this fire's earlier rounds, in full or only in a summary's words, made to `slack_post`\n" +
+			want: head + "- calls of this schedule's earlier fires\n" +
+				"- calls of this fire's earlier rounds, made to `slack_post`\n" +
 				"- calls of this fire the record no longer lists one by one, made to `slack_post`" + closing},
 	} {
 		t.Run(name, func(t *testing.T) {

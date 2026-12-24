@@ -1,5 +1,10 @@
 package executor
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+)
+
 // CopilotHome is the directory a Copilot run keeps its state in, pinned as
 // COPILOT_HOME ([Copilot.Pins]): the box home's `.copilot`, where the harness
 // keeps it by default and where a local box is seeded with the entry's login
@@ -38,8 +43,29 @@ func (p Paths) CopilotHeldSettings() string { return p.WorkDir() + "/copilot-hom
 
 // CopilotExtension is the directory of the run's notes extension
 // (copilot_steer.js), written as extension.mjs where the run reads notes, has
-// a turn cap or a bridge to guard, and removed where it has none of them.
-func (p Paths) CopilotExtension() string { return p.CopilotHome() + "/extensions/crewlet-notes" }
+// a turn cap or a bridge to guard, and removed where it has none of them. ITS
+// NAME IS THE BOX'S OWN: Copilot loads every extension of the home, which may be a
+// link other boxes' runs share, so no box replaces or removes another's, and each
+// is idle in any run but its own ([copilotExtensionVar]).
+func (p Paths) CopilotExtension() string {
+	return p.CopilotExtensions() + "/" + copilotExtensionName + "-" + p.boxTag()
+}
+
+// CopilotExtensions is the home's extensions, a directory each.
+func (p Paths) CopilotExtensions() string { return p.CopilotHome() + "/extensions" }
+
+// CopilotExtensionLeased names the run's extension for its script to keep live, and a
+// dead run's to go by ([copilotLeasedExtension]).
+func (p Paths) CopilotExtensionLeased() string {
+	return p.WorkDir() + "/copilot-extension" + stagingRecord
+}
+
+// boxTag is the box's own part of a name among other boxes': twelve hex digits of its
+// id's SHA-256, whatever the id holds.
+func (p Paths) boxTag() string {
+	sum := sha256.Sum256([]byte(p.Box))
+	return hex.EncodeToString(sum[:6])
+}
 
 // CopilotAsking is the file naming the process that holds a run open, its pid and
 // its start, while it does (copilot_hold.mjs), so the run's script ends no run

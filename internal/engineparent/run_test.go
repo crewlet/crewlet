@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -112,6 +113,12 @@ func (p *parent) signal(s syscall.Signal) {
 	if err := p.cmd.Process.Signal(s); err != nil {
 		p.t.Fatal(err)
 	}
+}
+
+// due ends the parent's wait before the next engine, the one it is in or its next.
+func (p *parent) due() {
+	p.t.Helper()
+	p.signal(syscall.SIGUSR1)
 }
 
 // ended waits for the parent process to end, and is how it did.
@@ -291,6 +298,159 @@ func TestAnEngineSaysWhatTheNextIsStartedWith(t *testing.T) {
 	p.endedWith(0)
 }
 
+// caretaker reads what the caretaker standing in for the engine of part was told once
+// tries engines in a row had failed, and is its process and the two instants it was given.
+func (p *parent) caretaker(part, failure string, tries int) (pid int, since, next time.Time) {
+	p.t.Helper()
+	var ppid int
+	var first, due int64
+	p.line("caretaker %d below %d", &pid, &ppid)
+	if ppid != p.cmd.Process.Pid {
+		p.t.Errorf("the caretaker is below %d, want the engine's parent, %d", ppid, p.cmd.Process.Pid)
+	}
+	p.line(fmt.Sprintf("%s: %s, tried %d.", part, failure, tries))
+	p.line("since %d next %d", &first, &due)
+	return pid, time.Unix(0, first), time.Unix(0, due)
+}
+
+// AN ENGINE THAT FAILED IS FOLLOWED BY ANOTHER, until one runs, and a caretaker stands in
+// meanwhile: it is told what is wrong and since when, and is gone before the next engine
+// starts, which needs the addresses it answers at. Each is started with what the engine
+// before it asked for.
+//
+// Mutation: end with the first failure, say of each that it is the first, or start every
+// engine as the first was.
+func TestAnEngineThatFailedIsFollowedByAnother(t *testing.T) {
+	t.Parallel()
+	var up, below, signals int
+	p := run(t, "fails", "old", "once")
+	_, since, next := p.caretaker("fails,old", "broker 1 is away [v1]", 1)
+	if want := since.Add(10 * time.Second); !next.Equal(want) {
+		t.Errorf("the next engine is started at %v, want 10 seconds after the failure, %v", next, want)
+	}
+	p.due()
+	p.line("let go")
+	_, still, _ := p.caretaker("fails,old", "broker 2 is away [v2]", 2)
+	if !still.Equal(since) {
+		t.Errorf("after the second failure no engine has run since %v, want since the first, %v", still, since)
+	}
+	p.due()
+	p.line("let go")
+	p.line("up %d below %d", &up, &below)
+	p.signal(syscall.SIGTERM)
+	p.line("stopping")
+	p.goOn()
+	p.line("signals %d", &signals)
+	p.endedWith(0)
+}
+
+// A NODE THAT NEVER RAN ENDS WITH ITS ERROR: somebody is setting it up, at a terminal or
+// from a script that reads the status, and a node that waited would hide it from both.
+//
+// Mutation: follow every engine that failed by another.
+func TestANewNodeWhoseEngineFailsEnds(t *testing.T) {
+	t.Parallel()
+	p := run(t, "fails", "new", "once")
+	p.endedWith(failing)
+	if more, _ := p.lines.ReadString('\n'); more != "" {
+		t.Errorf("something was started after it, and said %q", more)
+	}
+}
+
+// AN ENGINE THAT RAN IS ALL A PARENT HAS TO KNOW of its node: the next may fail before it
+// has read the file that says where the node keeps what it knows of itself, because
+// somebody is editing that very file. And one that ran before it failed is the first of a
+// new row, or a node that has run for a month would be started again as late as one that
+// hasn't for an hour.
+//
+// Mutation: ask the engine that failed alone, or count on over one that ran.
+func TestANodeThatRanIsStartedAgain(t *testing.T) {
+	t.Parallel()
+	var up, below int
+	p := run(t, "ran")
+	_, first, _ := p.caretaker("ran", "no such file []", 1)
+	p.due()
+	p.line("let go")
+	_, second, _ := p.caretaker("ran", "broker lost []", 1)
+	if second.Equal(first) {
+		t.Errorf("no engine has run since %v, though one ran after that", first)
+	}
+	p.due()
+	p.line("let go")
+	p.line("up %d below %d", &up, &below)
+}
+
+// A STOP ENDS A NODE THAT WAITS, at once and as its engine ended: nothing runs that it
+// would have to wait for, and whatever stops the node reads that it had failed.
+//
+// Mutation: wait for the next engine first, or answer that all is well.
+func TestAStopEndsANodeThatWaits(t *testing.T) {
+	t.Parallel()
+	p := run(t, "fails", "old", "once")
+	p.caretaker("fails,old", "broker 1 is away [v1]", 1)
+	p.signal(syscall.SIGTERM)
+	p.line("let go")
+	p.endedWith(failing)
+}
+
+// A CARETAKER THAT DOESN'T LET GO IS ENDED, and the next engine starts only then: it would
+// hold the addresses that one answers at, and the node would wait for good on the one
+// process that is there only for while it waits.
+//
+// Mutation: wait for its end as for an engine's, or start the next engine at once, which is
+// up well within the second this one has to end in.
+func TestACaretakerThatDoesNotEndIsEnded(t *testing.T) {
+	t.Parallel()
+	p := run(t, "fails", "old", "stays", "once")
+	first, _, _ := p.caretaker("fails,old,stays", "broker 1 is away [v1]", 1)
+	p.due()
+	p.caretaker("fails,old,stays", "broker 2 is away [v2]", 2)
+	if err := syscall.Kill(first, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("the first caretaker is still there beside the next (%v)", err)
+	}
+}
+
+// AN ENGINE WHOSE PROGRAM IS MISSING HAS FAILED TOO: an upgrade takes the program away
+// before it puts the next one there. The caretaker is the parent's own program, there
+// whatever became of the file, on Linux. Elsewhere a process knows its program by its path
+// alone, so nothing stands in, and the parent says so.
+//
+// Mutation: end the node, start the caretaker from the same path, or say nothing.
+func TestAnEngineWhoseProgramIsMissingIsFollowedByAnother(t *testing.T) {
+	t.Parallel()
+	installed := filepath.Join(t.TempDir(), "crewlet")
+	if err := os.Symlink(os.Args[0], installed); err != nil {
+		t.Fatal(err)
+	}
+	var pid, ppid int
+	p := started(t, installed, "run", "again", "0")
+	p.line("again %d below %d", &pid, &ppid)
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
+	p.goOn()
+	missing := "starting the engine: fork/exec " + installed + ": no such file or directory"
+	if runtime.GOOS == "linux" {
+		p.caretaker("again,0", missing+" []", 1)
+	} else {
+		ctx, cancel := context.WithTimeout(t.Context(), within)
+		defer cancel()
+		for !strings.Contains(p.said(), "crewlet: the engine failed ("+missing+") and is started again at ") {
+			if ctx.Err() != nil {
+				t.Fatalf("the parent didn't say that nothing stands in for its engine; stderr:\n%s", p.said())
+			}
+		}
+	}
+	if err := os.Symlink(os.Args[0], installed); err != nil {
+		t.Fatal(err)
+	}
+	p.due()
+	if runtime.GOOS == "linux" {
+		p.line("let go")
+	}
+	p.line("up %d below %d", &pid, &ppid)
+}
+
 // A STOP OUTRANKS A RESTART: a node told to stop while its engine is on the way down
 // for a restart stays down.
 //
@@ -365,7 +525,7 @@ func TestAskedForItsGoroutinesANodeShowsTheEngines(t *testing.T) {
 	p.line("up %d below %d", &pid, &ppid)
 	p.signal(syscall.SIGQUIT)
 	p.endedWith(2) // the Go runtime's own, once it has printed them
-	if dump := p.said(); !strings.Contains(dump, "(*engine).stuck") || strings.Contains(dump, "engineparent.Run(") {
+	if dump := p.said(); !strings.Contains(dump, "(*engine).stuck") || strings.Contains(dump, "engineparent.(*node)") {
 		t.Errorf("SIGQUIT printed\n%s\nwant the engine's goroutines, and not its parent's", dump)
 	}
 }

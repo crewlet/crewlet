@@ -108,6 +108,9 @@ func museLoads(t *testing.T) {
 		}
 		last = at
 	}
+	if strings.Contains(calls, "crewlet-notes-") {
+		t.Errorf("a run whose plugin store is its box's own gave its plugin another id:\n%s", calls)
+	}
 	if added == "crewlet-0ld000" || strings.Contains(calls, "crewlet-0ld000") {
 		t.Errorf("the run added or removed the last run's server by muse, want it gone before:\n%s", calls)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -227,6 +228,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	line(`if ! at %s; then printf 'crewlet: this box runs GitHub Copilot CLI %%s, older than %s, the oldest a run is started on\n' "$n" >&2; exit 1; fi`,
 		floorArgs(copilotFloor()), copilotFloor())
 	b.WriteString(copilotRunEnv(req))
+	line(`export %s=%s`, copilotExtensionVar, q(path.Base(paths.CopilotExtension())))
 	// THE CAP NAMED IN THE STREAM, for the decoder to fail a run whose
 	// extension, which enforces it, never ran ([copilotEvents]).
 	if req.Limits.MaxTurns > 0 {
@@ -809,8 +811,15 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return "", fmt.Errorf("executor: writing why the run's extension hands no checkout: %w", err)
 		}
 	}
+	own := copilotLeasedExtension(paths)
+	if err = own.lookOver(ctx, box); err != nil {
+		return "", err
+	}
 	bridges := crewletServers(req.MCPServers)
 	if req.Steer.Set() || req.Limits.MaxTurns > 0 || len(bridges) > 0 || extended || copilotWiredToHold(req) {
+		if err = own.claim(ctx, box, path.Base(paths.CopilotExtension())); err != nil {
+			return "", err
+		}
 		// WHAT THE EXTENSION IMPORTS, for every run: an import that names no
 		// file has Copilot load no extension at all.
 		for name, source := range map[string][]byte{"copilot_hold.mjs": copilotHoldScript, holdClientFile: holdClient} {
@@ -823,7 +832,8 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		settings := copilotExtensionSettings{Cap: req.Limits.MaxTurns, Bridges: bridges,
 			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt(),
 			Ending: paths.CopilotEnding(), GraceMs: sandbox.JobStopGrace.Milliseconds(),
-			Record: paths.SessionRecord(), Unheld: paths.CopilotUnheld(), Hold: copilotHoldOf(req.Hold, paths)}
+			Record: paths.SessionRecord(), Unheld: paths.CopilotUnheld(), Hold: copilotHoldOf(req.Hold, paths),
+			Name: path.Base(paths.CopilotExtension())}
 		if extended {
 			settings.Helper, settings.Nested = paths.CopilotNoteHelper(), paths.CopilotRepo()+"/nested.json"
 			settings.Kept = paths.CopilotRepo() + "/kept"
@@ -926,7 +936,7 @@ func (Copilot) exportsTelemetry() bool { return true }
 // them: the run's settings and instructions are put back to the home's own
 // ([Copilot.homeRestore]).
 func (Copilot) artifactFiles(p Paths) []string {
-	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp", p.CopilotTrustAdded() + ".next",
+	return []string{p.CopilotExtensionLeased(), p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp", p.CopilotTrustAdded() + ".next",
 		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
 		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding(), p.CopilotMapSeen(),

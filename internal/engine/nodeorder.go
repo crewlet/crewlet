@@ -239,7 +239,7 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	if order.Op == NodeRestart {
 		// BEFORE THE NODE IS TOLD TO GO, or it comes back at work where somebody
 		// asked for maintenance.
-		if err := e.startMode.Ask(order.Mode); err != nil {
+		if err := e.starts.AskMode(order.Mode); err != nil {
 			e.away.set(func(*coord.NodeAway) *coord.NodeAway {
 				if !told {
 					return nil
@@ -333,8 +333,8 @@ func undecided(err error) error {
 }
 
 // spareAgain is how often a drained node asks whether it can go: what it waits for is
-// another node's start or a copy catching up, both of which take many seconds, and one
-// asking costs the broker one listing.
+// another node's start or a copy being filled, both of which take many seconds, and one
+// asking costs the broker one listing and each member one question.
 const spareAgain = 5 * time.Second
 
 // AwaitSpared waits, drained, until the fleet can spare a node that was told to restart.

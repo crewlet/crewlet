@@ -1,0 +1,385 @@
+/**
+ * Telling a node to restart or to drain, on the screens that offer it: what is sent, what a
+ * refusal leaves to do, and how far each node that takes no work has got.
+ */
+
+import type { ReactNode } from "react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ToastProvider } from "@crewlethq/ui";
+
+import { Router } from "~/app/router.tsx";
+import { AWAY_REASONS, AWAY_STATES, type AwayNode } from "~/contract/fleet.ts";
+import { SessionReading } from "~/lib/frameSession.ts";
+import { awaySentence, awayWord, notNow, type NodeOp } from "~/lib/nodeAway.ts";
+import { ClientContext } from "~/lib/store-hooks.ts";
+import { ViewerProvider } from "~/lib/viewer.ts";
+import { LiveSocket, Store } from "~/protocol/index.ts";
+import type { FleetAnswer, FleetNode } from "~/protocol/types.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
+import { pick, toastText } from "~/testing.tsx";
+import { Fleet, NodePeek } from "./Fleet.tsx";
+import { orderWords } from "./NodeOrders.tsx";
+
+const SINCE = "2026-12-24T12:00:00Z";
+
+function node(id: string, over: Partial<FleetNode> = {}): FleetNode {
+  return {
+    id,
+    roles: ["data", "ingress", "seats", "workers"],
+    broker: "member",
+    seats: 3,
+    in_flight: 2,
+    config_epoch: 3,
+    ...over,
+  };
+}
+
+function away(over: Partial<AwayNode> = {}): AwayNode {
+  return {
+    node: "core-1",
+    peer: "p-1",
+    reason: "restart",
+    state: "draining",
+    by: "ada",
+    since: SINCE,
+    in_flight: 2,
+    overdue: false,
+    ...over,
+  };
+}
+
+function fleet(nodes: FleetNode[], gone: AwayNode[] = []): FleetAnswer {
+  return {
+    nodes,
+    seats: [],
+    duties: [],
+    unplaceable: [],
+    unmanned_roles: [],
+    away: gone,
+    this_node: "core-2",
+    target_epoch: 3,
+  } as FleetAnswer;
+}
+
+class InertWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 3;
+  readyState = InertWebSocket.CONNECTING;
+  send(): void {}
+  close(): void {}
+}
+
+/** Mounts a screen over what `read` answers each time the fleet is asked for, and counts them. */
+function mount(
+  ui: ReactNode,
+  read: () => Promise<FleetAnswer>,
+  more: Record<string, unknown> = {},
+) {
+  Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  const asked = { fleet: 0 };
+  (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) => {
+    if (what === "fleet") {
+      asked.fleet++;
+      // EACH READING IS AN ANSWER OF ITS OWN, as each off the wire is.
+      return read().then((answer) => structuredClone(answer));
+    }
+    return what in more ? Promise.resolve(more[what]) : new Promise(() => {});
+  };
+  const view = render(
+    <ClientContext.Provider value={{ store, socket }}>
+      <SessionReading>
+        <ViewerProvider>
+          <ToastProvider>
+            <Router>{ui}</Router>
+          </ToastProvider>
+        </ViewerProvider>
+      </SessionReading>
+    </ClientContext.Provider>,
+  );
+  return { ...view, asked };
+}
+
+interface Sent {
+  to: string;
+  with: Record<string, string>;
+}
+
+/** Answers the orders with `replies`, one each, and says what was sent; nothing else is answered. */
+function engine(...replies: [status: number, body: unknown][]): Sent[] {
+  const sent: Sent[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://engine.test");
+      if (!url.pathname.startsWith("/fleet/")) return new Promise<Response>(() => {});
+      sent.push({
+        to: `${init?.method} ${url.pathname}`,
+        with: Object.fromEntries(url.searchParams),
+      });
+      const [status, body] = replies[sent.length - 1]!;
+      return Promise.resolve(engineJson(body, status));
+    }),
+  );
+  return sent;
+}
+
+/** Presses `verb` on the node's own page or peek, and hands back the dialog it opens. */
+async function open(verb: string): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: verb }));
+  return screen.getByRole("dialog");
+}
+
+/** Gives the order in `dialog`, and waits for its answer. */
+async function give(dialog: HTMLElement, verb: string): Promise<void> {
+  fireEvent.click(within(dialog).getByRole("button", { name: verb }));
+  await afterMicrotasks();
+}
+
+const two = () => Promise.resolve(fleet([node("core-1"), node("core-2")]));
+
+beforeEach(() => {
+  location.hash = "#/settings/nodes/core-1";
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  location.hash = "#/";
+});
+
+describe("an order to a node", () => {
+  // THE NAME IS SENT TWICE because the engine asks for it, and what nobody chose is not
+  // sent: a restart naming a mode comes back in it, and one that waits for nothing ends turns.
+  //
+  // Mutations: send a drain to the restart's route, `now` whether it is ticked or not, or a
+  // restart without the mode chosen.
+  test("goes to its own route with what was chosen and nothing else", async () => {
+    let sent = engine([202, away()], [202, away({ mode: "maintenance" })]);
+    mount(<Fleet node="core-1" />, two);
+    let dialog = await open("Restart");
+    await give(dialog, "Restart");
+    expect(sent).toEqual([{ to: "POST /fleet/restart/core-1", with: { confirm: "core-1" } }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(toastText()).toContain("core-1 is restarting");
+
+    dialog = await open("Restart");
+    pick(within(dialog).getByLabelText("Start it"), /^Maintenance/);
+    fireEvent.click(within(dialog).getByText("Don’t wait for its turns"));
+    await give(dialog, "Restart");
+    expect(sent[1]).toEqual({
+      to: "POST /fleet/restart/core-1",
+      with: { confirm: "core-1", mode: "maintenance", now: "true" },
+    });
+
+    cleanup();
+    sent = engine([202, away({ reason: "drain" })]);
+    mount(<Fleet node="core-1" />, two);
+    dialog = await open("Drain");
+    expect(within(dialog).queryByLabelText("Start it")).toBeNull();
+    await give(dialog, "Drain");
+    expect(sent).toEqual([{ to: "POST /fleet/drain/core-1", with: { confirm: "core-1" } }]);
+  });
+
+  // THE ENGINE SAYS WHAT FORCING GETS PAST. Offered beside every refusal, it would be ticked
+  // for one it can't change; asked for before the order can be given again, it would be
+  // ticked by somebody who only waited for the other node.
+  //
+  // Mutations: offer forcing after every refusal, or before any; hold the button until it is
+  // ticked; keep it ticked for the next order; leave out what forcing can lose.
+  test("a refusal says why, and is forced only where the engine says that gets past it", async () => {
+    const elsewhere = {
+      error: "nodes_away",
+      detail: "core-2 is restarting",
+      hint: "wait for it, or force the order to go all the same",
+      actions: ["wait", "force"],
+    };
+    const sent = engine([409, elsewhere], [409, elsewhere], [409, elsewhere], [202, away()]);
+    mount(<Fleet node="core-1" />, two);
+    const dialog = await open("Restart");
+    expect(within(dialog).queryByText("Restart it all the same")).toBeNull();
+    await give(dialog, "Restart");
+    expect(within(dialog).getByText("core-2 is restarting")).toBeDefined();
+    expect(within(dialog).getByText(/^wait for it, or force/)).toBeDefined();
+    await give(dialog, "Restart");
+    expect(within(dialog).getByText(/stop writing.* may be lost for good\.$/)).toBeDefined();
+    fireEvent.click(within(dialog).getByText("Restart it all the same"));
+    await give(dialog, "Restart");
+    await give(dialog, "Restart");
+    expect(sent.map((s) => s.with.force)).toEqual([undefined, undefined, "true", undefined]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    cleanup();
+    engine([409, { error: "node_starting", detail: "core-1 is starting", hint: "ask again" }]);
+    mount(<Fleet node="core-1" />, two);
+    const other = await open("Restart");
+    await give(other, "Restart");
+    expect(within(other).getByText("core-1 is starting")).toBeDefined();
+    expect(within(other).queryByText("Restart it all the same")).toBeNull();
+  });
+
+  // NOBODY KNOWS WHETHER IT WAS GIVEN, so it is no refusal to try again: the node may be on
+  // its way down.
+  //
+  // Mutation: say it as a refusal, or close the dialog on it.
+  test("that nobody answered says the node may be doing it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("network"))),
+    );
+    mount(<Fleet node="core-1" />, two);
+    const dialog = await open("Restart");
+    await give(dialog, "Restart");
+    expect(within(dialog).getByText(/^The node may be doing it/)).toBeDefined();
+    expect(within(dialog).queryByText("Restart it all the same")).toBeNull();
+  });
+
+  // THE NODE'S OWN ANSWER IS THE FIRST NEWS OF IT, before any reading of the fleet has it,
+  // and stands only until one lands.
+  //
+  // Mutations: wait for the reading, and the page shows a node that works as before; keep the
+  // answer past it, and the page never moves on.
+  test("shows what the node says of itself until the fleet is read again", async () => {
+    engine([202, away()]);
+    let land = (_: FleetAnswer) => {};
+    let read = two;
+    mount(<Fleet node="core-1" />, () => read());
+    const dialog = await open("Restart");
+    read = () => new Promise((resolve) => (land = resolve));
+    await give(dialog, "Restart");
+    // Off the page's own note, which says who asked: the notice says the same sentence once.
+    const note = () => screen.getByText(/^Asked by ada, /).parentElement?.textContent;
+    expect(note()).toContain("It finishes what it runs: 2 to go.");
+    await act(async () => land(fleet([node("core-2")], [away({ state: "gone" })])));
+    await afterMicrotasks();
+    expect(note()).toContain("It’s down, and starts again.");
+  });
+
+  // Mutations: count a node that takes no work itself among those that take the seats; say
+  // a drained one still has seats to hand over.
+  test("says what the company does without the node", () => {
+    const seats = node("core-1");
+    const alone = "No other node can take its seats";
+    expect(orderWords("restart", seats, fleet([seats, node("core-2")]))).toBe(
+      "It finishes the turns it runs and hands its seats to the other nodes. Then it goes down and starts again.",
+    );
+    expect(orderWords("drain", seats, fleet([seats, node("core-2")]))).toContain(
+      "takes no work until it’s restarted",
+    );
+    expect(orderWords("restart", seats, fleet([seats]))).toContain(alone);
+    expect(
+      orderWords("restart", seats, fleet([seats, node("core-2")], [away({ node: "core-2" })])),
+    ).toContain(alone);
+    expect(
+      orderWords("restart", seats, fleet([seats, node("core-2", { roles: ["data"] })])),
+    ).toContain(alone);
+    const bare = "It goes down and starts again.";
+    expect(orderWords("restart", node("core-1", { roles: ["data"] }), fleet([seats]))).toBe(bare);
+    const drained = away({ reason: "drain", state: "drained" });
+    expect(orderWords("restart", seats, fleet([seats], [drained]))).toBe(bare);
+  });
+});
+
+describe("a node that takes no work", () => {
+  // Mutations: refuse a second restart, which is how one is told not to wait any longer, or a
+  // restart out of a drain; offer a drain to a node that goes down.
+  test("can be told only what it can still follow, and says why not the rest", async () => {
+    const can = (over: Partial<AwayNode>) =>
+      (["restart", "drain"] as NodeOp[]).filter((op) => notNow(op, away(over)) === "");
+    expect(notNow("restart", undefined) + notNow("drain", undefined)).toBe("");
+    expect(can({ state: "draining" })).toEqual(["restart"]);
+    expect(can({ state: "waiting" })).toEqual(["restart"]);
+    expect(can({ state: "gone" })).toEqual([]);
+    expect(can({ state: "starting" })).toEqual([]);
+    expect(can({ state: "gone", overdue: true })).toEqual(["restart", "drain"]);
+    expect(can({ reason: "drain", state: "draining" })).toEqual(["restart", "drain"]);
+    expect(can({ reason: "drain", state: "drained" })).toEqual(["restart"]);
+    expect(can({ reason: "stop", state: "draining" })).toEqual([]);
+
+    const drained = away({ reason: "drain", state: "drained", in_flight: 0 });
+    mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-1")], [drained])));
+    const drain = await screen.findByRole("button", { name: "Drain" });
+    expect(drain.getAttribute("title")).toBe("It takes no work until it’s restarted.");
+    fireEvent.click(drain);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await open("Restart");
+  });
+
+  // ONE THAT IS DOWN HOLDS NO LEASE, so without the record's row it is on no list while it
+  // restarts, or on the one of the nodes that are gone for good.
+  //
+  // Mutations: leave the list out; list it among the gone; draw nothing of it on its page or
+  // in its peek.
+  test("is listed while it is down, and its page and peek say how far it is", async () => {
+    const down = () =>
+      Promise.resolve(fleet([node("core-2")], [away({ state: "gone", in_flight: 0 })]));
+    const kept = { from: SINCE, until: SINCE };
+    const more = { machine_histories: { nodes: [{ node: "core-1", ...kept }], total: 1 } };
+    const list = mount(<Fleet />, down, more);
+    expect(await screen.findByText("Taking no work")).toBeDefined();
+    expect(screen.getByText("It’s down, and starts again.")).toBeDefined();
+    expect(screen.getByText("restarting")).toBeDefined();
+    expect(list.container.querySelector('a[href="#/settings/nodes/core-1"]')).not.toBeNull();
+    await afterMicrotasks();
+    expect(screen.queryByText("Gone")).toBeNull();
+    for (const ui of [<Fleet key="page" node="core-1" />, <NodePeek key="peek" id="core-1" />]) {
+      cleanup();
+      mount(ui, down);
+      expect(await screen.findByText("It’s down, and starts again.")).toBeDefined();
+      expect(screen.getByText("restarting")).toBeDefined();
+      expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
+    }
+    cleanup();
+    mount(<Fleet />, two, more);
+    expect(await screen.findByText("core-2")).toBeDefined();
+    expect(screen.queryByText("Taking no work")).toBeNull();
+  });
+
+  // Mutations: leave one of the engine's states or reasons without words; say an overdue one
+  // starts again.
+  test("has words for every state the engine can say", () => {
+    for (const reason of AWAY_REASONS) {
+      for (const state of AWAY_STATES) {
+        const of = away({ reason, state, waits: "the broker needs it" });
+        expect(awaySentence(of), `${reason}, ${state}`).not.toBe("");
+        expect(awayWord(of), `${reason}, ${state}`).toMatch(/ing$|ed$/);
+      }
+    }
+    expect(awaySentence(away({ state: "waiting", waits: "core-2 is down" }))).toContain(
+      "core-2 is down",
+    );
+    expect(awaySentence(away({ state: "gone", overdue: true }))).toContain("should be back by now");
+    expect(awaySentence(away({ state: "folding" }))).toBe("");
+    expect(awayWord(away({ reason: "moving" }))).toBe("moving");
+  });
+
+  // A RESTART IS OVER IN SECONDS, and a drain that has ended stays as it is for days.
+  //
+  // Mutation: read the fleet as often whatever its nodes do, or never more often.
+  test("is read every two seconds while it is on its way, and no other is", async () => {
+    vi.useFakeTimers();
+    const readsIn = async (gone: AwayNode[], ms: number) => {
+      const { asked } = mount(<Fleet node="core-1" />, () =>
+        Promise.resolve(fleet([node("core-1"), node("core-2")], gone)),
+      );
+      await afterMicrotasks();
+      const before = asked.fleet;
+      for (let at = 0; at < ms; at += 1_000) {
+        act(() => void vi.advanceTimersByTime(1_000));
+        await afterMicrotasks();
+      }
+      cleanup();
+      return asked.fleet - before;
+    };
+    expect(await readsIn([away()], 14_000)).toBe(7);
+    expect(await readsIn([], 14_000)).toBe(0);
+    expect(await readsIn([away({ reason: "drain", state: "drained" })], 14_000)).toBe(0);
+    expect(await readsIn([away({ state: "gone", overdue: true })], 14_000)).toBe(0);
+    expect(await readsIn([], 16_000)).toBe(1);
+  });
+});

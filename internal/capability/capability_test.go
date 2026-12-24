@@ -97,7 +97,7 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	text := capability.YourAccess(s, nil)
 	for _, want := range []string{
 		"## Your access",
-		"Crewlet narrows every credential you hold to the grant an administrator sets for you in Crewlet",
+		"Crewlet holds each to the grant an administrator sets for you, whatever a vendor's own settings say",
 		"- Cloudflare: Operate. Everything Read does, plus purging the cache. Your Crewlet grant " +
 			"sets this; an administrator changes it under Settings, Integrations, Cloudflare, Agents.",
 		"- GitHub (acme/api, acme/web): Checks Read-only, Contents Read and write.",

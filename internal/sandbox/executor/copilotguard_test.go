@@ -46,7 +46,7 @@ cat > /dev/null; printf '%s\n' "$@" > "$HOME/started"
 [ ! -e "$COPILOT_HOME/settings.json" ] || cp "$COPILOT_HOME/settings.json" "$HOME/run.settings"
 for a; do [ "$a" != --experimental ] || printf '{\n  "experimental": true\n}\n' > "$COPILOT_HOME/settings.json"; done
 printf '{"type":"session.start","data":{"sessionId":"%s"}}\n' "$s"
-[ ! -f "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" ] ||
+[ ! -f "$COPILOT_HOME/extensions/$CREWLET_COPILOT_EXTENSION/extension.mjs" ] ||
   echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
 echo '{"type":"assistant.message","data":{"messageId":"m1","content":"done","toolRequests":[]}}'
 printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"

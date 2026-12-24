@@ -239,6 +239,11 @@ func runInterruptProbe() {
 		fmt.Println("the first interrupt did not cancel the run")
 		os.Exit(interruptProbeNotCancelled)
 	}
+	// Nobody asked a run that stopped itself to stop.
+	if asked := held.toldToStop(); asked == probe.AfterFatal {
+		fmt.Printf("the run stopped itself: %t, and somebody asked it to: %t\n", probe.AfterFatal, asked)
+		os.Exit(interruptProbeNotCancelled)
+	}
 
 	// ONCE. The hand-back is done before the context is cancelled, so the
 	// next press reaches the second tier with no window to land in; a person
@@ -258,7 +263,8 @@ func runInterruptProbe() {
 // beside it wherever a whole unit or a terminal's front was signalled, is still the
 // first, which drains, and not the second, which ends it at once.
 //
-// Mutation: hand the signals back as the word comes, or leave the run going.
+// Mutation: hand the signals back as the word comes, leave the run going, or forget who
+// asked it to stop.
 func TestAParentsWordStopsARunAndIsNoPress(t *testing.T) {
 	t.Parallel()
 	stopped := make(chan struct{})
@@ -269,6 +275,9 @@ func TestAParentsWordStopsARunAndIsNoPress(t *testing.T) {
 	case <-ctx.Done():
 	case <-time.After(10 * time.Second): //fixedwait:liveness
 		t.Fatal("the parent's word did not stop the run")
+	}
+	if !held.toldToStop() {
+		t.Error("the run its parent stopped says nobody asked it to: what ends it would be told as a failure")
 	}
 	// What the first press does, and a second finds done.
 	if !held.handBack() {

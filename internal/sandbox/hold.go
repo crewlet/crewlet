@@ -41,9 +41,8 @@ func workLeftRunning(tools []string, shellLimit string) string {
 		return ""
 	}
 	return "## Work still running when you finish\n" +
-		"Before you end your turn with sub-agents or shells still running, say what becomes of them with `" +
-		toolname.FinishRun + "`: end the run, which stops them, or keep it open for them. " +
-		"Say nothing, and sub-agents are waited for and shells are stopped." +
+		"Where sub-agents or shells still run as you end your turn, say with `" + toolname.FinishRun +
+		"` whether they are stopped or waited for. Unsaid, sub-agents are waited for and shells are stopped." +
 		strings.TrimRight(" "+shellLimit, " ")
 }
 
