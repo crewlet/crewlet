@@ -44,6 +44,44 @@ type forwarder struct {
 	// emptied is closed when open reaches zero after a drain asked, and nil
 	// while none waits.
 	emptied chan struct{}
+	// pipes are the two directions of every connection carried ([Cluster.Hold]).
+	pipes map[*pipe]struct{}
+}
+
+// pipe carries one direction of a connection: what member from sends.
+type pipe struct {
+	from int
+	// other is the connection's other direction, and ended closed once this one is
+	// through.
+	other *pipe
+	ended chan struct{}
+
+	mu sync.Mutex
+	// held is closed when what waits in the pipe may go on, and nil while nothing
+	// is held.
+	held chan struct{}
+}
+
+// Hold keeps back what member from sends to member to over the routes they have now,
+// until release: a network that delivers late, the sender's stop included. What to sends
+// goes on, and so does a route opened meanwhile.
+func (c *Cluster) Hold(t *testing.T, from, to int) (release func()) {
+	t.Helper()
+	held := make(chan struct{})
+	for _, f := range []*forwarder{c.forwarderOf(t, from, to), c.forwarderOf(t, to, from)} {
+		f.mu.Lock()
+		for p := range f.pipes {
+			if p.from == from {
+				p.mu.Lock()
+				p.held = held
+				p.mu.Unlock()
+			}
+		}
+		f.mu.Unlock()
+	}
+	release = sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	return release
 }
 
 // Partition cuts member i off from every peer, in both directions.
@@ -294,14 +332,24 @@ func (f *forwarder) track(in, out net.Conn) {
 // proxy copies a carried connection both ways until either side ends, which
 // closes both, and then counts it ended.
 func (f *forwarder) proxy(in, out net.Conn) {
+	there, back := &pipe{from: f.from, ended: make(chan struct{})}, &pipe{from: f.to, ended: make(chan struct{})}
+	there.other, back.other = back, there
+	f.mu.Lock()
+	if f.pipes == nil {
+		f.pipes = map[*pipe]struct{}{}
+	}
+	f.pipes[there], f.pipes[back] = struct{}{}, struct{}{}
+	f.mu.Unlock()
 	toPeer := make(chan struct{})
 	go func() {
-		pipe(out, in)
+		there.carry(out, in)
 		close(toPeer)
 	}()
-	pipe(in, out)
+	back.carry(in, out)
 	<-toPeer
 	f.mu.Lock()
+	delete(f.pipes, there)
+	delete(f.pipes, back)
 	delete(f.live, in)
 	delete(f.live, out)
 	f.mu.Unlock()
@@ -325,9 +373,35 @@ func (f *forwarder) settle() {
 	}
 }
 
-// pipe copies src to dst until either ends, then closes both.
-func pipe(dst, src net.Conn) {
-	_, _ = io.Copy(dst, src)
+// carry copies src to dst until either ends, then closes both: once what the other
+// direction holds back is through, since what is on its way arrives though its sender is
+// gone.
+func (p *pipe) carry(dst, src net.Conn) {
+	_, _ = io.Copy(gated{dst, p}, src)
+	close(p.ended)
+	if p.other.gate() != nil {
+		<-p.other.ended
+	}
 	_ = dst.Close()
 	_ = src.Close()
+}
+
+// gate is what holds the pipe back, or nil.
+func (p *pipe) gate() <-chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.held
+}
+
+// gated writes to a connection what its pipe lets through.
+type gated struct {
+	net.Conn
+	p *pipe
+}
+
+func (g gated) Write(b []byte) (int, error) {
+	if held := g.p.gate(); held != nil {
+		<-held
+	}
+	return g.Conn.Write(b)
 }
