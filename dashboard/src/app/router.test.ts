@@ -330,7 +330,7 @@ describe("the navigation grammar", () => {
     const groups: Record<string, string[]> = {};
     for (const s of workspaceRow("settings")!.sections) (groups[s.group ?? ""] ??= []).push(s.key);
     expect(groups).toEqual({
-      Company: ["general", "ask-crewlet"],
+      Company: ["general", "ask-crewlet", "advisor"],
       Runtime: ["models", "mcp-tools", "secrets", "limits"],
       Spend: ["spend", "spend-tasks"],
       Access: [
@@ -679,7 +679,8 @@ describe("the resolver", () => {
     expect(resolve(["advisor", "findings", id])).toMatchObject({ screen: "advisor-finding", id });
     expect(resolve(["advisor", "findings", "x"]).resolved).toBe(false);
     expect(resolve(["advisor", "findings"]).resolved).toBe(false);
-    expect(resolve(["settings", "advisor"]).resolved).toBe(false);
+    // WHAT IT MAY DO BY ITSELF is a setting, on a page of its own.
+    expect(resolve(["settings", "advisor"])).toMatchObject({ screen: "advisor-settings" });
     expect(resolve(["advisor", "reports"])).toMatchObject({
       screen: "advisor",
       section: "reports",

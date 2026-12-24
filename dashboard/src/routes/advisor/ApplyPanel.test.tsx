@@ -54,6 +54,7 @@ const FINDING: AdvisorKeptFinding = {
   last_confirmed_at: "2026-11-19T01:00:00Z",
   closed_at: null,
   effect_due_at: null,
+  alone: false,
   confirmed: "fresh",
   revision: 1,
   seen_before: 0,
@@ -414,6 +415,26 @@ test("a finding applied from another window says so after this one's send is ref
   expect(screen.queryByText(/is not applied/)).toBeNull();
   expect(asked).toContain("advisor_finding");
   expect(sent.some((r) => r.path.endsWith("/applied"))).toBe(false);
+});
+
+// THE ADVISOR ENDED IT MEANWHILE: nobody applied anything, and the panel says so.
+//
+// Mutation: word every applied finding as another window's.
+test("a finding the Advisor ended by itself is not put down to another person", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => json({ error: "conflict", message: "This changed since you read it." }, 409)),
+  );
+  host(<ApplyPanel finding={FINDING} option={0} onClose={() => {}} onSettled={() => {}} />, {
+    ...FINDING,
+    state: "applied",
+    alone: true,
+    effect_due_at: "2026-11-22T09:00:00Z",
+  });
+  expect(
+    await screen.findByText(/^The Advisor ended it by itself, and checks until .* that it is gone/),
+  ).toBeDefined();
+  expect(screen.queryByText(/another person/)).toBeNull();
 });
 
 // THE CHANGE IS SAID IN WORDS: each field the engine labelled, as it is and

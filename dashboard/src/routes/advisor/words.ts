@@ -13,6 +13,7 @@ import type { AttentionTone } from "@crewlethq/ui";
 import { fmtBytes, fmtCount, plural } from "~/lib/format.ts";
 import { dateTimeFormat } from "~/lib/formatters.ts";
 import type {
+  AdvisorAct,
   AdvisorCloseReason,
   AdvisorFact,
   AdvisorFactUnit,
@@ -41,8 +42,7 @@ export function severityWord(severity: AdvisorSeverity): string {
   return SEVERITIES.find((s) => s.severity === severity)?.label ?? severity;
 }
 
-/** Why a finding closed, as its row and its page say it. */
-export const CLOSE_REASONS: Readonly<Record<AdvisorCloseReason, string>> = {
+const CLOSE_REASONS: Readonly<Record<AdvisorCloseReason, string>> = {
   condition_cleared: "The condition cleared",
   fixed_by_this: "Fixed by the change applied here",
   fixed_elsewhere: "Fixed by another change",
@@ -56,8 +56,14 @@ export const CLOSE_REASONS: Readonly<Record<AdvisorCloseReason, string>> = {
   replaced: "Replaced by a truer finding about the same work",
 };
 
-/** Where a finding stands, in one word. */
-export const STATE_WORDS: Readonly<Record<AdvisorKeptFinding["state"], string>> = {
+/** Why a finding closed, as its row and its page say it: `alone` where the Advisor itself ended it. */
+export function closeWords(reason: AdvisorCloseReason, alone = false): string {
+  return alone && reason === "fixed_by_this"
+    ? "Fixed by the Advisor itself"
+    : CLOSE_REASONS[reason];
+}
+
+const STATE_WORDS: Readonly<Record<AdvisorKeptFinding["state"], string>> = {
   open: "Open",
   applied: "Applied",
   resolved: "Resolved",
@@ -65,6 +71,26 @@ export const STATE_WORDS: Readonly<Record<AdvisorKeptFinding["state"], string>> 
   expired: "Expired",
   dismissed: "Dismissed",
 };
+
+/** Where a finding stands, in one word: one the Advisor ended by itself had nothing applied to it. */
+export function stateWord({ state, alone }: Pick<AdvisorKeptFinding, "state" | "alone">): string {
+  return state === "applied" && alone ? "Checking" : STATE_WORDS[state];
+}
+
+/** What became of a request the Advisor sent by itself. */
+export function actResult({ result, refusal }: AdvisorAct): string {
+  switch (result) {
+    case "taken":
+      return "done";
+    case "sent":
+      return "waiting for its answer";
+    case "refused":
+      return refusal ? `refused (${refusal})` : "refused";
+    case "not_sent":
+      return "not sent";
+  }
+  return "no answer, so it may not have been done";
+}
 
 /** A number in its unit, as a reader compares two of them. */
 export function factValue(value: number | string | null, unit: AdvisorFactUnit): string {
