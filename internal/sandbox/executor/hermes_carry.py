@@ -1154,6 +1154,25 @@ def loop_requests(db_path, title, after):
                       ids + [int(after)] + ids + [int(after)]).fetchone()[0]
 
 
+def spent(db_path, title):
+    """What the store has booked for the run's session tree ([tree]), its subagents' and side calls included, as
+    CALLS,INPUT,OUTPUT,CACHE_READ,CACHE_WRITE: Hermes adds each response to session_model_usage itself, its input
+    without the cached part. What a launch adds to it is what the run spent, whatever its plugin heard. `unread` and
+    why where the store is there and cannot be read."""
+    try:
+        db = store(db_path)
+        if db is None or not store_has(db, "sessions"):
+            return "ok 0,0,0,0,0"
+        db.execute("begin")
+        ids = tree(db, title)
+        return "ok %d,%d,%d,%d,%d" % db.execute(
+            "select coalesce(sum(api_call_count), 0), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), "
+            "coalesce(sum(cache_read_tokens), 0), coalesce(sum(cache_write_tokens), 0) from session_model_usage "
+            "where session_id in (%s)" % ",".join("?" * len(ids)), ids).fetchone()
+    except (Unread, OSError, sqlite3.Error) as err:
+        return "unread %s" % " ".join(str(err).split())
+
+
 def configured_model(model):
     """A model section's default model; a bare string names it alone, as Hermes reads it."""
     return (model.get("default") if isinstance(model, dict) else model) or ""
@@ -2652,7 +2671,7 @@ CHECKS = {"servers": "whether Hermes Agent runs the run's MCP servers as the run
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
             "search": (search, 5), "overlay": (overlay, 4),
-            "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
+            "top": (top, 1), "requests": (requests, 3), "spent": (spent, 2), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugon": (plugon, 2),
             "connects": (connects, 0), "gate": (gate, 5)}
 
@@ -2660,7 +2679,7 @@ if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS KEPT | top DB | requests DB TITLE AFTER | "
+                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS KEPT | top DB | requests DB TITLE AFTER | spent DB TITLE | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugon PLUGIN KEPT | "
                          "connects | gate PEEK OUT MODEL BOUND ERRORS\n")

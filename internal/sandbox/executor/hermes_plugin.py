@@ -34,10 +34,9 @@ plugin is back reaches nobody. What that costs the run, and what makes up for it
 - pre_llm_call: nothing. The next hook of the run's session starts the turn.
 - post_llm_call: nothing. Hermes refuses a note steered past a turn's end, and the note waits for the run's review.
 - pre_api_request: a run ended during that request does not say it had no answer.
-- post_api_request: that response's spend and its round are not counted, and nothing makes up for them, so a run its
-  round cap ended may not say that it did. Its request is marked open until the session's next one or the turn's end,
-  as after an api_request_error.
-- post_auxiliary_call: that call's spend is not counted, and nothing makes up for it.
+- post_api_request: nothing of the spend, which the run's script books from Hermes's own session_model_usage. Its request
+  is marked open until the session's next one or the turn's end, as after an api_request_error.
+- post_auxiliary_call: nothing, by the same table.
 - post_tool_call: how that command ended where the stream cut its answer, or that load of a skill, is not recorded.
 - transform_tool_result: a checkout waits for the main loop's next result, and where none comes the run says it was not
   handed.

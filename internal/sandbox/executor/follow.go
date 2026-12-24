@@ -743,6 +743,9 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	if gapper, ok := events.(spendGapper); ok {
 		out.gap, out.gapWhy = gapper.spendGap()
 	}
+	if spender, ok := events.(unheardSpender); ok {
+		out.unheard, out.unheardSpent, out.storeBehind = spender.unheardSpend()
+	}
 	out.subagents = out.result.SubagentGap
 	if agents, ok := events.(subagentGapper); ok {
 		if out.subagents = agents.subagentGap(); out.subagents == "" && !whole {
