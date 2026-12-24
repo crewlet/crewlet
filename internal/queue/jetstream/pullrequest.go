@@ -557,6 +557,9 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	if readNow && p.loss != nil {
 		judge = p.loss
 	}
+	// A PULL AN ENDED READ LEFT IS COUNTED NO MORE: this one's mail would be counted
+	// against it, and this read stand on with its mail in hand.
+	p.requests = nil
 	lost := judge()
 	r, err := p.request(n-len(got), 0, wait)
 	if err != nil {

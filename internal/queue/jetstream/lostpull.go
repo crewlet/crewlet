@@ -14,8 +14,8 @@ import (
 // silence; ten bound what a lead that moves late in a stall costs, at one info each.
 //
 // THE WAIT GROWS ONLY WHERE A LEADER ANSWERS. While nobody leads, one question stands
-// and asks the broker again about each second ([jsprovision.ReadWith]), as often as an
-// idle seat pulls, and is answered as soon as a leader is.
+// and asks the broker again every two seconds or so ([jsprovision.ReadWith]), half as
+// often as an idle seat pulls, and is answered as soon as a leader is.
 const (
 	firstLostCheck = time.Second
 	mostLostCheck  = 10 * time.Second
@@ -90,10 +90,11 @@ func (c *lostPullCheck) end() {
 // `409 Leadership Change`, one it had only received hears nothing (setLeader in
 // nats-server's consumer.go). So does a pull on the wire as this connection breaks.
 //
-// ONLY A PULL ITS LEADER NEVER HEARD ([pullLead]). A second pull beside one still held is
-// told `404` while the first one's message waits for its group, and a drain would run past
-// that mail. Not seen, and left to the read's bound: a pull lost between two brokers whose
-// lead stays, and one to a consumer of a single copy whose broker restarts.
+// SENT AGAIN ONLY WHERE THE LEADER SHOWS IT HOLDS NONE ([pullLead]): a second pull beside
+// one still held is told `404` while the first one's message waits for its group, and a
+// drain runs past that mail. That is all it costs where the leader had the pull after all:
+// one sent while the connection was down, which the renewed one carries, one sent within
+// an answer's way of the election, and one whose message its group is seconds in keeping.
 func (q *Queue) pullLoss(key pullKey) func() lossOf {
 	return func() lossOf {
 		sent, renewed := time.Now(), q.nc.Stats().Reconnects
@@ -103,19 +104,52 @@ func (q *Queue) pullLoss(key pullKey) func() lossOf {
 				return "the connection to the broker was renewed after it was sent"
 			}
 			info, err := q.consumerInfo(ctx, key.stream, key.consumer)
-			switch {
-			case errors.Is(err, jetstream.ErrConsumerNotFound):
-				return "the consumer is gone, which the next one is told"
-			case err == nil && lead.movedSince(info, time.Since(sent)):
-				return "the consumer's lead moved after it was sent"
-			}
-			return ""
+			return lead.lost(info, err, time.Since(sent))
 		}
 	}
 }
 
-// pullLead is the leader the questions about one pull have found.
-type pullLead struct{ name string }
+// heldByNone is how many answers in a row must find no pull at a consumer's leader before
+// the one asked about is lost. One is no proof: a pull whose message waits for its group
+// is no longer counted either, which a group that keeps up ends long before the third, seven
+// seconds after the pull. A seat whose read was lost hears nothing meanwhile.
+const heldByNone = 3
+
+// pullLead is what the questions about ONE pull have found of its consumer's leader: its
+// name, and how many of the last answers in a row named no pull it holds.
+type pullLead struct {
+	name string
+	none int
+}
+
+// lost judges one answer about the pull, sent age ago, and says why it is lost, or
+// nothing for one its leader may hold. A question nobody answered says nothing, and ends
+// the row.
+//
+// THE COUNT IS FOR A PULL LOST BETWEEN TWO BROKERS WHOSE LEAD STAYS, as their link breaks:
+// no election and no renewed connection shows it.
+//
+// ONE READER A MAILBOX IS WHAT LETS THE LEADER'S COUNT SPEAK FOR ONE: only a seat's
+// inbox and its lane are read this way, by the one attachment its lease admits. Another
+// reader's pulls standing there would leave this one to the read's bound.
+func (l *pullLead) lost(info *jetstream.ConsumerInfo, err error, age time.Duration) string {
+	switch {
+	case errors.Is(err, jetstream.ErrConsumerNotFound):
+		return "the consumer is gone, which the next one is told"
+	case err != nil:
+		l.none = 0
+		return ""
+	case l.movedSince(info, age):
+		return "the consumer's lead moved after it was sent"
+	case info.NumWaiting > 0:
+		l.none = 0
+		return ""
+	}
+	if l.none++; l.none < heldByNone {
+		return ""
+	}
+	return "the consumer's leader holds none"
+}
 
 // movedSince reports whether info's leader never heard the pull, sent age ago: it was
 // elected since, or an earlier question about this pull found another. A consumer of one
@@ -124,10 +158,10 @@ type pullLead struct{ name string }
 // THE ORDER OF THE TWO, NO MARGIN: a pull sent after the election and before the leader
 // listens is refused (`503`), never dropped. Age counts the answer's way back too, so one
 // sent within that of the election goes out twice: it costs a drain that passes a message,
-// where the other error costs ten minutes. The earlier question is for a leader cut off
+// where the other error costs a stall. The earlier question is for a leader cut off
 // from its group, which takes pulls until it finds out, ten to twenty seconds and an
 // election later; one that finds out before the first question leaves its pull to the
-// read's bound.
+// count of [pullLead.lost].
 func (l *pullLead) movedSince(info *jetstream.ConsumerInfo, age time.Duration) bool {
 	if info.Cluster == nil || info.Cluster.LeaderSince == nil {
 		return false

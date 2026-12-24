@@ -70,13 +70,17 @@ func TestASeatHearsItsMailAfterItsLeaderDiesWithAReadOnTheWire(t *testing.T) {
 	}
 }
 
+// firstQuestion is when a seat first asks whether its read was lost (firstLostCheck in
+// package jetstream).
+const firstQuestion = time.Second
+
 // A SEAT WHOSE READ WENT TO A LEADER CUT OFF FROM ITS GROUP HEARS ITS MAIL ONCE THE LINK IS
 // BACK. Such a member goes on taking reads until it finds out it no longer leads, and then
 // drops them in silence, while the others elected the next leader before the read was sent.
-// Only the leader an earlier question found shows it.
+// The leader an earlier question found shows it, or the next one holding no read.
 //
-// Mutation: forget who led at the question before, and the seat hears nothing for a third
-// of its ack window, ten minutes.
+// Mutation: forget who led at the question before and count no answers, and the seat hears
+// nothing for a third of its ack window, ten minutes.
 func TestASeatHearsItsMailAfterItsLeaderWasCutOff(t *testing.T) {
 	c := StartPartitionableCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
@@ -142,18 +146,20 @@ func TestASeatHearsItsMailAfterItsLeaderWasCutOff(t *testing.T) {
 	})
 
 	// THE LINK COMES BACK ONCE THE OLD LEADER HAS THE READ AND HAS ANSWERED FOR IT: an
-	// answer of its to this case comes after its answer to the seat.
+	// answer of its to this case comes after its answer to the seat. One that found out
+	// first, as it does ten seconds after the cut, dropped the read or refused it, and
+	// answers neither: a weaker go, and the seat owes its mail there too.
 	const api = "$JS.API.CONSUMER."
 	asked, err := conns[0].SubscribeSync(api + "INFO." + stream + "." + lane)
 	if err != nil {
 		t.Fatalf("listen for the seat's question: %v", err)
 	}
 	endTurn()
-	if _, err := asked.NextMsg(30 * time.Second); err != nil {
-		t.Fatalf("the seat never asked whether its read was lost: %v", err)
+	if _, err = asked.NextMsg(5 * firstQuestion); err == nil {
+		_, err = conns[0].Request(api+"INFO."+stream+"."+lane, nil, 5*firstQuestion)
 	}
-	if _, err := conns[0].Request(api+"INFO."+stream+"."+lane, nil, 30*time.Second); err != nil {
-		t.Fatalf("the member cut off no longer answers as the leader: %v", err)
+	if err != nil {
+		t.Logf("the member cut off found out it leads no more before it answered the seat: %v", err)
 	}
 	c.Heal(t, 0)
 	select {
@@ -161,6 +167,97 @@ func TestASeatHearsItsMailAfterItsLeaderWasCutOff(t *testing.T) {
 	case <-time.After(time.Minute): //fixedwait:liveness
 		t.Fatal("the message did not run within a minute of the link's return: the loop still waits for " +
 			"the answer to a read its old leader dropped")
+	}
+}
+
+// A SEAT WHOSE READ, OR ITS ANSWER, IS LOST WITH A LINK HEARS THE NEXT MESSAGE, though the
+// lane's leader stays up and goes on leading: no lead moved and the node's own connection
+// stood, so only what that leader holds shows it. Every seat of a node whose lane is led
+// across the link goes deaf with it.
+//
+// A lead that moved meanwhile is another case's, so such a go proves nothing here and is
+// made again.
+//
+// Mutation: never count the answers that name no pull, and the seat hears nothing for a
+// third of its ack window, ten minutes.
+func TestASeatHearsItsMailAfterALinkBreaksWithItsRead(t *testing.T) {
+	c := StartPartitionableCluster(t, 3, js.Config{})
+	q, ctx := c.Client(t, 0), t.Context()
+	seat := uuid.New() // Only a seat's own inbox carries a lane.
+	topic, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
+	got := make(chan struct{}, 8)
+	if err := q.SubscribeBatch(ctx, topic, group, func(_ context.Context, evs []*events.Event) queue.Result {
+		for range evs {
+			got <- struct{}{}
+		}
+		return queue.Ack()
+	}, nil, nil); err != nil {
+		t.Fatalf("SubscribeBatch: %v", err)
+	}
+	const leader, goes = 1, 3
+	nc, err := c.Servers[leader].Conn()
+	if err != nil {
+		t.Fatalf("conn: %v", err)
+	}
+	t.Cleanup(nc.Close)
+	lead := func(stream, lane string) (name string, since time.Time) {
+		api, err := jetstream.New(nc)
+		if err != nil {
+			t.Fatalf("jetstream: %v", err)
+		}
+		retry(t, "the lane's leader to answer", func() error {
+			ask, cancel := context.WithTimeout(t.Context(), jsprovision.AskTerm(true))
+			defer cancel()
+			consumer, err := api.Consumer(ask, stream, lane)
+			if err != nil {
+				return err
+			}
+			cluster := consumer.CachedInfo().Cluster
+			if cluster == nil || cluster.LeaderSince == nil {
+				return errors.New("it names no election")
+			}
+			name, since = cluster.Leader, *cluster.LeaderSince
+			return nil
+		})
+		return name, since
+	}
+	hears := func(from, to int, of func(stream, lane string) string) (leadStood bool) {
+		stream, lane := ledBy(t, nc, topics.AgentInboxLane(topic), c.Configs[leader].ServerName)
+		led, elected := lead(stream, lane)
+		what := of(stream, lane)
+		lost := c.Lose(t, from, to)
+		retry(t, what+" to be on the wire", func() error {
+			if !lost(what) {
+				return errors.New("none has been sent yet")
+			}
+			return nil
+		})
+		c.Reconnect(t, 0, leader)
+		retry(t, "publish the next message", func() error {
+			pubCtx, cancel := context.WithTimeout(t.Context(), jsprovision.AskTerm(true))
+			defer cancel()
+			return q.Publish(pubCtx, topic, events.New(handedBack{N: 1}, events.TraceContext{}))
+		})
+		select {
+		case <-got:
+		case <-time.After(time.Minute): //fixedwait:liveness
+			t.Fatalf("the message did not run within a minute of the link's return, with %q lost on it", what)
+		}
+		ledNow, electedNow := lead(stream, lane)
+		return ledNow == led && electedNow.Equal(elected)
+	}
+	for _, way := range []struct {
+		from, to int
+		lost     func(stream, lane string) string
+	}{
+		{0, leader, func(stream, lane string) string { return "$JS.API.CONSUMER.MSG.NEXT." + stream + "." + lane }},
+		{leader, 0, func(string, string) string { return "No Messages" }},
+	} {
+		for n := 1; !hears(way.from, way.to, way.lost); n++ {
+			if n == goes {
+				t.Fatalf("the lane's lead moved in each of %d goes, so none showed a lead that stayed", goes)
+			}
+		}
 	}
 }
 

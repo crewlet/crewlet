@@ -112,7 +112,7 @@ func TestAPullTheBrokerLostIsSentAgain(t *testing.T) {
 	})
 }
 
-// A PULL ITS LEADER HOLDS IS NEVER SENT AGAIN, however long it is silent: a second one
+// A PULL NO QUESTION FINDS LOST IS NEVER SENT AGAIN, however long it is silent: a second one
 // would be told there is nothing while the first one's mail waits for its group. And THE
 // BOUND IS THE FIRST PULL'S, whatever was sent since.
 //
@@ -256,8 +256,119 @@ func TestALeaderHeardThePullsSentSinceItsElection(t *testing.T) {
 	}
 }
 
+// A PULL ITS LEADER HOLDS NONE OF IS LOST AT THE THIRD ANSWER IN A ROW that says so: a link
+// between two brokers took it, and neither a lead nor this connection moved. Any other
+// answer, and a question nobody answered, starts the row anew, as does another pull.
+//
+// Mutation: take the first or the second answer, count past a held pull or past a failed
+// question, or count a consumer of one copy never, and one case each is red.
+func TestAPullItsLeaderHoldsNoneOfIsLostAtTheThirdAnswer(t *testing.T) {
+	t.Parallel()
+	const none, held, failed = 0, 1, -1
+	for name, c := range map[string]struct {
+		answers []int
+		single  bool
+		want    int // The answer that finds it lost, from 1; 0 where none does.
+	}{
+		"none held":               {answers: []int{none, none, none}, want: 3},
+		"one copy, and no lead":   {answers: []int{none, none, none}, single: true, want: 3},
+		"held once between":       {answers: []int{none, none, held, none, none}},
+		"unanswered once between": {answers: []int{none, none, failed, none, none}},
+		"three after it was held": {answers: []int{none, held, none, none, none}, want: 5},
+		"always held":             {answers: []int{held, held, held, held, held}},
+		"never answered":          {answers: []int{failed, failed, failed, failed, failed}},
+	} {
+		now := time.Now()
+		since := now.Add(-time.Hour)
+		var lead pullLead
+		found := 0
+		for i, answer := range c.answers {
+			info, err := &jetstream.ConsumerInfo{TimeStamp: now, NumWaiting: answer}, error(nil)
+			if !c.single {
+				info.Cluster = &jetstream.ClusterInfo{Leader: "node-1", LeaderSince: &since}
+			}
+			if answer == failed {
+				info, err = nil, context.DeadlineExceeded
+			}
+			if lead.lost(info, err, time.Minute) != "" {
+				found = i + 1
+				break
+			}
+		}
+		if found != c.want {
+			t.Errorf("%s: answer %d found the pull lost, want %d", name, found, c.want)
+		}
+	}
+}
+
+// THE ROW IS ONE PULL'S, on a real broker: the pull sent in a lost one's place is asked
+// about from the start, and one the broker holds is not lost however often it is asked.
+//
+// Mutation: keep the count between pulls, and the second is sent again at its first
+// question; read nothing of what the broker holds, and the held one is lost.
+func TestTheRowOfAnswersIsOnePulls(t *testing.T) {
+	t.Parallel()
+	const topic, group = "lost.row", "grp"
+	q := openForTest(t, Config{})
+	stream := subscribed(t, q, topic, group)
+	key := pullKey{stream, consumerName(topic, group)}
+	asking := q.pullLoss(key)
+	for _, pull := range []string{"the first", "the one sent in its place"} {
+		lost := asking()
+		for question := 1; question <= heldByNone; question++ {
+			if why := lost(t.Context()); (why != "") != (question == heldByNone) {
+				t.Errorf("%s pull is held lost %q at question %d, want it lost at %d", pull, why, question, heldByNone)
+			}
+		}
+	}
+
+	p, err := q.newPuller(key.stream, key.consumer)
+	if err != nil {
+		t.Fatalf("newPuller: %v", err)
+	}
+	t.Cleanup(p.close)
+	p.mu.Lock()
+	_, err = p.request(1, 0, time.Minute)
+	p.mu.Unlock()
+	if err != nil {
+		t.Fatalf("send a pull that stands: %v", err)
+	}
+	lost := asking()
+	for question := 1; question <= heldByNone+1; question++ {
+		if why := lost(t.Context()); why != "" {
+			t.Errorf("a pull the broker holds is held lost %q at question %d", why, question)
+		}
+	}
+}
+
+// A READ COUNTS NO PULL AN ENDED ONE LEFT: a stop ended the first with its pull lost, and
+// the second's mail, counted against that one, left the read standing to its bound with a
+// person's message in hand.
+//
+// Mutation: keep the pulls an ended read left, and the second read never ends.
+func TestAReadCountsNoPullAnEndedReadLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p := newLossyPull(t, func(context.Context, int) bool { return false })
+		ctx, stop := context.WithCancel(t.Context())
+		first := readingNow(ctx, p.puller, 1, time.Hour)
+		<-p.sent
+		stop()
+		if r := <-first; !errors.Is(r.err, context.Canceled) {
+			t.Fatalf("the stopped read ended with %v", r.err)
+		}
+		begun := time.Now()
+		second := readingNow(t.Context(), p.puller, 1, time.Hour)
+		p.mail(<-p.sent)
+		if r := <-second; len(r.got) != 1 || !r.answered || r.err != nil || time.Since(begun) != 0 {
+			t.Errorf("the next read returned %d record(s), answered %v, %v after %v; want its message at once",
+				len(r.got), r.answered, r.err, time.Since(begun))
+		}
+	})
+}
+
 // A PULL IS LOST ONLY ON WHAT THE BROKER SAYS: a connection renewed since, or a consumer
-// gone since, whose next pull is told so. One that stands with nothing moved still holds
+// gone since, whose next pull is told so. One that stands with nothing moved may still hold
 // it, and a question nobody answered says nothing, since the broker may be answering the
 // pull meanwhile.
 //

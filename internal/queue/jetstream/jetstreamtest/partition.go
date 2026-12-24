@@ -88,7 +88,7 @@ func (w *way) heal() {
 // Lose has every byte member from sends member to vanish from now on, the routes
 // between them left up, and answers whether one lost so far holds what: a member that
 // dies with requests on the wire, which neither end hears of. [Cluster.Partition]
-// ends it.
+// ends it, and so does [Cluster.Reconnect].
 func (c *Cluster) Lose(t *testing.T, from, to int) (lost func(what string) bool) {
 	t.Helper()
 	ways := []*way{&c.forwarderOf(t, from, to).sending, &c.forwarderOf(t, to, from).receiving}
@@ -139,6 +139,23 @@ func (c *Cluster) Heal(t *testing.T, i int) {
 		}
 	}
 	t.Logf("healed member %d", i)
+}
+
+// Reconnect breaks the routes between members a and b and lets them form again at once,
+// which also ends a [Cluster.Lose] between the two: the link that breaks for a moment,
+// with both members up and every other route standing.
+func (c *Cluster) Reconnect(t *testing.T, a, b int) {
+	t.Helper()
+	between := []*forwarder{c.forwarderOf(t, a, b), c.forwarderOf(t, b, a)}
+	for _, f := range between {
+		f.stop()
+	}
+	for _, f := range between {
+		if err := f.start(t.Context()); err != nil {
+			t.Fatalf("reconnect %d->%d: %v", f.from, f.to, err)
+		}
+	}
+	t.Logf("broke the link between members %d and %d, and let it form again", a, b)
 }
 
 // drainBound is how long [Cluster.drain] waits for a forwarder's connections
