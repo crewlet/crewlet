@@ -699,16 +699,16 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		"a question about the seat's own access": {start: func(*testing.T, *gaveRig) *events.Event {
 			return events.New(types.ExternalNotification{NotificationSource: accessreview.Source,
 				SourceEventType: accessreview.EventType, Body: "Is this still needed?"}, events.TraceContext{})
-		}, set: none, to: "run-1", why: []string{"answered by this run alone"}},
+		}, set: none, to: "run-1", why: []string{"cannot be passed to another run"}},
 		"a colleague's call into a meet": {start: func(*testing.T, *gaveRig) *events.Event {
 			return events.New(types.MeetStart{Message: types.MeetMessage{MeetID: uuid.New(), Seq: 1}}, events.TraceContext{})
-		}, set: none, to: "run-1", why: []string{"answered by this run alone"}},
-		"a run no message started": {set: none, to: "run-1", why: []string{"answered by this run alone"}},
+		}, set: none, to: "run-1", why: []string{"cannot be passed to another run"}},
+		"a run no message started": {set: none, to: "run-1", why: []string{"cannot be passed to another run"}},
 		"a start no copy was kept of": {start: message, to: "run-1", set: func(t *testing.T, g *gaveRig) {
 			if _, err := g.store.TakeDropped(t.Context(), "giver", mustRow(t, g.store, "giver").WakeIDs); err != nil {
 				t.Fatal(err)
 			}
-		}, why: []string{"answered by this run alone"}},
+		}, why: []string{"cannot be passed to another run"}},
 		"a schedule's words too long for a run at work": {start: func(*testing.T, *gaveRig) *events.Event {
 			return events.New(types.TaskAssigned{Agent: "a1", RoleName: "SWE", Schedule: "standup", Description: long},
 				events.TraceContext{})
@@ -719,7 +719,7 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		}, set: none, to: "run-1"},
 		"a start no record could keep": {start: func(*testing.T, *gaveRig) *events.Event {
 			return messageIn("boss", "chat:C2", strings.Repeat("a", maxStartBytes), 7, true)
-		}, set: none, to: "run-1", why: []string{"answered by this run alone"}},
+		}, set: none, to: "run-1", why: []string{"cannot be passed to another run"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

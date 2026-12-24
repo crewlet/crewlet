@@ -68,8 +68,13 @@ func (e *Engine) keepRunStart(ctx context.Context, req Request) {
 	}
 }
 
-// errStartNotKept is a run whose start is kept whole nowhere ([runSteers.keepStart]).
-var errStartNotKept = errors.New("engine: no copy of what started the run is kept beside its record")
+// errStartNotKept is a run whose start is kept whole nowhere ([runSteers.keepStart]),
+// and errStartStays what a run is told of a start that goes to no other run, whatever
+// keeps it.
+var (
+	errStartNotKept = errors.New("engine: no copy of what started the run is kept beside its record")
+	errStartStays   = errors.New("what started this run cannot be passed to another run, so it stays with this one")
+)
 
 // heldStart is what started run, from the copies beside its record, in the order it
 // was dispatched for them.
@@ -186,7 +191,7 @@ func (e *Engine) startFits(ctx context.Context, giver, taker sandbox.PendingRun)
 	evs, err := e.runSteers.heldStart(ctx, giver)
 	switch {
 	case errors.Is(err, errStartNotKept):
-		return errors.New("what started this run can be answered by this run alone, so it stays with it")
+		return errStartStays
 	case err != nil:
 		return fmt.Errorf("what started this run could not be read, so nothing is handed over: submit it again, "+
 			"or finish the work in this run: %w", err)
@@ -195,7 +200,7 @@ func (e *Engine) startFits(ctx context.Context, giver, taker sandbox.PendingRun)
 		o := e.originOf(giver.AgentHandle, ev)
 		w, ok := e.handedWake(giver.AgentHandle, ev, o)
 		if !ok {
-			return errors.New("what started this run can be answered by this run alone, so it stays with it")
+			return errStartStays
 		}
 		w = e.stamped(w, taker, o, func(as wakeOrigin) bool {
 			return e.writesAsLead(ctx, giver.AgentHandle, taker, as)
