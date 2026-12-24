@@ -277,8 +277,9 @@ func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
 			"whether who wrote it was evicted itself. If a node that counts there is left, start it: readmit this one "+
 			"there (`crewlet retention readmit %s -confirm %s`), and this one takes its snapshot", node, node)
 	}
-	return refuseReanchor("%s %s. If none is, stop every other node and re-run with the force flag, which gives up "+
-		"what only their rows hold, and what they were told is applied", in.Stream, holds)
+	return refuseReanchor("%s %s. `crewlet retention status` says who counts there: every node it lists on that log "+
+		"with anything but `left gen`. If none is left, stop every other node and re-run with the force flag, which "+
+		"gives up what only their rows hold, and what they were told is applied", in.Stream, holds)
 }
 
 // rowsStand refuses a node its own rows hold evicted.

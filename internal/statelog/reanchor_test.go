@@ -2601,7 +2601,7 @@ func TestAReanchorPastAnEvictionNobodyCanPlaceIsAskedFor(t *testing.T) {
 				continue
 			}
 			said, _ := statelog.Tell(err)
-			for _, want := range append(tc.says, "re-run with the force flag") {
+			for _, want := range append(tc.says, "anything but `left gen`", "re-run with the force flag") {
 				if !strings.Contains(said, want) {
 					t.Errorf("%s: Reanchor = %v, want a refusal saying %q", name, err, want)
 				}

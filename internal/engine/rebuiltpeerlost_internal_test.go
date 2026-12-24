@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,9 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 // eviction from the node it left behind. The record and the answer name it: with what its row
 // said, and where it has none with all it can hold, up to the log's end.
 //
-// Mutation: name the peers with a row alone.
+// The retention report shows it on the new log until then, to the node it left behind.
+//
+// Mutations: name the peers with a row alone; judge its row by the stream these rows are of.
 func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 	t.Parallel()
 	for name, published := range map[string]bool{"its row is there": true, "it has no row": false} {
@@ -67,6 +70,12 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 			view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
 			if err != nil || !strings.Contains(view.Splitting, `stop "node-x" and re-run here with the force flag`) {
 				t.Fatalf("the status says %q (%v), want the force flag offered", view.Splitting, err)
+			}
+			report, up := e.RetentionReport(t.Context())
+			at := slices.IndexFunc(report.Nodes, func(n statelog.NodeReport) bool { return n.NodeID == "node-x" })
+			if published && (!up || at < 0 ||
+				report.Nodes[at].Domains[running.domain.Name()].GenerationState != statelog.GenerationAhead) {
+				t.Errorf("the retention report's nodes are %+v, want node-x ahead on the new log", report.Nodes)
 			}
 			plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
 				Force: true, Confirm: statelog.ConfirmationOf(view.CreatedAt)})

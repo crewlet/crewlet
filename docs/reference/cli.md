@@ -2103,7 +2103,9 @@ one row per node per domain, and this node's replica line. `TRIM FLOOR` is
 `unreadable` where the floor register could not be read; the watermark block
 says which instead of listing terms. Each node row carries its position's
 generation (`GEN`); a position from a generation the log has left prints
-`left gen N` (or `ahead gen N`) in place of a lag; a node that reported its log diverged at its
+`left gen N` (or `ahead gen N`) in place of a lag. On a log that was built again the stream decides, not the
+number: rows of the deleted one print `left`, and to a node with such rows every node on the new one prints
+`ahead`. While the log can't be read, a node on another stream than this one's prints `-`. A node that reported its log diverged at its
 checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
 lists every log this node finds has lost records some node's rows hold, as after a broker restored from
 an older copy, with how far each node's rows reach on it and which reach furthest; it is absent when
