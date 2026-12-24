@@ -404,7 +404,8 @@ the half across N shards, heaviest first, each to the shard carrying the least
 so far; without weights the deal is by package count. A package heavier than a
 shard's share, or longer than a shard, is dealt by test: each piece but one runs
 `-run` of the tests listed for it, and the last `-skip` of every listed test, so
-a test the weights do not name runs there. A shard runs its units, one `go test`
+a test the weights do not name runs there. The engine's own compile is weighed on
+every shard that holds a piece of it, so it is cut into few. A shard runs its units, one `go test`
 per package or piece, as many at once as its half runs binaries (`go doc
 ./internal/solo/partition`). A package weighs its
 CPU in `make test`'s half, and its wall time in `make test-solo`'s, which runs
