@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -527,18 +529,110 @@ func TestAListingWhoseLeaderChangedMeanwhileFails(t *testing.T) {
 				if !pass.want && (err == nil || !strings.Contains(err.Error(), "lead moved")) {
 					t.Errorf("%s whose leader changed ended %v, want it to say so", pass.name, err)
 				}
+				// AT MOST TWICE, whatever the lead does: a second move is
+				// the next round's.
+				if n := walks.Load(); n > 2 {
+					t.Errorf("%s walked the names %d times, want twice at most", pass.name, n)
+				}
 			}
 		})
 	}
 }
 
-// ledClient is a client whose streams say lead leads them.
+// A PASS STARTED OVER TAKES NOTHING FROM ITS FIRST RUN: the collector abandons
+// what a pass answers, so an upload that finished between the two is not
+// answered on the first's word, whether its pieces name it or, an older
+// build's, name nothing; and one begun between them is dated by its own first
+// piece.
+//
+// Mutation: hand on the first run's uploads, alone or beside the second's, and
+// the finished one whose pieces name nothing is answered; judge the second run
+// by the leader the first began under, and the pass fails.
+func TestAPassStartedOverTakesNothingFromItsFirstRun(t *testing.T) {
+	t.Parallel()
+	client := memberClient(t)
+	b := open(t, client)
+	// A finished object, or there is no name to walk.
+	if err := b.Put(t.Context(), "finished", strings.NewReader("x"), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	const named, nameless, begun = "finishes", "finishes without a name", "begun"
+	ids := map[string]string{named: leave(t, client, named), nameless: unfinished(t, b).ID}
+	stays := leave(t, client, "stays")
+	finish := func(ctx context.Context, name string) error {
+		_, err := client.Publish(ctx, natsobj.MetaSubject(name), fmt.Appendf(nil,
+			`{"name":%q,"bucket":%q,"nuid":%q,"size":7,"chunks":1}`, name, natsobj.Bucket, ids[name]))
+		return err
+	}
+
+	// THE FIRST RUN'S LAST QUESTION, who leads now, is where its answer is
+	// complete and the second has not begun.
+	since := time.Unix(1_700_000_000, 0)
+	later := since.Add(time.Second)
+	var walked atomic.Bool
+	var between sync.Once
+	led := &ledClient{}
+	led.lead.Store(&jetstream.ClusterInfo{Leader: "a", LeaderSince: &since})
+	led.asked = func(ctx context.Context) (err error) {
+		if !walked.Load() {
+			return nil
+		}
+		between.Do(func() {
+			ids[begun] = nuid.Next()
+			_, err = client.PublishMsg(ctx, natsobj.NamedPiece(begun, ids[begun], []byte("a piece")))
+			err = errors.Join(err, finish(ctx, named), finish(ctx, nameless))
+			led.lead.Store(&jetstream.ClusterInfo{Leader: "b", LeaderSince: &later})
+		})
+		return err
+	}
+	natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream { led.JetStream = inner; return led })
+	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+		return &omittingStream{Stream: s, meanwhile: func(context.Context) error { walked.Store(true); return nil }}
+	})
+
+	answered := map[string]objstore.Pending{}
+	for _, p := range uploads(t, b) {
+		answered[p.ID] = p
+	}
+	if ids[begun] == "" {
+		t.Fatal("the pass never asked who leads once it had walked the names, so it never started over")
+	}
+	for _, name := range []string{named, nameless} {
+		if p, ok := answered[ids[name]]; ok {
+			t.Errorf("an upload that finished between the two runs was answered as unfinished: %+v", p)
+		}
+	}
+	if _, ok := answered[stays]; !ok {
+		t.Error("the upload that never finished was not answered")
+	}
+	bucket, err := client.Stream(t.Context(), natsobj.Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := bucket.GetLastMsgForSubject(t.Context(), natsobj.PieceSubject(ids[begun]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := answered[ids[begun]]; p.Name != begun || !p.Started.Equal(first.Time) {
+		t.Errorf("the upload begun between the two runs was answered as %+v, want it dated %s, "+
+			"as its one piece is", p, first.Time)
+	}
+}
+
+// ledClient is a client whose streams say lead leads them, asked, where set, run
+// before each is looked up.
 type ledClient struct {
 	jetstream.JetStream
-	lead atomic.Pointer[jetstream.ClusterInfo]
+	lead  atomic.Pointer[jetstream.ClusterInfo]
+	asked func(context.Context) error
 }
 
 func (c *ledClient) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
+	if c.asked != nil {
+		if err := c.asked(ctx); err != nil {
+			return nil, err
+		}
+	}
 	s, err := c.JetStream.Stream(ctx, name)
 	if err != nil {
 		return nil, err

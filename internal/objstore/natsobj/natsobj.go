@@ -2244,9 +2244,10 @@ const pieceSubjects = "$O." + Bucket + ".C.>"
 func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) error) error {
 	orphans, err := b.orphans(ctx)
 	if errors.Is(err, errLeadMoved) {
-		// STARTED OVER, ONCE: an election a read waited out moved the lead, and
-		// nothing has been handed to visit yet. A stream whose lead moves again
-		// within one pass is left to the next.
+		// STARTED OVER, ONCE, AND FROM NOTHING: an election a read waited out
+		// moved the lead, and nothing has been handed to visit yet. The caller
+		// abandons what this answers, so the second run reads all of it again. A
+		// stream whose lead moves again meanwhile is left to the next pass.
 		orphans, err = b.orphans(ctx)
 	}
 	if err != nil {
