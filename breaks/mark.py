@@ -1,0 +1,40 @@
+"""breaks of the mark: how far the fleet's schedules are settled. Each expected red."""
+M='internal/schedule/mark.go'; S='internal/schedule/scheduler.go'; K='internal/coord/kv/firemark.go'; F='internal/coord/firemark.go'
+KF='internal/coord/kv/fleet.go'; E='internal/engine/scheduler.go'; US='internal/usage/scheduleskips.go'; Q='internal/api/queries/schedulefires.go'; A='internal/advisor/scheduleskips.go'
+C='./internal/schedule'; U='./internal/usage'
+def broken(s,old,new): return s.replace(old,new) if s.count(old)==1 else None
+BREAKS=[
+('newest-fire-alone',S,'			found = append(found, dueFire{entry: j.entry, at: ft, loc: j.loc, claim: uuid.New()})\n			continue\n','			continue\n',C,'TestADutyThatMovesLeavesNoFireUnaccountedFor'),
+('no-mark-has-a-past',M,'			out[j.id] = startingAt(later(start, activated), j)\n','			out[j.id] = startingAt(start.Add(-24*time.Hour), j)\n',C,'TestWithNoMarkNothingBeforeTheStartIsJudged'),
+('activation-unread',M,'			out[j.id] = startingAt(later(start, activated), j)\n','			out[j.id] = startingAt(start, j)\n',C,'TestWithNoMarkNothingBeforeTheStartIsJudged'),
+('mark-passes-what-waits',M,'before.Before(next.Through) {','before.IsZero() {',C,'TestTheMarkWaitsForTheOldestUnsettledFire|TestATickCutShortLeavesTheMarkBehind'),
+('cut-short-is-settled',S,'			kept = append(kept, s.waiting[i:]...)\n			break\n','			_ = i\n			break\n',C,'TestATickCutShortLeavesTheMarkBehind'),
+('clock-behind-judges',M,'		if at.Before(mark.Through) {','		if false {',C,'TestAClockBehindTheMarkJudgesNothing'),
+('step-back-unseen',M,'gap < 0 || gap > s.handover','gap > s.handover',C,'TestAClockThatStepsBackReadsTheMarkAgain'),
+('changed-from-the-mark',M,'			out[j.id] = startingAt(later(mark.Through, activated), j)\n','			out[j.id] = startingAt(mark.Through, j)\n',C,'TestAScheduleChangedMeanwhileIsNotMissedBefore'),
+('zone-not-in-the-id',M,'		loc.String()}','		""}',C,'TestAScheduleChangedMeanwhileIsNotMissedBefore'),
+('runners-not-in-the-id',M,'slices.Sorted(slices.Values(runners))','[]string(nil)',C,'TestAScheduleChangedMeanwhileIsNotMissedBefore'),
+('armed-unread',M,'		case listed[j.id] && s.armed.After(mark.Through):','		case listed[j.id] && s.armed.After(mark.Through) && false:',C,'TestAScheduleSwitchedOffIsNotMissedMeanwhile'),
+('off-keeps-its-place',M,'	s.standings = now\n	return true','	for id, stands := range s.standings {\n		now[id] = stands\n	}\n	s.standings = now\n	return true',C,'TestAScheduleSwitchedOffIsNotMissedMeanwhile'),
+('late-apply-from-the-last-tick',M,'		start = activated // this','		_ = start // this',C,'TestAChangeAppliedLateIsJudgedFromItsActivation'),
+('anybody-holds-it',S,'	case slices.Contains(held, ""):','	case len(held) > 0:',C,'TestAFireSomeRunnersHandledIsMissedByTheOthers'),
+('recorded-while-one-waits',S,'		if f.handle == "" && unsettled[minute] {','		if f.handle == "" && unsettled[minute] && false {',C,'TestAMinuteAnotherFireOfWaitsIsNotRecordedYet'),
+('unclaimed-kept-past-the-duty',S,'func(f dueFire) bool { return !f.asked && !f.claimed }','func(f dueFire) bool { return false }',C,'TestAFireNobodyClaimedGoesWithTheDuty'),
+('moved-elsewhere-unseen',M,'		s.standings = nil\n	default:\n','		_ = s.standings\n	default:\n',C,'TestAMarkAnotherNodeMovedIsReadAgain'),
+('unread-is-no-mark',M,'				"detail", "how far the schedules are settled could not be read, so this tick judges none; "+\n					"the next reads it again")\n			return false\n','				"detail", "how far the schedules are settled could not be read, so this tick judges none; "+\n					"the next reads it again")\n',C,'TestAnUnreadableMarkJudgesNothing'),
+('unwritten-forgotten',S,'	s.unmarked = s.unmarked || was > 0 || len(s.waiting) > was','	s.unmarked = was > 0 || len(s.waiting) > was',C,'TestAMarkNotWrittenIsWrittenLater'),
+('moved-every-tick',M,'	case s.unmarked && moved > 0:','	case moved > 0:',C,'TestAQuietDayMovesTheMarkOnce'),
+('never-refreshed',M,', moved >= markRefresh, ',', ',C,'TestAQuietDayMovesTheMarkOnce'),
+('misses-first',S,'		case missed:\n			return 1\n		case other:\n			return -1\n','		case missed:\n			return -1\n		case other:\n			return 1\n',C,'TestAFireDueNowGoesBeforeTheMisses'),
+('names-every-schedule',M,'ids[:min(len(ids), coord.FireMarkSchedules)]','ids',C,'TestAMarkNamesNoMoreThanItMay'),
+('switched-off-keeps-the-mark',E,'		e.dropFireMark(ctx)\n','		_ = ctx\n','./internal/engine','TestSwitchingTheSchedulesOffDropsTheirMark'),
+('ahead-of-the-store',F,'	if rec.Through.After(stored) {','	if rec.Through.After(stored) && false {','./internal/coord/memory','TestFleetContract'),
+('claims-undeclared','internal/coord/kv/settle.go','		{keys: fireClaimKeys, class: smallValue},\n','','./internal/coord/kv','TestFleetContract'),
+('skips-by-row',US,'COUNT(DISTINCT scheduled_at)','COUNT(*)',U,'TestAWeeksSkipsAreCountedWhole'),
+('skips-without-a-start',US,'WHERE fired_at >= ? AND','WHERE fired_at >= 0 * ? AND',U,'TestAWeeksSkipsAreCountedWhole'),
+('skips-without-an-end',US,'AND fired_at <= ? AND','AND fired_at <= 9 * ? AND',U,'TestAWeeksSkipsAreCountedWhole'),
+('skips-as-one-each',Q,', Runs: r.Count}',', Runs: 1}','./internal/api/queries','TestASchedulesSkippedRunsAreCountedByWhy'),
+('advisor-counts-lines',A,'			t.missed += s.Runs\n','			t.missed++\n','./internal/advisor','TestAScheduleWhoseRunsWereSkippedIsTheOwners'),
+('lines-by-due-alone','internal/usage/schedulehistory.go','cmp.Or(cmp.Compare(l.due, m.due), cmp.Compare(l.fired, m.fired), cmp.Compare(l.node, m.node),','cmp.Or(cmp.Compare(l.due, m.due),',U,'TestAHistoryIsItsFiresFoldedOneByOne'),
+('a-tie-by-target-unread','internal/usage/schedulehistory.go','(node < ? OR node = ? AND ? < ?))\n	 ORDER','(node < ? OR node = ? AND ? <> ?))\n	 ORDER',U,'TestAHistoryIsItsFiresFoldedOneByOne'),
+]
