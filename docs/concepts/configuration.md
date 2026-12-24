@@ -101,7 +101,7 @@ It must be **stable across restarts**, so it comes from the deployment rather th
 
 #### `node.roles`
 
-What this process is willing to do. Five roles; the default is all five, one process running a whole company, which is every single-node deployment:
+What this process is willing to do. Five roles; the default is all five, one node running a whole company, which is every single-node deployment:
 
 ```yaml
 node:

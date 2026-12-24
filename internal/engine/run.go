@@ -831,6 +831,8 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
+	// hasParent is [Options.HasParent].
+	hasParent bool
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -1386,6 +1388,11 @@ type Options struct {
 	// after an unrelated restart still refusing to publish. Empty is normal.
 	Mode statelog.MaintenanceMode
 
+	// HasParent is whether a parent process stays beside this engine, as under
+	// `crewlet run` (internal/engineparent): what it holds is the node's memory
+	// too.
+	HasParent bool
+
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
 	//
@@ -1926,7 +1933,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.nextStart = opts.NextStart
+	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)

@@ -10,6 +10,7 @@ subcommand below is served by it.
 | Command | Description |
 |---------|-------------|
 | `crewlet run [config.yaml]` | Read Tier A bootstrap (positional, or `-config`; default `./crewlet.yaml`), connect to DB, run engine; falls into unconfigured state if its store boots on no revision |
+| `crewlet engine [config.yaml]` | The engine by itself, which `crewlet run` starts and stays beside. Run it only where something else starts it again whenever it ends, as Kubernetes does; see [`crewlet engine`](#crewlet-engine) |
 | `crewlet validate [file.yaml]` | Validate a Tier A or Tier B YAML, or a repository's `.crewlet/checks.yaml`, and print a summary (`-json` for located, classified problems and warnings); with no positional it checks both tiers via `-config` and `-company` |
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
@@ -92,7 +93,7 @@ subcommand below is served by it.
 
 ---
 
-> **Every command except `crewlet run`, `crewlet mcp-relay` and `crewlet job-supervisor` logs at `warn`**: they open a store, whose
+> **Every command except `crewlet run`, `crewlet engine`, `crewlet mcp-relay` and `crewlet job-supervisor` logs at `warn`**: they open a store, whose
 > migration and open lines are noise on a one-shot command whose stdout is piped or diffed.
 > Export `CREWLET_LOG_LEVEL=debug` (or `info` / `error`) to turn it up and
 > `CREWLET_LOG_FORMAT=json` for a collector. `CREWLET_LOG_FILE` appends what the
@@ -246,6 +247,13 @@ crewlet run [<config.yaml>] [-company PATH | -import-company PATH] [-debug]
 
 Reads Tier A bootstrap and starts the agent engine.
 
+**It runs as two processes.** The one you start is small: it starts the engine,
+[`crewlet engine`](#crewlet-engine), with the same flags and stays beside it for
+as long as the node runs. It reads no configuration, opens no port and logs
+nothing, so all a node says is its engine's, and the memory it holds is the
+node's [parent process](memory.md#every-line) line. It ends as its engine ended and
+starts none again that failed: whatever runs the node does.
+
 **Tier B is not read from a file at runtime.** A running node serves the
 revision the fleet's [activation pointer](../concepts/control-plane.md) names,
 so a Tier B file on this command line only gets a document *into* the store
@@ -373,6 +381,8 @@ shape and rotation caps.
 | `69` | This node's [embedded broker declared itself dead](../concepts/seat-ownership.md#a-broker-that-declares-itself-dead) after the boot; the watchdog's exit leaves with no drain, after an `embedded_broker_died` log line and with the broker's reason on stderr. A broker declaring itself dead *during* the boot fails the start with status `1` |
 | `75` | The [watchdog](../concepts/seat-ownership.md#the-wedged-node-and-why-it-leaves) ended a wedged process, with no shutdown at all |
 
+A signal that ends the engine ends `crewlet run` too, so a node the kernel killed for its memory shows `137` in a container, as any program does.
+
 Every non-zero status is a node that wants restarting, so run it under something that restarts a process that exits non-zero (`Restart=on-failure`, a container restart policy).
 
 ### Every start says what its Tier A is worth knowing
@@ -472,13 +482,44 @@ Publishing knowledge and tool skills is its own command, not a flag on `run`: an
 Press `Ctrl+C` for graceful shutdown; signals escalate in two tiers:
 
 1. **First `Ctrl+C`**: graceful. Pressed while the node is still starting, it ends the boot (once an embedded broker's store recovery in progress has finished, which cannot be cut short), the listener answering a drain's answers, as far as a [starting node](api-endpoints.md#while-a-node-is-starting) can, until the boot has unwound. Once the node serves, every held seat quiesces, running LLM turns finish their rounds (no internal timeout; `drain_in_progress` logs the in-flight count every 10 s), and turns queued behind the concurrency limit return to the broker for prompt redelivery. The HTTP surface stays up **for the whole drain** and closes only when it completes: `/health` stays `200`, `/ready` answers `503` naming the drain, and the dashboard and every read keep answering. From the first moment it stops taking work: every webhook, config, secret and setup write, operator write and backup answers `503` with `{"error": "draining"}` and a `Retry-After` (the drain waits on in-flight turns, and accepting deliveries would make more), and so does a new git fetch or push, in git's own `text/plain` form. A git request already running is finished: once the turns are done, the listener stays up until the node has served none for five seconds (`git_draining`, `git_drain_complete`).
-2. **Second `Ctrl+C`**: the process exits immediately. The first signal hands signal handling back to the operating system so this works: in-flight turns are killed with their triggers unacknowledged, and the broker redelivers them once its ack window elapses. A node started with SIGINT ignored, as a background job of a non-interactive shell is (`crewlet run &` in a script), has no default to hand back; its second SIGINT still exits at once, with status 130 rather than by the signal, which a shell reports the same way (see [Force stop](../concepts/agent-runtime.md#graceful-shutdown)). A node started with SIGHUP ignored (`nohup crewlet run`) keeps ignoring a hangup, but starts every child, a box's run script among them, with SIGHUP's default.
+2. **Second `Ctrl+C`**: the process exits immediately. The first signal hands signal handling back to the operating system so this works: in-flight turns are killed with their triggers unacknowledged, and the broker redelivers them once its ack window elapses. A node started with SIGINT ignored, as a background job of a non-interactive shell is (`crewlet run &` in a script), has no default to hand back; its second SIGINT still ends it, with status 130 rather than by the signal, which a shell reports the same way (see [Force stop](../concepts/agent-runtime.md#graceful-shutdown)). A node started with SIGHUP ignored (`nohup crewlet run`) keeps ignoring a hangup, but starts every child, a box's run script among them, with SIGHUP's default.
 
 There is no third tier: the second is an unconditional exit.
+
+Send a signal to `crewlet run`, not to the engine below it. One that reaches both, as `Ctrl+C` and a systemd unit's do, counts once.
 
 Under an orchestrator, SIGTERM follows the same tiers; the host's grace period (k8s `terminationGracePeriodSeconds`, systemd `TimeoutStopSec`, Docker `--stop-timeout` / Compose `stop_grace_period`) is the SIGKILL backstop. See [Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown).
 
 When piping output, prefer `tee -i`: Ctrl+C reaches the whole pipeline, and a plain `tee` dies on the first press, taking the drain logs with it (the shutdown itself is unaffected).
+
+---
+
+## `crewlet engine`
+
+```
+crewlet engine [<config.yaml>] [the flags of crewlet run]
+```
+
+The engine by itself: what [`crewlet run`](#crewlet-run) starts and stays beside,
+and what `ps` shows below it. It takes the same flags, answers the same signals
+and ends with the same statuses.
+
+**Run it yourself only where something else starts it again whenever it ends**,
+status `0` included: two processes that each decide when an engine runs would undo
+each other's decisions.
+
+- **On Kubernetes** that is the kubelet, so a pod runs this command
+  (`args: [engine]`). A startup probe covers a container's first start alone: an
+  engine started again inside its container would be ended by the liveness probe
+  while it [recovers](../guides/deployment.md#sizing-the-startup-probe).
+- **Under systemd** it takes `Restart=always`.
+- **Everywhere else**, run `crewlet run`.
+
+An engine whose `crewlet run` is gone, however it went, drains and stops, so none is
+left holding the store and the ports the next one needs. The two are tied by two
+pipes, which `CREWLET_ENGINE_PARENT` names to the engine by descriptor, device and
+inode (`3:<device>:<inode>,4:<device>:<inode>`): `crewlet run` sets it, and an engine
+told of pipes that aren't there doesn't start, and says so.
 
 ---
 
