@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -24,9 +25,10 @@ type claudeStream struct {
 	requests int
 	request  string
 
-	// tasks is the last list of background work, listed whether there was one.
-	tasks  []claudeTask
-	listed bool
+	// tasks is the last list of background work, and known every piece the stream
+	// ever named, true for one whose end the harness tells its agent of.
+	tasks []claudeTask
+	known map[string]bool
 
 	// The hooks of the last Stop: those that started and have not answered (this
 	// one among them, which never has), and what the answered ones did. over is
@@ -60,14 +62,21 @@ type claudeTask struct {
 	TaskID      string `json:"task_id"`
 	TaskType    string `json:"task_type"`
 	Description string `json:"description"`
+	// Ambient is the harness's own housekeeping, a memory pass say, which only the
+	// stream tells from work: it holds no run, and nobody is told of its end.
+	Ambient bool `json:"ambient"`
 }
+
+// id is the one name both lists know t by.
+func (t claudeTask) id() string { return t.ID + t.TaskID }
 
 // held is t as the hold route takes it. A kind that is no shell holds the run as
 // a sub-agent does, as the run's script reads one (internal/sandbox/executor's
-// claudeOver).
+// claudeOver). A monitor's command is a shell: the stream lists it as one, and
+// the input as `shell` on 2.1.310 and as `monitor` on 2.1.358.
 func (t claudeTask) held() heldWork {
-	w := heldWork{ID: t.ID + t.TaskID, Kind: "subagent", Name: t.Command}
-	if t.Type == "shell" || t.TaskType == "local_bash" {
+	w := heldWork{ID: t.id(), Kind: "subagent", Name: t.Command}
+	if t.Type == "shell" || t.Type == "monitor" && t.Command != "" || t.TaskType == "local_bash" {
 		w.Kind = "shell"
 	}
 	if w.Name == "" {
@@ -78,7 +87,7 @@ func (t claudeTask) held() heldWork {
 }
 
 func newClaudeStream(path string) *claudeStream {
-	s := &claudeStream{started: map[string]bool{}}
+	s := &claudeStream{started: map[string]bool{}, known: map[string]bool{}}
 	s.tail = &recordTail{path: path, bound: engineLineBytes, long: s.long}
 	return s
 }
@@ -126,29 +135,52 @@ func (s *claudeStream) blocked() (row int, silent bool) {
 }
 
 // work is what still runs: the stream's last list, a shell under the command the
-// Stop's input names it by, or that input where the stream lists none.
+// Stop's input names it by, and what that input lists and the stream never named.
 func (s *claudeStream) work(stop []claudeTask) []heldWork {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	named := map[string]string{}
-	work := []heldWork{}
 	for _, t := range stop {
-		w := t.held()
-		named[w.ID] = w.Name
-		if !s.listed && w.ID != "" {
-			work = append(work, w)
-		}
+		named[t.id()] = t.held().Name
 	}
+	work := []heldWork{}
 	for _, t := range s.tasks {
 		w := t.held()
 		if name := named[w.ID]; name != "" {
 			w.Name = name
 		}
-		if w.ID != "" {
+		if w.ID != "" && !t.Ambient {
 			work = append(work, w)
 		}
 	}
+	for _, t := range s.unnamed(stop) {
+		work = append(work, t.held())
+	}
 	return work
+}
+
+// unnamed is what the Stop's input lists and the stream never named: its line is
+// still to come, or its kind is one the stream leaves out. It stands as the input
+// has it until the stream says it ended. Were that never said, the agent is asked
+// at the engine's next check, and the Stop after that lists what runs afresh.
+func (s *claudeStream) unnamed(stop []claudeTask) []claudeTask {
+	return slices.DeleteFunc(slices.Clone(stop), func(t claudeTask) bool {
+		_, known := s.known[t.id()]
+		return known || t.id() == ""
+	})
+}
+
+// ended reports whether a piece of stop the stream named runs no more and its
+// agent is told so, and unnamed how many of stop it never named.
+func (s *claudeStream) ended(stop []claudeTask) (ended bool, unnamed int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range stop {
+		if s.known[t.id()] && !slices.ContainsFunc(s.tasks, func(l claudeTask) bool { return l.id() == t.id() }) {
+			ended = true
+		}
+	}
+	return ended, len(s.unnamed(stop))
 }
 
 // claudeLine is the part of a stream line read.
@@ -160,12 +192,16 @@ type claudeLine struct {
 		ID      string          `json:"id"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
-	Tasks  []claudeTask `json:"tasks"`
-	Event  string       `json:"hook_event"`
-	Hook   string       `json:"hook_id"`
-	Stdout string       `json:"stdout"`
-	Stderr string       `json:"stderr"`
-	Exit   int          `json:"exit_code"`
+	Tasks []claudeTask `json:"tasks"`
+	// TaskID and Ambient are of a task's end (`task_notification`).
+	TaskID  string `json:"task_id"`
+	Ambient bool   `json:"ambient"`
+
+	Event  string `json:"hook_event"`
+	Hook   string `json:"hook_id"`
+	Stdout string `json:"stdout"`
+	Stderr string `json:"stderr"`
+	Exit   int    `json:"exit_code"`
 }
 
 // claudeBlockTold begins what the agent is told of each Stop hook that blocked, on
@@ -204,7 +240,15 @@ func (s *claudeStream) line(raw []byte) {
 	case l.Subtype == "init":
 		s.over = true
 	case l.Subtype == "background_tasks_changed":
-		s.tasks, s.listed = l.Tasks, true
+		s.tasks = l.Tasks
+		for _, t := range l.Tasks {
+			s.known[t.id()] = t.id() != "" && !t.Ambient
+		}
+	case l.Subtype == "task_notification":
+		// THE END OF ONE NO LIST NAMED is said here all the same.
+		if _, known := s.known[l.TaskID]; !known {
+			s.known[l.TaskID] = !l.Ambient
+		}
 	case l.Event != claudeFinishEvent:
 	case l.Subtype == "hook_started":
 		if s.over {
@@ -295,22 +339,23 @@ var errHookLets = errors.New("the harness has something of its own to tell its a
 const doLet = "let"
 
 // claudeLook is what still runs of stop, the work the Stop's input lists, until
-// one piece of it ended or another hook handed something over ([errHookLets]).
-func claudeLook(s *claudeStream, stop []claudeTask) hookLook {
+// one piece of it ended or another hook handed something over ([errHookLets]). It
+// says once that some of it is on no list of the stream's.
+func claudeLook(s *claudeStream, stop []claudeTask, logger *log.Logger) hookLook {
+	said := false
 	return func(context.Context) ([]heldWork, error) {
 		if err := s.read(); err != nil {
 			return nil, err
 		}
-		work := s.work(stop)
-		for _, t := range stop {
-			id := t.held().ID
-			if id != "" && !slices.ContainsFunc(work, func(w heldWork) bool { return w.ID == id }) {
-				return nil, errHookLets
-			}
-		}
-		if did, _ := s.others(); did.handed || did.ended {
+		ended, unnamed := s.ended(stop)
+		if did, _ := s.others(); ended || did.handed || did.ended {
 			return nil, errHookLets
 		}
-		return work, nil
+		if unnamed > 0 && !said {
+			said = true
+			logger.Printf("claude-hook: %d of the %d pieces of background work Claude Code hands its hook are not "+
+				"on its stream (yet); they hold the run as the hook was handed them", unnamed, len(stop))
+		}
+		return s.work(stop), nil
 	}
 }

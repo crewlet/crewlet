@@ -181,6 +181,100 @@ func TestAJobsEndLetsClaudeTellItsAgent(t *testing.T) {
 	})
 }
 
+// WORK THE STREAM NEVER NAMED STANDS AS THE STOP'S INPUT HAS IT: a monitor handed to
+// the hook and on no list holds the run beside a sub-agent, as the shell it is, and
+// the log says so once. The stream's word on it, a list it joined and left or the
+// notice of its end, lets the harness go on.
+//
+// Mutations: one never named taken as ended; not reported; a monitor taken for a
+// sub-agent; said at every look; the notice of its end not read.
+func TestWorkTheStreamNeverNamedHoldsTheRun(t *testing.T) {
+	t.Parallel()
+	const watch = `{"task_id":"m1","task_type":"local_bash","description":"watch it"}`
+	list := func(tasks string) string {
+		return `{"type":"system","subtype":"background_tasks_changed","tasks":[` + tasks + `]}`
+	}
+	sub := `{"task_id":"` + claudeSub + `","task_type":"local_agent","description":"read the logs"}`
+	for name, says := range map[string]struct{ first, last string }{ // at 5 s and at 20 s
+		"its line comes late": {list(sub + "," + watch), list(sub)},
+		"on no list":          {list(sub), `{"type":"system","subtype":"task_notification","task_id":"m1","status":"completed"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b := newClaudeBox(t)
+				b.works("sub")
+				b.rests()
+				time.AfterFunc(5*time.Second, func() { b.say(says.first) })
+				time.AfterFunc(20*time.Second, func() { b.say(says.last) })
+				e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":2}`)}}
+				start := time.Now()
+				out := b.fire(t.Context(), (&stopRig{}).ask(e), strings.Replace(claudeStopInputOf("sub"), `"background_tasks":[`,
+					`"background_tasks":[{"id":"m1","type":"monitor","status":"running","description":"watch it","command":"tail -f log"},`, 1))
+				if took := time.Since(start); out != "" || took < 20*time.Second || took > 22*time.Second {
+					t.Errorf("the hook answered %q after %v, want nothing within a second or so of the end at 20 s", out, took)
+				}
+				want := []heldWork{claudeBoth[0], {ID: "m1", Kind: "shell", Name: "tail -f log"}}
+				for _, try := range e.all() {
+					if !reflect.DeepEqual(try.report.Work, want) {
+						t.Errorf("reported %+v, want %+v", try.report.Work, want)
+					}
+				}
+				if n := strings.Count(b.errs, "1 of the 2 pieces of background work"); len(e.all()) < 5 || n != 1 {
+					t.Errorf("%d reports, and the log says it %d times, want several and once: %s", len(e.all()), n, b.errs)
+				}
+			})
+		})
+	}
+}
+
+// THE HARNESS'S OWN HOUSEKEEPING HOLDS NO RUN: alone, nobody is asked; beside a
+// shell it is not reported, and its end, which the agent is told nothing of, does
+// not let the run go.
+//
+// Mutations: housekeeping reported as work; its end taken for a job's.
+func TestClaudesOwnHousekeepingHoldsNoRun(t *testing.T) {
+	t.Parallel()
+	const dream = `{"task_id":"d1","task_type":"dream","description":"dreaming","ambient":true}`
+	input := func(pieces ...string) string {
+		return strings.Replace(strings.Replace(claudeStopInputOf(pieces...), `"background_tasks":[`,
+			`"background_tasks":[{"id":"d1","type":"dream","status":"running","description":"dreaming"},`, 1), `},]`, `}]`, 1)
+	}
+	list := func(tasks string) string {
+		return `{"type":"system","subtype":"background_tasks_changed","tasks":[` + tasks + `]}`
+	}
+	synctest.Test(t, func(t *testing.T) {
+		b := newClaudeBox(t)
+		b.say(list(dream))
+		b.rests()
+		e := &bubbleEngine{answers: []engineAnswer{told(claudeHoldOn)}}
+		start := time.Now()
+		if out := b.fire(t.Context(), (&stopRig{}).ask(e), input()); out != "" || time.Since(start) != 0 || len(e.all()) != 0 {
+			t.Errorf("alone: answered %q after %v with %d reports, want nothing at once, nobody asked", out,
+				time.Since(start), len(e.all()))
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		b := newClaudeBox(t)
+		shell := `{"task_id":"` + claudeShell + `","task_type":"local_bash","description":"the build"}`
+		b.say(list(dream + "," + shell))
+		b.rests()
+		time.AfterFunc(10*time.Second, func() { b.say(list(shell)) })
+		time.AfterFunc(30*time.Second, func() { b.say(list("")) })
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":2}`)}}
+		start := time.Now()
+		b.fire(t.Context(), (&stopRig{}).ask(e), input("shell"))
+		if took := time.Since(start); took < 30*time.Second || took > 32*time.Second {
+			t.Errorf("beside a shell: the hook left after %v, want at the shell's end at 30 s", took)
+		}
+		for _, try := range e.all() {
+			if !reflect.DeepEqual(try.report.Work, claudeBoth[1:]) {
+				t.Errorf("reported %+v, want the shell alone", try.report.Work)
+			}
+		}
+	})
+}
+
 // A NOTE BESIDE A JOB'S END IS HANDED OVER, never left behind: the hook leaves
 // for the end, and takes what waits as its last step.
 //
@@ -346,7 +440,7 @@ func TestTheStopsOtherHooksAnswerFirst(t *testing.T) {
 // or waited for at the ninth.
 func TestAHookThatAlwaysBlocksEndsTheTurn(t *testing.T) {
 	t.Parallel()
-	const block = `{"decision":"block","reason":"lint"}`
+	const block, theirs = `{"decision":"block","reason":"lint"}`, 8 // Claude Code's own bound
 	for name, c := range map[string]struct {
 		out, errs string
 		between   func(b *claudeBox)
@@ -369,8 +463,8 @@ func TestAHookThatAlwaysBlocksEndsTheTurn(t *testing.T) {
 				b := newClaudeBox(t)
 				b.works(c.work...)
 				ask := (&stopRig{}).ask(&bubbleEngine{answers: []engineAnswer{told(claudeOver)}})
-				for stop := 1; stop <= claudeBlocks+1; stop++ {
-					if stop == claudeBlocks && c.between != nil {
+				for stop := 1; stop <= theirs+1; stop++ {
+					if stop == theirs && c.between != nil {
 						c.between(b)
 					}
 					if c.silent {
@@ -383,7 +477,7 @@ func TestAHookThatAlwaysBlocksEndsTheTurn(t *testing.T) {
 					if c.silent {
 						b.blocks() // it answers after ours
 					}
-					if want := c.ends && stop == claudeBlocks+1; (out == claudeEndsTurn) != want || !want && out != "" {
+					if want := c.ends && stop == theirs+1; (out == claudeEndsTurn) != want || !want && out != "" {
 						t.Fatalf("Stop %d answered %q, want the turn ended %v", stop, out, want)
 					}
 				}

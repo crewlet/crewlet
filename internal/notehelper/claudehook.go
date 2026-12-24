@@ -123,7 +123,7 @@ func claudeHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 	}
 	g := f
 	g.ended, g.tells = "", true
-	word, heard := ask.ask(ctx, g, cfg, stderr, "claude-hook", claudeLook(s, in.Tasks),
+	word, heard := ask.ask(ctx, g, cfg, stderr, "claude-hook", claudeLook(s, in.Tasks, logger),
 		hookLeft(f.limit, s.made))
 	switch {
 	case word.Do == doNote && word.note.write(stdout, stderr), word.Do == doLet:

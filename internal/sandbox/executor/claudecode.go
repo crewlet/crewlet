@@ -1373,9 +1373,9 @@ func (ClaudeCode) ContinuesWriter(writer string) (bool, string) {
 // in config, on every run, since the bridge is every run's tools. A settings
 // file's `disableAllHooks` is the box's own, never overruled: a run starting a
 // hook it switches off is refused ([claudeHooksOff]). No --setting-sources (it
-// drops CLAUDE.md), and --include-hook-events only in a run that asks what to do
-// with its work ([claudeHoldGate]). Bare mode also switches memory off, which a person does in a box with autoMemoryEnabled or
-// CLAUDE_CODE_DISABLE_AUTO_MEMORY, both of which reach the harness.
+// drops CLAUDE.md), and --include-hook-events only where [claudeHoldGate] says.
+// Bare mode also switches memory off, which a person does in a box with
+// autoMemoryEnabled or CLAUDE_CODE_DISABLE_AUTO_MEMORY, which the harness reads.
 var claudeSwitchesOff = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"}
 
 // claudeHostedOff is every variable that starts Claude Code in the mode of
