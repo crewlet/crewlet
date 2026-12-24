@@ -38,6 +38,13 @@ type Scored struct {
 	Score float64
 }
 
+// byScore orders the better of two first, and of two as good the lower key: a
+// search that answered the same query over the same data in two orders would look
+// broken long before anyone suspected the ranking.
+func byScore(a, b Scored) int {
+	return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Key, b.Key))
+}
+
 // Assigned is one participant and the bucket range it was given.
 type Assigned struct {
 	Node   string
@@ -764,12 +771,7 @@ func MergeByScore(lists [][]Scored, depth int) []Scored {
 	for _, list := range lists {
 		merged = append(merged, list...)
 	}
-	slices.SortStableFunc(merged, func(a, b Scored) int {
-		if c := cmp.Compare(b.Score, a.Score); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Key, b.Key)
-	})
+	slices.SortStableFunc(merged, byScore)
 	if depth > 0 && len(merged) > depth {
 		merged = merged[:depth]
 	}

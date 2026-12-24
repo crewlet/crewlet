@@ -567,6 +567,41 @@ func TestTheIndexerCatchesUpOnItsOwn(t *testing.T) {
 	}
 }
 
+// A SEARCH WEIGHS EVERY PAGE THAT HOLDS ITS WORDS, however many others do. The
+// page here that holds both words of the query holds the common one once, where
+// 5 200 pages hold it twice: a search that weighs a word only in the pages that
+// hold it most often gives this one no credit for it, and ranks it with the page
+// that holds the rare word alone, which its id puts first.
+//
+// Mutation: end the list's statement in `ORDER BY p.freq DESC LIMIT 5000`, a
+// posting a row, and the first answer turns.
+func TestASearchWeighsEveryPageThatHoldsItsWords(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	docs := []search.Doc{
+		{Source: "page", ID: "a", Container: "ENG", Body: "release rollback", Version: 1},
+		{Source: "page", ID: "z", Container: "ENG", Body: "deploy rollback", Version: 1},
+	}
+	for i := range 5_200 {
+		docs = append(docs, search.Doc{Source: "page", ID: fmt.Sprintf("p%04d", i), Container: "ENG",
+			Body: "deploy deploy", Version: 1})
+	}
+	for part := range slices.Chunk(docs, 400) {
+		if err := x.Upsert(t.Context(), part); err != nil {
+			t.Fatalf("index the pages: %v", err)
+		}
+	}
+	got, err := x.Search(t.Context(), search.LexicalQuery{Text: "deploy rollback", Limit: 2})
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(got) != 2 || got[0].Key != "page:z" || got[1].Key != "page:a" {
+		t.Fatalf("a search for both words answered %+v, want the page that holds both and then the one "+
+			"that holds the rare one", got)
+	}
+}
+
 // THE SCOPE FILTER NARROWS RESULTS, NEVER THE WEIGHTS. A term's rarity is a
 // fact about the whole corpus; counting it per scope would make the same word
 // rare in a small container and common in a large one, so a hit's rank would
@@ -896,59 +931,44 @@ func TestAHitReadBackCarriesNoScore(t *testing.T) {
 	}
 }
 
-// EVERY POSTING SURVIVES THE CHUNK BOUNDARY.
+// EVERY POSTING CARRIES ITS OWN COUNT, AND ITS DOCUMENT'S BUCKET AND LENGTH.
 //
-// A document's inverted list goes out as multi-row INSERTs — one statement per
-// chunk rather than one per unique term, which is what the hottest per-row loop
-// in the tree became. That is precisely the shape that can bind one row's term
-// against another row's frequency and still look correct on a fixture small
-// enough to fit in a single statement, so this one is deliberately WIDER than a
-// chunk and checks every row rather than counting them.
+// A document's postings are written in one statement, from one list. That is a
+// shape that can give one term another's count and still look right on a few of
+// them, so this document has thousands, each counted by its place, and every row
+// is checked. What a posting repeats of its document is what a search weighs and
+// divides by, and nothing reads it beside the document again.
 //
-// The frequencies VARY BY POSITION for the same reason: a conversion that
-// shifted the rows against each other but kept the set of terms would pass a
-// membership check, and fail this one.
-func TestEveryPostingSurvivesTheChunkBoundary(t *testing.T) {
+// Mutations, each red: write a constant for the length; for the bucket; take
+// every count from the first entry.
+func TestEveryPostingCarriesItsCountAndItsDocument(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
 	x := search.NewIndexer(db, db.Replicated().Reader())
-
-	// THE SAME ARITHMETIC THE WRITER USES, read from the live estate rather
-	// than assumed: the limit is probed at open and differs per engine, so a
-	// hardcoded fixture size would stop crossing a boundary the day it moved.
-	perStatement := store.RowsPerInsert(db.Caps().MaxVariables, 3)
 	want := map[string]int{}
 	var body strings.Builder
-	for i := range perStatement + 7 {
+	total := 0
+	for i := range 12_000 {
 		term := fmt.Sprintf("term%05d", i)
 		freq := i%9 + 1
 		want[term] = freq
+		total += freq
 		for range freq {
 			body.WriteString(term)
 			body.WriteByte(' ')
 		}
 	}
-	if len(want) <= perStatement {
-		t.Fatalf("the fixture holds %d unique terms and one statement carries "+
-			"%d, so this test would never cross a chunk boundary",
-			len(want), perStatement)
-	}
-
-	// NO TITLE, so the indexer's triple-title repetition contributes no terms
-	// of its own and the expectation above is the whole of what it should
-	// write. Straight through Upsert rather than through a page fixture and a
-	// sweep: this is about what one document's postings ARE, not about how the
-	// walk finds it.
+	// NO TITLE, which the indexer writes three times over. Straight through
+	// Upsert rather than through a page and a sweep: this is about what one
+	// document's postings ARE, not about how the walk finds it.
 	if err := x.Upsert(t.Context(), []search.Doc{{
-		Source: "page", ID: "chunky", Container: "handbook",
+		Source: "page", ID: "wide", Container: "handbook",
 		Body: body.String(), Version: 1,
 	}}); err != nil {
 		t.Fatalf("index the document: %v", err)
 	}
-
-	// "page:chunky" is the index's own source-qualified key for that document.
 	rows, err := db.SQL().QueryContext(t.Context(),
-		`SELECT term, freq FROM kb_postings WHERE doc_id = ?`, "page:chunky")
+		`SELECT term, freq, search_shard, length FROM kb_postings WHERE doc_id = ?`, "page:wide")
 	if err != nil {
 		t.Fatalf("read the postings back: %v", err)
 	}
@@ -956,11 +976,15 @@ func TestEveryPostingSurvivesTheChunkBoundary(t *testing.T) {
 	got := map[string]int{}
 	for rows.Next() {
 		var term string
-		var freq int
-		if err := rows.Scan(&term, &freq); err != nil {
+		var freq, shard, length int
+		if err := rows.Scan(&term, &freq, &shard, &length); err != nil {
 			t.Fatalf("scan a posting: %v", err)
 		}
 		got[term] = freq
+		if shard != search.ShardOf("page", "wide") || length != total {
+			t.Fatalf("the posting of %q says bucket %d and length %d, and its document's are %d and %d",
+				term, shard, length, search.ShardOf("page", "wide"), total)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("read the postings back: %v", err)

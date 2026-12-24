@@ -30,18 +30,19 @@ func refuseUnnested(t *testing.T, plans map[string][]string) {
 	}
 }
 
-// EVERY INDEX ON THE LEXICAL TABLES SERVES A QUERY THIS PACKAGE ISSUES, and
-// the posting scan reaches kb_docs by its PRIMARY KEY.
+// EVERY INDEX ON THE LEXICAL TABLES SERVES A QUERY THIS PACKAGE ISSUES, and a
+// term's list is read off kb_postings_term_idx ALONE.
 //
-// A wrong plan is SILENT, since the answers stay correct: a posting list must be
-// the outer loop with kb_docs reached per posting by primary key; a plan driving
-// on kb_docs walks a bucket range (a sixty-fourth of the corpus) and probes
-// postings per document. No plan answers a per-row aggregate from its whole child table
-// ([refuseUnnested]). The statements planned are the statements run: each is
-// the indexer's own (search.Lexical…Statement) and every source fragment
-// reading kb_docs or kb_postings must be one ([storetest.StatementLiterals]).
-// Mutation: scan on kb_docs (`FROM kb_docs d JOIN kb_postings p`) and the shape
-// check names it; read kb_docs inline and the completeness check names the file.
+// A wrong plan is SILENT, since the answers stay correct: a list must be the
+// outer loop, sought by its term and its buckets and never sorted, with no row of
+// kb_postings visited, and kb_docs reached by primary key where a container is
+// named and not at all otherwise. No plan answers a per-row aggregate from its
+// whole child table ([refuseUnnested]). The statements planned are the statements
+// run: each is the indexer's own (search.Lexical…Statement) and every source
+// fragment reading kb_docs or kb_postings must be one
+// ([storetest.StatementLiterals]).
+// Mutations, each red: scan on kb_docs (`FROM kb_docs d JOIN kb_postings p`);
+// drop `forms` from the index; group by the document; read kb_docs inline.
 func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -86,29 +87,35 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 			[]any{"page", "p.0001"}},
 		"one document's postings": {search.LexicalClearPostingsStatement,
 			[]any{"page:p.0001"}},
+		"one document's postings written": {search.LexicalWritePostingsStatement,
+			[]any{`[["migration",1,""]]`, "page:p.0001"}},
 		"what links to a page": {search.LinkedFromStatement, []any{"p.0001"}},
 	}
 	// THE POSTING SCAN IN EVERY SHAPE IT IS ISSUED IN: under each set of the
 	// filters a query carries, since a plan that holds under each filter alone
 	// can turn under two of them, and with one and two names in a list, since a
 	// planner reads a list of one as an equality.
-	var scans []string
+	type scan struct {
+		joined  bool
+		divided bool
+	}
+	scans := map[string]scan{}
 	for containers := range 3 {
 		for sources := range 3 {
 			for _, divided := range []bool{false, true} {
-				args := append([]any{"migration"}, []any{"ENG", "OPS"}[:containers]...)
-				args = append(args, []any{"page", "task"}[:sources]...)
+				args := []any{"migration"}
 				if divided {
 					args = append(args, 0, half)
 				}
+				args = append(args, []any{"page:", "page;", "task:", "task;"}[:2*sources]...)
+				args = append(args, []any{"ENG", "OPS"}[:containers]...)
 				name := fmt.Sprintf("the posting scan (%d containers, %d sources, divided %t)",
 					containers, sources, divided)
-				scans = append(scans, name)
+				scans[name] = scan{joined: containers > 0, divided: divided}
 				registered[name] = struct {
 					statement string
 					args      []any
-				}{search.LexicalPostingScanStatement(containers, sources, divided),
-					append(args, 5_000)}
+				}{search.LexicalPostingScanStatement(containers, sources, divided), args}
 			}
 		}
 	}
@@ -136,27 +143,29 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 	}
 	refuseUnnested(t, plans)
 
-	// THE TERM DRIVES, IN EVERY SHAPE. A source the planner can seek is what
-	// would make kb_docs the outer table, and it would do it silently: the
-	// answers stay correct and only the searches of a large corpus get slow.
-	for _, name := range scans {
-		joined := strings.Join(plans[name], "\n")
-		if !strings.Contains(joined, "kb_postings") ||
-			!strings.Contains(strings.SplitN(joined, "\n", 2)[0], "kb_postings") {
-			t.Errorf("%s does not drive on the posting list:\n%s\n\nDriving on "+
-				"kb_docs walks every document of the source and probes the "+
-				"postings per document — a term appears in far fewer documents "+
-				"than a source holds", name, joined)
-			continue
+	// THE TERM DRIVES, IN EVERY SHAPE. A container or a document's key the
+	// planner can seek is what would turn a scan around, and it would do it
+	// silently: the answers stay correct and only the searches of a large corpus
+	// get slow.
+	for name, shape := range scans {
+		plan := plans[name]
+		joined := strings.Join(plan, "\n")
+		sought := "SEARCH p USING COVERING INDEX kb_postings_term_idx (term=?"
+		if shape.divided {
+			sought += " AND search_shard>=? AND search_shard<?"
 		}
-		if !strings.Contains(joined, "sqlite_autoindex_kb_postings_1") {
-			t.Errorf("%s reaches the postings by something other than the "+
-				"(term, doc_id) primary key:\n%s", name, joined)
+		if !strings.HasPrefix(plan[0], sought+")") {
+			t.Errorf("%s reads its list by something else than %s):\n%s\n\nA row of kb_postings "+
+				"visited for each posting is a read at a place of its own, and a list is "+
+				"thousands of them", name, sought, joined)
 		}
-		if !strings.Contains(joined, "kb_docs") ||
-			!strings.Contains(joined, "id=?") {
-			t.Errorf("%s reaches kb_docs by something other than its primary "+
-				"key:\n%s", name, joined)
+		if strings.Contains(joined, "GROUP BY") {
+			t.Errorf("%s sorts the list it reads in order:\n%s", name, joined)
+		}
+		byKey := storetest.Seeks(plan, "sqlite_autoindex_kb_docs_1")
+		if shape.joined != byKey || shape.joined != strings.Contains(joined, " d ") {
+			t.Errorf("%s reaches kb_docs otherwise than by its primary key, for a container alone:\n%s",
+				name, joined)
 		}
 	}
 

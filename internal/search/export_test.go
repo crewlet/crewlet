@@ -8,6 +8,7 @@ const (
 	LexicalCorpusStatement        = lexicalCorpusStatement
 	LexicalTermDocsStatement      = lexicalTermDocsStatement
 	LexicalClearPostingsStatement = lexicalClearPostingsStatement
+	LexicalWritePostingsStatement = lexicalWritePostingsStatement
 	LexicalRemoveDocStatement     = lexicalRemoveDocStatement
 	LexicalOrphanWalkStatement    = lexicalOrphanWalkStatement
 	LexicalIndexedCountStatement  = lexicalIndexedCountStatement
@@ -65,9 +66,9 @@ var (
 	ChatEmptiedTermsStatement     = chatEmptiedTermsStatement
 )
 
-// MaxPostingScan is [maxPostingScan], for the gate that holds which postings a
+// MaxChatPostings is [maxChatPostings], for the gate that holds which postings a
 // frequent chat term keeps.
-const MaxPostingScan = maxPostingScan
+const MaxChatPostings = maxChatPostings
 
 // The change index's statements and builders, for its plan gate.
 var (

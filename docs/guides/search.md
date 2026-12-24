@@ -106,9 +106,9 @@ screen asks before anybody types.
 
 A search reads the list of every word it asks for, so its cost follows its
 **commonest words** rather than the corpus: a word a few documents hold is read
-in a few milliseconds, one that half of them hold is most of the search. No word
-costs more than 5 000 documents: of a commoner one a node reads the documents
-that hold it most often.
+in a few milliseconds, one that half of them hold is most of the search. **Every
+document that holds a word is weighed**, however many do, so the one page that
+holds two common words once each is found.
 
 Measured over 10 000 documents of 120 words each, on two cores of a cloud
 server, the time nineteen searches in twenty finish within (p95), by how many
@@ -150,8 +150,6 @@ work on every data node and let a slow one leave a hole in the answer.
 a word divides, and what it counts does not: each counts the whole corpus and
 every document holding each word, since those counts are what makes its scores
 comparable. So the division pays for common words and leaves a rare one as it was.
-It also reads further: each participant reads up to 5 000 documents a word out of
-its own range.
 
 ```mermaid
 sequenceDiagram

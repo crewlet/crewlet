@@ -39,8 +39,8 @@ type Capabilities struct {
 	//
 	// FALSE on the pinned driver while `Gated` carries "without_rowid": the
 	// engine implements it only for `?experimental=without_rowid`, and this
-	// pool opts into nothing. A table reached only by its whole key, such as
-	// `kb_postings`, pays for a rowid it never uses.
+	// pool opts into nothing. `kb_postings` holds every posting twice for want
+	// of it: in the index a search reads, and in the table under it.
 	//
 	// A gated true is NOT a licence to write one: opting the DSN in enables
 	// an experimental feature for every statement, and adopting it is a new

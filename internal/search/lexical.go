@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -51,6 +52,10 @@ type Doc struct {
 // string and the index is one table over both. It is deterministic so an
 // upsert finds the existing row rather than accumulating one per re-index.
 func docKey(source, id string) string { return source + ":" + id }
+
+// sourceKeys is the first key a document of a source may have and the first past
+// them all: ';' is the byte after ':'.
+func sourceKeys(source string) (from, to string) { return docKey(source, ""), source + ";" }
 
 // IndexBatch is how many documents one index transaction carries.
 //
@@ -139,11 +144,11 @@ type Indexer struct {
 // version walk alone would never look at it again. A row below this is stale
 // as a moved source is, and the next ordinary lap derives it again: the whole
 // backfill. 1 is the backlinks, 2 the excerpt read as text, 3 a word under the
-// term its forms share, 4 a name under itself. A change to what the analyzer
-// reads is one, and owes chat's index, and the changes' where a word is read
-// otherwise, a node migration that empties it, as 0094 did: they walk only what
-// moved.
-const IndexDerivation = 4
+// term its forms share, 4 a name under itself, 5 a posting that repeats its
+// document's bucket and length. A change to what the analyzer reads is one, and
+// owes chat's index, and the changes' where a word is read otherwise, a node
+// migration that empties it, as 0094 did: they walk only what moved.
+const IndexDerivation = 5
 
 // WithLinks has this index derive the backlinks from every body it indexes,
 // through the grammar given (`doclet.Links`). Called once, at construction,
@@ -185,11 +190,9 @@ func (x *Indexer) Upsert(ctx context.Context, docs []Doc) error {
 		return nil
 	}
 	now := store.EncodeTime(time.Now().UTC())
-	// THE PARAMETER LIMIT IS READ ONCE PER BATCH, not once per posting: it
-	// is a property of the estate this indexer writes to, established when
-	// the store opened, and the posting write below is the hottest loop in
-	// the tree. Threading it in also keeps [Indexer.upsertOne] free of the
-	// handle, so what it writes depends only on its arguments.
+	// THE PARAMETER LIMIT is a property of the estate this indexer writes to.
+	// Threading it in keeps [Indexer.upsertOne] free of the handle, so what it
+	// writes depends only on its arguments.
 	maxVariables := x.db.Caps().MaxVariables
 	return x.db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, doc := range docs {
@@ -245,29 +248,18 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	if _, err := tx.ExecContext(ctx, lexicalClearPostingsStatement, id); err != nil {
 		return fmt.Errorf("search: clear postings for %s: %w", id, err)
 	}
-	// ONE STATEMENT PER CHUNK, not one per term. This was the hottest
-	// per-row loop in the tree: the inverted list takes a row per UNIQUE
-	// TERM per document, so a 600-word page was several hundred round trips
-	// and several hundred plans inside the index transaction, which is the
-	// shape BenchmarkLogApplyDrain names "unprepared" and measures as the
-	// slowest of the three.
-	//
-	// NO CONFLICT CLAUSE, exactly as before: the DELETE above cleared this
-	// document's list, and (term, doc_id) is unique within it because a
-	// document has one entry a term. A duplicate here would be the index
-	// contradicting itself rather than something to absorb, and the primary
-	// key says so.
-	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO kb_postings (term, doc_id, freq, forms) VALUES`, `(?, ?, ?, ?)`, "",
-		len(entries), func(i int) []any {
-			return []any{entries[i].Term, id, entries[i].Freq, entries[i].Forms}
-		}); err != nil {
-		// THE DOCUMENT RATHER THAN THE TERM. A chunk carries hundreds of
-		// terms and the engine names the offending one in its own error,
-		// which %w carries; naming the first term of the chunk here would
-		// be a guess that reads as a fact.
-		return fmt.Errorf("search: write %d postings for %s: %w",
-			len(entries), id, err)
+	// ONE STATEMENT, not one a term: a 600-word page is several hundred
+	// terms, each a round trip and a plan inside the index transaction.
+	list := make([][3]any, len(entries))
+	for i, e := range entries {
+		list[i] = [3]any{e.Term, e.Freq, e.Forms}
+	}
+	postings, err := json.Marshal(list)
+	if err != nil {
+		return fmt.Errorf("search: encode %d postings for %s: %w", len(entries), id, err)
+	}
+	if _, err := tx.ExecContext(ctx, lexicalWritePostingsStatement, string(postings), id); err != nil {
+		return fmt.Errorf("search: write %d postings for %s: %w", len(entries), id, err)
 	}
 	return nil
 }
@@ -309,6 +301,15 @@ const (
 	// lexicalClearPostingsStatement clears one document's list before it is
 	// written again.
 	lexicalClearPostingsStatement = `DELETE FROM kb_postings WHERE doc_id = ?`
+
+	// lexicalWritePostingsStatement writes one document's postings, a JSON list
+	// of [term, count, forms]. Its bucket and its length are read off its own
+	// row, so what a posting repeats of its document is what the document says.
+	// The delete before it leaves none, and a document has one entry a term.
+	lexicalWritePostingsStatement = `
+		INSERT INTO kb_postings (term, search_shard, doc_id, freq, length, forms)
+		SELECT j.value ->> 0, d.search_shard, d.id, j.value ->> 1, d.length, j.value ->> 2
+		  FROM json_each(?) AS j CROSS JOIN kb_docs AS d WHERE d.id = ?`
 
 	// lexicalRemoveDocStatement drops one document; its postings cascade.
 	lexicalRemoveDocStatement = `DELETE FROM kb_docs WHERE source = ? AND source_id = ?`

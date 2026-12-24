@@ -43,21 +43,31 @@
 // replaces the join repairs a drifted row, where a version compare only ever
 // noticed a source that moved.
 //
+// # A word's whole list is weighed
+//
+// A search weighs every document that holds one of its words, however many do. A
+// cut to those that hold a common word most often loses the page that holds two
+// common words once each, which is what a search for both is after, and nothing
+// in the answer says so. What affords it is that a list is ONE READ IN ORDER:
+// the index a list is read through holds all a search asks of a posting, its
+// document's bucket and length among it, so no document is looked up. Chat, a
+// corpus of millions, keeps a bound ([maxChatPostings]).
+//
 // # Shards and the fan-out
 //
 // Every indexed document carries a SHARD, a stable hash of its own identity
 // into 64 buckets, so a re-filed source keeps its bucket. Nothing routes on it:
-// every data node holds and reads every bucket, and the column only makes a
-// scan's cost measurable per bucket range. No index covers it: a bucket range is
-// seekable, and an index over it is how a planner stops driving on the term. A
-// coordinator divides the buckets across the live data nodes and merges what
-// comes back BY SCORE, never by rank: a rank says how a document stands in its
-// own slice, so merging ranks would order by placement (a rank 1 on a weak slice
-// would tie with a rank 1 on a strong one). BM25 stays comparable because every
-// node holds the whole corpus: the scan is bucket-limited and the statistics are
-// global. An assignment that does not answer is named (buckets answered,
-// buckets missing, absent nodes), never silently truncated, because a short
-// result is indistinguishable from a short corpus.
+// every data node holds every bucket, and it only divides a scan. It stands
+// after the term in the index a list is read through, so a participant reads its
+// own buckets of a list and no others. A coordinator divides the buckets across
+// the live data nodes and merges what comes back BY SCORE, never by rank: a rank
+// says how a document stands in its own slice, so merging ranks would order by
+// placement (a rank 1 on a weak slice would tie with a rank 1 on a strong one).
+// BM25 stays comparable because every node holds the whole corpus: the scan is
+// bucket-limited and the statistics are global. An assignment that does not
+// answer is named (buckets answered, buckets missing, absent nodes), never
+// silently truncated, because a short result is indistinguishable from a short
+// corpus.
 //
 // # The chat index is a second corpus
 //

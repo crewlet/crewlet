@@ -87,10 +87,9 @@ func TestCapabilityMatrix(t *testing.T) {
 // exerciseWithoutRowid does the thing the capability is for: the clustered table
 // `kb_postings` would be if the driver allowed one.
 //
-// THE DAY THIS RUNS IS THE DAY THE DECISION IS REVISITED. A search reaches a
-// posting only through its primary key, so the rowid it is forced to carry is
-// an extra b-tree and an extra indirection per posting, on the table every
-// search reads most of.
+// THE DAY THIS RUNS IS THE DAY THE DECISION IS REVISITED. A search reads a
+// posting whole from an index, so the table under that index is a second copy of
+// every posting, which no search reads.
 func exerciseWithoutRowid(t *testing.T, db *store.DB) {
 	t.Helper()
 	ctx := t.Context()
