@@ -17,11 +17,11 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/startmode"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -60,7 +60,7 @@ func (f *toldFleet) node(t *testing.T, id, boot string, member brokerMembership)
 	}
 	profile := placement.NodeProfile{ID: id, Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerMember}
 	e := &Engine{id: id, incarnation: id + ":" + boot, profile: profile, nodeWire: wire, orders: newNodeOrders(),
-		leaseTTL: awayTTL, startMode: startmode.Beside(filepath.Join(t.TempDir(), "crewlet.db")),
+		leaseTTL: awayTTL, starts: nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")),
 		backends: &Backends{Queue: q, Coord: f.leases, Fleet: f.record, broker: member, streams: &listedStreams{}}}
 	n, err := node.New(node.Config{Queue: q, Coord: f.leases, NodeID: id, Owner: e.incarnation, Profile: profile,
 		Seats:    func() []placement.Seat { return f.seats },
@@ -236,6 +236,24 @@ func TestANodeThatStartsTakesNoOrder(t *testing.T) {
 	})
 }
 
+// A NODE HAS RUN ONCE AN ENGINE OF IT HAS STARTED, and not as that one begins: a node that
+// has run goes on trying where its engine can't start, and a new one ends.
+//
+// Mutation: don't record it, or record it as the engine is built.
+func TestANodeThatStartedIsOneThatHasRun(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newToldFleet().node(t, "node-a", "1", nil)
+		if ran, err := e.starts.HasRun(); err != nil || ran {
+			t.Errorf("before it has started, it says that it has run: %t (%v)", ran, err)
+		}
+		e.takeOrders(t.Context())
+		if ran, err := e.starts.HasRun(); err != nil || !ran {
+			t.Errorf("once it has started, it says that it has run: %t (%v)", ran, err)
+		}
+	})
+}
+
 // A RESTART THE BROKER CAN'T SPARE THE NODE FOR IS REFUSED, NOTHING DONE, and forced it
 // goes. A drain takes nothing from the broker, so it is never judged by it.
 //
@@ -252,7 +270,7 @@ func TestARestartTheBrokerCannotSpareIsRefused(t *testing.T) {
 		if entry, on := f.says(t, "node-a"); on || e.orders.restart.is() {
 			t.Fatalf("a refused order left %+v (standing: %v) and a node to restart: %v", entry, on, e.orders.restart.is())
 		}
-		if mode, err := e.startMode.Asked(); err != nil || mode != "" {
+		if mode, err := e.starts.AskedMode(); err != nil || mode != "" {
 			t.Fatalf("a refused order left the next start the mode %q (%v)", mode, err)
 		}
 		mustTake(t, e, drain)
@@ -361,18 +379,18 @@ func TestARestartGoesOnlyWithItsModeKept(t *testing.T) {
 		if err := os.WriteFile(file, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		e.startMode = startmode.Beside(filepath.Join(file, "crewlet.db"))
+		e.starts = nodestart.Beside(filepath.Join(file, "crewlet.db"))
 		if _, err := e.orderSelf(t.Context(), sealed, "node-a"); err == nil {
 			t.Fatal("a restart whose mode couldn't be kept was taken")
 		}
 		if entry, on := f.says(t, "node-a"); on || e.orders.restart.is() {
 			t.Fatalf("it left %+v (standing: %v) and a node to restart: %v", entry, on, e.orders.restart.is())
 		}
-		e.startMode = startmode.Beside(filepath.Join(dir, "crewlet.db"))
+		e.starts = nodestart.Beside(filepath.Join(dir, "crewlet.db"))
 
 		asked := func(want statelog.MaintenanceMode) {
 			t.Helper()
-			if mode, err := e.startMode.Asked(); err != nil || mode != want {
+			if mode, err := e.starts.AskedMode(); err != nil || mode != want {
 				t.Errorf("the next start was asked for %q (%v), want %q", mode, err, want)
 			}
 			if entry, _ := f.says(t, "node-a"); entry.Mode != string(want) {
