@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
@@ -134,9 +135,9 @@ func (g *gaveRig) starts(t *testing.T, id, requester, conversation string, evs .
 	g.recount(t, id)
 }
 
-// asked is two messages of boss's in chat:C2, the first a reply in a thread there, whose
+// twoAsks is two messages of boss's in chat:C2, the first a reply in a thread there, whose
 // chat key a run that reads it records.
-func asked(t *testing.T) []*events.Event {
+func twoAsks(t *testing.T) []*events.Event {
 	t.Helper()
 	first := chatletIn("boss", "chat:C2", "fix the export", 7)
 	n, ok := events.DataAs[*types.ExternalNotification](first)
@@ -203,6 +204,23 @@ func (g *gaveRig) ends(t *testing.T, id, end string, answered ...string) {
 	g.routes(t)
 }
 
+// remembers reports whether swe's seat holds conversation given to turn's run.
+func (g *gaveRig) remembers(turn, conversation string) bool {
+	route := g.e.seatRoute("swe")
+	route.mu.Lock()
+	defer route.mu.Unlock()
+	return route.memo.gave(turn, []string{conversation})
+}
+
+// moves has a node that remembers nothing of swe's runs hold the seat from here on.
+func (g *gaveRig) moves() {
+	g.runs.giving(nil)
+	routers := &g.e.wakeRouters
+	routers.mu.Lock()
+	defer routers.mu.Unlock()
+	routers.routes = nil
+}
+
 // ranOnce fails unless the inbox started turns on each of want, once each, every one
 // told of told.
 func (g *gaveRig) ranOnce(t *testing.T, when string, told []prompts.EarlierRun, want ...string) {
@@ -242,18 +260,15 @@ func (g *gaveRig) givenTo(t *testing.T, to string, by []steer.EarlierRun, evs ..
 }
 
 // WHAT A RUN GIVES AWAY IS THE NAMED RUN'S, whole and once: each message that started
-// it, and the one it read and answered nobody on, are put to that run as another run's
-// work, with no turn started on any. So it is with room beside the two runs, with the
-// seat full until the giver has left and with it full once it has; and on a node that
-// took the seat over as the giver ended, which remembers nothing of the gift. Once the
-// run named has answered them nothing is left to run, whatever is delivered again.
+// it, and the one it read and did not answer, are put to that run as another run's work,
+// and what is written next in their conversation goes to it too. No turn starts on any,
+// with room beside the two runs or none, nor on a node that took the seat over since; and
+// no record says that what started the giver had joined it.
 //
-// Mutations: read no mark of the gift, in the dispatcher or the router, or pass over a
-// mark that cannot be read, and turns start on them; tie them to a run by what they are
-// about, and none is run-1's; take one for worked by the run that gave it, or for
-// decided, and it waits at the cap for a slot; leave what started the giver out of what
-// it gives, or its copies unmarked as standing for their deliveries, and one is lost or
-// runs twice.
+// Mutations: read no mark of the gift, in the dispatcher or the router; tie a message by
+// what it is about; take one for worked, or for decided, since the giver read it; leave
+// out what started the giver, or its copies unmarked as standing for their deliveries;
+// leave given work out of the conversations a run serves.
 func TestWhatARunGivesAwayIsTheNamedRunsWholeAndOnce(t *testing.T) {
 	t.Parallel()
 	for name, limit := range map[string]int{"room beside them": 3, "full until it leaves": 2, "full without it": 1} {
@@ -261,7 +276,7 @@ func TestWhatARunGivesAwayIsTheNamedRunsWholeAndOnce(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, the seat moved %v", name, moved), func(t *testing.T) {
 				t.Parallel()
 				g := newGaveRig(t, limit)
-				start := asked(t)
+				start := twoAsks(t)
 				g.starts(t, "giver", "boss", "chat:C2", start...)
 				late := g.post(t, "boss", "chat:C2", "by Friday, please", 9)
 				g.routes(t)
@@ -269,7 +284,7 @@ func TestWhatARunGivesAwayIsTheNamedRunsWholeAndOnce(t *testing.T) {
 				// READ, so the router finds it worked, for every run of the seat.
 				g.routes(t)
 				if moved {
-					g.runs.giving(nil)
+					g.moves()
 				}
 				g.ends(t, "giver", gaveTo("run-1"))
 
@@ -278,19 +293,77 @@ func TestWhatARunGivesAwayIsTheNamedRunsWholeAndOnce(t *testing.T) {
 					t.Fatalf("the giver's ending published %d copies, want one of each message that started it",
 						len(copies))
 				}
+				if !moved && !g.remembers("run-1", "chat:C2") {
+					t.Error("the seat is not told whose the conversation is now")
+				}
+				// ONE DELIVERED AGAIN meanwhile, which its copy stands for.
+				if err := g.q.Publish(t.Context(), g.subject, start[1]); err != nil {
+					t.Fatal(err)
+				}
+				g.routes(t)
 				given := append(slices.Clone(copies), late)
 				g.givenTo(t, "run-1", []steer.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted,
 					GaveTo: "run-1"}}, given...)
+				next := g.post(t, "boss", "chat:C2", "and its tests, please", 10)
+				g.routes(t)
+				if held := g.idsOn(t, "run-1"); !slices.Contains(held, next.ID.String()) {
+					t.Errorf("what is written next goes to no run: run-1 holds %v", held)
+				}
 				g.ranOnce(t, "given to a run at work", nil)
 
 				readBy(t, g.routerRig, "run-1")
+				given = append(given, next)
 				g.ends(t, "run-1", `{"outcome":"completed"}`, wakeIDsOf(given)...)
 				g.ranOnce(t, "answered by the run they were given to", nil)
 				if again, _ := g.keeps(t.Context(), g.dispatcher(), append(given, start...)...); len(again) != 0 {
 					t.Errorf("delivered again, %v run", wakeIDsOf(again))
 				}
+				for _, ev := range g.out.sent() {
+					if j, ok := events.DataAs[*types.AgentTurnJoined](ev); ok && slices.Contains(wakeIDsOf(start), j.WakeID) {
+						t.Errorf("what started the giver is recorded as having joined it, %s", j.Outcome)
+					}
+				}
 			})
 		}
+	}
+}
+
+// A GIFT THE LEDGER DOES NOT ANSWER FOR DECIDES NOTHING: the dispatcher starts no turn on
+// the message and the router leaves it for none, and the run named is handed it as soon as
+// the ledger answers.
+//
+// Mutation: pass over any of the marks that cannot be read, and the message is taken for
+// one nobody gave away.
+func TestAGiftThatCannotBeReadIsReadAgain(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]func(id string) string{
+		"whether a run gave it":     func(id string) string { return givenBackKey(id, "") },
+		"whether one gave it since": func(id string) string { return givenBackKey(id, "giver") },
+		"whether it has run":        handedBackWorkedKey,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGaveRig(t, 1)
+			g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
+			run := g.owes(t, "giver", gaveTo("run-1"))
+			if err := g.runs.ended(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			given := g.out.landed()
+			g.runs.claimingIn(keyUnread{g.ledger, unread(given[0].ID.String())})
+			g.routes(t)
+			if held := g.idsOn(t, "run-1"); len(held) != 0 {
+				t.Errorf("the router handed run-1 %v, not knowing whose they are", held)
+			}
+			if at, err := g.e.beside(t.Context(), "swe", given); err == nil {
+				t.Errorf("the dispatcher took them to wait on %+v, not knowing whose they are", at)
+			}
+			g.runs.claimingIn(g.ledger)
+			g.goes(t, run)
+			g.routes(t)
+			g.givenTo(t, "run-1", []steer.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted,
+				GaveTo: "run-1"}}, given...)
+		})
 	}
 }
 
@@ -341,7 +414,7 @@ func TestGivenWorkItsRunDoesNotAnswerRunsATurnOfItsOwn(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, a cap of %d", name, limit), func(t *testing.T) {
 				t.Parallel()
 				g := newGaveRig(t, limit)
-				g.starts(t, "giver", "boss", "chat:C2", asked(t)...)
+				g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
 				late := g.post(t, "boss", "chat:C2", "by Friday, please", 9)
 				g.routes(t)
 				readBy(t, g.routerRig, "giver")
@@ -385,7 +458,7 @@ func TestAMessageARunReadStaysItsOwnWhileItWaitsForAPerson(t *testing.T) {
 			told: []prompts.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"}, lost}},
 		"given with the work, unread": {comes: givesAll,
 			told: []prompts.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"}}},
-		"handed back by another run": {comes: handsBack, read: true, told: []prompts.EarlierRun{lost}},
+		"handed back by another run": {comes: backFromAnother, read: true, told: []prompts.EarlierRun{lost}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -422,20 +495,60 @@ func TestAMessageARunReadStaysItsOwnWhileItWaitsForAPerson(t *testing.T) {
 	}
 }
 
+// uncopied is a run that waits for a person, beside which no copy can be kept.
+type uncopied struct {
+	goneRun
+	err error
+}
+
+func (u uncopied) keepTaken(context.Context, string, *events.Event) (bool, error) {
+	return false, u.err
+}
+
+// THE MESSAGE OF A RUN THAT WAITS IS NOT DROPPED WITH NO COPY KEPT, or nobody would be
+// left to answer it: where that run's record has no room it runs a turn of its own, and
+// where the store does not answer its delivery goes back, to be asked again.
+//
+// Mutation: drop it all the same, or run it while nobody can say.
+func TestAWaitingRunsMessageIsNotDroppedWithNoCopyKept(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err       error
+		undecided bool
+	}{
+		"no room beside its record": {err: sandbox.ErrDroppedFull},
+		"the store does not answer": {err: errStoreDown, undecided: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGaveRig(t, 1)
+			ids := givesAll(t, g)
+			readBy(t, g.routerRig, "run-1")
+			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "ceo")
+			d := g.dispatcher()
+			d.Dropped = uncopied{goneRun{g.runs}, tc.err}
+			kept, _, _, undecided := d.dropWorkedTelling(t.Context(), "swe", g.out.landed())
+			if !slices.Equal(wakeIDsOf(kept), ids) || undecided != tc.undecided {
+				t.Errorf("%v are kept, undecided %v, want %v, undecided %v", wakeIDsOf(kept), undecided, ids, tc.undecided)
+			}
+		})
+	}
+}
+
 // givesAll has a run of swe's give the work that started it to run-1.
 func givesAll(t *testing.T, g *gaveRig) []string {
 	t.Helper()
-	g.starts(t, "giver", "boss", "chat:C2", asked(t)...)
+	g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
 	g.ends(t, "giver", gaveTo("run-1"))
 	return wakeIDsOf(g.out.landed())
 }
 
-// handsBack has a run of swe's hand back a message, which run-1 is about too, having
+// backFromAnother has a run of swe's hand back a message, which run-1 is about too, having
 // written in its conversation.
-func handsBack(t *testing.T, g *gaveRig) []string {
+func backFromAnother(t *testing.T, g *gaveRig) []string {
 	t.Helper()
 	g.wroteIn(t, "run-1", "chat:C2")
-	g.starts(t, "giver", "boss", "chat:C2", asked(t)...)
+	g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
 	late := g.post(t, "boss", "chat:C2", "by Friday, please", 9)
 	readBy(t, g.routerRig, "giver")
 	row := mustRow(t, g.store, "giver")
@@ -460,9 +573,10 @@ func TestWhateverStartedARunReachesTheRunItIsGivenTo(t *testing.T) {
 	before.Reporter = "swe"
 	for name, tc := range map[string]struct {
 		start func(t *testing.T, g *gaveRig) *events.Event
-		// did is the engine's sentence on it, says words it carries, and by whom it is.
-		did, says string
-		by        steer.Relation
+		// did is the engine's sentence on it and about what it names there, says words it
+		// carries, and by whom it is.
+		did, about, says string
+		by               steer.Relation
 	}{
 		"a work item it was handed": {start: func(*testing.T, *gaveRig) *events.Event {
 			return events.New(types.WorkPickup{Agent: "a1", RoleName: "SWE", Item: "t-9", Key: "ENG-9", Status: "todo",
@@ -482,6 +596,10 @@ func TestWhateverStartedARunReachesTheRunItIsGivenTo(t *testing.T) {
 				Subject: "The company's map", SubjectIsLabel: true, Body: "Two pages disagree on the release date."},
 				events.TraceContext{})
 		}, did: "A notification reached this seat", says: "Two pages disagree on the release date."},
+		"a notice with a subject of its own": {start: func(*testing.T, *gaveRig) *events.Event {
+			return events.New(types.ExternalNotification{NotificationSource: atlaswake.Source, SourceEventType: "update",
+				Subject: "Release 4", Body: "Two pages disagree on its date."}, events.TraceContext{})
+		}, did: "A notification reached this seat", about: "Release 4", says: "Two pages disagree on its date."},
 		"the end of a task it filed": {start: func(t *testing.T, g *gaveRig) *events.Event {
 			notice, over := taskAfter(endings["finished"], before)
 			g.e.wakeTasks = over
@@ -508,12 +626,17 @@ func TestWhateverStartedARunReachesTheRunItIsGivenTo(t *testing.T) {
 			}
 			g.ranOnce(t, "given to a run at work", nil)
 			w := g.wakesOn(t, "run-1")[0]
-			did := ""
+			did, about := "", ""
 			if w.Happened != nil {
 				did = w.Happened.Did
+				for _, f := range w.Happened.Facts {
+					about += f.Value
+				}
 			}
-			if !strings.Contains(did, tc.did) || !strings.Contains(w.Text+"\n"+w.Brief, tc.says) {
-				t.Errorf("the run is told %q with %q and %q, want %q with %q", did, w.Text, w.Brief, tc.did, tc.says)
+			if !strings.Contains(did, tc.did) || tc.did != "" && about != tc.about ||
+				!strings.Contains(w.Text+"\n"+w.Brief, tc.says) {
+				t.Errorf("the run is told %q of %q with %q and %q, want %q of %q with %q", did, about, w.Text, w.Brief,
+					tc.did, tc.about, tc.says)
 			}
 			if tc.by != "" && w.Relation != tc.by {
 				t.Errorf("the run is told it is %q's, want %q's", w.Relation, tc.by)
@@ -522,11 +645,18 @@ func TestWhateverStartedARunReachesTheRunItIsGivenTo(t *testing.T) {
 	}
 }
 
+// unheldCopies is a run store that answers no read of the copies beside a record.
+type unheldCopies struct{ sandbox.PendingStore }
+
+func (unheldCopies) HeldDropped(context.Context, string) ([]sandbox.DroppedCopy, error) {
+	return nil, errStoreDown
+}
+
 // A RUN HANDS ITS WORK ONLY TO A RUN THAT CAN TAKE IT, and is told why another cannot
-// and which can, for it to judge from: the seat's runs at work, one parked in a meet
-// among them, and never itself, one that waits for a person, one whose turn is over or
-// one of another seat. What only its own turn can answer, or that a run at work could be
-// handed cut short, stays with it.
+// and which can, for it to judge from: the seat's runs at work, one parked in a meet or
+// until this very run leaves among them, and never itself, one that waits for a person,
+// one whose turn is over or one of another seat. What only its own turn can answer, or
+// that a run at work could be handed cut short, stays with it.
 //
 // Mutations: take any run listed for one that can, or leave out one the engine carries
 // on by itself; name no run that can; hand over a start no copy was kept of, one no run
@@ -538,6 +668,7 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 	none := func(*testing.T, *gaveRig) {}
 	long := strings.Repeat("the wording of the page, ", steer.MaxWakeRunes/10)
 	for name, tc := range map[string]struct {
+		// start is what started the run, nothing where nil.
 		start func(*testing.T, *gaveRig) *events.Event
 		set   func(*testing.T, *gaveRig)
 		to    string
@@ -547,6 +678,10 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		"a run at work": {start: message, set: none, to: "run-1"},
 		"a run whose job ended and is collected": {start: message, to: "run-1",
 			set: func(t *testing.T, g *gaveRig) { g.collects(t, "run-1") }},
+		"a run that waits in a meet": {start: message, to: "run-1",
+			set: func(t *testing.T, g *gaveRig) { g.putIn(t, "run-1", runWaitsInMeet, "") }},
+		"a run that waits for this one": {start: message, to: "run-1",
+			set: func(t *testing.T, g *gaveRig) { g.putIn(t, "run-1", runAwaitsRun, "giver") }},
 		"itself": {start: message, set: none, to: "giver",
 			why: []string{"it is this run", "that can: run-1"}},
 		"no run of the seat": {start: message, set: none, to: "run-9",
@@ -568,6 +703,7 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		"a colleague's call into a meet": {start: func(*testing.T, *gaveRig) *events.Event {
 			return events.New(types.MeetStart{Message: types.MeetMessage{MeetID: uuid.New(), Seq: 1}}, events.TraceContext{})
 		}, set: none, to: "run-1", why: []string{"answered by this run alone"}},
+		"a run no message started": {set: none, to: "run-1", why: []string{"answered by this run alone"}},
 		"a start no copy was kept of": {start: message, to: "run-1", set: func(t *testing.T, g *gaveRig) {
 			if _, err := g.store.TakeDropped(t.Context(), "giver", mustRow(t, g.store, "giver").WakeIDs); err != nil {
 				t.Fatal(err)
@@ -588,7 +724,11 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			g := newGaveRig(t, 3)
-			g.starts(t, "giver", "boss", "chat:C2", tc.start(t, g))
+			var started []*events.Event
+			if tc.start != nil {
+				started = append(started, tc.start(t, g))
+			}
+			g.starts(t, "giver", "boss", "chat:C2", started...)
 			tc.set(t, g)
 			err := g.e.takeOverCheck("swe", "giver")(t.Context(), tc.to)
 			if (err != nil) != (len(tc.why) > 0) {
@@ -605,10 +745,14 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		t.Parallel()
 		g := newGaveRig(t, 3)
 		g.starts(t, "giver", "boss", "chat:C2", message(t, g))
-		g.runs.store = unlistedRuns{g.store}
-		if err := g.e.takeOverCheck("swe", "giver")(t.Context(), "run-1"); err == nil ||
-			!strings.Contains(err.Error(), "submit it again") {
-			t.Errorf("a list that could not be read is told as %v, want the run asked to submit again", err)
+		for what, store := range map[string]sandbox.PendingStore{
+			"the seat's runs": unlistedRuns{g.store}, "what started the run": unheldCopies{g.store},
+		} {
+			g.runs.store = store
+			if err := g.e.takeOverCheck("swe", "giver")(t.Context(), "run-1"); err == nil ||
+				!strings.Contains(err.Error(), "submit it again") {
+				t.Errorf("%s could not be read, told as %v, want the run asked to submit again", what, err)
+			}
 		}
 	})
 	t.Run("an engine that hands its runs nothing", func(t *testing.T) {
@@ -619,25 +763,73 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 	})
 }
 
-// WORK GIVEN ON IS THE LAST RUN'S IT WAS GIVEN TO: a run that was given another's and
-// gives all it has to a third gives that too, and the third is told where it began and
-// who gave it.
+// WORK GIVEN ON IS THE LAST RUN'S IT WAS GIVEN TO, whether the run that gives it on read
+// it or was started on it: that run is told where it began and who gave it.
 //
-// Mutation: tie a message to the first run it was given to, and it runs a turn beside
-// the run that has it.
+// Mutations: tie a message to the first run it was given to, and it runs a turn beside
+// the run that has it; leave out what the ledger says of a start, and the last run is not
+// told where it began.
 func TestWorkGivenOnIsTheLastRunsItWasGivenTo(t *testing.T) {
 	t.Parallel()
+	gave := prompts.EarlierRun{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"}
+	for name, tc := range map[string]struct {
+		// by is the run that gives it on, and ran what its turns were told of it before.
+		by  string
+		ran []prompts.EarlierRun
+	}{
+		"by the run that read it":           {by: "run-1"},
+		"by the run a turn on it had begun": {by: "next", ran: []prompts.EarlierRun{gave}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGaveRig(t, 4)
+			g.starts(t, "run-3", "ceo", "chat:C3", messageIn("ceo", "chat:C3", "move the logo", 6, true))
+			g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
+			if tc.by != "run-1" {
+				g.ends(t, "run-1", `{"outcome":"completed"}`)
+			}
+			g.ends(t, "giver", gaveTo("run-1"))
+			first := g.out.landed()
+			var ran []string
+			given := first
+			if tc.by == "run-1" {
+				readBy(t, g.routerRig, "run-1")
+			} else {
+				ran = wakeIDsOf(first)
+				g.starts(t, tc.by, "boss", "chat:C2", first...)
+			}
+			g.ends(t, tc.by, gaveTo("run-3"))
+			if tc.by != "run-1" {
+				given = g.out.landed()[len(first):]
+			}
+			g.givenTo(t, "run-3", []steer.EarlierRun{
+				{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"},
+				{Turn: tc.by, Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-3"}}, given...)
+			g.ranOnce(t, "given on", tc.ran, ran...)
+		})
+	}
+}
+
+// A CHECK A RUN GAVE ANOTHER ASKS NO BOX whose commit it failed on: it is the run's it was
+// given to, which is handed it at once.
+//
+// Mutation: ask the boxes all the same, and it waits for their answers.
+func TestAGivenCheckAsksNoBox(t *testing.T) {
+	t.Parallel()
 	g := newGaveRig(t, 4)
+	none := saysMade()
+	_, boxes := g.inBoxes(t, 4, map[string]boxSays{"run-1": none, "run-3": none})
+	g.recount(t, "run-1")
 	g.starts(t, "run-3", "ceo", "chat:C3", messageIn("ceo", "chat:C3", "move the logo", 6, true))
-	g.starts(t, "giver", "boss", "chat:C2", asked(t)...)
+	g.starts(t, "giver", "boss", "chat:C2",
+		failedOn("4a6357db00000000000000000000000000000000", "github:run:9"))
 	g.ends(t, "giver", gaveTo("run-1"))
-	first := g.out.landed()
-	readBy(t, g.routerRig, "run-1")
-	g.ends(t, "run-1", gaveTo("run-3"))
-	g.givenTo(t, "run-3", []steer.EarlierRun{
-		{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"},
-		{Turn: "run-1", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-3"}}, first...)
-	g.ranOnce(t, "given on", nil)
+	g.e.wakeRouters.asking.Wait()
+	g.givenTo(t, "run-1", []steer.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted,
+		GaveTo: "run-1"}}, g.out.landed()...)
+	if asked := len(boxes["run-1"].Execs()) + len(boxes["run-3"].Execs()); asked != 0 {
+		t.Errorf("the seat's boxes were asked %d times whose the check is", asked)
+	}
 }
 
 // AN ENDING THAT FAILS HALFWAY GIVES THE WORK ONCE. Tried again, it publishes what the
@@ -649,7 +841,7 @@ func TestWorkGivenOnIsTheLastRunsItWasGivenTo(t *testing.T) {
 func TestAnEndingTriedAgainGivesItsWorkOnce(t *testing.T) {
 	t.Parallel()
 	g := newGaveRig(t, 3)
-	g.starts(t, "giver", "boss", "chat:C2", asked(t)...)
+	g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
 	down := errors.New("the broker does not answer")
 	g.out.refuse = func(landed int) error {
 		if landed == 1 {
@@ -690,7 +882,7 @@ func TestAnEndingTriedAgainGivesItsWorkOnce(t *testing.T) {
 func TestWorkNoCopyWasKeptOfIsSaidToBeLost(t *testing.T) {
 	logs := captureSteerLogs(t)
 	g := newGaveRig(t, 3)
-	start := asked(t)
+	start := twoAsks(t)
 	g.starts(t, "giver", "boss", "chat:C2", start...)
 	if taken, err := g.store.TakeDropped(t.Context(), "giver", []string{start[0].ID.String()}); err != nil ||
 		len(taken) != 1 {
@@ -723,7 +915,7 @@ func TestWorkNoCopyWasKeptOfIsSaidToBeLost(t *testing.T) {
 func TestAnEndingThatGivesItsWorkAwayGivesBackWhatItReadToo(t *testing.T) {
 	t.Parallel()
 	g := newGaveRig(t, 3)
-	g.starts(t, "giver", "boss", "chat:C2", asked(t)...)
+	g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
 	row := mustRow(t, g.store, "giver")
 	row.OwedEnd = []byte(gaveTo("run-1"))
 	if !g.runs.givesBack(row) {
@@ -816,19 +1008,61 @@ func TestARunThatNamesAnotherForItsWorkEndsItsTurnThere(t *testing.T) {
 	}
 }
 
-// AN ENGINE'S RUNS TELL ITS SEATS WHAT THEY GIVE ANOTHER ([Engine.gaveOver]), as they
-// tell it what they took.
+// A TURN CARRIED ON CAN GIVE ITS WORK AWAY as its first job could, asked of by that turn's
+// own name.
 //
-// Mutation: leave giving out of New, and at a seat's cap a message the router had
-// decided against waits for a slot, though the run it was given to is at work.
+// Mutation: build it with no check of the run named, or with another run's.
+func TestATurnCarriedOnCanGiveItsWorkAway(t *testing.T) {
+	t.Parallel()
+	e, _ := indicatingWith(t, notify.StatusAlways, &reviewWatch{})
+	steerable(t, e)
+	(&routerRig{store: e.runSteers.store.(*sandbox.CoordStore), runs: e.runSteers}).startRunOn(t, "run-2", "t-9")
+	company, row := e.Company(), mustRow(t, e.runSteers.store, "run-2")
+	input, _, err := e.parkedTurnRunner(t.Context(), company, resumeInput{Company: company, Run: row,
+		Turn: resumedTurn(row, company.Org.AgentSeatByHandle("swe"), company.Org, turnctx.NewHolds(nil))}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.HandOver == nil {
+		t.Fatal("a turn carried on is offered no hand-over")
+	}
+	if err := input.HandOver(t.Context(), "run-2"); err == nil || !strings.Contains(err.Error(), "it is this run") {
+		t.Errorf("handing its work to itself = %v, want it told that is this run", err)
+	}
+}
+
+// AN ENGINE'S RUNS TELL ITS SEATS WHAT THEY GIVE ANOTHER ([Engine.gaveOver]), as they
+// tell it what they took: the conversation is that run's, and what its job had been
+// decided against is decided once more, never what its record took or refused.
+//
+// Mutations: leave giving out of New, and at a seat's cap a message the router had
+// decided against waits for a slot, though the run it was given to is at work; note the
+// gift again for each attempt of the ending; forget what the record answered, or go on
+// deciding again, and the router reads the same mail for ever.
 func TestAnEnginesRunsTellItsSeatsWhatTheyGive(t *testing.T) {
 	t.Parallel()
 	e := baseEngine(t, testBootstrap(t))
 	if e.runSteers.gaveOver == nil {
 		t.Fatal("the engine's runs give work to a run its seat is never told of")
 	}
-	e.runSteers.gaveOver("swe", "run-2", []string{"chat:C2"})
-	if memo := e.seatRoute("swe").memo; !memo.gave("run-2", []string{"chat:C2"}) || !memo.again["run-2"] {
-		t.Errorf("the seat remembers %v given and %v to decide again, want run-2's gift", memo.given, memo.again)
+	// TWICE, as an ending tried again tells it.
+	for range 2 {
+		e.runSteers.gaveOver("swe", "run-2", []string{"chat:C2"})
+	}
+	memo, runs := e.seatRoute("swe").memo, []sandbox.PendingRun{{TurnID: "run-2", LaunchID: "job-2"}}
+	if got := memo.given["chat:C2"]; !slices.Equal(got, []string{"run-2"}) {
+		t.Errorf("the conversation is remembered given to %v, want to run-2 once", got)
+	}
+	memo.file("job-2", "taken")
+	memo.refuse("job-2", "refused")
+	for _, decidedAgain := range []bool{true, false} {
+		memo.mark("job-2", "left")
+		memo.prune(runs)
+		if got := memo.done("job-2", "left"); got == decidedAgain {
+			t.Errorf("a message left on the inbox stands decided %v, want it decided again %v", got, decidedAgain)
+		}
+		if !memo.done("job-2", "taken") || !memo.done("job-2", "refused") {
+			t.Error("what the run's record took or refused is decided again")
+		}
 	}
 }
