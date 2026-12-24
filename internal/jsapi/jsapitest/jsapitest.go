@@ -117,6 +117,8 @@ type Read struct {
 	// asked is the subject the read was asked on, which [Read.Answer] sends
 	// it on to: the interception's own, or one it stands for ([ConsumerCreate]).
 	asked string
+	// past is the subject [Read.Pass] sends it on through.
+	past string
 }
 
 // Reply is the subject the reader listens on for this read's answer — what
@@ -137,6 +139,32 @@ func (r *Read) Answer() error {
 	}
 	return r.h.nc.PublishMsg(&nats.Msg{Subject: r.asked, Reply: r.msg.Reply,
 		Header: r.msg.Header, Data: r.msg.Data})
+}
+
+// Request is what the read asked for, as the reader encoded it.
+func (r *Read) Request() []byte { return r.msg.Data }
+
+// Pass sends the read on to the stream's leader while the reads after it are
+// still held, through a subject the broker maps onto the one it was asked on:
+// it maps a message once, so this one never comes back here.
+func (r *Read) Pass() error {
+	return r.h.nc.PublishMsg(&nats.Msg{Subject: r.past, Reply: r.msg.Reply,
+		Header: r.msg.Header, Data: r.msg.Data})
+}
+
+// OwnCopy answers a [StreamInfo] read as a member does from its own copy while
+// its stream's group has no leader: an info that names none, of a copy that
+// holds nothing yet.
+func (r *Read) OwnCopy() error {
+	body, err := json.Marshal(server.JSApiStreamInfoResponse{
+		ApiResponse: server.ApiResponse{Type: server.JSApiStreamInfoResponseType},
+		StreamInfo: &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage},
+			Cluster: &server.ClusterInfo{Name: "jsapitest"}},
+	})
+	if err != nil {
+		return fmt.Errorf("jsapitest: encode a member's own copy: %w", err)
+	}
+	return r.h.nc.Publish(r.msg.Reply, body)
 }
 
 // Leaderless answers the read as a member does that knows its stream's group,
@@ -196,23 +224,25 @@ func Hold(t testing.TB, srv *server.Server, subject string, signIn ...nats.Optio
 		reads:   make(chan *Read, 64),
 		done:    done,
 	}
-	held := fmt.Sprintf("jsapitest.held.%d", heldSeq.Add(1))
+	n := heldSeq.Add(1)
+	held, past := fmt.Sprintf("jsapitest.held.%d", n), fmt.Sprintf("jsapitest.past.%d", n)
 	// A FULL WILDCARD is mapped onto one of the interception's own, since a
 	// mapping keeps the tokens it stands for, and those tokens name the
 	// subject each request was asked on.
 	prefix, wild := strings.CutSuffix(subject, "."+fullWildcard)
-	dest := held
+	dest, through := held, past
 	if wild {
-		dest = held + "." + fullWildcard
+		dest, through = held+"."+fullWildcard, past+"."+fullWildcard
 	}
 	if _, err := nc.Subscribe(dest, func(msg *nats.Msg) {
-		asked := subject
+		asked, on := subject, past
 		if wild {
-			asked = prefix + strings.TrimPrefix(msg.Subject, held)
+			tokens := strings.TrimPrefix(msg.Subject, held)
+			asked, on = prefix+tokens, past+tokens
 		}
 		h.mu.Lock()
 		h.n++
-		r := &Read{N: h.n, msg: msg, h: h, asked: asked}
+		r := &Read{N: h.n, msg: msg, h: h, asked: asked, past: on}
 		h.mu.Unlock()
 		select {
 		case h.reads <- r:
@@ -230,14 +260,17 @@ func Hold(t testing.TB, srv *server.Server, subject string, signIn ...nats.Optio
 		nc.Close()
 		t.Fatalf("jsapitest: flush the interception's subscription: %v", err)
 	}
-	if err := h.acc.AddMapping(subject, dest); err != nil {
-		end()
-		nc.Close()
-		t.Fatalf("jsapitest: map the leader reads on %s: %v", subject, err)
+	for from, to := range map[string]string{through: subject, subject: dest} {
+		if err := h.acc.AddMapping(from, to); err != nil {
+			end()
+			nc.Close()
+			t.Fatalf("jsapitest: map %s onto %s: %v", from, to, err)
+		}
 	}
 	t.Cleanup(func() {
 		end()
 		h.Release()
+		h.acc.RemoveMapping(through)
 		nc.Close()
 	})
 	return h

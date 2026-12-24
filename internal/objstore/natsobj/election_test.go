@@ -2,10 +2,13 @@ package natsobj_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,6 +67,113 @@ func TestAReadWaitsOutAStreamWithNoLeader(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AN INFO A MEMBER ANSWERS FROM ITS OWN COPY IS WAITED OUT TOO, on every path
+// that asks one: while its group elects, a member asked what the stream holds
+// refuses nothing and names no leader. Taken, its copy leaves out what it had not
+// applied; refused at once, the listing failed and the sweep skipped its round.
+//
+// Each case has a member answer the first request of one kind so, from a copy
+// that holds nothing, and passes every other on: the read must ask again and
+// answer what the leader holds.
+//
+// Mutant: [jsapi.LeaderlessInfo] without its code: every page's case fails on the
+// first answer; [natsobj.Backend]'s info taken as it comes: its cases answer the copy.
+func TestAReadWaitsOutAMemberAnsweringFromItsOwnCopy(t *testing.T) {
+	t.Parallel()
+	whole := func(server.JSApiStreamInfoRequest) bool { return true }
+	page := func(filter string, names bool) func(server.JSApiStreamInfoRequest) bool {
+		return func(req server.JSApiStreamInfoRequest) bool {
+			return strings.HasPrefix(req.SubjectsFilter, filter) && names == (req.Offset == 0)
+		}
+	}
+	pieces, metadata := strings.TrimSuffix(natsobj.PieceSubject("x"), "x"), natsobj.MetaSubject("")
+	for _, tc := range []struct {
+		name  string
+		alone func(server.JSApiStreamInfoRequest) bool
+		read  func(context.Context, *natsobj.Backend, string, string) error
+	}{
+		{"a usage reading", whole, func(ctx context.Context, b *natsobj.Backend, _, _ string) error {
+			usage, err := b.Usage(ctx)
+			if err == nil && usage.Bytes == 0 {
+				return errors.New("a bucket holding an object uses no bytes")
+			}
+			return err
+		}},
+		{"the bucket's clock", whole, func(ctx context.Context, b *natsobj.Backend, _, _ string) error {
+			_, err := b.Clock(ctx)
+			return err
+		}},
+		{"a listing's count of its names", page(metadata, false),
+			func(ctx context.Context, b *natsobj.Backend, name, _ string) error { return list(ctx, b, name) }},
+		{"the sweep's read of who leads", whole, left},
+		{"the sweep's piece listing", page(pieces, true), left},
+		{"the sweep's count of the names", page(metadata, false), left},
+		{"the sweep's read of the names", page(metadata, true), left},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv, b, name := accountBucket(t)
+			upload := unfinished(t, b).ID
+			ctx := deadline(t)
+			alone := answerAlone(t, srv, tc.alone)
+			if err := tc.read(ctx, b, name, upload); err != nil {
+				t.Errorf("a read whose first answer was a member's own copy failed rather than "+
+					"asking again once the election could have ended: %v", err)
+			}
+			if !alone.Load() {
+				t.Error("the read asked no info of the kind the case answers from a member's own copy")
+			}
+		})
+	}
+}
+
+// answerAlone has a member answer the first info of the bucket's stream that
+// first says from its own copy, and the stream's leader every other, until the
+// case ends. It answers whether one has been.
+func answerAlone(t *testing.T, srv *server.Server, first func(server.JSApiStreamInfoRequest) bool) *atomic.Bool {
+	t.Helper()
+	held := jsapitest.Hold(t, srv, jsapitest.StreamInfo(natsobj.Stream))
+	ctx, stop := context.WithCancel(t.Context())
+	var answering sync.WaitGroup
+	t.Cleanup(func() { stop(); answering.Wait() })
+	alone := &atomic.Bool{}
+	answering.Go(func() {
+		for {
+			r, err := held.Next(ctx)
+			if err != nil {
+				return
+			}
+			var req server.JSApiStreamInfoRequest
+			if body := r.Request(); len(body) > 0 {
+				if err := json.Unmarshal(body, &req); err != nil {
+					t.Errorf("the read asked %q: %v", body, err)
+				}
+			}
+			answer := r.Pass
+			if first(req) && alone.CompareAndSwap(false, true) {
+				answer = r.OwnCopy
+			}
+			if err := answer(); err != nil {
+				t.Errorf("answer the read: %v", err)
+			}
+		}
+	})
+	return alone
+}
+
+// left is the pass over the unfinished uploads, which must answer upload alone.
+func left(ctx context.Context, b *natsobj.Backend, _, upload string) error {
+	var ids []string
+	err := b.Pending(ctx, func(p objstore.Pending) error {
+		ids = append(ids, p.ID)
+		return nil
+	})
+	if err == nil && (len(ids) != 1 || ids[0] != upload) {
+		return fmt.Errorf("the pass answered the uploads %q, want %q alone", ids, upload)
+	}
+	return err
 }
 
 // A READ WHOSE DEADLINE ENDS WHILE ITS STREAM HAS NO LEADER FAILS SAYING SO:

@@ -418,22 +418,66 @@ func TestAPageAnsweredAfterADroppedRequestTookWhatItsOwnRequestTook(t *testing.T
 	}
 }
 
-// A PAGE A MEMBER ANSWERED WITHOUT A LEADER IS NO PAGE.
+// A PAGE A MEMBER ANSWERED WITHOUT A LEADER IS NO PAGE, AND AN ELECTION.
 //
 // A stream's info is the leader's except while its group has none, when every
 // member answers from its own copy — one that had not applied the last writes
 // names less than the quorum holds. A listing during an election is the third
-// answer, never a short one.
-func TestASubjectPageAnsweredWithoutALeaderIsRefused(t *testing.T) {
+// answer, never a short one. It is refused AS THE ELECTION IT IS, so a caller
+// asking through [jsprovision.ThroughElection] asks again, and AT ONCE, since
+// one that does not (the dead letters' count, a bucket's key index) answers its
+// own caller without waiting. A member's refusal is never taken for such a page.
+//
+// Mutation: refuse the page with [jsapi.ErrLeaderless] alone, and none is an
+// election; wait one out in the listing, and each asks twice.
+func TestAnInfoAnsweredWithoutALeaderIsRefusedAsAnElection(t *testing.T) {
 	t.Parallel()
-	subject := fmt.Sprintf(server.JSApiStreamInfoT, "LOG")
-	f := fakeBroker(t, subject, func(_ int, req []byte) any {
-		page := subjectsPage([]string{"log.a"}, offsetOf(req), 3)
-		page.Cluster.Leader = ""
-		return page
-	})
-	if _, err := listSubjects(t.Context(), t, f); !errors.Is(err, jsapi.ErrLeaderless) {
-		t.Fatalf("a page answered with no leader = %v, want jsapi.ErrLeaderless", err)
+	list := []string{"log.a", "log.b", "log.c", "log.d", "log.e", "log.f", "log.g"}
+	none := func(map[string]uint64) error { return nil }
+	for name, c := range map[string]struct {
+		// alone is which request a member answers without a leader.
+		alone int
+		read  func(context.Context, *jsapi.Leader) error
+	}{
+		"a listing's first page": {1, func(ctx context.Context, l *jsapi.Leader) error {
+			return l.Subjects(ctx, "log.>", none)
+		}},
+		"a listing's second page": {2, func(ctx context.Context, l *jsapi.Leader) error {
+			return l.Subjects(ctx, "log.>", none)
+		}},
+		"a listing with its sequence": {1, func(ctx context.Context, l *jsapi.Leader) error {
+			_, err := l.SubjectsSince(ctx, "log.>", none)
+			return err
+		}},
+		"a count": {1, func(ctx context.Context, l *jsapi.Leader) error {
+			_, _, err := l.SubjectCount(ctx, "log.>")
+			return err
+		}},
+		"who leads": {1, func(ctx context.Context, l *jsapi.Leader) error {
+			_, _, err := l.Leading(ctx)
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := fakeBroker(t, jsapitest.StreamInfo("OBJ"), func(n int, req []byte) any {
+				page := subjectsPage(list, offsetOf(req), 3)
+				if n == c.alone {
+					page.Cluster.Leader = ""
+				}
+				return page
+			})
+			err := c.read(t.Context(), mustLeader(t, f.js))
+			if !errors.Is(err, jsapi.ErrLeaderless) || !jsprovision.Leaderless(err) {
+				t.Errorf("answered with no leader = %v, want jsapi.ErrLeaderless, and an election", err)
+			}
+			if asked := len(f.offsets(t)); asked != c.alone {
+				t.Errorf("it asked %d times, want %d: whether to wait is its caller's to say", asked, c.alone)
+			}
+		})
+	}
+	if refused := jsapi.ClientError(server.NewJSClusterNotAvailError()); errors.Is(refused, jsapi.ErrLeaderless) {
+		t.Errorf("a member's refusal (%v) reads as an answer from its own copy", refused)
 	}
 }
 
