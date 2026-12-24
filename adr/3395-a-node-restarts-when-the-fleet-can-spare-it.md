@@ -12,6 +12,8 @@
   - `internal/coord.TestOnlyANodeThatStandsAwayHoldsTheOthers`
   - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
+  - `internal/engineparent.TestAProgramSaysWhetherItWouldStart`
+  - `cmd/crewlet.TestACheckRefusesWhatTheStartWould`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -22,9 +24,13 @@ judges the order and carries it out itself.
 It goes while no other node is away and, to go down, while the broker neither
 stops nor loses a message without it: the other copies of everything the node
 holds one of are a majority, and none of them lacks what the node's own holds.
-It asks when it is told, and again once it has drained, and waits for the second
-answer still serving. A person can force either. Whatever runs the node can stop
-it at any time: the rule holds up an order, never a machine.
+And to go down it has its next start checked, by the program that will make it:
+the one installed now, which another release may have replaced, says whether the
+node's files, its flags and its keyring let it start.
+
+It asks all of this when it is told, and again once it has drained, and waits for
+the second answer still serving. A person can force either. Whatever runs the node
+can stop it at any time: the rule holds up an order, never a machine.
 
 Who is away is one record for the whole fleet, written by compare-and-set, with
 an entry for every node that takes no work, whatever sent it away. An entry
@@ -52,6 +58,11 @@ once, each finds the other there and goes.
 **One node that restarts the others** has to be running to do it, and has to be
 restarted too.
 
+**Letting the next start find out** leaves a node down over what it could have said
+while it ran: a line somebody half edited, a key that is gone from Vault, a release
+that reads the file another way. And a process that judged its own next start would
+read the file as the release that goes does, not the one that comes.
+
 **Asking once** isn't enough, since a drain takes as long as an agent's turn.
 
 **Waiting for the alarm of a short copy** isn't either. It takes a minute from the
@@ -60,6 +71,8 @@ the node that would go compares the copies itself.
 
 ## What this does not decide
 
-Who may give the order. What a node does while its engine can't start
+Who may give the order. What only a start can find: that its store doesn't open, its
+log file isn't its own to write, or a port is taken. What a node does while its engine
+can't start
 ([ADR-3451](3451-a-node-whose-engine-cannot-run-says-so-and-tries-again.md)). In what
 order a fleet is upgraded.

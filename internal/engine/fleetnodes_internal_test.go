@@ -104,6 +104,10 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 	if got, is := errors.AsType[*BrokerNeedsNode](crossed(needs)); !is || got.Error() != needs.Error() {
 		t.Errorf("what the broker needs crossed as %v, want %v", got, needs)
 	}
+	fails := &WouldNotStart{Node: "node-a", Reason: "no such key", Installed: "v9.9.9"}
+	if got, is := errors.AsType[*WouldNotStart](crossed(fails)); !is || *got != *fails {
+		t.Errorf("a start that would fail crossed as %+v, want %+v", got, fails)
+	}
 	if got := crossed(errStoreDown); got == nil || errors.Is(got, ErrNodeNotAsked) {
 		t.Errorf("a failure with no code of its own crossed as %v", got)
 	}

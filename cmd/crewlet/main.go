@@ -979,7 +979,7 @@ func runBesideEngine() error {
 // opens every listener before the boot ([bindListeners]): [bindTCP], or a socket a
 // test already holds ([bindFunc]).
 func runEngine(args []string, stderr io.Writer, bind bindFunc, parent engineparent.Parent) (err error) {
-	log := logging.Get("cli")
+	log, installed := logging.Get("cli"), engineparent.Installed()
 	// THE LOG FILE CLOSES LAST: under LIFO the trace flush and the drain log before it,
 	// and what this engine tells its parent, or the file would lose the end it is for.
 	detachLogFile := func() {}
@@ -1143,6 +1143,10 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
 			opts.HasParent = parent.Beside()
+			// By the program that would make it, as whatever starts the node again would.
+			opts.CheckStart = func(ctx context.Context) error {
+				return engineparent.Check(ctx, installed, flags.startedAgain(true)...)
+			}
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
 			// Where a direct box dials the bridge and telemetry receiver:
