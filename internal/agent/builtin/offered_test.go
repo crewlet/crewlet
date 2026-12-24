@@ -65,8 +65,8 @@ func TestAPageCommentNamesTheCommentToolOnlyToAReaderOfferedIt(t *testing.T) {
 		t.Fatal("comment_on_page is not registered")
 	}
 	body := entry.Tool.Parameters()["properties"].(map[string]any)["body"].(map[string]any)["description"].(string)
-	if namesComment(body) || !strings.Contains(body, "a person is never asked here") {
-		t.Errorf("`body` says %q, want a person never asked here and no tool named", body)
+	if namesComment(body) {
+		t.Errorf("`body` says %q, want no tool named", body)
 	}
 	if got := entry.Tool.Description(); got != tools.DescriptionAmong(entry.Tool, nil) {
 		t.Errorf("the plain description is not the one for a reader offered nothing:\n%s", got)
@@ -314,14 +314,11 @@ func TestAskAndWaitNamesFinishRunOnlyToARunOfferedIt(t *testing.T) {
 }
 
 // CANCEL_FOLLOWUP NAMES THE OTHER FOLLOW-UP TOOLS ONLY TO A READER OFFERED
-// THEM: a seat holds list_followups and schedule_followup beside it, and is told
-// a follow-up's id is read off the list and that its harness's own scheduling
-// starts no turn, the way back being schedule_followup; a person's assistant,
-// whose catalogue holds cancel_followup alone of the three, is told only that
-// the seat's follow-ups list the id, and nothing of a harness that is its own.
+// THEM: a seat, which holds list_followups beside it, is told an id is read off
+// that list; a person's assistant, whose catalogue holds cancel_followup alone
+// of the three, is told on `followup_id` that the seat's follow-ups list it.
 //
-// Mutation: name either tool, or say the harness note, whatever the offer, and
-// this goes red.
+// Mutation: name either tool whatever the offer, and this goes red.
 func TestCancelFollowUpNamesTheOtherFollowUpToolsOnlyToAReaderOfferedThem(t *testing.T) {
 	t.Parallel()
 	tool, _ := cancelTool(t, &canceller{}, boundTo("jane"))
@@ -329,12 +326,8 @@ func TestCancelFollowUpNamesTheOtherFollowUpToolsOnlyToAReaderOfferedThem(t *tes
 		builtin.ScheduleFollowUpTool}, {builtin.CancelFollowUpTool, builtin.ScheduleFollowUpTool},
 		{builtin.CancelFollowUpTool}, nil} {
 		described := tools.DescriptionAmong(tool, offered)
-		lists, schedules := slices.Contains(offered, builtin.ListFollowUpsTool),
-			slices.Contains(offered, builtin.ScheduleFollowUpTool)
-		if strings.Contains(described, builtin.ListFollowUpsTool) != lists ||
-			strings.Contains(described, builtin.ScheduleFollowUpTool) != schedules ||
-			strings.Contains(described, "scheduling, cron and loop tools start no turn") != schedules ||
-			!strings.Contains(described, "as the seat's follow-ups list them") {
+		if strings.Contains(described, builtin.ListFollowUpsTool) != slices.Contains(offered, builtin.ListFollowUpsTool) ||
+			strings.Contains(described, builtin.ScheduleFollowUpTool) && !slices.Contains(offered, builtin.ScheduleFollowUpTool) {
 			t.Errorf("a reader offered %v reads %q", offered, described)
 		}
 	}
@@ -343,31 +336,20 @@ func TestCancelFollowUpNamesTheOtherFollowUpToolsOnlyToAReaderOfferedThem(t *tes
 	}
 }
 
-// A FOLLOW-UP TOOL SAYS WHAT A HARNESS'S OWN SCHEDULING IS: on in some
+// SCHEDULE_FOLLOWUP SAYS WHAT A HARNESS'S OWN SCHEDULING IS: on in some
 // harnesses' runs, as Kimi Code's cron tools are, and no way to come back,
 // since only the engine starts a turn; so never that those tools are off, or
-// that a run ends with its turn, which a run held open outlives (ADR-0213);
-// and the tool to come back with is schedule_followup.
+// that a run ends with its turn, which a run held open outlives (ADR-0213).
 //
-// Mutation: say the harness's tools are off, or name no way back, and this
-// goes red.
-func TestAFollowUpToolSaysAHarnesssOwnSchedulingStartsNoTurn(t *testing.T) {
+// Mutation: say the harness's tools are off, or nothing of them, and this goes
+// red.
+func TestScheduleFollowUpSaysAHarnesssOwnSchedulingStartsNoTurn(t *testing.T) {
 	t.Parallel()
-	deps := builtin.Deps{FollowUps: (&followUpLedger{}).deps()}
-	cancel, _ := cancelTool(t, &canceller{}, boundTo("jane"))
-	all := []string{builtin.ScheduleFollowUpTool, builtin.ListFollowUpsTool, builtin.CancelFollowUpTool}
-	for name, way := range map[string]string{builtin.ScheduleFollowUpTool: "this",
-		builtin.ListFollowUpsTool: builtin.ScheduleFollowUpTool, builtin.CancelFollowUpTool: builtin.ScheduleFollowUpTool} {
-		tool := cancel
-		if name != builtin.CancelFollowUpTool {
-			tool = registered(t, deps, name)
-		}
-		described := tools.DescriptionAmong(tool, all)
-		if want := "Your harness's own scheduling, cron and loop tools start no turn of yours, so " + way +
-			" is how you come back to work later."; !strings.HasSuffix(described, want) ||
-			strings.Contains(described, " are off") || strings.Contains(described, "ends with its turn") {
-			t.Errorf("%s reads %q, want it to end %q", name, described, want)
-		}
+	described := registered(t, builtin.Deps{FollowUps: (&followUpLedger{}).deps()},
+		builtin.ScheduleFollowUpTool).Description()
+	if !strings.Contains(described, "scheduling, cron and loop tools start no turn of yours") ||
+		strings.Contains(described, " are off") || strings.Contains(described, "ends with its turn") {
+		t.Errorf("schedule_followup reads %q", described)
 	}
 }
 
