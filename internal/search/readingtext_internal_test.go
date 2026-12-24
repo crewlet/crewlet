@@ -1,6 +1,7 @@
 package search
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/textindex"
@@ -39,5 +40,30 @@ func TestASnippetIsCutFromTextNotFromMarkup(t *testing.T) {
 		if got := textindex.Show(c.title, readingText(c.title, c.body), nil, 200).Snippet; got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// EVERY MARK THAT OPENS A LINE IS TAKEN OFF IT, whichever it is and however the
+// line is indented. Mutation: leave one of them out of a pattern.
+func TestEveryMarkThatOpensALineIsTakenOff(t *testing.T) {
+	t.Parallel()
+	marks := []string{"#", "######", ">", "-", "*", "+"}
+	for digit := '0'; digit <= '9'; digit++ {
+		marks = append(marks, string(digit)+".", string(digit)+")")
+	}
+	for _, mark := range marks {
+		for _, indent := range []string{"", "   "} {
+			if got := readingText("Page", indent+mark+" words"); got != "words " {
+				t.Errorf("%q reads as %q, want its words alone", indent+mark+" words", got)
+			}
+		}
+	}
+	for _, rule := range []string{"---", "* * *", " ___", "|---|", "| :-: | --- |", ":--|--:"} {
+		if got := readingText("Page", rule); got != "" {
+			t.Errorf("%q reads as %q, want nothing: it is a line of marks alone", rule, got)
+		}
+	}
+	if got := readingText("Page", "> | a | b |"); strings.Join(strings.Fields(got), " ") != "a b" {
+		t.Errorf("a quoted table's row reads as %q, want its cells", got)
 	}
 }

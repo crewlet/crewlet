@@ -46,7 +46,7 @@ func Show(title, text string, query []QueryTerm, limit int) Shown {
 		terms[i] = q.Term
 	}
 	asked := want(terms)
-	text = strings.Join(strings.Fields(text), " ")
+	text = oneLine(text)
 	held := asked.stretches(text)
 	var shown Shown
 	written := map[string]bool{}
@@ -72,7 +72,7 @@ func Show(title, text string, query []QueryTerm, limit int) Shown {
 // snippet shows the word the hit was found by, and not the same letters in a
 // marker (`token` in `[REDACTED:github-token]`).
 func SnippetFrom(body string, limit int, first func(folded string) int) string {
-	body = strings.Join(strings.Fields(body), " ")
+	body = oneLine(body)
 	if len(body) <= limit {
 		return body
 	}
@@ -81,6 +81,21 @@ func SnippetFrom(body string, limit int, first func(folded string) int) string {
 		from, to = at, endOfWord(body, at)
 	}
 	return window(body, from, to, limit)
+}
+
+// oneLine is text with every run of white space in it folded to one space, and
+// none at its ends. Word by word into one buffer: a list of the words first
+// ([strings.Fields]) takes nineteen times the memory of a page.
+func oneLine(text string) string {
+	var out strings.Builder
+	out.Grow(len(text))
+	for word := range strings.FieldsSeq(text) {
+		if out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteString(word)
+	}
+	return out.String()
 }
 
 // A stretch is a term of a query where a text holds it: the bytes it is written

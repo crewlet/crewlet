@@ -336,8 +336,9 @@ var (
 		return regexp.MustCompile(`^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)`)
 	})
 	// markdownRule is a line of marks alone: a thematic break or a table's rule.
+	// One `^` before both: with one in each, Go tries them at every byte of a line.
 	markdownRule = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$|^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$`)
+		return regexp.MustCompile(`^\s*(?:(?:[-*_]\s*){3,}|\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?)$`)
 	})
 )
 
@@ -351,16 +352,19 @@ var (
 // reader that renders them.
 func readingText(title, body string) string {
 	var out strings.Builder
+	out.Grow(len(body) + 1)
 	first := true
 	for line := range strings.SplitSeq(body, "\n") {
 		if markdownRule().MatchString(line) || isCodeFence(line) {
 			continue
 		}
-		line = markdownBlockMark().ReplaceAllString(line, "")
-		if strings.HasPrefix(strings.TrimSpace(line), "|") {
-			line = strings.ReplaceAll(line, "|", " ")
+		if mark := markdownBlockMark().FindStringIndex(line); mark != nil {
+			line = line[mark[1]:]
 		}
 		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "|") {
+			text = strings.TrimSpace(strings.ReplaceAll(text, "|", " "))
+		}
 		if text == "" {
 			continue
 		}
