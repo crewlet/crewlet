@@ -431,13 +431,7 @@ func TestAnUnansweredOpeningIsAskedAgain(t *testing.T) {
 			}
 		})
 		claim := claimedRun(t, rig, true)
-		if _, _, err := rig.pending.mutateAny(t.Context(), "t1", func(run *PendingRun) bool {
-			run.Steer.Notes = append(slices.Clone(run.Steer.Notes), RunNote{ID: "w-1", Sealed: []byte("sealed:w-1"),
-				For: claim.LaunchID, Wake: &WakeItem{}})
-			return true
-		}); err != nil {
-			t.Fatal(err)
-		}
+		unreadWake(t, rig, claim.LaunchID)
 		asked := 0
 		rig.coordinator.pending = &openingStore{PendingStore: rig.coordinator.pending,
 			open: func(write func() (PendingRun, error)) (PendingRun, error) {

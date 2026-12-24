@@ -416,7 +416,8 @@ type LaunchRequest struct {
 	// ENDS the record, whose ending reports every one of them no job ran
 	// with ([PendingRun.EndedNotes]). A write whose answer was lost is told
 	// once the launch has ended a record that names the job
-	// ([UnopenedLaunchError]). A launch that fails before it wrote nothing,
+	// ([UnopenedLaunchError]), and never after the launch has returned, whose
+	// caller read by then what it was told. A launch that fails before it wrote nothing,
 	// and its notes are the caller's still. Nil tells nobody.
 	Recorded func(launchID string)
 

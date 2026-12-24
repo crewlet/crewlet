@@ -86,7 +86,7 @@ func (o *launchOpening) open(ctx context.Context) (PendingRun, error) {
 	if opened.Prior.Job == "" {
 		opened.Prior = o.prior // An earlier ask opened it.
 	}
-	o.wakesEnded(ctx, opened, opened.Prior.Wakes)
+	c.reportWakes(ctx, opened, opened.Prior.Wakes)
 	c.keepOnlyStopOf(turn, opened.LaunchID)
 	// NOR IS A CLOCK ON THE STORE OF THE LAST JOB'S HOST this job's, nor a
 	// re-fire's announcement of it this node still owes: that job's run settled
@@ -97,10 +97,10 @@ func (o *launchOpening) open(ctx context.Context) (PendingRun, error) {
 	return opened, nil
 }
 
-// wakesEnded reports the wakes the replaced job never read, off the row run.
-func (o *launchOpening) wakesEnded(ctx context.Context, run PendingRun, wakes []RunNote) {
-	if o.c.wakesEnded != nil && len(wakes) > 0 {
-		o.c.wakesEnded(ctx, run, wakes)
+// reportWakes reports the wakes a replaced job never read, off the row run.
+func (c *Coordinator) reportWakes(ctx context.Context, run PendingRun, wakes []RunNote) {
+	if c.wakesEnded != nil && len(wakes) > 0 {
+		c.wakesEnded(ctx, run, wakes)
 	}
 }
 
@@ -188,9 +188,6 @@ func (o *launchOpening) fail(ctx context.Context, cause error) {
 			if req.Recorded != nil {
 				req.Recorded(unopened.LaunchID)
 			}
-			run := o.row
-			run.LaunchID = unopened.LaunchID
-			o.wakesEnded(ctx, run, o.prior.Wakes)
 			o.reclaimBox(ctx)
 			return
 		}
@@ -247,8 +244,12 @@ func (o *launchOpening) ending(launch string, counted bool) (PendingRun, ending)
 	if run.LaunchID == "" {
 		run = PendingRun{TurnID: o.req.Turn.TurnID, AgentHandle: o.req.Turn.AgentHandle}
 	}
-	return run, ending{fence: o.fence, whileIn: Active, launch: launch, reclaim: true, note: o.lost(),
+	e := ending{fence: o.fence, whileIn: Active, launch: launch, reclaim: true, note: o.lost(),
 		giveBack: o.givesBack(), counted: counted}
+	if o.reserved { // Else reported as the job opened ([launchOpening.open]).
+		e.wakes = o.prior.Wakes
+	}
+	return run, e
 }
 
 // givesBack is the person's answer the ending of this launch's run hands back to

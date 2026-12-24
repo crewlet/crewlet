@@ -383,8 +383,8 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		// ([PriorBox.MemoryLaunch]).
 		MemoryLaunch: existing.Launch.MemoryLaunch,
 	}
-	if _, refused := existing.Refused(); refused {
-		r.prior.Answer = nil
+	if _, refused := existing.Refused(); refused || existing.JobHold().AnswerTaken {
+		r.prior.Answer = nil // None no job was told: that job's agent took it while held.
 	}
 
 	// THE TURN'S CODE HOLDS ARE UNIONED, never reset: the turn may still

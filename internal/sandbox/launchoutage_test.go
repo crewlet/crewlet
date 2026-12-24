@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -304,5 +305,168 @@ func TestARelaunchThatNeverStartsSaysWhatItLost(t *testing.T) {
 				t.Errorf("announced %+v, want once, saying %q", told, c.says)
 			}
 		})
+	}
+}
+
+// A REPLY THE HELD JOB'S AGENT TOOK IS NO ANSWER TO GIVE BACK OR ASK FOR AGAIN when
+// the round's next job is lost: the job finished with it. One its agent never took is
+// still the person's, whichever way that job is lost.
+//
+// Mutation: open the next job with whatever answer the claim holds, and the seat takes
+// up, or the person gives, a reply that was used.
+func TestALostRelaunchHandsBackNoReplyItsLastJobTook(t *testing.T) {
+	t.Parallel()
+	const goesBack, askedAgain = relaunchLostDetail + replyReturnedDetail, relaunchLostDetail + relaunchLostHeardDetail
+	for name, c := range map[string]struct {
+		taken, silent bool
+		says          string
+		back          int
+	}{
+		"taken, the store silent":        {taken: true, silent: true, says: relaunchLostDetail + relaunchLostRoundDetail},
+		"taken, the harness fails":       {taken: true, says: relaunchLostDetail + relaunchLostRoundDetail},
+		"never taken, the store silent":  {silent: true, says: goesBack, back: 1},
+		"never taken, the harness fails": {says: askedAgain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var rig *coordRig
+				var runs *outageRuns
+				var claim PendingRun
+				rig = newCoordRigWith(t, func(o *CoordinatorOptions) {
+					o.Resume = resumes(func(ctx context.Context, req ResumeRequest) error {
+						carry, launch := ResumeCarriesOn, relaunchReq()
+						if c.taken {
+							carry, launch.Continue = ResumeCollects, nil
+						}
+						if err := req.Begin(ctx, carry); err != nil {
+							return err
+						}
+						var err error
+						if claim, _, err = rig.pending.Get(ctx, "t1"); err != nil {
+							return err
+						}
+						if c.silent {
+							launch.Decided = func(LaunchDecision) { runs.arm() }
+						}
+						_, err = rig.coordinator.Launch(ctx, rig.manager, launch)
+						return err
+					})
+				})
+				heldReply(t, rig, c.taken)
+				runs = &outageRuns{fleetRuns: rig.pending.runs, lands: true, lasts: openRetryBudget + 5*time.Second}
+				rig.pending.runs = runs
+				if !c.silent {
+					rig.runner.StartErr = errors.New("the harness does not start")
+				}
+				payload, ev := rig.completion("t1")
+				_ = rig.coordinator.OnCompleted(t.Context(), payload, ev) // Its launch fails.
+				for range 10 {
+					time.Sleep(answerRetryCeiling)
+					rig.now = rig.now.Add(time.Second)
+					rig.fireRetries()
+					synctest.Wait()
+				}
+				if claim.Answer == nil || claim.JobHold().AnswerTaken != c.taken {
+					t.Fatalf("the claim holds the answer %v, taken by the held agent %v; want it held, taken %v",
+						claim.Answer != nil, claim.JobHold().AnswerTaken, c.taken)
+				}
+				if told, back := rig.failures(), rig.handedBack(); len(told) != 1 || told[0].Detail != c.says || len(back) != c.back {
+					t.Errorf("announced %+v, %v handed back; want once, saying %q, and %d back", told, back, c.says, c.back)
+				}
+			})
+		})
+	}
+}
+
+// heldReply has t1's job finish after a hold in which it asked and was answered, its
+// agent having taken the reply or not.
+func heldReply(t *testing.T, rig *coordRig, taken bool) {
+	t.Helper()
+	rig.launchWith("t1", func(*PendingRun) {})
+	rig.coordinator.countRun("swe", StatusRunning)
+	state := JobRunning
+	rig.polls(&state)
+	rig.reports("t1", atRest(0, subWork))
+	rig.ask("t1", whichBranch())
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe", chatReply(answerOnTheDM, "use main",
+		replyAt("use main", rig.get("t1").AskedAt.Add(time.Minute)))); err != nil || d != AnswerConsumed {
+		t.Fatalf("the reply = %q, %v", d, err)
+	}
+	said := rig.stepped(atRest(1, subWork)).Said
+	if !taken {
+		said = 0
+	}
+	rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Given: said}, nil }
+	rig.runner.PollFunc = nil
+	rig.runner.Finish(Result{Text: "surveyed", Success: true, HoldSaid: said})
+}
+
+// THE WAKES A REPLACED JOB NEVER READ ARE REPORTED ENDED ONCE, however long the store
+// is silent as the next job is opened, and not at all where that write never landed:
+// they are the claim's still.
+//
+// Mutations, each red: report them only where this launch decides the end; let the
+// retry that decides it report nothing, or every retry report them; report them with
+// the end unconfirmed; report them with the end of a job whose opening did.
+func TestTheWakesALostRelaunchTookOffAreReportedOnce(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lands bool
+		lasts time.Duration
+		want  []string
+	}{
+		"back within the budget":  {lands: true, lasts: 4 * time.Second, want: []string{"w-1"}},
+		"back after it":           {lands: true, lasts: openRetryBudget + 5*time.Second, want: []string{"w-1"}},
+		"back much later":         {lands: true, lasts: time.Minute, want: []string{"w-1"}},
+		"after it, never written": {lasts: openRetryBudget + 5*time.Second},
+		"opened, never started":   {want: []string{"w-1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var ended []string
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) {
+					o.WakesEnded = func(_ context.Context, _ PendingRun, wakes []RunNote) {
+						for _, w := range wakes {
+							ended = append(ended, w.ID)
+						}
+					}
+				})
+				unreadWake(t, rig, claimedRun(t, rig, true).LaunchID)
+				runs := &outageRuns{fleetRuns: rig.pending.runs, lands: c.lands, lasts: c.lasts}
+				rig.pending.runs = runs
+				req := relaunchReq()
+				if c.lasts > 0 {
+					req.Decided = func(LaunchDecision) { runs.arm() }
+				} else {
+					rig.runner.StartErr = errors.New("the harness does not start")
+				}
+				_, _ = rig.coordinator.Launch(t.Context(), rig.manager, req) // Which the case decides.
+				for range 20 {
+					time.Sleep(answerRetryCeiling)
+					rig.fireRetries()
+					synctest.Wait()
+				}
+				if !slices.Equal(ended, c.want) {
+					t.Errorf("reported ended: %v, want %v", ended, c.want)
+				}
+			})
+		})
+	}
+}
+
+// unreadWake files wake w-1 on t1 for the job launch, which never reads it.
+func unreadWake(t *testing.T, rig *coordRig, launch string) {
+	t.Helper()
+	if _, _, err := rig.pending.mutateAny(t.Context(), "t1", func(run *PendingRun) bool {
+		run.Steer.Notes = append(slices.Clone(run.Steer.Notes), RunNote{ID: "w-1", Sealed: []byte("sealed:w-1"),
+			For: launch, Wake: &WakeItem{}})
+		return true
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
