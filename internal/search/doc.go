@@ -43,21 +43,40 @@
 // replaces the join repairs a drifted row, where a version compare only ever
 // noticed a source that moved.
 //
+// # No page that could be among the best is left out
+//
+// A search answers what weighing every document that holds one of its words
+// would. A cut to those that hold a common word most often loses the page that
+// holds two common words once each, which is what a search for both is after, and
+// nothing in the answer says so.
+//
+// What affords it is that little of the common words is read. A question in plain
+// words holds several that most documents hold, so their lists are the corpus many
+// times over, and they are worth next to nothing. The rarest word is weighed
+// first, and once all the words left can add less than what the last of the best
+// already has, no document unseen can be one of them: the words left are only
+// looked up, for the documents still in the running ([tally.settle]). What is read
+// is ONE READ IN ORDER, off an index that holds all a search asks of a posting,
+// its document's bucket, length and container among it, and what a word is worth
+// is kept beside the postings (kb_terms) rather than counted.
+//
+// Chat, a corpus of millions, keeps a bound ([maxChatPostings]).
+//
 // # Shards and the fan-out
 //
 // Every indexed document carries a SHARD, a stable hash of its own identity
 // into 64 buckets, so a re-filed source keeps its bucket. Nothing routes on it:
-// every data node holds and reads every bucket, and the column only makes a
-// scan's cost measurable per bucket range. No index covers it: a bucket range is
-// seekable, and an index over it is how a planner stops driving on the term. A
-// coordinator divides the buckets across the live data nodes and merges what
-// comes back BY SCORE, never by rank: a rank says how a document stands in its
-// own slice, so merging ranks would order by placement (a rank 1 on a weak slice
-// would tie with a rank 1 on a strong one). BM25 stays comparable because every
-// node holds the whole corpus: the scan is bucket-limited and the statistics are
-// global. An assignment that does not answer is named (buckets answered,
-// buckets missing, absent nodes), never silently truncated, because a short
-// result is indistinguishable from a short corpus.
+// every data node holds every bucket, and it only divides a scan. It stands
+// after the term in the index a list is read through, so a participant reads its
+// own buckets of a list and no others. A coordinator divides the buckets across
+// the live data nodes and merges what comes back BY SCORE, never by rank: a rank
+// says how a document stands in its own slice, so merging ranks would order by
+// placement (a rank 1 on a weak slice would tie with a rank 1 on a strong one).
+// BM25 stays comparable because every node holds the whole corpus: the scan is
+// bucket-limited and the statistics are global. An assignment that does not
+// answer is named (buckets answered, buckets missing, absent nodes), never
+// silently truncated, because a short result is indistinguishable from a short
+// corpus.
 //
 // # The chat index is a second corpus
 //
@@ -78,8 +97,8 @@
 // # Plan gates
 //
 // The index's plan gate plans the indexer's own statements and holds them
-// complete with storetest.StatementLiterals over kb_docs and kb_postings,
-// because its hand-written copies had drifted and could not fail.
+// complete with storetest.StatementLiterals over kb_docs, kb_postings and
+// kb_terms, because its hand-written copies had drifted and could not fail.
 //
 // # A read of another domain's table is a named, exported statement
 //

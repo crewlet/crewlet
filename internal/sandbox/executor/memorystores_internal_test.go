@@ -40,7 +40,7 @@ func restoreStored(t *testing.T, r *Runner, box sandbox.Sandbox, files ...sandbo
 
 func takeStored(t *testing.T, r *Runner, box sandbox.Sandbox, room sandbox.MemoryRoom) sandbox.MemoryTake {
 	t.Helper()
-	take, err := r.takeRow(t.Context(), box, []string{storeValue}, room, true, databaseRow)
+	take, err := r.takeRow(t.Context(), box, []string{storeValue}, room, true, databaseRow, nil)
 	if err != nil {
 		t.Fatalf("taking the seat's memory: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestAStoreAtAStatedPlaceIsTakenOnlyWhereItsRowCarriesIt(t *testing.T) {
 		put(t, home, "projects/there/"+name, storeFixture(t, "wal-only.store"))
 		put(t, home, "projects/there/"+name+"-wal", storeFixture(t, "wal-only.wal"))
 	}
-	take, err := r.takeRow(t.Context(), box, nil, (&storeRoom{}).memoryRoom(t.TempDir()), true, row)
+	take, err := r.takeRow(t.Context(), box, nil, (&storeRoom{}).memoryRoom(t.TempDir()), true, row, nil)
 	if err != nil {
 		t.Fatalf("taking the seat's memory: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestAStoreBehindALinkIsKeptOrStandsAsStored(t *testing.T) {
 			if !tc.found {
 				moved()
 			}
-			take, err := r.takeRow(t.Context(), box, []string{storeValue}, (&storeRoom{}).memoryRoom(t.TempDir()), true, row)
+			take, err := r.takeRow(t.Context(), box, []string{storeValue}, (&storeRoom{}).memoryRoom(t.TempDir()), true, row, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

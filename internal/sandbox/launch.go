@@ -655,6 +655,10 @@ type OpenedJob struct {
 	// agent leaves running ([HoldAsker]): the runner's, as CallIDMeta is.
 	AsksHold bool
 
+	// SavedMemoryDir is where the job's harness keeps the notes its box sends while
+	// it works ([MemorySaver]), empty for a job whose box sends none: the runner's.
+	SavedMemoryDir string
+
 	// ParkedCalls is how many calls the job is parked on already, as its row
 	// holds them ([PendingRun.ParkedCalls]): zero for a job just opened, and
 	// the row's count for one a node serves again after taking its seat over.
@@ -687,8 +691,9 @@ const (
 type JobTerms struct {
 	CallIDMeta  string
 	CallCeiling time.Duration
-	// AsksHold is [HoldAsker]'s.
-	AsksHold bool
+	// AsksHold is [HoldAsker]'s, and SavedMemoryDir [MemorySaver]'s.
+	AsksHold       bool
+	SavedMemoryDir string
 }
 
 // NamedJob is the job r's row names, as what serves its box is told it
@@ -701,7 +706,8 @@ type JobTerms struct {
 // round, nor without what its runner states of its calls.
 func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
-		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold}
+		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold,
+		SavedMemoryDir: terms.SavedMemoryDir}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}
@@ -728,6 +734,10 @@ type Opening struct {
 	// Hold is the job's hold route ([RunRequest.Hold]), empty for a job whose
 	// box asks nothing ([OpenedJob.AsksHold]).
 	Hold string
+
+	// Memory is the job's memory route ([RunRequest.MemorySaves]), empty for a job
+	// whose box sends no notes ([OpenedJob.SavedMemoryDir]).
+	Memory string
 
 	// SkillLoads is where the job's harness reports loading one of the
 	// skills it is handed as its own ([RunRequest.SkillLoads]); the zero
@@ -1178,7 +1188,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// filed under a job that is not its own — see [LaunchRequest.Opened]. The
 	// servers it answers join the box's own once those are read, below.
 	var steer SteerWiring
-	var hold string
+	var hold, memorySaves string
 	var skillLoads SkillWiring
 	// servers and freshServers are what naming the job adds to the box's own
 	// tool servers, joined once those are read.
@@ -1210,12 +1220,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			return LaunchResult{}, fmt.Errorf("sandbox: naming the job to what serves its box: %w", openErr)
 		}
 		if f := named.Fresh; f != nil {
-			fresh = &Wiring{Steer: f.Steer, Hold: f.Hold, SkillLoads: f.SkillLoads}
+			fresh = &Wiring{Steer: f.Steer, Hold: f.Hold, MemorySaves: f.Memory, SkillLoads: f.SkillLoads}
 			freshServers = f.Servers
 			freshBrowser = f.Browser
 		}
 		servers, bridgedTools = named.Servers, named.Tools
-		steer, hold = named.Steer, named.Hold
+		steer, hold, memorySaves = named.Steer, named.Hold, named.Memory
 		skillLoads = named.SkillLoads
 		browserWiring, browserReady = named.Browser, named.BrowserReady
 	}
@@ -1555,6 +1565,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// AND WHERE ITS BOX ASKS WHAT TO DO WITH WORK STILL RUNNING, where it
 		// does — see [Opening.Hold].
 		Hold: hold,
+		// AND WHERE ITS HARNESS'S NOTES ARE SAVED AS IT WORKS — see [Opening.Memory].
+		MemorySaves: memorySaves,
 		// WHERE ITS BROWSER'S RELAY POSTS, as the job's own opening answered
 		// it, where its browser relays its screen — see [Opening.Browser].
 		Browser: relay,

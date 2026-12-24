@@ -14,7 +14,7 @@ import (
 // analyzedAs is what the analyzer reads of analyzerSample, digested, at each derivation the keyword indexes were
 // built at: what a page, an item and a message are ranked by, and the words alone a change is matched by.
 var analyzedAs = map[int]struct{ ranked, matched string }{
-	4: {
+	5: {
 		ranked:  "75c28cda938304bc66d81c5703be9fd94f7305dbdfe0b370b202459e63bb4278",
 		matched: "5a6872fc4832c8556081986f69c1ca4f16b1814ca398dee3ed98e06b647d8db2",
 	},

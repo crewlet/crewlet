@@ -22,6 +22,13 @@ const PiSteerInstruction = steerInstructionHead +
 //go:embed pi_extension.mjs
 var piExtensionSource string
 
+// piHold is what the extension imports from beside itself: what the agent left
+// running, and asking the engine what becomes of it (pi_hold.mjs), which
+// imports [holdClient] from there in turn.
+//
+//go:embed pi_hold.mjs
+var piHold []byte
+
 // piExtensionConfig is the placeholder pi_extension.mjs holds once, which
 // [piExtension] replaces with the run's own settings: a JavaScript comment
 // before `null`, so the embedded file is valid as it stands and does nothing.
@@ -29,10 +36,12 @@ const piExtensionConfig = "/*crewlet:config*/ null"
 
 // The custom types pi_extension.mjs records on the run's session, each a
 // `custom` entry pi prints on its stream ([piEvents]) and never sends to the
-// model, and the type of the notes it hands over (a `custom_message`, whose
-// details carry the note's inbox id, [piNotesHeld]).
+// model, and the types of what it hands over, each a `custom_message`: a
+// person's note, whose details carry its inbox id ([piNotesHeld]), and the
+// engine's own note on what the agent left running (pi_hold.mjs).
 const (
 	piNoteType    = "crewlet-note"
+	piHoldType    = "crewlet-hold"
 	piArmedType   = "crewlet-armed"
 	piCapType     = "crewlet-cap"
 	piBridgeType  = "crewlet-bridge"
@@ -69,6 +78,19 @@ type piExtensionSettings struct {
 	// Record is where the script says which session the run continues
 	// ([Paths.SessionRecord]), which the extension holds pi to.
 	Record string `json:"record,omitempty"`
+	// Hold is the run's way to ask the engine how it ends (pi_hold.mjs), nil for
+	// a run that asks nothing.
+	Hold *holdSettings `json:"hold,omitempty"`
+	// Left is where the extension writes what the agent left running.
+	Left piLeft `json:"left"`
+}
+
+// piLeft is where the extension writes the commands that end with the run, one
+// line ([shellsSeen]) of the type it names, naming the first Max.
+type piLeft struct {
+	File string `json:"file"`
+	Type string `json:"type"`
+	Max  int    `json:"max"`
 }
 
 // piServer is one MCP server the extension registers: its name and the

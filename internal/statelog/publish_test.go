@@ -924,6 +924,40 @@ func TestADecisionWithNothingToSayPublishesNothing(t *testing.T) {
 	}
 }
 
+// ROWS READ BEFORE A PEER'S RECORD ON THE SUBJECT DO NOT COVER IT, and the answer that they
+// do not comes once this node has applied it, so a write that would publish nothing plans
+// again over it. A subject nothing was written to, and one the rows hold, are covered; a
+// log that does not answer says neither.
+//
+// Mutations, each red: call every read covering; answer before this node is there; take a
+// log that does not answer for an empty subject.
+func TestRowsCoverASubjectOnceThisNodeHoldsItsNewestRecord(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	covers := func(want bool, when string) {
+		t.Helper()
+		at := h.pub.Reached()
+		if got, err := h.pub.Covers(t.Context(), probeSubject("a"), "op-1", at); err != nil || got != want {
+			t.Fatalf("%s, the rows at %s cover the subject: %t, %v; want %t", when, at, got, err, want)
+		}
+	}
+	covers(true, "with nothing written")
+	peer, _, err := h.log.Append(t.Context(), probePrefix+".object.a", "peer-op", nil,
+		signedByPeer(t, h, probeRecord(statelog.Stamp{Gen: h.gen.Load(), Writer: "node-b"}, probeSubject("a"), statelog.ScopeSet{Paths: []string{"object.a"}}, "peer-op", "peer")))
+	if err != nil {
+		t.Fatalf("the peer's write: %v", err)
+	}
+	covers(false, "behind a peer's record")
+	if at := h.pub.Reached(); at.Seq < peer {
+		t.Fatalf("answered at %s, before this node held the peer's record %d", at, peer)
+	}
+	covers(true, "with the peer's record applied")
+	h.pubUnreachable()
+	if got, err := h.pub.Covers(t.Context(), probeSubject("a"), "op-1", h.pub.Reached()); err == nil || got {
+		t.Errorf("with no log to ask it answered %t, %v; want an error", got, err)
+	}
+}
+
 // pubUnreachable makes the discriminator itself fail, which is what turns an
 // ambiguous publish into the fourth arm.
 func (h *harness) pubUnreachable() {

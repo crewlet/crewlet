@@ -54,19 +54,26 @@ func TestALedgerCountsEachAuthorOnceAndStops(t *testing.T) {
 
 // A SKILL FILE BELONGS TO THE NEAREST DIRECTORY ABOVE IT THAT HOLDS A SKILL.md:
 // a skill nested in a category is its own, a skill's SKILL.md is its own
-// skill's, and a file with no SKILL.md above it belongs to none.
+// skill's, and a file with no SKILL.md above it belongs to none. The folder the skills
+// stand in is no skill, whatever SKILL.md lies in it; one named as it, inside it, is.
 //
-// Mutation: take the farthest such directory, or start at the file's own path.
+// Mutation: take the farthest such directory, or start at the file's own path; let the
+// folder be a skill; let no directory of its name be one.
 func TestASkillFileBelongsToTheNearestSkillAboveIt(t *testing.T) {
 	t.Parallel()
 	kept := map[string]bool{"skills/deploy/SKILL.md": true, "skills/ops/SKILL.md": true,
-		"skills/ops/release/SKILL.md": true, "SKILL.md": true}
+		"skills/ops/release/SKILL.md": true, "SKILL.md": true, "skills/SKILL.md": true,
+		"workspace/.qwen/skills/SKILL.md": true, "skills/skills/SKILL.md": true}
 	for _, c := range []struct{ path, dir string }{
 		{"skills/deploy/scripts/go.sh", "skills/deploy"},
 		{"skills/deploy/SKILL.md", "skills/deploy"},
 		{"skills/ops/release/notes.md", "skills/ops/release"},
 		{"skills/ops/runbook.md", "skills/ops"},
 		{"skills/orphan/a.md", ""},
+		{"skills/a.md", ""},
+		{"skills/SKILL.md", ""},
+		{"workspace/.qwen/skills/orphan/a.md", ""},
+		{"skills/skills/a.md", "skills/skills"},
 		{"notes.md", ""},
 	} {
 		dir, ok := SkillDir(c.path, func(p string) bool { return kept[p] })

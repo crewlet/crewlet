@@ -40,9 +40,12 @@ import (
 type objectStore struct {
 	store *objstore.Store
 
-	// raise is the bucket raise this node's boot did not make, nil where
-	// there was none; the alarm tick reads it ([raiseObjects]).
-	raise atomic.Pointer[objectsRaise]
+	// raise is the bucket raise this node did not make, nil where there was
+	// none; the alarm tick reads it ([raiseObjects]). raising asks again for
+	// one the boot could not ask for, nil where it had its answer, and is
+	// started and stopped under collectorMu.
+	raise   atomic.Pointer[objectsRaise]
+	raising *loop
 
 	// collector is the duty's loop, nil until the native runtime starts it
 	// on a data node; collectorStopped is set under collectorMu once
@@ -84,14 +87,35 @@ func (e *Engine) startObjects() error {
 
 // raiseObjectsAtBoot raises the nats bucket to this data node's explicit
 // store.objects.nats_max_bytes, keeping what it did not raise for the alarm.
-// owner is this process's incarnation, which holds the raise's lease.
+// THE BOOT ASKS ONCE: where it could not, a loop of the engine's own asks again
+// every [objectsRaiseAgain] until it has an answer or the engine stops. owner is
+// this process's incarnation, which holds the raise's lease.
 func (e *Engine) raiseObjectsAtBoot(ctx context.Context, boot *config.Bootstrap, owner string) {
-	if e.objects == nil || e.backends == nil {
+	o := e.objects
+	if o == nil || e.backends == nil {
 		return
 	}
-	if r := raiseObjects(ctx, boot, e.backends, owner); r != nil {
-		e.objects.raise.Store(r)
+	since, said := time.Now(), ""
+	unasked := func(ctx context.Context) bool {
+		r, err := raiseObjects(ctx, boot, e.backends, owner)
+		if err != nil && ctx.Err() != nil {
+			return true // The caller's end, which says nothing of the broker.
+		}
+		said = sayFailing(ctx, said, err, "objects_bucket_raise_unasked", "objects_bucket_raise_asked",
+			"store.objects.nats_max_bytes is set and this node could not ask the broker for it, so "+
+				"the bucket keeps its reservation for now; the node goes on asking by itself")
+		if err != nil {
+			r = &objectsRaise{Wanted: boot.Store.Objects.NatsMaxBytes, Why: err.Error(), Unasked: since}
+		}
+		o.raise.Store(r)
+		return err != nil
 	}
+	if !unasked(ctx) {
+		return
+	}
+	o.collectorMu.Lock()
+	defer o.collectorMu.Unlock()
+	o.raising = startRetry(ctx, objectsRaiseAgain, unasked)
 }
 
 // objectCollectorDuty is the fleet singleton that collects and audits.
@@ -568,7 +592,7 @@ func (e *Engine) recordCollection(ctx context.Context, duty *collectorDuty) {
 }
 
 // stopObjectCollector ends the collector's duty for good, waiting out a pass
-// in flight. Nil-safe.
+// in flight, and with it the bucket's raise still being asked for. Nil-safe.
 //
 // BEFORE THE ADMISSION IS WITHDRAWN ([Engine.withdraw]), with every other
 // loop that appends to a log: every pass pins the estate with a barrier, and
@@ -583,9 +607,12 @@ func (e *Engine) stopObjectCollector() {
 	}
 	o.collectorMu.Lock()
 	o.collectorStopped = true
-	l, counter := o.collector, o.counter
-	o.collector, o.counter = nil, nil
+	l, counter, raising := o.collector, o.counter, o.raising
+	o.collector, o.counter, o.raising = nil, nil, nil
 	o.collectorMu.Unlock()
+	if raising != nil {
+		raising.stop()
+	}
 	if l != nil {
 		l.stop()
 	}
@@ -602,7 +629,7 @@ func (e *Engine) stopObjectCollector() {
 // fleet's. FROM THE FINDINGS, never the last attempt: an audit that failed
 // part of the way through counted a floor, and reading it would clear the
 // alarm whenever the store stopped answering.
-func (e *Engine) objectsReading(_ time.Time, out *statelog.Reading) {
+func (e *Engine) objectsReading(now time.Time, out *statelog.Reading) {
 	o := e.objects
 	if o == nil {
 		return
@@ -610,6 +637,9 @@ func (e *Engine) objectsReading(_ time.Time, out *statelog.Reading) {
 	// THIS NODE'S OWN BOOT, so read on every node rather than the holder's.
 	if r := o.raise.Load(); r != nil {
 		out.ObjectsBucketWanted, out.ObjectsBucketKept, out.ObjectsBucketWhy = r.Wanted, r.Kept, r.Why
+		if !r.Unasked.IsZero() {
+			out.ObjectsBucketUnasked, out.ObjectsBucketUnaskedFor = true, now.Sub(r.Unasked)
+		}
 	}
 	duty := o.duty.Load()
 	if duty == nil {

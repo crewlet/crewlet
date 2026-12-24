@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // intakeRig is [besideRigCapped]'s engine at a cap of three, swe's seat deciding
@@ -79,6 +80,28 @@ func anotherRun(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, tu
 	}
 }
 
+// answersNamed is each answer contract, an intake's, says what it comes to, in its
+// order: a line each, or one line of several runs' names.
+func answersNamed(contract string) []string {
+	var out []string
+	for line := range strings.Lines(contract) {
+		what, _, says := strings.Cut(line, ":")
+		if what, isLine := strings.CutPrefix(what, "- "); says && isLine {
+			out = append(out, strings.Fields(strings.NewReplacer(",", " ", " or ", " ").Replace(what))...)
+		}
+	}
+	return out
+}
+
+// answersOffered is what each decision the model was asked for offered it.
+func answersOffered(r *routerRig) [][]string {
+	var out [][]string
+	for _, req := range r.model.Seen() {
+		out = append(out, answersNamed(req.Messages[0].Content))
+	}
+	return out
+}
+
 // decisionsAsked is what the model was asked, the user message of each decision.
 func decisionsAsked(r *routerRig) []string {
 	var out []string
@@ -95,18 +118,47 @@ func toldOf(r *routerRig, ev *events.Event) string {
 	return r.e.waitsTold.told["swe\x00"+ev.ID.String()]
 }
 
-// THE INTAKE'S DECISIONS ARE CLOSED, EACH NAMED IN BOTH ITS PROMPTS AND COUNTED
-// APART, and each but `now` declines a meet's call for a reason the record knows.
+// THE INTAKE'S DECISIONS ARE CLOSED, AND ITS PROMPT SAYS WHAT EACH IT OFFERS COMES
+// TO: of new work, of new work that waits no longer, which nothing puts off again, and
+// of a meet's call, each with no run it may be given to and with some, by their names.
+// Each decision is counted apart, and each but `now` starts no run for a meet, for a
+// reason the record knows.
 //
-// Mutation: add a decision a prompt does not describe, count two under one rule,
-// or join a meet on a decision to stay out, and this goes red.
+// Mutation: offer an answer a prompt does not describe or the other way about, count
+// two under one rule, or start a run for a meet the seat stays out of, and this goes red.
 func TestTheIntakesDecisionsAreClosedAndItsPromptNamesEach(t *testing.T) {
 	t.Parallel()
+	puts := []string{string(intakeNow), string(intakeFinishFirst), string(intakeSaveUsage)}
+	for name, c := range map[string]struct {
+		in   prompts.Intake
+		want []string
+	}{
+		"new work":                    {prompts.Intake{}, puts},
+		"new work that waits no more": {prompts.Intake{Due: true}, puts[:1]},
+		"a meet's call":               {prompts.Intake{Meet: &prompts.IntakeMeet{}}, puts},
+	} {
+		for _, taking := range [][]intakeTaker{{{}, {}}, {{}, {takes: true}}, {{takes: true}, {handedBack: true},
+			{takes: true}, {takes: true}}} {
+			in, want := c.in, slices.Clone(c.want)
+			in.Runs = make([]prompts.IntakeRun, len(taking))
+			nameTakers(&in, taking)
+			for i, taker := range taking {
+				if named := in.Runs[i].Name; taker.takes {
+					want = append(want, named)
+				} else if named != "" {
+					t.Errorf("%s: a run it may not be given to is named %q", name, named)
+				}
+			}
+			if got, named := intakeAnswers(in), answersNamed(in.Contract()); !slices.Equal(got, want) ||
+				!slices.Equal(named, want) || len(slices.Compact(slices.Sorted(slices.Values(want)))) != len(want) {
+				t.Errorf("%s: it takes %q and its prompt names %q, want %q", name, got, named, want)
+			}
+		}
+	}
 	rules := map[routeRule]bool{ruleIntakeFailed: true, ruleIntakeDue: true, ruleIntakeSpent: true}
 	for _, d := range intakeDecisions {
-		if named := "- " + string(d) + ":"; !d.Valid() || !strings.Contains(prompts.IntakeSystem, named) ||
-			!strings.Contains(prompts.MeetIntakeSystem, named) {
-			t.Errorf("one of the intake's prompts does not describe %q", d)
+		if !d.Valid() {
+			t.Errorf("decision %q is not valid", d)
 		}
 		if why := d.declines(); (d == intakeNow) != (why == "") || why != "" && !why.Valid() {
 			t.Errorf("a called seat that decides %q is declined for %q", d, why)
@@ -215,16 +267,17 @@ func TestWorkNobodyDecidedOnGoesByTheCountOfTheSeatsRuns(t *testing.T) {
 
 // WAITING WORK IS WEIGHED AGAIN AS EACH RUN STOPS, AND NEVER WAITS PAST THE RUNS
 // IT WAS FIRST WEIGHED BESIDE. With another run still working the seat is
-// asked again, of the runs that work then; once every run that worked when the
-// message came has stopped, it starts unasked, though a run that began since,
-// and that it was weighed beside, still works.
+// asked again, of the runs that work then. Once every run that worked when the
+// message came has stopped it waits no longer, though a run that began since,
+// and that it was weighed beside, still works: the seat is asked only whether it
+// starts or is that run's.
 //
 // Mutation: hand it back only when no run works, and the first run stopping
-// asks nothing; judge it due by the runs it was last weighed beside, and it
-// waits on run-3.
+// asks nothing; judge it due by the runs it was last weighed beside, or offer to
+// put it off once more, and it waits on run-3.
 func TestWaitingWorkIsWeighedAgainAsEachRunStopsAndNeverPastThoseItCameTo(t *testing.T) {
 	t.Parallel()
-	r, coordinator, ran := intakeRig(t, intakeRun(intakeFinishFirst), intakeRun(intakeSaveUsage))
+	r, coordinator, ran := intakeRig(t, intakeRun(intakeFinishFirst), intakeRun(intakeSaveUsage), intakeRun(intakeNow))
 	anotherRun(t, r, coordinator, "run-2", "boss", "chat:C5")
 	ev := r.post(t, "ceo", "chat:C2", "what is the build status", 7)
 	if asked := decisionsAsked(r); len(asked) != 1 || !strings.Contains(asked[0], "the work of run-2") ||
@@ -246,8 +299,8 @@ func TestWaitingWorkIsWeighedAgainAsEachRunStopsAndNeverPastThoseItCameTo(t *tes
 	if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{ev.ID.String()}) {
 		t.Fatalf("once both runs it came to had stopped, turns ran on %v, want the message", got)
 	}
-	if asked := len(r.model.Seen()); asked != 2 {
-		t.Errorf("the seat was asked %d times, want no more once the message was due", asked)
+	if offered := answersOffered(r); len(offered) != 3 || !slices.Equal(offered[2], []string{"now", "run_1"}) {
+		t.Errorf("the seat was offered %q, want a third decision, whether it starts or is run-3's", offered)
 	}
 }
 
@@ -540,10 +593,11 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 }
 
 // A SEAT DECIDES ABOUT AN EVENT KNOWING WHAT HAPPENED: what its source says
-// happened and what it names, who did it, and the words it carries where there are
-// any, cut as a message's are.
+// happened and what it names, the work item it is about, as each run's is named, who
+// did it, and the words it carries where there are any, cut as a message's are.
 //
-// Mutation: hand the intake the event's writer and words alone, and this goes red.
+// Mutation: hand the intake the event's writer and words alone, or leave out its item,
+// and this goes red.
 func TestAnIntakeOnAnEventSaysWhatHappened(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -556,14 +610,16 @@ func TestAnIntakeOnAnEventSaysWhatHappened(t *testing.T) {
 	for name, body := range map[string]string{"with no words": "", "with words": "the old description"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ev := events.New(types.ExternalNotification{NotificationSource: "worklet", SourceEventType: "status",
+			ev := events.New(types.ExternalNotification{NotificationSource: worklet.Source, SourceEventType: "status",
 				Sender: "boss", Body: body, Addressed: true,
 				Happened: notify.Happening(did, types.NotificationFact{Label: "Issue", Value: "ENG-7"}),
+				Metadata: map[string]string{worklet.MetaTaskID: "t-7", worklet.MetaTaskKey: "ENG-7"},
 				Writer:   &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "boss"}}, events.TraceContext{})
 			in := r.e.workIntake(ctx, r.e.Company(), "swe", []*events.Event{ev}, runs)
 			token := provenance.NewBoundary()
 			msg := prompts.BuildIntake(token, in)
-			for _, want := range []string{did + "\n- Issue: \"ENG-7\"\n", "Done by ", "a person who leads the seat."} {
+			for _, want := range []string{did + "\n- Issue: \"ENG-7\"\n", "Done by ", "a person who leads the seat.",
+				"It is about work item ENG-7."} {
 				if !strings.Contains(msg, want) {
 					t.Errorf("the intake is not told %q:\n%s", want, msg)
 				}
@@ -667,6 +723,14 @@ func TestASeatIsAskedABoundedNumberOfTimesBesideTheSameRuns(t *testing.T) {
 	if step := m.next("swe", []string{"late"}, "chat:late", []string{"run-2"}); step != intakeDue {
 		t.Errorf("once the run it came to stopped it met step %d, want due", step)
 	}
+	for i := range maxIntakeAsks {
+		if !m.asks("swe", []string{"run-2"}) {
+			t.Fatalf("due work and a meet's calls were asked about %d times beside one run, want %d", i, maxIntakeAsks)
+		}
+	}
+	if m.asks("swe", []string{"run-2"}) {
+		t.Error("the seat may be asked past the bound of work that waits no longer, or of a meet's call")
+	}
 }
 
 // WHAT A SEAT DECIDED IS FORGOTTEN AS THE MAIL IS GONE AND AS THE SEAT IS LET GO,
@@ -716,7 +780,7 @@ func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 	if step := m.next("swe", []string{"w4"}, "chat:C1", working); step != intakeAsk {
 		t.Errorf("behind a message let start the next one met step %d, want asked", step)
 	}
-	if step := m.next("swe", []string{"w3"}, "chat:C1", working); step != intakeDue {
+	if step := m.next("swe", []string{"w3"}, "chat:C1", working); step != intakeStarted {
 		t.Errorf("a message let start that came back met step %d, want started unasked", step)
 	}
 	m.wait("swe", []string{"w4"}, "chat:C1", working)
@@ -737,7 +801,7 @@ func TestWhatASeatDecidedIsForgottenAsItsMailIsGone(t *testing.T) {
 	}
 	m.take("swe", []string{"w4"}, "run-1")
 	if step := m.next("swe", []string{"w4"}, "chat:C1", []string{"run-2"}); step != intakeDue {
-		t.Errorf("back past the run it was weighed beside it met step %d, want started unasked", step)
+		t.Errorf("back past the run it was weighed beside it met step %d, want waiting no longer", step)
 	}
 	m.forgetSeat("swe")
 	if step := m.next("swe", []string{"w3"}, "chat:C1", working); step != intakeAsk {

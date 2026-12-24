@@ -116,12 +116,24 @@ executordomain.HarnessPut.object_hash
 executordomain.HarnessPut.object_size
 executordomain.HarnessPut.path
 executordomain.HarnessPut.size
+executordomain.HarnessSaved.ended
+executordomain.HarnessSaved.files
+executordomain.HarnessSaved.launch
+executordomain.HarnessSaved.shown
+executordomain.HarnessSavedFile.base
+executordomain.HarnessSavedFile.given
+executordomain.HarnessSavedFile.path
+executordomain.HarnessSavedFile.refused
+executordomain.HarnessSavedFile.stored
+executordomain.HarnessSavedFile.unkept
+executordomain.HarnessShown.runs
 executordomain.HarnessUnmerged.content
 executordomain.HarnessUnmerged.digest
 executordomain.HarnessUnmerged.kept_at
 executordomain.HarnessUnmerged.kind
 executordomain.HarnessUnmerged.path
 executordomain.HarnessUnmerged.provenance
+executordomain.HarnessUnmerged.shown
 executordomain.HarnessUnmerged.size
 executordomain.HarnessUnmerged.turn
 executordomain.HarnessUnmergedText.digest
@@ -178,6 +190,13 @@ executorkeep.Ending.stopped_by
 executorkeep.Ending.unkept
 executorkeep.EntryAuthor.kind
 executorkeep.EntryAuthor.seat
+executorkeep.EntryDigest.digest
+executorkeep.EntryDigest.key
+executorkeep.EntryDigest.text
+executorkeep.FileBase.digest
+executorkeep.FileBase.entries
+executorkeep.FileBase.executable
+executorkeep.FileBase.unsplit
 executorkeep.FileKind instructions
 executorkeep.FileKind memory
 executorkeep.FileKind skill

@@ -412,6 +412,29 @@ func TestTheProfilesDifferOnlyInLengthNormalisation(t *testing.T) {
 	}
 }
 
+// NO POSTING ADDS MORE THAN ITS TERM CAN. A search leaves lists unread by that
+// bound, so a posting past it would lose a document with nothing to say so.
+//
+// Mutation: leave out what a term adds by being there at all.
+func TestNoPostingAddsMoreThanItsTermCan(t *testing.T) {
+	t.Parallel()
+	c := textindex.Corpus{Docs: 1000, AvgLength: 200}
+	for _, p := range []textindex.Profile{textindex.ProseProfile, textindex.ChatProfile} {
+		for _, holding := range []int{1, 500, 1000} {
+			idf := textindex.IDF(c.Docs, holding)
+			for _, freq := range []int{1, 3, 100_000} {
+				for _, length := range []int{1, 200, 100_000} {
+					posting := textindex.Posting{DocID: "d", Freq: freq, Typed: freq, Length: length}
+					if got := p.Score(idf, posting, c); got >= p.Most(idf) {
+						t.Errorf("%s: a term in %d of 1000 documents adds %v to one that holds it %d times in "+
+							"%d words, and the bound is %v", p, holding, got, freq, length, p.Most(idf))
+					}
+				}
+			}
+		}
+	}
+}
+
 // AN UNTUNED PROFILE RANKS NOTHING, rather than silently ranking by a default.
 //
 // The zero value of a Profile is a caller that never chose a tuning. Scoring

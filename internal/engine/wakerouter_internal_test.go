@@ -35,8 +35,8 @@ import (
 )
 
 // THE RULE: EVERY WAKE ABOUT A RUN'S WORK IS FOR IT, WHOEVER WROTE IT (ADR-3065):
-// in its conversation, about its work item or about a record it wrote, by exact
-// identity, from its requester, a colleague, a credential, an outside account
+// in its conversation or one its seat gave it, about its work item or about a record it
+// wrote, by exact identity, from its requester, a colleague, a credential, an outside account
 // or the seat's own outcome, to a run somebody woke or nobody did. Nothing the
 // ledger worked, no type whose claim is never read, no channel of its own and
 // no schedule's next fire; an empty item never matches an empty item.
@@ -51,7 +51,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 	unwoken := woken
 	unwoken.Requester = ""
 	worked := map[string]runWork{"run-1": {wrote: []types.WrittenRecord{types.ConversationWritten(change)},
-		served: []string{"chat:C7"}}}
+		served: []string{"chat:C7"}, given: []string{"chat:C8"}}}
 	wake := events.New(types.ExternalNotification{Comment: &types.NotificationComment{}}, events.TraceContext{})
 	for writer, o := range map[string]wakeOrigin{
 		"the requester":        {requester: "lead"},
@@ -70,6 +70,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 		}{
 			"its conversation":              {"chat:C1", nil, ruleConversation},
 			"one it read a message of":      {"chat:C7", nil, ruleRead},
+			"one its seat gave it":          {"chat:C8", nil, ruleIntakeSameWork},
 			"its item":                      {"chat:C2", &types.WorkItem{Backend: item.Backend, ID: item.ID}, ruleWorkItem},
 			"a record it wrote":             {change, nil, ruleWrote},
 			"its conversation and its item": {"chat:C1", item, ruleConversation},
@@ -120,6 +121,29 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 		if to, why := routeOf([]sandbox.PendingRun{tc.run}, tc.ev, tc.o, tc.worked, false, nil, noLead); len(to) != 0 ||
 			why != tc.why {
 			t.Errorf("%s is for %+v (%q), want none, %q", tc.name, to, why, tc.why)
+		}
+	}
+}
+
+// WHAT TIES A MESSAGE TO A RUN COMES BEFORE WHICH RUN ITS SEAT GAVE IT TO: the run that
+// has since read or written in the conversation is the one it is for, alone.
+//
+// Mutation: rank a gift beside what a run read or wrote in, and the run it was given to,
+// the older, is handed it.
+func TestWhatTiesAMessageToARunComesBeforeAGift(t *testing.T) {
+	t.Parallel()
+	change := gitlet.ChangeConversation("c-1")
+	runs := []sandbox.PendingRun{{TurnID: "run-1", ConversationKey: "chat:C1"}, {TurnID: "run-2",
+		ConversationKey: "chat:C2"}}
+	wake := events.New(types.ExternalNotification{Comment: &types.NotificationComment{}}, events.TraceContext{})
+	for name, tied := range map[string]runWork{
+		"read there":  {served: []string{change}},
+		"wrote there": {wrote: []types.WrittenRecord{types.ConversationWritten(change)}},
+	} {
+		to, why := routeOf(runs, wake, wakeOrigin{requester: "ceo", conversation: change}, false, false,
+			map[string]runWork{"run-1": {given: []string{change}}, "run-2": tied}, noLead)
+		if len(to) != 1 || to[0].run.TurnID != "run-2" {
+			t.Errorf("where run-2 %s, a message is for %+v (%q), want run-2 alone", name, to, why)
 		}
 	}
 }

@@ -216,7 +216,7 @@ func TestAColleagueWhoseQuotaCannotBeReadIsUnavailable(t *testing.T) {
 	} {
 		cluster.RefuseQuotas(refused)
 		none := declined("swe", want)
-		if answer, settled := holder.standing(t.Context(), "swe"); !settled || answer != none {
+		if answer, settled := holder.standing(t.Context(), "swe", ""); !settled || answer != none {
 			t.Errorf("with the quota's list answered %d swe stands as %+v, settled %v; want %+v", refused, answer,
 				settled, none)
 		}
@@ -226,7 +226,7 @@ func TestAColleagueWhoseQuotaCannotBeReadIsUnavailable(t *testing.T) {
 	}
 	cluster.RefuseQuotas(0)
 	cluster.SetQuotas(podQuota(1))
-	if answer, settled := holder.standing(t.Context(), "swe"); settled {
+	if answer, settled := holder.standing(t.Context(), "swe", ""); settled {
 		t.Errorf("with room in the quota swe stands as %+v, want it left to be asked", answer)
 	}
 }

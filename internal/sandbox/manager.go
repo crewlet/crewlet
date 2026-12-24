@@ -514,6 +514,9 @@ func (m *Manager) JobTerms(harness string) JobTerms {
 	if asker, ok := runner.(HoldAsker); ok {
 		terms.AsksHold = asker.AsksHold()
 	}
+	if saver, ok := runner.(MemorySaver); ok {
+		terms.SavedMemoryDir, _ = saver.SavedMemoryDir()
+	}
 	return terms
 }
 

@@ -982,6 +982,10 @@ type Coordinator struct {
 	// saves is this node's part in saving its runs' sessions as they work
 	// (save.go).
 	saves saveState
+
+	// memorySaves keeps each job's saves of its harness memory apart from its take.
+	memorySaves memorySaves
+
 	// sharedPack is the node's ONE pack slot, taken while a pack runs in a box
 	// sharing the node's memory ([Placement.OwnsMemory]), a save's or a take's
 	// ([Coordinator.packSlot]). Capacity 1: such a pack is charged to the

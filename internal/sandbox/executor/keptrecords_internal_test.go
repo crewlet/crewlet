@@ -35,6 +35,12 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memoryStated":           func(p Paths) string { return p.memoryStated("x") },
 	"memoryCheckouts":        func(p Paths) string { return p.memoryCheckouts("x") },
 	"claudeMemoryDir":        Paths.claudeMemoryDir,
+	"memorySaves":            Paths.memorySaves,
+	"memorySavesState":       Paths.memorySavesState,
+	"memoryMerge":            Paths.memoryMerge,
+	"memorySavesURL":         Paths.memorySavesURL,
+	"memorySavesURLFresh":    Paths.memorySavesURLFresh,
+	"claudeMemoryPlugin":     Paths.claudeMemoryPlugin,
 	"sessionReportStaging":   Paths.sessionReportStaging,
 }
 
@@ -480,6 +486,7 @@ var keptReaders = map[string]string{
 	"memorySetup":           "setupRecordRefused",
 	"Runner.checkoutScopes": "setupRecordRefused",
 	"Runner.priorPlaces":    "setupRecordRefused",
+	"Runner.SaveMemory":     "setupRecordRefused",
 	"Runner.takeRow":        "setupRecordRefused",
 	"codexHomeConfig":       "holdHomeShell",
 	"codexThreadsChosen":    "readCodexAnswered",

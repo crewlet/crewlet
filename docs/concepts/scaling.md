@@ -440,7 +440,7 @@ that says nothing is asked last as silent.
 The knowledge index is the one place the *work* is divided, and only the work:
 every indexed document carries a
 [search shard](knowledge-system.md#every-document-carries-a-bucket), and above
-10 000 documents a fleet splits those 64 buckets between its live data nodes so
+50 000 documents a fleet splits those 64 buckets between its live data nodes so
 each scans a range. Every data node still **holds** every document; what is
 divided is CPU, so a data node that does not answer costs the result a slice of
 relevance, not a slice of the company, and the answer says so. A node without

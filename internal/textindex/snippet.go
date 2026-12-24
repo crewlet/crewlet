@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -182,12 +183,26 @@ func asWritten(out []string, written map[string]bool, text string, in []stretch)
 		if to-from > maxMatchedBytes {
 			continue
 		}
-		if key := strings.ToLower(text[from:to]); !written[key] {
+		if key := caseless(text[from:to]); !written[key] {
 			written[key] = true
 			out = append(out, text[from:to])
 		}
 	}
 	return out
+}
+
+// caseless is text with each letter as the first of its cases, so two texts are
+// the same in it where a browser's pattern that ignores case finds one by the
+// other. [strings.ToLower] says more are: it makes Turkish "İ" an "i", which such
+// a pattern does not, and "iş" would go unnamed and unmarked beside "İş".
+func caseless(text string) string {
+	return strings.Map(func(c rune) rune {
+		first := c
+		for other := unicode.SimpleFold(c); other != c; other = unicode.SimpleFold(other) {
+			first = min(first, other)
+		}
+		return first
+	}, text)
 }
 
 // window is the limit bytes of text around its bytes from to to, or its opening

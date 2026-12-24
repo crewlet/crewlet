@@ -85,9 +85,9 @@ const (
 	// AuxAdvisorModel is a round of the Advisor's model pass: company
 	// background spend on no seat, charged to the company's windows (ADR-0164).
 	AuxAdvisorModel AuxPurpose = "advisor_model"
-	// AuxIntake decides whether a working seat takes a new piece of work on now
-	// or finishes first (ADR-0169): spent before that work has a turn, and
-	// charged to the seat's and the company's windows as it returns.
+	// AuxIntake decides whether a working seat takes a new piece of work on now,
+	// finishes first or gives it to a run of its (ADR-0169): spent before that work
+	// has a turn, and charged to the seat's and the company's windows as it returns.
 	AuxIntake AuxPurpose = "intake"
 )
 

@@ -1,9 +1,13 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/textindex"
@@ -49,26 +53,16 @@ type LexicalHit struct {
 	Matched []string
 }
 
-// maxPostingScan bounds how many postings one term contributes to a query: those
-// of the documents that hold it most often.
-//
-// Five thousand, half of a corpus at [FanOutFloor]. A term in nearly every
-// document — a company's own name, or "the" — has a posting list the size of the
-// corpus, and scanning all of it buys nothing: its IDF is near zero, so every one
-// of those documents scores almost the same and the ranking is decided by the
-// query's OTHER terms.
-const maxPostingScan = 5000
-
 // defaultSearchLimit is how many hits a query returns when it says nothing.
 const defaultSearchLimit = 10
 
 // Search ranks documents against a query, BM25 over the inverted list, best
 // first. It answers KEYS AND SCORES alone, which is what a fan-out merges; what
 // is shown of them is [Indexer.Hydrate]'s, read once, for the merged ranking.
+// NO DOCUMENT THAT COULD BE AMONG THEM IS LEFT OUT (package doc).
 //
 // THE SCORES ARE COMPARABLE ACROSS PARTICIPANTS: every data node holds the
-// whole corpus, so the statistics behind them are global however few buckets
-// the scan read.
+// whole corpus, so the statistics are global however few buckets a scan reads.
 //
 // IT RAISES rather than answering empty: "the store would not answer" and
 // "nothing matched" are different facts, and the knowledge adapter above turns
@@ -79,149 +73,227 @@ func (x *Indexer) Search(ctx context.Context, q LexicalQuery) ([]Scored, error) 
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	limit := q.Limit
-	if limit <= 0 {
-		limit = defaultSearchLimit
-	}
-
-	corpus, err := x.corpus(ctx)
+	limit := cmp.Or(max(q.Limit, 0), defaultSearchLimit)
+	var found tally
+	// ONE SNAPSHOT, so a document indexed again meanwhile is weighed by one of
+	// its texts, never by a term of each.
+	err := x.db.Read(ctx, func(tx *sql.Tx) error {
+		// FRESH PER ATTEMPT: the store runs this again for a read that lost a
+		// snapshot race.
+		found = tally{}
+		corpus, err := readCorpus(ctx, tx)
+		if err != nil || corpus.Docs == 0 {
+			return err
+		}
+		lists, err := readLists(ctx, tx, terms, corpus)
+		if err != nil {
+			return err
+		}
+		for i, one := range lists {
+			var left float64
+			for _, l := range lists[i:] {
+				left += textindex.ProseProfile.Most(l.idf)
+			}
+			found.settle(limit, left)
+			if err := one.weigh(ctx, tx, q, corpus, &found); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if corpus.Docs == 0 {
-		return nil, nil
-	}
-
-	scores := map[string]float64{}
-	for _, term := range terms {
-		postings, docs, err := x.postings(ctx, term, q)
-		if err != nil {
-			return nil, err
-		}
-		idf := textindex.IDF(corpus.Docs, docs)
-		for _, p := range postings {
-			scores[p.DocID] += textindex.ProseProfile.Score(idf, p, corpus)
-		}
-	}
-	top := topN(scores, limit)
-	out := make([]Scored, 0, len(top))
-	for _, id := range top {
-		out = append(out, Scored{Key: id, Score: scores[id]})
-	}
-	return out, nil
+	return found.best(limit), nil
 }
 
 // The lexical index's reads, named so its plan gate holds each to the index
 // it was written for (TestEveryLexicalIndexServesARegisteredQuery): the text
 // planned is the text run, where a gate registering a copy of each passed
 // whatever the indexer came to issue.
-const (
-	// lexicalCorpusStatement is the collection statistics BM25 needs.
-	lexicalCorpusStatement = `SELECT COUNT(*), COALESCE(AVG(length), 0) FROM kb_docs`
 
-	// lexicalTermDocsStatement is how many documents hold one term, across
-	// the whole corpus — see [Indexer.postings].
-	lexicalTermDocsStatement = `SELECT COUNT(*) FROM kb_postings WHERE term = ?`
-)
+// lexicalTermDocsStatement is how many documents hold each of n terms, across the
+// whole corpus, as kept ([corpusMove]). A term none holds has no row.
+func lexicalTermDocsStatement(n int) string {
+	return `SELECT term, docs FROM kb_terms WHERE term IN (` + binds(n) + `)`
+}
 
-// lexicalPostingScanStatement is one term's posting list, filtered to as many
-// containers and sources as the query names and, where shards is set, to a
-// bucket range; its arguments are the term, the containers, the sources, the
-// range's two ends and the scan's cap, in that order.
+// lexicalLookUpStatement is one term's postings in the documents of a JSON list of
+// [bucket, key], as one row of [lexicalPostingScanStatement]'s lines, or a NULL.
+// Its arguments are the list and the term.
+const lexicalLookUpStatement = `
+		SELECT group_concat(p.freq || ' ' || p.length || ' ' || p.doc_id || ' ' || p.forms, char(10))
+		  FROM json_each(?) AS j CROSS JOIN kb_postings AS p
+		 WHERE p.term = ? AND p.search_shard = j.value ->> 0 AND p.doc_id = j.value ->> 1`
+
+// lexicalPostingScanStatement is one term's whole list, narrowed to a range of
+// buckets, to sources and to containers as the query names them: a row a bucket,
+// each posting a line of it ([readPosting]). Its arguments are the term, the
+// range's two ends, each source's first key and the one past its last
+// ([sourceKeys]), and the containers.
 //
-// THE SHARD IS ON THE DOCUMENT, not the posting, and a term's list is filtered
-// through the join: on kb_postings it would be the document's own value written
-// once per term it contains.
+// A ROW A BUCKET, not one a posting: handing a row to Go costs ten times what
+// reading the posting does, and one row for the whole list would hold it twice.
 //
-// CROSS JOIN KEEPS THE TERM'S LIST FIRST. Joined plainly, a source beside a
-// container or a range makes the planner walk every document of the source, and
-// all of each one's postings, for one word.
+// THE INDEX ANSWERS IT ALONE (kb_postings_term_idx holds the whole posting, and
+// of its document what a query narrows by): one document looked up for each
+// posting costs seven times what reading the list does.
 func lexicalPostingScanStatement(containers, sources int, shards bool) string {
-	where := []string{"p.term = ?"}
-	if containers > 0 {
-		where = append(where, "d.container IN ("+binds(containers)+")")
+	where := []string{"term = ?"}
+	if shards {
+		where = append(where, "search_shard >= ? AND search_shard < ?")
 	}
 	if sources > 0 {
-		where = append(where, "d.source IN ("+binds(sources)+")")
+		where = append(where, "("+strings.TrimSuffix(
+			strings.Repeat("doc_id >= ? AND doc_id < ? OR ", sources), " OR ")+")")
 	}
-	if shards {
-		where = append(where, "d.search_shard >= ? AND d.search_shard < ?")
+	if containers > 0 {
+		where = append(where, "container IN ("+binds(containers)+")")
 	}
 	return `
-		SELECT p.doc_id, p.freq, p.forms, d.length
-		  FROM kb_postings p
-		  CROSS JOIN kb_docs d ON d.id = p.doc_id
+		SELECT group_concat(freq || ' ' || length || ' ' || doc_id || ' ' || forms, char(10))
+		  FROM kb_postings
 		 WHERE ` + strings.Join(where, " AND ") + `
-		 ORDER BY p.freq DESC
-		 LIMIT ?`
+		 GROUP BY search_shard`
 }
 
-// corpus reads the collection statistics BM25 needs.
-func (x *Indexer) corpus(ctx context.Context) (textindex.Corpus, error) {
-	var (
-		docs int
-		avg  float64
-	)
-	err := x.db.SQL().QueryRowContext(ctx, lexicalCorpusStatement).Scan(&docs, &avg)
-	if err != nil {
-		return textindex.Corpus{}, fmt.Errorf("search: read index statistics: %w", err)
+// readPosting reads one line [lexicalPostingScanStatement] writes: how often the
+// document holds the term, its length, its key, and to the line's end the forms
+// it holds the term in.
+func readPosting(line string, asked textindex.QueryTerm) (textindex.Posting, error) {
+	freq, rest, _ := strings.Cut(line, " ")
+	length, rest, _ := strings.Cut(rest, " ")
+	id, forms, whole := strings.Cut(rest, " ")
+	held, err := strconv.Atoi(freq)
+	long, bad := strconv.Atoi(length)
+	if err != nil || bad != nil || !whole {
+		return textindex.Posting{}, fmt.Errorf("search: a posting of %q reads %q", asked.Term, line)
 	}
-	return textindex.Corpus{Docs: docs, AvgLength: avg}, nil
+	return textindex.Posting{DocID: id, Freq: held, Typed: asked.Typed(held, forms), Length: long}, nil
 }
 
-// postings reads one term's list, filtered to the query's scope, and the
-// number of documents holding the term.
+// rowQuerier is what reads the index's size: a snapshot, or the store itself.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// readCorpus reads the two statistics of the whole index BM25 needs, kept as the
+// documents are written ([corpusMove]).
+func readCorpus(ctx context.Context, from rowQuerier) (textindex.Corpus, error) {
+	var docs, tokens int64
+	if err := from.QueryRowContext(ctx, `SELECT docs, tokens FROM kb_corpus`).Scan(&docs, &tokens); err != nil {
+		return textindex.Corpus{}, fmt.Errorf("search: read the index's size: %w", err)
+	}
+	return corpusOf(docs, tokens), nil
+}
+
+// termList is one of a query's terms as the index holds it: how many documents its
+// list names, and what that makes the term worth.
+type termList struct {
+	textindex.QueryTerm
+	docs int
+	idf  float64
+}
+
+// readLists is a query's terms, the rarest first; one no document holds is left
+// out.
 //
-// THE DOCUMENT COUNT IS UNFILTERED, deliberately. It is the term's rarity
-// across the whole corpus, which is what makes it a weight; counting only
-// within a scope would make the same word rare in a small space and common in
-// a large one, so a hit's rank would depend on which container it happened to
-// be in rather than on how well it matched.
-func (x *Indexer) postings(ctx context.Context, asked textindex.QueryTerm,
-	q LexicalQuery) ([]textindex.Posting, int, error) {
+// A TERM'S COUNT IS NOT NARROWED to the query's scope, deliberately. It is the
+// term's rarity across the whole corpus, which is what makes it a weight; counting
+// only within a scope would make the same word rare in a small space and common in
+// a large one, so a hit's rank would depend on which container it happened to be in
+// rather than on how well it matched.
+func readLists(ctx context.Context, tx *sql.Tx, terms []textindex.QueryTerm,
+	corpus textindex.Corpus) ([]termList, error) {
 
-	term := asked.Term
-	var total int
-	if err := x.db.SQL().QueryRowContext(ctx, lexicalTermDocsStatement,
-		term).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("search: count postings for %q: %w", term, err)
+	args := make([]any, len(terms))
+	for i, asked := range terms {
+		args[i] = asked.Term
 	}
-	if total == 0 {
-		return nil, 0, nil
-	}
-
-	args := []any{term}
-	for _, c := range q.Containers {
-		args = append(args, c)
-	}
-	for _, s := range q.Sources {
-		args = append(args, s)
-	}
-	if q.Shards.Covers() {
-		args = append(args, q.Shards.From, q.Shards.To)
-	}
-	args = append(args, maxPostingScan)
-
-	rows, err := x.db.SQL().QueryContext(ctx, lexicalPostingScanStatement(
-		len(q.Containers), len(q.Sources), q.Shards.Covers()), args...)
+	rows, err := tx.QueryContext(ctx, lexicalTermDocsStatement(len(terms)), args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("search: read postings for %q: %w", term, err)
+		return nil, fmt.Errorf("search: read how many documents hold each word: %w", err)
 	}
 	defer rows.Close()
-	var out []textindex.Posting
+	holding := make(map[string]int, len(terms))
 	for rows.Next() {
-		var p textindex.Posting
-		var forms string
-		if err := rows.Scan(&p.DocID, &p.Freq, &forms, &p.Length); err != nil {
-			return nil, 0, fmt.Errorf("search: scan posting for %q: %w", term, err)
+		var term string
+		var docs int
+		if err := rows.Scan(&term, &docs); err != nil {
+			return nil, fmt.Errorf("search: scan how many documents hold a word: %w", err)
 		}
-		p.Typed = asked.Typed(p.Freq, forms)
-		out = append(out, p)
+		holding[term] = docs
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("search: read postings for %q: %w", term, err)
+		return nil, fmt.Errorf("search: read how many documents hold each word: %w", err)
 	}
-	return out, total, nil
+	lists := make([]termList, 0, len(holding))
+	for _, asked := range terms {
+		if docs := holding[asked.Term]; docs > 0 {
+			lists = append(lists, termList{asked, docs, textindex.IDF(corpus.Docs, docs)})
+		}
+	}
+	slices.SortStableFunc(lists, func(a, b termList) int { return cmp.Compare(a.docs, b.docs) })
+	return lists, nil
+}
+
+// lookUpCost is how many postings of a list are read in order in the time one is
+// looked up by its document.
+const lookUpCost = 8
+
+// weigh adds to found what each document holding the term scores, narrowed to the
+// query's scope: read off its whole list, or looked up for the documents found
+// holds once it is settled, whichever is less to read.
+func (l termList) weigh(ctx context.Context, tx *sql.Tx, q LexicalQuery,
+	corpus textindex.Corpus, found *tally) error {
+
+	var statement string
+	var args []any
+	if found.settled && len(found.scored)*lookUpCost < l.docs*q.Shards.Width()/SearchShards {
+		keys, err := found.keys()
+		if err != nil {
+			return err
+		}
+		statement, args = lexicalLookUpStatement, []any{keys, l.Term}
+	} else {
+		statement = lexicalPostingScanStatement(len(q.Containers), len(q.Sources), q.Shards.Covers())
+		args = append(args, l.Term)
+		if q.Shards.Covers() {
+			args = append(args, q.Shards.From, q.Shards.To)
+		}
+		for _, source := range q.Sources {
+			from, to := sourceKeys(source)
+			args = append(args, from, to)
+		}
+		for _, c := range q.Containers {
+			args = append(args, c)
+		}
+	}
+	rows, err := tx.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return fmt.Errorf("search: read postings for %q: %w", l.Term, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var lines sql.NullString
+		if err := rows.Scan(&lines); err != nil {
+			return fmt.Errorf("search: scan postings for %q: %w", l.Term, err)
+		}
+		if !lines.Valid {
+			continue
+		}
+		for line := range strings.SplitSeq(lines.String, "\n") {
+			p, err := readPosting(line, l.QueryTerm)
+			if err != nil {
+				return err
+			}
+			found.add(p.DocID, textindex.ProseProfile.Score(l.idf, p, corpus))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("search: read postings for %q: %w", l.Term, err)
+	}
+	return nil
 }
 
 // snippetBytes is the window a hit's snippet is cut to.
@@ -231,53 +303,102 @@ func (x *Indexer) postings(ctx context.Context, asked textindex.QueryTerm,
 // round of the phase.
 const snippetBytes = 200
 
-// topN is the highest-scoring limit ids, best first.
+// tally sums what each document scores over a query's terms.
 //
-// IN GO OVER THE SCORE MAP, not in SQL: the scores exist only here, and pushing
-// them into a temporary table to sort them would cost a write transaction per
-// query on a single-writer store. A partial selection rather than a full sort: a
-// broad query touches every document holding a common term, and sorting the
-// whole map to take ten is work proportional to the corpus on every search.
+// IN GO, not in SQL: the scores exist only here, and pushing them into a
+// temporary table to sort them would cost a write transaction per query on a
+// single-writer store.
+type tally struct {
+	at     map[string]int
+	scored []Scored
+
+	// settled is a tally that takes in no document it does not hold.
+	settled bool
+}
+
+// settle lets go of the documents that cannot be among the best limit when all the
+// terms left can add is left, and takes in no other from then on: one not seen yet
+// can gain no more than that either. The best it answers in the end, and what each
+// scores, are what weighing every list whole answers.
+func (t *tally) settle(limit int, left float64) {
+	if len(t.scored) < limit {
+		return
+	}
+	least := t.best(limit)[limit-1].Score
+	if left >= least {
+		return
+	}
+	t.settled = true
+	t.scored = slices.DeleteFunc(t.scored, func(one Scored) bool { return one.Score+left < least })
+	clear(t.at)
+	for i, one := range t.scored {
+		t.at[one.Key] = i
+	}
+}
+
+// keys is the documents held, as [lexicalLookUpStatement] takes them.
+func (t *tally) keys() (string, error) {
+	list := make([][2]any, len(t.scored))
+	for i, one := range t.scored {
+		source, id, _ := strings.Cut(one.Key, ":")
+		list[i] = [2]any{ShardOf(source, id), one.Key}
+	}
+	keys, err := json.Marshal(list)
+	if err != nil {
+		return "", fmt.Errorf("search: encode %d documents to look up: %w", len(list), err)
+	}
+	return string(keys), nil
+}
+
+// add adds one term's score to a document's.
+//
+// THE KEY IS COPIED the first time it is seen: it comes as a piece of a list of
+// thousands, and kept as it came would hold the whole list for as long as the
+// search runs.
+func (t *tally) add(key string, score float64) {
+	at, held := t.at[key]
+	if !held {
+		if t.settled {
+			return
+		}
+		if t.at == nil {
+			t.at = map[string]int{}
+		}
+		at, key = len(t.scored), strings.Clone(key)
+		t.at[key] = at
+		t.scored = append(t.scored, Scored{Key: key})
+	}
+	t.scored[at].Score += score
+}
+
+// best is the highest-scoring limit documents, best first.
+//
+// A PARTIAL SELECTION rather than a full sort: a broad query touches every
+// document holding a common term, and sorting them all to take ten is work
+// proportional to the corpus on every search.
 //
 // SIZED BY WHAT IT CAN HOLD, never by the limit alone: a limit is the caller's
 // number, and one sized straight into an allocation made a search asked for a
 // billion hits over three matches allocate gigabytes before it ranked any.
-func topN(scores map[string]float64, limit int) []string {
-	if limit <= 0 || len(scores) == 0 {
+func (t *tally) best(limit int) []Scored {
+	if limit <= 0 || len(t.scored) == 0 {
 		return nil
 	}
-	out := make([]string, 0, min(limit, len(scores)))
-	for id := range scores {
-		out = insertRanked(out, scores, id, limit)
-	}
-	return out
-}
-
-// insertRanked places id into a descending-by-score list capped at limit.
-//
-// Ties break on the id, so two documents with identical scores rank in a
-// stable order rather than in map-iteration order — a search that returned
-// different results for the same query on the same data would look broken
-// long before anyone suspected the ranking.
-func insertRanked(out []string, scores map[string]float64, id string, limit int) []string {
-	better := func(a, b string) bool {
-		if scores[a] != scores[b] {
-			return scores[a] > scores[b]
+	out := make([]Scored, 0, min(limit, len(t.scored)))
+	for _, one := range t.scored {
+		at := len(out)
+		for at > 0 && byScore(one, out[at-1]) < 0 {
+			at--
 		}
-		return a < b
+		if at >= limit {
+			continue
+		}
+		if len(out) < limit {
+			out = append(out, Scored{})
+		}
+		copy(out[at+1:], out[at:])
+		out[at] = one
 	}
-	at := len(out)
-	for at > 0 && better(id, out[at-1]) {
-		at--
-	}
-	if at >= limit {
-		return out
-	}
-	if len(out) < limit {
-		out = append(out, "")
-	}
-	copy(out[at+1:], out[at:])
-	out[at] = id
 	return out
 }
 
@@ -358,7 +479,7 @@ func (x *Indexer) documents(ctx context.Context, tx *sql.Tx, keys []string) (map
 // Corpus reports how many documents this node's index holds, which is what the
 // fan-out floor is decided against.
 func (x *Indexer) Corpus(ctx context.Context) (int, error) {
-	stats, err := x.corpus(ctx)
+	stats, err := readCorpus(ctx, x.db.SQL())
 	if err != nil {
 		return 0, err
 	}

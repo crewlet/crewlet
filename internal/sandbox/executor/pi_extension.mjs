@@ -1,8 +1,9 @@
 // crewlet: the extension every Pi run loads with `-e`, written into the run's
 // box with the run's own settings in place of the `config` placeholder below
 // (pi.go, Pi.WriteConfig; pisteer.go, piExtension). It imports Node's own
-// `node:path`, `node:fs`, `node:util` and `node:child_process` alone, runs
-// in the pi process, and writes no file.
+// `node:path`, `node:fs`, `node:util` and `node:child_process`, and
+// pi_hold.mjs from beside it, runs in the pi process, and writes one file:
+// what the agent left running as pi shut down.
 //
 // WHAT IT DOES, each from the settings it is written with:
 //   - registers the seat's MCP servers (the tool bridge's), declared to the
@@ -24,6 +25,9 @@
 //     carrying the note's inbox id, which pi records and never sends; the
 //     runner confirms a note off that record (pitranscript.go), so this posts
 //     no read;
+//   - asks the engine, as the agent finishes with commands of its own still
+//     running, what becomes of them, and holds the run for its answer
+//     (pi_hold.mjs), whose notes it hands over as a custom message too;
 //   - reports each load of one of the run's own skills (a `read` of its
 //     SKILL.md) to the skill route, awaited before the model sees the file;
 //   - records the context pi reports at each turn's end;
@@ -40,9 +44,11 @@
 // that route's requests for the rest of the run.
 
 import { execFile } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { promisify } from "node:util"
+
+import { asking, jobsOf } from "./pi_hold.mjs"
 
 const execFileAsync = promisify(execFile)
 
@@ -52,6 +58,7 @@ const config = /*crewlet:config*/ null
 
 // The custom types this extension records and hands over (pisteer.go).
 const noteType = "crewlet-note"
+const holdType = "crewlet-hold"
 const armedType = "crewlet-armed"
 const capType = "crewlet-cap"
 const bridgeType = "crewlet-bridge"
@@ -75,7 +82,7 @@ export default function (pi) {
   arm(pi, config)
 }
 
-function arm(pi, { servers, required, system, notes, cap, skills, skillURL, listed, mcpFiles, settingsFiles, checkouts, record }) {
+function arm(pi, { servers, required, system, notes, cap, skills, skillURL, listed, mcpFiles, settingsFiles, checkouts, record, hold, left }) {
   let batch = null // the tool calls in flight, as the tool_result handler says
   for (const s of Array.isArray(servers) ? servers : []) pi.registerMcpServer(s.name, s.config)
   const polling = typeof notes === "string" && notes !== ""
@@ -96,6 +103,20 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
   let checked = false
   let stopped = false
   let skillsRefused = false
+
+  // THE SESSION'S ID IS PI'S MARK on every command it runs, read as it is now.
+  let session = ""
+  const look = jobsOf(process.pid)
+  const jobs = () => (session === "" ? [] : look(session))
+  const held = hold !== null && typeof hold === "object" ? asking({
+    hold,
+    jobs,
+    stepsLeft: () => (capped ? Math.max(0, cap - turns) : undefined),
+    note: () => waiting.length > 0,
+    warn: (line) => process.stderr.write("crewlet: " + line + "\n"),
+  }) : null
+  let settling = false // whether pi asked, this run, before it settled
+  let completed = false // whether the last turn completed
 
   const open = () => {
     if (!polling || gate !== null || life.signal.aborted || stopped) return
@@ -146,6 +167,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
       if (!admitted.has(note.inbox)) {
         admitted.add(note.inbox)
         waiting.push(note)
+        held?.person()
       }
       cursor = Math.max(cursor, note.seq)
     }
@@ -182,6 +204,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
   // opened later is the run's own doing. A pi that does not answer is let be.
   let asked = false
   pi.on("session_start", (_event, ctx) => {
+    session = ctx?.sessionManager?.getSessionId?.() ?? ""
     if (asked) return
     asked = true
     const continues = continued(record)
@@ -197,14 +220,41 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     }
   })
   pi.on("agent_start", () => open())
-  pi.on("agent_settled", () => close())
+  pi.on("agent_settled", () => {
+    close()
+    // A PI THAT SETTLES WITHOUT ASKING, or without waiting for the answer, ends
+    // the run as one that asks nothing does. It is judged by what it does.
+    const unasked = held !== null && !stopped && completed && !settling && (jobs() ?? []).length > 0
+    if (held?.resting() || unasked) {
+      process.stderr.write("crewlet: this Pi does not wait for an extension as its run ends (agent_before_settle), " +
+        "so what the agent left running ends with the run, its agent not asked\n")
+    }
+    settling = false
+  })
   pi.on("session_shutdown", () => {
     life.abort()
     close()
+    held?.stop()
+    sayLeft()
   })
+
+  // sayLeft writes what the agent left running, which ends with the run, for the
+  // run's script to add to its stream (pi.go): never an entry of pi's, which
+  // would stay in the session.
+  const sayLeft = () => {
+    const ending = typeof left?.file === "string" ? (jobs() ?? []) : []
+    if (ending.length === 0) return
+    try {
+      const names = ending.slice(0, left.max).map((job) => job.name || job.id)
+      writeFileSync(left.file, JSON.stringify({ type: left.type, stopped: ending.length, names }) + "\n", { mode: 0o600 })
+    } catch (error) {
+      process.stderr.write("crewlet: what the agent left running could not be written down: " + error.message + "\n")
+    }
+  }
 
   pi.on("turn_start", (_event, ctx) => {
     turns++
+    held?.turned()
     if (!checked) {
       // THE SERVERS CONNECT BEFORE THE FIRST TURN (pi waits for them), so a
       // server that must hold tools and offers none is dead or refused us.
@@ -246,6 +296,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
 
   pi.on("turn_end", (event, ctx) => {
     batch = null // a batch never spans turns; one an abort left open ends here
+    completed = event.outcome === "completed"
     const entries = [...event.entries]
     const usage = ctx.getContextUsage()
     if (usage && Number.isFinite(usage.contextWindow) && usage.contextWindow > 0) {
@@ -265,9 +316,17 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     if (usage) pi.appendEntry(branchType, { usage })
   })
 
-  pi.on("agent_before_settle", (event) => {
-    if (stopped || spent() || waiting.length === 0) return
-    return { entries: [...event.entries, ...handOver()], continue: true }
+  pi.on("agent_before_settle", async (event) => {
+    settling = true
+    if (stopped || spent()) return
+    // A PERSON'S NOTE GOES FIRST, and alone: the agent may well end, or choose,
+    // what it would have been asked about.
+    const on = (entries) => ({ entries: [...event.entries, ...entries], continue: true })
+    if (waiting.length > 0) return on(handOver())
+    const word = (await held?.rest()) ?? null
+    if (word === null) return
+    if (word === "person") return on(handOver())
+    return on([{ type: "custom_message", customType: holdType, content: word.text, display: false, details: { said: word.said } }])
   })
 
   // reportLoad posts a read of one of the run's own skills to the skill route.

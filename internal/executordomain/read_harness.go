@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -213,18 +213,17 @@ func (s HarnessSet) StoreBytes() int64 {
 // at dir: the files a delete of dir takes its record out of, unless another
 // skill the set holds carries its name.
 func (s HarnessSet) SkillRecords(formats executorkeep.Formats, dir string) []HarnessFile {
-	isSkill := func(d string) bool {
-		for _, f := range s.Files {
-			if f.Kind == executorkeep.FileSkill && f.Path == d+"/"+executorkeep.SkillFile {
-				return true
-			}
-		}
-		return false
+	holds := func(path string) bool {
+		return slices.ContainsFunc(s.Files, func(f HarnessFile) bool {
+			return f.Kind == executorkeep.FileSkill && f.Path == path
+		})
 	}
+	isSkill := func(d string) bool { return holds(d + "/" + executorkeep.SkillFile) }
 	var out []HarnessFile
 	for _, f := range s.Files {
 		records, ok := formats[f.Format].(executorkeep.SkillRecords)
-		if ok && !strings.HasPrefix(f.Path, dir+"/") && records.Loads(f.Path, dir, isSkill) {
+		in, _ := executorkeep.SkillDir(f.Path, holds)
+		if ok && in != dir && records.Loads(f.Path, dir, isSkill) {
 			out = append(out, f)
 		}
 	}
@@ -276,14 +275,16 @@ func readHarnessSetVersion(ctx context.Context, tx *sql.Tx, handle, harness stri
 // HarnessInstants is the instant each part of a set was last changed as of, what a
 // capture that waited is judged by ([HarnessOverlay]): before it was written, where a
 // late capture wrote it. Files is each file's, by its path, Turns each turn's its
-// entries name, Lost that of each file the set lost and still keeps one for, and
-// SeatRemovedAt when the seat was last removed, zero for never.
+// entries name, Lost that of each file the set lost and still keeps one for, Deletes
+// the packed position a person last deleted each file at, and SeatRemovedAt when the
+// seat was last removed, zero for never.
 //
 // A READ OF ITS OWN, never a part of the set's, whose answer at its caps leaves it
 // no room; so it names the set it is of ([HarnessSet.Version]).
 type HarnessInstants struct {
 	Version            string
 	Files, Turns, Lost map[string]time.Time
+	Deletes            map[string]int64
 	SeatRemovedAt      time.Time
 	Complete           bool
 }
@@ -311,12 +312,17 @@ func (r *Reader) HarnessInstants(ctx context.Context, handle, harness string, fr
 
 // readInstants is a set's [HarnessInstants] in tx.
 func readInstants(ctx context.Context, tx *sql.Tx, handle, harness string) (HarnessInstants, error) {
-	basis, err := readHarnessBasis(ctx, tx, handle, harness, "")
+	basis, err := readHarnessBasis(ctx, tx, handle, harness, "", "")
 	if err != nil {
 		return HarnessInstants{}, err
 	}
 	out := HarnessInstants{Files: map[string]time.Time{}, Turns: decodedInstants(basis.turns),
-		Lost: decodedInstants(basis.lost)}
+		Lost: decodedInstants(basis.lost), Deletes: map[string]int64{}}
+	for path, at := range basis.deletes {
+		if at.file != 0 {
+			out.Deletes[path] = at.file
+		}
+	}
 	if out.SeatRemovedAt, err = readRemovedAt(ctx, tx, handle); err != nil {
 		return HarnessInstants{}, err
 	}

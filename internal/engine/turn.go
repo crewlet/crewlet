@@ -148,9 +148,9 @@ type Dispatcher struct {
 
 	// Intake is asked last, of a delivery about to start a turn: whether a
 	// seat that decides what it takes on starts it now, an answer naming no
-	// key, or lets it wait aside for its running runs (intake.go). Started is
-	// told what starts, by the rule that let it, "" beside no run of the seat.
-	// Nil starts it, and tells nobody.
+	// key, gives it to a run of its (Given), or lets it wait aside for its running
+	// runs (intake.go). Started is told what starts, by the rule that let it, ""
+	// beside no run of the seat. Nil starts it, and tells nobody.
 	Intake  func(ctx context.Context, handle string, evs []*events.Event) besideAnswer
 	Started func(ctx context.Context, handle string, evs []*events.Event, rule routeRule)
 
@@ -894,18 +894,23 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// WHETHER THE SEAT TAKES IT ON NOW, last: once nothing else keeps a turn
 	// from starting here, so no model is asked about work that would start none.
 	var at besideAnswer
-	if d.Intake != nil {
-		at = d.Intake(ctx, handle, surviving)
-	}
-	if at.Key != "" {
-		return d.waitAside(ctx, handle, surviving, at, "the seat finishes what it is working on first")
-	}
-	if at.Asked {
+	for d.Intake != nil {
+		if at = d.Intake(ctx, handle, surviving); at.Key != "" {
+			return d.waitAside(ctx, handle, surviving, at, "the seat finishes what it is working on first")
+		}
+		if !at.Asked {
+			break
+		}
 		// EVERY GATE AGAIN: a pause, a company hold or a reassignment that came
 		// as the seat was asked keeps this delivery from starting as it does any
-		// other.
+		// other, and one the seat gave to a run is handed to it here.
 		if surviving, outcome, settled = d.gates(ctx, handle, surviving, held); settled {
 			return outcome
+		}
+		// GIVEN TO A RUN THAT HAS LEFT SINCE, so it is asked about again, among the
+		// others: no run is given it twice ([Engine.takersOf]).
+		if !at.Given {
+			break
 		}
 	}
 	if d.Started != nil {

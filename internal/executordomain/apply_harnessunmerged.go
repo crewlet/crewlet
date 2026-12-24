@@ -42,6 +42,14 @@ func (w *harnessApply) unmerged() error {
 			return err
 		}
 	}
+	unkept := func(k HarnessUnmergedText, is bool) error {
+		return w.exec(unkeptHarnessSavedStatement, is, w.p.Handle, w.p.Harness, k.Path, k.Digest, w.c.packed)
+	}
+	for _, k := range w.p.UnmergedYielded {
+		if err := unkept(k, true); err != nil {
+			return err
+		}
+	}
 	for _, k := range w.p.UnmergedAgain {
 		if err := w.exec(lostAgainHarnessUnmergedStatement, w.c.packed, w.p.Handle, w.p.Harness, k.Path, k.Digest,
 			w.c.packed); err != nil {
@@ -51,6 +59,9 @@ func (w *harnessApply) unmerged() error {
 	for _, u := range w.p.Unmerged {
 		if err := w.exec(putHarnessUnmergedStatement, w.p.Handle, w.p.Harness, u.Path, u.Digest, string(u.Kind),
 			u.Size, u.Content, u.Turn, w.c.at(), w.c.packed); err != nil {
+			return err
+		}
+		if err := unkept(u.key(), false); err != nil {
 			return err
 		}
 	}

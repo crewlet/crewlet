@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -142,6 +143,9 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
 	first, second := r.run("t1"), r.run("t2")
+	// WHAT ITS JOB SAID OF THE TEXTS IT MERGED waits with it.
+	first.Job = &sandbox.MemoryJob{Cut: true, Handed: map[string]sandbox.MemoryHanded{"t1.md": {Digest: "d1", Merged: true}},
+		Past: []sandbox.MemoryText{{Path: "t1.md", Digest: "d2"}}, Shown: []sandbox.MemoryText{{Path: "x.md", Digest: "d3"}}}
 	r.log.err = errNoNodeServes
 	for _, c := range []sandbox.MemoryCapture{first, second} {
 		left := r.take(c)
@@ -167,6 +171,9 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 		if at := waiting[i].FiledAt; at.IsZero() || !turn.FiledAt.Equal(at) || len(turn.Files) != 1 || turn.Files[0].Captured == nil ||
 			*turn.Files[0].Captured != *c.Changes[0].Captured || turn.Provenance.Turn != c.Provenance.Turn {
 			t.Errorf("the drain applied %+v as filed %s, want the capture as it was filed, %s", turn, turn.FiledAt, at)
+		}
+		if want := harnessJobOf(c.Launch, c.Job); !reflect.DeepEqual(turn.Job, want) {
+			t.Errorf("the drain applied it as of job %+v, want %+v", turn.Job, want)
 		}
 		if said := r.says(c.Provenance.Turn); len(said) != 0 {
 			t.Errorf("run %s still says %v was left out", c.Provenance.Turn, said)
@@ -832,6 +839,37 @@ func TestWhatWaitsIsSealedAndSaysItsKeys(t *testing.T) {
 	}
 	if len(head.Databases) != 1 || head.Databases[0].Object != c.Changes[1].Object.Object.Key {
 		t.Errorf("its head names the databases %+v, want the one it changes", head.Databases)
+	}
+}
+
+// WHAT WAITED IS APPLIED AS IT WAS TAKEN: which texts its launch gave the run, and what
+// its job says of them, decide what becomes of its notes a person deleted meanwhile.
+//
+// Mutations, each red: file it without the launch's position, the texts it handed, or its
+// job's word.
+func TestACaptureThatWaitedSaysWhatItsRunHad(t *testing.T) {
+	t.Parallel()
+	r := newPendingRig(t)
+	c := r.run("t1")
+	c.SetAt, c.Open = 7, []string{"memory/b.md"}
+	c.Job = &sandbox.MemoryJob{Cut: true, Deleted: map[string]int64{"memory/a.md": 6},
+		Handed: map[string]sandbox.MemoryHanded{"memory/a.md": {Digest: "theirs", Merged: true}},
+		Past:   []sandbox.MemoryText{{Path: "memory/a.md", Digest: "one"}},
+		Shown:  []sandbox.MemoryText{{Path: "memory/b.md", Digest: "left"}}}
+	if err := r.file(t.Context(), r.writes.OpID(c), c); err != nil {
+		t.Fatal(err)
+	}
+	entry, _, err := r.store.HarnessPending(t.Context(), r.heads()[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := openPending(r.cipher(), entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SetAt != c.SetAt || !slices.Equal(got.Open, c.Open) || !reflect.DeepEqual(got.Job, c.Job) {
+		t.Errorf("what waited is opened as %d, %q and %+v; want %d, %q and %+v", got.SetAt, got.Open, got.Job, c.SetAt,
+			c.Open, c.Job)
 	}
 }
 

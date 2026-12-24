@@ -165,6 +165,8 @@
   - `internal/worklet.TestASeatsOwnEndIsForItsOtherRuns`
   - `internal/engine.TestARunThatEndsItsTaskTellsTheSeatsOtherRuns`
   - `internal/engine.TestATaskThatEndsWhileItsMailWaitsForRoomStartsATurnOnWordsAlone`
+  - `internal/engine.TestWhatWasAboutNoRunReachesTheRunItComesToBelongTo`
+  - `internal/sandbox.TestARunKeepsAWakeUntilItHandsItBack`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
@@ -176,7 +178,7 @@
 
 **An event joins as what happened, never as somebody's words.** An assignment, a closed issue, a review's verdict or a failed check says more than any words it carries, so its source states it (`ExternalNotification.Happened`): one sentence of the engine's own, holding nothing anybody else chose, and what it names (the item, its link, and what else the source says of it) as quoted facts. On GitHub and GitLab it says whether the item is the seat's own or one it only takes part in. The turn's prompt opens on the same sentence, so each source writes it once. The run is told it from the engine, with who did it, and any words it carries inside their fence. A wake its source neither declares nor states runs as a turn of its own, whose prompt says all of it: a mention in a description, a question put for a decision, and an answer that picks an option. The router never guesses.
 
-**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), about a record its calls created or wrote (`wrote`), or a check that failed on a commit the run's box made (`commit`), which the engine asks the boxes and no box reports: git logs each commit where it was created, so a run that only checked the branch out is not taken for its maker, as a remote-tracking branch would have it, and a shallow clone, which records none, is still told. A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other.
+**About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), about a record its calls created or wrote (`wrote`), or a check that failed on a commit the run's box made (`commit`), which the engine asks the boxes and no box reports: git logs each commit where it was created, so a run that only checked the branch out is not taken for its maker, as a remote-tracking branch would have it, and a shallow clone, which records none, is still told. A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other. What no identity ties to a run, the seat may still give to one, where it decides what it takes on (`intake_same_work`, [ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)): its own judgment, which the run is told of and may refuse, claims the work, never the wake's words.
 
 **A lead's message to the seat joins wherever it was written** (`lead`). A lead is whoever the chart says leads the seat, a person or a seat; a seat writing for somebody counts as that person, and a credential leads nobody. A mention, a direct message, a question or anything else owed an answer, about none of the seat's runs' work, joins the run whose chat room it was written in, else the only run the seat has, a waiting one counted, else none: with several runs and nothing to say which was meant, it is a turn of its own, never the first run listed.
 
@@ -188,7 +190,7 @@
 
 **What stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, one with no words, and a state notice of a task that asks nothing of the seat any more ([ADR-0162](0162-an-item-in-progress-says-why-it-is-not-moving.md)), except the one that tells its end or that it was taken from the seat, which every run of the seat on the task is told but the one whose turn made the change, and which asks for no answer and starts no turn but for another role of the seat, such as the task's reporter. The seat's own comments wake nobody.
 
-**No model is asked.** Below its cap a message about none of the seat's runs' work starts beside them, or is put to the seat's intake decision ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)), the only use of the `llm_intake` chain.
+**No model is asked about what identity settles.** Below its cap a message about none of the seat's runs' work starts beside them, or is put to the seat's intake decision ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)), the only use of the `llm_intake` chain, which may give it to one of them.
 
 ## How a wake is handed over
 
@@ -201,6 +203,7 @@
 3. The run whose box made the commit a check failed on. A box made it, did not, or could not be asked, and only the first decides: where none says so, or two do, the next in this order has it. The boxes are asked only where the answer could change which run is told, in one question for every commit a read of the inbox names, for ten seconds at most, one question of a seat at a time. The event waits aside for the answer, and the seat's other mail is decided meanwhile: neither the router nor the dispatcher asks where it reads. That a box could not say is remembered for its run's job alone, never as "did not".
 4. The runs charged to its work item.
 5. The runs that read or wrote where it was written. Here and in 4, a run that works takes what one that waits does not.
+6. The run the seat gave its conversation to, until that run hands a message of it back.
 
 **First a run that can take the message now, then the closer of two, and a run left to a person last.** A run that waits for another takes nothing until that one leaves, and that may be the very run a lead's "stop" is for. So the order above holds within each of three steps, and a run of a later step is asked only where no run of an earlier one is related:
 
@@ -226,7 +229,7 @@ Of several equally close, the first listed takes it, and the next only where the
 
 ## Handing back, and an ending that did not answer
 
-**A run may hand back any message its current job was handed** (`hand_back_message`), its requester's included; the message runs once as its writer's own turn. Refused are one the job was never served, one an earlier job read, a meet's message, one with no turn of its own left to run, and any once the run's ending is decided. The hand-back is recorded in the ledger before the record marks it, so a write lost between them runs the message twice at worst; it and the drop as `joined` take one create-only key, so only the first stands. A delivery whose marks cannot be read is kept.
+**A run may hand back any message its current job was handed** (`hand_back_message`), its requester's included; the message runs once as its writer's own turn, unless another run it is about, or that the seat gives it to, takes it first. Refused are one the job was never served, one an earlier job read, a meet's message, one with no turn of its own left to run, and any once the run's ending is decided. The hand-back is recorded in the ledger before the record marks it, so a write lost between them runs the message twice at worst; it and the drop as `joined` take one create-only key, so only the first stands. A delivery whose marks cannot be read is kept.
 
 **A run that ends without answering gives back what it read**: every message when it is lost, stopped or abandoned, and each whose owed answer was not delivered when it completes. The next reader is told which run read it and how that ended. A stopper's own messages end with the stop, since given back they would restart the work just stopped.
 
@@ -240,7 +243,7 @@ Of several equally close, the first listed takes it, and the next only where the
 
 **Joining the requester's messages alone.** Whose permissions a run holds and whose facts it may read are two questions. Handing a colleague's words over gives them no reach: the run acts under its requester's ceiling, and says so on each message.
 
-**A model deciding what reaches the run.** A small side model reads the message without the work, so its mistakes drop or delay what the agent would have understood, at a call per message.
+**A model deciding what reaches the run.** A small side model reads the message without the work, so its mistakes drop or delay what the agent would have understood, at a call per message. A seat's intake decision asks only of what no identity ties to a run, in a call made anyway, and the run hands back what it was wrongly given.
 
 **Joining a lead's message to the first run listed.** It would redirect work the lead may not have meant.
 

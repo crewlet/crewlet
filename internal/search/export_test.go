@@ -5,9 +5,11 @@ import "time"
 // The index's statements, for its plan gate: it explains the statement the
 // indexer issues rather than a copy that can drift from it.
 const (
-	LexicalCorpusStatement        = lexicalCorpusStatement
-	LexicalTermDocsStatement      = lexicalTermDocsStatement
+	LexicalLookUpStatement        = lexicalLookUpStatement
+	LexicalLengthStatement        = lexicalLengthStatement
 	LexicalClearPostingsStatement = lexicalClearPostingsStatement
+	LexicalMoveTermsStatement     = lexicalMoveTermsStatement
+	LexicalWritePostingsStatement = lexicalWritePostingsStatement
 	LexicalRemoveDocStatement     = lexicalRemoveDocStatement
 	LexicalOrphanWalkStatement    = lexicalOrphanWalkStatement
 	LexicalIndexedCountStatement  = lexicalIndexedCountStatement
@@ -17,6 +19,8 @@ const (
 // The lexical index's statement builders, on the same terms.
 var (
 	LexicalPostingScanStatement = lexicalPostingScanStatement
+	LexicalTermDocsStatement    = lexicalTermDocsStatement
+	LexicalForgetTermsStatement = lexicalForgetTermsStatement
 	LexicalHeldStatement        = lexicalHeldStatement
 )
 
@@ -65,9 +69,9 @@ var (
 	ChatEmptiedTermsStatement     = chatEmptiedTermsStatement
 )
 
-// MaxPostingScan is [maxPostingScan], for the gate that holds which postings a
+// MaxChatPostings is [maxChatPostings], for the gate that holds which postings a
 // frequent chat term keeps.
-const MaxPostingScan = maxPostingScan
+const MaxChatPostings = maxChatPostings
 
 // The change index's statements and builders, for its plan gate.
 var (

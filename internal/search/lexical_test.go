@@ -1,10 +1,12 @@
 package search_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/textindex"
 )
 
 // page writes an applied page row, which is the indexer's input.
@@ -567,6 +570,35 @@ func TestTheIndexerCatchesUpOnItsOwn(t *testing.T) {
 	}
 }
 
+// THE ONE PAGE THAT HOLDS TWO COMMON WORDS IS FOUND, however many others hold one
+// of them more often. 5 200 pages hold each word twice here and one holds both once,
+// so a search that reads a word only in the pages that hold it most often has no
+// posting of that page at all. Neither word is rare, so both lists are read whole.
+//
+// Mutation: read at most 5 000 of a list, those that hold the word most often.
+func TestTheOnePageThatHoldsTwoCommonWordsIsFound(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	docs := []search.Doc{{Source: "page", ID: "z", Container: "ENG", Body: "deploy rollback", Version: 1}}
+	for i := range 10_400 {
+		docs = append(docs, search.Doc{Source: "page", ID: fmt.Sprintf("p%05d", i), Container: "ENG",
+			Body: []string{"deploy deploy", "rollback rollback"}[i%2], Version: 1})
+	}
+	for part := range slices.Chunk(docs, 400) {
+		if err := x.Upsert(t.Context(), part); err != nil {
+			t.Fatalf("index the pages: %v", err)
+		}
+	}
+	got, err := x.Search(t.Context(), search.LexicalQuery{Text: "deploy rollback", Limit: 1})
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(got) != 1 || got[0].Key != "page:z" {
+		t.Fatalf("a search for both words answered %+v, want the page that holds both", got)
+	}
+}
+
 // THE SCOPE FILTER NARROWS RESULTS, NEVER THE WEIGHTS. A term's rarity is a
 // fact about the whole corpus; counting it per scope would make the same word
 // rare in a small container and common in a large one, so a hit's rank would
@@ -609,8 +641,200 @@ func TestAScopeNarrowsResultsWithoutChangingTheRanking(t *testing.T) {
 	}
 }
 
-// A SEARCH IS STABLE. Two runs of one query over unchanged data must return
-// the same order, or it looks broken long before anyone suspects the ranking.
+// A PAGE THAT MOVED IS FOUND WHERE IT IS, and no longer where it was: each of its
+// postings carries its container, so a move writes them all again.
+//
+// Mutation: leave a page's postings as they are where its text did not change.
+func TestAPageThatMovedIsFoundWhereItIs(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	page(t, db, "p.moved", "ENG", "Rollback", "undo the last deploy", 1)
+	indexAll(t, x)
+	in := func(container string) []string {
+		t.Helper()
+		return titles(find(t, x, search.LexicalQuery{Text: "deploy", Containers: []string{container}}))
+	}
+	if eng, ops := in("ENG"), in("OPS"); len(eng) != 1 || len(ops) != 0 {
+		t.Fatalf("a page in ENG is found in ENG as %v and in OPS as %v", eng, ops)
+	}
+	execReplicated(t, db, `UPDATE pages_heads SET container = 'OPS', version = 2 WHERE id = 'p.moved'`)
+	indexAll(t, x)
+	if eng, ops := in("ENG"), in("OPS"); len(eng) != 0 || len(ops) != 1 {
+		t.Errorf("a page moved to OPS is found in ENG as %v and in OPS as %v", eng, ops)
+	}
+}
+
+// A SEARCH ANSWERS WHAT WEIGHING EVERY POSTING WOULD: the same documents, in the
+// same order, at the same scores, whatever share of the documents its words are in
+// and whatever it is held to. Each is compared with a plain sum over every posting.
+//
+// Mutations, each red: count half of what the terms left can add; let go of the
+// documents behind the best without counting it; look a posting up in another
+// bucket.
+func TestASearchAnswersWhatWeighingEveryPostingWould(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	draw := rand.New(rand.NewPCG(7, 7))
+	var docs []search.Doc
+	for i := range 1_200 {
+		var body []string
+		for _, one := range []struct {
+			word  string
+			share float64
+		}{{"the", .96}, {"a", .9}, {"is", .75}, {"when", .5}, {"we", .4}, {"how", .25},
+			{"deploy", .1}, {"rollback", .06}, {"migration", .04}, {"filler", 1}} {
+			if draw.Float64() < one.share {
+				for range 1 + draw.IntN(4) {
+					body = append(body, one.word+[]string{"", "s"}[draw.IntN(2)])
+				}
+			}
+		}
+		docs = append(docs, search.Doc{Source: []string{"page", "task"}[draw.IntN(2)], ID: fmt.Sprintf("d%04d", i),
+			Container: []string{"ENG", "OPS"}[draw.IntN(2)], Body: strings.Join(body, " "), Version: 1})
+	}
+	for batch := range slices.Chunk(docs, 200) {
+		if err := x.Upsert(t.Context(), batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index := readIndex(t, db)
+
+	for _, text := range []string{"how is the rollback when we deploy a migration", "the migration", "is the a",
+		"when is a deploy", "rollback", "deploys and rollbacks", "nothing here holds this"} {
+		for _, limit := range []int{1, 10, 100} {
+			for _, shards := range []search.Assignment{search.Everything(), {From: 0, To: 21}, {From: 21, To: 64}} {
+				for _, q := range []search.LexicalQuery{{}, {Sources: []string{"page"}}, {Containers: []string{"OPS"}}} {
+					q.Text, q.Limit, q.Shards = text, limit, shards
+					got, err := x.Search(t.Context(), q)
+					if err != nil {
+						t.Fatalf("%+v: %v", q, err)
+					}
+					if want := index.weighAll(q); !slices.Equal(got, want) {
+						t.Errorf("%+v answers\n%v\nand weighing every posting answers\n%v", q, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// heldPosting is one row of kb_postings.
+type heldPosting struct {
+	textindex.Posting
+	shard     int
+	container string
+	forms     string
+}
+
+// heldIndex is the whole index as its tables hold it.
+type heldIndex struct {
+	corpus textindex.Corpus
+	lists  map[string][]heldPosting
+}
+
+func readIndex(t *testing.T, db *store.DB) heldIndex {
+	t.Helper()
+	index := heldIndex{lists: map[string][]heldPosting{}}
+	if err := db.SQL().QueryRowContext(t.Context(), `SELECT COUNT(*), AVG(length) FROM kb_docs`).
+		Scan(&index.corpus.Docs, &index.corpus.AvgLength); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.SQL().QueryContext(t.Context(),
+		`SELECT term, doc_id, freq, length, search_shard, container, forms FROM kb_postings`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var term string
+		var p heldPosting
+		if err := rows.Scan(&term, &p.DocID, &p.Freq, &p.Length, &p.shard, &p.container, &p.forms); err != nil {
+			t.Fatal(err)
+		}
+		index.lists[term] = append(index.lists[term], p)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return index
+}
+
+// weighAll is what a query answers when every posting in its scope is weighed: the
+// rarest term first, as [search.Indexer.Search] adds them, so a sum of the same
+// parts is the same number.
+func (h heldIndex) weighAll(q search.LexicalQuery) []search.Scored {
+	terms := textindex.QueryTerms(q.Text)
+	slices.SortStableFunc(terms, func(a, b textindex.QueryTerm) int {
+		return cmp.Compare(len(h.lists[a.Term]), len(h.lists[b.Term]))
+	})
+	scores := map[string]float64{}
+	for _, asked := range terms {
+		idf := textindex.IDF(h.corpus.Docs, len(h.lists[asked.Term]))
+		for _, p := range h.lists[asked.Term] {
+			source, _, _ := strings.Cut(p.DocID, ":")
+			if !q.Shards.Contains(p.shard) || q.Sources != nil && !slices.Contains(q.Sources, source) ||
+				q.Containers != nil && !slices.Contains(q.Containers, p.container) {
+				continue
+			}
+			p.Typed = asked.Typed(p.Freq, p.forms)
+			scores[p.DocID] += textindex.ProseProfile.Score(idf, p.Posting, h.corpus)
+		}
+	}
+	var out []search.Scored
+	for key, score := range scores {
+		out = append(out, search.Scored{Key: key, Score: score})
+	}
+	slices.SortFunc(out, func(a, b search.Scored) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Key, b.Key))
+	})
+	return out[:min(len(out), q.Limit)]
+}
+
+// A COMMON WORD'S LIST IS LEFT UNREAD ONCE IT CANNOT CHANGE THE ANSWER. A question
+// in plain words holds several that nearly every document holds, so reading each
+// whole costs the corpus many times over. A posting that does not read fails
+// whatever reads it, which is how the list is seen to be read.
+//
+// Mutation: read every list whole.
+func TestACommonWordsListIsLeftUnread(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	var docs []search.Doc
+	for i := range 400 {
+		body := "the queue and the workers"
+		if i%40 == 0 {
+			body = "the rollback"
+		}
+		docs = append(docs, search.Doc{Source: "page", ID: fmt.Sprintf("p%03d", i), Container: "ENG", Body: body, Version: 1})
+	}
+	if err := x.Upsert(t.Context(), docs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL().ExecContext(t.Context(),
+		`UPDATE kb_postings SET freq = 'unread' WHERE term = 'the' AND doc_id = 'page:p001'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := x.Search(t.Context(), search.LexicalQuery{Text: "the", Limit: 5}); err == nil {
+		t.Fatalf("a search of a list holding a posting that does not read answers %v, want an error", got)
+	}
+	got, err := x.Search(t.Context(), search.LexicalQuery{Text: "the rollback", Limit: 5})
+	if err != nil {
+		t.Fatalf("a search whose rare word settles it read the common word's list whole: %v", err)
+	}
+	if want := []string{"page:p000", "page:p040", "page:p080", "page:p120", "page:p160"}; !slices.Equal(keysOf(got), want) {
+		t.Errorf("the search answers %v, want %v", keysOf(got), want)
+	}
+}
+
+// A SEARCH IS STABLE, AND A TIE GOES TO THE LOWER KEY. Two runs of one query over
+// unchanged data must return the same order, or it looks broken long before anyone
+// suspects the ranking. The key decides rather than the order the pages were read
+// in, which another division of the buckets changes.
+//
+// Mutation: leave a tie in the order the pages were read.
 func TestTheSameQueryRanksTheSameWay(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -624,6 +848,10 @@ func TestTheSameQueryRanksTheSameWay(t *testing.T) {
 	first, err := x.Search(t.Context(), search.LexicalQuery{Text: "identical", Limit: 5})
 	if err != nil {
 		t.Fatal(err)
+	}
+	want := []string{"page:p.0", "page:p.1", "page:p.10", "page:p.11", "page:p.2"}
+	if got := keysOf(first); !slices.Equal(got, want) {
+		t.Errorf("of twelve pages as good as each other a search answers %v, want the lowest keys, %v", got, want)
 	}
 	for range 5 {
 		again, err := x.Search(t.Context(), search.LexicalQuery{Text: "identical", Limit: 5})
@@ -723,24 +951,25 @@ func TestAReadThatFailsPartWayThroughIsNotAShortAnswer(t *testing.T) {
 			"would hold for a corpus this test never wrote", len(healthy))
 	}
 
+	// AND IT NAMES THE READ THAT FAILED. One word has one count and a list of
+	// more than two buckets; two words have as many counts as the fault lets by.
 	fault.Arm()
-	broken, err := x.Search(t.Context(), search.LexicalQuery{
-		Text: "migration plan", Limit: 50,
-	})
-	if err == nil {
-		t.Fatalf("a result set that failed after 2 rows returned %d hits and no "+
-			"error — a partial answer here is indistinguishable from a company "+
-			"that has written less down, and a seat acts on it by writing a "+
-			"page that already exists", len(broken))
-	}
-	if len(broken) != 0 {
-		t.Errorf("a failed read returned %d hits beside its error", len(broken))
-	}
-	// AND IT NAMES THE READ THAT FAILED — the posting scan, the one result
-	// set of this query wide enough to fail during iteration.
-	if !strings.Contains(err.Error(), "read postings") {
-		t.Errorf("the failure is reported as %q — the posting scan is the read "+
-			"that failed", err)
+	for text, read := range map[string]string{
+		"migration": "read postings", "migration plan": "read how many documents hold each word",
+	} {
+		broken, err := x.Search(t.Context(), search.LexicalQuery{Text: text, Limit: 50})
+		if err == nil {
+			t.Fatalf("a result set that failed after 2 rows returned %d hits and no "+
+				"error — a partial answer here is indistinguishable from a company "+
+				"that has written less down, and a seat acts on it by writing a "+
+				"page that already exists", len(broken))
+		}
+		if len(broken) != 0 {
+			t.Errorf("a failed read returned %d hits beside its error", len(broken))
+		}
+		if !strings.Contains(err.Error(), read) {
+			t.Errorf("a search for %q reports %q, and the read that failed is %q", text, err, read)
+		}
 	}
 
 	// AND THE HYDRATION IS ITS OWN READ: the fan-out merges keys, and a
@@ -823,6 +1052,35 @@ func TestAWorkItemIsFoundByItsOwnWords(t *testing.T) {
 	}
 }
 
+// A SEARCH HELD TO ONE SOURCE ANSWERS NOTHING OF ANOTHER. A source is a range of
+// the keys in a word's list, so a bound out of place answers a search for pages
+// with work items.
+//
+// Mutation: begin a source's range before its first key, or end it past its last.
+func TestASearchHeldToASourceAnswersNothingOfAnother(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	page(t, db, "1", "ENG", "Rollback", "undo the last deploy", 1)
+	item(t, db, "1", "ENG", "Rollback", "undo the last deploy", 1)
+	indexAll(t, x)
+
+	for _, c := range []struct{ sources, want []string }{
+		{nil, []string{"page:1", "task:1"}},
+		{[]string{"page"}, []string{"page:1"}},
+		{[]string{"task"}, []string{"task:1"}},
+		{[]string{"page", "task"}, []string{"page:1", "task:1"}},
+	} {
+		got, err := x.Search(t.Context(), search.LexicalQuery{Text: "deploy", Sources: c.sources})
+		if err != nil {
+			t.Fatalf("a search held to %v: %v", c.sources, err)
+		}
+		if !slices.Equal(keysOf(got), c.want) {
+			t.Errorf("a search held to %v answers %v, want %v", c.sources, keysOf(got), c.want)
+		}
+	}
+}
+
 // THE GATE WAITS FOR EVERY CORPUS. A node whose pages have been walked and
 // whose items have not is one that would report itself ready and answer an
 // item search empty — which is the "nothing written down" lie the gate exists
@@ -896,71 +1154,60 @@ func TestAHitReadBackCarriesNoScore(t *testing.T) {
 	}
 }
 
-// EVERY POSTING SURVIVES THE CHUNK BOUNDARY.
+// EVERY POSTING CARRIES ITS OWN COUNT, AND ITS DOCUMENT'S BUCKET AND LENGTH.
 //
-// A document's inverted list goes out as multi-row INSERTs — one statement per
-// chunk rather than one per unique term, which is what the hottest per-row loop
-// in the tree became. That is precisely the shape that can bind one row's term
-// against another row's frequency and still look correct on a fixture small
-// enough to fit in a single statement, so this one is deliberately WIDER than a
-// chunk and checks every row rather than counting them.
+// A document's postings are written in one statement, from one list. That is a
+// shape that can give one term another's count and still look right on a few of
+// them, so this document has thousands, each counted by its place, and every row
+// is checked. What a posting repeats of its document is what a search weighs and
+// divides by, and nothing reads it beside the document again.
 //
-// The frequencies VARY BY POSITION for the same reason: a conversion that
-// shifted the rows against each other but kept the set of terms would pass a
-// membership check, and fail this one.
-func TestEveryPostingSurvivesTheChunkBoundary(t *testing.T) {
+// Mutations, each red: write a constant for the length; for the bucket; take
+// every count from the first entry.
+func TestEveryPostingCarriesItsCountAndItsDocument(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
 	x := search.NewIndexer(db, db.Replicated().Reader())
-
-	// THE SAME ARITHMETIC THE WRITER USES, read from the live estate rather
-	// than assumed: the limit is probed at open and differs per engine, so a
-	// hardcoded fixture size would stop crossing a boundary the day it moved.
-	perStatement := store.RowsPerInsert(db.Caps().MaxVariables, 3)
 	want := map[string]int{}
 	var body strings.Builder
-	for i := range perStatement + 7 {
+	total := 0
+	for i := range 12_000 {
 		term := fmt.Sprintf("term%05d", i)
 		freq := i%9 + 1
 		want[term] = freq
+		total += freq
 		for range freq {
 			body.WriteString(term)
 			body.WriteByte(' ')
 		}
 	}
-	if len(want) <= perStatement {
-		t.Fatalf("the fixture holds %d unique terms and one statement carries "+
-			"%d, so this test would never cross a chunk boundary",
-			len(want), perStatement)
-	}
-
-	// NO TITLE, so the indexer's triple-title repetition contributes no terms
-	// of its own and the expectation above is the whole of what it should
-	// write. Straight through Upsert rather than through a page fixture and a
-	// sweep: this is about what one document's postings ARE, not about how the
-	// walk finds it.
+	// NO TITLE, which the indexer writes three times over. Straight through
+	// Upsert rather than through a page and a sweep: this is about what one
+	// document's postings ARE, not about how the walk finds it.
 	if err := x.Upsert(t.Context(), []search.Doc{{
-		Source: "page", ID: "chunky", Container: "handbook",
+		Source: "page", ID: "wide", Container: "handbook",
 		Body: body.String(), Version: 1,
 	}}); err != nil {
 		t.Fatalf("index the document: %v", err)
 	}
-
-	// "page:chunky" is the index's own source-qualified key for that document.
 	rows, err := db.SQL().QueryContext(t.Context(),
-		`SELECT term, freq FROM kb_postings WHERE doc_id = ?`, "page:chunky")
+		`SELECT term, freq, search_shard, length, container FROM kb_postings WHERE doc_id = ?`, "page:wide")
 	if err != nil {
 		t.Fatalf("read the postings back: %v", err)
 	}
 	defer rows.Close()
 	got := map[string]int{}
 	for rows.Next() {
-		var term string
-		var freq int
-		if err := rows.Scan(&term, &freq); err != nil {
+		var term, container string
+		var freq, shard, length int
+		if err := rows.Scan(&term, &freq, &shard, &length, &container); err != nil {
 			t.Fatalf("scan a posting: %v", err)
 		}
 		got[term] = freq
+		if shard != search.ShardOf("page", "wide") || length != total || container != "handbook" {
+			t.Fatalf("the posting of %q says bucket %d, length %d and container %q, and its document's are "+
+				"%d, %d and %q", term, shard, length, container, search.ShardOf("page", "wide"), total, "handbook")
+		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("read the postings back: %v", err)
@@ -969,6 +1216,82 @@ func TestEveryPostingSurvivesTheChunkBoundary(t *testing.T) {
 		t.Fatalf("the index holds %d postings, want %d; first disagreement: %s",
 			len(got), len(want), firstDisagreement(got, want))
 	}
+}
+
+// THE INDEX'S STATISTICS ARE WHAT ITS DOCUMENTS ADD UP TO, after every write that
+// moves them: a page new to it, one edited, one gone from the estate, and a batch
+// that names one page twice. A search weighs a word by how many documents there are
+// and how many of them hold it, and divides by how long they are on average, so a
+// figure that drifts moves every score there is, and no answer looks wrong for it.
+//
+// Mutations, each red: leave in an edited page's old length, or its old words; leave
+// in a removed page; read what a page was before its batch began; keep a word that
+// no page holds any more.
+func TestTheKeptStatisticsAreWhatTheDocumentsAddUpTo(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	adds := func(after string, docs int) {
+		t.Helper()
+		var kept, counted [2]int
+		if err := db.SQL().QueryRowContext(t.Context(), `
+			SELECT c.docs, c.tokens, (SELECT COUNT(*) FROM kb_docs), (SELECT COALESCE(SUM(length), 0) FROM kb_docs)
+			  FROM kb_corpus c`).Scan(&kept[0], &kept[1], &counted[0], &counted[1]); err != nil {
+			t.Fatal(err)
+		}
+		if kept != counted || counted[0] != docs {
+			t.Errorf("after %s the index keeps %d documents of %d words and holds %d of %d, want %d documents",
+				after, kept[0], kept[1], counted[0], counted[1], docs)
+		}
+		holding := func(statement string) []string {
+			t.Helper()
+			rows, err := db.SQL().QueryContext(t.Context(), statement)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var out []string
+			for rows.Next() {
+				var one string
+				if err := rows.Scan(&one); err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, one)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		terms := holding(`SELECT term || ' ' || docs FROM kb_terms ORDER BY term`)
+		if want := holding(`SELECT term || ' ' || COUNT(*) FROM kb_postings GROUP BY term ORDER BY term`); !slices.Equal(terms, want) {
+			t.Errorf("after %s the index keeps the terms %v and holds %v", after, terms, want)
+		}
+	}
+	adds("nothing", 0)
+	page(t, db, "one", "ENG", "Rollback", "undo the last deploy", 1)
+	page(t, db, "two", "ENG", "Runbook", "check the queue and the workers", 1)
+	indexAll(t, x)
+	adds("two pages", 2)
+	page(t, db, "one", "ENG", "Rollback", "undo the last deploy, then tell the room what broke and why", 2)
+	indexAll(t, x)
+	adds("a longer edit", 2)
+	execReplicated(t, db, `DELETE FROM pages_heads WHERE id = ?`, "two")
+	indexAll(t, x)
+	adds("a page gone from the estate", 1)
+	if err := x.Upsert(t.Context(), []search.Doc{
+		{Source: "page", ID: "three", Container: "ENG", Body: "first text", Version: 1},
+		{Source: "page", ID: "three", Container: "ENG", Body: "the second text of one batch", Version: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	adds("one batch naming a page twice", 2)
+	for range 2 {
+		if err := x.Remove(t.Context(), "page", "three"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adds("a page removed twice", 1)
 }
 
 // firstDisagreement names one term the two maps differ on, in term order, so a

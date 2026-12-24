@@ -394,15 +394,21 @@ func (s runLogRead) TurnLog(ctx context.Context, run sandbox.PendingRun) (sandbo
 // turn, and answers what its hook was handed.
 func readByRun(t *testing.T, r *routerRig) string {
 	t.Helper()
-	ctx := t.Context()
-	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
+	return readBy(t, r, "run-1")
+}
+
+// readBy is [readByRun] for the run of turn.
+func readBy(t *testing.T, r *routerRig, turn string) string {
+	t.Helper()
+	ctx, job := t.Context(), mustRow(t, r.store, turn).LaunchID
+	box := boundInbox(t, r.runs, r.store, turn, job)
 	viewHolds(t, box, 1)
 	taken := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
-	settled, err := r.store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: r.job, Held: []string{takeOf(t, taken)}})
+	settled, err := r.store.SettleHook(ctx, turn, sandbox.HookSettle{Launch: job, Held: []string{takeOf(t, taken)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
+	r.runs.confirmed(ctx, mustRow(t, r.store, turn), settled)
 	return taken
 }
 
@@ -456,6 +462,25 @@ func parks(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, turn st
 	}
 	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
 		t.Fatalf("OnStarted: %v", err)
+	}
+}
+
+// A PERSON WHOSE MESSAGE IS A RUN'S IS TOLD THAT THE RUN TAKES IT IN: of the run's own
+// conversation, or of its work wherever they wrote, never that the seat is on other
+// work.
+//
+// Mutation: tell the second as one about none of the seat's runs is told, and this goes
+// red.
+func TestAPersonIsToldTheRunTheirMessageIsAboutTakesItIn(t *testing.T) {
+	t.Parallel()
+	r, _ := besideRig(t)
+	chartRigFor(t, r)
+	r.wroteIn(t, "run-1", "chat:C9")
+	subscribeBeside(t, r)
+	for conversation, want := range map[string]string{"chat:C1": asideLine, "chat:C9": asideRunLine} {
+		if told := toldOf(r, r.post(t, "ceo", conversation, "and mind the EU region", 7)); told != want {
+			t.Errorf("a message in %s was told %q, want %q", conversation, told, want)
+		}
 	}
 }
 

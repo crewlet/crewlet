@@ -298,7 +298,7 @@ func (r *piReading) commit() error {
 			s.addEvent(b, p, time.Time{}, claudeEvent{kind: eventResult, id: r.callID})
 		}
 	case "custom_message":
-		if r.customType == piNoteType {
+		if r.customType == piNoteType || r.customType == piHoldType {
 			r.noteInto(s)
 		}
 	case "compaction":
@@ -309,9 +309,10 @@ func (r *piReading) commit() error {
 	return b.commitThread(s, at)
 }
 
-// noteInto adds a note the extension handed over to s: each note, late call
-// and wake it carries where it opens with an engine heading, else one note;
-// past the bound the note alone (R1), or the join said where it was lost (R2).
+// noteInto adds a note the extension handed over, a person's or the engine's
+// own, to s: each note, late call and wake it carries where it opens with an
+// engine heading, else one note; past the bound the note alone (R1), or the
+// join said where it was lost (R2).
 func (r *piReading) noteInto(s *entryShape) {
 	j := &r.custom
 	switch text, held := j.text(); {

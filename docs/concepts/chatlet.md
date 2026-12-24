@@ -268,6 +268,11 @@ those rooms' own statistics, so how often a word is said in a room you cannot
 read never moves your ranking. An answer says how many rooms it searched, and one
 from an index still being built says so rather than reading as nothing said.
 
+**A common word is looked for in the newest 5,000 messages that say it**, out of
+the rooms that seat may read: a year of chat is millions of messages, and a common
+word is in hundreds of thousands of them. An older message is found by a rarer
+word it says.
+
 Every data node keeps the index beside its copy of the rooms. A node with no data
 keeps neither: a seat's `search_messages` there is answered by a data node, as is
 any search on a data node whose own copy is out of service. A query is at most

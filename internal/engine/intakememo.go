@@ -9,7 +9,8 @@ import (
 // maxIntakeAsks is the most decisions one seat is asked for between two changes
 // of the runs it is working on: sixteen different pieces of work it put off in
 // one stretch say what the seventeenth would be told, so the rest wait unasked
-// until one of the runs stops working, and a meet's call is declined.
+// until one of the runs stops working, or start where they wait no longer, and a
+// meet's call is declined.
 const maxIntakeAsks = 16
 
 // intakeMemo is what each seat weighed on this node (intake.go), so that no
@@ -57,8 +58,10 @@ type intakeStep int
 const (
 	// intakeAsk: the seat is asked.
 	intakeAsk intakeStep = iota
+	// intakeStarted: a message of it was let start before, so it starts.
+	intakeStarted
 	// intakeDue: every run a message of it first waited on has stopped working,
-	// or one was let start before, so it starts.
+	// so it waits no longer: it starts, or a run it is part of the work of has it.
 	intakeDue
 	// intakeUnchanged: the seat put it off beside these very runs, or an earlier
 	// message of its partition waits, so it goes on waiting.
@@ -72,13 +75,13 @@ const (
 )
 
 // next is the step of handle's delivery of the messages ids, of partition,
-// while working, sorted, is what the seat works on. Every step but [intakeDue]
+// while working, sorted, is what the seat works on. Every step but [intakeStarted]
 // records what it weighed, and [intakeAsk] counts one decision asked.
 func (m *intakeMemo) next(handle string, ids []string, partition string, working []string) intakeStep {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.besideLocked(handle, working)
-	known, unchanged, place := 0, 0, s.kept
+	known, unchanged, place, due := 0, 0, s.kept, false
 	for _, id := range ids {
 		w, waits := s.waits[id]
 		if !waits {
@@ -86,9 +89,10 @@ func (m *intakeMemo) next(handle string, ids []string, partition string, working
 		}
 		w.taker = "" // Here to be weighed, it is no run's.
 		s.waits[id] = w
-		if w.started || !slices.ContainsFunc(w.first, func(run string) bool { return slices.Contains(working, run) }) {
-			return intakeDue
+		if w.started {
+			return intakeStarted
 		}
+		due = due || !slices.ContainsFunc(w.first, func(run string) bool { return slices.Contains(working, run) })
 		known++
 		place = min(place, w.place)
 		if slices.Equal(w.last, working) {
@@ -97,6 +101,9 @@ func (m *intakeMemo) next(handle string, ids []string, partition string, working
 	}
 	behind := s.waitsBefore(partition, place, ids)
 	switch {
+	case due:
+		s.keep(ids, partition, working, nil)
+		return intakeDue
 	case behind && known < len(ids):
 		s.keep(ids, partition, working, nil)
 		return intakeRegroup
@@ -111,8 +118,9 @@ func (m *intakeMemo) next(handle string, ids []string, partition string, working
 	return intakeAsk
 }
 
-// asks counts one decision handle's seat is asked for of a meet's call beside
-// working, sorted; false where it was asked [maxIntakeAsks] beside them already.
+// asks counts one decision handle's seat is asked for beside working, sorted, of a
+// meet's call or of work that waits no longer; false where it was asked
+// [maxIntakeAsks] beside them already.
 func (m *intakeMemo) asks(handle string, working []string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
