@@ -1001,7 +1001,7 @@ func (m *mender) outcome(a *aside, state groupState, own map[string]streamCopy, 
 		return outcomeWhole
 	case short && a.onOldLog(w.storeDir):
 		log.Warn("stream_copy_refilled_short", "dir", a.dir,
-			"detail", "this member was restarted while its copy was let go, and the new one was made on the old one's log, so it is short like that one, whose blocks stay. It is tried again")
+			"detail", "the copy this member made anew was made on the old one's raft log, so it is short like that one, whose blocks stay. It is tried again")
 		return outcomeCut
 	case short:
 		log.Warn("stream_copy_refilled_short", "dir", a.dir,

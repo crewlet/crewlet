@@ -72,8 +72,8 @@ const (
 	// outcomeShort is one that came out short like the old one.
 	outcomeShort outcome = "short"
 	// outcomeCut is one that came out short because it was made on the old one's raft
-	// log, after a crash while that one was let go. It says nothing of the volume, so it
-	// doesn't count as a try.
+	// log, after a crash while that one was let go, or since the log couldn't be moved
+	// ([aside.takeLog]). It says nothing of the volume's files, so it doesn't count as a try.
 	outcomeCut outcome = "cut"
 )
 
@@ -94,6 +94,9 @@ type aside struct {
 	Members roster  `json:"members"`
 	Held    *counts `json:"held,omitempty"`
 	Outcome outcome `json:"outcome"`
+	// Emptying is whether a start set it aside, whose raft log has to follow the blocks
+	// ([finishHalves]).
+	Emptying bool `json:"emptying,omitempty"`
 	// Whole is since when the looks found the stream's group whole, Seen the last
 	// one that did.
 	Whole time.Time `json:"whole"`
@@ -190,6 +193,14 @@ func (a *aside) onOldLog(storeDir string) bool {
 	return err == nil && marked
 }
 
+// mark marks dir, one of the server's, as the one whose content a has.
+func (a *aside) mark(dir string) error {
+	if err := hostbox.ReplaceFile(filepath.Join(dir, markFile), strings.NewReader(filepath.Base(a.dir))); err != nil {
+		return err
+	}
+	return hostbox.SyncDir(dir)
+}
+
 // marks is whether dir, one of the server's, is still the one marked when these blocks
 // were set aside. Only a mark that isn't there says no: one that can't be read may be.
 func (a *aside) marks(dir string) (bool, error) {
@@ -242,7 +253,7 @@ func setAside(storeDir string, k known, now time.Time) (*aside, error) {
 		// for the blocks of a copy that is gone.
 		for _, dir := range []string{groupDir(storeDir, k.Group), filepath.Dir(from)} {
 			if err == nil {
-				err = errors.Join(hostbox.ReplaceFile(filepath.Join(dir, markFile), strings.NewReader(filepath.Base(a.dir))), hostbox.SyncDir(dir))
+				err = a.mark(dir)
 			}
 		}
 	}

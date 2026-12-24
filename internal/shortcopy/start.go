@@ -59,7 +59,7 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) {
 				"detail", "what this member knew of its short copies can't be read or cleaned up; they are found again within a minute of its start")
 		}
 	}
-	unread(undoHalves(storeDir))
+	unread(finishHalves(storeDir))
 	kept, err := setAsideIn(storeDir, func(string) bool { return true }, time.Now())
 	unread(err)
 	short, err := readKnown(storeDir)
@@ -183,17 +183,18 @@ func (k known) empty(storeDir string, olds []*aside, needs int64, now time.Time)
 	return a, ""
 }
 
-// moveIn moves the raft log and the blocks of a copy whose server doesn't run into a's
-// directory, which has its note first. The blocks go last: a copy is emptied once they
-// have, and [undoHalves] puts the log back where they haven't. EITHER HALF ALONE DOES HARM: on
-// a log without its blocks the new copy comes out as short, and blocks without their log can
-// take the lead by their last sequence, and lack what they lacked.
+// moveIn moves the blocks and then the raft log of a copy whose server doesn't run into a's
+// directory, which has its note first. THE BLOCKS GO FIRST, and a copy is emptied once they
+// have: left without their log they would stay as short as they were, for good, while on a log
+// without its blocks the server fills the copy before it lets it be elected (the package doc
+// has the measurement). So where the log stays, a start may go on. [finishHalves] takes it
+// after the blocks where a start was cut off in between.
 func (a *aside) moveIn(storeDir string) error {
 	stream, group := streamDir(storeDir, a.Stream), groupDir(storeDir, a.Group)
 	blocks := filepath.Join(stream, blocksDir)
 	sizes, err := blockSizes(blocks)
 	if errors.Is(err, fs.ErrNotExist) {
-		err = os.MkdirAll(blocks, 0o700) // Lost as a whole, and the log is as harmful.
+		err = os.MkdirAll(blocks, 0o700) // Lost as a whole, and the log is of no more use.
 	}
 	if err != nil {
 		return err
@@ -201,6 +202,7 @@ func (a *aside) moveIn(storeDir string) error {
 	for _, size := range sizes {
 		a.Bytes += size
 	}
+	a.Emptying = true
 	// Under its own name only with the note in it: nobody could tell whose one without is.
 	part := *a
 	part.dir += unfinished
@@ -223,43 +225,54 @@ func (a *aside) moveIn(storeDir string) error {
 	}
 	sync(filepath.Dir(a.dir), filepath.Join(storeDir, AsideDir), storeDir)
 	if err == nil {
-		if err = os.Rename(group, filepath.Join(a.dir, logDir)); errors.Is(err, fs.ErrNotExist) {
-			err = nil
+		if err = a.mark(group); errors.Is(err, fs.ErrNotExist) {
+			err = nil // It has no log.
 		}
 	}
-	sync(filepath.Dir(group), a.dir)
 	if err == nil {
 		err = os.Rename(blocks, filepath.Join(a.dir, blocksDir))
 	}
 	if err != nil {
-		return errors.Join(err, a.undo(storeDir))
+		return errors.Join(err, a.discard(storeDir)) // Nothing has moved.
 	}
+	// The log only once the blocks are sure to have gone, through a power cut too.
 	sync(stream, a.dir)
-	if err != nil {
-		logging.Get("shortcopy").Warn("stream_blocks_unread", "stream", a.Stream, "error", err,
-			"detail", "the copy was emptied, and a power cut could undo that")
-	}
+	a.takeLog(storeDir, err)
 	return nil
 }
 
-// undo gives a copy whose blocks never went its raft log back.
-func (a *aside) undo(storeDir string) error {
-	log, group := filepath.Join(a.dir, logDir), groupDir(storeDir, a.Group)
-	err := os.Rename(log, group)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrExist) {
-		err = nil // It never went, or a server that knows nothing of this ran since.
+// takeLog takes the raft log of an emptied copy after its blocks, unless their move failed with
+// err. One that stays, stays for good, since the server goes on with it: the copy is filled on
+// it, as short as the old one if that one's last snapshot was, and is then made anew
+// ([outcomeCut]).
+func (a *aside) takeLog(storeDir string, err error) {
+	if err == nil {
+		err = a.moveLog(storeDir)
 	}
 	if err == nil {
-		err = hostbox.SyncDir(filepath.Dir(group))
+		return
 	}
-	if err != nil {
-		return fmt.Errorf("shortcopy: put the raft log of stream %s back: %w", a.Stream, err)
-	}
-	return a.remove()
+	a.Emptying = false
+	logging.Get("shortcopy").Warn("stream_log_left", "stream", a.Stream, "dir", a.dir, "error", errors.Join(err, a.note()),
+		"detail", "the blocks of this member's short copy were set aside and its raft log couldn't be, so the copy is filled on that log, and may come out short once more")
 }
 
-// undoHalves undoes what a start that was cut off in [aside.moveIn] left.
-func undoHalves(storeDir string) error {
+// moveLog moves the raft log beside the blocks set aside.
+func (a *aside) moveLog(storeDir string) error {
+	group := groupDir(storeDir, a.Group)
+	if err := os.Rename(group, filepath.Join(a.dir, logDir)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return errors.Join(hostbox.SyncDir(filepath.Dir(group)), hostbox.SyncDir(a.dir))
+}
+
+// finishHalves finishes what a start that was cut off in [aside.moveIn] left: nothing of a copy
+// whose blocks never went, and the raft log after those that did. NOT WHERE A SERVER HAS RUN ON
+// THAT LOG SINCE, which has blocks again: the log says what it acknowledged.
+func finishHalves(storeDir string) error {
 	notes, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*", noteFile))
 	if err != nil {
 		return err
@@ -267,20 +280,31 @@ func undoHalves(storeDir string) error {
 	var errs []error
 	for _, note := range notes {
 		a := &aside{dir: filepath.Dir(note)}
-		_, err := os.Stat(filepath.Join(a.dir, blocksDir))
-		if !errors.Is(err, fs.ErrNotExist) || strings.HasSuffix(a.dir, unfinished) {
-			continue
+		if strings.HasSuffix(a.dir, unfinished) {
+			continue // [setAsideIn] removes it.
 		}
 		body, err := os.ReadFile(note) //nolint:gosec // the node's own store directory
 		if err == nil {
 			err = json.Unmarshal(body, a)
 		}
-		if err == nil && a.Stream == filepath.Base(filepath.Dir(a.dir)) {
-			err = a.undo(storeDir)
+		if err != nil || !a.Emptying || a.Stream != filepath.Base(filepath.Dir(a.dir)) {
+			errs = append(errs, err)
+			continue
 		}
-		errs = append(errs, err)
+		switch {
+		case gone(filepath.Join(a.dir, blocksDir)):
+			errs = append(errs, a.discard(storeDir))
+		case a.onOldLog(storeDir) && gone(filepath.Join(streamDir(storeDir, a.Stream), blocksDir)):
+			a.takeLog(storeDir, nil)
+		}
 	}
 	return errors.Join(errs...)
+}
+
+// gone is whether path is known not to be there.
+func gone(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // letLogGo moves the raft log of a copy that the group let go, and that this member was
@@ -293,8 +317,7 @@ func letLogGo(storeDir string, self peerID, olds []*aside, leader streamCopy) er
 		if !a.used || !a.onOldLog(storeDir) || !leader.countsOut(a.Group, self) {
 			continue
 		}
-		group := groupDir(storeDir, a.Group)
-		return errors.Join(os.Rename(group, filepath.Join(a.dir, logDir)), hostbox.SyncDir(filepath.Dir(group)), hostbox.SyncDir(a.dir))
+		return a.moveLog(storeDir)
 	}
 	return nil
 }

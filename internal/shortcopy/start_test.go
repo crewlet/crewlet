@@ -275,38 +275,113 @@ func TestALossDuringTheFillIsSaidFirst(t *testing.T) {
 	}
 }
 
-// A START CUT OFF WHILE IT EMPTIED A COPY LEAVES NEITHER HALF: blocks without their log are
-// given it back, and one whose blocks went is empty. A log left without its blocks would make
-// the new copy as short as the old one.
-func TestAStartCutOffWhileEmptyingLeavesNoHalf(t *testing.T) {
+// A START CUT OFF WHILE IT EMPTIED A COPY IS FINISHED BY THE NEXT ONE: a copy whose blocks
+// never went is as it was, and the log follows those that did, or the new copy would be made on
+// it as short as the old one. A log that a server has run on since says what that one
+// acknowledged, and stays.
+func TestAStartCutOffWhileEmptyingIsFinished(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		log, blocks bool // moved before the cut
-	}{"after the note": {}, "after the log": {log: true}, "after the blocks": {log: true, blocks: true}} {
+		marked, blocks, log, ran bool // done before the cut, and since
+		emptied                  bool
+	}{
+		"after the note":     {},
+		"after the mark":     {marked: true},
+		"after the blocks":   {marked: true, blocks: true, emptied: true},
+		"after the log":      {marked: true, blocks: true, log: true, emptied: true},
+		"a server ran since": {marked: true, blocks: true, ran: true},
+	} {
 		storeDir, msgs, log := stoppedCopyOf(t)
+		group := filepath.Dir(log)
 		a := known{Stream: "S", Group: "S-1"}.aside(storeDir, noon)
+		a.Emptying = true
 		err := errOf(os.MkdirAll(a.dir, 0o700), a.note())
-		if c.log {
-			err = errOf(err, os.Rename(filepath.Dir(log), filepath.Join(a.dir, logDir)))
+		if c.marked {
+			err = errOf(err, a.mark(group))
 		}
 		if c.blocks {
 			err = errOf(err, os.Rename(msgs, filepath.Join(a.dir, blocksDir)))
 		}
+		if c.log {
+			err = errOf(err, os.Rename(group, filepath.Join(a.dir, logDir)))
+		}
+		if c.ran {
+			err = errOf(err, os.MkdirAll(msgs, 0o700))
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := undoHalves(storeDir); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-		if there(msgs) != there(log) || there(msgs) == c.blocks || there(a.dir) != c.blocks {
-			t.Errorf("%s: the server finds blocks: %t, log: %t; set aside: %t", name, there(msgs), there(log), there(a.dir))
+		for range 2 { // Which is all: a start after that one finds nothing to do.
+			if err := finishHalves(storeDir); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			if there(msgs) == c.emptied || there(log) == c.emptied || there(a.dir) != c.blocks || there(filepath.Join(a.dir, logDir)) != c.emptied {
+				t.Errorf("%s: the server finds blocks: %t, log: %t; set aside: %t, with the log: %t", name, there(msgs), there(log),
+					there(a.dir), there(filepath.Join(a.dir, logDir)))
+			}
+			if !c.blocks && there(filepath.Join(group, markFile)) {
+				t.Errorf("%s: the log of a copy that is as it was is still marked", name)
+			}
 		}
 	}
-	// A server that knew nothing of this has run since, on a log of its own.
-	storeDir, _, log := stoppedCopyOf(t)
-	a := known{Stream: "S", Group: "S-1"}.aside(storeDir, noon)
-	if err := errOf(os.MkdirAll(filepath.Join(a.dir, logDir), 0o700), a.note(), undoHalves(storeDir)); err != nil || there(a.dir) || !there(log) {
-		t.Errorf("a log made since: %v; the old one still there: %t, the new one: %t", err, there(a.dir), there(log))
+}
+
+// A refill set aside while the server ran has its blocks a second name each and marks the log
+// too: a start never takes that log for one it was to move.
+func TestTheLogOfARefillIsNotTakenForAHalf(t *testing.T) {
+	t.Parallel()
+	storeDir, msgs, log := stoppedCopyOf(t)
+	if _, err := setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon); err != nil {
+		t.Fatal(err)
+	}
+	if err := errOf(os.RemoveAll(msgs), finishHalves(storeDir)); err != nil || !there(log) {
+		t.Errorf("the copy's log is there: %t (%v), and only the group's leader may let it go", there(log), err)
+	}
+}
+
+// asideWithin has what storeDir sets aside land in dir, which can't be moved below itself then.
+func asideWithin(t *testing.T, storeDir, dir string) {
+	t.Helper()
+	within := filepath.Join(dir, "within")
+	if err := errOf(os.MkdirAll(within, 0o700), os.Symlink(within, filepath.Join(storeDir, AsideDir))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WHERE THE BLOCKS CAN'T GO NOTHING HAS, and the member starts with the copy as it was.
+func TestACopyWhoseBlocksCannotGoStaysAsItWas(t *testing.T) {
+	t.Parallel()
+	storeDir, msgs, log := stoppedCopyOf(t)
+	asideWithin(t, storeDir, msgs)
+	left := fill(storeDir, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, nil,
+		map[string]found{"S": {may: true, leader: leader(held("b", 266, 1, 266))}}, noon)
+	aside, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*"))
+	if !strings.HasPrefix(left["S"].Why, "its blocks couldn't be set aside: ") || !there(filepath.Join(msgs, "1.blk")) || !there(log) ||
+		there(filepath.Join(filepath.Dir(log), markFile)) || len(aside) > 0 || err != nil {
+		t.Errorf("left short: %+v; blocks there: %t, log: %t, marked: %t; set aside %q (%v)", left, there(filepath.Join(msgs, "1.blk")), there(log),
+			there(filepath.Join(filepath.Dir(log), markFile)), aside, err)
+	}
+}
+
+// WHERE THE LOG CAN'T FOLLOW THE BLOCKS THE MEMBER GOES ON WITH IT: its server fills the copy on
+// it. The log is the new copy's from then on, so no later start takes it, and a copy that comes
+// out short on it doesn't count as a try.
+func TestALogThatCannotFollowItsBlocksStaysForGood(t *testing.T) {
+	t.Parallel()
+	storeDir, msgs, log := stoppedCopyOf(t)
+	asideWithin(t, storeDir, filepath.Dir(log))
+	left := fill(storeDir, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, nil,
+		map[string]found{"S": {may: true, leader: leader(held("b", 266, 1, 266))}}, noon)
+	kept, err := setAsideIn(storeDir, never, noon)
+	if len(left) > 0 || err != nil || len(kept) != 1 || there(msgs) || !there(log) || !there(filepath.Join(kept[0].dir, blocksDir, "1.blk")) {
+		t.Fatalf("left short: %+v; set aside: %+v (%v); blocks there: %t, log: %t", left, kept, err, there(msgs), there(log))
+	}
+	if !kept[0].onOldLog(storeDir) {
+		t.Error("a copy that comes out short would count as a try, though it was made on the old one's log")
+	}
+	// Its server ran, and the blocks of the new copy are lost as a whole.
+	if err := finishHalves(storeDir); err != nil || !there(log) || kept[0].Emptying {
+		t.Errorf("the next start (%v) leaves the new copy its log: %t; still to be moved: %t", err, there(log), kept[0].Emptying)
 	}
 }
 
@@ -382,9 +457,9 @@ func TestTheSmallestCopyIsEmptiedFirst(t *testing.T) {
 	}
 }
 
-// The log goes before the blocks: where it can't, the copy stays as it was. A log left
-// behind by its blocks would make the new copy as short as the old one.
-func TestACopyWhoseLogCannotGoKeepsItsBlocks(t *testing.T) {
+// Blocks go only once their log says where to: a start cut off after that couldn't tell the
+// next one that the log has yet to follow.
+func TestACopyWhoseLogCannotBeMarkedKeepsItsBlocks(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs, log := stoppedCopyOf(t)
 	groups := filepath.Dir(filepath.Dir(log))
