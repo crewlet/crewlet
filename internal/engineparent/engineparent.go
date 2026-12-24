@@ -64,7 +64,7 @@
 // # When the engine fails
 //
 // One that couldn't start, or lost what it can't run without, has taken down what it had
-// brought up. Nothing keeps the parent from starting another, and it goes on until one
+// brought up (ADR-3451). Nothing keeps the parent from starting another, and it goes on until one
 // runs or it is told to stop: after 10 seconds, then twice as long each time up to 5
 // minutes ([firstWait]). A broker that was away, or a file somebody was still editing, is
 // often back by then.

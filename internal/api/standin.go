@@ -35,7 +35,7 @@ type failedEngine struct {
 }
 
 // NewStandIn is the boot surface of a node whose engine can't run, until the next is
-// started: engine is the last that failed.
+// started (ADR-3451): engine is the last that failed.
 func NewStandIn(bootstrap *config.Bootstrap, nodeID string, engine engineparent.Waiting) (*Boot, error) {
 	b, err := NewBoot(bootstrap, nodeID)
 	if err != nil {
