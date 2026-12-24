@@ -702,6 +702,46 @@ var fireCases = []fleetCase{{
 		}
 	},
 }, {
+	// The seat was paused when the claim was made and its answer lost, and is not
+	// any more when its maker asks again: whoever takes it over has to send the fire,
+	// not record the skip. Nobody else's claim is written over, nor a finished one.
+	name: "an open claim says what its maker asked for last",
+	fn: func(h *fleetHarness) {
+		nodes := h.nodes(2)
+		minute, id := "unit|platform|standup|20260314T0900", uuid.New()
+		skip := coord.OpenFire{Outcome: "skipped_paused"}
+		fire := coord.OpenFire{Outcome: "fired", TraceID: "0af7651916cd43dd8448eb211c80319c", SpanID: "b7ad6b7169203331"}
+		ask := func(id uuid.UUID, open *coord.OpenFire, want bool) {
+			h.t.Helper()
+			won, err := nodes[0].ClaimFire(h.ctx, minute, coord.FireClaim{Runner: "eng", ID: id, At: h.now(), Open: open})
+			if err != nil || won != want {
+				h.t.Fatalf("ClaimFire = %v, %v; want %v", won, err, want)
+			}
+		}
+		says := func(want *coord.OpenFire) {
+			h.t.Helper()
+			held, err := nodes[1].FireMinuteClaims(h.ctx, minute)
+			if err != nil || len(held) != 1 || held[0].ID != id {
+				h.t.Fatalf("the minute holds %+v, %v; want the one claim %s", held, err, id)
+			}
+			if got := held[0].Open; (got == nil) != (want == nil) || got != nil && *got != *want {
+				h.t.Errorf("the claim is open for %+v, want %+v", got, want)
+			}
+		}
+		ask(id, &skip, true)
+		ask(id, &fire, true)
+		says(&fire)
+		ask(uuid.New(), &skip, false)
+		says(&fire)
+		ask(id, nil, true)
+		says(&fire)
+		if err := nodes[1].FinishFire(h.ctx, minute, "eng", id); err != nil {
+			h.t.Fatalf("FinishFire: %v", err)
+		}
+		ask(id, &skip, false)
+		says(nil)
+	},
+}, {
 	// Each minute's read is its own. The neighbours vary one part of the
 	// minute at a time, and one of them EXTENDS the minute's text, which is
 	// the shape a prefix match on a joined key gets wrong.

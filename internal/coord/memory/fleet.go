@@ -1116,7 +1116,12 @@ func (f *Fleet) ClaimFire(_ context.Context, minute string, claim coord.FireClai
 	defer f.mu.Unlock()
 	runners := f.fires[minute]
 	if holder, taken := runners[claim.Runner]; taken {
-		return holder.HeldBy(claim), nil
+		ours := holder.HeldBy(claim)
+		if ours && claim.Open != nil {
+			holder.Open = claim.Open
+			runners[claim.Runner] = holder
+		}
+		return ours, nil
 	}
 	if runners == nil {
 		runners = map[string]coord.FireClaim{}

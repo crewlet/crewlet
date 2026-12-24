@@ -2300,12 +2300,24 @@ func (f *FleetStore) ClaimFire(ctx context.Context, minute string, claim coord.F
 	if err := json.Unmarshal(held.Value(), &holder); err != nil {
 		return false, nil //nolint:nilerr // the fire is held, and not by this claim
 	}
-	return coord.FireClaim{ID: holder.Claim, Open: holder.Open}.HeldBy(claim), nil
+	if !(coord.FireClaim{ID: holder.Claim, Open: holder.Open}).HeldBy(claim) {
+		return false, nil
+	}
+	if claim.Open == nil || *holder.Open == *claim.Open {
+		return true, nil
+	}
+	// AT THE REVISION READ, and a lost race is unknown: a node that took the claim
+	// over has finished it, or is about to.
+	if _, err := f.fires.Update(ctx, key, raw, held.Revision()); err != nil {
+		return false, writeUnknown("say what the claim of a fire is for", err)
+	}
+	return true, nil
 }
 
 // FinishFire takes Open off the runner's claim, at the revision it was read at.
 //
-// A LOST RACE IS A FINISHED FIRE: nothing but finishing it writes over a claim.
+// A LOST RACE IS UNKNOWN: another node finished it, or its maker said what else it
+// is for ([FleetStore.ClaimFire]), which leaves it open. Asked again, either is read.
 func (f *FleetStore) FinishFire(ctx context.Context, minute, runner string, claim uuid.UUID) error {
 	if minute == "" || claim == uuid.Nil {
 		return errors.New("coord/kv: finishing a fire needs its minute and its claim's id")
@@ -2327,7 +2339,7 @@ func (f *FleetStore) FinishFire(ctx context.Context, minute, runner string, clai
 	if err != nil {
 		return fmt.Errorf("coord/kv: encode the finished fire: %w", err)
 	}
-	if _, err := f.fires.Update(ctx, key, raw, held.Revision()); err != nil && !lostUpdateRace(err) {
+	if _, err := f.fires.Update(ctx, key, raw, held.Revision()); err != nil {
 		return writeUnknown("finish the fire", err)
 	}
 	return nil

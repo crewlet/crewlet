@@ -917,7 +917,9 @@ type Fires interface {
 	// runner) and reports whether THIS CLAIM holds it: the record names its id,
 	// written by this call or by one that went unanswered. A caller asks again under
 	// one id only while it gets an error. An open claim found finished is refused:
-	// another node took it over and dealt with its fire ([FireClaim.HeldBy]).
+	// another node took it over and dealt with its fire ([FireClaim.HeldBy]). One
+	// found open for something else is written over, or the next holder would do what
+	// its maker no longer does.
 	//
 	// FAILS CLOSED, the opposite of [Ledger], which asks "has this work been done"
 	// and is safe with "do it again". This asks "may I do it", so an error yields
