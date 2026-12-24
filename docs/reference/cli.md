@@ -2145,7 +2145,7 @@ older than its 24h replay window`).
 Its own verb because the repository is per
 node: *which of my machines can donate, and how old is what they hold*. A node with no artefact still gets a row carrying the reason:
 `sole_node`, `lagging`, `unhydrated`, `deferred`, `insufficient_space`,
-`ahead_of_log`, `log_diverged` or `failed`. A
+`ahead_of_log`, `log_diverged`, `generation_passed`, `recreated` or `failed`. A
 node holding a current artefact carries no reason (`recent` is the
 skip a healthy node takes, never published).
 
