@@ -35,11 +35,16 @@ concurrency:
 # request's entry is visible to no other ref and would only evict main's.
 #
 # THE BUDGET is the repository's 10 GB, past which GitHub evicts the least
-# recently used entries, whatever they are. So an entry is kept only where it
-# shortens the run's longest wait, a second job shares it, or every run would
-# otherwise repeat the same compile (the lint's test variants), each build cache
-# is pruned to what its job used (THE EPOCH, below), and `caches` deletes every
-# entry a newer one of its kind supersedes, so main holds one set.
+# recently used entries, whatever they are: two overlapping runs on main once
+# evicted the pinned gits and Chromium, which every shard then built or fetched
+# again. So:
+# - an entry is kept only where it shortens the run's longest wait, a second job
+#   shares it, or every run would otherwise repeat the same compile;
+# - a build cache is pruned to what its job used (THE EPOCH, below), and not
+#   saved when another push follows at once (`superseded`), so pushes in a row
+#   save one set and not one each;
+# - each entry a newer one of its kind supersedes is deleted after each large
+#   save, and again at the end (`caches`), so main holds one set.
 #
 # A cache cannot pass a test that should fail: a build entry is keyed by an
 # action ID over its inputs, flags and toolchain, so a stale one only misses,
@@ -107,26 +112,16 @@ jobs:
         with:
           path: ${{ env.GOMODCACHE }}
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      # Keyed by job and leg, whose builds share little. A miss restores main's
-      # newest entry for the leg, else for the job.
-      - &gobuild-restore
-        name: restore this job's build cache
+      # The lint's entry, which its run on main saves with this build and vet in
+      # it. That adds 8 MB, where an entry of this job's own held the same
+      # packages a second time in 1.1 GB.
+      - name: restore the lint's build cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOCACHE }}
-          key: gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.sha }}
+          key: gobuild-${{ runner.os }}-lint-0-${{ github.sha }}
           restore-keys: |
-            gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-
-            gobuild-${{ runner.os }}-${{ github.job }}-
-      # Dated before the job (THE EPOCH) only where the prune and the save run:
-      # on a push to main.
-      - &gobuild-age
-        name: date the restored build cache before this job
-        if: ${{ env.GOCACHE != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        run: |
-          [ -d "$GOCACHE" ] || exit 0
-          TZ=UTC0 find "$GOCACHE" -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
-            -exec touch -h -t "$GOCACHE_AGED" {} +
+            gobuild-${{ runner.os }}-lint-0-
       # Every module the build and the tests need, so the module cache saved
       # below serves the test jobs too.
       - run: go mod download
@@ -214,31 +209,6 @@ jobs:
       # network.
       - name: the scheduled checks' issue script's own suite
         run: node --test scripts/keep-issue_test.mjs
-      # Keeps only what this job created or used, by THE EPOCH: without it every
-      # save carries forward all it restored, and the go command trims only
-      # entries five days unused, so each cache would grow to five days of
-      # builds.
-      #
-      # Whole entries (`<id>-a`, `<id>-d`) at depth two, as the go command's own
-      # trim removes them: a cached executable is a `-d` directory, and using it
-      # re-stamps the directory, not the file inside.
-      #
-      # Saved only from a job that succeeded: one that failed early used little,
-      # and its pruned, near-empty entry would become main's newest.
-      - &gobuild-prune
-        name: keep only what this job used of the build cache
-        if: ${{ success() && env.GOCACHE != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        run: |
-          find "$GOCACHE" -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
-            ! -newer "$RUNNER_TEMP/gocache-epoch" -exec rm -rf {} +
-          du -sh "$GOCACHE"
-      - &gobuild-save
-        name: save this job's build cache
-        if: ${{ success() && env.GOCACHE != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.GOCACHE }}
-          key: gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.sha }}
 
   # THE DCO GATE, the one job whose subject is git history rather than the tree:
   # a missing trailer is repaired by rewriting the commit, which costs least
@@ -624,8 +594,26 @@ jobs:
       - *setup-go
       - *go-caches
       - *gomod-restore
-      - *gobuild-restore
-      - *gobuild-age
+      # Keyed by job and leg, whose builds share little. A miss restores main's
+      # newest entry for the leg, else for the job.
+      - &gobuild-restore
+        name: restore this job's build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.sha }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-
+            gobuild-${{ runner.os }}-${{ github.job }}-
+      # Dated before the job (THE EPOCH) only where the prune and the save run:
+      # on a push to main.
+      - &gobuild-age
+        name: date the restored build cache before this job
+        if: ${{ env.GOCACHE != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          [ -d "$GOCACHE" ] || exit 0
+          TZ=UTC0 find "$GOCACHE" -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
+            -exec touch -h -t "$GOCACHE_AGED" {} +
       # The newest of main's last 20 runs that published one: a run still going,
       # or cancelled before `measure`, has none. The file lives in the runner's
       # temp directory, never the checkout, which the suite's own gates read as
@@ -704,8 +692,50 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
-      - *gobuild-prune
-      - *gobuild-save
+      # PUSHES IN A ROW EACH SAVED A SET, and the sets together passed THE BUDGET.
+      # So a run saves no build cache when main moved on within five minutes of
+      # its commit: the last push of the row saves one. Within five minutes, and
+      # not at all: a lint takes up to 19, so with pushes ten minutes apart no
+      # run would save, and each would build on an ever older entry. Five leaves
+      # `caches` the time to clear one save before the next. Read from main's
+      # history in a clone of its own, commits alone; unread, the run saves.
+      - &superseded
+        name: did another push follow at once
+        id: superseded
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          main="$RUNNER_TEMP/main.git"
+          git clone -q --bare --filter=tree:0 --depth=100 -b main "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$main" || exit 0
+          next="$(git -C "$main" rev-list --first-parent "$GITHUB_SHA..main" | tail -n 1)" || exit 0
+          if [ -z "$next" ]; then echo "this is main's newest commit"; exit 0; fi
+          after=$(($(git -C "$main" log -1 --format=%ct "$next") - $(git -C "$main" log -1 --format=%ct "$GITHUB_SHA")))
+          echo "$next followed $after s after this commit"
+          if [ "$after" -lt 300 ]; then echo "yes=true" >> "$GITHUB_OUTPUT"; fi
+      # Keeps only what this job created or used, by THE EPOCH: without it every
+      # save carries forward all it restored, and the go command trims only
+      # entries five days unused, so each cache would grow to five days of
+      # builds.
+      #
+      # Whole entries (`<id>-a`, `<id>-d`) at depth two, as the go command's own
+      # trim removes them: a cached executable is a `-d` directory, and using it
+      # re-stamps the directory, not the file inside.
+      #
+      # Saved only from a job that succeeded: one that failed early used little,
+      # and its pruned, near-empty entry would become main's newest.
+      - &gobuild-prune
+        name: keep only what this job used of the build cache
+        if: ${{ success() && env.GOCACHE != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.superseded.outputs.yes != 'true' }}
+        run: |
+          find "$GOCACHE" -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
+            ! -newer "$RUNNER_TEMP/gocache-epoch" -exec rm -rf {} +
+          du -sh "$GOCACHE"
+      - &gobuild-save
+        name: save this job's build cache
+        if: ${{ success() && env.GOCACHE != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.superseded.outputs.yes != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.sha }}
 
   # ONE SHARD OF THE PARALLEL HALF per leg, as the plan dealt it: `make
   # test`. `e2e-shards` runs the solo half's, `make test-solo`, on the same
@@ -882,21 +912,12 @@ jobs:
       - &chromium-sandbox
         name: Chromium's own sandbox, allowed its user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # THE MAKEFILE IS THE COMMAND: TEST_SHARD, TEST_WEIGHTS and TEST_TIMINGS
-      # are its own knobs, and left unset they are what `make test` runs on a
-      # laptop. -race, -count=1 and the hang-detector timeout live there too.
-      #
-      # The solo half (`make test-solo`, at -p 1) is the packages that stand up
-      # a multi-member broker: a contention cut, not a coverage one, computed
-      # from a marker import (`go doc ./internal/solo`).
-      - &shard-run
-        name: this shard of its half
-        env:
-          TEST_SHARD: ${{ matrix.shard }}/${{ matrix.of }}
-        run: make "$TARGET" TEST_SHARD="$TEST_SHARD" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" TEST_TIMINGS="$RUNNER_TEMP/test-timings.tsv"
-      # On main only, and only a miss, as every cache here; after the make step,
-      # which built what the restore did not bring. The first leg of a job is
-      # the one saver of its key, so no two shards race to reserve it.
+      # Made before the tests and saved before them, so a red shard still saves
+      # what it built: every later run would make it again.
+      - name: the pinned gits, Chromiums, floor Node and Playwright tree
+        run: make git chromium node playwright-tree
+      # On main only, and only a miss, as every cache here. The first leg of a
+      # job is the one saver of its key, so no two shards race to reserve it.
       - &git-save
         name: save the pinned gits
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.git.outputs.cache-hit != 'true' && strategy.job-index == 0
@@ -925,6 +946,18 @@ jobs:
         with:
           path: ${{ env.CREWLET_PLAYWRIGHT_TREE_CACHE }}
           key: playwright-tree-${{ runner.os }}-l${{ steps.playwright-tree-key.outputs.layout }}.${{ hashFiles('internal/browser/boxhelper/tree/package.json', 'internal/browser/boxhelper/tree/package-lock.json', 'internal/browser/boxhelper/tree/installed.sha256') }}
+      # THE MAKEFILE IS THE COMMAND: TEST_SHARD, TEST_WEIGHTS and TEST_TIMINGS
+      # are its own knobs, and left unset they are what `make test` runs on a
+      # laptop. -race, -count=1 and the hang-detector timeout live there too.
+      #
+      # The solo half (`make test-solo`, at -p 1) is the packages that stand up
+      # a multi-member broker: a contention cut, not a coverage one, computed
+      # from a marker import (`go doc ./internal/solo`).
+      - &shard-run
+        name: this shard of its half
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/${{ matrix.of }}
+        run: make "$TARGET" TEST_SHARD="$TEST_SHARD" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" TEST_TIMINGS="$RUNNER_TEMP/test-timings.tsv"
       # The sshd test images, main only and a miss only, but from the shard that
       # ran internal/ssh rather than the first: sshdtest marks the directory
       # complete once it holds a tar of every image, and only that shard has.
@@ -1118,6 +1151,7 @@ jobs:
       - *gobuild-restore
       - *gobuild-age
       - run: make test-prebuild
+      - *superseded
       - *gobuild-prune
       - *gobuild-save
 
@@ -1169,6 +1203,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: make test-capture
       - *git-save
+      - *superseded
       - *gobuild-prune
       - *gobuild-save
 
@@ -1234,10 +1269,9 @@ jobs:
       - *setup-go
       - *go-caches
       - *gomod-restore
-      # The lint's own build cache. Loading its packages compiles every test
-      # variant too, which `build + vet` never builds: borrowing that job's
-      # entry left about 4,500 entries to compile on every run. `build + vet`'s
-      # is the fallback, for a lint whose own entry is gone.
+      # The one entry this job and `build + vet` restore, saved here because
+      # loading the lint's packages compiles every test variant, which that job
+      # never builds.
       - name: restore this job's build cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1245,7 +1279,6 @@ jobs:
           key: gobuild-${{ runner.os }}-${{ github.job }}-0-${{ github.sha }}
           restore-keys: |
             gobuild-${{ runner.os }}-${{ github.job }}-0-
-            gobuild-${{ runner.os }}-build-0-
       - *gobuild-age
       # THE LINTER'S ANALYSIS CACHE, kept here rather than by the action, which
       # keys its own on a 7-day interval and saves only on a miss: its entry
@@ -1276,6 +1309,7 @@ jobs:
         with:
           version: latest
           skip-cache: true
+      - *superseded
       # Kept whole, it only grew: 705,048 files, 4.1 GB unpacked, of which a
       # lint read 13-14 thousand. The linter refreshes an entry's time when it
       # reads one more than an hour old, so what no lint on main read for a day
@@ -1284,40 +1318,61 @@ jobs:
       # its analysis at 10 s. A run's own reads alone are not enough: a lint
       # reads a package's facts only when it analyses a dependent again.
       - name: drop the analysis entries no lint read for a day
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.superseded.outputs.yes != 'true' }}
         run: |
           find "$GOLANGCI_LINT_CACHE" -mindepth 2 -type f -mmin +1440 -delete
           du -sh "$GOLANGCI_LINT_CACHE"
       - name: save the linter's analysis cache
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.superseded.outputs.yes != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
           key: golangci-lint-${{ runner.os }}-${{ github.sha }}
+      # What `build + vet` runs, so the entry saved here is whole for that job
+      # too. On main only: a pull request saves none.
+      - name: build and vet, for the build cache both jobs restore
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.superseded.outputs.yes != 'true' }}
+        run: |
+          go build ./...
+          go vet ./...
       - *gobuild-prune
       - *gobuild-save
 
-  # THE OTHER HALF OF THE BUDGET: once a push to main has saved its set, every
-  # entry a newer one of its kind supersedes is deleted, a kind being the key
-  # without its last part. Only main's entries of the kinds this file saves are
-  # read, newest first, and each kind's first is kept, so none is ever emptied.
-  # `always()`, so a run whose jobs failed, and saved nothing, keeps what they
-  # saved last.
+  # THE OTHER HALF OF THE BUDGET: every entry of main's that a newer one of its
+  # kind supersedes is deleted, a kind being the key without its last part. Only
+  # main's entries of the kinds this file saves, and CodeQL's overlay databases,
+  # are read, newest first, and each kind's first is kept, so none is ever
+  # emptied; an entry of no kind named here stays.
   #
-  # The one job here that changes anything outside its run, so every line is
-  # security review: `actions: write` is its alone, on a push to main only,
-  # never minted for a pull request's code; it checks nothing out and runs only
+  # Run after each job that saves a large entry, and once every job has ended:
+  # held to the end alone, the superseded set stood beside the new one for the
+  # whole run. `always()`, so a run whose jobs failed, and saved nothing, keeps
+  # what they saved last.
+  #
+  # CODEQL'S OVERLAY DATABASES, one a language on every push to main, are saved
+  # by GitHub's own scan, which never deletes one. A pull request's scan restores
+  # the newest of its language and CodeQL version, whatever commit it is based on
+  # (`downloadOverlayBaseDatabaseFromCache` in github/codeql-action). One is
+  # kept, not two: main then holds 6.5 GB of the 10.7 GitHub allows, room for
+  # the largest save (1.6 GB) beside four databases (0.6 GB each) not yet
+  # cleared, where two would leave room for two, and three pushes in 90 seconds
+  # have been seen. A scan that finds the one it chose deleted runs in full.
+  #
+  # The only jobs here that change anything outside their run, so every line is
+  # security review: `actions: write` is theirs alone, on a push to main only,
+  # never minted for a pull request's code; they check nothing out and run only
   # the script below; and it deletes by the ids the API's list gives.
-  caches:
-    name: keep main's newest caches
-    needs: [build, dashboard, plan, race-shards, e2e-shards, measure, suitebuild, macos, lint]
+  caches-after-suitebuild:
+    name: keep main's newest caches, after the suite's
+    needs: suitebuild
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
-    timeout-minutes: 5 # slowest green 0.1
+    timeout-minutes: 5 # slowest green 0.1, `caches`'
     permissions:
       actions: write
     steps:
-      - name: delete the entries a newer one of their kind supersedes
+      - &keep-newest
+        name: delete the entries a newer one of their kind supersedes
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -1326,14 +1381,16 @@ jobs:
           gh api --paginate \
             "repos/$REPO/actions/caches?ref=refs/heads/main&sort=created_at&direction=desc&per_page=100" \
             --jq '.actions_caches[] | [.id, .key, .size_in_bytes] | @tsv' > "$RUNNER_TEMP/caches.tsv"
+          # <prefix>-<format>-<hash>-<language>-<CodeQL's version>-<commit>-<run>-<attempt>
+          overlay='^(codeql-overlay-base-database-[0-9]+-[0-9a-f]+-[a-z_]+-)[0-9.]+-[0-9a-f]{40}-[0-9]+-[0-9]+$'
           declare -A newest
           kept=0 count=0
           while IFS=$'\t' read -r id key size; do
             case "$key" in
-              gobuild-*|gomod-*|git-*|chromium-*|node-*|playwright-tree-*|sshdtest-*|browserbox-*|golangci-lint-*|npm-*) ;;
-              *) continue ;;
+              gobuild-*|gomod-*|git-*|chromium-*|node-*|playwright-tree-*|sshdtest-*|browserbox-*|golangci-lint-*|npm-*) kind="${key%-*}-" ;;
+              *) [[ "$key" =~ $overlay ]] || continue
+                 kind="${BASH_REMATCH[1]}" ;;
             esac
-            kind="${key%-*}-"
             if [ -z "${newest[$kind]:-}" ]; then
               newest[$kind]=$key
               kept=$((kept + size)) count=$((count + 1))
@@ -1348,3 +1405,36 @@ jobs:
             fi
           done < "$RUNNER_TEMP/caches.tsv"
           echo "main keeps $count entries, $kept B"
+
+  caches-after-macos:
+    name: keep main's newest caches, after macOS's
+    needs: macos
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.1, `caches`'
+    permissions:
+      actions: write
+    steps:
+      - *keep-newest
+
+  caches-after-lint:
+    name: keep main's newest caches, after the lint's
+    needs: lint
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.1, `caches`'
+    permissions:
+      actions: write
+    steps:
+      - *keep-newest
+
+  caches:
+    name: keep main's newest caches
+    needs: [build, dashboard, plan, race-shards, e2e-shards, measure, suitebuild, macos, lint]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.1
+    permissions:
+      actions: write
+    steps:
+      - *keep-newest
