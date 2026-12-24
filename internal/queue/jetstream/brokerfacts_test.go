@@ -420,3 +420,89 @@ func TestTheRefusalsNotReadBackAreThePinnedServersCodes(t *testing.T) {
 		}
 	}
 }
+
+// AN ANSWER TO A DELIVERY COUNTS FOR THE MESSAGE, though the broker delivered it
+// again since: it matches answers by stream sequence. So the older delivery's
+// ack settles the newer one's, and its return has the message delivered once
+// more, the newer still outstanding. [attachment.newest] and
+// [attachment.supersede] rest on it. The window is widened to ten minutes once it
+// has lapsed, so a later delivery within a minute is the return's and no window's.
+func TestTheBrokerTakesAnAnswerToADeliveryItHasRepeated(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	q := openForTest(t, Config{})
+	stream, err := q.js.CreateStream(ctx, jetstream.StreamConfig{Name: "PROBE_ANSWERS",
+		Subjects: []string{"probe.answers"}, Storage: jetstream.MemoryStorage})
+	if err != nil {
+		t.Fatalf("create the stream: %v", err)
+	}
+	if _, err := q.js.Publish(ctx, "probe.answers", []byte("once")); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	for name, answer := range map[string]func(older jetstream.Msg) error{
+		"acknowledged":        func(older jetstream.Msg) error { return older.DoubleAck(ctx) },
+		"returned":            func(older jetstream.Msg) error { return older.Nak() },
+		"returned at a delay": func(older jetstream.Msg) error { return older.NakWithDelay(time.Millisecond) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := jetstream.ConsumerConfig{Durable: strings.ReplaceAll(name, " ", "_"),
+				AckPolicy: jetstream.AckExplicitPolicy, AckWait: time.Second}
+			cons, err := stream.CreateConsumer(t.Context(), cfg)
+			if err != nil {
+				t.Fatalf("create the consumer: %v", err)
+			}
+			// next is the next delivery and its count.
+			next := func() (jetstream.Msg, uint64) {
+				t.Helper()
+				msg, err := cons.Next(jetstream.FetchMaxWait(time.Minute))
+				if err != nil {
+					t.Fatalf("the next delivery: %v", err)
+				}
+				md, err := msg.Metadata()
+				if err != nil {
+					t.Fatalf("read the delivery: %v", err)
+				}
+				return msg, md.NumDelivered
+			}
+			older, _ := next()
+			_, newest := next()
+			cfg.AckWait = 10 * time.Minute
+			if cons, err = stream.UpdateConsumer(t.Context(), cfg); err != nil {
+				t.Fatalf("widen the window: %v", err)
+			}
+			// ANOTHER THE SHORT WINDOW HAD ALREADY GIVEN BACK is the newest.
+			for again := true; again; {
+				waiting, err := cons.FetchNoWait(1)
+				if err != nil {
+					t.Fatalf("read what waits: %v", err)
+				}
+				again = false
+				for msg := range waiting.Messages() {
+					md, err := msg.Metadata()
+					if err != nil {
+						t.Fatalf("read the delivery: %v", err)
+					}
+					newest, again = md.NumDelivered, true
+				}
+			}
+			if err := answer(older); err != nil {
+				t.Fatalf("answer the older delivery: %v", err)
+			}
+			if name != "acknowledged" {
+				if _, delivered := next(); delivered != newest+1 {
+					t.Errorf("the return brought delivery %d, want %d", delivered, newest+1)
+				}
+				return
+			}
+			info, err := cons.Info(t.Context())
+			if err != nil {
+				t.Fatalf("consumer info: %v", err)
+			}
+			if info.NumAckPending != 0 || info.AckFloor.Stream != 1 {
+				t.Errorf("%d deliveries wait for an answer and the floor is %d, want none and the message settled",
+					info.NumAckPending, info.AckFloor.Stream)
+			}
+		})
+	}
+}
