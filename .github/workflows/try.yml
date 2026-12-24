@@ -14,12 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestAnAttemptThatDiedOnATrimmedLogBeforeItsNodeWasEvictedOpensTheNext TestAnAttemptThatDiedOnARestoredLogBeforeItsNodeWasEvictedOpensTheNext TestAnAttemptThatDiedBeforeItsNodeWasEvictedOpensTheNext'
+          - 'one TestANewcomerReadsTheEvictionsAReanchorCarried TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords'
+          - 'brkone a-newcomer-asks-the-last-gate-alone TestANewcomer'
+          - 'brkone through-what-it-passed TestAPassedGenerationStaysPassed'
+          - 'suite ./internal/statelog/...'
           - 'cases'
-          - 'suite ./internal/statelog'
-          - 'brkone evicted-since-its-unfinished-record TestAnAttempt'
-          - 'brkone evicted-since-by-one-nobody-can-place TestAnAttempt'
-          - 'brkone stuck-where-another-node-has-to-evict ^Test'
+          - 'suite ./internal/engine -run Reanchor|Rebuilt|Evict|Gate|Stand|Adopt|Join'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 3e2517c2a9d3ae13c35e9f834cddc92af886ba6c
+          ref: eba15267e46ddca7ab30661cb012dffb880d1724
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
