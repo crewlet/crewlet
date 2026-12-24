@@ -4,8 +4,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
+
+// Only another member's answer is taken: neither this one's own, nor one of a server that
+// runs no JetStream, which holds no copy and may be gone a moment later.
+func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		from *server.ServerInfo
+		data *server.JSInfo
+		want bool
+	}{
+		"another member":           {&server.ServerInfo{Name: "b"}, &server.JSInfo{}, true},
+		"this one":                 {&server.ServerInfo{Name: "a"}, &server.JSInfo{}, false},
+		"one without JetStream":    {&server.ServerInfo{Name: "x"}, &server.JSInfo{Disabled: true}, false},
+		"one that says no counts":  {&server.ServerInfo{Name: "b"}, nil, false},
+		"one that names no server": {nil, &server.JSInfo{}, false},
+	} {
+		if got := fromAnother(server.ServerAPIJszResponse{Server: c.from, Data: c.data}, "a"); got != c.want {
+			t.Errorf("%s: %t, want %t", name, got, c.want)
+		}
+	}
+}
 
 // A server that says it is there is asked at once when this member holds a stream whose copy
 // there it hasn't compared since it last asked; the same words from any other server, every

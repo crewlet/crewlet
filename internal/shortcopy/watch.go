@@ -231,11 +231,18 @@ func (w *Watch) announced(m *nats.Msg) {
 	}
 }
 
+// fromAnother is whether resp is another member's answer. A server of the cluster that runs
+// no JetStream is no member of any group and holds no copy: counted as one, it would be
+// waited for at each look once it is gone.
+func fromAnother(resp server.ServerAPIJszResponse, self string) bool {
+	return resp.Server != nil && resp.Data != nil && !resp.Data.Disabled && resp.Server.Name != self
+}
+
 // answered judges this member's copies by one other member's answer. The own half
 // is read after it came in, so a lead handed over since is seen as gone.
 func (w *Watch) answered(m *nats.Msg) {
 	var resp server.ServerAPIJszResponse
-	if json.Unmarshal(m.Data, &resp) != nil || resp.Server == nil || resp.Data == nil || resp.Server.Name == w.ns.Name() {
+	if json.Unmarshal(m.Data, &resp) != nil || !fromAnother(resp, w.ns.Name()) {
 		return
 	}
 	opts := asked
