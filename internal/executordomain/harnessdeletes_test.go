@@ -338,6 +338,59 @@ func TestAnOlderDraftStaysWhileANoteIsKeptNowhere(t *testing.T) {
 	}
 }
 
+// SO IT DOES WHERE THE SET LOST A NOTE SINCE ITS JOB SAVED IT, though this capture says
+// nothing of that note: its job, which is not told yet, may have moved the draft's words
+// there, and its box alone holds them.
+//
+// Mutations, each red: look at the notes this capture holds alone; at the refused ones
+// alone; at those a person deleted from the set alone.
+func TestAnOlderDraftStaysWhereAPersonDeletedASavedNote(t *testing.T) {
+	t.Parallel()
+	const draft, moved = "memory/a.md", "memory/b.md"
+	for name, tc := range map[string]struct {
+		refused, deleted, stays bool
+	}{
+		"kept, there": {}, "kept, deleted": {deleted: true, stays: true}, "refused, beside the set": {refused: true},
+		"refused, deleted there": {refused: true, deleted: true, stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			launched, turn := readAt(t, n), newTurnID()
+			applyTurn(t, w, turnOf(newTurnID(), memory(draft, nil, some("theirs"))))
+			if tc.refused {
+				applyTurn(t, w, turnOf(newTurnID(), memory(moved, nil, some("theirs"))))
+			}
+			save := func(files ...executorkeep.FileChange) {
+				ht := savedBy("l1", turn, true, files...)
+				ht.SetAt = launched
+				applyTurn(t, w, ht)
+			}
+			save(memory(draft, nil, some("moves")))
+			save(memory(moved, nil, some("moves here")))
+			if tc.deleted && tc.refused {
+				if err := removeUnmerged(t, w, moved, executorkeep.FileDigest("moves here")); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.deleted {
+				deletes(t, w, moved)
+			}
+			save(memory(draft, nil, some("written anew")))
+			want := []string{"written anew"}
+			if tc.stays {
+				want = []string{"moves", "written anew"}
+			}
+			got := unmergedTexts(t, n)[draft]
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("beside the set is %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // SO DOES ANOTHER RUN'S TEXT THE JOB'S NOTE TAKES THE PLACE OF, said to be merged: a part of
 // it may have moved on into the note that is kept nowhere. With no room beside the set it
 // goes, as its agent said it may.
@@ -371,6 +424,62 @@ func TestATextMergedOverStaysWhileANoteIsKeptNowhere(t *testing.T) {
 				t.Errorf("the note holds %.20q, beside it %.20q; want the job's, and %.20q", f.Content, got, tc.want)
 			}
 		})
+	}
+}
+
+// IT TAKES ONLY ROOM NOTHING ELSE NEEDS: beside a text of the job's own that no other place
+// holds, or where the set has as many texts of others as it may, it goes, and they stay.
+//
+// Mutations, each red: keep it before the job's own text; have it evict; count none of
+// what the set keeps.
+func TestATextMergedOverTakesNoRoomAnotherNeeds(t *testing.T) {
+	t.Parallel()
+	const over, own = "memory/a.md", "memory/b.md"
+	large := func(s string) string { return s + strings.Repeat("t", executordomain.HarnessInlineMaxBytes*3/5) }
+	for name, tc := range map[string]struct {
+		others int
+		theirs string
+		ours   string
+		stays  bool
+	}{
+		"room for both":            {theirs: "theirs", ours: "ours", stays: true},
+		"the record holds one":     {theirs: large("theirs"), ours: large("ours")},
+		"the set holds one more":   {others: executorkeep.HarnessUnmergedMax - 1, theirs: "theirs", ours: "ours"},
+		"the set has all it holds": {others: executorkeep.HarnessUnmergedMax, theirs: "theirs"},
+	} {
+		for _, running := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, running %t", name, running), func(t *testing.T) {
+				t.Parallel()
+				n := newWriteNode(t, openExecutorLog(t), "node-a")
+				objects, _ := sessionStore(t, "k1")
+				w := harnessWriter(t, n, objects)
+				applyTurn(t, w, turnOf(newTurnID(), memory(over, nil, &tc.theirs), memory(own, nil, some("stands"))))
+				for i := range tc.others {
+					applyTurn(t, w, turnOf(newTurnID(), memory(own, some("given"), some(fmt.Sprint("only copy ", i)))))
+				}
+				files := []executorkeep.FileChange{memory(over, nil, some("both"))}
+				if tc.ours != "" {
+					files = append(files, memory(own, some("given"), &tc.ours))
+				}
+				next := savedBy("l1", newTurnID(), running, files...)
+				next.Job.Handed = map[string]executordomain.HandedText{over: {Digest: executorkeep.FileDigest(tc.theirs), Merged: true}}
+				next.Job.Waits = true
+				res := applyTurn(t, w, next)
+				got := unmergedTexts(t, n)
+				if slices.ContainsFunc(res.LeftOut.Files, func(f executorkeep.LeftOut) bool {
+					return f.Why == executorkeep.LeftUnmergedEvicted || f.Why == executorkeep.LeftChangedUnkept
+				}) {
+					t.Errorf("the save lost a text: %.200v", res.LeftOut.Files)
+				}
+				want := tc.others + len(files) - 1
+				if len(got[own]) != want || tc.ours != "" && !slices.Contains(got[own], tc.ours) {
+					t.Errorf("%d other texts are beside the set, want %d with the job's own", len(got[own]), want)
+				}
+				if slices.Contains(got[over], tc.theirs) != tc.stays {
+					t.Errorf("the text merged over is beside the set: %t, want %t", !tc.stays, tc.stays)
+				}
+			})
+		}
 	}
 }
 

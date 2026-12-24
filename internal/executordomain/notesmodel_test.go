@@ -55,9 +55,9 @@ type modelJob struct {
 	said       map[string]modelSaid
 	stays      map[string]bool
 	unkept     map[string]bool
-	dropped    map[string]bool // each word it left out of a note it knows is kept nowhere
 	open       []string
-	had        map[string]int // when it first had a text of each path, or the seat one of its own
+	over       []executordomain.HarnessUnmergedText // each text it merged while a note of its waited
+	had        map[string]int                       // when it first had a text of each path, or the seat one of its own
 }
 
 // first is that j had a text of the note at path at step, if it had none before.
@@ -86,6 +86,12 @@ func (j *modelJob) rewrote(was map[string]string, w string) bool {
 		}
 	}
 	return own
+}
+
+// refused reports whether another's text stands in the place of j's note at path, and no
+// save says that j merged it.
+func (j *modelJob) refused(path string, done func(modelText) bool) bool {
+	return slices.ContainsFunc(j.texts, func(t modelText) bool { return t.path == path && !t.kept && !done(t) })
 }
 
 type modelText struct {
@@ -212,8 +218,6 @@ func (m *notesModel) after(what string, by *modelJob) {
 	for w := range m.alive {
 		if by == nil && !alive[w] {
 			m.excused[w] = "a person's delete"
-		} else if by != nil && !alive[w] && by.dropped[w] {
-			m.excused[w] = "its agent's own choice"
 		} else if !alive[w] && by.rewrote(m.set, w) {
 			// ITS OWN SAVED NOTE WRITTEN ANEW, a word moved into one that is kept nowhere: no
 			// engine tells that from a word its agent dropped, and to keep each text a note
@@ -240,7 +244,7 @@ func (m *notesModel) launch() {
 		launched: at, base: map[string]executorkeep.FileBase{}, box: maps.Clone(set),
 		sent: maps.Clone(set), asked: map[string]int{}, told: map[string]int{}, stays: map[string]bool{},
 		known: map[string]int64{}, said: map[string]modelSaid{}, unkept: map[string]bool{},
-		dropped: map[string]bool{}, had: map[string]int{}}
+		had: map[string]int{}}
 	for p, s := range set {
 		j.first(p, m.step)
 		j.base[p] = executorkeep.BaseOf(modelFormat(p), s)
@@ -306,12 +310,17 @@ func (m *notesModel) merge(j *modelJob) {
 		case t.digest == "" && t.deleted != 0:
 			if m.r.IntN(3) == 0 && j.stays[t.path] { // somebody asks for it again
 				delete(j.stays, t.path)
-				for w := range wordsOf(j.box[t.path]) { // and nothing of what it said
-					if j.dropped[w] = true; !m.landed[w] {
-						m.excused[w] = "its agent's own choice"
+				m.writes(j, t.path, together(m.own(j, t.path), m.word(), " ")) // and nothing the person deleted
+			} else if s, there := j.box[t.path]; there && s == t.was && m.r.IntN(2) == 0 {
+				// What it moved there is written elsewhere, and its copy deleted.
+				if to := modelNotes[m.r.IntN(4)]; to != t.path && !j.stays[to] {
+					if own := m.own(j, t.path); own != "" {
+						m.writes(j, to, together(j.box[to], own, " "))
 					}
+					delete(j.box, t.path)
+					j.box[modelIndex] = withoutLine(j.box[modelIndex], t.path)
+					m.say("%s moves what is its own of %s to %s, and deletes its copy", j.name, t.path, to)
 				}
-				m.writes(j, t.path, m.word())
 			}
 			continue
 		case t.digest == "": // another run's delete: what is missing elsewhere is written again
@@ -321,9 +330,6 @@ func (m *notesModel) merge(j *modelJob) {
 			continue
 		case t.deleted != 0:
 			kept := m.since(j.box[t.path], j.said[t.path].box)
-			for w := range wordsOf(j.box[t.path]) {
-				j.dropped[w] = j.dropped[w] || !wordsOf(kept)[w] && !wordsOf(t.content)[w]
-			}
 			m.writes(j, t.path, together(t.content, kept, " "))
 		case t.lines:
 			j.box[t.path] = together(j.box[t.path], t.content, "\n") + "\n"
@@ -335,6 +341,13 @@ func (m *notesModel) merge(j *modelJob) {
 		t.merged = true
 		m.say("%s merged the text %.6s of %s", j.name, t.digest, t.path)
 	}
+}
+
+// own is what j's note at path says that no person deleted there.
+func (m *notesModel) own(j *modelJob, path string) string {
+	own := wordsOf(j.box[path])
+	maps.DeleteFunc(own, func(w string, _ bool) bool { return m.deleted[path][w] != 0 })
+	return strings.Join(slices.Sorted(maps.Keys(own)), " ")
 }
 
 // modelSaid is what a note said as its agent was first told of a person's delete of it.
@@ -412,7 +425,7 @@ func (m *notesModel) save(j *modelJob, main bool) {
 	})
 	past := false
 	for i, t := range j.texts {
-		if waits && t.kept {
+		if t.kept && (waits || j.refused(t.path, done)) {
 			continue
 		}
 		j.texts[i].over = done(t)
@@ -425,6 +438,9 @@ func (m *notesModel) save(j *modelJob, main bool) {
 		}
 	}
 	maps.DeleteFunc(changed, func(_ string, is bool) bool { return !is })
+	past = past || !waits && slices.ContainsFunc(j.over, func(t executordomain.HarnessUnmergedText) bool {
+		return !j.refused(t.Path, done)
+	})
 	if len(changed) > 0 || past {
 		ht := m.request(j, changed, asIs, waits, done)
 		m.settle(j, ht, m.apply(j, "saves", ht))
@@ -473,6 +489,11 @@ func (m *notesModel) request(j *modelJob, changed map[string]bool, asIs, waits b
 			ht.Job.Past = append(ht.Job.Past, t.drafts()...)
 		}
 	}
+	for _, t := range j.over {
+		if !j.refused(t.Path, done) {
+			ht.Job.Past = append(ht.Job.Past, t)
+		}
+	}
 	if waits {
 		ht.Job.Past = nil
 	}
@@ -504,16 +525,30 @@ func (m *notesModel) settle(j *modelJob, ht executordomain.HarnessTurn, res exec
 		return slices.Contains(later, p) ||
 			slices.ContainsFunc(res.Standing, func(s executordomain.HarnessStanding) bool { return s.Path == p })
 	}
+	held := ht.Job.Waits || len(later) > 0
+	for _, s := range res.Standing {
+		_, there := j.box[s.Path]
+		held = held || s.Deleted != 0 && !s.Lines && there
+	}
+	j.over = slices.DeleteFunc(j.over, func(t executordomain.HarnessUnmergedText) bool {
+		return !held && !left(t.Path) && slices.Contains(ht.Job.Past, t)
+	})
 	var texts []modelText
 	for _, t := range j.texts {
 		h, handed := ht.Job.Handed[t.path]
 		again := slices.Contains(later, t.path) || len(later) > 0 && !handed
 		switch over := slices.Contains(ht.Job.Past, executordomain.HarnessUnmergedText{Path: t.path, Digest: t.digest}); {
 		case t.kept && over && !left(t.path) && !again, !t.kept && handed && h.Merged && !left(t.path):
+			if held && t.digest != "" {
+				j.over = append(append(j.over, executordomain.HarnessUnmergedText{Path: t.path, Digest: t.digest}), t.drafts()...)
+			}
 			continue
 		case t.kept:
 			t.atEnd = t.atEnd || over && left(t.path) && !again
 		case handed && !left(t.path):
+			if held {
+				j.over = append(j.over, t.drafts()...)
+			}
 			t.kept, t.wrote, t.before = true, "", nil
 		}
 		texts = append(texts, t)
@@ -593,6 +628,7 @@ func (m *notesModel) end(j *modelJob, cut bool) {
 	ht := savedBy(j.name, j.turn, false, files...)
 	ht.SetAt, ht.Open, ht.Job.Cut = j.launched, j.open, cut
 	ht.Job.Handed, ht.Job.Deleted = map[string]executordomain.HandedText{}, j.known
+	ht.Job.Past = slices.Clone(j.over)
 	for _, t := range j.texts {
 		merged := t.merged
 		if t.deleted != 0 {
@@ -693,6 +729,7 @@ func (m *notesModel) run(steps int, persons, lostBoxes, cuts bool) {
 			if !cut { // its finish saves, and its agent is told once more
 				m.save(j, true)
 				m.merge(j)
+				m.save(j, true) // it finishes again
 			}
 			m.end(j, cut)
 		case k == 18 && persons && i < steps:

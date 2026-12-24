@@ -494,3 +494,81 @@ func TestAFileKeptByEntriesKeepsWhatItLostUntilItGoes(t *testing.T) {
 			unmergedOf(t, n))
 	}
 }
+
+// A TURN'S OLDER DRAFTS GIVE THEIR ROOM BEFORE ANY RUN'S ONLY COPY, whoever writes: kept
+// while a note of the job waits, they would push out an earlier run's text at another
+// run's take, or at the job's own next note.
+//
+// Mutations, each red: let the oldest go first; know the writer's own drafts alone, or
+// those of the notes it writes now.
+func TestATurnsOlderDraftsGoBeforeAnothersOnlyCopy(t *testing.T) {
+	t.Parallel()
+	const a, m, x = "memory/a.md", "memory/m.md", "memory/x.md"
+	for name, own := range map[string]bool{"another run writes": false, "the job writes its next note": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			for _, path := range []string{a, m, x} {
+				applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
+				applyTurn(t, w, turnOf(newTurnID(), memory(path, some("given"), some("stands"))))
+			}
+			applyTurn(t, w, turnOf(newTurnID(), memory(m, some("given"), some("an earlier run's"))))
+			turn, last := newTurnID(), ""
+			for i := range executorkeep.HarnessUnmergedMax - 1 {
+				last = fmt.Sprint("draft ", i)
+				ht := savedBy("l1", turn, true, memory(a, some("given"), &last))
+				ht.Job.Waits = true
+				applyTurn(t, w, ht)
+			}
+			if got := unmergedOf(t, n); len(got) != executorkeep.HarnessUnmergedMax {
+				t.Fatalf("the set keeps %d texts beside it, want all it has room for", len(got))
+			}
+			next := turnOf(newTurnID(), memory(x, some("given"), some("refused")))
+			if own {
+				next = savedBy("l1", turn, true, memory(x, some("given"), some("refused")))
+				next.Job.Waits = true
+			}
+			applyTurn(t, w, next)
+			got := unmergedTexts(t, n)
+			if !slices.Equal(got[m], []string{"an earlier run's"}) || !slices.Equal(got[x], []string{"refused"}) ||
+				!slices.Contains(got[a], last) || slices.Contains(got[a], "draft 0") {
+				t.Errorf("beside the set are %q; want the job's oldest draft gone, and no other text", got)
+			}
+		})
+	}
+}
+
+// A NOTE'S OWN WORDS ARE NOT OVER WHILE ANOTHER'S STAND IN ITS PLACE: an earlier run's text
+// put back word for word as the note, then refused, is that note's only copy, whatever the
+// job says of it and of its end.
+//
+// Mutation, red: have the text go as the job says.
+func TestATextIsNotOverWhereItsNoteStandsRefused(t *testing.T) {
+	t.Parallel()
+	const path, knew = "memory/deploy.md", "what the earlier run knew"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("first"))))
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, some("first"), nil)))
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, some("first"), some(knew))))
+	launched, turn := readAt(t, n), newTurnID()
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("another run's, meanwhile"))))
+	save := func(running, past bool, files ...executorkeep.FileChange) {
+		t.Helper()
+		ht := savedBy("l1", turn, running, files...)
+		ht.SetAt, ht.Open = launched, []string{path}
+		if past {
+			ht.Job.Past = []executordomain.HarnessUnmergedText{{Path: path, Digest: executorkeep.FileDigest(knew)}}
+		}
+		applyTurn(t, w, ht)
+		if got := unmergedTexts(t, n)[path]; !slices.Equal(got, []string{knew}) {
+			t.Fatalf("running %t, said to be over %t: beside the note is %q, want %q", running, past, got, knew)
+		}
+	}
+	save(true, false, memory(path, nil, some(knew)))
+	save(true, true)
+	save(false, false, memory(path, nil, some(knew)))
+}

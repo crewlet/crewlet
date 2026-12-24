@@ -281,10 +281,10 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 			if told && f.Digest != was.Digest {
 				u := HarnessUnmerged{Path: f.Path, Kind: was.Kind, Digest: was.Digest, Size: was.Size, Content: *text,
 					Turn: cmp.Or(whoseText(was), t.Provenance.Turn)}
-				if handed.Merged {
-					p.mergedOver = append(p.mergedOver, u)
-				} else {
+				if _, index := p.format(f.Format).(executorkeep.Index); !handed.Merged {
 					p.replaced = append(p.replaced, u)
+				} else if !index { // whose lines are its notes', and say nothing of their own
+					p.mergedOver = append(p.mergedOver, u)
 				}
 			}
 		}

@@ -1036,6 +1036,7 @@ func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessOb
 			return HarnessFiles{}, "", err
 		}
 		if size <= MaxRecordBytes {
+			record.Unmerged = append(record.Unmerged, p.spare(record, size)...)
 			break
 		}
 		// EACH MOVE IS SIZED BY ITS OWN PUT, and the whole record encoded again only
@@ -1213,7 +1214,8 @@ type harnessPlanner struct {
 
 	// saved is what the record says of its job's copies, and replaced each stored
 	// text the job's agent wrote over having seen it, not said to be merged; mergedOver
-	// is each said to be, kept beside the set only while a note is kept nowhere.
+	// is each note's said to be, kept beside the set only while a note is kept nowhere
+	// ([harnessPlanner.spare]).
 	saved                *HarnessSaved
 	replaced, mergedOver []HarnessUnmerged
 
