@@ -348,10 +348,10 @@ func TestAnOlderDraftStaysWhereAPersonDeletedASavedNote(t *testing.T) {
 	t.Parallel()
 	const draft, moved = "memory/a.md", "memory/b.md"
 	for name, tc := range map[string]struct {
-		refused, deleted, stays bool
+		refused, deleted, text, stays bool
 	}{
 		"kept, there": {}, "kept, deleted": {deleted: true, stays: true}, "refused, beside the set": {refused: true},
-		"refused, deleted there": {refused: true, deleted: true, stays: true},
+		"refused, deleted": {refused: true, deleted: true, stays: true}, "refused, its text deleted": {refused: true, text: true, stays: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -363,14 +363,15 @@ func TestAnOlderDraftStaysWhereAPersonDeletedASavedNote(t *testing.T) {
 			if tc.refused {
 				applyTurn(t, w, turnOf(newTurnID(), memory(moved, nil, some("theirs"))))
 			}
-			save := func(files ...executorkeep.FileChange) {
-				ht := savedBy("l1", turn, true, files...)
+			job := func(running bool, files ...executorkeep.FileChange) executordomain.HarnessTurn {
+				ht := savedBy("l1", turn, running, files...)
 				ht.SetAt = launched
-				applyTurn(t, w, ht)
+				return ht
 			}
+			save := func(files ...executorkeep.FileChange) { applyTurn(t, w, job(true, files...)) }
 			save(memory(draft, nil, some("moves")))
 			save(memory(moved, nil, some("moves here")))
-			if tc.deleted && tc.refused {
+			if tc.text {
 				if err := removeUnmerged(t, w, moved, executorkeep.FileDigest("moves here")); err != nil {
 					t.Fatal(err)
 				}
@@ -387,8 +388,60 @@ func TestAnOlderDraftStaysWhereAPersonDeletedASavedNote(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Errorf("beside the set is %q, want %q", got, want)
 			}
+			if !tc.deleted {
+				return
+			}
+			// Its agent deletes its copy, as told, and the run's end says the draft is over again.
+			save(memory(moved, nil, nil))
+			ends := job(false)
+			ends.Job.Handed = map[string]executordomain.HandedText{draft: {Digest: executorkeep.FileDigest("theirs"), Merged: true}}
+			ends.Files = append(ends.Files, memory(draft, nil, some("theirs, moves")))
+			for _, text := range want {
+				ends.Job.Past = append(ends.Job.Past,
+					executordomain.HarnessUnmergedText{Path: draft, Digest: executorkeep.FileDigest(text)})
+			}
+			applyTurn(t, w, ends)
+			if got = unmergedTexts(t, n)[draft]; len(got) != 0 {
+				t.Errorf("after the run's end beside the set is %q, want nothing", got)
+			}
 		})
 	}
+}
+
+// THE LINE OF A NOTE A PERSON DELETED COMES BACK WITH THE NOTE ALONE: the job's index, saved
+// without the note, adds no line to it, and does once its agent writes the note again.
+//
+// Mutations, each red: add the line whatever became of its note; hold back that of a note
+// the job writes; hold it for a job launched after the delete.
+func TestTheLineOfADeletedNoteComesBackWithTheNote(t *testing.T) {
+	t.Parallel()
+	const a, b, at = "- [A](a.md)\n", "- [B](b.md)\n", "memory/MEMORY.md"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	index := func(was *string, says string) executorkeep.FileChange {
+		return change(at, executorkeep.ClaudeMemoryIndex, was, &says)
+	}
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("a")), memory("memory/b.md", nil, some("b")),
+		index(nil, a)))
+	launched, turn := readAt(t, n), newTurnID()
+	deletes(t, w, "memory/b.md")
+	line := func(what string, launched int64, want bool, name string, ht executordomain.HarnessTurn) {
+		t.Helper()
+		ht.SetAt = launched
+		applyTurn(t, w, ht)
+		f, _ := fileIn(harnessSet(t, n), at)
+		if strings.Contains(f.Content, name) != want {
+			t.Errorf("%s the index says %q; want %q in it: %t", what, f.Content, name, want)
+		}
+	}
+	line("saved without its note,", launched, false, b, savedBy("l1", turn, true, index(some(a), a+b)))
+	again := savedBy("l1", turn, true, memory("memory/b.md", some("b"), some("asked for again")), index(some(a), a+b))
+	again.Job.Handed = map[string]executordomain.HandedText{"memory/b.md": {Merged: true}}
+	again.Job.Deleted = map[string]int64{"memory/b.md": readAt(t, n)}
+	line("saved with its note,", launched, true, b, again)
+	deletes(t, w, "memory/a.md")
+	line("of a later job", readAt(t, n), true, "[C]", savedBy("l2", newTurnID(), true, index(some(b), b+"- [C](a.md)\n")))
 }
 
 // SO DOES ANOTHER RUN'S TEXT THE JOB'S NOTE TAKES THE PLACE OF, said to be merged: a part of

@@ -1313,14 +1313,15 @@ func (p *harnessPlanner) stand(t HarnessTurn) {
 }
 
 // stands is [executorkeep.Stands] for the file at path in format f: an index's
-// line stands with the file it names, a removed record of a skill with that
-// skill, any change to the record of one the turn removed that stands (it would
-// call a live skill archived), and every entry removed where the turn's
-// removals are held, which sets held.
+// line stands with the file it names, and is not added where that one is gone
+// ([harnessPlanner.noteGone]), a removed record of a skill with that skill, any change to
+// the record of one the turn removed that stands (it would call a live skill
+// archived), and every entry removed where the turn's removals are held, which sets
+// held.
 func (p *harnessPlanner) stands(path string, f executorkeep.Format, held *bool) executorkeep.Stands {
 	return func(e executorkeep.Entry, removed bool) bool {
 		if index, ok := f.(executorkeep.Index); ok {
-			if target, names := index.Refers(path, e); names && p.standing[target] {
+			if target, names := index.Refers(path, e); names && (p.standing[target] || !removed && p.noteGone(path, target)) {
 				return true
 			}
 		}
@@ -1331,6 +1332,14 @@ func (p *harnessPlanner) stands(path string, f executorkeep.Format, held *bool) 
 		*held = *held || removed && p.losses.holds
 		return removed && p.losses.holds
 	}
+}
+
+// noteGone reports whether a person deleted the note the index at path names, unknown to the
+// turn, which writes no other there: its line alone would name none until the note is
+// written again, which brings the line ([harnessPlanner.linesAgain]).
+func (p *harnessPlanner) noteGone(path, note string) bool {
+	_, writes := p.changes[note]
+	return !writes && p.stored(note) == nil && p.snap.basis.deletes[note].file > p.known[path]
 }
 
 // skillStands reports whether a skill records keys by name holds a file of

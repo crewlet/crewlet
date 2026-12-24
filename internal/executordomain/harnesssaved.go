@@ -257,6 +257,9 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 			return HarnessTurn{}, err
 		}
 		if !told && len(again) == 0 && (saved || f.Base != nil) && asSavedLast(f, f.Base) {
+			if row.Refused != "" && was == nil {
+				files = append(files, f) // the job holds its refused text no more, which its row is to say
+			}
 			continue
 		}
 		// A COPY THAT DOES NOT SPLIT MERGES WHOLE, by its digest, the one saved or the
