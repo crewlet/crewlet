@@ -14,11 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step be1955f44991eee372755e7f97b1d7695cd54a52'
-          - 'suite ./internal/engine -run Reanchor|Rebuilt|Restor|Evict|Gate|Generation|Peer|Retention|Report|Alarm'
-          - 'suite ./internal/docsgate ./internal/commentgate ./internal/words ./internal/api ./cmd/crewlet'
-          - 'suiteof be1955f44991eee372755e7f97b1d7695cd54a52 ./internal/statelog -run Report|Stream|Reanchor'
-          - 'cases'
+          - 'fp 356e92c971952799f764d4cd95d33e0ce7dd51cd f103d7c9c78eac484c008ed28d21403a4adecc88'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f39db1c1b33488268e323fe806b5111bb3ea7b42
+          ref: bfb15e2ed92cd8bf5811743e10d49ee7af05970c
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

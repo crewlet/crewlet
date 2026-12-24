@@ -49,6 +49,10 @@ step)
 		grep -E '^(ok|FAIL|#)|--- FAIL|\.go:[0-9]+:' /tmp/m.log | cut -c1-260 | head -30
 	done
 	exit $bad ;;
+fp)
+	RIG=$PWD/../rig; mkdir /tmp/fp; cp "$RIG/fingerprint.go.txt" /tmp/fp/fingerprint.go; cp "$RIG/fpmain.go.txt" /tmp/fp/main.go; (cd /tmp/fp && printf 'module fp\ngo 1.27\n' > go.mod && go build -o /tmp/fpbin .) || exit 4
+	for c in "$@"; do rm -rf /tmp/of; mkdir /tmp/of; git fetch -q --depth 1 origin "$c" && git archive FETCH_HEAD internal/engine | tar x -C /tmp/of || exit 4
+		echo "== FP $c"; (cd /tmp/of && /tmp/fpbin internal/engine/evicted.go '(*stateLog).fleetGenerations' internal/engine/statelog.go '(*stateLog).start'); done ;;
 suiteof)
 	c=$1; shift; mkdir /tmp/of; git fetch -q --depth 1 origin "$c" && git archive FETCH_HEAD | tar x -C /tmp/of && cd /tmp/of || exit 4
 	echo "== OF $c"; go test -vet=off -count=1 -timeout 25m -v "$@" > /tmp/m.log 2>&1; rc=$?

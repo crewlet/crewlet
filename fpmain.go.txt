@@ -1,0 +1,17 @@
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	for i := 1; i+1 < len(os.Args); i += 2 {
+		src, err := os.ReadFile(os.Args[i])
+		if err != nil {
+			panic(err)
+		}
+		sum, err := Fingerprint(os.Args[i], src, os.Args[i+1])
+		fmt.Println("FP", os.Args[i], os.Args[i+1], sum, err)
+	}
+}
