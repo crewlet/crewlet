@@ -882,3 +882,14 @@ func (p Profile) Score(idf float64, posting Posting, c Corpus) float64 {
 	norm := k1 * (1 - b + b*length/avg)
 	return idf * (tf*(k1+1)/(tf+norm) + presence)
 }
+
+// Most is the most one term can add to any document under this profile: a
+// frequency's part nears k1+1 however often a document repeats the term, and
+// never reaches it.
+func (p Profile) Most(idf float64) float64 {
+	k1, _, ok := p.params()
+	if !ok || idf <= 0 {
+		return 0
+	}
+	return idf * (k1 + 1 + presence)
+}

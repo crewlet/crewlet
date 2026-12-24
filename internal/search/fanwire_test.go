@@ -27,7 +27,7 @@ func TestASlicedSearchTravelsAndComesBackRanked(t *testing.T) {
 	// The peer answers for its own row and nothing else.
 	stop, err := search.ServeSlices(t.Context(), peer, "n2", cannedScan{
 		hits: []search.Scored{{Key: "page:remote", Score: 0.7}},
-	}, queue.NewAnswerBudget(nil))
+	}, holding(1_000), queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("serve slices: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestANodeOutsideTheTableDoesNotVolunteer(t *testing.T) {
 	// otherwise collect a legitimate answerer and never see the volunteer.
 	// A silent node leaves the scatter to time out with nothing.
 	stop, err := search.ServeSlices(t.Context(), startClient(t, broker), "n99",
-		cannedScan{hits: []search.Scored{{Key: "page:n99", Score: 0.5}}}, queue.NewAnswerBudget(nil))
+		cannedScan{hits: []search.Scored{{Key: "page:n99", Score: 0.5}}}, holding(1_000), queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("serve slices: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestASliceHoldsItsWeightBeforeItScans(t *testing.T) {
 	}
 	defer release()
 	scan := &countedScan{}
-	stop, err := search.ServeSlices(t.Context(), startClient(t, broker), "n2", scan, answers)
+	stop, err := search.ServeSlices(t.Context(), startClient(t, broker), "n2", scan, holding(1_000), answers)
 	if err != nil {
 		t.Fatalf("serve slices: %v", err)
 	}
@@ -191,6 +191,11 @@ type cannedScan struct{ hits []search.Scored }
 
 func (c cannedScan) Scan(context.Context, search.FanQuery, search.Assignment) (search.Slice, error) {
 	return search.Slice{Hits: c.hits}, nil
+}
+
+// holding is a node whose index holds docs documents.
+func holding(docs int) func(context.Context) (int, error) {
+	return func(context.Context) (int, error) { return docs, nil }
 }
 
 // startClient mints one node on a shared broker and starts it.

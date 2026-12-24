@@ -74,7 +74,7 @@ const changeIDsAbove = "~"
 const ChangePurgeFollowRepos = 64
 
 // MaxChangeTextScan is how many postings of a word, or documents of a repository, an owner or a state,
-// one search reads of what it drives on; past it the answer says Truncated (maxPostingScan's reason).
+// one search reads of what it drives on; past it the answer says Truncated.
 const MaxChangeTextScan = 5_000
 
 // ChangeIndexer keeps this node's index of Gitlet changes' words in step with the replicated rows

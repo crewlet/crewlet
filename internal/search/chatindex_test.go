@@ -892,7 +892,7 @@ func TestAFrequentTermContributesItsNewestPostings(t *testing.T) {
 	ctx := t.Context()
 	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
 	const extra = 100
-	total := search.MaxPostingScan + extra
+	total := search.MaxChatPostings + extra
 	rows := make([]chatRow, 0, total)
 	for i := range total {
 		rows = append(rows, chatRow{id: fmt.Sprintf("m%05d", i), room: "c1",
@@ -910,7 +910,7 @@ func TestAFrequentTermContributesItsNewestPostings(t *testing.T) {
 		if hit.MessageID < fmt.Sprintf("m%05d", extra) {
 			t.Fatalf("%s is among the %d oldest messages carrying the term — the "+
 				"scan kept its oldest %d postings rather than its newest",
-				hit.MessageID, extra, search.MaxPostingScan)
+				hit.MessageID, extra, search.MaxChatPostings)
 		}
 	}
 }

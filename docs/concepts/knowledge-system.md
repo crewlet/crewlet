@@ -44,7 +44,7 @@ It is unrelated to anything else the engine partitions on (stream, project, cont
 - **A source that moves keeps its bucket.** Bucketing on the filed project would re-bucket every task a re-file touches, and a search over the old bucket would miss it silently (a result set one document short looks like a corpus one document short).
 - **The division follows the corpus, not the company's shape.** Bucketing on a project puts the busiest project in one bucket.
 
-**A single node reads every bucket.** A fleet above 10 000 documents divides them: each live data node scans a contiguous range, returns its best candidates *with scores*, and the asking data node merges. There is no routing plan and nothing to configure: the division is a sorted roster of the data nodes and a remainder, and every node computes the same one. See [Search](../guides/search.md) for the merge order, why BM25 stays comparable across a divided scan, and what a partial answer names.
+**A single node reads every bucket.** A fleet above 50 000 documents divides them: each live data node scans a contiguous range, returns its best candidates *with scores*, and the asking data node merges. There is no routing plan and nothing to configure: the division is a sorted roster of the data nodes and a remainder, and every node computes the same one. See [Search](../guides/search.md) for the merge order, why BM25 stays comparable across a divided scan, and what a partial answer names.
 
 The count is fixed for the life of a deployment and not configurable: changing it re-buckets every document, costing a full index rebuild rather than a rebalance.
 

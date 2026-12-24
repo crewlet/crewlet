@@ -12,26 +12,26 @@ import (
 // dependency edge with the tracker log's instant.
 const relationStampsVersion = "0228_a_dependency_edge_ages_on_the_trackers_log.sql"
 
-// estateBefore is a replicated estate migrated to the file before version, with
-// apply to run that file on it.
-func estateBefore(t *testing.T, version string) (*sql.DB, func() error) {
+// estateBefore is an estate migrated to the file before version, with apply to
+// run that file on it.
+func estateBefore(t *testing.T, estate Estate, version string) (*sql.DB, func() error) {
 	t.Helper()
 	ctx := t.Context()
-	pool, err := openPrepared(ctx, filepath.Join(t.TempDir(), "replicated.db"), Options{})
+	pool, err := openPrepared(ctx, filepath.Join(t.TempDir(), "estate.db"), Options{})
 	if err != nil {
 		t.Fatalf("openPrepared: %v", err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	db := &DB{sql: pool, estate: EstateReplicated}
+	db := &DB{sql: pool, estate: estate}
 	if err := db.createMigrationLedger(ctx); err != nil {
 		t.Fatal(err)
 	}
-	files, err := schemaVersions(EstateReplicated)
+	files, err := schemaVersions(estate)
 	if err != nil {
 		t.Fatal(err)
 	}
 	apply := func(name string) error {
-		body, err := schemaFS.ReadFile(path.Join("schema", string(EstateReplicated), name))
+		body, err := schemaFS.ReadFile(path.Join("schema", string(estate), name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +59,7 @@ func estateBefore(t *testing.T, version string) (*sql.DB, func() error) {
 func TestAnUpgradedEstatesEdgesCarryTheTrackerLogsInstants(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	pool, migrate := estateBefore(t, relationStampsVersion)
+	pool, migrate := estateBefore(t, EstateReplicated, relationStampsVersion)
 	exec := func(statement string) {
 		t.Helper()
 		if _, err := pool.ExecContext(ctx, statement); err != nil {
@@ -113,7 +113,7 @@ func TestAnUpgradedEstatesEdgesCarryTheTrackerLogsInstants(t *testing.T) {
 func TestAnEdgeWithNoHistoryStopsTheUpgrade(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	pool, migrate := estateBefore(t, relationStampsVersion)
+	pool, migrate := estateBefore(t, EstateReplicated, relationStampsVersion)
 	if _, err := pool.ExecContext(ctx, `INSERT INTO tracker_relations (task_id, other_id, kind, created_at)
 		VALUES ('orphan', 'blk', 'waiting_on', 9000)`); err != nil {
 		t.Fatal(err)
