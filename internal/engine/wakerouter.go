@@ -450,13 +450,12 @@ func leftToPerson(run sandbox.PendingRun) bool {
 	return run.WaitsOnPerson() || run.Status == sandbox.StatusAnswered && !run.EngineAnswers()
 }
 
-// farther is how far a run is from what r relates it to: its own conversation, or
-// what it was given of another run's work, then a commit its box made, then its
-// item, then what it only read or wrote in, and what its seat judged part of its
-// work last, which nothing matched.
+// farther is how far a run is from what r relates it to: its own conversation,
+// then a commit its box made, then its item, then what it only read or wrote in,
+// and what its seat judged part of its work last, which nothing matched.
 func (r routeRule) farther() int {
 	switch r {
-	case ruleConversation, ruleHandedOver:
+	case ruleConversation:
 		return 0
 	case ruleCommit:
 		return 1
