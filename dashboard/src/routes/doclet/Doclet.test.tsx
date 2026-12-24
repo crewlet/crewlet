@@ -103,12 +103,19 @@ const FRAME: Record<string, unknown> = {
   decisions: { handle: "jane", items: [], total: 0, capped: false },
 };
 
-const hit = (id: string, title: string, container: string, snippet = "") => ({
+const hit = (
+  id: string,
+  title: string,
+  container: string,
+  snippet = "",
+  matched: string[] = [],
+) => ({
   id,
   title,
   url: "",
   container,
   snippet,
+  matched,
   updated_at: "",
 });
 
@@ -132,6 +139,7 @@ const ran: KnowledgeAnswer = {
       "Provisioner runbook",
       "ENG",
       "## Recovery **Drain** the node, then `crewlet run` again",
+      ["runbook"],
     ),
   ],
 };
@@ -178,16 +186,50 @@ function mount(
 // The ranked answer
 // ---------------------------------------------------------------------------
 
-test("a hit's snippet is drawn as prose, and the words searched for are marked", async () => {
+/** The words marked under what a selector names. */
+const markedIn = (selector: string) =>
+  [...document.querySelectorAll(`${selector} mark`)].map((m) => m.textContent);
+
+test("a hit's snippet is drawn as prose, and what the search matched is marked", async () => {
   mount(ran);
   await waitFor(() => expect(document.querySelector(".knowledge-hit-snippet")).not.toBeNull());
   const snippet = document.querySelector(".knowledge-hit-snippet");
   expect(snippet?.textContent).toBe("Recovery Drain the node, then crewlet run again");
-  // THE TITLE CARRIES THE MARK: "runbook" is what was searched for.
-  const marked = [...document.querySelectorAll(".knowledge-hit-title mark")].map(
-    (m) => m.textContent,
+  expect(markedIn(".knowledge-hit-title")).toEqual(["runbook"]);
+});
+
+// THE MARKS ARE THE ENGINE'S: a search of "deploying" finds "Deployed", which
+// begins no word of the page. Mutation: mark the words typed, in the row or in
+// the preview, and nothing is marked there.
+test("each hit marks what the engine matched in it, whatever form was typed", async () => {
+  location.hash = "#/doclet?q=deploying";
+  mount(
+    {
+      ...ran,
+      hits: [
+        hit("p-1", "Deployed last week", "ENG", "What we deploy, and when", ["Deployed", "deploy"]),
+        hit("p-2", "The runbook", "ENG", "Runs before we deploy", []),
+      ],
+    },
+    [],
+    {
+      page: {
+        page: {
+          id: "p-1",
+          container: "ENG",
+          title: "Deployed last week",
+          status: "published",
+          body: "We deploy on Mondays, with `deploy.sh`.",
+          version: 1,
+        },
+      },
+    },
   );
-  expect(marked).toEqual(["runbook"]);
+  await waitFor(() => expect(document.querySelector(".knowledge-hit")).not.toBeNull());
+  expect(markedIn(".knowledge-hit-title")).toEqual(["Deployed"]);
+  // THE SECOND HIT'S OWN: nothing the engine said it matched, so no mark.
+  expect(markedIn(".knowledge-hit-snippet")).toEqual(["deploy"]);
+  await waitFor(() => expect(markedIn(".knowledge-preview")).toEqual(["deploy", "deploy"]));
 });
 
 // AN ADDRESS IS ONE SEARCH, asked for its phrase alone, whatever else the
