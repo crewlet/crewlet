@@ -244,7 +244,7 @@ note there is the unsealed instruction channel
 [ADR-0067](0067-a-note-to-an-executor-waits-sealed-on-its-record.md) closes for
 a note to an executor: words a model reads as a person's, written by anything
 that can write the store. And the record carries its four newest ends within
-the 10 KiB a lease's meta may carry, which four notes at their bound would pass.
+the 11 KiB a lease's meta may carry, which four notes at their bound would pass.
 
 **Why not the note in the audit.** The runtime audit records what a person
 did through the engine, never a call's arguments, and holds nothing done in

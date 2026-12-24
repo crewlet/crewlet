@@ -314,6 +314,11 @@ type Config struct {
 	// Nil keeps every seat. It runs on the sweep path and must not block.
 	Serviceable func(ctx context.Context) (bool, string)
 
+	// BrokerLink reports whether the broker answers this node, nil while it does. It
+	// is asked as a seat is dropped because its lease couldn't be renewed, to say which
+	// of two faults it was, and must not block. Nil says neither.
+	BrokerLink func() error
+
 	// AtWork reports whether a turn of the seat's is at work on this node: started
 	// and not over. A voluntary release waits for it ([Host.Release]). It must count
 	// a turn before that turn last asks [Host.MayStart], and must not block. Nil:
@@ -354,9 +359,11 @@ type Host struct {
 	// serviceable is Config.Serviceable — whether held seats may stay.
 	serviceable func(ctx context.Context) (bool, string)
 	// atWork is Config.AtWork; nil finds no turn at work.
-	atWork  func(handle string) bool
-	profile placement.NodeProfile
-	status  func(context.Context) (coord.NodeStatus, error)
+	atWork func(handle string) bool
+	// brokerLink is Config.BrokerLink; nil says nothing of the broker.
+	brokerLink func() error
+	profile    placement.NodeProfile
+	status     func(context.Context) (coord.NodeStatus, error)
 	// gitBackground is Config.GitBackground; nil on a node without the gitlet
 	// role.
 	gitBackground func() int64
@@ -512,6 +519,7 @@ func New(cfg Config) (*Host, error) {
 		ready:           cfg.Ready,
 		serviceable:     cfg.Serviceable,
 		atWork:          cfg.AtWork,
+		brokerLink:      cfg.BrokerLink,
 		profile:         profile,
 		status:          cfg.Status,
 		gitBackground:   cfg.GitBackground,

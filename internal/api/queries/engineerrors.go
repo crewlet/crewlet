@@ -74,17 +74,16 @@ func (s Sources) readEngineErrors(ctx context.Context) (EngineErrorsAnswer, erro
 	if err != nil {
 		return EngineErrorsAnswer{Errors: []EngineErrorRow{}, Silent: []string{}}, err
 	}
-	return engineErrorsOf(leases, records), nil
+	return engineErrorsOf(leases, s.alarmsOf(leases), records), nil
 }
 
 // engineErrorsOf is what the holders of leases say they logged on their records, and what
-// the alarms on those leases explain of it.
+// their alarms, fleet, explain of it.
 //
 // AN ERROR IS EXPLAINED ONLY WHOLE. What the nodes no alarm explains logged of it is
 // judged alone, so a full disk on one node hides no fault that comes back on another.
-func engineErrorsOf(leases []coord.Lease, records map[string]coord.NodeStatusRecord) EngineErrorsAnswer {
+func engineErrorsOf(leases []coord.Lease, fleet []nodeAlarms, records map[string]coord.NodeStatusRecord) EngineErrorsAnswer {
 	out := EngineErrorsAnswer{Errors: []EngineErrorRow{}, Silent: []string{}}
-	fleet := alarmsOf(leases)
 	byName, by, rest := map[string]EngineErrorRow{}, map[string][]string{}, map[string]coord.NodeError{}
 	for _, lease := range leases {
 		node := nameIn(coord.ClassNode, lease.Resource)

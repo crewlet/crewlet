@@ -3,6 +3,7 @@ package seat
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -120,6 +121,28 @@ func TestAnUnreachableStoreDropsTheSeatOnceTheTTLHasLapsed(t *testing.T) {
 	wantStrings(t, h.Heartbeat(f.ctx), []string{"ceo"}, "seats dropped past the TTL")
 	wantAdmits(t, h, "ceo", false)
 	wantStrings(t, hooks.released(), []string{"ceo:lease_lost"}, "releases")
+}
+
+// A SEAT DROPPED FOR WANT OF A RENEWAL SAYS WHICH FAULT IT WAS: a broker out of reach
+// may come back by itself, one that answers and takes no write doesn't.
+//
+// Mutation: say the same of both.
+func TestADroppedSeatSaysWhetherTheBrokerAnswered(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	for name, c := range map[string]struct {
+		link func() error
+		want string
+	}{
+		"nobody to ask":   {nil, "no renewal was confirmed"},
+		"out of reach":    {func() error { return errors.New("the link is down") }, "out of reach for longer than the TTL (the link is down)"},
+		"answers all day": {func() error { return nil }, "stream_writes_stopped"},
+	} {
+		h := f.newHost("node-a", Config{Seats: seatsNamed("ceo"), BrokerLink: c.link})
+		if got := h.unrenewableHint(); !strings.Contains(got, c.want) {
+			t.Errorf("%s: the hint is %q, want it to say %q", name, got, c.want)
+		}
+	}
 }
 
 func TestTheGraceIsMeasuredFromTheLastSuccessfulRenew(t *testing.T) {

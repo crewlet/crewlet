@@ -565,6 +565,9 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	if r.shortCopies != nil {
 		r.shortCopies(now, &out)
 	}
+	if r.stoppedWrites != nil {
+		r.stoppedWrites(&out)
+	}
 	if r.waiting != nil {
 		r.waiting(now, &out)
 	}

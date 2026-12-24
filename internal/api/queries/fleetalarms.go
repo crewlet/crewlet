@@ -12,7 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// nodeAlarms is what one live node's heartbeat says of its alarms.
+// nodeAlarms is what one live node says of its alarms.
 type nodeAlarms struct {
 	node string
 	// said is false for a node whose alarm table has not run yet, as one that has just
@@ -24,12 +24,16 @@ type nodeAlarms struct {
 	lapsed []coord.AlarmLapse
 }
 
-// alarmsOf is what each lease's holder says of its alarms, in the leases' order.
-func alarmsOf(leases []coord.Lease) []nodeAlarms {
+// alarmsOf is what each lease's holder says of its alarms, in the leases' order: a peer
+// by its last heartbeat, this node by its own table. Its heartbeat stops with the broker's
+// writes, which is one of the alarms, and would go on saying that nothing is wrong.
+func (s Sources) alarmsOf(leases []coord.Lease) []nodeAlarms {
 	out := make([]nodeAlarms, 0, len(leases))
 	for _, lease := range leases {
 		n := nodeAlarms{node: nameIn(coord.ClassNode, lease.Resource)}
-		if status, ok := coord.StatusFromMeta(lease.Meta); ok && status.AlarmsEvaluated {
+		if n.node == s.NodeID && s.AlarmMarks != nil {
+			n.marks, n.lapsed, n.said = s.AlarmMarks()
+		} else if status, ok := coord.StatusFromMeta(lease.Meta); ok && status.AlarmsEvaluated {
 			n.said, n.marks, n.lapsed = true, status.Alarms, status.AlarmsLapsed
 		}
 		out = append(out, n)
@@ -37,7 +41,7 @@ func alarmsOf(leases []coord.Lease) []nodeAlarms {
 	return out
 }
 
-// fleetAlarms is what every live node's last heartbeat says of its alarms.
+// fleetAlarms is what every live node says of its alarms ([Sources.alarmsOf]).
 func (s Sources) fleetAlarms(ctx context.Context) ([]nodeAlarms, error) {
 	if s.Coord == nil {
 		return nil, errors.New("queries: this node reaches no coordination store to read the nodes' alarms from")
@@ -46,7 +50,7 @@ func (s Sources) fleetAlarms(ctx context.Context) ([]nodeAlarms, error) {
 	if err != nil {
 		return nil, err
 	}
-	return alarmsOf(leases), nil
+	return s.alarmsOf(leases), nil
 }
 
 // noticedAlarms is each live node's marks, as a notice reads them; false where the fleet

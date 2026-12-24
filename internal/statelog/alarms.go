@@ -334,6 +334,7 @@ const (
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
 	KindStreamCopyShort           Kind = "stream_copy_short"
+	KindStreamWritesStopped       Kind = "stream_writes_stopped"
 
 	// The runs in boxes on the node's machine and the room it has for them
 	// (docs/guides/deployment.md, "The boxes' line"): a harness whose largest
@@ -685,6 +686,18 @@ type Reading struct {
 	ShortCopyMember  string
 	ShortCopyMissing uint64
 	ShortCopyFor     time.Duration
+
+	// StoppedWrites is how many things this node's embedded broker no longer
+	// writes, as internal/stoppedwrites read it, and the rest is the one that costs
+	// the most: StoppedWritesAll for a broker that switched every stream off, else its
+	// stream, "" for the broker's own list of streams, and the consumer, "" unless it is
+	// a consumer's position. StoppedWritesCopies is how many copies the stream has, zero
+	// where unread.
+	StoppedWrites         int
+	StoppedWritesAll      bool
+	StoppedWritesStream   string
+	StoppedWritesConsumer string
+	StoppedWritesCopies   int
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -2127,6 +2140,24 @@ var table = []rule{
 			"docs/guides/deployment.md, A member whose copy is short.",
 	},
 	{
+		// Not local, as the row above. HALTS: the broker refuses the writes until it
+		// starts again, whatever becomes of the disk.
+		kind:        KindStreamWritesStopped,
+		halts:       true,
+		environment: true,
+		title:       "A server can no longer save company data",
+		person: "A server's disk failed it, and it stopped saving some of the company's shared data. " +
+			"Check the disk, then restart that server.",
+		fires: func(r Reading) (string, bool) { return r.stoppedWritesSaid(), r.StoppedWrites > 0 },
+		remedy: "Look at the volume under stream.store_dir: whether it is full, read-only or failing. The node's log " +
+			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
+			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
+			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
+			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
+			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
+			"everybody. See docs/guides/deployment.md, A stream that is no longer written.",
+	},
+	{
 		// Judged against the line the node kept at its start and the harnesses
 		// of the company it runs now, so an apply placing a heavier harness
 		// raises it and one removing it clears it.
@@ -3161,6 +3192,36 @@ func Evaluate(r Reading) []Alarm {
 		}
 	}
 	return out
+}
+
+// stoppedWritesSaid says what this node's broker no longer writes and what that means
+// for the rest of the fleet.
+func (r Reading) stoppedWritesSaid() string {
+	var said string
+	switch {
+	case r.StoppedWritesAll:
+		return "this node's broker switched all its streams off: it writes and reads none of them"
+	case r.StoppedWritesStream == "":
+		said = "this node's broker no longer writes its copy of the list of streams"
+	case r.StoppedWritesConsumer != "":
+		said = fmt.Sprintf("this node's broker no longer writes its copy of where consumer %s of stream %s stands",
+			r.StoppedWritesConsumer, r.StoppedWritesStream)
+	default:
+		switch r.StoppedWritesCopies {
+		case 0:
+			said = fmt.Sprintf("this node's broker no longer writes stream %s", r.StoppedWritesStream)
+		case 1:
+			said = fmt.Sprintf("this node's broker no longer writes stream %s, and no other member has a copy: "+
+				"every write to it is refused", r.StoppedWritesStream)
+		default:
+			said = fmt.Sprintf("this node's broker no longer writes its copy of stream %s, one of %d: the stream "+
+				"goes on while most copies are written", r.StoppedWritesStream, r.StoppedWritesCopies)
+		}
+	}
+	if r.StoppedWrites > 1 {
+		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
+	}
+	return said
 }
 
 // EvaluateLocal reports every [LocalKinds] alarm currently true, in the

@@ -9092,7 +9092,9 @@ Absent, never `0`, where that clock could not be read just now: a `0` reads as
 a holder that stopped renewing.
 
 Each node row carries `alarms`: what is firing on that node, off the same
-heartbeat. It holds every [alarm](alarms.md) its own table has up, one entry
+heartbeat, or for the node that answers off its own table, since a node whose
+[heartbeat can't be written](../guides/deployment.md#a-stream-that-is-no-longer-written)
+has an alarm to say so. It holds every [alarm](alarms.md) its own table has up, one entry
 per kind, each `{"kind", "since", "title", "person"}`: `since` is when the node
 raised it (RFC 3339 UTC on that node's clock, to the second; the oldest for a
 kind standing on several logs), `title` and `person` the answering node's words
