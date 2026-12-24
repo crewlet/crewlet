@@ -656,6 +656,8 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	case o.login != "":
 		by, kind = o.login, iam.ActorOperator
 	case o.ownRun:
+		// ITS HANDLE NAMES IT TOO, the key the run that called the meet speaks by:
+		// the chart's name is the reader's own.
 		by = handle
 	case o.requester == "":
 		// NO SEAT OR CREDENTIAL WROTE IT, so no actor kind is its: an
