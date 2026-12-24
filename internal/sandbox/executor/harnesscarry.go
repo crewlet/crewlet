@@ -967,8 +967,8 @@ const (
 // bound, `X` for `F` where its owner's executable bit is set, the mode's own and
 // never `[ -x ]`, which says no on a noexec mount; `B` and its path for one past
 // it; `L` and its path for a link, never followed; `U` and its path for anything else,
-// a file that will not read, or a name with a newline. The size is held by its digits ([sizePast]), which no 32-bit
-// shell wraps.
+// a file that will not read, or a name with a newline. The size is held by its digits
+// ([sizePast]), which no 32-bit shell wraps.
 //
 // NO PROGRAM A FILE ([memoryChunkFiles]): wc sizes a chunk, the shell writes each
 // header, one cat joins them and wc sizes the chunk again. One that is not what

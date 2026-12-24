@@ -572,11 +572,14 @@ const (
 	// the setup's is not known, so it is neither emptied, restored nor taken.
 	LeftSetupUnknown LeftOutReason = "setup_unknown"
 
-	// LeftSetupLink, LeftSetupUnread and LeftSetupTooLarge are what the box's setup
-	// left in such a directory that kept it from being listed: a link, whose target
-	// is never named, a file that cannot be read, and one past the per-file bound.
-	LeftSetupLink     LeftOutReason = "setup_link"
-	LeftSetupUnread   LeftOutReason = "setup_unread"
+	// LeftSetupLink is a link the box's setup left in such a directory, which kept it
+	// from being listed. Its target is never named.
+	LeftSetupLink LeftOutReason = "setup_link"
+
+	// LeftSetupUnread is a file of the setup's that did so as it cannot be read.
+	LeftSetupUnread LeftOutReason = "setup_unread"
+
+	// LeftSetupTooLarge is one that did so as it is past the per-file bound.
 	LeftSetupTooLarge LeftOutReason = "setup_too_large"
 
 	// LeftUnlisted is a memory directory a listing of the box did not read

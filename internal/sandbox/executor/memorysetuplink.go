@@ -114,14 +114,16 @@ func setupRecord(ctx context.Context, box sandbox.Sandbox, paths Paths, src sand
 		return memoryLaunch{}, nil
 	}
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
-	if err != nil && !setupRecordRefused(err) {
+	if setupRecordRefused(err) {
+		raw = nil // no record, which no digest the engine holds is of
+	} else if err != nil {
 		return memoryLaunch{}, fmt.Errorf("reading the box's memory record for its setup listing: %w", err)
 	}
 	var rec memoryLaunch
-	if err != nil || memoryLaunchDigest(raw) != src.From || json.Unmarshal(raw, &rec) != nil {
-		return memoryLaunch{}, nil
+	if memoryLaunchDigest(raw) == src.From && json.Unmarshal(raw, &rec) == nil {
+		return rec, nil
 	}
-	return rec, nil
+	return memoryLaunch{}, nil
 }
 
 // noteSetupLinks is the places, under the box's home, where its setup left a link at a
