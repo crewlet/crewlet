@@ -45,7 +45,7 @@ func TestASummaryPastAnEntryIsReadFromItsEnd(t *testing.T) {
 			t.Errorf("%s: a summary within its bound reads %+v (%v), want it whole", by, whole.Entries, err)
 		}
 
-		match, err := executor.SummaryTranscript(by, executor.TranscriptFilter{Terms: []string{"opening"}}, 0, at,
+		match, err := executor.SummaryTranscript(by, executor.TranscriptFilter{Terms: []string{"open"}}, 0, at,
 			long)
 		if err != nil || len(match.Entries) != 1 || match.Entries[0].Tail ||
 			!strings.Contains(match.Entries[0].Text, "OPENING") {

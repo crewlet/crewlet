@@ -135,15 +135,15 @@ type Indexer struct {
 // IndexDerivation is what the indexer derives from a document's text, as a
 // number a row records beside the source version it was built from.
 //
-// BUMPED WHEN THE DERIVATION CHANGES and the text did not. A node's index is
-// its own and survives the upgrade that changes the derivation, and a row it
-// indexed under the one before still matches its source's version — so the
-// version walk alone would never look at it again, and nothing the new
-// derivation adds would ever reach a document that did not move. A row below
-// this is stale exactly as a moved source is, and the next ordinary lap
-// re-derives it: that is the whole backfill. Derivation 1 is the backlinks,
-// 2 the excerpt read as text.
-const IndexDerivation = 2
+// BUMPED WHEN THE DERIVATION CHANGES and the text did not. A row this node
+// indexed under the one before still matches its source's version, so the
+// version walk alone would never look at it again. A row below this is stale
+// as a moved source is, and the next ordinary lap derives it again: the whole
+// backfill. 1 is the backlinks, 2 the excerpt read as text, 3 a word under the
+// term its forms share. A change to what the analyzer reads is one, and owes
+// chat's index and the changes', which walk only what moved, a node migration
+// that empties them, as 0094 did.
+const IndexDerivation = 3
 
 // WithLinks has this index derive the backlinks from every body it indexes,
 // through the grammar given (`doclet.Links`). Called once, at construction,
@@ -214,23 +214,7 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	// the effect a boost was reaching for, expressed in the arithmetic that
 	// is already there.
 	text := doc.Title + "\n" + doc.Title + "\n" + doc.Title + "\n" + doc.Body
-	terms := textindex.Analyze(text)
-
-	// THE POSTINGS ARE COLLECTED INTO A SLICE rather than written straight
-	// out of the map, because the multi-row insert below binds them by
-	// index and a map has no indexes. The ORDER within that slice is
-	// whatever the map yielded and is deliberately not sorted: the rows are
-	// a set, the key is (term, doc_id) and the terms of one document are
-	// unique by construction, so no two rows of one statement can collide
-	// and there is no conflict clause whose last-write-wins would make the
-	// order observable. See the insert for what that would cost if a
-	// conflict clause were ever added.
-	postings := make([]posting, 0, len(terms))
-	length := 0
-	for term, n := range terms {
-		postings = append(postings, posting{term: term, freq: n})
-		length += n
-	}
+	entries, length := textindex.Analyze(text)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO kb_docs (id, source, source_id, search_shard, container,
 		                     title, excerpt, length, source_rev, derivation,
@@ -273,21 +257,21 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	// slowest of the three.
 	//
 	// NO CONFLICT CLAUSE, exactly as before: the DELETE above cleared this
-	// document's list, and (term, doc_id) is unique within it because
-	// `terms` is keyed on the term. A duplicate here would be the index
+	// document's list, and (term, doc_id) is unique within it because a
+	// document has one entry a term. A duplicate here would be the index
 	// contradicting itself rather than something to absorb, and the primary
 	// key says so.
 	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO kb_postings (term, doc_id, freq) VALUES`, `(?, ?, ?)`, "",
-		len(postings), func(i int) []any {
-			return []any{postings[i].term, id, postings[i].freq}
+		`INSERT INTO kb_postings (term, doc_id, freq, forms) VALUES`, `(?, ?, ?, ?)`, "",
+		len(entries), func(i int) []any {
+			return []any{entries[i].Term, id, entries[i].Freq, entries[i].Forms}
 		}); err != nil {
 		// THE DOCUMENT RATHER THAN THE TERM. A chunk carries hundreds of
 		// terms and the engine names the offending one in its own error,
 		// which %w carries; naming the first term of the chunk here would
 		// be a guess that reads as a fact.
 		return fmt.Errorf("search: write %d postings for %s: %w",
-			len(postings), id, err)
+			len(entries), id, err)
 	}
 	return nil
 }
@@ -348,13 +332,6 @@ const (
 func lexicalHeldStatement(n int) string {
 	return `SELECT source_id, source_rev, derivation FROM kb_docs WHERE id IN (` +
 		binds(n) + `)`
-}
-
-// posting is one row of the inverted list, held while a document's terms are
-// turned from a map into something a multi-row insert can index into.
-type posting struct {
-	term string
-	freq int
 }
 
 // excerptLimit bounds the stored excerpt, in bytes.

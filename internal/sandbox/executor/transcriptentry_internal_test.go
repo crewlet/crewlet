@@ -98,7 +98,7 @@ func TestAnEntryStreamedPastTheValueBoundIsTheEntryHeld(t *testing.T) {
 	person, seat, narrow := TranscriptReadBounds(), SeatTranscriptBounds(), TranscriptReadBounds()
 	narrow.EntryBytes = 160
 	filters := []TranscriptFilter{{}, {Terms: []string{"target"}}, {Terms: []string{"target", "build"}},
-		{Terms: []string{"redacted"}}, {Terms: []string{"github"}}, {Terms: []string{"zzzabsent"}}}
+		{Terms: []string{"redact"}}, {Terms: []string{"github"}}, {Terms: []string{"zzzabsent"}}}
 	pieces := []int{17, windowSlice + 3, 64 << 10}
 	type read struct {
 		bounds TranscriptBounds
