@@ -159,17 +159,29 @@
 // that lost a file since is known before it leads or steps over anything. The alarm stands
 // from the first second, and with no such copy nobody is asked.
 //
-// It asks through a server of its own ([Join]) that holds nothing and is gone before the
-// member's starts, which would open the copy and vote with it. It asks for 5 s at most, and
-// starts with the copy as it is where that wasn't enough ([askFor]).
+// It asks through a server of its own ([Join]) that holds nothing, listens on loopback alone
+// and is gone before the member's starts, which would open the copy and vote with it. That
+// takes 5 s at most ([askFor]), and where it wasn't enough, or no such server could be
+// started, the member starts with the copy as it is.
 //
 // AN EMPTIED COPY FORGETS WHAT IT ACKNOWLEDGED, so every other member has to hold all of it.
 // One write may be missing there: in the leader's log, acknowledged by this member, and
-// neither at the third nor confirmed yet. The streams' ends don't show it. Measured: they
-// ended alike in 128 streams of 128, and each write was confirmed after this member had
-// stopped. The ends of the raft logs show it ([known.judge]). Its vote is no loss: the
-// others all follow a leader in the newest term, and nobody stands for election in that
-// one again.
+// neither at the third nor confirmed yet. So every member is asked two things, twice: which
+// copies it holds (JSZ), and how far its raft logs go (RAFTZ). These forbid it ([known.judge]):
+//
+//   - A MEMBER THAT GIVES NO ANSWER, or one this build can't read: it may be the only one
+//     that holds a write.
+//   - A LEADER ELECTED BETWEEN THE TWO LOOKS, OR A MEMBER LEAVING OR JOINING: who confirms a
+//     write isn't settled.
+//   - A LOG THAT ENDS BEFORE THE LEADER'S DID AT THE FIRST LOOK, or in another term: the
+//     write may be missing there. The streams' ends don't show it. Measured: they ended alike
+//     in 128 streams of 128, and each write was confirmed after this member had stopped.
+//   - MESSAGES THAT THE LEADER LACKS, on another member or in this one's list: the new copy
+//     would be filled without them.
+//
+// By raft's rule, not by a measurement: two logs that hold the same last entry of the same
+// term hold the same entries, and a vote forgotten in a term that has its leader elects
+// nobody.
 //
 // If the leader stops before the copy is filled, the server elects no member whose log lacks
 // what another's has, nor one still to be filled. Measured: none of 128 streams had a leader

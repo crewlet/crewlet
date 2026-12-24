@@ -26,10 +26,11 @@ const (
 	// everyLog asks every server how far its raft logs go.
 	everyLog = "$SYS.REQ.SERVER.PING.RAFTZ"
 
-	// askFor bounds the asking at a start. Three members of one host answered within
-	// 0.1 s of the asking server's start; past this the member starts with the copy it
-	// has, and its alarm.
-	askFor = 5 * time.Second
+	// askFor bounds the asking server's start and both questions. Three members of one
+	// host answered within 0.1 s; past this the member starts with the copy it has, and its
+	// alarm. The server's stop takes a second more at most, a dial's length, so a start
+	// waits for five seconds in all.
+	askFor = 4 * time.Second
 
 	// lookFor bounds one look's wait for the answers. A member whose route comes up after
 	// the question never hears it, so the question is put again soon.

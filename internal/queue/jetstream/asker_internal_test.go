@@ -1,7 +1,10 @@
 package jetstream
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -46,4 +49,35 @@ func TestTheServerThatAsksIsNoPeer(t *testing.T) {
 	}
 	leave()
 	until(t, "the route to be gone", func() bool { return asked.embedded.ns.NumRoutes() == 0 })
+}
+
+// A NAME THAT GIVES NO ANSWER KEEPS NO START WAITING: the server that asks is given addresses,
+// since its stop waits for every look-up it has begun, and a peer without one is left out.
+func TestTheServerThatAsksLooksUpNoNames(t *testing.T) {
+	t.Parallel()
+	peers, err := routeURLs([]string{"nats://node-a.example.com:6222", "nats://silent.example.com:6222",
+		"nats://unknown.example.com:6222", "nats://[2001:db8::7]:6223"}, "route", "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(ctx context.Context, host string) ([]string, error) {
+		switch host {
+		case "node-a.example.com":
+			return []string{"192.0.2.1", "2001:db8::1"}, nil
+		case "silent.example.com":
+			<-ctx.Done()
+			return nil, ctx.Err()
+		case "2001:db8::7":
+			return []string{host}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	var got []string
+	for _, r := range byAddress(t.Context(), lookup, peers) {
+		got = append(got, r.String())
+	}
+	want := []string{"nats://route:key@192.0.2.1:6222", "nats://route:key@[2001:db8::1]:6222", "nats://route:key@[2001:db8::7]:6223"}
+	if !slices.Equal(got, want) {
+		t.Errorf("it dials %q, want %q", got, want)
+	}
 }
