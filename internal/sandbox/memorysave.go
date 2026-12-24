@@ -85,6 +85,9 @@ type MemorySave struct {
 	// There is each note the memory holds, changed or not, beside an index, each link
 	// there, behind which notes may lie, and each whose removal waits.
 	There []string
+
+	// Waits is that a note's change is not among Files, or was kept nowhere before.
+	Waits bool
 }
 
 // MemoryJob is what a capture says of its job, for one that saves
@@ -98,6 +101,9 @@ type MemoryJob struct {
 	// Cut is a final take of a job whose run did not end by itself: a line its index
 	// lost of a note that stands is no removal.
 	Cut bool
+
+	// Waits is [MemorySave]'s.
+	Waits bool
 
 	Handed map[string]MemoryHanded
 	Past   []MemoryText
@@ -331,7 +337,7 @@ func (c *Coordinator) saveMemory(ctx context.Context, turnID, launch string, sav
 	}
 	capture := due.capture(take, "")
 	capture.Job = &MemoryJob{Running: true, ID: uuid.NewString(), Handed: save.Handed, Deleted: save.Deleted,
-		Past: save.Past}
+		Past: save.Past, Waits: save.Waits}
 	saved, err := c.memory.SaveMemory(ctx, capture)
 	if err != nil {
 		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)

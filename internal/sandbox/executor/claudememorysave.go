@@ -52,14 +52,15 @@ type memorySavesConfig struct {
 // memorySavesText is one text the agent merges, as internal/notehelper's memoryText
 // is written: what a launch hands it, and what a take reads back.
 type memorySavesText struct {
-	Path   string `json:"path"`
-	Digest string `json:"digest,omitempty"`
-	File   string `json:"file,omitempty"`
-	Wrote  string `json:"wrote,omitempty"`
-	Kept   bool   `json:"kept,omitempty"`
-	Told   bool   `json:"told,omitempty"`
-	Lines  bool   `json:"lines,omitempty"`
-	Merged bool   `json:"merged,omitempty"`
+	Path   string   `json:"path"`
+	Digest string   `json:"digest,omitempty"`
+	File   string   `json:"file,omitempty"`
+	Wrote  string   `json:"wrote,omitempty"`
+	Before []string `json:"before,omitempty"`
+	Kept   bool     `json:"kept,omitempty"`
+	Told   bool     `json:"told,omitempty"`
+	Lines  bool     `json:"lines,omitempty"`
+	Merged bool     `json:"merged,omitempty"`
 
 	Deleted int64 `json:"deleted,omitempty"`
 	Knows   bool  `json:"knows,omitempty"`
@@ -218,7 +219,9 @@ func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths
 			}
 			take.Handed[at] = sandbox.MemoryHanded{Digest: t.Digest, Merged: true}
 			if t.Wrote != "" && t.Deleted == 0 {
-				take.Past = append(take.Past, sandbox.MemoryText{Path: at, Digest: t.Wrote})
+				for _, digest := range append(t.Before, t.Wrote) {
+					take.Past = append(take.Past, sandbox.MemoryText{Path: at, Digest: digest})
+				}
 			}
 		}
 	}

@@ -237,6 +237,9 @@ func TestAMergedTextWaitsWithItsNote(t *testing.T) {
 	if past := log.turns[0].Job.Past; len(past) != 1 || past[0].Path != "a.md" {
 		t.Errorf("the save says %+v is over, want the text of a.md alone", past)
 	}
+	if !log.turns[0].Job.Waits {
+		t.Error("the save does not say that a note waits")
+	}
 	if len(c.Job.Past) != 3 {
 		t.Errorf("the capture's own texts are now %+v", c.Job.Past)
 	}

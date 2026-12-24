@@ -74,6 +74,10 @@ const (
 	memoryAsks  = 3
 	memoryShown = 8000
 
+	// memoryDrafts is how many of its own earlier texts of a note a run says it merged, as
+	// many as the engine keeps beside a set.
+	memoryDrafts = 32
+
 	memoryAnswerBytes = 8 << 20
 )
 
@@ -106,13 +110,15 @@ type memoryFile struct {
 
 // memoryText is one text the agent merges into the note at Path: Digest the text's, empty
 // for a note removed meanwhile, File where it is written, whose removal ends the merge,
-// and Wrote the digest of the note's own text it stood in the place of.
+// and Wrote the digest of the note's own text it stood in the place of, Before those of its
+// earlier ones, which the engine keeps too while a note of the run's is kept nowhere.
 type memoryText struct {
-	Path   string `json:"path"`
-	Digest string `json:"digest,omitempty"`
-	File   string `json:"file,omitempty"`
-	Wrote  string `json:"wrote,omitempty"`
-	Told   bool   `json:"told,omitempty"`
+	Path   string   `json:"path"`
+	Digest string   `json:"digest,omitempty"`
+	File   string   `json:"file,omitempty"`
+	Wrote  string   `json:"wrote,omitempty"`
+	Before []string `json:"before,omitempty"`
+	Told   bool     `json:"told,omitempty"`
 
 	// Kept is a text the engine keeps beside the notes, an earlier run's or one this
 	// run's note replaced unmerged. AtEnd is one whose merge the engine may not hold, so
@@ -165,6 +171,7 @@ type (
 		Handed map[string]memoryHanded `json:"handed,omitempty"`
 		Past   []memoryPast            `json:"past,omitempty"`
 		There  []string                `json:"there,omitempty"`
+		Waits  bool                    `json:"waits,omitempty"`
 
 		Deleted map[string]int64 `json:"deleted,omitempty"`
 	}
@@ -588,6 +595,7 @@ func (s *memoryState) request(dir string, changed, asIs map[string]bool, merged 
 			slices.Concat(unread, held), maps.Keys(now))))), func(p string) bool { return memoryIndexOther(p) != "" })
 	}
 	nowhere := s.nowhere(now)
+	req.Waits = waits
 	for i, t := range s.Texts {
 		sends := slices.ContainsFunc(req.Files, func(f memorySent) bool { return f.Path == t.Path })
 		done := slices.Contains(merged, i)
@@ -608,7 +616,9 @@ func (s *memoryState) request(dir string, changed, asIs map[string]bool, merged 
 		req.Handed[t.Path] = memoryHanded{Digest: t.Digest, Merged: done || t.Digest == ""}
 		if t.Wrote != "" && t.Deleted == 0 && !nowhere { // of a deleted one it is kept nowhere
 			// ITS OWN EARLIER TEXT, kept while the other stood: the note holds it now.
-			req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: t.Wrote})
+			for _, digest := range append(t.Before, t.Wrote) {
+				req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: digest})
+			}
 		}
 	}
 	for _, f := range req.Files {
@@ -675,9 +685,20 @@ func (s *memoryState) settle(req memorySave, answer memorySaved) {
 	})
 	for i, t := range s.Texts {
 		if _, handed := req.Handed[t.Path]; handed && !t.Kept && !left(t.Path) {
-			s.Texts[i].Kept, s.Texts[i].Wrote = true, ""
+			s.Texts[i].Kept, s.Texts[i].Wrote, s.Texts[i].Before = true, "", nil
 		}
 	}
+}
+
+// wrote is t with digest for its note's own text, the one before kept in Before.
+func (t memoryText) wrote(digest string) memoryText {
+	if t.Wrote != "" && t.Wrote != digest {
+		t.Before = append(slices.Clone(t.Before), t.Wrote)
+		t.Before = t.Before[max(0, len(t.Before)-memoryDrafts):]
+	}
+	t.Before = slices.DeleteFunc(t.Before, func(was string) bool { return was == digest })
+	t.Wrote = digest
+	return t
 }
 
 // stand takes each text answered in a note's place into s, written to its file, for the
@@ -692,20 +713,22 @@ func (m memorySaver) stand(s *memoryState, answer memorySaved) error {
 			deleted = 0 // an index is merged by its entries, and never held back
 		}
 		if i >= 0 && s.Texts[i].Digest == at.Stored && s.Texts[i].Deleted == deleted {
-			s.Texts[i].Wrote = at.Wrote
+			s.Texts[i] = s.Texts[i].wrote(at.Wrote)
 			if at.NoRoom && !s.Texts[i].Full {
 				s.Texts[i].Full, s.Texts[i].Told = true, false
 			}
 			continue
 		}
+		var was memoryText
 		if i >= 0 {
+			was = s.Texts[i]
 			s.Texts = slices.Delete(s.Texts, i, i+1) // another text took that one's place
 		}
 		if deleted == 0 && s.Asked[at.Path] >= memoryAsks || at.Stored != "" && at.Content == "" && !at.Lines {
 			continue // the engine keeps the run's own text for the seat's next run
 		}
-		t := memoryText{Path: at.Path, Digest: at.Stored, Wrote: at.Wrote, Lines: at.Lines,
-			ByPerson: at.Lines && at.Deleted != 0, Deleted: deleted, Was: s.Files[at.Path]}
+		t := memoryText{Path: at.Path, Digest: at.Stored, Wrote: was.Wrote, Before: was.Before, Lines: at.Lines,
+			ByPerson: at.Lines && at.Deleted != 0, Deleted: deleted, Was: s.Files[at.Path]}.wrote(at.Wrote)
 		if at.Stored != "" {
 			t.File = filepath.Join(m.c.Merge, mergeName(at.Path, at.Stored))
 		}

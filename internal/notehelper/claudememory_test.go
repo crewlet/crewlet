@@ -1089,6 +1089,72 @@ func TestARemovalWaitsForANoteKeptNowhere(t *testing.T) {
 	}
 }
 
+// EVERY SAVE SAYS THAT A NOTE WAITS, one kept nowhere before or too large to send, so the
+// engine keeps each earlier text of the run's beside the set; the save that says the note
+// holds them names them all, whichever text of another's each stood against.
+//
+// Mutations, each red: say nothing of a note that waits; say it of one kept nowhere, or
+// too large, alone; name the newest text alone; forget the earlier ones with another text.
+func TestAnEarlierDraftIsNamedOnceItIsMerged(t *testing.T) {
+	for _, large := range []bool{false, true} {
+		r := newMemoryRig(t)
+		r.begin()
+		r.answer = func(in memorySave) memorySaved {
+			var out memorySaved
+			for _, f := range in.Files {
+				switch {
+				case !large && f.Path == "b.md" && in.Deleted["b.md"] == 0:
+					out.Standing = append(out.Standing, memoryStanding{Path: "b.md", Wrote: "lost", Deleted: 7, Unkept: true})
+				case f.Path == "a.md" && !in.Handed["a.md"].Merged:
+					// Another run writes on it before the third.
+					stored := "abcdef0123"
+					if f.Content == "three" {
+						stored = "fedcba9876"
+					}
+					out.Standing = append(out.Standing, memoryStanding{Path: "a.md", Wrote: "of " + f.Content, Stored: stored,
+						Content: "theirs"})
+				}
+			}
+			return out
+		}
+		waits := func(want bool) memorySave {
+			t.Helper()
+			r.batch()
+			last := r.asked()[len(r.asked())-1]
+			if last.Waits != want {
+				t.Fatalf("large %t: the save %+v says a note waits: %t, want %t", large, paths(last), last.Waits, want)
+			}
+			return last
+		}
+		r.note("a.md", "one")
+		waits(false)
+		if large {
+			r.note("b.md", strings.Repeat("b", memoryFileBytes+1))
+		} else {
+			r.note("b.md", "moves here")
+			waits(false) // the engine sees for itself what this one holds
+		}
+		r.note("a.md", "two")
+		waits(true)
+		r.note("a.md", "three")
+		waits(true)
+		r.note("b.md", "asked for again")
+		waits(!large) // kept nowhere until this save is answered
+		for _, text := range r.state().Texts {
+			if text.Path == "a.md" {
+				if err := os.Remove(text.File); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		r.note("a.md", "three, and theirs")
+		want := []memoryPast{{Path: "a.md", Digest: "of one"}, {Path: "a.md", Digest: "of two"}, {Path: "a.md", Digest: "of three"}}
+		if last := waits(false); !slices.Equal(last.Past, want) {
+			t.Errorf("large %t: the merge says the note holds %+v, want %+v", large, last.Past, want)
+		}
+	}
+}
+
 // AN AGENT IS TOLD WHO TOOK THE LINE ITS INDEX LACKS: a person's delete of an entry is not
 // another run's edit.
 //

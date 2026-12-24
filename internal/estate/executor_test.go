@@ -585,7 +585,7 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 		Together: []executorkeep.Together{{Path: "memory.sqlite", Digest: executorkeep.FileDigest(captured),
 			With: []string{"summaries"}, Again: []string{"summaries"}}},
 		SetAt: 7, Open: []string{"MEMORY.md"},
-		Job: &executordomain.HarnessJob{Launch: "l1", Running: true, Deleted: map[string]int64{"MEMORY.md": 6},
+		Job: &executordomain.HarnessJob{Launch: "l1", Running: true, Waits: true, Deleted: map[string]int64{"MEMORY.md": 6},
 			Handed: map[string]executordomain.HandedText{"MEMORY.md": {Digest: executorkeep.FileDigest(captured), Merged: true}},
 			Past:   []executordomain.HarnessUnmergedText{{Path: "MEMORY.md", Digest: "d1"}}},
 		Unless: "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}

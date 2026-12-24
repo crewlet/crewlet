@@ -245,7 +245,7 @@ func (r *Reader) HarnessOpen(ctx context.Context, handle, harness string, fresh 
 // and never its other changes.
 func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 	p.drafts = map[string]unmergedRow{}
-	p.nowhere = p.leavesNowhere(t)
+	p.nowhere, p.waits = p.leavesNowhere(t), t.Job != nil && t.Job.Waits
 	held := map[HarnessUnmergedText]unmergedRow{}
 	for _, u := range p.snap.unmerged {
 		// SAID BY THE FILE ITSELF NOW: nothing of it is left to merge.
@@ -293,7 +293,12 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 	encoded := 0
 	// BEFORE THE TURN'S OWN: that is still in its box, and these are in the set alone,
 	// but for one the turn says its own holds.
-	for _, u := range p.replaced {
+	replaced := p.replaced
+	if p.nowhere || p.waits {
+		// SAID TO BE MERGED, and what it said may have moved into the note that is kept nowhere.
+		replaced = slices.Concat(replaced, p.mergedOver)
+	}
+	for i, u := range replaced {
 		if _, ok := held[u.key()]; ok || p.lostHere(u.Path) ||
 			slices.Contains(t.Job.Past, u.key()) || slices.Contains(p.unmergedGone, u.key()) {
 			continue
@@ -301,7 +306,9 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 		n := encodedLen(u.Content)
 		if encoded+n > HarnessInlineMaxBytes || size+u.Size > executorkeep.HarnessUnmergedMaxBytes ||
 			len(p.unmergedAgain)+len(p.unmerged) == executorkeep.HarnessUnmergedMax {
-			p.standsFull(u.Path)
+			if i < len(p.replaced) {
+				p.standsFull(u.Path)
+			}
 			continue
 		}
 		encoded, size = encoded+n, size+u.Size
@@ -395,8 +402,10 @@ func (t HarnessTurn) mayLack(path string) bool {
 // it left out: the oldest give their room to THE TEXTS THE RECORD REALLY CARRIES, each
 // named [executorkeep.LeftUnmergedEvicted], after the older drafts of those, and a text
 // of the turn's it does not carry is named one kept nowhere, before those that are,
-// whose text a reader finds beside the set. A text the job says it merged GOES ONLY WHERE
-// EVERY NOTE OF THE CAPTURE IS KEPT SOMEWHERE: its words may have moved into one that is not.
+// whose text a reader finds beside the set. A text the job says it merged, and an older
+// draft of its own, GO ONLY WHERE EVERY NOTE OF THE CAPTURE IS KEPT SOMEWHERE: their words
+// may have moved into one that is not. Nobody said where a draft's went, so it stays for
+// a note of another capture too ([HarnessJob.Waits]).
 func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) (gone, yielded []HarnessUnmergedText,
 	left executorkeep.LeftOuts) {
 
@@ -406,9 +415,16 @@ func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) (gone, yield
 	for _, u := range carries {
 		kept[u.Path], size = true, size+u.Size
 	}
+	unkept := slices.Clone(p.unkept)
+	for _, u := range p.unmerged {
+		if !kept[u.Path] {
+			unkept = append(unkept, u)
+		}
+	}
+	nowhere := p.nowhere || len(unkept) > 0
 	replaced := func(u unmergedRow) bool {
 		draft, ok := p.drafts[u.Path]
-		return ok && draft.key() == u.key() && (kept[u.Path] || slices.ContainsFunc(p.unmergedAgain,
+		return !nowhere && !p.waits && ok && draft.key() == u.key() && (kept[u.Path] || slices.ContainsFunc(p.unmergedAgain,
 			func(k HarnessUnmergedText) bool { return k.Path == u.Path }))
 	}
 	var stay []unmergedRow
@@ -419,14 +435,17 @@ func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) (gone, yield
 		}
 		stay = append(stay, u)
 	}
-	unkept := slices.Clone(p.unkept)
-	for _, u := range p.unmerged {
-		if !kept[u.Path] {
-			unkept = append(unkept, u)
+	// ITS JOB'S OLDER DRAFTS FIRST, or those of one note would take the room of every
+	// other run's texts.
+	draft := func(u unmergedRow) int {
+		if d, ok := p.drafts[u.Path]; ok && d.Turn == u.Turn {
+			return 0
 		}
+		return 1
 	}
+	slices.SortStableFunc(stay, func(a, b unmergedRow) int { return cmp.Compare(draft(a), draft(b)) })
 	gone = slices.Clone(p.unmergedGone)
-	if p.nowhere || len(unkept) > 0 {
+	if nowhere {
 		stay = slices.Concat(p.unmergedLanded, stay) // the first to give their room
 	} else {
 		for _, u := range p.unmergedLanded {

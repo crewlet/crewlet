@@ -37,6 +37,10 @@ type HarnessJob struct {
 	// change half made, so a line its index lost says nothing of a note that stands.
 	Cut bool
 
+	// Waits is that a note's change is not in this capture, or that one a capture before
+	// it held was kept nowhere: words an older draft had may be in the box alone.
+	Waits bool
+
 	// Handed is each stored text the job's agent was handed to merge, by path:
 	// where it is still what is stored, the agent wrote its file having seen it,
 	// so the file replaces it.
@@ -223,7 +227,7 @@ func (r *Reader) HarnessSaved(ctx context.Context, handle, harness, launch strin
 // saved copy's, or the text its agent was handed where that is what is stored, and
 // no change of a file that is as it was saved.
 func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
-	p.replaced, p.linesKept = nil, map[string][]executorkeep.EntryDigest{}
+	p.replaced, p.mergedOver, p.linesKept = nil, nil, map[string][]executorkeep.EntryDigest{}
 	if t.Job == nil {
 		return t, nil
 	}
@@ -274,9 +278,14 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 			base := executorkeep.BaseOf(p.format(f.Format), *text)
 			base.Executable = was.Executable
 			f.Base = &base
-			if told && !handed.Merged && f.Digest != was.Digest {
-				p.replaced = append(p.replaced, HarnessUnmerged{Path: f.Path, Kind: was.Kind, Digest: was.Digest,
-					Size: was.Size, Content: *text, Turn: cmp.Or(whoseText(was), t.Provenance.Turn)})
+			if told && f.Digest != was.Digest {
+				u := HarnessUnmerged{Path: f.Path, Kind: was.Kind, Digest: was.Digest, Size: was.Size, Content: *text,
+					Turn: cmp.Or(whoseText(was), t.Provenance.Turn)}
+				if handed.Merged {
+					p.mergedOver = append(p.mergedOver, u)
+				} else {
+					p.replaced = append(p.replaced, u)
+				}
 			}
 		}
 		if len(again) > 0 && f.Base != nil {

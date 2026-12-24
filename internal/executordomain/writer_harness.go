@@ -1199,21 +1199,23 @@ type harnessPlanner struct {
 	// has no room there, unmergedAgain each the set keeps already, unmergedGone each
 	// kept one that goes whatever the record carries, unmergedLanded each the job says it
 	// merged, which stays where a text of the turn's is kept nowhere (nowhere, for a
-	// person's delete), and unmergedStay the rest,
-	// oldest first ([harnessPlanner.roomForUnmerged]), drafts of them each older text of
-	// the job's that one of its texts here replaces, by path. lostText is each file merged
+	// person's delete), and unmergedStay the rest, oldest first
+	// ([harnessPlanner.roomForUnmerged]). drafts is each older text of the job's that one
+	// of its texts here replaces, by path, but where one is kept nowhere, of this capture
+	// or of another (waits: [HarnessJob.Waits]). lostText is each file merged
 	// by entry of which a text the turn wrote is not kept ([harnessPlanner.overtaken]).
 	unmerged, unkept             []HarnessUnmerged
 	unmergedAgain, unmergedGone  []HarnessUnmergedText
 	unmergedStay, unmergedLanded []unmergedRow
-	nowhere                      bool
+	nowhere, waits               bool
 	drafts                       map[string]unmergedRow
 	lostText                     map[string]bool
 
 	// saved is what the record says of its job's copies, and replaced each stored
-	// text the job's agent wrote over having seen it, not said to be merged.
-	saved    *HarnessSaved
-	replaced []HarnessUnmerged
+	// text the job's agent wrote over having seen it, not said to be merged; mergedOver
+	// is each said to be, kept beside the set only while a note is kept nowhere.
+	saved                *HarnessSaved
+	replaced, mergedOver []HarnessUnmerged
 
 	// known is the position up to which the turn knows of a person's deletes at each
 	// of its paths, and deletes the one that holds each change of it back

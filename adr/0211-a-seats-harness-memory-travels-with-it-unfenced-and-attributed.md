@@ -676,9 +676,9 @@ a run's: a text too many costs less than one lost.
 **A text is refused once.** The job's copy keeps which, so a person's delete of
 it from beside the set is not undone by the job's next save.
 
-**Nothing goes before what may hold it.** A removal, the index, and the word that
-a text is merged wait for every changed note, since an agent moves text between
-notes and the log would else have it in none.
+**Nothing goes before what may hold it.** A removal, the index, a run's own older
+text of a note, and the word that a text is merged wait for every changed note,
+since an agent moves text between notes and the log would else have it in none.
 
 **A line an index lost while its run works, or as it was cut off, stays while
 its note does**: a rewrite half done reads as a removal. The job's copy goes on

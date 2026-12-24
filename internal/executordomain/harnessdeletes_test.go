@@ -281,6 +281,99 @@ func TestARunRefusedOnceStillHadItsNote(t *testing.T) {
 	}
 }
 
+// AN OLDER DRAFT OF A JOB'S STAYS WHILE A NOTE OF THE CAPTURE IS KEPT NOWHERE, for want of
+// room or for a person's delete: its words may have moved into that one. It goes once the
+// job says its note holds it, and where every note is kept it gives way at once.
+//
+// Mutations, each red: have it give way whatever is kept nowhere; ask of a delete alone,
+// of the room alone, or of this capture alone.
+func TestAnOlderDraftStaysWhileANoteIsKeptNowhere(t *testing.T) {
+	t.Parallel()
+	const refused, moved = "memory/a.md", "memory/b.md"
+	big := strings.Repeat("b", executordomain.HarnessInlineMaxBytes+1)
+	for name, tc := range map[string]struct {
+		deleted bool
+		room    bool
+		waits   bool // another capture's was
+		stays   bool
+	}{
+		"every note kept": {}, "a person deleted it": {deleted: true, stays: true}, "no room for it": {room: true, stays: true},
+		"it waits": {waits: true, stays: true},
+	} {
+		for _, running := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, running %t", name, running), func(t *testing.T) {
+				t.Parallel()
+				n := newWriteNode(t, openExecutorLog(t), "node-a")
+				objects, _ := sessionStore(t, "k1")
+				w := harnessWriter(t, n, objects)
+				applyTurn(t, w, turnOf(newTurnID(), memory(moved, nil, some("given"))))
+				launched, turn := readAt(t, n), newTurnID()
+				applyTurn(t, w, turnOf(newTurnID(), memory(refused, nil, some("theirs"))))
+				save := func(running bool, files ...executorkeep.FileChange) {
+					ht := savedBy("l1", turn, running, files...)
+					ht.SetAt, ht.Job.Waits = launched, tc.waits
+					applyTurn(t, w, ht)
+				}
+				save(true, memory(refused, nil, some("moves")))
+				says := "given, moves"
+				if tc.deleted {
+					deletes(t, w, moved)
+				}
+				if tc.room {
+					applyTurn(t, w, turnOf(newTurnID(), memory(moved, some("given"), some("another's"))))
+					says = big
+				}
+				save(running, memory(refused, nil, some("ours, merged anew")), memory(moved, some("given"), &says))
+				want := []string{"ours, merged anew"}
+				if tc.stays {
+					want = []string{"moves", "ours, merged anew"}
+				}
+				got := unmergedTexts(t, n)[refused]
+				slices.Sort(got)
+				if !slices.Equal(got, want) {
+					t.Errorf("beside the set is %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+// SO DOES ANOTHER RUN'S TEXT THE JOB'S NOTE TAKES THE PLACE OF, said to be merged: a part of
+// it may have moved on into the note that is kept nowhere. With no room beside the set it
+// goes, as its agent said it may.
+//
+// Mutations, each red: keep it whatever is kept nowhere, or never; have it stand for want
+// of room.
+func TestATextMergedOverStaysWhileANoteIsKeptNowhere(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	big := strings.Repeat("t", executordomain.HarnessInlineMaxBytes+1)
+	for name, tc := range map[string]struct {
+		theirs string
+		waits  bool
+		want   []string
+	}{
+		"every note kept": {theirs: "theirs"}, "a note waits": {theirs: "theirs", waits: true, want: []string{"theirs"}},
+		"with no room": {theirs: big, waits: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, &tc.theirs)))
+			next := savedBy("l1", newTurnID(), true, memory(path, nil, some("ours")))
+			next.Job.Handed = map[string]executordomain.HandedText{path: {Digest: executorkeep.FileDigest(tc.theirs), Merged: true}}
+			next.Job.Waits = tc.waits
+			applyTurn(t, w, next)
+			f, _ := fileIn(harnessSet(t, n), path)
+			if got := unmergedTexts(t, n)[path]; f.Content != "ours" || !slices.Equal(got, tc.want) {
+				t.Errorf("the note holds %.20q, beside it %.20q; want the job's, and %.20q", f.Content, got, tc.want)
+			}
+		})
+	}
+}
+
 // THE LAST TEXT OF A NOTE A PERSON DELETES IS THE NOTE'S DELETE, though a run deleted the
 // file before: a job told of the run's delete alone does not write the text back. While
 // the file, or another of its texts, is there, the note is not deleted.

@@ -51,7 +51,7 @@ func TestABoxSavesItsNotes(t *testing.T) {
 	})
 	sent := mcpbridge.MemorySave{Files: []mcpbridge.MemoryFile{{Path: "a.md", Content: "ours", Executable: true},
 		{Path: "b.md", Removed: true}}, Handed: map[string]mcpbridge.MemoryHanded{"a.md": {Digest: "s", Merged: true}},
-		Deleted: map[string]int64{"a.md": 7}, Past: []mcpbridge.MemoryText{{Path: "a.md", Digest: "w"}}, There: []string{"a.md"}}
+		Deleted: map[string]int64{"a.md": 7}, Past: []mcpbridge.MemoryText{{Path: "a.md", Digest: "w"}}, There: []string{"a.md"}, Waits: true}
 	raw, err := json.Marshal(sent)
 	if err != nil {
 		t.Fatal(err)

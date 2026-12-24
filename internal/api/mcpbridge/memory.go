@@ -54,6 +54,10 @@ type MemorySave struct {
 	// note removed whose removal waits, sent beside an index: a line it lacks of one of
 	// these is not taken for removed while the run works.
 	There []string `json:"there,omitempty"`
+
+	// Waits is that a note's change is not in Files, or was kept nowhere before: an
+	// earlier text of the run's stays where another of its own replaces it.
+	Waits bool `json:"waits,omitempty"`
 }
 
 // MemoryFile is one file its harness wrote, or removed, since the last save.

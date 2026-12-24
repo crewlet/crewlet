@@ -127,10 +127,12 @@ func (w harnessMemoryWrites) SaveMemory(ctx context.Context, c sandbox.MemoryCap
 // withoutLater is j, where files of its save wait for the next, without each text that is
 // said to be over and is not one the agent was handed in its note's place: ITS MERGE
 // MAY BE IN ANY NOTE, one that waits among them, and until that is saved the text is
-// in the box alone. The helper asks again (internal/notehelper's settle).
+// in the box alone. The helper asks again (internal/notehelper's settle). It then says
+// too that a note waits.
 func withoutLater(j *sandbox.MemoryJob, waits bool) *sandbox.MemoryJob {
 	out := *j
 	if waits {
+		out.Waits = true
 		out.Past = slices.DeleteFunc(slices.Clone(out.Past), func(t sandbox.MemoryText) bool {
 			_, handed := j.Handed[t.Path]
 			return !handed
@@ -200,7 +202,7 @@ func harnessJobOf(launch string, j *sandbox.MemoryJob) *executordomain.HarnessJo
 	if j == nil {
 		return nil
 	}
-	out := &executordomain.HarnessJob{Launch: launch, Running: j.Running, Cut: j.Cut, Deleted: j.Deleted,
+	out := &executordomain.HarnessJob{Launch: launch, Running: j.Running, Cut: j.Cut, Waits: j.Waits, Deleted: j.Deleted,
 		Past: unmergedTexts(j.Past), Shown: unmergedTexts(j.Shown)}
 	for path, h := range j.Handed {
 		if out.Handed == nil {

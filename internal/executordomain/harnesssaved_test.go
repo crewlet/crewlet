@@ -560,9 +560,12 @@ func TestAMergedTextStaysUntilItsNoteIsKept(t *testing.T) {
 
 // A JOB KEEPS ONE TEXT OF A NOTE BESIDE THE SET, its newest there was room for: its
 // drafts take no other run's room, and one the set has no room for costs no older one.
+// While a note of its own waits each draft stays, and past the room the oldest of those
+// goes, never another run's.
 //
 // Mutations, each red: keep every draft; drop the older for one with no room, by size or
-// by its record; forget the older once a newer had no room.
+// by its record; forget the older once a newer had no room; have the oldest text go,
+// whoever's.
 func TestAJobsNewerTextTakesThePlaceOfItsOlder(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -607,6 +610,17 @@ func TestAJobsNewerTextTakesThePlaceOfItsOlder(t *testing.T) {
 	keeps("after a draft its record had no room for", last)
 	save("the next draft")
 	keeps("after the next one", "the next draft")
+	for i := range executorkeep.HarnessUnmergedMax + 2 {
+		says := fmt.Sprint("waiting ", i)
+		waits := savedBy("l1", turn, true, memory(paths[0], some("given"), &says))
+		waits.Job.Waits = true
+		applyTurn(t, w, waits)
+	}
+	got := unmergedTexts(t, n)
+	if len(got[paths[0]]) != executorkeep.HarnessUnmergedMax-2 || len(got[paths[1]]) != 1 || len(got[paths[2]]) != 1 {
+		t.Errorf("while a note waits the set keeps %d drafts beside %q and %q; want two fewer than it has room for, and both",
+			len(got[paths[0]]), got[paths[1]], got[paths[2]])
+	}
 }
 
 // WHY A TEXT WENT DECIDES WHETHER ITS JOB'S END LEAVES IT AGAIN: one that gave its room
