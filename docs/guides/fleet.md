@@ -674,7 +674,8 @@ short copy, so nothing else holds the rollout back (see
 ### Restarting or draining a node
 
 An admin restarts or drains any node through any other, with no account on its
-machine:
+machine: on the node's page in the dashboard (**Settings › Nodes**), or from a
+terminal:
 
 ```sh
 crewlet fleet restart node-b -wait
