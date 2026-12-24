@@ -100,6 +100,43 @@ func TestARestartedMemberRejoinsAsItself(t *testing.T) {
 	}
 }
 
+// A SURVIVOR RESTARTS WHILE ANOTHER MEMBER IS LOST: three members survive one, so the two
+// that are left start on each other, one after the other as a rolling upgrade restarts
+// them, and write to the streams the fleet holds. Held up for the lost one, the first
+// restart after a machine died would have stopped the whole fleet.
+//
+// NOT PARALLEL, for the reason TestARestartedMemberRejoinsAsItself gives.
+//
+// Mutation: have a start wait for every member ([js] neededPeers), and the first survivor
+// that restarts never opens.
+func TestASurvivorRestartsBesideALostMember(t *testing.T) {
+	c := StartCluster(t, 3, js.Config{})
+	leaderOf(t, c)
+	const lost = 2
+	spec := js.DomainStream{Name: "CREWLET_SURVIVOR_LOG", Subjects: []string{"crewlet.survivor.>"},
+		MaxBytes: 1 << 20, Duplicates: time.Minute}
+	q := c.Client(t, 0)
+	if err := q.EnsureDomainStream(t.Context(), spec); err != nil {
+		t.Fatalf("provision a replicated log: %v", err)
+	}
+	if err := q.Stop(t.Context()); err != nil {
+		t.Fatalf("stop the client of the member to restart: %v", err)
+	}
+	c.StopMember(lost)
+	for i := range lost {
+		c.StopMember(i)
+		back := c.RestartMember(t, i)
+		log, err := back.DomainLog(t.Context(), spec.Name)
+		if err != nil {
+			t.Fatalf("open the log through member %d, restarted beside a lost one: %v", i, err)
+		}
+		if err := landAppend(t.Context(), c, log, spec.Name, "crewlet.survivor.a", fmt.Sprintf("m-%d", i),
+			[]byte("a record")); err != nil {
+			t.Fatalf("append through member %d, restarted beside a lost one: %v", i, err)
+		}
+	}
+}
+
 // A FLEET'S READER RESET ON A TRIMMED LOG STARTS WHERE THE LOG DOES, and one reset past the
 // log's end where it was asked to, over and over under its one name: the metadata log
 // applies each delete before the next create, and what the broker answers of the new one is

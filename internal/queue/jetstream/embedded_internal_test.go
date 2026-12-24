@@ -298,6 +298,58 @@ func TestAClusteredMemberIsReadyOnlyOnceTheLeaderAnswers(t *testing.T) {
 	})
 }
 
+// A START NEEDS EVERY MEMBER TO PLACE A STREAM AND A MAJORITY WHERE THE STREAMS STAND,
+// once the members it isn't routed to have had their time to be: a survivor that
+// restarts beside a lost member comes back, and a fleet that forms waits for all of them.
+//
+// Mutation: hold out for every member always, go on with a majority of a broker that
+// holds nothing, go on with fewer, or give the others no time.
+func TestAStartNeedsEveryMemberOnlyToPlaceAStream(t *testing.T) {
+	t.Parallel()
+	const grace = 5 * time.Second
+	for name, tc := range map[string]struct {
+		replicas, routed, streams int
+		// at is when it starts: none, at once, or after the grace.
+		at string
+	}{
+		"every member there":                     {3, 2, 0, "at once"},
+		"one lost, the streams there":            {3, 1, 40, "after the grace"},
+		"one lost, nothing made yet":             {3, 1, 0, "never"},
+		"alone of three":                         {3, 0, 40, "never"},
+		"two of five lost":                       {5, 2, 40, "after the grace"},
+		"three of five lost":                     {5, 1, 40, "never"},
+		"one of four lost":                       {4, 2, 40, "after the grace"},
+		"two of four lost, which is no majority": {4, 1, 40, "never"},
+		"one of two lost, which is no majority":  {2, 0, 40, "never"},
+		"one copy, which needs nobody":           {1, 0, 0, "at once"},
+		"more members than copies, and one lost": {3, 3, 40, "at once"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			got := "never"
+			peers := neededPeers(tc.replicas, grace)
+			for _, look := range []struct {
+				after time.Duration
+				last  bool
+				says  string
+			}{{0, false, "at once"}, {grace - 1, false, "within the grace"}, {grace, false, "after the grace"}} {
+				if peers.enough(tc.routed, tc.streams, start.Add(look.after), look.last) {
+					got = look.says
+					break
+				}
+			}
+			if got != tc.at {
+				t.Errorf("it starts %s, want %s", got, tc.at)
+			}
+			// A WAIT THAT RUNS OUT ENDS THE GRACE with it, and no other need.
+			if goes := neededPeers(tc.replicas, grace).enough(tc.routed, tc.streams, start, true); goes != (tc.at != "never") {
+				t.Errorf("at the wait's last look it starts: %v", goes)
+			}
+		})
+	}
+}
+
 // A CLUSTERED MEMBER WHOSE JETSTREAM IS OFF CAN'T REPORT THE GROUP, and never
 // says it has none: nats-server shuts JetStream down on a full or unwritable
 // store without ending the process, and read as a solo member's answer that

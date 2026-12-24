@@ -96,15 +96,23 @@ const (
 	// [jsprovision.ReadTerm] itself: the question is a metadata read, which
 	// only the leader answers and the rest drop, the request that term sizes.
 	clusterReadyAsk = jsprovision.ReadTerm
+
+	// lostMemberGrace is how long that wait goes on looking for members this
+	// one isn't routed to once it could do without them. One that runs is
+	// routed at its first dial, and nats-server dials every second
+	// (server/const.go, DEFAULT_ROUTE_CONNECT): five go unanswered only by a
+	// member that is down.
+	lostMemberGrace = 5 * time.Second
 )
 
 // readiness bounds the wait for the fleet to serve this broker: its length,
-// its re-check interval and one question's reply. The zero value is production
+// its re-check interval, one question's reply and how long it looks for a
+// member it could do without. The zero value is production
 // ([embeddedServer.readiness]); it is a value so a case can reach the branch
 // that names what to fix, which only the whole sixty-second wait running out
 // takes.
 type readiness struct {
-	timeout, poll, ask time.Duration
+	timeout, poll, ask, grace time.Duration
 }
 
 // embeddedServer is a nats-server running inside this process. Solo and fleet
@@ -205,7 +213,8 @@ func (e *embeddedServer) readiness() readiness {
 	if e.ready != (readiness{}) {
 		return e.ready
 	}
-	return readiness{timeout: clusterReadyTimeout, poll: clusterReadyPoll, ask: clusterReadyAsk}
+	return readiness{timeout: clusterReadyTimeout, poll: clusterReadyPoll, ask: clusterReadyAsk,
+		grace: lostMemberGrace}
 }
 
 // holdsStreams reports whether this process's broker is where its streams
@@ -1149,9 +1158,9 @@ func (l *listenerSpecs) bound(addr *net.TCPAddr) *listenerSpec {
 // about to make (a no-op solo and for an external URL). Each alone failed:
 //   - JetStream current: until the metadata group has a leader (~8 s), a
 //     replicated create blocks rather than fails.
-//   - Routed to replicas-1 peers (the replica factor, not the seed list): the
-//     leader may place a stream on a member not yet routed here, whose raft
-//     group never commits (`NO quorum, stalled`).
+//   - Routed to enough peers ([peersNeeded]): the leader may place a stream
+//     on a member not yet routed here, whose raft group never commits (`NO
+//     quorum, stalled`).
 //   - The metadata leader answering: "current" is local, true with no leader
 //     (raft.go isCurrent), and a non-leader drops a create for a whole
 //     [jsprovision.AskTerm]. Only the leader answers the account report, asked
@@ -1161,27 +1170,38 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		return nil
 	}
 	r := e.readiness()
-	// An R=1 stream needs no peer: the floor is zero, not a negative.
-	wantPeers := max(replicas-1, 0)
-	local := func() bool {
-		return e.ns.JetStreamIsCurrent() && len(e.routePeers()) >= wantPeers
-	}
+	peers := neededPeers(replicas, r.grace)
 	// answered is errNotAsked until the question is put, so a wait that never
 	// asked does not report the leader silent.
 	answered := errNotAsked
-	ready := func() bool {
-		if !local() {
+	streams := 0
+	ready := func(last bool) bool {
+		routed := e.routePeers()
+		if !e.ns.JetStreamIsCurrent() || len(routed) < peers.standing {
 			return false
 		}
 		askCtx, cancel := context.WithTimeout(ctx, r.ask)
 		defer cancel()
 		//metaterm:bound a readiness poll, each ask clusterReadyAsk (a read's term) inside its timeout
-		_, answered = js.AccountInfo(askCtx)
-		return answered == nil
+		info, err := js.AccountInfo(askCtx)
+		if answered = err; err != nil {
+			return false
+		}
+		streams = info.Streams
+		if !peers.enough(len(routed), streams, time.Now(), last) {
+			return false
+		}
+		if len(routed) < peers.placing {
+			logging.Get("queue.jetstream").WarnContext(ctx, "jetstream_member_unreached", "server", e.ns.Name(),
+				"routed_to", routed, "want_peers", peers.placing,
+				"detail", "the fleet's broker goes on with a majority of its members, and this node starts "+
+					"on it; a stream or bucket it doesn't hold yet can't be made until the others are back")
+		}
+		return true
 	}
 	deadline := time.Now().Add(r.timeout)
 	for time.Now().Before(deadline) {
-		if ready() {
+		if ready(false) {
 			return nil
 		}
 		select {
@@ -1192,17 +1212,58 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		}
 	}
 	// One last look, so the final poll's timing fails no member that got there.
-	if ready() {
+	if ready(true) {
 		return nil
 	}
 	// Each condition named, for its own remedy: never current is a metadata
 	// group that could not form; too few peers is routing (a firewall, an
 	// advertise address, a peer not started); never answered is no reachable
 	// leader.
+	said := fmt.Sprint(answered)
+	if answered == nil {
+		said = fmt.Sprintf("yes, it holds %s", words.Count(streams, "stream", "streams"))
+	}
 	return fmt.Errorf("embedded nats server %q is not ready to serve a "+
 		"%d-replica stream within %s: jetstream current=%t, routed to %s "+
-		"(want %d peers), metadata leader answered: %v", e.ns.Name(), replicas,
-		r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), wantPeers, answered)
+		"(want %d peers, or %d once the fleet holds its streams), metadata leader answered: %s", e.ns.Name(),
+		replicas, r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), peers.placing,
+		peers.standing, said)
+}
+
+// peersNeeded is how many peers a member is routed to before it starts, by how many
+// copies the fleet keeps (the replica factor, not the seed list).
+//
+// ALL OF THEM TO PLACE A STREAM, A MAJORITY WHERE THE STREAMS STAND: those go on with
+// one, so a start that held out for every member kept a survivor that restarted down for
+// as long as the lost member was, and three members with one lost were one restart from
+// stopping for good.
+type peersNeeded struct {
+	// placing is every other member a new stream's copies go to, and standing what
+	// makes a majority of them with this one.
+	placing, standing int
+	// grace is how long the others are waited for once a majority is there, from
+	// since on ([lostMemberGrace]).
+	grace time.Duration
+	since time.Time
+}
+
+func neededPeers(replicas int, grace time.Duration) *peersNeeded {
+	// An R=1 stream needs no peer: the floor is zero, not a negative.
+	return &peersNeeded{placing: max(replicas-1, 0), standing: max(replicas, 0) / 2, grace: grace}
+}
+
+// enough reports whether a member routed to this many peers starts at now, of a fleet
+// whose broker holds streams. last is the wait running out, which ends the grace too.
+func (p *peersNeeded) enough(routed, streams int, now time.Time, last bool) bool {
+	switch {
+	case routed >= p.placing:
+		return true
+	case routed < p.standing || streams == 0:
+		return false
+	case p.since.IsZero():
+		p.since = now
+	}
+	return last || now.Sub(p.since) >= p.grace
 }
 
 // errNotAsked is the metadata question a readiness wait never got as far as
