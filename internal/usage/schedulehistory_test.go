@@ -1,9 +1,12 @@
 package usage_test
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
+	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -366,4 +369,123 @@ func TestAPageOfHistoryEndsAtItsBytes(t *testing.T) {
 	if err != nil || len(rows) != 1 || !more || rows[0].Count != checks {
 		t.Fatalf("a page of one row's bytes = %+v, more %v, %v; want the %d misses' row and more", rows, more, err, checks)
 	}
+}
+
+// A PAGE IS WHAT FOLDING EVERY FIRE ONE BY ONE GIVES, whatever the order fires were
+// due and recorded in: over random histories small enough for ties in both, of
+// three schedules, two runners and two nodes. Mutation: compare two lines by less
+// than the whole order of their fires, and a tie folds or orders another way.
+func TestAHistoryIsItsFiresFoldedOneByOne(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	outcomes := []schedule.Outcome{schedule.OutcomeFired, schedule.OutcomeFiredManually, schedule.OutcomeSkippedCatchup,
+		schedule.OutcomeSkippedPaused, schedule.OutcomeSkippedHeld}
+	for seed := range uint64(randomHistories) {
+		r := rand.New(rand.NewPCG(seed, 3317))
+		some := outcomes[r.IntN(len(outcomes)-1):] // often skips alone, which is where folds are long
+		held := map[string]bool{}
+		var fires []historyFire
+		for range 1 + r.IntN(24) {
+			f := historyFire{due: monday.Add(time.Duration(r.IntN(5)) * time.Minute),
+				recorded: monday.Add(time.Hour + time.Duration(r.IntN(3))*time.Second),
+				outcome:  some[r.IntN(len(some))], name: []string{"check", "retro", "standup"}[r.IntN(3)],
+				target: []string{"a", "b"}[r.IntN(2)], node: []string{"n1", "n2"}[r.IntN(2)]}
+			key := fmt.Sprint(f.name, f.target, f.node, f.recorded)
+			if held[key] {
+				continue // the table's key: one node records one fire of a runner at an instant
+			}
+			held[key] = true
+			fires = append(fires, f)
+		}
+		stored := slices.Clone(fires)
+		for i := range stored { // seedHistory writes each this much later, and the ties are the point
+			stored[i].recorded = stored[i].recorded.Add(-time.Duration(i) * time.Millisecond)
+		}
+		if err := db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `DELETE FROM usage_schedule_runs`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		seedHistory(t, db, stored)
+		for _, name := range []string{"", "check"} {
+			q := usage.ScheduleHistoryQuery{}
+			of := fires
+			if name != "" {
+				q.ScopeType, q.ScopeID, q.Name = "role", "pm", name
+				of = slices.DeleteFunc(slices.Clone(fires), func(f historyFire) bool { return f.name != name })
+			}
+			want := foldedOneByOne(of)
+			for _, limit := range []int{1, 3, len(fires) + 1} {
+				q.Limit = limit
+				rows, more, err := usage.ScheduleHistory(t.Context(), db.Replicated(), q)
+				if err != nil {
+					t.Fatalf("seed %d: %v", seed, err)
+				}
+				var got []string
+				for _, row := range rows {
+					got = append(got, foldLine(historyFire{due: row.ScheduledAt, recorded: row.FiredAt.Shown(), name: row.Name,
+						target: row.Target, node: row.Node, outcome: schedule.Outcome(row.Outcome)}, row.Count, row.Since))
+				}
+				if page := want[:min(limit, len(want))]; !slices.Equal(got, page) || more != (len(want) > limit) {
+					t.Fatalf("seed %d, schedule %q, limit %d: the page (more %v)\n%s\nwant\n%s", seed, name, limit, more,
+						strings.Join(got, "\n"), strings.Join(page, "\n"))
+				}
+			}
+		}
+	}
+}
+
+// randomHistories is how many histories the comparison draws: about two seconds
+// of them. A thousand agreed when the reading was written.
+const randomHistories = 1000
+
+func foldLine(f historyFire, count int, since time.Time) string {
+	return fmt.Sprintf("%s %s @%s %s due %s recorded %s x%d since %s", f.name, f.outcome, f.target, f.node,
+		f.due.Format("15:04"), f.recorded.Format("15:04:05.000"), count, since.Format("15:04"))
+}
+
+// foldedOneByOne is the history of fires as the plain reading gives it: sorted
+// newest first, then each skip added to the row of its schedule, runner and
+// outcome that no other outcome of the schedule has ended since.
+func foldedOneByOne(fires []historyFire) []string {
+	fires = slices.Clone(fires)
+	slices.SortFunc(fires, func(a, b historyFire) int {
+		return -cmp.Or(a.due.Compare(b.due), a.recorded.Compare(b.recorded), cmp.Compare(a.node, b.node), //fixedwait:stated instants the case draws
+			cmp.Compare(a.name, b.name), cmp.Compare(a.target, b.target))
+	})
+	type row struct {
+		last historyFire
+		dues map[time.Time]bool
+		over bool
+	}
+	var rows []*row
+	for _, f := range fires {
+		var open *row
+		for _, r := range rows {
+			if r.last.name != f.name {
+				continue
+			}
+			r.over = r.over || r.last.outcome != f.outcome
+			if !r.over && r.last.target == f.target && strings.HasPrefix(string(f.outcome), "skipped_") {
+				open = r
+			}
+		}
+		if open == nil {
+			open = &row{last: f, dues: map[time.Time]bool{}}
+			rows = append(rows, open)
+		}
+		open.dues[f.due] = true
+	}
+	var out []string
+	for _, r := range rows {
+		since := r.last.due
+		for due := range r.dues {
+			if due.Before(since) { //fixedwait:stated instants the case draws
+				since = due
+			}
+		}
+		out = append(out, foldLine(r.last, len(r.dues), since))
+	}
+	return out
 }
