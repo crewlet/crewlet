@@ -1424,7 +1424,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	// life (keptbox.go).
 	c.kept.heads, c.kept.meter = opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
-	c.kept.returning = map[string]string{}
+	c.kept.returning, c.kept.undeleted = map[string]string{}, map[string]executorkeep.BoxLoss{}
 	c.kept.parked = map[restingBox]int64{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	c.kept.seals = make(chan struct{}, SealsAtOnce)

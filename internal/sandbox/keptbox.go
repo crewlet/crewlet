@@ -423,6 +423,10 @@ type keptState struct {
 	// returning is the box each turn left that is being given back now, by that turn
 	// ([Coordinator.returnLater]).
 	returning map[string]string
+	// undeleted is why each box a give-back let go is to go, where its delete was refused:
+	// each pass of the watch tries only that again, and no turn waits for the box or takes
+	// it. In memory, so a restarted engine clears such a box once more first.
+	undeleted map[string]executorkeep.BoxLoss
 	// kick asks the watch for a pass now; one waiting pass covers every kick.
 	kick chan struct{}
 	// parked is the bytes of each box a run's row holds at rest on this node,
@@ -1130,7 +1134,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	r, recorded := recordFor(records, base)
-	waits := recorded && r.WaitsFor(req.Turn.TurnID)
+	waits := recorded && r.WaitsFor(req.Turn.TurnID) && c.undeletedFor(r.Box) == ""
 	// NO LEAD FOR A BOX WAITING HERE: its caller read none (kept after that
 	// read, or the read failed), so it takes none. One taken or gone is still
 	// told, from the leads written for a box kept anywhere.
@@ -1197,7 +1201,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case r.Gone != "":
 		return keptTake{reason: r.Gone}
 	case !waits:
-		return keptTake{reason: executorkeep.BoxTaken}
+		return keptTake{reason: cmp.Or(c.undeletedFor(r.Box), executorkeep.BoxTaken)}
 	case r.newer():
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"detail", "a later build wrote the kept box's record, so the launch starts in a new box")

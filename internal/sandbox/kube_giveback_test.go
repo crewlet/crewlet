@@ -385,6 +385,41 @@ func TestAHomeNoLongerThisTakesIsNotGivenBack(t *testing.T) {
 	}
 }
 
+// A HOME GIVEN BACK BESIDE ITS POD, which could not be ended yet, is not said to be taken
+// once the pod goes: it waits, and its record says nothing of why it went.
+//
+// Mutation: record whatever home an ended pod once took as taken.
+func TestAHomeGivenBackBesideItsPodIsNotSaidTaken(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, record := keepOne(t, f, homes)
+	box, _, err := takeHome(t, homes, record, "t2")
+	if err != nil {
+		t.Fatalf("the take: %v", err)
+	}
+	taken := claimedNow(t, homes, record.Box)
+	back := taken
+	back.TakenBy = ""
+	f.cluster.Fail("delete", "pods", 1000, false)
+	if err := homes.GiveBack(t.Context(), taken, back, box.ID()); err != nil {
+		t.Fatalf("GiveBack: %v", err)
+	}
+	if pods := f.cluster.Pods(); len(pods) != 1 {
+		t.Fatalf("the premise: pods %v are left, want the taker's", pods)
+	}
+	f.cluster.Fail("delete", "pods", 0, false)
+	if err := homes.Kill(t.Context(), box.ID()); err != nil {
+		t.Fatalf("the pod's end: %v", err)
+	}
+	if pods, left := f.cluster.Pods(), leftHome(t, f, homes); len(pods) != 0 || left.TakenBy != "" {
+		t.Errorf("pods %v are left and the home is %+v, want no pod and the home waiting", pods, left)
+	}
+	if got := lossOf(t, f, "t1"); got == executorkeep.BoxTaken {
+		t.Error("the home that waits is recorded taken")
+	}
+}
+
 // A HOME THAT CANNOT BE GIVEN BACK IS NOT DELETED FOR IT, and the failure is
 // said: refused each write of the claim once the pod owned it, the launch leaves
 // the pod, which would take the home with it, and the turn launched again has

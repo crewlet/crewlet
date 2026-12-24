@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -281,4 +282,42 @@ func TestABoxClearedPastItsBoundWaits(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A BOX THAT CANNOT BE DELETED IS NOT SAID TO BE GONE: its record stays and each pass of the
+// watch deletes it again, without clearing it again. No turn waits for it or takes it, its
+// own turn's relaunch included: it starts in a new box, told why.
+//
+// Mutations: write it gone whatever the delete answered; clear it again at each pass; let
+// its turn's relaunch take it.
+func TestABoxThatCannotBeDeletedIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
+		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		var clears atomic.Int32
+		provider.onKeep = func() error {
+			clears.Add(1)
+			return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box)
+		}
+		provider.KillErr = errors.New("a directory in it stays")
+		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+		for range 2 {
+			rig.coordinator.WatchKept(t.Context())
+			synctest.Wait()
+			if r, _ := store.record(kept.Box); r.Gone != "" || r.TakenBy != "t3" || r.Handed == "" {
+				t.Fatalf("the box that is still there is recorded as %+v, want it as it was", r)
+			}
+		}
+		if n := clears.Load(); n != 1 {
+			t.Errorf("the box was cleared %d times, want once", n)
+		}
+		startsAnew(t, rig, m, nextTurn(t, rig, logbook, "t3", base), kept, meter, executorkeep.BoxFailed)
+		provider.KillErr = nil
+		rig.coordinator.WatchKept(t.Context())
+		synctest.Wait()
+		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxFailed || !slices.Contains(provider.KilledIDs(), kept.Box) {
+			t.Errorf("once it can be deleted the box is recorded as %+v, killed %v", r, provider.KilledIDs())
+		}
+	})
 }

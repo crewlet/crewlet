@@ -50,9 +50,19 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 	read := records[i]
 	r = read.runningAs(box)
 	drop := func(why executorkeep.BoxLoss) {
-		if c.dropKept(ctx, m, r, why) {
+		gone := c.dropKept(ctx, m, r, why)
+		c.kept.mu.Lock()
+		if delete(c.kept.undeleted, r.Box); !gone {
+			c.kept.undeleted[r.Box] = why
+		}
+		c.kept.mu.Unlock()
+		if gone {
 			c.boxGone(box)
 		}
+	}
+	if why := c.undeletedFor(r.Box); why != "" {
+		drop(why)
+		return
 	}
 	if counted && r.Cut >= maxKeptCuts {
 		drop(executorkeep.BoxUnstartable)
@@ -187,7 +197,10 @@ func (c *Coordinator) returnLater(ctx context.Context, m *Manager, r KeptBox, bo
 	}
 	c.boxClaims.passes(r.Box, "turn "+r.TakenBy+"'s failed launch, giving it back")
 	c.kept.mu.Lock()
-	c.kept.keeping[box], c.kept.returning[r.Turn] = true, r.Box
+	c.kept.keeping[box] = true
+	if c.kept.undeleted[r.Box] == "" {
+		c.kept.returning[r.Turn] = r.Box
+	}
 	c.kept.mu.Unlock()
 	go func() {
 		defer c.keeping.Done()
@@ -253,7 +266,7 @@ func (c *Coordinator) letGo(ctx context.Context, box, turn string, waited *HeldW
 // taken would start in a new one, and leave its work behind. settled says to read r again.
 // Judged by what the lead read, so no cell is asked that its launch does not run in.
 func (c *Coordinator) settleDead(ctx context.Context, r KeptBox, waited *HeldWait) (settled bool, err error) {
-	if !r.unstarted() {
+	if !r.unstarted() || c.undeletedFor(r.Box) != "" {
 		return false, nil
 	}
 	m := c.mgr()
@@ -265,6 +278,13 @@ func (c *Coordinator) settleDead(ctx context.Context, r KeptBox, waited *HeldWai
 		c.returnLater(ctx, m, r, cmp.Or(r.pod, r.Box), true, release)
 	}
 	return true, c.letGo(ctx, r.Box, r.Turn, waited)
+}
+
+// undeletedFor is why box is to go, where a give-back could not delete it, "" for any other.
+func (c *Coordinator) undeletedFor(box string) executorkeep.BoxLoss {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	return c.kept.undeleted[box]
 }
 
 // unsettled reports whether k is still to be given back before a next turn on another node
