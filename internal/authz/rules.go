@@ -438,12 +438,17 @@ const (
 	// ActionModelsCheck runs a model's checks on the answering node: the
 	// doctor (`POST /llm/providers/{key}/check`, a few tokens of a real call,
 	// charged to no seat) and a host login's status read. ActionModelsRetry
-	// clears a model's sit-out on every node, or probes it first. Both change
-	// RUNTIME state the company already reaches, never config or a credential,
-	// so they are admin's at any recency and an assistant's on approval; a
-	// credential's write and a device sign-in are `secrets.write`.
+	// asks a sitting-out model's vendor once, and only its answer clears the
+	// sit-out on every node (`POST /llm/providers/{key}/retry`);
+	// ActionModelsClear clears it on the caller's word (`…/clear`), which
+	// sends every waiting call to a vendor that may still refuse it, so it is a
+	// verb apart. Each changes RUNTIME state the company already reaches, never
+	// config or a credential, so they are admin's at any recency and an
+	// assistant's on approval; a credential's write and a device sign-in are
+	// `secrets.write`.
 	ActionModelsCheck Action = "models.check"
 	ActionModelsRetry Action = "models.retry"
+	ActionModelsClear Action = "models.clear"
 	// ActionAdvisorRun asks the Advisor to run now, or records a person's
 	// decision on a finding: records the company keeps, never config or a
 	// credential, which a fix's own route writes (ADR-0164).
@@ -1694,12 +1699,13 @@ var rules = map[Action]rule{
 	// anybody who may not act in it now ([ActionFleetHealthRead]). Everybody's,
 	// as the overview is: the grant decides what is read, this row for whom.
 	ActionFleetHealthRead: {class: ClassEverybody, recency: iam.RecencyAny, assist: AssistRead},
-	// A MODEL'S CHECKS AND ITS RETRY are admin's with no step-up: neither
-	// writes the company or a credential, and the person reaching for them is
-	// watching a model refuse right now. The assistant proposes each, since a
-	// check spends tokens and a retry moves every node.
+	// A MODEL'S CHECKS, ITS RETRY AND ITS CLEAR are admin's with no step-up:
+	// none writes the company or a credential, and the person reaching for them
+	// is watching a model refuse right now. The assistant proposes each, since a
+	// check and a retry spend tokens and a clear moves every node.
 	ActionModelsCheck: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionModelsRetry: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionModelsClear: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
 	// THE ANALYST'S RUN is admin's with no step-up, for a model check's reason;
 	// the assistant proposes a run, since it spends tokens.
 	ActionAdvisorRun: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},

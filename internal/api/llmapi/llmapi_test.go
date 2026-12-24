@@ -76,6 +76,7 @@ type fakeEngine struct {
 	check   llmapi.Check
 	checks  []checked
 	retry   llmapi.Retried
+	retried []coord.ModelRetryMode
 	retErr  error
 	login   coord.HostLogin
 	logErr  error
@@ -144,7 +145,12 @@ func (f *fakeEngine) StartModelCheck(ctx context.Context, ask llmapi.ModelCheckA
 	return record, nil
 }
 
-func (f *fakeEngine) RetryModel(context.Context, string, coord.ModelRetryMode, iam.Actor) (llmapi.Retried, error) {
+func (f *fakeEngine) RetryModel(_ context.Context, _ string, mode coord.ModelRetryMode,
+	_ iam.Actor) (llmapi.Retried, error) {
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.retried = append(f.retried, mode)
 	return f.retry, f.retErr
 }
 
@@ -730,34 +736,54 @@ func TestARefusedKeyOnAModelBeingAddedNamesNoCurrentCredential(t *testing.T) {
 	}
 }
 
-// A RETRY, A CHECK AND A HOST LOGIN READ ANSWER IN THEIR SHAPES, AND REFUSE IN
-// THEIR WORDS.
+// A RETRY, A CLEAR, A CHECK AND A HOST LOGIN READ ANSWER IN THEIR SHAPES, AND
+// REFUSE IN THEIR WORDS. A retry asks the vendor and a clear asks nobody, each
+// its own route, and neither reads a body: one that names a mode is refused
+// rather than answered as something else.
+//
+// Mutation: hand either route the other's mode, or ignore a body, and this is
+// red.
 func TestTheRuntimeVerbsAnswerInTheirShapes(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.engine.retry = llmapi.Retried{Cleared: false, Node: "node-a",
 		Still: &coord.ModelSitOut{Until: clock.Add(time.Hour), Window: "session", Said: "You've hit your session limit"}}
-	code, body := r.do(t, http.MethodPost, "/llm/providers/default/retry", `{"mode": "probe"}`, nil)
+	code, body := r.do(t, http.MethodPost, "/llm/providers/default/retry", "", nil)
 	if still, _ := body["still"].(map[string]any); code != http.StatusOK || body["cleared"] != false ||
 		still["window"] != "session" || body["node"] != "node-a" {
-		t.Errorf("probe = %d %v", code, body)
+		t.Errorf("a retry = %d %v", code, body)
+	}
+	if row := r.audit.last(t); row.Action != types.ModelRetry {
+		t.Errorf("a retry audited as %s", row.Action)
 	}
 	r.engine.retry = llmapi.Retried{Node: "node-a", Failed: "401 authentication_failed"}
-	if _, body := r.do(t, http.MethodPost, "/llm/providers/default/retry", `{"mode": "probe"}`, nil); body["failed"] != "401 authentication_failed" || body["cleared"] != false {
-		t.Errorf("a probe that failed otherwise = %v, want it said in failed", body)
+	if _, body := r.do(t, http.MethodPost, "/llm/providers/default/retry", "", nil); body["failed"] != "401 authentication_failed" || body["cleared"] != false {
+		t.Errorf("a retry that failed otherwise = %v, want it said in failed", body)
 	}
 	r.engine.retErr = llmapi.ErrNotSittingOut
-	if code, body := r.do(t, http.MethodPost, "/llm/providers/default/retry", `{"mode": "probe"}`, nil); code != http.StatusConflict ||
+	if code, body := r.do(t, http.MethodPost, "/llm/providers/default/retry", "", nil); code != http.StatusConflict ||
 		body["error"] != "not_sitting_out" {
-		t.Errorf("a probe of a model nothing sits out = %d %v", code, body)
+		t.Errorf("a retry of a model nothing sits out = %d %v", code, body)
 	}
-	r.engine.retErr = nil
-	r.do(t, http.MethodPost, "/llm/providers/default/retry", `{"mode": "clear"}`, nil)
+	r.engine.retErr, r.engine.retry = nil, llmapi.Retried{Cleared: true, Node: "node-a"}
+	if code, body := r.do(t, http.MethodPost, "/llm/providers/default/clear", "", nil); code != http.StatusOK ||
+		body["cleared"] != true {
+		t.Errorf("a clear = %d %v", code, body)
+	}
 	if row := r.audit.last(t); row.Action != types.ModelClear {
 		t.Errorf("a clear audited as %s", row.Action)
 	}
-	if code, _ := r.do(t, http.MethodPost, "/llm/providers/default/retry", `{"mode": "force"}`, nil); code != http.StatusBadRequest {
-		t.Errorf("an unknown mode = %d", code)
+	if want := []coord.ModelRetryMode{coord.RetryProbe, coord.RetryProbe, coord.RetryProbe, coord.RetryClear}; !slices.Equal(r.engine.retried, want) {
+		t.Errorf("the engine was asked %v, want %v", r.engine.retried, want)
+	}
+	for _, gesture := range []string{"retry", "clear"} {
+		if code, body := r.do(t, http.MethodPost, "/llm/providers/default/"+gesture, `{"mode": "clear"}`, nil); code != http.StatusBadRequest ||
+			body["error"] != "invalid_body" {
+			t.Errorf("a %s that names a mode = %d %v, want it refused", gesture, code, body)
+		}
+	}
+	if len(r.engine.retried) != 4 {
+		t.Errorf("a refused body reached the engine: %v", r.engine.retried)
 	}
 
 	code, body = r.do(t, http.MethodPost, "/llm/providers/default/check", `{"smoke": true}`, nil)
@@ -845,6 +871,7 @@ func TestEveryModelRouteTakesItsVerb(t *testing.T) {
 		"PUT /llm/providers/{key}/credential":        authz.ActionSecretWrite,
 		"POST /llm/providers/{key}/check":            authz.ActionModelsCheck,
 		"POST /llm/providers/{key}/retry":            authz.ActionModelsRetry,
+		"POST /llm/providers/{key}/clear":            authz.ActionModelsClear,
 		"POST /llm/providers/{key}/host-login/check": authz.ActionModelsCheck,
 		"POST /llm/providers/{key}/device-sign-in":   authz.ActionSecretWrite,
 		"DELETE /llm/device-sign-ins/{id}":           authz.ActionSecretWrite,

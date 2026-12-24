@@ -1990,12 +1990,13 @@ What each model is doing is a question, answered on the query channel and by the
 | `GET` | `/llm/providers/{key}/check` | `admin` | One model's latest check, running or ended, from any node, while its record answers (query `llm_check`) |
 | `PUT` | `/llm/providers/{key}/credential` | `secrets.write`, and `config.write` with a draft `entity` or when it re-activates | Test candidate credential values with the model's own harness, and store them only if they sign it in; `?dry_run=true` tests and stores nothing |
 | `POST` | `/llm/providers/{key}/check` | `models.check`; with a draft `entity`, also `config.write` and `secrets.write` | The doctor over the API, run on this node's own time and read back at `GET` on the same path |
-| `POST` | `/llm/providers/{key}/retry` | `models.retry` | Probe a sitting-out model once, or clear its sit-out on every node |
+| `POST` | `/llm/providers/{key}/retry` | `models.retry` | Ask a sitting-out model's vendor once, and clear its sit-out on every node only if it answers |
+| `POST` | `/llm/providers/{key}/clear` | `models.clear` | Clear a model's sit-out on every node, asking the vendor nothing |
 | `POST` | `/llm/providers/{key}/host-login/check` | `models.check` | Read a harness login's status on this node now |
 | `POST` | `/llm/providers/{key}/device-sign-in` | `secrets.write` | Start a Codex device-code sign-in |
 | `DELETE` | `/llm/device-sign-ins/{id}` | `secrets.write` | Cancel one |
 
-`models.check` and `models.retry` are an administrator's at any recency, and Ask Crewlet's only on the person's approval: they change runtime state, never config or a credential. `secrets.write` asks a recent proof and is never Ask Crewlet's, since a credential's value travels in the body.
+`models.check`, `models.retry` and `models.clear` are an administrator's at any recency, and Ask Crewlet's only on the person's approval: they change runtime state, never config or a credential. `secrets.write` asks a recent proof and is never Ask Crewlet's, since a credential's value travels in the body.
 
 **A draft is decided as the writes it stands for.** A draft entry chooses its harness, overrides and env, and resolves its `${VAR}`s through the secret store as an apply would, so a check or credential test of one also asks `config.write` and `secrets.write`: an administrator's, with a recent proof, never Ask Crewlet's. A credential test's `dry_run=true` is asked at the write's own proof, not a check's: it runs the harness and spends tokens.
 
@@ -2332,15 +2333,22 @@ asked of a node that has begun to stop is `503 unavailable` with the drain's
 
 #### `POST /llm/providers/{key}/retry`
 
-`{"mode": "probe"}` makes one call within 60 s on the answering node and, if
-it answers, clears the sit-out on every node. A limit met again is
+Asks whether the model answers again, on the answering node: from its plan's
+status where the harness can read it, else by one call within 60 s. If it does,
+the sit-out is cleared on every node, so a retry never sends agents into a limit
+that still holds. A limit met again is
 `{"cleared": false, "still": {"until", "resets_at", "window", "said"}}` and
-clears nothing. A probe that failed for any other reason (a refused sign-in, a
+clears nothing. A call that failed for any other reason (a refused sign-in, a
 vendor that did not answer) clears nothing and says why in `failed`, present
-only then, so the person tests the model rather than retrying again.
-`{"mode": "clear"}` clears it at once, and every chain parked on the model
-probes again. `200 {"cleared", "mode", "node", "still", "failed"}`;
-`404`; `409 not_sitting_out` for a probe of a model no live node sits out.
+only then, so the person tests the model rather than retrying again. The body is
+empty. `200 {"cleared", "node", "still", "failed"}`; `404`;
+`409 not_sitting_out` for a model no live node sits out.
+
+#### `POST /llm/providers/{key}/clear`
+
+Clears the sit-out on every node at once, on the caller's word that the limit is
+over: every chain parked on the model probes again, and one still limited parks
+again. The body is empty. `200 {"cleared", "node", "still"}`; `404`.
 
 #### `POST /llm/providers/{key}/host-login/check`
 
