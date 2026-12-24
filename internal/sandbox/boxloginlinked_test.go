@@ -5,6 +5,7 @@ package sandbox
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -1075,6 +1076,56 @@ func TestABoxMarkedForAFileItsStepsLeftIsNotKept(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A SESSION IS SCRUBBED OF EACH FILE ITS BOX IS MARKED FOR, not of the last one alone: a
+// login may have several, and setup steps may leave more than one at its old place.
+//
+// Mutation: write the mark anew for each file.
+func TestABoxIsMarkedForEachFileItsStepsLeft(t *testing.T) {
+	t.Parallel()
+	dir, files := twoFileBox(t)
+	putLogin(t, dir, signedIn("seed"))
+	b := loginBox{Sandbox: mustCreate(t, newDirect(t), Spec{Placement: Direct, CredentialFiles: files, CredentialRules: testRules(files)})}
+	left, now := signedIn("left-there"), signedIn("rotated")
+	for _, step := range []func(name string){
+		func(name string) {
+			b.inHomeOf(t, "", `mv .fake/`+name+` old-`+name+` && ln -s ../old-`+name+` .fake/`+name)
+		},
+		func(name string) {
+			b.inHomeOf(t, "", `rm .fake/`+name)
+			writeHome(t, b, ".fake/"+name, now[name])
+			writeHome(t, b, "old-"+name, left[name])
+		},
+	} {
+		for name := range left {
+			step(name)
+		}
+		if held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), files, testRules(files), testRules(files)); err != nil || held.keptOut != "" {
+			t.Fatalf("HoldSeeded: %+v, %v", held, err)
+		}
+	}
+	found, err := b.Sandbox.(loginHolder).LoginsElsewhere()
+	if want := []string{left["auth.json"], left["config.toml"]}; err != nil || fmt.Sprintf("%s", found) != fmt.Sprintf("%s", want) {
+		t.Errorf("a session is scrubbed of %q (%v), want %q", found, err, want)
+	}
+}
+
+// A LOGIN AT ITS OLD PLACE IS NAMED THOUGH THE WAY TO ITS PATH IS SHUT: a session is
+// scrubbed of it whatever comes of the path.
+//
+// Mutation: name none where the path has no place.
+func TestALoginAtItsOldPlaceIsNamedWhereItsPathIsShut(t *testing.T) {
+	t.Parallel()
+	b := movedBox(t, `mv `+loginRel+` dot.json && ln -s ../dot.json `+loginRel)
+	writeHome(t, b, "dot.json", atOld)
+	b.inHomeOf(t, "", `rm -r .claude`)
+	if err := os.Symlink("two\nlines", filepath.Join(b.Home(), ".claude")); err != nil { // which the engine does not follow
+		t.Fatal(err)
+	}
+	if found, err := b.restarted(t).Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != atOld {
+		t.Errorf("a session is scrubbed of %q (%v), want what the old place holds", found, err)
 	}
 }
 
