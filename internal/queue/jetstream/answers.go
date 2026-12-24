@@ -24,20 +24,30 @@ const answersTerm = 2 * time.Second
 // a delivery of it.
 const noSuchDelivery = 1<<63 - 1
 
-// changesNothing is what a stop answers [noSuchDelivery] with: progress, the
-// one answer that touches no other delivery, where an acknowledgement would
-// settle everything below it on a consumer whose acknowledgements are cumulative.
+// changesNothing is what a stop answers [noSuchDelivery] with: progress, which
+// touches the delivery it names and no other, and is replied to. The server
+// does not reply to an acknowledgement of a sequence past the stream's end.
 var changesNothing = server.AckProgress
 
 // answeredConsumers is, for each consumer this client answered a delivery of,
-// the subject [Queue.awaitAnswers] asks it on.
+// the subject [Queue.awaitAnswers] asks it on: an attachment's ([inboxMail]) and
+// a state log's group's ([DomainGroup]). Not a state log's reader's
+// ([DomainConsumer]), which is moved back to its checkpoint at every start.
 type answeredConsumers struct {
 	mu    sync.Mutex
 	askOn map[pullKey]string
 }
 
-// sent records an answer sent on reply, a delivery's own reply subject.
-func (a *answeredConsumers) sent(key pullKey, reply string) {
+// sent records an answer sent on reply, a delivery's own reply subject, unless
+// sending it failed, and returns err, how the sending went.
+func (a *answeredConsumers) sent(key pullKey, reply string, err error) error {
+	if err == nil {
+		a.record(key, reply)
+	}
+	return err
+}
+
+func (a *answeredConsumers) record(key pullKey, reply string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if _, known := a.askOn[key]; known {
@@ -82,17 +92,17 @@ func noSuchDeliveryOf(reply string) (string, bool) {
 	return strings.Join(tokens, "."), true
 }
 
-// awaitAnswers waits until the broker has TAKEN every answer this client sent,
-// for a stop about to close the connection and perhaps the broker with it: an
-// answer is published, not confirmed, and waits on a queue of the consumer in
-// the broker's memory, dropped if the broker stops first. A hand-back lost so
-// is restored as outstanding, unseen for the rest of its ack window.
+// awaitAnswers waits until each consumer's leader has TAKEN every answer this
+// client sent, for a stop about to close the connection and perhaps the broker
+// with it: an answer is published, not confirmed, and waits in the broker's
+// memory, dropped if it stops first, its message then outstanding for the rest
+// of its ack window. A consumer takes answers in order, so ONE REQUEST EACH, sent
+// once the loops have ended, vouches for all before it.
 //
-// ONE REQUEST A CONSUMER, NOT ONE AN ANSWER: a consumer takes its answers in
-// order, so its reply to one that changes nothing, progress on a delivery it
-// does not hold ([noSuchDelivery]), vouches for all before it. Sent once the
-// loops have ended, or a later answer goes unvouched. No responders is a
-// consumer that is gone, and nothing to wait for.
+// TAKEN BY THE LEADER, NOT AGREED: a replicated consumer has only proposed them
+// to its group when it replies, and a leader stopping right then can still lose
+// them. An acknowledgement's reply waits for the group, but settles a delivery.
+// No responders is a consumer that is gone, or has no leader to wait for.
 func (q *Queue) awaitAnswers(ctx context.Context) {
 	subjects := q.answered.subjects()
 	if len(subjects) == 0 {

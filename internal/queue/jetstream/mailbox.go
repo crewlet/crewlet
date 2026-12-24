@@ -63,12 +63,7 @@ type inboxMail struct {
 	answered *answeredConsumers
 }
 
-func (m inboxMail) sent(err error) error {
-	if err == nil {
-		m.answered.sent(m.key, m.msg.Reply)
-	}
-	return err
-}
+func (m inboxMail) sent(err error) error { return m.answered.sent(m.key, m.msg.Reply, err) }
 
 func (m inboxMail) Metadata() (*jetstream.MsgMetadata, error) {
 	md, err := m.msg.Metadata()

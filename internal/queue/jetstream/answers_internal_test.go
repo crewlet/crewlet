@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -372,13 +373,49 @@ func TestAStopAsksNothingOfADeletedConsumer(t *testing.T) {
 	}
 }
 
+// A STATE LOG'S GROUP IS ASKED TOO, whether its record was handled or handed
+// back: an answer lost there leaves the record's wake unseen for the group's own
+// ack window.
+//
+// Mutation: hand out either answer unrecorded, and its group is not asked.
+func TestAStopAsksTheGroupsOfAStateLog(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	q, log := openDomain(t, "CREWLET_GROUP_ASKED", "crewlet.groupasked")
+	if _, _, err := log.Append(ctx, "crewlet.groupasked.task.a", "", nil, []byte(`{}`)); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	for name, answer := range map[string]func(*DomainDelivery) error{
+		"handled":     func(d *DomainDelivery) error { return d.Ack() },
+		"handed-back": func(d *DomainDelivery) error { return d.Nak(time.Minute) },
+	} {
+		group, _, err := log.Group(ctx, name, 0)
+		if err != nil {
+			t.Fatalf("Group: %v", err)
+		}
+		t.Cleanup(func() { _ = group.Stop() })
+		d, err := group.Next(ctx)
+		if err != nil || d == nil {
+			t.Fatalf("Next = %v, %v", d, err)
+		}
+		if err := answer(d); err != nil {
+			t.Fatalf("answer: %v", err)
+		}
+		if !slices.ContainsFunc(q.answered.subjects(), func(subject string) bool {
+			return strings.Contains(subject, "."+group.Name()+".")
+		}) {
+			t.Errorf("a stop would not ask the group whose record was %s: %v", name, q.answered.subjects())
+		}
+	}
+}
+
 // THE ASK CHANGES NOTHING ON THE PINNED SERVER, which replies to it: it settles
 // and creates no delivery, on a consumer whose acknowledgements are cumulative
 // too, and restarts no ack window, since every delivery of a consumer that is
 // asked all along is still redelivered.
 //
 // Mutations: ask on a delivery the consumer holds, and its window never ends;
-// ask with an acknowledgement, and a cumulative one settles every delivery.
+// ask with an acknowledgement, and the broker does not reply.
 func TestAStopsAskChangesNoConsumer(t *testing.T) {
 	t.Parallel()
 	srv := startTestServer(t, testTimings(Config{}))
