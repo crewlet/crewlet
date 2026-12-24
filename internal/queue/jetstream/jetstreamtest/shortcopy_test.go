@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 )
 
@@ -112,20 +113,38 @@ func TestAWholeMemberThatComesBackGetsTheLead(t *testing.T) {
 		}
 	}
 	leads := func(member int) bool { return c.Servers[member].LeadsStream(stream) }
+	lead := func(member int) {
+		t.Helper()
+		await(fmt.Sprintf("member %d to lead", member), 500*time.Millisecond, func() bool {
+			if !leads(member) {
+				askToLead(t, conn, stream, c.Configs[member].ServerName)
+			}
+			return leads(member)
+		})
+	}
+	// A leader that never compacted its raft log does so when it is elected, and a member
+	// that was away then is given its state: elected first while the whole member is away, a
+	// short one would make that one as short, and nobody could tell. A stop compacts too,
+	// but not every time. So each member leads while all are whole.
+	for _, member := range []int{1, 2, whole} {
+		lead(member)
+		await(fmt.Sprintf("member %d to compact its raft log", member), 20*time.Millisecond, func() bool {
+			snapshots, err := filepath.Glob(filepath.Join(c.Configs[member].StoreDir, "jetstream", "$SYS", "_js_", "S-*", "snapshots", "snap.*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(snapshots) > 0
+		})
+	}
 	for _, short := range []int{2, 1} {
 		c.StopMember(short)
 		loseFirstBlock(t, c, short, stream)
 		c.restartServer(t, short)
 		// The member spoiled next may lead by now, as whole as this one.
-		await("the whole member to lead", 500*time.Millisecond, func() bool {
-			if !leads(whole) {
-				askToLead(t, conn, stream, c.Configs[whole].ServerName)
-			}
-			return leads(whole)
-		})
+		lead(whole)
 	}
 	_, api = memberAPI(t, c, 1)
-	kv, err := api.KeyValue(t.Context(), bucket)
+	kv, err := jsprovision.LookupBucket(t.Context(), api, bucket)
 	if err != nil {
 		t.Fatalf("open the bucket on a short member: %v", err)
 	}
