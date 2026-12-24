@@ -52,6 +52,15 @@ const (
 	// package's guard.
 	CodeSearch = "crewlet.code.search.ask"
 
+	// CodeRepair is where the fleet's Gitlet nodes are asked to repair every
+	// repository copy they know is damaged (internal/engine's coderepair.go):
+	// each one asked begins at once and answers with which it is repairing.
+	//
+	// NOT EVENTS and OUTSIDE THE CODE LOG, for CodeStatus's reasons. SIGNED
+	// (internal/signedask): a node carries it out, reading whole repositories
+	// and downloading their packs again.
+	CodeRepair = "crewlet.code.repair"
+
 	// CodeHolds is where the code-retention pass asks which of a page of keys
 	// (a seat's scratch repositories by id) a RUNNING turn holds: every process
 	// holding a seat lease answers with its lease identity and the keys its

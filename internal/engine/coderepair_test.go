@@ -1,0 +1,110 @@
+package engine_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/gitlet/cache"
+	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
+	"github.com/crewlet/crewlet/internal/gitlet/host"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// A DAMAGED COPY STANDS ON ITS NODE'S ALARM UNTIL ONE ASKING HAS IT REPAIRED,
+// through the running engine: a check that finds a pack gone bad raises
+// code_copy_damaged, naming the repository and why; [engine.Engine.RepairCode]
+// has the node repair it over the fleet's own broker, naming no repository; and
+// the alarm's reading is empty once the copy is whole, with a second asking
+// answered that none is damaged.
+//
+// Mutation: fill nothing from the host in codeReading, and the alarm never
+// fires; register no answerer beside the host (buildGitletHost), and the asking
+// names the node as silent.
+func TestADamagedCopyIsRepairedAtOneAskingOfTheEngine(t *testing.T) {
+	t.Parallel()
+	b := gitletNodeBootstrap(t, nil)
+	e, err := newGitletNode(t, b, gitCompany)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	url := serveWeb(t, b, e)
+	founder := gitlettest.PersonWithToken(t, opsToken)
+	dir := founder.Clone(url)
+	founder.Commit(dir, map[string]string{"README.md": "# web\n"}, "first")
+	if pushed := founder.Push(t.Context(), dir, url, "HEAD:refs/heads/main"); !pushed.OK("refs/heads/main") {
+		t.Fatalf("the founder's push did not land:\n%s", pushed)
+	}
+	firing := func() (statelog.Reading, []statelog.Alarm) {
+		r := engine.CodeReadingForTest(t.Context(), e)
+		return r, slices.DeleteFunc(statelog.Evaluate(r), func(a statelog.Alarm) bool {
+			return a.Kind != statelog.KindCodeCopyDamaged
+		})
+	}
+	if r, alarms := firing(); len(alarms) != 0 {
+		t.Fatalf("premise: a sound copy raises nothing, and it raised %+v off %d damaged", alarms, r.CodeCopiesDamaged)
+	}
+	if got, err := e.RepairCode(t.Context()); err != nil || got.Copies != 0 || !got.Coverage.Complete {
+		t.Errorf("with nothing damaged the asking came to %+v (%v), want none and every node answered", got, err)
+	}
+
+	packs, err := filepath.Glob(filepath.Join(b.Gitlet.CacheDirFor(b.Store.Path), "repos", "*", "objects", "pack",
+		"pack-*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("the node's copy of web holds packs %v (%v), want one", packs, err)
+	}
+	flipLastByte(t, packs[0])
+	h, _ := e.GitletHost()
+	checked, err := h.StartVerify(t.Context(), "web", false, statelog.Position{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := h.AwaitVerification(t.Context(), "web", checked.ID); !ok || v.State != host.VerifyDone || len(v.Report.Problems) == 0 {
+		t.Fatalf("the check of the damaged copy ended %+v, want its problem", v)
+	}
+	r, alarms := firing()
+	if len(alarms) != 1 || !strings.Contains(alarms[0].Detail, "web ("+cache.UnrepairedChecked.Said()+")") {
+		t.Fatalf("a copy a check found damaged raises %+v off %+v, want %s naming it and why", alarms,
+			r.CodeCopiesDamagedSaid, statelog.KindCodeCopyDamaged)
+	}
+
+	self := h.Status(host.StatusAsk{}).Node
+	got, err := e.RepairCode(t.Context())
+	if want := []engine.CodeCopy{{Repository: "web", Node: self, Why: cache.UnrepairedChecked}}; err != nil || got.Copies != 1 ||
+		!slices.Equal(got.Named, want) || !got.Coverage.Complete {
+		t.Fatalf("the asking came to %+v (%v), want %+v begun and every node answered", got, err, want)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for r, alarms = firing(); len(alarms) > 0; r, alarms = firing() {
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
+			t.Fatalf("a minute after its repair was asked the copy still stands damaged: %s", r.CodeCopiesDamagedSaid)
+		}
+		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
+	}
+	if fresh := founder.Clone(url); fresh == "" {
+		t.Error("the repaired copy serves no clone")
+	}
+	if got, err := e.RepairCode(t.Context()); err != nil || got.Copies != 0 || !got.Coverage.Complete {
+		t.Errorf("once it is whole another asking came to %+v (%v), want none damaged", got, err)
+	}
+}
+
+// flipLastByte damages the file at name: its last byte is another.
+func flipLastByte(t *testing.T, name string) {
+	t.Helper()
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)-1] ^= 0xff
+	if err := os.Chmod(name, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

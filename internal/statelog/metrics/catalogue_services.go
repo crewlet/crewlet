@@ -792,7 +792,7 @@ func serviceInstruments() []Instrument {
 			Name: SignedaskIDsHeld, Kind: KindGauge, Unit: UnitCount,
 			Attributes: []string{"channel"},
 			Shows: "Ids of signed requests this node holds to refuse a replay, by " +
-				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
+				"`channel` (`estate`, `code.search`, `code.repair`, `mcp.check`, `live.relay`, " +
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
 				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
 				"`browser.view`, `browser.input`, `sandbox.box_read`, " +

@@ -1257,6 +1257,9 @@ type Engine struct {
 	// has no broker (codesearch.go).
 	codeSearchWire  *codesearch.Wire
 	codeSearchLocal atomic.Pointer[codesearch.Server]
+	// codeRepairWire is this node's envelopes of the ask that has the fleet's
+	// Gitlet nodes repair their damaged copies, both halves (coderepair.go).
+	codeRepairWire *codeRepairWireT
 
 	// presenceWire seals this node's presence frames and opens its peers', and
 	// presence is the hub holding its rooms; peopleWire and people are the same
@@ -1648,6 +1651,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// The repair of the damaged repository copies, which every Gitlet node
+	// carries out on its own (coderepair.go).
+	codeRepairWire, err := newCodeRepairWire(records)
+	if err != nil {
+		return nil, err
+	}
 	// The presence channels, a room's and who is using the dashboard: no
 	// instruction, sealed all the same because a frame names people (presence.go).
 	presenceWire, err := newPresenceWire(records)
@@ -1873,6 +1882,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		screenPublisher:     screenPublisher,
 		inputWires:          inputWires,
 		codeSearchWire:      codeSearchWire,
+		codeRepairWire:      codeRepairWire,
 		presenceWire:        presenceWire,
 		peopleWire:          peopleWire,
 		relayWire:           relayWire,

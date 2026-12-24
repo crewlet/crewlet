@@ -475,13 +475,27 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 		h.Stop(context.WithoutCancel(ctx))
 		return gitletHostParts{}, fmt.Errorf("engine: serve code searches on %s: %w", topics.CodeSearch, err)
 	}
+
+	// 14. THE REPAIR OF ITS DAMAGED COPIES, at the fleet's asking
+	// (coderepair.go), withdrawn with the two answerers above.
+	withdrawRepair, err := e.serveCodeRepair(context.WithoutCancel(ctx), nodeID, h)
+	if err != nil {
+		if werr := errors.Join(withdraw(context.WithoutCancel(ctx)),
+			withdrawSearch(context.WithoutCancel(ctx))); werr != nil {
+			log.WarnContext(ctx, "code_answerers_not_withdrawn", "error", werr)
+		}
+		homeLoop.Stop(context.WithoutCancel(ctx))
+		compactor.Stop(context.WithoutCancel(ctx))
+		h.Stop(context.WithoutCancel(ctx))
+		return gitletHostParts{}, fmt.Errorf("engine: serve code repairs on %s: %w", topics.CodeRepair, err)
+	}
 	// WHAT THE NODE HOLDS OUTSIDE THIS PROCESS, which the runtime's memory
 	// limit leaves it ([Engine.limitMemory]): each admitted transfer, the
 	// background budget the cache opened with, and the lines it kept.
 	memory.git = int64(transfers)*gitproc.TransferMemory + c.BackgroundBudget()
 	return gitletHostParts{host: h, reads: reads, previews: previews, cache: c, size: size, compactor: compactor,
 		home: homeLoop, mirrors: mirrors, checks: checks, withdrawStatus: withdraw, withdrawSearch: withdrawSearch,
-		memory: memory}, nil
+		withdrawRepair: withdrawRepair, memory: memory}, nil
 }
 
 // codeNudges is this node's code log as the home's change work watches it
@@ -574,21 +588,22 @@ type gitletHostParts struct {
 	checks         *checkrun.Runner
 	withdrawStatus queue.Unsubscribe
 	withdrawSearch queue.Unsubscribe
+	withdrawRepair queue.Unsubscribe
 	memory         gitletMemory
 }
 
 // codeReading fills the reading's code half at now: the queued checks' backlog,
 // the committer's busy refusals (code_commit_busy), the cache's memory refusals
 // (code_maintenance_refused), repositories at the pack bound
-// (code_compaction_behind), the home's merge rate and failing mirrors
-// (code_mirror_failing). Filled on EVERY node, since an alarm describes one; a
-// half this node lacks stays zero, read as nothing wrong. The committer is read
-// outside the cache's branch: every data node of a code-hosting company runs
-// one, cache or not ([native.committer]). Its fields are assigned HERE because
-// the producers gate follows a call that hands the reading on
-// (TestEveryAlarmReadingFieldHasAProducer). Read from the PUBLISHED runtime each
-// evaluation, never captured; after the host stops, the cache's last pass is
-// the node's truth until it exits.
+// (code_compaction_behind), copies that stay damaged (code_copy_damaged), the
+// home's merge rate and failing mirrors (code_mirror_failing). Filled on EVERY
+// node, since an alarm describes one; a half this node lacks stays zero, read as
+// nothing wrong. The committer is read outside the cache's branch: every data
+// node of a code-hosting company runs one, cache or not ([native.committer]).
+// Its fields are assigned HERE because the producers gate follows a call that
+// hands the reading on (TestEveryAlarmReadingFieldHasAProducer). Read from the
+// PUBLISHED runtime each evaluation, never captured; after the host stops, the
+// cache's last pass is the node's truth until it exits.
 func (e *Engine) codeReading(ctx context.Context, now time.Time, out *statelog.Reading) {
 	n := e.native.Load()
 	if n == nil {
@@ -624,6 +639,7 @@ func (e *Engine) codeReading(ctx context.Context, now time.Time, out *statelog.R
 		return
 	}
 	n.gitCache.AlarmReading(out)
+	n.gitletHost.AlarmReading(out)
 	out.NodeMemory = n.gitletMemory.figures()
 	if n.compactor != nil {
 		n.compactor.AlarmReading(out)
@@ -906,7 +922,7 @@ func (e *Engine) stopGitletHost(ctx context.Context) { e.native.Load().stopGitle
 // before what it reads: the CHECK RUNNER (each check records its ending,
 // `errored runner_lost` to be queued again, and closes its box while the
 // router and Gitlet serve); the HOME'S CHANGE WORK, MIRRORS and COMPACTOR; the
-// STATUS and SEARCH ANSWERERS (no peer is told of a going cache); the GIT READS
+// STATUS, SEARCH and REPAIR ANSWERERS (no peer is told of a going cache); the GIT READS
 // and MERGE PREVIEWS, uncounted by the host, so one in flight is cut (answered
 // unready, its walk moving on) before the usage day's last flush; then the
 // host, whose stop cuts engine writes in flight alike.
@@ -935,6 +951,11 @@ func (n *native) stopGitletHost(ctx context.Context) {
 		if n.withdrawCodeSearch != nil {
 			if err := n.withdrawCodeSearch(ctx); err != nil {
 				log.WarnContext(ctx, "code_search_answerer_not_withdrawn", "error", err)
+			}
+		}
+		if n.withdrawCodeRepair != nil {
+			if err := n.withdrawCodeRepair(ctx); err != nil {
+				log.WarnContext(ctx, "code_repair_answerer_not_withdrawn", "error", err)
 			}
 		}
 		if n.mergePreviews != nil {

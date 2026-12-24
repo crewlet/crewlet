@@ -33,18 +33,18 @@ import (
 // EVERY CHANNEL A NODE SIGNS ON HAS KEY DOMAINS OF ITS OWN, none a state log's:
 // the instruction channels (the estate service, broker membership, a note to a
 // running turn, a box read, an ask to seal a kept box, the tool bridge's relay,
-// the Dashboard Assistant's replays and stops, a code search, an MCP server's
-// test, a parked run's answer, a run's kept leads, a note on a run record, its
-// seat anchor, a wake on it, a dropped delivery's copy beside it, a watch of a
-// seat's browser, a person's hand-back of it and a meet's call to a seat's
-// holder) and the sealed ones that are no instruction (presence, who is using
-// the dashboard, the live relay, the assistant's frames, a seat's screen). The
-// domain is in the derived key and the MAC, so two channels sharing one verify
-// each other's frames (an estate reply as a broker request), and nothing else
-// compares the names: TestEverySignedChannelTheTreeBuildsIsClaimed holds the tree to this list.
+// the Dashboard Assistant's replays and stops, a code search, a repair of damaged
+// repository copies, an MCP server's test, a parked run's answer, a run's kept
+// leads, a note on a run record, its seat anchor, a wake on it, a dropped
+// delivery's copy beside it, a watch of a seat's browser, a person's hand-back of
+// it and a meet's call to a seat's holder) and the sealed ones that are no
+// instruction (presence, who is using the dashboard, the live relay, the
+// assistant's frames, a seat's screen). The domain is in the derived key and the
+// MAC, so two channels sharing one verify each other's frames, and nothing else
+// compares the names: TestEverySignedChannelTheTreeBuildsIsClaimed holds the list.
 func TestEveryInstructionChannelSignsInDomainsOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+40 {
+	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+42 {
 		t.Fatalf("%d domains claimed: %v", len(owner), owner)
 	}
 }
@@ -91,6 +91,10 @@ func claimedDomains(t *testing.T) map[string]string {
 		t.Fatal(err)
 	}
 	searchWire, err := newCodeSearchWire(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repairWire, err := newCodeRepairWire(ring)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +158,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		"the assistant's stop":                 pair(assistant.stops.Domains()),
 		"the live relay":                       pair(liveWire.Domains()),
 		"a code search":                        pair(searchWire.Domains()),
+		"a repair of the damaged copies":       pair(repairWire.Domains()),
 		"an MCP server's test":                 pair(checks.wire.Domains()),
 		"a meet's call to a seat's holder":     pair(meetCalls.wire.Domains()),
 		"a watch of a seat's browser":          pair(screens.ViewDomains()),
