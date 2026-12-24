@@ -171,22 +171,17 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 	}
 }
 
-// returningKeeper answers as [cannedKeeper] once back has passed, and until then that the
-// box is still being given back, each time as the ask's wait runs out.
+// returningKeeper answers as [cannedKeeper] once returning, which waits for the give-back
+// or the ask's end, says the box is back, and until then that it is still being given back.
 type returningKeeper struct {
 	cannedKeeper
-	back time.Time
+	returning func(answerBy time.Time) bool
 }
 
-// SealAsked answers as the give-back's end, or the ask's, comes first.
-//
-//fixedwait:bubble
 func (k returningKeeper) SealAsked(ctx context.Context, ask sandbox.ArchiveAsk) sandbox.BoxArchiveReply {
-	if time.Now().Before(k.back) && ask.AnswerBy.Before(k.back) {
-		time.Sleep(time.Until(ask.AnswerBy))
+	if k.returning(ask.AnswerBy) {
 		return sandbox.BoxArchiveReply{Request: ask.Request.ID, Code: sandbox.BoxArchiveReturning}
 	}
-	time.Sleep(time.Until(k.back))
 	return k.cannedKeeper.SealAsked(ctx, ask)
 }
 
@@ -210,9 +205,17 @@ func TestABoxStillGivenBackIsAskedForAgain(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				q := startedQueue(t, memory.NewBroker())
-				keeper := returningKeeper{back: time.Now().Add(tc.back), cannedKeeper: cannedKeeper{
+				back := time.Now().Add(tc.back)
+				keeper := returningKeeper{cannedKeeper: cannedKeeper{
 					reply:  sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"},
-					handed: make(chan sandbox.ArchiveAsk, 1)}}
+					handed: make(chan sandbox.ArchiveAsk, 1)}, returning: func(answerBy time.Time) bool {
+					if answerBy.Before(back) {
+						time.Sleep(time.Until(answerBy))
+						return true
+					}
+					time.Sleep(time.Until(back))
+					return false
+				}}
 				asks, err := newArchiveAsks(archiveRing, "node-a", "node-a:1",
 					func() askedSealer { return keeper },
 					func(context.Context, string) (string, error) { return "node-b:1", nil }, signedasktest.Uncounted)
