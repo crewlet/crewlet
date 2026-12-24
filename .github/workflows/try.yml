@@ -14,16 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 601170'
-          - 'hist 604104'
-          - 'hist 605736'
-          - 'hist 606730'
-          - 'hist 601242'
-          - 'hist 604622'
-          - 'hist 605598'
-          - 'hist 607782'
-          - 'hist 1001351'
-          - 'hist 601752'
+          - 'one TestAPeerThatOpenedAGenerationMeanwhileOnARestoredLogIsGonePast'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 5c8a58c7d6f113f298dbc65a158f6f0c05ab9866
+          ref: c10f41f5feac55977d7f57a8d910c38f389d005f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

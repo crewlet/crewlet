@@ -30,6 +30,9 @@ brk)
 		echo "== $a-$b red: $(grep -oE '^    --- FAIL: [^ ]*' /tmp/m.log | sed 's#.*/##' | head -20 | tr '\n' ' ')"
 		grep -oE '(!!|##) (LOST|READS|BOTH|DEAD|[A-Z]+).*' /tmp/m.log | cut -c1-200 | sort -u | head -3
 	done ;;
+one)
+	model
+	for t in "$@"; do CREWLET_FLEET_SEEDS=0-1 run "^$t\$" 5m; echo "== ONE $t $(grep -c '^--- PASS' /tmp/m.log)"; clean | tail -n 60; done ;;
 step)
 	bad=0
 	for c in "$@"; do
