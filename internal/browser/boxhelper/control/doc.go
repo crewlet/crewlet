@@ -35,23 +35,23 @@
 // each cancelled toward the server, and holds: the words say the call may have
 // partly run.
 //
-// Each poll's answer restates the hold, which renews it: its time to live
-// starts again, its sentences the restated ones. It ends at an ended of its
-// epoch; at a hold of epoch 0, which a relay hands on for an answer stating
-// none; at a later epoch, which is then placed; at the hello of another job's
-// relay or model connection, since a box runs one job at a time and a hold
-// outliving its job would refuse the next; at the supervisor's stop; and once
-// its time to live passes unrestated, which is how a dead relay, an ended job
-// or a silent seat holder leaves it. A relay's bye or its connection's close
-// ends nothing: after its next hello the relay restates what is left of it
-// (internal/browser/boxhelper/live). An earlier epoch of the job is ignored,
-// so a stale hub cannot place an older lease's hold, and the same epoch is
-// placed again once its hold has gone, as a hub restates a lease it reads live
-// again, but never once its ended came. The state reports the hold, its job,
-// epoch and phase, so the seat's holder hears it arm and hold. Every timer is
-// the supervisor's clock's: a box paused under a hold lapses it as it resumes.
-// The log names each hold by its epoch and phase, and each end by why, never
-// by words.
+// Each poll's answer restates the hold: its time to live starts again, its
+// sentences the restated ones. It ends at an ended of its epoch; at a hold of
+// epoch 0, which a relay hands on for an answer stating none; at a later epoch,
+// which is then placed; at the hello of another job's relay or model
+// connection, since a box runs one job at a time and a hold outliving its job
+// would refuse the next; at the supervisor's stop; and once its time to live
+// passes unrestated, which is how a dead relay, an ended job or a silent seat
+// holder leaves it. A relay's bye or its connection's close ends nothing: after
+// its next hello the relay restates what is left of it
+// (internal/browser/boxhelper/live). An earlier epoch of the job is ignored, so
+// a stale hub cannot place an older lease's hold, and the same epoch is placed
+// again once its hold has gone, as a hub restates a lease it reads live again,
+// but never once its ended came. The state reports the hold, its job, epoch and
+// phase, so the seat's holder hears it arm and hold. Every timer is the
+// supervisor's clock's: a box paused under a hold lapses it as it resumes. The
+// log names each hold by its epoch and phase, and each end by why, never by
+// words.
 //
 // # What the model is told
 //
@@ -153,10 +153,10 @@
 // frames, one of another process on a session of its own kept while it lives.
 // It judges a key only once the browser has settled where the focus is, by the
 // page and by each frame in another process that may have taken it unknown to
-// the page (guard.mjs's owing, settled), one that is silent refusing the key.
-// Past [GuardFrames] frames or [GuardRoots] closed roots, in a frame it cannot
-// enter, with no session of the page, or where a check fails twice, the field is
-// unknown.
+// the page (guard.mjs's owing, settled), one that is silent refusing the key; a
+// Tab the model sends counts as the person's. Past [GuardFrames] frames or
+// [GuardRoots] closed roots, in a frame it cannot enter, with no session of the
+// page, or where a check fails twice, the field is unknown.
 //
 // What the element says of itself in that world classes it. Sensitive: an input
 // of type password, a computed -webkit-text-security but none, an autocomplete
@@ -179,33 +179,33 @@
 //
 // Each key, text and copy event but a held key's up, which types nothing, waits
 // for the guard's finding on the page in view, never asked under a dialog open
-// there (dialog_open), read within control.event_ms (no_answer), the
-// hold checked after (not_held): at a batch's first of them and at each copy,
-// with its selection, and kept while that page stays in view until an event
-// that may move the focus (input.mjs's moves), and for text, whose words a
-// stale finding would misplace, until the page hears anything. Read at each
-// key, 64 keys two out-of-process frames deep outlast an answer's 1.5 s. A
-// sensitive field takes none (sensitive_field); an unknown one takes
-// no key or text (unknown_field, naming its id) until a confirm_field names it
-// for that hold, as a prompt's answer, words in a field the guard cannot see,
-// waits for one naming its dialog. Text is inserted whole, as an input method
-// commits it, whatever the layout, only into a text field, an editable element,
-// or a fenced frame or field the guard could not read once named: elsewhere the
-// browser would commit it at a selection the focus left, perhaps in another
-// field. Elsewhere it goes a key a call, committing nothing there, the view and
-// the focus read before each, the rest going by a new one's rules: into a date
-// or time input's segments, an unknown field taking none (a canvas) once named,
-// and, where the focus takes keys alone, its document's listeners, which may
-// draw a field the guard cannot read, once a confirm_field names that document.
-// There a key or chord, typing nothing, goes unasked; a character no key types
-// (any but printable ASCII) and a paste but into a date, its characters keys
-// never pressed, are keys_only; text refused part way says how many characters
-// it typed. All measured on both pins. A copy reads the focused field's
-// selection, else its document's, followed through shadow roots, closed ones
-// too, to the field holding it, unshown once the focus left; a sensitive one
-// refuses it. The outcome hands back its first control.text_chars code points
-// (internal/browser's MaxTextChars), controls but LF and TAB stripped, cut
-// where more followed; none selected is no_selection.
+// there (dialog_open), read within control.event_ms (no_answer), the hold
+// checked after (not_held): at a batch's first of them and at each copy, with
+// its selection, and kept while that page stays in view until an event that may
+// move the focus (input.mjs's moves), and for text, whose words a stale finding
+// would misplace, until the page hears anything. Read at each key, 64 keys two
+// out-of-process frames deep outlast an answer's 1.5 s. A sensitive field takes
+// none (sensitive_field); an unknown one takes no key or text (unknown_field,
+// naming its id) until a confirm_field names it for that hold, as a prompt's
+// answer, words in a field the guard cannot see, waits for one naming its
+// dialog. Text is inserted whole, as an input method commits it, whatever the
+// layout, only into a text field, an editable element, or a fenced frame or
+// field the guard could not read once named: elsewhere the browser would commit
+// it at a selection the focus left, perhaps in another field. Elsewhere it goes
+// a key a call, the view and the focus read before each, the rest going by a
+// new one's rules: into a date or time input's segments, an unknown field
+// taking none (a canvas) once named, and, where the focus takes keys alone, its
+// document's listeners, which may draw a field the guard cannot read, once a
+// confirm_field names that document. There a key or chord, typing nothing, goes
+// unasked; a character no key types (any but printable ASCII) and a paste but
+// into a date, its characters keys never pressed, are keys_only; text refused
+// part way says how many characters it typed. All measured on both pins. A copy
+// reads the focused field's selection, else its document's, followed through
+// shadow roots, closed ones too, to the field holding it, unshown once the
+// focus left; a sensitive one refuses it. The outcome hands back its first
+// control.text_chars code points (internal/browser's MaxTextChars), controls
+// but LF and TAB stripped, cut where more followed; none selected is
+// no_selection.
 //
 // # The tab the model acts on
 //

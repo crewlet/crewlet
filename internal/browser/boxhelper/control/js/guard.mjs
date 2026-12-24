@@ -375,7 +375,8 @@ export class Guard {
   }
 
   // ended says a hold ended, after which the model's calls may have moved the
-  // focus of any page, unknown to the guard. A check still under way stops.
+  // focus of any page, unknown to the guard but for a Tab (tabbed). A check
+  // still under way stops.
   ended() {
     this.hold++
     this.latest = new WeakMap()
@@ -387,22 +388,53 @@ export class Guard {
     this.latest.delete(record)
   }
 
-  // tabbed says a person's Tab was sent record's page. The model's own have
-  // come to rest by a hold's first key: its tools answer a while after each.
+  // tabbed says a Tab is sent record's page, a person's, or the model's, told
+  // before its call is handed on, and answers what over takes it by.
   tabbed(record) {
-    this.owed.set(record, { ...this.owing(record), tab: true })
+    const tab = { document: undefined }
+    this.owed.set(record, { ...this.owing(record), tab })
+    return tab
   }
 
-  // moving is whether a person's Tab sent record's page may be on its way still,
-  // no press sent since (resting).
+  // crossed says a call of the model's is handed on that may move the focus of
+  // record's page: an element that has it then no longer says that a Tab on its
+  // way came to rest, as past a press (released).
+  crossed(record) {
+    const owed = this.owing(record)
+    if (owed.tab !== false) this.owed.set(record, { ...owed, crossed: true })
+  }
+
+  // over says the model's call that sent record's page tab was answered, or the
+  // hold it was sent under ended, so its keys were sent: the Tab came to rest, or
+  // is owed for while the page keeps the document it shows by now, the one that
+  // was sent it or a later one (gone).
+  async over(record, tab) {
+    if (record.session === undefined || this.owing(record).tab !== tab) return
+    const tree = await frameTree(record.session)
+    tab.document = tree.loaders.get(tree.root)
+    if (this.owing(record).tab === tab && this.moving(record)) await this.resting(record)
+  }
+
+  // gone forgets a Tab once record's page shows a later document than over read,
+  // whose frames were sent none.
+  async gone(record) {
+    const owed = this.owing(record)
+    if (owed.tab.document === undefined) return
+    const tree = await frameTree(record.session)
+    if (tree.loaders.get(tree.root) !== owed.tab.document) this.answered(record, owed, { tab: false, crossed: false })
+  }
+
+  // moving is whether a Tab sent record's page may be on its way still, no press
+  // sent since (resting).
   moving(record) {
     const owed = this.owing(record)
-    return owed.tab && !owed.crossed && record.session !== undefined
+    return owed.tab !== false && !owed.crossed && record.session !== undefined
   }
 
-  // resting looks, before a press is sent record's page, whether a Tab on its way
-  // (moving) came to rest: an element the press then puts the focus on would not
-  // say so. It decides nothing where that is not read within PAUSE_MS.
+  // resting looks, before a press is sent record's page, or as over says, whether
+  // a Tab on its way (moving) came to rest: an element the press then puts the
+  // focus on would not say so. It decides nothing where that is not read within
+  // PAUSE_MS.
   async resting(record) {
     const owed = this.owing(record)
     const page = async () => ({ session: record.session, tree: await frameTree(record.session) })
@@ -428,7 +460,7 @@ export class Guard {
     const owed = this.owing(record)
     const frames = new Set(owed.frames)
     if (on !== undefined && on !== record.page.mainFrame()) frames.add(on)
-    this.owed.set(record, { ...owed, every: owed.every || on === undefined, frames, crossed: owed.tab })
+    this.owed.set(record, { ...owed, every: owed.every || on === undefined, frames, crossed: owed.tab !== false })
   }
 
   // owing is what was sent record's page that its frames in other processes may
@@ -437,9 +469,10 @@ export class Guard {
   // answered or a press gave the focus to what it landed on; entered, {frame,
   // hold}, the last press off the page's own content, where and in which hold;
   // every, one whose frame was not read; frames, those one landed in, a release
-  // alike; tab, a person's Tab, every frame's until it came to rest (settled),
-  // and crossed, a press sent before that was known. A move the page's own
-  // process begins it knows of as it answers.
+  // alike; tab, a Tab, every frame's until it came to rest (settled), with the
+  // document over read, or false; and crossed, a press, or a call of the model's,
+  // sent before that was known. A move the page's own process begins it knows of
+  // as it answers.
   owing(record) {
     let owed = this.owed.get(record)
     if (owed === undefined) {
@@ -466,6 +499,7 @@ export class Guard {
   // a hold begins, unless the person's last press landed in a frame and gave an
   // element drawn there the focus.
   async near(record, copy, at) {
+    await this.gone(record)
     let owed = this.owing(record)
     const { hold } = this
     const began = owed.hold !== hold
@@ -510,7 +544,7 @@ export class Guard {
   // each answer comes after the word sent before it. A silent frame is done
   // without where another document has the focus and nothing is owed.
   //
-  // A person's Tab came to rest once an element has the focus, or the page says
+  // A Tab came to rest once an element has the focus, or the page says
   // it lost it, the Tab having run off its end: on its way the page still has
   // it, or names the frame it left (both pins), unless it had lost it before
   // (adrift). One the page kept for itself looks like one on its way, so that is
@@ -537,7 +571,7 @@ export class Guard {
       const focus = await this.focus(record, copy, at, tree, silent, fronted)
       if (this.latest.get(record) !== at.turn) return undefined
       rested ||= !owed.crossed && (focus?.sure === true || (focus?.past === true && !adrift))
-      const moving = owed.tab && !rested
+      const moving = owed.tab !== false && !rested
       const owes = moving || owed.every || owed.hold !== hold || (fronted && !focus?.has)
       if (focus === undefined || (silent.size > 0 && owes)) {
         wait = true

@@ -158,6 +158,9 @@ export class Input {
     this.held = undefined
     this.offered = undefined
     this.back = undefined
+    // tabs is the last Tab sent each page under this hold, as the guard took it
+    // (tabbed).
+    this.tabs = new Map()
   }
 
   // batch is a batch record from the relay of job, taken, or answered with
@@ -633,7 +636,7 @@ export class Input {
     const keyboard = record.page.keyboard
     const why = await this.modifiers(record, e.modifiers ?? [], key)
     if (why !== undefined) return why
-    if (key === "Tab") this.guard.tabbed(record)
+    if (key === "Tab") this.tabs.set(record, this.guard.tabbed(record))
     if (e.action === "down") return this.call(record, () => keyboard.down(key), { press: { key } })
     if (e.action === "up") return this.call(record, () => keyboard.up(key), { lift: { key } })
     return this.call(record, () => keyboard.press(key))
@@ -854,10 +857,15 @@ export class Input {
 
   // ended is an end of the hold, as the control tells it: what is pressed let
   // go, answered once that is done and the batch being applied has stopped,
-  // which it does at its next call (holds).
-  ended() {
+  // which it does at its next call (holds). Then the guard looks where each Tab
+  // came to, before the model's next call may move the focus, waited for by
+  // nothing: a page that closed by then has no answer.
+  async ended() {
     this.guard.ended()
-    return Promise.allSettled([this.release(), this.applying])
+    const tabs = [...this.tabs]
+    this.tabs.clear()
+    await Promise.allSettled([this.release(), this.applying])
+    for (const [record, tab] of tabs) this.guard.over(record, tab).catch(() => {})
   }
 
   // launched is a browser launched in place of another: what was pressed in
@@ -867,6 +875,7 @@ export class Input {
     this.offered = undefined
     this.back = undefined
     this.releasing = undefined
+    this.tabs.clear()
   }
 
   // tab puts the tab e names in view, what is pressed let go first: the

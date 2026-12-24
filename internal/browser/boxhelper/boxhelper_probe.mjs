@@ -94,10 +94,11 @@
 //                                          "fail", one whose attach throws;
 //                                          "fail_hooks", one whose every hook
 //                                          throws or rejects; "gate_throws",
-//                                          one whose gate and onFlight throw;
-//                                          "stop", one that
-//                                          stops the supervisor as it
-//                                          attaches, its close recorded;
+//                                          one whose gate and onFlight throw,
+//                                          naming the tool of the call told;
+//                                          "stop", one that stops the
+//                                          supervisor as it attaches, its
+//                                          close recorded;
 //                                          "hold", one whose attach waits for
 //                                          the release op; "live", the live
 //                                          view (live.mjs); "control", the
@@ -406,10 +407,14 @@
 //                                          words, beside a registry of no
 //                                          page, its cuts, log, the records it
 //                                          sent and its own tab calls kept,
-//                                          each held until answered; "gate"
-//                                          [J, B] and "flown" are its gate,
-//                                          asking of job J's call fenced under
-//                                          B, and onFlight; "link" [J] links a
+//                                          each held until answered, and what
+//                                          it told its guard of a tab; "gate"
+//                                          [J, B, T, A] is its gate, asking of
+//                                          job J's call of T with A fenced
+//                                          under B, and "flown" [J, N, I, F]
+//                                          its onFlight, the I'th call asked
+//                                          of answered, with an error for F;
+//                                          "link" [J] links a
 //                                          relay of J and tells the control
 //                                          its hello, none for J null; "page"
 //                                          [K, {id, title, url}] tells its
@@ -419,7 +424,9 @@
 //                                          a stand-in page at each address of
 //                                          U, whose reload is held as a tab
 //                                          call is, the C'th its current and
-//                                          the V'th in view; "answer" [T]
+//                                          the V'th in view, and "moved"
+//                                          [J, T] a tab move of J's server
+//                                          answered with T; "answer" [T]
 //                                          answers its oldest tab call or
 //                                          reload held with the text T,
 //                                          nothing for null; any other
@@ -516,7 +523,8 @@
 //                                          touched the page, true where it
 //                                          closes a popup, every log entry so
 //                                          far, and what it told the guard:
-//                                          "tab", "resting", "ended", "left",
+//                                          "tab", "resting", "ended", "over",
+//                                          that a Tab's keys were sent, "left",
 //                                          a check's answer waited for no
 //                                          longer, "a press"
 //                                          or "a release", with " on the page"
@@ -896,9 +904,13 @@ const looks = new Set()
 let begun = 0
 let over = 0
 let keeping
-// gateSays is what the edit op's stand-in gate answers its next call, and
-// flights each count of the calls in flight the probe's edits told it.
+// gateSays is what the edit op's stand-in gate answers its next call, gatedOf
+// each call it was asked of, flights each count of the calls in flight the
+// probe's edits told it, and flownOf the place in gatedOf of each told answered,
+// and whether it failed.
 let gateSays
+const gatedOf = []
+const flownOf = []
 let ownCall
 const flights = []
 const tabsTold = [] // each tab move the probe's edits told onTabs
@@ -956,8 +968,8 @@ const attachments = {
   },
   gate_throws: {
     attach() {
-      const throws = () => {
-        throw new Error("a hook of the gate's that throws")
+      const throws = (...told) => {
+        throw new Error(`told of ${told.find((of) => of?.tool)?.tool}`)
       }
       return { gate: throws, onFlight: throws }
     },
@@ -2181,13 +2193,21 @@ const commands = {
     edits ??= new Edits({
       boundary,
       log: (kind, fields = {}) => events.push({ kind, ...fields }),
-      gate: () => gateSays,
-      onFlight: (n) => flights.push(n),
+      gate: (call) => {
+        gatedOf.push(call)
+        return gateSays
+      },
+      onFlight: (n, call, failed) => {
+        flights.push(n)
+        if (call !== undefined) flownOf.push({ call: gatedOf.indexOf(call), failed })
+      },
       onTabs: (action, answer) => tabsTold.push({ action, text: texts(answer) }),
     })
     gateSays = gate
     const out = from === "model" ? edits.fromModel(message) : edits.fromServer(message)
-    return { ...out, in_flight: edits.inFlight, flights, events, tabs: tabsTold, owned: ownAnswers }
+    const gated = gatedOf.map(({ tool, args }) => ({ tool, args }))
+    const flown = flownOf
+    return { ...out, in_flight: edits.inFlight, flights, gated, flown, events, tabs: tabsTold, owned: ownAnswers }
   },
   edit_own({ tool, args }) {
     const { message: request } = edits.own(tool, args, (answer) => ownAnswers.push(answer ?? null))
@@ -2250,7 +2270,7 @@ const commands = {
   async control({ call, args }) {
     if (call === "new") {
       const config = await readConfig(folder)
-      const c = { cuts: [], logged: [], sent: [], calls: [], held: [], linked: undefined, observer: undefined }
+      const c = { cuts: [], logged: [], sent: [], calls: [], held: [], linked: undefined, observer: undefined, asked: [], guarded: [] }
       c.pages = new Map()
       const s = {
         clock,
@@ -2274,6 +2294,13 @@ const commands = {
         asked: () => {},
       }
       c.control = control(s, view)
+      for (const how of ["tabbed", "crossed", "over"]) {
+        const told = c.control.guard[how].bind(c.control.guard)
+        c.control.guard[how] = (record, tab) => {
+          c.guarded.push(`${how} ${record.id}`)
+          return told(record, tab)
+        }
+      }
       c.observer = registry.observer
       controlling = c
     }
@@ -2281,8 +2308,12 @@ const commands = {
     const target = c.control
     const hooks = target.hooks()
     const calls = {
-      gate: (job, boundary) => hooks.gate(job, { fence: (text) => fence(boundary, text) }),
-      flown: hooks.onFlight,
+      gate: (job, boundary, tool, args) => {
+        const asked = { tool, args, fence: (text) => fence(boundary, text) }
+        c.asked.push(asked)
+        return hooks.gate(job, asked)
+      },
+      flown: (job, n, i, failed) => hooks.onFlight(job, n, c.asked[i], failed),
       link: (job) => {
         c.linked = job ?? undefined
         if (job !== null) target.relayed(job)
@@ -2300,6 +2331,7 @@ const commands = {
         c.registry.mirror = { job, order, current: order[current], contexts: new Set() }
         c.registry.view = order[viewed]
       },
+      moved: (job, text) => c.registry.told(job, "select", { content: [{ type: "text", text }] }),
       answer: (text) => c.held.shift()?.(text === null ? undefined : { content: [{ type: "text", text }] }),
     }
     const answered = call === "new" ? undefined : (calls[call] ?? target[call].bind(target))(...args)
@@ -2312,6 +2344,7 @@ const commands = {
       logged: c.logged,
       sent: c.sent,
       calls: c.calls,
+      guarded: c.guarded,
       kept: report === undefined ? null : { opened: report.opened.size, closed: report.closed.length },
     }
   },
@@ -2400,6 +2433,7 @@ const commands = {
       }
       const guarding = new guard.Guard({ clock, pages, log: () => {}, bounds: config.control })
       guarding.tabbed = () => void n.told.push("tab")
+      guarding.over = async () => void n.told.push("over")
       guarding.ended = () => void n.told.push("ended")
       guarding.left = () => void n.told.push("left")
       guarding.moving = () => true
@@ -2746,7 +2780,7 @@ const commands = {
       const session = (who) => {
         const says = () => ({ has: page.has.includes(who), focused: page.on === who })
         const answers = {
-          "Page.getFrameTree": () => ({ frameTree: { frame: { id: who, loaderId: "L1" } } }),
+          "Page.getFrameTree": () => ({ frameTree: { frame: { id: who, loaderId: page.loader?.[who] ?? "L1" } } }),
           "Page.createIsolatedWorld": () => ({ executionContextId: 1 }),
           "Runtime.evaluate": ({ expression }) => {
             if (expression === "document") return { result: { objectId: "document" } }
@@ -2826,6 +2860,17 @@ const commands = {
     const none = { at: "none", has: "page" }
     const lost = { at: "none", has: "" }
     const tab = ({ g, record }) => g.tabbed(record)
+    // models is a Tab of the model's, first done before its call is answered
+    // (over), or none answers it, then after it, and a person's click on the
+    // page's own field, which has the focus by then.
+    const models = ({ first = () => {}, answered = true, then = () => {} } = {}) => async (c) => {
+      const pressed = c.g.tabbed(c.record)
+      first(c)
+      if (answered) await c.g.over(c.record, pressed)
+      then(c)
+      Object.assign(c.page, own)
+      c.g.pressed(c.record, c.main)
+    }
     const entered = { at: "B", has: "pageB", on: "B" }
     const enters = ({ g, record, frames }) => {
       g.ended()
@@ -2900,6 +2945,14 @@ const commands = {
           c.g.pressed(c.record, c.main)
         },
       },
+      model_rested: { ...own, sent: models() },
+      model_unanswered: { ...own, sent: models({ answered: false }) },
+      model_moving: { ...none, sent: models() },
+      model_crossed: { ...own, sent: models({ first: ({ g, record }) => g.crossed(record) }) },
+      model_again: { ...own, sent: models({ first: tab }) },
+      model_left: { ...none, sent: models({ then: ({ page }) => (page.loader = { page: "L2" }) }) },
+      model_left_unanswered: { ...none, sent: models({ answered: false, then: ({ page }) => (page.loader = { page: "L2" }) }) },
+      model_frame_left: { ...none, sent: models({ then: ({ page }) => (page.loader = { B: "L2" }) }) },
       pressed: { ...own, sent: ({ g, record, frames }) => g.pressed(record, frames[0]) },
       pressed_other: { ...own, sent: ({ g, record, frames }) => g.pressed(record, frames[1]) },
       pressed_unread: { ...own, sent: ({ g, record }) => g.pressed(record, undefined) },

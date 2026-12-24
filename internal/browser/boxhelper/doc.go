@@ -226,13 +226,14 @@
 // daemon's channel into a call, whose cwd would re-base the files a model
 // names. A line that is no JSON-RPC message or runs past the bound, or an id
 // reused in flight, ends the connection. A call of an allowed tool is first put
-// to what attaches, with the connection's fence for any page's words, and may
-// be answered in the server's place, the engine speaking; what attaches is
-// told how many calls are in flight and may cut them off, each answered as an
-// error saying so, cancelled toward the server and its late answer dropped;
-// and may make a call of its own on a job's connection, as a person's tab
-// move needs, never counted in flight, its answer kept from the model: the
-// hooks a person's hold builds on.
+// to what attaches, with its tool, its arguments and the connection's fence for
+// any page's words, and may be answered in the server's place, the engine
+// speaking; what attaches is told how many calls are in flight and which the
+// server answered, and may cut them off, each answered as an error saying so,
+// cancelled toward the server and its late answer dropped; and may make a call
+// of its own on a job's connection, as a person's tab move needs, never counted
+// in flight, its answer kept from the model: the hooks a person's hold builds
+// on.
 //
 // # The fence
 //
