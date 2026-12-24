@@ -16,8 +16,8 @@ cost the company time, tokens or waiting, and that the advisor's own rules (rule
 How each finding is checked before anyone sees it, so write it to pass:
 - Cite at least one record (an item key, a turn id or a change) that a tool answered, and at least one number,
   with "from" naming the tool and the path into its answer, such as open_work.blockers[0].blocks, and "label"
-  saying in a few plain words what it counts, such as "Items it blocks". A record or a number no tool answered,
-  or a number with no label, drops the finding.
+  saying in a few plain words what it counts, such as "Items it blocks". A record or a number no tool answered
+  drops the finding.
 - Never repeat a rule finding: one about the same subject citing only its records is dropped.
 - Offer only a fix the engine builds: round_cap or token_budget for an agent seat, open_item with an item
   key you cite, open_seat with an agent's handle, or none.
@@ -55,7 +55,7 @@ const submitDescription = "Submit the findings, each citing the records and numb
 
 // explainDescription is the explanation tool's description.
 const explainDescription = "Submit an explanation of each finding findings_to_explain lists, by its id. " +
-	"The engine keeps only those that cite that finding's own numbers and records."
+	"One that says a number or a record its finding doesn't is not kept."
 
 // explainSchema is the explanations' shape, built at first use as submitSchema
 // is, off every push's hook (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).

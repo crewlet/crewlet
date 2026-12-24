@@ -657,11 +657,12 @@ How to work:
 How each finding is checked before anyone sees it:
 - Every number in facts is cited with "from" naming where you read it: snapshot.<path> or read_N.<path>, such as
   read_3.entries[0].hits. A number no answer holds at that path drops the finding. Each says its unit (tokens,
-  turns, hours, minutes, items, count, percent, bytes), or the finding is dropped, and cites the same number over
-  the range before as was_from where you read it (a read's previous range).
+  turns, hours, minutes, items, count, percent, bytes), and cites the same number over the range before as was_from
+  where you read it (a read's previous range).
 - The headline is one line of at most 120 characters that leads with the number, such as "4 seats sat out 11 h on
   19 Nov: main hit its usage limit 3 times". Every number it says must be one of its facts (a day of a month aside).
-- Cite records (item keys, turn ids) where an answer named them. Never repeat what rule_findings lists.
+- Cite records (item keys, turn ids) where an answer named them. Never say only what a [finding] item of your
+  agenda says already.
 - Give each finding a premise: the one number it rests on, cited from a read (not the snapshot) as
   {"from": "read_N.<path>", "op": "ge", "value": 3} (op is eq, ne, ge, gt, le or lt), which must hold now. The
   engine asks that read again every hour and resolves the finding once its premise no longer holds.
