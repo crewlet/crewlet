@@ -71,7 +71,7 @@ func endDispatcher(r *routerRig, ran *[][]string) *Dispatcher {
 		Conditions: func(string) inbox.Conditions {
 			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true, SandboxAwaitsAnswer: true}
 		},
-		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now, NoteDeferred: func(string) {},
+		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now,
 		StaleWakes: r.e.dropStaleWakes, Beside: r.e.beside, SetAside: r.e.setAside, HoldAside: r.e.holdAside,
 		Turn: func(_ context.Context, req Request) (turn.Result, error) {
 			*ran = append(*ran, wakeIDsOf(req.Events))

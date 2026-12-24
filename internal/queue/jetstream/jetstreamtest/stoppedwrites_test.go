@@ -16,7 +16,7 @@ import (
 //
 // Mutation: count the copies of no stream.
 func TestAMembersCopyNoLongerWrittenIsItsOwn(t *testing.T) {
-	c := StartCluster(t, 3, js.Config{})
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	const stream = "COPIED"
 	_, api := memberAPI(t, c, 0)
 	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream + ".>"},

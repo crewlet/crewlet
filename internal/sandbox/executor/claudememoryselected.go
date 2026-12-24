@@ -114,7 +114,8 @@ func claudeMemoryBefore(paths Paths) string {
 	q := shellword.Quote
 	main := claudeSessionFile(paths)
 	return `cmdir= cmalt=; [ ! -f ` + q(paths.memoryAnnounced()) + ` ] || { IFS= read -r cmdir; IFS= read -r cmalt; } < ` +
-		q(paths.memoryAnnounced()) + ` || :; [ -n "$cmdir" ] || cmdir=` + q(paths.claudeMemoryDir()) + `
+		q(paths.memoryAnnounced()) + ` || :; [ -n "$cmdir" ] || cmdir=${chout:+` + q(paths.ClaudeRunConfig()+"/projects/"+claudeProjectDir+"/memory") + `}
+cmdir=${cmdir:-` + q(paths.claudeMemoryDir()) + `}
 cp=; ! crplain ` + main + ` || cp=$(grep -a -F '"attachment":{"type":"instructions"' ` + main + ` 2> /dev/null |
   cmtrace '' '' | grep -v ' -$' | tail -n 1); cp=${cp##* }
 ck=$(date -u +%Y-%m-%dT%H:%M:%S); cw=$(cmwrote); : > ` + q(paths.claudeMemorySeen()) + `; rm -rf ` + q(paths.claudeMemoryLooks()) + `

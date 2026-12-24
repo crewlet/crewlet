@@ -756,12 +756,8 @@ func TestASeatThatMovesWhileItsExecutorLaunchesIsHandedOn(t *testing.T) {
 				}
 				return nil
 			}
-			var (
-				launchErr error
-				deferred  []string
-			)
+			var launchErr error
 			d := &Dispatcher{
-				NoteDeferred: func(handle string) { deferred = append(deferred, handle) },
 				Turn: func(ctx context.Context, _ Request) (turn.Result, error) {
 					_, launchErr = l.LaunchExecutor(ctx, req)
 					// AS THE RUNNER WRAPS IT on its way to the dispatcher.
@@ -784,9 +780,6 @@ func TestASeatThatMovesWhileItsExecutorLaunchesIsHandedOn(t *testing.T) {
 			}
 			if got.Outcome != tc.want {
 				t.Errorf("the delivery's outcome is %v, want %v", got.Outcome, tc.want)
-			}
-			if handedOn := len(deferred) == 1; handedOn != (tc.want == queue.OutcomeDefer) {
-				t.Errorf("the seat host was told of a deferral %d times", len(deferred))
 			}
 			if started := jobs.Started(); len(started) != 0 {
 				t.Errorf("%d jobs started on a run the launch did not keep", len(started))

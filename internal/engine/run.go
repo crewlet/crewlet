@@ -2617,6 +2617,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And the object store's collector, behind the same gate: each pass pins the
 	// estate with a barrier, which a capacity window refuses.
 	e.startNativeCollector(ctx)
+	// And the refill of a broker copy that lost messages, behind it too.
+	e.startCopyRefills(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -2754,9 +2756,6 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 		// Live, as the conditions above: bound here, a node whose sandbox arrived
 		// by apply would offer no reply to any parked run for the process's life.
 		d.Answer = e.answerParkedRun
-	}
-	if d.NoteDeferred == nil {
-		d.NoteDeferred = e.node.Host().NoteDeliveryDeferred
 	}
 	if d.ReviewSettled == nil {
 		d.ReviewSettled = e.AccessReviewSettled

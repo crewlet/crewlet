@@ -49,6 +49,7 @@ const (
 	claudeRemoteMemory   = "CLAUDE_CODE_REMOTE_MEMORY_DIR"
 	claudeProjectDirName = "CLAUDE_CODE_PROJECT_DIR_NAME"
 	claudeConfigDirName  = "CLAUDE_CONFIG_DIR"
+	claudeMemorySetting  = "autoMemoryDirectory" // a settings file's
 )
 
 // claudeMovedMemory is where a launch has Claude Code keep its auto memory, under
@@ -129,12 +130,12 @@ func claudeMemoryEnv(f memoryFacts) map[string]string {
 // claudeAutoMemoryDir is where Claude Code keeps a box's auto memory, an
 // absolute path: the override where it is a valid one; else the first settings
 // source setting autoMemoryDirectory, where that is valid; else the default
-// under the remote memory directory or the configuration directory. chosen is a
-// setting having named it, the remote directory's among them.
-func claudeAutoMemoryDir(f memoryFacts) (dir string, chosen bool) {
+// under the remote memory directory or the configuration directory. by is the
+// setting that named it, the remote directory's among them.
+func claudeAutoMemoryDir(f memoryFacts) (dir, by string) {
 	env := claudeMemoryEnv(f)
 	if dir, ok := claudeMemoryPath(env[claudeMemoryOverride], false, env["HOME"]); ok {
-		return dir, true
+		return dir, claudeMemoryOverride
 	}
 	for _, raw := range claudeMemorySources(f) {
 		var s struct {
@@ -148,7 +149,7 @@ func claudeAutoMemoryDir(f memoryFacts) (dir string, chosen bool) {
 			continue // a value of another type sets nothing (measured)
 		}
 		if at, ok := claudeMemoryPath(dir, true, env["HOME"]); ok {
-			return at, true
+			return at, claudeMemorySetting
 		}
 		break
 	}
@@ -160,7 +161,16 @@ func claudeAutoMemoryDir(f memoryFacts) (dir string, chosen bool) {
 			project = name
 		}
 	}
-	return path.Join(base, "projects", project, "memory"), env[claudeRemoteMemory] != ""
+	return path.Join(base, "projects", project, "memory"), claudeRemoteBy(env)
+}
+
+// claudeRemoteBy is the variable that names the remote memory directory where env sets
+// it, "" where it does not.
+func claudeRemoteBy(env map[string]string) string {
+	if env[claudeRemoteMemory] == "" {
+		return ""
+	}
+	return claudeRemoteMemory
 }
 
 // claudeConfigDir is the configuration directory Claude Code reads: the
@@ -308,15 +318,17 @@ func claudePlace(f memoryFacts, abs string) memoryPlace {
 var claudeMemoryScopes = []memoryScope{
 	{Dir: claudeAutoMemoryStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
-			dir, chosen := claudeAutoMemoryDir(f)
+			dir, by := claudeAutoMemoryDir(f)
 			at := claudePlace(f, dir)
-			at.Chosen = chosen
+			at.By = by
 			return at
 		}},
 	{Dir: claudeUserAgentStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
 			env := claudeMemoryEnv(f)
-			return claudePlace(f, path.Join(cmp.Or(env[claudeRemoteMemory], claudeConfigDir(f, env)), claudeAgentMemory))
+			at := claudePlace(f, path.Join(cmp.Or(env[claudeRemoteMemory], claudeConfigDir(f, env)), claudeAgentMemory))
+			at.By = claudeRemoteBy(env)
+			return at
 		}},
 	{Dir: claudeProjectAgentStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
@@ -328,7 +340,9 @@ var claudeMemoryScopes = []memoryScope{
 			// memory's default there is (measured).
 			if remote := claudeMemoryEnv(f)[claudeRemoteMemory]; remote != "" {
 				key := claudeProjectKey(cmp.Or(f.GitRoot, f.Realpath))
-				return claudePlace(f, path.Join(remote, "projects", key, claudeLocalAgentMemory))
+				at := claudePlace(f, path.Join(remote, "projects", key, claudeLocalAgentMemory))
+				at.By = claudeRemoteMemory
+				return at
 			}
 			return claudePlace(f, path.Join(f.Realpath, ".claude", claudeLocalAgentMemory))
 		}},

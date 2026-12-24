@@ -208,16 +208,6 @@ type Screening struct {
 	// headroom, stops offering once the rest must be kept for the ordinary
 	// route (sandbox.AnswerDeliveryReserve).
 	OfferAsSandboxAnswer bool
-
-	// NoteDeferred asks the seat host to record that this consumer stopped,
-	// so the next successful renew resumes it.
-	//
-	// Load-bearing on every defer path. Ownership freshness refuses inside
-	// an ordinary heartbeat window on a perfectly healthy node — nothing
-	// detaches, nothing changes hands, so nothing else would ever
-	// un-quiesce the consumer. Without this the seat goes deaf for the life
-	// of the process the first time a batch lands in that window.
-	NoteDeferred bool
 }
 
 // Result converts a screening to the queue's own disposition, for the actions
@@ -253,12 +243,12 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 	case !c.Owned:
 		// Defers rather than requeues, for the reason on ActionDefer.
 		return Screening{Action: ActionDefer, Cause: queue.DeferSeatMoved,
-			Reason: "seat is not owned here", NoteDeferred: true}
+			Reason: "seat is not owned here"}
 	case c.PauseUnknown:
 		// A node that has not read the fleet's pauses cannot say whether
 		// somebody stopped this seat, and a turn it runs cannot be taken back.
 		return Screening{
-			Action: ActionDefer, Cause: queue.DeferPauseUnread, NoteDeferred: true,
+			Action: ActionDefer, Cause: queue.DeferPauseUnread,
 			Reason: "this node has not yet read whether the seat is paused",
 		}
 	case c.Paused:
@@ -296,7 +286,7 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 		// answer waits on the inbox with the rest of its mail — offered
 		// first when the executor stops holding the seat. See sandbox.SeatHold.
 		return Screening{
-			Action: ActionHoldAndDefer, Hold: HoldSandbox, NoteDeferred: true,
+			Action: ActionHoldAndDefer, Hold: HoldSandbox,
 			Cause: queue.DeferExecutorHolds, Reason: "the seat's executor holds it from its box",
 		}
 	case !c.AdmitsTriggers:
@@ -306,7 +296,7 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 		// lands on a topic this node still attaches to and is shed again for
 		// ever. Deferring cannot spin: the consumer stops after the first one.
 		return Screening{Action: ActionDefer, Cause: queue.DeferShedding,
-			Reason: "config posture refuses new work", NoteDeferred: true}
+			Reason: "config posture refuses new work"}
 	}
 	return Screening{
 		Action: ActionProceed, Events: evs,

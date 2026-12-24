@@ -51,11 +51,10 @@ func crewletServers(servers map[string]sandbox.MCPServer) []string {
 // the server off: a refused tool schema, a settings file with a deny or allow
 // list, each file and entry that can take the missing tools away (`claudedenies`,
 // and each `agent` setting with its definition, `claudeagent`: the verdict is
-// the init event's, so an entry is named, never judged), or the state file.
+// the init event's, so an entry is named, never judged), or the state file (chs).
 func claudeGuard(paths Paths, servers []string, mcp map[string]sandbox.MCPServer) string {
 	q := shellword.Quote
 	stream := q(paths.Stream())
-	state := q(paths.ClaudeConfigDir() + "/.claude.json")
 	agents := q(paths.ClaudeConfigDir() + "/agents")
 	lists := strings.Join([]string{"/etc/claude-code/managed-settings.json",
 		"/etc/claude-code/managed-settings.d/*.json", q(paths.ClaudeConfigDir() + "/settings.json"),
@@ -104,8 +103,7 @@ case "$gt" in '') ;;
 			`them, or an agent setting running the main thread as an agent whose tools leave them out, takes ` +
 			`them away, and no setting of the run's undoes that. Entries that can: ${gn:-` + read + `}" ;; esac ;;
 *` + q(entry+`"pending"`) + `*) ;;
-*` + q(entry+`"disabled"`) + `*) gf=` + state + `; [ ! -L "$gf" ] || gf=` + q(paths.ClaudeState()) +
-			`; gw="Claude Code started with ` + said + `, disabled: $gf disables it for the start directory ` +
+*` + q(entry+`"disabled"`) + `*) gf=$chs; gw="Claude Code started with ` + said + `, disabled: $gf disables it for the start directory ` +
 			`(its projects entry's disabledMcpServers), and no setting of the run's undoes that" ;;
 *` + q(entry) + `*) gs=${gl#*` + q(entry+`"`) + `}; gw="Claude Code started without ` + said +
 			` connected: its init event reports it ${gs%%\"*}" ;;

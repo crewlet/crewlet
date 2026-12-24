@@ -77,11 +77,18 @@ func TestAConsumerWonIsAReasonToAskWhereSomebodyCanAnswer(t *testing.T) {
 		r.look(own, answer(held("b", 266, 1, 266)), noon)
 		for _, a := range c.answers {
 			r.look(own, a, noon)
+			r.said["c"] = report{at: noon, copies: a}
 		}
 		clear(r.heard) // a question since then that nobody answered yet
 		if got := r.suspect("S", noon.Add(c.later)); got != c.want {
 			t.Errorf("%s: asks %t, want %t", name, got, c.want)
 		}
+	}
+	r := newRecord("a")
+	r.look(own, answer(held("b", 266, 1, 266)), noon)
+	r.hearsOff("c", "", own, noon)
+	if r.suspect("S", noon) {
+		t.Error("one that has its streams off is asked")
 	}
 }
 

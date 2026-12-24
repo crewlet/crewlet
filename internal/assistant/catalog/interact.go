@@ -164,23 +164,18 @@ func interactionTools() []Tool {
 	pageAction := Tool{
 		Name: "propose_page_change", Kind: KindPageAction, Tier: TierPageLocal,
 		Phrase: "change this screen",
-		Description: "Propose a change to what the person's current screen shows: a filter, " +
-			"a range, a grouping, a tab, or the draft open in an editor. Only an action the page " +
-			"context lists in accepts is valid, and its args are exactly what the page " +
-			"context's action_args declares for it: its members, its values, and its examples " +
-			"to copy the shape from. Never guess a key. For the open draft, use draft.set with args " +
-			"{\"values\": {\"<path>\": \"<value>\"}}, each path an editable field of the page " +
-			"context's draft and each value in its hint's form. A file field takes the file id " +
-			"of a file delivered or attached in this conversation, as a string; the engine " +
-			"fills in the rest of the reference. Nothing is saved: the person approves, and " +
-			"saves the draft themselves.",
+		Description: "Propose a change to what the person's screen shows: a filter, a range, a " +
+			"grouping, a tab, or the draft they have open. Take the action and its args from the " +
+			"page context (accepts, action_args), never a guess. For the draft use draft.set " +
+			"with {\"values\": {\"<path>\": \"<value>\"}}; a file field takes the id of a file " +
+			"in this conversation. The person saves it themselves.",
 		// THE PAYLOAD'S SHAPE IS THE SCREEN'S, declared in the page
 		// context's `action_args` and held there ([PageActionFor]) before
 		// this schema's own check, which only bounds it to one object
 		// naming nobody.
 		schema: object([]string{"action"}, map[string]*schema{
 			"action": text("One of the page context's accepts.", 64),
-			"args":   {kind: "object", description: "The action's arguments.", freeform: true},
+			"args":   {kind: "object", description: "As action_args declares them.", freeform: true},
 		}),
 		Build: func(a map[string]any) (exec.Request, error) {
 			id := Args(a).String("action")
@@ -199,10 +194,8 @@ func interactionTools() []Tool {
 	readScreen := Tool{
 		Name: ReadScreenTool, Kind: KindPageAction, Tier: TierPageLocal,
 		Phrase: "read this screen",
-		Description: "Read the person's screen as it is now: the same outline the page " +
-			"context's view gives, fresh. The view is the screen as the question was sent; " +
-			"call this when it may have moved since (a change you made was applied, or the " +
-			"person acted while you answered). It changes nothing and needs no approval.",
+		Description: "Read the person's screen as it is now, where it may have moved since the " +
+			"question was sent: a change you made was applied, or they acted meanwhile.",
 		schema: object(nil, map[string]*schema{}),
 		Build: func(map[string]any) (exec.Request, error) {
 			return exec.Request{Method: PageMethod, Path: PageActionPrefix + ReadScreen,
@@ -213,24 +206,23 @@ func interactionTools() []Tool {
 	// NO LABEL: the link's text is the engine's, from what it opens
 	// ([cards.Link], [OpenedTitle]), so it never names another place.
 	params := map[string]*schema{
-		"screen": oneOf("The screen to open.", cards.Screens()...),
+		"screen": oneOf("", cards.Screens()...),
 	}
 	for _, name := range []string{"key", "id"} {
-		params[name] = text("The screen's "+name+", where it takes one.", nameBytes)
+		params[name] = text("Where the screen takes one.", nameBytes)
 	}
-	params["kind"] = text("The integration's key, for an integration's page: "+
-		"google_cloud, github, slack and so on.", nameBytes)
-	params["handle"] = text("The seat's handle or name, for a seat's screen and for one agent on an "+
+	params["kind"] = text("An integration's key, for its page: google_cloud, github.", nameBytes)
+	params["handle"] = text("A seat's handle or name, for its screen or its row on an "+
 		"integration's Agents tab.", nameBytes)
-	params["action"] = oneOf("For integration-agent-action, the agent's sheet to open on its row.",
+	params["action"] = oneOf("For integration-agent-action: the sheet to open.",
 		cards.SeatActions()...)
-	params["unit"] = text("The unit's key or name, for a unit's screen.", nameBytes)
-	params["direction"] = oneOf("For the atlas map lit along a trace, which way it walks.",
+	params["unit"] = text("A unit's key or name, for its screen.", nameBytes)
+	params["direction"] = oneOf("For the atlas map lit along a trace: which way it walks.",
 		wordsOf(atlas.Directions)...)
 	open := Tool{
 		Name: OpenInAppTool, Kind: KindNavigate, Tier: TierRead, Phrase: "open this in the app",
-		Description: "Offer the person a link to a screen or a record, which the engine builds " +
-			"and checks they may open. Never write a link yourself.",
+		Description: "Offer the person a link to a screen or a record in Crewlet, the closest " +
+			"there is to what they need.",
 		schema: object([]string{"screen"}, params),
 		Names:  map[string]Directory{"handle": DirSeat, "unit": DirUnit},
 		Routes: ProbeRoutes(),

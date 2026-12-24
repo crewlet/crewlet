@@ -193,8 +193,8 @@ func TestASpentModelParksTheSeatUntilItsResetAndThenDeliversOnce(t *testing.T) {
 	if !slices.Contains(r.holds(), pauseReasonProvider) {
 		t.Fatalf("holds = %v, want the provider hold on the Lead's inbox", r.holds())
 	}
-	if n := r.deferralsNoted(); n != 1 {
-		t.Errorf("the deferral was noted %d times, want once", n)
+	if !r.stopped() {
+		t.Error("the park did not stop the inbox: its delivery was not deferred")
 	}
 	alarms := r.alarms.live()
 	if len(alarms) != 1 || alarms[0].wait != reset.Sub(parkedAt) {

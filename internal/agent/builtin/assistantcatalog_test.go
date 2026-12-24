@@ -147,31 +147,28 @@ func TestACuratedChatWriteTakesWhatTheRoomTakes(t *testing.T) {
 // ROOM'S.
 //
 // An agent that is not woken never reads the message, so a model left to
-// guess misleads the person: the tool that posts to a room states the routing,
-// and the `@channel` cap is the catalogue's copy of the domain's, held to it
-// here. Mutation: drop the paragraph from the tool, or move
+// guess misleads the person: the tools that post to a room and answer in a
+// thread state the routing, and the `@channel` cap is the catalogue's copy of
+// the domain's, held to it here. Mutation: drop a fact from either tool, or move
 // chatlet.MaxCollectiveRecipients without the catalogue's copy, and this
 // fails.
 func TestTheAssistantSaysWhoAChatMessageWakes(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"post_chat_message"} {
+	for name, facts := range map[string][]string{
+		"post_chat_message": {"each agent it names with @handle", "@channel (up to " +
+			strconv.Itoa(chatlet.MaxCollectiveRecipients) + ")", "naming only people wakes no agent",
+			"names nobody", "follows the whole room", "one to answer: the unit's lead or the most senior",
+			"never reads it later"},
+		"reply_in_chat_thread": {"each agent it names with @handle", "names nobody",
+			"whoever started the thread", "as news, the others in it"},
+	} {
 		tool, ok := catalog.Lookup(name)
 		if !ok {
 			t.Fatalf("the catalogue has no %s", name)
 		}
-		for _, said := range []string{
-			"an agent it names with @handle",
-			"every agent in the room for a person's @channel (up to " +
-				strconv.Itoa(chatlet.MaxCollectiveRecipients) + ")",
-			"names nobody and wakes no other agent wakes one agent to answer it",
-			"one that names a person wakes no agent",
-			"most senior agent member",
-			"as news",
-			"never reads the message later",
-			"which agents it reached and which have answered",
-		} {
-			if !strings.Contains(tool.Description, said) {
-				t.Errorf("%s does not say %q:\n%s", name, said, tool.Description)
+		for _, fact := range facts {
+			if !strings.Contains(tool.Description, fact) {
+				t.Errorf("%s does not say %q:\n%s", name, fact, tool.Description)
 			}
 		}
 	}

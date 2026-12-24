@@ -1353,10 +1353,15 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 			leave(side, s.stored())
 		}
 	}
-	logLeftAlone(ctx, box, r.harness.Name(), left)
+	for _, s := range row.Scopes { // one named outside the home, which no command looked at
+		if s.Place != nil && setup.placing.left[s.Dir] == executorkeep.LeftOutsideHome {
+			left[homeOutside] = append(left[homeOutside], s.stored())
+		}
+	}
+	logLeftAlone(ctx, box, r.harness.Name(), left, setup.placing.by)
 	unseen := slices.DeleteFunc(slices.Sorted(maps.Keys(setup.Unseen)),
 		func(s string) bool { return slices.Contains(setup.uncleared, s) })
-	logLeft(ctx, box, r.harness.Name(), unseen, "what the box's setup left there could not be read as the box was made (hidden, or "+
+	logLeft(ctx, box, r.harness.Name(), unseen, nil, "what the box's setup left there could not be read as the box was made (hidden, or "+
 		"another run's skill stood over it): while this box is kept the seat's files are neither put there nor taken from there, "+
 		"and a new box gets them again")
 	if setup.Files == nil {
@@ -1371,27 +1376,38 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 
 // logLeftAlone logs the scopes a launch neither emptied nor restores, left, by
 // why: the take's one reason ([executorkeep.LeftPlaceUnusable]) reads alike for
-// a person's directory elsewhere and for one the box failed at. IT ADVISES
-// NOTHING: a person who moved their directory into the home would have the next
-// launch empty it.
-func logLeftAlone(ctx context.Context, box sandbox.Sandbox, harness string, left map[homeSide][]string) {
+// a person's directory elsewhere and for one the box failed at. by is the setting
+// that chose a scope's place. IT ADVISES NOTHING: a person who moved their
+// directory into the home would have the next launch empty it.
+func logLeftAlone(ctx context.Context, box sandbox.Sandbox, harness string, left map[homeSide][]string, by map[string]string) {
 	for side, why := range map[homeSide]string{
 		homeInside: "the box could not empty the directory, so the seat's memory is neither restored nor taken there",
 		homeOutside: "the directory really lies outside the box's home, so it may be a person's and another box's: " +
-			"the launch empties and restores nothing there, and nothing is taken from it",
+			"the launch empties and restores nothing there, and nothing is taken from it, as the run works or at its end",
 		homeUnknown: "the directory is behind a link that leads nowhere the box can enter, or the box cannot enter its home: " +
-			"the launch empties and restores nothing there, and nothing is taken from it",
+			"the launch empties and restores nothing there, and nothing is taken from it, as the run works or at its end",
 	} {
-		logLeft(ctx, box, harness, left[side], why)
+		logLeft(ctx, box, harness, left[side], by, why)
 	}
 }
 
-// logLeft logs scopes, where there are any, as left alone, and why.
-func logLeft(ctx context.Context, box sandbox.Sandbox, harness string, scopes []string, why string) {
-	if len(scopes) > 0 {
-		log.WarnContext(ctx, "harness_memory_left_alone", "harness", harness, "scopes", scopes, "sandbox_id", box.ID(),
-			"detail", why)
+// logLeft logs scopes, where there are any, as left alone, and why, with each setting
+// of by that put one of them where it is.
+func logLeft(ctx context.Context, box sandbox.Sandbox, harness string, scopes []string, by map[string]string, why string) {
+	if len(scopes) == 0 {
+		return
 	}
+	said := []any{"harness", harness, "scopes", scopes, "sandbox_id", box.ID(), "detail", why}
+	settings := map[string]bool{}
+	for _, s := range scopes {
+		if by[s] != "" {
+			settings[by[s]] = true
+		}
+	}
+	if len(settings) > 0 {
+		said = append(said, "settings", slices.Sorted(maps.Keys(settings)))
+	}
+	log.WarnContext(ctx, "harness_memory_left_alone", said...)
 }
 
 // dirsOf is each of dirs named, once.
@@ -1927,7 +1943,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		}
 	}
 	setup.uncleared = append(setup.uncleared, links...)
-	logLeft(ctx, box, r.harness.Name(), links, "a link stands at the directory, and what it leads to is not the launch's: "+
+	logLeft(ctx, box, r.harness.Name(), links, nil, "a link stands at the directory, and what it leads to is not the launch's: "+
 		"nothing is restored behind it, and nothing is taken from it")
 	rec := memoryLaunch{Harness: r.harness.Name(), SetAt: mem.At, Delivered: map[string]string{},
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
@@ -2175,6 +2191,7 @@ type memoryPlacing struct {
 	places map[string]string
 	left   map[string]executorkeep.LeftOutReason
 	dirs   map[string]string
+	by     map[string]string // the setting that chose a scope's place, by its stored name
 	home   string
 
 	// release is [memoryLaunch.Release], and ruled whether a measured rule
@@ -2235,12 +2252,16 @@ func (r *Runner) placeMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 
 // placing is where row's placed scopes lie in a box whose launch read facts.
 func (row memoryStore) placing(facts memoryFacts) memoryPlacing {
-	p := memoryPlacing{dirs: map[string]string{}, home: cmp.Or(facts.Env["HOME"], facts.Paths.Home),
+	p := memoryPlacing{dirs: map[string]string{}, by: map[string]string{}, home: cmp.Or(facts.Env["HOME"], facts.Paths.Home),
 		release: facts.Release, ruled: row.Ruled != nil && row.Ruled(facts)}
 	for _, s := range row.Scopes {
 		if s.Place != nil {
-			if abs := s.place(facts).Abs; abs != "" {
-				p.dirs[s.Dir] = abs
+			at := s.place(facts)
+			if at.Abs != "" {
+				p.dirs[s.Dir] = at.Abs
+			}
+			if at.By != "" {
+				p.by[s.stored()] = at.By
 			}
 		}
 	}

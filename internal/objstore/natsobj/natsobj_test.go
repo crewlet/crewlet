@@ -1980,6 +1980,20 @@ func TestABucketReplicatedBelowThisNodeIsRefused(t *testing.T) {
 		t.Fatalf("a node configured for three copies opened a bucket kept at "+
 			"one: %v — want a refusal naming stream.replicas", err)
 	}
+
+	// One lowered for as long as a short copy is refilled goes back to three.
+	s, err := c.Stream(t.Context(), natsobj.Stream)
+	if err != nil {
+		t.Fatalf("read the bucket's stream: %v", err)
+	}
+	lowered := s.CachedInfo().Config
+	lowered.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
+	if _, err := c.UpdateStream(t.Context(), lowered); err != nil {
+		t.Fatalf("mark the stream: %v", err)
+	}
+	if _, err := natsobj.Open(t.Context(), c, natsobj.Config{MaxBytes: testCeiling, Replicas: 3}); err != nil {
+		t.Errorf("a bucket that goes back to three copies was refused: %v", err)
+	}
 }
 
 func open(t testing.TB, client jetstream.JetStream) *natsobj.Backend {

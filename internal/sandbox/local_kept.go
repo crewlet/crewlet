@@ -226,24 +226,29 @@ func (l *Local) keptLayer(ctx context.Context, container string) (string, int64,
 // credential that it can name: the login files at names, the place of each
 // ([boxLayout.loginPlace]), and the run's Gitlet credential ([GitAccessFile]). Every
 // other such file is the scan's ([homecache.Scrub]). Through the home's root, so no
-// link the box made leads a removal elsewhere: a login behind one put there since is
-// an error, but where stepped left ([dropLogin]).
-func removeLoginFiles(layout boxLayout, names []string, stepped bool) error {
+// link the box made leads a removal elsewhere: a login behind one put there since, or
+// that the box's user may not remove, is an error, but where stepped left ([dropLogin]),
+// the last in shut.
+func removeLoginFiles(layout boxLayout, names []string, stepped bool, shut map[string]error) error {
 	home, err := layout.openHome()
 	if err != nil {
 		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
 	}
 	defer func() { _ = home.Close() }()
-	return removeFiles(layout, home, slices.Concat(names, []string{GitAccessFile}), stepped)
+	return removeFiles(layout, home, slices.Concat(names, []string{GitAccessFile}), stepped, shut)
 }
 
 // removeFiles is [removeLoginFiles] of names alone, home being the box's.
-func removeFiles(layout boxLayout, home *os.Root, names []string, stepped bool) error {
+func removeFiles(layout boxLayout, home *os.Root, names []string, stepped bool, shut map[string]error) error {
 	for _, rel := range names {
 		err := home.Remove(rel)
-		if rel != GitAccessFile && stepped && movedSince(err) {
+		passed := stepped && rel != GitAccessFile
+		switch {
+		case passed && movedSince(err):
 			layout.saysUnplaced(rel, loginMoved(rel))
-		} else if err != nil && !absent(err) {
+		case passed && holdsNoLogin(err):
+			shut[rel] = err
+		case err != nil && !absent(err):
 			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
 		}
 	}

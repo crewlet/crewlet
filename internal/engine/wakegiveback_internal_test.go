@@ -1008,17 +1008,14 @@ func TestACopyTakenAndNotPublishedYetHoldsItsDelivery(t *testing.T) {
 			if taken, err := r.store.TakeDropped(ctx, "run-1", []string{id}); err != nil || len(taken) != 1 {
 				t.Fatalf("the ending took %d copies (%v), want one", len(taken), err)
 			}
-			var deferred []string
 			d := r.dispatcher()
-			d.NoteDeferred = func(handle string) { deferred = append(deferred, handle) }
 			d.Turn = func(context.Context, Request) (turn.Result, error) {
 				t.Error("a turn started while which of the two runs is not decided")
 				return turn.Result{}, nil
 			}
 			got := d.dispatch(ctx, "swe", []*events.Event{asked}, &holding{events: []*events.Event{asked}})
-			if got.Outcome != queue.OutcomeDefer || got.Cause != queue.DeferExecutorHolds ||
-				!slices.Equal(deferred, []string{"swe"}) {
-				t.Fatalf("the dispatch answered %+v, telling the runs %v; want it deferred until the ending says", got, deferred)
+			if got.Outcome != queue.OutcomeDefer || got.Cause != queue.DeferExecutorHolds {
+				t.Fatalf("the dispatch answered %+v; want it deferred until the ending says", got)
 			}
 			if givesUp {
 				// ITS ENDING DONE WITH NOTHING PUBLISHED, the record goes.
@@ -1293,7 +1290,7 @@ func TestANodesDispatcherKeepsCopiesOfWhatItDrops(t *testing.T) {
 	t.Parallel()
 	r := newRouterRig(t)
 	// THE SEAT HOST'S OWN FIELD GIVEN, since the rig runs no node.
-	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{NoteDeferred: func(string) {}}}, r.e.backends)
+	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{}}, r.e.backends)
 	if d.Dropped != droppedCopies(r.runs) {
 		t.Errorf("the dispatcher keeps its copies in %v, want the engine's run steers", d.Dropped)
 	}
