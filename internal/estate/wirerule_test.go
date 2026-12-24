@@ -381,7 +381,7 @@ func TestAGitOperationNoGitletNodeCanReadWholeIsRefused(t *testing.T) {
 func TestAnAnswerACallerWritesBackIsReadWholeOrRefused(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a")
-	x, err := exchangesOf(opViewPrior.spec, opViewPrior, &swe, viewPriorArgs{ID: "v1"}, nil, "")
+	x, err := exchangesOf(opViewPrior.spec, &swe, viewPriorArgs{ID: "v1"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestAnAnswerACallerWritesBackIsReadWholeOrRefused(t *testing.T) {
 		t.Errorf("a carried answer is sent as (%s, %v), want its fields at their zero left off", got, err)
 	}
 
-	shown, err := exchangesOf(opTasks.spec, opTasks, nil, tasksArgs{}, nil, "")
+	shown, err := exchangesOf(opTasks.spec, nil, tasksArgs{}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestAnAnswerACallerWritesBackIsReadWholeOrRefused(t *testing.T) {
 func TestAHomesQueueReadIsReadWholeOrRefused(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a")
-	x, err := exchangesOf(opCodeQueueDue.spec, opCodeQueueDue, nil, gitlet.QueueDueQuery{RepoID: repoID(1)}, nil,
+	x, err := exchangesOf(opCodeQueueDue.spec, nil, gitlet.QueueDueQuery{RepoID: repoID(1)}, nil,
 		"")
 	if err != nil {
 		t.Fatal(err)
