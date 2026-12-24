@@ -1,10 +1,12 @@
 package jetstreamtest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -44,6 +46,65 @@ type forwarder struct {
 	// emptied is closed when open reaches zero after a drain asked, and nil
 	// while none waits.
 	emptied chan struct{}
+
+	// sending and receiving are the two ways through this forwarder: what from
+	// writes to to, and what it reads back.
+	sending, receiving way
+}
+
+// way is one direction of a forwarder's connections, which may lose what it
+// carries ([Cluster.Lose]).
+type way struct {
+	mu     sync.Mutex
+	losing bool
+	lost   bytes.Buffer
+}
+
+// wayTo writes to a connection what its way does not lose.
+type wayTo struct {
+	*way
+	conn net.Conn
+}
+
+func (w wayTo) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	if w.losing {
+		defer w.mu.Unlock()
+		return w.lost.Write(p)
+	}
+	// Unlocked: a peer slow to read one connection holds up no other.
+	w.mu.Unlock()
+	return w.conn.Write(p)
+}
+
+// heal has w carry again what it is given.
+func (w *way) heal() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.losing = false
+	w.lost.Reset()
+}
+
+// Lose has every byte member from sends member to vanish from now on, the routes
+// between them left up, and answers whether one lost so far holds what: a member that
+// dies with requests on the wire, which neither end hears of. [Cluster.Partition]
+// ends it.
+func (c *Cluster) Lose(t *testing.T, from, to int) (lost func(what string) bool) {
+	t.Helper()
+	ways := []*way{&c.forwarderOf(t, from, to).sending, &c.forwarderOf(t, to, from).receiving}
+	for _, w := range ways {
+		w.mu.Lock()
+		w.losing = true
+		w.mu.Unlock()
+	}
+	t.Logf("losing what member %d sends member %d", from, to)
+	return func(what string) bool {
+		return slices.ContainsFunc(ways, func(w *way) bool {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return bytes.Contains(w.lost.Bytes(), []byte(what))
+		})
+	}
 }
 
 // Partition cuts member i off from every peer, in both directions.
@@ -199,6 +260,8 @@ func (f *forwarder) start(ctx context.Context) error {
 	f.closed = false
 	f.live = map[net.Conn]struct{}{}
 	f.carried = 0
+	f.sending.heal()
+	f.receiving.heal()
 	served := make(chan struct{})
 	f.served = served
 	f.mu.Unlock()
@@ -296,10 +359,10 @@ func (f *forwarder) track(in, out net.Conn) {
 func (f *forwarder) proxy(in, out net.Conn) {
 	toPeer := make(chan struct{})
 	go func() {
-		pipe(out, in)
+		pipe(out, in, &f.sending)
 		close(toPeer)
 	}()
-	pipe(in, out)
+	pipe(in, out, &f.receiving)
 	<-toPeer
 	f.mu.Lock()
 	delete(f.live, in)
@@ -325,9 +388,9 @@ func (f *forwarder) settle() {
 	}
 }
 
-// pipe copies src to dst until either ends, then closes both.
-func pipe(dst, src net.Conn) {
-	_, _ = io.Copy(dst, src)
+// pipe copies src to dst by w until either ends, then closes both.
+func pipe(dst, src net.Conn, w *way) {
+	_, _ = io.Copy(wayTo{w, dst}, src)
 	_ = dst.Close()
 	_ = src.Close()
 }

@@ -261,8 +261,9 @@ make chromium    # the pinned Chromiums, fetched once a machine (both test targe
 make node        # the floor Node with its npm, fetched once a machine (both test targets need it)
 make playwright-tree  # the Playwright tree, installed with npm once per lock (both test targets need it)
 make dashboard   # the dashboard, with npm (both test targets rebuild it where dashboard/ changed)
-make test        # the suite, minus the packages that run alone, on the node pin, four at a time
-make test-solo   # ... and those, at -p 1, with a runner to themselves
+make test-gates  # the gates over the source tree, without the race detector
+make test        # the suite, minus those and the packages that run alone, on the node pin, four at a time
+make test-solo   # ... and the ones that run alone, at -p 1, with a runner to themselves
 # then, for each of CROSS_TARGETS (linux and darwin x amd64/arm64):
 CGO_ENABLED=0 GOOS=$OS GOARCH=$ARCH go build ./...            # test-cross
 # and the dashboard, whose build writes static/dashboard, static/protocol and
@@ -342,7 +343,14 @@ does when React reports the error it caught, declares it with
 pattern)`, and a declaration nothing meets fails the case too.
 
 The race detector is not optional: the engine's concurrency model is real
-parallelism, so every package runs under it, in CI and in `make check`.
+parallelism, so every package of the engine runs under it, in CI and in `make
+check`. The gates over the source tree are the exception: test-only packages
+that judge what this repository's files say, which nothing imports. `make
+test-gates` runs them without it, in CI's `build + vet`, and `main` runs them
+under it in a job no check waits for (`make test-gates GATES_RACE=-race`). It is
+the one command to run by hand before a push. A gate declares itself with
+`internal/solo/treegate` in its `TestMain`, and `internal/solo`'s roster test
+fails one that does not, and any other package that does.
 `-count=1` is the other half: without it a cached PASS recorded before the change
 answers for the change. `make test-norace` skips the detector for a faster loop,
 and says so.
@@ -363,7 +371,7 @@ has been measured.
 
 So those packages run in `make test-solo` and in CI's `end-to-end gates` shards,
 and `make test` leaves them out. A contention split, not a coverage one: `make
-check` depends on both targets. `make test-solo` runs its packages one binary at
+check` runs both targets. `make test-solo` runs its packages one binary at
 a time (`-p 1`) and compiles them first at full parallelism, since `-p 1` would
 otherwise compile the dependency tree one package at a time too. `make test` runs
 four binaries at a time, on any machine, compiled first the same way. Four, not Go's
@@ -396,7 +404,8 @@ the half across N shards, heaviest first, each to the shard carrying the least
 so far; without weights the deal is by package count. A package heavier than a
 shard's share, or longer than a shard, is dealt by test: each piece but one runs
 `-run` of the tests listed for it, and the last `-skip` of every listed test, so
-a test the weights do not name runs there. A shard runs its units, one `go test`
+a test the weights do not name runs there. The engine's own compile is weighed on
+every shard that holds a piece of it, so it is cut into few. A shard runs its units, one `go test`
 per package or piece, as many at once as its half runs binaries (`go doc
 ./internal/solo/partition`). A package weighs its
 CPU in `make test`'s half, and its wall time in `make test-solo`'s, which runs

@@ -304,6 +304,18 @@ var nodeEstatePlacements = []placement{
 			"the ones of the postings it reads.",
 	},
 	{
+		Table: "chat_index_speakers",
+		Why: "The number this node's index files each speaker's documents " +
+			"under, given in the order its own walk met them, so another " +
+			"node's numbers name other speakers.",
+	},
+	{
+		Table: "chat_index_writers",
+		Why: "How many of each room's indexed documents each speaker wrote, " +
+			"and between which numbers: this node's own numbers, of the " +
+			"documents this node holds.",
+	},
+	{
 		Table: "chat_index_terms",
 		Why: "How many of each room's indexed documents carry each term — the " +
 			"document frequency a chat search sums over the rooms it " +

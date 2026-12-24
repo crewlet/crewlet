@@ -7,8 +7,8 @@ import "sync"
 // may not be evicted"). [Sentence] leaves such a prefix lowercase, because
 // capitalising it names a package that does not exist.
 //
-// HELD TO THE TREE: TestThePackagePrefixesAreTheModulesPackages fails when a
-// package is added, renamed or removed without this table following.
+// HELD TO THE TREE: internal/prefixgate reads this literal, and fails when a
+// package is added, renamed or removed without it following.
 //
 // BUILT ON FIRST USE, NOT AT INIT: a package-level map literal is built by the
 // init every process linking httpjson pays (every push's git hook), and
@@ -58,7 +58,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"period": true, "personpush": true, "phase": true, "pickup": true, "placement": true,
 		"plainjson": true, "platformmail": true, "prefetch": true, "procgroup": true,
 		"procgrouptest": true, "procfs": true, "prompts": true,
-		"prereqtest": true, "presence": true, "programtest": true, "provenance": true, "publishgate": true,
+		"prefixgate": true, "prereqtest": true, "presence": true, "programtest": true, "provenance": true, "publishgate": true,
 		"provision": true, "pushdevice": true, "pushduty": true, "queries": true, "queue": true, "queuetest": true, "readaudit": true, "reads": true, "recordseal": true, "redeliver": true,
 		"redact": true, "repoconfigapi": true, "research": true, "redacttest": true, "references": true, "reference": true, "regexlit": true, "regexlittest": true, "repoconfig": true, "rendezvous": true, "replicated": true, "routing": true, "runner": true, "runanswer": true, "runstep": true, "runtoken": true,
 		"s3fake": true, "s3obj": true, "sandbox": true, "scaleway": true, "sandboxtest": true, "boxscripttest": true, "scenario": true, "searchconsole": true,
@@ -73,8 +73,8 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"toolloop": true, "toolname": true, "toolnametest": true, "tools": true,
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,
-		"ticket": true, "trashreap": true,
+		"ticket": true, "trashreap": true, "treegate": true,
 		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
-		"words": true, "workapi": true, "workkey": true, "worklet": true,
+		"words": true, "wordsgate": true, "workapi": true, "workkey": true, "worklet": true,
 	}
 })

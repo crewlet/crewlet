@@ -5,6 +5,7 @@
  * may read, narrowed only by the engine (In, From), and said with their
  * denominator; a partial index is never "nothing matched"; a phrase past the
  * engine's bound is never sent, nor one holding no word the index keeps; a
+ * search that left older messages unread says so and how to reach them; a
  * full page says there may be more; the Who filter narrows the page the
  * engine ranked and says so; a refusal is said in the engine's own words.
  */
@@ -20,7 +21,14 @@ import { CHAT_ORG, SERVED } from "~/test/chatAccess.ts";
 import { settled } from "~/test/settle.ts";
 
 import { mountView } from "./frameKit.tsx";
-import { FULL_PAGE, SCOPE_HELP, SearchView, TOO_SHORT, searchesMessages } from "./Search.tsx";
+import {
+  FULL_PAGE,
+  SCOPE_HELP,
+  SearchView,
+  TOO_SHORT,
+  leftUnread,
+  searchesMessages,
+} from "./Search.tsx";
 
 const hit = (id: string, author: string, snippet: string, matched: string[] = []) => ({
   message_id: id,
@@ -144,6 +152,47 @@ describe("messages", () => {
     mount("launch", async (what) => (what === "chat_search" ? ANSWER([], { building: true }) : {}));
     expect(await screen.findByText(/Still indexing/)).toBeTruthy();
     expect(screen.queryByText("No messages match")).toBeNull();
+  });
+
+  // A WORD SAID ALL THE TIME IS NOT LOOKED FOR IN EVERY MESSAGE. Mutation: drop
+  // the line, and a short answer reads as every match there is.
+  test("a search that left older messages unread says so, with hits and with none", async () => {
+    const cut = { words: ["rollback", "deploy"], since: "2025-03-03T10:04:00Z" };
+    const { asked } = mount("deploy rollback", async (what) =>
+      what === "chat_search"
+        ? ANSWER([hit("m-1", "bo", "the deploy is out")], { cut })
+        : what === "chat_rooms"
+          ? ROOMS
+          : {},
+    );
+    expect(await screen.findByText("the deploy is out", { exact: false })).toBeTruthy();
+    const said = screen.getByText(/may be missing/).textContent;
+    expect(said).toContain("Mar 3, 2025");
+    expect(said).toContain("“rollback” or “deploy”");
+    expect(said).toContain("pick a room, pick a person or add a rarer word");
+    // THE WAY ALREADY TAKEN IS NOT OFFERED AGAIN.
+    pick(screen.getByRole("combobox", { name: /^from$/i }), /From: Bo Chen/);
+    await waitFor(() => expect(asked.some((p) => p.author === "bo")).toBe(true));
+    await waitFor(() =>
+      expect(screen.getByText(/may be missing/).textContent).toContain(
+        "To look further back, pick a room or add a rarer word.",
+      ),
+    );
+
+    cleanup();
+    mount("deploy", async (what) => (what === "chat_search" ? ANSWER([], { cut }) : {}));
+    expect(await screen.findByText(/may be missing/)).toBeTruthy();
+    expect(screen.getByText("No recent messages match")).toBeTruthy();
+    expect(screen.queryByText("No messages match")).toBeNull();
+  });
+
+  // A LONG QUESTION IS NOT READ BACK. Mutation: name every word.
+  test("a notice about many common words names three and counts the rest", () => {
+    const said = leftUnread(
+      { words: ["what", "did", "we", "decide", "about"], since: "2025-03-03T10:04:00Z" },
+      { room: "", from: "", now: Date.parse("2026-03-03T10:04:00Z") },
+    );
+    expect(said).toContain("many say “what”, “did”, “we” or 2 more of your words, and");
   });
 
   test("a phrase past the search bound is not asked, and the screen says why", async () => {

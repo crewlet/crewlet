@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -23,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/version"
 )
 
 // toldFleet is a fleet of engines on the in-memory twins, each with only what being
@@ -128,6 +131,13 @@ func needed() *fakeMember {
 	return &fakeMember{group: group}
 }
 
+// wouldFail is a next start that fails at why ([Options.CheckStart]).
+func wouldFail(why string) func(context.Context) error {
+	return func(context.Context) error {
+		return &engineparent.WouldFail{Reason: why, Version: version.String()}
+	}
+}
+
 var (
 	ada     = iam.Actor{Name: "ada", Kind: iam.ActorHuman, OperatorID: "op-1"}
 	restart = NodeOrder{Op: NodeRestart, By: ada}
@@ -138,7 +148,7 @@ var (
 // order takes a restart or a stop back, and one node goes at a time unless it is forced.
 //
 // Mutation: take any of these orders, refuse the ones a node takes, or judge one it does
-// already.
+// already; have a drain judged by the next start, or say who is away before what is wrong.
 func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 	t.Parallel()
 	with := func(o NodeOrder, change func(*NodeOrder)) NodeOrder {
@@ -150,6 +160,7 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 		f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
 		synctest.Wait()
 	}
+	broken := func(_ *testing.T, _ *toldFleet, e *Engine) { e.checkStart = wouldFail("no such key") }
 	for name, tc := range map[string]struct {
 		first func(*testing.T, *toldFleet, *Engine)
 		order NodeOrder
@@ -177,9 +188,16 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 		"a restart beside a drained node": {otherAway, restart, &OthersAway{}, ""},
 		"a drain beside a drained node":   {otherAway, drain, &OthersAway{}, ""},
 		"a forced restart beside one":     {otherAway, forced(restart), nil, coord.AwayRestart},
-		"a mode nobody knows":             {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
-		"a drain in a mode":               {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }), ErrInvalidNodeOrder, ""},
-		"no order at all":                 {nil, NodeOrder{Op: "explode"}, ErrInvalidNodeOrder, ""},
+		// What somebody has to put right is said, not what will pass by itself.
+		"a restart it wouldn't come back from, beside a drained node": {func(t *testing.T, f *toldFleet, e *Engine) {
+			otherAway(t, f, e)
+			broken(t, f, e)
+		}, restart, &WouldNotStart{}, ""},
+		"a forced restart it wouldn't come back from": {broken, forced(restart), nil, coord.AwayRestart},
+		"a drain of a node that wouldn't start again": {broken, drain, nil, coord.AwayDrain},
+		"a mode nobody knows":                         {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
+		"a drain in a mode":                           {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }), ErrInvalidNodeOrder, ""},
+		"no order at all":                             {nil, NodeOrder{Op: "explode"}, ErrInvalidNodeOrder, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -192,10 +210,14 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 				_, err := e.orderSelf(t.Context(), tc.order, "node-a")
 				away, isAway := errors.AsType[*OthersAway](err)
 				_, wantsAway := errors.AsType[*OthersAway](tc.refused)
+				fails, isFailing := errors.AsType[*WouldNotStart](err)
+				_, wantsFailing := errors.AsType[*WouldNotStart](tc.refused)
 				switch {
 				case wantsAway && (!isAway || away.Nodes[0].Node != "node-b"):
 					t.Errorf("answered %v, want node-b named as away", err)
-				case !wantsAway && !errors.Is(err, tc.refused):
+				case wantsFailing && (!isFailing || fails.Reason != "no such key"):
+					t.Errorf("answered %v, want what the next start would fail at", err)
+				case !wantsAway && !wantsFailing && !errors.Is(err, tc.refused):
 					t.Errorf("answered %v, want %v", err, tc.refused)
 				}
 				entry, on := f.says(t, "node-a")
@@ -280,8 +302,8 @@ func TestARestartTheBrokerCannotSpareIsRefused(t *testing.T) {
 	})
 }
 
-// NOBODY GOES ON A GUESS: where who is away or what the broker needs can't be read, the
-// order is refused as undecided, never as spared.
+// NOBODY GOES ON A GUESS: where who is away, what the broker needs or whether the node would
+// start again can't be told, the order is refused as undecided, never as spared.
 //
 // Mutation: go on a failed read.
 func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
@@ -296,6 +318,9 @@ func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 		"what the broker needs": {func(e *Engine) {
 			e.backends.broker = &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
 			e.backends.streams = &listedStreams{fail: errStoreDown}
+		}, restart},
+		"whether it would start again": {func(e *Engine) {
+			e.checkStart = func(context.Context) error { return errStoreDown }
 		}, restart},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -328,8 +353,8 @@ func (u unlistedFor) Streams(ctx context.Context, visit func(jsapi.Stream) error
 	return u.streamLister.Streams(ctx, visit)
 }
 
-// NOR DOES A DRAINED NODE GO ON A GUESS: while who is away or what the broker needs can't
-// be read it waits, and goes once both can be and nothing holds it.
+// NOR DOES A DRAINED NODE GO ON A GUESS: while any of that can't be told it waits, and goes
+// once all of it can and nothing holds it.
 //
 // Mutation: read a failed read as nobody away, or go on one.
 func TestADrainedNodeWaitsWhileNobodyCouldJudge(t *testing.T) {
@@ -340,6 +365,14 @@ func TestADrainedNodeWaitsWhileNobodyCouldJudge(t *testing.T) {
 		},
 		"what the broker needs": func(e *Engine, down func() bool) {
 			e.backends.streams = unlistedFor{e.backends.streams, down}
+		},
+		"whether it would start again": func(e *Engine, down func() bool) {
+			e.checkStart = func(context.Context) error {
+				if down() {
+					return errStoreDown
+				}
+				return nil
+			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -405,14 +438,15 @@ func TestARestartGoesOnlyWithItsModeKept(t *testing.T) {
 	})
 }
 
-// A DRAINED NODE GOES ONCE THE FLEET CAN SPARE IT, judged again as it goes: a drain can
-// take longer than whatever was well at the order stays well. It is told not to wait by
-// a person, by whatever runs it, and by an order that is forced; a node that only
-// drained holds nobody up.
+// A DRAINED NODE GOES ONCE THE FLEET CAN SPARE IT and it would start again, judged again
+// as it goes: a drain can take longer than whatever was well at the order stays well. It
+// is told not to wait by a person, by whatever runs it, and by an order that is forced; a
+// node that only drained holds nobody up.
 //
 // Mutation: judge at the order alone; wait for a drained node; wait through a stop.
 func TestADrainedNodeGoesOnceTheFleetCanSpareIt(t *testing.T) {
 	t.Parallel()
+	var right atomic.Bool // the file of the case that breaks it
 	for name, tc := range map[string]struct {
 		// meanwhile is what happens while the node drains, and ends what ends its wait,
 		// nil where there is none.
@@ -438,6 +472,18 @@ func TestADrainedNodeGoesOnceTheFleetCanSpareIt(t *testing.T) {
 				defer broker.mu.Unlock()
 				broker.group = groupOf("node-a", "node-b", "node-c")
 			}, `"node-c" isn't running`},
+		"its file is broken and put right": {
+			func(_ *testing.T, _ *toldFleet, e *Engine) {
+				fails := wouldFail("no such key")
+				e.checkStart = func(ctx context.Context) error {
+					if right.Load() {
+						return nil
+					}
+					return fails(ctx)
+				}
+			},
+			func(*testing.T, *toldFleet, *Engine) { right.Store(true) },
+			"node-a wouldn't start again: no such key"},
 		"told not to wait": {
 			func(_ *testing.T, _ *toldFleet, e *Engine) { e.backends.broker = needed() },
 			func(t *testing.T, _ *toldFleet, e *Engine) {
