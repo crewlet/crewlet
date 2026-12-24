@@ -43,7 +43,7 @@ func (f *fleetAlarms) read(context.Context) (Fleet, error) {
 }
 
 // newShadowRig is a rig whose shadow reads the fleet, read once before it
-// returns.
+// returns and then only when the case reads it ([newRigOn]).
 func newShadowRig(t *testing.T, alarms *fleetAlarms) *rig {
 	t.Helper()
 	now := newClock()
@@ -106,7 +106,10 @@ func TestAShadowedClassIsNotCountedWhileAnEnvironmentAlarmStands(t *testing.T) {
 	for range threshold - 1 {
 		r.publish(failedTurn())
 	}
-	waitFor(t, "the loop's report", func() bool { return len(r.relay.received()) == 2 })
+	r.idle()
+	if got := r.relay.received(); len(got) != 2 {
+		t.Errorf("a loop that began once the alarm cleared made %d reports with the panic's, want 2", len(got))
+	}
 }
 
 // A RUNNING REPORTER READS THE FLEET AS IT STARTS AND AT EVERY BEAT: it starts
