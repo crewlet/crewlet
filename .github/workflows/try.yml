@@ -14,8 +14,19 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'onpr 2dfc2f7fbe47ba534f93f3819b352b713fe1b18c'
-          - 'suite ./internal/statelog -run EvictionLetsNobody'
+          - 'cases'
+          - 'hist 600582'
+          - 'seeds 600582 608586 600768 1000458 1000044'
+          - 'seeds 600000-600500'
+          - 'seeds 600500-601000'
+          - 'seeds 1000000-1000500'
+          - 'seeds 0-500'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000500'
+          - 'brk gone-by-the-eviction-alone 600000-600300 608586 512005'
+          - 'brk gone-though-it-was-readmitted 600000-600300'
+          - 'brk evicted-since-its-unfinished-record 600000-600500 1000000-1000200'
+          - 'brk its-unfinished-record-is-kept 606213 600000-600400'
+          - 'brk an-eviction-asks-for-the-discard-flag 600000-600100'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9ee463c0420ec1158c4e6749b7a5620ad16c28d2
+          ref: d8569bc45ca3b6bf555f708063ae75903b6873bf
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
