@@ -314,6 +314,7 @@ func TestABoxThatCannotBeDeletedIsTriedAgain(t *testing.T) {
 			t.Errorf("the box was cleared %d times, want once", n)
 		}
 		startsAnew(t, rig, m, nextTurn(t, rig, logbook, "t3", base), kept, meter, executorkeep.BoxFailed)
+		rig.suspend("t3") // its launch over, its job in the new box
 		provider.KillErr = nil
 		rig.coordinator.WatchKept(t.Context())
 		synctest.Wait()
