@@ -606,6 +606,8 @@ func (s loginSeed) put(ctx context.Context, l boxLayout) error {
 		}
 		if err = writeBoxFile(home, target, content); movedSince(err) {
 			err = loginMoved(relative)
+		} else if holdsNoLogin(err) { // a directory made there that the box's user shut, or a name too long
+			err = &unplacedLoginError{path: relative, why: "leads where no login can be put: " + err.Error(), inHome: true}
 		}
 		if err != nil {
 			return errors.Join(fmt.Errorf("seeding %q: %w", relative, err), takeBack(home, written))

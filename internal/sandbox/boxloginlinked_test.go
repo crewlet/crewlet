@@ -74,6 +74,9 @@ type linkedLogin struct {
 	unkept bool
 }
 
+// tooLong is a name longer than a filesystem takes.
+var tooLong = strings.Repeat("x", 300)
+
 // linkedLogins is the table of them, each step safe to run again.
 var linkedLogins = map[string]linkedLogin{
 	"no link": {step: "true", at: loginRel},
@@ -111,6 +114,10 @@ var linkedLogins = map[string]linkedLogin{
 	"a file in the directory's place": {shut: true, unkept: true, step: `rm -r .claude; echo x > .claude`},
 	"a directory in the file's place": {shut: true, unkept: true, step: `rm -rf ` + loginRel + `; mkdir -p ` + loginRel + `/x`},
 	"a pipe in the file's place":      {shut: true, unkept: true, step: `rm -f ` + loginRel + `; mkfifo ` + loginRel},
+
+	"a name too long, out of the box":      {unkept: true, step: `rm -r .claude; ln -s /` + tooLong + ` .claude`},
+	"a name too long":                      {shut: true, unkept: true, step: `rm -r .claude; ln -s ` + tooLong + ` .claude`},
+	"a name too long in what is not there": {unkept: true, step: `rm -r .claude; ln -s nothing/` + tooLong + ` .claude`},
 }
 
 // linkedLaunch is a launch over one of [linkedLogins] in one cell.
@@ -697,6 +704,8 @@ func TestALoginKeptOutIsSaidWithItsReason(t *testing.T) {
 		"the engine's own directory":      "the engine's own directory",
 		"a file in the directory's place": "no directory",
 		"a pipe in the file's place":      "a named pipe",
+		"a name too long":                 "name too long",
+		"a name too long, out of the box": "name too long",
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs, l := captureLogs(t), newLinkedLaunch(t, Direct, linkedLogins[name])

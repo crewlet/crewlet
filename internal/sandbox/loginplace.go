@@ -71,7 +71,8 @@ func (l boxLayout) loginPlace(home *os.Root, rel string) (string, error) {
 			}
 			at, rest = filepath.Join(append([]string{next}, rest...)...), nil
 			continue
-		case holdsNoLogin(err):
+		case holdsNoLogin(err) || err != nil && !beneathOrAt(top, at):
+			// OUT OF THE HOME WHATEVER THE ERROR, which says nothing of the home itself.
 			return unplaced(fmt.Sprintf("cannot be followed past %s: %v", next, err))
 		case err != nil:
 			return "", err
@@ -115,7 +116,7 @@ func (l boxLayout) look(home *os.Root, top, at string) (fs.FileMode, string, err
 	} else if at == top || strings.HasPrefix(top, strings.TrimSuffix(at, "/")+"/") {
 		return fs.ModeDir, "", nil
 	} else if l.seenHome != "" {
-		return 0, "", &fs.PathError{Op: "lstat", Path: at, Err: errBoxesOwn}
+		return 0, "", errBoxesOwn
 	}
 	info, err := lstat(name)
 	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
@@ -146,9 +147,9 @@ func linkHops() int {
 // holdsNoLogin reports whether err says that a path holds no file the engine can
 // read as a login, whatever is there, rather than that the home failed.
 func holdsNoLogin(err error) bool {
-	return errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrNotRegularFile) || errors.Is(err, errBoxesOwn) ||
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrNotRegularFile) ||
 		errors.Is(err, hostbox.ErrCredentialTooLarge) || errors.Is(err, syscall.ENOTDIR) ||
-		errors.Is(err, syscall.ELOOP) || leftRoot(err)
+		errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENAMETOOLONG) || leftRoot(err)
 }
 
 // movedSince reports whether err, of an open at a login's place, says that a link is
