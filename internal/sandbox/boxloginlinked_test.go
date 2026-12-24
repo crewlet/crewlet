@@ -2331,8 +2331,8 @@ func TestALoginThatCannotBeTakenOutStaysAndIsSaidSo(t *testing.T) {
 					writeFile(t, shared, now)
 				}
 				if !stepped {
-					if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), files, rules, rules, false); err == nil {
-						t.Error("a launch that ran no steps goes on with a login that cannot be taken out")
+					if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), files, rules, rules, false); !errors.Is(err, fs.ErrPermission) {
+						t.Errorf("a launch that ran no steps ends with %v, want why the login cannot be taken out", err)
 					}
 					return
 				}
