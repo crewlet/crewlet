@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -19,11 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/references"
-	"github.com/crewlet/crewlet/internal/providers/embeddings"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
-	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -101,16 +96,6 @@ func TestADutyDeclinesWhileACopyItDecidesFromIsOutOfService(t *testing.T) {
 		decidesFrom []string
 		turn        func(t *testing.T, e *Engine, claim *countingClaim)
 	}{
-		"the embedding duty": {
-			decidesFrom: []string{vectorsName, trackerName, pagesName},
-			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
-				d := &embedDuty{engine: e, claim: claim.claim, giveBack: claim.giveBack,
-					copies:  e.copyOutOfService,
-					renewal: newDutyRenewal(embedDutyName, embedDutyTTL),
-					corpora: []search.Corpus{search.TaskCorpus{}, search.PageCorpus{}}}
-				d.tick(t.Context())
-			},
-		},
 		"the trim": {
 			decidesFrom: trimCounts(),
 			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
@@ -167,20 +152,12 @@ func TestADutyDeclinesWhileACopyItDecidesFromIsOutOfService(t *testing.T) {
 }
 
 // EVERY DUTY NAMES THE DOMAINS IT DECIDES FROM, each a registered domain: the
-// embedding duty the vectors and every embedded corpus's domain, the trim every
-// log whose evictions or anchors it counts, the collector every domain whose
-// rows name its objects. One missed is a copy nobody asks the verdict of.
+// trim every log whose evictions or anchors it counts, the collector every
+// domain whose rows name its objects. One missed is a copy nobody asks the
+// verdict of.
 func TestEveryDutyNamesTheDomainsItDecidesFrom(t *testing.T) {
 	t.Parallel()
 	registered := registeredNames()
-	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
-	t.Cleanup(func() { _ = db.Close() })
-	e := &Engine{backends: &Backends{Store: db}}
-	embed := (&embedDuty{corpora: e.corpora(db.Replicated().Reader())}).decidesFrom()
-	if want := []string{vectorsName, trackerName, pagesName}; !sameNames(embed, want) {
-		t.Errorf("the embedding duty decides from %v, want %v", embed, want)
-	}
-
 	counted := trimCounts()
 	if trim := (onDutysClock(&retention{state: everyRegisteredLog()})).decidesFrom(); !slices.Equal(trim, counted) {
 		t.Errorf("the trim decides from %v, want the logs whose evictions or "+
@@ -213,7 +190,7 @@ func TestEveryDutyNamesTheDomainsItDecidesFrom(t *testing.T) {
 	}
 
 	for duty, names := range map[string][]string{
-		"embedding": embed, "collector": named, "code-retention": retention,
+		"collector": named, "code-retention": retention,
 	} {
 		for _, name := range names {
 			if !slices.Contains(registered, name) {
@@ -235,12 +212,12 @@ func sameNames(a, b []string) bool {
 }
 
 // A DECLINED DUTY IS ANNOUNCED ONCE, AND SO IS ITS RESUMPTION, which names
-// the domain it waited on: a tick declining as the last one did says nothing.
+// the domain it waited on: a turn declining as the last one did says nothing.
 func TestADeclinedDutyIsAnnouncedOnceAndResumes(t *testing.T) {
 	t.Parallel()
 	var verdict atomic.Pointer[copyVerdict]
 	set := func(v copyVerdict) { verdict.Store(&v) }
-	set(wrongOn(trackerName))
+	set(wrongOn(codeName))
 	e := &Engine{backends: &Backends{}}
 	withCore(e)
 	e.native.Store(&native{trackerReader: &worklet.Reader{}})
@@ -253,9 +230,8 @@ func TestADeclinedDutyIsAnnouncedOnceAndResumes(t *testing.T) {
 	var mu sync.Mutex
 	var logs bytes.Buffer
 	claim := &countingClaim{}
-	d := &embedDuty{engine: e, claim: claim.claim, copies: e.copyOutOfService,
-		renewal: newDutyRenewal(embedDutyName, embedDutyTTL),
-		corpora: []search.Corpus{search.TaskCorpus{}, search.PageCorpus{}}}
+	d := &codeRetentionDuty{claim: claim.claim, copies: e.copyOutOfService,
+		renewal: newDutyRenewal(codeRetentionDutyName, codeRetentionDutyTTL)}
 	d.declines.log = slog.New(slog.NewJSONHandler(&lockedWriter{mu: &mu, w: &logs}, nil))
 	lines := func() map[string][]string {
 		mu.Lock()
@@ -272,30 +248,26 @@ func TestADeclinedDutyIsAnnouncedOnceAndResumes(t *testing.T) {
 	}
 
 	for range 2 {
-		if report := d.tick(t.Context()); report.declined != trackerName {
-			t.Fatalf("a tick over a wrong tracker copy declined %q", report.declined)
-		}
+		d.turn(t.Context())
 	}
-	if got := lines(); !slices.Equal(got["embed_duty_declined"], []string{trackerName}) ||
-		len(got["embed_duty_resumed"]) != 0 {
-		t.Fatalf("two declined ticks logged %v, want one decline naming %s", got, trackerName)
+	if got := lines(); !slices.Equal(got["code_retention_duty_declined"], []string{codeName}) ||
+		len(got["code_retention_duty_resumed"]) != 0 {
+		t.Fatalf("two declined turns logged %v, want one decline naming %s", got, codeName)
 	}
 	if claim.asked.Load() != 0 {
-		t.Fatal("a declined tick claimed the duty")
+		t.Fatal("a declined turn claimed the duty")
 	}
 
 	set(soundCopy())
 	rejudge()
-	if report := d.tick(t.Context()); report.declined != "" {
-		t.Fatalf("a tick over copies in service declined %q", report.declined)
-	}
-	if got := lines(); !slices.Equal(got["embed_duty_resumed"], []string{trackerName}) ||
-		len(got["embed_duty_declined"]) != 1 {
-		t.Fatalf("the tick after the copy recovered logged %v, want one resumption naming %s",
-			got, trackerName)
+	d.turn(t.Context())
+	if got := lines(); !slices.Equal(got["code_retention_duty_resumed"], []string{codeName}) ||
+		len(got["code_retention_duty_declined"]) != 1 {
+		t.Fatalf("the turn after the copy recovered logged %v, want one resumption naming %s",
+			got, codeName)
 	}
 	if claim.asked.Load() != 1 {
-		t.Fatal("the tick after the copy recovered did not claim the duty")
+		t.Fatal("the turn after the copy recovered did not claim the duty")
 	}
 }
 
@@ -311,96 +283,92 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// A TICK STOPS WHEN A COPY IT DECIDES FROM GOES OUT OF SERVICE under it (a
-// training tick runs for minutes): the renewal asks the verdict first and cuts
-// the tick off mid-request without renewing, and the tick gives the lease back
-// only once its in-flight request has ended, never from the renewal, or a
-// publish on its way would land after another node took the duty. The kept
-// duty's cases certify the renewal; this holds the tick's wiring to it.
-func TestATickStopsWhenACopyItDecidesFromGoesOutOfService(t *testing.T) {
+// A PASS STOPS WHEN A COPY IT DECIDES FROM GOES OUT OF SERVICE under it (a pass
+// runs for minutes): the renewal asks the verdict first and cuts the pass off
+// without renewing, and the turn gives the lease back only once the pass has
+// returned, never from the renewal, or a step on its way would land after
+// another node took the duty. The kept duty's cases certify the renewal; this
+// holds the turn's wiring to it.
+//
+// Mutation: build the duty's renewal without its decline, and the pass runs on.
+func TestAPassStopsWhenACopyItDecidesFromGoesOutOfService(t *testing.T) {
 	t.Parallel()
-	e, _ := aRunningNodeOf(t, embeddingDutyCompany)
-	e.stopEmbedding()
-	provider := &pacedEmbedder{Fake: embeddings.NewFake(64)}
-	var held embeddings.Embedder = provider
-	e.embeddings.Store(&held)
-	seedTasks(t, e, 1)
-	duty := e.newEmbedDuty(e.core.Load().log)
-	if duty == nil {
-		t.Fatal("a node with the vector log and a corpus built no duty")
-	}
+	// A REPOSITORY PAST ITS RETENTION, whose purge is the pass under way.
+	e := newSandboxNode(t, parseCompany(t, retainedFor(1, webRepo(""))))
+	servesCodeReads(t, e)
+	reconciled(t, e)
+	removed := activateRevision(t, e, retainedFor(1, ""))
+	tickApplies(t, e, fleetReconciler(t, e), removed)
+	duty := newPurgeProbe(e).duty
+
 	clock := newFakeDutyClock()
 	duty.renewal.clock = clock
 	var wrong atomic.Bool
 	duty.copies = func(_ context.Context, domains ...string) (string, bool) {
-		if wrong.Load() && slices.Contains(domains, pagesName) {
-			return pagesName, true
+		if wrong.Load() && slices.Contains(domains, codeName) {
+			return codeName, true
 		}
 		return "", false
 	}
-	duty.declines.log = slog.New(slog.DiscardHandler)
 	claim := newScriptedClaim(answer{held: true})
 	duty.claim = claim.claim
-	var requestEnded atomic.Bool
+	var stepEnded atomic.Bool
 	var gaveBack atomic.Int64
 	duty.giveBack = func(context.Context) (bool, error) {
-		if !requestEnded.Load() {
-			t.Error("the duty was given back while the request the tick had in flight was running")
+		if !stepEnded.Load() {
+			t.Error("the duty was given back while the pass's step was still running")
 		}
 		gaveBack.Add(1)
 		return true, nil
 	}
 	called, cut := make(chan struct{}, 1), make(chan error, 1)
-	provider.set(func(ctx context.Context) error {
+	duty.pass.OnPurged = func(ctx context.Context, _ string) error {
 		select {
 		case called <- struct{}{}:
 		default:
 		}
 		<-ctx.Done()
-		requestEnded.Store(true)
+		stepEnded.Store(true)
 		select {
 		case cut <- context.Cause(ctx):
 		default:
 		}
 		return context.Cause(ctx)
-	}, false)
+	}
 
-	done := make(chan tickReport, 1)
-	go func() { done <- duty.tick(t.Context()) }()
+	done := make(chan struct{})
+	go func() { defer close(done); duty.turn(t.Context()) }()
 	if a := claim.await(t); !a.held {
 		t.Fatalf("the turn's claim answered %+v, want held", a)
 	}
 	select {
 	case <-called:
-	case r := <-done:
-		t.Fatalf("the tick returned %+v before it asked the provider", r)
-	case <-time.After(10 * time.Second):
-		t.Fatal("the provider was never asked")
+	case <-done:
+		t.Fatal("the turn returned before its pass handed the purged name on")
+	case <-time.After(20 * time.Second): //fixedwait:liveness
+		t.Fatal("the pass never handed the purged name on")
 	}
 	wrong.Store(true)
 	clock.tick(t, duty.renewal.every())
 	select {
 	case why := <-cut:
 		if !errors.Is(why, errDutyDeclined) {
-			t.Fatalf("the provider's request was cut off by %v, want %v", why, errDutyDeclined)
+			t.Fatalf("the pass was cut off by %v, want %v", why, errDutyDeclined)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("a copy the duty decides from went out of service, and the provider's request ran on")
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		t.Fatal("a copy the duty decides from went out of service, and the pass ran on")
 	}
 	select {
-	case r := <-done:
-		if r.published != 0 {
-			t.Fatalf("a tick cut off for a copy out of service published %d source(s)", r.published)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the tick never returned")
+	case <-done:
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		t.Fatal("the turn never returned")
 	}
 	if n := claim.count(); n != 1 {
-		t.Fatalf("the duty was asked for %d times, want the tick's claim alone: a renewal "+
+		t.Fatalf("the duty was asked for %d times, want the turn's claim alone: a renewal "+
 			"over a copy out of service renews nothing", n)
 	}
 	if n := gaveBack.Load(); n != 1 {
-		t.Fatalf("the tick cut off for a copy out of service gave the duty back %d time(s), "+
+		t.Fatalf("the turn cut off for a copy out of service gave the duty back %d time(s), "+
 			"want once — left to lapse, the lease keeps it from every node for its TTL", n)
 	}
 }

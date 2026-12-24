@@ -124,43 +124,6 @@ func TestATextMayHoldWhatAnyStretchOfItFinds(t *testing.T) {
 	}
 }
 
-// A SNIPPET IS CENTRED ON THE WORD ITS CALLER FINDS. SnippetFrom hands its
-// caller the body as the snippet is cut from it, its whitespace folded, and
-// centres on the offset the caller answers, a third of the window before it,
-// as Snippet places its own; where the caller finds nothing, or answers past
-// the body's end, the snippet is the body's opening. And Snippet is
-// SnippetFrom centred on the first whole term Find finds.
-//
-// Mutation: hand the caller the body before its whitespace is folded, centre
-// on an offset past the body's end, or centre Snippet anywhere but where Find
-// finds its term, and a check goes red.
-func TestASnippetIsCentredOnTheWordItsCallerFinds(t *testing.T) {
-	t.Parallel()
-	body := "token [REDACTED:github-token]" + strings.Repeat(" \n   filler", 40) + " and the token was rotated"
-	folded := strings.Join(strings.Fields(body), " ")
-	own := strings.LastIndex(folded, "token was")
-	got := textindex.SnippetFrom(body, 120, func(text string) int {
-		if text != folded {
-			t.Errorf("the caller is handed %q, want the body folded as the snippet is cut from it", text)
-		}
-		return own
-	})
-	if !strings.Contains(got, "the token was rotated") || !strings.HasPrefix(got, "…") {
-		t.Errorf("the snippet centred on the caller's word reads %q, want the window around it", got)
-	}
-	opening := textindex.SnippetFrom(body, 120, func(string) int { return -1 })
-	if !strings.HasPrefix(opening, "token [REDACTED:github-token]") {
-		t.Errorf("the snippet the caller finds nothing for reads %q, want the body's opening", opening)
-	}
-	if past := textindex.SnippetFrom(body, 120, func(text string) int { return len(text) + 100 }); past != opening {
-		t.Errorf("the snippet a caller answers past the body's end for reads %q, want the body's opening", past)
-	}
-	if whole, want := textindex.Snippet(body, textindex.Terms("rotated"), 120), textindex.SnippetFrom(body, 120,
-		func(text string) int { return strings.Index(text, "rotated") }); whole != want {
-		t.Errorf("Snippet reads %q, and SnippetFrom centred where Find finds the term %q", whole, want)
-	}
-}
-
 // pieces is text handed over as FindIn reads it: each piece with the offset it
 // begins at.
 func pieces(text string, cuts ...int) func(yield func(int, string) bool) {

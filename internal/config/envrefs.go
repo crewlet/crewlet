@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/envref"
 )
@@ -76,9 +75,6 @@ func (c *Company) VariablesRead() []Reference {
 	out := References(c)
 	for key, entry := range c.Providers.LLM {
 		out = append(out, fallbackReads(key, entry)...)
-	}
-	if e := c.Providers.Embeddings; e != nil && strings.TrimSpace(e.APIKey) == "" {
-		out = append(out, Reference{Path: "providers.embeddings.api_key", Name: EmbeddingKeyVar})
 	}
 	slices.SortFunc(out, func(a, b Reference) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Name, b.Name))

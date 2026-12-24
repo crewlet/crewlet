@@ -590,8 +590,8 @@ const (
 	// ConcurrencyFixed starts another run whenever there is room. Empty is it.
 	ConcurrencyFixed RunConcurrency = "fixed"
 	// ConcurrencyAuto has the seat decide, while one of its runs works,
-	// whether to take each new piece of work on now (internal/engine's intake,
-	// ADR-0169).
+	// whether to take each new piece of work on now, or in one of those runs
+	// (internal/engine's intake, ADR-0169).
 	ConcurrencyAuto RunConcurrency = "auto"
 )
 
@@ -725,8 +725,8 @@ type Role struct {
 	// The per-phase chains. Each falls back to LLM when unset.
 	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero"`
 	// LLMIntake decides whether a seat set to `sandbox.concurrency: auto` takes
-	// new work on while one of its runs works (ADR-0169): one bounded call that
-	// names a label, so a fast model too.
+	// new work on while one of its runs works, and in which run (ADR-0169): one
+	// bounded call that names a label, so a fast model too.
 	LLMIntake ProviderKeys `yaml:"llm_intake,omitempty" json:"llm_intake,omitzero"`
 
 	MCPEnv MCPEnv `yaml:"mcp_env,omitempty" json:"mcp_env,omitempty"`

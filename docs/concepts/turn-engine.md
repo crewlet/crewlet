@@ -324,7 +324,7 @@ roles:
 
 Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_intake`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
 
-`intake` is asked only on a seat set to `sandbox.concurrency: auto`: in one call it answers whether new work starts beside its running runs or waits, and whether the seat joins a [meet](meets.md) it is called to ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
+`intake` is asked only on a seat set to `sandbox.concurrency: auto`: in one call it answers whether new work starts beside its running runs, waits, or is part of what one of them is doing, and whether the seat joins a [meet](meets.md) it is called to, and in which run ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
 
 ---
 

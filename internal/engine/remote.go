@@ -23,8 +23,8 @@ import (
 // stateless node would be two tools, only one of them tested. It runs nothing
 // a data node runs because it HOLDS the estate (apply loops, position
 // heartbeat, snapshotter and donor, lexical index and search slices, change
-// feeds, chart apply, trim, embedding duty): each is a copy it does not keep
-// or a job a data node does for the whole fleet.
+// feeds, chart apply, trim): each is a copy it does not keep or a job a data
+// node does for the whole fleet.
 
 // remoteNative is a stateless node's native runtime: which halves the company
 // runs natively, reached through the router. Written once, like [native],

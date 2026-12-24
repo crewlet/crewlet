@@ -558,7 +558,7 @@ func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err er
 		return "", 0, fmt.Errorf("jsapi: the leader of %s answered a read of who leads it with "+
 			"neither a stream nor an error", l.stream)
 	case resp.Cluster == nil || resp.Cluster.Leader == "":
-		return "", 0, fmt.Errorf("jsapi: read who leads %s: %w", l.stream, ErrLeaderless)
+		return "", 0, fmt.Errorf("jsapi: read who leads %s: %w", l.stream, LeaderlessInfo())
 	}
 	return resp.Cluster.Leader, max(resp.Config.Replicas, 1), nil
 }

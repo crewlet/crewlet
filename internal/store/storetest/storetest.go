@@ -217,24 +217,25 @@ func openFresh(t *testing.T, path string) (*store.DB, *store.DB) {
 	return node, replicated
 }
 
-// testCapabilities asserts the probe is self-consistent: a capability reported
-// present must actually work. Which capabilities SHOULD be present on which
-// driver is the subject of capability_test.go — that is a claim about a pinned
-// driver version, not a contract every driver must meet.
+// testCapabilities asserts the probe is self-consistent: a statement carrying
+// as many parameters as it reports runs, and reads the last of them. Which
+// capabilities SHOULD be present on which driver is the subject of
+// capability_test.go — that is a claim about a pinned driver version, not a
+// contract every driver must meet.
 func testCapabilities(t *testing.T, db *store.DB) {
-	caps := db.Caps()
-	if !caps.VectorFunctions {
-		t.Skip("driver reports no vector functions; there is nothing to hold it to")
+	n := db.Caps().MaxVariables
+	if n <= 0 {
+		t.Fatalf("the probe reports %d parameters a statement, so nothing could write a row", n)
 	}
-	var d float64
-	err := db.SQL().QueryRowContext(t.Context(),
-		`SELECT vector_distance_cos(vector32('[1,0,0,0]'), vector32('[1,0,0,0]'))`,
-	).Scan(&d)
-	if err != nil {
-		t.Fatalf("probe reported VectorFunctions but the query fails: %v", err)
+	args := make([]any, n)
+	for i := range args {
+		args[i] = i
 	}
-	if d > 1e-6 {
-		t.Fatalf("cosine distance of a vector to itself = %v, want ~0", d)
+	query := fmt.Sprintf("SELECT 1 WHERE %d IN (?%s)", n-1, strings.Repeat(",?", n-1))
+	var found int
+	if err := db.SQL().QueryRowContext(t.Context(), query, args...).Scan(&found); err != nil {
+		t.Fatalf("the probe reports %d parameters a statement, and one carrying them "+
+			"answered: %v", n, err)
 	}
 }
 

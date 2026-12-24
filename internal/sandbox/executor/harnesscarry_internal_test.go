@@ -845,7 +845,7 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	if err = os.Symlink(filepath.Join(plainPaths.Home, "target.json"), at); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = r.takeRow(ctx, plainBox, nil, nil, true, row); err != nil {
+	if take, err = r.takeRow(ctx, plainBox, nil, nil, true, row, nil); err != nil {
 		t.Fatal(err)
 	}
 	if why := leftByPath(take)["state/link.json"]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {

@@ -60,9 +60,12 @@ type ChatHit struct {
 
 	// Snippet is what the message says, cut from the transcript row when
 	// the hit was read, its whitespace collapsed: the whole message when it
-	// fits [ChatSnippetBytes], otherwise the window around the first query
-	// term it carries, marked where it was cut.
+	// fits [ChatSnippetBytes], otherwise the window that shows the most of the
+	// query ([textindex.Show]), marked where it was cut.
 	Snippet string
+
+	// Matched is what of the message the query matched, as it is written.
+	Matched []string
 
 	// CreatedAt is when the message was posted — the broker's stored
 	// instant, in UTC, decoded here at the edge where the row is read.
@@ -106,6 +109,14 @@ const (
 // be tens of kilobytes, and twenty whole would be most of a megabyte handed to
 // a seat as a tool result.
 const ChatSnippetBytes = 600
+
+// maxChatPostings is how many of a term's postings a chat search weighs: the
+// newest ([ChatIndexer.chatPostings]).
+//
+// FIVE THOUSAND, where a search of pages leaves out none that could matter: a year
+// of chat is millions of messages, so a common word is in hundreds of thousands of
+// them, and each is read beside its document for its room.
+const maxChatPostings = 5000
 
 // chatScanBinds is how many parameters the posting scan binds besides its
 // rooms: the term, the speaker and the scan budget.
@@ -158,11 +169,11 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 	rooms = slices.Compact(rooms)
 	chunk := chatRoomChunk(x.db.Caps().MaxVariables)
 
-	scores := map[string]float64{}
+	var found tally
 	err := x.db.Read(ctx, func(tx *sql.Tx) error {
 		// FRESH PER ATTEMPT, for the reason a write's delta is: the store
 		// retries a read that lost a snapshot race by running this again.
-		clear(scores)
+		found = tally{}
 		corpus, err := x.roomsCorpus(ctx, tx, rooms, chunk)
 		if err != nil || corpus.Docs == 0 {
 			return err
@@ -186,7 +197,7 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 				// pasted blocks — and the prose tuning's length
 				// penalty hands every query to whoever typed the
 				// shortest reply.
-				scores[p.DocID] += textindex.ChatProfile.Score(idf, p, corpus)
+				found.add(p.DocID, textindex.ChatProfile.Score(idf, p, corpus))
 			}
 		}
 		return nil
@@ -194,10 +205,7 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 	if err != nil {
 		return nil, err
 	}
-	if len(scores) == 0 {
-		return nil, nil
-	}
-	return x.hydrateChat(ctx, scores, textindex.Terms(q.Text), limit)
+	return x.hydrateChat(ctx, found.best(limit), terms)
 }
 
 // roomsCorpus sums the searched rooms' statistics.
@@ -234,9 +242,8 @@ func (x *ChatIndexer) termDocs(ctx context.Context, tx *sql.Tx, term string,
 }
 
 // chatPostings reads one term's postings in the searched rooms, narrowed to one
-// speaker when the query names one. AT MOST [maxPostingScan], the NEWEST: the
-// scan walks backwards by message id, a UUIDv7 carrying its post's instant
-// (frequency, the knowledge index's cut, is one almost everywhere here).
+// speaker when the query names one. AT MOST [maxChatPostings], the NEWEST: the
+// scan walks backwards by message id, a UUIDv7 carrying its post's instant.
 //
 // ONE BUDGET ACROSS EVERY CHUNK, not one each, or the scan would grow with the
 // room count. Chunks are disjoint (a document lives in one room), so
@@ -249,7 +256,7 @@ func (x *ChatIndexer) chatPostings(ctx context.Context, tx *sql.Tx, asked textin
 
 	term := asked.Term
 	var postings []textindex.Posting
-	budget := maxPostingScan
+	budget := maxChatPostings
 	for part := range slices.Chunk(rooms, chunk) {
 		if budget <= 0 {
 			break
@@ -333,16 +340,22 @@ func chatHydrateStatement(n int) string {
 // A MESSAGE THE INDEX HAS AND THE TRANSCRIPT NO LONGER DOES IS SKIPPED, not
 // raised: that is the ordinary window before the index follows a prune, erase
 // or tombstone, and failing there would turn seconds of catch-up into an outage.
-func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64,
-	terms []string, limit int) ([]ChatHit, error) {
+func (x *ChatIndexer) hydrateChat(ctx context.Context, top []Scored,
+	query []textindex.QueryTerm) ([]ChatHit, error) {
 
-	top := topN(scores, limit)
+	if len(top) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(top))
+	for i, one := range top {
+		ids[i] = one.Key
+	}
 	chunk := max(1, x.estate.Caps().MaxVariables)
 	found := make(map[string]ChatHit, len(top))
 	err := x.estate.Read(ctx, func(tx *sql.Tx) error {
 		clear(found)
-		for part := range slices.Chunk(top, chunk) {
-			if err := hydrateChunk(ctx, tx, part, terms, found); err != nil {
+		for part := range slices.Chunk(ids, chunk) {
+			if err := hydrateChunk(ctx, tx, part, query, found); err != nil {
 				return err
 			}
 		}
@@ -352,9 +365,9 @@ func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64
 		return nil, fmt.Errorf("search: hydrate the chat hits: %w", err)
 	}
 	hits := make([]ChatHit, 0, len(top))
-	for _, id := range top {
-		if hit, ok := found[id]; ok {
-			hit.Score = scores[id]
+	for _, one := range top {
+		if hit, ok := found[one.Key]; ok {
+			hit.Score = one.Score
 			hits = append(hits, hit)
 		}
 	}
@@ -363,7 +376,7 @@ func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64
 
 // hydrateChunk reads one chunk of hits into found, leaving out every message
 // tombstoned since it was indexed.
-func hydrateChunk(ctx context.Context, tx *sql.Tx, ids, terms []string,
+func hydrateChunk(ctx context.Context, tx *sql.Tx, ids []string, query []textindex.QueryTerm,
 	found map[string]ChatHit) error {
 
 	rows, err := tx.QueryContext(ctx, chatHydrateStatement(len(ids)), anys(ids)...)
@@ -384,7 +397,8 @@ func hydrateChunk(ctx context.Context, tx *sql.Tx, ids, terms []string,
 			continue
 		}
 		hit.CreatedAt = store.DecodeTime(createdAt)
-		hit.Snippet = textindex.Snippet(body, terms, ChatSnippetBytes)
+		shown := textindex.Show("", body, query, ChatSnippetBytes)
+		hit.Snippet, hit.Matched = shown.Snippet, shown.Matched
 		found[hit.MessageID] = hit
 	}
 	return rows.Err()

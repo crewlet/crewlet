@@ -535,8 +535,8 @@ func (b *Bootstrap) checkRolesAndBroker(p *problems, roles placement.RoleSet) {
 // [Bootstrap.checkRolesAndBroker].
 var needsData = map[placement.NodeRole]string{
 	placement.RoleWorkers: "the company-wide duties (the log trim, the " +
-		"embedding pass, the maintenance sweep, the scheduler) read and " +
-		"write this node's own copy of the replicated estate directly",
+		"maintenance sweep, the scheduler) read and write this node's own " +
+		"copy of the replicated estate directly",
 	placement.RoleIngress: "the API's retention report, capacity, reanchor, " +
 		"eviction and backup surfaces read this node's own copy of the " +
 		"replicated estate and act on its own state log",
@@ -1334,20 +1334,6 @@ type Stream struct {
 	// THE APPEND, never sheds history.
 	TrackerLogMaxBytes int64 `yaml:"tracker_log_max_bytes,omitempty" json:"tracker_log_max_bytes,omitempty" js:"min=1073741824;max=1099511627776" desc:"Byte ceiling on the mutation log; unset derives a quarter of the free space on the volume the streams live on - stream.store_dir where an embedded broker has one, store.path otherwise - clamped to 4 GiB..64 GiB."`
 
-	// TrackerVectorsMaxBytes is the byte ceiling on the vector changelog.
-	//
-	// SIZED FOR THE PEAK, NOT THE STEADY STATE (93× apart): a week's minting is about
-	// 91 MB at the reference company, but changing the embedding model or its width
-	// rewrites EVERY source in hours: 8.46 GB at its fifth year (1.69 GB per 100
-	// seats per year). Steady-state sizing would refuse the one operation this
-	// field exists to survive.
-	//
-	// UNSET DERIVES FROM THE VOLUME as the mutation log does, never from that log's
-	// ceiling, which bounds a trailing window. The 64 GiB clamp holds a model change
-	// twice over for about 2 000 seat-years of corpus; a larger company sets it, at
-	// about 34 MB per agent seat per year.
-	TrackerVectorsMaxBytes int64 `yaml:"tracker_vectors_max_bytes,omitempty" json:"tracker_vectors_max_bytes,omitempty" js:"min=1073741824;max=2199023255552" desc:"Byte ceiling on the vector changelog, sized for a model change rather than the steady state; unset derives what the mutation log derives from the volume, a quarter of its free space clamped to 4 GiB..64 GiB, whatever tracker_log_max_bytes is set to."`
-
 	// PagesLogMaxBytes is the byte ceiling on Doclet's log.
 	//
 	// UNSET DERIVES IT at a quarter of the mutation log's ceiling as set or derived
@@ -1389,11 +1375,10 @@ type Stream struct {
 	// ArtifactDataLogMaxBytes is the byte ceiling on the datastore's log, where
 	// every sheet edit is one record.
 	//
-	// UNSET DERIVES A QUARTER of the mutation log's ceiling, the largest share the
-	// state logs' pool can give it beside a vector changelog that holds a model
-	// change ([DerivedArtifactDataLogDivisor]). Thirty people on one review sheet
-	// write five to twenty records a second, so a heavy-writing company sets it, up
-	// to twice the artifacts log's bound.
+	// UNSET DERIVES A QUARTER of the mutation log's ceiling: every node reserves it,
+	// whether or not a page ever writes ([DerivedArtifactDataLogDivisor]). Thirty
+	// people on one review sheet write five to twenty records a second, so a
+	// heavy-writing company sets it, up to twice the artifacts log's bound.
 	ArtifactDataLogMaxBytes int64 `yaml:"artifact_data_log_max_bytes,omitempty" json:"artifact_data_log_max_bytes,omitempty" js:"min=1073741824;max=549755813888" desc:"Byte ceiling on the artifact datastore's log; unset derives a quarter of the mutation log's ceiling, set or derived, 1 GiB..16 GiB from a volume alone."`
 
 	// CodeLogMaxBytes is the byte ceiling on the code log.
@@ -1406,8 +1391,8 @@ type Stream struct {
 	// writes and its seats' reads take a day. Before the first boot neither log
 	// exists, so it sets this field from the reference company's day: twice the
 	// mutation log's ceiling, that day's least. Every company pays its ask: below
-	// about 654 GiB free it comes out of the other logs' share (at 100 GiB the
-	// mutation log is created at 9.0 GiB rather than 11.0; docs/guides/replication.md).
+	// about 472 GiB free it comes out of the other logs' share (at 100 GiB the
+	// mutation log is created at 12.0 GiB rather than 15.7; docs/guides/replication.md).
 	CodeLogMaxBytes int64 `yaml:"code_log_max_bytes,omitempty" json:"code_log_max_bytes,omitempty" js:"min=1073741824;max=1099511627776" desc:"Byte ceiling on the code log, the ordered stream a repository's refs, packs and settings move on; unset derives two thirds of the mutation log's ceiling, set or derived, 1 GiB..1 TiB. Reserved whether or not the company hosts code: one that hosts none and is short of broker room sets 1073741824 before the first boot."`
 
 	// AssistantLogMaxBytes is the byte ceiling on the Dashboard Assistant's log.
@@ -1420,16 +1405,15 @@ type Stream struct {
 
 	// ChatLogMaxBytes is the byte ceiling on the chat log, the ordered stream every
 	// Chatlet message, reaction and membership change goes through.
-	// UNSET ASKS FOR 8 GiB, capped at a quarter of what an unset mutation log derives
-	// ([DerivedChatLogDivisor]) and never below [ChatLogMaxBytesFloor]; the ask is then
-	// scaled with the other derived asks to the one budget. It does NOT follow the
-	// mutation log's ceiling: chat grows faster (about 32 MB a day at the census), so
-	// that ratio made it the largest ask and starved the vector changelog of room for
-	// a model change. 8 GiB is not the steady state (about 225 MB) but what a
-	// COMPLETELY BLOCKED TRIM may spend before appends refuse, about eight months at
-	// 20 000 messages a day; size this to match a longer tracker_log_max_bytes horizon.
+	// UNSET ASKS FOR 8 GiB on every volume, scaled with the other derived asks to the
+	// one budget and never below [ChatLogMaxBytesFloor]. It does NOT follow the
+	// mutation log's ceiling: chat grows faster (about 32 MB a day at the census), and
+	// at that ratio it would be the largest ask. 8 GiB is not the steady state (about
+	// 225 MB) but what a COMPLETELY BLOCKED TRIM may spend before appends refuse, about
+	// eight months at 20 000 messages a day; size this to match a longer
+	// tracker_log_max_bytes horizon.
 	// Refuses, never sheds: pruning is a RECORD every data node applies.
-	ChatLogMaxBytes int64 `yaml:"chat_log_max_bytes,omitempty" json:"chat_log_max_bytes,omitempty" js:"min=1073741824;max=274877906944" desc:"Byte ceiling on the chat log; unset asks for 8 GiB, capped at a sixteenth of the stream volume's free space (a quarter of what an unset tracker_log_max_bytes derives, so the whole 8 GiB is asked from 128 GiB free), 1 GiB..256 GiB, and does not follow tracker_log_max_bytes - size it for the same blocked-trim horizon, about 32 MB a day at the declared census."`
+	ChatLogMaxBytes int64 `yaml:"chat_log_max_bytes,omitempty" json:"chat_log_max_bytes,omitempty" js:"min=1073741824;max=274877906944" desc:"Byte ceiling on the chat log; unset asks for 8 GiB, scaled down to 1 GiB where the broker is short, 1 GiB..256 GiB, and does not follow tracker_log_max_bytes - size it for the same blocked-trim horizon, about 32 MB a day at the declared census."`
 
 	// ExecutorLogMaxBytes is the byte ceiling on the executor log of seats'
 	// executor sessions.
@@ -1481,11 +1465,9 @@ type TrackerRetention struct {
 	// a LOWER bound on how long the log keeps a record, never a ceiling. Seven days
 	// is the horizon the fleet already treats as how long a node may be away.
 	//
-	// THE 24-HOUR FLOOR HAS THREE REASONS: a value below a day cannot outlast a
-	// nightly backup cycle; it is the margin that keeps a quiet object writable (one
-	// whose last record was trimmed must be recognised as trimmed, not absent); and
-	// it is the age bound on the vector changelog, so lowering it shortens the window
-	// a joining node's vector gap is refilled from.
+	// THE 24-HOUR FLOOR HAS TWO REASONS: a value below a day cannot outlast a
+	// nightly backup cycle, and it is the margin that keeps a quiet object writable
+	// (one whose last record was trimmed must be recognised as trimmed, not absent).
 	MinAgeRaw string `yaml:"min_age,omitempty" json:"min_age,omitempty" desc:"Age floor no trim may cross (default 7d, 24h..90d)."`
 
 	// BackupMaxAge is how stale the newest complete backup may be before the trim
@@ -1855,8 +1837,6 @@ func (s *Stream) validate(path Path) error {
 	p.wrap(s.Leaf.validate(at(path, "leaf"), s, external))
 	bytesInRange(&p, path, "tracker_log_max_bytes", s.TrackerLogMaxBytes,
 		TrackerLogMaxBytesFloor, TrackerLogMaxBytesCeiling)
-	bytesInRange(&p, path, "tracker_vectors_max_bytes", s.TrackerVectorsMaxBytes,
-		TrackerVectorsMaxBytesFloor, TrackerVectorsMaxBytesCeiling)
 	bytesInRange(&p, path, "pages_log_max_bytes", s.PagesLogMaxBytes,
 		PagesLogMaxBytesFloor, PagesLogMaxBytesCeiling)
 	bytesInRange(&p, path, "iam_log_max_bytes", s.IamLogMaxBytes,
@@ -1897,8 +1877,7 @@ func (s *Stream) validate(path Path) error {
 	if s.StoreMaxBytes > 0 && declared > s.StoreMaxBytes {
 		p.add(at(path, "store_max_bytes"), ErrConflict,
 			"%d bytes is smaller than the stream ceilings declared inside it "+
-				"(tracker_log_max_bytes %d + tracker_vectors_max_bytes %d + "+
-				"pages_log_max_bytes %d + iam_log_max_bytes %d + "+
+				"(tracker_log_max_bytes %d + pages_log_max_bytes %d + iam_log_max_bytes %d + "+
 				"usage_log_max_bytes %d + artifacts_log_max_bytes %d + "+
 				"artifact_data_log_max_bytes %d + assistant_log_max_bytes %d + "+
 				"chat_log_max_bytes %d + executor_log_max_bytes %d + "+
@@ -1910,8 +1889,7 @@ func (s *Stream) validate(path Path) error {
 				"ceilings, and leave headroom, because the state logs reserve only "+
 				"a share of this limit and every other stream on the broker grows "+
 				"inside it",
-			s.StoreMaxBytes, s.TrackerLogMaxBytes, s.TrackerVectorsMaxBytes,
-			s.PagesLogMaxBytes, s.IamLogMaxBytes, s.UsageLogMaxBytes,
+			s.StoreMaxBytes, s.TrackerLogMaxBytes, s.PagesLogMaxBytes, s.IamLogMaxBytes, s.UsageLogMaxBytes,
 			s.ArtifactsLogMaxBytes, s.ArtifactDataLogMaxBytes, s.AssistantLogMaxBytes,
 			s.ChatLogMaxBytes, s.ExecutorLogMaxBytes, s.CodeLogMaxBytes, s.AccessLogMaxBytes,
 			s.AtlasLogMaxBytes, s.AdvisorLogMaxBytes, declared)

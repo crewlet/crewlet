@@ -169,13 +169,6 @@ var nodeEstatePlacements = []placement{
 			"which reanchors it has answered is a fact about its own publisher.",
 	},
 	{
-		Table: "vectors_compared",
-		Why: "The generation of the vectors' log, and the copy of the estate, at " +
-			"which this node's embedding duty last found nothing the log had lost. " +
-			"Which vectors a restored log lost is found by comparing it with this " +
-			"node's own rows.",
-	},
-	{
 		Table: "usage_watermark",
 		Why: "The oldest of this node's own days its usage publisher has not " +
 			"confirmed published whole, which its next start derives again — " +
@@ -287,9 +280,7 @@ var nodeEstatePlacements = []placement{
 		Why: "The chat keyword index's document side, and it is this node's " +
 			"for the same reason kb_docs is: it is derived from replicated " +
 			"rows by a local walk, so a peer's copy buys nothing a rebuild " +
-			"does not. Chat has no semantic half at all — a year of it needs " +
-			"several times the whole supported vector corpus — so this is the " +
-			"only index over the transcript.",
+			"does not.",
 	},
 	{
 		Table: "chat_postings",
@@ -345,6 +336,16 @@ var nodeEstatePlacements = []placement{
 		Table: "kb_postings",
 		Why: "The inverted list behind the documents above. Same lifecycle: " +
 			"derived from replicated rows, rebuilt locally, never agreed on.",
+	},
+	{
+		Table: "kb_terms",
+		Why: "How many of those documents hold each term, moved by the " +
+			"transaction that writes them, so it goes where they go.",
+	},
+	{
+		Table: "kb_corpus",
+		Why: "How many documents those are and how long they are together, moved " +
+			"by the transaction that writes them, so it goes where they go.",
 	},
 	{
 		Table: "page_links",

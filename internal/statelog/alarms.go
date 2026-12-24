@@ -175,10 +175,6 @@ const (
 	// InteractiveSearchTarget is what an interactive search was promised.
 	InteractiveSearchTarget = time.Second
 
-	// SemanticCoverageFloor is the fraction of a corpus that must have
-	// current vectors for semantic recall to be what it claims.
-	SemanticCoverageFloor = 0.95
-
 	// CensusDriftFactor is how far an observed read rate may exceed the rate
 	// the log's sizing was derived from. Twice: the byte ceiling, trim cadence
 	// and join model are all functions of that number, so at 2× they describe
@@ -237,6 +233,15 @@ const (
 	// run on in its own box. Sooner, every call at Needs approval would raise
 	// it. Held to the TTL by a test (internal/engine).
 	MCPApprovalGrace = 10 * time.Minute
+
+	// ObjectsRaiseGrace is how long a data node may be unable to ask the broker
+	// for its bucket's raise before a person is told: ten minutes. What passes
+	// by itself is shorter: an election takes seconds, a restarted broker a
+	// minute or two, and the lease of a node that died raising lapses after
+	// twice a raise's budget, four minutes on a clustered broker (held under
+	// this by a test in internal/engine). Until then nothing is lost but room
+	// the bucket did not have before.
+	ObjectsRaiseGrace = 10 * time.Minute
 )
 
 // ReadModel is what one domain DECLARES about the linearizable reads its log
@@ -311,11 +316,8 @@ const (
 	KindDeferredOld         Kind = "deferred_old"
 	KindFloorUnknown        Kind = "floor_unknown"
 	KindSearchSlow          Kind = "search_slow"
-	KindSearchDegraded      Kind = "search_degraded"
 	KindSearchScoped        Kind = "search_scoped"
 	KindHistoryPartial      Kind = "history_partial"
-	KindRecallBelowFloor    Kind = "recall_below_floor"
-	KindIVFRecallBelowFloor Kind = "ivf_recall_below_floor"
 	KindRecordsGated        Kind = "records_gated"
 	KindFeedUnreadable      Kind = "feed_unreadable"
 	KindFeedDeadLettered    Kind = "feed_dead_lettered"
@@ -486,10 +488,9 @@ type Reading struct {
 	// SearchP95 is the knowledge scans this node coordinated.
 	SearchP95 time.Duration
 
-	// SearchDegradedFraction and SearchScopedFraction are the fractions of
-	// searches answered without the semantic half and without the whole
-	// corpus.
-	SearchDegradedFraction, SearchScopedFraction float64
+	// SearchScopedFraction is the fraction of searches answered without the
+	// whole corpus.
+	SearchScopedFraction float64
 
 	// HistoryPartialFraction is the fraction of this node's fleet history reads
 	// answered without every live data node, and HistoryReadBudget the budget
@@ -498,24 +499,6 @@ type Reading struct {
 	// above this framework (ADR-0015).
 	HistoryPartialFraction float64
 	HistoryReadBudget      time.Duration
-
-	// SemanticCoverage is the fraction of the corpus with current vectors. A
-	// pointer, for HeadroomFraction's reason: with no embeddings configured
-	// nothing is measured, and zero coverage is the alarm, not the absence.
-	SemanticCoverage *float64
-
-	// IVFRecall is the recall the latest measurement of the semantic index found
-	// against the exact scan (ADR-0028), in the query shape nearest its floor,
-	// IVFShape; IVFRecallFloor is that shape's floor, IVFMeasuredOn how many
-	// sources the corpus held.
-	//
-	// The floor is supplied: the curve is internal/search's FloorAt, which
-	// imports this package. A pointer, for SemanticCoverage's reason: an index
-	// never trained, or retired for the corpus's size, measured nothing.
-	IVFRecall      *float64
-	IVFRecallFloor float64
-	IVFMeasuredOn  int
-	IVFShape       string
 
 	// RecordsGated and FeedUnreadable are counts over the last day. Any
 	// value above zero is an alarm: a gated record is recoverable by
@@ -650,9 +633,13 @@ type Reading struct {
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
-	// ObjectsBucketWhy why; zero where no raise was refused.
+	// ObjectsBucketWhy why; zero where no raise is owed. ...Unasked is a raise
+	// the node could not ask for rather than one the broker refused, still being
+	// asked for after ...UnaskedFor: what the bucket kept is not known then.
 	ObjectsBucketWanted, ObjectsBucketKept int64
 	ObjectsBucketWhy                       string
+	ObjectsBucketUnasked                   bool
+	ObjectsBucketUnaskedFor                time.Duration
 
 	// ObjectiveBurns is every service objective this node is spending the error
 	// budget of too fast, each over the fastest pair of windows that fires
@@ -1308,8 +1295,8 @@ var table = []rule{
 			"if its own rows end within that log and `log_stopped` does not name that log " +
 			"there: stop the other node, " + MoveAside + " and start it " +
 			"again. Otherwise the command refuses there, and `-force` gives up what only " +
-			"the other node holds. Only the vectors and the usage days are re-anchored on " +
-			"each data node, as their lines say. To give up a node's newer rows, while " +
+			"the other node holds. Only the usage days are re-anchored on each data " +
+			"node, as their line says. To give up a node's newer rows, while " +
 			"another data node still serves the log, stop it, " + MoveAside +
 			" and start it again, or evict it with `crewlet retention evict`. Where none " +
 			"does, bring the rows and the broker back from one backup with `crewlet " +
@@ -1550,23 +1537,6 @@ var table = []rule{
 			"no range. See docs/guides/search.md.",
 	},
 	{
-		kind:  KindSearchDegraded,
-		title: "Search is missing meaning-based results",
-		person: "Some searches ran without meaning-based matching, so their results are less relevant. " +
-			"Check the embeddings provider.",
-		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("%.0f%% of searches were answered without their "+
-					"semantic half", r.SearchDegradedFraction*100),
-				r.SearchDegradedFraction > 0
-		},
-		remedy: "The embeddings provider or the vector domain is failing, or a " +
-			"node's copy of the vectors is out of service (its " +
-			"`estate_copy_not_served` line names the fault), which the asking " +
-			"node answers by giving that node's range (its own included) to " +
-			"the others for half a minute. Search still answers; it answers " +
-			"less well, and silently.",
-	},
-	{
 		kind:  KindSearchScoped,
 		title: "Search covered only part of the content",
 		person: "Some searches skipped part of the content because a server did not answer, " +
@@ -1616,52 +1586,6 @@ var table = []rule{
 			"it in the usage domain; a live node that keeps missing the budget is " +
 			"slow on its own store or its route, and its own `pool_starved` and " +
 			"`apply_lag` alarms say which.",
-	},
-	{
-		kind:  KindRecallBelowFloor,
-		title: "Search indexing is behind",
-		person: "Some content is not yet indexed for meaning-based search, so results can miss it. " +
-			"Check the embeddings provider if it does not catch up.",
-		fires: func(r Reading) (string, bool) {
-			if r.SemanticCoverage == nil {
-				return "", false
-			}
-			return fmt.Sprintf("%.0f%% of the corpus has current vectors, against a "+
-					"%.0f%% floor", *r.SemanticCoverage*100, SemanticCoverageFloor*100),
-				*r.SemanticCoverage < SemanticCoverageFloor
-		},
-		remedy: "The embed duty is behind. Semantic recall is answering from a " +
-			"corpus it does not cover.",
-	},
-	{
-		// The floor is the evaluation's, borrowed (ADR-0015): the recall curve
-		// `crewlet search eval` judges against, at the searched corpus's size.
-		// A training installs the smallest probe count that meets it, and a
-		// re-measurement finding none retrains in the same tick, so a recall
-		// below it was measured probing every list and says the codes fail this
-		// corpus, not that the index was trained badly.
-		kind:  KindIVFRecallBelowFloor,
-		title: "Search accuracy is below target",
-		person: "Meaning-based search misses more good matches than it should on this content. " +
-			"Report it, since only a product update can fix it.",
-		fires: func(r Reading) (string, bool) {
-			if r.IVFRecall == nil {
-				return "", false
-			}
-			return fmt.Sprintf("the semantic index's latest measurement found "+
-					"recall %.4f against the exact scan in the %s shape over %d "+
-					"sources, below its %.4f floor", *r.IVFRecall, r.IVFShape,
-					r.IVFMeasuredOn, r.IVFRecallFloor),
-				*r.IVFRecall < r.IVFRecallFloor
-		},
-		remedy: "The 1-bit first stage is failing this corpus, index or not: " +
-			"`crewlet search eval` against a backup's copy of the estate " +
-			"measures the full scan beside the index in every query shape and " +
-			"will say the same. The remedy is the evaluation's: raise " +
-			"BinaryOversample, then an int8 first stage, both code changes (see " +
-			"docs/guides/search.md). No index is installed meanwhile, so " +
-			"searches answer from the full scan at the recall the evaluation " +
-			"reports.",
 	},
 	{
 		kind:  KindRecordsGated,
@@ -2015,15 +1939,25 @@ var table = []rule{
 	{
 		kind:  KindObjectsBucketRaiseRefused,
 		title: "File storage could not grow",
-		person: "File storage could not grow to its configured size, so uploads are held to its old limit. " +
-			"Give the message broker more room.",
+		person: "Uploads are still held to the old storage limit. " +
+			"Give the message broker more room, or bring it back if it does not answer.",
 		fires: func(r Reading) (string, bool) {
+			if r.ObjectsBucketUnasked {
+				return fmt.Sprintf("store.objects.nats_max_bytes asks for %s, and for %s this node has "+
+						"not been able to ask the broker for it, so the nats object bucket keeps the "+
+						"reservation it has: %s. The node goes on asking by itself",
+						bytesHuman(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
+					r.ObjectsBucketUnaskedFor >= ObjectsRaiseGrace
+			}
 			return fmt.Sprintf("store.objects.nats_max_bytes asks for %s and the nats object "+
 					"bucket keeps its %s reservation: %s", bytesHuman(r.ObjectsBucketWanted),
 					bytesHuman(r.ObjectsBucketKept), r.ObjectsBucketWhy),
 				r.ObjectsBucketWanted > 0
 		},
-		remedy: "A data node raises the bucket at boot once the broker can grant the difference " +
+		remedy: "Where the detail says the node has not been able to ask, it goes on asking by " +
+			"itself and needs no restart: see why the broker or the coordination store does not " +
+			"answer it. Where the broker refused, a data node raises the bucket at its next " +
+			"boot once the broker can grant the difference " +
 			"and still keep 1 GiB for the coordination records. Give the broker more room " +
 			"(raise `stream.store_max_bytes`, or free the volume holding `stream.store_dir`), " +
 			"or lower `store.objects.nats_max_bytes` to what the detail says fits, and restart " +

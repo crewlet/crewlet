@@ -759,22 +759,6 @@ func (c *Company) validateKnowledgeBackend() error {
 				"Search reach needs a knowledge base to search.",
 				"a read scope needs a knowledge backend")
 		}
-		// VECTORS NEED SOMETHING TO SEARCH, and a knowledge base is not
-		// the only thing there is: Worklet is a corpus too, and a company
-		// that keeps its knowledge in Confluence's competitor's head and its
-		// work here is entitled to semantic recall over the work.
-		if c.Knowledge.Vectors != nil && *c.Knowledge.Vectors &&
-			c.TrackerBackendFor() != TrackerWorklet {
-			p.addSaying(field("knowledge.vectors"), ErrConflict,
-				"Search by meaning needs a knowledge base or Worklet to search.",
-				"vectors need a knowledge backend or Worklet to search")
-		}
-	}
-	if c.Knowledge.Vectors != nil && *c.Knowledge.Vectors && c.Providers.Embeddings == nil {
-		p.addSaying(field("knowledge.vectors"), ErrConflict,
-			"Search by meaning needs an embeddings provider to compute embeddings with, "+
-				"and this company has none.",
-			"vectors need providers.embeddings to compute embeddings with")
 	}
 	return p.err()
 }
@@ -841,17 +825,6 @@ type Knowledge struct {
 	// RootSpace is the container holding the ORGANISATION's own pages: a
 	// unit writes in its own space, and the org root needs one of its own.
 	RootSpace *string `yaml:"root_space,omitempty" json:"root_space,omitempty" desc:"Container for the organisation's own pages. Absent takes the default."`
-
-	// Vectors adds semantic recall to the knowledge search and Worklet's
-	// item search.
-	//
-	// A POINTER because the zero value is a real setting and the absent
-	// value is a different one: unset DERIVES from whether the company
-	// configured an embeddings provider (a company that pays for embeddings
-	// gets the better search), and an explicit false keeps the search purely
-	// lexical on a company that does not want its pages embedded — which is
-	// why false stops the embedding duty as well, not only the query side.
-	Vectors *bool `yaml:"vectors,omitempty" json:"vectors,omitempty" desc:"Fuse semantic recall into knowledge and work search; false also stops embedding the corpus. Unset derives from providers.embeddings."`
 }
 
 // KnowledgeBackend is which knowledge base a company runs.
@@ -868,8 +841,8 @@ const (
 	// KnowledgeConfluence is Confluence, read live at query time.
 	KnowledgeConfluence KnowledgeBackend = "confluence"
 
-	// KnowledgeNone is a company with no knowledge base. The prefetch
-	// block stays empty and search_knowledge is not registered.
+	// KnowledgeNone is a company with no knowledge base: search_knowledge is
+	// not registered.
 	KnowledgeNone KnowledgeBackend = "none"
 )
 
@@ -1134,16 +1107,6 @@ func (c *Company) TrackerBackendFor() TrackerBackend {
 		return TrackerJira
 	}
 	return TrackerWorklet
-}
-
-// VectorsEnabled reports whether the corpus is embedded and searched by
-// meaning. The engine's embedding model is the one reader, and the duty, the
-// coverage gauge and a search's query vector all read that.
-func (c *Company) VectorsEnabled() bool {
-	if c.Knowledge.Vectors != nil {
-		return *c.Knowledge.Vectors
-	}
-	return c.Providers.Embeddings != nil
 }
 
 // validateProviderKeys holds the rule that a seat may only name a model the

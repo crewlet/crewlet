@@ -86,6 +86,8 @@ let parents: string[];
 let replies: Record<string, { status: number; body: unknown }>;
 /** The reader's own stored priorities, and the record's version. */
 let priorities: { ids: string[]; version: number };
+/** Whether the task search's index is built. */
+let indexed: boolean;
 
 beforeEach(() => {
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
@@ -94,6 +96,7 @@ beforeEach(() => {
   parents = [];
   replies = {};
   priorities = { ids: ["eng-9"], version: 4 };
+  indexed = true;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
@@ -188,8 +191,8 @@ function mount(
     }
     if (what === "work_search") {
       return Promise.resolve({
-        available: true,
-        hits: [ENG1, ENG2].map((r, i) => ({
+        available: indexed,
+        hits: (indexed ? [ENG1, ENG2] : []).map((r, i) => ({
           id: r.id,
           key: r.key,
           title: r.title,
@@ -517,6 +520,19 @@ describe("merging a task into another", () => {
       await screen.findAllByText(/ENG-1 has a subtask filed in another project than ENG-2/),
     ).not.toHaveLength(0);
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  test("a survivor the index has not reached yet is not said to be missing", async () => {
+    indexed = false;
+    mount();
+    await settle();
+    await press("ENG-1", "Merge into");
+    fireEvent.change(screen.getByRole("combobox", { name: "Find the task it merges into" }), {
+      target: { value: "build keys" },
+    });
+    await settle();
+    expect(screen.getByText("Still indexing. Try again shortly.")).toBeTruthy();
+    expect(screen.queryByText(/No task matches/)).toBeNull();
   });
 });
 

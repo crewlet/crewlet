@@ -3,6 +3,7 @@ package executordomain_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -186,7 +187,8 @@ func TestASetKeepsItsNewestUnmergedTexts(t *testing.T) {
 // and the seat's removal takes every one.
 //
 // Mutations, each red: delete the file and leave its texts; take another file's;
-// answer a text not kept as deleted; leave the rows of a removed seat.
+// answer a text not kept as deleted; leave the rows of a removed seat; let a run's
+// text of a file a person deleted in.
 func TestAPersonsDeleteTakesTheUnmergedTexts(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -217,12 +219,16 @@ func TestAPersonsDeleteTakesTheUnmergedTexts(t *testing.T) {
 	if got := unmergedTexts(t, n); len(got["memory/a.md"]) != 0 || len(got["memory/b.md"]) != 2 {
 		t.Errorf("after a's delete the set keeps %q; want both of b's alone", got)
 	}
-	lose("memory/a.md", "after the delete")
-	if got := unmergedTexts(t, n)["memory/a.md"]; !slices.Equal(got, []string{"after the delete"}) {
-		t.Fatalf("a text of a deleted file: %q; want it kept", got)
+	// ONE A RUN DELETED keeps its texts, and those of runs after, until a person's
+	// delete by its path; from then on no run leaves one.
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/b.md", some("stands"), nil)))
+	lose("memory/b.md", "after the delete")
+	if got := unmergedTexts(t, n)["memory/b.md"]; len(got) != 3 {
+		t.Fatalf("the texts of a file a run deleted: %q; want all three kept", got)
 	}
-	deletes(t, w, "memory/a.md")
-	if got := unmergedTexts(t, n)["memory/a.md"]; len(got) != 0 {
+	deletes(t, w, "memory/b.md")
+	lose("memory/b.md", "after a person's")
+	if got := unmergedTexts(t, n)["memory/b.md"]; len(got) != 0 {
 		t.Errorf("a deleted file's text outlives a delete by its path: %q", got)
 	}
 	if _, err := n.writer.DeleteSeat(t.Context(), engineCall(), "ana"); err != nil {
@@ -399,8 +405,10 @@ func TestOnlyASkillsDirectoryNamesTheTextsBelowIt(t *testing.T) {
 	w := harnessWriter(t, n, objects)
 	const md, script = "skills/x/SKILL.md", "skills/x/scripts/run.sh"
 	lose := func() {
-		applyTurn(t, w, turnOf(newTurnID(), skillFile(md, some("never given"), some("lost")),
-			skillFile(script, some("never given"), some("lost")), memory("memory/a.md", some("never given"), some("lost"))))
+		lost := turnOf(newTurnID(), skillFile(md, some("never given"), some("lost")),
+			skillFile(script, some("never given"), some("lost")), memory("memory/a.md", some("never given"), some("lost")))
+		lost.SetAt = readAt(t, n)
+		applyTurn(t, w, lost)
 		if got := unmergedTexts(t, n); len(got) != 3 {
 			t.Fatalf("the premise: the set keeps %q; want three texts", got)
 		}
@@ -422,9 +430,34 @@ func TestOnlyASkillsDirectoryNamesTheTextsBelowIt(t *testing.T) {
 		if got := unmergedTexts(t, n); len(got) != 1 || len(got["memory/a.md"]) != 1 {
 			t.Errorf("%s: the set keeps %q; want the note's text alone", gone, got)
 		}
-		if gone == "with its skill" {
+		if gone == "with its skill" { // written again, and deleted by a run, which leaves the texts be
+			applyTurn(t, w, turnOf(newTurnID(), skillFile(md, nil, some("stands")), skillFile(script, nil, some("stands"))))
+			applyTurn(t, w, turnOf(newTurnID(), skillFile(md, some("stands"), nil), skillFile(script, some("stands"), nil)))
 			lose()
 		}
+	}
+}
+
+// A SKILL BELOW ONE A PERSON DELETED IS ANOTHER, whether the set holds it or the turn made
+// it: what a run loses of either is kept, and of the deleted one nothing is.
+//
+// Mutations, each red: judge a file by the nearest deleted skill above it; leave out the
+// skills the set holds, or those the turn made.
+func TestASkillBelowADeletedOneKeepsItsTexts(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	lost := func(path string) executorkeep.FileChange { return skillFile(path, some("never given"), some("lost")) }
+	applyTurn(t, w, turnOf(newTurnID(), skillFile("skills/ops/SKILL.md", nil, some("s")),
+		skillFile("skills/ops/release/SKILL.md", nil, some("s"))))
+	deletes(t, w, "skills/ops")
+	applyTurn(t, w, turnOf(newTurnID(), lost("skills/ops/a.md"), lost("skills/ops/release/a.md"),
+		skillFile("skills/ops/made/SKILL.md", nil, some("s")), lost("skills/ops/made/a.md"),
+		lost("skills/ops/other/SKILL.md")))
+	if got := slices.Sorted(maps.Keys(unmergedTexts(t, n))); !slices.Equal(got,
+		[]string{"skills/ops/made/a.md", "skills/ops/other/SKILL.md", "skills/ops/release/a.md"}) {
+		t.Errorf("the set keeps the texts of %q; want those of the three skills below the deleted one", got)
 	}
 }
 
@@ -460,4 +493,82 @@ func TestAFileKeptByEntriesKeepsWhatItLostUntilItGoes(t *testing.T) {
 		t.Errorf("after its last entry's delete the file is held: %t, and the set keeps %+v; want neither", held,
 			unmergedOf(t, n))
 	}
+}
+
+// A TURN'S OLDER DRAFTS GIVE THEIR ROOM BEFORE ANY RUN'S ONLY COPY, whoever writes: kept
+// while a note of the job waits, they would push out an earlier run's text at another
+// run's take, or at the job's own next note.
+//
+// Mutations, each red: let the oldest go first; know the writer's own drafts alone, or
+// those of the notes it writes now.
+func TestATurnsOlderDraftsGoBeforeAnothersOnlyCopy(t *testing.T) {
+	t.Parallel()
+	const a, m, x = "memory/a.md", "memory/m.md", "memory/x.md"
+	for name, own := range map[string]bool{"another run writes": false, "the job writes its next note": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			for _, path := range []string{a, m, x} {
+				applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
+				applyTurn(t, w, turnOf(newTurnID(), memory(path, some("given"), some("stands"))))
+			}
+			applyTurn(t, w, turnOf(newTurnID(), memory(m, some("given"), some("an earlier run's"))))
+			turn, last := newTurnID(), ""
+			for i := range executorkeep.HarnessUnmergedMax - 1 {
+				last = fmt.Sprint("draft ", i)
+				ht := savedBy("l1", turn, true, memory(a, some("given"), &last))
+				ht.Job.Waits = true
+				applyTurn(t, w, ht)
+			}
+			if got := unmergedOf(t, n); len(got) != executorkeep.HarnessUnmergedMax {
+				t.Fatalf("the set keeps %d texts beside it, want all it has room for", len(got))
+			}
+			next := turnOf(newTurnID(), memory(x, some("given"), some("refused")))
+			if own {
+				next = savedBy("l1", turn, true, memory(x, some("given"), some("refused")))
+				next.Job.Waits = true
+			}
+			applyTurn(t, w, next)
+			got := unmergedTexts(t, n)
+			if !slices.Equal(got[m], []string{"an earlier run's"}) || !slices.Equal(got[x], []string{"refused"}) ||
+				!slices.Contains(got[a], last) || slices.Contains(got[a], "draft 0") {
+				t.Errorf("beside the set are %q; want the job's oldest draft gone, and no other text", got)
+			}
+		})
+	}
+}
+
+// A NOTE'S OWN WORDS ARE NOT OVER WHILE ANOTHER'S STAND IN ITS PLACE: an earlier run's text
+// put back word for word as the note, then refused, is that note's only copy, whatever the
+// job says of it and of its end.
+//
+// Mutation, red: have the text go as the job says.
+func TestATextIsNotOverWhereItsNoteStandsRefused(t *testing.T) {
+	t.Parallel()
+	const path, knew = "memory/deploy.md", "what the earlier run knew"
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("first"))))
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, some("first"), nil)))
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, some("first"), some(knew))))
+	launched, turn := readAt(t, n), newTurnID()
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("another run's, meanwhile"))))
+	save := func(running, past bool, files ...executorkeep.FileChange) {
+		t.Helper()
+		ht := savedBy("l1", turn, running, files...)
+		ht.SetAt, ht.Open = launched, []string{path}
+		if past {
+			ht.Job.Past = []executordomain.HarnessUnmergedText{{Path: path, Digest: executorkeep.FileDigest(knew)}}
+		}
+		applyTurn(t, w, ht)
+		if got := unmergedTexts(t, n)[path]; !slices.Equal(got, []string{knew}) {
+			t.Fatalf("running %t, said to be over %t: beside the note is %q, want %q", running, past, got, knew)
+		}
+	}
+	save(true, false, memory(path, nil, some(knew)))
+	save(true, true)
+	save(false, false, memory(path, nil, some(knew)))
 }

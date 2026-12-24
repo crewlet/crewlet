@@ -1,35 +1,27 @@
 /**
  * Ranking the company's work against a phrase.
  *
- * # The engine has always been able to do this
+ * # The ranking an agent gets
  *
- * `search_work_items` is a builtin every seat holds, and it ranks the way this
- * screen does: HYBRID by default — the words (BM25 over the engine's own
- * inverted list, which exists because Turso has no fts5) and the meaning (the
- * embeddings the company's vectors domain holds) each ranked and then fused by
- * reciprocal rank — or either alone. An agent looking for "the thing about the
- * billing webhook" gets a ranked list; the operator reading the same company
- * had `q=` — an escaped LIKE over the excerpt, gated to a span of days, that
- * matches a substring or nothing.
- *
- * So the two readers this product is for were looking at the same items
- * through two different instruments, and only one of them could find anything.
+ * `search_work_items`, a builtin every seat holds, and this screen are one
+ * search: the words of the phrase in any of their forms, the typed form ahead,
+ * ranked by BM25 over the engine's own index. A task that says the same thing
+ * in other words is not found, so the remedy is other words.
  *
  * # No introduction, and no tool names
  *
- * The screen opened on a paragraph naming `search_work_items` — a tool a
- * person has never heard of — to explain a search box. What a person needs is
- * where they need it: each mode says what it matches in its own tooltip, and
- * the empty state says what the ranking is over.
+ * A paragraph naming `search_work_items`, a tool a person has never heard of,
+ * explains nothing about a search box. What a person needs is where they need
+ * it: the empty state says what the ranking is over.
  *
  * # Ranked is not filtered, and the screen says which it is
  *
  * The board's filters answer "which items are in this state"; this answers
- * "which items are most about this phrase". What comes back is a PLACE and not
- * a score — the arithmetic that ordered these is finished before a coordinator
- * sees them — so the order is the whole result and this screen never re-sorts
- * it. A grid that let a reader sort by title would throw away the only thing
- * this question produces.
+ * "which items hold most of this phrase". What comes back is a PLACE and not a
+ * score, since a ranking's weights mean something only beside its own others.
+ * So the order is the whole result and this screen never re-sorts it: a grid
+ * that let a reader sort by title would throw away the only thing this
+ * question produces.
  *
  * The SNIPPET is the index's own excerpt, and it is why a ranked answer is
  * readable without opening every hit — it is the half of a search result that
@@ -53,16 +45,12 @@
  * `[` and `]` step DOWN THE RANKING, because the order this screen publishes is
  * the order the engine returned rather than anything the grid sorted.
  *
- * # Three rankings, and the answer says which one it is
+ * # A partial ranking says so
  *
- * Hybrid, Keyword and Meaning are the engine's three modes (`mode=`, the wire's
- * `hybrid`, `keyword` and `semantic`), and the choice is in the address like
- * the phrase. A company with no embeddings provider opens on Keyword with the
- * other two held and saying why, as Doclet's control does, so nobody is told on
- * every visit about a choice they never made. A mode the address names anyway is
- * theirs, and what came back says which ranking it IS, `served_mode`, above
- * the hits, from the engine's own `degraded` value, because a keyword ranking
- * passed off as a hybrid one is a claim about the corpus nobody made.
+ * A fleet divides a large scan between its data nodes, so one that did not
+ * answer is work nobody looked through. The answer names it (`coverage`) and
+ * the screen says so above the hits, because a list short a node's part reads
+ * like the whole answer.
  */
 
 import { useMemo, useRef } from "react";
@@ -74,6 +62,7 @@ import { usePageCoverage } from "~/app/Shell.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { linkedSeat } from "~/app/frame/cells.tsx";
 import { QueryState } from "~/components/common.tsx";
+import { SearchCoverageNote } from "~/components/SearchCoverageNote.tsx";
 import { StatusBadge, TypeIcon } from "~/components/work.tsx";
 import {
   Button,
@@ -81,19 +70,11 @@ import {
   EmptyState,
   EmptyValue,
   Input,
-  SegmentedControl,
   TableEntityCell,
   TableKeyCell,
   TableTextCell,
   peekClickHandler,
 } from "@crewlethq/ui";
-import {
-  SEARCH_MODES,
-  modeLabel,
-  modeUnavailable,
-  resolveSearchMode,
-  servedNote,
-} from "~/lib/search.ts";
 import { ClockGlyph, SearchGlyph } from "@crewlethq/icons/glyphs";
 import { useSearchQuery } from "~/lib/useSearchQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
@@ -102,17 +83,6 @@ import { plainText } from "~/lib/markdownText.ts";
 import type { WorkRanked } from "~/protocol/index.ts";
 import { itemAddress } from "~/lib/work.ts";
 
-/**
- * HOW A HIT IS ADDRESSED, in the one spelling every consumer of it uses.
- *
- * A hit carries both an id and a key, and the key is what the tracker addresses
- * an item by — so the key where there is one and the id where there is not,
- * which is the rule this screen's row link already followed alone. It is a
- * function now because FOUR things have to agree on it: the row's link, the
- * peek a plain click opens, the order `[` and `]` step through, and which row
- * is drawn as the open one. Four spellings of "which item is this" is how the
- * rail comes to highlight a different row from the one it is showing.
- */
 /** What the ranked hit keeps before Project and then Assignee give way: the list's title floor. */
 const ITEM_FLOOR = "16rem";
 
@@ -121,32 +91,26 @@ export function WorkSearch() {
   const searchBox = useRef<HTMLInputElement>(null);
   useSearchTarget(searchBox);
   // THE QUERY IS IN THE URL, which is what makes a search shareable, and a
-  // press of Search PUSHES it (`nav.submit`), which is what makes the back
-  // button walk a reader's searches rather than their keystrokes: typing
-  // writes only the box's draft, never the address. The draft is the
-  // address's again whenever the address moves (`useDraft`) — Back across a
-  // search, or a link opening another phrase on this screen — so the box
-  // never shows one phrase over the hits of another.
+  // press of Search PUSHES it, which is what makes the back button walk a
+  // reader's searches rather than their keystrokes: typing writes only the
+  // box's draft, never the address. The draft is the address's again whenever
+  // the address moves (`useDraft`) — Back across a search, or a link opening
+  // another phrase on this screen — so the box never shows one phrase over the
+  // hits of another.
   const nav = useNavigator();
   const [q] = useParam("q", "", "filter");
-  // THE MODE IS IN THE ADDRESS TOO, and a value this build does not draw
-  // falls back to the default rather than meeting a `bad_params` refusal
-  // over a whole screen because of one stale key. WITH NONE CHOSEN it is the
-  // first the company can serve as asked, which the phrase-less probe says.
-  const [modeRaw, setMode] = useParam("mode", "", "filter");
-  const probe = useSearchQuery("work_search", { q: "", mode: "semantic" });
-  const mode = resolveSearchMode(modeRaw || null, probe.data);
   const [typed, setTyped] = useDraft(q);
-  // AN ADDRESS WITH NO MODE WAITS FOR THE PROBE rather than running hybrid first:
-  // on a company with no embeddings provider that first answer is "asked for
-  // Hybrid, served Keyword", a degradation of a choice nobody made.
-  const settled = modeRaw !== "" || probe.data !== null || probe.error !== null;
   // A PHRASE PAST THE ENGINE'S BOUND IS NOT SENT, and the screen says why in
   // place of the results — see `useSearchQuery`.
-  const hits = useSearchQuery("work_search", { q, mode }, { enabled: q.trim() !== "" && settled });
+  const hits = useSearchQuery("work_search", { q }, { enabled: q.trim() !== "" });
   const tooLong = hits.tooLong;
-  const served = servedNote(hits.data);
   usePageCoverage(undefined);
+  // THE ADDRESS IS THE SEARCH AND NOTHING ELSE, so a new one closes the hit
+  // open from the ranking it replaces. The phrase already on screen pushes
+  // nothing: a second press is not a step Back has to undo.
+  const search = (phrase: string) => {
+    if (phrase !== q) nav.to(["worklet", "search"], { q: phrase });
+  };
 
   const org = useOrg();
   const index = useMemo(() => indexOrg(org), [org]);
@@ -168,17 +132,15 @@ export function WorkSearch() {
 
   return (
     <>
-      {/* THE PHRASE KEEPS ITS WIDTH. One row of field, three modes and a
-          button is 600px of controls, and on a phone the field was what gave
-          way — to 20px, a magnifier with no phrase in it. The form WRAPS BY
-          WHAT IT HOLDS instead (`.work-search-form`): the field never goes
-          below the width a phrase is read at, and the modes and the button
-          take the next line when they cannot sit beside it. */}
+      {/* THE PHRASE KEEPS ITS WIDTH: the form wraps by what it holds
+          (`.work-search-form`), so the field never goes below the width a
+          phrase is read at, and the button takes the next line when it cannot
+          sit beside it. */}
       <form
         className="work-search-form"
         onSubmit={(e) => {
           e.preventDefault();
-          nav.submit({ q: typed.trim() });
+          search(typed.trim());
         }}
       >
         {/* THE NAME MOVES FROM A HIDDEN `<label>` ONTO THE FIELD ITSELF.
@@ -193,38 +155,18 @@ export function WorkSearch() {
             aria-label="Search the company’s work"
             ref={searchBox}
             leading={<SearchGlyph size="sm" />}
-            placeholder="Describe the task"
+            placeholder="Words from the task"
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
           />
         </div>
-        <div className="work-search-how">
-          <SegmentedControl
-            semantics="radio"
-            activate="manual"
-            value={mode}
-            onValueChange={setMode}
-            label="Rank by"
-            options={SEARCH_MODES.map((m) => {
-              // A MODE THAT CANNOT RUN IS NOT OFFERED AS ONE THAT CAN, and says why.
-              const why = modeUnavailable(probe.data, m.value);
-              return {
-                value: m.value,
-                label: m.label,
-                title: why ?? m.hint,
-                disabled: why !== null,
-              };
-            })}
-          />
-          <Button variant="primary" leadingIcon={<SearchGlyph size="sm" />} type="submit">
-            Search
-          </Button>
-        </div>
+        <Button variant="primary" leadingIcon={<SearchGlyph size="sm" />} type="submit">
+          Search
+        </Button>
       </form>
 
-      {/* WHAT WAS SERVED, when it is not what was asked — see the file's doc.
-          Above the hits, because it is a fact about every one of them. */}
-      {q.trim() !== "" && served && <Callout variant="info">{served}</Callout>}
+      {/* NOT OF A FAILED SEARCH, whose answer on hand is an earlier one. */}
+      <SearchCoverageNote answer={hits.error ? null : hits.data} />
 
       {q.trim() === "" ? (
         <EmptyState
@@ -247,7 +189,9 @@ export function WorkSearch() {
           error={hits.error}
           refusal={hits.refusal}
           detail={hits.detail}
-          loading={hits.loading}
+          // NOT ASKED YET IS NOT "NOTHING MATCHED": the search waits for the
+          // viewer's answer (`useSearchQuery`).
+          loading={hits.loading || (!hits.data && !hits.error)}
           empty={
             rows.length
               ? undefined
@@ -390,7 +334,7 @@ export function WorkSearch() {
                 },
               },
             ]}
-            loadedNote={`${rows.length} ranked by ${hits.data?.served_mode ? modeLabel(hits.data.served_mode).toLowerCase() : "relevance"}`}
+            loadedNote={`${rows.length} ranked by relevance`}
           />
         </QueryState>
       )}

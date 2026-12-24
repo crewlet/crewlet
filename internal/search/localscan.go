@@ -2,7 +2,6 @@ package search
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 )
 
@@ -17,8 +16,8 @@ type NodeScanner struct {
 	Index *Indexer
 
 	// Copies is this node's verdict on the copies a scan reads — ADR-0079 —
-	// or nil for a process that judges none (a single test node, an
-	// evaluation over a backup's estate), which scans every copy it holds.
+	// or nil for a process that judges none (a single test node), which
+	// scans every copy it holds.
 	Copies Copies
 }
 
@@ -34,28 +33,18 @@ type Copies interface {
 	// Serves reports whether this node's copy of the rows src is indexed
 	// from is in service.
 	Serves(ctx context.Context, src Source) bool
-
-	// VectorsServe reports whether this node's copy of the vectors is.
-	VectorsServe(ctx context.Context) bool
 }
 
-// Scan runs both halves over one bucket range.
+// Scan ranks one bucket range.
 //
-// THE SEMANTIC HALF IS BEST EFFORT AND SAYS SO: no embeddings provider, vectors
-// not yet applied or a slow store may not fail a search the lexical half can
-// answer. It may not degrade silently, so the slice carries
-// [Slice.SemanticSkipped] and the answer above reports the fraction.
-//
-// THE LEXICAL HALF IS NOT BEST EFFORT: it is what makes a bucket range covered.
-// An index short of its first lap means this participant did not scan its
-// range, reported as [Slice.Building] and counted MISSING, never a thin answer
-// merged under complete coverage.
+// IT IS WHAT MAKES A RANGE COVERED, so whatever keeps it from reading the range
+// whole is said: a copy out of service is [Slice.OutOfService] and an index
+// short of its first lap [Slice.Building], each counted MISSING, never a thin
+// answer merged under complete coverage. An ERROR is this node's own database
+// failing, the store under the caller's feet.
 func (n NodeScanner) Scan(ctx context.Context, q FanQuery, shards Assignment) (Slice, error) {
 	if n.Index == nil {
 		return Slice{}, fmt.Errorf("search: scan a bucket range with no index")
-	}
-	if len(q.Methods) == 0 {
-		return Slice{}, ErrNoMethods
 	}
 	// A COPY OUT OF SERVICE COVERS NOTHING, and it is asked FIRST: an index
 	// that is still building finishes on its own, while a copy that is wrong
@@ -82,120 +71,19 @@ func (n NodeScanner) Scan(ctx context.Context, q FanQuery, shards Assignment) (S
 	if !n.Index.ReadyFor(q.Sources...) {
 		return Slice{Shards: shards, Building: true}, nil
 	}
-	out := Slice{Shards: shards}
-	if q.runs(MethodLexical) {
-		if err := n.lexical(ctx, q, shards, &out); err != nil {
-			// THE LEXICAL HALF IS THE ONE THAT MAY FAIL THE SCAN. It
-			// reads this node's own database, so its failure is the
-			// store under the caller's feet rather than a degradation
-			// to report.
-			return Slice{}, err
-		}
-	}
-	if !q.runs(MethodSemantic) || len(q.Vector) == 0 || q.Model == "" || q.Dim == 0 {
-		// A LEXICAL QUERY IS NOT A DEGRADED ONE. The caller asked for
-		// one half, so the other did not fail — and reporting a skip
-		// here would fire [statelog.KindSearchDegraded] on every search
-		// a company without an embeddings provider ever runs, which is
-		// an alarm that is red for the life of the deployment and
-		// therefore an alarm nobody reads.
-		return out, nil
-	}
-	// A VECTORS COPY OUT OF SERVICE SKIPS THE SEMANTIC HALF, and says so:
-	// the half is best effort, so this is the degradation it already
-	// reports rather than a range left uncovered — the lexical half above
-	// scanned the range from copies that serve.
-	if n.Copies != nil && !n.Copies.VectorsServe(ctx) {
-		out.SemanticSkipped, out.VectorsOutOfService = true, true
-		return out, nil
-	}
-	n.semantic(ctx, q, shards, &out)
-	return out, nil
-}
-
-// lexical runs the BM25 half over one bucket range into out.
-func (n NodeScanner) lexical(ctx context.Context, q FanQuery, shards Assignment, out *Slice) error {
 	hits, err := n.Index.Search(ctx, LexicalQuery{
 		Text:       q.Text,
 		Containers: q.Containers,
 		Sources:    q.Sources,
-		// FuseN RATHER THAN THE QUERY'S LIMIT, because this list is an
-		// input to a merge rather than an answer: the global top-N is
-		// contained in the union of the per-slice top-N only if each
-		// slice returns N of them. See [MergeByScore].
-		Limit:  FuseN,
+		// THE WHOLE DEPTH, because this list is an input to a merge rather
+		// than an answer: the global top-N is contained in the union of the
+		// per-slice top-N only if each slice returns N of them. See
+		// [MergeByScore].
+		Limit:  SliceDepth,
 		Shards: shards,
 	})
 	if err != nil {
-		return err
+		return Slice{}, err
 	}
-	for _, hit := range hits {
-		out.Lexical = append(out.Lexical, Scored{
-			Key: Key(Source(hit.Source), hit.ID), Score: hit.Score,
-		})
-	}
-	return nil
+	return Slice{Shards: shards, Hits: hits}, nil
 }
-
-// semantic runs the vector half over one bucket range into out. Best effort:
-// a failure marks the slice rather than failing it.
-func (n NodeScanner) semantic(ctx context.Context, q FanQuery, shards Assignment, out *Slice) {
-	var vectors []SemanticHit
-	if err := n.Index.estate.Read(ctx, func(tx *sql.Tx) error {
-		var err error
-		vectors, _, err = Semantic(ctx, tx, SemanticQuery{
-			Vector: q.Vector, Model: q.Model, Dim: q.Dim,
-			Containers: q.Containers,
-			Sources:    sourcesOf(q.Sources),
-			Limit:      FuseN,
-			Shards:     shards,
-		})
-		return err
-	}); err != nil {
-		// THIS one is a degradation and says so: a vector was supplied,
-		// the scan was meant to run, and it did not. Best effort by
-		// design — a turn must not die because the replicated store was
-		// slow — but never silent, because what was lost is exactly the
-		// class the semantic half exists for.
-		//
-		// The FLAG is the report, and it is the contract [NodeScanner.Scan]
-		// states: the semantic half is best effort, so its failure degrades
-		// the slice — [Answer.SemanticSkipped], the `semantic=skipped`
-		// metric — rather than failing a search the lexical half answered.
-		out.SemanticSkipped = true
-		return
-	}
-	for _, hit := range vectors {
-		out.Semantic = append(out.Semantic, Scored{
-			Key: Key(hit.Source, hit.ID), Score: ScoreOfDistance(hit.Distance),
-		})
-	}
-}
-
-// sourcesOf converts the wire form of a source filter to the typed one.
-//
-// AN UNKNOWN NAME IS DROPPED rather than refused, because this value crosses
-// the broker: a peer running a build that knows a source this one does not
-// must narrow to what it can answer instead of failing the whole slice, which
-// would turn a rolling upgrade into a fleet of partial answers.
-func sourcesOf(names []string) []Source {
-	out := make([]Source, 0, len(names))
-	for _, name := range names {
-		for _, known := range Sources {
-			if Source(name) == known {
-				out = append(out, known)
-			}
-		}
-	}
-	return out
-}
-
-// ScoreOfDistance turns a semantic scan's distance into a merge score.
-//
-// THE NEGATION, exact rather than pretty. [Scored.Score] is higher-is-better so
-// one merge serves both methods; `1 - d` reads better but is LOSSY where it
-// matters: subtraction near 1 rounds away anything below the ulp of 1
-// (≈ 2.2e-16), so near-duplicate pages at distances 1e-17 and 2e-17 both map to
-// 1.0, tie, and are ordered by id. Negation flips one sign bit with no
-// rounding, so every distinguishable distance stays distinguishable.
-func ScoreOfDistance(distance float64) float64 { return -distance }

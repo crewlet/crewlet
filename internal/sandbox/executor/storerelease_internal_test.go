@@ -52,7 +52,7 @@ func releasedBy(t *testing.T, body string) []byte {
 	put(t, PathsFor(box).Home, declaredAt, body)
 	row := databaseRow
 	row.Releases = []storeRelease{jobsHeld}
-	take, err := r.takeRow(t.Context(), box, nil, (&storeRoom{}).memoryRoom(t.TempDir()), true, row)
+	take, err := r.takeRow(t.Context(), box, nil, (&storeRoom{}).memoryRoom(t.TempDir()), true, row, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

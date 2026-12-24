@@ -74,7 +74,7 @@ const changeIDsAbove = "~"
 const ChangePurgeFollowRepos = 64
 
 // MaxChangeTextScan is how many postings of a word, or documents of a repository, an owner or a state,
-// one search reads of what it drives on; past it the answer says Truncated (maxPostingScan's reason).
+// one search reads of what it drives on; past it the answer says Truncated.
 const MaxChangeTextScan = 5_000
 
 // ChangeIndexer keeps this node's index of Gitlet changes' words in step with the replicated rows
@@ -722,15 +722,12 @@ func changeTextHash(title, body string) []byte {
 // changeTerms is a change's terms, its title's and its description's, sorted. More than
 // [ChangeDocTermSlots] fails the batch, naming the change, rather than lose a word.
 func changeTerms(doc changeDoc) ([]string, error) {
-	entries, _ := textindex.Analyze(doc.title + "\n" + doc.body) // no word runs across a line break
-	if len(entries) > ChangeDocTermSlots {
+	terms := textindex.Terms(doc.title + "\n" + doc.body) // no word runs across a line break
+	if len(terms) > ChangeDocTermSlots {
 		return nil, fmt.Errorf("search: change %s holds %d terms, past the %d one document has room for",
-			doc.id, len(entries), ChangeDocTermSlots)
+			doc.id, len(terms), ChangeDocTermSlots)
 	}
-	terms := make([]string, len(entries))
-	for i, e := range entries {
-		terms[i] = e.Term
-	}
+	slices.Sort(terms)
 	return terms, nil
 }
 

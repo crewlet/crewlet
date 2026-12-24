@@ -25,16 +25,10 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/sourcetree"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
-
-// yearFivePeak is the reference company's fifth-year corpus, 8.46 GB, which a
-// model change puts in the vector changelog's window at once.
-const yearFivePeak = int64(8_460_000_000)
 
 // firstBootBroker is the broker a fresh node's first boot sizes its state logs
 // against on a stream volume with free bytes free, in the deployment every page
@@ -110,8 +104,8 @@ func TestTheFitThePagesPrintIsTheBootsOwn(t *testing.T) {
 // `nats` bucket; every field unset, without the code log, and with it at its
 // floor) is computed by the boot's own arithmetic ([firstBootFit]) and held on
 // every page that prints it: replication.md's table and prose, deployment.md's
-// bullets, retention.md's re-embedding excursion, Tier A's code log field, and
-// the reasons on [StreamBudgetShare] and config.DerivedCodeLogNumerator.
+// bullets, Tier A's code log field, and the reason on
+// config.DerivedCodeLogNumerator.
 //
 // Mutation: move [StreamBudgetShare], [MinDomainCeiling],
 // config.DerivedCodeLogNumerator or the bucket's quarter, or restate one
@@ -120,13 +114,13 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 	t.Parallel()
 	unset := config.Stream{}
 	floored := config.Stream{CodeLogMaxBytes: config.CodeLogMaxBytesFloor}
-	trackerLog, vectors, codeLog := worklet.Domain{}.Name(), search.Domain{}.Name(), gitlet.Domain{}.Name()
+	trackerLog, codeLog := worklet.Domain{}.Name(), gitlet.Domain{}.Name()
 	quarters := []string{doclet.Domain{}.Name(), artifactsdomain.Domain{}.Name(),
 		artifactdata.Domain{}.Name()}
 	// THE ORDER THE DEPLOYMENT GUIDE ADDS THE ASKS UP IN, which must name
 	// every log the register sizes: a log registered beside them is an ask
 	// the sum leaves out.
-	order := []string{trackerLog, vectors, doclet.Domain{}.Name(), artifactsdomain.Domain{}.Name(),
+	order := []string{trackerLog, doclet.Domain{}.Name(), artifactsdomain.Domain{}.Name(),
 		artifactdata.Domain{}.Name(), codeLog, usage.Domain{}.Name(), iamdomain.Domain{}.Name(),
 		assistantdomain.Domain{}.Name(), chatlet.Domain{}.Name(), executordomain.Domain{}.Name(),
 		accessdomain.Domain{}.Name(), atlasdomain.Domain{}.Name(), advisordomain.Domain{}.Name()}
@@ -147,38 +141,18 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 			return !maps.Equal(fit(stream, free, without), firstBootAsks(t, stream, free, without))
 		}
 	}
-	// HOLDS: whether a first boot on free creates the vector changelog with at
-	// least the room it needs.
-	holds := func(stream config.Stream, without string, room float64) func(int64) bool {
-		return func(free int64) bool {
-			return float64(fit(stream, free, without)[vectors].Bytes) >= room
-		}
-	}
-	// THE PEAK, AND THE PEAK WITH THE ALARM'S TENTH OF THE CEILING FREE: below
-	// the first a model change does not fit, and below the second it fits and
-	// raises log_headroom.
-	peak := float64(yearFivePeak)
-	alarmed := peak / (1 - statelog.HeadroomAlarmFraction)
-	left := func(ceiling int64) float64 { return 1 - peak/float64(ceiling) }
-
 	everyAsk := leastFree(t, scaled(unset, ""), false)
-	alarmLine := leastFree(t, holds(unset, "", alarmed), true)
-	alarmLineWithout := leastFree(t, holds(unset, codeLog, alarmed), true)
-	alarmLineFloored := leastFree(t, holds(floored, "", alarmed), true)
-	fitLine := leastFree(t, holds(unset, "", peak), true)
-	fitLineWithout := leastFree(t, holds(unset, codeLog, peak), true)
 
-	// A FIFTH SHORTER: how much shorter the code log makes the mutation log a
-	// first boot creates, the same fraction wherever the same logs are scaled
-	// with it and without it.
+	// SHORTER: how much shorter the code log makes the mutation log a first
+	// boot creates.
 	shorter := func(free int64) float64 {
 		return 1 - float64(fit(unset, free, "")[trackerLog].Bytes)/
 			float64(fit(unset, free, codeLog)[trackerLog].Bytes)
 	}
 	// WHERE IT IS THE MOST: from the least volume the guide's table names the mutation
 	// log is made a little shorter by each gibibyte more, since the asks that follow the
-	// volume leave the flat ones behind, up to where the asks that follow it are at their
-	// clamps; past that the code log costs it less and less, until nothing is scaled.
+	// volume leave the flat ones behind, up to where nothing would be scaled without the
+	// code log; past that it costs less and less, until nothing is scaled with it either.
 	const least = 50 * gib
 	most := least
 	for most <= 700*gib && shorter(most+gib) >= shorter(most)-1e-6 {
@@ -195,11 +169,9 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 		value    float64
 		low, top float64
 	}{
-		{"the code log makes the mutation log about a fifth shorter", shorter(100 * gib), 0.175, 0.225},
-		{"about a fifth shorter at the least volume too", shorter(least), 0.175, 0.225},
-		{"about a fifth shorter at the most", shorter(most), 0.175, 0.225},
-		{"a 64 GiB volume's vector changelog is less than the corpus",
-			float64(fit(unset, 64*gib, "")[vectors].Bytes) / peak, 0, 1},
+		{"the code log makes the mutation log about a quarter shorter", shorter(100 * gib), 0.225, 0.275},
+		{"a fifth shorter at the least volume", shorter(least), 0.195, 0.225},
+		{"a quarter shorter at the most", shorter(most), 0.225, 0.275},
 	} {
 		if w.value < w.low || w.value > w.top {
 			t.Errorf("the pages say %s, and a first boot makes it %.4f: reword it where this "+
@@ -209,9 +181,6 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 
 	at := func(stream config.Stream, free int64, without, domain string) string {
 		return gibText(fit(stream, free, without)[domain].Bytes)
-	}
-	percentLeft := func(stream config.Stream, free int64, without string) int {
-		return int(math.Round(100 * left(fit(stream, free, without)[vectors].Bytes)))
 	}
 	// EVERY LINE AS THE LEAST WHOLE GiB FREE PAST IT, as
 	// TestThePagesStateTheVolumeArithmeticTheEngineSizesBy states the same
@@ -239,22 +208,11 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 			fmt.Sprintf("with less than about %d GiB free the %s asks are more than the logs' share "+
 				"of it", everyAskFrom, numberWord(t, len(order))),
 			fmt.Sprintf("its quarter of the broker's limit, about %.0f %% of the free space", share),
-			fmt.Sprintf("on a first boot with %d GiB free or more, about a fifth shorter (%.1f %% at %d GiB "+
-				"free, %.1f %% at 100 GiB free and %.1f %% at about %d GiB free, the most)", least/gib,
+			fmt.Sprintf("on a first boot with %d GiB free or more, a fifth to a quarter shorter (%.1f %% at "+
+				"%d GiB free, %.1f %% at 100 GiB free and %.1f %% at about %d GiB free, the most)", least/gib,
 				100*shorter(least), least/gib, 100*shorter(100*gib), 100*shorter(most), most/gib),
-			fmt.Sprintf("The changelog is created at %s GiB on 100 GiB free, where it would be %s GiB "+
-				"without the code log: that re-embedding then leaves %d %% of it free, where "+
-				"without the code log it leaves about %d %%.", at(unset, 100*gib, "", vectors),
-				at(unset, 100*gib, codeLog, vectors), percentLeft(unset, 100*gib, ""),
-				percentLeft(unset, 100*gib, codeLog)),
-			fmt.Sprintf("on any first boot below about %d GiB free, where the line would be about "+
-				"%d GiB without the code log, and it does not fit below about %d GiB (about %d GiB "+
-				"without the code log)", about(alarmLine), about(alarmLineWithout), about(fitLine),
-				about(fitLineWithout)),
-			fmt.Sprintf("(at 100 GiB free, the mutation log and the vector changelog are each created "+
-				"at %s GiB, which a year-five re-embedding leaves about %d %% free, and the line "+
-				"below which it alarms moves to about %d GiB)", at(floored, 100*gib, "", vectors),
-				percentLeft(floored, 100*gib, ""), about(alarmLineFloored)),
+			fmt.Sprintf("(at 100 GiB free, the mutation log is created at %s GiB)",
+				at(floored, 100*gib, "", trackerLog)),
 		},
 		"docs/guides/deployment.md": {
 			fmt.Sprintf("its quarter of it, about %.0f %% of the free space on a first boot — which is "+
@@ -263,34 +221,16 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 				gibText(clamped[trackerLog].Bytes), numberWord(t, len(order)),
 				gibText(sum), strings.Join(addends, " + ")),
 			fmt.Sprintf("Below about %d GiB free it comes out of the other logs' share: at 100 GiB "+
-				"free the mutation log and the vector changelog are created at %s GiB each rather "+
-				"than %s, at 256 GiB at %s rather than %s — windows about a fifth shorter",
+				"free the mutation log is created at %s GiB rather than %s, at 256 GiB at %s "+
+				"rather than %s — windows about a quarter shorter",
 				everyAskFrom, at(unset, 100*gib, "", trackerLog),
 				at(unset, 100*gib, codeLog, trackerLog), at(unset, 256*gib, "", trackerLog),
 				at(unset, 256*gib, codeLog, trackerLog)),
-		},
-		"docs/guides/retention.md": {
-			fmt.Sprintf("leaves about %d %% of the %s GiB a 200 GiB volume creates it with, about %d %% of "+
-				"the %s GiB a 128 GiB volume does and about %d %% of the %s GiB a 100 GiB volume does; and a "+
-				"64 GiB volume creates the log at %s GiB, too small to hold that re-embedding at all",
-				percentLeft(unset, 200*gib, ""), at(unset, 200*gib, "", vectors),
-				percentLeft(unset, 128*gib, ""), at(unset, 128*gib, "", vectors),
-				percentLeft(unset, 100*gib, ""), at(unset, 100*gib, "", vectors),
-				at(unset, 64*gib, "", vectors)),
-			fmt.Sprintf("**on a volume of less than about %d GiB free, a year-five re-embedding raises "+
-				"`log_headroom`**, and below about %d GiB the log refuses it. The line would be "+
-				"about %d GiB without the code log's share", about(alarmLine), about(fitLine),
-				about(alarmLineWithout)),
-			fmt.Sprintf("which moves the line to about %d GiB and leaves a 100 GiB volume's year-five "+
-				"re-embedding about %d %% free", about(alarmLineFloored), percentLeft(floored, 100*gib, "")),
 		},
 		"internal/config/bootstrap.go": {
 			fmt.Sprintf("below about %d GiB free it comes out of the other logs' share (at 100 GiB "+
 				"the mutation log is created at %s GiB rather than %s;", everyAskFrom,
 				at(unset, 100*gib, "", trackerLog), at(unset, 100*gib, codeLog, trackerLog)),
-		},
-		"internal/engine/statelogceilings.go": {
-			fmt.Sprintf("the same re-embedding fits from about %d GiB free", about(fitLine)),
 		},
 	} {
 		page := prose(t, file)
@@ -303,20 +243,12 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 
 	// THE REASON THE SHARE IS TWO THIRDS, as the guide and
 	// config.DerivedCodeLogNumerator give it: below where every ask fits, the
-	// code log's ask is room the other logs give up, and the vector changelog
-	// beside it still holds a year-five re-embedding on 100 GiB free.
-	if left(fit(unset, 100*gib, "")[vectors].Bytes) <= 0 {
-		t.Errorf("a first boot on 100 GiB free creates the vector changelog with no room for "+
-			"the year-five re-embedding of %d bytes, which the pages say still fits: reword them",
-			yearFivePeak)
-	}
+	// code log's ask is room the other logs give up.
 	for _, file := range []string{"docs/guides/replication.md", "internal/config/retention.go"} {
 		page := prose(t, file)
 		for _, want := range []string{
 			fmt.Sprintf("Below about %d GiB free it is room the other logs give up", everyAskFrom),
-			fmt.Sprintf("a first boot's mutation log about a fifth shorter, and a year-five "+
-				"re-embedding still fits the vector changelog at 100 GiB free with %d %% of it "+
-				"to spare", percentLeft(unset, 100*gib, "")),
+			"a first boot's mutation log about a quarter shorter",
 		} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s does not say %q", file, want)
@@ -343,15 +275,9 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 		if row.line != want {
 			t.Errorf("replication.md's table says\n\t%s\nand a first boot creates\n\t%s", row.line, want)
 		}
-		// EACH, as the columns say: the mutation log and the vector
-		// changelog are created alike, and so are the three quarter-sized
-		// logs.
+		// EACH, as the column says: the three quarter-sized logs are created
+		// alike.
 		created := fit(unset, row.free, "")
-		if created[vectors].Bytes != created[trackerLog].Bytes {
-			t.Errorf("on %d GiB free the vector changelog is created at %d bytes and the mutation "+
-				"log at %d, which the table prints as one figure", row.free/gib,
-				created[vectors].Bytes, created[trackerLog].Bytes)
-		}
 		for _, name := range quarters[1:] {
 			if created[name].Bytes != created[quarters[0]].Bytes {
 				t.Errorf("on %d GiB free %s's log is created at %d bytes and %s's at %d, which the "+
@@ -446,13 +372,13 @@ func TestTheHalfThePagesSetIsHalfTheMutationLogCreatedBesideIt(t *testing.T) {
 	pageCap := gibValue(t, printedCap[1])
 
 	// ONE SHARE, UNDER THE CAP: the printed rule is the half on every volume
-	// the table prints to a two-hundredth, not a thousandth: the share moves a
-	// fifth of a percent between 50 and 600 GiB free, since the chat log's ask
-	// stops growing at 128 GiB while the mutation log's goes on, and rounding
-	// UP to the printed whole percent covers it (held below).
+	// the table prints to a hundredth, not a thousandth: the share moves by
+	// under one percent between 50 and 472 GiB free, since the flat asks stay
+	// while the mutation log's grows, and rounding UP to the printed whole
+	// percent covers it (held below).
 	for _, row := range fitTable(t) {
 		rule := min(int64(float64(table(row.free))*share/100), limit)
-		if exact := half(row.free); math.Abs(float64(rule-exact)) > float64(exact)/200 {
+		if exact := half(row.free); math.Abs(float64(rule-exact)) > float64(exact)/100 {
 			t.Errorf("on %d GiB free the half is %d bytes, and %.2f %% of the table's figure, under "+
 				"the %d-byte cap, is %d: the pages print one share, which is no longer the half there",
 				row.free/gib, exact, share, limit, rule)
@@ -525,22 +451,24 @@ func TestTheHalfThePagesSetIsHalfTheMutationLogCreatedBesideIt(t *testing.T) {
 // (two to nine times the mutation log's day, internal/worklet's
 // TestTheDocsPrintTheMeasuredDay). The pages print, and this computes by the
 // boot's own fit at 100 GiB free, a code log set at k = 2 and 3 times the
-// mutation log beside it: how much shorter that mutation log is than without
-// the code log, and whether a year-five re-embedding still fits. k = 2, the
-// reference day's least ratio, is also the pre-boot step's printed ceiling.
+// mutation log beside it, and how much shorter that mutation log is than without
+// the code log. k = 2, the reference day's least ratio, is also the pre-boot
+// step's printed ceiling.
 //
 // Mutation: compare against a mutation log beside a derived code log, hold k
 // at 1.5 or print the pre-boot step at k 1, and the pages' figures move.
 func TestAShareAtTheCodeLogsByteRateCostsEveryCompanyFarMore(t *testing.T) {
 	t.Parallel()
-	trackerLog, vectors, codeLog := worklet.Domain{}.Name(), search.Domain{}.Name(), gitlet.Domain{}.Name()
+	trackerLog, codeLog := worklet.Domain{}.Name(), gitlet.Domain{}.Name()
 	const example = 100 * gib
+	// COST: how much shorter than without the code log a mutation log is.
 	without := firstBootFit(t, config.Stream{}, example, codeLog)[trackerLog].Bytes
+	cost := func(mutation int64) float64 { return 100 * (1 - float64(mutation)/float64(without)) }
 	// AT K TIMES: the least code log set at no less than k times the
 	// mutation log beside it (each byte more is a byte less for the derived
-	// logs, so the sides cross once), and the mutation log and the vector
-	// changelog a first boot creates beside that ceiling.
-	at := func(k int64) (codeCeiling, mutation, vectorLog int64) {
+	// logs, so the sides cross once), and the mutation log a first boot
+	// creates beside that ceiling.
+	at := func(k int64) (codeCeiling, mutation int64) {
 		lo, hi := config.CodeLogMaxBytesFloor, config.CodeLogMaxBytesCeiling
 		for lo < hi {
 			mid := lo + (hi-lo)/2
@@ -552,43 +480,27 @@ func TestAShareAtTheCodeLogsByteRateCostsEveryCompanyFarMore(t *testing.T) {
 			}
 		}
 		fit := firstBootFit(t, config.Stream{CodeLogMaxBytes: lo}, example, "")
-		return lo, fit[trackerLog].Bytes, fit[vectors].Bytes
+		return lo, fit[trackerLog].Bytes
 	}
-	shorter := make(map[int64]int64)
-	for _, k := range []int64{2, 3} {
-		_, mutation, vectorLog := at(k)
-		shorter[k] = int64(math.Round(100 * (1 - float64(mutation)/float64(without))))
-		if vectorLog >= yearFivePeak {
-			t.Errorf("a code log at %d times the mutation log on %d GiB free leaves the vector "+
-				"changelog %d bytes, which holds the year-five re-embedding's %d: the pages say it "+
-				"does not, so reword them", k, example/gib, vectorLog, yearFivePeak)
-		}
+	preBootCode, preBootMutation := at(2)
+	_, thriceMutation := at(3)
+	// TWO THIRDS, beside it: the quarter the pages already print, held by
+	// TestThePagesPrintTheCeilingsAFirstBootCreates, is half that or less.
+	derived := firstBootFit(t, config.Stream{}, example, "")[trackerLog].Bytes
+	if twice := cost(preBootMutation); twice < 2*cost(derived) {
+		t.Errorf("a code log at twice the mutation log makes that log on %d GiB free %.1f %% shorter "+
+			"and the derived two thirds %.1f %%, and the pages say it costs at least twice as much",
+			example/gib, twice, cost(derived))
 	}
-	// TWO THIRDS, beside it: the fifth the pages already print, held by
-	// TestThePagesPrintTheCeilingsAFirstBootCreates, is far below either.
-	if derived := firstBootFit(t, config.Stream{}, example, "")[trackerLog].Bytes; 2*int64(
-		math.Round(100*(1-float64(derived)/float64(without)))) >= shorter[2] {
-		t.Errorf("two thirds makes the mutation log on %d GiB free %d bytes against %d without the "+
-			"code log, which is no longer far less than twice the mutation log's %d %%", example/gib,
-			derived, without, shorter[2])
-	}
-	want := fmt.Sprintf("at twice the mutation log's ceiling a first boot on 100 GiB free creates "+
-		"the mutation log about %d %% shorter than without the code log, and at three times about "+
-		"%d %% shorter, and the vector changelog beside it too small for a year-five re-embedding",
-		shorter[2], shorter[3])
+	want := fmt.Sprintf("would cost every company at least twice as much, codeless ones included: at "+
+		"twice the mutation log's ceiling a first boot on 100 GiB free creates the mutation log about "+
+		"%.0f %% shorter than without the code log, and at three times about %.0f %% shorter",
+		cost(preBootMutation), cost(thriceMutation))
 	// THE PRE-BOOT STEP: the code log set at twice the mutation log beside
-	// it, the reference day's least, and the two logs a first boot creates
-	// beside that ceiling — one figure for both, since their asks are the
-	// same quarter of the volume and the fit scales them alike.
-	preBootCode, preBootMutation, preBootVectors := at(2)
-	if gibText(preBootMutation) != gibText(preBootVectors) {
-		t.Errorf("beside a code log set at %d bytes on %d GiB free the mutation log is created at %d "+
-			"bytes and the vector changelog at %d, which the pages print as one figure: reword them",
-			preBootCode, example/gib, preBootMutation, preBootVectors)
-	}
+	// it, the reference day's least, and the mutation log a first boot
+	// creates beside that ceiling.
 	preBoot := fmt.Sprintf("at 100 GiB free a code log set at twice the mutation log beside it is %s "+
-		"GiB, and the mutation log and the vector changelog are each created at %s GiB",
-		gibText(preBootCode), gibText(preBootMutation))
+		"GiB, and the mutation log is created at %s GiB", gibText(preBootCode), gibText(preBootMutation))
 	for _, file := range []string{"docs/guides/replication.md", "internal/config/retention.go"} {
 		page := prose(t, file)
 		for _, say := range []string{want, preBoot} {
@@ -625,7 +537,7 @@ func fitTable(t *testing.T) []fitRow {
 	if err != nil {
 		t.Fatalf("read the replication guide: %v", err)
 	}
-	const header = "| Free on the stream volume | Mutation log and vector changelog, each | " +
+	const header = "| Free on the stream volume | Mutation log | " +
 		"Knowledge base's log, artifacts log and artifact datastore's log, each | Code log |"
 	_, table, found := strings.Cut(string(raw), header+"\n")
 	if !found {
@@ -674,7 +586,7 @@ func leastFree(t *testing.T, at func(free int64) bool, to bool) float64 {
 }
 
 // gibText spells a ceiling as the pages do: a whole number of gibibytes, or a
-// sixth of one past it, as a whole and a vulgar fraction (64, ½, 42⅔, 229⅙) —
+// sixth of one past it, as a whole and a vulgar fraction (64, ½, 42⅔) —
 // the figures an ask is derived as and their sum, which adds thirds to halves
 // — and otherwise to a tenth (9.9).
 func gibText(b int64) string {

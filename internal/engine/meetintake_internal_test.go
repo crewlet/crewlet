@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"reflect"
@@ -308,7 +309,7 @@ func TestADecisionThatPanicsEndsNothingElse(t *testing.T) {
 	}
 	got := r.e.askMeetHolders(t.Context(), caller, meetClaimAsk{Meet: uuid.New(), CallerTurn: "lead-turn",
 		DecideSeconds: int(meetDecideBudget.Seconds())}, []meetAsked{{seats: []string{"swe"}}})
-	if len(got) != 1 || len(got[0].StaysOut) != 0 || asked.Load() != 1 {
+	if len(got) != 1 || len(got[0].Said) != 0 || asked.Load() != 1 {
 		t.Errorf("a seat whose decision panicked was answered %+v after %d questions, want nothing said after one", got,
 			asked.Load())
 	}
@@ -334,10 +335,10 @@ func TestASeatThatDoesNotDecideJoinsOnItsRoomAlone(t *testing.T) {
 	}
 	out, err := r.e.decideMeetClaim(t.Context(), meetClaimAsk{Meet: uuid.New(), CallerTurn: "lead-turn",
 		Seats: []string{"swe", "dev"}, DecideSeconds: int(meetDecideBudget.Seconds())})
-	want := meetClaimReply{StaysOut: []meetStaysOut{{Seat: "swe", Why: meet.ReasonFinishingWork,
+	want := meetClaimReply{Said: []meetSaid{{Seat: "swe", Why: meet.ReasonFinishingWork,
 		Beside: []string{"t1"}}}}
 	if err != nil || !reflect.DeepEqual(out, want) || len(intakesAsked(model)) != 2 {
-		t.Errorf("asked who stays out, this node answered %+v, %v after %d questions, want swe alone, asked once more",
+		t.Errorf("asked what they say, this node answered %+v, %v after %d questions, want swe alone, asked once more",
 			out, err, len(intakesAsked(model)))
 	}
 }
@@ -355,7 +356,7 @@ func TestAQuestionIsAnsweredInWhatItsCallerStillWaits(t *testing.T) {
 	out, err := r.e.decideMeetClaim(queue.Arriving(t.Context(), time.Now().Add(-meetDecideBudget)),
 		meetClaimAsk{Meet: uuid.New(), CallerTurn: "lead-turn", Seats: []string{"swe"},
 			DecideSeconds: int(meetDecideBudget.Seconds())})
-	if asked := len(intakesAsked(model)); err != nil || len(out.StaysOut) != 0 || asked != 0 {
+	if asked := len(intakesAsked(model)); err != nil || len(out.Said) != 0 || asked != 0 {
 		t.Errorf("a question whose caller has gone on was answered %+v, %v after %d of the model, want nothing after none",
 			out, err, asked)
 	}
@@ -386,16 +387,22 @@ func TestASeatSomethingElseSettlesIsNotAsked(t *testing.T) {
 // A CALL IS PUT TO THE SEAT AS WHAT IT IS: who calls and whether they lead it,
 // whom that run works for and on what, whether it meets nobody without the
 // seat, what the meet is for in the caller's fence, redacted as its record will
-// hold it, and what the seat works on.
+// hold it, and what the seat works on, with each run that may join by its name and
+// one whose ending is decided by none.
 //
-// Mutation: weigh the call as new work, or leave out any of them, and this goes
-// red.
+// Mutation: weigh the call as new work, leave out any of them, or offer the call to a
+// run that takes no more in, and this goes red.
 func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 	t.Parallel()
 	model := &llmtest.Script{Runs: []llmtest.Run{intakeRun(intakeFinishFirst), intakeRun(intakeFinishFirst)}}
 	r := newDecidingMeetRig(t, model)
 	r.works(t, "swe", "t1", "boss")
 	r.works(t, "qa", "t2", "boss")
+	r.works(t, "qa", "t3", "boss")
+	if _, decided, err := r.rt.pending.DecideEnding(t.Context(), "t3", sandbox.Decision{License: sandbox.License{
+		WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !decided {
+		t.Fatalf("decide t3's ending: %v, %v", decided, err)
+	}
 	if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "lead-item", AgentHandle: "lead",
 		Role: "Lead", Harness: "claude-code", ConversationKey: "chatlet:c9", Requester: "ceo", CreatedAt: time.Now().UTC(),
 		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "7c1e", Key: "ENG-7"}}, sandbox.Fence{}); err != nil {
@@ -416,7 +423,7 @@ func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 			"item ENG-7. It needs the seat: if the seat stays out, it meets nobody.",
 			"It may hold 4 runs at once, and 1 of them works now."},
 		{"the work of t2", "lead, an agent in the company, calls the seat to a meet. Its run works for ceo, on work item " +
-			"ENG-7. If the seat stays out, it meets whoever else joins."},
+			"ENG-7. If the seat stays out, it meets whoever else joins.", "\n- A run started ", "the work of t3"},
 	} {
 		i := slices.IndexFunc(asked, func(req llm.Request) bool {
 			return strings.Contains(req.Messages[len(req.Messages)-1].Content, want[0])
@@ -425,11 +432,13 @@ func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 			t.Errorf("no question says %q", want[0])
 			continue
 		}
-		if asked[i].Messages[0].Content != prompts.MeetIntakeSystem {
-			t.Errorf("the question on %q was not put under the contract of a meet's call", want[0])
+		if contract := (prompts.Intake{Meet: &prompts.IntakeMeet{}, Runs: []prompts.IntakeRun{{
+			Name: prompts.IntakeRunName(0)}}}).Contract(); asked[i].Messages[0].Content != contract {
+			t.Errorf("the question on %q was not put under the contract of a meet's call its run may join:\n%s", want[0],
+				asked[i].Messages[0].Content)
 		}
 		msg := asked[i].Messages[len(asked[i].Messages)-1].Content
-		for _, want := range append(want, "source=meet_message", "\nthe release plan ") {
+		for _, want := range append(want, "- run_1, a run started ", "source=meet_message", "\nthe release plan ") {
 			if !strings.Contains(msg, want) {
 				t.Errorf("the question does not say %q:\n%s", want, msg)
 			}
@@ -437,6 +446,68 @@ func TestACallIsPutToTheSeatAsWhatItIs(t *testing.T) {
 		if strings.Contains(msg, secret) {
 			t.Errorf("the question holds the title's secret:\n%s", msg)
 		}
+	}
+}
+
+// A CALL A SEAT SAYS A RUN OF ITS IS ON JOINS THAT RUN, as a run the engine finds on
+// the caller's work does, and none starts beside it. Where that run takes no message
+// now, the seat is busy on the work. Where it has ended as the call is claimed, the
+// seat, which never said a new one starts, stays out while another run it decided
+// beside works, and goes by its room once none does; and a revision that left it no
+// choice ends its word.
+//
+// Mutation: claim a slot for the call, join whichever run works, start a run beside the
+// rest once the one it named has ended, or hold a seat set back to `fixed` to its word,
+// and this goes red.
+func TestACallASeatGivesToARunOfItsJoinsThatRun(t *testing.T) {
+	t.Parallel()
+	joined := meetSeatAnswer{Seat: "swe", State: meet.StateJoined, How: meet.HowRun, TurnID: "t2"}
+	called := meetSeatAnswer{Seat: "swe", State: meet.StateCalled}
+	for name, tc := range map[string]struct {
+		harness string
+		since   func(*testing.T, *meetRig)
+		want    meetSeatAnswer
+		held    int
+	}{
+		"it works":            {want: joined},
+		"it takes no message": {harness: "reads-no-notes", want: declined("swe", meet.ReasonBusyOnWork)},
+		"it has ended, and another works": {since: func(t *testing.T, r *meetRig) { r.ends(t, "t2") },
+			want: declined("swe", meet.ReasonUnavailable)},
+		"both have ended": {since: func(t *testing.T, r *meetRig) { r.ends(t, "t2"); r.ends(t, "t1") },
+			want: called, held: 1},
+		"the seat no longer decides": {since: func(_ *testing.T, r *meetRig) { r.sets("swe", org.ConcurrencyFixed) },
+			want: called, held: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			model := &llmtest.Script{Runs: []llmtest.Run{intakeRun("run_2")}}
+			r := newDecidingMeetRig(t, model)
+			r.works(t, "swe", "t1", "boss")
+			if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "t2", AgentHandle: "swe",
+				Role: "swe", Harness: cmp.Or(tc.harness, "claude-code"), ConversationKey: "chatlet:t2", Requester: "boss",
+				TaskDescription: "the work of t2", CreatedAt: time.Now().UTC().Add(time.Second)}, sandbox.Fence{}); err != nil {
+				t.Fatalf("BeginLaunch t2: %v", err)
+			}
+			if tc.since != nil {
+				r.onceAsked(func() { tc.since(t, r) })
+			}
+			got := r.answers(t, nil, "swe")["swe"]
+			got.LaunchID, got.Claim, got.Epoch = "", uuid.Nil, 0
+			if asked := len(intakesAsked(model)); got != tc.want || r.reserved("swe") != tc.held || asked != 1 {
+				t.Errorf("swe answered %+v holding %d slots after %d questions, want %+v holding %d after one", got,
+					r.reserved("swe"), asked, tc.want, tc.held)
+			}
+		})
+	}
+
+	r := newDecidingMeetRig(t, &llmtest.Script{Runs: []llmtest.Run{intakeRun("run_1")}})
+	r.works(t, "swe", "t1", "boss")
+	got := r.call(t, meetInvite{Seat: "swe", Needed: true})
+	if got.Meet == nil {
+		t.Fatalf("a call a run of the seat joins opened no meet: %+v", got.Seats)
+	}
+	if p := r.participant(t, got.Meet.ID, "swe"); p.State != meet.StateJoined || p.TurnID != "t1" {
+		t.Errorf("swe takes part as %+v, want joined in the run it named", p)
 	}
 }
 
@@ -507,7 +578,7 @@ func TestWhatASeatSaidIsJudgedAsTheCallIsClaimed(t *testing.T) {
 	claimed := func(what, seat string, out bool, beside ...string) {
 		t.Helper()
 		reply, err := r.e.decideMeetClaim(t.Context(), meetClaimAsk{Meet: uuid.New(), CallerTurn: "lead-turn",
-			Seats: []string{seat}, StaysOut: []meetStaysOut{{Seat: seat, Why: meet.ReasonSavingUsage, Beside: beside}}})
+			Seats: []string{seat}, Said: []meetSaid{{Seat: seat, Why: meet.ReasonSavingUsage, Beside: beside}}})
 		if err != nil || len(reply.Seats) != 1 {
 			t.Fatalf("%s: the holder answered %+v, %v, want %s's answer", what, reply, err, seat)
 		}
@@ -653,8 +724,8 @@ func TestASeatSlowToStopCostsNoOtherItsWord(t *testing.T) {
 		t.Fatal(err)
 	}
 	synctest.Test(t, func(t *testing.T) {
-		said := func(seat string) meetStaysOut {
-			return meetStaysOut{Seat: seat, Why: meet.ReasonFinishingWork, Beside: []string{"t1"}}
+		said := func(seat string) meetSaid {
+			return meetSaid{Seat: seat, Why: meet.ReasonFinishingWork, Beside: []string{"t1"}}
 		}
 		claims, err := newMeetClaims(meetClaimRing, "node-a:1",
 			func(_ context.Context, q meetClaimAsk) (out meetClaimReply, _ error) {
@@ -662,7 +733,7 @@ func TestASeatSlowToStopCostsNoOtherItsWord(t *testing.T) {
 					if seat == "swe" {
 						time.Sleep(q.decides() + 11*time.Second)
 					}
-					out.StaysOut = append(out.StaysOut, said(seat))
+					out.Said = append(out.Said, said(seat))
 				}
 				return out, nil
 			}, func([]uuid.UUID) int { return 0 }, signedasktest.Uncounted)
@@ -678,12 +749,12 @@ func TestASeatSlowToStopCostsNoOtherItsWord(t *testing.T) {
 		e := &Engine{id: "node-a", backends: &Backends{Queue: q}, meetClaims: claims}
 		e.epoch.current.Store(company)
 		asked, began := e.decidingSeats([]meetAsked{{seats: []string{"swe", "dev", "qa"}}}), time.Now()
-		var got []meetStaysOut
+		var got []meetSaid
 		for _, reply := range e.askMeetHolders(t.Context(), sandbox.PendingRun{}, meetClaimAsk{Meet: uuid.New(),
 			CallerTurn: "lead-turn", DecideSeconds: int(meetDecideBudget.Seconds())}, asked) {
-			got = append(got, reply.StaysOut...)
+			got = append(got, reply.Said...)
 		}
-		if want := []meetStaysOut{said("qa")}; !reflect.DeepEqual(got, want) {
+		if want := []meetSaid{said("qa")}; !reflect.DeepEqual(got, want) {
 			t.Errorf("beside a seat that would not stop the seats answered %+v, want qa's own word", got)
 		}
 		if waited := time.Since(began); waited != meetDecideBudget {
@@ -790,7 +861,7 @@ func TestCalledSeatsDecideAtOnce(t *testing.T) {
 //
 // Mutation: ask every seat, ask on the claims' registration, leave out what a seat
 // said, or hand a newer build's reason on as it stands, and this goes red.
-func TestAHolderIsAskedWhoStaysOutApartFromTheCall(t *testing.T) {
+func TestAHolderIsAskedWhatItsSeatsSayApartFromTheCall(t *testing.T) {
 	t.Parallel()
 	r := newDecidingMeetRig(t, &llmtest.Script{})
 	caller, err := r.e.callerRun(t.Context(), "lead-turn")
@@ -802,13 +873,13 @@ func TestAHolderIsAskedWhoStaysOutApartFromTheCall(t *testing.T) {
 		q  meetClaimAsk
 	}
 	asks := make(chan heard, 2)
-	said := []meetStaysOut{{Seat: "qa", Why: meet.ReasonSavingUsage, Beside: []string{"t1", "t2"}}}
+	said := []meetSaid{{Seat: "qa", Why: meet.ReasonSavingUsage, Run: "t2", Beside: []string{"t1", "t2"}}}
 	for _, on := range []string{topics.HeldMeet, topics.HeldIntake} {
 		peer := *r.e.meetClaims
 		peer.owner, peer.taken = "node-b:1", peer.wire.Guard(signedasktest.Uncounted)
 		peer.decide = func(_ context.Context, q meetClaimAsk) (meetClaimReply, error) {
 			asks <- heard{on, q}
-			return meetClaimReply{StaysOut: said, Seats: []meetSeatAnswer{declined("swe", "a_newer_reason"),
+			return meetClaimReply{Said: said, Seats: []meetSeatAnswer{declined("swe", "a_newer_reason"),
 				declined("qa", meet.ReasonSavingUsage)}}, nil
 		}
 		stop, err := r.e.backends.Queue.Serve(t.Context(), on, queue.ConcurrentAnswers, peer.answer)
@@ -831,10 +902,10 @@ func TestAHolderIsAskedWhoStaysOutApartFromTheCall(t *testing.T) {
 	}{
 		{topics.HeldIntake, meetClaimAsk{Meet: id, CallerTurn: "lead-turn", Summary: "the release plan",
 			Needed: []string{"swe"}, DecideSeconds: int(meetDecideBudget.Seconds())}, deciding[1]},
-		{topics.HeldMeet, meetClaimAsk{Meet: id, CallerTurn: "lead-turn", StaysOut: said}, peers},
+		{topics.HeldMeet, meetClaimAsk{Meet: id, CallerTurn: "lead-turn", Said: said}, peers},
 	} {
 		got := r.e.askMeetHolders(t.Context(), caller, c.q, []meetAsked{c.asked})
-		if len(got) != 1 || !reflect.DeepEqual(got[0].StaysOut, said) ||
+		if len(got) != 1 || !reflect.DeepEqual(got[0].Said, said) ||
 			got[0].of("swe") != declined("swe", meet.ReasonUnavailable) ||
 			got[0].of("qa") != declined("qa", meet.ReasonSavingUsage) ||
 			got[0].of("dev") != declined("dev", meet.ReasonUnavailable) ||

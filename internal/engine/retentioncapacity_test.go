@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -21,11 +20,11 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -510,50 +509,6 @@ func TestTheAlarmTableIsEvaluatedOnANodeThatHoldsNoDuty(t *testing.T) {
 	}
 }
 
-// THE VECTOR COVERAGE IS MEASURED ON EVERY TICK, AND ONLY ON A TICK.
-//
-// A scan gated on the cached figure's age is skipped whenever the last tick
-// ran long, leaving `recall_below_floor` an interval stale; and a report runs
-// on every dashboard poll, so the scan must never run from one.
-func TestTheVectorCoverageIsMeasuredOnEveryTickAndReadByTheReport(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	scans := 0
-	fraction := 0.99
-	var fail error
-	r := onDutysClock(&retention{coverage: func(context.Context) (float64, bool, error) {
-		scans++
-		return fraction, true, fail
-	}})
-	if got := r.semanticCoverage(); got != nil {
-		t.Fatalf("a node that has never ticked read a coverage of %v", *got)
-	}
-
-	r.measureCoverage(ctx)
-	fraction = 0.5
-	// The next tick, however little time drift left between them.
-	r.measureCoverage(ctx)
-	if scans != 2 {
-		t.Fatalf("two ticks scanned %d time(s): a tick skipped its measurement", scans)
-	}
-	for range 5 {
-		if got := r.semanticCoverage(); got == nil || *got != 0.5 {
-			t.Fatalf("the report read %v, want the latest tick's 0.5", got)
-		}
-	}
-	if scans != 2 {
-		t.Errorf("reading the report scanned the corpus %d more time(s)", scans-2)
-	}
-
-	// A failed scan leaves nothing: an unreadable corpus is not the
-	// covered one the last tick saw.
-	fail = errors.New("store closed")
-	r.measureCoverage(ctx)
-	if got := r.semanticCoverage(); got != nil {
-		t.Errorf("a failed scan left a coverage of %v standing", *got)
-	}
-}
-
 // censusLogs is a state log running the given domains' logs, with nothing
 // behind them but what the census reads: which domain each is, and its stream.
 func censusLogs(domains ...statelog.Domain) *stateLog {
@@ -568,14 +523,14 @@ func censusLogs(domains ...statelog.Domain) *stateLog {
 //
 // The census scales with the company's seats, and is compared with the rate
 // the log receives from every node, which its sizing is about, not this node's
-// share. The vector log, which no read appends to, is held to nothing.
+// share. The usage log, which no read appends to, is held to nothing.
 //
 // The engine's own reads count too: the object collector pins the tracker's
 // estate on a fixed cadence, which would push a small company past its seats'
 // share.
 func TestALogIsHeldToItsOwnCensus(t *testing.T) {
 	t.Parallel()
-	var trackerLog, vectorLog statelog.Domain = worklet.Domain{}, search.Domain{}
+	var trackerLog, usageLog statelog.Domain = worklet.Domain{}, usage.Domain{}
 	var pagesLog, iamLog statelog.Domain = doclet.Domain{}, iamdomain.Domain{}
 	var chatLog, executorLog statelog.Domain = chatlet.Domain{}, executordomain.Domain{}
 
@@ -686,9 +641,9 @@ func TestALogIsHeldToItsOwnCensus(t *testing.T) {
 			fires:   true, log: "executor", expected: 15_000,
 		},
 		{
-			name: "the vector log, which no read appends to",
-			logs: []statelog.Domain{vectorLog, trackerLog}, seats: 1,
-			applied: map[statelog.Domain]int{vectorLog: 1_000_000},
+			name: "the usage log, which no read appends to",
+			logs: []statelog.Domain{usageLog, trackerLog}, seats: 1,
+			applied: map[statelog.Domain]int{usageLog: 1_000_000},
 			fires:   false, log: "tracker", expected: 125,
 		},
 	} {
@@ -718,8 +673,8 @@ func TestALogIsHeldToItsOwnCensus(t *testing.T) {
 				t.Errorf("the census holds %q to %d a day (counted %v), want %d",
 					tc.log, expected, counted, tc.expected)
 			}
-			if _, counted := census[vectorLog.Name()]; counted {
-				t.Error("the vector log, which no read appends to, is held to a census")
+			if _, counted := census[usageLog.Name()]; counted {
+				t.Error("the usage log, which no read appends to, is held to a census")
 			}
 			// Per log: each log's reads against its own census, and the
 			// alarm names the log.
@@ -803,7 +758,7 @@ func TestTheEnginesOwnReadsAreTheCollectorsPins(t *testing.T) {
 	if got := e.backgroundBarriers(worklet.Domain{}.Name()); got != collect.PinsPerDay {
 		t.Errorf("the collector puts %d a day on the tracker's log, want %d", got, collect.PinsPerDay)
 	}
-	for _, other := range []statelog.Domain{doclet.Domain{}, search.Domain{}} {
+	for _, other := range []statelog.Domain{doclet.Domain{}, usage.Domain{}} {
 		if got := e.backgroundBarriers(other.Name()); got != 0 {
 			t.Errorf("the collector puts %d a day on the %s log, which no declared "+
 				"table names", got, other.Name())

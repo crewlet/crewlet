@@ -149,7 +149,6 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 	}{
 		{"LLMProvider", "harness", strs(Harnesses)},
 		{"HarnessAuth", "mode", strs(HarnessAuthModes)},
-		{"EmbeddingProvider", "type", strs(EmbeddingProviderTypes)},
 		{"SandboxProvider", "default_run_in", strs(Placements)},
 		{"LLMProvider", "run_in", strs(Placements)},
 		{"LLMFleet", "strategy", strs(LLMFleetStrategies)},
@@ -699,7 +698,6 @@ providers:
       model: anthropic/claude-sonnet-5
       run_in: direct
       env: {ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"}
-  embeddings: {type: openai, model: text-embedding-3-small, api_key: "${OPENAI_API_KEY}", dimensions: 1536}
   sandbox:
     local: {image: acme/box, runtime: auto}
     default_run_in: container
@@ -1752,7 +1750,6 @@ func byteBoundCases() []parityCase {
 func byteBounds() map[string][2]int64 {
 	return map[string][2]int64{
 		"tracker_log_max_bytes":       {TrackerLogMaxBytesFloor, TrackerLogMaxBytesCeiling},
-		"tracker_vectors_max_bytes":   {TrackerVectorsMaxBytesFloor, TrackerVectorsMaxBytesCeiling},
 		"pages_log_max_bytes":         {PagesLogMaxBytesFloor, PagesLogMaxBytesCeiling},
 		"iam_log_max_bytes":           {IamLogMaxBytesFloor, IamLogMaxBytesCeiling},
 		"usage_log_max_bytes":         {UsageLogMaxBytesFloor, UsageLogMaxBytesCeiling},

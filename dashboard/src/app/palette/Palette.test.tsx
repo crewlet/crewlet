@@ -126,12 +126,13 @@ const PROJECTS = [
   { key: "OPS", name: "Operations", unit: { name: "Platform" }, task_counts: {}, version: 1 },
 ];
 
+/** What a ranked search answers beside its hits: that it covered everything. */
 const OUTCOME = {
-  mode: "hybrid",
-  served_mode: "hybrid",
-  modes: ["hybrid", "keyword", "semantic"],
-  degraded: "",
-  coverage: { nodes: [], complete: true, buckets_missing: 0 },
+  coverage: {
+    nodes: [{ id: "node-a", answered: true, error: "" }],
+    complete: true,
+    buckets_missing: 0,
+  },
 };
 
 /** What each question answers, per params. Absent answers never come back. */
@@ -651,14 +652,13 @@ describe("the task search has four answers, kept apart", () => {
     expect(asked.filter((a) => a.kind === "work_search")).toEqual([]);
   });
 
-  test("hybrid, eight at most, and a hit names its status in words", async () => {
+  test("eight at most, and a hit names its status in words", async () => {
     const p = mount({
       answers: answering(async () => ({ ...OUTCOME, hits: [HIT], available: true })),
     });
     await p.type("#cluster join");
-    expect(asked.find((a) => a.kind === "work_search")!.params).toMatchObject({
+    expect(asked.find((a) => a.kind === "work_search")!.params).toEqual({
       q: "cluster join",
-      mode: "hybrid",
       limit: 8,
     });
     expect(p.row(/Flaky e2e/).textContent).toContain("To do · unassigned");
@@ -1028,11 +1028,37 @@ describe("the search bound", () => {
     // BYTES, as the engine counts, not characters.
     await p.type("語".repeat(134));
     expect(searches()).toEqual([]);
-    // AT the bound it is a search, of both.
-    await p.type("x".repeat(SEARCH_QUERY_MAX));
-    expect(searches().map((a) => a.kind)).toEqual(["work_search", "knowledge"]);
+    // AT the bound it is a search, of both, and the phrase is all either is asked.
+    const q = "x".repeat(SEARCH_QUERY_MAX);
+    await p.type(q);
+    expect(searches()).toEqual([
+      { kind: "work_search", params: { q, limit: 8 } },
+      { kind: "knowledge", params: { q } },
+    ]);
   });
 });
+
+// THE LEGEND IS THE KEYS AND WHAT THE SCOPE READS, whatever the scope searches:
+// a reader chooses no ranking, so nothing beside the tabs names one.
+test.each(["All", "Tasks", "Pages"])(
+  "the %s scope's legend holds the keys and the scope's note alone",
+  async (scope) => {
+    const p = mount({
+      answers: {
+        work_search: async () => ({ ...OUTCOME, hits: [HIT], available: true }),
+        knowledge: async () => ({ ...OUTCOME, hits: [], available: true }),
+      },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: scope }));
+    await p.type("cluster join");
+    expect(p.tab()).toBe(scope);
+    const legend = document.querySelector(".palette-keys")!.parentElement!;
+    expect([...legend.children].map((child) => child.className)).toEqual([
+      "palette-keys",
+      "palette-scope-note",
+    ]);
+  },
+);
 
 describe("closing", () => {
   test("the chord that opened it closes it, from its own field", async () => {

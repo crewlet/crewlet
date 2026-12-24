@@ -16,9 +16,8 @@ import (
 //
 // There is no version reset, and there must not be one: `if_match` and the
 // applier's guard compare a version against a position in the NEW generation,
-// above every old version by construction. A reset would collapse
-// `tracker_body_revisions`' key column and make every task's vector stale
-// (current while `source_rev` equals the task's version), re-billing embeddings.
+// above every old version by construction, and a reset would collapse
+// `tracker_body_revisions`' key column.
 
 // GenerationRecord is the tracker's [statelog.GenerationEncoder].
 type GenerationRecord struct{}

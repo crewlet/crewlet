@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/textindex"
 )
 
 // The knowledge backend: live CQL search behind the neutral seam.
@@ -91,25 +92,13 @@ func (s *Searcher) CanSearch(seat *org.Role, o *org.Organization) bool {
 // Search implements [knowledge.Searcher].
 //
 // BEST EFFORT: it never reports an error. Every failure path answers no hits
-// and serves no mode, which search_knowledge renders as "the knowledge base
+// and covers nothing, which search_knowledge renders as "the knowledge base
 // could not be searched" — a turn must not die because a wiki was slow, and a
 // seat must not read a site that never answered as one that has nothing
 // written down.
-//
-// KEYWORD ONLY, AND IT SAYS SO. The site ranks by its own CQL text search and
-// the engine embeds nothing here, so `semantic` answers nothing with
-// `unsupported` rather than a keyword ranking passed off as one, and `hybrid`
-// serves the keyword answer and names what it served.
 func (s *Searcher) Search(ctx context.Context, q knowledge.Query) knowledge.Result {
-	mode := q.Mode.Resolved()
-	out := knowledge.Result{Outcome: knowledge.Outcome{
-		Modes:    []knowledge.Mode{knowledge.ModeKeyword},
-		Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}},
-	}}
-	if mode != knowledge.ModeKeyword {
-		out.Degraded = knowledge.DegradedUnsupported
-	}
-	if s == nil || strings.TrimSpace(q.Text) == "" || mode == knowledge.ModeSemantic {
+	out := knowledge.Result{Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}}}
+	if s == nil || strings.TrimSpace(q.Text) == "" {
 		return out
 	}
 	client, self := s.clientFor(q.Seat)
@@ -146,13 +135,15 @@ func (s *Searcher) Search(ctx context.Context, q knowledge.Query) knowledge.Resu
 		return out
 	}
 	out.Hits = s.hits(pages, q)
-	out.ServedMode = knowledge.ModeKeyword
 	out.Coverage.Complete = true
 	return out
 }
 
-// hits filters and renders what came back.
+// hits filters and renders what came back. The site says which pages it found
+// and not by which words, so what a hit shows is read out of its page as the
+// engine's own index reads one.
 func (s *Searcher) hits(pages []Page, q knowledge.Query) []knowledge.Hit {
+	query := textindex.QueryTerms(q.Text)
 	out := make([]knowledge.Hit, 0, q.Hits())
 	for _, page := range pages {
 		if len(out) >= q.Hits() {
@@ -161,11 +152,11 @@ func (s *Searcher) hits(pages []Page, q knowledge.Query) []knowledge.Hit {
 		if s.skillsSpace != "" && strings.EqualFold(page.Space, s.skillsSpace) {
 			continue
 		}
+		shown := textindex.Show(page.Title, Flatten(page.Body), query, knowledge.SnippetLimit)
 		out = append(out, knowledge.Hit{
 			Title: page.Title, URL: s.link(page), Container: page.Space,
 			PageID: page.ID, Ancestors: page.Ancestors, Backend: Backend,
-			Snippet:    knowledge.Snippet(Flatten(page.Body), knowledge.SnippetLimit),
-			Provenance: HitLabel(),
+			Snippet: shown.Snippet, Matched: shown.Matched, Provenance: HitLabel(),
 		})
 	}
 	return out

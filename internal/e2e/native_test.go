@@ -88,8 +88,8 @@ func TestADefaultCompanyHasATrackerAndAWiki(t *testing.T) {
 	if n.engine.PagesStore() == nil || n.engine.Pages() == nil {
 		t.Fatal("a company that declares no knowledge base got no Doclet")
 	}
-	// AND THE SEARCHER IS DOCLET'S, which is what the turn-start
-	// prefetch and every seat's search_knowledge read through.
+	// AND THE SEARCHER IS DOCLET'S, which every seat's search_knowledge
+	// reads through.
 	searcher := n.engine.Knowledge()
 	if searcher == nil {
 		t.Fatal("a default company got no knowledge searcher")
@@ -216,14 +216,10 @@ func TestAPageBecomesSearchable(t *testing.T) {
 	if hits[0].Title != "Rollback runbook" {
 		t.Errorf("the top hit is %q", hits[0].Title)
 	}
-	// AND IT SAYS WHAT IT SERVED. This company configures no embeddings
-	// provider, so the default hybrid search is its keyword half — and
-	// says so, over the whole corpus, rather than calling itself hybrid.
-	if result.ServedMode != knowledge.ModeKeyword ||
-		result.Degraded != knowledge.DegradedNoEmbeddings || !result.Coverage.Complete {
-		t.Errorf("served %q degraded %q complete %v, want a keyword answer over "+
-			"everything that says why it was not hybrid",
-			result.ServedMode, result.Degraded, result.Coverage.Complete)
+	// AND IT SAYS IT COVERED EVERYTHING, which is what lets a seat read an
+	// empty answer as "nothing is written down".
+	if !result.Coverage.Complete {
+		t.Errorf("the answer's coverage is %+v, want the whole corpus", result.Coverage)
 	}
 	// AND THE GATE HAS STOOD DOWN by the time a hit comes back. A searcher
 	// that answers a hit and still calls itself building tells a seat to

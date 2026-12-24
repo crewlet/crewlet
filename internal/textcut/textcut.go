@@ -25,14 +25,10 @@
 // What is left here is the cases where no reader takes the text for the whole
 // of something: a diagnostic or a process's tail past a transport ceiling, a
 // marked preview of what the reader can open (a search snippet, an inbox
-// excerpt, a session's transcript entry), an identifier with a length limit — which keeps a digest of the
-// whole beside the cut, so two that shorten alike still differ — and
-// EMBEDDING INPUT, which no reader sees at all: its bound is the embedding
-// model's, its rule is internal/providers/embeddings (Opening for a caller
-// that embeds an opening, EmbedWhole for one that represents the whole text),
-// and it is unmarked because a marker there would be a token in the vector
-// rather than a note about one. Every cut is one of those, and a cut that is
-// none of them is the bug this package was written to remove.
+// excerpt, a session's transcript entry), and an identifier with a length
+// limit, which keeps a digest of the whole beside the cut, so two that shorten
+// alike still differ. Every cut is one of those, and a cut that is none of them
+// is the bug this package was written to remove.
 //
 // Budgets are BYTES, never runes: every bound here is a size something else
 // enforces. Text a model or a person acts on is never cut at one end here;

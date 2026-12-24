@@ -1054,6 +1054,10 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	if job.AsksHold {
 		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, sessionFence(s.Surface))
 	}
+	s.Memory = nil
+	if job.SavedMemoryDir != "" {
+		s.Memory = e.runMemory(s.RunID, job.LaunchID, job.SavedMemoryDir)
+	}
 	inbox.Bind(ctx, job.LaunchID, sessionFence(s.Surface))
 	jobBrowser, err := e.browserHub(s, job) //nolint:contextcheck // its control reads on the node's own lifetime, past this call
 	if err != nil {
@@ -1136,6 +1140,9 @@ func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait tim
 	}
 	if s.Hold != nil {
 		opening.Hold = mcpbridge.HoldURL(endpoint)
+	}
+	if s.Memory != nil {
+		opening.Memory = mcpbridge.MemoryURL(endpoint)
 	}
 	if len(s.Skills) > 0 {
 		opening.SkillLoads = sandbox.SkillWiring{Server: config.ToolServerName,

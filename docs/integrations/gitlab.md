@@ -462,7 +462,7 @@ The prompt dispatches on the **routing reason**, not the event type, because one
 
 The prompt states only what the engine knows (why the agent is reading this, the item by the reference a person would paste, the product facts and decline gestures above); that a direct ask may not end in silence is the executor's contract, which the [turn engine enforces](../concepts/turn-engine.md#who-is-waiting-and-how-they-get-an-answer).
 
-Review requests, assignments, and failed pipelines are **pointer events**: they name a diff, thread or job log to fetch, so the turn-start prefetch skips its similarity searches and the executor searches once it has context. A comment is not one — its body *is* what was said.
+Review requests, assignments and failed pipelines name a diff, a thread or a job log, which the executor fetches with its own tools. A comment's body *is* what was said.
 
 ---
 

@@ -790,17 +790,35 @@ describe("emphasis", () => {
 });
 
 describe("a search's words, marked", () => {
-  it("marks the words a search matched in prose, and never inside code", () => {
+  // THE ENGINE FINDS A PAGE BY THE NAMES IN ITS CODE as by its words, so a page
+  // found by one shows it. Mutation: draw a code span, or a block, as it stands.
+  it("marks what a search matched, in a code span and a code block as in prose", () => {
     const { container } = render(
       <div>
-        {renderMarkdown("Drain the node, then run `drain-all`.", { highlight: ["drain"] })}
+        {renderMarkdown(
+          "Raise min_age, or set `retention.min_age`:\n\n```yaml\nmin_age: 7d\n```\n\nSee [it](https://example.com/min_age).",
+          { highlight: ["min_age"] },
+        )}
       </div>,
     );
-    // THE PROSE ONLY: the code span keeps its own text unmarked.
-    expect([...container.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["Drain"]);
-    expect(container.querySelector("code mark")).toBeNull();
+    const marked = [...container.querySelectorAll("mark")];
+    expect(marked.map((m) => m.textContent)).toEqual(["min_age", "min_age", "min_age"]);
+    expect(marked.map((m) => m.closest("pre, code")?.tagName ?? "")).toEqual(["", "CODE", "CODE"]);
+    // ITS TEXT IS UNCHANGED, and a link's address is no text a reader sees.
+    expect(container.querySelector("p code")?.textContent).toBe("retention.min_age");
+    expect(container.querySelector("pre")?.textContent).toBe("min_age: 7d");
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("https://example.com/min_age");
     // AND NOTHING IS MARKED WHERE NOTHING WAS SEARCHED.
-    expect(draw("Drain the node.").querySelector("mark")).toBeNull();
+    expect(draw("Drain the node, then run `drain`.").querySelector("mark")).toBeNull();
+  });
+
+  // A PATH IN CODE BREAKS AT ITS SEPARATORS, which only plain text does.
+  // Mutation: hand every code span to `Highlight`.
+  it("leaves the code a search did not match as it was", () => {
+    const { container } = render(
+      <div>{renderMarkdown("Edit `docs/guides/search.md`.", { highlight: ["retention"] })}</div>,
+    );
+    expect(container.querySelectorAll("code wbr")).toHaveLength(2);
   });
 });
 

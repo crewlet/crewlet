@@ -1282,9 +1282,9 @@ func TestARedeliveredRecordIsAppliedOnceAndAcknowledged(t *testing.T) {
 func TestACompactedDomainStepsOverHolesAndSupersedesItsDeferrals(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, compactedDomain{})
-	h.fetch.offer(10, env(10, "vector", "a", "op-10", nil))
-	h.fetch.offer(40, env(40, "vector", "b", "op-40", needsLater)) // deferred
-	h.fetch.offer(90, env(90, "vector", "b", "op-90", needsLater)) // supersedes it
+	h.fetch.offer(10, env(10, "day", "a", "op-10", nil))
+	h.fetch.offer(40, env(40, "day", "b", "op-40", needsLater)) // deferred
+	h.fetch.offer(90, env(90, "day", "b", "op-90", needsLater)) // supersedes it
 	if err := h.run(90); err != nil {
 		t.Fatalf("run: %v", err)
 	}

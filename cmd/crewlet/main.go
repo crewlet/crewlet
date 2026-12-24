@@ -240,8 +240,6 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runChatlet(environ, rest, stdout, stderr)
 	case "llm":
 		return runLLM(environ, rest, os.Stdin, stdout, stderr)
-	case "search":
-		return runSearch(rest, stdout, stderr)
 	case "assistant":
 		return runAssistant(environ, rest, stdout, stderr)
 	case "mcp-relay":
@@ -321,8 +319,6 @@ Usage:
                               sessions and tokens
   crewlet llm <cmd>           Log in, verify and export the harnesses every model
                               runs through
-  crewlet search eval         Measure the semantic search against the exact scan,
-                              on the vectors a store file actually holds
   crewlet assistant eval      Run evaluation cases through Ask Crewlet,
                               on their own scripts or against a candidate model
   crewlet mcp-relay SOCKET    Not for people: the MCP server a seat's harness

@@ -248,7 +248,7 @@ func joinBroker(t *testing.T) *server.Server {
 // and a node whose donor cannot take one waits in silence.
 func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 	t.Parallel()
-	const domain, other, vectors, untouched = "tracker", "knowledge_base", "vectors", "chat"
+	const domain, other, days, untouched = "tracker", "knowledge_base", "usage", "chat"
 	live := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	holds := func(generations map[string]uint32) coord.NodePositions {
 		row := coord.NodePositions{NodeID: "holder", Domains: map[string]coord.DomainPosition{}}
@@ -257,7 +257,7 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		}
 		return row
 	}
-	needed := map[string]uint32{domain: 2, other: 1, vectors: 3, untouched: 0}
+	needed := map[string]uint32{domain: 2, other: 1, days: 3, untouched: 0}
 	holder := func(skip statelog.SkipReason) coord.NodePositions {
 		row := holds(needed)
 		row.SnapshotSkip = string(skip)
@@ -266,7 +266,7 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 	passed := coord.NodePositions{NodeID: "passed-too",
 		Domains: map[string]coord.DomainPosition{
 			domain: {Generation: 1, StreamCreatedAt: live}, other: {Generation: 1, StreamCreatedAt: live},
-			vectors: {Generation: 3, StreamCreatedAt: live}, untouched: {StreamCreatedAt: live}}}
+			days: {Generation: 3, StreamCreatedAt: live}, untouched: {StreamCreatedAt: live}}}
 	unready := func(nodes ...string) *statelog.NoOffer { return &statelog.NoOffer{Unready: nodes} }
 	on := func(stream time.Time) coord.NodePositions {
 		row := holder("")
@@ -287,12 +287,12 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		// each other's for good, and so does a node whose own copy of a log every
 		// node re-anchors for itself is at another generation.
 		"a holder behind on another log": {unready("holder"),
-			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 0, vectors: 3, untouched: 0})}, statelog.StopNoDonor},
-		"a holder at another generation of the vectors": {unready("holder"),
-			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, vectors: 4, untouched: 0})}, statelog.StopNoDonor},
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 0, days: 3, untouched: 0})}, statelog.StopNoDonor},
+		"a holder at another generation of the usage days": {unready("holder"),
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, days: 4, untouched: 0})}, statelog.StopNoDonor},
 		// ONE NOBODY EVER RE-ANCHORED, whose missing entry reads as generation 0 too.
 		"a holder that does not run one of the logs": {unready("holder"),
-			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, vectors: 3})}, statelog.StopNoDonor},
+			[]coord.NodePositions{holds(map[string]uint32{domain: 2, other: 1, days: 3})}, statelog.StopNoDonor},
 		// THE NUMBER ASKED FOR, of the stream the log had before it was built again.
 		"a holder on a stream that was deleted": {unready("holder"),
 			[]coord.NodePositions{on(live.Add(-time.Hour))}, statelog.StopNoDonor},

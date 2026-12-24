@@ -91,7 +91,7 @@ func TestATrimHeldByAnUnreadAgeRaisesItsAlarm(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			held := heldDomain("vectors", in, tc.since)
+			held := heldDomain("usage", in, tc.since)
 			held.OldestAge = tc.oldest
 			rep := statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true,
 				ReplayWindow: replayWindow, Domains: []statelog.DomainInputs{held}})
@@ -119,7 +119,7 @@ func TestATrimHeldByAnUnreadAgeRaisesItsAlarm(t *testing.T) {
 func TestAHoldTheMissingBackupExplainsIsListedUnderTheBackupAlarm(t *testing.T) {
 	t.Parallel()
 	since := heldPastWindowBy(46 * time.Hour)
-	logs := []string{"tracker", "vectors", "pages", "usage"}
+	logs := []string{"tracker", "chat", "pages", "usage"}
 	var domains []statelog.DomainInputs
 	for _, name := range logs {
 		domains = append(domains, heldDomain(name, noBackup(), since))
@@ -239,7 +239,7 @@ func TestAMeasurementTakenAlikeOnSeveralLogsIsCarriedOnce(t *testing.T) {
 		BackupMaxAge:     24 * time.Hour,
 		Domains: []statelog.DomainInputs{
 			heldDomain("tracker", noBackup(), young),
-			heldDomain("vectors", noBackup(), heldPastWindowBy(2*time.Hour)),
+			heldDomain("chat", noBackup(), heldPastWindowBy(2*time.Hour)),
 			heldDomain("pages", noBackup(), young),
 			stale,
 			heldDomain("usage", noBackup(), young),
@@ -259,8 +259,8 @@ func TestAMeasurementTakenAlikeOnSeveralLogsIsCarriedOnce(t *testing.T) {
 		t.Errorf("the first entry is %+v, want the missing backup once, naming tracker, "+
 			"pages and usage in the report's order", entries[0])
 	}
-	if logOf(entries[1]) != "vectors" || entries[1].Term != statelog.TermBackupFloor {
-		t.Errorf("the second entry is %+v, want the held vectors log alone, with its term",
+	if logOf(entries[1]) != "chat" || entries[1].Term != statelog.TermBackupFloor {
+		t.Errorf("the second entry is %+v, want the held chat log alone, with its term",
 			entries[1])
 	}
 	if logOf(entries[2]) != "iam" || !strings.Contains(entries[2].Detail, "30h old") {

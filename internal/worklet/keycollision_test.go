@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/inbox"
-	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -117,20 +115,9 @@ func TestAKeyTwoTasksHoldIsFlaggedOnTheOnesThatDidNotClaimIt(t *testing.T) {
 // asked, so a case about what a HIT carries does not depend on the index.
 type fixedRanking []worklet.RankedDoc
 
-// Candidates ranks the documents it holds in the order it holds them, as a
-// keyword ranking keyed the way an index keys an item.
+// Candidates ranks the documents it holds in the order it holds them.
 func (f fixedRanking) Candidates(context.Context, worklet.SearchQuery) (worklet.RankedCandidates, error) {
-	out := worklet.RankedCandidates{
-		Docs:    make(map[string]worklet.RankedDoc, len(f)),
-		Outcome: knowledge.Outcome{ServedMode: knowledge.ModeKeyword},
-	}
-	for i, doc := range f {
-		key := "task:" + doc.ID
-		out.Candidates.Lexical = append(out.Candidates.Lexical,
-			search.Scored{Key: key, Score: float64(len(f) - i)})
-		out.Docs[key] = doc
-	}
-	return out, nil
+	return worklet.RankedCandidates{Docs: f}, nil
 }
 
 func (fixedRanking) Building(context.Context) bool { return false }

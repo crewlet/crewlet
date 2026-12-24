@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
-	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -354,27 +353,18 @@ func identityLogs(t *testing.T, s *stateLog) []*runningLog {
 	return out
 }
 
-// THE LOGS THAT CARRY NO EVICTIONS LET A NODE GO ONCE EVERY LOG THAT DOES HAS, past the
+// A LOG THAT CARRIES NO EVICTIONS LETS A NODE GO ONCE EVERY LOG THAT DOES HAS, past the
 // fence window. The node's last position names a deleted stream, which is no place on the
-// log, so nothing the fleet does moves it: counted for good, it would hold both trims
-// until their logs were full. Evicted on one log alone it may come back with usage only it
-// holds, so it stays counted, by the trim, the snapshot loop and the report alike.
-func TestTheLogsWithoutEvictionsLetGoOfANodeEvictedOnEveryOther(t *testing.T) {
+// log, so nothing the fleet does moves it: counted for good, it would hold the trim until
+// the log was full. Evicted on one log alone it may come back with usage only it holds, so
+// it stays counted, by the trim, the snapshot loop and the report alike.
+func TestALogWithoutEvictionsLetsGoOfANodeEvictedOnEveryOther(t *testing.T) {
 	t.Parallel()
-	e, _ := aRunningNodeOf(t, embeddingDutyCompany)
+	e, _ := aRunningNode(t)
 	e.stopRetention()
-	e.stopEmbedding()
 	s := e.core.Load().log
 	const away = "node-away"
-	// A RECORD ON EACH OF THE TWO, so that nothing but the node holds their trims.
-	var embedder embeddings.Embedder = embeddings.NewFake(64)
-	e.embeddings.Store(&embedder)
-	seedTasks(t, e, 1)
-	duty := e.newEmbedDuty(s)
-	duty.claim = nil
-	if report := duty.tick(t.Context()); report.published == 0 {
-		t.Fatalf("no vector was published: %+v", report)
-	}
+	// A RECORD ON IT, so that nothing but the node holds its trim.
 	publishTurns(t, s.Domain(usage.Domain{}.Name()), s.nodeID, time.Now().UTC().Format(time.DateOnly), 1)
 	for _, running := range s.running() {
 		if !running.domain.ClaimsIdentity() {
@@ -398,8 +388,8 @@ func TestTheLogsWithoutEvictionsLetGoOfANodeEvictedOnEveryOther(t *testing.T) {
 		gone.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
 			StreamCreatedAt: time.Now().UTC().Add(-48 * time.Hour)}
 	}
-	if len(none) != 2 {
-		t.Fatalf("the premise: %d logs carry no evictions, want the vectors' and the usage days'", len(none))
+	if len(none) != 1 {
+		t.Fatalf("the premise: %d logs carry no evictions, want the usage days' alone", len(none))
 	}
 	if err := e.backends.Fleet.PutPositions(t.Context(), gone); err != nil {
 		t.Fatalf("publish %s's row: %v", away, err)

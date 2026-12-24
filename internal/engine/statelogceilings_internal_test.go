@@ -27,7 +27,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -427,18 +426,18 @@ func TestTheCeilingsFitThePool(t *testing.T) {
 		},
 		// A measured boot: a tracker log created at an explicit 16 GiB
 		// and later unset, with 398676992 bytes left on the broker. The
-		// missing logs get their floors, and the vector changelog is
-		// reported short of its fit.
+		// missing logs get their floors, and the code log is reported
+		// short of its fit.
 		"a log holding twice the share leaves the missing ones their floors": {
 			asked: map[string]domainCeiling{
-				"tracker": derived(4 * gib), "vectors": derived(4 * gib), "pages": derived(gib),
+				"tracker": derived(4 * gib), "code": derived(4 * gib), "pages": derived(gib),
 			},
 			held: map[string]int64{"tracker": 16 * gib},
 			pool: (398676992 + 16*gib) / 2,
 			want: map[string]int64{
-				"tracker": 3857765632, "vectors": gib, "pages": gib,
+				"tracker": 3857765632, "code": gib, "pages": gib,
 			},
-			short: map[string]int64{"vectors": 3857765632},
+			short: map[string]int64{"code": 3857765632},
 		},
 		// An explicit ceiling is what the operator wrote for a stream this
 		// boot creates, and nothing about a stream that exists: 10 GiB is
@@ -460,17 +459,17 @@ func TestTheCeilingsFitThePool(t *testing.T) {
 			want:  map[string]int64{"a": 4 * gib, "b": 4 * gib},
 		},
 		// A first boot that stopped after creating the tracker's stream at
-		// its fit: the vector changelog's share of the 8947848534 the
+		// its fit: the code log's share of the 8947848534 the
 		// tracker leaves floors to one byte over its empty-broker fit of
 		// 7158278826, so it must be created at the fit.
 		"a boot that stopped between two creates sizes the rest at their fit": {
 			asked: map[string]domainCeiling{
-				"tracker": derived(16 * gib), "vectors": derived(16 * gib), "pages": derived(4 * gib),
+				"tracker": derived(16 * gib), "code": derived(16 * gib), "pages": derived(4 * gib),
 			},
 			held: map[string]int64{"tracker": 7158278826},
 			pool: 16106127360,
 			want: map[string]int64{
-				"tracker": 7158278826, "vectors": 7158278826, "pages": 1789569706,
+				"tracker": 7158278826, "code": 7158278826, "pages": 1789569706,
 			},
 		},
 		// A restart: nothing is missing, so what the logs hold changes no
@@ -562,63 +561,8 @@ func (h sizingHost) DomainStreamCeiling(_ context.Context, stream string) (int64
 	return holds, exists, nil
 }
 
-// THE VECTOR CHANGELOG A FIRST BOOT CREATES HOLDS A MODEL CHANGE WITHOUT
-// ALARMING, from the smallest volume the shared budget gives it that room on.
-//
-// A model change republishes every source, so the peak is the whole corpus
-// (vectorYearFivePeak) whatever the mutation log is set to, and it must leave
-// [statelog.HeadroomAlarmFraction] of the ceiling free. The volumes are the
-// smallest measured to clear the alarm with every log registered at
-// [StreamBudgetShare]: 76 GiB under a broker that states its limit, 100 GiB on
-// the default document's boot, whose nats bucket reserves a quarter first
-// ([derivedObjectsReservation]). Both need the chat log's quarter-share cap
-// ([config.DerivedChatLogDivisor]): set the divisor to 3, or drop the cap,
-// and the derived case fails at both.
-func TestTheVectorChangelogIsCreatedToHoldAModelChange(t *testing.T) {
-	t.Parallel()
-	for _, boot := range []struct {
-		name   string
-		free   int64
-		bucket bool
-	}{
-		{"a broker that states its limit and holds no bucket", 76 * gib, false},
-		{"the default document, its bucket reserved first", 100 * gib, true},
-	} {
-		limit := boot.free / 4 * 3
-		var bucket int64
-		if boot.bucket {
-			bucket = derivedObjectsReservation(limit, 0)
-		}
-		host := sizingHost{budget: jetstream.StorageBudget{Limit: limit,
-			Committed: bucket, Source: jetstream.BudgetServerStore}}
-		for name, stream := range map[string]config.Stream{
-			"every ceiling derived":                  {},
-			"a 4 GiB mutation log an operator wrote": {TrackerLogMaxBytes: 4 * gib},
-		} {
-			name := boot.name + ", " + name
-			sized, err := sizeCeilings(t.Context(), host, stream, boot.free,
-				"/var/lib/crewlet/stream")
-			if err != nil {
-				t.Fatalf("%s: sizeCeilings: %v", name, err)
-			}
-			got := sized[search.Domain{}.Name()].Bytes
-			if got < vectorYearFivePeak {
-				t.Errorf("%s: the vector changelog is created at %d bytes on %d free, "+
-					"under the reference company's fifth-year model change (%d)",
-					name, got, boot.free, vectorYearFivePeak)
-			}
-			if left := 1 - float64(vectorYearFivePeak)/float64(got); left < statelog.HeadroomAlarmFraction {
-				t.Errorf("%s: the vector changelog is created at %d bytes on %d free, so "+
-					"the fifth-year model change leaves %.1f %% of it free and raises "+
-					"log_headroom, which fires under %.0f %%", name, got, boot.free,
-					100*left, 100*statelog.HeadroomAlarmFraction)
-			}
-		}
-	}
-}
-
 // THE LOGS' SHARE LEAVES THE ESTATE AT LEAST WHAT THE BUCKET RESERVES, the
-// other bound on [StreamBudgetShare]. The mailboxes, coordination buckets and
+// bound on [StreamBudgetShare]. The mailboxes, coordination buckets and
 // a joining node's snapshot reserve nothing and grow in what the logs and the
 // `nats` object bucket leave, so that remainder may not be smaller than the
 // bucket: sized as the boot sizes them ([logsGrantable]), on every broker
@@ -651,7 +595,7 @@ func TestALogCreatedBesideOnesThatExistFitsTheShare(t *testing.T) {
 	// neither mistake shows), so counting it at its ask, or adding what it
 	// holds to the free-space figure, hands the others more than the share
 	// leaves. What it leaves must still hold every other log at its
-	// floor (7.625 GiB), or no sizing could keep to the share: the case
+	// floor (6.8125 GiB), or no sizing could keep to the share: the case
 	// measures the counting, not the floors. Hence 60 GiB for the rows that
 	// read no limit: its stand-in ([unstatedLimit]) grants 45 and leaves
 	// 12.125, where 44 GiB's would leave 4.6.
@@ -810,17 +754,15 @@ func TestAnUnstatedServerHoldsTheBucketAndEveryLog(t *testing.T) {
 //
 // A kill, timeout or refused create between two creates leaves some streams
 // existing, and the restart sizes the missing ones from what the existing ones
-// leave of the share; on this budget the vector changelog's part floors to
-// one byte past its fit. So three sizings run as the broker sees them: the
-// first boot, a restart after only the tracker's create, and a restart with
-// every stream, each of which must be reported at exactly what it holds.
+// leave of the share; on this budget the parts of four of them round down to one
+// byte past their fit. So three sizings run as the broker sees them: the first
+// boot, a restart after only the tracker's create, and a restart with every
+// stream, each of which must be reported at exactly what it holds.
 func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 	t.Parallel()
-	// 64 GiB free under a 30 GiB limit: the tracker and the vector
-	// changelog each ask for 16 GiB.
-	const free = 64 * gib
+	const free, limit = 64 * gib, 48 * gib
 	host := sizingHost{budget: jetstream.StorageBudget{
-		Limit: 30 * gib, Source: jetstream.BudgetServerStore,
+		Limit: limit, Source: jetstream.BudgetServerStore,
 	}}
 	boot := func() map[string]domainCeiling {
 		t.Helper()
@@ -843,8 +785,31 @@ func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 
 	first := boot()
 	host.held = map[string]int64{}
-	trackerName := worklet.Domain{}.Name()
 	create(trackerName, first[trackerName].Bytes)
+
+	// THE PREMISE: divided among the others alone, what the tracker leaves is
+	// past some log's fit, or nothing here asks for the cap.
+	others := map[string]domainCeiling{}
+	for _, domain := range registeredDomains() {
+		ask, err := tierACeiling(config.Stream{}, domain, free)
+		if err != nil {
+			t.Fatalf("tierACeiling(%s): %v", domain.Name(), err)
+		}
+		if domain.Name() != trackerName {
+			others[domain.Name()] = ask
+		}
+	}
+	share := int64(float64(limit)*StreamBudgetShare) - first[trackerName].Bytes
+	past := 0
+	for name, ceiling := range divide(others, share) {
+		if ceiling.Bytes > first[name].Bytes {
+			past++
+		}
+	}
+	if past == 0 {
+		t.Fatalf("under a %d-byte limit no log's part of what the tracker leaves passes its fit: "+
+			"choose a limit where one does", limit)
+	}
 
 	restart := boot()
 	for _, domain := range registeredDomains() {
@@ -920,13 +885,13 @@ func sizeAndProvision(t *testing.T, q *jetstream.Queue, stream config.Stream, fr
 // budget, the fixed defaults beside the ones scaled to their floors.
 //
 // THE HOST IS THE SMALLEST THE LOGS' FLOORS FIT, the figure the deployment
-// guide states: 11.75 GiB, whose broker grants three quarters of it. A log
+// guide states: 10.42 GiB, whose broker grants three quarters of it. A log
 // added later moves this figure, and the guide's, with it.
 func TestTheStateLogsFitTheBrokerTheyBootOn(t *testing.T) {
 	t.Parallel()
-	// 11.75 GiB, in hundredths so the arithmetic stays in integers: the
+	// 10.42 GiB, in hundredths so the arithmetic stays in integers: the
 	// first hundredth of a gibibyte whose three quarters hold the logs.
-	free := 1175 * gib / 100
+	free := 1042 * gib / 100
 	brokerCap := free / 4 * 3
 	q := brokerWithHeadroom(t, brokerCap)
 	if err := sizeAndProvision(t, q, config.Stream{}, free); err != nil {
@@ -974,11 +939,10 @@ func TestARestartSizesTheLogsAsTheFirstBootDid(t *testing.T) {
 //
 // WHAT TO CHANGE is only what this node can reach: `crewlet retention
 // set-capacity` needs a node whose state logs are up, so it is never offered.
-// WHERE THE CEILING CAME FROM is one of three facts: derived, set, or the
-// log's own fixed default (the identity log's, below the gibibyte scaling
-// stops at), which is offered the smaller ceiling its field accepts. The
-// identity log is provisioned last, so on a tight broker it is the likeliest
-// refusal.
+// WHERE THE CEILING CAME FROM is one of four facts: derived, set, the log's own
+// default scaled (the chat log's), or its own fixed default (the identity log's,
+// below the gibibyte scaling stops at), which is offered the smaller ceiling its
+// field accepts.
 func TestARefusedReservationNamesWhatItNeededAndHad(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -989,11 +953,11 @@ func TestARefusedReservationNamesWhatItNeededAndHad(t *testing.T) {
 		says     []string
 		never    []string
 	}{
-		// Three derived ceilings at their floors do not fit: the pages
+		// Two derived ceilings at their floors do not fit: the pages
 		// log's gibibyte is refused with half a gibibyte left. A ceiling
 		// at its floor goes no lower, so room is the only remedy.
 		"a derived ceiling at its floor": {
-			headroom: 5 * gib / 2,
+			headroom: 3 * gib / 2,
 			log:      "CREWLET_PAGES_LOG",
 			needed:   gib,
 			says: []string{
@@ -1012,7 +976,7 @@ func TestARefusedReservationNamesWhatItNeededAndHad(t *testing.T) {
 		// An explicit ceiling is never scaled, so the operator is told
 		// what would have fitted, and that a smaller one is theirs to set.
 		"an explicit ceiling": {
-			headroom: 7 * gib / 2,
+			headroom: 5 * gib / 2,
 			stream:   config.Stream{PagesLogMaxBytes: 2 * gib},
 			log:      "CREWLET_PAGES_LOG",
 			needed:   2 * gib,
@@ -1027,7 +991,7 @@ func TestARefusedReservationNamesWhatItNeededAndHad(t *testing.T) {
 		// at their floors reserved. Its field takes 64 MiB, so a smaller
 		// ceiling is offered, and nothing about a derivation is said.
 		"the identity log's fixed default": {
-			headroom: 3*gib + gib/4,
+			headroom: 2*gib + gib/4,
 			log:      "CREWLET_IAM_LOG",
 			needed:   config.DefaultIamLogMaxBytes,
 			says: []string{
@@ -1037,6 +1001,20 @@ func TestARefusedReservationNamesWhatItNeededAndHad(t *testing.T) {
 					"to a smaller ceiling, no lower than its 67108864-byte floor;",
 			},
 			never: []string{"derived", "scaled", "1073741824"},
+		},
+		// THE CHAT LOG'S DEFAULT IS SCALED, though no volume decides it: at
+		// its floor it goes no lower, so room is the only remedy.
+		"the chat log's scaled default": {
+			headroom: 6 * gib,
+			log:      "CREWLET_CHAT_LOG",
+			needed:   gib,
+			says: []string{
+				"stream.chat_log_max_bytes is unset",
+				"the log's own default scaled into the state logs' share",
+				"no lower than 1073741824 bytes",
+				"Give the broker more room;",
+			},
+			never: []string{"to a smaller ceiling", "fixed default", "free space and"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1200,8 +1178,8 @@ func TestTheRoomClauseNeverSpellsAnUnknownAsANumber(t *testing.T) {
 // A NODE THAT CANNOT MEASURE ITS VOLUME NAMES THE FIELDS THAT VOLUME DECIDES,
 // and only those: the warning is the operator's one chance to set the ceilings
 // a missing measurement shrinks, so it names exactly the unset ones that
-// follow free space, never the identity or usage log's flat asks or a field
-// the operator already set.
+// follow free space, never the identity, usage or chat log's flat asks or a
+// field the operator already set.
 func TestAnUnmeasuredVolumeNamesTheCeilingsItDecides(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -1210,20 +1188,18 @@ func TestAnUnmeasuredVolumeNamesTheCeilingsItDecides(t *testing.T) {
 		want   []string
 	}{
 		{"nothing set", config.Stream{}, []string{"stream.tracker_log_max_bytes",
-			"stream.tracker_vectors_max_bytes", "stream.pages_log_max_bytes",
+			"stream.pages_log_max_bytes",
 			"stream.artifacts_log_max_bytes", "stream.artifact_data_log_max_bytes",
-			"stream.chat_log_max_bytes", "stream.code_log_max_bytes"}},
+			"stream.code_log_max_bytes"}},
+		{"one of them set", config.Stream{CodeLogMaxBytes: 2 << 30}, []string{
+			"stream.tracker_log_max_bytes", "stream.pages_log_max_bytes",
+			"stream.artifacts_log_max_bytes", "stream.artifact_data_log_max_bytes"}},
 		// The knowledge base's, artifacts, datastore and code logs follow
 		// the mutation log's ceiling ([config.Stream.PagesMaxBytes],
 		// [config.Stream.ArtifactsMaxBytes], [config.Stream.CodeMaxBytes],
 		// [config.Stream.ArtifactDataMaxBytes]), so once it is set the
-		// volume no longer decides them. The CHAT LOG's cap is a share of
-		// the volume whatever the mutation log is ([chatMaxBytes]).
-		{"the mutation log set", config.Stream{TrackerLogMaxBytes: 8 << 30},
-			[]string{"stream.tracker_vectors_max_bytes", "stream.chat_log_max_bytes"}},
-		{"every volume-derived log set", config.Stream{TrackerLogMaxBytes: 8 << 30,
-			TrackerVectorsMaxBytes: 8 << 30, PagesLogMaxBytes: 2 << 30,
-			ChatLogMaxBytes: 2 << 30}, nil},
+		// volume no longer decides them.
+		{"the mutation log set", config.Stream{TrackerLogMaxBytes: 8 << 30}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -1238,7 +1214,7 @@ func TestAnUnmeasuredVolumeNamesTheCeilingsItDecides(t *testing.T) {
 				}
 			}
 			for _, flat := range []string{"stream.iam_log_max_bytes",
-				"stream.usage_log_max_bytes"} {
+				"stream.usage_log_max_bytes", "stream.chat_log_max_bytes"} {
 				if strings.Contains(detail, flat) {
 					t.Errorf("the warning names %s, whose ceiling no volume "+
 						"decides: %s", flat, detail)
@@ -1309,40 +1285,35 @@ func TestALogNobodySizedIsRefusedBeforeItsStreamIsCreated(t *testing.T) {
 	}
 }
 
-// AN UNSET CHAT CEILING IS THE DOMAIN'S BUDGET, CAPPED BY THE VOLUME AND
-// NEVER BELOW ITS FIELD'S FLOOR.
-//
-// The chat log asks for its domain's excursion budget
-// ([chatlet.ChatLogMaxBytes]), on a small volume no more than a quarter of the
-// mutation log's derived share, which keeps the vector changelog's room for a
-// model change clear of the headroom alarm ([config.DerivedChatLogDivisor]),
-// and never less than `stream.chat_log_max_bytes` accepts. A value an operator
-// wrote is theirs. Mutation: drop the cap, the divisor or the budget, or let
-// the derivation follow the mutation log's field, and a row names the volume
+// AN UNSET CHAT CEILING IS THE DOMAIN'S BUDGET, on every volume and beside
+// any mutation log: the excursion a blocked trim may spend, which only the fit
+// scales. A value an operator wrote is theirs. Mutation: cap the ask by the
+// volume, or let it follow the mutation log's field, and a row names the volume
 // it went wrong on.
-func TestAnUnsetChatCeilingIsTheDomainsBudgetCappedByTheVolume(t *testing.T) {
+func TestAnUnsetChatCeilingIsTheDomainsBudget(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name    string
-		stream  config.Stream
-		free    int64
-		want    int64
-		derived bool
+		name     string
+		stream   config.Stream
+		free     int64
+		want     int64
+		explicit bool
 	}{
-		{"an empty volume", config.Stream{}, 0, config.ChatLogMaxBytesFloor, true},
-		{"a 64 GiB volume", config.Stream{}, 64 * gib, 4 * gib, true},
-		{"the volume the whole budget is asked from", config.Stream{}, 128 * gib,
-			int64(chatlet.ChatLogMaxBytes), true},
-		{"a terabyte", config.Stream{}, 1 << 40, int64(chatlet.ChatLogMaxBytes), true},
+		{"an unmeasured volume", config.Stream{}, 0, chatlet.ChatLogMaxBytes, false},
+		{"a small volume", config.Stream{}, 16 * gib, chatlet.ChatLogMaxBytes, false},
+		{"a terabyte", config.Stream{}, 1 << 40, chatlet.ChatLogMaxBytes, false},
 		{"beside a mutation log an operator sized", config.Stream{TrackerLogMaxBytes: 512 * gib},
-			64 * gib, 4 * gib, true},
+			64 * gib, chatlet.ChatLogMaxBytes, false},
 		{"a ceiling an operator wrote", config.Stream{ChatLogMaxBytes: 2 * gib}, 1 << 40,
-			2 * gib, false},
+			2 * gib, true},
 	} {
-		got, derived := chatMaxBytes(c.stream, c.free)
-		if got != c.want || derived != c.derived {
-			t.Errorf("%s: the chat log asks for %d (derived %v), want %d (derived %v)",
-				c.name, got, derived, c.want, c.derived)
+		got, err := tierACeiling(c.stream, chatlet.Domain{}, c.free)
+		if err != nil {
+			t.Fatalf("%s: tierACeiling: %v", c.name, err)
+		}
+		if got.Bytes != c.want || got.Explicit != c.explicit {
+			t.Errorf("%s: the chat log asks for %d (explicit %v), want %d (explicit %v)",
+				c.name, got.Bytes, got.Explicit, c.want, c.explicit)
 		}
 	}
 }

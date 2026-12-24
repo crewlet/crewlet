@@ -63,8 +63,7 @@ func TestAnOversizedRecordIsRefusedOnceAsTooLarge(t *testing.T) {
 }
 
 // unreservedDomain is the probe log claiming no identity, which is what keeps
-// no gate reserve — the vector changelog's shape, down to declaring the
-// largest record the transport carries.
+// no gate reserve, declaring the largest record the transport carries.
 type unreservedDomain struct{ probeDomain }
 
 func (unreservedDomain) ClaimsIdentity() bool { return false }

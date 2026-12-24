@@ -8,43 +8,25 @@ func serviceInstruments() []Instrument {
 		// ---- search ---------------------------------------------------
 		{
 			Name: TrackerSearchScanDuration, Kind: KindHistogram, Unit: UnitMilliseconds,
-			Attributes: []string{"rung"},
+			Attributes: nil,
 			Shows: "One search's scan, recorded by the node that coordinated " +
-				"it, split by the ranking it actually served (`rung`: hybrid, " +
-				"keyword, semantic, or none), each held to a second at p95 " +
-				"(`search_slow`). A keyword scan is a fraction of a fused " +
-				"one's cost, so reading rungs as one series hides a slow " +
-				"meaning half.",
+				"it and held to a second at p95 (`search_slow`).",
 		},
 		{
 			Name: TrackerSearchConcurrency, Kind: KindGauge, Unit: UnitCount,
 			Attributes: nil,
-			Shows: "Searches in flight, which is the row of the " +
-				"supported-corpus table this node is actually on: inside the " +
-				"one-second budget, about 345 000 sources with one running " +
-				"and about 136 000 with eight through the full scan, and " +
-				"about 545 000 and 183 000 through an index probing half " +
-				"its lists.",
+			Shows: "Searches this node is coordinating at once. Each one's " +
+				"scan competes for the same cores and disk, so read it beside " +
+				"the scan's duration.",
 		},
 		{
 			Name: TrackerSearchAnswers, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"coverage", "semantic"},
+			Attributes: []string{"coverage"},
 			Shows: "What each answer actually covered: whether every bucket " +
-				"of the corpus was scanned, and whether the semantic half " +
-				"ran (`full`), was asked for and lost (`skipped`), or was " +
-				"never asked for (`off` — a keyword search, or a company " +
-				"with no embeddings). Both alarms below it are a FRACTION " +
-				"of this counter, and a short answer is indistinguishable " +
-				"from a short corpus without it.",
-		},
-		{
-			Name: TrackerVectorCoverage, Kind: KindGauge, Unit: UnitCount,
-			Attributes: nil,
-			Shows: "The fraction of sources carrying a current vector. It is " +
-				"how a stalled embedding backlog is reported, since it never " +
-				"drops a seat. Absent where the company configures no " +
-				"embeddings and while the corpus cannot be measured — an " +
-				"unreadable corpus is neither covered nor uncovered.",
+				"of the corpus was scanned (`complete`) or some were not " +
+				"(`scoped`). `search_scoped` is a FRACTION of this counter, " +
+				"and a short answer is indistinguishable from a short corpus " +
+				"without it.",
 		},
 
 		// ---- the change feed ------------------------------------------
@@ -210,17 +192,19 @@ func serviceInstruments() []Instrument {
 				"the run read a message of), `wrote` (a " +
 				"record the run created or wrote) or `commit` (a check that " +
 				"failed on a commit the run's box made); `lead` for a message a lead of " +
-				"the seat put to it about none of its runs' work; what kept either " +
+				"the seat put to it about none of its runs' work; `intake_same_work` " +
+				"for one of a conversation the seat gave the run, which a seat set to " +
+				"`sandbox.concurrency: auto` may do with new work; what kept any " +
 				"from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
 				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +
 				"for a wake waiting on a run other than " +
-				"by its conversation; for a seat set to `sandbox.concurrency: " +
-				"auto`, its decision on new work, `intake_now`, " +
+				"by its conversation; for such a seat's other decisions " +
+				"on new work, `intake_now`, " +
 				"`intake_finish_first` or `intake_save_usage`, `intake_failed` for " +
 				"one it could not make, whose work starts, `intake_due` for work " +
-				"started because every run it waited on has stopped, or that " +
-				"came back once let start, and " +
+				"started unasked because every run it waited on has stopped, or " +
+				"because it came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
 				"decisions beside the same runs; `room` for a wake waiting for " +
 				"room on the node and `quota` for one waiting for room in the " +

@@ -130,18 +130,17 @@ func TestAnUnscopedSearchOnTheOrgCredentialIsRefused(t *testing.T) {
 	}
 }
 
-// CONFLUENCE RANKS BY KEYWORD AND NOTHING ELSE, AND SAYS SO.
-//
-// The site's CQL search is the whole of this backend's ranking — the engine
-// embeds nothing here — so `modes` offers keyword alone, a hybrid search is
-// served as keyword and says it was, and a semantic one answers nothing
-// without asking the site at all: a keyword answer presented as one ranked by
-// meaning is the ranking guaranteed not to find what was asked for.
-func TestConfluenceIsKeywordOnlyAndSaysSo(t *testing.T) {
+// A SITE THAT ANSWERS COVERED EVERYTHING: the site searches the whole of itself
+// or nothing, so an answer is complete, an empty one included. Called partial,
+// every search of a company on Confluence tells its seat that something may be
+// missing.
+func TestASiteThatAnswersCoveredEverything(t *testing.T) {
 	t.Parallel()
-	var asked atomic.Int64
+	var empty atomic.Bool
 	inst := newInstance(t, func(string) (int, string) {
-		asked.Add(1)
+		if empty.Load() {
+			return 200, `{"results":[]}`
+		}
 		return 200, `{"results":[{"id":"1","title":"Deploy runbook",
 			"space":{"key":"ENG"},"body":{"storage":{"value":"<p>Run it.</p>"}}}]}`
 	})
@@ -154,52 +153,26 @@ func TestConfluenceIsKeywordOnlyAndSaysSo(t *testing.T) {
 	})
 	o := &org.Organization{Name: "nimbus"}
 	o.Normalize()
-	query := func(mode knowledge.Mode) knowledge.Result {
-		return searcher.Search(context.Background(), knowledge.Query{
-			Text: "how do we deploy", Org: o, Seat: seat, Mode: mode,
+	for _, want := range []int{1, 0} {
+		empty.Store(want == 0)
+		got := searcher.Search(context.Background(), knowledge.Query{
+			Text: "how do we deploy", Org: o, Seat: seat,
 		})
-	}
-
-	for _, mode := range []knowledge.Mode{"", knowledge.ModeKeyword} {
-		got := query(mode)
-		if len(got.Hits) != 1 || got.ServedMode != knowledge.ModeKeyword ||
-			!got.Coverage.Complete {
-			t.Errorf("mode %q: %d hits served %q complete %v", mode, len(got.Hits),
-				got.ServedMode, got.Coverage.Complete)
+		if len(got.Hits) != want || !got.Coverage.Complete || !got.Coverage.Searched() {
+			t.Errorf("a site with %d pages to find answered %d hits, complete %v, searched %v",
+				want, len(got.Hits), got.Coverage.Complete, got.Coverage.Searched())
 		}
-		if len(got.Modes) != 1 || got.Modes[0] != knowledge.ModeKeyword {
-			t.Errorf("mode %q: modes = %v, want keyword alone", mode, got.Modes)
-		}
-	}
-	if got := query(knowledge.ModeHybrid); got.Degraded != knowledge.DegradedUnsupported {
-		t.Errorf("hybrid degraded %q, want unsupported", got.Degraded)
-	}
-	if got := query(knowledge.ModeKeyword); got.Degraded != knowledge.NotDegraded {
-		t.Errorf("keyword degraded %q", got.Degraded)
-	}
-
-	before := asked.Load()
-	semantic := query(knowledge.ModeSemantic)
-	if len(semantic.Hits) != 0 || semantic.ServedMode != "" ||
-		semantic.Degraded != knowledge.DegradedUnsupported {
-		t.Errorf("semantic served %q with %d hits degraded %q", semantic.ServedMode,
-			len(semantic.Hits), semantic.Degraded)
-	}
-	if asked.Load() != before {
-		t.Error("a semantic search asked the site, which has no such ranking")
 	}
 }
 
 // A SITE THAT FAILS IS A SEARCH THAT DID NOT RUN, never one that found nothing.
 //
-// Search is best effort and reports no error, so the outcome is the only thing
-// that can say the site never answered: no mode served and the coverage not
-// complete — which the turn-start block and search_knowledge render as "the
-// knowledge base could not be searched". Set the served mode before the call,
-// or call a failure complete, and every seat on a company whose wiki is down
-// is told the company has written nothing down — and writes a duplicate of a
-// page that exists.
-func TestASiteThatFailsTheSearchServesNoMode(t *testing.T) {
+// Search is best effort and reports no error, so the coverage is the only thing
+// that can say the site never answered, which search_knowledge renders as "the
+// knowledge base could not be searched". Call a failure complete, and every seat
+// on a company whose wiki is down is told the company has written nothing down,
+// and writes a duplicate of a page that exists.
+func TestASiteThatFailsTheSearchCoveredNothing(t *testing.T) {
 	t.Parallel()
 	var asked atomic.Int64
 	inst := newInstance(t, func(string) (int, string) {
@@ -217,15 +190,14 @@ func TestASiteThatFailsTheSearchServesNoMode(t *testing.T) {
 	o.Normalize()
 
 	got := searcher.Search(context.Background(), knowledge.Query{
-		Text: "how do we deploy", Org: o, Seat: seat, Mode: knowledge.ModeKeyword,
+		Text: "how do we deploy", Org: o, Seat: seat,
 	})
 	if asked.Load() == 0 {
 		t.Fatal("the site was never asked, so this certified a gate, not a failure")
 	}
-	if len(got.Hits) != 0 || got.ServedMode != "" || got.Coverage.Complete {
-		t.Errorf("a failed search answered %d hits, served %q, complete %v — "+
-			"want none, nothing served, not complete", len(got.Hits), got.ServedMode,
-			got.Coverage.Complete)
+	if len(got.Hits) != 0 || got.Coverage.Searched() {
+		t.Errorf("a failed search answered %d hits and the coverage %+v; want none, "+
+			"and nothing searched", len(got.Hits), got.Coverage)
 	}
 }
 
@@ -249,7 +221,7 @@ func TestASiteThatRefusesTheCredentialMarksTheVendorsRefusal(t *testing.T) {
 			o := &org.Organization{Name: "nimbus", KnowledgeScope: []string{"ENG"}}
 			o.Normalize()
 			got := searcher.Search(context.Background(), knowledge.Query{
-				Text: "how do we deploy", Org: o, Seat: seat, Mode: knowledge.ModeKeyword,
+				Text: "how do we deploy", Org: o, Seat: seat,
 			})
 			if got.VendorStatus != refused || (refused != 0 && got.VendorSelf != own) || len(got.Hits) != 0 ||
 				got.Coverage.Complete {
@@ -257,6 +229,35 @@ func TestASiteThatRefusesTheCredentialMarksTheVendorsRefusal(t *testing.T) {
 					status, own, got.VendorStatus, got.VendorSelf, len(got.Hits), got.Coverage.Complete, refused)
 			}
 		}
+	}
+}
+
+// A SITE'S HIT SHOWS WHERE ITS PAGE HOLDS THE QUERY, however far down, and says what matched there as the page writes
+// it: the site answers which pages it found and not by which words.
+//
+// Mutation: show the page's opening, and this goes red.
+func TestASitesHitShowsWhereItsPageHoldsTheQuery(t *testing.T) {
+	t.Parallel()
+	inst := newInstance(t, func(string) (int, string) {
+		return 200, `{"results":[{"id":"1","title":"Night shift","space":{"key":"ENG"},"body":{"storage":{"value":"<p>` +
+			strings.Repeat("Read the whole of this page first. ", 60) +
+			`</p><p>Deployments are undone from the release page.</p>"}}}]}`
+	})
+	searcher := confluence.NewSearcher(confluence.SearcherOptions{
+		Org:     client(t, inst),
+		ForSeat: func(*org.Role) (*confluence.Client, bool) { return client(t, inst), true },
+	})
+	o := &org.Organization{Name: "nimbus"}
+	o.Normalize()
+	hits := searcher.Search(t.Context(), knowledge.Query{
+		Text: "undo a deploy", Org: o, Seat: &org.Role{Name: "SWE", DeclaredHandle: "swe"},
+	}).Hits
+	if len(hits) != 1 {
+		t.Fatalf("hits = %+v, want the one page", hits)
+	}
+	if !strings.Contains(hits[0].Snippet, "Deployments are undone from the release page.") ||
+		!slices.Contains(hits[0].Matched, "Deployments") {
+		t.Errorf("the hit shows %q and matched %q, want the sentence that answers", hits[0].Snippet, hits[0].Matched)
 	}
 }
 

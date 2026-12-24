@@ -118,6 +118,10 @@ func (Pi) Script(req sandbox.RunRequest, session Session, paths Paths, configPat
 // ran without the seat's tools, notes or cap ([piEvents.Result]).
 const piExtensionMark = "crewlet.extension"
 
+// piShellsEvent is the type of the line a run's script adds to its stream for
+// the commands its agent left running, which end with the run ([Paths.PiLeft]).
+const piShellsEvent = "crewlet.pi_shells"
+
 // piScript is a Pi run's script, giving its harness stop to go once asked to
 // end: the end protocol (end.go); the release read, a pre-release or one older
 // than [piSupported] refused; the extension's mark ([piExtensionMark]); the
@@ -185,6 +189,9 @@ func piScript(req sandbox.RunRequest, session Session, paths Paths, extension st
 	line(`mkdir -p %s %s || exit 1`, q(paths.PiAgentDir()), q(paths.PiCheckoutSkills()))
 	b.WriteString(home.gate())
 	b.WriteString(launchHarness(strings.Join(parts, " "), paths))
+	// What the agent left running, once pi has stopped. A teardown says nothing
+	// of it: its signal reaches the job's every process, those commands too.
+	line(`[ ! -s %[1]s ] || cat %[1]s`, q(paths.PiLeft()))
 	line(`piput; trap - EXIT TERM INT HUP`)
 	b.WriteString(piCapture(paths))
 	line(`exit "$code"`)
@@ -680,24 +687,35 @@ func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
 	// the checkouts in the workspace theirs ([Pi.checkoutHome]); a box
-	// with none starts without them, its gate saying so.
+	// with none starts without them, its gate saying so, unless the run asks
+	// how it ends, which it asks through the helper.
 	var nested *piNestedHand
-	if err := writeNoteHelper(ctx, box, paths.PiNoteHelper()); err == nil {
+	switch err := writeNoteHelper(ctx, box, paths.PiNoteHelper()); {
+	case err == nil:
 		nested = piNested(paths)
-	} else if !errors.Is(err, errNoHelperBuild) {
+	case errors.Is(err, errNoHelperBuild) && piWiredToHold(req):
+		return "", fmt.Errorf("executor: a Pi run that asks how it ends asks through the note helper: %w", err)
+	case !errors.Is(err, errNoHelperBuild):
 		return "", err
+	}
+	// WHAT THE EXTENSION IMPORTS, for every run: an import that names no file
+	// has pi load no extension at all.
+	for at, source := range map[string][]byte{paths.PiHold(): piHold, paths.PiHoldClient(): holdClient} {
+		if err := box.WriteFile(ctx, at, source); err != nil {
+			return "", fmt.Errorf("executor: writing what the Pi run's extension imports: %w", err)
+		}
 	}
 	launch := p.checkoutHome(paths).launchConfig(paths, piCheckouts(), req.ReportedRepos)
 	if err := box.WriteFile(ctx, paths.PiCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	if err := p.writeExtension(ctx, box, paths, paths.PiExtension(), req, req.MCPServers, req.Steer,
-		req.SkillLoads, skills, nested); err != nil {
+		req.SkillLoads, req.Hold, skills, nested); err != nil {
 		return "", err
 	}
 	if f := req.FreshWiring; f != nil {
 		if err := p.writeExtension(ctx, box, paths, paths.PiExtensionFresh(), req, f.MCPServers, f.Steer,
-			f.SkillLoads, skills, nested); err != nil {
+			f.SkillLoads, f.Hold, skills, nested); err != nil {
 			return "", err
 		}
 	}
@@ -720,13 +738,13 @@ func piSettingsFiles(paths Paths) []string {
 	return []string{paths.PiAgentDir() + "/settings.json", ".pi/settings.json"}
 }
 
-// writeExtension writes the extension, wired to servers, steer's notes route
-// and loads' skill route, with req's cap and nested's hand of a checkout
-// cloned during the run (nil for none), to file: the seat's system text told
-// of notes where the run is wired to them.
+// writeExtension writes the extension, wired to servers, steer's notes route,
+// loads' skill route and the hold route ("" for none), with req's cap and
+// nested's hand of a checkout cloned during the run (nil for none), to file:
+// the seat's system text told of notes where the run is wired to them.
 func (p Pi) writeExtension(ctx context.Context, box sandbox.Sandbox, paths Paths, file string,
 	req sandbox.RunRequest, servers map[string]sandbox.MCPServer, steer sandbox.SteerWiring, loads sandbox.SkillWiring,
-	skills map[string]string, nested *piNestedHand) error {
+	hold string, skills map[string]string, nested *piNestedHand) error {
 
 	system := req.System
 	if steer.Set() {
@@ -734,7 +752,9 @@ func (p Pi) writeExtension(ctx context.Context, box sandbox.Sandbox, paths Paths
 	}
 	settings := piExtensionSettings{System: system, Cap: max(req.Limits.MaxTurns, 0),
 		Required: piRequired(servers), MCPFiles: piMCPFiles(paths), SettingsFiles: piSettingsFiles(paths),
-		Listed: len(skills) > 0, Checkouts: nested, Record: paths.SessionRecord()}
+		Listed: len(skills) > 0, Checkouts: nested, Record: paths.SessionRecord(),
+		Hold: holdSettingsOf(hold, paths.PiNoteHelper(), paths),
+		Left: piLeft{File: paths.PiLeft(), Type: piShellsEvent, Max: sandbox.MaxShellsNamed}}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		settings.Servers = append(settings.Servers, piServer{Name: name, Config: piMCP(servers[name])})
 	}
@@ -792,6 +812,16 @@ func piMCP(s sandbox.MCPServer) map[string]any {
 	}
 	return out
 }
+
+// piWiredToHold is whether the run asks the engine how it ends, under either of
+// its job's bridge tokens ([sandbox.RunRequest.FreshWiring]).
+func piWiredToHold(req sandbox.RunRequest) bool {
+	return req.Hold != "" || req.FreshWiring != nil && req.FreshWiring.Hold != ""
+}
+
+// asksHold implements [holdAsker]: the extension asks, where the run has a hold
+// route (pi_hold.mjs, through hold_client.mjs).
+func (Pi) asksHold() {}
 
 // artifactDirs is the directory a Pi run leaves in its box of its own, removed
 // whole: the extension and skills.

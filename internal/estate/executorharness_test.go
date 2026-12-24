@@ -2,6 +2,7 @@ package estate
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -127,16 +128,34 @@ func TestASetsInstantsAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 		return strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
 	}
 	instants := executordomain.HarnessInstants{Files: map[string]time.Time{}, Version: "1024.9223372036854775807",
-		Turns: map[string]time.Time{}, Lost: map[string]time.Time{}, SeatRemovedAt: at, Complete: true}
+		Turns: map[string]time.Time{}, Lost: map[string]time.Time{}, Deletes: map[string]int64{}, SeatRemovedAt: at, Complete: true}
 	for i := range executorkeep.HarnessSetMaxFiles {
 		instants.Files[path(i)] = at
 	}
 	for i := range executorkeep.HarnessSetMaxRemovals {
-		instants.Lost[path(i)] = at
+		instants.Lost[path(i)], instants.Deletes[path(i)] = at, math.MaxInt64
 	}
 	for i := range executorkeep.HarnessSetMaxEntries {
 		instants.Turns[fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i)] = at
 	}
+	open := executordomain.HarnessOpenTexts{Complete: true}
+	for i := range executorkeep.HarnessUnmergedMax {
+		open.Texts = append(open.Texts, executordomain.HarnessUnmerged{Path: path(i), Kind: executorkeep.FileMemory,
+			Digest: strings.Repeat("d", 64), Turn: strings.Repeat("t", executorkeep.TurnIDMaxBytes),
+			Content: strings.Repeat("\x01", executorkeep.HarnessUnmergedMaxBytes/executorkeep.HarnessUnmergedMax)})
+	}
+	t.Logf("the texts a launch shows at their caps: %d bytes", crossesTheRouter(t, opExecutorHarnessOpen.spec, open))
+	saved := executordomain.HarnessSavedCopies{Files: map[string]executordomain.HarnessSavedFile{}, Complete: true}
+	for i := range executorkeep.HarnessSetMaxFiles {
+		base := executorkeep.FileBase{Digest: strings.Repeat("d", 64), Unsplit: true, Executable: true}
+		for j := range executorkeep.HarnessSetMaxEntries / executorkeep.HarnessSetMaxFiles {
+			base.Entries = append(base.Entries, executorkeep.EntryDigest{
+				Key: fmt.Sprintf("%0*d", executorkeep.EntryKeyMaxBytes, j), Digest: strings.Repeat("e", 64)})
+		}
+		saved.Files[path(i)] = executordomain.HarnessSavedFile{Path: path(i), Base: &base, Stored: base.Digest,
+			Refused: base.Digest}
+	}
+	t.Logf("a job's saved copies at their caps: %d bytes", crossesTheRouter(t, opExecutorHarnessSaved.spec, saved))
 	t.Logf("sealed at their caps: %d bytes, of %d", crossesTheRouter(t, opExecutorHarnessInstants.spec, instants),
 		statelog.AnswerBytes)
 }

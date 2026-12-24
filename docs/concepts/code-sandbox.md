@@ -1622,6 +1622,13 @@ pi --mode json -p --approve \
 
 **A note is confirmed by pi's own record**, never the extension's word: the custom message carries the note's inbox id, which pi records and never sends to the model. A note is held only where, on the session's active branch, an answer of the model's (a message that stopped as `stop`, `toolUse` or `length`) follows it with no compaction between them, which would have left the note only inside its summary, and no edit taking it out. A run killed after the hand-over, or answered only by an error or an abort, holds nothing, and the note is told again.
 
+**A run wired to the engine [asks it](#who-decides-when-a-run-ends)** what becomes of the commands its agent leaves running. Pi keeps no list of them and tells its agent of no end, so the extension reads them off `/proc` as the agent finishes, and once a second for as long as the run is held: each bash call has a process group of its own, and a group counts where one of its processes started after pi, outside pi's own session, has the run's supervisor or the box's first process for its parent, and carries the `PI_SESSION_ID` pi gives every command it runs. That mark is all that is read of a process's environment. A piece of work is one bash call's group, a `shell` named by its command line, in which each value of Pi's own environment (8 characters or more) is written as its variable (`$NAME`) again; a service that left its call's group (a build daemon, a file watcher) is one of its own. The extension asks from `agent_before_settle`, which pi waits on, through the note helper's hold client (`hold-stdio`). **The engine's note is a custom message** (`crewlet-hold`) pi sends as the next request, a turn of the run's [cap](#each-runners-cap) as any other. A person's note is handed over first, alone, and the agent is asked again once it finishes. The engine tells the agent of a command's end, since pi does not.
+
+- **The wait never outlives its run.** It ends on the engine's word and on `SIGTERM`, which pi would otherwise answer only once the wait was over (measured); and with nothing left running, after a minute without an answer from the engine. A pi that has no `agent_before_settle`, or does not wait on it, ends its run without asking, said once on the run's error stream.
+- **What still ran as pi shut down ends with the run**, and the run's report names it, whether or not the run asked.
+- **Pi keeps its provider's cache warm meanwhile**: it sends its last prompt again about every 270 seconds (4 requests in a hold of 20 minutes, measured), each charged to the run and no turn of its cap.
+- **Not seen**: a command started with a cleared environment (`env -i`), one whose environment the run may not read, as another user's, and one a second pi of the agent's own left. Each ends with the run, its agent not asked about it. A box with no `/proc` (macOS) asks nothing and says so.
+
 **Its answer is the last assistant message's text**, read off the stream: **pi exits 0 when a request fails in JSON mode**, so a failed run is its last assistant message's `error`, the provider's status and words (`429 {"type":"error","error":{"type":"rate_limit_error",...}}`), which are all the profile's limit and sign-in markers are matched against. **Its tokens and price are its own requests'**: the usage of every assistant message, every compaction, every tool result (what a tool that asked a model itself spent) and every usage entry (the last prompt pi sends again to keep the provider's cache warm, on by default, and what another extension reports), and every branch summary (a headless run makes one only where an extension's command moves its session's tree), which pi's stream leaves out and Crewlet's extension records, the stream carrying this process's messages alone, a resumed run's included. A run whose stream was lost is charged nothing from its saved session, whose usage Crewlet never adds up. The window is the one pi reports at each turn's end, from its own model catalogue.
 
 **Its session is one file, `.pi/sessions/<id>.jsonl`, at the same path in every box.** The run's script writes its header (the id the runner minted, and the working directory) and pi continues it with `--session`. Pi continues a session only in the directory its header names, and a `direct` box's working directory differs from any other box's, so a carried session is restored with its header written again naming the box's own; the rest is as carried, and pi patches its prompt's working directory itself. It is carried whole up to the bound, saved beside the working run under the rule a Claude Code save is held to (the file is append-only), and continued under [the release rule](#which-release-continues-a-session), from 1.6.0 on. Pi leaves an entry of a kind it does not know out of what the model is told, without a word; the run counts those this build does not know and says how many in its session record, and a session with nothing else to tell starts afresh. **A session Pi would not read whole is not continued**, neither the box's own copy nor an archive: Pi refuses a file with no valid header, ends before any request on a message entry that holds nothing (measured on 1.6.0 and 1.11.0), and where a line between its last entry and its first is damaged or missing, or an entry names no parent at all, it hands the model only what comes after, without a word (measured on 1.11.0). A break above the session's first message, or before what the newest compaction kept, loses no message and is continued; before what was kept, Pi would lose tools too, which it takes from the system messages it still reaches, so the run names those the session had (`--tools +<name>`): the compaction's own, as later system messages changed them, and every other tool of Pi's own as off (`-<name>`), so one an extension or a flag had taken away stays away. A tool the person's `defaultTools` drops later stays, as in any session Pi resumes. The reasoning effort such a session had is lost where the run names none. The run's script checks the file with the box's Node, reading it as Pi does. Where the box's copy is damaged, or the archive is damaged or cannot be restored, the run continues the other, and where the two do not end alike it says on its error stream that what the session did since may be missing, which the node logs (`harness_launch_unchecked`); with neither whole, it starts a new session and says why. **A damaged file is not packed**, as a full disk leaves one by cutting a line short: the last good archive stays the newest. Nor is a file that holds no message yet, as a run leaves that ended before Pi wrote one: there is no conversation in it to continue. A torn last line, an entry of an unknown type, and a later format version lose nothing else and are continued, and so is a session the check could not read, which the node logs (`harness_launch_unchecked`); where Pi then prints `Session file is not a valid pi session` and exits before any request, the session is [retired](conversation-sessions.md#a-session-its-harness-will-not-resume-is-retired-too). **Past the bound, a pack keeps the header, every line from the newest compaction's first kept entry (its `firstKeptEntryId`) on, and before that entry only the active branch's `model_change`, `thinking_level_change` and system-message lines and a router model's `pi.virtual-model-state`, each re-linked (`parentId`) onto the line kept before it, the first onto none, and the first kept entry onto the last of them** ([Each launch's session, kept](#each-launchs-session-kept)), on 1.6.0 alone. A resume walks the session back from its last line by `parentId`, rebuilds its tools from every system message on that walk and, where the launch names no `--thinking`, reads its thinking level off it (the router model's state is read off it too, in pi's code, unmeasured). So a file cut to its header and the lines from the first kept entry on declared no tools where the system text had changed during the session, and sent another reasoning effort where the run named none. Measured on 1.6.0 over its own compactions, with and without an extension's entries, the first kept entry an assistant message or an extension's entry, and with and without `--model` and `--thinking`: a resume of the file cut so sent the request a resume of the whole one did, byte for byte (a session of 47,336 bytes cut to 23,535, one of 52,802 to 31,745). The active branch is what a resume walks. An extension's command can move it to before the newest compaction (`ctx.navigateTree`), and a resume then sends what that compaction summarized (measured), so a file whose active branch lacks its newest compaction or that compaction's first kept entry, or does not reach its root, is packed whole. So is a file with no compaction, whose first kept entry is not found, with a line before it of a shape 1.6.0 does not write, or with nothing before it to leave out. Pi skips a torn line and repairs the file's end itself, so no line is cut. `auth.json` never travels.
@@ -1886,7 +1893,7 @@ An agent that wants to be woken later ends its run: a message, a colleague's ans
 - **A question to a person keeps the hold.** After `ask_and_wait` the person is asked at once and the run holds on for its work; an earlier choice stands, and `finish_run` may still make one. Their answer is the agent's next turn, given as a note; a run that ends before its box records the note given is resumed with the answer instead, so the agent gets it once. With nothing left running the run parks on the question, which waits for its answer as any parked run's does. A question only the run's end puts (a call of its own the person approves, or a question no report put because the engine turned the box's reports away) ends the run as soon as its agent rests: the node that launched it ends it once its box has tried to report at rest since the question, and it parks. A runner that gives its agent a further turn of its own, as Codex does to hand over its sub-agents' results, reports each rest even with nothing running, so a run that asked takes none; with nothing held and nothing asked it is told the run is over and nothing is recorded, so the further turn's work is judged afresh. A run that stopped for a call of its own, or for another run, has nobody waiting: its sub-agents are waited for, one check interval at most. Once parked, or stopped for a call of its own or another run, `finish_run` is refused.
 - **The seat is busy while its run is held.** A message to the same conversation reaches the run as a note, or waits for it. A reply that answers the question the run put is that answer, never a message.
 
-The choice, what the run is held for, since when and when its agent is next asked are on the run's record, so any node answers its box. The dashboard shows them on the run's page and its rail in Live › Executors, and a held run's status reads *held open* there, on Live › Now running and on Home, and the Executors board counts it apart from running runs (a held run that parks on a question reads as parked): each piece of work by kind and name (five, and how many more), whose choice the hold is, and the two times as the engine stamped them. A reader not shown the run's work sees each piece's kind alone. [ADR-0213](../../adr/0213-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md) has the reasons. OpenCode, Codex, Grok Build, Muse Code, Antigravity CLI and [Kimi Code](#kimi-code) ask. On every other runner no agent is given the tool yet: each run ends when its runner ends it, its shells stopped and its sub-agents waited for only as far as that harness waits for them.
+The choice, what the run is held for, since when and when its agent is next asked are on the run's record, so any node answers its box. The dashboard shows them on the run's page and its rail in Live › Executors, and a held run's status reads *held open* there, on Live › Now running and on Home, and the Executors board counts it apart from running runs (a held run that parks on a question reads as parked): each piece of work by kind and name (five, and how many more), whose choice the hold is, and the two times as the engine stamped them. A reader not shown the run's work sees each piece's kind alone. [ADR-0213](../../adr/0213-an-agent-decides-whether-its-run-stays-open-for-work-still-running.md) has the reasons. OpenCode, Codex, [Qwen Code](#qwen-code), Grok Build, Muse Code, Antigravity CLI, [Kimi Code](#kimi-code) and [Pi](#pi) ask. On every other runner no agent is given the tool yet: each run ends when its runner ends it, its shells stopped and its sub-agents waited for only as far as that harness waits for them.
 
 ### A harness's own passes after the turn
 
@@ -2163,9 +2170,23 @@ A harness keeps what a seat learns in files of its own — Claude Code's memory 
 
 #### A text two runs changed
 
-Two runs of a seat can change the same note, and only one of the two texts can be the file. The other is kept beside it, with the turn that wrote it, what that turn had read and when, and the seat's **Memory** lists it under **Not merged yet**, to be read next to the file. No launch restores it, and it takes none of the seat's room. It goes when the file comes to say the same, when a person deletes it, its file or its skill, and with the seat. A text lost again is as new as the run that lost it last.
+Two runs of a seat can change the same note, and only one of the two texts can be the file. The other is kept beside it, with the turn that wrote it, what that turn had read and when, and the seat's **Memory** lists it under **Not merged yet**, to be read next to the file. No launch restores it, and it takes none of the seat's room. It goes when the file comes to say the same, when a person deletes it, its file or its skill, and with the seat. A text lost again is as new as the run that lost it last, and a run's newer text of a note takes the place of its older one once every note of the run's is kept: words of the older one may have moved into a note that is not.
 
-This covers every harness's text: a memory note, a skill's file, an instruction file. Not kept is a removal, a line of an index, and a database or a file its harness makes from one: those are named as left out alone (`changed_meanwhile`). One run keeps at most 96 KiB of such texts in all, less where its other changes fill the record, and a seat the newest 32 of one harness, 256 KiB in all. A run's text past that is kept nowhere and named (`changed_unkept`), and the run's other changes land all the same; an older text that goes for a newer one is named too (`unmerged_evicted`).
+**Who deleted the note decides.** A person's delete stands against every run that had the note before it, from its launch or a save of its own, whatever another run has written there since: what such a run writes there is kept nowhere, only named (`changed_meanwhile`), until its agent has been told of the delete and writes the note again. A run started after the delete writes there like any other, and so does one that never had the note: its own note of that name is not the one the person deleted. What a run added to a note before it was told of the delete is lost if the run is cut off first; the run's record names the note. Another run may only have moved what the note said, so there the text is kept. Deleting the last text of a note that is gone counts as deleting the note. A delete is remembered for 29 days, the newest 512 of a seat's harness.
+
+**The seat's next run is handed it** where its harness [saves its notes as it works](#notes-saved-while-a-run-works), and it goes once that run has merged it. An earlier run may have merged it already, where a note of that run's was kept nowhere as it ended, so the agent is told the text may not be merged yet. Of a whole index kept so it is handed only the lines its own lacks, of notes that are still there: the rest of an old copy would bring back what later runs changed. After three runs that were shown it and left it, no further run is, and it waits on the page.
+
+This covers every harness's text: a memory note, a skill's file, an instruction file. Not kept is a removal, a line of an index, and a database or a file its harness makes from one: those are named as left out alone (`changed_meanwhile`). One run keeps at most 96 KiB of such texts in all, less where its other changes fill the record, and a seat the newest 32 of one harness, 256 KiB in all. A run's text past that is kept nowhere and named (`changed_unkept`), and the run's other changes land all the same; an older text that goes for a newer one, first any its run has a newer text of the same note beside, is named too (`unmerged_evicted`), and is kept again as the run that wrote it ends, if that is still to come.
+
+#### Notes saved while a run works
+
+A Claude Code run's notes are kept as it writes them, not only as it ends, so a run of the seat that starts meanwhile has them, and a note two runs change is merged by the agent that wrote it.
+
+- **When.** After a batch of its tool calls, and as it finishes, the run's box looks for changed files in Claude Code's memory directory and sends them to the node holding the seat (`POST /mcp/{token}/memory`). At least 15 seconds pass between two saves, and 1.5 seconds more for each one the job made, so a day's run makes a few hundred; the finish always saves. The engine keeps the pause between saves as well, four at once at most; what comes too soon goes with the next save, or with the run's end. A subagent's notes are saved like the run's own.
+- **What.** A file of up to 96 KiB, with every value the job was handed scrubbed out, as the run's end does. What one record has no room for goes with the next save. Removals and the index go last, and only once no changed note waits: what a removed note said may have moved into that one. While a note of the run's is kept nowhere, nothing it removes goes, and no earlier text of the run's or one it says it merged is dropped: it stays under **Not merged yet** until a save once every note is kept, or the run's end, says it is merged. One that a new note takes the place of stays only in room nothing else needs. For its earlier texts a note the run had saved and a person has deleted since counts as kept nowhere too, as long as the run's box holds it. An edit is saved all the same: words taken out of a note and put into one that is kept nowhere are then in the box alone, since an edit can't be told from a move, and holding every edit back would lose more. So a run that writes a note over 96 KiB, which waits for the run's end, has its removals wait too. A file is measured as JSON, so one with many line breaks or quotes may pass 96 KiB below that size, and waits for the end as well. While the run works, and where it was cut off, an index line it lost stays as long as its note does: the agent may be about to write it again. The line of a note a person deleted is not added again without the note. Skills, instruction files and larger notes are kept as the run ends.
+- **Two runs, one note.** Where another run or a person changed the note first, that text stands, the run's own is kept [beside it](#a-text-two-runs-changed), and its agent is handed the other: the text and a file holding it (`.crewlet/memory-saves/merge/`). It writes the note so it holds both and deletes the file, and its note then takes the place of the one it was handed, and of no newer one. A note deleted meanwhile stays deleted, and its agent is told who deleted it: after a person's delete it writes the note again only if asked to, puts what it had moved there from another note somewhere else and then removes its own copy, which counts as a note kept nowhere while it is there; after another run's it first looks where the note's text went. Where another run has written a new note since a person's delete, the agent gets that one and adds only what is its own. A text its note was to replace unmerged is kept beside; where there is no room for it, it stays the note, and the agent is told why its own is not saved. An agent is asked at most three times about one note, but always told of a person's delete, and is told of nothing but such notes. A run with a limit on its rounds is handed nothing as it finishes, since merging could take its last one: the text waits for the seat's next run.
+- **What it costs.** The agent waits for each save's answer, five seconds at most; after three late ones in a row, one second, and the save is sent all the same.
+- **The run's end takes the notes once more**, against what the job saved last, so a box that saved nothing loses nothing: one with a Claude Code older than 2.1.310, whose own settings switch hooks off, whose memory directory is a link or holds over 1,000 files, or whose seat moved to another node since its launch.
 
 #### Deleting a seat's harness memory
 
@@ -3228,7 +3249,7 @@ A person holding a seat's browser ([Taking control of a seat's browser](#taking-
 
 - **What a person can do.** Click, press, drag and scroll at a point of a frame they were shown, a middle click pasting nothing of the box's own selection; press keys, Alt, Control, Meta and Shift held as named, a shortcut on a letter, a digit, punctuation, Space or a keypad operator reaching the page as that key of the box's keyboard, a US layout; type and paste text, inserted whole as an input method commits it, whatever the box's keyboard layout; type where no field has the focus, a space to scroll (under Shift, back up) or a page's own shortcut, each character pressed as its key once they let the page in; put another tab in view, go back, forward or reload; answer a dialog a page opened, a prompt with their own words; choose a select's option as the box offers it; and copy the selection, which the answer hands back. They cannot go to an address of their own, set a file on a file chooser or a colour, nor open a date or time input's picker, typing into its field instead ([How its screen leaves the box](#how-its-screen-leaves-the-box)).
 - **How a batch applies.** A batch carries at most 64 events in 16 KiB, numbered from 1 within the hold, and names the boot its frames were numbered under; one made under another is refused `boot_changed`. A boot is the browser's supervisor's: a browser it relaunches keeps it, and a new supervisor, or one whose tab ids ran out, draws another. The box applies each batch once, in order: one sent again is answered what it did, and one that overtook a batch waits up to 2 seconds for it, then is refused `out_of_order`, given up for good with every number before it still to come. An `out_of_order` names the next number the box takes, past every number it gave up. Its events apply in order while the hold holds, one the page holds past 5 seconds refused `page_unresponsive` and left to run; the first refused stops the batch, the answer naming it and why, none after it applied.
-- **The guard is the box's claim.** The box types into no field it finds sensitive (a password, a card's number or code, a one-time code, as the field names itself), nor text into anything naming itself one, and copies out of none, refusing `sensitive_field`. It judges a key only once the browser has settled where the focus is, asking the page, and each frame of another site that may have taken it since: the one the page names or a click landed in, and every one after a Tab or as a hold begins. Such a frame that does not answer within 5 seconds has the key refused `no_answer`. A click on the page itself lets typing go on beside a frame that hangs; after a Tab into it, keys are refused until it answers, goes away or the page is reloaded. A field it cannot read, such as a canvas or a frame it cannot enter, takes typing only once the person lets it in by the id the refusal named (`confirm_field`). So does a page or a frame where no field has the focus, since its script may draw a field of its own there: the id is then its document's. The person's word lasts for the hold, and no longer than that document, or the field's, where the box read it, or than the box keeps its id among the last thousand it named: a navigation that loads another document ends it, and one within it (a history entry, a fragment) does not. Where the typing may reach a page or frame the box could not read, it ends as soon as the box hears that the page or a frame in it navigated, even within its document, or that a frame was removed, so the person may be asked again sooner. Where the focus takes no inserted text (a page's keys, a canvas, a date's segments), text goes a key a character, printable ASCII alone and never a paste but into a date (`keys_only`), a space typed under Shift pressed with Shift held, the box looking again before each, as a key may move the focus into a field, and before any text once the page heard anything since it last looked; a text refused part way says how many of its characters went. A page's own script can move the focus between the box's check and the keys, navigate before the box hears of it, or write another document over one the box could not read, which the box never hears of; and the agent's shell reaches the browser around it: the guard spares a person a slip, and protects nothing ([Security model](#security-model)).
+- **The guard is the box's claim.** The box types into no field it finds sensitive (a password, a card's number or code, a one-time code, as the field names itself), nor text into anything naming itself one, and copies out of none, refusing `sensitive_field`. It judges a key only once the browser has settled where the focus is, asking the page, and each frame of another site that may have taken it since: the one the page names or a click landed in, and every one after a Tab, the person's or the agent's, or as a hold begins. Such a frame that does not answer within 5 seconds has the key refused `no_answer`. A click on the page itself, or into a field of a frame that answers, lets typing go on beside a frame that hangs; after a Tab into it, keys are refused until it answers or goes away, or the page is reloaded or taken back or forward. A field it cannot read, such as a canvas or a frame it cannot enter, takes typing only once the person lets it in by the id the refusal named (`confirm_field`). So does a page or a frame where no field has the focus, since its script may draw a field of its own there: the id is then its document's. The person's word lasts for the hold, and no longer than that document, or the field's, where the box read it, or than the box keeps its id among the last thousand it named: a navigation that loads another document ends it, and one within it (a history entry, a fragment) does not. Where the typing may reach a page or frame the box could not read, it ends as soon as the box hears that the page or a frame in it navigated, even within its document, or that a frame was removed, so the person may be asked again sooner. Where the focus takes no inserted text (a page's keys, a canvas, a date's segments), text goes a key a character, printable ASCII alone and never a paste but into a date (`keys_only`), a space typed under Shift pressed with Shift held, the box looking again before each, as a key may move the focus into a field, and before any text once the page heard anything since it last looked; a text refused part way says how many of its characters went. A frame that hangs and wakes while a person types can take what they type at that moment before the box has judged it. A page's own script can move the focus between the box's check and the keys, navigate before the box hears of it, or write another document over one the box could not read, which the box never hears of; and the agent's shell reaches the browser around it: the guard spares a person a slip, and protects nothing ([Security model](#security-model)).
 - **The tab.** While a person holds the browser, the page in view is theirs: a tab event puts another in view, and the agent's next browser call acts on the tab they left.
 - **Bounds.** A person sends at most 20 batches a second, 4 at once, and a node takes 200 a second from all its people, 40 at once; past either, `429 too_fast` names the wait. An event's text is at most 2,000 characters, and a copy hands back the selection's first 2,000, marked where more followed.
 - **The screen while they hold it.** While a person holds the browser and its box plays their input, its screen is paced to ten frames a second rather than a watch's two where its check-in names that rate (an older box's stays at two), and the first frame taken after batches that change what is drawn (any but a copy, a field let in, or a release with nothing pressed) is sent without waiting for its turn, its tag listing the batches it is the first to show: their hold, their numbers, and the milliseconds from the relay handing the last of them over until that frame was taken, by the box's clock ([How its screen leaves the box](#how-its-screen-leaves-the-box)). A still page sends nothing until something on it changes, and a change drawn 250 ms or more after a batch applied is taken as none of its doing, so no tag lists that batch: a click on nothing, the release that ends a drag, a pointer moving over nothing, and an input whose own change the page draws that late. A batch that opens a page dialog, or is still waiting for its frame when one opens, is on no tag either: its effect is the dialog in the view, and the next frame of the page would count how long the dialog stayed open; the batch answering the dialog is on the tag of the first frame taken after it applied. The pace returns to two once the hold ends or the node holding the seat can no longer say it lives.
@@ -3948,6 +3969,8 @@ credential and somebody outside the company all reach the run the same way,
 whoever the run works for and a run nobody woke included. Which comments are
 about its work is decided by identity (a conversation it works, the work item, a
 record the run wrote), never by how alike the words are, and no model is asked.
+What identity ties to none of its runs, [a seat that decides for
+itself](#a-seat-can-decide-what-it-takes-on) may give to one of them.
 The run is told what the comment is on, its item and the line of a diff or the
 slide, quoted apart from the comment's words. GitLab
 names the line of a comment on a diff in most events and Confluence in none; where
@@ -3957,13 +3980,14 @@ the source does not, the run is told so.
 that waits on a person last.** An answer goes to the run that asked. Any other
 comment is for the run whose own conversation it was written in, then the run
 whose box made the commit a check failed on, then one working on the item, then
-one that read or wrote where it was written. A run that waits for another, from
-the moment it asks to, takes nothing now, and neither does one parked in a meet
-or on its own calls while the seat is at its cap, so a run at work the comment
-is also about comes before it. A comment in the conversation of a run being
-collected waits for that run's next job. Where every run it is about waits on a
-person, the comment starts a turn of its own, at the seat's cap once a slot is
-free or the parked run goes on; its writer is told it waits.
+one that read or wrote where it was written, then the one its seat gave that
+conversation to. A run that waits for another, from the moment it asks to, takes
+nothing now, and neither does one parked in a meet or on its own calls while the
+seat is at its cap, so a run at work the comment is also about comes before it.
+A comment in the conversation of a run being collected waits for that run's next
+job. Where every run it is about waits on a person, the comment starts a turn of
+its own, at the seat's cap once a slot is free or the parked run goes on; its
+writer is told it waits.
 
 **And what happens to its work.** A failed check, a review, an assignment, a
 closed issue, an edited comment or the alarm it works on clearing reaches the
@@ -4057,7 +4081,7 @@ one of the reasons above, is [told why, once](event-system.md#a-person-waiting-g
 ### A seat can decide what it takes on
 
 New work related to none of a seat's runs starts beside them while there is
-room. With `sandbox.concurrency: auto` the seat decides that itself
+room. With `sandbox.concurrency: auto` the seat decides itself what becomes of it
 ([ADR-0169](https://github.com/crewlet/crewlet/blob/main/adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-seat-can-decide-what-it-takes-on)):
 while at least one of its runs works, each new piece of work (one writer's
 messages in a conversation, a task, a schedule's fire, a review) is put to it as
@@ -4073,46 +4097,68 @@ number for a reason neither of them sees: `1` for runs that share one test datab
 `fixed` seat with none is held to two, since nothing asks it whether another is worth
 starting.
 
-The question holds what the seat needs to weigh it, and no threshold or
-default: the new work and who wants it, or, of an event, what happened, what it
-names and who did it; what each of its runs works on, for
-whom and since when; what is used of each token budget that caps the seat or
-the company, and when it turns over; and each limit the harnesses its runs sign
-in with last reported. The answer is one of three:
+The question holds what the seat needs to weigh it, and no threshold or default:
+the new work, what it is on (its work item, and a comment's place on it) and who
+wants it, or, of an event, what happened, what it names and who did it; what
+each of its runs works on, for whom and since when; what is used of each token
+budget that caps the seat or the company, and when it turns over; and each limit
+the harnesses its runs sign in with last reported. The answer is one of these:
 
 | Decision | What happens |
 |---|---|
 | `now` | The work starts beside the running work. |
 | `finish_first` | It waits while the seat finishes what it is working on. |
 | `save_usage` | It waits, so what is left of the seat's usage goes to the running work. |
+| `run_1`, `run_2`, … | It is part of what that run is doing, and that run takes it in. |
+
+**New work can be one job with a run's though nothing it names says so**: a review
+of a pull request names the pull request, not the task a run opened it for. A run of
+its own would learn that job again, and could undo what the other does. So the seat
+can name the run. The message is [handed to it](#notes-to-a-running-run) as it works,
+as every message about its work is, with a line saying that its seat judged it part
+of that work, and what follows in the same conversation goes there too, unasked. The
+run may judge otherwise: once it hands the message back with `hand_back_message`, the
+seat is asked again at once, that run no longer among the answers. What the run never
+read as it stops working is weighed again.
+
+Only a message a run can be handed is offered to one. A task, a schedule's fire, a
+review another seat's call waits on and an event its source does not state take the
+first three decisions alone, as does a message a run parked before it read, which
+stays on that run's record.
 
 **What waits is kept, and never waits past the runs it was first weighed
 beside.** It is [set aside](#how-a-coding-task-runs) on the inbox, and a person
 who wrote it is told which of the two it waits for. Each time one of the seat's
-runs ends or parks while another works, the seat is asked again; once every run
-that was working as it was first weighed has stopped, it starts unasked, even
+runs ends or parks while another works, the seat is asked again. Once every run
+that was working as it was first weighed has stopped, it waits no longer, even
 where a run read it meanwhile and handed it back, or ended without answering it.
-A writer's newer message in a conversation is weighed together with their waiting
-one, never ahead of it. A revision that sets the seat back to `fixed` starts what
-waits at once.
+It then starts, unasked; where a run that began since could have it, the seat
+says which of the two. A writer's newer message in a conversation is weighed
+together with their waiting one, never ahead of it. A revision that sets the
+seat back to `fixed` starts what waits at once.
 
 Work the seat let start is not weighed again if it comes back, as when its
 launch is refused. A pause or a hold on the company that comes while the seat
 decides holds the work like any other. A node that restarts, or takes the seat
-over, weighs what waited as new work.
+over, weighs what waited as new work; what the seat gave a run stays the run's, by
+the run's own record.
 
 **A [meet](meets.md)'s call is put to the seat too**, while its caller waits:
 who calls and whether they lead the seat, whom they work for and on what,
 whether they need the seat, and the one line saying what the meet is for. `now`
-joins it. With either of the others the seat stays out, unless every run it was
-asked beside has stopped by the time the call goes on. A seat with no run is not
-asked, nor is one its cap, its node's room, a pause or its own run on the caller's
-work answers for. If it works by the time the call goes on, and none of those answers for it
-any more, it stays out, and the caller is told that Crewlet could not tell whether
-it can join. The call is not kept: its caller is told which answer it was, and
-asks in writing where it still needs one.
-A pause or a hold on the company that comes while the seat decides keeps it out
-too. A seat that joined is asked nothing as the meet starts and goes on.
+joins it in a run of its own, and a run's name has that run join, where the call
+is part of what it is doing: it is called as one [already on the
+work](meets.md#calling-a-meet) is, and where it takes no message then, the
+caller is told that it is busy on the work. With either of the others the seat
+stays out, unless every run it was asked beside has stopped by the time the call
+goes on. A seat with no run is not asked, nor is one its cap, its node's room, a
+pause or its own run on the caller's work answers for. If it works by the time
+the call goes on, and none of those answers for it any more, it stays out, and
+the caller is told that Crewlet could not tell whether it can join. The call is
+not kept: its caller is told which answer it was, and asks in writing where it
+still needs one. A pause or a hold on the company that comes while the seat
+decides keeps it out too. A seat that joined is asked nothing as the meet starts
+and goes on.
 
 A decision nobody made (no chain, a refusal, an invalid answer, or none within
 ninety seconds, thirty for a meet's call) goes by the count of the seat's runs, as
@@ -4121,7 +4167,8 @@ seat joins the meet. Past that the work waits for one of the runs to stop, and i
 put to the seat again, and the meet's caller is told that Crewlet could not tell
 whether it can join. A seat is asked at most sixteen times while the same runs work, new
 work and calls together; past that, new work waits unasked until one of them
-stops, and a call is told that the seat finishes its work first.
+stops, or starts where it waits no longer, and a call is told that the seat finishes
+its work first.
 Each decision is logged `seat_intake_decided` with its reason and charged to the
 seat and the company as
 [`intake`](../guides/budgets-and-spend.md#auxiliary-spend); one on new work is

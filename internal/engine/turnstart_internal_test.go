@@ -87,7 +87,7 @@ func startsOf(evs []*events.Event) []*events.Event {
 
 // A DISPATCHED TURN IS ON THE RECORD BEFORE IT GATHERS ITS CONTEXT.
 //
-// The prefetch (a chat thread read, a knowledge search) is the first thing a
+// The prefetch (a chat thread read, the seat's open asks) is the first thing a
 // turn does that takes time, so a start published after it leaves exactly the
 // window this event exists for with nothing saying a turn runs, and a turn
 // dying in it with no row naming its run. The prefetch's summary, published

@@ -622,7 +622,7 @@ func TestAClosingGestureNamesTheWindowsStillOpen(t *testing.T) {
 			Stream: "CREWLET_PAGES_LOG", OperationID: "capacity:pages",
 			Phase: coord.PhaseApplied, TargetMaxBytes: 1 << 33,
 		}},
-		unreadWindows: []string{"CREWLET_VECTORS_LOG"},
+		unreadWindows: []string{"CREWLET_CODE_LOG"},
 	}
 	b := closedPosture()
 	a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
@@ -639,7 +639,7 @@ func TestAClosingGestureNamesTheWindowsStillOpen(t *testing.T) {
 		"phase:applied stream:CREWLET_PAGES_LOG target_max_bytes:8.589934592e+09]]" {
 		t.Errorf("open_windows = %s, want the pages window", got)
 	}
-	if got := fmt.Sprint(body["unread_windows"]); got != "[CREWLET_VECTORS_LOG]" {
+	if got := fmt.Sprint(body["unread_windows"]); got != "[CREWLET_CODE_LOG]" {
 		t.Errorf("unread_windows = %s, want the log nobody could read", got)
 	}
 }
@@ -814,9 +814,9 @@ func TestEveryLogsAcknowledgementStandsBesideTheOthers(t *testing.T) {
 	t.Parallel()
 	fleet := coordmemory.NewFleet()
 	node := &fakeStateLog{generations: map[string]uint32{
-		"CREWLET_TRACKER_LOG":     3,
-		"CREWLET_PAGES_LOG":       7,
-		"CREWLET_TRACKER_VECTORS": 1,
+		"CREWLET_TRACKER_LOG": 3,
+		"CREWLET_PAGES_LOG":   7,
+		"CREWLET_CODE_LOG":    1,
 	}}
 	b := closedPosture()
 	a := newApp(t, api.Options{Bootstrap: &b, Retention: fleet, Capacity: node})
@@ -827,7 +827,7 @@ func TestEveryLogsAcknowledgementStandsBesideTheOthers(t *testing.T) {
 	}{
 		{"CREWLET_TRACKER_LOG", 918100000, 3},
 		{"CREWLET_PAGES_LOG", 40400, 7},
-		{"CREWLET_TRACKER_VECTORS", 77000, 1},
+		{"CREWLET_CODE_LOG", 77000, 1},
 	}
 	for _, ack := range acks {
 		code, body := postAck(t, a, fmt.Sprintf("/worklet/retention/ack?stream=%s&position=%d&taken_at=2020-01-01T00:00:00Z",

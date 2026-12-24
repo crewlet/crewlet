@@ -35,6 +35,12 @@ type memoryApplies struct {
 	unapplied bool
 	landed    *executorkeep.LeftOuts
 	unminted  error // fails every MintedAt
+
+	saves    []MemoryCapture
+	standing MemorySaved
+	refused  error
+	saved    map[string]*executorkeep.FileBase
+	unread   error
 }
 
 func (m *memoryApplies) MintedAt(_ context.Context, _, _ string, started time.Time) (time.Time, error) {
@@ -73,6 +79,20 @@ func (m *memoryApplies) ApplyMemory(_ context.Context, c MemoryCapture) (executo
 		return c.LeftOut, c.State, false
 	}
 	return m.left(c), c.State, m.waits
+}
+
+// SaveMemory keeps c as a save and answers what standing says, or refused.
+func (m *memoryApplies) SaveMemory(_ context.Context, c MemoryCapture) (MemorySaved, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.saves = append(m.saves, c)
+	return m.standing, m.refused
+}
+
+// SavedMemory is saved, or unread.
+func (m *memoryApplies) SavedMemory(context.Context, string, string, string) (map[string]*executorkeep.FileBase,
+	error) {
+	return m.saved, m.unread
 }
 
 // takeOf has c make one read's take of run's memory that finds take in the

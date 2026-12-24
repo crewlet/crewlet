@@ -6,9 +6,9 @@ import "hash/fnv"
 // split, without any node needing a plan. A shard is a stable hash of a
 // document's own identity into a fixed number of buckets, UNRELATED to anything
 // else the engine partitions on (stream, project, container, log position,
-// holding node). So a SOURCE THAT MOVES KEEPS ITS BUCKET (a re-file would otherwise hide it from a scan of the old bucket,
-// silently), the DISTRIBUTION FOLLOWS THE CORPUS, and a DOCUMENT WITH NO
-// EMBEDDING IS STILL IN A BUCKET, as the bucket is a function of its id.
+// holding node). So a SOURCE THAT MOVES KEEPS ITS BUCKET (a re-file would
+// otherwise hide it from a scan of the old bucket, silently), and the
+// DISTRIBUTION FOLLOWS THE CORPUS.
 //
 // Every query still consults every bucket: there is NO ROUTING PLAN, a single
 // node takes all of them, and the column makes a scan's cost measurable per
@@ -28,8 +28,8 @@ const SearchShards = 64
 //
 // FNV-1a over the source kind and the id, which is the cheapest stable hash in
 // the standard library and needs no allocation per call — this runs once per
-// indexed document and once per embedded one, and it must produce the same
-// answer on every node for the life of the deployment.
+// indexed document, and it must produce the same answer on every node for the
+// life of the deployment.
 //
 // The SOURCE KIND is in the hash because a document's identity is the PAIR:
 // both corpora mint their own uuids, independently, and every table that
@@ -51,9 +51,8 @@ func ShardOf(source, id string) int {
 // Two copies could disagree, and a fan-out range such as [16, 32) would look for
 // a message in the wrong bucket: one fewer hit, silently.
 //
-// A NAMESPACE OF ITS OWN rather than a member of [Source]: that enum is what the
-// embedding duty walks, so a value added for chat would enrol the transcript in
-// the semantic half.
+// A NAMESPACE OF ITS OWN rather than a member of [Source]: that enum is what one
+// index covers, and chat has another (ADR-0071).
 func ChatShardOf(messageID string) int { return ShardOf(chatShardSource, messageID) }
 
 // chatShardSource is the namespace [ChatShardOf] hashes a message under.

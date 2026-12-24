@@ -16,7 +16,6 @@ export const DUTY_WORDS: Readonly<Record<string, string>> = {
   iam_sweep: "Sign-in cleanup",
   "integration-reconcile": "Integration sync",
   "launch-node-watch": "Runs of nodes gone for good",
-  embeddings: "Search embeddings",
   maintenance: "Maintenance",
   "embedded broker": "Event broker",
   "atlas-collect": "Atlas collection",

@@ -5,13 +5,12 @@
  *
  *  - A SNIPPET IS PROSE, drawn as what its markdown renders to and never with
  *    its `#` and `**` in it, and the words a search matched are marked in it.
- *  - THE MODE ON THE WIRE IS THE ENGINE'S WORD: "Meaning" is read, `semantic`
- *    is sent.
- *  - A PARTIAL SEARCH SAYS SO, naming the node that did not answer.
+ *  - A PARTIAL SEARCH SAYS SO, naming the node that did not answer, and one
+ *    that never ran says why instead.
  *  - THE COPY IS TRUE OF THE BACKEND: it never claims a Doclet search has no
  *    copy of its own to read.
- *  - AN ADDRESS NAMING NO MODE RUNS IN ONE THE ENGINE SERVES, waiting for the
- *    probe rather than running Hybrid and reporting its degradation.
+ *  - AN ADDRESS IS ONE SEARCH, asked for its phrase and nothing else the
+ *    moment the reader is known, and a new search is a new address.
  *  - A PHRASE PAST THE SEARCH BOUND IS NOT ASKED, and the screen says why.
  *  - THE RESULTS ARE GROUPED BY SPACE IN THE ENGINE'S ORDER, and j and k move
  *    the choice the preview reads.
@@ -27,7 +26,7 @@
  *    the company document is merely in flight.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
@@ -43,7 +42,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { recentsKey, resetForTest as resetRecents } from "~/lib/recents.ts";
 import { resetForTest as resetStars, starsKey } from "~/lib/starred.ts";
 import { noteReader } from "~/lib/reader.ts";
-import { LiveSocket, Store } from "~/protocol/index.ts";
+import { LiveSocket, Store, type KnowledgeAnswer } from "~/protocol/index.ts";
 import { SEARCH_QUERY_MAX } from "~/contract/wire.ts";
 import { withDerived } from "~/test/org.ts";
 
@@ -104,22 +103,28 @@ const FRAME: Record<string, unknown> = {
   decisions: { handle: "jane", items: [], total: 0, capped: false },
 };
 
-const hit = (id: string, title: string, container: string, snippet = "") => ({
+const hit = (
+  id: string,
+  title: string,
+  container: string,
+  snippet = "",
+  matched: string[] = [],
+) => ({
   id,
   title,
   url: "",
   container,
   snippet,
+  matched,
   updated_at: "",
 });
 
-const ran = {
+/** What a search covers that did not run, or whose wiki did not answer: no node. */
+const UNCOVERED = { nodes: [], complete: false, buckets_missing: 0 };
+
+const ran: KnowledgeAnswer = {
   backend: "native",
   query: "runbook",
-  mode: "hybrid",
-  served_mode: "hybrid",
-  modes: ["hybrid", "keyword", "semantic"],
-  degraded: "",
   coverage: {
     nodes: [{ id: "node-1", answered: true, error: "" }],
     complete: true,
@@ -134,6 +139,7 @@ const ran = {
       "Provisioner runbook",
       "ENG",
       "## Recovery **Drain** the node, then `crewlet run` again",
+      ["runbook"],
     ),
   ],
 };
@@ -142,7 +148,7 @@ type Answer = unknown | ((params: Record<string, unknown>) => unknown);
 
 /** Render a screen against a socket answering each question from `answers`. */
 function mount(
-  answer: Record<string, unknown>,
+  answer: KnowledgeAnswer,
   containers: unknown[] = [],
   answers: Record<string, Answer> = {},
   view = <Doclet />,
@@ -180,30 +186,91 @@ function mount(
 // The ranked answer
 // ---------------------------------------------------------------------------
 
-test("a hit's snippet is drawn as prose, and the words searched for are marked", async () => {
+/** The words marked under what a selector names. */
+const markedIn = (selector: string) =>
+  [...document.querySelectorAll(`${selector} mark`)].map((m) => m.textContent);
+
+test("a hit's snippet is drawn as prose, and what the search matched is marked", async () => {
   mount(ran);
   await waitFor(() => expect(document.querySelector(".knowledge-hit-snippet")).not.toBeNull());
   const snippet = document.querySelector(".knowledge-hit-snippet");
   expect(snippet?.textContent).toBe("Recovery Drain the node, then crewlet run again");
-  // THE TITLE CARRIES THE MARK: "runbook" is what was searched for.
-  const marked = [...document.querySelectorAll(".knowledge-hit-title mark")].map(
-    (m) => m.textContent,
+  expect(markedIn(".knowledge-hit-title")).toEqual(["runbook"]);
+});
+
+// THE MARKS ARE THE ENGINE'S: a search of "deploying" finds "Deployed", which
+// begins no word of the page. Mutation: mark the words typed, in the row or in
+// the preview, and nothing is marked there.
+test("each hit marks what the engine matched in it, whatever form was typed", async () => {
+  location.hash = "#/doclet?q=deploying";
+  mount(
+    {
+      ...ran,
+      hits: [
+        hit("p-1", "Deployed last week", "ENG", "What we deploy, and when", ["Deployed", "deploy"]),
+        hit("p-2", "The runbook", "ENG", "Runs before we deploy", []),
+      ],
+    },
+    [],
+    {
+      page: {
+        page: {
+          id: "p-1",
+          container: "ENG",
+          title: "Deployed last week",
+          status: "published",
+          body: "We deploy on Mondays, with `deploy.sh`.",
+          version: 1,
+        },
+      },
+    },
   );
-  expect(marked).toEqual(["runbook"]);
+  await waitFor(() => expect(document.querySelector(".knowledge-hit")).not.toBeNull());
+  expect(markedIn(".knowledge-hit-title")).toEqual(["Deployed"]);
+  // THE SECOND HIT'S OWN: nothing the engine said it matched, so no mark.
+  expect(markedIn(".knowledge-hit-snippet")).toEqual(["deploy"]);
+  await waitFor(() => expect(markedIn(".knowledge-preview")).toEqual(["deploy", "deploy"]));
 });
 
-test("Meaning is sent as semantic, and the results say what ranked them", async () => {
+// AN ADDRESS IS ONE SEARCH, asked for its phrase alone, whatever else the
+// address carries, and with no question sent ahead of it.
+test("an address asks for its phrase once, and nothing before it", async () => {
   location.hash = "#/doclet?q=runbook&mode=semantic";
-  const asked = mount({ ...ran, mode: "semantic", served_mode: "semantic" });
-  await waitFor(() => expect(screen.getByText(/ranked by Meaning/)).toBeTruthy());
-  const search = asked.find((a) => a.what === "knowledge" && a.params.q === "runbook");
-  expect(search?.params.mode).toBe("semantic");
+  const asked = mount(ran);
+  await waitFor(() => expect(document.querySelector(".knowledge-hit")).not.toBeNull());
+  expect(asked.filter((a) => a.what === "knowledge").map((a) => a.params)).toEqual([
+    { q: "runbook" },
+  ]);
+  expect(screen.queryByRole("button", { name: /rank/i })).toBeNull();
 });
 
-test("a search served in another mode says what it served and why", async () => {
-  mount({ ...ran, served_mode: "keyword", modes: ["keyword"], degraded: "no_embeddings" });
-  await waitFor(() => expect(screen.getByText(/Asked for Hybrid, served Keyword/)).toBeTruthy());
-  expect(screen.getByText(/no embeddings provider/)).toBeTruthy();
+// A NEW SEARCH IS A NEW ADDRESS: the phrase and nothing the last one carried,
+// so a key no screen reads does not travel on.
+test("a new search keeps nothing of the last address, and the same one again is no step back", async () => {
+  location.hash = "#/doclet?q=runbook&mode=semantic&space=ENG";
+  mount(ran);
+  const box = screen.getByRole("searchbox", { name: "Search pages" });
+  fireEvent.change(box, { target: { value: " deploy " } });
+  fireEvent.submit(box);
+  expect(location.hash).toBe("#/doclet?q=deploy");
+  const before = history.length;
+  fireEvent.submit(box);
+  expect(history.length).toBe(before);
+});
+
+// NOT ASKED YET IS NOT "NOTHING MATCHED": the search waits for the reader's
+// access, and a reader told the second writes the page again.
+test("before the reader is known nothing is asked, and nothing is said to have matched", async () => {
+  let known: (viewer: unknown) => void = () => {};
+  const asked = mount({ ...ran, hits: [] }, [], {
+    viewer: () => new Promise((resolve) => (known = resolve)),
+  });
+  await act(async () => {});
+  expect(asked.filter((a) => a.what === "knowledge")).toEqual([]);
+  expect(screen.getByText("Searching")).toBeTruthy();
+  expect(screen.queryByText(/Nothing matched/)).toBeNull();
+  await act(async () => known(JANE));
+  expect(await screen.findByText(/Nothing matched/)).toBeTruthy();
 });
 
 test("a partial fan-out is a callout naming the node that did not answer", async () => {
@@ -221,19 +288,34 @@ test("a partial fan-out is a callout naming the node that did not answer", async
   await waitFor(() => expect(screen.getByText(/This search is partial/)).toBeTruthy());
   expect(screen.getByText(/21 of the corpus's buckets went unsearched/)).toBeTruthy();
   expect(screen.getByText("node-2")).toBeTruthy();
+  expect(screen.queryByText("node-1")).toBeNull();
+});
+
+// A WIKI THAT DID NOT ANSWER IS NOT AN EMPTY WIKI: nothing was searched, so the
+// empty list says so and never calls itself the wiki's answer.
+test("a wiki that did not answer says so, and one that did owns its empty answer", async () => {
+  const wiki = { ...ran, backend: "confluence", hits: [] };
+  mount({ ...wiki, coverage: UNCOVERED });
+  expect(await screen.findByText(/did not complete because the backend did not/)).toBeTruthy();
+  expect(screen.queryByText(/the wiki's own answer/)).toBeNull();
+
+  cleanup();
+  mount({ ...wiki, coverage: { ...UNCOVERED, complete: true } });
+  expect(await screen.findByText(/the wiki's own answer/)).toBeTruthy();
+  expect(screen.queryByText(/did not complete/)).toBeNull();
 });
 
 // NOT SENT, because the engine refuses it rather than cutting it, and a
 // refusal drawn as a failed search reads as a company with nothing written.
 test("a phrase past the search bound is not asked, and the screen says why", async () => {
-  location.hash = `#/doclet?q=${"p".repeat(SEARCH_QUERY_MAX + 1)}&mode=keyword`;
+  location.hash = `#/doclet?q=${"p".repeat(SEARCH_QUERY_MAX + 1)}`;
   const asked = mount(ran);
   expect(
     await screen.findByText(
       `This is 1 character too long for a search. Search on a few keywords or a phrase, not a pasted passage.`,
     ),
   ).toBeTruthy();
-  expect(asked.filter((a) => a.what === "knowledge" && a.params.q !== "")).toEqual([]);
+  expect(asked.filter((a) => a.what === "knowledge")).toEqual([]);
   expect(document.querySelector(".knowledge-hit")).toBeNull();
 });
 
@@ -259,7 +341,7 @@ test.each([
 ])(
   "a search that did not run (%s) says why, with the remedy its reason names",
   async (reason, note, said) => {
-    mount({ ...ran, hits: [], served_mode: "", available: false, reason, note });
+    mount({ ...ran, hits: [], available: false, reason, note, coverage: UNCOVERED });
     const callout = await waitFor(() => {
       const found = [...document.querySelectorAll("span")].find((el) =>
         el.textContent?.startsWith(said.slice(0, 16)),
@@ -268,8 +350,29 @@ test.each([
       return found!;
     });
     expect(callout.textContent).toBe(said);
+    // SAID ONCE: it covers no node, as a wiki that failed covers none, and it
+    // is not one.
+    expect(screen.queryByText(/partial|did not complete/)).toBeNull();
   },
 );
+
+// THE ANSWER ON HAND IS AN EARLIER SEARCH'S when this one fails, and so is
+// what it covered.
+test("a search that fails says so, and nothing of what the last one covered", async () => {
+  mount(ran, [], {
+    knowledge: (params: Record<string, unknown>) =>
+      params.q === "deploy"
+        ? Promise.reject(new Error("query_failed"))
+        : { ...ran, coverage: UNCOVERED },
+  });
+  await screen.findByText(/did not complete/);
+  const box = screen.getByRole("searchbox", { name: "Search pages" });
+  fireEvent.change(box, { target: { value: "deploy" } });
+  fireEvent.submit(box);
+  await waitFor(() => expect(document.querySelector(".knowledge-hit")).toBeNull());
+  expect(screen.queryByText(/did not complete/)).toBeNull();
+  expect(screen.queryByText(/Nothing matched/)).toBeNull();
+});
 
 test("the results end with how to move through them, and never claim there is no copy", async () => {
   mount(ran, [{ key: "ENG", name: "Engineering", pages: 3 }]);
@@ -354,67 +457,6 @@ test("j and k move the chosen result, and the preview reads the chosen page", as
   expect(asked.filter((a) => a.what === "page").map((a) => a.params.id)).toContain("p-2");
 });
 
-test("an address naming no mode runs in a mode the engine serves, never a degraded default", async () => {
-  location.hash = "#/doclet?q=runbook";
-  const store = new Store();
-  const socket = new LiveSocket(store);
-  const asked: Record<string, unknown>[] = [];
-  // EVERY PROBE IS HELD: the page bar's search asks one too.
-  const probes: ((v: unknown) => void)[] = [];
-  socket.query = ((what: string, params: Record<string, unknown>) => {
-    if (what in FRAME) return Promise.resolve(FRAME[what]);
-    if (what !== "knowledge") return Promise.resolve({ containers: [] });
-    asked.push(params);
-    if (params.q === "") return new Promise<unknown>((resolve) => probes.push(resolve));
-    return Promise.resolve({ ...ran, mode: "keyword", served_mode: "keyword", modes: ["keyword"] });
-  }) as typeof socket.query;
-  render(
-    <ToastProvider>
-      <LayerHost>
-        <ClientContext.Provider value={{ store, socket }}>
-          <FrameReadings>
-            <Router>
-              <Doclet />
-            </Router>
-          </FrameReadings>
-        </ClientContext.Provider>
-      </LayerHost>
-    </ToastProvider>,
-  );
-  // NOTHING RUNS BEFORE THE PROBE SAYS WHICH MODES EXIST.
-  await waitFor(() => expect(asked.some((p) => p.q === "")).toBe(true));
-  expect(asked.some((p) => p.q === "runbook")).toBe(false);
-  for (const answer of probes) {
-    answer({
-      ...ran,
-      hits: [],
-      query: "",
-      served_mode: "",
-      modes: ["keyword"],
-      degraded: "no_embeddings",
-    });
-  }
-  await waitFor(() => expect(document.querySelector(".knowledge-hit")).not.toBeNull());
-  const search = asked.filter((p) => p.q === "runbook");
-  expect(search.map((p) => p.mode)).toEqual(["keyword"]);
-  // AND NOTHING SAYS IT WAS DEGRADED: nobody asked for Hybrid.
-  expect(screen.queryByText(/Asked for Hybrid/)).toBeNull();
-});
-
-test("a mode the reader named is kept even where the engine would degrade it", async () => {
-  location.hash = "#/doclet?q=runbook&mode=hybrid";
-  const asked = mount({
-    ...ran,
-    modes: ["keyword"],
-    served_mode: "keyword",
-    degraded: "no_embeddings",
-  });
-  await waitFor(() => expect(screen.getByText(/Asked for Hybrid, served Keyword/)).toBeTruthy());
-  expect(asked.find((a) => a.what === "knowledge" && a.params.q === "runbook")?.params.mode).toBe(
-    "hybrid",
-  );
-});
-
 // ---------------------------------------------------------------------------
 // The landing
 // ---------------------------------------------------------------------------
@@ -446,7 +488,7 @@ test("the landing's page bar draws no star", async () => {
 
 test("the spaces row links every space, with its key, its count and its purpose", async () => {
   location.hash = "#/doclet";
-  mount({ ...ran, hits: [], served_mode: "" }, [
+  mount({ ...ran, hits: [] }, [
     { key: "ENG", name: "Engineering", pages: 412, purpose: "How the platform runs" },
     { key: "PROD", name: "Product", pages: 0 },
   ]);
@@ -465,11 +507,7 @@ test("the spaces row links every space, with its key, its count and its purpose"
 function landing(answers: Record<string, Answer>) {
   location.hash = "#/doclet";
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-25T00:00:00Z"));
-  return mount(
-    { ...ran, hits: [], served_mode: "" },
-    [{ key: "ENG", name: "Engineering", pages: 3 }],
-    answers,
-  );
+  return mount({ ...ran, hits: [] }, [{ key: "ENG", name: "Engineering", pages: 3 }], answers);
 }
 
 /** One change to page `page_id`, a save by Crewlet-SWE unless `over` says otherwise. */
@@ -1048,7 +1086,7 @@ test("a row under a company day says its time of day on the company's clock", as
   location.hash = "#/doclet";
   // 09:00 on the 25th in Tokyo.
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-25T00:00:00Z"));
-  mount({ ...ran, hits: [], served_mode: "" }, [{ key: "ENG", name: "Engineering", pages: 3 }], {
+  mount({ ...ran, hits: [] }, [{ key: "ENG", name: "Engineering", pages: 3 }], {
     page_activity: {
       changes: [
         {
@@ -1106,7 +1144,7 @@ test("a row under a company day says its time of day on the company's clock", as
 test("a new page's row never repeats its title as its note", async () => {
   location.hash = "#/doclet";
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-25T00:00:00Z"));
-  mount({ ...ran, hits: [], served_mode: "" }, [{ key: "ENG", name: "Engineering", pages: 3 }], {
+  mount({ ...ran, hits: [] }, [{ key: "ENG", name: "Engineering", pages: 3 }], {
     page_activity: {
       changes: [
         {
@@ -1168,7 +1206,7 @@ test("pinned lists the pages starred from a page's More menu, and only pages", a
     ]),
   );
   resetStars();
-  mount({ ...ran, hits: [], served_mode: "" }, [{ key: "ENG", name: "Engineering", pages: 2 }]);
+  mount({ ...ran, hits: [] }, [{ key: "ENG", name: "Engineering", pages: 2 }]);
   const pinned = await screen.findByRole("region", { name: /Pinned/ });
   await waitFor(() => expect(within(pinned).getByText("Provisioner runbook")).toBeTruthy());
   expect(within(pinned).queryByText("ENG-4")).toBeNull();

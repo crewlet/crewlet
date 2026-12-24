@@ -4,8 +4,9 @@
  *
  * THE INVARIANTS: a result says which record it is in full. A title is cut at
  * a line, with the key that leads it whole and the rest in the row's tooltip,
- * never at the dialog's edge mid-word; and the example key the task finder
- * offers is one of this company's own.
+ * never at the dialog's edge mid-word; the example key the task finder offers is
+ * one of this company's own; and an index still building is never a company
+ * with no such task.
  */
 
 import { cleanup, fireEvent, screen } from "@testing-library/react";
@@ -69,4 +70,13 @@ test("the task finder's example key is the company's own first project's", async
 test("a company with no project is offered no example key", async () => {
   mountPicker();
   expect(await screen.findByText("A task key, or words from its title.")).toBeTruthy();
+});
+
+test("a task finder whose index is still building says so", async () => {
+  mountPicker({ work_search: { available: false, reason: "building", hits: [] } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Find a task" }), {
+    target: { value: "programme" },
+  });
+  expect(await screen.findByText("Still indexing. Try again shortly.")).toBeTruthy();
+  expect(screen.queryByText(/No task matches/)).toBeNull();
 });

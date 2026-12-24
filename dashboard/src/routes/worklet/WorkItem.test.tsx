@@ -2960,6 +2960,19 @@ test("linking a task under a shared key links the one chosen", async () => {
   ]);
 });
 
+test("a task the index has not reached yet is not said to be missing", async () => {
+  mount(<WorkItemPage id="ENG-42" />, {
+    answers: { work_search: { hits: [], available: false, reason: "building" } },
+  });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Link a task" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Find a task"), { target: { value: "ENG-7" } });
+  await settle();
+  expect(within(dialog).getByText("Still indexing. Try again shortly.")).toBeTruthy();
+  expect(within(dialog).queryByText(/No task matches/)).toBeNull();
+});
+
 // A LINK IS THE KIND CHOSEN. "Link a task" drew only a plain link, so a task
 // could never be said to block or wait on another from the dashboard, though
 // the engine serves both as deltas of update_work_item.

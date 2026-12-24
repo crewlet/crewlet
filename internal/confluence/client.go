@@ -88,11 +88,10 @@ const wikiPrefix = "/wiki"
 
 // ClientTimeout bounds one request.
 //
-// The search runs INSIDE the turn, before a model call the turn is
-// waiting on, so a slow wiki costs the turn directly. Fifteen seconds is
-// generous for one CQL page and short enough that a hung instance degrades
-// to a knowledge block saying the knowledge base could not be searched,
-// rather than stalling a seat.
+// The search runs INSIDE the turn, the seat's call waiting on it, so a slow
+// wiki costs the turn directly. Fifteen seconds is generous for one CQL page
+// and short enough that a hung instance degrades to an answer saying the
+// knowledge base could not be searched, rather than stalling a seat.
 const ClientTimeout = 15 * time.Second
 
 // Client is one authenticated Confluence session.

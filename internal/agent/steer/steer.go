@@ -513,6 +513,11 @@ type Wake struct {
 	// wake whose message keeps no receipt.
 	Message string
 
+	// Given says the run's own seat gave it the message, judging it part of what
+	// the run is doing where nothing it names says so (ADR-0169): the run is told,
+	// and hands it back where it is not.
+	Given bool
+
 	// HandedBack says the run handed it back to its writer
 	// (`hand_back_message`), off its record in the clear: its delivery runs as
 	// a turn of its own, so the run neither claims it nor owes its answer.

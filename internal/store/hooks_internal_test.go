@@ -7,12 +7,14 @@ import (
 )
 
 // driverHooks wraps a driver so a case can act on what a pool sends it before
-// the driver sees it: hold a BEGIN, or answer a query in the driver's place.
-// Either hook may be nil, and what neither intercepts reaches the real driver
-// on the real file.
+// the driver sees it: hold a BEGIN, refuse a prepare, or answer a query in the
+// driver's place. Any hook may be nil, and what none intercepts reaches the
+// real driver on the real file.
 type driverHooks struct {
 	// begin runs before every BEGIN; an error refuses it.
 	begin func(ctx context.Context) error
+	// prepare runs before every prepare; an error is the prepare's answer.
+	prepare func(q string) error
 	// query runs before every query; an error is the query's answer.
 	query func(q string) error
 	// answer runs before every query; rows it gives are the query's answer.
@@ -73,6 +75,11 @@ func (c *hookedConn) QueryContext(ctx context.Context, q string, args []driver.N
 }
 
 func (c *hookedConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
+	if c.hooks.prepare != nil {
+		if err := c.hooks.prepare(q); err != nil {
+			return nil, err
+		}
+	}
 	pc, ok := c.Conn.(driver.ConnPrepareContext)
 	if !ok {
 		return c.Conn.Prepare(q)

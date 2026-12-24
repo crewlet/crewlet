@@ -141,13 +141,16 @@ var fieldsRead = map[string][]string{
 		"End.WorkedFor: (end) mutation.worked_for",
 		"FollowUpSet.WorkItem: (followup_set) mutation.work_item",
 		"HarnessFiles.AsOf: (harness_apply) mutation.as_of",
+		"HarnessFiles.ByPerson: mutation.by_person",
 		"HarnessFiles.LeftOut.Files.Size: mutation.left_out.files.size",
 		"HarnessFiles.Put.Binary: mutation.put.binary",
 		"HarnessFiles.Put.Executable: mutation.put.executable",
 		"HarnessFiles.Put.Unloaded: mutation.put.unloaded",
+		"HarnessFiles.Saved: mutation.saved",
 		"HarnessFiles.Unmerged: mutation.unmerged",
 		"HarnessFiles.UnmergedAgain: mutation.unmerged_again",
 		"HarnessFiles.UnmergedGone: mutation.unmerged_gone",
+		"HarnessFiles.UnmergedYielded: mutation.unmerged_yielded",
 		"HarnessFiles.Wide: mutation.wide",
 		"RecordEnvelope.Op begin: op=begin",
 		"RecordEnvelope.Op box_archive: op=box_archive",
@@ -236,10 +239,6 @@ var fieldsRead = map[string][]string{
 		"Tokens.Gapped: tokens.gapped",
 		"Turns.BusyMS: turns.busy_ms",
 		"Turns.WorkingMS: turns.working_ms",
-	},
-	"vectors": {
-		"MeasureRecord.Name: measure.name",
-		"ReassignRecord.Name: reassign.name",
 	},
 }
 

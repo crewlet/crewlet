@@ -119,6 +119,12 @@ var Unenforced = []Exemption{
 			"opposite of the decision: a field is explicitly not a bump.",
 	},
 	{
+		ID: "ADR-0028",
+		Why: "Nothing is searched by meaning any more (ADR-3368), so the index " +
+			"this record governed was deleted with the vectors it was built over, " +
+			"and there is nothing left for a gate to look at.",
+	},
+	{
 		ID: "ADR-0054",
 		Why: "Ask Crewlet no longer hands a task to a harness running its own " +
 			"tools: the code this record governed was deleted with it, so there " +

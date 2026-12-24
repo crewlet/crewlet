@@ -97,7 +97,7 @@ var ErrIndexBuilding = errors.New("search: this node's index has not finished it
 
 // linkedFromStatement is every document linking to one page, by the page's
 // lowered id: named for the lexical plan gate, which holds every reader of
-// kb_docs to the plan it runs under ([lexicalCorpusStatement]).
+// kb_docs to the plan it runs under ([lexicalTermDocsStatement]).
 const linkedFromStatement = `
 		SELECT d.source, d.source_id
 		  FROM page_links l
