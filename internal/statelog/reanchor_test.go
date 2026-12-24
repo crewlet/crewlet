@@ -308,6 +308,24 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	}
 }
 
+// A REANCHOR OPENS NO NUMBER BELOW ONE IT ALREADY OPENED on the same log, whatever its rows say:
+// its first record stands there, and a second lower one would be read as from before it.
+//
+// Mutation: count from the rows' generation alone.
+func TestTheNextGenerationIsPastEveryOneThatCounts(t *testing.T) {
+	t.Parallel()
+	for want, in := range map[uint32]statelog.ReanchorInputs{
+		3: {Generation: 2},
+		5: {Generation: 2, Abandoned: 4},
+		6: {Generation: 2, Abandoned: 4, PassedAt: 5},
+		7: {Generation: 2, Abandoned: 4, PassedAt: 5, OwnOpened: 7}, // finished, not opened again
+	} {
+		if got := in.Next(); got != want {
+			t.Errorf("after %+v the next generation is %d, want %d", in, got, want)
+		}
+	}
+}
+
 // A LOG THAT STARTS PAST THE NEXT RECORD IS NOT SAID TO HOLD WHAT THE ROWS ARE MISSING: a
 // node away while it was trimmed has nothing to re-anchor either, and is told why.
 //

@@ -371,8 +371,10 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		delete(openers, gen)
 		in.Abandon(gen)
 	}
-	for _, writer := range openers {
-		if writer != "" && writer != self {
+	for gen, writer := range openers {
+		if writer == self {
+			in.OwnOpened = max(in.OwnOpened, gen)
+		} else if writer != "" {
 			candidates = append(candidates, writer)
 		}
 	}
@@ -550,7 +552,7 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 		return nil
 	}
 	stream := running.spec.Name
-	next := max(in.Generation, in.Abandoned) + 1
+	next := in.Next()
 	opened, own, err := statelog.OwnGeneration(ctx, running.domain, running.spec, enc,
 		running.standing(), next, c.nodeID)
 	if err != nil {

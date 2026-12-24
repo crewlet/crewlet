@@ -771,8 +771,10 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		delete(openers, gen)
 		in.Abandon(gen)
 	}
-	for _, writer := range openers {
-		if writer != "" && writer != n.id {
+	for gen, writer := range openers {
+		if writer == n.id {
+			in.OwnOpened = max(in.OwnOpened, gen)
+		} else if writer != "" {
 			candidates = append(candidates, writer)
 		}
 	}
@@ -869,7 +871,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
 		return in, nil
 	}
-	next := max(in.Generation, in.Abandoned) + 1
+	next := in.Next()
 	opened, own, err := statelog.OwnGeneration(ctx, d, spec, enc, w.standing(), next, n.id)
 	if err != nil {
 		return in, err

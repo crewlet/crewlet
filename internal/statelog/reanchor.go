@@ -246,6 +246,10 @@ type ReanchorInputs struct {
 	// this node follows the log from ([ReanchorPlan.From]).
 	Abandoned uint32
 
+	// OwnOpened is the highest generation past these rows' that a record of this node's own
+	// opened on the log, 0 for none: an attempt that stopped behind it.
+	OwnOpened uint32
+
 	// ClaimsIdentity is the domain's own [Domain.ClaimsIdentity], which
 	// decides whether the two fleet guards apply ([PermitReanchor]).
 	// [Reanchor] takes it from the domain, never its caller.
@@ -279,6 +283,14 @@ func (in *ReanchorInputs) Abandon(gen uint32) {
 func (in ReanchorInputs) goesOn() bool {
 	return (in.Trimmed || len(in.ReanchoredPeers) == 0 && len(in.FurtherOnDeleted) == 0) &&
 		!slices.ContainsFunc(in.Elsewhere, func(e ReanchoredElsewhere) bool { return !e.Trimmed })
+}
+
+// Next is the generation a reanchor opens: the one after every one this domain has used, an
+// evicted node's included ([ReanchorInputs.Abandoned]), since that one's record holds its
+// subject and a second opening is two histories under one number. NOR BELOW ONE THIS NODE
+// OPENED AND DIDN'T FINISH, which stands on the log and would stop its applier.
+func (in ReanchorInputs) Next() uint32 {
+	return max(in.Generation+1, in.Abandoned+1, in.PassedAt+1, in.OwnOpened)
 }
 
 // Lacking is the refusal of a reanchor that would go on without records only a peer's
@@ -901,19 +913,15 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 				"the reanchor discards; re-anchor on %s instead", in.reach(), words.And(reached), in.HighestPeer)
 		}
 	}
-	// THE GENERATION AFTER EVERY ONE THIS DOMAIN HAS USED, an evicted node's
-	// included ([ReanchorInputs.Abandoned]): its record holds that
-	// generation's subject, and a second opening is two histories under one
-	// number.
-	base := max(in.Generation, in.Abandoned, in.PassedAt)
-	if base >= MaxGeneration {
+	next := in.Next()
+	if next > MaxGeneration {
 		return ReanchorPlan{}, refuseReanchor("%s is at generation %d, the last "+
-			"the packed position can carry", in.Stream, base)
+			"the packed position can carry", in.Stream, next-1)
 	}
 	// DERIVED LOCALLY, from this domain's checkpoint and what the caller
 	// read: the verb runs when the broker estate is lost, so it cannot need
 	// a coordination read. An abandoned generation only raises it.
-	plan := ReanchorPlan{Generation: base + 1, Case: which, Cursor: cursor, From: in.Generation}
+	plan := ReanchorPlan{Generation: next, Case: which, Cursor: cursor, From: in.Generation}
 	switch {
 	case which == ReanchorRepeated:
 		plan.From = in.Repeats.From
