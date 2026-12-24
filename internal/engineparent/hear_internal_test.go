@@ -12,7 +12,8 @@ import (
 // rest: a restart runs whatever is installed by then, below the parent that was there
 // before it.
 //
-// Mutation: stop at the first line it doesn't know, or at one too long to be a line.
+// Mutation: stop at the first line it doesn't know or at one too long, or read the rest
+// of a long one as a line of its own.
 func TestAParentPassesOverWhatItDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	long := `{"said":"` + strings.Repeat("x", 3*reportMost) + `"}`
@@ -27,6 +28,7 @@ func TestAParentPassesOverWhatItDoesNotKnow(t *testing.T) {
 		"a restart with more to it":   {`{"again":true,"later":"x"}` + "\n", true},
 		"a restart after a long line": {long + "\n" + `{"again":true}` + "\n", true},
 		"a restart before a long one": {`{"again":true}` + "\n" + long, true},
+		"a long line ending as one":   {strings.Repeat("x", reportMost) + `{"again":true}` + "\n", false},
 	} {
 		if got := hear(strings.NewReader(c.said)); got != c.want {
 			t.Errorf("%s: asked to be started again = %t, want %t", name, got, c.want)

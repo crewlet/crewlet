@@ -100,6 +100,8 @@ func playEngine(args []string) {
 	}
 	if !e.first && args[0] != "again" {
 		fmt.Fprintln(os.Stderr, "an engine that hadn't asked for it was started again")
+		// Or a parent that starts every engine again would go on until the case's end.
+		_ = syscall.Kill(os.Getppid(), syscall.SIGTERM)
 		os.Exit(second)
 	}
 	os.Exit(play(e))
