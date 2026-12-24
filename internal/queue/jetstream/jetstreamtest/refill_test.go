@@ -30,7 +30,7 @@ import (
 func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	const bucket, stream, mail, claims, letters, short = "refill_claims", "KV_refill_claims", "REFILL_MAIL", 50, 300, 1
 	records := js.DomainStream{Name: "REFILL_LOG", Subjects: []string{"refill.log.>"}, MaxBytes: 64 << 20, Duplicates: time.Minute}
-	c := StartCluster(t, 3, js.Config{})
+	c := StartCluster(t, 3, js.Config{RefillSettled: time.Second})
 	conn, api := memberAPI(t, c, 0)
 	kv := bucketOfClaims(t, api, bucket, claims)
 	mailboxOf(t, api, mail, []string{"one"}, letters)
@@ -137,14 +137,14 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 		}
 		return out
 	}
-	deadline := time.After(8 * time.Minute) //fixedwait:liveness
+	deadline := time.After(4 * time.Minute) //fixedwait:liveness
 	look := time.NewTicker(time.Second)     //fixedwait:liveness
 	defer look.Stop()
 	for len(queues[short].ShortCopies()) > 0 || len(left()) > 0 {
 		select {
 		case <-look.C:
 		case <-deadline:
-			t.Fatalf("eight minutes later still short: %+v; nothing set aside of %v", queues[short].ShortCopies(), left())
+			t.Fatalf("four minutes later still short: %+v; nothing set aside of %v", queues[short].ShortCopies(), left())
 		}
 	}
 	close(stop)

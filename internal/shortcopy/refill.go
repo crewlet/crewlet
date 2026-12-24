@@ -117,14 +117,20 @@ func (e ends) reachedBy(c streamCopy, stream string) bool {
 // what another member began, until [Watch.Close]. It changes streams' replica
 // counts, so it is for a node that runs publishers: none does while a capacity
 // operation is open, which changes streams too. stopped is what this member's broker
-// no longer writes. A nil watch has nothing to refill, and streams kept in memory have
-// no blocks to lose.
-func (w *Watch) Refill(ctx context.Context, stopped func() ([]stoppedwrites.Stop, error)) {
+// no longer writes, and settled how long the others have to have been up, zero for
+// [settledFor]. A nil watch has nothing to refill, and streams kept in memory have no
+// blocks to lose.
+func (w *Watch) Refill(ctx context.Context, stopped func() ([]stoppedwrites.Stop, error), settled time.Duration) {
 	if w == nil || w.storeDir == "" {
 		return
 	}
 	w.refill.Do(func() {
 		w.stopped = stopped
+		if settled > 0 {
+			w.mu.Lock()
+			w.record.settled = settled
+			w.mu.Unlock()
+		}
 		running, stop := context.WithCancel(context.WithoutCancel(ctx))
 		w.stopMending = stop
 		w.mending.Go(func() {
@@ -337,7 +343,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		if c, ok := copies[member]; !ok || c.group != mine.group {
 			return leader, "member " + member + " is away"
 		}
-		if member != r.self && now.Sub(r.said[member].since) < settledFor {
+		if member != r.self && now.Sub(r.said[member].since) < r.settled {
 			return leader, "member " + member + " has been up for less than two minutes"
 		}
 	}

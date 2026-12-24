@@ -404,7 +404,7 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 // anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
 func (q *Queue) RefillShortCopies(ctx context.Context) {
 	if q.embedded != nil {
-		q.embedded.copies.Refill(ctx, q.embedded.stopped.Look)
+		q.embedded.copies.Refill(ctx, q.embedded.stopped.Look, q.cfg.RefillSettled)
 	}
 }
 

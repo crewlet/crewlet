@@ -217,6 +217,11 @@ type Config struct {
 	// redeliveries minutes apart.
 	NakCeiling time.Duration
 
+	// RefillSettled overrides how long the other members have to have been up before
+	// this one takes a short copy anew. Zero uses internal/shortcopy's own; a test
+	// that isn't about that wait shrinks it.
+	RefillSettled time.Duration
+
 	// Debug hands nats-server its own debug flag, which is what unlocks
 	// the broker's internal `Debugf` population.
 	//

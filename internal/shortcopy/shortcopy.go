@@ -426,6 +426,8 @@ type record struct {
 	said    map[string]report
 	held    map[string]string
 	filling map[string]Short
+	// settled is how long the others have to have been up for a refill.
+	settled time.Duration
 }
 
 // report is one member's copies, by stream, as they came in.
@@ -453,7 +455,8 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{self: self, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]string{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, moved: map[consumer]time.Time{}, said: map[string]report{}, held: map[string]string{}, filling: map[string]Short{}}
+		judged: map[pair]bool{}, moved: map[consumer]time.Time{}, said: map[string]report{}, held: map[string]string{}, filling: map[string]Short{},
+		settled: settledFor}
 }
 
 // handOver is a lead to give up.
