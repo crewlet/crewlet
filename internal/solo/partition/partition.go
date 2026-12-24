@@ -4,6 +4,7 @@
 //
 //	go run ./internal/solo/partition parallel   # everything that shares a runner
 //	go run ./internal/solo/partition solo       # everything that needs one to itself
+//	go run ./internal/solo/partition gates      # the gates over the source tree
 //	go run ./internal/solo/partition -weights test-weights.tsv parallel
 //	go run ./internal/solo/partition -weights test-weights.tsv -shard 2/4 -p 4 parallel
 //	go run ./internal/solo/partition -weights test-weights.tsv -shard 2/4 -p 4 -units parallel
@@ -14,10 +15,12 @@
 //
 // The rule is one line: a package is solo iff its tests import
 // [github.com/crewlet/crewlet/internal/solo], whose doc says why that is the
-// mechanism and what every obvious alternative cost when it was measured. This
-// command reads DECLARATIONS and nothing else — whether the declarations are
-// COMPLETE is internal/solo's own roster guard, which fails the build when a
-// package that stands up a multi-member broker has not declared one.
+// mechanism and what every obvious alternative cost when it was measured, and a
+// gate over the tree, in neither half, iff they import
+// [github.com/crewlet/crewlet/internal/solo/treegate]. This command reads
+// DECLARATIONS and nothing else — whether the declarations are COMPLETE is
+// internal/solo's own roster guard, which fails the build when a package that
+// stands up a multi-member broker, or judges the tree, has not declared it.
 //
 // It exists as a Go program rather than a shell pipeline because the guards
 // below are the point, and a pipeline gets them wrong in ways that pass: the
@@ -216,8 +219,12 @@ func goCommand() string {
 	return "go"
 }
 
-// marker is the package whose import declares "this one runs alone".
-const marker = "github.com/crewlet/crewlet/internal/solo"
+// marker is the package whose import declares "this one runs alone", and
+// gateMarker the one whose import declares "this one is a gate over the tree".
+const (
+	marker     = "github.com/crewlet/crewlet/internal/solo"
+	gateMarker = marker + "/treegate"
+)
 
 // maxPattern is the most bytes a piece's -run or -skip pattern may hold: half
 // of Linux's 128 KiB limit on one argument (MAX_ARG_STRLEN), which the test
@@ -239,27 +246,37 @@ type pkg struct {
 	XTestImports []string
 }
 
-// declaresSolo reports whether p's tests import the marker.
-func declaresSolo(p pkg) bool {
+// declares reports whether p's tests import marker.
+func declares(p pkg, marker string) bool {
 	return slices.Contains(p.TestImports, marker) || slices.Contains(p.XTestImports, marker)
 }
 
-// partition splits listed packages into the two sets, preserving go list's
-// order so the printed lists are stable between runs.
+// parts is the suite's three: the two halves and the gates over the tree.
+type parts struct{ parallel, solo, gates []string }
+
+// partition splits listed packages into the three sets, preserving go list's
+// order so the printed lists are stable between runs, and refuses a package
+// that declares itself both alone and a gate.
 //
 // Pure over values, in the tradition of internal/textindex and internal/search:
 // the arithmetic of a partition is exactly the part worth testing, and a rule
 // that can only be exercised by shelling out to the toolchain is a rule nobody
 // re-reads.
-func partition(pkgs []pkg) (parallel, solo []string) {
+func partition(pkgs []pkg) (parts, error) {
+	var out parts
 	for _, p := range pkgs {
-		if declaresSolo(p) {
-			solo = append(solo, p.ImportPath)
-			continue
+		switch solo, gate := declares(p, marker), declares(p, gateMarker); {
+		case solo && gate:
+			return parts{}, fmt.Errorf("%s imports both %s and %s: a package is in one part of the suite", p.ImportPath, marker, gateMarker)
+		case solo:
+			out.solo = append(out.solo, p.ImportPath)
+		case gate:
+			out.gates = append(out.gates, p.ImportPath)
+		default:
+			out.parallel = append(out.parallel, p.ImportPath)
 		}
-		parallel = append(parallel, p.ImportPath)
 	}
-	return parallel, solo
+	return out, nil
 }
 
 // measurement is one weights file: each package's wall time and CPU, the
@@ -929,6 +946,10 @@ func blendWeight(prev, sample weight) weight {
 // halfNames are the halves a plan deals.
 var halfNames = []string{"parallel", "solo"}
 
+// gatesPart is the suite's third part, which one job runs whole: no plan deals
+// it, and no measurement holds its packages.
+const gatesPart = "gates"
+
 // dealt is what a plan directory holds: each half's packages (HALF.txt), each
 // of its shards' units (HALF-I.units) and the measurement they were dealt
 // from (test-weights.tsv).
@@ -1357,29 +1378,34 @@ func list(ctx context.Context) ([]pkg, error) {
 	}
 }
 
-// halves lists the module and partitions it, refusing a partition that
-// would report a pass over nothing.
-func halves(ctx context.Context) (parallel, solo []string, err error) {
+// listParts lists the module and partitions it, refusing a partition that would
+// report a pass over nothing.
+func listParts(ctx context.Context) (parts, error) {
 	pkgs, err := list(ctx)
 	if err != nil {
-		return nil, nil, err
+		return parts{}, err
 	}
-	parallel, solo = partition(pkgs)
-	// Three guards, and with list's refusal of a failed `go list` above them
-	// each covers a way a partition reports a pass over nothing. The filter
-	// this replaced had only the first of the three.
+	out, err := partition(pkgs)
+	if err != nil {
+		return parts{}, err
+	}
+	// With list's refusal of a failed `go list` above them, each of these
+	// covers a way a partition reports a pass over nothing.
 	switch {
-	case len(parallel) == 0:
-		return nil, nil, errors.New("the parallel partition is empty: go list returned no ordinary packages")
-	case len(solo) == 0:
-		return nil, nil, fmt.Errorf("the solo partition is empty: no package imports %s", marker)
-	case len(parallel)+len(solo) != len(pkgs):
+	case len(out.parallel) == 0:
+		return parts{}, errors.New("the parallel partition is empty: go list returned no ordinary packages")
+	case len(out.solo) == 0:
+		return parts{}, fmt.Errorf("the solo partition is empty: no package imports %s", marker)
+	case len(out.gates) == 0:
+		return parts{}, fmt.Errorf("the gates' partition is empty: no package imports %s", gateMarker)
+	case len(out.parallel)+len(out.solo)+len(out.gates) != len(pkgs):
 		// Unreachable while partition appends each package exactly once, and
-		// asserted anyway: the one thing neither half's caller can notice is a
-		// package that fell out of both.
-		return nil, nil, fmt.Errorf("partition lost a package: %d + %d != %d listed", len(parallel), len(solo), len(pkgs))
+		// asserted anyway: no part's caller can notice a package that fell out
+		// of all three.
+		return parts{}, fmt.Errorf("partition lost a package: %d + %d + %d != %d listed",
+			len(out.parallel), len(out.solo), len(out.gates), len(pkgs))
 	}
-	return parallel, solo, nil
+	return out, nil
 }
 
 // loadWeights reads the -weights file, or answers an empty measurement when
@@ -1481,6 +1507,7 @@ func main() {
 	asUnits := fs.Bool("units", false, "print the shard's units, each one go test's trailing arguments, then `# N units`")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "usage: %s [-weights FILE] [-shard I/N] [-p N] [-units] parallel|solo\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "       %s [-p N] [-units] gates\n", os.Args[0])
 		fmt.Fprintf(fs.Output(), "       %s [-weights FILE] size\n", os.Args[0])
 		fmt.Fprintf(fs.Output(), "       %s check FILE\n", os.Args[0])
 		fmt.Fprintf(fs.Output(), "       %s measure PLAN TIMINGS\n", os.Args[0])
@@ -1517,8 +1544,9 @@ func main() {
 		os.Exit(0)
 	}
 	sizing := fs.Arg(0) == "size"
-	if fs.NArg() != 1 || (!sizing && !slices.Contains(halfNames, fs.Arg(0))) || *slots < 1 ||
-		(sizing && (*shardFlag != "" || *asUnits)) {
+	gating := fs.Arg(0) == gatesPart
+	if fs.NArg() != 1 || (!sizing && !gating && !slices.Contains(halfNames, fs.Arg(0))) || *slots < 1 ||
+		(sizing && (*shardFlag != "" || *asUnits)) || (gating && (*shardFlag != "" || *weightsPath != "")) {
 		fs.Usage()
 		os.Exit(2)
 	}
@@ -1533,13 +1561,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	parallel, solo, err := halves(context.Background())
+	suite, err := listParts(context.Background())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	if sizing {
-		counts, why := size(map[string][]string{"parallel": parallel, "solo": solo}, measured)
+		counts, why := size(map[string][]string{"parallel": suite.parallel, "solo": suite.solo}, measured)
 		fmt.Fprint(os.Stderr, why)
 		for _, suite := range suiteNames {
 			fmt.Printf("%s %d\n", suite, counts[suite])
@@ -1547,9 +1575,12 @@ func main() {
 		return
 	}
 
-	half := parallel
-	if which == "solo" {
-		half = solo
+	half := suite.parallel
+	switch which {
+	case "solo":
+		half = suite.solo
+	case gatesPart:
+		half = suite.gates
 	}
 
 	profs, unmeasured := profiles(half, measured, which)
