@@ -206,10 +206,10 @@ const MaxMeetCodeBytes = 32
 // launch's or a job's, each a UUID or an engine-minted key of one.
 const MaxMeetIDBytes = 64
 
-// MaxMeetUnsent is the most words a meet holds unsent. A participant leaves or
-// declines once and the meet closes below two, so those words and the close are
-// at most seven: only a word that a run goes on in a fresh session is ever let
-// go for room (internal/meet).
+// MaxMeetUnsent is the most words a meet holds unsent: one that each participant is
+// out and the close, nine, fit it whatever else is owed. For room internal/meet
+// lets go a word that a run goes on in a fresh session, then one that a
+// participant is out where a newer word says so again.
 const MaxMeetUnsent = 10
 
 // MaxMeetRunBytes is the most a run participant's turn id takes: a UUID's 36,

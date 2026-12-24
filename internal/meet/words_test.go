@@ -135,6 +135,62 @@ func TestAFullMeetLetsAFreshSessionWordGoAndNeverALeave(t *testing.T) {
 	}
 }
 
+// SOMEBODY WHO COMES BACK AND GOES AGAIN COSTS NOBODY ELSE'S LEAVE ITS ROOM: a
+// participant may leave, be back and leave until the list is full, and what is let go is
+// its own older word, never the one leave of somebody else, though that is the oldest.
+// With every participant out once and back, the close fits beside each one's word.
+//
+// Mutation: let the oldest word go once no fresh-session word is left, and this goes red.
+func TestAParticipantThatKeepsLeavingLosesNobodyElsesLeave(t *testing.T) {
+	t.Parallel()
+	out := func(m meet.Meet, key string) (meet.Meet, error) {
+		m, err := m.LeaveSaid(key, meet.ReasonLeft, opened)
+		if err == nil {
+			m, _, err = m.Join(key, meet.HowRun, "job-again", "turn-again", opened)
+		}
+		return m, err
+	}
+	m, err := out(threeIn(t), "eng")
+	first := m.Unsent[0]
+	for i := 0; err == nil && i < 2*coord.MaxMeetUnsent; i++ {
+		m, err = out(m, "ops")
+	}
+	if err != nil {
+		t.Fatalf("the leaves: %v", err)
+	}
+	if len(m.Unsent) != coord.MaxMeetUnsent || !reflect.DeepEqual(m.Unsent[0], first) || m.Unsent[9].Seq != m.Seq {
+		t.Errorf("the meet owes %+v, want %d words, eng's leave first and ops's newest last", m.Unsent, coord.MaxMeetUnsent)
+	}
+
+	var called []meet.Participant
+	for _, seat := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		called = append(called, meet.Participant{Seat: seat, State: meet.StateCalled})
+	}
+	full, _, err := meet.Open(m.ID, meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "turn-1"}, Summary: "s"}, called,
+		opened)
+	for range 3 {
+		for _, p := range full.Participants {
+			if err == nil {
+				full, err = out(full, p.Key())
+			}
+		}
+	}
+	if err == nil {
+		full, err = full.CloseSaid("", meet.CloseIdle, opened)
+	}
+	if err != nil {
+		t.Fatalf("the full meet: %v", err)
+	}
+	about := map[string]bool{}
+	for _, w := range full.Unsent {
+		about[w.About] = true
+	}
+	if len(full.Unsent) != coord.MaxMeetUnsent || len(about) != coord.MaxMeetParticipants+1 {
+		t.Errorf("the closed meet owes %+v, want a word that each of the %d was out, and the close", full.Unsent,
+			coord.MaxMeetParticipants)
+	}
+}
+
 // NO TRANSITION MOVES A PARTICIPANT: the stored record names whom a word is for by
 // place, so every transition of a meet, in any order, leaves each participant where
 // the call put it, and adds or drops none.

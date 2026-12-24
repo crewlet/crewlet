@@ -139,14 +139,33 @@ func (m Meet) say(w Word, at time.Time) (Meet, error) {
 	}
 	next.Unsent = slices.Clone(next.Unsent)
 	if len(next.Unsent) >= coord.MaxMeetUnsent {
-		// NEVER A LEAVE OR A CLOSE where another can go: the rest act on those,
-		// and read_meet says what a fresh session does ([coord.MaxMeetUnsent]).
-		drop := max(0, slices.IndexFunc(next.Unsent, func(o Word) bool { return o.Kind == WordFreshSession }))
+		drop := leastOwed(next.Unsent)
 		next.Unsent = slices.Delete(next.Unsent, drop, drop+1)
 	}
 	next.Unsent = append(next.Unsent, w)
 	return next, nil
 }
+
+// leastOwed is the place in unsent, a full list of an open meet, of the word let go
+// for room: the oldest that a run goes on in a fresh session, which read_meet says
+// too, else the oldest that a participant is out where a newer one says so again (it
+// came back and went, [Meet.Join]). NOBODY'S ONLY WORD THAT THEY ARE OUT IS LET GO: a
+// full list holds more words than a meet has participants ([coord.MaxMeetUnsent]), so
+// one of the two is there. The oldest of all goes only among a later build's words.
+func leastOwed(unsent []Word) int {
+	if i := slices.IndexFunc(unsent, func(w Word) bool { return w.Kind == WordFreshSession }); i >= 0 {
+		return i
+	}
+	for i, w := range unsent {
+		if w.out() && slices.ContainsFunc(unsent[i+1:], func(o Word) bool { return o.out() && o.About == w.About }) {
+			return i
+		}
+	}
+	return 0
+}
+
+// out reports whether w says a participant is out of the meet.
+func (w Word) out() bool { return w.Kind == WordLeft || w.Kind == WordDeclined }
 
 // Sent is what became of one word: whom it was sent to, and whether its audit rows
 // are published.

@@ -71,7 +71,9 @@
 // [Meet.Told] takes it off, by its number, as it is sent. So a word outlives the
 // process that wrote the change, and a write whose answer was lost: any node sends
 // what the record owes, a copy being the same delivery and the same row
-// (internal/engine). The words themselves are read off the record, which holds
+// (internal/engine). A full list lets go a word about a fresh session, then an older
+// word that a participant is out where a newer one says so: never anybody's only one,
+// nor the close. The words themselves are read off the record, which holds
 // none. A build older than [Meet.Unsent] drops what is owed when it writes the
 // record, and a word is then lost as it was before.
 //
