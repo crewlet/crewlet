@@ -122,14 +122,6 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 			args: rooms, reaches: []string{roomsKey}},
 		"a term's document count": {statement: search.ChatTermDocsStatement(3),
 			args: append([]any{"migration"}, rooms...), reaches: []string{termsKey}},
-		"the posting scan": {statement: search.ChatPostingScanStatement(3, false),
-			args:    append(append([]any{"migration"}, rooms...), search.MaxPostingScan),
-			reaches: []string{postingsKey, docsKey}},
-		"the posting scan narrowed to a speaker": {
-			statement: search.ChatPostingScanStatement(3, true),
-			args: append(append([]any{"migration"}, rooms...), "ada",
-				search.MaxPostingScan),
-			reaches: []string{postingsKey, docsKey}},
 		"an emptied room's removal": {statement: search.ChatEmptiedRoomsStatement(2),
 			args: []any{"r001", "r002"}, reaches: []string{roomsKey}},
 		"an emptied term's removal": {statement: search.ChatEmptiedTermsStatement(2),
@@ -156,6 +148,24 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 			args: []any{2}, reaches: []string{stateKey}},
 		"the corpus total": {statement: search.ChatCorpusStatement,
 			walks: "chat_index_rooms"},
+	}
+	// THE POSTING SCAN IN EVERY SHAPE IT IS ISSUED IN: with and without a
+	// speaker, over one room and over several, since a planner reads a list of
+	// one as an equality.
+	var scans []string
+	for n := range len(rooms) {
+		for _, narrowed := range []bool{false, true} {
+			args := append([]any{"migration"}, rooms[:n+1]...)
+			if narrowed {
+				args = append(args, "ada")
+			}
+			name := fmt.Sprintf("the posting scan (%d rooms, one speaker %t)", n+1, narrowed)
+			scans = append(scans, name)
+			registered[name] = registration{
+				statement: search.ChatPostingScanStatement(n+1, narrowed),
+				args:      append(args, search.MaxPostingScan),
+				reaches:   []string{postingsKey, docsKey}}
+		}
 	}
 	for _, drop := range search.ChatRebuiltDrops {
 		table := strings.TrimPrefix(drop, "DELETE FROM ")
@@ -202,7 +212,7 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 	// probes the postings per document — far more rows than one term's
 	// list holds — and a sorter between the list and the budget would read
 	// the whole list to keep five thousand of it.
-	for _, name := range []string{"the posting scan", "the posting scan narrowed to a speaker"} {
+	for _, name := range scans {
 		steps := plans[name]
 		joined := strings.Join(steps, "\n")
 		if len(steps) == 0 || !strings.Contains(steps[0], "chat_postings") {

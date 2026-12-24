@@ -301,7 +301,8 @@ func chatTermDocsStatement(n int) string {
 }
 
 // chatPostingScanStatement is one term's postings in n rooms, narrowed to one
-// speaker when narrowed is set.
+// speaker when narrowed is set. CROSS JOIN keeps the term's list first: joined
+// plainly, one room and one speaker make the planner walk the whole room.
 func chatPostingScanStatement(n int, narrowed bool) string {
 	speaker := ""
 	if narrowed {
@@ -309,7 +310,7 @@ func chatPostingScanStatement(n int, narrowed bool) string {
 	}
 	return `SELECT p.doc_id, p.freq, p.forms, d.length
 		  FROM chat_postings p
-		  JOIN chat_docs d ON d.id = p.doc_id
+		  CROSS JOIN chat_docs d ON d.id = p.doc_id
 		 WHERE p.term = ? AND d.channel_id IN (` + binds(n) + `)` + speaker + `
 		 ORDER BY p.doc_id DESC
 		 LIMIT ?`

@@ -147,10 +147,13 @@ const (
 // bucket range; its arguments are the term, the containers, the sources, the
 // range's two ends and the scan's cap, in that order.
 //
-// THE SHARD IS ON THE DOCUMENT, not the posting. A posting belongs to its
-// document, so a term's list is filtered through the join rather than by a
-// column of its own — which is also why kb_postings has no shard: it would be
-// the document's own value written once per term it contains.
+// THE SHARD IS ON THE DOCUMENT, not the posting, and a term's list is filtered
+// through the join: on kb_postings it would be the document's own value written
+// once per term it contains.
+//
+// CROSS JOIN KEEPS THE TERM'S LIST FIRST. Joined plainly, a source beside a
+// container or a range makes the planner walk every document of the source, and
+// all of each one's postings, for one word.
 func lexicalPostingScanStatement(containers, sources int, shards bool) string {
 	where := []string{"p.term = ?"}
 	if containers > 0 {
@@ -165,7 +168,7 @@ func lexicalPostingScanStatement(containers, sources int, shards bool) string {
 	return `
 		SELECT p.doc_id, p.freq, p.forms, d.length
 		  FROM kb_postings p
-		  JOIN kb_docs d ON d.id = p.doc_id
+		  CROSS JOIN kb_docs d ON d.id = p.doc_id
 		 WHERE ` + strings.Join(where, " AND ") + `
 		 ORDER BY p.freq DESC
 		 LIMIT ?`

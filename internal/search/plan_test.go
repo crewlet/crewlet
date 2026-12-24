@@ -362,19 +362,6 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 		statement string
 		args      []any
 	}{
-		// THE POSTING SCAN, in the shapes it is issued in: a term, a
-		// container filter and a bucket range at once — a fan-out's, the
-		// plan with the most for a planner to get wrong — a term narrowed
-		// to its sources, and a term alone.
-		"the posting scan under an assignment": {
-			search.LexicalPostingScanStatement(1, 0, true),
-			[]any{"migration", "ENG", 0, half, 5_000}},
-		"the posting scan narrowed to a source": {
-			search.LexicalPostingScanStatement(0, 1, false),
-			[]any{"migration", "page", 5_000}},
-		"the posting scan with no assignment": {
-			search.LexicalPostingScanStatement(0, 0, false),
-			[]any{"migration", 5_000}},
 		"the term's document frequency": {search.LexicalTermDocsStatement,
 			[]any{"migration"}},
 		"the corpus statistics": {search.LexicalCorpusStatement, nil},
@@ -391,6 +378,30 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 		"one document's postings": {search.LexicalClearPostingsStatement,
 			[]any{"page:p.0001"}},
 		"what links to a page": {search.LinkedFromStatement, []any{"p.0001"}},
+	}
+	// THE POSTING SCAN IN EVERY SHAPE IT IS ISSUED IN: under each set of the
+	// filters a query carries, since a plan that holds under each filter alone
+	// can turn under two of them, and with one and two names in a list, since a
+	// planner reads a list of one as an equality.
+	var scans []string
+	for containers := range 3 {
+		for sources := range 3 {
+			for _, divided := range []bool{false, true} {
+				args := append([]any{"migration"}, []any{"ENG", "OPS"}[:containers]...)
+				args = append(args, []any{"page", "task"}[:sources]...)
+				if divided {
+					args = append(args, 0, half)
+				}
+				name := fmt.Sprintf("the posting scan (%d containers, %d sources, divided %t)",
+					containers, sources, divided)
+				scans = append(scans, name)
+				registered[name] = struct {
+					statement string
+					args      []any
+				}{search.LexicalPostingScanStatement(containers, sources, divided),
+					append(args, 5_000)}
+			}
+		}
 	}
 
 	// EVERY READER IN THE SOURCE IS ONE OF THEM, matched whole.
@@ -416,30 +427,26 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 	}
 	refuseUnnested(t, plans)
 
-	// THE TERM DRIVES, IN BOTH SHAPES. A bucket range the planner can seek
-	// is the one thing that would make kb_docs the outer table, and it
-	// would do it silently: the answers stay correct and only a fan-out's
-	// searches get slow.
-	for _, name := range []string{
-		"the posting scan under an assignment",
-		"the posting scan narrowed to a source",
-		"the posting scan with no assignment",
-	} {
+	// THE TERM DRIVES, IN EVERY SHAPE. A source the planner can seek is what
+	// would make kb_docs the outer table, and it would do it silently: the
+	// answers stay correct and only the searches of a large corpus get slow.
+	for _, name := range scans {
 		joined := strings.Join(plans[name], "\n")
 		if !strings.Contains(joined, "kb_postings") ||
 			!strings.Contains(strings.SplitN(joined, "\n", 2)[0], "kb_postings") {
-			t.Fatalf("%s does not drive on the posting list:\n%s\n\nDriving on "+
-				"kb_docs walks every document in the assignment and probes the "+
+			t.Errorf("%s does not drive on the posting list:\n%s\n\nDriving on "+
+				"kb_docs walks every document of the source and probes the "+
 				"postings per document — a term appears in far fewer documents "+
-				"than a bucket range holds", name, joined)
+				"than a source holds", name, joined)
+			continue
 		}
 		if !strings.Contains(joined, "sqlite_autoindex_kb_postings_1") {
-			t.Fatalf("%s reaches the postings by something other than the "+
+			t.Errorf("%s reaches the postings by something other than the "+
 				"(term, doc_id) primary key:\n%s", name, joined)
 		}
 		if !strings.Contains(joined, "kb_docs") ||
 			!strings.Contains(joined, "id=?") {
-			t.Fatalf("%s reaches kb_docs by something other than its primary "+
+			t.Errorf("%s reaches kb_docs by something other than its primary "+
 				"key:\n%s", name, joined)
 		}
 	}
