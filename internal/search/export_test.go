@@ -5,8 +5,8 @@ import "time"
 // The index's statements, for its plan gate: it explains the statement the
 // indexer issues rather than a copy that can drift from it.
 const (
-	LexicalCorpusStatement        = lexicalCorpusStatement
 	LexicalTermDocsStatement      = lexicalTermDocsStatement
+	LexicalLengthStatement        = lexicalLengthStatement
 	LexicalClearPostingsStatement = lexicalClearPostingsStatement
 	LexicalWritePostingsStatement = lexicalWritePostingsStatement
 	LexicalRemoveDocStatement     = lexicalRemoveDocStatement

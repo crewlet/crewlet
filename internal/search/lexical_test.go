@@ -644,8 +644,12 @@ func TestAScopeNarrowsResultsWithoutChangingTheRanking(t *testing.T) {
 	}
 }
 
-// A SEARCH IS STABLE. Two runs of one query over unchanged data must return
-// the same order, or it looks broken long before anyone suspects the ranking.
+// A SEARCH IS STABLE, AND A TIE GOES TO THE LOWER KEY. Two runs of one query over
+// unchanged data must return the same order, or it looks broken long before anyone
+// suspects the ranking. The key decides rather than the order the pages were read
+// in, which another division of the buckets changes.
+//
+// Mutation: leave a tie in the order the pages were read.
 func TestTheSameQueryRanksTheSameWay(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -659,6 +663,10 @@ func TestTheSameQueryRanksTheSameWay(t *testing.T) {
 	first, err := x.Search(t.Context(), search.LexicalQuery{Text: "identical", Limit: 5})
 	if err != nil {
 		t.Fatal(err)
+	}
+	want := []string{"page:p.0", "page:p.1", "page:p.10", "page:p.11", "page:p.2"}
+	if got := keysOf(first); !slices.Equal(got, want) {
+		t.Errorf("of twelve pages as good as each other a search answers %v, want the lowest keys, %v", got, want)
 	}
 	for range 5 {
 		again, err := x.Search(t.Context(), search.LexicalQuery{Text: "identical", Limit: 5})
@@ -993,6 +1001,57 @@ func TestEveryPostingCarriesItsCountAndItsDocument(t *testing.T) {
 		t.Fatalf("the index holds %d postings, want %d; first disagreement: %s",
 			len(got), len(want), firstDisagreement(got, want))
 	}
+}
+
+// THE INDEX'S SIZE IS WHAT ITS DOCUMENTS ADD UP TO, after every write that moves
+// it: a page new to it, one edited, one gone from the estate, and a batch that
+// names one page twice. A search weighs a word by how many documents there are and
+// divides by how long they are on average, so a size that drifts moves every score
+// there is, and no answer looks wrong for it.
+//
+// Mutations, each red: leave in an edited page's old length; leave in a removed
+// page; read what a page was before its batch began.
+func TestTheKeptSizeIsWhatTheDocumentsAddUpTo(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	adds := func(after string, docs int) {
+		t.Helper()
+		var kept, counted [2]int
+		if err := db.SQL().QueryRowContext(t.Context(), `
+			SELECT c.docs, c.tokens, (SELECT COUNT(*) FROM kb_docs), (SELECT COALESCE(SUM(length), 0) FROM kb_docs)
+			  FROM kb_corpus c`).Scan(&kept[0], &kept[1], &counted[0], &counted[1]); err != nil {
+			t.Fatal(err)
+		}
+		if kept != counted || counted[0] != docs {
+			t.Errorf("after %s the index keeps %d documents of %d words and holds %d of %d, want %d documents",
+				after, kept[0], kept[1], counted[0], counted[1], docs)
+		}
+	}
+	adds("nothing", 0)
+	page(t, db, "one", "ENG", "Rollback", "undo the last deploy", 1)
+	page(t, db, "two", "ENG", "Runbook", "check the queue and the workers", 1)
+	indexAll(t, x)
+	adds("two pages", 2)
+	page(t, db, "one", "ENG", "Rollback", "undo the last deploy, then tell the room what broke and why", 2)
+	indexAll(t, x)
+	adds("a longer edit", 2)
+	execReplicated(t, db, `DELETE FROM pages_heads WHERE id = ?`, "two")
+	indexAll(t, x)
+	adds("a page gone from the estate", 1)
+	if err := x.Upsert(t.Context(), []search.Doc{
+		{Source: "page", ID: "three", Container: "ENG", Body: "first text", Version: 1},
+		{Source: "page", ID: "three", Container: "ENG", Body: "the second text of one batch", Version: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	adds("one batch naming a page twice", 2)
+	for range 2 {
+		if err := x.Remove(t.Context(), "page", "three"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adds("a page removed twice", 1)
 }
 
 // firstDisagreement names one term the two maps differ on, in term order, so a

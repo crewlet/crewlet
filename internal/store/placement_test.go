@@ -338,6 +338,11 @@ var nodeEstatePlacements = []placement{
 			"derived from replicated rows, rebuilt locally, never agreed on.",
 	},
 	{
+		Table: "kb_corpus",
+		Why: "How many documents those are and how long they are together, moved " +
+			"by the transaction that writes them, so it goes where they go.",
+	},
+	{
 		Table: "page_links",
 		Why: "The backlinks: which indexed page or task body carries which " +
 			"page's address. Derived by the lexical indexer from the text it " +

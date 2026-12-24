@@ -147,8 +147,8 @@ search takes about a tenth of a second on one node, and dividing it would put
 work on every data node and let a slow one leave a hole in the answer.
 
 **A third of the buckets is not a third of the time.** What a participant reads of
-a word divides, and what it counts does not: each counts the whole corpus and
-every document holding each word, since those counts are what makes its scores
+a word divides, and what it counts does not: each counts every document that holds
+the word, whatever its bucket, since that count is what makes its scores
 comparable. So the division pays for common words and leaves a rare one as it was.
 
 ```mermaid

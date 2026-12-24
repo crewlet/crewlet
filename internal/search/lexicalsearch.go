@@ -100,9 +100,6 @@ func (x *Indexer) Search(ctx context.Context, q LexicalQuery) ([]Scored, error) 
 // planned is the text run, where a gate registering a copy of each passed
 // whatever the indexer came to issue.
 const (
-	// lexicalCorpusStatement is the collection statistics BM25 needs.
-	lexicalCorpusStatement = `SELECT COUNT(*), COALESCE(AVG(length), 0) FROM kb_docs`
-
 	// lexicalTermDocsStatement is how many documents hold one term, across
 	// the whole corpus — see [weigh].
 	lexicalTermDocsStatement = `SELECT COUNT(*) FROM kb_postings WHERE term = ?`
@@ -156,19 +153,19 @@ func readPosting(line string, asked textindex.QueryTerm) (textindex.Posting, err
 	return textindex.Posting{DocID: id, Freq: held, Typed: asked.Typed(held, forms), Length: long}, nil
 }
 
-// rowQuerier is what reads the collection statistics: a snapshot, or the store
-// itself.
+// rowQuerier is what reads the index's size: a snapshot, or the store itself.
 type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// readCorpus reads the collection statistics BM25 needs.
+// readCorpus reads the two statistics of the whole index BM25 needs, kept as the
+// documents are written ([corpusMove]).
 func readCorpus(ctx context.Context, from rowQuerier) (textindex.Corpus, error) {
-	var c textindex.Corpus
-	if err := from.QueryRowContext(ctx, lexicalCorpusStatement).Scan(&c.Docs, &c.AvgLength); err != nil {
-		return textindex.Corpus{}, fmt.Errorf("search: read index statistics: %w", err)
+	var docs, tokens int64
+	if err := from.QueryRowContext(ctx, `SELECT docs, tokens FROM kb_corpus`).Scan(&docs, &tokens); err != nil {
+		return textindex.Corpus{}, fmt.Errorf("search: read the index's size: %w", err)
 	}
-	return c, nil
+	return corpusOf(docs, tokens), nil
 }
 
 // weigh reads one term's list, narrowed to the query's scope, and adds to found

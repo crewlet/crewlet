@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -195,19 +196,25 @@ func (x *Indexer) Upsert(ctx context.Context, docs []Doc) error {
 	// writes depends only on its arguments.
 	maxVariables := x.db.Caps().MaxVariables
 	return x.db.Tx(ctx, func(tx *sql.Tx) error {
+		// FRESH PER ATTEMPT: the store runs this again for a write that lost
+		// a race.
+		var moved corpusMove
 		for _, doc := range docs {
-			if err := x.upsertOne(ctx, tx, doc, now, maxVariables); err != nil {
+			if err := x.upsertOne(ctx, tx, doc, now, maxVariables, &moved); err != nil {
 				return err
 			}
 		}
-		return nil
+		return moved.record(ctx, tx)
 	})
 }
 
 func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
-	maxVariables int) error {
+	maxVariables int, moved *corpusMove) error {
 
 	id := docKey(doc.Source, doc.ID)
+	if err := moved.without(ctx, tx, id); err != nil {
+		return err
+	}
 
 	// THE TITLE IS INDEXED WITH THE BODY, and weighted by repetition rather
 	// than by a field boost: a separate title field would need its own
@@ -242,6 +249,8 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 		length, int64(doc.Version), IndexDerivation, now); err != nil {
 		return fmt.Errorf("search: index %s: %w", id, err)
 	}
+	moved.docs++
+	moved.tokens += int64(length)
 	if err := x.writeLinks(ctx, tx, doc, id, maxVariables); err != nil {
 		return err
 	}
@@ -295,9 +304,41 @@ func (x *Indexer) writeLinks(ctx context.Context, tx *sql.Tx, doc Doc, id string
 	return nil
 }
 
+// corpusMove is what one write moves the index's size by, kept beside the
+// documents ([readCorpus]): they are too many to add up at every search.
+type corpusMove struct{ docs, tokens int64 }
+
+// without takes a document, as it is indexed now, out of the size; one that is
+// not indexed moves nothing.
+func (m *corpusMove) without(ctx context.Context, tx *sql.Tx, id string) error {
+	var length int64
+	err := tx.QueryRowContext(ctx, lexicalLengthStatement, id).Scan(&length)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("search: read how long %s is: %w", id, err)
+	}
+	m.docs--
+	m.tokens -= length
+	return nil
+}
+
+// record writes the move, in the transaction that made it.
+func (m *corpusMove) record(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE kb_corpus SET docs = docs + ?, tokens = tokens + ?`, m.docs, m.tokens); err != nil {
+		return fmt.Errorf("search: record the index's size: %w", err)
+	}
+	return nil
+}
+
 // The index's own maintenance statements over kb_docs and kb_postings, named
-// for the plan gate's reason ([lexicalCorpusStatement]).
+// for the plan gate's reason ([lexicalTermDocsStatement]).
 const (
+	// lexicalLengthStatement is how long one document is, as indexed.
+	lexicalLengthStatement = `SELECT length FROM kb_docs WHERE id = ?`
+
 	// lexicalClearPostingsStatement clears one document's list before it is
 	// written again.
 	lexicalClearPostingsStatement = `DELETE FROM kb_postings WHERE doc_id = ?`
@@ -394,8 +435,14 @@ func (x *Indexer) Remove(ctx context.Context, source, id string) error {
 		// are in the replicated one, which no statement joins across. The
 		// applier deletes a source row, and the indexer's orphan pass
 		// removes the index row after it.
-		_, err := tx.ExecContext(ctx, lexicalRemoveDocStatement, source, id)
-		return err
+		var moved corpusMove
+		if err := moved.without(ctx, tx, docKey(source, id)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, lexicalRemoveDocStatement, source, id); err != nil {
+			return err
+		}
+		return moved.record(ctx, tx)
 	})
 }
 

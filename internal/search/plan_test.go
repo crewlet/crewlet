@@ -76,7 +76,8 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 	}{
 		"the term's document frequency": {search.LexicalTermDocsStatement,
 			[]any{"migration"}},
-		"the corpus statistics": {search.LexicalCorpusStatement, nil},
+		"how long one document is": {search.LexicalLengthStatement,
+			[]any{"page:p.0001"}},
 		"what the index already holds": {search.LexicalHeldStatement(2),
 			[]any{"page:p.0001", "page:p.0002"}},
 		"the orphan walk": {search.LexicalOrphanWalkStatement,
