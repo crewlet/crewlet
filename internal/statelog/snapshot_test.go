@@ -336,6 +336,16 @@ func TestEverySnapshotPreconditionSaysWhyItSkipped(t *testing.T) {
 			arrange: func(h *snapHarness) { h.health.LogDiverged = true },
 			want:    statelog.SkipLogDiverged,
 		},
+		// DRAINED AND LEVEL, as a caught-up node is for a stall grace after its
+		// peer's reanchor: a copy would take the room that peer's snapshot needs.
+		"a peer re-anchored the log past its rows": {
+			arrange: func(h *snapHarness) { h.health.GenerationPassed = true },
+			want:    statelog.SkipGenerationPassed,
+		},
+		"the log was built again under its rows": {
+			arrange: func(h *snapHarness) { h.health.StreamRecreated = true },
+			want:    statelog.SkipRecreated,
+		},
 		"too far behind to be worth transferring": {
 			arrange: func(h *snapHarness) {
 				lag := uint64(statelog.SnapshotLagSlack + 1)
