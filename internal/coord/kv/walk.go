@@ -402,10 +402,9 @@ func leaderInfo(ctx context.Context, js jetstream.JetStream, stream string) (*je
 var errUndecodableHeaders = errors.New("the leader holds a message whose headers do not decode")
 
 // errIndexLeaderless is a key index a member answered from its own copy while
-// its group had no leader.
-var errIndexLeaderless = errors.New("the key index was answered while the " +
-	"stream had no leader, from one member's own copy, which can name less " +
-	"than the quorum committed")
+// its group had no leader, with the broker's code for that, so a caller that
+// waits elections out knows it for one ([jsprovision.ThroughElection]).
+var errIndexLeaderless = jsapi.LeaderlessInfo()
 
 // certify reads, one at a time, every key the index named that the pass did
 // not deliver LIVE — never delivered, or delivered as a delete or purge marker,

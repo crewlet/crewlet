@@ -82,9 +82,10 @@ func (t startTiming) resolved() startTiming {
 
 const (
 	// clusterReadyTimeout bounds waiting for a clustered member's JetStream
-	// to become current: ~8 s for a quiet three-member loopback cluster,
-	// multiplied generously because it is a one-time boot cost and the
-	// alternative is provisioning into a leaderless metadata group.
+	// to become current (~8 s for a quiet three-member loopback cluster) and
+	// for its streams to elect ([jsprovision.Election] a round), multiplied
+	// generously because it is a one-time boot cost and the alternative is
+	// provisioning into a leaderless metadata group.
 	clusterReadyTimeout = 60 * time.Second
 
 	// clusterReadyPoll is how often that wait re-checks: short enough not to
@@ -96,15 +97,23 @@ const (
 	// [jsprovision.ReadTerm] itself: the question is a metadata read, which
 	// only the leader answers and the rest drop, the request that term sizes.
 	clusterReadyAsk = jsprovision.ReadTerm
+
+	// lostMemberGrace is how long that wait goes on looking for members this
+	// one isn't routed to once it could do without them. One that runs is
+	// routed at its first dial, and nats-server dials every second
+	// (server/const.go, DEFAULT_ROUTE_CONNECT): five go unanswered only by a
+	// member that is down.
+	lostMemberGrace = 5 * time.Second
 )
 
 // readiness bounds the wait for the fleet to serve this broker: its length,
-// its re-check interval and one question's reply. The zero value is production
+// its re-check interval, one question's reply and how long it looks for a
+// member it could do without. The zero value is production
 // ([embeddedServer.readiness]); it is a value so a case can reach the branch
 // that names what to fix, which only the whole sixty-second wait running out
 // takes.
 type readiness struct {
-	timeout, poll, ask time.Duration
+	timeout, poll, ask, grace time.Duration
 }
 
 // embeddedServer is a nats-server running inside this process. Solo and fleet
@@ -205,7 +214,8 @@ func (e *embeddedServer) readiness() readiness {
 	if e.ready != (readiness{}) {
 		return e.ready
 	}
-	return readiness{timeout: clusterReadyTimeout, poll: clusterReadyPoll, ask: clusterReadyAsk}
+	return readiness{timeout: clusterReadyTimeout, poll: clusterReadyPoll, ask: clusterReadyAsk,
+		grace: lostMemberGrace}
 }
 
 // holdsStreams reports whether this process's broker is where its streams
@@ -285,9 +295,9 @@ func (s *Server) Death() *Death {
 }
 
 // AwaitClusterReady waits until this member can serve a stream of replicas
-// copies: its JetStream current, routed to replicas-1 peers, and the metadata
-// leader answering it. It is the wait [Server.Client] makes before a client
-// provisions anything, and a no-op on a member with no cluster.
+// copies ([embeddedServer.awaitClusterReady]). It is the wait [Server.Client]
+// makes before a client provisions anything, and a no-op on a member with no
+// cluster.
 //
 // Exported for callers of [Server.Conn], which skips that wait: a metadata
 // request sent before the group has a leader is dropped, costing a whole ask
@@ -448,6 +458,18 @@ func (s *Server) StoredThrough(stream string) (uint64, error) {
 		}
 	}
 	return 0, nil
+}
+
+// Held names the streams this member has a copy of, apart by whether that copy has
+// heard from a leader ([embeddedServer.held]).
+//
+// Test-facing, for a case that restarts a member: what it is handed a client of holds
+// its streams again, each led.
+func (s *Server) Held() (led, unled []string, err error) {
+	if s.embedded == nil {
+		return nil, nil, errors.New("jetstream: server is shut down")
+	}
+	return s.embedded.held()
 }
 
 // routePeers is shared with [embeddedServer.awaitClusterReady], so a boot gates
@@ -1145,43 +1167,50 @@ func (l *listenerSpecs) bound(addr *net.TCPAddr) *listenerSpec {
 	return nil
 }
 
-// awaitClusterReady waits until this member can serve the writes the caller is
-// about to make (a no-op solo and for an external URL). Each alone failed:
-//   - JetStream current: until the metadata group has a leader (~8 s), a
-//     replicated create blocks rather than fails.
-//   - Routed to replicas-1 peers (the replica factor, not the seed list): the
-//     leader may place a stream on a member not yet routed here, whose raft
-//     group never commits (`NO quorum, stalled`).
-//   - The metadata leader answering: "current" is local, true with no leader
-//     (raft.go isCurrent), and a non-leader drops a create for a whole
-//     [jsprovision.AskTerm]. Only the leader answers the account report, asked
-//     every [clusterReadyAsk] through js, the path the creates will take.
+// awaitClusterReady waits until this member can serve what its caller does next
+// (a no-op solo and for an external URL). Each alone failed:
+//   - JetStream current: until the metadata group has a leader (~8 s), a replicated
+//     create blocks rather than fails.
+//   - Routed to enough peers: the leader may place a stream on a member not yet routed
+//     here, whose raft group never commits.
+//   - The metadata leader answering: "current" is local, true with no leader (raft.go
+//     isCurrent), and a create sent to none is dropped for a whole [jsprovision.AskTerm].
+//     Asked every [clusterReadyAsk] through js, the path the creates will take.
+//   - Its copies led ([embeddedServer.held]): a start that gives a stream its majority
+//     back starts an election too, and a read that meets one ends the boot.
 func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.JetStream, replicas int) error {
 	if e == nil || !e.clustered {
 		return nil
 	}
 	r := e.readiness()
-	// An R=1 stream needs no peer: the floor is zero, not a negative.
-	wantPeers := max(replicas-1, 0)
-	local := func() bool {
-		return e.ns.JetStreamIsCurrent() && len(e.routePeers()) >= wantPeers
-	}
+	needs := needsOf(replicas, r.grace)
 	// answered is errNotAsked until the question is put, so a wait that never
 	// asked does not report the leader silent.
 	answered := errNotAsked
-	ready := func() bool {
-		if !local() {
+	streams := 0
+	ready := func(last bool) bool {
+		routed := e.routePeers()
+		if !e.ns.JetStreamIsCurrent() || len(routed) < needs.standing {
 			return false
 		}
 		askCtx, cancel := context.WithTimeout(ctx, r.ask)
 		defer cancel()
 		//metaterm:bound a readiness poll, each ask clusterReadyAsk (a read's term) inside its timeout
-		_, answered = js.AccountInfo(askCtx)
-		return answered == nil
+		info, err := js.AccountInfo(askCtx)
+		if answered = err; err != nil {
+			return false
+		}
+		streams = info.Streams
+		_, unled, err := e.held()
+		if !needs.met(len(routed), streams, err == nil && len(unled) == 0, time.Now(), last) {
+			return false
+		}
+		e.wentOnWithout(ctx, routed, needs.placing, unled, err)
+		return true
 	}
 	deadline := time.Now().Add(r.timeout)
 	for time.Now().Before(deadline) {
-		if ready() {
+		if ready(false) {
 			return nil
 		}
 		select {
@@ -1192,17 +1221,114 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		}
 	}
 	// One last look, so the final poll's timing fails no member that got there.
-	if ready() {
+	if ready(true) {
 		return nil
 	}
 	// Each condition named, for its own remedy: never current is a metadata
 	// group that could not form; too few peers is routing (a firewall, an
 	// advertise address, a peer not started); never answered is no reachable
 	// leader.
+	said := fmt.Sprint(answered)
+	if answered == nil {
+		said = fmt.Sprintf("yes, it holds %s", words.Count(streams, "stream", "streams"))
+	}
 	return fmt.Errorf("embedded nats server %q is not ready to serve a "+
 		"%d-replica stream within %s: jetstream current=%t, routed to %s "+
-		"(want %d peers), metadata leader answered: %v", e.ns.Name(), replicas,
-		r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), wantPeers, answered)
+		"(want %d peers, or %d once the fleet holds its streams), metadata leader answered: %s", e.ns.Name(),
+		replicas, r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), needs.placing,
+		needs.standing, said)
+}
+
+// wentOnWithout says what a start goes on without, one line for each: the members it
+// isn't routed to, and the streams nobody leads, or why that can't be told. NONE OF IT IS
+// REFUSED: the boot may need none of them, and a step that does says so by name.
+func (e *embeddedServer) wentOnWithout(ctx context.Context, routed []string, peers int, unled []string, unread error) {
+	said := logging.Get("queue.jetstream")
+	if len(routed) < peers {
+		said.WarnContext(ctx, "jetstream_member_unreached", "server", e.ns.Name(),
+			"routed_to", routed, "want_peers", peers,
+			"detail", "the fleet's broker goes on with a majority of its members, and this node starts "+
+				"on it; a stream or bucket it doesn't hold yet can't be made until the others are back")
+	}
+	switch {
+	case unread != nil:
+		said.WarnContext(ctx, "jetstream_streams_unread", "server", e.ns.Name(), "error", unread,
+			"detail", "this node starts without knowing that the streams it holds have their leaders")
+	case len(unled) > 0:
+		said.WarnContext(ctx, "jetstream_streams_unled", "server", e.ns.Name(), "streams", unled,
+			"detail", "too few of these streams' copies are up to elect a leader, so what this node reads "+
+				"from them or writes to them fails until more are")
+	}
+}
+
+// held names the streams this member has a copy of, apart by whether that copy has
+// heard from a leader. By the server's own monitoring, which answers at once: asked of
+// the streams, one with no leader answers when it has one.
+//
+// REFUSED UNTIL ITS METADATA IS READ BACK, by nats-server's own check of it (monitor.go,
+// healthz): the streams' groups start with that, and one whose group hasn't reads as led
+// by this server (jetstream_cluster.go, clusterInfo).
+func (e *embeddedServer) held() (led, unled []string, err error) {
+	const doing = "jetstream: read which streams this member holds"
+	if health := e.ns.Healthz(&server.HealthzOptions{JSMetaOnly: true}); health.Error != "" {
+		return nil, nil, fmt.Errorf("%s: %s", doing, health.Error)
+	}
+	copies, err := e.ns.JszAccount(&server.JSzOptions{Account: server.DEFAULT_GLOBAL_ACCOUNT, Streams: true})
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", doing, err)
+	}
+	for _, stream := range copies.Streams {
+		if stream.Cluster != nil && stream.Cluster.Leader == "" {
+			unled = append(unled, stream.Name)
+			continue
+		}
+		led = append(led, stream.Name)
+	}
+	slices.Sort(led)
+	slices.Sort(unled)
+	return led, unled, nil
+}
+
+// startNeeds is what a member the metadata leader answers waits for, by how many copies
+// the fleet keeps (the replica factor, not the seed list): peers, and its streams' leaders.
+//
+// ALL PEERS TO PLACE A STREAM, A MAJORITY WHERE THE STREAMS STAND: those go on with
+// one, so a start that held out for every member kept a survivor that restarted down for
+// as long as the lost member was, and three members with one lost were one restart from
+// stopping for good.
+type startNeeds struct {
+	// placing is every other member a new stream's copies go to, and standing what
+	// makes a majority of them with this one.
+	placing, standing int
+	// grace is how long the others are waited for once a majority is there, from
+	// since on ([lostMemberGrace]).
+	grace time.Duration
+	since time.Time
+}
+
+// needsOf is what a start needs for streams of this many copies.
+func needsOf(replicas int, grace time.Duration) *startNeeds {
+	// An R=1 stream needs no peer: the floor is zero, not a negative.
+	return &startNeeds{placing: max(replicas-1, 0), standing: max(replicas, 0) / 2, grace: grace}
+}
+
+// met reports whether a member routed to this many peers starts at now, of a fleet whose
+// broker holds streams. led is whether every one it has a copy of has a leader. last is
+// the wait running out, which ends the wait for a member the fleet can do without, and
+// for a stream too few of whose copies are up.
+func (n *startNeeds) met(routed, streams int, led bool, now time.Time, last bool) bool {
+	if routed < n.placing {
+		if routed < n.standing || streams == 0 {
+			return false
+		}
+		if n.since.IsZero() {
+			n.since = now
+		}
+		if !last && now.Sub(n.since) < n.grace {
+			return false
+		}
+	}
+	return led || last
 }
 
 // errNotAsked is the metadata question a readiness wait never got as far as

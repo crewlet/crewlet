@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
 )
@@ -145,7 +146,11 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 		ictx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		names, err := keysUnder(ictx, cutClient, onCut, jetstream.AllKeys)
 		cancel()
-		if errors.Is(err, errIndexLeaderless) {
+		if errors.Is(err, jsapi.ErrLeaderless) {
+			// AND A CALLER THAT WAITS ELECTIONS OUT KNOWS IT FOR ONE.
+			if !jsprovision.Leaderless(err) {
+				t.Errorf("the refusal %v doesn't say that the group has no leader", err)
+			}
 			break
 		}
 		if err == nil {
