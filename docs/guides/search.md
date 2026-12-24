@@ -130,14 +130,14 @@ on yours; see [Metrics](../reference/metrics.md). These are one machine's figure
 so treat them as a projection until measured on yours;
 [Replication](replication.md#three-things-ci-cannot-prove) says the same.
 
-A search has a **one-second budget**. Past it `search_slow` fires, and a fleet
-divides the scan.
+A search has a **one-second budget**, past which `search_slow` fires. A fleet
+divides the scan well before that.
 
 ---
 
 ## When a fleet divides the scan
 
-Above **10 000 documents**, a company with more than one data node divides the
+Above **50 000 documents**, a company with more than one data node divides the
 buckets between them. Each scans its own contiguous range, returns its best
 candidates *with their scores*, and the asking data node merges them.
 

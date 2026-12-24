@@ -122,23 +122,23 @@ type Peers interface {
 }
 
 // ScanBudget is what one search may cost: ONE SECOND, past which a person
-// typing into a box takes it for broken. Over 10 000 documents the costliest
-// search measured, five words of which one is in half the documents, takes
-// 123 ms at the 95th percentile alone and 627 beside seven others, on two cores
+// typing into a box takes it for broken. Over 50 000 documents the costliest
+// search measured, a question in plain words, takes 108 ms at the 95th percentile
+// alone and 606 beside seven others, on two cores
 // (BenchmarkLexicalSearchUnderLoad). It is what `search_slow` is judged by and
 // how long a coordinator waits for its peers.
 const ScanBudget = time.Second
 
 // FanOutFloor is the corpus size below which a search does not fan out.
 //
-// TEN THOUSAND DOCUMENTS, where the costliest search crosses the tenth of a
-// second a person feels as instant (BenchmarkLexicalSearchUnderLoad): 123 ms on
-// one node and 67 for a third of the buckets, against ≈ 1 ms for a LAN round
+// FIFTY THOUSAND DOCUMENTS, where the costliest search reaches the tenth of a
+// second a person feels as instant (BenchmarkLexicalSearchUnderLoad): 108 ms on
+// one node and 56 for a third of the buckets, against ≈ 1 ms for a LAN round
 // trip. Not lower: under it every search is that quick on one node, and a
 // fan-out puts work on every data node and lets a slow one leave a hole in the
 // answer. A FLOOR, not a switch: 200 pages should not pay a hop per keystroke,
 // nor a million scan on one core.
-const FanOutFloor = 10_000
+const FanOutFloor = 50_000
 
 // FanOut is the coordinator.
 //
