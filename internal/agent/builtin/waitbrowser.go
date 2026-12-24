@@ -7,7 +7,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/browser/control"
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -61,19 +60,10 @@ func (t *WaitForBrowser) Name() string { return WaitForBrowserTool }
 // waits out; and of one a person holds. Its figures are read from the knobs
 // they name.
 func (t *WaitForBrowser) Description() string {
-	return fmt.Sprintf("Wait for a person to hand your browser back. Where the people who lead you can take "+
-		"control of your browser, your browser tools are refused while one has it. Where a person's control "+
-		"has ended since Crewlet last started or picked up your run, as it does when your run is resumed, "+
-		"moves between Crewlet's servers or its server restarts, and this has not answered it before, it "+
-		"answers within seconds with up to the %d most recent such ends: who had your browser, from when to "+
-		"when, and how their control ended; where they handed it back, what they said they did and any note of "+
-		"theirs that reached your browser; and the tabs opened and closed while they had it, where your "+
-		"browser reported them. A browser call may tell you of the same end, before or after, and tells you of "+
-		"an earlier one your browser kept. Otherwise it waits up to %s for the person who has your browser to "+
-		"hand it back, or for a person to take it and hand it back, then says your browser is still held, that "+
-		"nobody took it, or that Crewlet cannot tell: call it again to go on waiting. Where Crewlet knows "+
-		"nobody can take your browser at all, it says so at once.", coord.MaxBrowserControlEnds,
-		statelog.Spoken(waitForBrowserBound))
+	return fmt.Sprintf("Wait up to %s for a person to hand your browser back, or to take it and hand it back. Your "+
+		"browser tools are refused while a person has it. The answer says who had it, how it ended and what they "+
+		"said they did, or that it is still held or nobody took it: call it again to go on waiting. One that "+
+		"ended while your run was away is answered at once.", statelog.Spoken(waitForBrowserBound))
 }
 
 // Parameters is a wait's schema: it takes nothing.

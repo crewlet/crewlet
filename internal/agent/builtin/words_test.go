@@ -2,48 +2,23 @@ package builtin_test
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/tools/toolschema/toolschematest"
 )
 
-// wordyYet is each builtin with a text still over its bound. It only shrinks:
-// one rewritten within both comes off it, and none is added.
-var wordyYet = []string{
-	"answer_executor", "ask_and_wait", "ask_to_deploy", "ask_to_merge", "ask_to_operate", "call_meet",
-	"code_checkout", "code_diff", "code_get_change", "code_get_repo", "code_list_changes",
-	"code_list_repos", "code_log", "code_mark_inbox", "code_mark_viewed", "code_repo_readers",
-	"code_resolve", "code_search", "code_status", "finish_run", "fleet_health", "hand_back_message",
-	"list_runs", "pause_seat", "review_delegated", "run_schedule", "ssh_operate", "ssh_read",
-	"steer_turn", "trust_repository_config", "wait_for_browser", "wait_for_run",
-}
-
 // A BUILTIN'S OWN WORDS STAY SHORT, on every surface that serves it: each is in
 // every request its reader makes, so a sentence nobody needs is paid for on
 // every call the tool takes no part in (package tools, "What a tool's own
 // words say").
 //
-// Mutation: put a paragraph in a tool or an argument, or leave a rewritten tool
-// in the inventory, and this names it.
+// Mutation: put a paragraph in a tool or an argument, and this names it.
 func TestEveryBuiltinsOwnWordsAreShort(t *testing.T) {
 	t.Parallel()
-	wordy := map[string]bool{}
 	for where, tool := range everyTool(t) {
-		over := toolschematest.Wordy(tool.description, tool.schema)
-		if len(over) == 0 {
-			continue
-		}
-		_, name, _ := strings.Cut(where, ":")
-		wordy[name] = true
-		if !slices.Contains(wordyYet, name) {
+		if over := toolschematest.Wordy(tool.description, tool.schema); len(over) > 0 {
 			t.Errorf("%s: %s", where, strings.Join(over, "; "))
-		}
-	}
-	for _, name := range wordyYet {
-		if !wordy[name] {
-			t.Errorf("%s is within both bounds everywhere: take it off the inventory", name)
 		}
 	}
 }

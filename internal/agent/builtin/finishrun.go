@@ -51,16 +51,11 @@ func (t *FinishRun) Name() string { return FinishRunTool }
 
 // Description is what the run is told the tool is for and when to use it.
 func (t *FinishRun) Description() string {
-	return "Say how this run ends while sub-agents or background shells you started are still " +
-		"running. Call it as your last step before you end your turn, or when you are asked what to do " +
-		"with them. `" + string(sandbox.HoldEnd) + "` ends the run with your turn and stops all of them for good: " +
-		"a later run may find the files they left, never the processes. `" + string(sandbox.HoldKeepOpen) +
-		"` keeps the run open and gives you another turn once what you wait for finishes. While it is open your " +
-		"seat is busy with it, so keep it open only for a result this work needs. A question you asked " +
-		"with `" + AskAndWaitTool + "` is put to the person while it is open, and their answer gives you a " +
-		"turn within about half a minute of their giving it. Without a choice " +
-		"you are asked; if you still make none, sub-agents are waited for and shells are stopped. With " +
-		"nothing left running, end your turn as usual and do not call this."
+	return "Say how this run ends while sub-agents or background shells you started are still running: call it " +
+		"last before you end your turn, or when asked. `" + string(sandbox.HoldEnd) + "` stops them all for good. `" +
+		string(sandbox.HoldKeepOpen) + "` gives you another turn once what you wait for finishes, and keeps your " +
+		"seat busy until then, so choose it only for a result this work needs. With nothing left running, don't " +
+		"call it."
 }
 
 // Parameters is the choice's schema.
@@ -71,24 +66,20 @@ func (t *FinishRun) Parameters() map[string]any {
 			"then": map[string]any{
 				"type": "string",
 				"enum": []any{string(sandbox.HoldEnd), string(sandbox.HoldKeepOpen)},
-				"description": "`" + string(sandbox.HoldEnd) + "` stops everything still running and ends the run; `" +
-					string(sandbox.HoldKeepOpen) + "` waits.",
 			},
 			"wait_for": map[string]any{
 				"type":     "array",
 				"items":    map[string]any{"type": "string"},
 				"maxItems": sandbox.MaxHeldWork,
-				"description": "With `" + string(sandbox.HoldKeepOpen) + "`: the ids of the sub-agents and shells to wait " +
-					"for, as your own tools or the question named them. Leave it out to wait for all of them. One you " +
-					"do not name goes on running but does not keep the run open: wait for a build, not for the " +
-					"server beside it.",
+				"description": "With `" + string(sandbox.HoldKeepOpen) + "`: the ids to wait for, as your own tools " +
+					"or the question named them; all of them by default. One you don't name goes on running without " +
+					"holding the run open: wait for a build, not the server beside it.",
 			},
 			"ask_again_minutes": map[string]any{
 				"type":    "integer",
 				"minimum": 1,
-				"description": "With `" + string(sandbox.HoldKeepOpen) + "`: be asked again after this many minutes if " +
-					"nothing has finished. Leave it out to be asked at the company's own interval, which it " +
-					"can shorten and never lengthen.",
+				"description": "With `" + string(sandbox.HoldKeepOpen) + "`: be asked again after this long with " +
+					"nothing finished. It can only shorten the company's own interval.",
 			},
 		},
 		"required": []any{"then"},

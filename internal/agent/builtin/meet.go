@@ -420,11 +420,10 @@ func (t *callMeet) Description() string { return t.DescriptionAmong(nil) }
 
 // DescriptionAmong names the colleague lookup only to a run offered it.
 func (t *callMeet) DescriptionAmong(offered []string) string {
-	return fmt.Sprintf("Call a meet: talk with AI colleagues live, each in their own session, without ending "+
-		"your turn. Name up to %d by exact handle%s, or runs of your own seat by turn id%s; say what it "+
-		"is for, and send your first message. The call answers whether each joined; if one you "+
-		"need cannot, nothing starts, and the answer says what to do instead. People are not called: ask "+
-		"them on the work. Then talk with `%s`, naming a run `seat/turn id`.", meet.MaxColleagues,
+	return fmt.Sprintf("Call a meet: talk with AI colleagues live, each in their own session, without ending your "+
+		"turn. Name up to %d by exact handle%s, or runs of your own seat by turn id%s, and send your first "+
+		"message. If one you need cannot join, nothing starts, and the answer says what to do instead. People "+
+		"are not called: ask them on the work. Then talk with `%s`.", meet.MaxColleagues,
 		ifOffered(offered, LookupColleagueTool, " (from `"+LookupColleagueTool+"`)"),
 		ifOffered(offered, ListRunsTool, " (from `"+ListRunsTool+"`)"), SpeakInMeetTool)
 }

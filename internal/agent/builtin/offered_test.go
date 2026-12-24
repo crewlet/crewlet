@@ -114,8 +114,7 @@ func TestAskAndWaitNamesTheCommentToolOnlyToARunOfferedIt(t *testing.T) {
 	for _, o := range offers {
 		described := tools.DescriptionAmong(tool, o.offered)
 		if namesComment(described) != o.comments ||
-			!o.comments && !strings.Contains(described, "a question that only shapes what comes next goes in a "+
-				"message, and you finish as usual") {
+			!o.comments && !strings.Contains(described, "goes in a message") {
 			t.Errorf("%s reads %q", o.name, described)
 		}
 		got, err := tool.CallForTurn(tools.WithOffered(t.Context(), o.offered), &turnctx.Turn{RunID: "run-1"}, askArgs())
@@ -289,7 +288,7 @@ func TestAnArtifactCommentAskingAPersonIsRefusedNamingOnlyItsCallersTools(t *tes
 func TestAskAndWaitNamesFinishRunOnlyToARunOfferedIt(t *testing.T) {
 	t.Parallel()
 	tool := builtin.NewAskAndWait(builtin.RunAskDeps{Desk: &askDesk{outcome: sandbox.AskRecorded}})
-	const stopped = "every sub-agent and shell still running is stopped"
+	const stopped = "Any sub-agent or shell still running then is stopped."
 	for _, offered := range [][]string{{builtin.AskAndWaitTool, builtin.FinishRunTool}, {builtin.AskAndWaitTool}, nil} {
 		holds := slices.Contains(offered, builtin.FinishRunTool)
 		ctx := tools.WithOffered(turnctx.WithJob(t.Context(), "launch-1"), offered)
@@ -298,10 +297,7 @@ func TestAskAndWaitNamesFinishRunOnlyToARunOfferedIt(t *testing.T) {
 			t.Fatalf("offered %v, a question answered %+v (%v), want it recorded", offered, got, err)
 		}
 		described := tools.DescriptionAmong(tool, offered)
-		if strings.Contains(described, "unless work still running holds it open, as `"+builtin.FinishRunTool+
-			"` says") != holds || strings.Contains(described, builtin.FinishRunTool) != holds ||
-			strings.Contains(described, stopped) == holds || !holds && !strings.Contains(described, stopped+
-			", so finish or wait for any whose work is needed before you ask. After it is recorded") {
+		if strings.Contains(described, builtin.FinishRunTool) != holds || strings.Contains(described, stopped) == holds {
 			t.Errorf("a run offered %v reads %q", offered, described)
 		}
 		if strings.Contains(got.Output, builtin.FinishRunTool) || strings.HasPrefix(got.Output, "Your question is "+
