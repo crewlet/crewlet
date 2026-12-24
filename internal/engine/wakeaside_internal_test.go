@@ -394,15 +394,21 @@ func (s runLogRead) TurnLog(ctx context.Context, run sandbox.PendingRun) (sandbo
 // turn, and answers what its hook was handed.
 func readByRun(t *testing.T, r *routerRig) string {
 	t.Helper()
-	ctx := t.Context()
-	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
+	return readBy(t, r, "run-1")
+}
+
+// readBy is [readByRun] for the run of turn.
+func readBy(t *testing.T, r *routerRig, turn string) string {
+	t.Helper()
+	ctx, job := t.Context(), mustRow(t, r.store, turn).LaunchID
+	box := boundInbox(t, r.runs, r.store, turn, job)
 	viewHolds(t, box, 1)
 	taken := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
-	settled, err := r.store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: r.job, Held: []string{takeOf(t, taken)}})
+	settled, err := r.store.SettleHook(ctx, turn, sandbox.HookSettle{Launch: job, Held: []string{takeOf(t, taken)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
+	r.runs.confirmed(ctx, mustRow(t, r.store, turn), settled)
 	return taken
 }
 

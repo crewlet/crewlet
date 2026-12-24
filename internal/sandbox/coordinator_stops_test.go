@@ -495,6 +495,12 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the engine handing back what the seat put off",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.HandBack(t.Context(), "swe", AnyRunKey) },
 	}},
+	"HandBackFrom": {{
+		// IT ENDS NOTHING: it recounts the seat from the store and hands mail back
+		// on its inbox, and writes no run's row.
+		name: "the engine handing back what waits on a run that gave a message back",
+		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.HandBackFrom(t.Context(), "swe", "t1") },
+	}},
 	"KeyBusy": {{
 		name: "whether a run still holds the key a delivery would wait aside under",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.KeyBusy(t.Context(), "swe", RunKey("t1")) },

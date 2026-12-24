@@ -3962,6 +3962,8 @@ credential and somebody outside the company all reach the run the same way,
 whoever the run works for and a run nobody woke included. Which comments are
 about its work is decided by identity (a conversation it works, the work item, a
 record the run wrote), never by how alike the words are, and no model is asked.
+What identity ties to none of its runs, [a seat that decides for
+itself](#a-seat-can-decide-what-it-takes-on) may give to one of them.
 The run is told what the comment is on, its item and the line of a diff or the
 slide, quoted apart from the comment's words. GitLab
 names the line of a comment on a diff in most events and Confluence in none; where
@@ -3971,13 +3973,14 @@ the source does not, the run is told so.
 that waits on a person last.** An answer goes to the run that asked. Any other
 comment is for the run whose own conversation it was written in, then the run
 whose box made the commit a check failed on, then one working on the item, then
-one that read or wrote where it was written. A run that waits for another, from
-the moment it asks to, takes nothing now, and neither does one parked in a meet
-or on its own calls while the seat is at its cap, so a run at work the comment
-is also about comes before it. A comment in the conversation of a run being
-collected waits for that run's next job. Where every run it is about waits on a
-person, the comment starts a turn of its own, at the seat's cap once a slot is
-free or the parked run goes on; its writer is told it waits.
+one that read or wrote where it was written, then the one its seat gave that
+conversation to. A run that waits for another, from the moment it asks to, takes
+nothing now, and neither does one parked in a meet or on its own calls while the
+seat is at its cap, so a run at work the comment is also about comes before it.
+A comment in the conversation of a run being collected waits for that run's next
+job. Where every run it is about waits on a person, the comment starts a turn of
+its own, at the seat's cap once a slot is free or the parked run goes on; its
+writer is told it waits.
 
 **And what happens to its work.** A failed check, a review, an assignment, a
 closed issue, an edited comment or the alarm it works on clearing reaches the
@@ -4071,7 +4074,7 @@ one of the reasons above, is [told why, once](event-system.md#a-person-waiting-g
 ### A seat can decide what it takes on
 
 New work related to none of a seat's runs starts beside them while there is
-room. With `sandbox.concurrency: auto` the seat decides that itself
+room. With `sandbox.concurrency: auto` the seat decides itself what becomes of it
 ([ADR-0169](https://github.com/crewlet/crewlet/blob/main/adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-seat-can-decide-what-it-takes-on)):
 while at least one of its runs works, each new piece of work (one writer's
 messages in a conversation, a task, a schedule's fire, a review) is put to it as
@@ -4087,46 +4090,68 @@ number for a reason neither of them sees: `1` for runs that share one test datab
 `fixed` seat with none is held to two, since nothing asks it whether another is worth
 starting.
 
-The question holds what the seat needs to weigh it, and no threshold or
-default: the new work and who wants it, or, of an event, what happened, what it
-names and who did it; what each of its runs works on, for
-whom and since when; what is used of each token budget that caps the seat or
-the company, and when it turns over; and each limit the harnesses its runs sign
-in with last reported. The answer is one of three:
+The question holds what the seat needs to weigh it, and no threshold or default:
+the new work, what it is on (its work item, and a comment's place on it) and who
+wants it, or, of an event, what happened, what it names and who did it; what
+each of its runs works on, for whom and since when; what is used of each token
+budget that caps the seat or the company, and when it turns over; and each limit
+the harnesses its runs sign in with last reported. The answer is one of these:
 
 | Decision | What happens |
 |---|---|
 | `now` | The work starts beside the running work. |
 | `finish_first` | It waits while the seat finishes what it is working on. |
 | `save_usage` | It waits, so what is left of the seat's usage goes to the running work. |
+| `run_1`, `run_2`, … | It is part of what that run is doing, and that run takes it in. |
+
+**New work can be one job with a run's though nothing it names says so**: a review
+of a pull request names the pull request, not the task a run opened it for. A run of
+its own would learn that job again, and could undo what the other does. So the seat
+can name the run. The message is [handed to it](#notes-to-a-running-run) as it works,
+as every message about its work is, with a line saying that its seat judged it part
+of that work, and what follows in the same conversation goes there too, unasked. The
+run may judge otherwise: once it hands the message back with `hand_back_message`, the
+seat is asked again at once, that run no longer among the answers. What the run never
+read as it stops working is weighed again.
+
+Only a message a run can be handed is offered to one. A task, a schedule's fire, a
+review another seat's call waits on and an event its source does not state take the
+first three decisions alone, as does a message a run parked before it read, which
+stays on that run's record.
 
 **What waits is kept, and never waits past the runs it was first weighed
 beside.** It is [set aside](#how-a-coding-task-runs) on the inbox, and a person
 who wrote it is told which of the two it waits for. Each time one of the seat's
-runs ends or parks while another works, the seat is asked again; once every run
-that was working as it was first weighed has stopped, it starts unasked, even
+runs ends or parks while another works, the seat is asked again. Once every run
+that was working as it was first weighed has stopped, it waits no longer, even
 where a run read it meanwhile and handed it back, or ended without answering it.
-A writer's newer message in a conversation is weighed together with their waiting
-one, never ahead of it. A revision that sets the seat back to `fixed` starts what
-waits at once.
+It then starts, unasked; where a run that began since could have it, the seat
+says which of the two. A writer's newer message in a conversation is weighed
+together with their waiting one, never ahead of it. A revision that sets the
+seat back to `fixed` starts what waits at once.
 
 Work the seat let start is not weighed again if it comes back, as when its
 launch is refused. A pause or a hold on the company that comes while the seat
 decides holds the work like any other. A node that restarts, or takes the seat
-over, weighs what waited as new work.
+over, weighs what waited as new work; what the seat gave a run stays the run's, by
+the run's own record.
 
 **A [meet](meets.md)'s call is put to the seat too**, while its caller waits:
 who calls and whether they lead the seat, whom they work for and on what,
 whether they need the seat, and the one line saying what the meet is for. `now`
-joins it. With either of the others the seat stays out, unless every run it was
-asked beside has stopped by the time the call goes on. A seat with no run is not
-asked, nor is one its cap, its node's room, a pause or its own run on the caller's
-work answers for. If it works by the time the call goes on, and none of those answers for it
-any more, it stays out, and the caller is told that Crewlet could not tell whether
-it can join. The call is not kept: its caller is told which answer it was, and
-asks in writing where it still needs one.
-A pause or a hold on the company that comes while the seat decides keeps it out
-too. A seat that joined is asked nothing as the meet starts and goes on.
+joins it in a run of its own, and a run's name has that run join, where the call
+is part of what it is doing: it is called as one [already on the
+work](meets.md#calling-a-meet) is, and where it takes no message then, the
+caller is told that it is busy on the work. With either of the others the seat
+stays out, unless every run it was asked beside has stopped by the time the call
+goes on. A seat with no run is not asked, nor is one its cap, its node's room, a
+pause or its own run on the caller's work answers for. If it works by the time
+the call goes on, and none of those answers for it any more, it stays out, and
+the caller is told that Crewlet could not tell whether it can join. The call is
+not kept: its caller is told which answer it was, and asks in writing where it
+still needs one. A pause or a hold on the company that comes while the seat
+decides keeps it out too. A seat that joined is asked nothing as the meet starts
+and goes on.
 
 A decision nobody made (no chain, a refusal, an invalid answer, or none within
 ninety seconds, thirty for a meet's call) goes by the count of the seat's runs, as
@@ -4135,7 +4160,8 @@ seat joins the meet. Past that the work waits for one of the runs to stop, and i
 put to the seat again, and the meet's caller is told that Crewlet could not tell
 whether it can join. A seat is asked at most sixteen times while the same runs work, new
 work and calls together; past that, new work waits unasked until one of them
-stops, and a call is told that the seat finishes its work first.
+stops, or starts where it waits no longer, and a call is told that the seat finishes
+its work first.
 Each decision is logged `seat_intake_decided` with its reason and charged to the
 seat and the company as
 [`intake`](../guides/budgets-and-spend.md#auxiliary-spend); one on new work is

@@ -32,13 +32,15 @@ import (
 // of it, as it only goes on waiting or waits on what a box says ([makerKey]), and
 // whether what was read before it may have changed: a model was asked, which
 // takes long enough, or the seat's mail was held as it was read. An answer naming
-// no key starts a turn beside the seat's runs.
+// no key starts a turn beside the seat's runs, unless Given: the seat gave the
+// delivery to one of them, which the gates it passes again hand it to.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
 	Waits    bool
 	Again    bool
 	Asked    bool
+	Given    bool
 	// Finishing is the job whose harness still runs its own passes, which Run
 	// waits on and which keep the conversation busy; empty where none does.
 	// TurnOver says Run's turn is over too: else they hold up its relaunch.
@@ -173,6 +175,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		answered := true
 		route.mu.Lock()
 		route.memo.prune(listed)
+		route.memo.addGiven(work)
 		var asking []*events.Event
 		asks := boxAsks{}
 		for _, ev := range evs {

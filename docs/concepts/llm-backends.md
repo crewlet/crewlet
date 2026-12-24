@@ -703,7 +703,7 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-The turn-start blocks ask no model, and nothing after a turn asks one. `llm_intake` is asked only on a seat set to `sandbox.concurrency: auto`: whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
+The turn-start blocks ask no model, and nothing after a turn asks one. `llm_intake` is asked only on a seat set to `sandbox.concurrency: auto`: whether [new work starts beside its runs, waits, or is part of what one of them is doing](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to, and in which run. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|

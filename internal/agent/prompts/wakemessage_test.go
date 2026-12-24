@@ -341,3 +341,38 @@ func TestAnEventIsToldAsWhatHappenedAndAsNobodysWords(t *testing.T) {
 		}
 	}
 }
+
+// A MESSAGE THE RUN'S OWN SEAT GAVE IT SAYS SO, AND HOW IT IS HANDED BACK: nothing it
+// names ties it to the run's work, so the run judges that too. An event is told so as
+// well; a message the run holds by anything it names is not, nor one it handed back.
+//
+// Mutation: hand a given message over as any other, and the run answers for work it was
+// never told it may refuse.
+func TestAGivenMessageSaysItsSeatJudgedItAndHowItIsHandedBack(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	const given = "this seat judged what it is about part of what this run is doing. Where it is not, hand it " +
+		"back with `hand_back_message`, and it runs on its own."
+	message := steer.Wake{ID: "w-1", By: "ceo", Relation: steer.RelationColleague, Conversation: "chat:C2",
+		OwesAnswer: true, Text: "the sign-in page still breaks", Given: true,
+		Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
+	event := message
+	event.Happened = &types.NotificationEvent{Did: "A check FAILED on your change."}
+	for name, w := range map[string]steer.Wake{"a message": message, "an event": event} {
+		msg := WakeMessage(w, token, "chat:C1")
+		outside := msg
+		for _, f := range provenance.Fences(msg, token) {
+			outside = strings.Replace(outside, f, "", 1)
+		}
+		if !strings.Contains(outside, given) || !strings.Contains(outside, "Its id is `w-1`.") {
+			t.Errorf("%s its seat gave the run does not say so, with its id, outside its fence:\n%s", name, msg)
+		}
+		back, own := w, w
+		back.HandedBack, own.Given = true, false
+		for why, w := range map[string]steer.Wake{"handed back": back, "the run's by what it names": own} {
+			if msg := WakeMessage(w, token, "chat:C1"); strings.Contains(msg, "this seat judged") {
+				t.Errorf("%s %s says its seat gave it:\n%s", name, why, msg)
+			}
+		}
+	}
+}

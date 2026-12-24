@@ -112,12 +112,14 @@ const (
 	ruleSpent    routeRule = "wakes_spent"
 	ruleTooLarge routeRule = "wake_too_large"
 	// What a seat deciding its own intake did with new work ([Engine.intake]):
-	// its three decisions ([intakeDecision.rule]), none it could make, a wait
-	// that ended with the runs it waited on, and one made without asking again
-	// ([maxIntakeAsks]).
+	// its decisions ([intakeDecision.rule]), none it could make, a wait that ended
+	// with the runs it waited on, and one made without asking again
+	// ([maxIntakeAsks]). ruleIntakeSameWork is of a run too: written in a
+	// conversation its seat gave it ([Engine.giveTo]).
 	ruleIntakeNow         routeRule = "intake_now"
 	ruleIntakeFinishFirst routeRule = "intake_finish_first"
 	ruleIntakeSaveUsage   routeRule = "intake_save_usage"
+	ruleIntakeSameWork    routeRule = "intake_same_work"
 	ruleIntakeFailed      routeRule = "intake_failed"
 	ruleIntakeDue         routeRule = "intake_due"
 	ruleIntakeSpent       routeRule = "intake_spent"
@@ -130,7 +132,8 @@ const (
 // routeRules is the closed set.
 var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleCommit, ruleLead, ruleNone,
 	ruleRun, rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
-	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent,
+	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeSameWork, ruleIntakeFailed, ruleIntakeDue,
+	ruleIntakeSpent,
 	ruleRoom, ruleQuota}
 
 // Valid reports whether r is one of [routeRules].
@@ -254,12 +257,14 @@ type routed struct {
 
 // runWork is what one run worked on beside its conversation and its item: the
 // records its calls created or wrote ([wroteAbout]), the conversations it read a
-// message of ([runSteers.served]), which its turn works as its own, and the
-// commits an event named that its box made ([Engine.findMaker]).
+// message of ([runSteers.served]), which its turn works as its own, the commits an
+// event named that its box made ([Engine.findMaker]), and the conversations its
+// seat gave it, and those it handed a message of back ([runSteers.given]).
 type runWork struct {
-	wrote  []types.WrittenRecord
-	served []string
-	made   []string
+	wrote           []types.WrittenRecord
+	served          []string
+	made            []string
+	given, gaveBack []string
 }
 
 // routeOf is the runs of runs wake ev, from o, is for, in their order, or why
@@ -407,7 +412,8 @@ func leftToPerson(run sandbox.PendingRun) bool {
 }
 
 // farther is how far a run is from what r relates it to: its own conversation,
-// then a commit its box made, then its item, then what it only read or wrote in.
+// then a commit its box made, then its item, then what it only read or wrote in,
+// and what its seat judged part of its work last, which nothing matched.
 func (r routeRule) farther() int {
 	switch r {
 	case ruleConversation:
@@ -416,13 +422,15 @@ func (r routeRule) farther() int {
 		return 1
 	case ruleWorkItem:
 		return 2
+	case ruleIntakeSameWork:
+		return 4
 	}
 	return 3
 }
 
 // aboutRun is the closest part of the rule by which o is about run's work, or
-// [ruleNone]: its own conversation, a commit its box made, its item, or one it read
-// a message of or a record it wrote.
+// [ruleNone]: its own conversation, a commit its box made, its item, one it read
+// a message of or a record it wrote, or a conversation its seat gave it.
 func aboutRun(run sandbox.PendingRun, o wakeOrigin, work runWork) routeRule {
 	switch {
 	case o.conversation != "" && o.conversation == run.ConversationKey:
@@ -435,6 +443,8 @@ func aboutRun(run sandbox.PendingRun, o wakeOrigin, work runWork) routeRule {
 		return ruleRead
 	case wroteAbout(work.wrote, o):
 		return ruleWrote
+	case o.conversation != "" && slices.Contains(work.given, o.conversation):
+		return ruleIntakeSameWork
 	}
 	return ruleNone
 }
@@ -993,6 +1003,7 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	if !ok {
 		return nil
 	}
+	memo.addGiven(work)
 	worked := e.workedOf(ctx, handle, mail)
 	// BELOW ITS CAP THE SEAT'S DISPATCHER READS THE SAME INBOX, so both rank the
 	// seat's runs alike, whichever reads a wake first.
@@ -1019,8 +1030,8 @@ func workedOn(ev *events.Event, worked map[string]bool) bool {
 
 // workOf is what each of runs worked on beside its conversation and its item, by
 // turn: its turn's log ([sandbox.PendingStore.TurnLog], [sandbox.BridgeLog.Wrote])
-// and what its record says it read; false where a log could not be read, which
-// leaves the read undecided for the next.
+// and what its record says it read and was given; false where a log could not be
+// read, which leaves the read undecided for the next.
 func (e *Engine) workOf(ctx context.Context, handle string, runs []sandbox.PendingRun) (map[string]runWork, bool) {
 	work := make(map[string]runWork, len(runs))
 	for _, run := range runs {
@@ -1030,7 +1041,9 @@ func (e *Engine) workOf(ctx context.Context, handle string, runs []sandbox.Pendi
 				"error", err.Error())
 			return nil, false
 		}
-		work[run.TurnID] = runWork{wrote: turnLog.Wrote, served: e.runSteers.served(ctx, run)}
+		on := runWork{wrote: turnLog.Wrote, served: e.runSteers.served(ctx, run)}
+		on.given, on.gaveBack = e.runSteers.given(run)
+		work[run.TurnID] = on
 	}
 	return work, true
 }
@@ -1164,7 +1177,8 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	// ONE MESSAGE, ONE RUN, by the runs' own records, which a restart or a
 	// move of the seat does not forget, and memo for one filed since they were
 	// read. A run being collected holds what it read before the ledger says so.
-	if slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return memo.holds(run, id) }) {
+	// One a run handed back is no run's, and another it is for may be given it.
+	if slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return memo.keeps(run, id) }) {
 		return true, false
 	}
 	if e.forParked(handle, runs, ev) {
@@ -1177,6 +1191,8 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	for _, at := range to {
 		run := at.run
 		switch {
+		case run.HoldsWake(id):
+			continue // It handed the message back.
 		case !takesNow(run):
 			waits = true
 			continue
@@ -1255,6 +1271,7 @@ func (e *Engine) joinRun(ctx context.Context, handle string, at routed, id strin
 		return false, false
 	}
 	wake = e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
+	wake.Given = at.rule == ruleIntakeSameWork
 	err = e.runSteers.fileWake(ctx, run.TurnID, run.LaunchID, wake)
 	rule, refused := refusalRule(err)
 	switch {
@@ -1374,12 +1391,15 @@ type routeMemo struct {
 	// boxes is what each run's box said of a commit a wake names, by commit and
 	// turn ([Engine.askMakers]).
 	boxes map[string]map[string]boxAnswer
+	// given is the turns of the runs the seat gave a conversation to, by
+	// conversation, the one that has it last ([routeMemo.give]).
+	given map[string][]string
 }
 
 func newRouteMemo() *routeMemo {
 	return &routeMemo{decided: map[string]map[string]bool{}, filed: map[string]map[string]bool{},
 		refused: map[string]map[string]bool{}, held: map[string]map[string]bool{},
-		boxes: map[string]map[string]boxAnswer{}}
+		boxes: map[string]map[string]boxAnswer{}, given: map[string][]string{}}
 }
 
 // done reports whether wake id is decided for job, which the router reads by to
@@ -1388,13 +1408,19 @@ func (m *routeMemo) done(job, id string) bool { return m.decided[job][id] }
 
 // answered reports whether job's record took or refused wake id. NEVER BY
 // [routeMemo.done]: a message about none of the seat's runs is decided for every one
-// of their jobs, and is a run's once that run reads or writes in its conversation.
+// of their jobs, and is a run's once that run reads or is given its conversation.
 func (m *routeMemo) answered(job, id string) bool { return m.filed[job][id] || m.refused[job][id] }
 
 // holds reports whether run was handed the wake named id: by its record, or by
 // a filing since that was read.
 func (m *routeMemo) holds(run sandbox.PendingRun, id string) bool {
 	return run.HoldsWake(id) || m.filed[run.LaunchID][id]
+}
+
+// keeps is [routeMemo.holds] of a run that did not hand the wake back, as its
+// record says.
+func (m *routeMemo) keeps(run sandbox.PendingRun, id string) bool {
+	return run.KeepsWake(id) || m.filed[run.LaunchID][id] && !run.HoldsWake(id)
 }
 
 func (m *routeMemo) mark(job, id string) { note(m.decided, job, id) }
@@ -1409,6 +1435,31 @@ func (m *routeMemo) file(job, id string) {
 func (m *routeMemo) refuse(job, id string) {
 	m.mark(job, id)
 	note(m.refused, job, id)
+}
+
+// give records that the seat gave conversation to turn's run ([Engine.giveTo]), and
+// to no other from now on. FROM THE GIFT ON, not from the run's first read: the
+// conversation's next message goes to it too, never to a run of its own.
+func (m *routeMemo) give(conversation, turn string) {
+	m.given[conversation] = append(m.given[conversation], turn)
+}
+
+// gave reports whether the seat ever gave turn's run one of conversations.
+func (m *routeMemo) gave(turn string, conversations []string) bool {
+	return slices.ContainsFunc(conversations, func(c string) bool { return slices.Contains(m.given[c], turn) })
+}
+
+// addGiven adds to work, the seat's runs by turn as their records say, each
+// conversation the seat gave one, less any it handed a message of back since.
+func (m *routeMemo) addGiven(work map[string]runWork) {
+	for conversation, turns := range m.given {
+		turn := turns[len(turns)-1]
+		if on, ok := work[turn]; ok && !slices.Contains(on.given, conversation) &&
+			!slices.Contains(on.gaveBack, conversation) {
+			on.given = append(on.given, conversation)
+			work[turn] = on
+		}
+	}
 }
 
 // hold reports whether wake id is news as kept from job, and remembers it.
@@ -1433,10 +1484,16 @@ func (m *routeMemo) prune(runs []sandbox.PendingRun) {
 	maps.DeleteFunc(m.filed, gone)
 	maps.DeleteFunc(m.refused, gone)
 	maps.DeleteFunc(m.held, gone)
+	left := func(turn string) bool {
+		return !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return run.TurnID == turn })
+	}
 	maps.DeleteFunc(m.boxes, func(_ string, said map[string]boxAnswer) bool {
-		maps.DeleteFunc(said, func(turn string, _ boxAnswer) bool {
-			return !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return run.TurnID == turn })
-		})
+		maps.DeleteFunc(said, func(turn string, _ boxAnswer) bool { return left(turn) })
 		return len(said) == 0
 	})
+	for conversation, turns := range m.given {
+		if m.given[conversation] = slices.DeleteFunc(turns, left); len(m.given[conversation]) == 0 {
+			delete(m.given, conversation)
+		}
+	}
 }
