@@ -3,7 +3,6 @@ package search
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,37 +23,16 @@ import (
 // which is why an unanswered assignment must be NAMED: a quietly short answer
 // looks like a quietly short corpus.
 
-// The merge is score-then-RRF, never RRF-then-merge. RRF combines different
-// rankers over ONE corpus; over one ranker across DISJOINT slices it ranks by
-// placement (at [FuseK] = 60, rank 1 on a weak slice, 1/61, beats rank 2 on a
-// strong one, 1/62). So each participant returns its top-[FuseN] PER METHOD WITH
-// SCORES, the coordinator merges each method by score, and RRF runs ONCE over
-// the two global lists, byte-identical to the single-scan path when every
-// assignment answers. Semantic scores are comparable (one model, one space);
-// BM25's are because every data node holds the whole corpus: THE SCAN IS
-// BUCKET-LIMITED; THE STATISTICS ARE GLOBAL.
+// The merge is BY SCORE, never by rank: over one ranker across DISJOINT slices a
+// rank says how a document stands in its slice, so rank 1 on a weak slice would
+// tie with rank 1 on a strong one. So each participant returns its top
+// [SliceDepth] WITH SCORES and the coordinator merges them by score,
+// byte-identical to the single-scan path when every assignment answers. BM25's
+// scores are comparable because every data node holds the whole corpus: THE SCAN
+// IS BUCKET-LIMITED; THE STATISTICS ARE GLOBAL.
 
-// Method names one of the two rankers a hybrid answer fuses.
-type Method string
-
-const (
-	// MethodLexical is BM25 over this node's own inverted list — the
-	// ranker that answers on the words a query actually used.
-	MethodLexical Method = "lexical"
-
-	// MethodSemantic is the two-stage vector scan — the ranker that
-	// answers on meaning, and the one a company without an embeddings
-	// provider never runs.
-	MethodSemantic Method = "semantic"
-)
-
-// Scored is one document and the score the method that found it gave it.
-//
-// HIGHER IS BETTER, for both methods, so one merge serves both. The semantic
-// scan produces a DISTANCE, and its participant reports the NEGATION rather
-// than a similarity: negation is exact in IEEE 754, so the order the scan
-// produced survives the merge bit for bit, where `1 - d` is the prettier
-// number and collapses two distances that differ below the ulp of 1.
+// Scored is one document, by the index's own key, and the BM25 score it was
+// ranked on. Higher is better.
 type Scored struct {
 	Key   string
 	Score float64
@@ -66,10 +44,18 @@ type Assigned struct {
 	Shards Assignment
 }
 
-// Slice is one participant's answer: its top-[FuseN] per method, WITH SCORES.
+// SliceDepth is how many documents each participant returns, and how many an
+// answer names: ONE HUNDRED, twice the most hits any search may be asked for
+// (worklet.MaxSearchLimit, 50). A caller walks the answer past what it cannot
+// show (a document removed since it was indexed, a tool skill's page), so the
+// fifty beyond the largest answer are what those may take before one costs it a
+// place.
+const SliceDepth = 100
+
+// Slice is one participant's answer: its top-[SliceDepth], WITH SCORES.
 //
 // The scores are what make the merge exact. A participant returning ranks
-// would force the coordinator to fuse ranks across slices, which is the
+// would force the coordinator to merge ranks across slices, which is the
 // failure this whole file is arranged against.
 type Slice struct {
 	// Node and Shards say WHOSE answer this is and for WHICH buckets.
@@ -79,26 +65,16 @@ type Slice struct {
 	Node   string
 	Shards Assignment
 
-	Lexical  []Scored
-	Semantic []Scored
+	Hits []Scored
 
-	// SemanticSkipped says this participant answered without its semantic
-	// half — no embeddings provider, no vectors yet, or a scan that
-	// failed. SEPARATE FROM A MISSING SLICE, because they degrade the
-	// answer differently: a missing slice loses a range of the corpus,
-	// while this loses the half that finds what shares no word with the
-	// query, across the range it did scan.
-	SemanticSkipped bool
-
-	// Building says this participant's LEXICAL INDEX has not completed a lap
-	// over the sources this query named, so it did not cover its range and the
+	// Building says this participant's INDEX has not completed a lap over the
+	// sources this query named, so it did not cover its range and the
 	// coordinator must count its buckets MISSING.
 	//
-	// Not a degradation like the field above: every data node holds the whole
-	// corpus but the lexical index is each node's OWN, built on its own
-	// schedule, so a node that joined a minute ago can find nothing in it. Its
-	// empty answer looked like a range with nothing in it, so coverage was
-	// reported COMPLETE over a silently dropped slice.
+	// Every data node holds the whole corpus, but the index is each node's
+	// OWN, built on its own schedule, so a node that joined a minute ago can
+	// find nothing in it. Its empty answer looked like a range with nothing in
+	// it, so coverage was reported COMPLETE over a silently dropped slice.
 	// The zero value is "ready".
 	Building bool
 
@@ -108,13 +84,6 @@ type Slice struct {
 	// an answer from rows the node has stopped serving. The zero value is a
 	// copy in service.
 	OutOfService bool
-
-	// VectorsOutOfService says this participant skipped its semantic half
-	// ([Slice.SemanticSkipped]) because its copy of the VECTORS is out of
-	// service — a state that lasts, unlike a scan that failed once — so a
-	// coordinator gives this node's range to the others for the queries
-	// that rank by meaning ([FanOut.plan]).
-	VectorsOutOfService bool
 }
 
 // FanQuery is what every participant is asked.
@@ -122,42 +91,7 @@ type FanQuery struct {
 	Text       string
 	Containers []string
 	Sources    []string
-
-	// Vector is the query embedding, packed as [SemanticQuery.Vector].
-	// Empty runs the lexical half alone, which is what a company with no
-	// embeddings provider gets.
-	//
-	// A COORDINATOR NEVER NEEDS TO SET IT: [FanOut.Search] computes it
-	// from [FanOut.Vectors] when the mode ranks by meaning. It is here
-	// because it is what travels to a participant, and so a caller that
-	// already holds a vector (the eval harness) can pass one.
-	Vector []byte
-	Model  string
-	Dim    int
-
-	// Mode is the ranking asked for. The zero value is hybrid. The
-	// coordinator resolves it into [FanQuery.Methods] and a vector before
-	// anything is scattered, so a participant never reads it.
-	Mode knowledge.Mode
-
-	// Methods are the rankers a participant runs, and a query names at
-	// least one: [FanOut.Search] fills them from the mode it resolved, and
-	// a participant refuses a query naming none ([ErrNoMethods]) rather
-	// than guess which half was meant — the coordinator counts that as a
-	// missing assignment, never as a range scanned and empty.
-	Methods []Method
-
-	// Limit caps the fused answer. Zero takes [ReturnDepth].
-	Limit int
 }
-
-// runs reports whether this query asks a participant to run method m.
-func (q FanQuery) runs(m Method) bool { return slices.Contains(q.Methods, m) }
-
-// ErrNoMethods is a scan of a query naming no ranker — a malformed request,
-// since a query that runs nothing answers a range with nothing in it and a
-// coordinator could not tell that from a range that matched nothing.
-var ErrNoMethods = errors.New("search: the query names no ranker to run")
 
 // Scanner answers one bucket range out of the corpus this process holds.
 //
@@ -180,17 +114,23 @@ type Peers interface {
 	Scatter(ctx context.Context, q FanQuery, table []Assigned) ([]Slice, error)
 }
 
+// ScanBudget is what one search may cost: ONE SECOND, past which a person
+// typing into a box takes it for broken. Over 10 000 documents the costliest
+// search measured, five words of which one is in half the documents, takes
+// 123 ms at the 95th percentile alone and 627 beside seven others, on two cores
+// (BenchmarkLexicalSearchUnderLoad). It is what `search_slow` is judged by and
+// how long a coordinator waits for its peers.
+const ScanBudget = time.Second
+
 // FanOutFloor is the corpus size below which a search does not fan out.
 //
-// TEN THOUSAND DOCUMENTS, anchored on measurement: a LAN broker round trip is
-// ≈ 1 ms and splitting pays only when the local scan is worth several. At 10 000
-// sources the semantic scan's p95 is 49 ms with one reader and 125 ms with eight
-// (BenchmarkSemanticScanUnderLoad's smallest cell). Not lower: at that size the
-// statement's FIXED cost (the plan, the sort, the rerank's 1 200 seeks) dominates
-// (4.96 µs a source against 2.58 at 40 000), and a fan-out divides rows, never
-// that cost. Below the floor a fan-out spends more wall clock arranging the work
-// than it saves. A FLOOR, not a switch: 200 pages should not pay a hop per
-// keystroke, nor a million scan on one core.
+// TEN THOUSAND DOCUMENTS, where the costliest search crosses the tenth of a
+// second a person feels as instant (BenchmarkLexicalSearchUnderLoad): 123 ms on
+// one node and 67 for a third of the buckets, against ≈ 1 ms for a LAN round
+// trip. Not lower: under it every search is that quick on one node, and a
+// fan-out puts work on every data node and lets a slow one leave a hole in the
+// answer. A FLOOR, not a switch: 200 pages should not pay a hop per keystroke,
+// nor a million scan on one core.
 const FanOutFloor = 10_000
 
 // FanOut is the coordinator.
@@ -199,11 +139,10 @@ const FanOutFloor = 10_000
 // assignment and runs it directly, never through the broker: a search that
 // answered nothing because the broker hiccupped would be a fleet-wide outage
 // of a read every data node could serve alone. A node its own last scan said
-// cannot cover a shape is given no range for it ([FanOut.plan]), and it still
-// holds the whole corpus — so whatever range the others then leave uncovered,
-// it scans in their place before it fuses ([FanOut.standIn]): a broker
-// failure never empties a search this node could answer, whatever it was
-// passed over for.
+// cannot cover a shape is given no range for it ([FanOut.plan]), and it may
+// have recovered since — so whatever range the others then leave uncovered, it
+// scans in their place before it merges ([FanOut.standIn]): a broker failure
+// never empties a search this node could answer.
 type FanOut struct {
 	// Self is this node's id, which is its name in the assignment table.
 	Self string
@@ -226,25 +165,18 @@ type FanOut struct {
 	// [FanOutFloor] decision. Nil never fans out.
 	Corpus func(ctx context.Context) (int, error)
 
-	// Vectors computes the query's embedding when the mode ranks by
-	// meaning. NIL IS A NODE WITH NO SEMANTIC SEARCH — a company with no
-	// embeddings provider, an embedded engine, most tests — and every
-	// answer then says so rather than ranking by the words alone and
-	// calling it hybrid.
-	Vectors *QueryVectors
-
 	// Budget bounds the wait for the peers' assignments. Zero takes
-	// [SemanticScanBudget], which is the ceiling one search already has.
+	// [ScanBudget], which is what one search may cost.
 	Budget time.Duration
 
 	// Report is told what every answer covered and what it cost.
 	//
 	// A HOOK RATHER THAN A METRICS DEPENDENCY, so this package does not
 	// import the recorder to say one sentence. It is what lets
-	// `search_scoped`, `search_degraded` and `search_slow` fire at all: the
-	// first two are fractions of the answers and the last a percentile of
-	// their cost, and an input nobody records is an alarm that is
-	// permanently silent and looks exactly like a system with nothing wrong.
+	// `search_scoped` and `search_slow` fire at all: the first is a fraction
+	// of the answers and the second a percentile of their cost, and an input
+	// nobody records is an alarm that is permanently silent and looks exactly
+	// like a system with nothing wrong.
 	Report func(Answer, time.Duration)
 
 	// Enter is called when a search BEGINS, and the function it returns
@@ -254,10 +186,8 @@ type FanOut struct {
 	// answer different questions and only one of them can be answered at
 	// the end. [FanOut.Report] says what an answer covered and what it
 	// cost, which is knowable once. How many scans are IN FLIGHT is a
-	// LEVEL, and a level has to be sampled while they are running — it is
-	// the row of the supported-corpus table this node is actually on,
-	// where every published scan figure was measured with one reader on an
-	// idle node. Nil counts nothing.
+	// LEVEL, and a level has to be sampled while they are running: eight
+	// at once cost several times one alone. Nil counts nothing.
 	Enter func() func()
 
 	// passed is every node — this one included — that recently answered
@@ -270,9 +200,9 @@ type FanOut struct {
 }
 
 // passOverFor is how long a node that covered nothing (its copy of what the
-// query reads out of service, or its index on its first lap) or skipped its
-// semantic half (vectors copy out of service) is given no range for queries of
-// the same shape ([FanOut.plan]). The coordinator's own scan is passed over too.
+// query reads out of service, or its index on its first lap) is given no range
+// for queries of the same sources ([FanOut.plan]). The coordinator's own scan is
+// passed over too.
 //
 // THIRTY SECONDS. Too long costs only PARALLELISM: a recovered node sits idle
 // while the answer stays complete, since every node holds the whole corpus. Too
@@ -289,20 +219,14 @@ type passedOver struct {
 	until map[passKey]time.Time
 }
 
-// passKey is one node and the shape of query it could not cover: the sources
-// a query names (canonical, empty for every source) — since a copy out of
-// service and an index still building are both PER SOURCE — or
-// [vectorsShape] for a node whose vectors copy is out of service, which only a
-// query that ranks by meaning is passed over for.
-type passKey struct{ node, shape string }
+// passKey is one node and the sources of a query it could not cover
+// ([sourcesKey]), since a copy out of service and an index still building are
+// both PER SOURCE.
+type passKey struct{ node, sources string }
 
-// vectorsShape is the shape a node whose vectors copy is out of service is
-// passed over for: every query that runs the semantic method.
-const vectorsShape = "\x00vectors"
-
-// shapeOf is the shape of query q, as a pass is keyed: the sources it names,
-// sorted.
-func shapeOf(q FanQuery) string {
+// sourcesKey is the sources q names as a pass is keyed by them: sorted, and
+// empty for every source.
+func sourcesKey(q FanQuery) string {
 	return strings.Join(slices.Sorted(slices.Values(q.Sources)), ",")
 }
 
@@ -318,19 +242,14 @@ func (f *FanOut) clock() time.Time {
 func (p *passedOver) passes(node string, q FanQuery, now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, shape := range []string{shapeOf(q), vectorsShape} {
-		if shape == vectorsShape && !q.runs(MethodSemantic) {
-			continue
-		}
-		key := passKey{node: node, shape: shape}
-		until, held := p.until[key]
-		switch {
-		case !held:
-		case now.Before(until):
-			return true
-		default:
-			delete(p.until, key)
-		}
+	key := passKey{node: node, sources: sourcesKey(q)}
+	until, held := p.until[key]
+	switch {
+	case !held:
+	case now.Before(until):
+		return true
+	default:
+		delete(p.until, key)
 	}
 	return false
 }
@@ -341,22 +260,16 @@ func (p *passedOver) remember(q FanQuery, answers []Slice, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, a := range answers {
-		var shape string
-		switch {
-		case a.OutOfService || a.Building:
-			shape = shapeOf(q)
-		case a.VectorsOutOfService && q.runs(MethodSemantic):
-			shape = vectorsShape
-		default:
+		if !a.OutOfService && !a.Building {
 			continue
 		}
 		if p.until == nil {
 			p.until = map[passKey]time.Time{}
 		}
-		key := passKey{node: a.Node, shape: shape}
+		key := passKey{node: a.Node, sources: sourcesKey(q)}
 		if _, held := p.until[key]; !held {
 			log.Debug("search_participant_passed_over", "node", a.Node,
-				"sources", shape, "reason", passReason(a),
+				"sources", key.sources, "reason", passReason(a),
 				"detail", "its range goes to the other participants for "+
 					passOverFor.String()+", so searches stay complete; it is "+
 					"asked again after that")
@@ -367,19 +280,23 @@ func (p *passedOver) remember(q FanQuery, answers []Slice, now time.Time) {
 
 // passReason is why a node is passed over, for the line that says so.
 func passReason(a Slice) string {
-	switch {
-	case a.OutOfService:
+	if a.OutOfService {
 		return "its copy of what the search reads is out of service"
-	case a.Building:
-		return "its search index is still building its first pass"
 	}
-	return "its copy of the vectors is out of service"
+	return "its search index is still building its first pass"
 }
 
-// Answer is one fused result and what it is missing.
+// Answer is one search's ranking and what it is missing.
 type Answer struct {
-	// Hits are the fused keys, best first, capped at the query's limit.
-	Hits []string
+	// Keys are the documents found, best first, at most [SliceDepth] of
+	// them, by the index's own key ([Indexer.Hydrate] reads them back).
+	//
+	// NOT CUT TO A CALLER'S LIMIT: the index is behind the rows, so a key may
+	// name a document removed since, and a knowledge search never shows the
+	// tool-skills container. A list cut first came up short whenever its
+	// leaders held such a key, so the caller walks this one past what it
+	// cannot show, and a hidden document costs that document, never a place.
+	Keys []string
 
 	// BucketsAnswered and BucketsMissing partition [SearchShards]. A
 	// caller renders "answered over 42 of 64 buckets" from these, which is
@@ -394,7 +311,7 @@ type Answer struct {
 	//
 	// Three ways in, and they read the same to a caller because the corpus
 	// lost the same slice either way: a participant that never replied,
-	// one that replied saying its lexical index is still building (see
+	// one that replied saying its index is still building (see
 	// [Slice.Building]), and one that replied saying its copy of what the
 	// query reads is out of service (see [Slice.OutOfService]). A
 	// participant whose range the coordinator scanned in its place
@@ -402,29 +319,11 @@ type Answer struct {
 	// and [Answer.Nodes] says it did not answer.
 	Absent []string
 
-	// SemanticSkipped says at least one answering participant ran without
-	// its semantic half.
-	SemanticSkipped bool
-
-	// Candidates are the two methods' global lists the fusion was computed
-	// from — each method merged by score across the answering slices, cut
-	// at [FuseN] — which a caller walks in their fused order
-	// ([Candidates.Fused]) past the documents it cannot show, rather than
-	// filtering Hits after the cut.
-	Candidates Candidates
-
 	// Nodes is every participant in the assignment table — and the
 	// coordinator, where it scanned a range in a participant's place —
 	// sorted by id, and whether each answered — the per-node half of
 	// [Answer.Coverage].
 	Nodes []knowledge.NodeCoverage
-
-	// Served, Modes and Degraded are what the search actually ranked by,
-	// what this node could have ranked by, and why the two differ from
-	// what was asked — see [knowledge.Outcome].
-	Served   knowledge.Mode
-	Modes    []knowledge.Mode
-	Degraded knowledge.Degradation
 }
 
 // Partial reports whether part of the corpus went unscanned.
@@ -443,85 +342,13 @@ func (a Answer) Coverage() knowledge.Coverage {
 	}
 }
 
-// Outcome is what this answer did, as a backend reports it.
-func (a Answer) Outcome() knowledge.Outcome {
-	return knowledge.Outcome{
-		ServedMode: a.Served,
-		Modes:      slices.Clone(a.Modes),
-		Coverage:   a.Coverage(),
-		Degraded:   a.Degraded,
-	}
-}
-
-// Modes is what a node with this fan-out can serve as asked, with no I/O.
-//
-// ALL THREE WHEN A QUERY VECTOR COULD BE COMPUTED, and only keyword when not:
-// hybrid on a node with no semantic ranking is served as its keyword half and
-// said so, which is a degraded answer and therefore not a mode on offer.
-func (f *FanOut) Modes() []knowledge.Mode {
-	if f != nil && f.Vectors.Available() {
-		return slices.Clone(knowledge.Modes)
-	}
-	return []knowledge.Mode{knowledge.ModeKeyword}
-}
-
-// ProbeDegradation is how a search in `mode` would degrade for a reason the
-// CONFIGURATION decides — no embeddings provider, or semantic search off —
-// with no query and no I/O. A transient reason (the provider failing this
-// query's vector) is a property of a search and is never predicted here.
-func (f *FanOut) ProbeDegradation(mode knowledge.Mode) knowledge.Degradation {
-	if mode.Semantic() && !slices.Contains(f.Modes(), knowledge.ModeSemantic) {
-		return knowledge.DegradedNoEmbeddings
-	}
-	return knowledge.NotDegraded
-}
-
-// resolve turns the asked mode into the rankers to run and the vector they
-// need, and says what will be served.
-//
-// THE ONE PLACE A MODE BECOMES A PLAN, so the knowledge search and the item
-// search degrade identically: hybrid without a vector serves its keyword half;
-// semantic without one runs nothing at all, because the keyword ranking is
-// the one ranking guaranteed not to find what somebody asking for meaning is
-// looking for.
-func (f *FanOut) resolve(ctx context.Context, q FanQuery) (FanQuery, knowledge.Mode, knowledge.Degradation) {
-	mode := q.Mode.Resolved()
-	var degraded knowledge.Degradation
-	if mode.Semantic() && len(q.Vector) == 0 {
-		var vector QueryVector
-		vector, degraded = f.Vectors.Vector(ctx, q.Text)
-		q.Vector, q.Model, q.Dim = vector.Vector, vector.Model, vector.Dim
-	}
-	semantic := mode.Semantic() && len(q.Vector) > 0 && q.Model != "" && q.Dim > 0
-	if !semantic {
-		// NO VECTOR TRAVELS WITH A QUERY THAT WILL NOT RANK BY MEANING,
-		// so a keyword search costs a participant no vector scan.
-		q.Vector, q.Model, q.Dim = nil, "", 0
-	}
-	served := mode
-	switch {
-	case mode == knowledge.ModeHybrid && !semantic:
-		served = knowledge.ModeKeyword
-	case mode == knowledge.ModeSemantic && !semantic:
-		served = ""
-	}
-	q.Methods = nil
-	if served.Lexical() && served != "" {
-		q.Methods = append(q.Methods, MethodLexical)
-	}
-	if semantic {
-		q.Methods = append(q.Methods, MethodSemantic)
-	}
-	return q, served, degraded
-}
-
-// Search runs one query across the fleet and fuses what comes back.
+// Search runs one query across the fleet and merges what comes back.
 //
 // A QUERY PAST [knowledge.MaxQueryBytes] IS REFUSED before anything runs.
 // Every surface refuses one first, in its own words for its own reader; this
 // is where the rule meets the one path every native search of either kind
 // takes — whichever node, surface or peer it came from — so no text past it
-// is ranked, scattered to the peers or sent to the provider for its vector.
+// is ranked or scattered to the peers.
 func (f *FanOut) Search(ctx context.Context, q FanQuery) (Answer, error) {
 	if err := knowledge.CheckQuery(q.Text); err != nil {
 		return Answer{}, fmt.Errorf("search: %w", err)
@@ -531,24 +358,6 @@ func (f *FanOut) Search(ctx context.Context, q FanQuery) (Answer, error) {
 		// BEFORE THE PLAN, because the plan is a coordination read and
 		// a search waiting on one is a search this node is running.
 		defer f.Enter()()
-	}
-	q, served, degraded := f.resolve(ctx, q)
-	if served == "" {
-		// NOTHING TO RUN: a semantic search with no vector. Not an
-		// error and not a scan over nothing — an answer that says what
-		// it could not do, and covered no node because it asked none.
-		//
-		// STILL REPORTED, because it is an answer somebody was given:
-		// a semantic search whose query vector the provider failed is
-		// the purest case of `search_degraded` there is, and an early
-		// return past the hook left it out of the fraction entirely —
-		// counting only the hybrid searches that failed the same way.
-		answer := Answer{Modes: f.Modes(), Degraded: degraded,
-			Nodes: []knowledge.NodeCoverage{}}
-		if f.Report != nil {
-			f.Report(answer, time.Since(started))
-		}
-		return answer, nil
 	}
 	table, err := f.plan(ctx, q)
 	if err != nil {
@@ -581,7 +390,7 @@ func (f *FanOut) Search(ctx context.Context, q FanQuery) (Answer, error) {
 	var replies chan scattered
 	if len(peers) > 0 && f.Peers != nil {
 		replies = make(chan scattered, 1)
-		budget := cmp.Or(f.Budget, SemanticScanBudget)
+		budget := cmp.Or(f.Budget, ScanBudget)
 		go func() {
 			deadline, done := context.WithTimeout(ctx, budget)
 			defer done()
@@ -628,12 +437,7 @@ func (f *FanOut) Search(ctx context.Context, q FanQuery) (Answer, error) {
 	// in a participant's place too: a coordinator that cannot cover a shape
 	// is given none of it for a while, as a peer is.
 	f.passed.remember(q, append(answers, stood.slices...), f.clock())
-	answer := fuseSlices(settled, stood, table, q, scatterErr)
-	answer.Served, answer.Modes, answer.Degraded = served, f.Modes(), degraded
-	if answer.Degraded == knowledge.NotDegraded && answer.SemanticSkipped &&
-		served.Semantic() {
-		answer.Degraded = knowledge.DegradedSemanticPartial
-	}
+	answer := mergeSlices(settled, stood, table, scatterErr)
 	if f.Report != nil {
 		f.Report(answer, time.Since(started))
 	}
@@ -645,11 +449,10 @@ func (f *FanOut) Search(ctx context.Context, q FanQuery) (Answer, error) {
 // A node that said it could not cover a range (its copy of what q reads out of
 // service, its index on its first lap) is passed over for [passOverFor] for
 // queries of the same sources, and its buckets divided among the rest, so the
-// next search is complete; a node whose VECTORS copy is out of service is
-// passed over only for queries that rank by meaning. THE COORDINATOR IS PASSED
-// OVER BY ITS OWN SCAN as a peer is by its reply, since routing does not look at
-// what else a scan needs. AND IT STILL STANDS IN: it holds the whole corpus, so
-// a range the others leave uncovered it scans before fusing ([FanOut.standIn]).
+// next search is complete. THE COORDINATOR IS PASSED OVER BY ITS OWN SCAN as a
+// peer is by its reply, since routing does not look at what else a scan needs.
+// AND IT STILL STANDS IN: it holds the whole corpus, so a range the others leave
+// uncovered it scans before merging ([FanOut.standIn]).
 // WHEN NOBODY IS LEFT, EVERYBODY IS ASKED, so replies refresh what is known;
 // solo would ask only the one node known not to cover.
 func (f *FanOut) plan(ctx context.Context, q FanQuery) ([]Assigned, error) {
@@ -816,7 +619,7 @@ func (f *FanOut) standIn(ctx context.Context, q FanQuery, gaps []Assignment) (st
 // nothing did not.
 //
 // THE ONE PLACE A REPLY IS JUDGED, so the coordinator's stand-in and the
-// fusion agree on which ranges went uncovered.
+// merge agree on which ranges went uncovered.
 type settledTable struct {
 	covered   map[string]Slice
 	uncovered map[string]string
@@ -869,41 +672,24 @@ func (t settledTable) gaps(table []Assigned) []Assignment {
 	return out
 }
 
-// fuseSlices merges the answers by score within each method, then fuses the
-// two global lists once.
+// mergeSlices merges the answers by score into one ranking.
 //
 // THE COVERAGE IS COUNTED FROM THE TABLE, never from the answers: a peer's
 // stale table must not inflate the coverage of a search that missed a third of
-// the corpus; which participants covered their range is [settle]'s judgement.
-// ONLY THE RANKERS THE QUERY ASKED FOR ARE FUSED, so a slice carrying a half
-// nobody asked for cannot turn a keyword search into a hybrid one. scatterErr
-// is why the peers could not be asked, and becomes each unanswered peer's own
-// reason. A RANGE SCANNED IN ITS PARTICIPANT'S PLACE ([FanOut.standIn]) counts
-// and merges while that participant is still named as not having answered.
-func fuseSlices(settled settledTable, stood standIns, table []Assigned, q FanQuery,
-	scatterErr error) Answer {
-
-	limit := q.Limit
-	lexical := make([][]Scored, 0, len(table)+len(stood.slices))
-	semantic := make([][]Scored, 0, len(table)+len(stood.slices))
+// the corpus; which participants covered their range is [settle]'s judgement. A
+// reply that covered nothing never reaches the merge, so no range is both
+// scanned and unscanned. scatterErr is why the peers could not be asked, and
+// becomes each unanswered peer's own reason. A RANGE SCANNED IN ITS
+// PARTICIPANT'S PLACE ([FanOut.standIn]) counts and merges while that
+// participant is still named as not having answered.
+func mergeSlices(settled settledTable, stood standIns, table []Assigned, scatterErr error) Answer {
+	hits := make([][]Scored, 0, len(table)+len(stood.slices))
 	out := Answer{}
-	merge := func(a Slice) {
-		// A RANGE CANNOT BE BOTH SCANNED AND UNSCANNED: a reply that
-		// covered nothing never reaches here, so no half of one is
-		// merged under "complete" ([settle]).
-		if q.runs(MethodLexical) {
-			lexical = append(lexical, a.Lexical)
-		}
-		if q.runs(MethodSemantic) {
-			semantic = append(semantic, a.Semantic)
-			out.SemanticSkipped = out.SemanticSkipped || a.SemanticSkipped
-		}
-	}
 	out.Nodes = make([]knowledge.NodeCoverage, 0, len(table)+1)
 	stoodIn := false
 	for _, a := range table {
 		if covered, ok := settled.covered[a.Node]; ok {
-			merge(covered)
+			hits = append(hits, covered.Hits)
 			out.BucketsAnswered += a.Shards.Width()
 			out.Nodes = append(out.Nodes, knowledge.NodeCoverage{ID: a.Node, Answered: true})
 			continue
@@ -926,7 +712,7 @@ func fuseSlices(settled settledTable, stood standIns, table []Assigned, q FanQue
 	if stoodIn {
 		for _, scanned := range stood.slices {
 			if !scanned.Building && !scanned.OutOfService {
-				merge(scanned)
+				hits = append(hits, scanned.Hits)
 			}
 		}
 		out.Nodes = append(out.Nodes, knowledge.NodeCoverage{ID: stood.by, Answered: true})
@@ -936,19 +722,9 @@ func fuseSlices(settled settledTable, stood standIns, table []Assigned, q FanQue
 		return cmp.Compare(a.ID, b.ID)
 	})
 
-	out.Candidates = Candidates{
-		Lexical:         MergeByScore(lexical, FuseN),
-		Semantic:        MergeByScore(semantic, FuseN),
-		SemanticSkipped: out.SemanticSkipped,
+	for _, hit := range MergeByScore(hits, SliceDepth) {
+		out.Keys = append(out.Keys, hit.Key)
 	}
-	fused := out.Candidates.Fused()
-	if limit <= 0 {
-		limit = ReturnDepth
-	}
-	if len(fused) > limit {
-		fused = fused[:limit]
-	}
-	out.Hits = fused
 	return out
 }
 
@@ -980,7 +756,7 @@ func absentReason(uncovered string, scatterErr error) string {
 //
 // Taking depth per slice is EXACT: the slices are disjoint, and a document
 // outside its slice's top-N has N better ones in that slice alone, so the
-// global top-N lies in the union of the per-slice top-N ([FuseN] is
+// global top-N lies in the union of the per-slice top-N ([SliceDepth] is
 // sufficient, not a sample). TIES BREAK ON THE KEY, ascending, because a merge
 // across concurrent answerers has no arrival order worth preserving.
 func MergeByScore(lists [][]Scored, depth int) []Scored {

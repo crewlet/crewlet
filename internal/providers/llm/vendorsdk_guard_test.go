@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,19 +32,11 @@ var modelVendorSDKs = []string{
 	"github.com/tmc/langchaingo",
 }
 
-// embeddingsClient is the one place a model vendor's SDK is imported, and
-// the one SDK it may import: no harness computes an embedding (ADR-0045).
-const (
-	embeddingsClient = "internal/providers/embeddings"
-	embeddingsSDK    = "github.com/openai/openai-go"
-)
-
 // NO MODEL IS REACHED OVER A VENDOR'S HTTP API. Every providers.llm entry is
 // a harness, and a client to a vendor's API beside it is the shape
 // ADR-0045 records the cost of: a second, permanently trailing copy of the
 // vendor's own harness, and an entry whose behaviour depends on which of two
-// backends it named. So no package imports a model vendor's SDK, except the
-// embeddings client importing the OpenAI one.
+// backends it named. So no package imports a model vendor's SDK.
 //
 // The subject is the IMPORT, read with go/parser, so a doc comment naming a
 // vendor is not a hit and a renamed import still is. It cannot see a client
@@ -52,7 +45,7 @@ const (
 func TestNoModelIsReachedOverAVendorsHTTPAPI(t *testing.T) {
 	t.Parallel()
 	root := sourcetree.Root(t)
-	files, embeddingImports := 0, 0
+	files, vendored := 0, 0
 	for _, dir := range []string{"internal", "cmd"} {
 		err := sourcetree.Walk(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -73,17 +66,13 @@ func TestNoModelIsReachedOverAVendorsHTTPAPI(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				sdk, ok := vendorSDK(imported)
-				if !ok {
-					continue
+				if strings.HasPrefix(imported, awsSDK) {
+					vendored++
 				}
-				if sdk == embeddingsSDK && filepath.ToSlash(filepath.Dir(rel)) == embeddingsClient {
-					embeddingImports++
-					continue
+				if vendorSDK(imported) {
+					t.Errorf("%s imports %s, a model vendor's SDK: every model is reached "+
+						"through its vendor's harness as a providers.llm entry (ADR-0045)", rel, imported)
 				}
-				t.Errorf("%s imports %s, a model vendor's SDK: every model is reached "+
-					"through its vendor's harness as a providers.llm entry, and only "+
-					"%s imports %s (ADR-0045)", rel, imported, embeddingsClient, embeddingsSDK)
 			}
 			return nil
 		})
@@ -92,26 +81,42 @@ func TestNoModelIsReachedOverAVendorsHTTPAPI(t *testing.T) {
 		}
 	}
 	// A guard asserting an absence passes identically when the thing is
-	// absent and when the walk read nothing. The embeddings client's own
-	// import is the presence that tells the two apart.
-	if files == 0 || embeddingImports == 0 {
-		t.Fatalf("read %d Go files and found the embeddings client's import %d times — "+
-			"the walk is not reaching the tree, so its silence certifies nothing",
-			files, embeddingImports)
+	// absent and when the walk read nothing. The object store's own import of
+	// a cloud SDK is the presence that tells the two apart.
+	if files == 0 || vendored == 0 {
+		t.Fatalf("read %d Go files and found %s imported %d times: the walk is not "+
+			"reaching the tree, so its silence certifies nothing", files, awsSDK, vendored)
 	}
 }
 
-// vendorSDK reports which entry of [modelVendorSDKs] an import path falls
-// under, matched on a path boundary so a module that merely shares a prefix
-// is not one.
-func vendorSDK(imported string) (string, bool) {
-	for _, sdk := range modelVendorSDKs {
-		switch {
-		case strings.HasSuffix(sdk, "/") && strings.HasPrefix(imported, sdk),
-			imported == sdk,
-			strings.HasPrefix(imported, sdk+"/"):
-			return sdk, true
+// awsSDK is a vendor's SDK the engine does import, for its object store and the
+// AWS integration, never for a model.
+const awsSDK = "github.com/aws/aws-sdk-go-v2/"
+
+// vendorSDK reports whether an import path falls under an entry of
+// [modelVendorSDKs], matched on a path boundary so a module that merely shares a
+// prefix is not one.
+func vendorSDK(imported string) bool {
+	return slices.ContainsFunc(modelVendorSDKs, func(sdk string) bool {
+		return strings.HasPrefix(imported+"/", strings.TrimSuffix(sdk, "/")+"/")
+	})
+}
+
+// EVERY MODEL VENDOR'S SDK IS TOLD FROM THE IMPORTS BESIDE IT, or the walk above
+// passes over one in silence.
+func TestAModelVendorsSDKIsToldByItsPath(t *testing.T) {
+	t.Parallel()
+	for imported, want := range map[string]bool{
+		"github.com/openai/openai-go":                               true,
+		"github.com/openai/openai-go/v3/option":                     true,
+		"github.com/anthropics/anthropic-sdk-go":                    true,
+		"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types": true,
+		"github.com/aws/aws-sdk-go-v2/service/s3":                   false,
+		"github.com/openai/openai-gopher":                           false,
+		"github.com/crewlet/crewlet/internal/providers/llm/harness": false,
+	} {
+		if got := vendorSDK(imported); got != want {
+			t.Errorf("vendorSDK(%q) = %v, want %v", imported, got, want)
 		}
 	}
-	return "", false
 }

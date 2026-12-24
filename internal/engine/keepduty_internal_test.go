@@ -622,8 +622,8 @@ func TestRenewalsArePhasedFromTheConfirmation(t *testing.T) {
 func TestEveryKeptDutyToleratesOneUnansweredRenewal(t *testing.T) {
 	t.Parallel()
 	for duty, ttl := range map[string]time.Duration{
-		objectCollectorDuty: collectorDutyTTL,
-		embedDutyName:       embedDutyTTL,
+		objectCollectorDuty:   collectorDutyTTL,
+		codeRetentionDutyName: codeRetentionDutyTTL,
 	} {
 		t.Run(duty+", refused", func(t *testing.T) {
 			t.Parallel()

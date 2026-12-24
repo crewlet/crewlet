@@ -1091,104 +1091,54 @@ func TestATurnAndItsAttemptsAreReadAtOneInstant(t *testing.T) {
 	}
 }
 
-// modalSearcher is a wired, searchable backend that records the mode it was
-// asked for and answers the outcome it is given.
-type modalSearcher struct {
-	asked   *knowledge.Mode
-	outcome knowledge.Outcome
+// coveringSearcher is a wired, searchable backend that counts the searches it was
+// asked for and answers one page over the coverage it is given.
+type coveringSearcher struct {
+	asked   *int
+	covered knowledge.Coverage
 }
 
-func (modalSearcher) Backend() string                             { return "native" }
-func (modalSearcher) CanSearch(*org.Role, *org.Organization) bool { return true }
-func (s modalSearcher) Search(_ context.Context, q knowledge.Query) knowledge.Result {
-	*s.asked = q.Mode
+func (coveringSearcher) Backend() string                             { return "native" }
+func (coveringSearcher) CanSearch(*org.Role, *org.Organization) bool { return true }
+func (s coveringSearcher) Search(context.Context, knowledge.Query) knowledge.Result {
+	*s.asked++
 	return knowledge.Result{
-		Hits:    []knowledge.Hit{{PageID: "p1", Title: "Deploy runbook"}},
-		Outcome: s.outcome,
+		Hits:     []knowledge.Hit{{PageID: "p1", Title: "Deploy runbook"}},
+		Coverage: s.covered,
 	}
 }
 
-// AN EMPTY PHRASE IS THE PROBE: the searcher is still asked, so the answer
-// carries which modes it serves and why the asked one would degrade — the
-// facts a screen needs to offer the modes before anybody types. It used to
-// return before asking, so every mode looked available until the first
-// search came back degraded.
-func TestAnEmptyKnowledgeSearchCarriesTheModes(t *testing.T) {
+// KNOWLEDGE SAYS WHAT ITS SEARCH COVERED, as a screen reads it: the fleet shape
+// plus the one figure a bucket-divided search has. A partial fan-out that is only
+// a log line on the coordinating node draws two thirds of the corpus as the
+// company's whole answer.
+func TestKnowledgeSaysWhatItsSearchCovered(t *testing.T) {
 	t.Parallel()
-	var asked knowledge.Mode
-	searcher := modalSearcher{asked: &asked, outcome: knowledge.Outcome{
-		Modes:    []knowledge.Mode{knowledge.ModeKeyword},
-		Degraded: knowledge.DegradedNoEmbeddings,
-		Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}},
+	searches := 0
+	searcher := coveringSearcher{asked: &searches, covered: knowledge.Coverage{
+		Nodes:          []knowledge.NodeCoverage{{ID: "n1", Answered: true}, {ID: "n2", Error: "gone"}},
+		BucketsMissing: 32,
 	}}
 	sources := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Knowledge: func() knowledge.Searcher { return searcher },
 		Company:   companySource(t, &config.Company{Name: "Acme"}),
 	}
-	got := asMap(t, answer(t, sources, "knowledge", map[string]any{"q": "", "mode": "semantic"}))
-	if asked != knowledge.ModeSemantic {
-		t.Errorf("the probe asked %q, want the mode it was given", asked)
-	}
-	modes, _ := got["modes"].([]any)
-	if len(modes) != 1 || modes[0] != "keyword" || got["degraded"] != "no_embeddings" {
-		t.Errorf("the probe answered modes=%v degraded=%v, want [keyword] and no_embeddings",
-			got["modes"], got["degraded"])
-	}
-	if hits, _ := got["hits"].([]any); len(hits) != 0 {
-		t.Errorf("an empty phrase answered %d hits, want none", len(hits))
-	}
-}
-
-// KNOWLEDGE HONOURS THE MODE AND SAYS WHAT IT SERVED AND COVERED.
-//
-// A partial fan-out used to be a log line on the coordinating node, so this
-// answer drew two thirds of the corpus as the company's whole answer; and a
-// hybrid search with no embeddings provider was a keyword search presented as
-// hybrid. Both now ride in the answer, in the fields a screen reads.
-func TestKnowledgeHonoursTheModeAndCarriesItsOutcome(t *testing.T) {
-	t.Parallel()
-	var asked knowledge.Mode
-	searcher := modalSearcher{asked: &asked, outcome: knowledge.Outcome{
-		ServedMode: knowledge.ModeSemantic,
-		Modes:      knowledge.Modes,
-		Degraded:   knowledge.DegradedSemanticPartial,
-		Coverage: knowledge.Coverage{
-			Nodes:          []knowledge.NodeCoverage{{ID: "n1", Answered: true}, {ID: "n2", Error: "gone"}},
-			BucketsMissing: 32,
-		},
-	}}
-	sources := queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Knowledge: func() knowledge.Searcher { return searcher },
-		Company:   companySource(t, &config.Company{Name: "Acme"}),
-	}
-	got := asMap(t, answer(t, sources, "knowledge",
-		map[string]any{"q": "deploy", "mode": "semantic"}))
-	if asked != knowledge.ModeSemantic {
-		t.Errorf("the searcher was asked %q, want semantic", asked)
-	}
-	if got["served_mode"] != "semantic" || got["degraded"] != "semantic_partial" ||
-		got["mode"] != "semantic" {
-		t.Errorf("mode=%v served_mode=%v degraded=%v", got["mode"], got["served_mode"], got["degraded"])
-	}
-	// ON THE WIRE, as a screen reads it: the fleet shape plus the one
-	// figure a bucket-divided search has.
+	got := asMap(t, answer(t, sources, "knowledge", map[string]any{"q": "deploy"}))
 	cov, _ := got["coverage"].(map[string]any)
 	nodes, _ := cov["nodes"].([]any)
 	if cov["complete"] != false || cov["buckets_missing"] != float64(32) || len(nodes) != 2 {
 		t.Errorf("coverage = %#v, want the partial one the searcher reported", got["coverage"])
 	}
 
-	// NO MODE IS HYBRID, and an unknown one is refused rather than run as
-	// the default — that would answer a question nobody asked.
-	_ = asMap(t, answer(t, sources, "knowledge", map[string]any{"q": "deploy"}))
-	if asked != knowledge.ModeHybrid {
-		t.Errorf("a search naming no mode was asked %q, want hybrid", asked)
-	}
-	r := queries.NewRegistry()
-	queries.Register(r, sources)
-	if _, err := r.Answer(everyGrant(t), "knowledge",
-		map[string]any{"q": "deploy", "mode": "meaning"}); !errors.Is(err, queries.ErrBadParams) {
-		t.Errorf("an unknown mode answered %v, want bad params", err)
+	// NO PHRASE IS "COULD I SEARCH HERE": answered with no search run, no
+	// hits, and a coverage of no nodes that is never null.
+	got = asMap(t, answer(t, sources, "knowledge", map[string]any{"q": "  "}))
+	cov, _ = got["coverage"].(map[string]any)
+	nodes, listed := cov["nodes"].([]any)
+	if hits, _ := got["hits"].([]any); got["available"] != true || len(hits) != 0 || searches != 1 ||
+		!listed || len(nodes) != 0 || cov["complete"] != false {
+		t.Errorf("no phrase ran %d searches in all and answered %v, want the one before it and an "+
+			"available answer that covers nothing", searches, got)
 	}
 }
 
@@ -1221,16 +1171,16 @@ func TestALongSearchPhraseIsRefusedNamingTheLimit(t *testing.T) {
 		t.Error("work_search: a refused phrase still reached the search")
 	}
 
-	var asked knowledge.Mode
+	searches := 0
 	sources := queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Knowledge: func() knowledge.Searcher { return modalSearcher{asked: &asked} },
+		Knowledge: func() knowledge.Searcher { return coveringSearcher{asked: &searches} },
 		Company:   companySource(t, &config.Company{Name: "Acme"}),
 	}
 	r := queries.NewRegistry()
 	queries.Register(r, sources)
 	_, err = r.Answer(everyGrant(t), "knowledge", map[string]any{"q": long})
 	refused("knowledge", err)
-	if asked != "" {
+	if searches != 0 {
 		t.Error("knowledge: a refused phrase still reached the searcher")
 	}
 	// AT THE BOUND it is a search on both.

@@ -83,9 +83,9 @@ var alarmMeaning = map[Kind]string{
 		"a minute, as after a broker restored from an older copy. No rows were " +
 		"deleted. A node with such rows refuses the log's reads and writes, every " +
 		"other data node its writes, and each raises this, naming the node whose rows " +
-		"reach furthest, until somebody chooses which history to keep. On the vectors' " +
-		"and the usage days' logs, where each node keeps its own copy, only a node with " +
-		"such rows does. A node that also stopped " +
+		"reach furthest, until somebody chooses which history to keep. On the usage " +
+		"days' log, where each node keeps its own copy, only a node with such rows " +
+		"does. A node that also stopped " +
 		"applying the log raises `log_stopped` instead.",
 	KindReadRefusals: "Reads are being refused for something other than " +
 		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
@@ -136,22 +136,12 @@ var alarmMeaning = map[Kind]string{
 		"floor cannot be read at all.",
 	KindSearchSlow: "Interactive search is over its target. The corpus has " +
 		"outgrown what one node's share of it can scan in the budget.",
-	KindSearchDegraded: "Searches are being answered without their semantic " +
-		"half: the embeddings provider or the vector domain is failing, or a " +
-		"node's copy of the vectors is out of service.",
 	KindSearchScoped: "Searches are being answered over part of the corpus " +
 		"because a node did not answer its bucket range, or its copy of what it " +
 		"scans is out of service.",
 	KindHistoryPartial: "Fleet history reads (turns, traces, the event log) " +
 		"are being answered without every data node, because one did not " +
 		"answer inside the fleet read budget.",
-	KindRecallBelowFloor: "Less of the corpus has current vectors than " +
-		"semantic recall claims to cover.",
-	KindIVFRecallBelowFloor: "The latest measurement of the " +
-		"semantic index found recall against the exact scan below the floor, " +
-		"in a query shape a search is issued in, even probing every list, " +
-		"which is the full scan's own candidate pool, so the first stage is " +
-		"below the floor on this corpus with or without the index.",
 	KindRecordsGated: "An apply gate dropped a record. A gated record is " +
 		"recoverable by nothing.",
 	KindFeedUnreadable: "A change record no build on this node can read. It is " +

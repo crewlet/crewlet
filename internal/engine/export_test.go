@@ -444,13 +444,3 @@ func (HandBack) Shown(t *testing.T, what string, s *screen.Stream,
 	t.Helper()
 	return nextRecord(t, what, s, func(r screen.Record) bool { return r.View != nil && holds(r.View) }).View
 }
-
-// EmbedderWidth is the width of the embedder e's current epoch embeds with, or
-// 0 with none.
-func EmbedderWidth(e *Engine) int {
-	held := e.embeddings.Load()
-	if held == nil || *held == nil {
-		return 0
-	}
-	return (*held).Width()
-}

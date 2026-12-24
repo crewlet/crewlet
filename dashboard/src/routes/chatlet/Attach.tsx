@@ -40,6 +40,7 @@ import { appRoute } from "~/lib/appRoute.ts";
 import { linkTargets } from "~/lib/markdown.ts";
 import { taskKeyHint, useProjectKeys } from "~/lib/projectKeys.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { noTaskWords } from "~/lib/search.ts";
 import { useSearchQuery } from "~/lib/useSearchQuery.ts";
 import { itemPath } from "~/lib/work.ts";
 
@@ -165,7 +166,7 @@ export function AttachDialog({
 }
 
 function TaskHits({ q, onPick }: { q: string; onPick: (hit: AttachHit) => void }) {
-  const search = useSearchQuery("work_search", { q, mode: "hybrid", limit: PICKER_HITS });
+  const search = useSearchQuery("work_search", { q, limit: PICKER_HITS });
   // A REFUSED SEARCH LISTS NOTHING: a kept answer would be another term's hits.
   const hits = search.error ? [] : (search.data?.hits ?? []);
   return (
@@ -176,7 +177,7 @@ function TaskHits({ q, onPick }: { q: string; onPick: (hit: AttachHit) => void }
         label: `${h.key} ${h.title}`,
         address: href(itemPath({ id: h.id, key: h.key })),
       }))}
-      none="No task matches that."
+      none={noTaskWords(search)}
       onPick={onPick}
     />
   );

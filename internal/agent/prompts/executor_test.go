@@ -299,9 +299,9 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 		"\n## Your open questions to them\n", "\n## Systems in this work\n")
 }
 
-// THE CONTRACT IS THE SAME WHATEVER WAS PREFETCHED: the block's heading says
-// what it is, and a note about it would be false when the search found nothing
-// and would move between two turns of one seat.
+// THE CONTRACT IS THE SAME WHATEVER WAS PREFETCHED: a block's heading says what
+// it is, and a note about it would be false in the turn that has none and would
+// move between two turns of one seat.
 func TestTheContractIsTheSameWhateverWasPrefetched(t *testing.T) {
 	t.Parallel()
 	with := BuildExecutor(engineer(), ExecutorInput{Systems: "- billing (service)"})
@@ -312,7 +312,7 @@ func TestTheContractIsTheSameWhateverWasPrefetched(t *testing.T) {
 		t.Fatal("no your_turn section — this case compares nothing")
 	}
 	if a != b {
-		t.Errorf("the contract changed with the knowledge block:\nwith:    %q\nwithout: %q", a, b)
+		t.Errorf("the contract changed with the systems block:\nwith:    %q\nwithout: %q", a, b)
 	}
 	excludes(t, with.Text, "was surfaced")
 }

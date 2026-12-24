@@ -19,8 +19,8 @@ import (
 // running log, and its retention and a removed seat's forgetting through the
 // trash reaper (ADR-0103). Every data node runs it, whatever its company keeps.
 
-// accessRegistrations is the access domain's entry in the register: the
-// TWELFTH domain and the TENTH strict, identity-claiming one, registered last.
+// accessRegistrations is the access domain's entry in the register: strict and
+// identity-claiming.
 //
 // A BARRIER AND A READ MODEL, because a turn's dispatch reads its seat's
 // baseline at `linearizable`; no wake feed, because a seat is told at its next

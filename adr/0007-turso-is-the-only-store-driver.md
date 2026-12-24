@@ -41,6 +41,12 @@ interchangeable for a database with rows in it, and the difference was silent.
 A user who took the hatch kept a working binary, a complete schema and an
 agent whose memory returned nothing.
 
+**Amended by ADR-3368.** Nothing reads a vector any more, so that difference is
+gone. The reason left is enough: a fallback nobody runs is certified by its own
+test job alone, and what the engine holds a statement to (its plan, how many
+parameters it takes, what a full volume or a checkpoint answers) is measured on
+one driver.
+
 "Pure Go" is not "self-contained", and conflating them is how the Windows and
 musl targets shipped. `-tags musl` picks the embedded `.so`, not the binary's
 own linkage, so it does not produce an Alpine build either.

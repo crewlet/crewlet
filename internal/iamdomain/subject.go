@@ -1,7 +1,7 @@
 // Package iamdomain is the company's own identity estate — people, the
 // addresses and logins they are known by, the credentials they hold, the
 // invitations that enrolled them and the sessions they are signed in with — as
-// the state-log framework's FOURTH domain and its third STRICT one.
+// a strict domain of the state-log framework.
 //
 // internal/iam stays the VALUES LEAF it was built as: a principal, its kind
 // and the grants it carries, importable from config, the tool layer and the

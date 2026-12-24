@@ -256,8 +256,8 @@ func TestNoTwoInstrumentsShareAName(t *testing.T) {
 }
 
 // AN ALARM MUST BE ABLE TO GO OUT, and against a cumulative counter it cannot:
-// from [Recorder.Read]'s totals one degraded search lights `search_degraded`
-// for the life of the process; from [Recorder.ReadWindow] it clears once its
+// from [Recorder.Read]'s totals one search over part of the corpus lights
+// `search_scoped` for the life of the process; from [Recorder.ReadWindow] it clears once its
 // hour rolls out. `crewlet retention status` exits on these alarms, so one that
 // cannot clear is a cron that fires for ever.
 func TestAWindowedCounterFallsBackToZeroAndACumulativeOneNever(t *testing.T) {

@@ -55,7 +55,7 @@ type rateLog interface {
 // which is not a log that took in nothing.
 //
 // A COMPACTED log has no rate: it keeps one message per subject, so a burst
-// republishing every subject (a model change re-embedding the corpus) replaces
+// republishing every subject (a node's usage days after an adoption) replaces
 // what it held, and holding it to `min_age` of that burst would page for a log
 // that is not growing.
 //

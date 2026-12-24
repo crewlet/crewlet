@@ -134,16 +134,12 @@ providers:
       harness: codex
       model: gpt-5
       auth: {mode: inherit-env}
-  embeddings:
-    type: openai
-    model: text-embedding-3-small
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	got := cfg.VariablesRead()
 	want := []Reference{
-		{Path: "providers.embeddings.api_key", Name: EmbeddingKeyVar},
 		{Path: "providers.llm.host.auth.credential_bundle", Name: "CREWLET_LLM_CLI_HOST_CREDENTIALS"},
 		{Path: "providers.llm.metered.auth.api_key", Name: "ANTHROPIC_API_KEY"},
 		{Path: "providers.llm.metered.auth.credential_bundle", Name: "CREWLET_LLM_CLI_METERED_CREDENTIALS"},
@@ -157,38 +153,9 @@ providers:
 	}
 	// The literal walk is unchanged: it answers what the document NAMES.
 	for _, ref := range References(cfg) {
-		if ref.Name == "CLAUDE_CODE_OAUTH_TOKEN" || ref.Name == EmbeddingKeyVar {
+		if ref.Name == "CLAUDE_CODE_OAUTH_TOKEN" || ref.Name == "ANTHROPIC_API_KEY" {
 			t.Errorf("References reported %v, which the document never names", ref)
 		}
-	}
-}
-
-// AN EMBEDDER THAT NAMES ITS KEY READS NO FALLBACK. providers.embeddings
-// falls back to OPENAI_API_KEY only while api_key is empty, so one that writes
-// a reference is reported at that field under the name it wrote and never as
-// reading the conventional key too: the Secrets screen would otherwise show
-// an OPENAI_API_KEY row as read by a company whose embedder never touches it.
-// The LLM entries above hold the same rule per credential; the embedder
-// decides it in a branch of its own, so it is pinned on its own.
-//
-// Mutation: drop the empty-key guard in VariablesRead, and EmbeddingKeyVar is
-// reported beside MY_KEY.
-func TestAnEmbedderNamingItsKeyReadsNoFallback(t *testing.T) {
-	t.Parallel()
-	cfg, err := ParseCompany([]byte(`
-name: Acme
-providers:
-  embeddings:
-    type: openai
-    model: text-embedding-3-small
-    api_key: "${MY_KEY}"
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	want := []Reference{{Path: "providers.embeddings.api_key", Name: "MY_KEY"}}
-	if got := cfg.VariablesRead(); !slices.Equal(got, want) {
-		t.Errorf("VariablesRead = %v, want %v alone", got, want)
 	}
 }
 

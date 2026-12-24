@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -34,14 +33,14 @@ import (
 // It lives here, not beside each domain ([statelogtest.Run] runs the same check
 // per domain), because it needs only a migrated estate. Running every domain
 // here also makes the walk two-sided: a domain whose tables stopped being
-// created fails here rather than quietly stopping its certification, the two
-// COMPACTED domains (vectors, usage) included.
+// created fails here rather than quietly stopping its certification, the
+// COMPACTED one (usage) included.
 func TestTheShippedSchemaAcceptsTheFrameworksOwnStatements(t *testing.T) {
 	t.Parallel()
 
 	for _, domain := range []statelog.Domain{
 		worklet.Domain{}, doclet.Domain{}, iamdomain.Domain{},
-		search.Domain{}, usage.Domain{}, artifactsdomain.Domain{}, artifactdata.Domain{},
+		usage.Domain{}, artifactsdomain.Domain{}, artifactdata.Domain{},
 		assistantdomain.Domain{},
 		chatlet.Domain{},
 		executordomain.Domain{},

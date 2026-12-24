@@ -43,9 +43,6 @@ type declinable struct {
 
 // The duties that decide from a domain's rows.
 var (
-	embedDecline = declinable{event: "embed_duty", duty: "the embedding duty",
-		hazard: "deciding from it would withdraw or re-embed the fleet's vectors from " +
-			"rows the node has stopped serving"}
 	retentionDecline = declinable{event: "retention_duty", duty: "the trim",
 		hazard: "deciding from it would count the evictions in rows the node has " +
 			"stopped serving, and could purge past the position of a node that is back"}
@@ -78,17 +75,17 @@ type declineReason struct {
 }
 
 // copyDeclineReason is the reason a duty declines while copies
-// ([Engine.copyOutOfService]) finds one of domains out of service, and that
-// domain; none for a nil copies, a node that judges no copy of its own.
+// ([Engine.copyOutOfService]) finds one of domains out of service; none for a
+// nil copies, a node that judges no copy of its own.
 func copyDeclineReason(ctx context.Context, of declinable,
-	copies func(context.Context, ...string) (string, bool), domains []string) (declineReason, string) {
+	copies func(context.Context, ...string) (string, bool), domains []string) declineReason {
 
 	if copies == nil {
-		return declineReason{}, ""
+		return declineReason{}
 	}
 	domain, out := copies(ctx, domains...)
 	if !out {
-		return declineReason{}, ""
+		return declineReason{}
 	}
 	return declineReason{
 		key: "copy:" + domain, attrs: []any{"domain", domain},
@@ -99,7 +96,7 @@ func copyDeclineReason(ctx context.Context, of declinable,
 			"once its copy is back in service", domain, of.duty, of.hazard),
 		resumedDetail: fmt.Sprintf("this node's copy of %s is back in service, so it "+
 			"claims %s again", domain, of.duty),
-	}, domain
+	}
 }
 
 // revisionDeclineReason is the reason a duty with no undo declines while this
@@ -190,13 +187,12 @@ type dutyDecline struct {
 	out declineReason
 }
 
-// check reports the first of domains copies ([Engine.copyOutOfService]) finds
-// out of service, and whether the duty declines ([dutyDecline.record]).
+// check reports whether the duty declines ([dutyDecline.record]): whether
+// copies ([Engine.copyOutOfService]) finds one of domains out of service.
 func (d *dutyDecline) check(ctx context.Context, of declinable,
-	copies func(context.Context, ...string) (string, bool), domains []string) (string, bool) {
+	copies func(context.Context, ...string) (string, bool), domains []string) bool {
 
-	reason, domain := copyDeclineReason(ctx, of, copies, domains)
-	return domain, d.record(ctx, of, reason)
+	return d.record(ctx, of, copyDeclineReason(ctx, of, copies, domains))
 }
 
 // record keeps reason as the duty's on this turn, and reports whether it

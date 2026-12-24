@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/search"
@@ -1156,8 +1155,8 @@ func TestAnUnverifiedBackupSatisfiesNoPolicy(t *testing.T) {
 }
 
 // TestABackupThatDoesNotCoverALogIsNotABackupAtZero is the three-valued edge:
-// a fleet whose backup covers the tracker and not the vectors must BLOCK the
-// vector log's trim, not permit it up to sequence zero.
+// a fleet whose backup covers the tracker and not the knowledge base must BLOCK
+// the knowledge base's trim, not permit it up to sequence zero.
 func TestABackupThatDoesNotCoverALogIsNotABackupAtZero(t *testing.T) {
 	t.Parallel()
 	r := onDutysClock(&retention{})
@@ -1166,10 +1165,10 @@ func TestABackupThatDoesNotCoverALogIsNotABackupAtZero(t *testing.T) {
 		Streams: map[string]coord.Position{
 			"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 900},
 		},
-	}}, "CREWLET_TRACKER_VECTORS", 0, true)
+	}}, "CREWLET_PAGES_LOG", 0, true)
 	if have {
 		t.Fatalf("a backup covering another log answered (%d, true) for the "+
-			"vectors — an absent term must block rather than permit", seq)
+			"knowledge base's — an absent term must block rather than permit", seq)
 	}
 }
 
@@ -1778,10 +1777,10 @@ func TestALogPastItsCensusNamesItsOwnCeilingField(t *testing.T) {
 	}
 }
 
-// THE SEARCH ALARMS' INPUTS ARE ACTUALLY FED: `search_scoped`,
-// `search_degraded` and `search_slow` are properties of this node's answers,
-// readable only off a [statelog.Reading]; unrecorded, all three stay silent,
-// indistinguishable from a healthy node.
+// THE SEARCH ALARMS' INPUTS ARE ACTUALLY FED: `search_scoped` and
+// `search_slow` are properties of this node's answers, readable only off a
+// [statelog.Reading]; unrecorded, both stay silent, indistinguishable from a
+// healthy node.
 func TestTheSearchAlarmsReadWhatTheAnswersActuallyCovered(t *testing.T) {
 	t.Parallel()
 	recorder, err := metrics.New()
@@ -1790,15 +1789,13 @@ func TestTheSearchAlarmsReadWhatTheAnswersActuallyCovered(t *testing.T) {
 	}
 	e := &Engine{metrics: recorder}
 
-	// Four answers: one over part of the corpus, one without its semantic
-	// half, two complete.
+	// Four answers: one over part of the corpus, three complete.
 	e.reportSearch(search.Answer{BucketsAnswered: 64}, 10*time.Millisecond)
 	e.reportSearch(search.Answer{BucketsAnswered: 64}, 12*time.Millisecond)
 	e.reportSearch(search.Answer{
 		BucketsAnswered: 32, BucketsMissing: 32, Absent: []string{"node-b"},
 	}, 15*time.Millisecond)
-	e.reportSearch(search.Answer{BucketsAnswered: 64, SemanticSkipped: true},
-		11*time.Millisecond)
+	e.reportSearch(search.Answer{BucketsAnswered: 64}, 11*time.Millisecond)
 
 	r := onDutysClock(&retention{metrics: recorder})
 	var reading statelog.Reading
@@ -1809,10 +1806,6 @@ func TestTheSearchAlarmsReadWhatTheAnswersActuallyCovered(t *testing.T) {
 			"reading says %.3f — a fraction nobody counts is an alarm that "+
 			"never fires", got)
 	}
-	if got := reading.SearchDegradedFraction; got != 0.25 {
-		t.Errorf("one of four answers ran without its semantic half and the "+
-			"reading says %.3f", got)
-	}
 	if reading.SearchP95 <= 0 {
 		t.Error("four measured searches left the p95 at zero, so `search_slow` " +
 			"has no input and cannot fire")
@@ -1820,16 +1813,8 @@ func TestTheSearchAlarmsReadWhatTheAnswersActuallyCovered(t *testing.T) {
 
 	// AND THE ALARM TABLE FIRES ON THEM: a field filled in and never read
 	// is the same silence.
-	fired := map[statelog.Kind]bool{}
-	for _, alarm := range statelog.Evaluate(reading) {
-		fired[alarm.Kind] = true
-	}
-	for _, kind := range []statelog.Kind{
-		statelog.KindSearchScoped, statelog.KindSearchDegraded,
-	} {
-		if !fired[kind] {
-			t.Errorf("%s did not fire on a reading that says it should", kind)
-		}
+	if !firedKind(statelog.Evaluate(reading), statelog.KindSearchScoped) {
+		t.Error("search_scoped did not fire on a reading that says it should")
 	}
 }
 
@@ -1843,7 +1828,7 @@ func TestTheSearchAlarmsReadWhatTheAnswersActuallyCovered(t *testing.T) {
 // fifths fire.
 func TestAPercentileInsideItsBudgetFiresNothing(t *testing.T) {
 	t.Parallel()
-	answer := search.Answer{BucketsAnswered: 64, Served: knowledge.ModeHybrid}
+	answer := search.Answer{BucketsAnswered: 64}
 	for _, tc := range []struct {
 		kind   statelog.Kind
 		budget time.Duration
@@ -1923,28 +1908,6 @@ func TestTheScanTargetIsStatedAsTheAlarmHoldsIt(t *testing.T) {
 		if !strings.Contains(guide, want) {
 			t.Errorf("%s does not say %q", path, want)
 		}
-	}
-}
-
-// A LEXICAL-ONLY COMPANY IS NOT A DEGRADED ONE: with no embeddings provider
-// configured every search skips its semantic half by request, and counting
-// those would hold `search_degraded` at 100% for the life of the deployment.
-func TestASearchWithNoSemanticHalfAskedForIsNotDegraded(t *testing.T) {
-	t.Parallel()
-	recorder, err := metrics.New()
-	if err != nil {
-		t.Fatalf("recorder: %v", err)
-	}
-	e := &Engine{metrics: recorder}
-	for range 5 {
-		e.reportSearch(search.Answer{BucketsAnswered: 64}, time.Millisecond)
-	}
-	var reading statelog.Reading
-	r := onDutysClock(&retention{metrics: recorder})
-	r.observed(&reading, r.measures().window())
-	if reading.SearchDegradedFraction != 0 {
-		t.Fatalf("a company running lexical search by choice reports %.2f of "+
-			"its answers degraded", reading.SearchDegradedFraction)
 	}
 }
 
@@ -2039,8 +2002,8 @@ func TestTheSearchRosterIsWhoIsAliveRatherThanWhoHeldTheLogBack(t *testing.T) {
 
 // AN ALARM THAT CANNOT GO OUT IS AN ALARM AN OPERATOR LEARNS TO IGNORE. Each
 // reading here is a threshold, which latches against a counter that only
-// grows: from [metrics.Recorder.Read]'s cumulative totals one degraded search
-// lights `search_degraded` for the life of the process, and one slow
+// grows: from [metrics.Recorder.Read]'s cumulative totals one partial search
+// lights `search_scoped` for the life of the process, and one slow
 // observation makes `search_slow` or `barrier_slow` permanent. Hence
 // [metrics.Window]: `crewlet retention status` derives its exit code from
 // these, so a latched alarm is a cron that fires for ever.
@@ -2058,34 +2021,34 @@ func TestAnAlarmClearsOnceItsHourRollsOutOfTheWindow(t *testing.T) {
 	e := &Engine{metrics: recorder}
 	r := onDutysClock(&retention{metrics: recorder})
 
-	// One degraded search, and three good ones, all in one hour.
-	e.reportSearch(search.Answer{BucketsAnswered: 64, SemanticSkipped: true},
-		11*time.Millisecond)
+	// One partial search, and three complete ones, all in one hour.
+	e.reportSearch(search.Answer{BucketsAnswered: 32, BucketsMissing: 32,
+		Absent: []string{"node-b"}}, 11*time.Millisecond)
 	for range 3 {
 		e.reportSearch(search.Answer{BucketsAnswered: 64}, 10*time.Millisecond)
 	}
 
 	var lit statelog.Reading
 	r.observed(&lit, r.measures().window())
-	if lit.SearchDegradedFraction <= 0 {
-		t.Fatal("a degraded search left the fraction at zero, so this case " +
+	if lit.SearchScopedFraction <= 0 {
+		t.Fatal("a partial search left the fraction at zero, so this case " +
 			"proves nothing about clearing")
 	}
-	if !firedKind(statelog.Evaluate(lit), statelog.KindSearchDegraded) {
-		t.Fatal("search_degraded did not fire on a degraded search")
+	if !firedKind(statelog.Evaluate(lit), statelog.KindSearchScoped) {
+		t.Fatal("search_scoped did not fire on a partial search")
 	}
 
 	// A DAY LATER WITH NOTHING SINCE. The hour that held it has rolled out.
 	at = at.Add(metrics.Buckets*time.Hour + time.Hour)
 	var cleared statelog.Reading
 	r.observed(&cleared, r.measures().window())
-	if cleared.SearchDegradedFraction != 0 {
-		t.Errorf("SearchDegradedFraction = %.3f a day after the last degraded "+
+	if cleared.SearchScopedFraction != 0 {
+		t.Errorf("SearchScopedFraction = %.3f a day after the last partial "+
 			"search, so the alarm is reading a cumulative counter and can "+
-			"never go out", cleared.SearchDegradedFraction)
+			"never go out", cleared.SearchScopedFraction)
 	}
-	if firedKind(statelog.Evaluate(cleared), statelog.KindSearchDegraded) {
-		t.Error("search_degraded is still lit a day after the search that lit it")
+	if firedKind(statelog.Evaluate(cleared), statelog.KindSearchScoped) {
+		t.Error("search_scoped is still lit a day after the search that lit it")
 	}
 	if cleared.SearchP95 != 0 {
 		t.Errorf("SearchP95 = %v a day after the last search, so `search_slow` "+

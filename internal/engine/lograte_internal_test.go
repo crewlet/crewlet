@@ -217,32 +217,6 @@ func TestAGaugeFollowsAMeasurementThatBecameUnknown(t *testing.T) {
 	}
 }
 
-// AND THE COVERAGE GAUGE, on the same terms: a scan that failed leaves the
-// report with no coverage, so it leaves the collector with none either.
-func TestTheCoverageGaugeFollowsAScanThatFailed(t *testing.T) {
-	t.Parallel()
-	rec, err := metrics.New()
-	if err != nil {
-		t.Fatalf("recorder: %v", err)
-	}
-	var fail error
-	r := onDutysClock(&retention{metrics: rec, coverage: func(context.Context) (float64, bool, error) {
-		return 0.97, true, fail
-	}})
-	r.measureCoverage(t.Context())
-	fail = errors.New("the corpus could not be scanned")
-	r.measureCoverage(t.Context())
-	if r.semanticCoverage() != nil {
-		t.Fatal("a failed scan left a coverage in the report")
-	}
-	for _, s := range rec.Read() {
-		if s.Name == metrics.TrackerVectorCoverage {
-			t.Errorf("the coverage gauge still reads %v after a scan that failed",
-				s.Value)
-		}
-	}
-}
-
 // AN UNREADABLE LOG IS NOT AN IDLE ONE: a zero taken from a failed probe would
 // be a measured "nothing written" on a broker that could not be asked.
 func TestAnUnreadableLogIsAnErrorNotAZero(t *testing.T) {
@@ -269,10 +243,10 @@ func (f *fakeRateLog) Stats(context.Context) (jetstream.LogStats, error) {
 	return f.stats, f.statsErr
 }
 
-// A COMPACTED LOG HAS NO RATE IN THIS SENSE, and is not asked for one: a
-// model change re-embedding the corpus replaces what it holds rather than
-// adding to it, so holding its ceiling to min_age of that would page for a log
-// that is not growing ([measureRate]).
+// A COMPACTED LOG HAS NO RATE IN THIS SENSE, and is not asked for one: a node
+// publishing its usage days again after an adoption replaces what the log holds
+// rather than adding to it, so holding its ceiling to min_age of that would
+// page for a log that is not growing ([measureRate]).
 func TestACompactedLogIsNeverMeasured(t *testing.T) {
 	t.Parallel()
 	stats, p := hourlyLog(100, 0)
@@ -308,16 +282,16 @@ func TestATickThatCannotReadALogKeepsItsLastMeasurement(t *testing.T) {
 
 	stats, p := hourlyLog(100, 0)
 	iam := &fakeRateLog{stats: stats, probe: p}
-	vectors := &fakeRateLog{stats: stats, probe: p}
+	days := &fakeRateLog{stats: stats, probe: p}
 	logs := []measuredLog{
 		{domain: "iam", log: iam, clock: logClockAt(rateNow), replay: statelog.ReplayStrict},
-		{domain: "vectors", log: vectors, clock: logClockAt(rateNow), replay: statelog.ReplayCompacted},
+		{domain: "usage", log: days, clock: logClockAt(rateNow), replay: statelog.ReplayCompacted},
 	}
 	r.recordRates(t.Context(), logs)
 	if got := r.rateOf("iam"); got == nil || *got != 25*1024 {
 		t.Fatalf("the first tick measured %v", deref(got))
 	}
-	if got := r.rateOf("vectors"); got != nil {
+	if got := r.rateOf("usage"); got != nil {
 		t.Errorf("a compacted log holds a rate of %d", *got)
 	}
 	if got := gaugeValue(t, rec, "iam"); got != 25*1024 {

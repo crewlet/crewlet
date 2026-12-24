@@ -20,7 +20,7 @@ import (
 // EVICTION WINDOW — together with the publisher-side reader,
 // [statelog.Gates], that has to report them.
 //
-// Its own type rather than optional fields on [Candidate] (the vectors gate
+// Its own type rather than optional fields on [Candidate] (the usage days gate
 // nothing): a field a domain may leave nil is one a gating domain can forget
 // with nothing failing.
 type GateCandidate struct {

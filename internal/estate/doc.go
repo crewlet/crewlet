@@ -105,8 +105,7 @@
 // seats' calls go to other data nodes. Every other domain's copy keeps answering,
 // because routing is on an operation's OWN domain. An OPERATION that reads another
 // domain's rows declares it ([op.alsoReads]) and runs only where every copy it
-// reads serves. A search's semantic half, over the vectors, is best effort and
-// never routes ([search.Copies]). This is ADR-0079, which refines ADR-0025's
+// reads serves. This is ADR-0079, which refines ADR-0025's
 // amendment to one domain at a time; the copy a SEAT is served by is every domain
 // that gates seat admission at once ([SeatCopy]).
 //

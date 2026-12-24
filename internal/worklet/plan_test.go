@@ -553,8 +553,6 @@ func taskReads() map[string]indexedRead {
 	const (
 		key      = "sqlite_autoindex_tracker_tasks_1"
 		keys     = "tracker_tasks_key_idx"
-		live     = "tracker_tasks_type_idx"
-		recent   = "tracker_tasks_updated_idx"
 		respread = "tracker_tasks_respread_idx"
 		merging  = "tracker_tasks_merging_idx"
 		moving   = "tracker_tasks_moving_idx"
@@ -565,27 +563,22 @@ func taskReads() map[string]indexedRead {
 	seek := func(index, sql string, args ...any) indexedRead {
 		return indexedRead{plannedRead{sql, args}, index, false}
 	}
-	// A WALK HERE IS A GATE'S EXISTS, which stops at the first row; a
-	// page whose order is the index's, which its LIMIT stops; or the
-	// coverage count, which is every live task by definition.
+	// A WALK HERE IS A GATE'S EXISTS, which stops at the first row, or a
+	// page whose order is the index's, which its LIMIT stops.
 	walk := func(index, sql string, args ...any) indexedRead {
 		return indexedRead{plannedRead{sql, args}, index, true}
 	}
 	// The search package's statements come with their arguments.
 	read := func(sql string, args []any) plannedRead { return plannedRead{sql, args} }
 	reads := map[string]indexedRead{
-		"the embed duty's selection":    {read(search.TaskSelection("m", 8, 1024)), recent, true},
-		"the embed duty's opening read": {read(search.TaskOpeningRead("t-00001")), key, false},
-		"the embed duty's withdrawals":  {read(search.TaskWithdrawals(1024)), key, false},
-		"the embed duty's coverage":     {read(search.TaskCoverageCount("m", 8)), live, true},
-		"the re-spread walk":            seek(respread, respreadRowsStatement, "P01"),
-		"the re-spread hand-off":        seek(respread, respreadPendingStatement, "P01", "P01"),
-		"the abandoned merge gate":      walk(merging, mergePendingStatement),
-		"the abandoned merge walk":      seek(merging, mergingAfterStatement, "", WalkBatch),
-		"the abandoned move gate":       walk(moving, movePendingStatement),
-		"the abandoned move walk":       walk(moving, movingStatement, WalkBatch),
-		"the move stragglers gate":      walk(stranded, strandedPendingStatement),
-		"the move stragglers walk":      seek(stranded, strandedAfterStatement, "", WalkBatch),
+		"the re-spread walk":       seek(respread, respreadRowsStatement, "P01"),
+		"the re-spread hand-off":   seek(respread, respreadPendingStatement, "P01", "P01"),
+		"the abandoned merge gate": walk(merging, mergePendingStatement),
+		"the abandoned merge walk": seek(merging, mergingAfterStatement, "", WalkBatch),
+		"the abandoned move gate":  walk(moving, movePendingStatement),
+		"the abandoned move walk":  walk(moving, movingStatement, WalkBatch),
+		"the move stragglers gate": walk(stranded, strandedPendingStatement),
+		"the move stragglers walk": seek(stranded, strandedAfterStatement, "", WalkBatch),
 		"the apply's duplicate probe": seek(ranks, rankDuplicateStatement,
 			"P01", "P01", "a000001", "t-00002"),
 		"where a pickup's item stands": seek(key, pickupItemStatement, "t-0008"),
@@ -879,8 +872,7 @@ const (
 // taskCensuses is every statement that counts the live work in its scope
 // (the flow's census, its blocked and overdue counts, the workload by person),
 // each a function of every live task in the scope, at the workspace and
-// inside a project or a team; plus the search package's two: the lexical
-// index's count of live tasks and the window report's read of their text.
+// inside a project or a team; plus the search index's count of live tasks.
 //
 // A CENSUS IS HELD TO NO HEAP SCAN, and to nothing else: its walk of the task
 // table is the whole of its scope, and its closing sort is of groups, not
@@ -930,12 +922,9 @@ func taskCensuses() map[string]plannedRead {
 			updated: planNow, waiting: []string{"t-00002"}},
 		&flowChange{id: "c", state: FlowBlocked, recorded: planNow})
 	out["an item's flow as it stood"] = plannedRead{statement, args}
-	// AND THE SEARCH PACKAGE'S: the lexical index's count of the live
-	// tasks, and the window report's read of every live task's text.
+	// AND THE SEARCH INDEX'S count of the live tasks.
 	statement, args = search.TaskCountRead()
 	out["the lexical index's count"] = plannedRead{statement, args}
-	statement, args = search.TaskTextRead()
-	out["the window report's read of every task"] = plannedRead{statement, args}
 	return out
 }
 

@@ -56,9 +56,9 @@ type Prompt interface {
 	// event (the same words on every event) rather than part of what was sent.
 	//
 	// The turn's ask leads with the subject, content on most sources. A chat
-	// backend's is "Slack message" on every message: leading with it gave every
-	// chat turn the same words and pulled every turn's vector towards every
-	// other. Only the source knows which kind it writes.
+	// backend's is "Slack message" on every message: leading with it would open
+	// every chat turn's ask with the same words, which say nothing of what was
+	// asked. Only the source knows which kind it writes.
 	//
 	// The conservative answer is FALSE: a label read as content costs a few
 	// repeated words, content read as a label drops what was sent.

@@ -21,16 +21,6 @@ const (
 
 	// TrackerLogWildcard is the subject space the stream is created with.
 	TrackerLogWildcard = TrackerLogPrefix + ".>"
-
-	// TrackerVectorsStream is the compacted vector domain's stream, and
-	// TrackerVectorsPrefix its subject space. A SECOND DOMAIN on the same
-	// framework rather than a second design: one message per subject, an
-	// age bound, and the same envelope.
-	TrackerVectorsStream = "CREWLET_TRACKER_VECTORS"
-	// TrackerVectorsPrefix prefixes every subject on that stream.
-	TrackerVectorsPrefix = "crewlet.tracker.vectors"
-	// TrackerVectorsWildcard is the subject space it is created with.
-	TrackerVectorsWildcard = TrackerVectorsPrefix + ".>"
 )
 
 // The object kinds are NOT constants here, and that is deliberate.

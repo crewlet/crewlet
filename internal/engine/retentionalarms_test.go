@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -37,9 +36,7 @@ func TestTheHealthAlarmsAreTheRetentionAlarms(t *testing.T) {
 		pooled: map[string]poolCounters{},
 		// A slow search gives the table something to raise: this node runs
 		// no log, and a log's alarms are evaluated per log.
-		index: func(_ context.Context, out *statelog.Reading) {
-			out.SearchP95 = 2 * statelog.InteractiveSearchTarget
-		},
+		metrics: slowSearch(t),
 	})
 	e := &Engine{}
 	if standing, evaluated := e.Alarms(); evaluated {
@@ -72,6 +69,17 @@ func TestTheHealthAlarmsAreTheRetentionAlarms(t *testing.T) {
 	}
 }
 
+// slowSearch is what a node measured whose searches take twice their target.
+func slowSearch(t *testing.T) *metrics.Recorder {
+	t.Helper()
+	recorder, err := metrics.New()
+	if err != nil {
+		t.Fatalf("recorder: %v", err)
+	}
+	recorder.Observe(metrics.TrackerSearchScanDuration, 2*statelog.InteractiveSearchTarget, nil)
+	return recorder
+}
+
 // THE HEARTBEAT CARRIES WHAT THE NODE'S OWN TABLE HAS FIRING, as a peer reads
 // it off the presence lease: the health envelope's alarms, in its order, each
 // dated by its raise — and nothing before an evaluation, so a peer never reads
@@ -90,9 +98,7 @@ func TestTheHeartbeatCarriesTheAlarmsFiringOnTheNode(t *testing.T) {
 		alarms: statelog.NewTracker(nil, func() time.Time { return raised }),
 		pooled: map[string]poolCounters{},
 		// A slow search, as the case above has.
-		index: func(_ context.Context, out *statelog.Reading) {
-			out.SearchP95 = 2 * statelog.InteractiveSearchTarget
-		},
+		metrics: slowSearch(t),
 	})
 	e := &Engine{}
 	heard := func() coord.NodeStatus {
@@ -250,42 +256,6 @@ func TestTheHeartbeatLeavesTheHardwareMeasurementToTheTrimTick(t *testing.T) {
 	if waits, holds := measured(); waits != 1 || !holds {
 		t.Errorf("a trim tick recorded %d pool-wait observation(s) and "+
 			"published the holds gauge: %v; want one and true", waits, holds)
-	}
-}
-
-// A FAILED COVERAGE SCAN IS READ BACK AS UNKNOWN, AND NOT RE-RUN BY A READ.
-//
-// The whole-corpus scan runs on the trim's tick alone and every report reads
-// its figure back: a read re-running a failure would repeat the scan and its
-// WARN on every beat, and keeping the last figure would call an unreadable
-// corpus covered.
-//
-// Mutation: scan inside [retention.semanticCoverage], or keep the last figure
-// on the error path, and this fails.
-func TestAFailedCoverageScanIsUnknownUntilTheNextTick(t *testing.T) {
-	t.Parallel()
-	scans, fail := 0, false
-	r := onDutysClock(&retention{coverage: func(context.Context) (float64, bool, error) {
-		scans++
-		if fail {
-			return 0, false, errors.New("the corpus is unreadable")
-		}
-		return 0.5, true, nil
-	}})
-	r.measureCoverage(t.Context())
-	if got := r.semanticCoverage(); got == nil || *got != 0.5 {
-		t.Fatalf("a measured corpus read back as %v, want 0.5", got)
-	}
-
-	fail = true
-	r.measureCoverage(t.Context())
-	for range 3 {
-		if got := r.semanticCoverage(); got != nil {
-			t.Fatalf("a failed scan read back as coverage %v rather than unknown", *got)
-		}
-	}
-	if scans != 2 {
-		t.Errorf("two ticks and three reads ran %d scans, want one per tick", scans)
 	}
 }
 

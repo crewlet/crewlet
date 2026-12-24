@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -64,8 +63,8 @@ type registration struct {
 		runner *statelog.Runner) (writeSeams, error)
 
 	// Generation is the record a reanchor opens a new generation with, or the
-	// domain's own declaration that it keeps none ([search.GenerationRecord],
-	// [usage.GenerationRecord]). Never nil ([statelog.GenerationEncoder]): a
+	// domain's own declaration that it keeps none
+	// ([usage.GenerationRecord]). Never nil ([statelog.GenerationEncoder]): a
 	// log nobody could re-anchor is found by an operator mid-incident.
 	Generation statelog.GenerationEncoder
 
@@ -141,7 +140,7 @@ type registration struct {
 
 // writeSeams is what one domain's write authority is built from: the three
 // seams [statelog.Deps] takes, and the eviction reader readiness asks.
-// Evicted may be nil for a domain with no tombstones (the vectors). Unlike the
+// Evicted may be nil for a domain with no tombstones (usage). Unlike the
 // barrier it needs no explicit flag: readiness asks the fence it was built
 // from, and a domain with no fence has no answer either way.
 type writeSeams struct {
@@ -239,39 +238,6 @@ func register() []registration {
 				return domainCeiling{Bytes: bytes,
 					Field: "stream.tracker_log_max_bytes", Explicit: !derived,
 					Floor: config.TrackerLogMaxBytesFloor}
-			},
-		},
-		{
-			Domain: search.Domain{},
-			NewApplier: func(*stateLog) (statelog.Applier, error) {
-				return search.NewApplier(), nil
-			},
-			NewSeams: func(s *stateLog, spec statelog.StreamSpec, _ *jetstream.DomainLog,
-				_ *statelog.Runner) (writeSeams, error) {
-
-				rows, err := search.NewRows(s.estate().Reader(), spec)
-				if err != nil {
-					return writeSeams{}, err
-				}
-				// No eviction reader: the vectors are derived and compacted,
-				// so there is no tombstone table, and a re-embed replaces
-				// anything an evicted node served.
-				return writeSeams{Rows: rows, Fence: search.NewFence(),
-					Gates: search.NewGates()}, nil
-			},
-			// The vectors are derived from other domains' sources and
-			// compacted per source: a read claims no position for a barrier
-			// to prove.
-			NoBarrier: true,
-			// The domain's encoder declares no record: every node re-anchors
-			// its own copy of a compacted log.
-			Generation: search.GenerationRecord{},
-			// No ops table ([search.Domain.OpsTable]), so no OpsRetention.
-			Ceiling: func(stream config.Stream, free int64) domainCeiling {
-				bytes, derived := stream.VectorsMaxBytes(free)
-				return domainCeiling{Bytes: bytes,
-					Field: "stream.tracker_vectors_max_bytes", Explicit: !derived,
-					Floor: config.TrackerVectorsMaxBytesFloor}
 			},
 		},
 		{
@@ -432,16 +398,17 @@ func register() []registration {
 				if err != nil {
 					return writeSeams{}, err
 				}
-				// No eviction reader, for the vectors' reason and because an
-				// evicted node's usage is still what its seats did: a fence
-				// would erase it from every peer.
+				// No eviction reader: the log is compacted and keeps no
+				// tombstone table, and an evicted node's usage is still what
+				// its seats did: a fence would erase it from every peer.
 				return writeSeams{Rows: rows, Fence: usage.NewFence(),
 					Gates: usage.NewGates()}, nil
 			},
 			// One writer per object and a reader that sums across nodes: a
 			// read claims no position for a barrier to prove.
 			NoBarrier: true,
-			// No record, for the vectors' reason.
+			// The domain's encoder declares no record: every node re-anchors
+			// its own copy of a compacted log.
 			Generation: usage.GenerationRecord{},
 			// No ops table ([usage.Domain.OpsTable]), so no OpsRetention.
 			//
@@ -583,7 +550,7 @@ func checkRegister(entries []registration) error {
 			return fmt.Errorf("engine: the state-log register's entry for %q declares "+
 				"no generation record, so a recreated log of it could never be "+
 				"re-anchored — a domain that keeps none says so through its own "+
-				"encoder, as the vectors do", name)
+				"encoder, as the usage log does", name)
 		}
 		if err := checkIdentityEntry(entry); err != nil {
 			return err
@@ -677,8 +644,8 @@ func checkIdentityEntry(entry registration) error {
 			return fmt.Errorf("engine: the state-log register's entry for %q keeps "+
 				"a generation record, and the domain claims no identity — a "+
 				"reanchor of it would write an audit row nobody reads; a domain "+
-				"that keeps none says so through its own encoder, as the vectors do",
-				name)
+				"that keeps none says so through its own encoder, as the usage "+
+				"log does", name)
 		}
 		return nil
 	}

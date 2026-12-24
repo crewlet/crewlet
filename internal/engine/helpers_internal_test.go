@@ -4,12 +4,28 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
+
+// companyWith is the company of doc, as an engine would run it.
+func companyWith(t *testing.T, doc string) *Company {
+	t.Helper()
+	c, err := NewCompany(parseCompany(t, doc))
+	if err != nil {
+		t.Fatalf("NewCompany: %v", err)
+	}
+	return c
+}
+
+// seededProjects numbers the projects these tests file, so every call names a
+// new one: a key read off a microsecond clock (macOS) repeats, and the second
+// create is refused.
+var seededProjects atomic.Int64
 
 // A HELPER'S RUN HAS NO WEB TOOL, WHATEVER ITS ENTRY SAYS. Ask Crewlet is
 // assigned the ordinary entry the seats run with their web tools on, and the

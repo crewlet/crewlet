@@ -17,9 +17,9 @@ import (
 // EXPLAIN QUERY PLAN (no statistics, over [pagePlanStore]) runs on every
 // statement that reads a covered table ([storetest.StatementLiterals], matched
 // whole): a READ seeks or walks its index with no sort ([pageReads]), a CENSUS
-// may not scan the heap ([pageCensuses]), a PASS may not sort ([pagePasses]),
-// none answers a per-row aggregate from its whole child table
-// ([storetest.Decorrelated]), and every declared index is in some plan.
+// may not scan the heap ([pageCensuses]), none answers a per-row aggregate from
+// its whole child table ([storetest.Decorrelated]), and every declared index is
+// in some plan.
 // Mutation: drop `pages_comments_page_idx`, or read a page table unregistered.
 func TestEveryIndexServesARegisteredQuery(t *testing.T) {
 	t.Parallel()
@@ -75,15 +75,6 @@ func TestEveryIndexServesARegisteredQuery(t *testing.T) {
 			refuse(t, plan(t, census.sql, census.args))
 		})
 	}
-	for name, pass := range pagePasses() {
-		planned = append(planned, pass.sql)
-		t.Run(name, func(t *testing.T) {
-			if steps := plan(t, pass.sql, pass.args); storetest.Sorts(steps) {
-				t.Errorf("this pass sorts the corpus it reads:\n%s",
-					strings.Join(steps, "\n"))
-			}
-		})
-	}
 
 	// EVERY READER IN THE SOURCE IS ONE OF THEM.
 	for _, literal := range storetest.StatementLiterals(t, "internal/doclet", covered...) {
@@ -91,8 +82,8 @@ func TestEveryIndexServesARegisteredQuery(t *testing.T) {
 			return strings.Contains(statement, literal.Text)
 		}) {
 			t.Errorf("%s reads a page table in a statement this test does not "+
-				"plan — register it with the reads, the censuses or the "+
-				"passes:\n%s", literal.File, literal.Text)
+				"plan — register it with the reads or the censuses:\n%s",
+				literal.File, literal.Text)
 		}
 	}
 
@@ -194,25 +185,15 @@ func pageReads(t *testing.T) map[string]pageIndexed {
 		"a write's guards":           seek(heads, pageGuardsStatement, "p-0001", "p-0001"),
 		"a title's guard":            seek(titles, titleGuardStatement, "ENG", "t"),
 
-		// SEARCH'S, which reads the pages for the lexical index and the
-		// embedding duty: a batch of the live pages past a cursor, one batch
-		// by its keys, and one page's opening.
-		"the lexical walk":          at(heads, of(search.PageVersionsRead("p-0010", 500))),
-		"the lexical fetch":         at(heads, of(search.PageFetchRead(ids))),
-		"the lexical liveness":      at(heads, of(search.PageLiveRead(ids))),
-		"a search's linked pages":   at(heads, of(search.LinkedPagesRead(ids))),
-		"a selected page's opening": at(heads, of(search.PageOpeningRead("p-0001"))),
-		"the withdrawn vectors":     at(heads, of(search.PageWithdrawals(100))),
+		// SEARCH'S, which reads the pages for its index: a batch of the live
+		// pages past a cursor, and one batch by its keys.
+		"the lexical walk":        at(heads, of(search.PageVersionsRead("p-0010", 500))),
+		"the lexical fetch":       at(heads, of(search.PageFetchRead(ids))),
+		"the lexical liveness":    at(heads, of(search.PageLiveRead(ids))),
+		"a search's linked pages": at(heads, of(search.LinkedPagesRead(ids))),
 	}
-	// THE EMBEDDING DUTY'S SELECTION walks the live pages oldest change first
-	// through the index on exactly its population (replicated 0065), so its
-	// LIMIT stops it at a batch of stale pages rather than after a sort of
-	// every page in the company.
 	out["which of a schedule's turns moved a page"] = seek("pages_history_turn_idx",
 		turnsMovedStatement, `["t-1","t-2"]`, `["comment","watchers"]`)
-	statement, args := search.PageSelection("m", 8, 100)
-	out["the embedding duty's selection"] = pageIndexed{pagePlanned{statement, args},
-		"pages_heads_live_updated_idx", true}
 	// A PURGE'S CLEAR OF EVERY CHILD TABLE, and a save's of its labels, each
 	// by the page: the table is chosen at run time, so these are registered
 	// from the list the applier walks.
@@ -262,16 +243,5 @@ func pageCensuses() map[string]pagePlanned {
 		statement, args := pageActivityStatement(compilePageActivity(q), MaxPageChanges+1)
 		out["the change feed, "+name] = pagePlanned{statement, args}
 	}
-	return out
-}
-
-// pagePasses is every statement that reads the whole live corpus by
-// definition: the window report's text, and the embedding duty's coverage.
-func pagePasses() map[string]pagePlanned {
-	out := map[string]pagePlanned{}
-	statement, args := search.PageTextRead()
-	out["the window report's text"] = pagePlanned{statement, args}
-	statement, args = search.PageCoverageCount("m", 8)
-	out["the embedding duty's coverage"] = pagePlanned{statement, args}
 	return out
 }

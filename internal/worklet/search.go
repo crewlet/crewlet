@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -43,9 +42,8 @@ type Ranked struct {
 	// what it is, as the Board draws it.
 	Priority Priority `json:"priority"`
 	// Rank is this hit's 1-based place in the answer: a place, not a
-	// score, because [search.Answer] carries fused KEYS, best first, the
-	// scoring (per method, RRF across methods) finished before a
-	// coordinator sees them, so a `score` here could only serialise zero.
+	// score, because a BM25 weight means something only beside its own
+	// ranking's others.
 	Rank int `json:"rank"`
 
 	// Snippet is the index's own excerpt, which is what makes a ranked
@@ -55,10 +53,6 @@ type Ranked struct {
 
 // RankedDoc is one candidate as the INDEX knows it, before this package says
 // what it is a hit ON.
-//
-// NO SCORE, for [Ranked.Rank]'s reason: the scores travel in the candidates
-// beside it ([search.Candidates]), and what a hit carries out of a fusion is
-// its place.
 type RankedDoc struct {
 	ID      string
 	Snippet string
@@ -72,38 +66,29 @@ type SearchQuery struct {
 	// Limit caps the answer. Zero takes [SearchLimit]; past
 	// [MaxSearchLimit] is served the ceiling.
 	Limit int
-
-	// Mode is how to rank, in the knowledge search's own vocabulary —
-	// one set of three modes for both of the engine's ranked searches.
-	// The zero value is hybrid.
-	Mode knowledge.Mode
 }
 
-// SearchAnswer is a ranked item search's hits and what the search did — the
-// mode it served, what it covered and why it served less than was asked
-// ([knowledge.Outcome]).
+// SearchAnswer is a ranked item search's hits and what the search covered.
 type SearchAnswer struct {
-	Hits []Ranked `json:"hits"`
-	knowledge.Outcome
+	Hits     []Ranked           `json:"hits"`
+	Coverage knowledge.Coverage `json:"coverage"`
 }
 
-// RankedCandidates is the index's answer over one corpus: each method's top
-// candidates with their scores, the item behind every key, and what the
-// ranking did.
+// RankedCandidates is the index's answer to one query: the work items it
+// ranks, best first and uncut by the query's limit, and what the ranking
+// covered.
 type RankedCandidates struct {
-	Candidates search.Candidates
-	Docs       map[string]RankedDoc
-	knowledge.Outcome
+	Docs     []RankedDoc
+	Coverage knowledge.Coverage
 }
 
 // Ranker is the index seam, declared here because this is the caller. The
 // index is this node's own and the rows are the fleet's, so the two halves of
 // a search are two reads rather than a join.
 type Ranker interface {
-	// Candidates is each method the query's mode runs, its top candidates
-	// for the text with their scores, by the index's own document key —
-	// the work item behind each key with the index's excerpt of it — and
-	// what the ranking did.
+	// Candidates is the work items the index ranks for the text, best
+	// first, each with the index's excerpt of it, and what the ranking
+	// covered.
 	Candidates(ctx context.Context, q SearchQuery) (RankedCandidates, error)
 
 	// Building reports an index that has not caught up with this node's
@@ -138,17 +123,13 @@ func NewSearcher(db store.ReplicatedReader, rank Ranker) *Searcher {
 var ErrIndexBuilding = fmt.Errorf("worklet: the search index is still building")
 
 // Search ranks the company's work items against plain text, up to q's limit
-// items, best first. The fused order is walked past an item removed since it
+// items, best first. The ranking is walked past an item removed since it
 // was indexed rather than cut first and filtered after (the index lags this
 // node's rows by design), so a removed leader costs that item, never a place;
 // and the place is counted over what survives, so the numbering has no gap.
 func (s *Searcher) Search(ctx context.Context, q SearchQuery) (SearchAnswer, error) {
-	switch {
-	case s == nil || s.rank == nil || s.db.IsZero():
+	if s == nil || s.rank == nil || s.db.IsZero() {
 		return SearchAnswer{}, fmt.Errorf("worklet: this node has no search index")
-	case !q.Mode.Valid():
-		return SearchAnswer{}, fmt.Errorf("worklet: unknown search mode %q; "+
-			"the modes are hybrid, keyword and semantic", q.Mode)
 	}
 	limit := q.Limit
 	switch {
@@ -165,7 +146,7 @@ func (s *Searcher) Search(ctx context.Context, q SearchQuery) (SearchAnswer, err
 	if err != nil {
 		return SearchAnswer{}, err
 	}
-	answer := SearchAnswer{Hits: make([]Ranked, 0, limit), Outcome: ranked.Outcome}
+	answer := SearchAnswer{Hits: make([]Ranked, 0, limit), Coverage: ranked.Coverage}
 	// AN EXACT KEY IS ITS TASK, AND IT LEADS: the index ranks words, and
 	// "ENG-2" splits into "eng" and "2", ranking every body that mentions it
 	// above the task itself, if it ranks the task at all. So the task the key
@@ -184,13 +165,9 @@ func (s *Searcher) Search(ctx context.Context, q SearchQuery) (SearchAnswer, err
 		if len(answer.Hits) > 0 {
 			return answer, nil
 		}
-		// THE GATE IS ASKED ONLY ON AN EMPTY ANSWER, the only one it changes
-		// (asking every time costs an indexed count per call), AND ONLY WHEN
-		// THE WORDS WERE RANKED: the gate is the LEXICAL index's state. A
-		// semantic search never read it, and one that ran nothing already
-		// carries the degradation that explains its empty answer, which "still
-		// building" would hide.
-		if lexicalRan(ranked.ServedMode) && s.rank.Building(ctx) {
+		// THE GATE IS ASKED ONLY ON AN EMPTY ANSWER, the only one it changes:
+		// asking every time costs an indexed count per call.
+		if s.rank.Building(ctx) {
 			return SearchAnswer{}, ErrIndexBuilding
 		}
 		return answer, nil
@@ -199,11 +176,7 @@ func (s *Searcher) Search(ctx context.Context, q SearchQuery) (SearchAnswer, err
 	if err != nil {
 		return SearchAnswer{}, err
 	}
-	for _, key := range ranked.Candidates.Fused() {
-		doc, named := ranked.Docs[key]
-		if !named {
-			continue
-		}
+	for _, doc := range ranked.Docs {
 		row, held := rows[doc.ID]
 		if listed[doc.ID] {
 			continue
@@ -221,13 +194,6 @@ func (s *Searcher) Search(ctx context.Context, q SearchQuery) (SearchAnswer, err
 		}
 	}
 	return answer, nil
-}
-
-// lexicalRan reports whether an answer served in this mode read the lexical
-// index. The EMPTY mode is a search that ranked nothing, so it read nothing —
-// which [knowledge.Mode.Resolved] alone would call hybrid.
-func lexicalRan(served knowledge.Mode) bool {
-	return served != "" && served.Lexical()
 }
 
 // rankedItemsStatement is [Searcher.itemsByID]'s read of n ranked hits, named
@@ -301,9 +267,9 @@ func (s *Searcher) keyed(ctx context.Context, text string) ([]Ranked, error) {
 // itemsByID reads what a ranked hit has to carry, for one batch of candidates.
 //
 // ONE QUERY over the whole batch rather than a read per hit: the candidates
-// are bounded by twice [search.FuseN], and a read per hit would answer each
-// from a different instant.
-func (s *Searcher) itemsByID(ctx context.Context, docs map[string]RankedDoc) (map[string]Ranked, error) {
+// are bounded (search.SliceDepth), and a read per hit would answer each from a
+// different instant.
+func (s *Searcher) itemsByID(ctx context.Context, docs []RankedDoc) (map[string]Ranked, error) {
 	ids := make([]any, 0, len(docs))
 	for _, doc := range docs {
 		ids = append(ids, doc.ID)

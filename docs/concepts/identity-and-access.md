@@ -2269,9 +2269,9 @@ Three facts are deliberately not events:
 
 ---
 
-## Where identity is kept: the fourth state-log domain
+## Where identity is kept: a state log of its own
 
-Identity is **stored** in a replicated state machine of its own: the state log's fourth domain, beside Worklet, the vectors and Doclet. Every change is one record on one ordered stream (`CREWLET_IAM_LOG`), applied by a deterministic applier into identical SQL tables on every data node, with the checkpoint committed in the same transaction as the rows.
+Identity is **stored** in a replicated state machine of its own, beside Worklet's and Doclet's. Every change is one record on one ordered stream (`CREWLET_IAM_LOG`), applied by a deterministic applier into identical SQL tables on every data node, with the checkpoint committed in the same transaction as the rows.
 
 ### Uniqueness is arbitrated, not indexed
 

@@ -15,9 +15,7 @@ import (
 )
 
 // THE USAGE DOMAIN IS CERTIFIED BY THE FRAMEWORK'S OWN SUITE, as every domain
-// is — and it is the second compacted one, so every case the vector domain
-// found written for the strict domains' shape is already fixed, and anything
-// left is this domain's own.
+// is: the one compacted log, so the suite's compacted half is proved here.
 func TestTheUsageDomainIsACertifiedDomain(t *testing.T) {
 	t.Parallel()
 	statelogtest.Run(t, func(t *testing.T) statelogtest.Candidate {

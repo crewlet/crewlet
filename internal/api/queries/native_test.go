@@ -30,27 +30,26 @@ import (
 // almost entirely about turning a query string into a Filter, and a test that
 // only checked the rows would pass with every filter dropped.
 type stubWork struct {
-	flowHours     []worklet.FlowHours
-	pickups       []time.Duration
-	patterns      worklet.WorkPatterns
-	places        map[string]worklet.TurnPlace
-	placesAsked   []string
-	turns         worklet.TaskTurns
-	turnsRef      string
-	turnsCursor   string
-	turnsLimit    int
-	inbox         worklet.InboxAnswer
-	inboxQuery    worklet.InboxQuery
-	routing       worklet.RoutingAnswer
-	routingQuery  worklet.RoutingQuery
-	ranked        []worklet.Ranked
-	searchText    string
-	searchLimit   int
-	searchMode    knowledge.Mode
-	searchOutcome knowledge.Outcome
-	query         worklet.Query
-	answer        worklet.Answer
-	detail        worklet.TaskDetail
+	flowHours    []worklet.FlowHours
+	pickups      []time.Duration
+	patterns     worklet.WorkPatterns
+	places       map[string]worklet.TurnPlace
+	placesAsked  []string
+	turns        worklet.TaskTurns
+	turnsRef     string
+	turnsCursor  string
+	turnsLimit   int
+	inbox        worklet.InboxAnswer
+	inboxQuery   worklet.InboxQuery
+	routing      worklet.RoutingAnswer
+	routingQuery worklet.RoutingQuery
+	ranked       []worklet.Ranked
+	searchText   string
+	searchLimit  int
+	searched     knowledge.Coverage
+	query        worklet.Query
+	answer       worklet.Answer
+	detail       worklet.TaskDetail
 	// The work that names atlas entries, and how often it was read.
 	marks       worklet.EntryMarks
 	entryWork   worklet.EntryWork
@@ -279,8 +278,8 @@ func (s *stubWork) Routing(_ context.Context, q worklet.RoutingQuery, _ time.Tim
 // only; the surface takes the two independently, and a case that wants a node
 // with a board and no index leaves `WorkSearch` nil.
 func (s *stubWork) Search(_ context.Context, q worklet.SearchQuery) (worklet.SearchAnswer, error) {
-	s.searchText, s.searchLimit, s.searchMode = q.Text, q.Limit, q.Mode
-	return worklet.SearchAnswer{Hits: s.ranked, Outcome: s.searchOutcome}, s.err
+	s.searchText, s.searchLimit = q.Text, q.Limit
+	return worklet.SearchAnswer{Hits: s.ranked, Coverage: s.searched}, s.err
 }
 
 func (s *stubWork) TurnsOf(_ context.Context, ref, cursor string, limit int,

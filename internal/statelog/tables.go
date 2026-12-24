@@ -329,19 +329,18 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
 			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
-			 updated_at, followed_from, applied_fields)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]')
+			 updated_at, applied_fields)
+		VALUES (?, ?, ?, ?, ?, ?, ?, '[]')
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
 			stream_created_at = excluded.stream_created_at,
 			stored_at         = excluded.stored_at,
 			newest_stored_at  = MAX(statelog_cursor.newest_stored_at, excluded.newest_stored_at),
-			updated_at        = excluded.updated_at,
-			followed_from     = excluded.followed_from`,
+			updated_at        = excluded.updated_at`,
 		t.stream, int64(p.Generation), int64(p.Seq),
 		store.EncodeTime(cp.KeyedTo), encodeInstant(cp.StoredAt), encodeInstant(later(cp.StoredAt, cp.NewestAt)),
-		store.EncodeTime(now), int64(p.Seq+1))
+		store.EncodeTime(now))
 	if err != nil {
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}

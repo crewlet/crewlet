@@ -328,9 +328,8 @@ func (f *fakeNode) Answer(_ context.Context, q knowledge.Query) (knowledge.Resul
 	f.queries = append(f.queries, q)
 	f.mu.Unlock()
 	return knowledge.Result{
-		Hits: []knowledge.Hit{{Title: "found on " + f.name, Provenance: hitLabel}},
-		Outcome: knowledge.Outcome{ServedMode: knowledge.ModeKeyword,
-			Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}, Complete: true}},
+		Hits:     []knowledge.Hit{{Title: "found on " + f.name, Provenance: hitLabel}},
+		Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}, Complete: true},
 	}, nil
 }
 
@@ -2404,17 +2403,16 @@ func TestTheLastResortAsksALaggingCopyBeforeANodeBehindTheConfiguration(t *testi
 }
 
 // A SEARCH THAT REACHED NOTHING STILL SAYS SO: no hits, as the seam requires,
-// but NO MODE SERVED and nothing covered, so the seat is told the knowledge
-// base could not be searched, not "nothing is written down" (it would write a
-// duplicate).
+// but nothing covered, so the seat is told the knowledge base could not be
+// searched, not "nothing is written down" (it would write a duplicate).
 func TestASearchThatReachedNothingSaysItDidNotRun(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a")
 	f.nodes["data-a"].set(func(n *fakeNode) { n.silent = true })
 	got := f.client.Knowledge().Search(t.Context(), knowledge.Query{Text: "deploys", Limit: 5})
-	if len(got.Hits) != 0 || got.ServedMode != "" || got.Coverage.Complete ||
+	if len(got.Hits) != 0 || got.Coverage.Searched() ||
 		got.Coverage.BucketsMissing != search.SearchShards || got.Coverage.Nodes == nil {
-		t.Fatalf("a search nothing answered = %+v, want no mode served and every "+
+		t.Fatalf("a search nothing answered = %+v, want nothing searched and every "+
 			"bucket missing", got)
 	}
 	// And the item search is an error, never an empty list.
@@ -2433,7 +2431,7 @@ func TestASearchWithEveryCopyLaggingRunsOnce(t *testing.T) {
 		n.set(func(n *fakeNode) { n.notReady = true })
 	}
 	got := f.client.Knowledge().Search(t.Context(), knowledge.Query{Text: "deploys", Limit: 5})
-	if len(got.Hits) != 1 || got.ServedMode == "" || !got.Coverage.Complete {
+	if len(got.Hits) != 1 || !got.Coverage.Complete {
 		t.Fatalf("search with every copy lagging = %+v, want one copy's answer", got)
 	}
 	var ran []string
@@ -2458,7 +2456,7 @@ func TestALaggingCopyThatRefusesTheLastResortIsNotAskedAgain(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	got := f.client.Knowledge().Search(ctx, knowledge.Query{Text: "deploys", Limit: 5})
-	if ctx.Err() != nil || got.ServedMode != "" || got.Coverage.Complete {
+	if ctx.Err() != nil || got.Coverage.Searched() {
 		t.Fatalf("search = %+v (deadline %v), want it answered as not run before the "+
 			"caller's deadline", got, ctx.Err())
 	}
@@ -3235,7 +3233,7 @@ func TestAdmissionAsksTheCopyThatWillServeTheSeat(t *testing.T) {
 
 	// A wrong copy of a domain no seat depends on is not the seat's copy:
 	// admission stays here (ADR-0079).
-	local.set(func(n *fakeNode) { n.outOfServiceOn = map[string]bool{"vectors": true} })
+	local.set(func(n *fakeNode) { n.outOfServiceOn = map[string]bool{"code": true} })
 	if served, err = r.Serves(t.Context()); err != nil || served.Tracker {
 		t.Fatalf("a node whose own seat copy admits no seat was admitted on a peer's "+
 			"word over a fault in a domain no seat depends on (%+v, %v)", served, err)

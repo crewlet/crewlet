@@ -439,60 +439,14 @@ func TestANestedUnitWithNoIDIsWarnedAboutWhereItWasWritten(t *testing.T) {
 	}
 }
 
-// VECTORS NEED A CORPUS, AND WORKLET IS ONE.
-//
-// The rule this narrows refused vectors whenever `knowledge.backend` was
-// `none` — which was right when the knowledge base was the only thing there
-// was to embed, and wrong once the engine held the work items too. A company
-// that keeps its documents somewhere the engine cannot search and its work
-// here is entitled to semantic recall over the work.
-func TestVectorsNeedAKnowledgeBaseOrWorklet(t *testing.T) {
-	t.Parallel()
-	on := true
-	for name, tc := range map[string]struct {
-		knowledge config.KnowledgeBackend
-		tracker   config.TrackerBackend
-		accept    bool
-	}{
-		"a knowledge base and Worklet": {config.KnowledgeDoclet, config.TrackerWorklet, true},
-		"no knowledge base, Worklet":   {config.KnowledgeNone, config.TrackerWorklet, true},
-		"a knowledge base, no tracker": {config.KnowledgeDoclet, config.TrackerNone, true},
-		"neither":                      {config.KnowledgeNone, config.TrackerNone, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := config.DefaultCompany()
-			c.Name = "Acme"
-			c.Knowledge.Backend = tc.knowledge
-			c.Tracker.Backend = tc.tracker
-			c.Knowledge.Vectors = &on
-			c.Providers.Embeddings = &config.EmbeddingProvider{
-				Type: config.EmbeddingOpenAI, Model: "text-embedding-3-large",
-			}
-			err := c.Validate()
-			refused := err != nil && strings.Contains(err.Error(), "knowledge.vectors")
-			if tc.accept && refused {
-				t.Fatalf("refused: %v", err)
-			}
-			if !tc.accept {
-				if !refused {
-					t.Fatal("vectors with no corpus at all were accepted")
-				}
-				if !strings.Contains(err.Error(), "Worklet") {
-					t.Errorf("refusal = %q, want it to name the other corpus", err)
-				}
-			}
-		})
-	}
-}
-
 // AN OPERATOR FLOOR NAMES EVERY CEILING THAT WILL REFUSE, not the mutation
 // log's alone.
 //
 // Until a backup is acknowledged nothing trims any ordered log, so each grows
 // until its own ceiling refuses an append; which fills first depends on the
 // volume and company, so naming one field can send the operator to the wrong one.
-// THE ACKNOWLEDGEMENT IS PER LOG: the two compacted logs never refuse a write
-// but raise `backup_age` without one. THE CEILINGS ARE READ OFF [config.Stream]:
+// THE ACKNOWLEDGEMENT IS PER LOG: the compacted log never refuses a write but
+// raises `backup_age` without one. THE CEILINGS ARE READ OFF [config.Stream]:
 // a log left out of the advisory fails this case.
 //
 // Mutation: drop any one field from the advisory, or put "first
@@ -521,11 +475,11 @@ func TestAnOperatorFloorNamesEveryCeilingThatWillRefuse(t *testing.T) {
 			ceilings = append(ceilings, "`stream."+name+"`")
 		}
 	}
-	// A FLOOR: eleven logs' ceilings today, the Dashboard Assistant's,
+	// A FLOOR: thirteen logs' ceilings today, the Dashboard Assistant's,
 	// chat's, the executor log's and the code log's among them, and a
 	// reflection that matched nothing would let any message pass.
-	if len(ceilings) < 11 {
-		t.Fatalf("config.Stream declares %v, fewer than the eleven state logs' "+
+	if len(ceilings) < 13 {
+		t.Fatalf("config.Stream declares %v, fewer than the thirteen state logs' "+
 			"ceilings, so this compares nothing", ceilings)
 	}
 	for _, want := range append(ceilings, "`backup_age`") {

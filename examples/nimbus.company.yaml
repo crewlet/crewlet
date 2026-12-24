@@ -5,8 +5,7 @@
 # is the engine's own: Chatlet for chat, Worklet for work items, Doclet for
 # pages and Gitlet for the code, each held in the fleet's own store with
 # nothing to sign up for, provision or point a webhook at.  The one thing it
-# needs from outside is a model — Claude Code on the plan you already pay
-# for — and, for similarity recall, an OpenAI key for embeddings.
+# needs from outside is a model: Claude Code on the plan you already pay for.
 # examples/nimbus.config.yaml's header has the commands that run it.
 #
 # Every vendor surface is additive and documented on its own page — chat on
@@ -249,13 +248,6 @@ providers:
   #     name: Claude Sonnet
   #     strategy: balanced            # balanced (default) | sequential
   #     members: [default, second-plan]
-  embeddings:
-    type: openai
-    # The model decides the width — 3072 here — so `dimensions` is left
-    # unset. It is an override for deliberately shortening a vector, not a
-    # field every config has to carry.
-    model: text-embedding-3-large
-    api_key: "${OPENAI_API_KEY}"
   # Code sandbox — where every agent seat's executor runs.  A seat's
   # executor is its harness's own run (Claude Code, the default entry's
   # harness, with that SAME model and that same plan login), in a box from
@@ -485,7 +477,7 @@ knowledge:
   # is the ordinary case rather than a decision: the pages
   # are the company's own, every seat reads them through the engine, and
   # there is no third-party permission model underneath to mirror.  Set
-  # ``scope: [...]`` to narrow the turn-start search to a curated set of
+  # ``scope: [...]`` to narrow every search to a curated set of
   # containers.  This is independent of each unit's ``space`` identity
   # below, which is for routing + writes, not reads.
   #

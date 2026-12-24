@@ -45,12 +45,11 @@ import (
 // elsewhere, so an id of unknown age is never re-decided across a loss, and
 // the price falls on the caller that invented it.
 //
-// The compacted domains (vectors `vec-<hex>`, usage days `usage-<hex>`) mint
-// outside the grammar, a digest of object and value: with no ledger
-// ([Domain.OpsTable] empty) [Publisher.vouches] answers true, and the
-// compacted apply lands a repeated value once. A domain that GAINS a ledger
-// takes its ids into the grammar in the same change, or every write it makes
-// reads as minted before every loss.
+// A compacted domain (usage days, `usage-<hex>`) mints outside the grammar, a
+// digest of object and value: with no ledger ([Domain.OpsTable] empty)
+// [Publisher.vouches] answers true, and the compacted apply lands a repeated
+// value once. A domain that GAINS a ledger takes its ids into the grammar in
+// the same change, or every write it makes reads as minted before every loss.
 
 // Whose clock: the instant is the minting node's, the watermark the sweeping
 // node's (this one, or a donor's that travelled with its ledger), so a retry

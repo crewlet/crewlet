@@ -68,8 +68,7 @@ func TestTheTrackerPathRefusesWhatItDidNotBuild(t *testing.T) {
 		topics.TrackerLogPrefix + ".task.",
 	}
 	// Every other log, read off the one list of them rather than written out
-	// again, under the kind this log's own records carry — the vectors'
-	// changelog among them, whose prefix shares this log's leading tokens.
+	// again, under the kind this log's own records carry.
 	for _, prefix := range everyLogPrefix() {
 		if prefix != topics.TrackerLogPrefix {
 			subjects = append(subjects, topics.LogSubject(prefix, "task", "1"))

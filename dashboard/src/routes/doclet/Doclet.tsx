@@ -19,19 +19,11 @@
  * # What a search here reads, Doclet's truth
  *
  * On Doclet a search reads THIS NODE'S OWN COPY of the pages: the replicated
- * rows every data node applies from the pages log, the lexical index this
- * node keeps over them, and the replicated vectors, the same fan-out a seat's
- * `search_knowledge` runs, divided across the live data nodes by bucket. It is
- * as current as this node's place on that log. On Confluence the search IS
- * live, at query time, against the site.
- *
- * # Three modes, and what was served
- *
- * `mode=hybrid|keyword|semantic`, Hybrid, Keyword and Meaning to a reader. The
- * answer says what it actually ranked by (`served_mode`) and why that differs
- * from what was asked (`degraded`), and a partial fan-out names the part it
- * did not cover (`coverage`). Each is a sentence above the hits, because each
- * is a fact about every one of them.
+ * rows every data node applies from the pages log and the index of their words
+ * this node keeps, the same fan-out a seat's `search_knowledge` runs, divided
+ * across the live data nodes by bucket. It is as current as this node's place
+ * on that log. On Confluence the search IS live, at query time, against the
+ * site. An answer that did not cover all of it says so above the hits.
  */
 
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -52,7 +44,6 @@ import {
   List,
   ListItem,
   Menu,
-  NoticeList,
   SegmentedControl,
   Skeleton,
   Text,
@@ -83,6 +74,7 @@ import { SEARCH_QUERY_MAX } from "~/contract/wire.ts";
 import { useOwnStar } from "~/app/Shell.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { ProseDiff } from "~/components/ProseDiff.tsx";
+import { SearchCoverageNote } from "~/components/SearchCoverageNote.tsx";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { useNow } from "~/lib/clock.ts";
 import { fmtDateCompact, fmtDateTime, openSentence, plural, relTime, tsKey } from "~/lib/format.ts";
@@ -97,13 +89,6 @@ import {
   type ProseComparison,
 } from "~/lib/proseDiff.ts";
 import { useRecents } from "~/lib/recents.ts";
-import {
-  SEARCH_MODES,
-  modeLabel,
-  resolveSearchMode,
-  searchCoverageNote,
-  servedNote,
-} from "~/lib/search.ts";
 import { clockIn } from "~/lib/range.ts";
 import { useStarred } from "~/lib/starred.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
@@ -215,10 +200,10 @@ const SPACE_GRAMMAR: UrlKeyGrammar = {
 };
 
 /**
- * What Ask Crewlet may set on Doclet's search, as the box, the mode picker,
- * the grouping and the space filter write it: a phrase held to the bound the
- * engine refuses a longer one at rather than cut, and a space this company has
- * (past what an enum may list, by a space key's grammar).
+ * What Ask Crewlet may set on Doclet's search, as the box, the grouping and
+ * the space filter write it: a phrase held to the bound the engine refuses a
+ * longer one at rather than cut, and a space this company has (past what an
+ * enum may list, by a space key's grammar).
  */
 export function knowledgeSearchKeys(
   spaces: readonly { key: string; name?: string }[],
@@ -230,7 +215,6 @@ export function knowledgeSearchKeys(
       check: (v) =>
         encoder.encode(v).length <= SEARCH_QUERY_MAX ? null : "That search is too long.",
     },
-    mode: choiceKey("Mode", SEARCH_MODES, "filter"),
     by: choiceKey("Show the results", RESULT_GROUPINGS, "filter", "space"),
     space: choiceKey(
       "Space",
@@ -246,9 +230,9 @@ export function Doclet() {
   const [q] = useParam("q", "");
   const phrase = q.trim();
   // --- assistant page actions (WP12) ---
-  // THE SEARCH THE BOX, THE MODE PICKER, THE GROUPING AND THE SPACE FILTER
-  // WRITE, held to the bound the engine refuses a longer phrase at rather
-  // than cut, and to the spaces this company has.
+  // THE SEARCH THE BOX, THE GROUPING AND THE SPACE FILTER WRITE, held to the
+  // bound the engine refuses a longer phrase at rather than cut, and to the
+  // spaces this company has.
   const { spaces } = useSpaces();
   const nav = useNavigator();
   useAssistantContext({
@@ -277,7 +261,8 @@ export function Doclet() {
 // ---------------------------------------------------------------------------
 
 function DocletLanding() {
-  const probe = useSearchQuery("knowledge", { q: "", mode: "semantic" });
+  // NO PHRASE ASKS WHETHER THIS NODE COULD SEARCH, and through which backend.
+  const probe = useSearchQuery("knowledge", { q: "" });
   const { spaces, loading, error, refusal } = useSpaces();
   if (probe.data?.available === false) return <Unavailable answer={probe.data} />;
   if (probe.data && probe.data.backend !== DOCLET_SEARCH_BACKEND && probe.data.backend !== "") {
@@ -1156,20 +1141,9 @@ export function Unavailable({ answer }: { answer: KnowledgeAnswer }) {
  * groups are ordered by their best hit. "Ranked" draws the one list as it came.
  */
 function KnowledgeResults({ phrase }: { phrase: string }) {
-  const [modeRaw] = useParam("mode", "");
   const [grouping, setGrouping] = useParam("by", "space");
   const [space, setSpace] = useParam("space", "");
-  const probe = useSearchQuery("knowledge", { q: "", mode: "semantic" });
-  const mode = resolveSearchMode(modeRaw || null, probe.data);
-  // AN ADDRESS WITH NO MODE WAITS FOR THE PROBE rather than running hybrid
-  // first: on a company with no embeddings provider that first answer is
-  // "asked for Hybrid, served Keyword", a degradation of a choice nobody made.
-  const settled = modeRaw !== "" || probe.data !== null || probe.error !== null;
-  const search = useSearchQuery(
-    "knowledge",
-    { q: phrase, mode },
-    { enabled: phrase !== "" && settled },
-  );
+  const search = useSearchQuery("knowledge", { q: phrase });
   const { spaces } = useSpaces();
   const names = useMemo(() => new Map(spaces.map((s) => [s.key, s.name || s.key])), [spaces]);
   const data = search.data;
@@ -1194,18 +1168,15 @@ function KnowledgeResults({ phrase }: { phrase: string }) {
   }, [hits, grouping]);
   const order = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
   const [chosen, setChosen] = useState(0);
-  useEffect(() => setChosen(0), [phrase, mode, space, grouping]);
+  useEffect(() => setChosen(0), [phrase, space, grouping]);
   const selected = order[Math.min(chosen, Math.max(0, order.length - 1))]?.hit ?? null;
   const terms = useMemo(() => highlightTerms(phrase), [phrase]);
 
   if (search.tooLong) return <Callout variant="warning">{search.tooLong}</Callout>;
   if (data?.available === false) return <Unavailable answer={data} />;
-  if ((search.loading || !settled) && !data) {
-    return <Skeleton variant="text" rows={6} label="Searching" />;
-  }
-  const served = servedNote(data);
-  const partial = searchCoverageNote(data);
-  const ran = Boolean(data?.served_mode);
+  // NOT ASKED YET IS NOT "NOTHING MATCHED": the search waits for the viewer's
+  // answer (`useSearchQuery`).
+  if (!data && !search.error) return <Skeleton variant="text" rows={6} label="Searching" />;
   const doclet = data?.backend === DOCLET_SEARCH_BACKEND;
 
   // j AND k MOVE THE CHOICE, Enter opens it: a ranked list is read by
@@ -1227,26 +1198,13 @@ function KnowledgeResults({ phrase }: { phrase: string }) {
 
   return (
     <div className="knowledge-results">
-      {/* WHAT WAS SERVED, when it is not what was asked; and WHAT WAS NOT
-          COVERED, when the search is partial. */}
-      {served && <Callout variant="info">{served}</Callout>}
-      {partial && (
-        <Callout variant="warning">
-          {partial.sentence}
-          <NoticeList
-            notices={partial.nodes.map((n) => ({
-              key: n.id,
-              subject: <InlineCode>{n.id}</InlineCode>,
-              title: n.error || "did not answer",
-            }))}
-          />
-        </Callout>
-      )}
+      {/* NOT OF A FAILED SEARCH, whose answer on hand is an earlier one. */}
+      <SearchCoverageNote answer={search.error ? null : data} />
       <QueryState
         error={search.error}
         refusal={search.refusal}
         detail={search.detail}
-        loading={search.loading && !data}
+        loading={false}
       >
         {/* The list and its preview share the keys: j and k move the choice
             through the list, and the preview follows it. */}
@@ -1254,10 +1212,7 @@ function KnowledgeResults({ phrase }: { phrase: string }) {
           <section className="knowledge-results-list" aria-label="Results">
             <div className="knowledge-results-head">
               <b>{plural(hits.length, "result")}</b>
-              <span className="knowledge-results-for">
-                for &ldquo;{phrase}&rdquo;
-                {ran ? `, ranked by ${modeLabel(data?.served_mode ?? "")}` : ""}
-              </span>
+              <span className="knowledge-results-for">for &ldquo;{phrase}&rdquo;</span>
               <span className="spacer" />
               <SegmentedControl
                 semantics="radio"
@@ -1303,8 +1258,10 @@ function KnowledgeResults({ phrase }: { phrase: string }) {
                   space
                     ? "Remove the space filter to see the rest."
                     : doclet
-                      ? "Try another search mode."
-                      : "This is the wiki's own answer, taken just now."
+                      ? "Try other words: a page is found by the words it holds, in any form."
+                      : data?.coverage.complete
+                        ? "This is the wiki's own answer, taken just now."
+                        : "Try again shortly."
                 }
               />
             ) : (

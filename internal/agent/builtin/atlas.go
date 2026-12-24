@@ -261,8 +261,8 @@ func AtlasForSeat(v atlas.View, c *config.Company, seat *org.Role) (atlas.View, 
 
 // seatReach is which entries an agent seat's own access reaches: the servers
 // its SSH access grants, the tool servers it is granted, the accounts it
-// holds one at, its Gitlet repositories (Gitlet lists it no other), the
-// models one of its own chains names, and the embeddings its searches use.
+// holds one at, its Gitlet repositories (Gitlet lists it no other) and the
+// models one of its own chains names.
 func seatReach(c *config.Company, seat *org.Role) func(atlas.Entry) bool {
 	var hosts []string
 	if c != nil {
@@ -292,8 +292,7 @@ func seatReach(c *config.Company, seat *org.Role) func(atlas.Entry) bool {
 					return true
 				}
 			case atlas.KindModel:
-				if key, ok := strings.CutPrefix(m.Key, atlas.ModelLLMPrefix+"/"); ok && chained(key) ||
-					m.Key == atlas.ModelEmbeddings {
+				if key, ok := strings.CutPrefix(m.Key, atlas.ModelLLMPrefix+"/"); ok && chained(key) {
 					return true
 				}
 			}

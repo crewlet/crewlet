@@ -343,7 +343,7 @@ knowledge:
 
 // A COMPANY THAT DECLARES NOTHING RUNS DOCLET, its searcher this node's own
 // index: the default almost every company runs, where a nil Knowledge() would
-// leave every seat no knowledge block and no search tool.
+// leave every seat no search tool.
 func TestTheDefaultKnowledgeBackendIsDoclet(t *testing.T) {
 	t.Parallel()
 	e := newEngine(t, engine.Options{})
@@ -474,8 +474,7 @@ integrations:
 		t.Fatalf("a reconnected knowledge base does not route: %v", e.RoutedSources())
 	}
 	// AND ITS SEARCHER COMES BACK WITH IT. A revived parser beside a dead
-	// searcher would route page activity while every turn went on getting
-	// an empty knowledge block.
+	// searcher would route page activity while no seat could search.
 	if searcher := e.Knowledge(); searcher == nil || searcher.Backend() != "confluence" {
 		t.Error("the knowledge searcher did not come back with the parser")
 	}

@@ -26,7 +26,7 @@ func TestASlicedSearchTravelsAndComesBackRanked(t *testing.T) {
 
 	// The peer answers for its own row and nothing else.
 	stop, err := search.ServeSlices(t.Context(), peer, "n2", cannedScan{
-		lexical: []search.Scored{{Key: "page:remote", Score: 0.7}},
+		hits: []search.Scored{{Key: "page:remote", Score: 0.7}},
 	}, queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("serve slices: %v", err)
@@ -36,20 +36,20 @@ func TestASlicedSearchTravelsAndComesBackRanked(t *testing.T) {
 	fan := &search.FanOut{
 		Self: "n1",
 		Local: fixed{search.Slice{
-			Node:    "n1",
-			Lexical: []search.Scored{{Key: "page:local", Score: 0.9}},
+			Node: "n1",
+			Hits: []search.Scored{{Key: "page:local", Score: 0.9}},
 		}},
 		Peers:  search.Broker{Queue: coordinator},
 		Roster: func(context.Context) ([]string, error) { return []string{"n1", "n2"}, nil },
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
 		Budget: 5 * time.Second,
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Text: "anything", Limit: 10})
+	answer, err := fan.Search(t.Context(), search.FanQuery{Text: "anything"})
 	if err != nil {
 		t.Fatalf("fan-out search: %v", err)
 	}
-	if want := []string{"page:local", "page:remote"}; !slices.Equal(answer.Hits, want) {
-		t.Fatalf("the fleet answered %v, want %v", answer.Hits, want)
+	if want := []string{"page:local", "page:remote"}; !slices.Equal(answer.Keys, want) {
+		t.Fatalf("the fleet answered %v, want %v", answer.Keys, want)
 	}
 	if answer.Partial() {
 		t.Fatalf("both assignments answered and %d buckets are reported missing",
@@ -73,7 +73,7 @@ func TestANodeOutsideTheTableDoesNotVolunteer(t *testing.T) {
 	// otherwise collect a legitimate answerer and never see the volunteer.
 	// A silent node leaves the scatter to time out with nothing.
 	stop, err := search.ServeSlices(t.Context(), startClient(t, broker), "n99",
-		cannedScan{lexical: []search.Scored{{Key: "page:n99", Score: 0.5}}}, queue.NewAnswerBudget(nil))
+		cannedScan{hits: []search.Scored{{Key: "page:n99", Score: 0.5}}}, queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("serve slices: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestANodeOutsideTheTableDoesNotVolunteer(t *testing.T) {
 	deadline, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	answers, err := search.Broker{Queue: coordinator}.Scatter(deadline,
-		search.FanQuery{Text: "anything", Methods: []search.Method{search.MethodLexical}}, table)
+		search.FanQuery{Text: "anything"}, table)
 	if err != nil {
 		t.Fatalf("scatter: %v", err)
 	}
@@ -125,26 +125,25 @@ func TestAPeerThatCannotReadTheRequestIsSimplyAbsent(t *testing.T) {
 	fan := &search.FanOut{
 		Self: "n1",
 		Local: fixed{search.Slice{
-			Node: "n1", Lexical: []search.Scored{{Key: "page:local", Score: 0.9}},
+			Node: "n1", Hits: []search.Scored{{Key: "page:local", Score: 0.9}},
 		}},
 		Peers:  search.Broker{Queue: coordinator},
 		Roster: func(context.Context) ([]string, error) { return []string{"n1", "n2"}, nil },
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
 		Budget: 2 * time.Second,
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Text: "anything", Limit: 10})
+	answer, err := fan.Search(t.Context(), search.FanQuery{Text: "anything"})
 	if err != nil {
 		t.Fatalf("a peer on another protocol version failed the search: %v", err)
 	}
 	if !slices.Equal(answer.Absent, []string{"n2"}) {
 		t.Fatalf("the unreadable peer is reported as %v", answer.Absent)
 	}
-	if !slices.Equal(answer.Hits, []string{"page:local"}) {
-		t.Fatalf("the local half of the answer is %v", answer.Hits)
+	if !slices.Equal(answer.Keys, []string{"page:local"}) {
+		t.Fatalf("the local half of the answer is %v", answer.Keys)
 	}
 }
 
-// cannedScan answers with a fixed slice, so the wire is what is under test.
 // A SLICE HOLDS ITS WEIGHT BEFORE IT SCANS: with the node's answer budget held
 // by others past what a coordinator waits, the slice scans nothing and answers
 // nothing, which the coordinator counts as its range missing.
@@ -169,7 +168,7 @@ func TestASliceHoldsItsWeightBeforeItScans(t *testing.T) {
 	deadline, cancel := context.WithTimeout(t.Context(), 2*search.SliceAnswerWait)
 	defer cancel()
 	got, err := search.Broker{Queue: startClient(t, broker)}.Scatter(deadline,
-		search.FanQuery{Text: "anything", Methods: []search.Method{search.MethodLexical}}, table)
+		search.FanQuery{Text: "anything"}, table)
 	if err != nil {
 		t.Fatalf("scatter: %v", err)
 	}
@@ -187,10 +186,11 @@ func (c *countedScan) Scan(context.Context, search.FanQuery, search.Assignment) 
 	return search.Slice{}, nil
 }
 
-type cannedScan struct{ lexical []search.Scored }
+// cannedScan answers with a fixed slice, so the wire is what is under test.
+type cannedScan struct{ hits []search.Scored }
 
 func (c cannedScan) Scan(context.Context, search.FanQuery, search.Assignment) (search.Slice, error) {
-	return search.Slice{Lexical: c.lexical}, nil
+	return search.Slice{Hits: c.hits}, nil
 }
 
 // startClient mints one node on a shared broker and starts it.

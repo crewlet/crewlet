@@ -144,18 +144,6 @@ type retention struct {
 	// advisor log, for the Advisor's alarm classes (alarmepisodes.go).
 	episodes *alarmEpisodes
 
-	// coverage is the fraction of this node's sources carrying a current
-	// vector, or false when this company has no embeddings configured.
-	// Nil on a node that cannot measure it, which reads as "nothing to
-	// report" rather than as no coverage.
-	coverage func(context.Context) (float64, bool, error)
-
-	// index fills the semantic index's half of a reading: the recall its
-	// last training measured and the floor for the size it measured at.
-	// Nil on an engine that holds no vectors, which reads as nothing to
-	// report.
-	index func(context.Context, *statelog.Reading)
-
 	// objects fills the object store's half of a reading — its health and
 	// what its passes found. Nil on an engine built without one, which
 	// reads as nothing to report.
@@ -226,26 +214,19 @@ type retention struct {
 	// ([clientBarriers]), is not a field: it is the log's, never this node's
 	// or the moment's, so there is nothing to read at an evaluation.
 
-	// mu guards the coverage cache, the refs figure and the log rates below.
-	// The tick and every API request assemble a report, on different
-	// goroutines.
+	// mu guards the refs figure and the log rates below. The tick and every
+	// API request assemble a report, on different goroutines.
 	mu sync.Mutex
 
-	// coverFraction and coverKnown are the last tick's coverage measurement,
-	// TAKEN ON THE TICK AND READ BY THE REPORT: it scans the whole source corpus,
-	// and a report is assembled on every operator request, dashboard poll and
-	// alarm beat. It, each log's daily intake and the store's pool waits are the
-	// ONLY alarm inputs measured at [statelog.TrimInterval]; none summarises
-	// anything faster than a corpus, a day or a tick. Every other input is
-	// re-read on each [statelog.AlarmInterval] beat. See
-	// [retention.measureCoverage] and [retention.heartbeat].
-	coverFraction float64
-	coverKnown    bool
-
 	// refsNear and refsNearKnown are the last tick's code_refs_near_limit
-	// figure, taken on the tick and read by the report for the coverage's
-	// reason: a walk of the repositories and a count over each one's refs
-	// near the bound, which no report may repeat. See [retention.measureRefs].
+	// figure, TAKEN ON THE TICK AND READ BY THE REPORT: a walk of the
+	// repositories and a count over each one's refs near the bound, and a
+	// report is assembled on every operator request, dashboard poll and alarm
+	// beat. It, each log's daily intake and the store's pool waits are the ONLY
+	// alarm inputs measured at [statelog.TrimInterval]; none summarises
+	// anything faster than a day or a tick. Every other input is re-read on
+	// each [statelog.AlarmInterval] beat. See [retention.measureRefs] and
+	// [retention.heartbeat].
 	refsNear      gitlet.RefsNear
 	refsNearKnown bool
 
@@ -338,8 +319,6 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		judge:         e.judgeWindow,
 		fleetTime:     e.FleetTime(),
 		nodeID:        s.nodeID,
-		coverage:      e.vectorCoverage,
-		index:         e.indexReading,
 		objects:       e.objectsReading,
 		waiting:       e.harnessPendingReading,
 		shortCopies:   e.shortCopiesReading,
@@ -529,7 +508,7 @@ func (r *retention) tick(ctx context.Context) {
 	// THEN THE DUTY IS DECLINED, before it is claimed, while this node's
 	// copy of a log whose evictions the trim counts is out of service — and
 	// given back, if this node holds it ([dutyDecline]).
-	if _, out := r.declines.check(ctx, retentionDecline, r.copies, r.decidesFrom()); out {
+	if r.declines.check(ctx, retentionDecline, r.copies, r.decidesFrom()) {
 		r.declines.giveBack(ctx, retentionDecline, r.giveBack)
 		return
 	}
@@ -616,7 +595,7 @@ func (r *retention) evictions(ctx context.Context) []statelog.LogEvictions {
 			var err error
 			if on.Clock, err = readLog(ctx, r.logClockOf(running)); err != nil && ctx.Err() == nil {
 				log.WarnContext(ctx, "retention_log_clock_unread", "domain", running.domain.Name(), "err", err,
-					"detail", "no evicted node leaves the vectors' and the usage days' counted set, and no "+
+					"detail", "no evicted node leaves the usage days' counted set, and no "+
 						"backup point is forgotten, until it reads")
 			}
 		}
@@ -660,17 +639,17 @@ func (r *retention) decidesFrom() []string {
 }
 
 // evaluate records what one trim tick can measure about this node's own
-// hardware, its vector coverage and its logs, then evaluates the alarm table
+// hardware, its repositories' refs and its logs, then evaluates the alarm table
 // against it at once.
 //
 // THE MEASUREMENT COMES FIRST: the reading reads these back, so observing
 // before measuring would evaluate the previous tick's disk against this tick's
-// log. Vector coverage and the logs' intake are measured HERE only, each a scan
-// a per-poll report must not repeat, honest at [statelog.TrimInterval]. Between
-// ticks the table is evaluated by [retention.heartbeat].
+// log. The refs near their bound and the logs' intake are measured HERE only,
+// each a scan a per-poll report must not repeat, honest at
+// [statelog.TrimInterval]. Between ticks the table is evaluated by
+// [retention.heartbeat].
 func (r *retention) evaluate(ctx context.Context) {
 	r.capacity(ctx)
-	r.measureCoverage(ctx)
 	r.measureRefs(ctx)
 	r.measureRates(ctx)
 	r.beat(ctx)

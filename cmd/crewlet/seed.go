@@ -24,13 +24,13 @@ import (
 // [startReconciler] accept a plan and nothing else). Deciding separately built a
 // month-old company.yaml before the first reconcile replaced it, and what a build
 // does is not undone by that reconcile: shared tool servers started, credential
-// bundles restored into empty logins, native halves started, the store opened at
-// its embedding width. So the engine never boots on a file: it boots on the
-// revision this node's store BOOTS on, or on nothing, and the import and first
-// tick bring a file's company in before a seat is claimed. The import is refused
-// after the engine is up, with the file's bundles already restored, if it boots
-// first; it keeps what booting bought by building a file it will write before
-// writing it ([engine.Engine.Buildable]). `-import-company` stays a repair.
+// bundles restored into empty logins, native halves started. So the engine never
+// boots on a file: it boots on the revision this node's store BOOTS on, or on
+// nothing, and the import and first tick bring a file's company in before a seat is
+// claimed. The import is refused after the engine is up, with the file's bundles
+// already restored, if it boots first; it keeps what booting bought by building a
+// file it will write before writing it ([engine.Engine.Buildable]).
+// `-import-company` stays a repair.
 
 // seedAct is what the seed does once the broker is up: the half of the
 // decision that cannot run before the engine, because the fleet's activation

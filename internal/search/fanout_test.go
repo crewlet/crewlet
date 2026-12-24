@@ -4,44 +4,42 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/search"
 )
 
-// FUSION RANKS BY SCORE, NEVER BY WHICH SLICE A DOCUMENT LANDED IN.
+// THE MERGE RANKS BY SCORE, NEVER BY WHICH SLICE A DOCUMENT LANDED IN.
 //
-// The fixture is exact and it is the whole reason the merge is arranged the
-// way it is. Reciprocal rank fusion combines DIFFERENT RANKERS over ONE
-// corpus; run over ONE ranker across DISJOINT SLICES it ranks by placement —
-// at k = 60 a rank-1 document contributes 1/61 = 0.016393 and a rank-2
-// contributes 1/62 = 0.016129, so a 0.10 on a weak slice beats a 0.98 on a
-// strong one.
-func TestFusionRanksByScoreNotByAssignmentPlacement(t *testing.T) {
+// The fixture is exact and it is the whole reason the merge is arranged the way
+// it is: a rank says how a document stands in its own slice, so a merge by rank
+// puts a 0.10 that leads a weak slice above a 0.98 that is second on a strong
+// one.
+func TestTheMergeRanksByScoreNotByAssignmentPlacement(t *testing.T) {
 	t.Parallel()
 	// A and B are the two strongest documents in the corpus and they are
 	// in ONE slice. C is a weak document alone in another, where it ranks
 	// first.
 	strong := search.Slice{
 		Node: "n1", Shards: search.Assignment{From: 0, To: 32},
-		Lexical: []search.Scored{{Key: "page:A", Score: 0.99}, {Key: "page:B", Score: 0.98}},
+		Hits: []search.Scored{{Key: "page:A", Score: 0.99}, {Key: "page:B", Score: 0.98}},
 	}
 	weak := search.Slice{
 		Node: "n2", Shards: search.Assignment{From: 32, To: 64},
-		Lexical: []search.Scored{{Key: "page:C", Score: 0.10}},
+		Hits: []search.Scored{{Key: "page:C", Score: 0.10}},
 	}
 
 	fan := &search.FanOut{Self: "n1", Local: fixed{strong}, Peers: fixed{weak}}
-	answer := run(t, fan, search.FanQuery{Limit: 10}, []string{"n1", "n2"})
-	if want := []string{"page:A", "page:B", "page:C"}; !slices.Equal(answer.Hits, want) {
-		t.Fatalf("the fan-out ranked %v, want %v — fusing per-slice RANKS puts "+
+	answer := run(t, fan, search.FanQuery{}, []string{"n1", "n2"})
+	if want := []string{"page:A", "page:B", "page:C"}; !slices.Equal(answer.Keys, want) {
+		t.Fatalf("the fan-out ranked %v, want %v — merging per-slice RANKS puts "+
 			"C (0.10, rank 1 on its slice) above B (0.98, rank 2 on its), which "+
 			"is ranking by placement rather than by relevance",
-			answer.Hits, want)
+			answer.Keys, want)
 	}
 	if answer.Partial() {
 		t.Fatalf("every assignment answered and the result reports %d missing "+
@@ -59,15 +57,15 @@ func TestAMissingAssignmentIsNamedNotSilent(t *testing.T) {
 	t.Parallel()
 	mine := search.Slice{
 		Node: "n1", Shards: search.Assignment{From: 0, To: 22},
-		Lexical: []search.Scored{{Key: "page:A", Score: 0.9}},
+		Hits: []search.Scored{{Key: "page:A", Score: 0.9}},
 	}
 	answered := search.Slice{
 		Node: "n2", Shards: search.Assignment{From: 22, To: 43},
-		Lexical: []search.Scored{{Key: "page:B", Score: 0.8}},
+		Hits: []search.Scored{{Key: "page:B", Score: 0.8}},
 	}
 	// n3 is in the table and never answers.
 	fan := &search.FanOut{Self: "n1", Local: fixed{mine}, Peers: fixed{answered}}
-	answer := run(t, fan, search.FanQuery{Limit: 10}, []string{"n1", "n2", "n3"})
+	answer := run(t, fan, search.FanQuery{}, []string{"n1", "n2", "n3"})
 
 	if !answer.Partial() {
 		t.Fatal("a node that never answered left the result reporting a complete " +
@@ -90,33 +88,30 @@ func TestAMissingAssignmentIsNamedNotSilent(t *testing.T) {
 	}
 	// AND WHAT DID ANSWER IS STILL RETURNED. A partial answer that
 	// returned nothing would make a slow peer an outage.
-	if want := []string{"page:A", "page:B"}; !slices.Equal(answer.Hits, want) {
-		t.Fatalf("a partial answer returned %v, want %v", answer.Hits, want)
+	if want := []string{"page:A", "page:B"}; !slices.Equal(answer.Keys, want) {
+		t.Fatalf("a partial answer returned %v, want %v", answer.Keys, want)
 	}
 }
 
 // REFANNING DOES NOT CHANGE RELEVANCE ORDER.
 //
-// The same corpus divided one, two and four ways must fuse to one order. This
-// is what makes a fan-out a LATENCY decision rather than a ranking one — and
-// it is the arm that catches per-slice statistics: an IDF computed from a
-// slice makes a term's weight a function of how the fleet was divided, so the
-// lexical half reorders with N.
+// The same corpus divided one, two and four ways must merge to one order. This
+// is what makes a fan-out a LATENCY decision rather than a ranking one. The
+// corpus is two and a half times what a slice returns, so the slices of the
+// first two divisions are trimmed and the answer is one the trims could change.
 func TestRefanningDoesNotChangeRelevanceOrder(t *testing.T) {
 	t.Parallel()
 	corpus := map[string]float64{}
-	for i := range 40 {
-		corpus[fmt.Sprintf("page:d%02d", i)] = float64(100-i) / 100
+	for i := range 250 {
+		corpus[fmt.Sprintf("page:d%03d", i)] = float64(1000-i) / 1000
 	}
 	// A DELIBERATE TIE, IN THE HEAD OF THE RANKING, because ties are where
 	// a merge across concurrent answerers can disagree with itself: two
 	// documents at one score have no arrival order worth preserving, so
-	// the key decides. It has to be inside the query's own limit or the
-	// tie is never compared and this arm proves nothing — which is what a
-	// mutation removing the key tie-break found when the pair scored below
-	// the twentieth hit.
-	corpus["page:tie-b"] = 0.985
-	corpus["page:tie-a"] = 0.985
+	// the key decides. It has to be inside what an answer names or the tie
+	// is never compared and this arm proves nothing.
+	corpus["page:tie-b"] = 0.9855
+	corpus["page:tie-a"] = 0.9855
 
 	var reference []string
 	for _, n := range []int{1, 2, 4} {
@@ -137,18 +132,18 @@ func TestRefanningDoesNotChangeRelevanceOrder(t *testing.T) {
 					continue
 				}
 				s := slicesByNode[a.Node]
-				s.Lexical = append(s.Lexical, search.Scored{Key: key, Score: score})
+				s.Hits = append(s.Hits, search.Scored{Key: key, Score: score})
 				slicesByNode[a.Node] = s
 			}
 		}
-		// EACH SLICE IS TRIMMED TO FuseN, exactly as a participant
-		// would trim it. Without this the test would prove that
-		// merging untrimmed lists is exact, which is not the claim.
+		// EACH SLICE IS TRIMMED TO SliceDepth, exactly as a participant
+		// would trim it. Without this the test would prove that merging
+		// untrimmed lists is exact, which is not the claim.
 		var peers []search.Slice
 		var mine search.Slice
 		for _, a := range table {
 			s := slicesByNode[a.Node]
-			s.Lexical = search.MergeByScore([][]search.Scored{s.Lexical}, search.FuseN)
+			s.Hits = search.MergeByScore([][]search.Scored{s.Hits}, search.SliceDepth)
 			if a.Node == "n1" {
 				mine = s
 				continue
@@ -156,40 +151,40 @@ func TestRefanningDoesNotChangeRelevanceOrder(t *testing.T) {
 			peers = append(peers, s)
 		}
 		fan := &search.FanOut{Self: "n1", Local: fixed{mine}, Peers: fixedMany(peers)}
-		answer := run(t, fan, search.FanQuery{Limit: 20}, nodes)
+		answer := run(t, fan, search.FanQuery{}, nodes)
 		if answer.Partial() {
 			t.Fatalf("N = %d: %d buckets went unanswered", n, answer.BucketsMissing)
 		}
 		if reference == nil {
-			reference = answer.Hits
+			reference = answer.Keys
 			continue
 		}
-		if at := slices.Index(answer.Hits, "page:tie-a"); at < 0 ||
-			at+1 >= len(answer.Hits) || answer.Hits[at+1] != "page:tie-b" {
+		if at := slices.Index(answer.Keys, "page:tie-a"); at < 0 ||
+			at+1 >= len(answer.Keys) || answer.Keys[at+1] != "page:tie-b" {
 			t.Fatalf("N = %d: the tied pair ranks %v — a tie the answer does "+
 				"not order by key is a board that changes between reads of "+
 				"the same data, and one outside the limit is a tie this test "+
-				"never compares", n, answer.Hits)
+				"never compares", n, answer.Keys)
 		}
-		if !slices.Equal(answer.Hits, reference) {
+		if !slices.Equal(answer.Keys, reference) {
 			t.Fatalf("N = %d ranked\n  %v\nand N = 1 ranks\n  %v\n\nA search that "+
 				"answers differently depending on how the fleet is divided is a "+
 				"fan-out that changed the ranking rather than the latency",
-				n, answer.Hits, reference)
+				n, answer.Keys, reference)
 		}
 	}
-	if len(reference) != 20 {
-		t.Fatalf("the reference answer holds %d hits, want the query's limit of 20",
-			len(reference))
+	if len(reference) != search.SliceDepth {
+		t.Fatalf("the reference answer names %d documents, want the %d an answer holds",
+			len(reference), search.SliceDepth)
 	}
 }
 
-// A SLICE'S TOP-FuseN IS SUFFICIENT FOR AN EXACT GLOBAL TOP-FuseN.
+// A SLICE'S TOP-SliceDepth IS SUFFICIENT FOR AN EXACT GLOBAL TOP-SliceDepth.
 //
 // The claim the merge rests on: the slices are disjoint, so a document outside
 // its own slice's top-N has N better documents in that slice alone and cannot
-// be in the global top-N. Asking each participant for FuseN is exact, not a
-// sample.
+// be in the global top-N. Asking each participant for SliceDepth is exact, not
+// a sample.
 func TestTheGlobalTopIsInsideTheUnionOfTheSliceTops(t *testing.T) {
 	t.Parallel()
 	// One slice holds the whole head of the ranking and the other holds a
@@ -208,14 +203,14 @@ func TestTheGlobalTopIsInsideTheUnionOfTheSliceTops(t *testing.T) {
 		})
 	}
 	whole := search.MergeByScore([][]search.Scored{append(slices.Clone(head), tail...)},
-		search.FuseN)
+		search.SliceDepth)
 	split := search.MergeByScore([][]search.Scored{
-		search.MergeByScore([][]search.Scored{head}, search.FuseN),
-		search.MergeByScore([][]search.Scored{tail}, search.FuseN),
-	}, search.FuseN)
+		search.MergeByScore([][]search.Scored{head}, search.SliceDepth),
+		search.MergeByScore([][]search.Scored{tail}, search.SliceDepth),
+	}, search.SliceDepth)
 	if !slices.Equal(keysOf(whole), keysOf(split)) {
 		t.Fatalf("the merged top-%d is\n  %v\nand one scan's top-%d is\n  %v",
-			search.FuseN, keysOf(split), search.FuseN, keysOf(whole))
+			search.SliceDepth, keysOf(split), search.SliceDepth, keysOf(whole))
 	}
 }
 
@@ -282,7 +277,7 @@ func TestASmallCorpusIsAnsweredWithoutTheFleet(t *testing.T) {
 	asked := false
 	fan := &search.FanOut{
 		Self:  "n1",
-		Local: fixed{search.Slice{Node: "n1", Lexical: []search.Scored{{Key: "page:A", Score: 1}}}},
+		Local: fixed{search.Slice{Node: "n1", Hits: []search.Scored{{Key: "page:A", Score: 1}}}},
 		Peers: peersFunc(func(context.Context, search.FanQuery, []search.Assigned) ([]search.Slice, error) {
 			asked = true
 			return nil, nil
@@ -290,7 +285,7 @@ func TestASmallCorpusIsAnsweredWithoutTheFleet(t *testing.T) {
 		Roster: func(context.Context) ([]string, error) { return []string{"n1", "n2"}, nil },
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor - 1, nil },
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Limit: 5})
+	answer, err := fan.Search(t.Context(), search.FanQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,17 +308,17 @@ func TestAnUnreadableRosterFallsBackToTheLocalScan(t *testing.T) {
 	t.Parallel()
 	fan := &search.FanOut{
 		Self:   "n1",
-		Local:  fixed{search.Slice{Node: "n1", Lexical: []search.Scored{{Key: "page:A", Score: 1}}}},
+		Local:  fixed{search.Slice{Node: "n1", Hits: []search.Scored{{Key: "page:A", Score: 1}}}},
 		Peers:  peersFunc(func(context.Context, search.FanQuery, []search.Assigned) ([]search.Slice, error) { return nil, nil }),
 		Roster: func(context.Context) ([]string, error) { return nil, errors.New("coordination is unreachable") },
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Limit: 5})
+	answer, err := fan.Search(t.Context(), search.FanQuery{})
 	if err != nil {
 		t.Fatalf("an unreadable roster failed the search: %v", err)
 	}
-	if !slices.Equal(answer.Hits, []string{"page:A"}) {
-		t.Fatalf("the local answer is %v", answer.Hits)
+	if !slices.Equal(answer.Keys, []string{"page:A"}) {
+		t.Fatalf("the local answer is %v", answer.Keys)
 	}
 	if answer.Partial() {
 		t.Fatal("a solo scan covers every bucket and must not report a partial " +
@@ -346,7 +341,7 @@ func TestASlowPeerCostsItsBucketsAndNotTheAnswer(t *testing.T) {
 	var ended error
 	fan := &search.FanOut{
 		Self:  "n1",
-		Local: fixed{search.Slice{Node: "n1", Lexical: []search.Scored{{Key: "page:A", Score: 1}}}},
+		Local: fixed{search.Slice{Node: "n1", Hits: []search.Scored{{Key: "page:A", Score: 1}}}},
 		Peers: peersFunc(func(ctx context.Context, _ search.FanQuery, _ []search.Assigned) ([]search.Slice, error) {
 			<-ctx.Done()
 			ended = ctx.Err()
@@ -356,7 +351,7 @@ func TestASlowPeerCostsItsBucketsAndNotTheAnswer(t *testing.T) {
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
 		Budget: 200 * time.Millisecond,
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Limit: 5})
+	answer, err := fan.Search(t.Context(), search.FanQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,8 +363,8 @@ func TestASlowPeerCostsItsBucketsAndNotTheAnswer(t *testing.T) {
 		t.Fatalf("a peer that timed out is reported as %v with %d buckets missing",
 			answer.Absent, answer.BucketsMissing)
 	}
-	if !slices.Equal(answer.Hits, []string{"page:A"}) {
-		t.Fatalf("the local half of a partial answer is %v", answer.Hits)
+	if !slices.Equal(answer.Keys, []string{"page:A"}) {
+		t.Fatalf("the local half of a partial answer is %v", answer.Keys)
 	}
 }
 
@@ -387,14 +382,14 @@ func TestAPeerStillBuildingItsIndexCostsItsBucketsRatherThanGoingUnnoticed(t *te
 	t.Parallel()
 	fan := &search.FanOut{
 		Self:  "n1",
-		Local: fixed{search.Slice{Node: "n1", Lexical: []search.Scored{{Key: "page:A", Score: 1}}}},
+		Local: fixed{search.Slice{Node: "n1", Hits: []search.Scored{{Key: "page:A", Score: 1}}}},
 		Peers: peersFunc(func(context.Context, search.FanQuery, []search.Assigned) ([]search.Slice, error) {
 			return []search.Slice{{Node: "n2", Building: true}}, nil
 		}),
 		Roster: func(context.Context) ([]string, error) { return []string{"n1", "n2"}, nil },
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Limit: 5})
+	answer, err := fan.Search(t.Context(), search.FanQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,8 +407,8 @@ func TestAPeerStillBuildingItsIndexCostsItsBucketsRatherThanGoingUnnoticed(t *te
 	}
 	// AND THE HALF THAT DID ANSWER STILL ANSWERS. A partial answer is a
 	// worse answer, never a failed one.
-	if !slices.Equal(answer.Hits, []string{"page:A"}) {
-		t.Fatalf("the covered half of a partial answer is %v", answer.Hits)
+	if !slices.Equal(answer.Keys, []string{"page:A"}) {
+		t.Fatalf("the covered half of a partial answer is %v", answer.Keys)
 	}
 }
 
@@ -428,7 +423,7 @@ func TestACoordinatorStillBuildingReportsItsOwnRangeMissing(t *testing.T) {
 		Self:  "n1",
 		Local: fixed{search.Slice{Node: "n1", Building: true}},
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Limit: 5})
+	answer, err := fan.Search(t.Context(), search.FanQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,6 +484,85 @@ func keysOf(s []search.Scored) []string {
 	return out
 }
 
+// A QUERY PAST THE BOUND IS REFUSED BEFORE ANYTHING RUNS — no scan, and no
+// scatter to the peers — and one at the bound, or one carried there by
+// whitespace a searcher never reads, is a search.
+//
+// The fan-out is the one path every native search of either kind takes, from
+// whichever surface or peer it came, so a surface that forgot the rule cannot
+// put a pasted thread in front of the ranker.
+func TestAQueryPastTheBoundIsRefusedBeforeAnythingRuns(t *testing.T) {
+	t.Parallel()
+	local, asked := &countedScan{}, 0
+	fan := &search.FanOut{Self: "n1", Local: local,
+		Peers: peersFunc(func(context.Context, search.FanQuery, []search.Assigned) ([]search.Slice, error) {
+			asked++
+			return nil, nil
+		}),
+		Roster: func(context.Context) ([]string, error) { return []string{"n1", "n2"}, nil },
+		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
+	}
+
+	long := strings.Repeat("z", knowledge.MaxQueryBytes+1)
+	if _, err := fan.Search(t.Context(), search.FanQuery{Text: long}); !errors.Is(err, knowledge.ErrQueryTooLong) {
+		t.Fatalf("a %d-byte query answered %v, want ErrQueryTooLong", len(long), err)
+	}
+	if scans := local.calls.Load(); scans != 0 || asked != 0 {
+		t.Fatalf("a refused query still ran: %d scans, %d scatters", scans, asked)
+	}
+
+	for _, at := range []string{
+		strings.Repeat("z", knowledge.MaxQueryBytes),
+		"  \n" + strings.Repeat("z", knowledge.MaxQueryBytes) + "\t ",
+	} {
+		before := local.calls.Load()
+		if _, err := fan.Search(t.Context(), search.FanQuery{Text: at}); err != nil {
+			t.Fatalf("a query at the bound: %v", err)
+		}
+		if local.calls.Load() != before+1 {
+			t.Fatal("a query at the bound was not scanned")
+		}
+	}
+}
+
+// AN ABSENT NODE MAKES THE ANSWER INCOMPLETE, BY NAME.
+//
+// The answer's coverage carries every participant, whether it answered, and why
+// not, which is what a screen and a seat read to tell a short answer from a
+// short corpus.
+func TestAnAbsentNodeMakesCoverageIncompleteByName(t *testing.T) {
+	t.Parallel()
+	hit := []search.Scored{{Key: "page:A", Score: 1}}
+	fan := &search.FanOut{Self: "n1", Local: fixed{search.Slice{Hits: hit}},
+		Peers: fixedMany{{Node: "n2", Building: true}}}
+	cov := run(t, fan, search.FanQuery{Text: "rollback"}, []string{"n1", "n2", "n3"}).Coverage()
+	if cov.Complete || cov.BucketsMissing != 42 {
+		t.Fatalf("coverage = %+v, want incomplete with n2's and n3's 42 buckets", cov)
+	}
+	want := map[string]bool{"n1": true, "n2": false, "n3": false}
+	if len(cov.Nodes) != 3 {
+		t.Fatalf("coverage names %d nodes, want every participant", len(cov.Nodes))
+	}
+	for _, node := range cov.Nodes {
+		if node.Answered != want[node.ID] {
+			t.Errorf("node %s answered=%v", node.ID, node.Answered)
+		}
+		if !node.Answered && node.Error == "" {
+			t.Errorf("node %s did not answer and says nothing about why", node.ID)
+		}
+	}
+	if cov.Nodes[1].Error == cov.Nodes[2].Error {
+		t.Errorf("a building index and a silent node read the same: %q", cov.Nodes[1].Error)
+	}
+
+	whole := run(t, &search.FanOut{Self: "n1", Local: fixed{search.Slice{Hits: hit}},
+		Peers: fixed{search.Slice{Node: "n2"}}}, search.FanQuery{Text: "x"},
+		[]string{"n1", "n2"}).Coverage()
+	if !whole.Complete || whole.BucketsMissing != 0 {
+		t.Errorf("a fully answered search reports %+v", whole)
+	}
+}
+
 // A FLEET LARGER THAN THE BUCKET COUNT STILL INCLUDES THE COORDINATOR.
 //
 // 64 buckets cannot be divided 100 ways, so the surplus nodes are not
@@ -516,7 +590,7 @@ func TestACoordinatorKeepsItsSeatInAnOversizedFleet(t *testing.T) {
 		Roster: func(context.Context) ([]string, error) { return nodes, nil },
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Limit: 5})
+	answer, err := fan.Search(t.Context(), search.FanQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,42 +621,6 @@ func TestACoordinatorKeepsItsSeatInAnOversizedFleet(t *testing.T) {
 	}
 }
 
-// THE SEMANTIC SCORE PRESERVES EVERY DISTANCE THE SCAN COULD DISTINGUISH.
-//
-// The merge is higher-is-better for both methods, so a distance has to be
-// turned into a score. The pretty conversion is `1 - d` — the cosine
-// similarity itself — and it rounds away everything below the ulp of 1, which
-// is precisely the range near-duplicate pages live in: two documents the scan
-// ranked apart become a tie and are then ordered by their ids.
-func TestTheSemanticScoreKeepsDistancesTheScanCouldTellApart(t *testing.T) {
-	t.Parallel()
-	// A pair the scan distinguishes and `1 - d` does not.
-	near := []float64{1e-17, 2e-17}
-	first, second := search.ScoreOfDistance(near[0]), search.ScoreOfDistance(near[1])
-	if first == second {
-		t.Fatalf("distances %g and %g both score %g — a conversion that "+
-			"collapses them hands two ranked documents to the id tie-break",
-			near[0], near[1], first)
-	}
-	if !(first > second) {
-		t.Fatalf("the closer document scored %g and the further one %g — the "+
-			"conversion must be order-REVERSING, since a smaller distance is "+
-			"a better match and a bigger score is a better rank", first, second)
-	}
-
-	// AND OVER THE WHOLE COSINE RANGE, because an order that held only
-	// near zero would reverse the tail of every answer.
-	previous := math.Inf(1)
-	for _, d := range []float64{0, 1e-17, 1e-9, 0.25, 0.5, 1, 1.5, 2} {
-		score := search.ScoreOfDistance(d)
-		if score >= previous {
-			t.Fatalf("distance %g scores %g, which is not below the previous "+
-				"%g", d, score, previous)
-		}
-		previous = score
-	}
-}
-
 // THE LOCAL SCAN AND THE SCATTER RUN INSIDE ONE WINDOW.
 //
 // If the peers were asked after the local scan finished, a fan-out would cost
@@ -601,7 +639,7 @@ func TestTheLocalScanRunsWhileThePeersAreAnswering(t *testing.T) {
 	fan := &search.FanOut{
 		Self: "n1",
 		Local: meetingScan{began: scanning, meet: asked, slice: search.Slice{
-			Node: "n1", Lexical: []search.Scored{{Key: "page:A", Score: 1}},
+			Node: "n1", Hits: []search.Scored{{Key: "page:A", Score: 1}},
 		}},
 		// ON THE CASE'S CONTEXT, not the scatter's: its budget is a deadline,
 		// which would make the local scan's start a race against the clock.
@@ -616,7 +654,7 @@ func TestTheLocalScanRunsWhileThePeersAreAnswering(t *testing.T) {
 			for _, a := range table {
 				out = append(out, search.Slice{
 					Node: a.Node, Shards: a.Shards,
-					Lexical: []search.Scored{{Key: "page:" + a.Node, Score: 0.5}},
+					Hits: []search.Scored{{Key: "page:" + a.Node, Score: 0.5}},
 				})
 			}
 			return out, nil
@@ -625,7 +663,7 @@ func TestTheLocalScanRunsWhileThePeersAreAnswering(t *testing.T) {
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
 	}
 
-	answer, err := fan.Search(caseCtx, search.FanQuery{Limit: 10})
+	answer, err := fan.Search(caseCtx, search.FanQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,8 +671,8 @@ func TestTheLocalScanRunsWhileThePeersAreAnswering(t *testing.T) {
 		t.Fatalf("both halves answered and %d buckets are missing",
 			answer.BucketsMissing)
 	}
-	if !slices.Contains(answer.Hits, "page:A") || !slices.Contains(answer.Hits, "page:n2") {
-		t.Fatalf("the answer is %v, want both the local and the peer's hit", answer.Hits)
+	if !slices.Contains(answer.Keys, "page:A") || !slices.Contains(answer.Keys, "page:n2") {
+		t.Fatalf("the answer is %v, want both the local and the peer's hit", answer.Keys)
 	}
 }
 

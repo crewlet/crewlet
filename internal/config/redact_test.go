@@ -33,10 +33,6 @@ providers:
       model: claude-sonnet-5
       auth: {mode: api-key, api_key: sk-literal-key}
       env: {ROTATED_KEY: "${ROTATED_KEY}"}
-  embeddings:
-    type: openai
-    model: text-embedding-3-small
-    api_key: sk-embeddings-literal
   sandbox:
     fake: true
     setup:
@@ -96,7 +92,7 @@ func TestNoLiteralCredentialSurvivesRedaction(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	for _, literal := range []string{
-		"sk-literal-key", "sk-embeddings-literal", "pl-literal-secret",
+		"sk-literal-key", "pl-literal-secret",
 		"gl-literal-pat", "literal-notion-token", "per-seat-literal",
 		"xoxb-literal-bot-token", "header-literal-token", "setup-file-literal",
 		"setup-env-literal",
@@ -527,8 +523,6 @@ func TestEveryCredentialFieldIsTagged(t *testing.T) {
 		// Numeric caps that merely count tokens (a token budget is a
 		// mapping of them, one per calendar window).
 		"TokenBudget": true, "ExecutorMinBudgetTokens": true,
-		// An embedding model's limits, counted in tokens.
-		"MaxInputTokens": true, "MaxBatchTokens": true,
 	}
 	usedNames := map[string]bool{}
 

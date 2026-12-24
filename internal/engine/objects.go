@@ -167,9 +167,9 @@ func copiesNamedBy(refs collect.References) []string {
 // deciding from the domains named and giving the duty back through giveBack
 // when it declines — nil where there is no lease to give back.
 //
-// ITS RENEWALS ASK NO DECLINE: unlike the embedding duty's training, a pass
-// reads the rows that name objects through the read authority, which refuses a
-// copy out of service ([dutyDecline]), so a pass whose copy goes wrong under it
+// ITS RENEWALS ASK NO DECLINE, unlike the code-retention duty's: a pass reads
+// the rows that name objects through the read authority, which refuses a copy
+// out of service ([dutyDecline]), so a pass whose copy goes wrong under it
 // stops at its next read on its own, and the next turn declines.
 func newCollectorDuty(c *collect.Collector, decidesFrom []string,
 	giveBack func(context.Context) (bool, error)) *collectorDuty {
@@ -329,8 +329,7 @@ func (e *Engine) newCollector(store *objstore.Store, refs collect.References) (*
 func (e *Engine) collectorTurn(ctx context.Context, claim func(context.Context) (bool, error),
 	duty *collectorDuty) {
 
-	if _, out := duty.declines.check(ctx, collectorDecline, e.copyOutOfService,
-		duty.decidesFrom); out {
+	if duty.declines.check(ctx, collectorDecline, e.copyOutOfService, duty.decidesFrom) {
 		// A NODE THAT GAVE THE DUTY BACK IS NO LONGER ITS HOLDER, and lets
 		// go of what only the holder reports (the bucket's gauges, its
 		// near-ceiling alarm, the missing count) as a "not held" claim does
