@@ -56,7 +56,7 @@ The message rides a wake item ([ADR-3065](3065-every-message-about-a-running-run
 
 ## Why the obvious alternatives are wrong
 
-**A new item kind beside wakes.** A session read asks about at most sixty-four hook takes, and notes, late calls and wakes use all of them; a message from another run is a wake's shape, read where a wake is read.
+**A new item kind beside wakes.** A session read asks about a bounded number of hook takes, and the kinds there are use all of them; a message from another run is a wake's shape, read where a wake is read.
 
 **Messages between any two runs of a seat.** A run working for one person passing what it read to a run working for another would hand one person's data to the other, the ceiling ADR-0109 keeps; "the same seat" is no requester.
 

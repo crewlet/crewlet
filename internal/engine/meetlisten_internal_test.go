@@ -639,14 +639,15 @@ func TestMailThatComesServedEndsTheWaitItCameIn(t *testing.T) {
 	}
 }
 
-// A MESSAGE HANDED TO A CUT WAIT IS FILED FOR ITS JOB, ONCE. The delivery that
-// handed it is acknowledged as heard, so a call cut as it was handed (its
-// context ended) leaves the message as a note on its job, never lost; filed
-// again by the same id, it is still one. Handed under the registry's lock as
-// the call is cut, so the hold meets both in either order.
+// A MESSAGE HANDED TO A CUT WAIT IS FILED FOR ITS JOB, ONCE, in its meets' room
+// ([sandbox.MaxMeetWakes]), which no other mail fills. The delivery that handed it
+// is acknowledged as heard, so a call cut as it was handed (its context ended)
+// leaves the message as a note on its job, never lost; filed again by the same
+// id, it is still one. Handed under the registry's lock as the call is cut, so the
+// hold meets both in either order.
 //
-// Mutation: drop what a cut hold was handed, or return it to the cut call,
-// and this goes red.
+// Mutation: drop what a cut hold was handed, return it to the cut call, or file it
+// in the others' room, and this goes red.
 func TestAMessageHandedToACutWaitIsFiledForItsJobOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -655,10 +656,11 @@ func TestAMessageHandedToACutWaitIsFiledForItsJobOnce(t *testing.T) {
 		ctx, cut := context.WithCancel(t.Context())
 		end := hold(ctx, e, job, meet, waitBound)
 		synctest.Wait()
-		stamp := meetMessage("mw-1", "ready")
+		said := meetMessage("mw-1", "ready")(sandbox.PendingRun{})
+		said.Meet = meet.String()
 		e.meetListens.mu.Lock()
 		cut()
-		e.meetListens.held["swe"][meet][0].heard <- meetHeardMsg{wake: stamp(sandbox.PendingRun{})}
+		e.meetListens.held["swe"][meet][0].heard <- meetHeardMsg{wake: said}
 		e.meetListens.mu.Unlock()
 		if got := <-end; got.err == nil || len(got.heard) != 0 {
 			t.Fatalf("the cut hold ended %+v; want cut, returning nothing", got)
@@ -670,7 +672,7 @@ func TestAMessageHandedToACutWaitIsFiledForItsJobOnce(t *testing.T) {
 			}
 			n := 0
 			for _, note := range row.Steer.Notes {
-				if note.Wake == nil {
+				if note.Wake == nil || !note.Wake.Meet {
 					continue
 				}
 				for _, w := range note.Wake.Wakes {
@@ -682,9 +684,9 @@ func TestAMessageHandedToACutWaitIsFiledForItsJobOnce(t *testing.T) {
 			return n
 		}
 		if got := filed(); got != 1 {
-			t.Fatalf("the cut wait's message is filed %d times; want once", got)
+			t.Fatalf("the cut wait's message is filed %d times in its meets' room; want once", got)
 		}
-		if err := steers.fileWake(t.Context(), "run-1", job, stamp(sandbox.PendingRun{})); err != nil {
+		if err := steers.fileWake(t.Context(), "run-1", job, said); err != nil {
 			t.Fatal(err)
 		}
 		if got := filed(); got != 1 {

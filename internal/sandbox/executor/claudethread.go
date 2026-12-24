@@ -215,14 +215,14 @@ func validClaudeAgent(agent string) bool {
 }
 
 // maxAskedTakes is the most take tokens one reading asks
-// ([threadReader.Asking]): a hook record's masks' width, 64 bits.
-const maxAskedTakes = 64
+// ([threadReader.Asking]), whole words of a hook record's masks ([takeSet]).
+const maxAskedTakes = 128
 
 // The most takes a job's row asks ([sandbox.MainThreadAsk.Takes]): every
-// serve of each note, late call's item and wake item it holds. A bound raised
-// past the masks fails this build, never a job's read.
+// serve of each note, late call's item and wake item it holds, its meets'
+// among them. A bound raised past the masks fails this build, never a job's read.
 var _ [maxAskedTakes - (steer.MaxTurnNotes+sandbox.MaxJobItems)*sandbox.MaxNoteServes -
-	sandbox.MaxJobWakes*sandbox.MaxWakeServes]struct{}
+	(sandbox.MaxJobWakes+sandbox.MaxMeetWakes)*sandbox.MaxWakeServes]struct{}
 
 // errAskedPastMasks is an ask of more take tokens than a hook record's masks
 // hold ([threadReader.Asking]).
@@ -1680,10 +1680,10 @@ func (l threadLine) HookEvent() (string, error) {
 
 // HookTakes is which take tokens its reader asked ([threadReader.Asking]) a
 // hook record's words name: content of its attachment's `content`, stdout of a
-// hook_success's `stdout`, each a string; bit i for token i, whole and exactly
-// ([textTakes]). Zero on every other record, an attachment no hook wrote
+// hook_success's `stdout`, each a string, whole and exactly ([textTakes]).
+// Zero on every other record, an attachment no hook wrote
 // ([hookRecordPrefix]) included. A hook's words leave the layer only so.
-func (l threadLine) HookTakes() (content, stdout uint64) {
+func (l threadLine) HookTakes() (content, stdout takeSet) {
 	a := &l.facts().attachment
 	return a.contentTokens, a.stdoutTokens
 }

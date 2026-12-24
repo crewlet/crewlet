@@ -194,10 +194,11 @@ func openWhole(ctx context.Context, box sandbox.Sandbox, path, what string) (*pi
 	return &piece{path: path, what: what, body: body, size: size, kind: kind}, nil
 }
 
-// meetToldMax is the most [Paths.MeetTold] is read at, twice what any brief tells of
-// meets: a message, and the leads told again ([sandbox.MaxKeptLeadBytes]). At the
-// box-read floor it is a second's read, so [sandbox.CollectWholePieces], each piece of
-// which is the box's to grow to the whole-read cap, counts no room for it.
+// meetToldMax is the most [Paths.MeetTold] is read at, past all any brief tells of
+// meets: a message, those its record keeps ([sandbox.MaxMeetWakeBytes]) and the leads
+// told again ([sandbox.MaxKeptLeadBytes]). At the box-read floor it is a second's read,
+// so [sandbox.CollectWholePieces], each piece of which is the box's to grow to the
+// whole-read cap, counts no room for it.
 const meetToldMax = 1 << 20
 
 // openTold opens what the run's brief told of a meet, refused past [meetToldMax].

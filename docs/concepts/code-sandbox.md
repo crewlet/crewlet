@@ -3513,7 +3513,8 @@ it:
     a compaction folded and for the notes a plugin gave up), which a plugin
     inside the harness polls: a poll is
     held for up to **ten seconds** while no note waits, and answered at once
-    when one arrives. Once the node is stopping, or the session's opening has
+    when one arrives, with at most 128 KiB of notes, the next poll taking the
+    rest. Once the node is stopping, or the session's opening has
     ended, a held poll is let go and every later one turned away with a `503`
     and a `Retry-After` — never an empty answer a poller would ask again at
     once — and its notes wait on the record for the session's next opening, on
@@ -3532,8 +3533,8 @@ it:
     plugin's cursor moves past every note it is answered — and they wait for the
     next poll.
     A read names the notes
-    (one to twenty-four: a turn's ten notes and up to fourteen items meant for the
-    job alone, ten late calls and four wakes)
+    (one to eighty-eight: a turn's ten notes and up to seventy-eight items meant
+    for the job alone, ten late calls, four wakes and its meets' sixty-four)
     the harness put in front of its model, and is recorded read at the
     run's next step. A read the session's end overtakes on its way to the notes is
     turned away to ask again too, never answered done with nothing recorded: the
@@ -3770,7 +3771,10 @@ can rewrite whose words it carries or whether it asks for an answer. Wakes filed
 the job's steps join its newest item while nothing has served it, at most four
 an item, 8 KiB of seals and what one answer shows whole beside a person's widest
 note, since a read claims every wake of its item; a job holds at most four items
-and a turn eight, and a wake past either is left to a turn of its own. A Claude Code hook serves
+and a turn eight, and a wake past either is left to a turn of its own. The messages of a run's
+[meets](meets.md) are items apart, in room of their own: at most sixty-four a turn and 128 KiB of
+seals together, a whole meet's at their longest or four of ordinary ones. No other mail fills that
+room, since a meet's message the record has no room for reaches its run no other way. A Claude Code hook serves
 an item **once**, after a batch or at the finish, where it may change the run's
 report, and OpenCode at its next poll; one answer carries a person's notes
 first, then wakes, those of the run's requester and the seat's leads before
@@ -3791,7 +3795,7 @@ turn is held to the answer it owes as to its own trigger's, by the delivery
 check and the review, each writer's beside
 the rest, one per surface or item (the row keeps the first under `reply`, read
 by every build, and the rest under `reply_also`, which an older build carries
-unread; a launch owing more than the 43 its sources can, `MaxOwedAnswers`, is
+unread; a launch owing more than the 33 its sources can, `MaxOwedAnswers`, is
 refused for good, never written short, and its trigger is abandoned and
 recorded rather than retried); and it publishes
 `agent_turn_joined` `delivered`. The read speaks for that wake alone: it moves no
@@ -4031,7 +4035,7 @@ authority of their own then runs as their turn.
 | `rule` | Why | What becomes of the message |
 |---|---|---|
 | `record_closed` | The job had ended, or the turn's ending was decided | A turn of its own |
-| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the words of the run's requester and the seat's leads, never for an event, and, while the run is in a [meet](meets.md), part for the meet's messages | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
+| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the words of the run's requester and the seat's leads, never for an event. A meet's message is held to its meets' own room alone | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
 
@@ -4811,7 +4815,7 @@ A run's record and its tool log are each **one value** in the coordination store
 | The tool log | Its calls in flight: `in_flight` | 1,048,576 (1 MiB) | 256 entries, each its call's identity and the id its harness gave it, at most 4 KiB |
 | The tool log | Everything else: the tool names of the turn's earlier rounds, the records the run wrote (128 at most), the log's own fields, and room for what a later version adds | 1,833,898 (1.75 MiB) | each field's own bound |
 | The record | The parked turn's state (`execute_state`) | 2,097,152 (2 MiB) | the park, which condenses it to fit and refuses it past that |
-| The record | Everything else, the turn's wake items within 105 KiB, and 4,608 bytes for fields a later version adds | 4,193,194 (4 MiB less 1,110 bytes) | each field's own bound, held by the write that puts it on the record |
+| The record | Everything else, the turn's wake items within 105 KiB, its meets' in what the rest leaves, and 4,608 bytes for fields a later version adds | 4,193,194 (4 MiB less 1,110 bytes) | each field's own bound, held by the write that puts it on the record |
 
 The sealed set of secrets beside them is the third value, a fraction of the same budget: at most 80 KiB before sealing. The turn's leads beside them are the fourth: at most 512 KiB of them and at most 2,048, the oldest dropped first and counted, beside a few fields of their own, within the same budget.
 
