@@ -229,6 +229,9 @@ func (r *Running) Await() Result {
 	return res
 }
 
+// Answered reports whether the call's answer arrived and was not awaited yet.
+func (r *Running) Answered() bool { return len(r.answer) > 0 }
+
 // Cancel sends the client's notifications/cancelled of the call, as a
 // harness that gave up on it does.
 func (r *Running) Cancel() {

@@ -310,6 +310,79 @@ func TestAGateThatThrowsCostsTheModelNothing(t *testing.T) {
 	}
 }
 
+// AN ANSWER THAT WAITS FOR WHAT ATTACHES IS WRITTEN ONCE, AFTER IT: the model has
+// nothing of it until what the count of calls told is done, while the answer to
+// another call and a cut's go ahead, the cut answering it no second time; where
+// the model is gone by then, nothing is written. On the probe, on each Node.
+//
+// Mutations, each red: write it at once; hold the others behind it; leave it in
+// the table until it is written; write to a model that is gone.
+func TestAnAnswerThatWaitsForWhatAttachesIsWrittenOnceAfterIt(t *testing.T) {
+	t.Parallel()
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+		var got struct {
+			Held   []string `json:"held"`
+			Passed []string `json:"passed"`
+			Done   []string `json:"done"`
+			Gone   []string `json:"gone"`
+		}
+		p.Do(map[string]any{"op": "answer_held"}, &got)
+		all := []string{"2 ran", "3 cut", "1 ran"}
+		for _, step := range []struct {
+			what      string
+			got, want []string
+		}{
+			{"with one answer held back", got.Held, nil},
+			{"with the others answered and cut off", got.Passed, all[:2]},
+			{"once what held it was done", got.Done, all},
+			{"once the model was gone", got.Gone, all},
+		} {
+			if !slices.Equal(step.got, step.want) {
+				t.Errorf("%s the model was written %q, want %q", step.what, step.got, step.want)
+			}
+		}
+	})
+}
+
+// WHAT ATTACHES HOLDS AN ANSWER BACK, AND LOSES NONE: a call the server answered
+// reaches the model once what an attachment does with it is over, though that
+// fails, which is logged; another call is answered meanwhile; and a stop waits for
+// no answer held back. Newest alone: the rule is the supervisor's, which no Node
+// or pin moves.
+//
+// Mutations, each red: tell the attachments and wait for none, in the connection
+// or in the supervisor; lose the answer where one fails.
+func TestWhatAttachesHoldsAnAnswerBackAndLosesNone(t *testing.T) {
+	box := boxhelpertest.Start(t, boxhelpertest.Newest(t), boxhelpertest.Options{Route: boxhelpertest.OnPath})
+	probe, _ := supervised(t, box, false, nil, "looks")
+	m := session(t, box, jobA)
+	press := func(key string) *boxhelpertest.Running {
+		r := m.Begin("browser_press_key", map[string]any{"key": key})
+		var got supervisedAnswer
+		probe.Do(map[string]any{"op": "attached", "until": map[string]any{"hook": "look", "text": key}}, &got)
+		return r
+	}
+	first := press("a")
+	acted(t, m.Call("browser_tabs", map[string]any{"action": "list"}), "a call beside an answer held back")
+	if first.Answered() {
+		t.Error("the model had the answer before what attaches was done with it")
+	}
+	var got supervisedAnswer
+	probe.Do(map[string]any{"op": "look_fails"}, &got)
+	acted(t, first.Await(), "the call whose answer was held back, once what held it failed")
+	probe.Do(map[string]any{"op": "events"}, &got)
+	if n := got.kinds("attachment_failed"); n != 1 {
+		t.Errorf("the supervisor logged %d failed hooks, want the one that held the answer back", n)
+	}
+	press("b")
+	probe.Do(map[string]any{"op": "stop"}, &got)
+	probe.Do(map[string]any{"op": "stopped"}, &got)
+	if got.State != "stopped" {
+		t.Errorf("a stop beside an answer held back left the supervisor %q, want it stopped", got.State)
+	}
+}
+
 // ownEdit is the probe's answer to a call of what attaches on its one model
 // connection: the request toward the server, beside what edit answers.
 type ownEdit struct {

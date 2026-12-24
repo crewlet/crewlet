@@ -60,7 +60,8 @@ export async function run(file, attachments = []) {
 // undefined once it closes; onTabs(job, action, answer), onFlight(job, n, call,
 // failed) and gate(job, call), each tab move, count of calls in flight, with the
 // one answered, and call, with its tool, arguments and connection's fence
-// (serve.mjs); and close(), first on a stop, never awaited.
+// (serve.mjs); and close(), first on a stop, never awaited. The model has no
+// answer before a promise onFlight answered settles, which its hook bounds.
 export async function supervise(file, io, attachments = []) {
   const s = new Supervisor(file, io, attachments)
   policy(s, io)
@@ -185,22 +186,26 @@ export class Supervisor {
     }
   }
 
-  // tell calls hook on every attachment with args.
+  // tell calls hook on every attachment with args, waiting for nothing, and
+  // answers what settles once each that answered a promise is done, undefined
+  // with none.
   tell(hook, ...args) {
-    for (const hooks of this.attached) this.tellOne(hooks, hook, ...args)
+    const under = this.attached.map((hooks) => this.tellOne(hooks, hook, ...args)).filter((told) => told !== undefined)
+    return under.length > 0 ? Promise.all(under) : undefined
   }
 
-  // tellOne calls hooks' hook, if it has one, with args, waiting for nothing:
-  // a hook that throws or rejects is logged, and costs no other attachment,
-  // nor the supervisor, anything.
+  // tellOne calls hooks' hook, if it has one, with args, and answers what settles
+  // once a promise it answered does: a hook that throws or rejects is logged, and
+  // costs no other attachment, nor the supervisor, anything.
   tellOne(hooks, hook, ...args) {
     const failed = (err) => this.io.log("attachment_failed", { hook, error: describe(err) })
     try {
       const told = hooks[hook]?.(...args)
-      if (typeof told?.then === "function") told.then(undefined, failed)
+      if (typeof told?.then === "function") return told.then(() => {}, failed)
     } catch (err) {
       failed(err)
     }
+    return undefined
   }
 
   // ask is tell answering a text: the first attachment whose hook answers one

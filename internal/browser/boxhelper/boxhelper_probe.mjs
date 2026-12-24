@@ -96,6 +96,10 @@
 //                                          throws or rejects; "gate_throws",
 //                                          one whose gate and onFlight throw,
 //                                          naming the tool of the call told;
+//                                          "looks", one that has each answered
+//                                          browser_press_key wait, recorded
+//                                          under its key, for a look_fails op
+//                                          that never comes past the first;
 //                                          "stop", one that stops the
 //                                          supervisor as it attaches, its
 //                                          close recorded;
@@ -134,6 +138,16 @@
 //                                          connection, answering at once
 //   {"op":"own_answer"}                    answer once that call is answered:
 //                                          its result, or null
+//   {"op":"look_fails"}                    the first look "looks" began throws
+//   {"op":"answer_held"}                   what a transport of its own wrote a
+//                                          model of its calls 1 to 4, the
+//                                          server's answers to 1 and 4 waiting
+//                                          for what attaches: with 1 answered
+//                                          (held); 2 answered too, then 3 cut
+//                                          off (passed); 1's wait over (done);
+//                                          and 4's over once the model is gone
+//                                          (gone), each its id and "ran" or
+//                                          "cut"
 //   {"op":"own_cut","tool":N,"args":A}     a call of what attaches, N with A,
 //                                          over a model connection's transport
 //                                          on a stand-in socket, past its
@@ -413,23 +427,29 @@
 //                                          job J's call of T with A fenced
 //                                          under B, and "flown" [J, N, I, F]
 //                                          its onFlight, the I'th call asked
-//                                          of answered, with an error for F;
+//                                          of answered, with an error for F,
+//                                          and whether that answer waits, ""
+//                                          for one that never did, or is done
+//                                          waiting (after);
 //                                          "link" [J] links a
 //                                          relay of J and tells the control
 //                                          its hello, none for J null; "page"
 //                                          [K, {id, title, url}] tells its
 //                                          page observer K of that page;
-//                                          "tabs" [J, U, C, V] has the
+//                                          "tabs" [J, U, C, V, S] has the
 //                                          registry mirror job J's server over
 //                                          a stand-in page at each address of
 //                                          U, whose reload is held as a tab
 //                                          call is, the C'th its current and
-//                                          the V'th in view, and "moved"
+//                                          the V'th in view, asked what it
+//                                          shows only with S, which says how
+//                                          it answers, and "moved"
 //                                          [J, T] a tab move of J's server
 //                                          answered with T; "answer" [T]
 //                                          answers its oldest tab call or
 //                                          reload held with the text T,
-//                                          nothing for null; any other
+//                                          nothing for null; "advance" [N]
+//                                          moves the clock; any other
 //                                          C is that method of it, called with
 //                                          A: answered as the hold op is, but
 //                                          for its ends, once its promises
@@ -927,6 +947,9 @@ function record(call) {
   for (const listener of recorded) listener(call)
 }
 
+// looking is how each look the "looks" attachment began fails, in turn.
+const looking = []
+
 // texts is an answer's text items, joined by newlines.
 const texts = (answer) =>
   (Array.isArray(answer?.content) ? answer.content : []).map((item) => item?.text ?? "").join("\n")
@@ -973,6 +996,15 @@ const attachments = {
       }
       return { gate: throws, onFlight: throws }
     },
+  },
+  looks: {
+    attach: () => ({
+      onFlight(job, n, call) {
+        if (call?.tool !== "browser_press_key") return undefined
+        record({ hook: "look", text: call.args.key })
+        return new Promise((_, reject) => looking.push(reject))
+      },
+    }),
   },
   stop: {
     attach(s) {
@@ -2234,6 +2266,44 @@ const commands = {
   async own_answer() {
     return { answered: (await ownCall) ?? null, ...supervised() }
   },
+  look_fails() {
+    looking[0](new Error("a look that fails"))
+    return supervised()
+  },
+  async answer_held() {
+    const wrote = []
+    const sock = { destroyed: false, write: (line) => wrote.push(JSON.parse(line)) > 0 }
+    const looks = []
+    const held = new Set([1, 4])
+    const edits = new Edits({
+      onFlight: (n, call) => (held.has(call?.args.n) ? new Promise((resolve) => looks.push(resolve)) : undefined),
+    })
+    const transport = new ModelTransport(sock, Buffer.alloc(0), edits, () => {})
+    const asks = (n) =>
+      edits.fromModel({ jsonrpc: "2.0", id: n, method: "tools/call", params: { name: "browser_press_key", arguments: { n } } })
+    const sends = (id) => transport.send({ jsonrpc: "2.0", id, result: { content: [] } })
+    const seen = async () => {
+      await settledChains()
+      return wrote.map(({ id, result }) => `${id} ${result.isError === true ? "cut" : "ran"}`)
+    }
+    for (const n of [1, 2, 3]) asks(n)
+    const first = sends(1)
+    const was = await seen()
+    void sends(2)
+    await settledChains()
+    transport.cut("cut off")
+    const passed = await seen()
+    looks[0]()
+    await first
+    const done = await seen()
+    asks(4)
+    const last = sends(4)
+    await settledChains()
+    sock.destroyed = true
+    looks[1]()
+    await last
+    return { held: was, passed, done, gone: await seen() }
+  },
   async own_cut({ tool, args }) {
     const toServer = []
     const log = () => {}
@@ -2313,7 +2383,12 @@ const commands = {
         c.asked.push(asked)
         return hooks.gate(job, asked)
       },
-      flown: (job, n, i, failed) => hooks.onFlight(job, n, c.asked[i], failed),
+      flown: (job, n, i, failed) => {
+        const after = hooks.onFlight(job, n, c.asked[i], failed)
+        c.after = after === undefined ? "" : "waits"
+        after?.then(() => (c.after = "done"))
+      },
+      advance: (ms) => clock.advance(ms),
       link: (job) => {
         c.linked = job ?? undefined
         if (job !== null) target.relayed(job)
@@ -2325,9 +2400,15 @@ const commands = {
         c.pages.set(id, page)
         c.observer[kind](page, url)
       },
-      tabs: (job, urls, current, viewed) => {
+      tabs: (job, urls, current, viewed, says) => {
         const reload = () => new Promise((resolve) => c.held.push(resolve))
-        const order = urls.map((url, i) => ({ id: `t${i + 1}`, page: { url: () => url, reload } }))
+        const reads = {
+          never: () => new Promise(() => {}),
+          its_document: async () => ({ frameTree: { frame: { id: "f0", loaderId: "L1" } } }),
+          its_end: async () => Promise.reject(new Error("the page closed")),
+        }
+        const session = says === undefined ? undefined : { send: reads[says] }
+        const order = urls.map((url, i) => ({ id: `t${i + 1}`, session, page: { url: () => url, reload } }))
         c.registry.mirror = { job, order, current: order[current], contexts: new Set() }
         c.registry.view = order[viewed]
       },
@@ -2345,6 +2426,7 @@ const commands = {
       sent: c.sent,
       calls: c.calls,
       guarded: c.guarded,
+      after: c.after ?? "",
       kept: report === undefined ? null : { opened: report.opened.size, closed: report.closed.length },
     }
   },

@@ -504,6 +504,57 @@ func TestATabTheModelSentIsOwedForAsAPersonsIs(t *testing.T) {
 	})
 }
 
+// THE MODEL HAS THE ANSWER OF ITS TAB ONCE THE GUARD LOOKED: its next call may
+// follow at once and move the focus first, so the answer waits, a failed one too,
+// but never past PAUSE_MS on a page that says nothing, and no longer than a page
+// that closed takes to say so. The answer of any other call, of a Tab that may be
+// sent yet, or a count that says no call was answered, waits for nothing. On the
+// probe's clock, on each Node.
+//
+// Mutations, each red: wait for no look; wait for as long as it takes; wait for
+// none of a failed Tab's; wait after every call.
+func TestTheModelHasTheAnswerOfItsTabOnceTheGuardLooked(t *testing.T) {
+	t.Parallel()
+	urls := []string{"http://a/", "http://b/"}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+		controlDo(t, p, "new")
+		asked := 0
+		for _, step := range []struct {
+			what, says, key string
+			failed          bool
+			after           string
+		}{
+			{"a Tab, the page saying nothing", "never", "Tab", false, "waits"},
+			{"a Tab that failed", "never", "Tab", true, "waits"},
+			{"a Tab that may be sent yet", "never", "Shift+Tab", true, ""},
+			{"a letter", "never", "a", false, ""},
+			{"a Tab, the page saying what it shows", "its_document", "Tab", false, "done"},
+			{"a Tab, the page closed", "its_end", "Tab", false, "done"},
+		} {
+			controlDo(t, p, "tabs", jobA, urls, 0, 0, step.says)
+			controlDo(t, p, "gate", jobA, boundary, "browser_press_key", map[string]any{"key": step.key})
+			if got := controlDo(t, p, "flown", jobA, 1); got.After != "" {
+				t.Errorf("%s: a call that began left %q, want nothing to wait for", step.what, got.After)
+			}
+			got := controlDo(t, p, "flown", jobA, 0, asked, step.failed)
+			asked++
+			if got.After != step.after {
+				t.Errorf("%s: its answer %q, want %q", step.what, got.After, step.after)
+			}
+			if step.after != "waits" {
+				continue
+			}
+			if got := controlDo(t, p, "advance", 99); got.After != "waits" {
+				t.Errorf("%s: 99 ms on, its answer %q, want it to wait", step.what, got.After)
+			}
+			if got := controlDo(t, p, "advance", 1); got.After != "done" {
+				t.Errorf("%s: 100 ms on, its answer %q, want it to wait no longer", step.what, got.After)
+			}
+		}
+	})
+}
+
 // A CHECK WHOSE ANSWER NOBODY WAITS FOR STOPS: one that waited for a frame as
 // its hold ended, or past its bound, brings no page to the front once the frame
 // answers, where one still waited for does. On the probe, on each Node.

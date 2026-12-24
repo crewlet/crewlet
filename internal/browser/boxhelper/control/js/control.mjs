@@ -148,9 +148,12 @@ class Control {
       onFlight: (job, n, answered, failed) => {
         this.hold.flown(job, n)
         // A call that ran out of time goes on, so a Tab after another key may be
-        // sent yet. Waited for by nothing: a page that closed has no answer.
-        if (failed && tabIn(answered.tool, answered.args) > 0) return
-        for (const [record, tab] of this.tabbing.get(answered) ?? []) this.guard.over(record, tab).catch(() => {})
+        // sent yet.
+        if (failed && tabIn(answered.tool, answered.args) > 0) return undefined
+        // The model reads the answer once the guard looked, or could not in time:
+        // its next call may follow at once, and move the focus first.
+        const looks = (this.tabbing.get(answered) ?? []).map(([record, tab]) => this.guard.over(record, tab).catch(() => {}))
+        return looks.length > 0 ? this.guard.paused(Promise.all(looks)) : undefined
       },
     }
   }
