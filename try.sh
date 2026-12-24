@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One job of a try: named cases, a package's suite, or seeds of the fleet model.
-set -uo pipefail
+set -uo pipefail; export CREWLET_GO=$(command -v go)
 kind=$1; shift
 model() { go test -c -vet=off -o /tmp/ch.test ./internal/chatlet || exit 4; }
 run() { (cd internal/chatlet && /tmp/ch.test -test.count=1 -test.v -test.timeout "${2:-5m}" -test.run "$1") > /tmp/m.log 2>&1; }

@@ -14,12 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 1000044'
-          - 'cases'
-          - 'seeds 1000400-1000900'
-          - 'seeds 600400-600900'
-          - 'seeds 0-400'
-          - 'suite ./internal/statelog/... ./internal/iamdomain'
+          - 'suite ./internal/engine -run Reanchor|Evict|Gate|Statelog|StateLog|Adopt|Generation|Truncat|Regist|Listing|Floor|Restored|Rebuilt|Copy'
+          - 'suite ./internal/coord/...'
+          - 'suite ./internal/statelog ./internal/gitlet ./internal/iamdomain'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: b88e7a6578eba45a680449db981f6e204363bfb2
+          ref: 11c6b2925f0ffcd8848422a481844b50ca8285e3
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -58,4 +55,4 @@ jobs:
         with:
           path: all
           merge-multiple: true
-      - run: for f in all/*.txt; do echo "##### $f"; cat "$f"; done
+      - run: for f in all/*.txt; do echo "##### $f"; head -c 5000 "$f"; echo; done
