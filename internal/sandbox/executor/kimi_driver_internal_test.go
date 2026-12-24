@@ -106,6 +106,14 @@ type kimiProbe struct {
 	// the driver's.
 	events  []string
 	briefed chan struct{}
+	// refusals is how many of the driver's first dials of that socket are
+	// refused, dials those it made; with unanswered, the socket is served and
+	// answers none, each dial sent on dialled.
+	refusals, dials int
+	unanswered      bool
+	dialled         chan struct{}
+	// callBoundMs stands in for the driver's own bound of a call, 0 for that.
+	callBoundMs int
 	// asked is every frame the driver sent on that socket; heard is sent a
 	// value by each.
 	asked  []string
@@ -535,13 +543,20 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	probe.grow(probe.records)
 	kimi := filepath.Join(dir, "kimi")
 	ws := "ws://127.0.0.1:1/api/v1/ws"
-	if len(probe.events) > 0 {
+	if len(probe.events) > 0 || probe.unanswered {
 		ws = "ws" + strings.TrimPrefix(kimiEventSocket(t, probe), "http") + "/api/v1/ws"
 	}
 	stub := "#!/bin/sh\nprintf '{\"origin\":\"%s\",\"ws_url\":\"%s\",\"token\":\"t\"," +
 		"\"kimi_agent_protocol_version\":\"1.0.0\"}\\n' \"$PROBE_ORIGIN\" \"$PROBE_WS\"\n" +
 		"while [ ! -f \"$PROBE_DOWN\" ]; do sleep 0.05; done\n"
-	driver := filepath.Join(dir, "kimi-driver.mjs")
+	driver, source := filepath.Join(dir, "kimi-driver.mjs"), kimiDriverSource
+	if probe.callBoundMs > 0 {
+		const own = "const callBoundMs = 30_000\n"
+		if strings.Count(source, own) != 1 {
+			t.Fatalf("the driver holds %q %d times, want its one bound of a call", own, strings.Count(source, own))
+		}
+		source = strings.Replace(source, own, fmt.Sprintf("const callBoundMs = %d\n", probe.callBoundMs), 1)
+	}
 	if notes == "" {
 		notes = srv.URL + "/mcp/steer"
 	}
@@ -552,7 +567,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 		"report": probe.report, "reportStaging": probe.report + ".next", "serverPid": filepath.Join(dir, "kimi-server.pid"), "kimi": kimi,
 		"servers": probe.servers, "mcpConfig": kimiMCPHome, "webDenied": probe.webDenied, "checkouts": probe.checkouts,
 		"turnCap": probe.turnCap, "hold": probe.hold})
-	for name, body := range map[string][]byte{kimi: []byte(stub), driver: []byte(kimiDriverSource),
+	for name, body := range map[string][]byte{kimi: []byte(stub), driver: []byte(source),
 		filepath.Join(dir, holdClientFile):  holdClient,
 		filepath.Join(dir, "settings.json"): settings} {
 		writeHostProgram(t, name, body, 0o700)
@@ -1024,7 +1039,21 @@ func TestAContinuedKimiSessionIsRenewedByItsBindAndReportsNothing(t *testing.T) 
 func kimiEventSocket(t *testing.T, probe *kimiProbe) string {
 	t.Helper()
 	probe.briefed, probe.heard, probe.sent = make(chan struct{}), make(chan struct{}, 1), make(chan struct{})
+	probe.dialled = make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probe.mu.Lock()
+		probe.dials++
+		refused := probe.dials <= probe.refusals
+		probe.mu.Unlock()
+		switch {
+		case probe.unanswered:
+			probe.dialled <- struct{}{}
+			<-t.Context().Done()
+			return
+		case refused:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		accept := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")) //nolint:gosec // the protocol's own
 		conn, buf, err := w.(http.Hijacker).Hijack()
 		if err != nil {

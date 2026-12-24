@@ -54,11 +54,8 @@ func openLaggingLeafForTest(t *testing.T, cfg Config, opts ...queue.Option) *Que
 	if cfg.AckWait == 0 {
 		cfg.AckWait = lagAckWait
 	}
-	var link *linktest.Link
-	q := openLeafAcross(t, cfg, func(member string) string {
-		link = linktest.Lagging(t, member)
-		return link.Addr()
-	}, opts...)
+	link := linktest.Lagging(t, "")
+	q := openLeafAcross(t, cfg, link, opts...)
 	link.Lag(leafLag)
 	return q
 }

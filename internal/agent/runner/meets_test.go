@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -18,7 +19,7 @@ type meetsDesk struct{ may bool }
 
 func (meetsDesk) Entries() []tools.Entry {
 	var out []tools.Entry
-	for _, name := range append([]string{toolname.CallMeet}, prompts.MeetTools()...) {
+	for _, name := range append([]string{toolname.CallMeet}, builtin.InMeetTools()...) {
 		out = append(out, tools.Entry{Tool: stubTool{name: name}, Origin: tools.OriginBuiltin})
 	}
 	return out
@@ -75,7 +76,7 @@ func TestALaunchOffersTheMeetToolsAndCallMeetOnlyWhereItsTurnMayCall(t *testing.
 			}
 			_, req := launch(t, entries, opts, 1, "", nil)
 			active := req.Surface.Active()
-			for _, tool := range prompts.MeetTools() {
+			for _, tool := range builtin.InMeetTools() {
 				if slices.Contains(active, tool) != tc.inside {
 					t.Errorf("%s is offered %v, want %v: %v", tool, !tc.inside, tc.inside, active)
 				}

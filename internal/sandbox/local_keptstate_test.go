@@ -20,8 +20,8 @@ import (
 // start file holds, running the container at 0; `unpause` runs it; `rm`
 // removes it; `run` makes it running and writes its argv, one word a line, to
 // its run file; `exec` runs its command on the host with the container's home
-// read as the box's, so the mount probe passes. Every verb is logged to its
-// calls file.
+// read as the box's, so the mount probe passes; a keep's inspection finds the
+// recorded image. Every verb is logged to its calls file.
 type stateRuntime struct{ keepingRuntime }
 
 func newStateRuntime(t *testing.T, home, state string) stateRuntime {
@@ -50,6 +50,7 @@ exec)
 	for last; do :; done
 	cmd=$(printf '%s' "$last" | sed "s#`+hostbox.ContainerHome+`#"`+shellword.Quote(home)+`"#g")
 	exec /bin/sh -c "$cmd";;
+container) case "$*" in *SizeRw*) echo 'sha256:kept 1024';; esac;;
 info) exit 1;;
 esac
 exit 0
@@ -96,9 +97,9 @@ func TestAKeptBoxIsTakenFromTheStateItIsIn(t *testing.T) {
 		{name: "paused", state: "paused", want: executorkeep.BoxInPlace, asked: []string{"ps", "unpause"}},
 		{name: "stopped", state: "exited", want: executorkeep.BoxInPlace, asked: []string{"ps", "start"}},
 		{name: "its container gone", state: "", want: executorkeep.BoxRecreated,
-			asked: []string{"ps", "info", "run", "exec"}},
+			asked: []string{"ps", "info", "run", "exec", "container"}},
 		{name: "its start refused", state: "exited", start: "1", want: executorkeep.BoxRecreated,
-			asked: []string{"ps", "start", "rm", "info", "run", "exec"}},
+			asked: []string{"ps", "start", "rm", "info", "run", "exec", "container"}},
 		{name: "its home gone", state: "exited", homeGone: true, gone: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -160,6 +161,55 @@ func TestAKeptBoxIsTakenFromTheStateItIsIn(t *testing.T) {
 				t.Errorf("the container was made again with %q, want the recorded image over the box's home", run)
 			}
 		})
+	}
+}
+
+// A CONTAINER TAKEN AGAIN IS SCRUBBED RUNNING, THEN STOPPED for its take: every file of
+// its home with a value of the unfinished launch is gone and the rest stands. A box whose
+// home is gone is gone, the runtime never asked.
+//
+// Mutations, each red: scrub it without running it; leave the file; ask for a home gone.
+func TestAContainerTakenAgainIsScrubbedOfItsUnfinishedLaunch(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	probe := &Local{opts: LocalOptions{Placement: Container}, root: root}
+	layout, err := probe.layout("box1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(layout.records(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = writeRecord(layout, setupRecord, []byte("a-setup-key")); err != nil {
+		t.Fatal(err)
+	}
+	left, work := filepath.Join(layout.home(), "conf", "server.json"), filepath.Join(layout.home(), "repo", "main.go")
+	writeFile(t, left, `{"key":"`+deadLaunchs+`"}`)
+	writeFile(t, work, "package main\n")
+	runtime := newStateRuntime(t, layout.home(), "exited")
+	local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
+		cli: containerCLI{path: runtime.path}}
+	if err = local.ScrubTaken(t.Context(), KeptBox{Box: "box1", ImageID: "sha256:kept"}, []string{deadLaunchs}); err != nil {
+		t.Fatalf("ScrubTaken: %v", err)
+	}
+	calls := runtime.calls(t)
+	if start, stop := slices.Index(calls, "start"), slices.Index(calls, "stop"); start < 0 || stop < start {
+		t.Errorf("the scrub asked the runtime %v, want the container started, then stopped", calls)
+	}
+	if _, err = os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a file with the unfinished launch's value is still there (%v)", err)
+	}
+	if got := readOr(t, work); got != "package main\n" {
+		t.Errorf("the work reads %q, want it untouched", got)
+	}
+	if err = os.RemoveAll(layout.home()); err != nil {
+		t.Fatal(err)
+	}
+	if err = local.ScrubTaken(t.Context(), KeptBox{Box: "box1"}, []string{deadLaunchs}); !errors.Is(err, ErrBoxGone) {
+		t.Errorf("scrubbing a box whose home is gone = %v, want it gone", err)
+	}
+	if after := runtime.calls(t); len(after) != len(calls) {
+		t.Errorf("a box whose home is gone asked the runtime %v", after[len(calls):])
 	}
 }
 

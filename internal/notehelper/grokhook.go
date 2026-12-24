@@ -113,9 +113,10 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	default:
 		return exitDone
 	}
+	left := hookLeft(f.limit, newGrokDaemonCount(f.daemonStart, f.daemonLogs, f.home, main).count)
 	answer, token := "", ""
-	if cfg.Endpoint != "" {
-		if answer, token, err = take(took, cfg, boundary); err != nil {
+	if cfg.Endpoint != "" && (!finish || !stepsSpent(took, left)) {
+		if answer, token, err = ask.take(took, cfg, boundary); err != nil {
 			logger.Printf("no note was taken: %v", err)
 		}
 	}
@@ -126,12 +127,9 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		if in.Event == "PostToolUseFailure" {
 			answer = strings.Replace(answer, `"hookEventName":"PostToolUse"`, `"hookEventName":"PostToolUseFailure"`, 1)
 		}
-		// THE ANSWER FIRST, then its token: a token on the record stands for an
-		// answer written whole.
-		if _, err := io.WriteString(stdout, answer); err != nil {
+		if !(takenNote{answer: answer, token: token}).write(stdout, stderr) {
 			return exitDone
 		}
-		_, _ = io.WriteString(stderr, token+"\n")
 		if finish {
 			ask.given(ctx, f, readSaid(f.say), stderr)
 		}
@@ -142,9 +140,11 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	}
 	// TELLS IS FALSE: Grok opens a turn of its own as a sub-agent ends (measured),
 	// but not while its agent rests in this hook, so the engine says it.
-	word, said := ask.ask(ctx, f, stderr, "grok-hook", grokLook(in.Tasks, in.Transcript),
-		hookLeft(f.limit, newGrokDaemonCount(f.daemonStart, f.daemonLogs, f.home, main).count))
-	if word.Do == "say" && writeBlock(stdout, "block", word.Say, 0) {
+	word, said := ask.ask(ctx, f, cfg, stderr, "grok-hook", grokLook(in.Tasks, in.Transcript), left)
+	switch {
+	case word.Do == doNote && word.note.write(stdout, stderr):
+		ask.given(ctx, f, said, stderr)
+	case word.Do == "say" && writeBlock(stdout, "block", word.Say, 0):
 		ask.handed(ctx, f, word, said, stderr)
 	}
 	return exitDone

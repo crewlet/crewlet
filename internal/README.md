@@ -95,7 +95,7 @@
 | `tools/argval` | How a first-party tool reads one argument a model sent: one reader per declared type that both decides whether a value is one and returns it, shared by the surface check and the builtin tools (ADR-0059). A leaf over the standard library |
 | `tools/toolargs` | A tool call's arguments: the one decode every transport shares, and the canonical form (closed-set members spelt as the set spells them, nulls left out) every step after the entry reads. |
 | `tools/toolschema` | A tool's input schema as an MCP client takes it: the one object-schema builder every catalogue uses, and the check the tool session lists a tool by. A leaf over the standard library |
-| `tools/toolschema/toolschematest` | Holds a tool's input schema to that check and the JSON Schema meta-schema, for the sweeps over every first-party tool |
+| `tools/toolschema/toolschematest` | Holds every first-party tool's input schema to that check and the JSON Schema meta-schema, and its words to a length |
 | `caveat` | What a landed write or a refusal tells its caller beside the outcome, worded for a model and for a person at once, with the action asked of a person (ADR-0060) |
 | `modelnote` | Carries, in process only, the sentence a tool call answered a model with, from the answering route to an in-process caller whose own model made the request (the Dashboard Assistant). |
 | `mcp` | MCP client: supervises each server (a stdio child is a process tree on an allowlisted environment), files and levels its tools, and reports why a server failed. |
@@ -191,6 +191,9 @@
 | `api/mcpbridge` | Serves a detached box run's tool surface (a seat's executor) to its harness over MCP on HTTP, dispatching through `tools.Surface`, fleet-addressed and relayed to the seat holder. |
 | `mcprelay` | `crewlet mcp-relay <socket>`: the stdio MCP server a harness starts for a seat's tool session, copying stdin to the engine's per-run unix socket and back; reads only its argv |
 | `jobsupervisor` | `crewlet job-supervisor <grace> <command...>`: what a `direct` box's job runs under, the process the kernel ties everything the job started to, which it ends when the job ends |
+| `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that or failed, with a caretaker standing in meanwhile, and ends as it ended; and the engine's side of the two pipes between them |
+| `childpipe` | Hands a child process ends of pipes at descriptors past its standard three, named by what they are, and has the child find them and keep them from what it starts |
+| `nodestart` | What one start of a node leaves for the next, in files beside its store (the mode it was asked for, that an engine of it has ever started), and the lock of the one process that keeps the node |
 | `mcpreview` | Decides from the fleet's MCP listings and the accepted tool definitions which tools a server changed since their levels were decided and which ask a person first (ADR-0078); one pure reading shared by every caller |
 | `toolsession` | One phase's tools served to one harness run over MCP, on a unix socket per run: the engine's end of `crewlet mcp-relay`. Transport only; the tool loop decides every call. |
 | `toolsession/toolsessiontest` | The one contract suite every `toolsession.Dispatcher` (the tool loop's, the bridge's) runs, through a real MCP session, so the gates both hold are written once |
@@ -267,7 +270,7 @@
 | `runstep` | What went wrong in a run's own steps: its calls that failed or were made over and over, counted by `sandbox/executor` and told to the round's reviewer. |
 | `tabular` | CSV and XLSX downloads of a table, one implementation of each, escaping formula-like cells and refusing what a format cannot hold, shared by the datastore export and the assistant's table cards |
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
-| `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice, and gates the module against brackets, hand-joined lists and em dashes in person-facing text. |
+| `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice. |
 | `jsoncarry` | How a record round-trips through a build that only half understands it: a decode keeps the fields the struct has no home for and the next encode folds them back in; a carried field loses to a known one. A leaf over `encoding/json` and `reflect`. |
 | `jsonwhole` | The one rule a message that makes its reader act is read by: whole, or refused naming the first member its build does not declare, by its JSON pointer. A leaf over the standard library. |
 | `httprelay` | Carries one HTTP exchange from the node that received it to the process holding what answers it, over the broker's ephemeral request and reply, as signed, acknowledged frames. |
@@ -310,7 +313,7 @@
 | `outside` | Each integration's vendor roots (a host and the company's values) a path extends, and shortcuts: what setup steps link and Ask Crewlet offers as a vendor page card. |
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
 | `stoppedwrites` | Tells which streams the embedded broker no longer writes, after a disk error it doesn't recover from without a restart. |
-| `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes the stream's lead off it and reports it until it is whole. |
+| `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes every lead off it, and refills and reports it until whole. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |
 | `jwks` | The one cached, singleflight reader of a published JSON Web Key Set (RSA keys only): what the Forge relay verifies Atlassian's signed token against, and the one place that decides what a key set is trusted to say. |
@@ -322,6 +325,8 @@
 | `metaterm` | The gate that refuses a JetStream metadata request in non-test code that no term's helper or marker covers, so none waits the client's five-second request term. |
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
+| `solo/treegate` | Declares a test package a gate over the source tree, which `make test-gates` runs without the race detector |
+| `wordsgate` | Test-only: refuses a set printed in brackets or joined by hand in the module's text, and an em dash in person-facing text |
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
 | `harnesscheck` | TEST-ONLY: the daily check of each harness's newest release: drives the one on `PATH` as the engine does, against a stand-in model, and says which facts this build no longer reads of it. |
 | `programtest` | Test support: writes a program a case then runs, under the fork lock, so no child forked meanwhile holds it open and has the kernel refuse it (`WriteFile`). |
@@ -331,6 +336,7 @@
 | `docsgate` | Test-only gates holding the tree's markdown links, anchors, docs index, coordination-bucket inventories and the always-loaded agent instructions to the files and code they name |
 | `commentgate` | Test-only: holds every comment block outside a package doc to 12 lines and every row of this file to one line, each against an inventory of older code that only shrinks (#1474) |
 | `publishgate` | Test-only: holds the workflows that publish the engine's image, and the scripts they ask the registry with, to a signature, a provenance and tags the registry really shows |
+| `prefixgate` | Test-only: `api/httpjson`'s table of the module's package names is the tree's packages, both ways |
 | `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why it may be left out, and the dashboard's wire types declare each as it is sent, each against an inventory of older code that only shrinks |
 | `docslinks` | Test-only guard that every docs-site link this repository carries names a page the site builds under its product and version segment. |
 | `clientsource` | Finds a declaration the dashboard makes, by name and syntax rather than path or layout, so a gate can hold it against the engine's own copy |

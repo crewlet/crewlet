@@ -78,11 +78,8 @@ func TestAMetadataRequestOutlastsTheRequestTerm(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var link *linktest.Link
-			q := openLeafAcross(t, Config{}, func(member string) string {
-				link = linktest.Slow(t, member, 1<<30)
-				return link.Addr()
-			})
+			link := linktest.Slow(t, "", 1<<30)
+			q := openLeafAcross(t, Config{}, link)
 			ask := tc.ready(t, q)
 			if term := q.js.Options().DefaultTimeout; term != jsapi.RequestTerm {
 				t.Fatalf("the leaf's client waits %v unbounded, want the request term %v "+

@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
@@ -50,10 +51,14 @@ func TestPendingStoreContract(t *testing.T) {
 	// recovered by whichever node owns its seat next. internal/coord/coordtest
 	// certifies the record itself; this suite covers the conditional flips built
 	// on it: the at-most-once tail claim, the epoch fence, the pause expiry.
-	sandboxtest.Run(t, func(*testing.T) (sandbox.PendingStore, coord.SandboxRuns) {
+	// internal/coord/kv runs it over the store a fleet runs on.
+	sandboxtest.Run(t, func(*testing.T) func() coord.SandboxRuns {
 		runs := memory.NewFleet()
-		return sandbox.NewCoordStore(runs, unmeasuredFleet), runs
-	}, func(runs coord.SandboxRuns) sandbox.PendingStore { return sandbox.NewCoordStore(runs, unmeasuredFleet) })
+		return func() coord.SandboxRuns { return runs }
+	},
+		func(runs coord.SandboxRuns, now func() time.Time) sandbox.PendingStore {
+			return sandbox.NewCoordStore(runs, unmeasuredFleet).WithClock(now)
+		})
 }
 
 // NOTHING EMPTY EVER ANSWERS ANYTHING, a rule of the value rather than of the

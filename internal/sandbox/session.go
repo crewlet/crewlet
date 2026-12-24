@@ -207,6 +207,11 @@ type SessionKeep interface {
 	SealHanded(turnID string, handed []byte) (string, error)
 	OpenHanded(turnID, sealed string) ([]byte, error)
 
+	// SealBoxHanded and OpenBoxHanded are the two for the record of a kept box
+	// ([KeptBox.Handed]), bound to the box: launches of several turns add to it.
+	SealBoxHanded(box string, handed []byte) (string, error)
+	OpenBoxHanded(box, sealed string) ([]byte, error)
+
 	// MintedAt is the instant a turn's derived operations are minted at: its
 	// work's start, or the instant the turn was rebased onto where that start
 	// is past the operation ledger's horizon (statelog.MintAt), as every
@@ -3469,6 +3474,16 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 				"this host: %w", ErrHandedUnknown, err)
 		default:
 			values = append(values, loginValuesOf(onHost)...)
+		}
+	}
+	if holder, holds := Inner(box).(loginHolder); holds {
+		elsewhere, err := holder.LoginsElsewhere()
+		if err != nil {
+			return nil, fmt.Errorf("%w: a login the box holds away from its path could not be read: %w",
+				ErrHandedUnknown, err)
+		}
+		for _, login := range elsewhere {
+			values = append(values, loginValuesOf(login)...)
 		}
 	}
 	values = dedupe(values)

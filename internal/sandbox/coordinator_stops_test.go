@@ -1315,6 +1315,13 @@ func (s *refusingStore) ReserveLaunch(ctx context.Context, run PendingRun, fence
 	return s.inner.ReserveLaunch(ctx, run, fence)
 }
 
+func (s *refusingStore) MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) error {
+	if s.called("MarkRelaunchBox") {
+		return errRefusedCall
+	}
+	return s.inner.MarkRelaunchBox(ctx, turnID, launch, box, fence)
+}
+
 func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error) {
 	if s.called("WithdrawLaunch") {
 		return false, errRefusedCall
@@ -1500,6 +1507,14 @@ func (s *refusingStore) Handed(ctx context.Context, run PendingRun) (string, err
 		return "", errRefusedCall
 	}
 	return s.inner.Handed(ctx, run)
+}
+
+func (s *refusingStore) JoinHanded(ctx context.Context, turnID, job string,
+	add func(sealed string) (next, incomplete string)) error {
+	if s.called("JoinHanded") {
+		return errRefusedCall
+	}
+	return s.inner.JoinHanded(ctx, turnID, job, add)
 }
 
 func (s *refusingStore) AddHanded(ctx context.Context, run PendingRun,
@@ -1809,11 +1824,18 @@ func (s *refusingStore) HandBackWakes(ctx context.Context, turnID, launch string
 	return s.inner.HandBackWakes(ctx, turnID, launch, ids)
 }
 
-func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error) {
+func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, copies ...DroppedCopy) (bool, error) {
 	if s.called("KeepDropped") {
 		return false, errRefusedCall
 	}
-	return s.inner.KeepDropped(ctx, turnID, c)
+	return s.inner.KeepDropped(ctx, turnID, copies...)
+}
+
+func (s *refusingStore) HeldDropped(ctx context.Context, turnID string) ([]DroppedCopy, error) {
+	if s.called("HeldDropped") {
+		return nil, errRefusedCall
+	}
+	return s.inner.HeldDropped(ctx, turnID)
 }
 
 func (s *refusingStore) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error) {
@@ -1975,12 +1997,12 @@ func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch strin
 }
 
 func (s *refusingStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry, steps *RoundSteps) (bool, error) {
+	begun ResumeBegun) (bool, error) {
 
 	if s.called("MarkResumeBegun") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, carry, steps)
+	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, begun)
 }
 
 func (s *refusingStore) WatchNotes(ctx context.Context, turnID string) (<-chan NotesView, error) {

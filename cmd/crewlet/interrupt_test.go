@@ -43,9 +43,11 @@ type interruptProbe struct {
 	// Signal is what the operator presses: once to stop the run, then once
 	// more.
 	Signal syscall.Signal
-	// AfterFatal has the run hand the signals back with no signal behind it,
-	// as a node that stops itself does, and press only once.
+	// AfterFatal has the run stop itself, with no signal behind it, and press
+	// only once.
 	AfterFatal bool
+	// Told has that press reach the run as its parent process's word.
+	Told bool
 	// Hangup has the run start a shell that hangs itself up, and then hang
 	// the run up: [TestARunStartedIgnoringHangupGivesItsChildrenTheDefault].
 	Hangup bool
@@ -86,7 +88,7 @@ func runHangupProbe() {
 		fmt.Println("the probe started with SIGHUP at its default, want it ignored")
 		os.Exit(interruptProbeWrongDisposition)
 	}
-	_, held := interruptContext()
+	_, held := interruptContext(nil)
 	defer held.end()
 	err := exec.Command("sh", "-c", "kill -HUP $$; sleep 5").Run()
 	var exit *exec.ExitError
@@ -163,6 +165,12 @@ func TestASecondInterruptKillsTheProcess(t *testing.T) {
 			Signal: syscall.SIGINT, AfterFatal: true},
 		want:  fmt.Sprintf("exited %d", interruptedStatus),
 		ended: exitedInterrupted,
+	}, {
+		// Of docker's stop, say, the engine hears by its parent alone.
+		name:  "a parent process's word after a node stopped itself",
+		probe: interruptProbe{Signal: syscall.SIGTERM, AfterFatal: true, Told: true},
+		want:  "killed by SIGTERM",
+		ended: signalled(syscall.SIGTERM),
 	}} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -215,11 +223,12 @@ func runInterruptProbe() {
 		os.Exit(interruptProbeWrongDisposition)
 	}
 
-	ctx, held := interruptContext()
+	stopped := make(chan struct{})
+	ctx, held := interruptContext(stopped)
 	defer held.end()
 
 	if probe.AfterFatal {
-		held.handBack()
+		held.stopItself()
 	} else if err := syscall.Kill(syscall.Getpid(), probe.Signal); err != nil {
 		fmt.Println("first interrupt:", err)
 		os.Exit(interruptProbeNotCancelled)
@@ -230,17 +239,50 @@ func runInterruptProbe() {
 		fmt.Println("the first interrupt did not cancel the run")
 		os.Exit(interruptProbeNotCancelled)
 	}
+	// Nobody asked a run that stopped itself to stop.
+	if asked := held.toldToStop(); asked == probe.AfterFatal {
+		fmt.Printf("the run stopped itself: %t, and somebody asked it to: %t\n", probe.AfterFatal, asked)
+		os.Exit(interruptProbeNotCancelled)
+	}
 
 	// ONCE. The hand-back is done before the context is cancelled, so the
 	// next press reaches the second tier with no window to land in; a person
 	// pressing again would hide one, and so would this pressing in a loop.
-	if err := syscall.Kill(syscall.Getpid(), probe.Signal); err != nil {
+	if probe.Told {
+		close(stopped)
+	} else if err := syscall.Kill(syscall.Getpid(), probe.Signal); err != nil {
 		fmt.Println("second interrupt:", err)
 		os.Exit(interruptProbeSurvived)
 	}
 	time.Sleep(10 * time.Second)
 	fmt.Printf("the interrupt after the run was cancelled was swallowed (%v)\n", probe.Signal)
 	os.Exit(interruptProbeSurvived)
+}
+
+// A PARENT PROCESS'S WORD STOPS A RUN AND IS NO PRESS: the engine's own signal,
+// beside it wherever a whole unit or a terminal's front was signalled, is still the
+// first, which drains, and not the second, which ends it at once.
+//
+// Mutation: hand the signals back as the word comes, leave the run going, or forget who
+// asked it to stop.
+func TestAParentsWordStopsARunAndIsNoPress(t *testing.T) {
+	t.Parallel()
+	stopped := make(chan struct{})
+	ctx, held := interruptContext(stopped)
+	defer held.end()
+	close(stopped)
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		t.Fatal("the parent's word did not stop the run")
+	}
+	if !held.toldToStop() {
+		t.Error("the run its parent stopped says nobody asked it to: what ends it would be told as a failure")
+	}
+	// What the first press does, and a second finds done.
+	if !held.handBack() {
+		t.Error("the parent's word was a press: the engine's own signal would end it undrained")
+	}
 }
 
 // launchInterruptProbe sets the dispositions the case starts with and execs

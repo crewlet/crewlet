@@ -72,6 +72,7 @@ const fleet = (nodes: FleetNode[], active: FleetActivation | null = activation) 
   duties: [],
   unplaceable: [],
   unmanned_roles: [],
+  away: [],
   this_node: nodes[0]?.id ?? "",
   target_epoch: active?.epoch ?? 0,
   activation: active,

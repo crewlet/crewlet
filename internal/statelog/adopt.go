@@ -230,9 +230,13 @@ type NoOffer struct {
 	// it is held against, the transfer or its inspection.
 	Unfit bool
 
-	// NotHeld is the logs whose newest record here some donor's rows were not shown to
-	// hold ([OfferRequest.Holding]), sorted.
+	// NotHeld is the logs of which some donor's rows were not shown to hold what this
+	// node's do ([OfferRequest.Holding], [OfferRequest.Lost]), sorted.
 	NotHeld []string
+
+	// Short is every donor whose artefact stops before what was asked of a log. Its next
+	// one may not, which the register says, as of Unready.
+	Short []string
 
 	// refusals is each donor's own reason.
 	refusals []error
@@ -242,8 +246,8 @@ type NoOffer struct {
 type lost struct{ logs []string }
 
 func (l *lost) Error() string {
-	return "its rows aren't shown to hold the newest record this node has of " + words.And(l.logs) +
-		", which adopting them would lose"
+	return "its rows aren't shown to hold all this node's do of " + words.And(l.logs) +
+		", so adopting them could lose the last copy of a record"
 }
 
 // notHeld files err's logs where it is that refusal.
@@ -385,6 +389,9 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 				none.Unready = append(none.Unready, offer.Donor)
 			}
 			none.Unfit = none.Unfit || weighed[i].held
+			if offer.Manifest.short(req) {
+				none.Short = append(none.Short, offer.Donor)
+			}
 			// LOGGED as well as joined: the engine's no-offer branch
 			// does not say what it turned down. This step-2 refusal is
 			// what a rolling upgrade reaches (a donor running fewer

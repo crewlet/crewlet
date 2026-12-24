@@ -812,6 +812,24 @@ describe("a search's words, marked", () => {
     expect(draw("Drain the node, then run `drain`.").querySelector("mark")).toBeNull();
   });
 
+  // THE ENGINE NAMES THE WORDS IT MATCHED, and "Google" is not one of a search
+  // for "go". Mutations, each red: leave `whole` out in the prose, in a link's
+  // label, or in either of the code's two.
+  it("marks a word whole, never the start of a longer one", () => {
+    const { container } = render(
+      <div>
+        {renderMarkdown(
+          "Go to Google, run `go tool golangci-lint` or `golangci-lint`, then [Google where to go](https://example.com).",
+          { highlight: ["Go"] },
+        )}
+      </div>,
+    );
+    const marked = [...container.querySelectorAll("mark")];
+    expect(marked.map((m) => m.textContent)).toEqual(["Go", "go", "go"]);
+    expect(marked.map((m) => m.closest("code, a")?.tagName ?? "")).toEqual(["", "CODE", "A"]);
+    expect(container.querySelectorAll("code")[1]?.children).toHaveLength(0);
+  });
+
   // A PATH IN CODE BREAKS AT ITS SEPARATORS, which only plain text does.
   // Mutation: hand every code span to `Highlight`.
   it("leaves the code a search did not match as it was", () => {

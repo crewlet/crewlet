@@ -199,7 +199,7 @@ const copilotBudgetStandIn = `#!/bin/sh
 case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
   if [ -z "$4" ] && [ -f "$HOME/answer.settings" ]; then cat "$HOME/answer.settings"; else echo '{}'; fi; exit 0;; esac
-ext=; if [ ! -e "$HOME/noext" ] && grep -q '"helper":"/' "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" 2> /dev/null; then ext=1; fi
+ext=; if [ ! -e "$HOME/noext" ] && grep -q '"helper":"/' "$COPILOT_HOME/extensions/$CREWLET_COPILOT_EXTENSION/extension.mjs" 2> /dev/null; then ext=1; fi
 id=; prev=; for a in "$@"; do [ "$prev" = --session-id ] && id=$a; prev=$a; done
 d="$COPILOT_HOME/session-state/$id"; s="$HOME/seen"; mkdir -p "$s"
 n=$(($(cat "$s/attempts" 2> /dev/null | wc -l) + 1))
@@ -215,7 +215,7 @@ src=new; [ ! -f "$d/events.jsonl" ] || src=resume
 mkdir -p "$d"; printf '{"type":"user.message","data":{"content":"brief"}}\n' >> "$d/events.jsonl"
 [ "$src" = resume ] || [ -z "$ext" ] || { kf="$HOME/.crewlet/copilot-repo/kept"; if [ -f "$kf" ]; then cp "$kf" "$d/crewlet-checkouts"; else : > "$d/crewlet-checkouts"; fi; }
 [ -z "$ext" ] || : > "$HOME/.crewlet/copilot-armed"
-[ ! -f "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" ] || [ -e "$HOME/noext" ] ||
+[ ! -f "$COPILOT_HOME/extensions/$CREWLET_COPILOT_EXTENSION/extension.mjs" ] || [ -e "$HOME/noext" ] ||
   echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
 [ -z "$ext" ] || [ ! -e "$HOME/armonce" ] || : > "$HOME/noext"
 if [ -n "$ext" ] && [ -e "$HOME/unheld" ] && grep -q '^continued yes$' "$HOME/.crewlet/session"; then

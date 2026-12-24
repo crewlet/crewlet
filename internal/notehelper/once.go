@@ -37,6 +37,7 @@ var oneShots = map[string]oneShot{
 	"codex-nested":      {run: runCodexNested, config: true},
 	"claude-nested":     {run: runClaudeNested, config: true},
 	"claude-memory":     {run: runClaudeMemory, config: true},
+	"claude-hook":       {run: runClaudeHook, config: true},
 	"qwen-nested":       {run: runQwenNested, config: true},
 	"codex-bridge":      {run: runCodexBridge, config: true},
 	"grok-nested":       {run: runGrokNested, config: true},
@@ -153,7 +154,8 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 }
 
 // takeConfig is what a one-shot run reads from the file -config names: the
-// bridge's MCP endpoint and headers, the tool a take calls, the skill route,
+// bridge's MCP endpoint and headers, the tool a take calls, the notes route a
+// held finish asks whether a note waits ([stopAsk.watchNotes]), the skill route,
 // and, for a harness whose skill load is a read of the skill's file (Grok
 // Build's), the directory the run's skills are written in. A file, since a
 // hook's environment may be scrubbed, and one never on a command line, which
@@ -162,6 +164,7 @@ type takeConfig struct {
 	Endpoint  string            `json:"endpoint,omitempty"`
 	Headers   map[string]string `json:"headers,omitempty"`
 	Tool      string            `json:"tool,omitempty"`
+	Notes     string            `json:"notes,omitempty"`
 	Skills    string            `json:"skills,omitempty"`
 	SkillsDir string            `json:"skillsDir,omitempty"`
 }
@@ -202,19 +205,24 @@ const maxTake = 1 << 20
 // token, and the token; both empty for none. Every error leaves nothing
 // handed over: a take the harness never received is told again.
 func take(ctx context.Context, cfg takeConfig, boundary string) (answer, token string, err error) {
-	if cfg.Endpoint == "" || cfg.Tool == "" {
-		return "", "", nil
-	}
-	client := mcpClient{endpoint: cfg.Endpoint, headers: cfg.Headers}
-	if err = client.open(ctx); err != nil {
-		return "", "", err
-	}
-	defer client.close(ctx)
-	text, err := client.call(ctx, cfg.Tool, map[string]string{"event": boundary, "agent": ""})
+	text, err := takeText(ctx, cfg, boundary)
 	if err != nil || text == "" {
 		return "", "", err
 	}
 	return splitTake(text)
+}
+
+// takeText is [take]'s answer as the bridge wrote it.
+func takeText(ctx context.Context, cfg takeConfig, boundary string) (string, error) {
+	if cfg.Endpoint == "" || cfg.Tool == "" {
+		return "", nil
+	}
+	client := mcpClient{endpoint: cfg.Endpoint, headers: cfg.Headers}
+	if err := client.open(ctx); err != nil {
+		return "", err
+	}
+	defer client.close(ctx)
+	return client.call(ctx, cfg.Tool, map[string]string{"event": boundary, "agent": ""})
 }
 
 // splitTake is text, a take's answer, without [takeField], and that field's

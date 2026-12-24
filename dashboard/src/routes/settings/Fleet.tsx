@@ -29,7 +29,7 @@
  * single place it is read and the rule that keeps it honest.
  */
 
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { uiletTone } from "~/ui/primitives.tsx";
 
 import {
@@ -64,6 +64,7 @@ import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { href } from "~/app/router.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
+import { underWay } from "~/lib/nodeAway.ts";
 import { dutyName } from "~/lib/duties.ts";
 import { usePublishFleet } from "~/app/Shell.tsx";
 import { useEngineHealth } from "~/lib/store-hooks.ts";
@@ -72,6 +73,7 @@ import { fmtCount, fmtDuration, plural } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { configStanding, offRevision, type ConfigStanding } from "~/lib/configStanding.ts";
 import { standingCaption, standingWords } from "./standingWords.ts";
+import type { AwayNode } from "~/contract/fleet.ts";
 import type {
   FleetAnswer,
   FleetDutyLease,
@@ -85,6 +87,7 @@ import { MachineUseCard } from "./MachineUse.tsx";
 import { MachineHistoryCard } from "./MachineHistory.tsx";
 import { BoxPodsCard } from "./BoxPods.tsx";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
+import { AwayNodes, AwayNote, AwayTag, NodeOrders } from "./NodeOrders.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
@@ -94,6 +97,43 @@ import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
  */
 export const FLEET_POLL_MS = 15_000;
 const POLL_MS = FLEET_POLL_MS;
+
+/**
+ * And how often while a node restarts, drains or stops: a restart is over in seconds, so
+ * the ordinary poll would show one step of it. The command line's `-wait` asks as often.
+ */
+const UNDER_WAY_POLL_MS = 2_000;
+
+/**
+ * The fleet as this screen reads it, and `told` for a node's own answer to an order: what
+ * it says of itself stands on screen until the next reading, which is asked for at once.
+ */
+function useFleet(enabled = true) {
+  const [moving, setMoving] = useState(false);
+  const read = useQuery("fleet", undefined, {
+    enabled,
+    pollMs: moving ? UNDER_WAY_POLL_MS : POLL_MS,
+  });
+  const [said, setSaid] = useState<{ over: FleetAnswer; by: AwayNode } | null>(null);
+  const { refetch } = read;
+  const data = useMemo(
+    () =>
+      read.data && said?.over === read.data
+        ? {
+            ...read.data,
+            away: [...read.data.away.filter((a) => a.node !== said.by.node), said.by],
+          }
+        : read.data,
+    [read.data, said],
+  );
+  const some = data?.away.some(underWay) ?? false;
+  useEffect(() => setMoving(some), [some]);
+  const told = (by: AwayNode) => {
+    if (read.data) setSaid({ over: read.data, by });
+    refetch();
+  };
+  return { ...read, data, told };
+}
 
 /** The apply status the control plane reports, as a [Tag] variant. */
 const STATUS_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = {
@@ -195,7 +235,7 @@ function PostureCell({ node }: { node: FleetNode }) {
 function FleetScreen() {
   const seatBadge = useSeatBadgeOf();
   const now = useNow();
-  const { data, loading, error, refusal } = useQuery("fleet", undefined, { pollMs: POLL_MS });
+  const { data, loading, error, refusal } = useFleet();
   // THE BROKER'S MEMBERSHIP, polled beside the lease table on the same
   // cadence: a member that died is noticed on both at once.
   const broker = useQuery("fleet_broker", undefined, { pollMs: POLL_MS });
@@ -204,6 +244,10 @@ function FleetScreen() {
   const { open: openPeek } = usePeekControls();
 
   const nodes = useMemo(() => data?.nodes ?? [], [data]);
+  const known = useMemo(
+    () => [...nodes, ...(data?.away ?? []).map((a) => ({ id: a.node }))],
+    [nodes, data],
+  );
   // WHAT `[` AND `]` WALK. Published rather than handed to the rail, because
   // only the list knows what it is showing — see `PeekHost`.
   //
@@ -278,6 +322,8 @@ function FleetScreen() {
                 }
           }
         >
+          <AwayNodes away={data.away} now={now} />
+
           <Card padding="none">
             <Card.Header count={nodes.length}>
               <Card.Title>Nodes</Card.Title>
@@ -324,8 +370,7 @@ function FleetScreen() {
                   cell: (n) => (
                     <span className="row gap-1">
                       <InlineCode>{n.id}</InlineCode>
-                      {n.id === data?.this_node && <Tag variant="brand">this one</Tag>}
-                      {n.draining && <Tag variant="warning">draining</Tag>}
+                      {nodeFlags(n, data)}
                     </span>
                   ),
                 },
@@ -498,7 +543,7 @@ function FleetScreen() {
 
           {data.box_pods && <BoxPodsCard pods={data.box_pods} />}
 
-          <GoneNodes live={nodes} now={now} />
+          <GoneNodes known={known} now={now} />
 
           {nodes.some((n) => n.config_error) && (
             <Card>
@@ -748,21 +793,25 @@ export function HeldSince({ lease, now }: { lease: FleetSeatLease; now: number }
 }
 
 /**
- * The two tags a node wears beside its title, or NOTHING AT ALL.
+ * The tags a node wears beside its name, or NOTHING AT ALL.
  *
  * An empty element would still take a gap in the header row, so a healthy node
  * on a single-node company would sit with a hole where a state it is not in
  * would have been.
+ *
+ * WHAT IT IS DOING IS THE FLEET'S RECORD of it where there is one, which also says why;
+ * its own beat says only that it drains, and is behind the record by up to one beat.
  */
-function nodeFlags(node: FleetNode, thisNode?: string): React.ReactNode {
-  const here = node.id === thisNode;
-  if (!here && !node.draining) return undefined;
+function nodeFlags(node: FleetNode, answer: FleetAnswer): React.ReactNode {
+  const here = node.id === answer.this_node;
+  const away = answer.away.find((a) => a.node === node.id);
+  if (!here && !away && !node.draining) return undefined;
   return (
     <span className="row gap-1">
       {/* The accent says WHERE THE READER IS, which is the one thing it is
-          reserved for; `draining` is a state and takes a state's tone. */}
+          reserved for; what it is doing is a state and takes a state's tone. */}
       {here && <Tag variant="brand">this one</Tag>}
-      {node.draining && <Tag variant="warning">draining</Tag>}
+      {away ? <AwayTag away={away} /> : node.draining && <Tag variant="warning">draining</Tag>}
     </span>
   );
 }
@@ -777,10 +826,8 @@ function nodeFlags(node: FleetNode, thisNode?: string): React.ReactNode {
  */
 export function NodeScreen({ id }: { id: string }) {
   const now = useNow();
-  const { data, loading, error, refusal } = useQuery("fleet", undefined, {
-    enabled: id !== "",
-    pollMs: POLL_MS,
-  });
+  const { data, loading, error, refusal, told } = useFleet(id !== "");
+  const away = data?.away.find((a) => a.node === id);
   usePublishFleet(data);
   const node = data?.nodes.find((n) => n.id === id);
   const version = useNodeVersion(id, data?.this_node);
@@ -807,9 +854,11 @@ export function NodeScreen({ id }: { id: string }) {
                 // a header that printed it twice would spend its widest line
                 // saying one thing.
                 title={node.id}
-                status={nodeFlags(node, data.this_node)}
+                status={nodeFlags(node, data)}
                 facts={nodeFacts({ node, answer: data, version })}
+                actions={<NodeOrders node={node} answer={data} onTold={told} />}
               />
+              {away && <AwayNote away={away} now={now} />}
               <NodePanels
                 node={node}
                 answer={data}
@@ -841,7 +890,7 @@ export function NodeScreen({ id }: { id: string }) {
               </Card>
             </>
           ) : (
-            <GoneNode key={id} id={id} now={now} none={<NoSuchNode id={id} />} />
+            <GoneNode key={id} id={id} away={away} now={now} none={<NoSuchNode id={id} />} />
           ))}
       </QueryState>
     </>
@@ -865,10 +914,8 @@ export function NodeScreen({ id }: { id: string }) {
  */
 export function NodePeek({ id }: { id: string }) {
   const now = useNow();
-  const { data, loading, error, refusal } = useQuery("fleet", undefined, {
-    enabled: id !== "",
-    pollMs: POLL_MS,
-  });
+  const { data, loading, error, refusal, told } = useFleet(id !== "");
+  const away = data?.away.find((a) => a.node === id);
   const node = data?.nodes.find((n) => n.id === id);
   const version = useNodeVersion(id, data?.this_node);
 
@@ -884,12 +931,25 @@ export function NodePeek({ id }: { id: string }) {
                 kind="Node"
                 icon="server"
                 title={node.id}
-                status={nodeFlags(node, data.this_node)}
+                status={nodeFlags(node, data)}
                 facts={nodeFacts({ node, answer: data, version })}
+                actions={<NodeOrders node={node} answer={data} onTold={told} />}
               />
               <div className="col gap-3">
+                {away && <AwayNote away={away} now={now} />}
                 <NodePanels node={node} answer={data} now={now} />
               </div>
+            </>
+          ) : away ? (
+            <>
+              <ObjectHeader
+                size="peek"
+                kind="Node"
+                icon="server"
+                title={id}
+                status={<AwayTag away={away} />}
+              />
+              <AwayNote away={away} now={now} />
             </>
           ) : (
             <NoSuchNode id={id} inline />

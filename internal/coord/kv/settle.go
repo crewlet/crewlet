@@ -53,11 +53,12 @@ type settledBucket struct {
 	// each key's value may be, and how its reads wait for it.
 	holding holding
 
-	// ask is how long one metadata write on the bucket's stream waits: its
-	// topology's [jsprovision.AskTerm], what a watch's consumer create is
-	// given ([settledBucket.watch]), never the request term a loaded member
-	// outlasts (#2468).
-	ask time.Duration
+	// timing is how the bucket's stream is asked for its metadata: its
+	// topology's, across a link where the connection crosses one
+	// ([jsapi.Across]). A metadata write waits its AskTerm, never the request
+	// term a loaded member outlasts (#2468), and a watch's consumer is asked
+	// for as one its maker alone reads ([settledBucket.watch]).
+	timing jsprovision.Timing
 }
 
 // reply is how long a class's leader reads wait for a reply beyond the read
@@ -290,6 +291,7 @@ var (
 		{keys: coord.DocumentFilter(coord.CompanyExportClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.UsageTotalsClass), class: usageTotalsValue},
 	}, rest: smallValue}
 
@@ -511,7 +513,7 @@ var kvHeaderBytes = func() int {
 
 // settled wraps a bucket this node has opened, its writes held to the pace
 // its connection reaches it at and to the classes h declares, its metadata
-// writes to the ask term of a broker clustered or not. A handle already
+// requests to the timing of a broker clustered or not. A handle already
 // settled with h is returned as it is, so wrapping twice never doubles a
 // retry.
 func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, clustered bool,
@@ -529,8 +531,11 @@ func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, cluster
 		}
 		return kv
 	}
-	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h,
-		ask: jsprovision.Clustered(clustered).AskTerm()}
+	timing := jsprovision.Clustered(clustered).Timing()
+	if reach == AcrossLink {
+		timing = jsapi.Across(timing)
+	}
+	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h, timing: timing}
 }
 
 // budget is the budget of a write of key and size bytes, a header's counted

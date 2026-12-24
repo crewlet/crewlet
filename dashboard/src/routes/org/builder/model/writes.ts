@@ -6,10 +6,9 @@
  * that never arrived: both are status 0. So is a 5xx: a gateway that gave up
  * waiting (502, 504) says nothing about the engine behind it, and the engine
  * itself stores the revision before it activates it, so a failure reported
- * after that point leaves a revision that may be active. The two 5xx that are
- * certain are `503 draining`, which the drain gate refuses before the handler
- * runs, and `503 starting`, which a node's listener answers before the node
- * serves at all. Pressing Save again then meets the
+ * after that point leaves a revision that may be active. The 5xx that are
+ * certain are those of a node that serves no write (`ConfigNotServing`),
+ * refused before anything read it. Pressing Save again then meets the
  * operator's OWN revision as a 409, and a builder that took every 409 as
  * "somebody else saved" would rebase the draft onto its own save and replay
  * every operation a second time, producing duplicate seats or dropping the

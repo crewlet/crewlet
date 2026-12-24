@@ -316,9 +316,14 @@ func (a *attachment) settled(seq uint64) (mark uint64) {
 func (a *attachment) setQuiesced(v bool) { a.quiesced.Store(v) }
 func (a *attachment) setPaused(v bool)   { a.paused.Store(v) }
 
-// blocked reports whether this consumer may take new work.
+// blocked reports whether this consumer may take no new work.
+//
+// THE HOLDS FIRST. A detach and a stop drop the pair's holds, and shut this gate
+// under the same lock before they do ([Queue.shutLocked]): read ahead of the
+// holds, detached can be false and the hold gone a moment later, and a held inbox
+// starts a turn (#2874).
 func (a *attachment) blocked() bool {
-	return a.detached.Load() || a.quiesced.Load() || a.paused.Load() || a.q.held(a.key)
+	return a.q.held(a.key) || a.detached.Load() || a.quiesced.Load() || a.paused.Load()
 }
 
 // readGate is [attachment.blocked] read at a loop top, after the case's
@@ -398,17 +403,10 @@ func (a *attachment) close() {
 	}
 }
 
-// stop is close, and the end of the outstanding fetch as well — the half only
-// [Queue.Stop] may take.
-//
-// THE CONNECTION IS CLOSED NEXT whatever happens here, and closing it ends the
-// broker's interest in every pull request on it: a message in flight to one
-// is lost to the same ack window either way, so ending the fetch first loses
-// nothing a stop was not already losing. What it removes is the wait. A loop
-// parked in a fetch noticed its cancellation only when the fetch ran out — a
-// second at the shipped poll — so every stop of a queue with an idle
-// attachment spent the whole [stopGrace] waiting for loops it then abandoned
-// anyway.
+// stop is close, and the end of the outstanding fetch as well: the half only
+// [Queue.Stop] may take ([Queue.endLoops]). A loop parked in a fetch notices its
+// cancellation only when the fetch runs out, a second at the shipped poll, which
+// every stop of a queue with an idle attachment would spend.
 func (a *attachment) stop() {
 	a.close()
 	if a.abandon != nil {
@@ -435,18 +433,47 @@ func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, er
 	return answered, err
 }
 
-// wait blocks until the consume loop has exited, or the deadline passes.
+// endLoops ends loops at q's stop, each handing back what it holds as it returns.
 //
-// Used by Stop, where the caller has already drained in-flight handlers and
-// wants the goroutines actually gone. Bounded, because a handler that never
-// returns must not turn shutdown into a hang — the process is leaving
-// anyway.
-func (a *attachment) wait(d time.Duration) {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-a.done:
-	case <-t.C:
+// ITS LAST FETCH RUNS OUT where another server may lead the mailbox
+// ([Config.Clustered]): the broker cannot be told to forget a request, and what it
+// hands one crosses servers that drop it once this client's inbox is gone. The
+// request's own end comes behind everything handed to it. This process's own broker
+// drops nothing that way, so there the fetch is ended at once ([Queue.endPull]).
+//
+// A LOOP KEEPING A DEAD LETTER is waited for as long as the keep takes, and then
+// again: the rest of what it holds goes back behind it.
+func (q *Queue) endLoops(ctx context.Context, loops []*attachment) {
+	if q.cfg.Clustered() {
+		q.awaitLoops(ctx, loops, waitForFetches, q.fetchWait()+lateEnd)
+	}
+	for _, a := range loops {
+		a.stop()
+	}
+	// The grace is every loop's, however little the stop's own allowance has left.
+	grace := context.WithoutCancel(ctx)
+	q.awaitLoops(grace, loops, waitForLoops, stopGrace)
+	for q.awaitKeeps(ctx) {
+		q.awaitLoops(grace, loops, waitForLoops, stopGrace)
+	}
+}
+
+// awaitLoops waits until every one of loops has returned, for d at most and no
+// longer than ctx: a handler that never does must not turn a stop into a hang, with
+// the process leaving anyway.
+func (q *Queue) awaitLoops(ctx context.Context, loops []*attachment, what stopWait, d time.Duration) {
+	if len(loops) == 0 {
+		return
+	}
+	q.waitsFor(what)
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	for _, a := range loops {
+		select {
+		case <-a.done:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
@@ -771,12 +798,18 @@ func (a *attachment) run(ctx context.Context, loop func(context.Context, *attach
 	loop(ctx, a)
 }
 
-// retireLocked keeps the attachments this client has just let go of in
-// [Queue.Loops] until their loops return, each forgetting itself as it does
-// ([Queue.loopEnded]). A loop that has ended already is not kept: nothing
-// would forget it.
-func (q *Queue) retireLocked(atts []*attachment) {
+// shutLocked lets go of atts: each stops taking new work here, UNDER q.mu AND
+// BEFORE THE CALLER DROPS THEIR PAUSE HOLDS ([attachment.blocked]). Shut after
+// it, a held inbox had an open gate until then, and could start a turn on a
+// client no longer settling one (#2874). close takes no lock, and no loop holds
+// one of an attachment's or a pull's as it reads its gate, so q.mu nests nothing.
+//
+// [Queue.Loops] reports each until its loop returns and forgets itself
+// ([Queue.loopEnded]). One that has ended already is not kept: nothing would
+// forget it.
+func (q *Queue) shutLocked(atts []*attachment) {
 	for _, a := range atts {
+		a.close()
 		if !a.ended {
 			q.retired[a] = struct{}{}
 		}
@@ -966,8 +999,8 @@ func (a *attachment) logFetchErr(ctx context.Context, err error) {
 // readmitted says a Readmit handed it back ([queue.OutcomeAside]). The spaced
 // returns the loop owes go back first, behind msg ([attachment.sendSpaced]).
 func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool, h queue.Handler) {
-	a.sendSpaced()
 	held, ok := a.toDelivery(msg)
+	a.sendSpaced()
 	if !ok {
 		return
 	}
@@ -1123,6 +1156,7 @@ func runBatchHandler(ctx context.Context, log *slog.Logger, evs []*events.Event,
 
 // apply turns a handler outcome into broker operations.
 func (a *attachment) apply(ctx context.Context, held delivery, res queue.Result) {
+	held = a.newest([]delivery{held})[0]
 	msg, ev := held.msg, held.ev
 	queue.LogResult(ctx, a.log, a.key.topic, a.key.group, ev, res)
 	switch res.Outcome {
@@ -1306,16 +1340,22 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 			"detail", "the owed delivery's ack window restarts at the keeper's next renewal")
 	}
 	a.spacedMu.Lock()
-	a.spaced = append(a.spaced, spacedReturn{msg: msg, delay: delay})
+	owed := spacedReturn{msg: msg, delay: delay}
+	if md != nil {
+		owed.seq = md.Sequence.Stream
+	}
+	a.spaced = append(a.spaced, owed)
 	a.spacedMarked = false
 	a.spacedMu.Unlock()
 	return false
 }
 
 // spacedReturn is a failure's or a pass's return of msg at delay, which the
-// loop owes until [attachment.sendSpaced].
+// loop owes until [attachment.sendSpaced], and its stream sequence, as
+// [delivery] has it.
 type spacedReturn struct {
 	msg   mail
+	seq   uint64
 	delay time.Duration
 }
 
@@ -1367,9 +1407,10 @@ func (a *attachment) sendSpacedLocked() {
 //
 // LAPSED, AN OWED DELIVERY IS DELIVERED AGAIN, and the broker matches the owed
 // return to a message by its stream sequence alone, not by delivery: sent once
-// the loop holds that newer delivery, it reschedules it under its handler, and
+// a peer holds that newer delivery, it reschedules it under its handler, and
 // the broker hands it over again before the handler's settlement lands, a
 // delivery past the budget (TestAReturnOwedPastItsAckWindowIsKeptInProgress).
+// One this attachment took itself drops the return ([attachment.supersede]).
 func (a *attachment) keepHeld() {
 	t := time.NewTicker(a.q.ackWait() / 3)
 	defer t.Stop()
@@ -1573,16 +1614,10 @@ func (q *Queue) Detach(_ context.Context, topic, group string) (bool, error) {
 	}
 	atts := q.attachments[key]
 	delete(q.attachments, key)
+	q.shutLocked(atts)
 	delete(q.holds, key)
 	delete(q.current, key)
-	// Let go of, and still reported by Loops until each loop returns:
-	// Detach does not join a running handler, so a loop may outlive it.
-	q.retireLocked(atts)
 	q.mu.Unlock()
-
-	for _, a := range atts {
-		a.close()
-	}
 	return len(atts) > 0, nil
 }
 

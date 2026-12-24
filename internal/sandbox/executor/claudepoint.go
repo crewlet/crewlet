@@ -85,7 +85,7 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 }
 
 // claudePointScript is the question: the harness started as a launch starts it
-// ([claudeStateLink], [unrequestedSwitches]) on the launch's model, none where
+// ([claudeHome], [unrequestedSwitches]) on the launch's model, none where
 // it names none. Its own flags keep it to the question: no hook, no server, no
 // tool, no session kept, the run's own addresses ([claudeAddresses]), and the
 // retention sweep held off as every run holds it ([claudeRetentionDays]), since it
@@ -109,7 +109,7 @@ for n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
 printf '%%s\n' %s %s | claude -p --input-format stream-json --output-format stream-json --verbose --settings %s"$(claddr '')"%s `+
 		`--strict-mcp-config --no-session-persistence --tools '' --system-prompt crewlet%s
 `,
-		q(paths.BinDir()), claudeStateLink(paths), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches,
+		q(paths.BinDir()), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches, claudeHome(paths, false),
 		strings.Join(claudePointMoves, " "), claudePointMoved,
 		request(claudeUsageAsk, "get_context_usage"), request(claudeSettingsAsk, "get_settings"),
 		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true,"env":{`, claudeRetentionDays)), q("}}"), named), nil

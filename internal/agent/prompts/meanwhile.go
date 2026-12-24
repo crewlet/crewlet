@@ -72,11 +72,9 @@ func (m Meanwhile) SinceBrief() Meanwhile {
 
 // meanwhileHeader opens the section.
 const meanwhileHeader = "## What your seat did while this work waited" +
-	"\nTurns of your own seat, in this conversation or on this work item, that ended since this work was" +
-	" under way, oldest first, as the engine recorded each." +
-	"\n- **What they did already took effect:** build on it, and do not repeat or undo it unknowingly." +
-	"\n- **You are shown all of it, whoever asked for it:** each says whom it worked for, and what of it to" +
-	" pass on to whom is yours to judge."
+	"\nYour seat's other turns in this conversation or on this work item, oldest first. What they did took" +
+	" effect: build on it, and do not repeat or undo it unknowingly. All of it is shown, whoever asked: what" +
+	" to pass on to whom is yours to judge."
 
 // SeatMeanwhile is the section telling m under b, for the seat whose handle is
 // seat: "" for no turn. The newest are told while they fit [MeanwhileMaxBytes],
@@ -113,9 +111,9 @@ func SeatMeanwhile(m Meanwhile, seat string, b provenance.Boundary) string {
 // page of list_sessions and has no session for read_session.
 func notListed(n int) string {
 	if n == 1 {
-		return "1 earlier turn that ended in that time is not told here."
+		return "1 earlier one is not told here."
 	}
-	return fmt.Sprintf("%d earlier turns that ended in that time are not told here.", n)
+	return fmt.Sprintf("%d earlier ones are not told here.", n)
 }
 
 // seatTurn is one turn as the section tells it: what it bears on, whom it
@@ -144,7 +142,7 @@ func seatTurn(b provenance.Boundary, seat string, t SeatTurn, prose bool) string
 	}
 	accounts := endingAccounts(seat, t.TurnEnding)
 	if !prose && len(accounts) > 0 {
-		w.WriteString("\nWhat it was asked and the accounts of how it ended are too long to show here.")
+		w.WriteString("\n" + accountsLeftOut)
 		return w.String()
 	}
 	for _, a := range accounts {

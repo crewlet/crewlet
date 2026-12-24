@@ -91,6 +91,52 @@ func ReadBounded[T any](ctx context.Context, bound time.Duration, one func(conte
 	return ReadBoundedWith(ctx, Clustered(false).Timing(), bound, one, again)
 }
 
+// MakeOwn makes a consumer ITS MAKER ALONE READS — a listing's, a watch's, one read's of a log
+// or an object — asked for as a read is ([ReadBoundedWith]), never as a create is ([Timing.Ask]):
+// one unanswered for t.OwnTerm went with a member that left, so another is asked for beside it,
+// the first answered is the caller's, and every other one made goes to drop. A caller with no
+// deadline waits t.AskTerm.
+//
+// EACH ASK NAMES ITS CONSUMER ANEW, which one sees to: asked for again under one name, it stays
+// with the member it was placed on, unanswered or refused while that one is away (server/
+// jetstream_cluster.go, jsClusteredConsumerRequest). Nobody else knows any of them, so a repeat is
+// no second fact, and an election makes no more of them: a member that does not lead drops the
+// request. one's context ends with the asking, which what it made outlives.
+func MakeOwn[T any](ctx context.Context, t Timing, one func(context.Context) (T, error),
+	drop func(T)) (T, error) {
+
+	if err := t.Unset(); err != nil {
+		var none T
+		return none, err
+	}
+	// made is one consumer made, counted from 1: none is n zero.
+	type made struct {
+		v T
+		n int
+	}
+	var mu sync.Mutex
+	var all []made
+	t.ReadTerm = t.OwnTerm
+	first, err := ReadBoundedWith(ctx, t, t.AskTerm, func(ctx context.Context) (made, error) {
+		v, err := one(ctx)
+		if err != nil {
+			return made{}, err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		m := made{v: v, n: len(all) + 1}
+		all = append(all, m)
+		return m, nil
+	}, nil)
+	// EVERY ASK HAS ENDED ([hedge] hears each out), so all holds every one made.
+	for _, m := range all {
+		if m.n != first.n {
+			drop(m.v)
+		}
+	}
+	return first.v, err
+}
+
 // hedge asks one metadata read ([ReadWith]) until something answers it,
 // keeping every request sent OUTSTANDING while it sends the next. A request is
 // never abandoned: an unanswered request is either dropped or answered LATE, and this side

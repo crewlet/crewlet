@@ -143,16 +143,17 @@ func TestAWriteAcrossALinkIsWaitedForAsLongAsItsBytesTakeToCross(t *testing.T) {
 // slow link carrying rate bytes a second towards the member ([linktest.Slow]).
 func leafAcrossSlowLink(t *testing.T, rate int64) *Queue {
 	t.Helper()
+	link := linktest.Slow(t, "", rate)
 	cfg := testTimings(Config{FleetAuth: testFleetAuth()})
 	memberCfg := cfg
 	memberCfg.ServerName = "member"
-	memberCfg.LeafHost, memberCfg.LeafPort = "127.0.0.1", AnyPort
+	memberCfg.LeafHost, memberCfg.LeafPort, memberCfg.LeafAdvertise = "127.0.0.1", AnyPort, link.Addr()
 	// A member that serves leaves persists, and the leaf creates what it
 	// first uses in the file store to match.
 	memberCfg.StoreDir, memberCfg.StoreMaxBytes = brokertest.TempDir(t), brokertest.StoreMaxBytes
 	member := startTestServer(t, memberCfg)
+	link.To(fmt.Sprintf("127.0.0.1:%d", member.LeafPort()))
 
-	link := linktest.Slow(t, fmt.Sprintf("127.0.0.1:%d", member.LeafPort()), rate)
 	leafCfg := cfg
 	leafCfg.ServerName = "leaf"
 	leafCfg.LeafURLs = []string{"nats-leaf://" + link.Addr()}

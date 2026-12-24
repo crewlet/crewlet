@@ -136,6 +136,7 @@ var fieldsRead = map[string][]string{
 		"Capture.ShedPlans: (capture) mutation.shed_plans",
 		"Capture.Trimmed: (capture) mutation.trimmed",
 		"End.Ending.DeliveredAlso: (end) mutation.ending.delivered_also",
+		"End.Ending.HandedTo: (end) mutation.ending.handed_to",
 		"End.Ending.KeptOn: (end) mutation.ending.kept_on",
 		"End.Ending.LastWord: (end) mutation.ending.last_word",
 		"End.Ending.NotContinued: (end) mutation.ending.not_continued",

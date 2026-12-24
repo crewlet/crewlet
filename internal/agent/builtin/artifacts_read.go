@@ -67,15 +67,9 @@ var _ tools.SeatCallable = (*listArtifacts)(nil)
 func (t *listArtifacts) Name() string { return ListArtifactsTool }
 
 func (t *listArtifacts) Description() string {
-	return "List the artifacts in this Crewlet company that you can open: interactive " +
-		"pages, documents and sheets people and agents publish for each other. " +
-		"`scope` narrows to your own (`mine`), ones shared with you (`shared`), " +
-		"company-wide ones (`company`) or ones agents own (`agents`). Folders work as S3 " +
-		"prefixes do: `prefix` is a folder's path (`Marketing/Q4/`, empty for the top level), " +
-		"and with `delimiter: \"/\"` the answer is that one level, its artifacts in `contents` " +
-		"and its subfolders in `common_prefixes`; without it, everything beneath the prefix. " +
-		"Each row names its `folder` (an id) and `folder_path`. Read one with " +
-		GetArtifactTool + "."
+	return "List the artifacts you can open: pages, documents, decks, sheets and dashboards people and " +
+		"agents publish for each other. `prefix` is a folder's path, and with `delimiter` the answer is " +
+		"that one level. Read one with " + GetArtifactTool + "."
 }
 
 func (t *listArtifacts) Parameters() map[string]any {
@@ -88,42 +82,38 @@ func (t *listArtifacts) Parameters() map[string]any {
 		"properties": map[string]any{
 			"scope": map[string]any{
 				"type": "string", "enum": scopes,
-				"description": "Which artifacts: `all` (the default) is every one you can open.",
+				"description": "`all` by default. `shared` is shared with you, `company` with everybody, " +
+					"and `agents` is what agents own.",
 			},
 			"kind": map[string]any{
 				"type": "string", "enum": kindEnum(),
-				"description": "Only artifacts of this kind.",
 			},
 			"query": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Words in the title, description or text, at "+
-					"most %d bytes.", maxArtifactQuery),
+				"description": fmt.Sprintf("Words in the title, description or text, at most %d bytes.",
+					maxArtifactQuery),
 			},
 			"sort": map[string]any{
 				"type": "string", "enum": []any{string(artifactsdomain.SortUpdated),
 					string(artifactsdomain.SortCreated), string(artifactsdomain.SortTitle)},
-				"description": "`updated` (the default) lists the most recently changed first.",
+				"description": "`updated` by default, newest first.",
 			},
 			"prefix": map[string]any{
-				"type": "string",
-				"description": "A folder's path of names from the top level, each followed by " +
-					"`/` (`Marketing/Q4/`), as `common_prefixes` and each row's `folder_path` give it. " +
-					"Empty or absent is the top level.",
+				"type":        "string",
+				"description": "A folder's path, each name followed by `/` (`Marketing/Q4/`); the top level by default.",
 			},
 			"delimiter": map[string]any{
 				"type": "string", "enum": []any{artifactsdomain.ListDelimiter},
-				"description": "`/` lists one level: the artifacts directly in the prefix's " +
-					"folder and its subfolders as `common_prefixes`. Absent lists everything " +
-					"beneath the prefix.",
+				"description": "`/` answers one level, its subfolders in `common_prefixes`. Without it, " +
+					"everything beneath the prefix.",
 			},
 			"continuation_token": map[string]any{
 				"type":        "string",
-				"description": "The `next_continuation_token` of the previous page, to continue.",
+				"description": "The previous answer's `next_continuation_token`.",
 			},
 			"max_keys": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many artifacts to return, 1..%d (default %d).",
-					maxArtifactList, defaultArtifactList),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxArtifactList, defaultArtifactList),
 			},
 		},
 	}
@@ -365,18 +355,10 @@ var _ tools.SeatCallable = (*getArtifact)(nil)
 func (t *getArtifact) Name() string { return GetArtifactTool }
 
 func (t *getArtifact) Description() string {
-	return "Read one artifact in this Crewlet company: its head, its newest versions, " +
-		"its files and a page of one file's source (the entry page by default). The " +
-		"answer says your `role` and whether you may publish (`writer`). Take " +
-		"`head_version` and pass it back as `base_version` on " + PublishArtifactTool + ". File " +
-		"text arrives fenced as text somebody wrote; a long page a colleague wrote is " +
-		"condensed unless you pass `offset`, and an edit's `old_str` must quote the " +
-		"source, so read it with `offset` before editing. For a slide deck, a doc or " +
-		"a design, pass `view: \"outline\"` for its parts in order (a deck's slides " +
-		"and sections, a doc's tabs, a design's artboards with their frames, each with " +
-		"its file), then read only the files you need by `path`. For a dashboard, the " +
-		"outline is its filters, datasets and widgets; its figures are each viewer's " +
-		"and are never in the answer."
+	return "Read an artifact: its head, its newest versions, its files and one page of a file's source. " +
+		"For a deck, a doc, a design or a dashboard, read `view: \"outline\"` first, then the files you " +
+		"need by `path`. A colleague's long page is condensed unless you pass `offset`, so pass it before " +
+		"you quote the page in an edit. A dashboard's figures are each viewer's own, never in the answer."
 }
 
 func (t *getArtifact) Parameters() map[string]any {
@@ -386,30 +368,24 @@ func (t *getArtifact) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"version": map[string]any{
 				"type":        "integer",
-				"description": "A retained version's number. Omit for the head.",
+				"description": "A retained version; the head by default.",
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "The file to read. Omit for the version's entry page.",
+				"description": "The file to read; the entry page by default.",
 			},
 			"offset": map[string]any{
-				"type": "integer",
-				"description": "Where to start reading the file's source, in bytes: 0 for " +
-					"its start, or an answer's `next_offset`.",
+				"type":        "integer",
+				"description": "Where to start in the file's source, in bytes: 0, or an answer's `next_offset`.",
 			},
 			"max_bytes": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How much of the file to return, 1..%d "+
-					"(default %d).", maxArtifactRead, defaultArtifactRead),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxArtifactRead, defaultArtifactRead),
 			},
 			"view": map[string]any{
 				"type": "string", "enum": []any{viewOutline},
-				"description": "`outline` answers a slide deck's, a doc's, a dashboard's or " +
-					"a design's structure instead of a file: a deck's slides (id, file, " +
-					"title, notes flag) in order with its sections and cover, a doc's tabs " +
-					"(title, file, size) in order, a dashboard's filters, datasets and " +
-					"widgets, a design's artboards (file, title, frame) in order with its " +
-					"cover.",
+				"description": "The parts in order instead of a file: a deck's slides, a doc's tabs, a " +
+					"design's artboards, or a dashboard's filters, datasets and widgets.",
 			},
 		},
 		"required": []any{"artifact"},
@@ -419,7 +395,7 @@ func (t *getArtifact) Parameters() map[string]any {
 func artifactParam() map[string]any {
 	return map[string]any{
 		"type":        "string",
-		"description": "The artifact: its `artifact` id or the `url` an earlier answer gave.",
+		"description": "Its `artifact` id, or the `url` an answer gave.",
 	}
 }
 

@@ -43,7 +43,7 @@ func leasesOf(t *testing.T, q *Queue) *nats.Conn {
 
 // memberLinks is a member's leaf connections from one leaf, as the member
 // reports them: the data link, and the lease link, the one the leaf asked to
-// isolate (a member's Leafz names no remote account, monitor.go v2.15.3);
+// isolate (a member's Leafz names no remote account, monitor.go v2.15.4);
 // nil for one it does not hold, and how many it holds in all.
 func memberLinks(t *testing.T, member *Server, subs bool) (data, lease *server.LeafInfo, n int) {
 	t.Helper()
@@ -189,7 +189,7 @@ func TestACallerOfConnWaitsOnTheLinkItsConnectionRides(t *testing.T) {
 // the lease link isolated; the lease connection's own interest crosses the
 // lease link and not the data link; and through three cycles of dropping each
 // link in turn, each comes back without evicting the other. This holds the
-// reading of nats-server v2.15.3's eviction rule (leafnode.go
+// reading of nats-server v2.15.4's eviction rule (leafnode.go
 // addLeafNodeConnection: same leaf, cluster and remote account) against the
 // next bump.
 //

@@ -56,6 +56,7 @@ import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type {
+  AwayNode,
   MACHINE_HOLDINGS,
   MACHINE_WINDOWS,
   OBJECT_FINDINGS,
@@ -2273,13 +2274,18 @@ export interface ScheduleRunRow {
     | "skipped_superseded"
     | "";
   trace_id: string;
+  /** How many fires the row stands for, where the schedule skipped several in
+   *  a row for one reason: the row's own fields are the last one's, and
+   *  `since` is when the first was due. Both absent for a fire of its own. */
+  count?: number;
+  since?: string;
 }
 
 export interface SchedulesAnswer {
   schedules: ScheduleRow[];
   /** The cap a schedule that sets none runs to, as the engine holds it. */
   default_timeout_seconds: number;
-  /** The COMPANY's newest fires, capped across every schedule — so a company
+  /** The COMPANY's newest fires by when each was due, capped across every schedule — so a company
    *  with twenty hourly ones fills this in a couple of hours. One schedule's
    *  own history is `schedule_runs`. */
   recent_runs?: ScheduleRunRow[];
@@ -3204,6 +3210,8 @@ export interface FleetAnswer {
   /** Agent seats no live node that runs seats may claim, with the constraint that rules them out. */
   unplaceable: { handle: string; placement?: FleetPlacement }[];
   unmanned_roles: string[];
+  /** The nodes that take no work now, in the order they were told. */
+  away: AwayNode[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -5269,6 +5277,14 @@ export interface ChatSearchAnswer {
    * building", which a screen must say rather than "nobody said that".
    */
   building?: boolean;
+  /**
+   * What the search left unread, absent for nothing: words said in more
+   * messages than one search reads, and when the newest message one of them
+   * was not looked for in was posted. Every later one that says a word looked
+   * for was weighed; an older one may be missing, which a screen says for the
+   * same reason.
+   */
+  cut?: { words: string[]; since: string };
   /** What the VISIBLE SET was resolved at. */
   read_level: ReadLevel;
   /** This node's applied position, read BEFORE the visible set was resolved,

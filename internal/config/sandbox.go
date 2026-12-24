@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -585,20 +585,20 @@ type KubernetesToleration struct {
 
 func (k *KubernetesSandbox) validate(path Path) error {
 	var p problems
-	if err := kubeName("a namespace (a DNS label)", validation.IsDNS1123Label, k.Namespace); err != nil {
+	if err := kubeName("a namespace (a DNS label)", content.IsDNS1123Label, k.Namespace); err != nil {
 		p.add(at(path, "namespace"), ErrShape, "%v", err)
 	}
 	if err := imageByDigest(k.Image); err != nil {
 		p.add(at(path, "image"), ErrShape, "%v", err)
 	}
-	if err := kubeName("a RuntimeClass", validation.IsDNS1123Subdomain, k.RuntimeClass); err != nil {
+	if err := kubeName("a RuntimeClass", content.IsDNS1123Subdomain, k.RuntimeClass); err != nil {
 		p.add(at(path, "runtime_class"), ErrShape,
 			"%v. Every box runs code the company's people and agents supply, so it names a sandboxed runtime", err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(k.NodeSelector)) {
-		if err := kubeName("a label key", validation.IsQualifiedName, key); err != nil {
+		if err := kubeName("a label key", content.IsLabelKey, key); err != nil {
 			p.add(entry(at(path, "node_selector"), key), ErrShape, "%v", err)
-		} else if err := kubeName("a label value", validation.IsValidLabelValue, k.NodeSelector[key]); err != nil {
+		} else if err := kubeName("a label value", content.IsLabelValue, k.NodeSelector[key]); err != nil {
 			p.add(entry(at(path, "node_selector"), key), ErrShape, "%v", err)
 		}
 	}
@@ -617,7 +617,7 @@ func (k *KubernetesSandbox) validate(path Path) error {
 				"within minutes)", k.MaxRunSeconds, MinBoxRunSeconds)
 	}
 	if k.StorageClass != "" {
-		if err := kubeName("a StorageClass", validation.IsDNS1123Subdomain, k.StorageClass); err != nil {
+		if err := kubeName("a StorageClass", content.IsDNS1123Subdomain, k.StorageClass); err != nil {
 			p.add(at(path, "storage_class"), ErrShape, "%v", err)
 		}
 	}
@@ -660,11 +660,11 @@ func (t KubernetesToleration) validate(path Path) error {
 		p.add(at(path, "operator"), ErrUnknownValue, "%q (want Equal or Exists)", t.Operator)
 	}
 	if t.Key != "" {
-		if err := kubeName("a label key", validation.IsQualifiedName, t.Key); err != nil {
+		if err := kubeName("a label key", content.IsLabelKey, t.Key); err != nil {
 			p.add(at(path, "key"), ErrShape, "%v", err)
 		}
 	}
-	if err := kubeName("a label value", validation.IsValidLabelValue, t.Value); err != nil {
+	if err := kubeName("a label value", content.IsLabelValue, t.Value); err != nil {
 		p.add(at(path, "value"), ErrShape, "%v", err)
 	}
 	switch t.Effect {

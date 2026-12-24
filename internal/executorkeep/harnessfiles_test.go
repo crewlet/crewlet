@@ -52,6 +52,39 @@ func TestALedgerCountsEachAuthorOnceAndStops(t *testing.T) {
 	}
 }
 
+// A LEDGER HOLDS ONLY WHAT A TAKE IS NOT REFUSED FOR: a writer whose seat no
+// handle spells (a run's key) or whose kind no build names is held as what is left
+// of it, so no name a read gives costs the turn its memory, and one nothing is left
+// of is outside the company, which nothing can vouch against.
+//
+// Mutation: hold the writer as it came, or judge whether it is outside by the name
+// that was dropped, and this goes red.
+func TestALedgerHoldsOnlyWhatATakeIsNotRefusedFor(t *testing.T) {
+	t.Parallel()
+	const run = "engineer/01a2a5b3-f2b3-7e92-ae54-3fd8bdd203e1"
+	for _, tc := range []struct {
+		read    provenance.Author
+		held    EntryAuthor
+		outside bool
+	}{
+		{provenance.Author{Kind: iam.ActorAgent, Seat: "engineer"}, EntryAuthor{Kind: iam.ActorAgent, Seat: "engineer"},
+			false},
+		{provenance.Author{Kind: iam.ActorAgent, Seat: run}, EntryAuthor{Kind: iam.ActorAgent}, false},
+		{provenance.Author{Kind: iam.ActorHuman, Seat: "Bo Lindqvist"}, EntryAuthor{Kind: iam.ActorHuman}, true},
+		{provenance.Author{Kind: "robot", Seat: "engineer"}, EntryAuthor{Seat: "engineer"}, false},
+		{provenance.Author{Kind: "robot", Seat: run}, EntryAuthor{}, true},
+	} {
+		got := NewTurnProvenance("turn-1", []provenance.Author{tc.read}, false)
+		if err := got.Validate(); err != nil {
+			t.Errorf("a turn that read %+v keeps no memory: %v", tc.read, err)
+		}
+		if !slices.Equal(got.Authors, []EntryAuthor{tc.held}) || got.Outside != tc.outside {
+			t.Errorf("%+v is held as %+v, outside %v, want %+v, %v", tc.read, got.Authors, got.Outside, tc.held,
+				tc.outside)
+		}
+	}
+}
+
 // A SKILL FILE BELONGS TO THE NEAREST DIRECTORY ABOVE IT THAT HOLDS A SKILL.md:
 // a skill nested in a category is its own, a skill's SKILL.md is its own
 // skill's, and a file with no SKILL.md above it belongs to none. The folder the skills

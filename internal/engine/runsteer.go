@@ -155,6 +155,10 @@ type runSteers struct {
 	// so. Nil tells nobody.
 	handedOver func(ctx context.Context, handle string, took tookWakes)
 
+	// gaveOver is told, for a seat, the run another of its runs gave its work to as it
+	// ended, and in which conversations that was ([Engine.gaveOver]). Nil tells nobody.
+	gaveOver func(handle, turn string, conversations []string)
+
 	// intakes is what each seat weighed of its messages, for an ending to keep of
 	// one it gives back as a copy and drop of the rest. Nil keeps nothing.
 	intakes *intakeMemo
@@ -285,6 +289,11 @@ func (s *runSteers) seeingThrough(seen *ledgerstore.SeenThrough) *runSteers {
 // ([runSteers.handedOver]).
 func (s *runSteers) telling(handedOver func(ctx context.Context, handle string, took tookWakes)) {
 	s.handedOver = handedOver
+}
+
+// giving has s tell gaveOver each run given another's work ([runSteers.gaveOver]).
+func (s *runSteers) giving(gaveOver func(handle, turn string, conversations []string)) {
+	s.gaveOver = gaveOver
 }
 
 // weighedIn has s keep what intakes holds of the messages its runs took
@@ -536,12 +545,12 @@ func (s *runSteers) briefNotes(turnID string, round int, notes []steer.Note, fro
 	return out, nil
 }
 
-// retoldNotes is the notes a launch's brief tells again, by id, each read at
-// the brief ([sandbox.LaunchRequest.RetoldNotes]): read notes whose read the
-// record marked unanswered as the brief was built, which the launch's write
-// records read by the job it opens, told again. Never sealed: the record holds
-// each note already, and the write finds it by its id.
-func retoldNotes(round int, ids []string) []sandbox.RunNote {
+// readAtBrief is the record's items a launch's brief tells, by id, each read at
+// the brief: the read notes it tells again, whose read the record marked
+// unanswered as the brief was built ([sandbox.LaunchRequest.RetoldNotes]), or the
+// meets' messages no step read ([sandbox.LaunchRequest.BriefWakes]). Never sealed:
+// the record holds each already, and the launch's write finds it by its id.
+func readAtBrief(round int, ids []string) []sandbox.RunNote {
 	out := make([]sandbox.RunNote, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, sandbox.RunNote{ID: id, Read: briefRead(round)})
@@ -1199,7 +1208,7 @@ func (s *runSteers) ended(ctx context.Context, run sandbox.PendingRun) error {
 				run.TurnID, err)
 		}
 	}
-	if err := s.endWakes(ctx, run, wakeItems(run.Steer.Notes), run.Ending.At); err != nil {
+	if err := s.endWakes(ctx, run, endedWakes(run), run.Ending.At); err != nil {
 		return err
 	}
 	s.takenOver(ctx, run)
@@ -2035,8 +2044,30 @@ func (i *runInbox) candidates(ctx context.Context, event, launch string, watch *
 	if !found || run.Ending != nil || run.LaunchID != launch || !run.TakesItems() {
 		return types.SteerBoundaryFinish, nil, nil
 	}
-	return types.SteerBoundaryFinish, run.Steer.Notes, slices.DeleteFunc(
-		i.steers.waiting(run.TurnID, run.Steer.Notes, launch), func(o openedNote) bool { return o.call != nil })
+	return types.SteerBoundaryFinish, run.Steer.Notes, atFinish(i.steers.waiting(run.TurnID, run.Steer.Notes, launch))
+}
+
+// atFinish is the items of opened a finish hands over: no late call.
+func atFinish(opened []openedNote) []openedNote {
+	return slices.DeleteFunc(opened, func(o openedNote) bool { return o.call != nil })
+}
+
+// Due reports whether a take at the finish would serve something, off the
+// view, for a hook that holds its agent's rest open — see
+// [mcpbridge.SteerInbox]. What a live serve of the job holds is not due
+// ([runInbox.servable]), or a hook would take again and again what it was
+// answered nothing for.
+func (i *runInbox) Due(ctx context.Context) (bool, <-chan struct{}) {
+	launch, watch := i.bound()
+	if launch == "" {
+		return false, closedChan
+	}
+	view, opened, changed := watch.snapshot()
+	if !liveFor(view, launch) {
+		return false, changed
+	}
+	cancelled, unanswered := i.hooks.losses()
+	return len(i.servable(ctx, launch, atFinish(forJob(opened, launch)), cancelled, unanswered)) > 0, changed
 }
 
 // servable is the candidates a hook of launch may still be served: none

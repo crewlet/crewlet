@@ -92,7 +92,7 @@ const SoloBarrierBudget = 5 * time.Second
 // ElectionBarrierBudget bounds a barrier on a log SEVERAL members store: one
 // election of the log's leader at the pinned broker's raft settings
 // ([jsprovision.Election]: the 9 s longest election timeout, server/raft.go:329,
-// and the new leader's first 1 s heartbeat, raft.go:331), waited out inside it,
+// and the new leader's first 1 s heartbeat, raft.go:332), waited out inside it,
 // against 42–62 ms for a healthy barrier there. A barrier uncommitted past it
 // is `no_quorum`.
 const ElectionBarrierBudget = jsprovision.Election

@@ -75,6 +75,34 @@ func TestASaveIsReadAsATakeIs(t *testing.T) {
 	}
 }
 
+// OVER A `~/.claude` LINKED OUT OF THE BOX a run saves the notes its launch moved into
+// the box's home: that directory is the one its script is told of, and a save of it is
+// read as any other.
+//
+// Mutation, red: name the directory below the link to the script.
+func TestARunOverALinkedDirectorySavesTheNotesOfItsBox(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	paths, theirs := PathsFor(box), t.TempDir()
+	put(t, theirs, "projects/"+claudeProjectDir+"/memory/own.md", theOwnText)
+	if err := os.RemoveAll(paths.ClaudeConfigDir()); err != nil {
+		t.Fatal(err)
+	}
+	link(t, theirs, paths.ClaudeConfigDir())
+	before := treeOf(t, theirs)
+	launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "one\n"}))
+	if said, _, _ := strings.Cut(readBoxFile(paths.WorkDir(), path.Base(paths.memoryAnnounced())), "\n"); said != paths.Home+"/"+claudeMovedMemory {
+		t.Errorf("the script is told of the notes in %q, want the box's own directory", said)
+	}
+	got, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{Files: []sandbox.MemorySent{{Path: cm + "a.md", Content: "two\n"}}})
+	if err != nil || len(got.Changes) != 1 || got.Changes[0].Path != cm+"a.md" || got.Changes[0].Base == nil {
+		t.Errorf("the save read %+v (%v), want the note against what the launch restored", got.Changes, err)
+	}
+	if !maps.Equal(treeOf(t, theirs), before) {
+		t.Error("the linked directory changed")
+	}
+}
+
 // A TAKE OF A JOB THAT SAVED IS OF WHAT CHANGED SINCE: a file as it was saved is no
 // change, one saved as removed is new when it is back, and one never saved is judged
 // against what the launch restored.
@@ -107,7 +135,7 @@ func TestATakeIsOfWhatChangedSinceTheLastSave(t *testing.T) {
 // runs the hook: anywhere else it starts as it did, and its end keeps every note.
 //
 // Mutations, each red: start the plugin where the helper could not look; where hooks
-// are off; on an older release.
+// are off; on an older release; where the notes lie outside the box's home.
 func TestARunSavesItsNotesOnlyWhereItsBoxCan(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -115,19 +143,28 @@ func TestARunSavesItsNotesOnlyWhereItsBoxCan(t *testing.T) {
 		edit    func(t *testing.T, p Paths, req *sandbox.RunRequest)
 		starts  bool
 	}{
-		"it can":            {starts: true},
-		"an older release":  {version: "2.1.309 (Claude Code)"},
-		"no route":          {edit: func(_ *testing.T, _ Paths, req *sandbox.RunRequest) { req.MemorySaves = "" }},
-		"no memory":         {edit: func(_ *testing.T, _ Paths, req *sandbox.RunRequest) { req.Memory = nil }},
-		"hooks are off":     {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { put(t, "/", p.ClaudeHooksOffBy(), "settings") }},
-		"no helper":         {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { remove(t, p.ClaudeNoteHelper()) }},
-		"no directory":      {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { remove(t, p.memoryAnnounced()) }},
+		"it can":           {starts: true},
+		"an older release": {version: "2.1.309 (Claude Code)"},
+		"no route":         {edit: func(_ *testing.T, _ Paths, req *sandbox.RunRequest) { req.MemorySaves = "" }},
+		"no memory":        {edit: func(_ *testing.T, _ Paths, req *sandbox.RunRequest) { req.Memory = nil }},
+		"hooks are off":    {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { put(t, "/", p.ClaudeHooksOffBy(), "settings") }},
+		"no helper":        {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { remove(t, p.ClaudeNoteHelper()) }},
+		"no directory":     {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { remove(t, p.memoryAnnounced()) }},
+		"notes outside the home": {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) {
+			link(t, t.TempDir(), p.Home+"/theirs")
+			put(t, "/", p.memoryAnnounced(), p.Home+"/theirs/memory\n")
+		}},
+		"notes behind a link in the home": {starts: true, edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) {
+			put(t, p.Home, "dot/a.md", "a")
+			link(t, p.Home+"/dot", p.Home+"/linked")
+			put(t, "/", p.memoryAnnounced(), p.Home+"/linked/memory\n")
+		}},
 		"it could not look": {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { helperStub(t, p, "exit 1") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := Paths{Home: t.TempDir()}
-			put(t, "/", p.memoryAnnounced(), "/notes\n")
+			put(t, "/", p.memoryAnnounced(), p.Home+"/notes\n")
 			helperStub(t, p, "exit 0")
 			req := sandbox.RunRequest{Brief: "x", MemorySaves: "https://engine.example.com/memory",
 				Memory: &sandbox.HarnessMemory{}}
@@ -212,24 +249,26 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	if err := writeClaudeMemorySaves(t.Context(), box, req, Session{ID: "s"}, p); err != nil {
 		t.Fatal(err)
 	}
-	fire := func(stdin, what string) string {
+	// said is all the helper says on its error stream, its line that marks the
+	// hook's answer as the run's own where it tells the agent something.
+	fire := func(stdin, what, said string) string {
 		t.Helper()
 		cmd := exec.Command("sh", "-c", "chmod 700 "+p.ClaudeNoteHelper()+" && "+claudeMemoryHelper(p)+" "+what) //nolint:gosec // the hook's own command
 		var errs strings.Builder
 		cmd.Stdin, cmd.Stderr = strings.NewReader(stdin), &errs
 		out, err := cmd.Output()
-		if err != nil || errs.Len() > 0 {
-			t.Fatalf("the helper: %v\n%s", err, errs.String())
+		if err != nil || errs.String() != said {
+			t.Fatalf("the helper: %v, saying %q, want %q", err, errs.String(), said)
 		}
 		return string(out)
 	}
-	fire("", "-left")
+	fire("", "-left", "")
 	put(t, dir, "deploy.md", "ours, longer\n")
 	put(t, dir, "alone.md", "alone\n")
 	put(t, dir, "again.md", "at first\n")
 	put(t, dir, "person.md", "at first\n")
 	put(t, dir, "unread.md", "at first\n")
-	told := fire(`{}`, "-event "+claudeEventFinish)
+	told := fire(`{}`, "-event "+claudeEventFinish, "notehelper: the agent was told of its notes\n")
 	if len(saves) != 1 || !strings.Contains(saves[0], "ours, longer") {
 		t.Fatalf("the notes were saved as %q", saves)
 	}
@@ -257,7 +296,7 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	remove(t, path.Join(p.memoryMerge(), "deploy.abcdef01.md"))
 	put(t, dir, "again.md", "again, somebody asked\n")
 	put(t, dir, "person.md", "again, somebody asked\n")
-	fire(`{}`, "-event "+claudeEventToolBatch) // within the pause: it saves nothing, and sees the note written
+	fire(`{}`, "-event "+claudeEventToolBatch, "") // within the pause: it saves nothing, and sees the note written
 	put(t, dir, "unread.md", "written since, unseen\n")
 	if len(saves) != 1 {
 		t.Fatalf("the notes were saved %d times", len(saves))

@@ -159,10 +159,19 @@ type Release struct {
 	// ([LaunchRecord.Published]).
 	Published bool
 
+	// Spent is what the claim's collection read the job had spent
+	// ([LaunchRecord.Spent]), nil where it read nothing.
+	Spent *ReadSpend
+
 	// BoxGone says the box the row names was reclaimed for a relaunch given back
 	// whose own write did not say so ([PendingStore.WithdrawLaunch]), so it goes
 	// off the row here.
 	BoxGone bool
+
+	// Node, where set, is the node that announces the job again if the row names no
+	// box after this release ([PendingRun.LaunchNode]): the box's host has nothing
+	// left to say of it, and may be gone.
+	Node string
 
 	// CollectFailedAt, when set, is when a collection could not read the box
 	// back: the release counts it onto [LaunchRecord.CollectFailures], dating
@@ -325,6 +334,25 @@ type License struct {
 	// row ([launchOpening.givesBack]): put back on it as one no turn took, in the
 	// write that decides the ending, so it goes back to the seat as any such does.
 	GiveBack *RecordedAnswer
+}
+
+// ResumeBegun is what a claim's resumed turn does with its job's round, and what
+// the claim did before the turn began ([PendingStore.MarkResumeBegun]).
+type ResumeBegun struct {
+	Carry ResumeCarry
+
+	// Steps are the round's with the job's among them, for the row
+	// ([PendingRun.RoundSteps]), which a job carrying the round on keeps; nil
+	// leaves the row's.
+	Steps *RoundSteps
+
+	// Charge and Published are what the claim's collection charged and published
+	// ([Release.Charge]), so a next holder that has the job collected again
+	// ([Coordinator.reviveRound]) does neither twice, and Spent what it read
+	// ([Release.Spent]), for one that can't read its box.
+	Charge    ChargedMark
+	Published bool
+	Spent     *ReadSpend
 }
 
 // Withdrawal is a reserved job taken off its claim ([PendingStore.WithdrawLaunch]).
@@ -561,9 +589,11 @@ type PassCollection struct {
 	Over PassOutcome
 	Why  string
 	// Charge is what the charges made so far have counted ([PendingRun.Charge]),
-	// and Published [LaunchRecord.Published], both made before the write.
+	// and Published [LaunchRecord.Published], both made before the write. Spent is
+	// what the collection read the whole job had spent, nil where it read nothing.
 	Charge    ChargedMark
 	Published bool
+	Spent     *ReadSpend
 	// Collector is the claim the collection was made under
 	// ([PendingStore.ClaimPasses]).
 	Collector string
@@ -1932,6 +1962,12 @@ type PendingRun struct {
 	// among the reads ([RunNote.LostTake]). Never persisted as itself.
 	BriefNotes []RunNote `json:"-"`
 
+	// BriefWakes is TRANSIENT: the items of meets' messages no step read that the
+	// brief tells ([WakeItem.Meet]), by ID, each with the read to record. The opening
+	// keeps each and records it read by the job, where it removes every other wake
+	// unread: a meet's message has no delivery left to run as a turn of its own.
+	BriefWakes []RunNote `json:"-"`
+
 	// RetoldNotes is TRANSIENT: notes the turn has read that the brief tells
 	// again, by ID, each with the read to record. They are ones the record marked
 	// unanswered as the brief was built, a take having recorded them read and its
@@ -2410,6 +2446,12 @@ type PendingStore interface {
 	// whether the answer was heard.
 	WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error)
 
+	// MarkRelaunchBox records on the claim, before anything in it is touched, that
+	// the launch of its reserved job begins to prepare box, one an earlier job ran
+	// in ([RunRelaunch.Box]): whichever write then takes the job off the claim takes
+	// that box off the row too. Refused as BeginLaunch is.
+	MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) error
+
 	// KeepOutcome keeps what the box of run's collected job was read to hold,
 	// beside the row, for a claim given back after that box was reclaimed for a
 	// relaunch that got none; Outcome reads it, false where none of run's job is
@@ -2871,6 +2913,13 @@ type PendingStore interface {
 	// the seat.
 	AddHanded(ctx context.Context, run PendingRun, add func(sealed string) (next, incomplete string)) (bool, error)
 
+	// JoinHanded grows the same set, that of job, the last to run in turnID's box, by what
+	// a relaunch that continues there is about to write into it, BEFORE it does: until the
+	// relaunch opens its own job the set is what a keep, a capture and the next relaunch
+	// read. A job with no set, or one marked, refuses all three already and is left so. An
+	// error is a set not grown: nothing may be written.
+	JoinHanded(ctx context.Context, turnID, job string, add func(sealed string) (next, incomplete string)) error
+
 	// Leads reads the turn's leads kept beside run's row as the row expects: every lead the
 	// part keeps, oldest first, and how many earlier ones it does not (its own cut plus
 	// every lead the row counts, [PendingRun.LeadsAppended], that it cannot give back). A
@@ -3251,13 +3300,18 @@ type PendingStore interface {
 	// its writer's own turn, though a step read it.
 	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
 
-	// KeepDropped keeps a copy of a delivery the seat's inbox is about to drop
-	// as joined to turnID's run, beside the record and for as long as it stands
-	// ([coord.RunDropped]), and reports whether it is kept: false, with no
-	// error, where the run has no record left to keep it or its ending took the
-	// copies already. One already kept for the wake stands. A copy the part has
-	// no room for is [ErrDroppedFull].
-	KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error)
+	// KeepDropped keeps copies of deliveries the seat's inbox is about to drop as
+	// turnID's run's, those that started its turn or one joined to it, beside the
+	// record and for as long as it stands ([coord.RunDropped]): in ONE WRITE, all of
+	// them or none. It reports whether every one is kept: false, with no error, where
+	// the run has no record left to keep them or its ending took the copies already.
+	// One already kept for a wake stands. Copies the part has no room for are
+	// [ErrDroppedFull].
+	KeepDropped(ctx context.Context, turnID string, copies ...DroppedCopy) (bool, error)
+
+	// HeldDropped is every copy kept beside turnID's record, oldest first; none for a
+	// run with no record.
+	HeldDropped(ctx context.Context, turnID string) ([]DroppedCopy, error)
 
 	// TakeDropped takes the copies kept beside turnID's record for its ending to
 	// publish: in ONE WRITE it closes them to every later [KeepDropped] and
@@ -3445,11 +3499,8 @@ type PendingStore interface {
 	// whether this call recorded it. Only while the run is [StatusResumed] on that job,
 	// ending undecided, under a fence no newer lease outranks. FALSE IS NOT AN ERROR:
 	// moved on, already said, or gone. A carry that is not [ResumeCarry.Valid] is an
-	// error. IN THE SAME WRITE it puts steps, the round's with the job's among them,
-	// on the row ([PendingRun.RoundSteps]), which a job carrying the round on keeps;
-	// nil leaves the row's.
-	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, carry ResumeCarry,
-		steps *RoundSteps) (bool, error)
+	// error. What the claim did so far goes on in the same write ([ResumeBegun]).
+	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, begun ResumeBegun) (bool, error)
 
 	// WatchNotes follows one run's notes: the record's state when the watch began
 	// ([NotesView.Found] false where it has none), then each state it reaches as
@@ -3885,6 +3936,10 @@ type BoxRef struct {
 	// command, the one write saying the job exists.
 	Handed string
 
+	// HandedShort is why Handed is "" where the box was handed more than a set may
+	// hold, for whoever is refused by it to say ([ErrHandedIncomplete]).
+	HandedShort string
+
 	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
 	// written with the command as Handed is: it is read with those secrets,
 	// right before the box is made.
@@ -3975,6 +4030,8 @@ type PriorBox struct {
 	// the box holds those values and the session it resumes their lines
 	// ([Coordinator.sealHanded]).
 	Handed string
+	// HandedShort is why that job's set names less than its box holds, Handed then "".
+	HandedShort string
 	// Context is what the session left in the box carried at its newest measured
 	// request, as that job's record held it ([LaunchRecord.Context]): a job
 	// continuing that copy carries it forward on its own record, saying where from, so
@@ -3999,9 +4056,10 @@ type PriorBox struct {
 	// ([LaunchRecord.CountRelease]): what the box's point is paired with where
 	// the copy is continued in place. "" where none was named.
 	Writer string
-	// Wakes are the wake items of the job that used the box that no step read, which
-	// the reset removed ([openNotes]): that job is over, so the launch reports each
-	// ([CoordinatorOptions.WakesEnded]), and its delivery runs as a turn of its own.
+	// Wakes are the wake items of the job that used the box that no step read and the
+	// next brief does not tell, which the reset removed ([openNotes]): that job is
+	// over, so the launch reports each ([CoordinatorOptions.WakesEnded]), and its
+	// delivery runs as a turn of its own.
 	Wakes []RunNote
 
 	// MemoryLaunch is the digest of the box's record of what that job's
@@ -4158,6 +4216,12 @@ type LaunchRecord struct {
 	// its pause reported its brief's notes expired after the runner recorded them
 	// delivered.
 	Started bool `json:"started,omitempty"`
+
+	// TookAnswer says the job was opened to tell its round what a person answered,
+	// which that write took off the row: where the job is lost before its turn
+	// parks on it, whoever ends the run says what became of the answer
+	// ([Coordinator.reapTail]).
+	TookAnswer bool `json:"took_answer,omitempty"`
 
 	// Model is the model the harness was pointed at, empty when the launch named none
 	// and the harness chose.
@@ -4322,6 +4386,12 @@ type LaunchRecord struct {
 	// WRITTEN BY THE RELEASE ([Release.Published]), the one write a retry reaches the
 	// publish through.
 	Published bool `json:"published,omitempty"`
+
+	// Spent is what the newest collection that read the job's box found it had spent, written
+	// with Published. FOR A JOB COLLECTED AND THEN LOST with its box before its round went
+	// on ([Coordinator.reviveRound]): the segment that carries the round on states it to its
+	// work item ([ResumeRequest.InputTokens]) rather than an unknown spend.
+	Spent *ReadSpend `json:"spent,omitempty"`
 
 	// CollectFailures is how many collections of this job failed to read its box back
 	// SINCE THE LAST ONE THAT DID, CollectFailingSince when the first failed and

@@ -313,9 +313,8 @@ func (t *atlasWrite) Parameters() map[string]any {
 	props := t.verb.params()
 	props["if_match"] = map[string]any{
 		"type": "integer",
-		"description": "The entry's version you decided from: the `version` the atlas's history of it, " +
-			"or your last write to it, answered. A write over a change you did not see is refused. Omit it " +
-			"to decide on the atlas as it is when the write is made.",
+		"description": "The entry's `version` you decided from: refused if it has changed since. Omit it to " +
+			"decide on the entry as it is now.",
 	}
 	schema := map[string]any{"type": "object", "properties": props}
 	if len(t.verb.required) > 0 {
@@ -595,10 +594,15 @@ func atlasClass(err error) (tools.Refusal, bool) {
 // entryArg describes an argument naming an entry.
 func entryArg(what string) map[string]any {
 	return map[string]any{
-		"type": "string",
-		"description": what + ": its `id`, as the atlas answers it, or its kind and key as `kind:key` " +
-			"(`host:ssh/web-1`, `service:checkout-api`).",
+		"type":        "string",
+		"description": what + ": its `id`, or its kind and key (`host:ssh/web-1`, `service:checkout-api`).",
 	}
+}
+
+// otherEntryArg describes an argument naming a second entry, in a call whose
+// `atlas_entry` says how one is named.
+func otherEntryArg(what string) map[string]any {
+	return map[string]any{"type": "string", "description": what + ", named as `atlas_entry` is."}
 }
 
 // member is one entry an argument names, as the atlas reads it now: the
@@ -800,22 +804,19 @@ func said(change string, e atlas.Ref) map[string]any {
 var atlasVerbs = []atlasVerb{
 	{
 		name: AtlasAddEntryTool,
-		description: "Add an entry to the company's atlas that no source reports: a service, a " +
-			"database, a queue, a bucket, a host, a domain or anything else the company runs on, by its " +
-			"kind and its key, with a name if its key is not one. A vendor the atlas does not know is an " +
-			"account with vendor `other`. Entries the company's settings or Gitlet declare are added there. " +
-			"What you know of it is recorded with it: its purpose, the account it belongs to, its owner and " +
-			"the page that documents it.",
+		description: "Add to the company's atlas something it runs on that no source reports, with what you " +
+			"know of it. A vendor the atlas does not know is an account with vendor `other`. What the " +
+			"company's settings or Gitlet declare is added there instead.",
 		params: func() map[string]any {
 			return map[string]any{
-				"kind": map[string]any{"type": "string", "enum": atlasKinds(), "description": "The entry's kind."},
-				"key": map[string]any{"type": "string", "description": "Its key, in its kind's grammar: a " +
-					"service's slug (`checkout-api`), a host name, an address with its scheme, " +
-					"`<vendor>/<account id>` for an account."},
-				"name": map[string]any{"type": "string", "description": fmt.Sprintf("A name to show, plain "+
-					"text of at most %d characters. Omit it to show the key.", atlas.MaxLabelRunes)},
-				"purpose": map[string]any{"type": "string", "description": fmt.Sprintf("What it is for, one "+
-					"line of plain text of at most %d characters.", atlas.MaxLabelRunes)},
+				"kind": map[string]any{"type": "string", "enum": atlasKinds()},
+				"key": map[string]any{"type": "string", "description": "In its kind's grammar: a service's " +
+					"slug (`checkout-api`), a host name, an address with its scheme, `<vendor>/<account id>` " +
+					"for an account."},
+				"name": map[string]any{"type": "string", "description": fmt.Sprintf("Shown in place of the "+
+					"key: plain text, at most %d characters.", atlas.MaxLabelRunes)},
+				"purpose": map[string]any{"type": "string", "description": fmt.Sprintf("What it is for, in "+
+					"one line of at most %d characters.", atlas.MaxLabelRunes)},
 				"belongs_to":  entryArg("The vendor account it belongs to"),
 				"seat":        map[string]any{"type": "string", "description": "The owning seat's handle."},
 				"unit":        map[string]any{"type": "string", "description": "The owning unit's key."},
@@ -827,18 +828,17 @@ var atlasVerbs = []atlasVerb{
 	},
 	{
 		name: AtlasCorrectTool,
-		description: "Set one fact of an atlas entry to the value you know, which then outranks what any " +
-			"integration or agent reports until they report a change, when both are shown for review. For " +
-			"a fact that holds many values (addresses, regions) it adds one. With `wrong`, it says the " +
-			"value the atlas shows is wrong instead. Facts the company's settings declare are changed there.",
+		description: "Set one fact of an atlas entry to the value you know, or add one to a fact that holds " +
+			"several. It outranks what any integration or agent reports until they report a change, when " +
+			"both are shown for review. A fact the company's settings declare is changed there instead.",
 		params: func() map[string]any {
 			return map[string]any{
 				"atlas_entry": entryArg("The entry"),
-				"fact":        map[string]any{"type": "string", "enum": atlasFacts(), "description": "The fact."},
-				"value": map[string]any{"type": "string", "description": "The value, in the fact's own " +
-					"grammar. With `wrong`, the value that is wrong; omit it for a fact of one value."},
-				"wrong": map[string]any{"type": "boolean", "description": "Say the value is wrong rather " +
-					"than set it."},
+				"fact":        map[string]any{"type": "string", "enum": atlasFacts()},
+				"value": map[string]any{"type": "string", "description": "With `wrong`, which of a fact's " +
+					"several values is."},
+				"wrong": map[string]any{"type": "boolean", "description": "Say that the value the atlas shows " +
+					"is wrong, rather than set it."},
 			}
 		},
 		required: []string{"atlas_entry", "fact"},
@@ -846,17 +846,16 @@ var atlasVerbs = []atlasVerb{
 	},
 	{
 		name: AtlasConfirmTool,
-		description: "Confirm what the atlas shows about an entry as your own: the entry itself, one of " +
-			"its facts (`fact`, and `value` for a fact that holds many), or one relation (`relation` and " +
-			"`to`). What an integration or an agent reported is then confirmed by you. `value` may name " +
-			"another value a source reports for the fact, which you confirm instead.",
+		description: "Confirm as your own what an integration or an agent reported to the atlas: an entry, " +
+			"one of its facts, or one relation.",
 		params: func() map[string]any {
 			return map[string]any{
 				"atlas_entry": entryArg("The entry"),
-				"fact":        map[string]any{"type": "string", "enum": atlasFacts(), "description": "A fact to confirm."},
-				"value":       map[string]any{"type": "string", "description": "The value you confirm, as the atlas shows it."},
-				"relation":    map[string]any{"type": "string", "enum": atlasEntryRelations(), "description": "A relation to confirm."},
-				"to":          entryArg("With `relation`, the entry it points at"),
+				"fact":        map[string]any{"type": "string", "enum": atlasFacts()},
+				"value": map[string]any{"type": "string", "description": "Of a fact with several values, or " +
+					"in place of the one shown: the value you confirm, as a source reports it."},
+				"relation": map[string]any{"type": "string", "enum": atlasEntryRelations()},
+				"to":       otherEntryArg("With `relation`: the entry it points at"),
 			}
 		},
 		required: []string{"atlas_entry"},
@@ -865,15 +864,14 @@ var atlasVerbs = []atlasVerb{
 	{
 		name: AtlasRelateTool,
 		description: "Draw one relation between two atlas entries, from the one that relies to the one " +
-			"relied on: a service `runs_on` a host, `depends_on` a database, a host name `resolves_to` a " +
-			"host. With `documented_in`, it names the Doclet page (`doclet_page`) that documents the entry instead. " +
-			"An owner is set with " + AtlasSetOwnerTool + ".",
+			"relied on: a service `runs_on` a host, a host name `resolves_to` one. `documented_in` names " +
+			"the Doclet page that documents the entry. " + AtlasSetOwnerTool + " sets an owner.",
 		params: func() map[string]any {
 			return map[string]any{
 				"atlas_entry": entryArg("The entry that relies"),
-				"relation":    map[string]any{"type": "string", "enum": atlasDrawnRelations(), "description": "The relation."},
-				"to":          entryArg("The entry relied on, for every relation but `documented_in`"),
-				"doclet_page": pageArg("With `documented_in`, the page"),
+				"relation":    map[string]any{"type": "string", "enum": atlasDrawnRelations()},
+				"to":          otherEntryArg("The entry relied on, for every relation but `documented_in`"),
+				"doclet_page": pageArg("With `documented_in`: the page"),
 			}
 		},
 		required: []string{"atlas_entry", "relation"},
@@ -881,14 +879,14 @@ var atlasVerbs = []atlasVerb{
 	},
 	{
 		name: AtlasUnrelateTool,
-		description: "Remove one relation the atlas shows between two entries, or from an entry to the " +
-			"Doclet page that documents it (`documented_in` and `doclet_page`): it is recorded that it does not hold.",
+		description: "Record that a relation the atlas shows does not hold: between two entries, or from an " +
+			"entry to the Doclet page that documents it.",
 		params: func() map[string]any {
 			return map[string]any{
 				"atlas_entry": entryArg("The entry the relation runs from"),
-				"relation":    map[string]any{"type": "string", "enum": atlasDrawnRelations(), "description": "The relation."},
-				"to":          entryArg("The entry it points at, for every relation but `documented_in`"),
-				"doclet_page": pageArg("With `documented_in`, the page"),
+				"relation":    map[string]any{"type": "string", "enum": atlasDrawnRelations()},
+				"to":          otherEntryArg("The entry it points at, for every relation but `documented_in`"),
+				"doclet_page": pageArg("With `documented_in`: the page"),
 			}
 		},
 		required: []string{"atlas_entry", "relation"},
@@ -896,8 +894,8 @@ var atlasVerbs = []atlasVerb{
 	},
 	{
 		name: AtlasSetOwnerTool,
-		description: "Set who owns an atlas entry: one seat of the chart, by its handle, or one unit, by " +
-			"its key, in place of any owner a person named before. `clear` says it has no owner.",
+		description: "Set who owns an atlas entry, one seat or one unit, in place of any owner a person " +
+			"named before.",
 		params: func() map[string]any {
 			return map[string]any{
 				"atlas_entry": entryArg("The entry"),
@@ -911,9 +909,9 @@ var atlasVerbs = []atlasVerb{
 	},
 	{
 		name: AtlasRetireTool,
-		description: "Retire an atlas entry the company no longer runs: it leaves the map at once and " +
-			"stays in its history and under the retired entries, and " + AtlasRestoreTool + " brings it " +
-			"back. An entry the settings declare is removed there.",
+		description: "Retire an atlas entry the company no longer runs: it leaves the map, keeps its history, " +
+			"and " + AtlasRestoreTool + " brings it back. An entry the settings declare is removed there " +
+			"instead.",
 		params:   func() map[string]any { return map[string]any{"atlas_entry": entryArg("The entry")} },
 		required: []string{"atlas_entry"},
 		plan:     planRetire(true),
@@ -927,34 +925,33 @@ var atlasVerbs = []atlasVerb{
 	},
 	{
 		name: AtlasMergeTool,
-		description: "Say two atlas entries of one kind are the same thing, which no exact key joins: they " +
-			"are shown as one. Where somebody said they are not the same, that is withdrawn first.",
+		description: "Say two atlas entries of one kind are the same thing: they are shown as one, and any " +
+			"word that they are not is withdrawn.",
 		params: func() map[string]any {
-			return map[string]any{"atlas_entry": entryArg("One entry"), "other": entryArg("The other")}
+			return map[string]any{"atlas_entry": entryArg("One entry"), "other": otherEntryArg("The other")}
 		},
 		required: []string{"atlas_entry", "other"},
 		plan:     planMerge,
 	},
 	{
 		name: AtlasSplitTool,
-		description: "Say two atlas entries are not the same thing, though a shared key or somebody " +
-			"merged them: they are shown apart, and a person's \"not the same\" always wins.",
+		description: "Say two atlas entries are not the same thing, though a shared key or somebody merged " +
+			"them: they are shown apart, and that word always wins.",
 		params: func() map[string]any {
-			return map[string]any{"atlas_entry": entryArg("One entry"), "other": entryArg("The other")}
+			return map[string]any{"atlas_entry": entryArg("One entry"), "other": otherEntryArg("The other")}
 		},
 		required: []string{"atlas_entry", "other"},
 		plan:     planSplit,
 	},
 	{
 		name: AtlasPurgeTool,
-		description: "Erase from the atlas, everywhere and with its history, an entry (`atlas_entry`) or a value " +
-			"(`value`, as the atlas holds it) that must not be kept, and keep it from coming back. Nothing " +
-			"undoes it. An administrator's, after a fresh sign-in.",
+		description: "Erase an entry or a value from the atlas for good, its history included, and keep it " +
+			"from coming back. Nothing undoes it. An administrator's, after a fresh sign-in.",
 		params: func() map[string]any {
 			return map[string]any{
 				"atlas_entry": entryArg("The entry to erase"),
 				"value": map[string]any{"type": "string", "description": "A value to erase wherever it " +
-					"appears, exactly as the atlas holds it. Never repeated in any answer."},
+					"appears, exactly as the atlas holds it."},
 			}
 		},
 		plan: planPurge,
@@ -970,6 +967,18 @@ func atlasFacts() []string {
 	return out
 }
 
+// atlasStatedFacts is every fact an agent may state or dispute: one a person
+// alone decides ([atlas.Spec].Meaning) is refused it, so it is never offered.
+func atlasStatedFacts() []string {
+	var out []string
+	for _, f := range atlas.Facts {
+		if !f.Spec().Meaning {
+			out = append(out, string(f))
+		}
+	}
+	return out
+}
+
 // atlasDrawnRelations is every relation a person draws or removes by name:
 // those between two entries, and the page that documents one. An owner is one
 // seat or one unit, set by its own tool.
@@ -979,7 +988,7 @@ func atlasDrawnRelations() []string {
 
 // pageArg describes an argument naming a Doclet page.
 func pageArg(what string) map[string]any {
-	return map[string]any{"type": "string", "description": what + ": its id, as Doclet answers it."}
+	return map[string]any{"type": "string", "description": what + ", by its id."}
 }
 
 // atlasEntryRelations is every relation between two entries, as a schema

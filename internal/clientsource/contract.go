@@ -696,6 +696,7 @@ var contract = []Entry{
 	{"HealthAlarms", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
 	{"HealthObjects", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
 	{"ConfigAttempt", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
+	{"EngineFailed", ReadInterface, "internal/api.TestTheDashboardDeclaresExactlyTheHealthTheEngineReports"},
 
 	// wire.ts
 	{"PushKind", ReadUnion, "internal/api/stream.TestTheDashboardKnowsExactlyThePushKindsTheEngineSends"},
@@ -1059,6 +1060,12 @@ var contract = []Entry{
 	{"BROKER_KINDS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryBrokerKind"},
 	{"BROKER_FINDING_KINDS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryBrokerFinding"},
 	{"BROKER_REMOVE_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastABrokerRemoval"},
+	{"NODE_OPS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeCanBeTold"},
+	{"NODE_MODES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeCanBeTold"},
+	{"NODE_ORDER_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastAnOrderToANode"},
+	{"AWAY_REASONS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
+	{"AWAY_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
+	{"AwayNode", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
 	{"OBJECTS_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectsState"},
 	{"OBJECT_FINDINGS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectFinding"},
 	{"OBJECT_COLLECT_INTERVAL_SECONDS", ReadScalar, "internal/api.TestTheDashboardStatesTheCollectorsCadence"},

@@ -298,6 +298,79 @@ func TestAClusteredMemberIsReadyOnlyOnceTheLeaderAnswers(t *testing.T) {
 	})
 }
 
+// A START NEEDS EVERY MEMBER TO PLACE A STREAM AND A MAJORITY WHERE THE STREAMS STAND,
+// once the members it isn't routed to have had their time to be: a survivor that
+// restarts beside a lost member comes back, and a fleet that forms waits for all of them.
+// AND A LEADER OF EACH STREAM IT HOLDS, for as long as its wait: one too few of whose
+// copies are up never has one, and holds no node down for good.
+//
+// Mutation: hold out for every member always, go on with a majority of a broker that
+// holds nothing, go on with fewer, give the others no time, look for no leader, or hold
+// out for one past the wait.
+func TestAStartNeedsEveryMemberOnlyToPlaceAStream(t *testing.T) {
+	t.Parallel()
+	const grace = 5 * time.Second
+	for name, tc := range map[string]struct {
+		replicas, routed, streams int
+		unled                     bool
+		// at is when it starts: none, at once, after the grace, or once its wait runs out.
+		at string
+	}{
+		"every member there":                      {3, 2, 0, false, "at once"},
+		"one lost, the streams there":             {3, 1, 40, false, "after the grace"},
+		"one lost, nothing made yet":              {3, 1, 0, false, "never"},
+		"alone of three":                          {3, 0, 40, false, "never"},
+		"two of five lost":                        {5, 2, 40, false, "after the grace"},
+		"three of five lost":                      {5, 1, 40, false, "never"},
+		"one of four lost":                        {4, 2, 40, false, "after the grace"},
+		"two of four lost, which is no majority":  {4, 1, 40, false, "never"},
+		"one of two lost, which is no majority":   {2, 0, 40, false, "never"},
+		"one copy, which needs nobody":            {1, 0, 0, false, "at once"},
+		"more members than copies, and one lost":  {3, 3, 40, false, "at once"},
+		"every member there, a stream electing":   {3, 2, 40, true, "at the last look"},
+		"one lost, a stream electing":             {3, 1, 40, true, "at the last look"},
+		"alone of three, and every one electing":  {3, 0, 40, true, "never"},
+		"one lost and nothing made, one electing": {3, 1, 0, true, "never"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			got := "never"
+			needs := needsOf(tc.replicas, grace)
+			for _, look := range []struct {
+				after time.Duration
+				last  bool
+				says  string
+			}{{0, false, "at once"}, {grace - 1, false, "within the grace"}, {grace, false, "after the grace"},
+				{12 * grace, true, "at the last look"}} {
+				if needs.met(tc.routed, tc.streams, !tc.unled, start.Add(look.after), look.last) {
+					got = look.says
+					break
+				}
+			}
+			if got != tc.at {
+				t.Errorf("it starts %s, want %s", got, tc.at)
+			}
+			// A WAIT THAT RUNS OUT ENDS THE GRACE with it, and no other need.
+			if goes := needsOf(tc.replicas, grace).met(tc.routed, tc.streams, !tc.unled, start, true); goes != (tc.at != "never") {
+				t.Errorf("at the wait's last look it starts: %v", goes)
+			}
+		})
+	}
+}
+
+// A MEMBER THAT KNOWS OF NO METADATA LEADER CAN'T SAY WHO LEADS ITS STREAMS, and never
+// that all of them are led: until its metadata is read back they have no groups, and one
+// with no group reads as led by the member itself.
+//
+// Mutation: list the streams whatever the metadata's state, and none is without a leader.
+func TestAMemberWithNoMetadataCantSayWhoLeads(t *testing.T) {
+	t.Parallel()
+	if led, unled, err := loneMember(t).Held(); err == nil {
+		t.Errorf("a member that knows of no metadata leader says %v are led and %v aren't", led, unled)
+	}
+}
+
 // A CLUSTERED MEMBER WHOSE JETSTREAM IS OFF CAN'T REPORT THE GROUP, and never
 // says it has none: nats-server shuts JetStream down on a full or unwritable
 // store without ending the process, and read as a solo member's answer that

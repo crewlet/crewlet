@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -88,7 +87,6 @@ var noteRawCases = []struct {
 	{"NotesSurviveEveryWriteThatIsNotTheirs", testNotesSurviveEveryWriteThatIsNotTheirs},
 	{"AKeyALaterBuildAddsInsideASectionSurvivesEveryWrite",
 		testAKeyALaterBuildAddsInsideASectionSurvivesEveryWrite},
-	{"AStateTheNoteViewCannotReadIsPassedOver", testAStateTheNoteViewCannotReadIsPassedOver},
 	{"ASettleOfATakeThatRecordedNothingFencesItsWrite", testASettleOfATakeThatRecordedNothingFencesItsWrite},
 	{"ACancelLosesOnlyALiveServeOfItsJobOnItsSession", testACancelLosesOnlyALiveServeOfItsJobOnItsSession},
 	{"AnUnansweredServeIsRemovedAndFencesItsWriteInFlight",
@@ -1350,97 +1348,153 @@ func compact(t *testing.T, text string) string {
 // every step with nothing until the next write it could read. It keeps what it
 // last knew, and the next state it can read replaces it.
 //
-// IN A BUBBLE, "never delivered" is read once the watch has taken the
-// unreadable state and every goroutine of it is durably blocked, and again once
-// the clock has passed any timer a late delivery could wait on. The watch
-// replaces an untaken view with the next state ([sandbox.PendingStore.WatchNotes]),
-// so later states cannot show a late delivery, which a half-second window passed.
+// "NEVER DELIVERED" IS READ ONCE THE WATCH HAS TAKEN THE STATE AFTER IT, itself
+// unreadable, off an unbuffered hand-over ([watchedRuns]): it takes a state only
+// when done with the one before. A readable state would not show it, since the
+// watch replaces an untaken view with the next ([sandbox.PendingStore.WatchNotes]).
 //
-// Mutation: deliver an unreadable state as an empty view, at once or late.
-func testAStateTheNoteViewCannotReadIsPassedOver(t *testing.T, s sandbox.PendingStore, runs coord.SandboxRuns) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		const turn = "t-unread-view"
-		mustLaunched(t, s, run(turn))
-		mustFile(t, s, turn, "n-1")
-		views, err := s.WatchNotes(ctx, turn)
-		if err != nil {
-			t.Fatalf("WatchNotes: %v", err)
+// Mutation: deliver an unreadable state as an empty view.
+func testAStateTheNoteViewCannotReadIsPassedOver(t *testing.T, runs *watchedRuns, s sandbox.PendingStore) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const turn = "t-unread-view"
+	mustLaunched(t, s, run(turn))
+	mustFile(t, s, turn, "n-1")
+	views, err := s.WatchNotes(ctx, turn)
+	if err != nil {
+		t.Fatalf("WatchNotes: %v", err)
+	}
+	next := func() (sandbox.NotesView, bool) {
+		t.Helper()
+		select {
+		case view, open := <-views:
+			if !open {
+				t.Fatal("the watch closed")
+			}
+			return view, true
+		case <-time.After(watchedWithin): //fixedwait:liveness
+			return sandbox.NotesView{}, false
 		}
-		next := func() (sandbox.NotesView, bool) {
-			t.Helper()
-			timer := time.NewTimer(30 * time.Second)
-			defer timer.Stop()
+	}
+	for {
+		view, ok := next()
+		if !ok {
+			t.Fatal("the watch never saw the filed note")
+		}
+		if view.Found && len(view.Steer.Notes) == 1 {
+			break
+		}
+	}
+	readable, found, err := runs.SandboxRun(ctx, turn)
+	if err != nil || !found {
+		t.Fatalf("read the raw row: %v %v", found, err)
+	}
+	put := func(value func(row map[string]any)) {
+		t.Helper()
+		if _, ok, err := runs.MutateSandboxRun(ctx, turn, func(current coord.Record) (coord.SandboxRunChange, error) {
+			var row map[string]any
+			if err := json.Unmarshal(readable.Value, &row); err != nil {
+				return coord.SandboxRunChange{}, err
+			}
+			value(row)
+			raw, err := json.Marshal(row)
+			return coord.SandboxRunChange{Put: raw}, err
+		}); err != nil || !ok {
+			t.Fatalf("write the raw row: %v %v", ok, err)
+		}
+	}
+	// TWO STATES NO VIEW CAN READ, neither a notes section at all, each waited
+	// for until the watch has it.
+	for _, unreadable := range []int{5, 6} {
+		put(func(row map[string]any) { row["steer"] = unreadable })
+		runs.awaitTaken(t, fmt.Sprintf(`"steer":%d`, unreadable))
+	}
+	select {
+	case view, open := <-views:
+		if !open {
+			t.Fatal("the watch closed")
+		}
+		t.Fatalf("a state the view cannot read was delivered as %+v", view)
+	default:
+	}
+	// THE NEXT READABLE STATE replaces what the view knew.
+	put(func(map[string]any) {})
+	mustFile(t, s, turn, "n-2")
+	for {
+		view, ok := next()
+		switch {
+		case !ok:
+			t.Fatal("the watch never saw the state after the unreadable one")
+		case !view.Found || len(view.Steer.Notes) == 0:
+			t.Fatalf("the watch delivered %+v after a state it could not read", view)
+		case len(view.Steer.Notes) == 2:
+			return
+		}
+	}
+}
+
+// watchedWithin is how long a state of a run's record may take to reach its
+// watch before the case calls it lost.
+const watchedWithin = 30 * time.Second
+
+// watchedRuns are the records with a run's watch handed over one state at a
+// time, each noted once its reader has taken it. Made by newWatchedRuns.
+type watchedRuns struct {
+	records
+	// noted is told, one at most waiting, that taken changed.
+	noted chan struct{}
+
+	mu    sync.Mutex
+	taken coord.SandboxRunUpdate
+}
+
+func newWatchedRuns(runs coord.SandboxRuns) *watchedRuns {
+	return &watchedRuns{records: runs, noted: make(chan struct{}, 1)}
+}
+
+// awaitTaken waits until the newest state a watch's reader took holds text.
+func (r *watchedRuns) awaitTaken(t *testing.T, text string) {
+	t.Helper()
+	lost := time.After(watchedWithin) //fixedwait:liveness
+	for {
+		r.mu.Lock()
+		holds := bytes.Contains(r.taken.Record.Value, []byte(text))
+		r.mu.Unlock()
+		if holds {
+			return
+		}
+		select {
+		case <-r.noted:
+		case <-lost:
+			t.Fatalf("the watch never took the state holding %s", text)
+		}
+	}
+}
+
+func (r *watchedRuns) WatchSandboxRun(ctx context.Context, turnID string) (<-chan coord.SandboxRunUpdate, error) {
+	updates, err := r.records.WatchSandboxRun(ctx, turnID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan coord.SandboxRunUpdate)
+	go func() {
+		defer close(out)
+		for update := range updates {
 			select {
-			case view, open := <-views:
-				if !open {
-					t.Fatal("the watch closed")
-				}
-				return view, true
-			case <-timer.C:
-				return sandbox.NotesView{}, false
+			case out <- update:
+			case <-ctx.Done():
+				return
 			}
-		}
-		for {
-			view, ok := next()
-			if !ok {
-				t.Fatal("the watch never saw the filed note")
-			}
-			if view.Found && len(view.Steer.Notes) == 1 {
-				break
-			}
-		}
-		readable, found, err := runs.SandboxRun(ctx, turn)
-		if err != nil || !found {
-			t.Fatalf("read the raw row: %v %v", found, err)
-		}
-		put := func(value func(row map[string]any)) {
-			t.Helper()
-			if _, ok, err := runs.MutateSandboxRun(ctx, turn, func(current coord.Record) (coord.SandboxRunChange, error) {
-				var row map[string]any
-				if err := json.Unmarshal(readable.Value, &row); err != nil {
-					return coord.SandboxRunChange{}, err
-				}
-				value(row)
-				raw, err := json.Marshal(row)
-				return coord.SandboxRunChange{Put: raw}, err
-			}); err != nil || !ok {
-				t.Fatalf("write the raw row: %v %v", ok, err)
-			}
-		}
-		passedOver := func(when string) {
-			t.Helper()
-			synctest.Wait()
+			r.mu.Lock()
+			r.taken = update
+			r.mu.Unlock()
 			select {
-			case view, open := <-views:
-				if !open {
-					t.Fatal("the watch closed")
-				}
-				t.Fatalf("a state the view cannot read was delivered as %+v, %s", view, when)
+			case r.noted <- struct{}{}:
 			default:
 			}
 		}
-		// A STATE NO VIEW CAN READ: its notes are not a notes section at all.
-		put(func(row map[string]any) { row["steer"] = 5 })
-		passedOver("once the watch had taken it")
-		time.Sleep(time.Minute)
-		passedOver("once the bubble's clock had moved a minute past it")
-		// THE NEXT READABLE STATE replaces what the view knew.
-		put(func(map[string]any) {})
-		mustFile(t, s, turn, "n-2")
-		for {
-			view, ok := next()
-			switch {
-			case !ok:
-				t.Fatal("the watch never saw the state after the unreadable one")
-			case !view.Found || len(view.Steer.Notes) == 0:
-				t.Fatalf("the watch delivered %+v after a state it could not read", view)
-			case len(view.Steer.Notes) == 2:
-				return
-			}
-		}
-	})
+	}()
+	return out, nil
 }
 
 // A TAKE WHOSE ANSWER WAS LOST IS SETTLED BY ITS IDENTITY. A take's write can

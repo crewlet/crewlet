@@ -369,7 +369,8 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		SandboxID: existing.SandboxID, Placement: existing.Placement,
 		Harness: existing.Harness, Status: existing.Status,
 		LaunchNode: existing.LaunchNode, Since: existing.BoxSince,
-		Handed: r.handed.of(existing.LaunchID), Entry: existing.Launch.Entry,
+		Handed: r.handed.of(existing.LaunchID), HandedShort: r.handed.incompleteFor(existing.LaunchID),
+		Entry:    existing.Launch.Entry,
 		SignInID: existing.Launch.SignInID,
 		// What the box's copy carried, as the replaced record measured it
 		// ([PriorBox.Context]), and where it restarts last, with the release
@@ -378,7 +379,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		Restart: restartOf(existing.Launch.ResumedCount), Writer: existing.Launch.CountRelease,
 		// And the wakes that job was handed and never read, which this
 		// write removes ([openNotes]) for the launch to report.
-		Wakes: unreadWakes(existing.Steer.Notes),
+		Wakes: unreadWakes(existing.Steer.Notes, run),
 		// And its memory record, whose setup listing the box keeps
 		// ([PriorBox.MemoryLaunch]).
 		MemoryLaunch: existing.Launch.MemoryLaunch,
@@ -438,6 +439,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	// THE JOB'S VERDICT, folded into the turn's before its record goes.
 	existing.NotContinued = existing.turnVerdicts()
 	existing.Launch = run.Launch
+	existing.Launch.TookAnswer = r.prior.Answer != nil
 	// The turn's cap is the same every launch; written so the row says what
 	// this launch was told.
 	existing.Deadline = run.Deadline
@@ -526,7 +528,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		existing.Steer.Tellings = nil
 	}
 	openNotes(&existing.Steer, run, run.LaunchID, s.dated(s.clock()))
-	existing.withdraw()
+	existing.relaunched()
 	// AND ITS BOX, where it is made already, named in the write that opens the
 	// job, so the row never names the job without it.
 	if run.Box != nil {
@@ -1287,6 +1289,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if release.BoxGone {
 			run.boxReclaimed()
 		}
+		if release.Node != "" && !run.HasBox() {
+			run.LaunchNode = release.Node
+		}
 		run.Charge = run.Charge.raised(release.Charge)
 		// A retry gave the claim back, so what it took is the run's again
 		// ([RecordedAnswer.TakenAt], [WaitOver.TakenAt]).
@@ -1299,6 +1304,7 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if release.Published {
 			run.Launch.Published = true
 		}
+		run.Launch.Spent = cmp.Or(release.Spent, run.Launch.Spent)
 		// EACH RUN OF FAILURES TIMED ON THE NODE RECORDING IT, restarted where
 		// another node timed it (rowclock.go).
 		if at := release.CollectFailedAt; !at.IsZero() {
@@ -2128,6 +2134,7 @@ func (s *CoordStore) CollectPasses(ctx context.Context, turnID string, c PassCol
 		}
 		run.Charge = run.Charge.raised(c.Charge)
 		run.Launch.Published = run.Launch.Published || c.Published
+		run.Launch.Spent = cmp.Or(c.Spent, run.Launch.Spent)
 		next := *p
 		next.Collector = nil
 		if ending == c.Ending && !p.Collected {
@@ -2389,8 +2396,9 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// WHAT THE JOB WAS HANDED, named for the job: what a capture of its
 			// box scrubs out, written beside the row once this write lands
 			// ([CoordStore.Handed]).
-			if box.Handed != "" {
-				job = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Sealed: box.Handed}
+			if box.Handed != "" || box.HandedShort != "" {
+				job = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Sealed: box.Handed,
+					Incomplete: box.HandedShort}
 			}
 			// The brief and what it and the fresh one omitted from the carried
 			// round ([LaunchRecord.Brief], [LaunchRecord.BriefOmitted]).
@@ -2818,6 +2826,36 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 		return false, nil
 	}
 	return true, nil
+}
+
+// JoinHanded grows job's sealed set by what a relaunch in its box writes. See the
+// contract on [PendingStore].
+func (s *CoordStore) JoinHanded(ctx context.Context, turnID, job string,
+	add func(sealed string) (next, incomplete string)) error {
+
+	_, _, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunHanded,
+		func(record coord.Record, found bool) ([]byte, error) {
+			var held handedSet
+			if found && json.Unmarshal(record.Value, &held) != nil {
+				held = handedSet{} // None the job's captures could read either.
+			}
+			if held.of(job) == "" {
+				return nil, nil
+			}
+			next, why := add(held.Sealed)
+			if next == held.Sealed {
+				return nil, nil
+			}
+			held.Sealed, held.Incomplete = next, ""
+			if next == "" {
+				held.Incomplete = why
+			}
+			return json.Marshal(held)
+		})
+	if err != nil {
+		return fmt.Errorf("sandbox: record what a relaunch of run %s hands its box: %w", turnID, err)
+	}
+	return nil
 }
 
 // MarkRoomWait stamps a launching run as waiting for room on its node.
@@ -3792,19 +3830,22 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 //
 // THROUGH THE LIVE WRITE ([CoordStore.mutate]): an ending run begins no turn.
 func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry, steps *RoundSteps) (bool, error) {
+	begun ResumeBegun) (bool, error) {
 
-	if !carry.Valid() {
+	if !begun.Carry.Valid() {
 		return false, fmt.Errorf("sandbox: %q is nothing a resumed turn does with its round; it is one of %s",
-			carry, words.Or(ResumeCarries))
+			begun.Carry, words.Or(ResumeCarries))
 	}
 	_, marked, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		if run.Status != StatusResumed || run.LaunchID != launch || outranked(*run, fence) ||
-			run.Launch.ResumeCarry == carry {
+			run.Launch.ResumeCarry == begun.Carry {
 			return false
 		}
-		run.Launch.ResumeCarry = carry
-		run.RoundSteps = cmp.Or(steps, run.RoundSteps)
+		run.Launch.ResumeCarry = begun.Carry
+		run.RoundSteps = cmp.Or(begun.Steps, run.RoundSteps)
+		run.Charge = run.Charge.raised(begun.Charge)
+		run.Launch.Published = run.Launch.Published || begun.Published
+		run.Launch.Spent = cmp.Or(begun.Spent, run.Launch.Spent)
 		return true
 	})
 	return marked, err

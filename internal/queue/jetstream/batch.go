@@ -3,6 +3,7 @@ package jetstream
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -98,7 +99,7 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	defer a.windowed.Store(0)
 	collect := func(msg mail) {
 		if d, ok := a.toDelivery(msg); ok {
-			batch = append(batch, d)
+			batch = inHand(batch, d)
 			a.windowed.Store(int64(len(batch)))
 		}
 	}
@@ -220,6 +221,8 @@ func (q *Queue) windowClock() lingerClock {
 	return wallClock{}
 }
 
+// toDelivery is msg decoded, taken by a, whose earlier delivery of the same
+// message a holds no longer ([attachment.supersede]).
 func (a *attachment) toDelivery(msg mail) (delivery, bool) {
 	ev, ok := a.decode(msg)
 	if !ok {
@@ -229,8 +232,24 @@ func (a *attachment) toDelivery(msg mail) (delivery, bool) {
 	if md, err := msg.Metadata(); err == nil {
 		d.seq = md.Sequence.Stream
 	}
+	a.supersede(d)
 	return d, true
 }
+
+// inHand is held with d, in the place of an earlier delivery of its message
+// where held has one: a readmitted delivery's window may lapse before the drain
+// that takes it, whose fetch then brings the message again.
+func inHand(held []delivery, d delivery) []delivery {
+	if i := slices.IndexFunc(held, d.sameMessage); i >= 0 {
+		held[i] = d
+		return held
+	}
+	return append(held, d)
+}
+
+// sameMessage reports whether d and e are deliveries of one message. One whose
+// metadata will not parse is no other's.
+func (d delivery) sameMessage(e delivery) bool { return d.seq != 0 && d.seq == e.seq }
 
 // dispatchBatch partitions a drain and runs one handler per partition, asking
 // the priority lane again before each one after the first, so lane mail that
@@ -244,9 +263,19 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 		if !first && !a.blocked() {
 			var lane []delivery
 			if err := a.fetchLane(readLaneBetween, opts.EffectiveMaxBatch(), func(msg mail) {
-				if d, ok := a.toDelivery(msg); ok {
-					lane = append(lane, d)
+				d, ok := a.toDelivery(msg)
+				if !ok {
+					return
 				}
+				// ONE STILL WAITING ITS TURN whose window a long handler
+				// outlasted is that partition's already.
+				for _, p := range parts {
+					if i := slices.IndexFunc(p.Items, d.sameMessage); i >= 0 {
+						p.Items[i] = d
+						return
+					}
+				}
+				lane = append(lane, d)
 			}); err != nil {
 				a.logLaneFetchErr(ctx, err)
 				// NO PARTITION RUNS PAST A LANE READ THE BROKER DID NOT
@@ -309,6 +338,7 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 // acking some and NAKing others would hand the successor a partial one.
 func (a *attachment) applyPartition(ctx context.Context, batchKey string, items []delivery, evs []*events.Event, res queue.Result) {
 	queue.LogBatchResult(ctx, a.log, a.key.topic, a.key.group, batchKey, evs, res)
+	items = a.newest(items)
 
 	switch res.Outcome {
 	case queue.OutcomeAck:

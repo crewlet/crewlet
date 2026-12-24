@@ -890,7 +890,7 @@ func TestACodeWriteFromABuildWithoutTheCarrierIsMadeForNobody(t *testing.T) {
 			// The three that take no ceiling: their builder held the write
 			// to its own.
 			requests[opCodePropose.spec], requests[opCodeMerge.spec] = push, merge
-			requests[&opSpec{name: opCodeQueue.spec.name + " (an enqueue)", decode: opCodeQueue.spec.decode}] =
+			requests[&opSpec{name: opCodeQueue.spec.name + " (an enqueue)", args: opCodeQueue.spec.args}] =
 				enqueue
 		}
 		for spec, sent := range requests {

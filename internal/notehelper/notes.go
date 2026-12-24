@@ -33,9 +33,29 @@ type poller struct{ *route }
 
 // poll is the notes past after, oldest first, asked for within bound.
 func (p *poller) poll(ctx context.Context, after int, bound time.Duration) ([]note, error) {
+	body, err := p.get(ctx, "/notes?after="+strconv.Itoa(after), bound)
+	if err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Notes []note `json:"notes"`
+	}
+	if err = json.Unmarshal(body, &answer); err != nil || answer.Notes == nil {
+		return nil, errors.New("polling the notes route: its answer is not a list of notes")
+	}
+	for _, n := range answer.Notes {
+		if n.Seq <= 0 || n.ID == "" || n.Message == "" {
+			return nil, errors.New("polling the notes route: it answered a note with no place, id or text")
+		}
+	}
+	return answer.Notes, nil
+}
+
+// get is the body of one poll of the route at path, asked for within bound.
+func (p *poller) get(ctx context.Context, path string, bound time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url+"/notes?after="+strconv.Itoa(after), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url+path, nil)
 	if err != nil {
 		return nil, p.scrub("polling", err)
 	}
@@ -51,9 +71,6 @@ func (p *poller) poll(ctx context.Context, after int, bound time.Duration) ([]no
 		// A 503 among them: an opening ending or a node stopping, paused on.
 		return nil, fmt.Errorf("polling the notes route: it answered %s", resp.Status)
 	}
-	var answer struct {
-		Notes []note `json:"notes"`
-	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return nil, p.scrub("polling", err)
@@ -61,13 +78,5 @@ func (p *poller) poll(ctx context.Context, after int, bound time.Duration) ([]no
 	if len(body) > maxAnswer {
 		return nil, fmt.Errorf("polling the notes route: its answer is past %d bytes", maxAnswer)
 	}
-	if err = json.Unmarshal(body, &answer); err != nil || answer.Notes == nil {
-		return nil, errors.New("polling the notes route: its answer is not a list of notes")
-	}
-	for _, n := range answer.Notes {
-		if n.Seq <= 0 || n.ID == "" || n.Message == "" {
-			return nil, errors.New("polling the notes route: it answered a note with no place, id or text")
-		}
-	}
-	return answer.Notes, nil
+	return body, nil
 }

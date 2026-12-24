@@ -146,6 +146,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "kept_on"}},
 	{Name: "End.Ending.DeliveredAlso", Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "delivered_also"}},
+	{Name: "End.Ending.HandedTo", Op: string(OpEnd),
+		Path: []string{"mutation", "ending", "handed_to"}},
 	{Name: fieldEndItem, Op: string(OpEnd), Path: []string{"mutation", "work_item"}},
 	{Name: fieldWorkedFor, Op: string(OpEnd), Path: []string{"mutation", "worked_for"}},
 	{Name: opHarnessApplyField, Path: []string{"op"},

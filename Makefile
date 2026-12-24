@@ -172,7 +172,8 @@ GOTEST      := $(GO) test $(GOTESTBUILD) $(GOTESTRUN)
 # command removes the question. -v is dropped because -json carries every line.
 SKIPGATE = $(GO) run ./internal/skipgate
 
-# The two halves of the suite, COMPUTED rather than listed.
+# The two halves of the suite, COMPUTED rather than listed. (The gates over the
+# source tree are its third part, in neither half: `test-gates`, below.)
 #
 # NOT A COVERAGE CUT — `check` depends on both, and ci.yml runs both. It is a
 # CONTENTION cut: a solo package stands up N engines, each embedding its own
@@ -240,6 +241,7 @@ PARALLEL_DEAL   = $(PARTITION) -p $(PARALLEL_HALF_PACKAGES)
 SOLO_DEAL       = $(PARTITION) -p 1
 PARALLEL_PKGS   = $(eval PARALLEL_PKGS := $(shell $(PARALLEL_DEAL) parallel))$(PARALLEL_PKGS)
 SOLO_PKGS       = $(eval SOLO_PKGS := $(shell $(SOLO_DEAL) solo))$(SOLO_PKGS)
+GATES_PKGS      = $(eval GATES_PKGS := $(shell $(GO) run ./internal/solo/partition gates))$(GATES_PKGS)
 TIMED_SKIPGATE  = $(SKIPGATE)$(if $(TEST_TIMINGS), -timings $(TEST_TIMINGS))
 
 # The release targets, cross-compiled. Nothing else builds for anything but
@@ -273,7 +275,7 @@ COMPANY ?=
 
 .PHONY: help build crewlet install fmt tidy image schema derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
+        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-gates test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test keep-issue-test chromium node playwright-tree \
         gitlab-up gitlab-down \
         snapshot clean require-node
@@ -614,8 +616,9 @@ CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeaves
 # WHAT A DIRECT JOB DETACHED, on macOS, where it rests on a call Apple does not
 # document (internal/procgroup's tree_darwin.go): these are what says a later
 # macOS still answers it. And what a command left holding its output, which its
-# timeout and its box's count do not wait for.
-SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|TestWhatASetupStepLeftEndsWithItsBox|TestPauseStopsWhatAJobDetached|TestAKillDoesNotRestOnTheSupervisorItAsked|TestARunCannotNameAnotherBoxsMark|TestADirectCellThat.*|TestAStartFromABinaryThatDispatchesNoSupervisorFails|TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox|TestADirectBoxEndsOnlyAProcessOfItsJob|TestACommandEndsAtItsTimeoutWhoeverHoldsItsOutput|TestAHeldOutputBlindsNoReading)$$
+# timeout and its box's count do not wait for. And a login's file in another
+# spelling, which only a file system that ignores case takes for the same.
+SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|TestWhatASetupStepLeftEndsWithItsBox|TestPauseStopsWhatAJobDetached|TestAKillDoesNotRestOnTheSupervisorItAsked|TestARunCannotNameAnotherBoxsMark|TestADirectCellThat.*|TestAStartFromABinaryThatDispatchesNoSupervisorFails|TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox|TestADirectBoxEndsOnlyAProcessOfItsJob|TestACommandEndsAtItsTimeoutWhoeverHoldsItsOutput|TestAHeldOutputBlindsNoReading|TestALoginByAnotherNameIsNoCopyOfItself)$$
 
 # A SESSION STORE'S REBUILD ON MACOS (internal/sandbox/executor's
 # storerebuildlimit_darwin.go), which holds no process to a data limit and
@@ -798,6 +801,7 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # half and print that every gate passed.
 check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test keep-issue-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check ## every gate CI runs on a PR
 	@status=0; \
+	$(MAKE) test-gates GATES_RACE= || status=1; \
 	$(MAKE) dashboard-test || status=1; \
 	$(MAKE) test TEST_SHARD= || status=1; \
 	$(MAKE) test-solo TEST_SHARD= || status=1; \
@@ -1109,6 +1113,27 @@ test-solo: require-node git chromium node playwright-tree $(UI_BUILT) ## the pac
 	$(call PREBUILD,$(GOTESTBUILD),$(SOLO_PKGS))
 	$(SUITE_ENV) $(SOLO_DEAL) -units solo | $(TIMED_SKIPGATE) -p 1 -units - -- $(GOTEST) -json
 
+# THE GATES OVER THE SOURCE TREE, the suite's third part: the packages whose
+# tests judge what this repository's files say (`go doc
+# ./internal/solo/treegate` says why apart, and internal/solo's roster test
+# finds each). The one command to run before a push.
+#
+# WITHOUT THE RACE DETECTOR, which makes them five to ten times slower and says
+# nothing about text. `GATES_RACE=-race` runs them under it, as main does, for
+# the goroutines a gate reads files with: one at a time, since under it the
+# largest holds 6 GB and three are near that.
+#
+# The module is compiled first, by one command: each gate that types it asks for
+# every package's export data, and started together on a cold cache each would
+# compile them all. -every-package, so a gate that ran no test is red.
+GATES_RACE    ?=
+GATES_AT_ONCE  = $(if $(GATES_RACE),1,$(PARALLEL_HALF_PACKAGES))
+test-gates: ## the gates over the source tree, without -race (ci: build + vet)
+	@test -n "$(GATES_PKGS)" || { echo "the gates' partition printed no packages; internal/solo/partition said why above" >&2; exit 1; }
+	$(GO) list -e -export -deps $(GATES_RACE) -f '{{.ImportPath}}' ./... > /dev/null
+	$(call PREBUILD,$(GATES_RACE),$(GATES_PKGS))
+	$(REQUIRED) $(GO) run ./internal/solo/partition -p $(GATES_AT_ONCE) -units gates | $(SKIPGATE) -p $(GATES_AT_ONCE) -every-package -units - -- $(GO) test $(GATES_RACE) $(GOTESTRUN) -json
+
 # The units `make test` and `make test-solo` run for TEST_SHARD and
 # TEST_WEIGHTS, one `go test`'s trailing arguments a line: ci.yml's plan
 # writes every shard's and holds what each shard ran against them.
@@ -1133,7 +1158,7 @@ test-prebuild: ## compile every test package of both halves, running nothing (ci
 # exists to avoid, so it flaked for the reason the split was measured on and
 # looked like an unstable suite rather than a mis-stated target.
 #
-# BOTH HALVES RUN, and the status accumulates, for the reason test-cross states
+# ALL THREE PARTS RUN, and the status accumulates, for the reason test-cross states
 # below: as two separate recipe lines make stops at the first nonzero one, so a
 # failure in the parallel partition meant the solo partition — internal/e2e and
 # every cluster-forming package — was never run at all by a target documented
@@ -1156,6 +1181,8 @@ test-norace: require-node git chromium node playwright-tree $(UI_BUILT) ## the f
 	{ $(call PREBUILD,,$(PARALLEL_PKGS)) && $(GO) test $(GOTESTRUN) -p $(PARALLEL_HALF_PACKAGES) $(PARALLEL_PKGS); } || status=1; \
 	echo "==> solo partition"; \
 	{ $(call PREBUILD,,$(SOLO_PKGS)) && $(GO) test $(GOTESTRUN) -p 1 $(SOLO_PKGS); } || status=1; \
+	echo "==> gates over the source tree"; \
+	$(GO) test $(GOTESTRUN) -p $(PARALLEL_HALF_PACKAGES) $(GATES_PKGS) || status=1; \
 	exit $$status
 
 # Every target reports in one run rather than stopping at the first failure —

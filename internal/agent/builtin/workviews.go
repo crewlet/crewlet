@@ -43,13 +43,8 @@ var _ tools.SeatCallable = (*listWorkViews)(nil)
 func (t *listWorkViews) Name() string { return worklet.ListWorkViewsTool }
 
 func (t *listWorkViews) Description() string {
-	return "List the saved views on a project, unit, person or the whole " +
-		"workspace, as YOUR strip: the shared views, your own personal ones, " +
-		"and your pins first. Every container has a list, a board and a " +
-		"calendar without anybody saving one; what comes back beyond those " +
-		"is what somebody arranged. To run one, pass its `id` as `view` to " +
-		ListWorkItemsTool + " — its `params` are in the query grammar's own " +
-		"names and are not this tool's arguments."
+	return "List the saved views on a project, unit, person or the workspace, your pins first. Run one by " +
+		"passing its `id` as `view` to " + ListWorkItemsTool + "."
 }
 
 func (t *listWorkViews) Parameters() map[string]any {
@@ -116,29 +111,13 @@ func (t *listWorkViews) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 
 type saveWorkView struct{ deps WorkDeps }
 
-var (
-	_ tools.Callable       = (*saveWorkView)(nil)
-	_ tools.DescribedAmong = (*saveWorkView)(nil)
-)
+var _ tools.Callable = (*saveWorkView)(nil)
 
 func (t *saveWorkView) Name() string { return worklet.SaveWorkViewTool }
 
-// Description is [saveWorkView.DescriptionAmong] for a reader offered nothing
-// beside it.
-func (t *saveWorkView) Description() string { return t.DescriptionAmong(nil) }
-
-// DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the list whose arguments the grammar renames, the list of views and the pins
-// each named where the reader holds that tool (ADR-0214).
-func (t *saveWorkView) DescriptionAmong(offered []string) string {
-	return "Save a view — a named query with a shape — on a project, unit, " +
-		"person or the workspace. Pass an existing view's `id`" + ifOffered(offered, worklet.ListWorkViewsTool,
-		", as "+worklet.ListWorkViewsTool+" lists it,") + " to replace " +
-		"it, or omit it to create one. `params` is the QUERY GRAMMAR, not " +
-		"this surface's arguments" + ifOffered(offered, ListWorkItemsTool, ": four of "+ListWorkItemsTool+
-		"' arguments are spelled differently there") + ", and the view is refused if any key " +
-		"does not parse." + ifOffered(offered, worklet.SetPinsTool, " A personal view is pinned with "+
-		worklet.SetPinsTool+", never made a container's default.")
+func (t *saveWorkView) Description() string {
+	return "Save a view, a named query with a shape, on a project, unit, person or the workspace; with " +
+		"`id`, in place of an existing one."
 }
 
 func (t *saveWorkView) Parameters() map[string]any {
@@ -146,24 +125,13 @@ func (t *saveWorkView) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"id": map[string]any{
-				"type": "string",
-				"description": "The view to replace: a saved view's id, as the views " +
-					"are listed or a save answered. Omit to create a new " +
-					"one, whose id is minted and answered back.",
+				"type":        "string",
+				"description": "The view to replace. Omit to create one.",
 			},
 			"container": containerParameter(),
-			"name": map[string]any{
-				"type":        "string",
-				"description": "The tab's label.",
-			},
+			"name":      map[string]any{"type": "string"},
 			"type": map[string]any{
 				"type": "string",
-				"description": "The shape: `list` for what is there, " +
-					"`board` for what is moving, `calendar` for what is due, " +
-					"`timeline` for how it lies against a date axis, " +
-					"`table` for one field per column, compared down it. " +
-					"Saving a table with `removed: true` in `params` is a " +
-					"trash listing, which is what the builtin `trash` tab is.",
 				// The engine's own closed set, read rather than copied, so the
 				// schema never omits a shape the validator takes.
 				"enum": worklet.ViewTypeNames(),
@@ -171,36 +139,20 @@ func (t *saveWorkView) Parameters() map[string]any {
 			"params": map[string]any{
 				"type":                 "object",
 				"additionalProperties": map[string]any{"type": "string"},
-				"description": "The query, in the grammar's own parameter " +
-					"names, four of which the item list's arguments spell " +
-					"differently: " + AliasSentence() + ". A " +
-					"custom field is `f.<ref>`. Everything else — assignee, " +
-					"type, priority, due, updated, created, reporter, " +
-					"watcher, unit, sort, limit, preset — is " +
-					"the same word. Refused if any key does not parse, and " +
-					"`view`, `cursor`, `read_level`, `max_lag_seconds`, " +
-					"`max_lag_seq` and `min_position` are refused " +
-					"outright: they are about the reader rather than the " +
-					"rows.",
+				"description": "The item list's arguments, except that " + AliasSentence() +
+					". A custom field is `f.<ref>`.",
 			},
 			"personal": map[string]any{
-				"type": "boolean",
-				"description": "True makes the view YOURS: it appears in " +
-					"your own strip and nobody else's. Omit to share it on " +
-					"its container. A personal view is always the caller's " +
-					"own — there is no naming somebody else's.",
+				"type":        "boolean",
+				"description": "Yours alone, in nobody else's strip.",
 			},
 			"protected": map[string]any{
-				"type": "boolean",
-				"description": "On a personal view, true stops anyone but " +
-					"you changing it.",
+				"type":        "boolean",
+				"description": "On a personal view: only you may change it.",
 			},
 			"default": map[string]any{
-				"type": "boolean",
-				"description": "True makes it the container's landing tab, " +
-					"taking that from whichever view held it. Only a SHARED " +
-					"view can be: nobody but its owner sees a personal one, " +
-					"so pin that instead.",
+				"type":        "boolean",
+				"description": "The container's landing tab. Only a shared view can be.",
 			},
 			"icon": map[string]any{"type": "string"},
 		},
@@ -324,27 +276,13 @@ func (t *saveWorkView) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 
 type deleteWorkView struct{ deps WorkDeps }
 
-var (
-	_ tools.Callable       = (*deleteWorkView)(nil)
-	_ tools.DescribedAmong = (*deleteWorkView)(nil)
-)
+var _ tools.Callable = (*deleteWorkView)(nil)
 
 func (t *deleteWorkView) Name() string { return worklet.DeleteWorkViewTool }
 
-// Description is [deleteWorkView.DescriptionAmong] for a reader offered
-// nothing beside it.
-func (t *deleteWorkView) Description() string { return t.DescriptionAmong(nil) }
-
-// DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the list of views named where the reader holds it (ADR-0214).
-func (t *deleteWorkView) DescriptionAmong(offered []string) string {
-	return "Delete a saved view: it leaves every strip, the list of views " +
-		"and every pin, and running it is refused from then on. Name it by " +
-		"its `id`" + ifOffered(offered, worklet.ListWorkViewsTool, ", as "+worklet.ListWorkViewsTool+
-		" lists it") + ". Whoever may change " +
-		"the view may delete it, and a protected view only its owner. The " +
-		"views every container has without anybody saving one (list, board, " +
-		"calendar and the rest) have no id and cannot be deleted."
+func (t *deleteWorkView) Description() string {
+	return "Delete a saved view: it leaves every strip and every pin. Only its owner may delete a " +
+		"protected one."
 }
 
 func (t *deleteWorkView) Parameters() map[string]any {
@@ -352,9 +290,8 @@ func (t *deleteWorkView) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"id": map[string]any{
-				"type": "string",
-				"description": "The view to delete: its id, as the views are listed " +
-					"or a save answered.",
+				"type":        "string",
+				"description": "The view's id.",
 			},
 		},
 		"required": []string{"id"},
@@ -448,9 +385,8 @@ var createdViewNamespace = uuid.MustParse("3d5c2f0e-8a4b-4c1d-9e7f-6b2a1c0d9e8f"
 // containerParameter is the one container argument both tools take.
 func containerParameter() map[string]any {
 	return map[string]any{
-		"type": "string",
-		"description": "Where the view lives: `workspace`, `project:ENG`, " +
-			"`unit:engineering` or `person:ana`.",
+		"type":        "string",
+		"description": "`workspace`, `project:ENG`, `unit:engineering` or `person:ana`.",
 	}
 }
 

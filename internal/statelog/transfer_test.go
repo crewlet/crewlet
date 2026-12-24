@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,9 @@ type transferHarness struct {
 	artefact string
 	manifest statelog.Manifest
 	donor    *statelog.Donor
+
+	// short counts the asks the donor was told its artefact is too old for.
+	short atomic.Int32
 }
 
 func newTransferHarness(t *testing.T, bytes int) *transferHarness {
@@ -96,6 +100,7 @@ func newTransferHarnessWith(t *testing.T, bytes, maxTransfers int) *transferHarn
 		Path:         func(statelog.Manifest) string { return h.artefact },
 		MaxTransfers: maxTransfers,
 		Holds:        holdsNothing,
+		Short:        func(statelog.OfferRequest) { h.short.Add(1) },
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -110,6 +115,40 @@ func newTransferHarnessWith(t *testing.T, bytes, maxTransfers int) *transferHarn
 	// case measures the race rather than the protocol.
 	waitForSubject(t, nc, statelog.SubjectOffer)
 	return h
+}
+
+// A DONOR IS TOLD OF AN ASK ITS SNAPSHOT IS TOO OLD FOR, on the asking node's own history
+// alone: a later snapshot of another generation is refused as this one is.
+//
+// Mutations, each red: tell it of every ask, or of none; or compare across generations.
+func TestADonorIsToldOfAnAskItsSnapshotIsTooOldFor(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		req  statelog.OfferRequest
+		told int32
+	}{
+		"covered": {statelog.OfferRequest{Need: map[string]uint64{"probe": 4_200},
+			Generations: map[string]uint32{"probe": 1}}, 0},
+		"past it": {statelog.OfferRequest{Need: map[string]uint64{"probe": 4_201},
+			Generations: map[string]uint32{"probe": 1}}, 1},
+		"past it, on a log with no generation asked for": {statelog.OfferRequest{
+			Need: map[string]uint64{"probe": 4_201}}, 1},
+		"past it, at another generation": {statelog.OfferRequest{Need: map[string]uint64{"probe": 4_201},
+			Generations: map[string]uint32{"probe": 2}}, 0},
+		"a log it does not name": {statelog.OfferRequest{Need: map[string]uint64{"other": 9}}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newTransferHarness(t, 1)
+			if _, err := statelog.CollectOffers(t.Context(), h.nc, tc.req, statelog.OfferWindow,
+				harnessDonor); err != nil {
+				t.Fatalf("collect the offers: %v", err)
+			}
+			if told := h.short.Load(); told != tc.told {
+				t.Errorf("the donor was told %d time(s), want %d", told, tc.told)
+			}
+		})
+	}
 }
 
 // harnessDonor is the node id of [newTransferHarness]'s one donor, which its

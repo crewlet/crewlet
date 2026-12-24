@@ -23,24 +23,26 @@ import (
 // what the log holds now, tells that. So the donor is asked by record
 // ([statelog.OfferRequest.Holding]), unless an operator gave these rows up.
 
-// undecided is what of this node's rows a peer's snapshot might lose, on the logs that
-// claim identity: kept is what a log lost and no peer re-anchored past, which only an
-// operator can give up, and holding the newest record on each log a peer did pass, for the
-// donors to answer for. An unread log or estate is an error: unread is not "nothing is lost".
+// AND ON EACH LOG THAT LOST A RECORD FROM INSIDE IT, whether the copy is past the last one
+// these rows applied ([stateLog.lostInside]): there a position does tell.
+
+// undecided adds to need what of this node's rows a peer's snapshot might lose, on the logs
+// that claim identity: kept is what a log lost and no peer re-anchored past, which only an
+// operator can give up; lost what one lost from inside it, which the copy has to cover; and
+// want.Holding the newest record on each log a peer did pass, for the donors to answer for.
+// An unread log or estate is an error: unread is not "nothing is lost".
 //
 // The usage log keeps nothing waiting, for what it loses can be made again: a usage day is
 // published again after an adoption (internal/usage, republish.go) while its node is up and
 // its event log holds it.
 //
-// From the ends the join has just read, and every log at once ([askEveryLog]). Kept is what
-// the logs that answered in time say, enough to keep the node out, and unread the streams
-// of the others, which may have lost more.
-func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.DomainLog,
-	created map[string]time.Time, ends map[string]statelog.LogEnds,
-	fleet map[string]uint32) (kept []statelog.LostRows, holding map[string]statelog.AskedRecord, unread []string, err error) {
+// From the stats just read, every log at once ([askEveryLog]). Kept is what those that
+// answered in time say, enough to keep the node out; unread names the others.
+func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[string]*jetstream.DomainLog,
+	stats map[string]jetstream.LogStats, fleet map[string]uint32) error {
 
 	domains := slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
-	lost := make([]*statelog.LostRows, len(domains))
+	lost, inside := make([]*statelog.LostRows, len(domains)), make([]*statelog.LostRows, len(domains))
 	asks := make([]*statelog.AskedRecord, len(domains))
 	unanswered, err := askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) (bool, error) {
 		name := domain.Name()
@@ -52,25 +54,33 @@ func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.Dom
 			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
 			return false, askErr
 		}
-		lost[i], askErr = s.lostRows(ctx, domain, logs[name], created[name], ends[name], cp)
-		return lost[i] != nil, askErr
+		if lost[i], askErr = s.lostRows(ctx, domain, logs[name], stats[name], cp); askErr != nil || lost[i] != nil {
+			return lost[i] != nil, askErr
+		}
+		inside[i], askErr = s.lostInside(ctx, domain, logs[name], cp.At, cp.KeyedTo, stats[name], 0)
+		return false, askErr
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return err
 	}
 	for _, domain := range unanswered {
-		unread = append(unread, domain.Stream().Name)
+		need.unread = append(need.unread, domain.Stream().Name)
 	}
-	holding = map[string]statelog.AskedRecord{}
 	for i, domain := range domains {
+		name := domain.Name()
 		if lost[i] != nil {
-			kept = append(kept, *lost[i])
+			need.kept = append(need.kept, *lost[i])
 		}
 		if asks[i] != nil {
-			holding[domain.Name()] = *asks[i]
+			need.want.Holding[name] = *asks[i]
+		}
+		if inside[i] != nil {
+			need.lost[name] = *inside[i]
+			need.want.Lost[name] = inside[i].To
+			need.want.Need[name] = max(need.want.Need[name], inside[i].To)
 		}
 	}
-	return kept, holding, unread, nil
+	return nil
 }
 
 // logLateAfter is how long a log may take to answer before this node says which it waits
@@ -165,9 +175,10 @@ func namesOf(domains []statelog.Domain) []string {
 // eviction of this node gives them up, the only decision there is on a log no peer had
 // anything to re-anchor on.
 func (s *stateLog) lostRows(ctx context.Context, domain statelog.Domain, log *jetstream.DomainLog,
-	created time.Time, ends statelog.LogEnds, cp statelog.Checkpoint) (*statelog.LostRows, error) {
+	stats jetstream.LogStats, cp statelog.Checkpoint) (*statelog.LostRows, error) {
 
-	lost, err := statelog.RowsTheLogLost(ctx, log, s.db, created, ends, cp)
+	lost, err := statelog.RowsTheLogLost(ctx, log, s.db, stats.CreatedAt,
+		statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, cp)
 	if err != nil || lost == nil {
 		return nil, err
 	}
@@ -265,12 +276,16 @@ func (s *stateLog) evictedForGood(ctx context.Context, domain statelog.Domain, s
 	return true, nil
 }
 
-// notHeld is the records asked about on the logs named, as an operator reads them.
+// notHeld is the records asked about on the logs named, as an operator reads them. A log
+// can't be asked about both ways: a peer passed these rows on it, or none did.
 func (n joinNeed) notHeld(names []string) []statelog.LostRows {
 	out := make([]statelog.LostRows, 0, len(names))
 	for _, domain := range registeredDomains() {
 		if asked, ok := n.want.Holding[domain.Name()]; ok && slices.Contains(names, domain.Name()) {
 			out = append(out, statelog.LostRows{Stream: domain.Stream().Name, To: asked.Seq})
+		}
+		if lost, ok := n.lost[domain.Name()]; ok && slices.Contains(names, domain.Name()) {
+			out = append(out, lost)
 		}
 	}
 	return out

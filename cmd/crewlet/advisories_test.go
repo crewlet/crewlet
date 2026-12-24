@@ -13,7 +13,9 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/tracing"
 )
 
 // advisoryLine is one config_advisory record as a case reads it.
@@ -265,7 +267,7 @@ func TestTheFoldedDocumentIsHeldToEveryTierARule(t *testing.T) {
 //
 // The document has no backup schedule and no owner, and asks the embedded broker
 // for debug output; the run passes `-debug`, so the one advisory it may log is the
-// owner's. It stops after them, on a CREWLET_NODE_ID no node may carry.
+// owner's. It stops after them, on a tracing protocol no build speaks.
 //
 // Mutation: drop the call from runEngine and no line is logged; move it ahead
 // of the logging fold and stream.debug joins the owner's; ahead of the log file
@@ -276,7 +278,8 @@ func TestRunLogsTheAdvisoriesOfTheDocumentItApplies(t *testing.T) {
 	t.Cleanup(func() {
 		silenceProcessLog()
 	})
-	t.Setenv(config.NodeIDEnvVar, "not a node id")
+	t.Setenv(tracing.EndpointVar, "http://127.0.0.1:4318")
+	t.Setenv(tracing.ProtocolVar, "smoke signals")
 	dir := brokertest.TempDir(t)
 	boot := writeFile(t, dir, "crewlet.yaml", "store:\n  path: "+
 		filepath.Join(dir, "crewlet.db")+"\n"+
@@ -285,9 +288,9 @@ func TestRunLogsTheAdvisoriesOfTheDocumentItApplies(t *testing.T) {
 
 	err := runEngine([]string{"-config", boot,
 		"-company", companyFile(t, dir, "company.yaml", nil),
-		"-debug", "-log-format", "json", "-log-file", logFile}, io.Discard, nil)
-	if err == nil || !strings.Contains(err.Error(), "node.id") {
-		t.Fatalf("runEngine = %v, want the refusal of %s", err, config.NodeIDEnvVar)
+		"-debug", "-log-format", "json", "-log-file", logFile}, io.Discard, nil, engineparent.Parent{})
+	if err == nil || !strings.Contains(err.Error(), tracing.ProtocolVar) {
+		t.Fatalf("runEngine = %v, want the refusal of %s", err, tracing.ProtocolVar)
 	}
 
 	body, err := os.ReadFile(logFile)
@@ -314,9 +317,8 @@ func TestRunLogsTheAdvisoriesOfTheDocumentItApplies(t *testing.T) {
 // rules refuse — so the run stops naming the flag, and the log holds the
 // failure and no advisory about a document this node was never going to run.
 //
-// CREWLET_NODE_ID is one no node may carry, as in the case above, so a run
-// that skipped the check stops at the step after the advisories rather than
-// opening anything — and fails here on the lines it logged and the refusal it
+// CREWLET_NODE_ID is one no node may carry, so a run that skipped the check
+// stops there rather than opening anything, and fails here on the refusal it
 // returned instead.
 //
 // Not parallel: it reconfigures the process-wide logger and sets the
@@ -334,7 +336,7 @@ func TestRunLogsNoAdvisoryBesideARefusalItsFlagsDraw(t *testing.T) {
 
 	err := runEngine([]string{"-config", boot,
 		"-company", companyFile(t, dir, "company.yaml", nil),
-		"-api-port", "8080", "-log-format", "json", "-log-file", logFile}, io.Discard, nil)
+		"-api-port", "8080", "-log-format", "json", "-log-file", logFile}, io.Discard, nil, engineparent.Parent{})
 	if err == nil || !strings.Contains(err.Error(), "api.external_url") ||
 		!strings.Contains(err.Error(), "-api-port") {
 		t.Fatalf("runEngine = %v, want the api.external_url refusal naming -api-port", err)

@@ -30,16 +30,17 @@ func TestARunContinuingASessionItsTurnWentPastIsLedSo(t *testing.T) {
 		says, never  []string
 	}{
 		{name: "its turn went on past it", wentOn: true,
-			says: []string{"up to a session kept while turn `t-0` still worked, at 2026-10-01T08:15:00Z",
-				"what that turn did after it is not above", "How turn `t-0` ended"},
+			says: []string{"up to a copy kept while turn `t-0` still worked, at 2026-10-01T08:15:00Z",
+				"what that turn did after it is not above", "How they ended is told below"},
 			never: []string{"through turn `t-0`", "may not hold"}},
 		{name: "its turn went on past it and was then lost", wentOn: true, lost: true,
-			says: []string{"up to a session kept while turn `t-0` still worked, at 2026-10-01T08:15:00Z",
-				"what that turn did after it is not above, and that turn was lost", "How turn `t-0` ended"},
+			says: []string{"up to a copy kept while turn `t-0` still worked, at 2026-10-01T08:15:00Z",
+				"what that turn did after it is not above, and that turn was lost",
+				"How they ended is told below"},
 			never: []string{"through turn `t-0`", "may not hold"}},
 		{name: "its turn was lost", lost: true,
 			says: []string{"through turn `t-0`, which was lost",
-				"may not hold the last of what that turn did", "How turn `t-0` ended"},
+				"may not hold the last of what it did", "How they ended is told below"},
 			never: []string{"still worked", "box or host"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

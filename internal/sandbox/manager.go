@@ -514,10 +514,19 @@ func (m *Manager) JobTerms(harness string) JobTerms {
 	if asker, ok := runner.(HoldAsker); ok {
 		terms.AsksHold = asker.AsksHold()
 	}
+	terms.ShellLimit = shellLimitOf(runner)
 	if saver, ok := runner.(MemorySaver); ok {
 		terms.SavedMemoryDir, _ = saver.SavedMemoryDir()
 	}
 	return terms
+}
+
+// shellLimitOf is runner's [ShellLimiter] word, empty for one that has none.
+func shellLimitOf(runner Runner) string {
+	if limiter, ok := runner.(ShellLimiter); ok {
+		return limiter.ShellLimit()
+	}
+	return ""
 }
 
 // SpecInput are the per-role values overlaid onto the provider defaults.

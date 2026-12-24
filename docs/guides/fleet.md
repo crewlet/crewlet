@@ -39,8 +39,8 @@ Nothing else to deploy: the KV lives on the **stream's own NATS broker**, on
 every topology, over the queue's own connection on an external cluster and over
 a second connection to the same server on an embedded one; the node's holds
 ride a lease connection of their own on both. Every one of them is watched: the
-NATS client closing any for good stops the node for its supervisor to
-restart.
+NATS client closing any for good stops the engine, to be
+[started again](../reference/cli.md#when-the-engine-fails).
 
 **One stream every node can reach.** The default embedded server binds no
 socket, so two nodes started side by side are two private brokers, sharing
@@ -80,6 +80,15 @@ arrived, the stream cannot be placed and the node says so
 provisioning deadline: **two minutes** on a member with peers, thirty seconds
 on a solo node (the two creates differ underneath). See
 [Deployment](deployment.md#a-clustered-node-is-given-longer-to-create-them).
+
+**A member restarts beside a lost one.** Making the fleet's streams takes every
+member their copies go to; once they stand, a start needs a majority. A member
+that finds one waits five more seconds for the others, then starts without them
+and says which it reached (`jetstream_member_unreached`). It waits for each
+stream it holds to have a leader too, since its own restart may have taken their
+majority away and they elect one again within ten seconds. What waits for the
+lost member, or for one in its place, is a start that has a stream to add, as an
+upgrade may.
 
 **Credentials go through a node that is running.** The
 [secret store](../concepts/secret-store.md#which-store-the-cli-writes) is on
@@ -264,7 +273,9 @@ crewlet fleet broker list
 puts what each node advertises beside how the group counts it, and names every
 disagreement: a **dead member** (a voter no live node is, or whose node came
 back as a leaf or a client), a node advertising a member the group does not
-count, and a node that does not say. Once a dead member is not coming back:
+count, and a node that does not say. A node that
+[restarts or is drained](#restarting-or-draining-a-node) is none of them, and is
+listed as away. Once a dead member is not coming back:
 
 ```
 crewlet fleet broker remove node-c -confirm node-c
@@ -284,8 +295,8 @@ crewlet fleet broker remove -peer 9iReXzcw -confirm 9iReXzcw
 
 The node you ask forwards the removal to a live member, never the one being
 removed (a member cannot see itself dropped). It is refused while
-the voter's node still holds a live presence lease **as a member** (a running
-member removed from the group rejoins as a voter at its next restart);
+the voter's node still holds a live presence lease **as a member**, or is away (a
+running member removed from the group rejoins as a voter at its next restart);
 `-force` overrides that for a member wedged in a way that still renews its
 lease. A node that came back as a **leaf** or **client** under the voter's name
 is removed without `-force`: its broker never rejoins. The dead member is often
@@ -655,7 +666,73 @@ the same quorum arithmetic as the logs (three members at three replicas keep
 writing files with one down; two members at two replicas cannot write with
 either down), and a returning member is caught up by the broker. On `s3` no node
 holds an object. So between one data node and the next, wait for what the logs
-need and nothing more.
+need, and on an embedded broker of several members for its copies too: two
+minutes, and until no node raises `stream_copy_short`. `/ready` doesn't show a
+short copy, so nothing holds back a rollout that goes by it (see
+[A member whose copy is short](deployment.md#a-member-whose-copy-is-short)).
+[`crewlet fleet restart`](#restarting-or-draining-a-node) checks both itself, so
+one can follow another as soon as the node before is back.
+
+### Restarting or draining a node
+
+An admin restarts or drains any node through any other, with no account on its
+machine: on the node's page in the dashboard (**Settings › Nodes**), or from a
+terminal:
+
+```sh
+crewlet fleet restart node-b -wait
+crewlet fleet drain node-b
+```
+
+- **`restart`**: the node drains, goes down and is started again, by
+  [`crewlet run`](../reference/cli.md#crewlet-run) or by what always starts
+  [`crewlet engine`](../reference/cli.md#crewlet-engine) again (Kubernetes,
+  systemd). `-mode` has it come back in a
+  [maintenance mode](retention.md#the-three-modes), or out of one, for that start
+  alone.
+- **`drain`**: the node drains and stays up, taking no work and serving its
+  dashboard, until somebody restarts it.
+
+**One node goes at a time.** Either is refused while another node is restarting,
+draining, drained or stopping, whoever sent it away.
+
+**A node the broker needs doesn't go down.** On an embedded broker of several
+members a restart is refused:
+
+- **while the metadata group, or a stream the node holds a copy of, would be left
+  without a majority** of its copies, since another member is down, is still
+  catching up or is being given its copy. What is kept in one copy or two stops
+  without any one of them whenever it goes, so a fleet of one or two members is
+  never refused for that;
+- **while another member's copy of a stream lacks messages** that the node's own
+  copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
+  The member with that copy fills it by itself, and its `stream_copy_short` alarm
+  says how far that is.
+
+A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
+counts for neither, since only a restart mends that.
+
+**A node that wouldn't start again doesn't go down either.** The program installed on
+its machine by now, a new release's where you have just put one there, first [checks
+the start](../reference/cli.md#checking-a-start), and a restart is refused with what it
+finds wrong: a line of the file half edited, a key that is gone from Vault, a setting
+the new release refuses.
+
+A drain can take as long as a turn, so the node asks all of it again once it has
+drained, and waits, still serving, until it may go.
+
+`-force` goes all the same. A stop by the machine itself (`SIGTERM`) is never held
+up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
+
+**A drain waits for the turns it runs**, however long they take. `-now` ends them
+where they are, and whichever node takes each seat runs its turn again, so what a
+turn had done outside Crewlet may be done twice. Asked again with `-now`, a node that
+waits for anything stops waiting.
+
+**How far a node has got** is on [`GET /fleet`](../reference/api-endpoints.md#get-fleet)
+(`away`) for as long as it takes no work, whoever sent it away. One that isn't back
+ten minutes after it went down is **overdue**: look at its machine and at its log. It
+holds up no other restart from then on, and stays listed for a day.
 
 ### Removing a data node for good
 

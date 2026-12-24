@@ -71,44 +71,51 @@ func TestTheMarkerIsReadFromBothTestImportLists(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			if got := declaresSolo(c.pkg); got != c.solo {
-				t.Errorf("declaresSolo(%q) = %v, want %v", c.pkg.ImportPath, got, c.solo)
+			if got := declares(c.pkg, marker); got != c.solo {
+				t.Errorf("declares(%q, marker) = %v, want %v", c.pkg.ImportPath, got, c.solo)
 			}
 		})
 	}
 }
 
-// Every listed package lands in exactly one half.
-//
-// The guard main() makes on this is the one the shell filter could not: a
-// package that fell out of BOTH sets is invisible to whoever runs either half,
-// because each sees a plausible list and a zero exit.
-func TestEveryPackageLandsInExactlyOneHalf(t *testing.T) {
+// EVERY LISTED PACKAGE LANDS IN EXACTLY ONE PART, and one that declares two is
+// refused. A package that fell out of all three is invisible to whoever runs
+// any of them, because each sees a plausible list and a zero exit. Mutation:
+// read the gates' marker after the parallel half takes what is left, and a gate
+// runs in both; drop the refusal and the last case passes.
+func TestEveryPackageLandsInExactlyOnePart(t *testing.T) {
 	t.Parallel()
 
 	pkgs := []pkg{
 		{ImportPath: "x/a"},
 		{ImportPath: "x/heavy", XTestImports: []string{marker}},
+		{ImportPath: "x/gate", TestImports: []string{gateMarker}},
 		{ImportPath: "x/b", TestImports: []string{"testing"}},
 		{ImportPath: "x/heavier", TestImports: []string{marker}},
+		{ImportPath: "x/judge", XTestImports: []string{gateMarker}},
 		{ImportPath: "x/c"},
 	}
 
-	parallel, solo := partition(pkgs)
-
-	if want := []string{"x/a", "x/b", "x/c"}; !slices.Equal(parallel, want) {
-		t.Errorf("parallel = %v, want %v", parallel, want)
+	suite, err := partition(pkgs)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if want := []string{"x/heavy", "x/heavier"}; !slices.Equal(solo, want) {
-		t.Errorf("solo = %v, want %v", solo, want)
-	}
-	if len(parallel)+len(solo) != len(pkgs) {
-		t.Errorf("%d + %d != %d listed", len(parallel), len(solo), len(pkgs))
-	}
-	for _, p := range parallel {
-		if slices.Contains(solo, p) {
-			t.Errorf("%s is in both halves", p)
+	for _, c := range []struct {
+		part      string
+		got, want []string
+	}{
+		{"parallel", suite.parallel, []string{"x/a", "x/b", "x/c"}},
+		{"solo", suite.solo, []string{"x/heavy", "x/heavier"}},
+		{"gates", suite.gates, []string{"x/gate", "x/judge"}},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s = %v, want %v", c.part, c.got, c.want)
 		}
+	}
+
+	both := pkg{ImportPath: "x/both", TestImports: []string{marker}, XTestImports: []string{gateMarker}}
+	if _, err := partition(append(pkgs, both)); err == nil || !strings.Contains(err.Error(), "x/both") {
+		t.Errorf("a package declaring both parts was not refused by name: %v", err)
 	}
 }
 
@@ -133,14 +140,17 @@ func TestWithoutWeightsTheListedOrderIsPreserved(t *testing.T) {
 		{ImportPath: "x/a"},
 		{ImportPath: "x/m/b"},
 	}
-	parallel, solo := partition(pkgs)
+	suite, err := partition(pkgs)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, c := range []struct {
 		name       string
 		half, want []string
 	}{
-		{"the parallel half", parallel, []string{"x/z", "x/m", "x/a", "x/m/b"}},
-		{"the solo half", solo, []string{"x/y", "x/b"}},
+		{"the parallel half", suite.parallel, []string{"x/z", "x/m", "x/a", "x/m/b"}},
+		{"the solo half", suite.solo, []string{"x/y", "x/b"}},
 	} {
 		if !slices.Equal(c.half, c.want) {
 			t.Errorf("%s = %v, want %v (go list order)", c.name, c.half, c.want)

@@ -92,68 +92,69 @@ func (in Intake) Contract() string {
 // newWorkContract is the contract of new work, which named, the runs it may be given
 // to, and due, that it waits no longer, each change.
 func newWorkContract(due bool, named []words.Said) string {
-	said := "You decide for one seat of a company of AI agents what it does with a new piece of work. The seat " +
-		"is working already. Each piece of work runs as its own run, beside the others, and they share the " +
-		"seat's usage: its token budgets, and the limits of the model plans its runs sign in with. "
+	said := "You decide for one seat of a company of AI agents what it does with a new piece of work while it is " +
+		"already working. Each piece of work is a run of its own beside the others, and they share the seat's " +
+		"token budgets and its model plans' limits. "
 	if due {
 		said += "The new work has waited for runs that have ended since, and waits no longer. " + intakeCall +
 			workNow
 	} else {
-		said += "The seat has room for another run, so nothing but your decision holds the new work back. " +
-			intakeCall + workNow + workFinishFirst + workSaveUsage
+		said += "There is room for another run, so only your decision holds it back. " + intakeCall + workNow +
+			workFinishFirst + workSaveUsage
 	}
 	if len(named) > 0 {
-		said += "- " + words.Or(named) + ": the new work is part of what the run of that name below is doing. It " +
-			"is handed to that run as it works, under the permissions that run has, and the run takes it in, or " +
-			"hands it back to run on its own.\n"
+		said += "- " + words.Or(named) + ": the new work is part of what that run is doing, and is handed to it " +
+			"under the permissions it has. The run takes it in, or hands it back to run on its own.\n"
 	}
 	if !due {
-		said += "Work that waits is kept. You are asked about it again when one of the runs ends while another " +
-			"still works, and it waits no longer once every run working now has ended.\n"
+		said += "Work that waits is kept: you are asked again when one of the runs ends while another still " +
+			"works, and it starts once every run working now has ended.\n"
 	}
-	said += "\nWeigh what each way costs, from the facts you are given. "
+	said += "\n"
 	if !due {
 		said += "Waiting costs whoever the new work is for the time the running work still takes. "
 	}
-	said += "Starting takes usage the running work needs too, and a run that a limit cuts off stays unfinished " +
-		"until that limit turns over. "
+	said += startingCosts
 	if len(named) > 0 {
-		said += "Two runs on one job each learn it for themselves, and can undo each other's work. A run that is " +
-			"on the job knows it already, and has that much more to do. "
+		said += "Two runs on one job each learn it for themselves, and can undo each other's work; a run " +
+			"already on it knows it, and has that much more to do. "
 	} else {
-		said += "Two runs on the same thing can also undo each other's work. "
+		said += "Two runs on the same thing can undo each other's work. "
 	}
-	return said + "Reason as the seat that has to get all of this work done.\n\n" + provenance.StandingInstruction
+	return said + intakeReason
 }
 
 // callContract is the contract of the same question of a meet's call. The
 // decisions are one set, so what differs is what each comes to: a call is
 // answered while its caller waits, and is not kept.
 func callContract(named []words.Said) string {
-	said := "You decide for one seat of a company of AI agents whether it joins a meet now. In a " +
-		"meet, runs of several seats settle something live, message by message. A colleague's run calls the seat " +
-		"to one, in the middle of its own work, and waits for your decision. The seat is working already. Going " +
-		"by work items and conversations alone, none of its runs is on what the call is about. Joining in a run " +
-		"of its own starts one for the meet, beside the others, and they share the seat's usage: its token " +
-		"budgets, and the limits of the model plans its runs sign in with. The seat has room for another run, so " +
-		"nothing but your decision keeps it out of the meet. " + intakeCall + meetNow + meetFinishFirst +
-		meetSaveUsage
+	said := "You decide whether one seat of a company of AI agents joins a meet now, while it is already " +
+		"working. In a meet, runs of several seats settle something live. A colleague's run calls the seat to " +
+		"one and waits for your decision. Joining starts a run beside the others, sharing the seat's token " +
+		"budgets and its model plans' limits. There is room for it, so only your decision keeps the seat out. " +
+		intakeCall + meetNow + meetFinishFirst + meetSaveUsage
 	if len(named) > 0 {
-		said += "- " + words.Or(named) + ": what the call is about is part of what the run of that name below is " +
-			"doing, and that run is called to the meet, in place of a new one.\n"
+		said += "- " + words.Or(named) + ": what the call is about is part of what that run is doing, and that " +
+			"run is called in place of a new one.\n"
 	}
-	said += "A call is not kept for later. The caller is told at once which it was, and goes on without a seat " +
-		"that stays out.\n\n" +
-		"Weigh what each way costs, from the facts you are given. Staying out costs the caller an answer it could " +
-		"have now: what it needs from the seat is then asked and answered in writing, and each round waits for the " +
-		"seat to get to it. Joining takes usage the running work needs too, for as long as the meet lasts, and a " +
-		"run that a limit cuts off stays unfinished until that limit turns over. "
+	said += "A call is not kept: the caller is told at once, and goes on without a seat that stays out.\n\n" +
+		"Staying out costs the caller an answer it could have now: in writing, each round waits for the seat to " +
+		"get to it. " + joiningCosts
 	if len(named) > 0 {
-		said += "A new run learns what the call is about for itself. A run that is on it knows it already, and " +
-			"its own work waits each time the meet asks something of it. "
+		said += "A run already on it knows what a new one would have to learn, and its own work waits each time " +
+			"the meet asks something of it. "
 	}
-	return said + "Reason as the seat that has to get all of this work done.\n\n" + provenance.StandingInstruction
+	return said + intakeReason
 }
+
+// What starting beside the running work costs, by new work's contract and by a
+// meet's call, and what both end on.
+const (
+	cutOff        = "and a run that a limit cuts off stays unfinished until that limit turns over. "
+	startingCosts = "Starting takes usage the running work needs too, " + cutOff
+	joiningCosts  = "Joining takes usage the running work needs too, for as long as the meet lasts, " + cutOff
+	intakeReason  = "Reason as the seat that has to get all of this work done.\n\n" + provenance.StandingInstruction
+)
 
 // IntakeMeet is a colleague's call to a meet.
 type IntakeMeet struct {

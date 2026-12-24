@@ -133,7 +133,8 @@ engine's suite never runs.
 **The floor Node.** A box brings its own Node and npm, and the box helper
 supports Node `internal/browser/boxhelper.MinNodeMajor` (22) or newer with the
 npm that major bundles (`MinNPMMajor`, 10), so a case of the helper runs on
-that floor's newest release and its npm as well as on your own
+that floor's newest release and its npm as well as on your own, and a case of
+the Kimi Code run's driver on its Node
 (`internal/browser/boxhelper/boxhelpertest`'s `Floor`, `FloorNPM`, `Node` and
 `NPM`). Every make target that runs the whole suite depends on `make node`,
 which fetches the release [`scripts/node-pin.env`](scripts/node-pin.env) pins,
@@ -260,8 +261,9 @@ make chromium    # the pinned Chromiums, fetched once a machine (both test targe
 make node        # the floor Node with its npm, fetched once a machine (both test targets need it)
 make playwright-tree  # the Playwright tree, installed with npm once per lock (both test targets need it)
 make dashboard   # the dashboard, with npm (both test targets rebuild it where dashboard/ changed)
-make test        # the suite, minus the packages that run alone, on the node pin, four at a time
-make test-solo   # ... and those, at -p 1, with a runner to themselves
+make test-gates  # the gates over the source tree, without the race detector
+make test        # the suite, minus those and the packages that run alone, on the node pin, four at a time
+make test-solo   # ... and the ones that run alone, at -p 1, with a runner to themselves
 # then, for each of CROSS_TARGETS (linux and darwin x amd64/arm64):
 CGO_ENABLED=0 GOOS=$OS GOARCH=$ARCH go build ./...            # test-cross
 # and the dashboard, whose build writes static/dashboard, static/protocol and
@@ -341,7 +343,14 @@ does when React reports the error it caught, declares it with
 pattern)`, and a declaration nothing meets fails the case too.
 
 The race detector is not optional: the engine's concurrency model is real
-parallelism, so every package runs under it, in CI and in `make check`.
+parallelism, so every package of the engine runs under it, in CI and in `make
+check`. The gates over the source tree are the exception: test-only packages
+that judge what this repository's files say, which nothing imports. `make
+test-gates` runs them without it, in CI's `build + vet`, and `main` runs them
+under it in a job no check waits for (`make test-gates GATES_RACE=-race`). It is
+the one command to run by hand before a push. A gate declares itself with
+`internal/solo/treegate` in its `TestMain`, and `internal/solo`'s roster test
+fails one that does not, and any other package that does.
 `-count=1` is the other half: without it a cached PASS recorded before the change
 answers for the change. `make test-norace` skips the detector for a faster loop,
 and says so.
@@ -362,7 +371,7 @@ has been measured.
 
 So those packages run in `make test-solo` and in CI's `end-to-end gates` shards,
 and `make test` leaves them out. A contention split, not a coverage one: `make
-check` depends on both targets. `make test-solo` runs its packages one binary at
+check` runs both targets. `make test-solo` runs its packages one binary at
 a time (`-p 1`) and compiles them first at full parallelism, since `-p 1` would
 otherwise compile the dependency tree one package at a time too. `make test` runs
 four binaries at a time, on any machine, compiled first the same way. Four, not Go's
@@ -540,6 +549,10 @@ or deleted). A run narrowed with `-run` or `-skip`, and a package that failed,
 are judged only by the tests that reported a result, not by a test that
 started and never finished because its binary died under it — so `go test -run X` on a package that declares entries passes when
 everything it ran passed.
+
+A data race is printed at `=== RACE`, above the tests it failed. Its two stacks
+are the cause; a test that failed with `race detected during execution of test`
+was only running when it was found.
 
 Adding an entry is the decision, so it lands in a reviewed diff. First check
 the case is covered somewhere: the two defects this gate was written after ran
@@ -1470,10 +1483,10 @@ vet`, `sign-off`,
 and a matrix leg's name carries its matrix values
 (`cross-compile the release targets (linux, amd64)`), so each leg is required by
 its full name. A required check that never reports blocks every pull request, so
-renaming a job is a change to the rule too. `test (race)` and `end-to-end gates`
-are aggregates over the `test (race) I/N` and `end-to-end gates I/N` legs; the
-rule names the aggregates, never a shard, whose name changes with the shard
-count.
+renaming a job is a change to the rule too. `test (race)`, `end-to-end gates`,
+`dashboard` and `golangci-lint` are aggregates over legs of their own
+(`test (race) I/N`, `golangci-lint I/N`); the rule names the aggregates, never a
+leg, whose name changes with the count.
 
 The job runs only when Dependabot is both the pull request's author *and* the
 actor that triggered the run, so the workflow never approves a commit a person

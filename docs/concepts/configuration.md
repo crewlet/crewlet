@@ -101,7 +101,7 @@ It must be **stable across restarts**, so it comes from the deployment rather th
 
 #### `node.roles`
 
-What this process is willing to do. Five roles; the default is all five, one process running a whole company, which is every single-node deployment:
+What this process is willing to do. Five roles; the default is all five, one node running a whole company, which is every single-node deployment:
 
 ```yaml
 node:
@@ -235,7 +235,7 @@ The engine boots in this order:
 13. Hand the listeners the API inside this process (auth middleware, the `/config/*` routes and the rest) and, when `api.public.port` is set, the routes a vendor or a box calls (`/webhooks/*`, `/otlp/{token}`, `/mcp/{token}`, and a Gitlet node's `/box/git/*` and `/box/gitlet/*`, where a box reaches Gitlet) on that second listener instead (see [Deployment → Exposing webhooks without the admin API](../guides/deployment.md#exposing-webhooks-without-the-admin-api)). A node without the `ingress` role serves the network only its `/health` and `/ready` probes on `api.port`, and, to its own host's loopback alone, the tool bridge and telemetry receiver its own `direct` boxes dial: an executor run in a `container` box reaches its tools through an `ingress` node's bridge, which relays each call over the broker. Logged as `api_listening` (`api_probes_listening`)
 14. Start the engine — claim this node's seats, each with its per-role MCP children — and the reconcile loop
 
-**A boot that fails leaves nothing running.** Any step can fail (an unreachable broker, a keyring the node cannot open, a provider whose model is a `${VAR}` nothing sets), and the node then unwinds everything the earlier steps started, in shutdown order: the state log's apply loops and its snapshot donor, the shared MCP child processes, every duty loop, this node's publish admission, and the store file and stream it opened itself. So a supervised `crewlet run` retries onto a clean host rather than contending with its own previous attempt (one process owns the store file exclusively, and a second open behind a leaked handle fails with a locking message naming neither the original failure nor the file). The `engine_boot_abandoned` line says the unwind finished.
+**A boot that fails leaves nothing running.** Any step can fail (an unreachable broker, a keyring the node cannot open, a provider whose model is a `${VAR}` nothing sets), and the node then unwinds everything the earlier steps started, in shutdown order: the state log's apply loops and its snapshot donor, the shared MCP child processes, every duty loop, this node's publish admission, and the store file and stream it opened itself. So the next engine ([tried again by itself](../reference/cli.md#when-the-engine-fails) on a node that has run before) starts on a clean host rather than contending with the one before it (one process owns the store file exclusively, and a second open behind a leaked handle fails with a locking message naming neither the original failure nor the file). The `engine_boot_abandoned` line says the unwind finished.
 
 ### Two equivalent bootstrap entry points
 

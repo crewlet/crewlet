@@ -96,17 +96,18 @@ func LostSessionSection(l LostSession, b provenance.Boundary) string {
 		parts = append(parts, summaryLead(*s, l.Newer, said), provenance.ExecutorSession(s.Seat).Fence(b,
 			strings.TrimSpace(s.Text)))
 	case l.Unread:
-		parts = append(parts, "Its newest summary is kept, and could not be read for this brief: what it did is"+
-			" told here only by the engine's record.")
+		parts = append(parts, "Its newest summary could not be read here"+onlyTheRecord)
 	case !l.Newer:
-		parts = append(parts, "No summary its harness wrote of it was kept: what it did is told here only by"+
-			" the engine's record.")
+		parts = append(parts, "No summary of it was kept"+onlyTheRecord)
 	}
 	if l.Read != "" && !l.Newer {
 		parts = append(parts, readLine(l, said))
 	}
 	return strings.Join(parts, "\n")
 }
+
+// onlyTheRecord ends what a run with no summary of the lost session is told.
+const onlyTheRecord = ": what it did is told here only by the engine's record."
 
 // summaryLead introduces s: whose session it summarises and when it was kept,
 // that it is an account to carry the work on from and check, what went with the
@@ -116,26 +117,22 @@ func summaryLead(s HandedSummary, newer bool, said nextTurnWords) string {
 	if s.ThisTurn {
 		whose = "this " + said.turn + "'s session"
 	}
-	lead := fmt.Sprintf("Its harness summarized the work as it went. The newest summary it kept, of %s at %s, is"+
-		" below: the session's own account of the work up to then.", whose, s.At.UTC().Format(time.RFC3339))
+	lead := fmt.Sprintf("Below is the newest summary its harness kept, of %s at %s", whose,
+		s.At.UTC().Format(time.RFC3339))
 	if newer {
-		lead = fmt.Sprintf("Its harness summarized that work as it went. The newest summary it kept, of %s at"+
-			" %s, is below: an account of work the session this run continues does not hold.", whose,
-			s.At.UTC().Format(time.RFC3339))
+		lead += ", of work the session this run continues does not hold"
 	}
-	lead += " Carry the work on from it rather than starting over, and check what it reports against the" +
-		" repository and the calls told here before relying on it: what that session had not committed and" +
-		" pushed went with its box, and the paths it names were that box's."
+	lead += ". Carry the work on from it rather than starting over, and check it against the repository and the" +
+		" calls told here: what that session had not pushed went with its box, and so did the paths it names."
 	if !s.Cut && !s.KeptCut {
 		return lead
 	}
-	lead += fmt.Sprintf(" It is cut: only its last %d bytes of %d are here", len(strings.TrimSpace(s.Text)), s.Bytes)
+	lead += fmt.Sprintf(" Only its last %d bytes of %d are here", len(strings.TrimSpace(s.Text)), s.Bytes)
 	switch {
 	case s.KeptCut:
 		return lead + ", and the rest was not kept."
 	case s.Rest != "":
-		return lead + "; `" + toolname.ReadSession + "` reads it under turn_id `" + s.Rest + "`, and `match`" +
-			" finds a word in the rest."
+		return lead + ": " + readIt(s.Rest) + " reads the rest."
 	}
 	return lead + ", and no tool here reads the rest."
 }
@@ -146,13 +143,15 @@ func summaryLead(s HandedSummary, newer bool, said nextTurnWords) string {
 // make false.
 func readLine(l LostSession, said nextTurnWords) string {
 	if l.ThisTurn {
-		return "Read what this " + said.turn + "'s earlier launches did with `" + toolname.ReadSession +
-			"`, turn_id `" + l.Read + "`, before this run first saves its own session, which replaces it;" +
-			" `match` finds a word in it."
+		return readIt(l.Read) + " reads this " + said.turn + "'s earlier launches, until this run first saves its" +
+			" own session, which replaces theirs."
 	}
-	return "Read the session itself with `" + toolname.ReadSession + "`, turn_id `" + l.Read + "`; `match`" +
-		" finds a word in it."
+	return readIt(l.Read) + " reads the session itself."
 }
+
+// readIt is the call that reads the kept session of turn. How it searches one
+// is the tool's own to say.
+func readIt(turn string) string { return "`" + toolname.ReadSession + "` with turn_id `" + turn + "`" }
 
 // keptUnnamed is the section of a run that lost nothing it can name beside a
 // kept session it does not continue (a round lost a second time): that session
@@ -163,11 +162,9 @@ func keptUnnamed(l LostSession) string {
 		return ""
 	}
 	said := nextTurnWordsFor(NextTurn{Fire: l.Fire})
-	whose, read := "This "+said.whole+"'s last "+said.turn, ". Read what it did"
+	whose := "This " + said.whole + "'s last " + said.turn
 	if l.ThisTurn {
 		whose = "This " + said.turn + "'s earlier launches"
-		read = ", kept until this run first saves its own. Until then, read what they did"
 	}
-	return lostSessionHeader + "\n" + whose + " worked in a session this run does not continue" + read +
-		" with `" + toolname.ReadSession + "`, turn_id `" + l.Read + "`; `match` finds a word in it."
+	return lostSessionHeader + "\n" + whose + " worked in another session. " + readLine(l, said)
 }

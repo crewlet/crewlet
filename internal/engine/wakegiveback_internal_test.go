@@ -236,6 +236,7 @@ func (g goneRun) keepCopy(ctx context.Context, _ string, ev *events.Event) error
 func (g goneRun) forgetCopy(ctx context.Context, _, trigger string) bool {
 	return g.runs.forgetCopy(ctx, "run-gone", trigger)
 }
+func (goneRun) keepTaken(context.Context, string, *events.Event) (bool, error) { return false, nil }
 
 // WHAT ASKED FOR NOTHING IS GIVEN BACK ONLY BY A RUN CUT SHORT: a completed one
 // read it, which is all it asked.
@@ -723,6 +724,10 @@ func (e *endedAcross) forgetCopy(ctx context.Context, turnID, trigger string) bo
 	return e.runs.forgetCopy(ctx, turnID, trigger)
 }
 
+func (e *endedAcross) keepTaken(ctx context.Context, handle string, ev *events.Event) (bool, error) {
+	return e.runs.keepTaken(ctx, handle, ev)
+}
+
 // A NODE THAT DIES BETWEEN THE COPY AND ITS MARK RUNS THE MESSAGE ONCE. The
 // delivery comes round again, after the ending or between its mark and its take:
 // after it the copy ran and the delivery is dropped; before the take the delivery
@@ -1008,17 +1013,14 @@ func TestACopyTakenAndNotPublishedYetHoldsItsDelivery(t *testing.T) {
 			if taken, err := r.store.TakeDropped(ctx, "run-1", []string{id}); err != nil || len(taken) != 1 {
 				t.Fatalf("the ending took %d copies (%v), want one", len(taken), err)
 			}
-			var deferred []string
 			d := r.dispatcher()
-			d.NoteDeferred = func(handle string) { deferred = append(deferred, handle) }
 			d.Turn = func(context.Context, Request) (turn.Result, error) {
 				t.Error("a turn started while which of the two runs is not decided")
 				return turn.Result{}, nil
 			}
 			got := d.dispatch(ctx, "swe", []*events.Event{asked}, &holding{events: []*events.Event{asked}})
-			if got.Outcome != queue.OutcomeDefer || got.Cause != queue.DeferExecutorHolds ||
-				!slices.Equal(deferred, []string{"swe"}) {
-				t.Fatalf("the dispatch answered %+v, telling the runs %v; want it deferred until the ending says", got, deferred)
+			if got.Outcome != queue.OutcomeDefer || got.Cause != queue.DeferExecutorHolds {
+				t.Fatalf("the dispatch answered %+v; want it deferred until the ending says", got)
 			}
 			if givesUp {
 				// ITS ENDING DONE WITH NOTHING PUBLISHED, the record goes.
@@ -1293,7 +1295,7 @@ func TestANodesDispatcherKeepsCopiesOfWhatItDrops(t *testing.T) {
 	t.Parallel()
 	r := newRouterRig(t)
 	// THE SEAT HOST'S OWN FIELD GIVEN, since the rig runs no node.
-	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{NoteDeferred: func(string) {}}}, r.e.backends)
+	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{}}, r.e.backends)
 	if d.Dropped != droppedCopies(r.runs) {
 		t.Errorf("the dispatcher keeps its copies in %v, want the engine's run steers", d.Dropped)
 	}
@@ -1465,11 +1467,11 @@ type copiesFailing struct {
 	on atomic.Bool
 }
 
-func (c *copiesFailing) KeepDropped(ctx context.Context, turnID string, d sandbox.DroppedCopy) (bool, error) {
+func (c *copiesFailing) KeepDropped(ctx context.Context, turnID string, copies ...sandbox.DroppedCopy) (bool, error) {
 	if c.on.Load() {
 		return false, errStoreDown
 	}
-	return c.PendingStore.KeepDropped(ctx, turnID, d)
+	return c.PendingStore.KeepDropped(ctx, turnID, copies...)
 }
 
 func (c *copiesFailing) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]sandbox.DroppedCopy, error) {

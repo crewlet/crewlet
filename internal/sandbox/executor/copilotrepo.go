@@ -416,6 +416,7 @@ func copilotAttempts(paths Paths, harness string, mirrors map[string]string) str
 	watch, unwatch := overWatch(paths, copilotOver(paths), overInterrupt)
 	b.WriteString(launchWatched(harness, watch, paths))
 	b.WriteString(unwatch)
+	line(`[ ! -s %[1]s ] || cat %[1]s`, q(paths.CopilotStopped()))
 	line(`[ -z "$over" ] || printf '%%s\n' '{"type":"%s"}'`, copilotOverEvent)
 	if len(mirrors) > 0 {
 		b.WriteString(copilotMapSeen(paths))
@@ -471,5 +472,5 @@ func copilotStartLeft(paths Paths) string {
 // servers, notes or a cap).
 const copilotExtensionNotRun = "crewlet: a repository cloned during the run was not handed, since the run's " +
 	"extension did not run: Copilot loads none where the home's settings set extensions.mode to \"disabled\" or " +
-	"list user:crewlet-notes in extensions.disabledExtensions, or a policy's strictPluginOnlyCustomization locks " +
-	"extensions; Copilot's own log names an extension it failed to load"
+	"list the run's extension, user:" + copilotExtensionName + "-<12 hex>, in extensions.disabledExtensions, or a " +
+	"policy's strictPluginOnlyCustomization locks extensions; Copilot's own log names an extension it failed to load"

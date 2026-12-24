@@ -205,7 +205,7 @@ func TestNoActionOnAnAwaitedTurnIsCorrectedWithoutAReview(t *testing.T) {
 		if res.Decision == phase.Skipped {
 			t.Errorf("%s: a turn somebody asked for ended as skipped", reply)
 		}
-		if len(f.notesSeen) < 2 || !strings.Contains(f.notesSeen[1], "somebody is waiting") {
+		if len(f.notesSeen) < 2 || !strings.Contains(f.notesSeen[1], "somebody asked for this and is waiting") {
 			t.Errorf("%s: the next round was not told why: %q", reply, f.notesSeen)
 		}
 	}
@@ -385,10 +385,10 @@ func TestDoneIsOverturnedWhenNothingDelivered(t *testing.T) {
 	// The reviewer's own notes survive, and the engine's correction goes
 	// LAST because it is the one the next round must act on.
 	if !strings.Contains(f.notesSeen[1], "reads fine") ||
-		!strings.Contains(f.notesSeen[1], "requester will never see it") {
+		!strings.Contains(f.notesSeen[1], "The requester will never see this turn's answer") {
 		t.Errorf("correction = %q", f.notesSeen[1])
 	}
-	if i := strings.Index(f.notesSeen[1], "reads fine"); i > strings.Index(f.notesSeen[1], "never see it") {
+	if i := strings.Index(f.notesSeen[1], "reads fine"); i > strings.Index(f.notesSeen[1], "never see this") {
 		t.Errorf("the engine's correction did not go last: %q", f.notesSeen[1])
 	}
 }

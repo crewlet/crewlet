@@ -144,9 +144,11 @@ func startCopilotProbe(t *testing.T, settings copilotExtensionSettings, env ...s
 	for name, body := range map[string]string{
 		filepath.Join(sdk, "package.json"): `{"name":"@microsoft/copilot-sdk","type":"module",` +
 			`"exports":{".":"./index.mjs","./extension":"./extension.mjs"}}`,
-		filepath.Join(sdk, "extension.mjs"):        string(stub),
-		filepath.Join(sdk, "index.mjs"):            string(client),
-		filepath.Join(dir, "ext", "extension.mjs"): source,
+		filepath.Join(sdk, "extension.mjs"):           string(stub),
+		filepath.Join(sdk, "index.mjs"):               string(client),
+		filepath.Join(dir, "ext", "extension.mjs"):    source,
+		filepath.Join(dir, "ext", "copilot_hold.mjs"): string(copilotHoldScript),
+		filepath.Join(dir, "ext", holdClientFile):     string(holdClient),
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)
@@ -366,6 +368,41 @@ func TestTheCopilotExtensionSendsANoteWhileTheMainAgentWorks(t *testing.T) {
 		t.Fatal("the idle session's poll was still held after 5s")
 	}
 	route.none(1500*time.Millisecond, "the main agent went idle")
+}
+
+// AN EXTENSION DOES NOTHING IN A SESSION THAT IS NOT ITS RUN'S: told another run's
+// name, or none (a person's own session over the same home), it joins with no hooks,
+// says nothing and asks nothing; told its own, it works.
+//
+// Mutation, red: arm it whatever it is told.
+func TestACopilotExtensionIsIdleInAnySessionButItsRuns(t *testing.T) {
+	const own = "crewlet-notes-00000000000a"
+	for name, tc := range map[string]struct {
+		env   []string
+		works bool
+	}{
+		"its own run's":       {env: []string{copilotExtensionVar + "=" + own}, works: true},
+		"another box's run's": {env: []string{copilotExtensionVar + "=crewlet-notes-00000000000b"}},
+		"a person's":          {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			route := newCopilotRoute(t)
+			p := startCopilotProbe(t, copilotExtensionSettings{URL: route.url, Cap: 1, Name: own}, tc.env...)
+			if joined := p.expect("joined"); len(joined.Hooks) > 0 != tc.works {
+				t.Fatalf("it joined with the hooks %v, want any: %v", joined.Hooks, tc.works)
+			}
+			if tc.works {
+				p.expectArmed()
+			}
+			p.event("assistant.turn_start", "", nil)
+			if tc.works {
+				route.next("GET notes", "poll as the main agent works").reply(http.StatusNoContent, "")
+				return
+			}
+			p.quiet(300*time.Millisecond, "the main agent worked in another's session")
+			route.none(300*time.Millisecond, "the main agent worked in another's session")
+		})
+	}
 }
 
 // As the main agent stops, the route is asked once more and a waiting note
@@ -756,6 +793,31 @@ func TestARestartedCopilotExtensionKeepsItsRunsCap(t *testing.T) {
 		t.Fatalf("the restarted extension logged %+v, want the cap of 3 reached at the run's third request", logged)
 	}
 	second.expect("abort")
+}
+
+// EXTENSIONS_RELOAD IS REFUSED ONCE THE MAIN AGENT HAS RESTED, when Copilot
+// never returns from it, and never before.
+//
+// Mutation: refuse it from the start, or never.
+func TestACopilotReloadIsRefusedOnlyOnceItsAgentHasRested(t *testing.T) {
+	p := startCopilotProbe(t, copilotExtensionSettings{Cap: 9})
+	p.expect("joined")
+	p.expectArmed()
+	reload := func() any {
+		p.hook("onPreToolUse", map[string]any{"toolName": "extensions_reload"})
+		return p.expect("hooked").Output["permissionDecision"]
+	}
+	if got := reload(); got != nil {
+		t.Errorf("a reload in the first turn is answered %v, want it let be", got)
+	}
+	p.event("assistant.idle", "sub-1", nil)
+	if got := reload(); got != nil {
+		t.Errorf("a reload as a sub-agent rests is answered %v, want it let be", got)
+	}
+	p.event("assistant.idle", "", nil)
+	if got := reload(); got != "deny" {
+		t.Errorf("a reload once the main agent has rested is answered %v, want deny", got)
+	}
 }
 
 // A RESTARTED EXTENSION NEVER SENDS A NOTE ITS RUN SENT: the cursor and every

@@ -57,7 +57,10 @@ type puller struct {
 	// send publishes a request on subject, answered on reply: the queue's
 	// connection's PublishRequest, and a scripted broker's in this package's
 	// tests, so a read can be held unanswered on a bubble's clock.
-	send    func(subject, reply string, data []byte) error
+	send func(subject, reply string, data []byte) error
+	// loss answers, for the pull about to be sent, whether the broker lost it
+	// ([Queue.pullLoss]); nil where there is no broker to ask.
+	loss    func() func(context.Context) bool
 	log     *slog.Logger
 	subject string // the consumer's MSG.NEXT subject, in the connection's API
 	// inbox is the standing inbox's prefix: [puller.sub] holds every subject
@@ -158,6 +161,7 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 	}
 	p := &puller{send: q.nc.PublishRequest, log: q.log, subject: subject, inbox: q.nc.NewInbox(),
 		wake: make(chan struct{}, 1), key: pullKey{stream, consumer}}
+	p.loss = q.pullLoss(p.key)
 	// A CALLBACK SUBSCRIPTION: a channel one drops what finds it full, leaving
 	// a record in flight until the ack window, so it would have to be sized by
 	// the largest batch, the allocation this file removes. ONE WILDCARD, so
@@ -246,14 +250,22 @@ func (p *puller) ended(ctx context.Context, within time.Duration) bool {
 // [puller.release]d instead.
 func (p *puller) close() { _ = p.sub.Unsubscribe() }
 
-// closed ends an attachment's pull: unsubscribed first, so nothing it hands
-// back comes to it again, its owner dropped, and what it held returned.
-func (p *puller) closed() []*nats.Msg {
+// closed ends an attachment's pull whose consumer will hand it nothing more, or has
+// redelivered whatever it did: its inbox and its owner dropped with what it held.
+func (p *puller) closed() {
 	p.close()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	held := p.buffered
 	p.buffered, p.owner, p.lent = nil, nil, false
+}
+
+// givenUp takes an attachment's pull off its reader: what it held is returned, and
+// what still arrives goes to owner.
+func (p *puller) givenUp(owner func(*nats.Msg)) []*nats.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	held := p.buffered
+	p.buffered, p.failure, p.owner, p.lent = nil, nil, owner, false
 	return held
 }
 
@@ -522,11 +534,11 @@ var errUnanswered = errors.New("jetstream: the broker did not answer a read of w
 // for one refused, never sent or presumed gone, which a stalled member had not
 // yet served, so mail waiting for it was not yet in hand (#2480).
 //
-// A WAIT OF ZERO IS A READ OF WHAT THE CONSUMER HOLDS NOW, ended by the
-// broker's answer alone (its 404 or 408, the batch filled, or a refusal):
-// presumed gone a [pullGrace] after it was sent, it read as empty a consumer a
-// stalled broker had not yet answered for, and a drain decided on that (lane.go
-// in internal/queue). unanswered bounds it, failing with [errUnanswered].
+// A WAIT OF ZERO IS A READ OF WHAT THE CONSUMER HOLDS NOW, ended by the broker's
+// answer alone: presumed gone, it read as empty a consumer a stalled broker had not
+// answered for, and a drain decided on that. unanswered bounds it, failing with
+// [errUnanswered], whatever is sent meanwhile in the place of a pull the broker LOST
+// ([Queue.pullLoss]), whose late answer waits in the buffer as any other.
 func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration) ([]*nats.Msg, bool, error) {
 	p.fetching.Lock()
 	defer p.fetching.Unlock()
@@ -540,14 +552,21 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	if err := ctx.Err(); err != nil {
 		return got, false, err
 	}
+	readNow := wait <= 0
+	judge := func() func(context.Context) bool { return nil }
+	if readNow && p.loss != nil {
+		judge = p.loss
+	}
+	lost := judge()
 	r, err := p.request(n-len(got), 0, wait)
 	if err != nil {
 		return got, false, err
 	}
-	readNow := wait <= 0
 	if readNow {
 		r.until = p.lastSent.Add(unanswered)
 	}
+	check, sendAgain := checkForLoss(ctx, lost), false
+	defer check.end()
 	p.standing = n - len(got)
 	defer func() { p.standing = 0 }()
 	timer := time.NewTimer(time.Until(r.until))
@@ -568,10 +587,26 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 			}
 			return got, ended, nil
 		}
+		if sendAgain {
+			sendAgain, lost = false, judge()
+			p.requests = slices.DeleteFunc(p.requests, func(s *standingRequest) bool { return s == r })
+			again, err := p.request(r.batch, 0, wait)
+			if err != nil {
+				return append(got, p.take(n-len(got), 0)...), false, err
+			}
+			again.until, r = r.until, again
+			check.again(lost)
+		}
 		p.mu.Unlock()
 		select {
 		case <-p.wake:
 		case <-timer.C:
+		case <-check.due():
+			check.ask()
+		case gone := <-check.answers():
+			if sendAgain = gone; !gone {
+				check.again(lost)
+			}
 		case <-ctx.Done():
 			p.mu.Lock()
 			return got, false, ctx.Err()
@@ -621,6 +656,22 @@ func (p *puller) drained() []*nats.Msg {
 	defer p.mu.Unlock()
 	out := p.buffered
 	p.buffered = nil
+	return out
+}
+
+// drainedOf is drained for the records at stream sequence seq alone.
+func (p *puller) drainedOf(seq uint64) []*nats.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []*nats.Msg
+	p.buffered = slices.DeleteFunc(p.buffered, func(msg *nats.Msg) bool {
+		md, err := msg.Metadata()
+		if err != nil || md.Sequence.Stream != seq {
+			return false
+		}
+		out = append(out, msg)
+		return true
+	})
 	return out
 }
 

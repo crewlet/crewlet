@@ -643,10 +643,8 @@ func grokToolsInstruction(servers []string) string {
 		named = append(named, "`"+s+"`")
 	}
 	return "## Your seat's tools\n\nYour seat's tools are on the MCP server" + plural(len(named)) + " " +
-		strings.Join(named, ", ") + ". Grok Build reaches them through two tools of its own: call `GetMcpTools` " +
-		"with the server to read its tools and their input, then `CallMcpTool` with the server, the tool's name " +
-		"and its arguments (for instance `{\"server\": \"" + servers[0] + "\", \"toolName\": \"<tool>\", " +
-		"\"arguments\": {...}}`)."
+		strings.Join(named, ", ") + ": `GetMcpTools` lists a server's tools and their input, and `CallMcpTool` " +
+		"calls one."
 }
 
 // plural is "s" for more than one.

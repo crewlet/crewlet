@@ -5,10 +5,11 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
-// interrupts is `crewlet run`'s hold on SIGINT and SIGTERM in TWO TIERS: the
+// interrupts is the engine's hold on SIGINT and SIGTERM in TWO TIERS: the
 // first signal cancels the run's context, the second ends the process at once.
 // Held from the start of the run, since a boot has unbounded waits too (an
 // embedded broker recovering a large store); the second press IS the operator's
@@ -20,6 +21,10 @@ import (
 // deferred cleanup, as a kill would. SIGTERM needs no care: the runtime always
 // installs its own handler.
 type interrupts struct {
+	// stopped closes when the parent process wants the engine to stop, or is
+	// gone ([engineparent.Parent.Stopped]).
+	stopped <-chan struct{}
+
 	// sigintIgnored says SIGINT was ignored when the process started. Read
 	// BEFORE the first Notify, which clears what signal.Ignored reports.
 	sigintIgnored bool
@@ -38,6 +43,10 @@ type interrupts struct {
 
 	cancel context.CancelFunc
 
+	// stoppedItself is whether the node stopped with nobody asking it to
+	// ([interrupts.stopItself]), and asked whether somebody has.
+	stoppedItself, asked atomic.Bool
+
 	handBackOnce sync.Once
 	endOnce      sync.Once
 	ended        chan struct{}
@@ -50,11 +59,13 @@ type interrupts struct {
 // `wait` read the two exits alike.
 const interruptedStatus = 128 + int(syscall.SIGINT)
 
-// interruptContext is the context `crewlet run` lives under, and the hold that
+// interruptContext is the context the engine lives under, and the hold that
 // cancels it: by the first SIGINT or SIGTERM, which moves both signals to the
-// second tier first, or by [interrupts.handBack] with no signal behind it.
-func interruptContext() (context.Context, *interrupts) {
+// second tier first, by [interrupts.stopItself], or by stopped closing, nil
+// where no parent process is there to close it.
+func interruptContext(stopped <-chan struct{}) (context.Context, *interrupts) {
 	held := &interrupts{
+		stopped:       stopped,
 		sigintIgnored: signal.Ignored(syscall.SIGINT),
 		sigint:        make(chan os.Signal, 1),
 		sigterm:       make(chan os.Signal, 1),
@@ -83,10 +94,27 @@ func (i *interrupts) watch() {
 			i.caught(s)
 		case s := <-i.sigterm:
 			i.caught(s)
+		case <-i.stopped:
+			i.stopped = nil
+			i.told()
 		case <-i.ended:
 			return
 		}
 	}
+}
+
+// told answers the parent process's word to stop. NO PRESS OF ITS OWN, so the
+// signals stay on the first tier: systemd signals every process of a unit and a
+// terminal every process in front of it, so the engine gets the same press twice,
+// here and as its own signal, and that one handed back would end it undrained.
+// But a node that stopped itself had no press, and this is the operator's first.
+func (i *interrupts) told() {
+	i.asked.Store(true)
+	if i.stoppedItself.Load() {
+		i.caught(syscall.SIGTERM)
+		return
+	}
+	i.cancel()
 }
 
 // caught answers one signal the hold caught. The one that hands back is the
@@ -97,6 +125,7 @@ func (i *interrupts) watch() {
 // back, or, for a SIGINT the process inherited ignored, which has no default
 // to go back to, by exiting with [interruptedStatus].
 func (i *interrupts) caught(s os.Signal) {
+	i.asked.Store(true)
 	if i.handBack() {
 		return
 	}
@@ -106,14 +135,24 @@ func (i *interrupts) caught(s os.Signal) {
 	raise(s)
 }
 
+// toldToStop reports whether somebody asked this process to stop: the parent process, or a
+// signal. Nobody has asked one that holds no signal yet.
+func (i *interrupts) toldToStop() bool { return i != nil && i.asked.Load() }
+
+// stopItself is a node that stops with nobody asking it to
+// ([engine.Engine.Fatal]), as its drain starts: it hands the signals back,
+// because the operator has pressed nothing yet and their FIRST press during that
+// drain is the one that must end it.
+func (i *interrupts) stopItself() {
+	i.stoppedItself.Store(true)
+	i.handBack()
+}
+
 // handBack moves the run to the second tier and cancels its context, in that
 // order: a caller that has seen the context end can rely on the next signal
-// ending the process. The first signal calls it; so does a node that stops
-// itself ([engine.Engine.Fatal]), as its drain starts, because it had no
-// first signal and an operator's FIRST press during that drain is the one
-// that must exit. Calling it again is harmless, and it reports whether this
-// call was the one that handed back — once another has, a signal in hand is
-// a second press.
+// ending the process. The first signal calls it, and [interrupts.stopItself].
+// Calling it again is harmless, and it reports whether this call was the one
+// that handed back — once another has, a signal in hand is a second press.
 func (i *interrupts) handBack() (handedBack bool) {
 	i.handBackOnce.Do(func() {
 		release(i.sigterm, raise)

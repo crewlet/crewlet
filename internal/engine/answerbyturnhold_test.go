@@ -65,7 +65,7 @@ func newBusySeat(t *testing.T, resume func(*busySeat) sandbox.Resumer) *busySeat
 	ledger := ledgerstore.NewMemoryCompletions()
 	d := &engine.Dispatcher{
 		Ledgered: func(kind string) bool { return kind == notificationType },
-		Turn:     s.ordinary.run, Completions: ledger, NoteDeferred: func(string) {},
+		Turn:     s.ordinary.run, Completions: ledger,
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
 		Fleet:    sandboxtest.Fleet(nil),

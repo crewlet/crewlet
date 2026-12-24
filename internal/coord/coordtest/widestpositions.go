@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -722,6 +723,33 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := limits
 			past.Notices = append(slices.Clone(limits.Notices), widestNotice(coord.MaxOperatorNotices))
 			_, _, err := f.SetOperatorLimits(ctx, past)
+			return err
+		},
+	})
+
+	// EVERY NODE AWAY AT ITS WIDEST: the longest reason, state and kind, a wait of
+	// escaped bytes.
+	away := coord.NodesAway{Nodes: make([]coord.NodeAway, coord.MaxNodesAway)}
+	until := fleettime.New(func() time.Time { return widestAt }, nil).DeadlineIn(0)
+	for i := range away.Nodes {
+		away.Nodes[i] = coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
+			Reason: coord.AwayRestart, State: coord.AwayDraining, Mode: plain(16), By: plain(coord.MaxActorBytes),
+			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, InFlight: math.MaxInt64,
+			Waits: escaped(coord.MaxAwayWaitsBytes/6) + plain(coord.MaxAwayWaitsBytes%6),
+			Until: until}
+	}
+	add(PositionsWidest{Class: coord.NodesAwayClass, Key: coord.NodesAwayKey(),
+		Bound: coord.SmallValueBytes, Record: away,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetNodesAway(ctx, away)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := away
+			more := away.Nodes[0]
+			more.Node = numbered(coord.MaxNodesAway, coord.MaxNodeIDBytes)
+			past.Nodes = append(slices.Clone(away.Nodes), more)
+			_, _, err := f.SetNodesAway(ctx, past)
 			return err
 		},
 	})

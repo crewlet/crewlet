@@ -357,28 +357,50 @@ func (r *Runner) inPlaceNotes(carry carried, fresh []steer.Note, holds sessionHo
 // not show ([Resume.Wakes], [prompts.WakesReadAgain]): each served and never
 // shown read, each read past cursor or at no known place, and each read where
 // no session of its job is known to hold it, before its last restart or,
-// where hooks, at a hook's step. Nil where none is.
+// where hooks, at a hook's step. Then, plainly, each meet's message nothing handed
+// the job ([HeldWake.Unserved]). Nil where none is.
 func (r *Runner) toldWakes(cursor int, hooks bool) []string {
 	if r.cfg.Resume == nil {
 		return nil
 	}
 	b := r.cfg.Turn.Context.FenceBoundary()
-	var told []string
+	var told, first []string
 	for _, w := range r.cfg.Resume.Wakes {
+		if w.Unserved {
+			first = append(first, prompts.WakeMessage(w.Wake, b, r.cfg.Turn.ConversationKey))
+			continue
+		}
 		if !w.Read || w.Place == 0 || w.Place > cursor || w.Restarted || (hooks && w.Hook) {
 			told = append(told, prompts.WakeMessage(w.Wake, b, r.cfg.Turn.ConversationKey))
 		}
 	}
 	if section := prompts.WakesReadAgain(told); section != "" {
-		return []string{section}
+		return append([]string{section}, first...)
 	}
-	return nil
+	return first
+}
+
+// itemsTold is the item of every meet's message no step read, each once
+// ([HeldWake.Item]): what every brief of the next launch tells, whichever its run
+// is handed ([Runner.wakesRead], [Runner.toldWakes]).
+func (r *Runner) itemsTold() []string {
+	if r.cfg.Resume == nil {
+		return nil
+	}
+	var out []string
+	for _, w := range r.cfg.Resume.Wakes {
+		if w.Item != "" && !slices.Contains(out, w.Item) {
+			out = append(out, w.Item)
+		}
+	}
+	return out
 }
 
 // wakesRead is every wake a step of the turn's run read ([Resume.Wakes]),
 // rendered, for a run that starts a session of its own: the turn worked each,
 // so its delivery starts no turn of its own, and a session lacking it would
-// lose it. One served and never read is left to a turn of its own, untold.
+// lose it. A meet's message no step read starts none either, and is told so too.
+// Any other served and never read is left to a turn of its own, untold.
 func (r *Runner) wakesRead() []string {
 	if r.cfg.Resume == nil {
 		return nil
@@ -386,7 +408,7 @@ func (r *Runner) wakesRead() []string {
 	b := r.cfg.Turn.Context.FenceBoundary()
 	var out []string
 	for _, w := range r.cfg.Resume.Wakes {
-		if w.Read {
+		if w.Read || w.Item != "" {
 			out = append(out, prompts.WakeMessage(w.Wake, b, r.cfg.Turn.ConversationKey))
 		}
 	}
@@ -1058,7 +1080,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	var (
 		held, late, after, owe, readHeld []BridgedCall
 		subs                             []subagentCalls
-		out                              = prompts.AfterSave{Interrupted: as.mayShow, Read: as.read != nil}
+		out                              = prompts.AfterSave{Interrupted: as.mayShow}
 	)
 	if through != nil {
 		out.Dropped = droppedAfterSave(round, *through)

@@ -469,9 +469,9 @@ type Backend struct {
 	across bool
 	// link is the meter of that link ([Config.Link]), or nil.
 	link Link
-	// api is the JetStream API the connection speaks, and timing its
-	// provisioning timing, which a read across a link asks its consumer's
-	// pulls in ([jsapi.Pulls]).
+	// api is the JetStream API the connection speaks, and timing how it is
+	// asked: a read's consumer ([reading.createOnce]), and across a link that
+	// consumer's pulls ([jsapi.Pulls]).
 	api    jsapi.API
 	timing jsprovision.Timing
 }
@@ -539,7 +539,11 @@ const deliveryOverhead = 4 << 10
 // REFUSED, as the queue refuses it: an upload acknowledged there proves fewer
 // copies than `stream.replicas` promises.
 func Open(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
-	return open(ctx, js, cfg, jsprovision.Clustered(cfg.Clustered).Timing())
+	timing := jsprovision.Clustered(cfg.Clustered).Timing()
+	if cfg.AcrossLink {
+		timing = jsapi.Across(timing)
+	}
+	return open(ctx, js, cfg, timing)
 }
 
 // open is [Open] at timing, which only this package's own tests set to
@@ -610,7 +614,7 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 		}
 		stream, held = bounded, bounded.CachedInfo().Config
 	}
-	if got := held.Replicas; got < replicas {
+	if got := jsprovision.Copies(held.Replicas, held.Metadata); got < replicas {
 		return nil, fmt.Errorf("natsobj: the %s bucket is replicated %dx and this "+
 			"node is configured for %dx (stream.replicas): an upload acknowledged "+
 			"there would prove fewer copies than this node promises — raise the "+
@@ -1299,7 +1303,7 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 			r.word = time.Now()
 		}
 		if info := cons.CachedInfo(); info == nil || info.NumPending == 0 {
-			r.b.drop(ctx, cons)
+			r.b.drop(cons)
 			done, cerr := r.caughtUp(ctx, r.after())
 			if cerr != nil || done {
 				return nil, cerr
@@ -1313,18 +1317,18 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 			msg, perr := r.pulled(ctx, cons, remade < jsapi.FirstPullRemakes)
 			switch {
 			case errors.Is(perr, errUnpulled):
-				r.stop(ctx)
+				r.stop()
 				remade++
 				continue
 			case perr != nil:
-				r.stop(ctx)
+				r.stop()
 				return nil, perr
 			}
 			return msg, nil
 		}
 		msgs, err := cons.Messages(pulls(r.batch)...)
 		if err != nil {
-			r.b.drop(ctx, cons)
+			r.b.drop(cons)
 			return nil, err
 		}
 		r.cons, r.msgs = cons, msgs
@@ -1333,7 +1337,7 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 		if errors.Is(err, errQuiet) {
 			if remade < jsapi.FirstPullRemakes && r.unpulled(wait) {
 				cancel()
-				r.stop(ctx)
+				r.stop()
 				remade++
 				continue
 			}
@@ -1341,7 +1345,7 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 		}
 		cancel()
 		if err != nil {
-			r.stop(ctx)
+			r.stop()
 			return nil, err
 		}
 		return msg, nil
@@ -1356,25 +1360,14 @@ func (r *reading) create(ctx context.Context) (jetstream.Consumer, error) {
 	return jsprovision.ThroughElection(ctx, Stream, r.createOnce)
 }
 
-// createOnce is one of [reading.create]'s asks. A read's own create is asked
-// as every create is ([jsprovision.Timing.Ask]): a member that is not the
-// metadata leader drops it without a word while that group elects, so one
-// unanswered in its term is abandoned and asked again, and one the broker made
-// after all is reaped once idle five minutes. Never hedged, many out at once:
-// each is a proposal to the metadata group that is electing. A listing's is
-// asked once, bounded by its begin, past which the listing fails as its
-// collection expects.
+// createOnce is one of [reading.create]'s asks. A read's is one its maker alone
+// reads ([jsprovision.MakeOwn]), so one lost with a member that left costs it a
+// read's term. A listing's is asked once, bounded by its begin, past which the
+// listing fails as its collection expects: the broker reads the bucket to begin
+// it, and would read it over for each one asked for beside it.
 func (r *reading) createOnce(ctx context.Context) (jetstream.Consumer, error) {
 	if r.begin <= 0 {
-		var cons jetstream.Consumer
-		err := r.b.timing.Ask(ctx, func(ctx context.Context) error {
-			made, err := r.made(ctx)
-			if err == nil {
-				cons = made
-			}
-			return err
-		}, nil)
-		return cons, err
+		return jsprovision.MakeOwn(ctx, r.b.timing, r.made, r.b.drop)
 	}
 	begin, cancel := context.WithTimeout(ctx, r.begin)
 	defer cancel()
@@ -1386,22 +1379,22 @@ func (r *reading) createOnce(ctx context.Context) (jetstream.Consumer, error) {
 	return cons, err
 }
 
-// made makes r's consumer: on a member's own client the ordered consumer the
-// client reads with its own pulls; across a link a plain one made alike — no
-// acknowledgements, in memory, one replica, reaped after five idle minutes as
-// the client's ordered consumer is — whose pulls the reader asks itself, each
-// taken from the link's window ([reading.fill]), since the client's iterator
-// pulls on a threshold of its own that no window can admit, and its fetch makes
-// the consumer again at every pull.
+// made makes a consumer for r, under a name the client makes up: on a member's
+// own client the ordered consumer the client reads with its own pulls; across a
+// link a plain one made alike — no acknowledgements, in memory, one replica,
+// reaped after five idle minutes as the client's ordered consumer is — whose
+// pulls the reader asks itself, each taken from the link's window
+// ([reading.fill]), since the client's iterator pulls on a threshold of its own
+// that no window can admit, and its fetch makes the consumer again at every pull.
 func (r *reading) made(ctx context.Context) (jetstream.Consumer, error) {
 	if !r.b.across {
-		//metaterm:bound asked by createOnce at the write's term, or once in a listing's begin
+		//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
 		return r.b.stream.OrderedConsumer(ctx, r.cfg)
 	}
 	cfg := jetstream.ConsumerConfig{DeliverPolicy: r.cfg.DeliverPolicy, OptStartSeq: r.cfg.OptStartSeq,
 		FilterSubjects: r.cfg.FilterSubjects, HeadersOnly: r.cfg.HeadersOnly,
 		AckPolicy: jetstream.AckNonePolicy, InactiveThreshold: consumerReap, Replicas: 1, MemoryStorage: true}
-	//metaterm:bound asked by createOnce at the write's term, or once in a listing's begin
+	//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
 	return r.b.stream.CreateConsumer(ctx, cfg)
 }
 
@@ -1484,7 +1477,7 @@ func (r *reading) caughtUp(ctx context.Context, after uint64) (bool, error) {
 // it would deliver every message from there, superseded ones included, so a
 // listing that ends behind the leader reads the rest from it ([Backend.past]).
 func (r *reading) resume(ctx context.Context, after uint64) (*message, error) {
-	r.stop(ctx)
+	r.stop()
 	r.cfg.DeliverPolicy, r.cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, after+1
 	return r.open(ctx)
 }
@@ -1559,7 +1552,7 @@ func (r *reading) unpulled(wait context.Context) bool {
 // stop ends r and deletes its consumer, rather than leaving it for the broker
 // to reap minutes later — once: a read made again stops the consumer it
 // replaces, and has none at all where nothing followed.
-func (r *reading) stop(ctx context.Context) {
+func (r *reading) stop() {
 	if r.msgs != nil {
 		r.msgs.Stop()
 	}
@@ -1567,7 +1560,7 @@ func (r *reading) stop(ctx context.Context) {
 		r.pulls.Stop()
 	}
 	if r.cons != nil {
-		r.b.drop(ctx, r.cons)
+		r.b.drop(r.cons)
 	}
 	r.cons, r.msgs, r.pulls, r.hand = nil, nil, nil, nil
 }
@@ -1622,7 +1615,7 @@ func (b *Backend) Get(ctx context.Context, name string, off, n int64) (io.ReadCl
 	}
 	o := &object{ctx: ctx, name: name, r: r, skip: skip, left: n, at: off - skip, size: size}
 	if err := o.hold(first); err != nil {
-		r.stop(ctx)
+		r.stop()
 		return nil, fmt.Errorf("natsobj: get %s: %w", name, err)
 	}
 	return o, nil
@@ -1667,7 +1660,7 @@ func (b *Backend) seek(ctx context.Context, subject string, off int64) (uint64, 
 	if err != nil || r == nil {
 		return 0, 0, false, err
 	}
-	defer r.stop(ctx)
+	defer r.stop()
 	var at int64
 	for {
 		size, err := strconv.ParseInt(msg.header.Get(nats.MsgSize), 10, 64)
@@ -1808,7 +1801,7 @@ func (o *object) Read(p []byte) (int, error) {
 // Close stops the stream and deletes its consumer, rather than leaving it for
 // the broker to reap minutes later.
 func (o *object) Close() error {
-	o.closeOnce.Do(func() { o.r.stop(o.ctx) })
+	o.closeOnce.Do(func() { o.r.stop() })
 	return nil
 }
 
@@ -2168,7 +2161,7 @@ func (b *Backend) walkMeta(ctx context.Context, bytes uint64, visit func(*messag
 		MaxResetAttempts: listResets,
 	}, walkAhead, 0, b.stall, newest.Sequence, b.listBegin(bytes))
 	if r != nil {
-		defer r.stop(ctx)
+		defer r.stop()
 	}
 	after := uint64(0)
 	for err == nil && msg != nil {
@@ -2432,21 +2425,7 @@ func (b *Backend) Clock(ctx context.Context) (time.Time, error) {
 	return info.TimeStamp.UTC(), nil
 }
 
-// drop deletes a consumer once its listing or its get is over, rather than
-// leaving it for the broker to reap minutes later — under a context of its
-// own, since either ends as often because its caller's context did.
-func (b *Backend) drop(ctx context.Context, cons jetstream.Consumer) {
-	info := cons.CachedInfo()
-	if info == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dropBudget)
-	defer cancel()
-	//metaterm:bound best effort: one unanswered is reaped by the broker within consumerReap
-	_ = b.stream.DeleteConsumer(ctx, info.Name)
-}
-
-// dropBudget bounds deleting a consumer: one request to the
-// broker's API, which the broker reaps on its own after five idle minutes if
-// this is not answered.
-const dropBudget = 5 * time.Second
+// drop has a consumer removed once its listing or its get is over, rather than
+// leaving it for the broker to reap minutes later ([consumerReap]), and waits
+// for no answer ([jsapi.API.Discard]).
+func (b *Backend) drop(cons jetstream.Consumer) { b.api.Discard(b.js.Conn(), Stream, cons) }

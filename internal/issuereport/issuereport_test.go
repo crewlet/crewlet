@@ -155,6 +155,10 @@ func newFleet(now *clock) *memory.Fleet {
 	return fleet
 }
 
+// newRigOn is a rig on a fleet store and a relay of the case's own. ONE GIVEN A
+// FLEET TO READ RUNS THE SENDER WITHOUT THE WATCH, and the case reads the fleet
+// itself: a watch's read begun under an alarm and kept after the case read the
+// alarm cleared would shadow everything that follows until the next beat.
 func newRigOn(t *testing.T, fleet *memory.Fleet, relay *fakeRelay, now *clock,
 	options ...func(*Config)) *rig {
 
@@ -175,9 +179,13 @@ func newRigOn(t *testing.T, fleet *memory.Fleet, relay *fakeRelay, now *clock,
 	reporter.SetEnabled(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	run := reporter.Run
+	if cfg.Fleet != nil {
+		run = reporter.sendQueued
+	}
 	go func() {
 		defer close(done)
-		reporter.Run(ctx)
+		run(ctx)
 	}()
 	stop := sync.OnceFunc(func() {
 		cancel()

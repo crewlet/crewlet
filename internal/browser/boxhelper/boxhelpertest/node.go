@@ -70,7 +70,7 @@ func NPM(t testing.TB) string {
 func Floor(t testing.TB) string {
 	t.Helper()
 	node := prereqtest.Named(t, floorEnv, "the floor's pinned Node, the oldest the box helper supports, which a "+
-		"case of the helper runs under beside the machine's own", floorRemedy)
+		"case of what a box runs on it runs under beside the machine's own", floorRemedy)
 	if v := versionOf(t, nodeAnswer, floorEnv+"="+node, floorRemedy, node); v.major != boxhelper.MinNodeMajor {
 		t.Fatalf("%s=%s is Node %s, and the floor is Node %d (boxhelper.MinNodeMajor): a floor nobody is testing; %s",
 			floorEnv, node, v.version, boxhelper.MinNodeMajor, floorRemedy)

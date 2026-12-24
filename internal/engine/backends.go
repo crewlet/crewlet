@@ -117,6 +117,11 @@ type Backends struct {
 	// on an external stream, and on backends a caller lent without one.
 	broker brokerMembership
 
+	// streams lists the streams this node's broker keeps and how their copies
+	// stand, which a restart is judged by (majority.go). Nil on backends a caller
+	// lent without one.
+	streams streamLister
+
 	// death is that same embedded broker declaring it cannot go on — see
 	// [Engine.watchBroker]. Nil on an external stream, whose broker is its
 	// own operator's to keep alive and whose loss the client reconnects
@@ -205,7 +210,7 @@ func (b *Backends) Conn() *nats.Conn { return b.conn }
 // depends on the one before:
 //
 //  1. QUEUE: consumers release unacked messages instead of leaving a peer
-//     to wait out the ack timeout (untested: only the fleet suite could).
+//     to wait out the ack timeout.
 //  2. The LEASE and COORDINATION connections, after the queue and the lease
 //     store's gate view: a node that released its broker while holding
 //     leases looks alive and its seats stay unclaimable for a full TTL.
@@ -434,6 +439,9 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	js, err := out.api.Client(conn)
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: coordination: %w", err))
+	}
+	if out.streams, err = jsapi.NewMeta(js); err != nil {
+		return nil, out.abandon(ctx, fmt.Errorf("engine: the streams' listing: %w", err))
 	}
 	leases, err := out.api.Client(out.leases)
 	if err != nil {
@@ -1074,7 +1082,11 @@ func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, 
 	// node's own clock, as [Engine.FleetTime]'s is until one does; and reading
 	// the epochs judges no hold.
 	unmeasured := func() fleettime.Clock { return fleettime.New(time.Now, nil) }
-	floors, err := sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs(ctx)
+	// AN ELECTION IS WAITED OUT, in the bring-up's one ceiling: the listing is refused
+	// while the runs have no leader, and a node that ended on it met the next one it
+	// brought about by starting again.
+	floors, err := jsprovision.ThroughElection(ctx, "sandbox runs",
+		sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs)
 	if err != nil {
 		return fmt.Errorf("engine: coordination: list the sandbox runs to floor each "+
 			"seat's fencing epoch above them (the sandbox runs bucket, %s, must be "+

@@ -34,15 +34,16 @@ import (
 // once they are searched, and only to a run listed `finish_run`, which its
 // bridge lists where its box asks. Not in the seat's executor prompt, which is
 // written before a launch picks the member of the chain whose box runs it
-// (ADR-0214).
-func workLeftRunning(tools []string) string {
+// (ADR-0214). shellLimit is its harness's own bound on a shell ([ShellLimiter]),
+// which it has to know before it starts one.
+func workLeftRunning(tools []string, shellLimit string) string {
 	if !slices.Contains(tools, toolname.FinishRun) {
 		return ""
 	}
 	return "## Work still running when you finish\n" +
-		"Before you end your turn with sub-agents or shells still running, say what becomes of them with `" +
-		toolname.FinishRun + "`: end the run, which stops them, or keep it open for them. " +
-		"Say nothing, and sub-agents are waited for and shells are stopped."
+		"Where sub-agents or shells still run as you end your turn, say with `" + toolname.FinishRun +
+		"` whether they are stopped or waited for. Unsaid, sub-agents are waited for and shells are stopped." +
+		strings.TrimRight(" "+shellLimit, " ")
 }
 
 // WorkKind is what a piece of background work is.

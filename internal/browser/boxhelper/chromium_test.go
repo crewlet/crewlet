@@ -214,7 +214,8 @@ var chromiumSwitches = []string{
 // helperFeatures is the helper's own --disable-features: Playwright's list less
 // the three a browser of untrusted pages keeps on.
 const helperFeatures = "--disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose," +
-	"LensOverlay,MediaRouter,PaintHolding,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin," +
+	"LensOverlay,MediaRouter,PaintHolding,SuppressFullscreenFromUnfocusedView," +
+	"AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin," +
 	"OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn," +
 	"msEdgeUpdateLaunchServicesPreferredVersion"
 

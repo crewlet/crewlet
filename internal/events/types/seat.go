@@ -439,7 +439,8 @@ func (e AgentTurnSteered) SummaryFor(actor string) string {
 type JoinOutcome string
 
 const (
-	// JoinDelivered — a step of the run read the wake, so the turn worked it:
+	// JoinDelivered — a step of the run read the wake, or its next job's brief told
+	// it (a meet's message no step read), so the turn worked it:
 	// its delivery is recorded worked and starts no turn of its own.
 	JoinDelivered JoinOutcome = "delivered"
 
@@ -449,7 +450,8 @@ const (
 	JoinUnconfirmed JoinOutcome = "unconfirmed"
 
 	// JoinUnread — nothing handed the wake to the run before its job ended. Its
-	// delivery stays on the seat's inbox and runs as a turn of its own.
+	// delivery stays on the seat's inbox and runs as a turn of its own; a meet's
+	// message has none left, and is unread only where its run had no next job.
 	JoinUnread JoinOutcome = "unread"
 
 	// JoinHandedBack — a step of the run read the wake and the run handed it

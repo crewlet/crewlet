@@ -57,6 +57,9 @@ func stagedJournal(dir string) string { return CredentialJournal(dir) + ".tmp" }
 // held to, decompressed.
 const MaxCredentialBytes = 1 << 20
 
+// ErrCredentialTooLarge is a login file past [MaxCredentialBytes].
+var ErrCredentialTooLarge = errors.New("larger than a login is")
+
 // ReadCredentialFile reads in, the login file at path, whole, refused past
 // [MaxCredentialBytes] without reading on: the shared login would not hold it,
 // and the copy a home's harness or a box's run wrote does not get to size the
@@ -67,7 +70,7 @@ func ReadCredentialFile(in io.Reader, path string) ([]byte, error) {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 	if len(content) > MaxCredentialBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes, which is not a login", path, MaxCredentialBytes)
+		return nil, fmt.Errorf("%s is past %d bytes: %w", path, MaxCredentialBytes, ErrCredentialTooLarge)
 	}
 	return content, nil
 }

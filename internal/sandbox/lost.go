@@ -209,7 +209,6 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		return nil, c.collectFailed(ctx, run, err)
 	}
 	result = fitText(result)
-	var outcome runOutcome
 	if read {
 		// THE BOX ANSWERED, which ends any run of failed reads behind this
 		// one, and the record rides the claim from here as a collected
@@ -224,26 +223,25 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 			// finished asking is, and the answer carries it on.
 			return nil, c.park(ctx, run, result)
 		}
-		outcome = runOutcome{
-			DeliveredRefs: result.DeliveredRefs, DeliveredRefsElided: result.DeliveredRefsElided,
-			InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
-			CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-			SpendGap: result.SpendGap,
-		}
 	} else {
-		// UNREAD, SO ITS SPEND IS UNKNOWN rather than nothing: the launch's
-		// record says so, which the cap's alarm and every rollup read
+		// UNREAD, SO ITS SPEND IS UNKNOWN rather than nothing, but for what an
+		// earlier read of the job found ([spentBefore]): the launch's record says
+		// so, which the cap's alarm and every rollup read
 		// ([Coordinator.publishUnread]).
-		result = unreadSpend(result, types.SpendWhyBoxLost)
+		result = spentBefore(run, unreadSpend(result, types.SpendWhyBoxLost))
 		run.Launch = c.publishUnread(ctx, run, result)
-		outcome.SpendGap = result.SpendGap
 	}
-	outcome.Pushed, outcome.PushedElided, outcome.PushedUnread = result.Pushed, result.PushedElided,
-		result.PushedUnread
-	outcome.Lost = &LostRun{
-		Cause: loss.Cause, Why: loss.Cause.Why(),
-		BoxKept: loss.Cause.LeavesBox() && run.SandboxID != "",
-		Losses:  run.RoundLosses + 1, Limit: MaxRoundLosses,
+	outcome := runOutcome{
+		DeliveredRefs: result.DeliveredRefs, DeliveredRefsElided: result.DeliveredRefsElided,
+		Pushed: result.Pushed, PushedElided: result.PushedElided, PushedUnread: result.PushedUnread,
+		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
+		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
+		SpendGap: result.SpendGap,
+		Lost: &LostRun{
+			Cause: loss.Cause, Why: loss.Cause.Why(),
+			BoxKept: loss.Cause.LeavesBox() && run.SandboxID != "",
+			Losses:  run.RoundLosses + 1, Limit: MaxRoundLosses,
+		},
 	}
 	line := []any{"turn_id", run.TurnID,
 		"agent", run.AgentHandle, "launch_id", run.LaunchID, "cause", string(loss.Cause),
@@ -257,6 +255,31 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	// files this as the run's account of itself ([ResumeRequest.Lost]) —
 	// cut off, as the result above was, whether or not its box was read.
 	return &lostCarry{run: run, report: runReport(run, withoutShells(result)), outcome: outcome}, nil
+}
+
+// spentBefore is result, of run's job whose box this loss could not read
+// ([unreadSpend]), with what an earlier read found the job had spent: a collection
+// of the whole job, whose round was given back before it went on
+// ([LaunchRecord.Spent]), or its answer's alone, a lower bound
+// ([RunPasses.Answer]). result as it is where nothing read the job.
+func spentBefore(run PendingRun, result Result) Result {
+	var spent ReadSpend
+	switch p := run.JobPasses(); {
+	case run.Launch.Spent != nil:
+		spent = *run.Launch.Spent
+	case p != nil && p.Answer != nil:
+		spent = *p.Answer
+		spent.Gap = types.SpendCut
+	default:
+		return result
+	}
+	result.InputTokens, result.OutputTokens = spent.InputTokens, spent.OutputTokens
+	result.CacheReadTokens, result.CacheWriteTokens = spent.CacheReadTokens, spent.CacheWriteTokens
+	result.Turns, result.SpendGap = spent.Turns, spent.Gap
+	if !spent.Gap.Gapped() {
+		result.SpendGapWhy = ""
+	}
+	return result
 }
 
 // lossSpans is what the line that carries a lost job's round on says of the

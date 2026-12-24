@@ -1039,6 +1039,12 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err = box.WriteFile(ctx, paths.Launch(), []byte(script)); err != nil {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: writing the run's script: %w", err)
 	}
+	// NOTHING OF THE JOB HAS RUN until here, whatever failed above ([sandbox.RunRequest.Begin]).
+	if req.Begin != nil {
+		if err = req.Begin(ctx); err != nil {
+			return sandbox.RunHandle{}, err
+		}
+	}
 	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(paths.Launch())),
 		sandbox.ExecOptions{Env: req.Env})
 	if err != nil {

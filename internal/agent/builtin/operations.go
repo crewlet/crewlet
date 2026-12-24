@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -27,8 +28,9 @@ type operations struct {
 	// back is that operation again.
 	//
 	// UNEXPORTED AND SET BY [OperatorTools] ALONE: a fact about the SURFACE,
-	// not a setting. A seat's registry that took an id from its arguments
-	// would let a model name another write's operation, answered as that write.
+	// which serves people ([operations.forPeople]), not a setting. A seat's
+	// registry that took an id from its arguments would let a model name
+	// another write's operation, answered as that write.
 	callerOperations bool
 }
 
@@ -93,14 +95,22 @@ func (o operations) param(schema map[string]any) map[string]any {
 	props, _ := schema["properties"].(map[string]any)
 	props[opIDArg] = map[string]any{
 		"type": "string",
-		"description": "Leave it out for a new write. To finish one an earlier " +
-			"answer from this tool left `unknown` or part of the way through, " +
-			"send back the `op_id` that answer carried, unchanged, with exactly " +
-			"the same arguments: the call is then that same operation, and is " +
-			"answered with what landed. An op_id belongs to that one call: " +
-			"sent with this tool and any other argument, or with another " +
-			"tool, it is refused before anything is written.",
+		"description": "Only to finish a write an earlier answer left `unknown` or part way: the " +
+			"`op_id` it carried, with exactly the same arguments.",
 	}
+	return schema
+}
+
+// forPeople adds to a tool's schema the arguments an agent is always refused, on
+// the surface that serves people and nowhere else: offered to a seat, such an
+// argument is words in every request it makes, for a call that only fails. The
+// tool still refuses one an agent sends.
+func (o operations) forPeople(schema, args map[string]any) map[string]any {
+	if !o.callerOperations {
+		return schema
+	}
+	props, _ := schema["properties"].(map[string]any)
+	maps.Copy(props, args)
 	return schema
 }
 

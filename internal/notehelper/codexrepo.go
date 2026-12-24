@@ -44,7 +44,7 @@ func runCodexNested(ctx context.Context, f flags, stdin io.Reader, stdout, stder
 // listed ([skillsListing]), since Codex 0.171.0 lists a skill copied during a
 // turn only from the next turn on (measured) and reads a skill by its path,
 // then what the firing left out ([skippedListing]), the listings within one
-// firing's bound ([listingBudget.listings], the left out first).
+// firing's bound ([listingBudget.listings]).
 func codexNestedContext(handed []handedCheckout, skipped []string) string {
 	var blocks []string
 	skills, left := newListingBudget().listings(handed, skipped)

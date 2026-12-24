@@ -1,16 +1,20 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/store"
@@ -214,6 +218,49 @@ func TestADataNodeHoldsTheEstateForTheWholeRegister(t *testing.T) {
 			}
 		})
 	}
+}
+
+// electing is a fleet store whose runs have no leader for the first refusals listings.
+type electing struct {
+	fleetUnderTest
+	refusals int
+}
+
+func (f *electing) SandboxRunStandings(ctx context.Context) ([]coord.StoodRun, error) {
+	if f.refusals > 0 {
+		f.refusals--
+		return nil, fmt.Errorf("%w: %w", coord.ErrUnavailable, jsapi.LeaderlessInfo())
+	}
+	return f.fleetUnderTest.SandboxRunStandings(ctx)
+}
+
+// A START THAT MEETS AN ELECTION WAITS IT OUT: a node on no member, which holds none of
+// the streams its member waits for, may come up as the fleet elects the runs' leader, and
+// the listing its seats' floors are read from is refused meanwhile.
+//
+// Mutation: read the floors once, and the start ends on the first refusal.
+func TestASeatsFloorIsReadOnceItsRunsHaveALeader(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := &electing{fleetUnderTest: coordmem.NewFleet(), refusals: 3}
+		if err := floorSeatEpochs(t.Context(), nil, fleet, "here"); err != nil {
+			t.Fatalf("the floor over a store that elected a leader = %v", err)
+		}
+		if fleet.refusals != 0 {
+			t.Errorf("it went on with %d refusals to come", fleet.refusals)
+		}
+	})
+	// AND NO LONGER THAN IT IS GIVEN, naming what never had one.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		never := &electing{fleetUnderTest: coordmem.NewFleet(), refusals: 1 << 20}
+		err := floorSeatEpochs(ctx, nil, never, "here")
+		var none *jsprovision.NoLeader
+		if !errors.As(err, &none) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("the floor over a store that never elected one = %v, want its election named", err)
+		}
+	})
 }
 
 // THE FLOOR'S ERROR SENDS THE OPERATOR WHERE THE BUCKET IS: stream.store_dir
