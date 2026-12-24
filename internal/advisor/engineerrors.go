@@ -53,7 +53,8 @@ func cutExplained(answer *Answer, ev Evidence) {
 		if len(e.ExplainedBy) == 0 {
 			continue
 		}
-		answer.Partial = append(answer.Partial, Cut{Class: ClassEngineError, Name: e.Name})
+		answer.Partial = append(answer.Partial, Cut{Key: Key(Finding{Class: ClassEngineError,
+			Subject: Subject{Kind: SubjectCompany}, Focus: e.Name})})
 		by := make([]words.Said, len(e.ExplainedBy))
 		for i, kind := range e.ExplainedBy {
 			by[i] = words.Said(kind)

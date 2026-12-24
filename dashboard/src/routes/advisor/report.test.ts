@@ -41,6 +41,7 @@ function summary(
     written_at: to,
     opened: 0,
     resolved: 0,
+    ended_alone: 0,
     applied: 0,
     dismissed: 0,
     headline: [],

@@ -112,6 +112,11 @@ assistant: {...}                        # optional, Ask Crewlet; off until a mod
 advisor:                                # optional, the Advisor's model; its rules run either way
   model: assistant                      #   a providers.llm key on a harness a helper can run
                                         #   (see guides/advisor.md, "Found by the Advisor's model")
+  acts_alone: true                      #   whether the model may do a few harmless things with
+                                        #   nobody asked, such as trying a tool server that is
+                                        #   down again (default true). Only an administrator
+                                        #   signed in as themselves can change it (see
+                                        #   guides/advisor.md, "What it does by itself")
 
 turn_engine:                            # optional — executor/reviewer turn config
   max_iterations: 3                     # hard cap on self_iterate loops per turn

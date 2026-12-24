@@ -61,6 +61,12 @@ const (
 	// ([Runner.SnapshotUnasked], [Runner.PassedUnread]).
 	StopNotAsked StopCause = "not_asked"
 
+	// StopNotOffered is a log a live peer re-anchored past the rows, which has said for
+	// longer than [SnapshotAwaited] that its snapshot is coming ([Runner.SnapshotComing]).
+	// ITS OWN CAUSE beside [StopNoDonor], whose advice for a peer that is gone would give
+	// up a copy still being made.
+	StopNotOffered StopCause = "not_offered"
+
 	// StopUndecided is a log a peer re-anchored past the rows, while the rows hold
 	// what another log lost and nobody has given that up: the snapshot this node
 	// would adopt replaces both ([Runner.SnapshotKeptOut]).
@@ -75,7 +81,7 @@ const (
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
-	StopNotInstalled, StopNotAsked, StopUndecided, StopUndecidedRebuilt}
+	StopNotInstalled, StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -86,7 +92,7 @@ func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
 func (c StopCause) anotherHistory() bool {
 	switch c {
 	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
-		StopNotAsked, StopUndecided, StopUndecidedRebuilt:
+		StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt:
 		return true
 	}
 	return false
@@ -187,6 +193,12 @@ var stopWords = map[StopCause][2]string{
 		"`statelog_rejoin_deferred` (it could not ask the fleet), or on `statelog_generations_unread` or " +
 		"`statelog_generation_holder_unread` (it could not read who holds one): it goes on trying and adopts " +
 		"the snapshot by itself"},
+	StopNotOffered: {"a peer re-anchored the log past this node's rows, and for an hour the peers have answered " +
+		"that a snapshot of what it continues from is coming, or that they are busy sending one, without " +
+		"offering this node any", "Look at that peer first: `crewlet retention status` there, its log " +
+		"(`statelog_no_snapshot_yet`, `statelog_snapshot_failed`) and its disk. A very large database can " +
+		"take this long to copy, and nothing is lost by waiting: this node goes on asking, and the alarm " +
+		"ends by itself with the first snapshot it can use"},
 	StopUndecided: {undecidedWhat, keepPeers + "To keep this node's, stop the peer, evict it here " +
 		"(`crewlet retention evict <node> -confirm <node>`) and re-anchor here this log and every other one " +
 		"this node names: `crewlet retention reanchor -stream %s`"},
@@ -323,7 +335,7 @@ func (r *Runner) NamedBy(h Health, code ReadRefusal) (Kind, bool) {
 
 // Judged is what this log refuses reads with over a finding `log_stopped`
 // judges, whether that raises the alarm or holds it off ([Runner.Halted]), and
-// false where there is none. No other alarm speaks of such a log.
+// false where there is none. No other alarm speaks of that finding.
 func (r *Runner) Judged() (ReadRefusal, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

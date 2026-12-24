@@ -37,6 +37,7 @@ function week(n: number, patch: Partial<AdvisorReportSummary> = {}, first = fals
     written_at: new Date(Date.now() - 86_400_000).toISOString(),
     opened: 2,
     resolved: 1,
+    ended_alone: 0,
     applied: 0,
     dismissed: 0,
     headline: [
@@ -78,7 +79,10 @@ function mount(
 }
 
 test("each week is a card, the newest first, its figures beside the week before", async () => {
-  mount(() => ({ reports: [week(47, { opened: 3 }), week(46)], next_cursor: null }));
+  mount(() => ({
+    reports: [week(47, { opened: 3 }), week(46, { resolved: 2, ended_alone: 1 })],
+    next_cursor: null,
+  }));
   const list = await screen.findByRole("list", { name: "Weekly reports" });
   const cards = within(list).getAllByRole("link");
   expect(cards.map((a) => [a.getAttribute("aria-label"), a.getAttribute("href")])).toEqual([
@@ -97,6 +101,9 @@ test("each week is a card, the newest first, its figures beside the week before"
   expect(within(list).queryByText("vs the week before")).toBeNull();
   // THE FINDINGS IT OPENED beside the week before's, which the list holds.
   expect(figure("opened")).toMatch(/3.*\+50%.*1 resolved · 0 applied · 0 dismissed/);
+  expect(cards[1]!.textContent).toContain(
+    "2 resolved (1 by the Advisor itself) · 0 applied · 0 dismissed",
+  );
 });
 
 // A FIRST WEEK SAYS SO ONCE, in its head, and carries no change.

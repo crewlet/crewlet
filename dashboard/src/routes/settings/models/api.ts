@@ -307,19 +307,28 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/**
- * `POST /llm/providers/{key}/retry`: `probe` asks the vendor once and clears
- * the sit-out only if it answers; `clear` clears it for a plan raised outside.
- */
+/** `POST /llm/providers/{key}/retry`: asks the vendor once, and clears the sit-out only if it answers. */
 export async function retryModel(
   key: string,
-  mode: "probe" | "clear",
   signal?: AbortSignal,
 ): Promise<ModelAnswer<RetryAnswer>> {
   return settle(
     rest.request("POST", `/llm/providers/${pathSegment(key)}/retry`, {
-      body: { mode },
+      body: {},
       timeoutMs: waitFor(MODEL_RETRY_BUDGET_SECONDS),
+      ...(signal ? { signal } : {}),
+    }),
+  );
+}
+
+/** `POST /llm/providers/{key}/clear`: clears the sit-out and asks nobody, for a plan raised outside. */
+export async function clearModel(
+  key: string,
+  signal?: AbortSignal,
+): Promise<ModelAnswer<RetryAnswer>> {
+  return settle(
+    rest.request("POST", `/llm/providers/${pathSegment(key)}/clear`, {
+      body: {},
       ...(signal ? { signal } : {}),
     }),
   );

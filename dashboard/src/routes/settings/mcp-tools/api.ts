@@ -1,6 +1,7 @@
 /**
  * Settings › MCP & tools' calls: one server whole (`GET /mcp-servers/{name}`),
- * its restart (`POST /mcp-servers/{name}/retry`), its test
+ * its restart (`POST /mcp-servers/{name}/restart`), another try of what is down
+ * of it (`POST /mcp-servers/{name}/retry`), its test
  * (`POST /mcp-servers/{name}/check`), a value stored for it
  * (`PUT /mcp-servers/{name}/values/{key}`), turning it off and on again and
  * who gets it (the entity route, `enabled` and `access`), its tools' levels
@@ -118,19 +119,17 @@ export async function readServer(name: string, signal: AbortSignal): Promise<Ser
 }
 
 /**
- * `POST /mcp-servers/{name}/retry`: every instance restarted, or with `seat`
- * that agent's alone. `202` with the request as recorded; each node acts on
- * it as it hears it.
+ * `POST /mcp-servers/{name}/restart`: every instance restarted, those that
+ * serve too. `202` with the request as recorded; each node acts on it as it
+ * hears it.
  */
-export async function restartServer(
-  name: string,
-  seat: string,
-): Promise<McpAnswer<McpRestartAnswer>> {
-  return settle(
-    rest.request("POST", `/mcp-servers/${pathSegment(name)}/retry`, {
-      body: seat ? { seat } : {},
-    }),
-  );
+export async function restartServer(name: string): Promise<McpAnswer<McpRestartAnswer>> {
+  return settle(rest.request("POST", `/mcp-servers/${pathSegment(name)}/restart`, { body: {} }));
+}
+
+/** `POST /mcp-servers/{name}/retry`: every instance that is down tried now, and no other. */
+export async function retryServer(name: string): Promise<McpAnswer<McpRestartAnswer>> {
+  return settle(rest.request("POST", `/mcp-servers/${pathSegment(name)}/retry`, { body: {} }));
 }
 
 /**

@@ -50,9 +50,9 @@ func TestTheAlarmReferenceIsGenerated(t *testing.T) {
 }
 
 // THE GROUPS ARE THE TABLE'S OWN: every kind about a log, a model, an MCP server
-// or a node without `data`, every one that halts work, and every one the errors
-// beside it are put down to is named below the table, in the sentence that says
-// what it is about.
+// or a node without `data`, every one that halts work, every one that leaves nothing to
+// find out, and every one the errors beside it are put down to is named below the table,
+// in the sentence that says what it is about.
 //
 // Mutation: drop a group's note from the reference, and this goes red.
 func TestTheAlarmReferenceNamesEveryGroupsKinds(t *testing.T) {
@@ -60,10 +60,12 @@ func TestTheAlarmReferenceNamesEveryGroupsKinds(t *testing.T) {
 	_, below, _ := strings.Cut(statelog.AlarmReference(), "\n### ")
 	paragraphs := strings.Split(below, "\n\n")
 	halting := slices.DeleteFunc(statelog.Kinds(), func(k statelog.Kind) bool { return !statelog.Halts(k) })
+	known := slices.DeleteFunc(statelog.Kinds(), func(k statelog.Kind) bool { return !statelog.Known(k) })
 	for group, kinds := range map[string][]statelog.Kind{
 		"a log": statelog.PerLogKinds(), "a model": statelog.PerModelKinds(),
 		"an MCP server": statelog.PerServerKinds(), "a node without data": statelog.LocalKinds(),
-		"work that stands still": halting, "the machine or what the nodes share": statelog.EnvironmentKinds(),
+		"work that stands still": halting, "what their own words say it all of": known,
+		"the machine or what the nodes share": statelog.EnvironmentKinds(),
 	} {
 		listed := false
 		for _, p := range paragraphs {

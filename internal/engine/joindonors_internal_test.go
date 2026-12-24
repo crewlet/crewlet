@@ -308,12 +308,16 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		"it is starting":                   {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
 		"it counted nobody to donate to":   {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
 		"it holds one too young to retake": {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
+		"a later reanchor passed it, and it adopts by itself": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipGenerationPassed)}, ""},
 		// OF ANOTHER LOG: the reanchor that brought it here dropped the reason it
 		// had before ([stateLog.forgetSkip]).
 		"another of its logs ends below its rows": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipAheadOfLog)}, statelog.StopNoDonor},
 		"another of its logs diverged": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipLogDiverged)}, statelog.StopNoDonor},
+		"another of its logs was built again": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipRecreated)}, statelog.StopNoDonor},
 		"its copies fail": {unready("holder"), []coord.NodePositions{holder(statelog.SkipFailed)}, statelog.StopNoDonor},
 		"its volume is full": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipInsufficientSpace)}, statelog.StopNoDonor},
@@ -329,8 +333,8 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		}
 	}
 	// EVERY REASON IS JUDGED ABOVE, so a new one is decided rather than defaulted.
-	if got := len(statelog.SkipReasons); got != 9 {
-		t.Errorf("%d reasons a node takes no snapshot, want the 9 judged here", got)
+	if got := len(statelog.SkipReasons); got != 11 {
+		t.Errorf("%d reasons a node takes no snapshot, want the 11 judged here", got)
 	}
 	if got := joinUnable.waits(); got != statelog.StopNotInstalled {
 		t.Errorf("a fault of this node's own waits over %q, want %q", got, statelog.StopNotInstalled)

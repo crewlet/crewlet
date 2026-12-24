@@ -159,6 +159,9 @@ function Report({ report, title }: { report: AdvisorReport; title: string }) {
             [
               ["Findings opened", report.opened],
               ["Resolved", report.resolved],
+              ...(report.ended_alone > 0
+                ? [["Fixed by the Advisor itself", report.ended_alone] as const]
+                : []),
               ["Applied", report.applied],
               ["Dismissed", report.dismissed],
             ] as const

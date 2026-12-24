@@ -124,7 +124,7 @@ func lookingOver(t *testing.T, b DeepBounds, d LookData, runs ...llmtest.Run) (L
 	prov := &llmtest.Script{Runs: runs}
 	var told []advisor.Looked
 	got := RunLook(t.Context(), Deps{Provider: prov, ProviderKey: "p", Host: host(t),
-		Now: func() time.Time { return monday }}, d, b, func(l advisor.Looked) { told = append(told, l) })
+		Now: func() time.Time { return monday }}, d, b, duty.Keep{Answered: func(l advisor.Looked) { told = append(told, l) }})
 	return got, told, prov
 }
 
@@ -258,7 +258,7 @@ func TestThePassReadsAFindingAModelWroteAsSomebodyElsesWords(t *testing.T) {
 	for source, marked := range map[advisor.Source]bool{advisor.SourceModel: true, advisor.SourceEvidence: false} {
 		findings := toLookInto()[:1]
 		findings[0].Why, findings[0].Source = vendorSaid, source
-		s := newLookSurface(LookData{Findings: findings, Reads: seatReads{}}, newPace(Deps{}, DefaultDeepBounds), nil)
+		s := newLookSurface(LookData{Findings: findings, Reads: seatReads{}}, newPace(Deps{}, DefaultDeepBounds), duty.Keep{})
 		opening := s.opening(t.Context(), DefaultDeepBounds)
 		if got := asOutsiders(t, "a look's opening", opening[len(opening)-1].Content); got != marked {
 			t.Errorf("a look is told a finding by %s as an outsider's: %t, want %t", source, got, marked)
@@ -358,7 +358,7 @@ func TestALookIsOfferedTheSourceOnlyWhereThereIsOne(t *testing.T) {
 		offered bool
 	}{"a public build": {&lookTree{}, true}, "one of nobody else's": {nil, false}} {
 		s := newLookSurface(LookData{Findings: toLookInto(), Reads: seatReads{}, Source: c.source},
-			newPace(Deps{}, DefaultDeepBounds), nil)
+			newPace(Deps{}, DefaultDeepBounds), duty.Keep{})
 		var named int
 		for _, d := range s.ToolDefs() {
 			if d.Name == SearchSourceTool || d.Name == ReadSourceTool {
@@ -462,7 +462,11 @@ func TestALookIsToldTheBoundsItIsHeldTo(t *testing.T) {
 		}
 	}
 	for _, o := range advisor.LookOutcomes() {
-		if !strings.Contains(lookSystem, "\n- "+string(o)+": ") {
+		told := lookSystem
+		if o == advisor.LookFixed {
+			told = lookActs
+		}
+		if !strings.Contains(told, "\n- "+string(o)+": ") {
 			t.Errorf("a look is not told what %s means", o)
 		}
 	}
@@ -482,7 +486,7 @@ func (longTitle) Read(string, string) (title, text string, err error) {
 func TestWhatALookReadIsKeptInWordsTheLogTakes(t *testing.T) {
 	t.Parallel()
 	s := newLookSurface(LookData{Company: staffed(t), Findings: toLookInto(), Reads: seatReads{}, Docs: longTitle{}},
-		newPace(Deps{}, DefaultDeepBounds), nil)
+		newPace(Deps{}, DefaultDeepBounds), duty.Keep{})
 	read := func(params map[string]any) {
 		t.Helper()
 		if _, err := s.read(t.Context(), map[string]any{"name": "tokens", "params": params}); err != nil {
@@ -539,7 +543,8 @@ func TestALookThatCouldNotBeginSaysItSpentNothing(t *testing.T) {
 		"its model could not start": {Models: lookModels{err: errors.New("the entry's plan is out")}, Read: read},
 	} {
 		s.Bounds = func(*config.Company) DeepBounds { return DefaultDeepBounds }
-		summary, err := s.Look(t.Context(), monday, toLookInto(), func(l advisor.Looked) { t.Errorf("%s: told %+v", name, l) })
+		summary, err := s.Look(t.Context(), monday, toLookInto(),
+			duty.Keep{Answered: func(l advisor.Looked) { t.Errorf("%s: told %+v", name, l) }})
 		if err == nil {
 			t.Errorf("%s: no error", name)
 		}

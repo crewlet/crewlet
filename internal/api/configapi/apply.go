@@ -501,6 +501,13 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 			return nil, err
 		}
 	}
+	// WHAT THE ADVISOR MAY DO UNASKED IS A PERSON'S TO CHANGE (alone.go), asked
+	// of a check too: a preview of a change nobody may send this way says so.
+	if d.principal != nil {
+		if err := s.admitAlone(ctx, *d.principal, b, company); err != nil {
+			return nil, err
+		}
+	}
 	// A FEATURE WHATEVER RUNS THE ENGINE WITHHOLDS, before anything is said
 	// about the draft: a problem in a setting the company may not take up
 	// is not the person's to fix (ADR-0209). Every draft, as the seat limit.

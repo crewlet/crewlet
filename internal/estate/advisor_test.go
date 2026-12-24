@@ -123,6 +123,11 @@ func (d *advisorDesk) Look(_ context.Context, c advisordomain.Call, key string,
 	return d.wrote(fmt.Sprintf("look:%s:%+v", key, l), c)
 }
 
+func (d *advisorDesk) Act(_ context.Context, c advisordomain.Call, key string,
+	a advisordomain.Act) (statelog.Result, error) {
+	return d.wrote(fmt.Sprintf("act:%s:%+v", key, a), c)
+}
+
 func (d *advisorDesk) Release(_ context.Context, c advisordomain.Call, key string,
 	ifMatch uint64) (statelog.Result, error) {
 	return d.wrote(fmt.Sprintf("release:%s:%d", key, ifMatch), c)
@@ -197,6 +202,14 @@ var advisorRow = advisordomain.FindingRow{ID: "0b6e3c52-7d1a-4f8e-9c2b-5a4d3e2f1
 	LookedAt: time.Date(2026, 11, 18, 9, 30, 0, 0, time.UTC),
 	OpenedAt: time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC), KeyVersion: 42}
 
+// advisorHistory is that row's, one line of it what the Advisor did by itself.
+var advisorHistory = []advisordomain.HistoryRow{
+	{Event: advisordomain.EventActed, ByKind: iam.ActorSystem, ByName: "advisor", Moved: json.RawMessage(`[]`),
+		Act: &advisordomain.Act{Episode: advisorRow.ID, Run: advisorLook.Run, N: 1, Did: "Tried the model again",
+			Method: "POST", Path: "/llm/providers/sonnet/retry", Status: 200}},
+	{Event: advisordomain.EventApplied, ByKind: iam.ActorHuman, ByName: "ana", Moved: json.RawMessage(`[]`)},
+}
+
 func (advisorDomainReads) Findings(context.Context, advisordomain.Filter,
 	statelog.Freshness) ([]advisordomain.FindingRow, string, error) {
 	return []advisordomain.FindingRow{advisorRow}, "next", nil
@@ -209,8 +222,7 @@ func (advisorDomainReads) Finding(_ context.Context, id string,
 	if id != advisorRow.ID {
 		return advisordomain.FindingRow{}, nil, fmt.Errorf("%w: %s", advisordomain.ErrNotFound, id)
 	}
-	return advisorRow, []advisordomain.HistoryRow{{Event: advisordomain.EventApplied, ByKind: iam.ActorHuman,
-		ByName: "ana", Moved: json.RawMessage(`[]`)}}, nil
+	return advisorRow, advisorHistory, nil
 }
 func (advisorDomainReads) Episodes(context.Context, string, statelog.Freshness) ([]advisordomain.FindingRow, error) {
 	return nil, nil
@@ -343,6 +355,11 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	if _, err := w.Look(ctx, engineCall, o.Key, advisorLook); err != nil {
 		t.Errorf("look: %v", err)
 	}
+	acted := advisordomain.Act{Episode: o.Episode, Run: advisorLook.Run, N: 2, Did: "Tried the model again",
+		Method: "POST", Path: "/llm/providers/sonnet/retry", Status: 409, Code: "not_sitting_out"}
+	if _, err := w.Act(ctx, engineCall, o.Key, acted); err != nil {
+		t.Errorf("act: %v", err)
+	}
 	begun := advisordomain.RunBegun{Run: advisorLook.Run, Trigger: advisordomain.TriggerEvent,
 		RunKind: advisordomain.RunKindLook, Findings: []string{o.Episode}}
 	if _, err := w.BeginRun(ctx, engineCall, begun); err != nil {
@@ -365,6 +382,7 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 		"move:seats.idle_with_queue:seat:sre:closed:dismissed:dismissed_wont_fix:2160h0m0s:false:costs:5" +
 			"|ana|human|" + ana.OpID,
 		fmt.Sprintf("look:%s:%+v|engine|system|%s", o.Key, advisorLook, engineCall.OpID),
+		fmt.Sprintf("act:%s:%+v|engine|system|%s", o.Key, acted, engineCall.OpID),
 		fmt.Sprintf("begin:%+v|engine|system|%s", begun, engineCall.OpID),
 		"clear:data-1:pool_starved:replicated:2027-02-16T09:00:00Z:7m0s|engine|system|" + engineCall.OpID,
 		fmt.Sprintf("machines:2027-02-16T09:00:00Z:0:%v:%+v|engine|system|%s", advisordomain.MachinesKept,
@@ -385,6 +403,9 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	}
 	if looks, err := r.Looks(ctx, statelog.Freshness{}); err != nil || !reflect.DeepEqual(looks, advisorLooks) {
 		t.Errorf("the looks crossed as %+v (%v), want %+v", looks, err, advisorLooks)
+	}
+	if _, lines, err := r.Finding(ctx, advisorRow.ID, statelog.Freshness{}); err != nil || !reflect.DeepEqual(lines, advisorHistory) {
+		t.Errorf("a finding's history crossed as %+v (%v), want %+v", lines, err, advisorHistory)
 	}
 	if _, _, err := r.Finding(ctx, "missing", statelog.Freshness{}); !errors.Is(err, advisordomain.ErrNotFound) {
 		t.Errorf("a missing finding crossed as %v", err)

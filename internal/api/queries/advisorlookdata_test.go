@@ -31,7 +31,7 @@ func TestALookIsHandedWhatItReads(t *testing.T) {
 	docs, source := &lookPages{}, &lookTree{}
 	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface, AdvisorModel: assignedModel{}, EngineDocs: docs,
 		EngineSource: source}
-	look, ok := s.AdvisorDuty(nil, nil, nil).Look.(*modelpass.LookService)
+	look, ok := s.AdvisorDuty(nil, nil, nil, nil).Look.(*modelpass.LookService)
 	if !ok {
 		t.Fatal("an Advisor with a model has no look")
 	}
@@ -70,7 +70,7 @@ func TestALookMayNameTheServersItIsAbout(t *testing.T) {
 		"a node with no fleet store": {nil, []string{"data-1", "data-9"}},
 	} {
 		s := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface, AdvisorModel: assignedModel{}, Coord: tc.store}
-		got, err := s.AdvisorDuty(nil, nil, nil).Look.(*modelpass.LookService).Read(t.Context(), time.Now().UTC(), findings)
+		got, err := s.AdvisorDuty(nil, nil, nil, nil).Look.(*modelpass.LookService).Read(t.Context(), time.Now().UTC(), findings)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

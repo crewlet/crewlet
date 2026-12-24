@@ -2,12 +2,15 @@ package duty_test
 
 import (
 	"context"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -39,6 +42,10 @@ func (w *untold) Look(_ context.Context, c advisordomain.Call, _ string, _ advis
 	return w.answer(c)
 }
 
+func (w *untold) Act(_ context.Context, c advisordomain.Call, _ string, _ advisordomain.Act) (statelog.Result, error) {
+	return w.answer(c)
+}
+
 func (w *untold) Move(_ context.Context, c advisordomain.Call, _ string, _ advisordomain.Move, _ uint64) (statelog.Result, error) {
 	return w.answer(c)
 }
@@ -62,6 +69,7 @@ func TestAWriteNobodyCanTellOfIsNotTakenForDone(t *testing.T) {
 		"a week's report":  func(ctx context.Context) error { return log.WriteReport(ctx, advisor.Report{Week: "2030-W01"}) },
 		"a look's begin":   func(ctx context.Context) error { return log.BeginLook(ctx, "r", []string{"f"}) },
 		"a look's answer":  func(ctx context.Context) error { return log.KeepLook(ctx, start, advisor.Looked{ID: "f", Run: "r"}) },
+		"a look's act":     func(ctx context.Context) error { return log.KeepAct(ctx, advisor.Lookable{}, advisor.Act{N: 1}) },
 	} {
 		if err := write(t.Context()); err == nil {
 			t.Errorf("%s nobody can tell of was taken for written", name)
@@ -95,5 +103,84 @@ func TestAnAnswerIsOneOperationHoweverOftenItIsWritten(t *testing.T) {
 		if other == first {
 			t.Errorf("%s is the same operation, %s", name, other)
 		}
+	}
+}
+
+// lookWrites keeps what a look writes on its findings.
+type lookWrites struct {
+	duty.LogWrites
+	looks []advisordomain.Look
+	acts  []advisordomain.Act
+	keys  []string
+}
+
+func (w *lookWrites) Look(_ context.Context, _ advisordomain.Call, key string, l advisordomain.Look) (statelog.Result, error) {
+	w.looks, w.keys = append(w.looks, l), append(w.keys, key)
+	return statelog.Result{Outcome: statelog.OutcomeApplied}, nil
+}
+
+func (w *lookWrites) Act(_ context.Context, _ advisordomain.Call, key string, a advisordomain.Act) (statelog.Result, error) {
+	w.acts, w.keys = append(w.acts, a), append(w.keys, key)
+	return statelog.Result{Outcome: statelog.OutcomeApplied}, nil
+}
+
+// A LOOK THAT SAYS IT ENDED ITS FINDING IS WRITTEN AS A FIX TO CHECK, with when and how many
+// have said so in a row, and no other outcome is: the log would apply a finding nobody ended.
+// What the next look is told of it is what this one wrote. Mutations: write a fix with every
+// outcome, or with none; drop the count, and a finding that keeps coming back is said to be
+// ended for ever; drop the advice.
+func TestALookThatEndedItsFindingIsWrittenAsAFixToCheck(t *testing.T) {
+	t.Parallel()
+	w := &lookWrites{}
+	log := duty.LogOf(nil, w, func() time.Time { return start })
+	due := advisor.EffectDueOn(fleettime.New(nil, nil), advisor.Finding{Class: advisor.ClassEngineAlarm})
+	for _, outcome := range advisor.LookOutcomes() {
+		if err := log.KeepLook(t.Context(), start, advisor.Looked{ID: "f", Key: "k", Run: "r", Outcome: outcome,
+			Cause: "It had stopped.", Advice: "Give it more memory.", Fixes: 2, EffectDueAt: due}); err != nil {
+			t.Fatalf("%s: %v", outcome, err)
+		}
+	}
+	for i, outcome := range advisor.LookOutcomes() {
+		got, want := w.looks[i], advisordomain.Look{Episode: "f", Run: "r", Outcome: advisordomain.LookOutcome(outcome),
+			Cause: "It had stopped.", Advice: "Give it more memory.", For: advisor.LookStands}
+		if outcome == advisor.LookFixed {
+			want.FixDigest, want.EffectDueAt, want.Fixes = advisordomain.FixByLook, due, 2
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s is written as %+v, want %+v", outcome, got, want)
+		}
+	}
+	stored, err := duty.StoredOf([]advisordomain.FindingRow{{ID: "f", Body: []byte("{}"), LookedAt: start,
+		Look: &w.looks[0]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (advisor.PastLook{Outcome: advisor.LookFixed, Cause: "It had stopped.", Advice: "Give it more memory.",
+		Fixes: 2, At: start}); *stored[0].Look != want {
+		t.Errorf("the next look is told %+v, want %+v", *stored[0].Look, want)
+	}
+}
+
+// WHAT A LOOK DOES BY ITSELF IS WRITTEN ON ITS FINDING WHOLE, before it is sent and as it
+// ended. Mutation: leave any of it out of the record.
+func TestWhatALookDoesIsWrittenOnItsFinding(t *testing.T) {
+	t.Parallel()
+	w := &lookWrites{}
+	log := duty.LogOf(nil, w, func() time.Time { return start })
+	f := advisor.Lookable{Explainable: advisor.Explainable{ID: "f", Key: "k"}}
+	act := advisor.Act{Run: "r", N: 3, Did: "Tried the model again", Method: "POST", Path: "/llm/providers/m/retry"}
+	refused := act
+	refused.Status, refused.Code = 409, "not_sitting_out"
+	for _, a := range []advisor.Act{act, refused} {
+		if err := log.KeepAct(t.Context(), f, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent := advisordomain.Act{Episode: "f", Run: "r", N: 3, Did: "Tried the model again", Method: "POST",
+		Path: "/llm/providers/m/retry"}
+	ended := sent
+	ended.Status, ended.Code = 409, "not_sitting_out"
+	if want := []advisordomain.Act{sent, ended}; !slices.Equal(w.acts, want) || !slices.Equal(w.keys, []string{"k", "k"}) {
+		t.Errorf("written as %+v on %q, want %+v on the finding's key", w.acts, w.keys, want)
 	}
 }

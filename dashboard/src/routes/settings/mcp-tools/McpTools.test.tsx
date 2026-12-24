@@ -6,7 +6,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { LayerHost } from "@crewlethq/ui";
+import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { Router } from "~/app/router.tsx";
 import { TestClient } from "~/test/client.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
@@ -14,7 +14,7 @@ import { engineJson } from "~/test/engineAnswer.ts";
 import { readEntity } from "~/protocol/configWrite.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
-import type { ServerDetail } from "./api.ts";
+import { restartServer, retryServer, type ServerDetail } from "./api.ts";
 import type { McpData } from "./data.ts";
 import {
   ADMIN_STATUS,
@@ -50,6 +50,7 @@ vi.mock("./api.ts", async (actual) => {
   return {
     ...real,
     restartServer: vi.fn(pending),
+    retryServer: vi.fn(pending),
     setEnabled: vi.fn(pending),
     removeServer: vi.fn(pending),
     testServer: vi.fn(pending),
@@ -110,6 +111,7 @@ function writeControls(): string[] {
   for (const name of [
     /^Add server$/,
     /^Restart$/,
+    /^Try again$/,
     /^Actions for /,
     /^Edit/,
     /^Test now$/,
@@ -125,15 +127,17 @@ function writeControls(): string[] {
   return found;
 }
 
-function mountAt(address: { hash: string; server?: string }) {
+function mountAt(address: { hash: string; server?: string }, findings: unknown[] = []) {
   location.hash = address.hash;
   render(
-    <TestClient>
+    <TestClient answers={{ advisor_findings: { findings } }}>
       <ViewerProvider>
         <LayerHost>
-          <Router>
-            <McpTools {...(address.server ? { server: address.server } : {})} />
-          </Router>
+          <ToastProvider>
+            <Router>
+              <McpTools {...(address.server ? { server: address.server } : {})} />
+            </Router>
+          </ToastProvider>
         </LayerHost>
       </ViewerProvider>
     </TestClient>,
@@ -266,20 +270,57 @@ test("the list names the page, its views and, for a member, why it is read only"
   expect(screen.getByText("Read-only. Changes take Admin access.")).toBeDefined();
 });
 
-// THE ENGINE'S ALARMS, a row each with the fix the engine names: a restart is
-// carried out here, an edit opens the wizard where the prefix is.
-test("each alarm's row carries the fix the engine names for it", () => {
-  current = mcpData("admin");
+// THE ENGINE'S ALARMS, a row each with the fix the engine names: another try
+// is made here, at the press, since it ends nothing an agent has; an edit
+// opens the wizard where the prefix is.
+//
+// Mutation: open the restart instead, or read nothing again once it was asked
+// for, and this is red.
+test("each alarm's row carries the fix the engine names for it", async () => {
+  const reload = vi.fn();
+  current = mcpData("admin", reload);
   mountAt({ hash: "#/settings/mcp-tools" });
   expect(screen.getByText("Linear is not running on node-b")).toBeDefined();
   expect(screen.getByText("1 search tool is not offered")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Restart" }));
-  expect(location.hash).toContain("flow=restart");
-  expect(location.hash).toContain("server=linear");
+  vi.mocked(retryServer).mockResolvedValueOnce({
+    kind: "ok",
+    status: 202,
+    value: { server: "linear", seat: "", at: "2026-11-01T12:00:00Z", node: "node-a" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await afterMicrotasks();
+  expect(retryServer).toHaveBeenCalledWith("linear");
+  expect(restartServer).not.toHaveBeenCalled();
+  expect(location.hash).not.toContain("flow=");
+  expect(screen.getByText("Trying Linear again")).toBeDefined();
+  expect(reload).toHaveBeenCalled();
   const edit = screen.getByRole("link", { name: "Change its prefix" });
   expect(edit.getAttribute("href")).toBe(
     "#/settings/mcp-tools/servers/search?flow=edit&step=connection",
   );
+});
+
+// A SERVER'S ALARM LINKS WHAT THE ADVISOR MAKES OF IT, and says so where a cause was found. An
+// alarm it found nothing of and another server's finding have no link.
+//
+// Mutations, each red: link by the alarm's kind alone; by the server alone.
+test("a server's alarm links the Advisor's finding of it", async () => {
+  const finding = (id: string, alarm: string, name: string) => ({
+    id,
+    alarm,
+    subject: { kind: "tool_server", id: name },
+    look: { outcome: "by_hand", cause: "The key was revoked." },
+  });
+  const findings = [
+    finding("f1", "mcp_server_failing", "linear"),
+    finding("f2", "mcp_server_partial", "search"),
+    finding("f3", "mcp_server_partial", "linear"),
+  ];
+  current = mcpData("admin");
+  mountAt({ hash: "#/settings/mcp-tools" }, findings);
+  const link = await screen.findByRole("link", { name: "See what causes it" });
+  expect(link.getAttribute("href")).toBe("#/advisor/findings/f3");
+  expect(link.closest("li")?.textContent).toContain("Linear is not running on node-b");
 });
 
 // A SIGN-IN ALARM'S FIX IS THE SIGN-IN, opened in place rather than a link to

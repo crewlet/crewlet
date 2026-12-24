@@ -85,12 +85,17 @@ func ApplyDigest(id string, revision int, option string) string {
 
 // EffectHorizon is how long after a fix is applied a run may still find its
 // condition before the fix is judged not to have cleared it: the setup's next
-// run, which a change to it starts at once, given an hour; a pattern over the
-// week, whose old records age out of its window over that week; and the
-// model's, which reads the same week.
+// run, which a change to it starts at once, given an hour; an alarm's, which is
+// let go once it has stayed clear for half an hour, the same; an error's, which
+// is read from the lines of the last hour, that hour and one to go quiet in; a
+// pattern over the week, whose old records age out of its window over that week;
+// and the model's, which reads the same week.
 func EffectHorizon(f Finding) time.Duration {
-	if GroupOf(f) == GroupSetup {
+	switch {
+	case GroupOf(f) == GroupSetup || f.Class == ClassEngineAlarm:
 		return time.Hour
+	case f.Class == ClassEngineError:
+		return 2 * time.Hour
 	}
 	return Window
 }

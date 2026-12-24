@@ -92,6 +92,9 @@ func (*memAdvisor) Explain(context.Context, advisordomain.Call, string, advisord
 func (*memAdvisor) Look(context.Context, advisordomain.Call, string, advisordomain.Look) (statelog.Result, error) {
 	return statelog.Result{}, nil
 }
+func (*memAdvisor) Act(context.Context, advisordomain.Call, string, advisordomain.Act) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
 func (*memAdvisor) BeginRun(context.Context, advisordomain.Call, advisordomain.RunBegun) (statelog.Result, error) {
 	return statelog.Result{}, nil
 }

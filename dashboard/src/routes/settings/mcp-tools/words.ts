@@ -244,7 +244,7 @@ export const FAILURE: Record<McpFailureClass, FailureWords> = {
     title: "Missing permission",
     short: "Missing permission",
     remedy:
-      "The credential signs in but lacks the scope or permission the server asks for. Grant it at the vendor, then restart the server.",
+      "The credential signs in but lacks the scope or permission the server asks for. Grant it at the vendor, then try the server again.",
   },
   no_endpoint: {
     title: "No MCP endpoint at this address",
@@ -419,7 +419,7 @@ export const AUTO_ACCEPT = {
 
 /** Each fix's button, where the page itself carries it out. */
 export const FIX: Record<McpFixKind, string> = {
-  restart: "Restart",
+  retry: "Try again",
   integration: "See its sign-in",
   edit: "Change its prefix",
   sign_in: "Sign in",

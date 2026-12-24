@@ -76,6 +76,9 @@ type resource struct {
 	// ([acted]); Noun is then what it acts on, where the path says that
 	// wrong.
 	Action string
+	// Done is what a request here did, once it was sent, with %s for what its path names
+	// ("Tested %s"): set on each route Crewlet may send a request on by itself ([Alone]).
+	Done string
 	// Summary and Note, where set, are said of every change on the route.
 	Summary, Note string
 	// Singleton is a resource there is one of, titled by its noun alone:
@@ -171,8 +174,15 @@ var resources = []resource{
 	// say what they do or to what ([acted]).
 	{Path: "/config/revisions/{id}/revert", Action: "revert the configuration to"},
 	{Path: "/fleet/broker/remove-peer/{peer}", Action: "remove"},
-	{Path: "/mcp-servers/{name}/retry", Action: "restart", Noun: "MCP server"},
-	{Path: "/mcp-servers/{name}/check", Action: "test", Noun: "MCP server"},
+	{Path: "/llm/providers/{key}/check", Action: "test", Noun: "model", Done: "Tested %s"},
+	{Path: "/llm/providers/{key}/host-login/check", Action: "check the sign-in of", Noun: "model",
+		Done: "Checked the sign-in of %s"},
+	{Path: "/llm/providers/{key}/retry", Action: "retry", Noun: "model", Done: "Tried %s again"},
+	{Path: "/llm/providers/{key}/clear", Action: "clear the limit of", Noun: "model"},
+	{Path: "/mcp-servers/{name}/retry", Action: "try again what is down of", Noun: "MCP server",
+		Done: "Tried again what is down of %s"},
+	{Path: "/mcp-servers/{name}/restart", Action: "restart", Noun: "MCP server"},
+	{Path: "/mcp-servers/{name}/check", Action: "test", Noun: "MCP server", Done: "Tested %s"},
 	{Path: "/mcp-servers/{name}/changes", Action: "review the changed tools of", Noun: "MCP server"},
 	{Path: "/mcp-checks", Action: "test", Noun: "an MCP server before it is saved", Singleton: true},
 	{Path: "/mcp-probe", Action: "check", Noun: "an MCP server's address", Singleton: true},

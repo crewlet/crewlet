@@ -33,6 +33,11 @@ const (
 	MaxLookReads     = 16
 	MaxLookReadBytes = 256
 
+	// MaxActs bounds the requests one look sends by itself, MaxActBytes what each says
+	// it does and its path: a route with every name in it at its own bound.
+	MaxActs     = 20
+	MaxActBytes = 1 << 10
+
 	// MaxLookFindings bounds the findings one look is begun for, and MaxLooks how
 	// many looks one read answers: over a week of them at the most the duty
 	// begins in a day.

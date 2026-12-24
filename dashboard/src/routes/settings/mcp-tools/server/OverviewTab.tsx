@@ -27,6 +27,7 @@ import {
 } from "@crewlethq/ui";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import type { McpApproval, McpMemberServerStatus } from "~/contract/mcp.ts";
+import { calledAuthor } from "~/lib/attribution.ts";
 import { listed, plural } from "~/lib/format.ts";
 import type { ServerDetail } from "../api.ts";
 import type { McpData } from "../data.ts";
@@ -297,8 +298,10 @@ export function OverviewTab({
                           admin.last_check ? (
                             <span>
                               {admin.last_check.ok ? "Passed" : "Failed"}
-                              {admin.last_check.by ? ` by ${admin.last_check.by}` : ""},{" "}
-                              <RelativeTime value={admin.last_check.at} />
+                              {admin.last_check.by
+                                ? ` by ${calledAuthor(admin.last_check.by)}`
+                                : ""}
+                              , <RelativeTime value={admin.last_check.at} />
                             </span>
                           ) : (
                             "Not tested yet"

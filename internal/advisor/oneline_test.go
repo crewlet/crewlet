@@ -107,7 +107,7 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 		Runs: []EndedRun{oom, oom}, Fires: fires,
 		Skips:    []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm"}, {Seat: "pm", Name: "standup", Target: "pm"}},
 		Unlinked: []OutsideUnlinked{{"github"}, {"github"}, {"github"}},
-		Alarms: FleetAlarms{Settled: []FleetAlarm{{Kind: "volume_low", Title: "Disk space is low",
+		Alarms: FleetAlarms{Settled: []FleetAlarm{{AlarmID: AlarmID{Kind: "volume_low"}, Title: "Disk space is low",
 			Person: "A server's disk is nearly full.", Nodes: []string{"data-0"}}}},
 		Work: worklet.WorkPatterns{
 			Decisions: []worklet.DecisionTally{{Person: "owner", Asker: "app", Decided: minDecided, Recommended: minDecided}},

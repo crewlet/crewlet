@@ -1,8 +1,10 @@
 package duty_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +52,10 @@ type fakeLog struct {
 	keepErr func(advisor.Looked) error
 	given   []time.Time
 	clock   interface{ Now() time.Time }
+	// acts is each record of what a look did by itself, as its finding, its number and how it
+	// ended, actRuns the look each names, and actErr why the log refuses one.
+	acts, actRuns []string
+	actErr        func(advisor.Lookable, advisor.Act) error
 }
 
 func (l *fakeLog) Live(context.Context) ([]advisor.Stored, error) {
@@ -191,6 +197,27 @@ func (l *fakeLog) KeepLook(_ context.Context, given time.Time, k advisor.Looked)
 	if i := slices.IndexFunc(l.live, func(s advisor.Stored) bool { return s.ID == k.ID }); i >= 0 {
 		l.live[i].Look = &advisor.PastLook{Severity: k.Severity, Outcome: k.Outcome, Cause: k.Cause, At: l.lookClock()}
 	}
+	return nil
+}
+
+// KeepAct keeps a as said of its finding, "f 1 before", or "f 1 200" once it was answered.
+func (l *fakeLog) KeepAct(ctx context.Context, f advisor.Lookable, a advisor.Act) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.actErr != nil {
+		if err := l.actErr(f, a); err != nil {
+			return err
+		}
+	}
+	how := "before"
+	if a.Answered() {
+		how = cmp.Or(a.Code, strconv.Itoa(a.Status))
+	}
+	l.acts = append(l.acts, fmt.Sprintf("%s %d %s", f.ID, a.N, how))
+	l.actRuns = append(l.actRuns, a.Run)
 	return nil
 }
 

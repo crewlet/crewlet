@@ -94,8 +94,8 @@ func TestARestartEndsWhatBeganBeforeTheAskOnEveryNodesOwnClock(t *testing.T) {
 			company := twoSeatCompany(t, nil)
 			sharedBefore := sharedTracker(t, fleet)
 			ceoNode, seatBefore := seatTracker(t, fleet, company, "ceo", "CEO")
-			r := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", At: time.Now().Add(asker),
-				By: "jane.doe", ByKind: iam.ActorHuman})
+			r := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Mode: coord.MCPRestartAll,
+				At: time.Now().Add(asker), By: "jane.doe", ByKind: iam.ActorHuman})
 			sharedAfter := sharedTracker(t, fleet)
 			ctoNode, seatAfter := seatTracker(t, fleet, company, "cto", "CTO")
 			was := map[string]mcp.Health{"shared before": trackerOf(sharedBefore),
@@ -129,8 +129,8 @@ func TestARestartAskIsAppliedOnce(t *testing.T) {
 	t.Parallel()
 	fleet := unreadClock{coordmem.NewFleet()}
 	e := sharedTracker(t, fleet)
-	first := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", At: time.Now(), By: "jane.doe",
-		ByKind: iam.ActorHuman})
+	first := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Mode: coord.MCPRestartAll, At: time.Now(),
+		By: "jane.doe", ByKind: iam.ActorHuman})
 	was := trackerOf(e)
 	e.applyMCPRestart(t.Context(), first)
 	if sameSession(was, trackerOf(e)) {
@@ -145,8 +145,8 @@ func TestARestartAskIsAppliedOnce(t *testing.T) {
 	if !sameSession(back, trackerOf(e)) {
 		t.Errorf("the same ask heard again restarted the tracker: %+v, want %+v kept", trackerOf(e), back)
 	}
-	second := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", At: first.At.Add(-time.Hour),
-		By: "omar.ali", ByKind: iam.ActorHuman})
+	second := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Mode: coord.MCPRestartAll,
+		At: first.At.Add(-time.Hour), By: "omar.ali", ByKind: iam.ActorHuman})
 	e.applyMCPRestart(t.Context(), second)
 	if sameSession(back, trackerOf(e)) {
 		t.Errorf("a new ask whose asker's clock reads earlier kept %+v, want it restarted", trackerOf(e))
@@ -163,8 +163,8 @@ func TestARestartAskIsAppliedOnce(t *testing.T) {
 func TestARestartHeardOnAnUnreadClockRestartsAtTheHearing(t *testing.T) {
 	t.Parallel()
 	fleet := unreadClock{coordmem.NewFleet()}
-	r := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", At: time.Now(), By: "jane.doe",
-		ByKind: iam.ActorHuman})
+	r := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Mode: coord.MCPRestartAll, At: time.Now(),
+		By: "jane.doe", ByKind: iam.ActorHuman})
 	e := sharedTracker(t, fleet)
 	was := trackerOf(e)
 	e.applyMCPRestart(t.Context(), r)

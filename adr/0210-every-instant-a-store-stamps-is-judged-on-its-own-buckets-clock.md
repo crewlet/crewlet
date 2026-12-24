@@ -91,7 +91,7 @@
   - `internal/objstore/natsobj.TestTheBucketsClockIsItsStreamsTime`
   - `internal/objstore/memobj.TestContract`, `internal/objstore/natsobj.TestContract` and `internal/objstore/s3obj.TestContract`, each running objstoretest's `the_clock_reads_no_earlier_than_what_it_dated`
   - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
-  - `internal/engine.TestARestartTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
+  - `internal/engine.TestARequestTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
   - `internal/coord.TestALogWindowPassesOnlyPastItsEdgesMicrosecond`
   - `internal/statelog.TestATombstoneIsAgedOnItsLogsClock`
   - `internal/statelog.TestAnUnreadLogClockUncountsNobody`

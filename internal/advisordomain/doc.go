@@ -39,7 +39,8 @@
 // moved: the revision bumps and the history says what moved), `refresh` (facts
 // moved under the same verdict and fix: no bump and no history line), `move`
 // (a state transition), `explain` (the model's words, bound to one verdict
-// digest), `look` (what the model found when it looked into the episode, [Look])
+// digest), `look` (what the model found when it looked into the episode, [Look]),
+// `act` (a request the Advisor sends by itself for it, before and after, [Act])
 // and `release` (a person lifts the key's hold). On a run: `request` (a person's),
 // `begin` (the engine's, for a look) and `record`, which also moves each class it
 // ran to done. `write` on a report, `raise` and `clear` on an alarm series,
@@ -69,10 +70,12 @@
 //     instant floored to the microsecond, so the writer and the expiry lift
 //     it only strictly past the stored microsecond. Only the writer reads a
 //     clock.
-//   - `revise`, `refresh` and `explain` on a non-closed episode, `look` on any
-//     kept one: a fault often passes while the model reads. A look carries how
-//     long it stands as a span, as a hold does, and an episode of the key opened
-//     within it opens with that look.
+//   - `revise`, `refresh` and `explain` on a non-closed episode, `look` and `act`
+//     on any kept one: a fault often passes while the model reads. A look carries
+//     how long it stands as a span, as a hold does, and an episode of the key opened
+//     within it opens with that look. One that says it ended the episode moves an
+//     open one to applied, as a `move` does and in the same record, so no reader
+//     sees the one without the other.
 //   - `move`: open to applied; applied to open (`ineffective`, which adds the
 //     fix's digest to the key's ineffective list); open or applied to closed
 //     (`resolved`, `retired`, `expired` or `dismissed`, each with its own

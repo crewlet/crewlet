@@ -60,6 +60,8 @@ func TestEverySettingIsReadFromTheKeyItNames(t *testing.T) {
 	t.Parallel()
 	rows := settingsOf(t, `name: Acme
 timezone: Europe/Berlin
+advisor:
+  acts_alone: false
 providers:
   embeddings:
     type: openai
@@ -75,6 +77,7 @@ code:
 `)
 	want := map[string]any{
 		"timezone":                   "Europe/Berlin",
+		"advisor.acts_alone":         false,
 		"code.identity_domain":       "commits.example.com",
 		"knowledge.root_space":       "ORG",
 		"knowledge.skills_container": "SKL",
@@ -121,6 +124,7 @@ func TestADocumentThatSaysNothingIsHeldToTheSettingsDefaults(t *testing.T) {
 	rows := settingsOf(t, hosted)
 	want := map[string]any{
 		"timezone":                   "UTC",
+		"advisor.acts_alone":         true,
 		"code.identity_domain":       config.DefaultCodeIdentityDomain,
 		"knowledge.root_space":       config.DefaultRootSpace,
 		"knowledge.skills_container": config.DefaultSkillsContainer,
@@ -218,6 +222,10 @@ func TestEverySettingsRefusalIsSaidInAPersonsWords(t *testing.T) {
 	}
 	rows := settingsOf(t, hosted)
 	for key := range rows {
+		// NO RULE OF THE DOCUMENT REFUSES EITHER STATE of this switch.
+		if key == "advisor.acts_alone" {
+			continue
+		}
 		if _, ok := refused[key]; !ok {
 			t.Errorf("%s is answered and this case refuses no value of it: add one", key)
 		}

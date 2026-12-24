@@ -71,6 +71,7 @@ const FINDING = {
   actions: { primary: null, secondary: [] },
   close_reason: null,
   effect_due_at: null,
+  alone: false,
 } as unknown as AdvisorKeptFinding;
 
 const MOVES = [

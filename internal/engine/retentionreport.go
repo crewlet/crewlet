@@ -182,7 +182,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// a halted one, raised or held off, and one that ends below this node's rows,
 		// from its first reading. The worst of the rest, because the reading describes
 		// one NODE: averaging would hide the one log that is behind.
-		_, judged := running.runner.Judged()
+		refuses, judged := running.runner.Judged()
 		if halt, halted := running.runner.Halted(now); halted {
 			d.Stopped = &halt
 		} else if rewind, rewound := running.runner.Rewound(now); rewound {
@@ -196,7 +196,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
 		// than taken, because its age is an interval between observations —
 		// one taken per poll would make it whatever the poll rate is.
-		d.FloorUnknownFor, d.FloorUnknownCause = r.floors.of(name)
+		d.FloorUnknownFor, d.FloorUnknownCause = r.floors.unread(name, refuses == statelog.RefuseWrongStream)
 		d.FeedDeadLetters = feedLetters[name]
 		// AT THE CEILING THE STREAM READ ABOVE FOUND IT HOLDING: a log whose
 		// census counts readers of its own and whose stream this pass could

@@ -24,15 +24,18 @@ import (
 
 // AdvisorDuty is the Advisor's duty over this node's sources, writing to log,
 // holding claim (nil on a node with no fleet); its deep run and its looks
-// ask the engine's questions through ask (ADR-0166).
-func (s Sources) AdvisorDuty(log duty.Log, claim func(context.Context) (bool, error), ask AskQuestion) *duty.Duty {
+// ask the engine's questions through ask (ADR-0166), and its looks do by
+// themselves what acts holds, nil on a node that can do nothing so (ADR-3361).
+func (s Sources) AdvisorDuty(log duty.Log, claim func(context.Context) (bool, error), ask AskQuestion,
+	acts modelpass.Acts) *duty.Duty {
+
 	d := &duty.Duty{Log: log, Read: advisorObserver{s: s, ask: ask}, Claim: claim, NewID: uuid.NewString,
 		Now: s.reading, Zone: s.zone, Fleet: s.FleetTime}
 	if s.AdvisorModel != nil {
 		d.Model = &modelpass.Service{Models: s.AdvisorModel, Read: s.advisorModelData}
 		d.Deep = &modelpass.DeepService{Models: s.AdvisorModel, Read: s.advisorDeepData(ask),
 			Bounds: advisorDeepBounds}
-		d.Look = &modelpass.LookService{Models: s.AdvisorModel, Read: s.advisorLookData(ask),
+		d.Look = &modelpass.LookService{Models: s.AdvisorModel, Read: s.advisorLookData(ask, acts),
 			Bounds: advisorLookBounds}
 	}
 	return d
@@ -168,7 +171,7 @@ func (o advisorObserver) engineSignature(ctx context.Context) (engineSignature, 
 		return engineSignature{}, err
 	}
 	fleet := o.s.alarmsOf(leases)
-	logged, alarms := engineErrorsOf(leases, fleet, records), standing(fleet)
+	logged, alarms := engineErrorsOf(leases, fleet, records), standing(fleet, o.s.entryRuns())
 	for _, e := range logged.Errors {
 		if e.Recurring && len(e.ExplainedBy) == 0 {
 			sig.Errors = append(sig.Errors, e.Name)
@@ -176,9 +179,11 @@ func (o advisorObserver) engineSignature(ctx context.Context) (engineSignature, 
 	}
 	slices.Sort(sig.Errors)
 	for _, a := range alarms.Settled {
-		sig.Alarms = append(sig.Alarms, a.Kind)
+		sig.Alarms = append(sig.Alarms, a.Key())
 	}
-	sig.Alarms = append(sig.Alarms, alarms.Lapsed...)
+	for _, a := range alarms.Lapsed {
+		sig.Alarms = append(sig.Alarms, a.Key())
+	}
 	slices.Sort(sig.Alarms)
 	sig.Silent = slices.Compact(slices.Sorted(slices.Values(append(logged.Silent, alarms.Silent...))))
 	return sig, nil

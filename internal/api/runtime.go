@@ -298,8 +298,8 @@ type NodeRuntime interface {
 	// each instance's health.
 	MCPInstances() queries.MCPInstanceReader
 
-	// MCPRestarter asks the fleet to restart an MCP server
-	// (`POST /mcp-servers/{name}/retry`), which only the engine can tell
+	// MCPRestarter asks the fleet to start an MCP server again
+	// (`POST /mcp-servers/{name}/retry` and `/restart`), which only the engine can tell
 	// every node.
 	MCPRestarter() mcpapi.Restarter
 
@@ -314,6 +314,9 @@ type NodeRuntime interface {
 	// AlarmMarks is that evaluation as this node's heartbeat gives it to its
 	// peers, false before one has run.
 	AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
+	// AlarmEntries is that evaluation by model entry and MCP server, false
+	// before one has run.
+	AlarmEntries() ([]statelog.EntryRun, bool)
 
 	// MCPChecker tests an MCP server where it runs and checks an address
 	// before one is added (`POST /mcp-servers/{name}/check`,

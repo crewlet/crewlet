@@ -145,12 +145,13 @@ const (
 	EventExplained   Event = "explained"
 	EventReleased    Event = "released"
 	EventLooked      Event = "looked"
+	EventActed       Event = "acted"
 )
 
 // Events are every history line, in the order an episode meets them.
 var Events = []Event{
 	EventOpened, EventRevised, EventApplied, EventIneffective, EventSnoozed, EventUnsnoozed,
-	EventUseful, EventClosed, EventExplained, EventReleased, EventLooked,
+	EventUseful, EventClosed, EventExplained, EventReleased, EventLooked, EventActed,
 }
 
 // MoveEvents are the events a [Move] carries.
@@ -239,8 +240,11 @@ func (s ProgressStep) Valid() bool { return slices.Contains(ProgressSteps, s) }
 // LookOutcome is what the Advisor's model found when it looked into a finding.
 type LookOutcome string
 
-// The five outcomes.
+// The six outcomes.
 const (
+	// LookFixed is something the Advisor did by itself during the look ([Act]), which
+	// it says ended the finding.
+	LookFixed LookOutcome = "fixed"
 	// LookSetting is a setting that clears it, of the company's or of a node's own
 	// file.
 	LookSetting LookOutcome = "setting"
@@ -255,8 +259,8 @@ const (
 	LookUnclear LookOutcome = "unclear"
 )
 
-// LookOutcomes are the five.
-var LookOutcomes = []LookOutcome{LookSetting, LookByHand, LookPassed, LookBug, LookUnclear}
+// LookOutcomes are the six.
+var LookOutcomes = []LookOutcome{LookFixed, LookSetting, LookByHand, LookPassed, LookBug, LookUnclear}
 
 // Valid reports whether an outcome is one this build knows.
 func (o LookOutcome) Valid() bool { return slices.Contains(LookOutcomes, o) }
