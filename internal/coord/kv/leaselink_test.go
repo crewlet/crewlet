@@ -49,15 +49,16 @@ type overSharedLink struct {
 // account) and its lease connection ([js.LeaseAccount]), and the member's own.
 func newLeafOverSharedLink(t *testing.T) overSharedLink {
 	t.Helper()
+	link := linktest.SharedEachWay(t, "", sharedLinkRate)
 	// A MEMBER THAT SERVES LEAVES PERSISTS, or it is refused.
 	member, err := js.StartServer(t.Context(), js.Config{ServerName: "member",
-		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, StoreDir: brokertest.TempDir(t),
+		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, LeafAdvertise: link.Addr(), StoreDir: brokertest.TempDir(t),
 		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: leafFleetAuth()})
 	if err != nil {
 		t.Fatalf("start a member serving leaves: %v", err)
 	}
 	t.Cleanup(member.Shutdown)
-	link := linktest.SharedEachWay(t, fmt.Sprintf("127.0.0.1:%d", member.LeafPort()), sharedLinkRate)
+	link.To(fmt.Sprintf("127.0.0.1:%d", member.LeafPort()))
 	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: "leaf",
 		LeafURLs: []string{"nats-leaf://" + link.Addr()}, FleetAuth: leafFleetAuth()})
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 	"github.com/crewlet/crewlet/internal/queue/queuetest"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -58,10 +59,11 @@ func openLeafForTest(t *testing.T, cfg Config, opts ...queue.Option) *Queue {
 	return openLeafAcross(t, cfg, nil, opts...)
 }
 
-// openLeafAcross is openLeafForTest whose leaf reaches its member's leaf
-// listener at the address cross puts between them (a link of linktest's), or
-// directly when cross is nil.
-func openLeafAcross(t *testing.T, cfg Config, cross func(member string) string, opts ...queue.Option) *Queue {
+// openLeafAcross is openLeafForTest whose leaf reaches its member across link,
+// opened with no target, or directly when link is nil. THE MEMBER ADVERTISES THE
+// LINK ([linktest.Link.To]): advertising its own listener, it handed the leaf a
+// URL that a redial took past the link.
+func openLeafAcross(t *testing.T, cfg Config, link *linktest.Link, opts ...queue.Option) *Queue {
 	t.Helper()
 	cfg = testTimings(cfg)
 	// ONE KEYRING FOR BOTH: the link is admitted only on a key the member
@@ -79,13 +81,17 @@ func openLeafAcross(t *testing.T, cfg Config, cross func(member string) string, 
 	if memberCfg.StoreDir == "" {
 		memberCfg.StoreDir, memberCfg.StoreMaxBytes = brokertest.TempDir(t), brokertest.StoreMaxBytes
 	}
+	if link != nil {
+		memberCfg.LeafAdvertise = link.Addr()
+	}
 	member := startTestServer(t, memberCfg)
 
 	leafCfg := cfg
 	leafCfg.ServerName = "leaf"
 	listener := fmt.Sprintf("127.0.0.1:%d", member.LeafPort())
-	if cross != nil {
-		listener = cross(listener)
+	if link != nil {
+		link.To(listener)
+		listener = link.Addr()
 	}
 	leafCfg.LeafURLs = []string{"nats-leaf://" + listener}
 	// THE LEAF IS THE BROKER THIS CLIENT IS A CLIENT OF, so it is the one the
