@@ -153,8 +153,8 @@ func TestAnUnfinishedCallIsToldItMayHaveTakenEffect(t *testing.T) {
 	t.Parallel()
 	const (
 		lateHeading = "## Calls the run that made them stopped waiting for, or whose outcome is unknown"
-		excepted    = "one marked `→ error` did not take effect, unless it says its outcome is unknown: that one" +
-			" may have, so check whether it did before making it again."
+		excepted    = "one marked `→ error` did not take effect, unless it says its outcome is unknown: check that" +
+			" one's effect before making it again."
 	)
 	unfinished := runner.BridgedCall{Call: ledger.Call{Name: "set_status", Result: runner.UnfinishedNote,
 		Failed: true, Digest: turnctx.ArgsDigest(published), Unfinished: true}, Seq: 3}
@@ -211,7 +211,7 @@ func TestAnUnfinishedCallIsToldItMayHaveTakenEffect(t *testing.T) {
 // the round's record, and its reviewer and the next round's fresh brief do.
 func TestEveryReaderOfARoundIsToldACallWhoseOutcomeIsUnknownMayHaveTakenEffect(t *testing.T) {
 	t.Parallel()
-	const excepted = "did not take effect, unless it says its outcome is unknown: that one may have"
+	const excepted = "did not take effect, unless it says its outcome is unknown"
 	// ITS ARGUMENTS SAID TO BE KEPT ON NO RECORD, never drawn `set_status()`,
 	// the tool called with none (ledger.Call.Unfinished).
 	line := "- set_status(arguments kept on no record) → error: " + runner.UnfinishedNote

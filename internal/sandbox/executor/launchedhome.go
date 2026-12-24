@@ -44,12 +44,21 @@ func recordLaunched(ctx context.Context, box sandbox.Sandbox, paths Paths, body 
 // launch writes after the last look is not seen: no harness says when it has read it.
 func launchedStands(live, held string, paths Paths) string {
 	q := shellword.Quote
-	return strings.NewReplacer("LIVE", q(live), "RECORD", q(paths.LaunchedSettings()), "NONE", q(paths.LaunchedSettings()+heldNone),
-		"TARGET", q(held+heldTarget), "SHARED", heldShared, "LOCK", heldLock("$l was not looked at, so the run was not started"),
-	).Replace(`ownhome() { ( l=LIVE; if [ -f TARGET ] && [ ! -L TARGET ]; then k=$(cat TARGET)SHARED; LOCK; fi; ` +
+	return strings.NewReplacer("RECORD", q(paths.LaunchedSettings()), "NONE", q(paths.LaunchedSettings()+heldNone),
+		"HELD", underHold(live, held, "$l was not looked at, so the run was not started"),
+	).Replace(`ownhome() { ( HELD; ` +
 		`if [ -e NONE ]; then [ ! -e "$l" ] || rm -f "$l"; ` +
 		`else oha=$(od -An -v -tx1 RECORD) && { ohb=$(od -An -v -tx1 "$l" 2> /dev/null) && [ "$ohb" = "$oha" ] || ( umask 077; cat RECORD > "$l" ); }; fi || ` +
 		`{ echo "crewlet: $l is no longer as this run's launch wrote it, and could not be written again, so the run was not started: launch it again" >&2; exit 1; }; ` +
 		`[ -z "${1-}" ] || { "$1" && rm -f NONE && if [ -e "$l" ]; then ( umask 077; cat "$l" > RECORD ); else : > NONE; fi; } ) || exit 1; }
 `)
+}
+
+// underHold is the shell taking the shared hold's lock over the home's file live, held
+// at held, where one stands ([heldLock]), with l naming live; failed is what it says
+// where the lock is not had.
+func underHold(live, held, failed string) string {
+	q := shellword.Quote
+	return strings.NewReplacer("LIVE", q(live), "TARGET", q(held+heldTarget), "SHARED", heldShared, "LOCK", heldLock(failed)).Replace(
+		`l=LIVE; if [ -f TARGET ] && [ ! -L TARGET ]; then k=$(cat TARGET)SHARED; LOCK; fi`)
 }

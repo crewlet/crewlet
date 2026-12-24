@@ -297,8 +297,9 @@ While booting it answers as every starting node does
 provisioned what it uses (a satellite holds no store, so that is all its
 recovery). Each step is bounded: a minute for the link, five minutes for each
 bring-up (the event streams, the coordination buckets, the object store's
-bucket); past any of them it exits. Then `200` with `"phase": "preparing"`
-while its company's tools come up.
+bucket); past any of them the start fails, to be [tried
+again](../reference/cli.md#when-the-engine-fails). Then `200` with
+`"phase": "preparing"` while its company's tools come up.
 
 `/ready` answers whether the node is **doing its work**, since a satellite
 takes no traffic to steer. It is `503` until all of these hold, naming the

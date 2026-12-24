@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -452,13 +451,16 @@ func TestALookNearItsBoundIsToldToAnswer(t *testing.T) {
 	}
 }
 
-// A LOOK IS TOLD THE BOUNDS IT IS HELD TO. Mutation: change one of them on one side.
+// A LOOK IS TOLD THE BOUNDS ITS ANSWER IS HELD TO, by the answer's own schema, and what each
+// outcome means. Mutation: leave a bound out of the schema, or an outcome out of the prompt.
 func TestALookIsToldTheBoundsItIsHeldTo(t *testing.T) {
 	t.Parallel()
-	for _, want := range []string{"at most " + strconv.Itoa(advisor.MaxCauseBytes) + " characters",
-		"at most " + strconv.Itoa(advisor.MaxAdviceBytes) + "."} {
-		if !strings.Contains(lookSystem, want) {
-			t.Errorf("a look is not told %q", want)
+	tools := newLookSurface(LookData{Findings: toLookInto(), Reads: seatReads{}}, newPace(Deps{}, DefaultDeepBounds),
+		duty.Keep{}).ToolDefs()
+	answer := tools[slices.IndexFunc(tools, func(d llm.ToolDef) bool { return d.Name == AnswerTool })]
+	for field, held := range map[string]int{"cause": advisor.MaxCauseBytes, "advice": advisor.MaxAdviceBytes} {
+		if said := answer.Parameters["properties"].(map[string]any)[field].(map[string]any)["maxLength"]; said != held {
+			t.Errorf("a look is told its %s may take %v characters, and it is held to %d", field, said, held)
 		}
 	}
 	for _, o := range advisor.LookOutcomes() {

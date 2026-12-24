@@ -51,7 +51,9 @@ type BootHealth struct {
 	Status  string `json:"status"`
 	Node    string `json:"node"`
 	Version string `json:"version"`
-	Phase   string `json:"phase"`
+	// Phase is a starting node's, and Failed one's whose engine can't run.
+	Phase  string        `json:"phase,omitempty"`
+	Failed *EngineFailed `json:"failed,omitempty"`
 }
 
 // Boot answers a node's listeners while the node starts: /ready answers 503
@@ -69,6 +71,8 @@ type Boot struct {
 	node      string
 	recovered atomic.Bool
 	stopping  atomic.Bool
+	// failed is the engine this stands in for, nil on a node whose engine starts.
+	failed    *failedEngine
 	api       http.Handler
 	public    http.Handler
 	artifacts http.Handler
@@ -158,11 +162,14 @@ func (b *Boot) Public() http.Handler { return b.public }
 // starts, or nil on a node that binds no listener for it ([ArtifactsListener]).
 func (b *Boot) Artifacts() http.Handler { return b.artifacts }
 
-// retryAfter is the Retry-After a refusal carries now: a starting node's, or a
-// drain's once a stop has begun.
+// retryAfter is the Retry-After a refusal carries now: a drain's once a stop has begun,
+// what is left until the next engine starts, or a starting node's.
 func (b *Boot) retryAfter() time.Duration {
-	if b.stopping.Load() {
+	switch {
+	case b.stopping.Load():
 		return DrainRetryAfter
+	case b.failed != nil:
+		return b.failed.retryAfter()
 	}
 	return BootRetryAfter
 }
@@ -176,13 +183,17 @@ func (b *Boot) Recovered() { b.recovered.Store(true) }
 func (b *Boot) Stopping() { b.stopping.Store(true) }
 
 // Health is what /health answers now, and the status it answers it with: 503
-// while the node recovers, 200 once it has.
+// while the node recovers, 200 once it has, and 503 where no engine runs.
 func (b *Boot) Health() (BootHealth, int) {
-	body := BootHealth{Status: StatusStarting, Node: b.node, Version: version.String(),
-		Phase: PhaseRecovering}
+	body := BootHealth{Status: StatusStarting, Node: b.node, Version: version.String()}
 	status := http.StatusServiceUnavailable
-	if b.recovered.Load() {
+	switch {
+	case b.failed != nil:
+		body.Status, body.Version, body.Failed = StatusEngineFailed, b.failed.version, &b.failed.EngineFailed
+	case b.recovered.Load():
 		body.Phase, status = PhasePreparing, http.StatusOK
+	default:
+		body.Phase = PhaseRecovering
 	}
 	// SHUTTING DOWN OUTRANKS STARTING, as it outranks every status: a node
 	// that was told to stop is stopping, whatever else is true of it.
@@ -205,8 +216,11 @@ func (b *Boot) serveHealth(w http.ResponseWriter, _ *http.Request) {
 // reconciler's words, since no reconciler exists to have concluded one.
 func (b *Boot) serveReady(w http.ResponseWriter, _ *http.Request) {
 	body := Readiness{Node: b.node, Reason: ReasonStarting}
-	if b.stopping.Load() {
+	switch {
+	case b.stopping.Load():
 		body.Draining, body.Reason = true, ReasonDraining
+	case b.failed != nil:
+		body.Reason = ReasonEngineFailed
 	}
 	writeJSON(w, http.StatusServiceUnavailable, body)
 }
@@ -226,28 +240,38 @@ func (b *Boot) refuse(w http.ResponseWriter, r *http.Request) {
 	// retry for the whole of a long boot is noise. The path only, never the
 	// query, which is where a Confluence Cloud delivery carries its token —
 	// and not all of the path where a credential rides in it ([loggedRoute]).
-	log.DebugContext(r.Context(), "api_refused_while_starting", "method", r.Method, "route", loggedRoute(r.URL.Path))
-	if b.stopping.Load() {
-		httpjson.UnavailableWith(w, httpjson.CodeDraining, httpjson.RetrySeconds(DrainRetryAfter),
-			httpjson.Detail{
-				"detail": "this node was told to stop before it finished starting, " +
-					"and serves nothing",
-				"hint": "retry against another node, or once this one has restarted",
-			})
+	code, detail := b.refusal(r)
+	log.DebugContext(r.Context(), "api_refused_before_serving", "code", code, "method", r.Method,
+		"route", loggedRoute(r.URL.Path))
+	if browses(r) {
+		b.servePage(w, r)
 		return
 	}
+	httpjson.UnavailableWith(w, code, httpjson.RetrySeconds(b.retryAfter()), detail)
+}
+
+// refusal is why the node serves nothing now, and what its answer to r says of it.
+func (b *Boot) refusal(r *http.Request) (httpjson.Code, httpjson.Detail) {
 	detail := "this node is recovering what it holds (its store, its broker and " +
 		"its copy of the estate) and serves nothing until it has started"
-	if b.recovered.Load() {
+	switch {
+	case b.stopping.Load():
+		return httpjson.CodeDraining, httpjson.Detail{
+			"detail": "this node was told to stop before it finished starting, " +
+				"and serves nothing",
+			"hint": "retry against another node, or once this one has restarted",
+		}
+	case b.failed != nil:
+		return httpjson.CodeEngineFailed, b.failed.refusal(r)
+	case b.recovered.Load():
 		detail = "this node has recovered what it holds and is bringing up what " +
 			"its company configures; it serves nothing until it has started"
 	}
-	httpjson.UnavailableWith(w, httpjson.CodeStarting, httpjson.RetrySeconds(BootRetryAfter),
-		httpjson.Detail{
-			"detail": detail,
-			"hint": "retry after the Retry-After: once the node serves, /health stops " +
-				"answering status \"starting\" and /ready stops naming reason \"starting\"",
-		})
+	return httpjson.CodeStarting, httpjson.Detail{
+		"detail": detail,
+		"hint": "retry after the Retry-After: once the node serves, /health stops " +
+			"answering status \"starting\" and /ready stops naming reason \"starting\"",
+	}
 }
 
 // loggedRoute is the path a refusal's log line names: the request's own, with

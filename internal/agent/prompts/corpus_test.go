@@ -17,14 +17,15 @@ import (
 // inside a character and is caught.
 
 // chatTrigger is a chat notification body as internal/notify renders one: the
-// message, then the engine's own sections INSIDE the body.
-const chatTrigger = "Ana (@ana) in #eng — \"can you post the deploy summary? 🚀\"\n" +
-	"\n## Triage — decide BEFORE replying\n" +
-	"1. Is this addressed to you? If not, `no_action`.\n" +
-	"2. Answer in the thread — never a new top-level post.\n" +
-	"\n## Thread context\n" +
-	"- Ana: we shipped v2.3 this morning\n" +
-	"- Bo: café rollout finished — naïve cache warmed ✅\n"
+// message, a heading of its own in it, then the engine's own section INSIDE the
+// body.
+const chatTrigger = "Ana (@ana) in #eng — \"can you post the deploy summary? 🚀\n" +
+	"## Shipped\n" +
+	"- v2.3, this morning\n" +
+	"- café rollout finished — naïve cache warmed ✅\"\n" +
+	"\n## Triage: decide BEFORE replying\n" +
+	"Whom does the message ask to act?\n" +
+	"- **You** (`@lead`, or your role): answer.\n"
 
 // prTrigger is a code-host trigger whose description is a markdown document
 // with a top-level title of its own.
@@ -162,7 +163,7 @@ func richUserMessage() UserMessage {
 	return UserMessage{
 		TaskDescription: chatTrigger,
 		PriorWork:       iterationLedger,
-		Endings: endingsHeader + "\n\n### Turn t-1, which ended 2026-10-01T09:00:00Z\nIt completed.\n" +
+		Endings: turnWords.header + "\n\n### Turn t-1, which ended 2026-10-01T09:00:00Z\nIt completed.\n" +
 			"What its reviewer said landed:\n\"## Done ✅\"",
 		CapabilityChanges: "## What changed since your last turn\nYour access changed.\n" +
 			"- Cloudflare: your Crewlet grant now sets your level to Secure (was Operate).",

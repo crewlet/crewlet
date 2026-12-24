@@ -69,8 +69,7 @@ func (w Work) Section() string {
 		return ""
 	}
 	lines := []string{"### " + SectionTitle,
-		"Each of these was raised or started before the change above, and may assume " +
-			"access you no longer have, or work around access you now have."}
+		"Each may assume access you no longer have, or work around access you now have."}
 	if len(w.Asks) > 0 || w.MoreAsks > 0 {
 		lines = append(lines, "- Work items carrying a question you asked that is still open: "+
 			listed(w.Asks, w.MoreAsks)+".")
@@ -96,12 +95,10 @@ func (w Work) Section() string {
 }
 
 // Instructions is what a seat does with each item of its open work.
-var Instructions = "For each one the change affects, update it or withdraw it, and say why " +
-	"where the person reads it, starting with \"" + UpdatedPrefix + "\". A question's " +
-	"options never change once it is asked: to re-word a question or change its options, " +
-	"withdraw it with `" + toolname.WithdrawAsk + "` and ask again. Withdraw a question or " +
-	"a held call your executor waits on with `" + toolname.WithdrawAsk + "` and its `run`. " +
-	"Leave everything the change does not affect as it is."
+var Instructions = "Update or withdraw each one the change affects, and say why where the person reads it, " +
+	"starting with \"" + UpdatedPrefix + "\". To reword a question or change its options, withdraw it with `" +
+	toolname.WithdrawAsk + "` and ask again; name the `run` to withdraw what your executor waits on. Leave " +
+	"the rest as it is."
 
 // UpdatedPrefix opens what a seat says about an item it updated or withdrew
 // after a change to its access.

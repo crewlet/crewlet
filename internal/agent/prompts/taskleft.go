@@ -52,5 +52,5 @@ func (l TaskLeft) Section(b provenance.Boundary) string {
 		when = " before this work was asked for"
 	}
 	return heading + "\n\n" + provenance.Neutralise(b, l.Key) + " " + did + when + now +
-		". Read this as a record of the work's state and weigh it against the task before you carry on."
+		". Weigh this against the task before you carry on."
 }

@@ -1632,7 +1632,8 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 			regexp.QuoteMeta(paths.CopilotNotesState()) + `","run":"([^"]+)","helper":"","nested":"","attempt":"` +
 			regexp.QuoteMeta(paths.CopilotAttempt()) + `","kept":"","sessions":"","armed":"","ending":"` +
 			regexp.QuoteMeta(paths.CopilotEnding()) + `","graceMs":5000,"record":"` +
-			regexp.QuoteMeta(paths.SessionRecord()) + `","unheld":"` + regexp.QuoteMeta(paths.CopilotUnheld()) + `"\}`).FindStringSubmatch(ext)
+			regexp.QuoteMeta(paths.SessionRecord()) + `","unheld":"` + regexp.QuoteMeta(paths.CopilotUnheld()) +
+			`","name":"` + path.Base(paths.CopilotExtension()) + `"\}`).FindStringSubmatch(ext)
 		if m == nil || strings.Contains(ext, copilotExtensionConfig) {
 			t.Fatalf("the extension's settings are not its own:\n%s", firstLine(ext[strings.Index(ext, "const config"):], 200))
 		}
@@ -1688,7 +1689,7 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 		t.Error("an extension was written for a run with no notes and no cap")
 	}
 	files, dirs := (Copilot{}).artifactFiles(paths), (Copilot{}).artifactDirs(paths)
-	if !slices.Equal(files, []string{paths.CopilotExtensionFresh(), paths.CopilotNotesState(),
+	if !slices.Equal(files, []string{paths.CopilotExtensionLeased(), paths.CopilotExtensionFresh(), paths.CopilotNotesState(),
 		paths.CopilotNotesState() + ".tmp", paths.CopilotTrustAdded() + ".next", paths.CopilotRunInstructions(),
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),

@@ -38,28 +38,16 @@ import (
 const EndingsMaxBytes = 24_000
 
 // endingsHeader opens the block with the rules its turns are read by, which
-// turn on whether a reply reached the party waiting.
-const endingsHeader = "## How this conversation's earlier turns ended" +
-	"\nYour earlier turns on this same thread / issue / item, oldest first, as the engine" +
-	" recorded how each one ended — which no transcript says." +
-	"\n- **A reply that reached the party waiting** is said: do not say it again." +
-	"\n- **A reply that did not reach them** may still be owed." +
-	"\n- **Everything else a turn did already took effect:** follow it up rather than" +
-	" redoing it." +
-	"\n- **This is history, not the current state:** where it and the task below" +
-	" disagree, the task wins."
-
-// scheduleEndingsHeader is [endingsHeader] for a schedule's conversation, each
-// of whose turns is a fire: the same rules, told of earlier fires.
-const scheduleEndingsHeader = "## How this schedule's earlier fires ended" +
-	"\nYour earlier fires of this same schedule, oldest first, as the engine recorded how each" +
-	" one ended — which no transcript says." +
-	"\n- **A reply that reached the party waiting** is said: do not say it again." +
-	"\n- **A reply that did not reach them** may still be owed." +
-	"\n- **Everything else a fire did already took effect:** follow it up rather than" +
-	" redoing it." +
-	"\n- **This is history, not the current state:** where it and the task below" +
-	" disagree, the task wins."
+// turn on whether a reply reached the party waiting: whole's (a conversation's
+// or a schedule's) earlier turns, or fires.
+func endingsHeader(whole, turn string) string {
+	return "## How this " + whole + "'s earlier " + turn + "s ended" +
+		"\nOldest first, as the engine recorded each, which no transcript says." +
+		"\n- **A reply that reached the party waiting** is said: do not say it again." +
+		"\n- **One that did not** may still be owed." +
+		"\n- **Everything else a " + turn + " did** took effect: follow it up rather than redoing it." +
+		"\n- Where this and the task below disagree, the task wins."
+}
 
 // endingWords are the words the block is told in: its header, each turn's
 // heading, and the left-out count's singular and plural.
@@ -70,10 +58,10 @@ type endingWords struct {
 }
 
 var (
-	turnWords = endingWords{header: endingsHeader, turn: "Turn",
+	turnWords = endingWords{header: endingsHeader("conversation", "turn"), turn: "Turn",
 		one: "earlier turn of this conversation is", many: "earlier turns of this conversation are"}
 
-	fireWords = endingWords{header: scheduleEndingsHeader, turn: "Fire",
+	fireWords = endingWords{header: endingsHeader("schedule", "fire"), turn: "Fire",
 		one: "earlier fire of this schedule is", many: "earlier fires of this schedule are"}
 )
 
@@ -253,8 +241,7 @@ func renderEnding(b provenance.Boundary, seat string, words endingWords, t TurnE
 	accounts := endingAccounts(seat, t)
 	if !prose {
 		if len(accounts) > 0 {
-			w.WriteString("\nWhat it was asked and the accounts of how it ended are too long to show" +
-				" beside the rest, and are left out.")
+			w.WriteString("\n" + accountsLeftOut)
 		}
 		return w.String()
 	}
@@ -263,6 +250,9 @@ func renderEnding(b provenance.Boundary, seat string, words endingWords, t TurnE
 	}
 	return w.String()
 }
+
+// accountsLeftOut says a turn's accounts are not shown.
+const accountsLeftOut = "What it was asked, and the accounts of how it ended, are too long to show here."
 
 // account is one fenced field of an ending, its lead line and its label.
 type account struct {
@@ -316,7 +306,7 @@ func endingOutcome(b provenance.Boundary, t TurnEnding) string {
 		// Not "with its box or host": lost means no frame saw it end
 		// (internal/executorkeep's OutcomeLost), and its box may have been read
 		// whole. What ended it is the Failure account.
-		line = "It was lost: the engine ended it, not the turn itself, and it is not carried on."
+		line = "It was lost: the engine ended it, and it is not carried on."
 	default:
 		line = "It ended `" + provenance.Neutralise(b, t.Outcome) + "`."
 	}
@@ -352,7 +342,7 @@ func endingDelivery(b provenance.Boundary, t TurnEnding) string {
 	switch {
 	case t.DeliveryUnknown:
 		return "Whether its reply reached " + party + " waiting" + on + " is not known: its record of its" +
-			" calls is incomplete, and the calls it kept show none that did."
+			" calls is incomplete."
 	case t.Delivered:
 		return "Its reply reached " + party + " waiting" + on + "."
 	case t.HandedTo != "":

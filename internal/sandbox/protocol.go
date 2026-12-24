@@ -1150,7 +1150,8 @@ type Sandbox interface {
 	Pause(ctx context.Context) error
 
 	// Close ends the box for good, a login its run refreshed written back. An
-	// error is a box still there, left whole for its reclaimer to try again.
+	// error is a box still there, left whole for its reclaimer to try again, or
+	// one that ended with files left ([ErrBoxFilesLeft]).
 	Close(ctx context.Context) error
 }
 
@@ -1372,7 +1373,9 @@ type Provider interface {
 	// processes run, and write, before the teardown reached them. A box
 	// already gone is not an error; one the backend could not reclaim (a
 	// container its runtime kept) is, left whole, so the caller's next
-	// reclaim finds it and tries again.
+	// reclaim finds it and tries again. So is one that ended with files left
+	// ([ErrBoxFilesLeft]), which a caller that settles a record of the box
+	// tells apart by killing it through [EndBox].
 	Kill(ctx context.Context, sandboxID string) error
 }
 

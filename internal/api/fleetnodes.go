@@ -27,8 +27,9 @@ import (
 //     go on serving, until it is restarted.
 //
 // `now=true` has it not wait for its work, and `force=true` has it go although another
-// node is away or the fleet's broker needs it. Each answers 202 with what the node says
-// of itself as soon as it has judged the order; GET /fleet's `away` says how far it is.
+// node is away, the fleet's broker needs it or it wouldn't start again. Each answers 202
+// with what the node says of itself as soon as it has judged the order; GET /fleet's
+// `away` says how far it is.
 
 // FleetNodeControl tells the fleet's nodes what to do and says which take no work — see
 // [engine.FleetNodes]. Every engine has one, so it is required like the broker's seam.
@@ -144,6 +145,7 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 	const forced = "wait for it, or force the order to go all the same"
 	var away *engine.OthersAway
 	var needs *engine.BrokerNeedsNode
+	var fails *engine.WouldNotStart
 	switch {
 	case err == nil:
 		return FleetRefusal{}, false
@@ -151,6 +153,9 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 		return forceable(http.StatusConflict, httpjson.CodeNodesAway, away.Why(), forced)
 	case errors.As(err, &needs):
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), forced)
+	case errors.As(err, &fails):
+		return forceable(http.StatusConflict, httpjson.CodeNodeWouldNotStart, fails.Why(),
+			"put that right and ask again, or force the order to go all the same")
 	case errors.Is(err, engine.ErrInvalidNodeOrder):
 		return refuse(http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, err.Error(),
 			"a restart takes a mode the node runs in, and a drain takes none")

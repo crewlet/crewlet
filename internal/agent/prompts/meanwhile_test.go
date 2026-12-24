@@ -35,7 +35,8 @@ func TestACarriedOnRunIsToldItsSeatsOwnTurnsWhole(t *testing.T) {
 		Total: 4, Unbriefed: 2, Briefed: 2}
 	got := SeatMeanwhile(m, "swe", b)
 	last := -1
-	for _, want := range []string{"It ran in this conversation. It worked for `bob`.", "landed the first ask",
+	for _, want := range []string{"do not repeat or undo it unknowingly", "what to pass on to whom is yours to judge",
+		"It ran in this conversation. It worked for `bob`.", "landed the first ask",
 		"For whom it worked is not recorded.", "landed the second ask",
 		"It ran on this work item. It was your seat's own work.", "landed the third ask",
 		"It worked for somebody the company does not know.", "landed the fourth ask"} {
@@ -87,7 +88,7 @@ func TestWhatTheSectionLeavesOutIsCounted(t *testing.T) {
 		t.Errorf("the section is %d bytes, past its bound of %d", len(got), MeanwhileMaxBytes)
 	}
 	if !strings.Contains(got, "ask-4 ") || strings.Contains(got, "ask-3 ") ||
-		!strings.Contains(got, "6 earlier turns") {
+		!strings.Contains(got, "6 earlier ones are not told here.") {
 		t.Errorf("the section does not tell the newest and count the other six:\n%.600s", got)
 	}
 	for _, tool := range []string{toolname.ListSessions, toolname.ReadSession} {

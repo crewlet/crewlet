@@ -273,7 +273,7 @@ func TestARunCarriedOnInItsBoxIsToldTheCallsTheLogTookLate(t *testing.T) {
 				}
 				apart := brief[at:]
 				for _, want := range []string{"an earlier job's late issue", "an earlier job's late submission",
-					"does NOT stand as this work's submission", "(+1 further such call,"} {
+					"does NOT stand as this work's submission", "(+1 more such call,"} {
 					if !strings.Contains(apart, want) || strings.Count(brief, want) != 1 {
 						t.Errorf("the copy is not told %q once, apart under the late calls' words:\n%s", want, brief)
 					}
@@ -302,19 +302,16 @@ func TestARunCarriedOnInItsBoxIsToldTheCallsTheLogTookLate(t *testing.T) {
 }
 
 // A LATE SUBMISSION IS TOLD ONCE, UNDER ITS OWN WORDS: in the late calls'
-// section, with the line that it does not stand because the run that made it
-// had stopped waiting for it. The calls after the save hold no submission, so
-// their section carries no line saying the work was carried on after one.
+// section, with the line that it does not stand. The calls after the save hold no
+// submission, so their section carries no such line.
 //
 // Mutation: say a late submission among the calls after the save as well, and
 // the case goes red.
 func TestALateSubmissionIsToldOnceUnderItsOwnWords(t *testing.T) {
 	t.Parallel()
 	const (
-		lateHeading  = "## Calls the run that made them stopped waiting for, or whose outcome is unknown"
-		notStanding  = "does NOT stand as this work's submission"
-		lateWords    = "the run that made it had stopped waiting for it before it returned"
-		earlierWords = "the work was carried on after it"
+		lateHeading = "## Calls the run that made them stopped waiting for, or whose outcome is unknown"
+		notStanding = "does NOT stand as this work's submission"
 	)
 	late := runner.BridgedCall{Call: ledger.Call{Name: runner.SubmitWorkTool,
 		Args:   map[string]any{"outcome": "delivered", "summary": "the late submission"},
@@ -331,11 +328,11 @@ func TestALateSubmissionIsToldOnceUnderItsOwnWords(t *testing.T) {
 	if !strings.Contains(since, "the call after the save") {
 		t.Fatalf("the call after the save is not told before the late calls:\n%s", brief)
 	}
-	if strings.Contains(since, earlierWords) {
+	if strings.Contains(since, notStanding) {
 		t.Errorf("the calls after the save, which hold no submission, are told one among them does not stand:\n%s",
 			brief)
 	}
-	if !strings.Contains(apart, "the late submission") || !strings.Contains(apart, lateWords) {
+	if !strings.Contains(apart, "the late submission") || !strings.Contains(apart, notStanding) {
 		t.Errorf("the late submission is not told under the late calls' words, with the line that it does not "+
 			"stand:\n%s", brief)
 	}

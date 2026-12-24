@@ -296,7 +296,7 @@ func TestAWakeItemShowsEveryMessageItsReadClaims(t *testing.T) {
 		if slices.ContainsFunc(wakes, redirects) && !strings.Contains(msg, stop.Text) {
 			t.Errorf("%s: the requester's word is not shown whole:\n%s", name, msg)
 		}
-		if name != "a lone one" && !strings.Contains(msg, "characters past what is shown here") {
+		if name != "a lone one" && !strings.Contains(msg, "more characters of it are there") {
 			t.Errorf("%s: nothing says words were cut:\n%s", name, msg)
 		}
 		if !strings.HasPrefix(msg, prompts.WakeHeadOpen) {
