@@ -13,7 +13,7 @@ func stem(buf *[MaxTermLength]byte, word []byte) []byte {
 	if s := irregular(word); s != "" {
 		return append(buf[:0], s...)
 	}
-	w := append(buf[:0], word...)
+	w := buf[:copy(buf[:], word)]
 	if len(w) < 3 {
 		return w
 	}

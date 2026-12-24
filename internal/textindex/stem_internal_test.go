@@ -8,6 +8,8 @@ import (
 
 // publishedStems are words of the Snowball project's own vocabulary with the stem it publishes for each: one
 // that comes out otherwise with any one rule of the definition left out, and its irregular words.
+//
+//nolint:misspell // a stem is no word
 const publishedStems = `
 	able abl, accident accid, added add, adoption adopt, agencies agenc, agreed agre, aimlessly aimless,
 	allowance allow, alternative altern, ambiguous ambigu, analogy analog, andes andes, animalized anim,
