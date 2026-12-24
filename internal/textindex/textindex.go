@@ -417,7 +417,7 @@ func (r Reading) MayHold(text string, terms []string) bool {
 		return false
 	}
 	missing := needlesOf(terms)
-	r.runs(text, func(run []byte, _ int) bool {
+	r.runs(text, func(run []byte) bool {
 		missing = slices.DeleteFunc(missing, func(n []byte) bool { return bytes.Contains(run, n) })
 		return len(missing) > 0
 	})
@@ -861,41 +861,18 @@ func (p Profile) Score(idf float64, posting Posting, c Corpus) float64 {
 // Snippet is the best window of body text for a hit, cut to limit bytes.
 //
 // It centres on the first query term the body contains: the opening shows the
-// preamble. A WHOLE WORD FIRST, as [Reading.Find] finds one (how a lexical search
-// decided the hit): a piece of a longer word ("redeployment" for "deploy")
-// could centre away from the real sentence. THEN A WORD HOLDING ONE ([holding]):
-// a hybrid search snippets every candidate it fused, including those only the
-// semantic ranker found, and such a body often holds the query's words only
-// inside longer ones.
+// preamble. A WHOLE WORD, as [Reading.Find] finds one (how a search decided the
+// hit): a piece of a longer word ("redeployment" for "deploy") could centre away
+// from the real sentence. A body that holds none, a page found by its title
+// alone, keeps its opening.
 //
 // Cut on a RUNE boundary and, where near, a word boundary. The limit is in
 // bytes, a budget against a prompt billed in bytes on the wire.
 func Snippet(body string, terms []string, limit int) string {
 	return SnippetFrom(body, limit, func(folded string) int {
-		if at, _ := Plain.Find(folded, terms); at >= 0 {
-			return at
-		}
-		return holding(folded, terms)
-	})
-}
-
-// holding is where the first run of text's word characters holding one of terms
-// begins, in whatever form and as a piece of a longer word ([needle]), or -1
-// where none does.
-func holding(text string, terms []string) int {
-	wanted := slices.DeleteFunc(needlesOf(terms), func(n []byte) bool { return len(n) == 0 })
-	at := -1
-	if len(wanted) == 0 {
+		at, _ := Plain.Find(folded, terms)
 		return at
-	}
-	Plain.runs(text, func(run []byte, start int) bool {
-		if slices.ContainsFunc(wanted, func(n []byte) bool { return bytes.Contains(run, n) }) {
-			at = start
-			return false
-		}
-		return true
 	})
-	return at
 }
 
 // SnippetFrom is [Snippet] centred on the word first finds: first is handed
