@@ -1138,8 +1138,16 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	id := ev.ID.String()
 	o := e.originOf(handle, ev)
 	isWorked := workedOn(ev, worked)
+	// A MESSAGE A RUN HANDED BACK is no lead's to join a run it is not about: it
+	// runs as a turn of its own ([relatedRunsOf]). Unread, it is left to dispatch.
+	handed, err := e.handedBackAmong(ctx, handle, []*events.Event{ev})
+	if err != nil {
+		log.WarnContext(ctx, "seat_router_handed_back_unread", "seat", handle, "error", err.Error(),
+			"detail", "the message is left to dispatch, and routed again")
+		return false, false
+	}
 	to, why := routeOf(runs, ev, o, isWorked, capped, work,
-		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
+		func(run sandbox.PendingRun) bool { return !handed[id] && e.writesAsLead(ctx, handle, run, o) })
 	var wake steer.Wake
 	if len(to) > 0 {
 		var ok bool

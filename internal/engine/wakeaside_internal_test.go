@@ -701,3 +701,38 @@ func TestOnlyUnreadMailHastensAFinishingRunsPasses(t *testing.T) {
 		})
 	}
 }
+
+// A LEAD'S MESSAGE A RUN HANDED BACK AS OTHER WORK IS NOT SET ASIDE BEHIND THE
+// SEAT'S ONLY RUN. Put to the seat by its lead about no run's work, the message
+// joins the one run the seat lists (the lead rule); that run hands it back, and
+// the mark is in the completion ledger ([handedBackKey]). Behind the run it would
+// wait until the run leaves, though it is other work and runs as a turn of its
+// own: so beside names no key for it, and it starts beside the seat's runs.
+// Without the mark, the same message waits behind run-1.
+//
+// Mutation: drop the hand-back mark from [Engine.relatedRunsOf], and this goes red.
+func TestBesideLeavesAHandedBackLeadMessageToItsOwnTurn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, _ := besideRig(t)
+	withSeats(r)
+	ev := r.postFor(t, "chief", nil, "chat:C9", "can you review the billing change", 7)
+	answer := func() besideAnswer {
+		t.Helper()
+		at, err := r.e.beside(ctx, "swe", []*events.Event{ev})
+		if err != nil {
+			t.Fatalf("beside: %v", err)
+		}
+		return at
+	}
+	if at := answer(); at.Key != sandbox.RunKey("run-1") {
+		t.Fatalf("the lead's message, unmarked, waits behind run-1: key %q, want %q", at.Key, sandbox.RunKey("run-1"))
+	}
+	if err := r.e.runSteers.completions.Record(ctx, "swe", handedBackKey(ev.ID.String()), "run-1",
+		time.Now()); err != nil {
+		t.Fatalf("record the hand-back: %v", err)
+	}
+	if at := answer(); at.Key != "" {
+		t.Fatalf("the lead's message run-1 handed back waits aside under %q, want a turn of its own", at.Key)
+	}
+}

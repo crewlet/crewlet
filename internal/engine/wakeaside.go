@@ -170,6 +170,10 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		if work, ok = e.workOf(ctx, handle, listed); !ok {
 			return besideAnswer{}, fmt.Errorf("engine: reading what %s's runs wrote", handle)
 		}
+		handed, err := e.handedBackAmong(ctx, handle, evs)
+		if err != nil {
+			return besideAnswer{}, err
+		}
 		answered := true
 		route.mu.Lock()
 		route.memo.prune(listed)
@@ -184,7 +188,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			if slices.Contains(asking, ev) {
 				continue
 			}
-			about := e.relatedRuns(ctx, handle, listed, ev, work)
+			about := e.relatedRunsOf(ctx, handle, listed, ev, work, handed[ev.ID.String()])
 			if len(about) == 0 {
 				continue
 			}
@@ -248,12 +252,56 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.PendingRun,
 	ev *events.Event, work map[string]runWork) []routed {
 
+	return e.relatedRunsOf(ctx, handle, runs, ev, work, false)
+}
+
+// relatedRunsOf is [Engine.relatedRuns], where handedBack says a run of the seat
+// handed ev back as other work ([handedBackAmong]): then no lead's message is
+// about a run it was not, so a run it is not about does not take it as the lead's
+// (the lead rule), and the dispatcher starts its turn of its own.
+func (e *Engine) relatedRunsOf(ctx context.Context, handle string, runs []sandbox.PendingRun,
+	ev *events.Event, work map[string]runWork, handedBack bool) []routed {
+
 	o := e.originOf(handle, ev)
 	if !relates(ev, o) {
 		return nil
 	}
-	return aboutRuns(runs, ev, o, false, work,
-		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
+	return aboutRuns(runs, ev, o, false, work, func(run sandbox.PendingRun) bool {
+		return !handedBack && e.writesAsLead(ctx, handle, run, o)
+	})
+}
+
+// handedBackAmong is which of evs a run of the seat handed back, by event id: the
+// hand-back's mark in the completion ledger ([handedBackKey], [wasHandedBack]),
+// read in one call. A delivery the ledger says was dropped as joined is not
+// handed back: dispatch has already let it go. Empty where the engine keeps no
+// ledger.
+func (e *Engine) handedBackAmong(ctx context.Context, handle string,
+	evs []*events.Event) (map[string]bool, error) {
+
+	if e.runSteers == nil || e.runSteers.completions == nil {
+		return nil, nil
+	}
+	keys := make([]string, 0, len(evs))
+	for _, ev := range evs {
+		if ev != nil {
+			keys = append(keys, handedBackKey(ev.ID.String()))
+		}
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	by, err := e.runSteers.completions.WorkedBy(ctx, handle, keys)
+	if err != nil {
+		return nil, fmt.Errorf("engine: reading which of %s's messages its runs handed back: %w", handle, err)
+	}
+	out := make(map[string]bool, len(keys))
+	for _, ev := range evs {
+		if ev != nil {
+			out[ev.ID.String()] = wasHandedBack(by, ev.ID.String())
+		}
+	}
+	return out, nil
 }
 
 // waitingIn reports whether a run of runs parked on what the engine answers (a
