@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'onmain 93c9432fc302c77c3cf5e685a0ddd4469fea5fd5'
+          - 'hist 600582 600768 1000458'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a3d4b768ff0d3b523ee7b2df3b6c2fcf28753793
+          ref: 0ce94479f22011737195a1702683d197696bb0b1
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
