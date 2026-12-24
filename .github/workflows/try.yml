@@ -14,12 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog'
-          - 'suite ./internal/engine -run Reanchor|Rebuilt|Restor|Evict|Gate|Generation'
-          - 'brkone a-generation-opened-meanwhile-passed-in-silence TestAPeerThatOpened'
-          - 'brkone shared-history-taken-for-news ^Test'
-          - 'brkone stuck-where-another-node-has-to-evict TestAPeerThatOpened'
+          - 'hist 1000057 1000145 1000334'
+          - 'seeds 1000000-1000200'
+          - 'seeds 1000200-1000400'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 455b346d7d7571aba82fd85c061190c787493469
+          ref: 1128a2d65946bdd3af7cdcb1e9219a61dd5f3607
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
