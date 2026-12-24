@@ -595,7 +595,7 @@ func TestAGateLogIsAdvisedARetryOnlyWhereOneCanFinishIt(t *testing.T) {
 			Detail: "no longer holds its first records", Cause: statelog.ErrStreamRecreated}},
 			actions: []statelog.GateAction{statelog.GateOtherNode}, detail: "no longer holds its first records"},
 		"pending a reanchor": {gate: DomainGate{Stream: "CREWLET_PAGES_LOG", Outcome: statelog.OutcomePending,
-			AfterReanchor: true}, detail: "applies it once you re-anchor that log here"},
+			AfterReanchor: true}, detail: "applies the record once you re-anchor that log here"},
 		"log full": {gate: refused(statelog.ReasonLogFull),
 			actions: []statelog.GateAction{statelog.GateSetCapacity}, detail: "raise its ceiling"},
 		"superseded": {gate: refused(statelog.ReasonSuperseded),

@@ -208,6 +208,10 @@ type Eviction struct {
 	// evicted, readmitted and evicted again reads correctly rather than as
 	// one long absence.
 	Readmitted bool `json:"readmitted,omitempty"`
+
+	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
+	// An older build applies the record without it.
+	Stands *statelog.PeerStands `json:"stands,omitempty"`
 }
 
 // Generation is a reanchor's record: this log was recreated, and every

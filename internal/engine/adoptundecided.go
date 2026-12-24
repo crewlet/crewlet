@@ -210,7 +210,7 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 		return nil, err
 	}
 	// A record of a node since evicted decides nothing: its generation is abandoned.
-	evicted, err := s.evictedOn(ctx, domain, spec, standing, writers)
+	evicted, err := s.goneOn(ctx, domain, spec, standing, writers, false, 0)
 	if err != nil {
 		return nil, err
 	}

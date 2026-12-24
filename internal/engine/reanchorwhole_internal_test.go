@@ -100,7 +100,7 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	}
 
 	// EVICTED, it is nobody's donor.
-	appendEviction(t, tracker, "op-evict-b", "node-b")
+	appendEvictionOf(t, s, tracker, "op-evict-b", "node-b")
 	if says := splitting("", 0, nil); says != "" {
 		t.Errorf("over an evicted peer the status says %q", says)
 	}

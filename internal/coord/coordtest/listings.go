@@ -2,6 +2,7 @@ package coordtest
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,25 @@ import (
 // were certified it lost a row being rewritten on 23% of listings and,
 // more rarely, listed one row twice.
 var listingCases = []fleetCase{{
+	name: "one node's positions row is read as the listing has it, and a node with none has none",
+	fn: func(h *fleetHarness) {
+		h.putPositions("n0", 3)
+		h.putPositions("n1", 5)
+		rows, err := h.f.Positions(h.ctx)
+		if err != nil || len(rows) != 2 {
+			h.t.Fatalf("Positions = %+v, %v, want two rows", rows, err)
+		}
+		for _, want := range rows {
+			got, found, err := h.node().PositionsOf(h.ctx, want.NodeID)
+			if err != nil || !found || !reflect.DeepEqual(got, want) {
+				h.t.Errorf("PositionsOf(%s) = %+v, %t, %v, want %+v", want.NodeID, got, found, err, want)
+			}
+		}
+		if got, found, err := h.f.PositionsOf(h.ctx, "n2"); err != nil || found {
+			h.t.Errorf("PositionsOf a node with no row = %+v, %t, %v, want none", got, found, err)
+		}
+	},
+}, {
 	// The trim takes a MINIMUM across these rows. A row the listing
 	// misses raises the floor past a node that has not applied what the
 	// trim then deletes; a row listed twice is a second, staler reading

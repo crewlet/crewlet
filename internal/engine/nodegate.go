@@ -357,8 +357,9 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 		// NO ACTION: there is nothing to run again here, and the reanchor is one gesture
 		// over whatever this node's rows still wait on, which its own refusals name.
 		return statelog.GateRemedy{Detail: fmt.Sprintf("%s was built again under this node's rows. "+
-			"The record is on it and a re-anchor counts it already. This node applies it once you re-anchor "+
-			"that log here", d.Stream)}
+			"The record is on it, and a re-anchor here goes by it: by an eviction as long as the evicted "+
+			"node stays as it was and writes nothing more there. This node applies the record once you "+
+			"re-anchor that log here", d.Stream)}
 	}
 	if d.done() {
 		return statelog.GateRemedy{}

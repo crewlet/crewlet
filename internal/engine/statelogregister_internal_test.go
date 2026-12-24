@@ -508,7 +508,7 @@ func (identityWithoutListing) ClaimsIdentity() bool { return true }
 func (identityWithoutListing) EvictionSubject(node string) statelog.Subject {
 	return worklet.Domain{}.EvictionSubject(node)
 }
-func (identityWithoutListing) Evicts(payload []byte) (string, bool, error) {
+func (identityWithoutListing) Evicts(payload []byte) (statelog.NodeGate, error) {
 	return worklet.Domain{}.Evicts(payload)
 }
 func (identityWithoutListing) Generations() statelog.GenerationEncoder {

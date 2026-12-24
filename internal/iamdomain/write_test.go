@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -176,7 +177,7 @@ func newWriteRigWith(t *testing.T,
 		// THE SAME LOG READ BY POSITION through this node's verifier, as the
 		// engine hands it: a resolution asks a record it did not put there who
 		// wrote it.
-		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Gates:  iamdomain.NewGates(db.Reader()),
 		Waiter: waiter, Voids: waiter, Identity: waiter, Admission: reserve,
 		NodeID:     "node-a",

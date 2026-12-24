@@ -32,9 +32,8 @@ type EvictionProbe interface {
 	// are published on, in the domain's own naming.
 	EvictionSubject(node string) Subject
 
-	// Evicts decodes one record from that subject, reporting true for an
-	// eviction, with the operator who made it, and false for a readmission.
-	Evicts(payload []byte) (by string, evicts bool, err error)
+	// Evicts decodes one record from that subject.
+	Evicts(payload []byte) (NodeGate, error)
 
 	// Generations is the log's generation record, which may carry evictions
 	// from a deleted one ([Decided.Evicted]).
@@ -115,6 +114,9 @@ type standingRecord struct {
 	opID   string
 	evicts bool
 
+	// names is where the record says node stood ([PeerStands]), nil where it doesn't.
+	names *PeerStands
+
 	carried bool
 
 	// listed is one a generation record says stood, whose own gate the log doesn't hold, and
@@ -146,6 +148,11 @@ func evictions(d Domain) bool {
 // subject is the wire subject of node's evictions and readmissions.
 func (g gateReader) subject(node string) string {
 	return wireSubject(g.prefix, g.probe.EvictionSubject(node))
+}
+
+// nodeOf is the node whose evictions are on subject.
+func (g gateReader) nodeOf(subject string) string {
+	return strings.TrimPrefix(subject, g.subject("")+".")
 }
 
 // last is the last record on node's eviction subject, and found false when the
@@ -191,14 +198,13 @@ func (g gateReader) at(ctx context.Context, seq uint64) (rec standingRecord, sub
 		return standingRecord{}, "", false, fmt.Errorf("statelog: decode the envelope of the gate record "+
 			"at sequence %d of %s: %w", seq, g.stream, err)
 	}
-	by, evicts, err := g.probe.Evicts(payload)
+	gate, err := g.probe.Evicts(payload)
 	if err != nil {
 		return standingRecord{}, "", false, fmt.Errorf("statelog: decode the gate record at sequence %d "+
 			"of %s: %w", seq, g.stream, err)
 	}
-	node := strings.TrimPrefix(subject, g.subject("")+".")
-	return standingRecord{node: node, by: by, seq: seq, at: stored, gen: env.Gen, writer: env.Writer, opID: env.OpID,
-		evicts: evicts}, subject, true, nil
+	return standingRecord{node: g.nodeOf(subject), by: gate.By, seq: seq, at: stored, gen: env.Gen, writer: env.Writer, opID: env.OpID,
+		evicts: gate.Evicts, names: gate.Stands}, subject, true, nil
 }
 
 // GenerationOpeners reads, off the log, which node opened each generation of
@@ -259,18 +265,18 @@ func openersOn(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 	}
 }
 
-// openedMeanwhile is the first record on the log, by neither this node nor an evicted one,
-// that opened a generation below gen and isn't one the plan already weighed: nil where none
-// is. It looks as far as the record of gen itself, which [generationIsOurs] judges, and at the
-// whole log before there is one.
+// openedMeanwhile is the records on the log, by neither this node nor an evicted one, that
+// opened a generation below gen and aren't ones the plan already weighed. It looks as far as
+// the record of gen itself, which [generationIsOurs] judges, and at the whole log before there
+// is one.
 //
 // WEIGHED, UNDER [ReanchorGuard.Force], is what the peers it goes past ([ReanchorInputs.goesOn])
 // had opened when the log was read. One of theirs above that, or anybody else's, is news.
 //
-// EVICTED AS THE LOG STOOD BELOW THIS NODE'S RECORD, which makes the other's generation void
-// with every gate written in it, that node's own eviction among them.
+// NOR ONE WHOSE WRITER IS GONE ([Standings.Gone]), also by an eviction this node made after a
+// refusal from here, nor one that applies nowhere, its writer evicted at it.
 func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in ReanchorInputs, gen uint32,
-	guard ReanchorGuard) (*openedGeneration, error) {
+	guard ReanchorGuard) ([]openedGeneration, error) {
 
 	log := standing{VerifiedReader: d.Stream, StandingReads: d.Stream}
 	subject, _ := d.Record.GenerationSubject(gen)
@@ -278,14 +284,15 @@ func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in Re
 	if err != nil {
 		return nil, fmt.Errorf("statelog: read %s's generation %d subject: %w", spec.Name, gen, err)
 	}
+	below := before
 	if !held {
-		before = math.MaxUint64
+		before, below = math.MaxUint64, 0
 	}
 	records, err := openersOn(ctx, d.Domain, spec, d.Record, log, before)
 	if err != nil {
 		return nil, err
 	}
-	evicted := d.PeerEvicted
+	dropped := map[uint32]standingRecord{}
 	if g, gated := gateReaderOf(d.Domain, spec, log); gated {
 		gates, err := g.fold(ctx, nil)
 		if err != nil {
@@ -294,27 +301,28 @@ func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in Re
 		until, _ := slices.BinarySearchFunc(gates.events, before, func(e gateEvent, seq uint64) int {
 			return cmp.Compare(e.seq, seq)
 		})
-		view := gates.replay(gates.events[:until], false)
-		evicted = func(_ context.Context, node string) (bool, error) { return view.standing[g.subject(node)].evicts, nil }
+		dropped = gates.replay(gates.events[:until], false).dropped
 	}
+	var others []openedGeneration
 	for _, rec := range records {
 		weighed := guard.Force && in.goesOn() && rec.seq <= in.LastSeq && slices.Contains(in.ReanchoredPeers, rec.writer)
-		if rec.gen >= gen || rec.seq > before || rec.writer == "" || rec.writer == d.NodeID || weighed {
+		_, nowhere := dropped[rec.gen]
+		if rec.gen >= gen || rec.seq > before || rec.writer == "" || rec.writer == d.NodeID || weighed || nowhere {
 			continue
 		}
-		if evicted != nil {
-			out, err := evicted(ctx, rec.writer)
+		if d.PeerGone != nil {
+			out, err := d.PeerGone(ctx, rec.writer, below)
 			if err != nil {
 				return nil, fmt.Errorf("statelog: read whether %s, which opened generation %d of %s, is "+
-					"evicted: %w", rec.writer, rec.gen, spec.Name, err)
+					"gone: %w", rec.writer, rec.gen, spec.Name, err)
 			}
 			if out {
 				continue
 			}
 		}
-		return &rec, nil
+		others = append(others, rec)
 	}
-	return nil, nil
+	return others, nil
 }
 
 // openedGeneration is one generation record as the log holds it: seq is zero where its

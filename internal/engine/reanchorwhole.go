@@ -126,7 +126,7 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 	for _, peer := range further {
 		candidates = append(candidates, peer.Node)
 	}
-	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), candidates)
+	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true, 0)
 	if err != nil {
 		return nil, err
 	}

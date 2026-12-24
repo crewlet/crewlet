@@ -71,6 +71,7 @@ executordomain.Eviction.evicted_at
 executordomain.Eviction.evicted_by
 executordomain.Eviction.node_id
 executordomain.Eviction.readmitted
+executordomain.Eviction.stands
 executordomain.FollowUpCancel.handle
 executordomain.FollowUpCancel.id
 executordomain.FollowUpFired.fire
@@ -343,6 +344,12 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
 types.WorkBackend github
 types.WorkBackend gitlab
 types.WorkBackend jira

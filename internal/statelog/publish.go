@@ -260,6 +260,10 @@ type Stamp struct {
 	// own transaction, so the record carries the generation of the rows it
 	// was decided from.
 	Gen uint32
+
+	// Stands is, for a [Request.NodeGate], where the register has the node it is about,
+	// which the record names ([Standings.Gone]): nil where that couldn't be read.
+	Stands *PeerStands
 }
 
 // Admission holds a log's ordinary appends out of its gate reserve. Declared
@@ -295,6 +299,7 @@ type Publisher struct {
 	log       Appender
 	records   VerifiedReader
 	standings StandingReads
+	peers     PeerReader
 	rows      Rows
 	fence     Fence
 	gates     Gates
@@ -395,6 +400,9 @@ type Deps struct {
 	// required of a domain with an [EvictionProbe], whose evictions are read off it.
 	Standings StandingReads
 
+	// Peers reads where a node stands off the register: required where Standings is.
+	Peers PeerReader
+
 	Rows   Rows
 	Fence  Fence
 	Gates  Gates
@@ -442,6 +450,9 @@ func NewPublisher(d Deps) (*Publisher, error) {
 	case d.Standings == nil && evictions(d.Domain):
 		return nil, fmt.Errorf("statelog: %s's evictions are read off its log, and its "+
 			"publisher can't ask where the log's records stand", d.Domain.Name())
+	case d.Peers == nil && evictions(d.Domain):
+		return nil, fmt.Errorf("statelog: an eviction on %s says where the evicted node stood, and its "+
+			"publisher can't ask", d.Domain.Name())
 	case d.Rows == nil:
 		return nil, fmt.Errorf("statelog: publisher has no rows")
 	case d.Fence == nil:
@@ -501,6 +512,7 @@ func NewPublisher(d Deps) (*Publisher, error) {
 		log:           log,
 		records:       d.Records,
 		standings:     d.Standings,
+		peers:         d.Peers,
 		rows:          d.Rows,
 		fence:         d.Fence,
 		gates:         d.Gates,
@@ -698,6 +710,7 @@ func (p *Publisher) refusedUnlessUnvouched(ctx context.Context, req Request,
 // this node's id and the generation of the checkpoint the same transaction
 // read.
 func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
+	stands := p.standsNow(ctx, req)
 	return p.rows.Snapshot(ctx, req.Subject, req.Scope, req.OpID,
 		func(tx *sql.Tx, held OpEntry) error {
 			if err := p.heldHere(req, held); err != nil {
@@ -709,7 +722,9 @@ func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
 			return nil
 		},
 		func(tx *sql.Tx, checkpoint Position) (Decision, error) {
-			return req.Decide(tx, p.stampAt(checkpoint))
+			stamp := p.stampAt(checkpoint)
+			stamp.Stands = stands
+			return req.Decide(tx, stamp)
 		})
 }
 

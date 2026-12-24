@@ -13,22 +13,31 @@ import (
 	"time"
 )
 
-// fleetSeeds are the histories every run lives.
-//
-// THE FIRST NINE EACH FAILED ONCE. 2, 185, 250 and 431: the rows answered on a log built again, so
-// two nodes counted each other out, or a gate answered as taken was dropped. 3: a node that had
-// just re-anchored judged by the log before its own record. 357: an eviction counted whose writer
-// a trimmed log no longer places. 150, 228 and 576: a reanchor of a restored log didn't say who is
-// evicted, so what was written since the restore, or lost by it, came out differently.
-//
-// THE LAST TWO NEVER FAILED, and are here for what they reach: 9 loses the broker's answer on a
-// log that is trimmed, and 30 trims a restored one.
+// fleetSeeds are the histories every run lives: ones that failed once, each for what is said
+// beside it, and some that are here for what they reach.
 //
 // MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules.
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
 	if more == "" {
-		return []int{2, 185, 250, 431, 3, 357, 150, 228, 576, 9, 30}
+		return []int{
+			// The rows answered on a log built again, so two nodes counted each other out, or a gate
+			// answered as taken was dropped.
+			2, 185, 250, 431,
+			// A node that had just re-anchored judged by the log before its own record.
+			3,
+			// An eviction counted whose writer a trimmed log no longer places.
+			357,
+			// A reanchor of a restored log didn't say who is evicted, so what was written since the
+			// restore, or lost by it, came out differently.
+			150, 228, 576,
+			// An old eviction let a node past a peer that had gone on, and what that one answered as
+			// applied was dropped with nobody told.
+			608586,
+			// No rule failed on these: the broker's answer lost on a trimmed log, and a restored
+			// log trimmed.
+			9, 30,
+		}
 	}
 	var from, to int
 	if _, err := fmt.Sscanf(more, "%d-%d", &from, &to); err != nil || from >= to {
@@ -58,23 +67,24 @@ func TestAFleetAgreesWhoIsEvicted(t *testing.T) {
 	}
 }
 
-// beat is what an up node does by itself: it follows the log and, left behind, takes the rows of a
-// peer it counts that is up and stands later on the live log.
+// beat is what an up node does by itself: it follows the log and, where it can't, takes the rows of
+// a peer it counts that is up and stands at a later generation, or, below the trim, further on.
 func (n *fleetNode) beat(adopt bool, up map[string]bool) {
 	n.sync()
 	at := n.stands()
-	if !adopt || at.live && !at.stopped {
+	if !adopt || n.up() {
 		return
 	}
+	trimmed := at.live && !at.stopped && !n.pastEnd()
 	for _, m := range n.w.nodes {
 		if m == n || !up[m.id] {
 			continue
 		}
 		theirs := m.stands()
-		if !theirs.live || theirs.stopped || theirs.gen <= at.gen {
+		if !m.up() || theirs.gen <= at.gen && (!trimmed || theirs.gen < at.gen || theirs.seq <= at.seq) {
 			continue
 		}
-		out, err := n.evictedOn(n.w.t.Context(), m.id)
+		out, err := n.goneOn(n.w.t.Context(), false, 0, m.id)
 		n.w.must(err)
 		if out[m.id] {
 			continue
@@ -102,9 +112,6 @@ func fleetLives(t *testing.T, seed int64) {
 	// operator meets most.
 	restored := seed%6 == 0
 	restores, trims := restored || seed%4 == 2, seed%4 == 1 && !skews || seed%12 == 6
-	// FROM A MILLION UP A NODE WITH AN EMPTY DATABASE JOINS a log built again: it writes there at
-	// generation 0, before anybody re-anchored it.
-	joins := seed >= 1_000_000
 	up := map[string]bool{"a": true, "b": true, "c": true}
 	seen := map[string]bool{}
 	// ONE HISTORY TO BEGIN WITH, which all three applied.
@@ -226,11 +233,6 @@ func fleetLives(t *testing.T, seed int64) {
 			}
 			saved = nil
 			w.say("  THE LOG IS DELETED AND BUILT AGAIN")
-			if joins {
-				joins, up["d"] = false, true
-				w.join("d").sync()
-				w.say("  d joins with an empty database")
-			}
 		case k < 94 && restores && saved == nil:
 			copied()
 		case restores && saved != nil:
@@ -263,14 +265,11 @@ func fleetLives(t *testing.T, seed int64) {
 			if seen[f] {
 				continue
 			}
-			// TWO READINGS MAY DIFFER FOR A WHILE, where a trim or a restore took what tells them
-			// apart: that is harmless while no write is lost meanwhile, and over at the end.
-			if strings.HasPrefix(f, "READS") {
-				w.say("    ?? %s", f)
-				continue
-			}
 			seen[f] = true
 			w.say("    !! %s", f)
+		}
+		for _, f := range w.differ() {
+			w.say("    ?? %s", f.says)
 		}
 	}
 	// EVERYBODY COMES BACK and does what a node does by itself.
@@ -287,7 +286,7 @@ func fleetLives(t *testing.T, seed int64) {
 	}
 	w.say("end")
 	w.say("    %s", w.line())
-	final := w.judge()
+	final := append(w.settles(up), w.judge()...)
 	for _, f := range final {
 		w.say("    ## %s", f)
 	}
@@ -309,7 +308,7 @@ func fleetLives(t *testing.T, seed int64) {
 		}
 	}
 	w.say("    %s", w.line())
-	ends = append(ends, w.judge()...)
+	ends = append(append(ends, w.settles(up)...), w.judge()...)
 	for _, f := range ends {
 		w.say("    ## %s", f)
 	}

@@ -656,6 +656,10 @@ type Eviction struct {
 	// eviction needs.
 	By string `json:"by,omitempty"`
 
+	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
+	// An older build applies the record without it.
+	Stands *statelog.PeerStands `json:"stands,omitempty"`
+
 	Extra map[string]json.RawMessage `json:"-"`
 }
 

@@ -154,10 +154,11 @@ type RepeatVoids struct {
 	From, Opens uint32
 	After, Last uint64
 
-	// Node is the node re-anchoring, and Evicted whether the fleet evicted a peer, nil
-	// where the domain evicts nobody.
-	Node    string
-	Evicted func(ctx context.Context, node string) (bool, error)
+	// Node is the node re-anchoring, Gone whether it goes on without a peer
+	// ([Standings.Gone]), nil where the domain evicts nobody, and Below what that is asked by.
+	Node  string
+	Gone  func(ctx context.Context, node string, below uint64) (bool, error)
+	Below uint64
 }
 
 // VoidedTail walks a log back over v and answers the newest record a reanchor done again
@@ -196,8 +197,8 @@ func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEn
 			continue
 		}
 		gone, asked := evicted[env.Writer]
-		if !asked && env.Writer != "" && v.Evicted != nil {
-			if gone, err = v.Evicted(ctx, env.Writer); err != nil {
+		if !asked && env.Writer != "" && v.Gone != nil {
+			if gone, err = v.Gone(ctx, env.Writer, v.Below); err != nil {
 				return nil, fmt.Errorf("statelog: read whether %s, which wrote %s's record at %d, is evicted: %w",
 					env.Writer, spec.Name, seq, err)
 			}

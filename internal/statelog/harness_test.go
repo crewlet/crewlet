@@ -869,7 +869,7 @@ func harnessOver(t *testing.T, domain statelog.Domain, q *js.Queue, logger *slog
 		// THE LOG READ BY POSITION THROUGH THE SAME KEYRING, as the
 		// engine's publisher reads it: every record on it is a signed
 		// frame, and the resolution decodes a copy's envelope.
-		Standings:     log,
+		Standings: log, Peers: noPeers,
 		Records:       statelog.VerifiedLog{Log: h.records, Verifier: testVerifier(t, domain)},
 		Rows:          h.rows,
 		Fence:         h.fence,
@@ -1028,3 +1028,6 @@ func appliedAs(h *applyHarness, result string) uint64 {
 	}
 	return total
 }
+
+// noPeers is the register of a fleet of one.
+func noPeers(context.Context, string) (statelog.PeerStands, error) { return statelog.PeerStands{}, nil }

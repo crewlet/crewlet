@@ -74,7 +74,7 @@ func reanchorsAndEnds(t *testing.T, node *config.Bootstrap, cfg *config.Company,
 			Domain: running.domain, Spec: running.spec, Stream: reanchorStreamOf(running), Record: record,
 			Consumer: running.consumer, Runner: endsHere{}, Evicted: running.evicted, DB: s.estate(),
 			By: reanchorOperator.Name, ByKind: reanchorOperator.Kind, OperatorID: reanchorOperator.OperatorID,
-			NodeID: node.Node.ID, PeerEvicted: running.evictedPeer(s), Evictions: running.evictionsOf(s),
+			NodeID: node.Node.ID, PeerGone: running.gonePeer(s), Evictions: running.evictionsOf(s),
 			Readers: func(ctx context.Context) (statelog.LogReaders, error) { return e.readersOf(ctx, running) },
 		}, in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Discard: true}); err != nil {
 			t.Fatalf("re-anchor %s: %v", running.spec.Name, err)
@@ -355,8 +355,8 @@ func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
 // B STANDS AT 2 OF THE LOG THAT WAS DELETED, A at 1 of the one built after, and neither
 // number says anything of the other. B publishes no floor over the new log. A goes on
 // beside B's row. B, its rows moved aside, takes A's and goes on with them, nobody
-// restarted. And with A gone the refusal's other way out keeps B's own rows: B evicts A
-// over the ones it took, gets its own back and re-anchors.
+// restarted. And with A gone the refusal's other way out keeps B's own rows: B gets them back,
+// evicts A from there and re-anchors. An eviction it made over A's rows isn't enough.
 //
 // Mutations: count a row, whatever stream it is of; let the trim of a node keyed to the deleted
 // stream publish.
@@ -429,7 +429,16 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	movesRows(t, file, file+".taken")
 	movesRows(t, file+".aside", file)
 	eb, _ = bootNode(t, &d.b, d.cfg)
-	findsItsTrackerElsewhere(t, eb)
+	stream := findsItsTrackerElsewhere(t, eb).spec.Name
+	// THAT EVICTION IS OF THE GENERATION A OPENED, which this re-anchor gives up along with it.
+	if view, err := eb.ReanchorStatus(t.Context(), stream); err != nil || !strings.Contains(view.Splitting, d.a.Node.ID) {
+		t.Fatalf("over an eviction B's re-anchor makes void, ReanchorStatus = %+v (%v), want A named", view, err)
+	}
+	res, err = eb.NodeGate().Evict(t.Context(), GateRequest{Node: d.a.Node.ID, OpID: statelog.NewOpID(time.Now(), "evict-a-again"),
+		By: gateOperator, Force: true})
+	if err != nil || !res.Complete() {
+		t.Fatalf("B's eviction of A from its own rows = %+v (%v), want every log to hold it", res, err)
+	}
 	reanchorWhatItIsAheadOn(t, eb)
 	servesItsRows(t, eb, "B, over its own rows again")
 	holdsExactly(t, eb, onlyOnB)

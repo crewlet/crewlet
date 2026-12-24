@@ -58,6 +58,10 @@ type Eviction struct {
 	EvictedBy  string    `json:"evicted_by,omitempty"`
 	EvictedAt  time.Time `json:"evicted_at"`
 	Readmitted bool      `json:"readmitted,omitempty"`
+
+	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
+	// An older build applies the record without it.
+	Stands *statelog.PeerStands `json:"stands,omitempty"`
 }
 
 // Generation is a reanchor's record.

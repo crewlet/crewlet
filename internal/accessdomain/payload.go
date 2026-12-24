@@ -342,6 +342,10 @@ type Eviction struct {
 
 	// Readmitted makes this the inverse commit rather than a delete.
 	Readmitted bool `json:"readmitted,omitempty"`
+
+	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
+	// An older build applies the record without it.
+	Stands *statelog.PeerStands `json:"stands,omitempty"`
 }
 
 // Generation is a reanchor's record.

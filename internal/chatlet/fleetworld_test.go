@@ -232,6 +232,7 @@ type fleetStands struct {
 	seq     uint64
 	stored  time.Time
 	created time.Time
+	opener  statelog.Opener
 }
 
 type fleetNode struct {
@@ -247,6 +248,13 @@ type fleetNode struct {
 	// the last sequence up to which they are still this log's.
 	astray bool
 	shared uint64
+	// took is the gates whose outcome the rows have by a reanchor ([fleetWorld.taken]), whatever
+	// they or their peers decided of the same node since.
+	took map[string]bool
+	// left is the gates that landed while the rows had left the line their writer stood on, and
+	// given the ones a reanchor gave up with their generation: the rows forget either with the next.
+	left, given map[string]bool
+	walks       statelog.GoneWalks
 }
 
 type fleetWorld struct {
@@ -262,6 +270,7 @@ type fleetWorld struct {
 	// generation's record did.
 	evicts []fleetEviction
 	opened map[uint32]int
+	passed map[uint32]fleetPassed
 	ops    int
 }
 
@@ -274,9 +283,19 @@ type fleetAccepted struct {
 	live bool
 	past map[uint32]bool
 	// applied is whether it was answered so, in generation gen, and given whether an operator has
-	// gone past its writer under the force flag since.
+	// gone past its writer under the force flag since. abandoned is whether that gave up the very
+	// generation it was written in: rows say so only until their next reanchor.
 	applied, given bool
+	abandoned      bool
 	gen            uint32
+}
+
+// fleetPassed is a generation as its record landed on a log: how many gates had been accepted,
+// and whether its operator gave the force flag.
+type fleetPassed struct {
+	created time.Time
+	gates   int
+	forced  bool
 }
 
 type fleetEviction struct {
@@ -290,7 +309,8 @@ func (w *fleetWorld) say(format string, args ...any) {
 
 func newFleetWorld(t *testing.T, names ...string) *fleetWorld {
 	w := &fleetWorld{t: t, log: &fleetLog{clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
-		register: map[string]fleetStands{}, opened: map[uint32]int{}, signer: testSigner(t), verifier: testVerifier(t)}
+		register: map[string]fleetStands{}, opened: map[uint32]int{},
+		passed: map[uint32]fleetPassed{}, signer: testSigner(t), verifier: testVerifier(t)}
 	w.log.rebuild()
 	for _, id := range names {
 		w.join(id)
@@ -301,7 +321,8 @@ func newFleetWorld(t *testing.T, names ...string) *fleetWorld {
 func (w *fleetWorld) join(id string) *fleetNode {
 	db, estate := storetest.OpenEstate(w.t, filepath.Join(w.t.TempDir(), id+".db"), store.Options{}, 1)
 	w.t.Cleanup(func() { _ = db.Close() })
-	n := &fleetNode{w: w, id: id, db: db, estate: estate, drained: make(chan struct{}, 1)}
+	n := &fleetNode{w: w, id: id, db: db, estate: estate, drained: make(chan struct{}, 1), took: map[string]bool{},
+		left: map[string]bool{}, given: map[string]bool{}}
 	w.nodes = append(w.nodes, n)
 	n.build()
 	return n
@@ -346,7 +367,7 @@ func (n *fleetNode) build() {
 			}
 		},
 		Evicted: func(ctx context.Context, node string) (bool, error) {
-			out, err := n.evictedOn(ctx, node)
+			out, err := n.goneOn(ctx, false, 0, node)
 			return out[node], err
 		},
 	})
@@ -363,7 +384,7 @@ func (n *fleetNode) build() {
 	reserve, err := statelog.NewReserve(spec, func(context.Context) (statelog.Usage, error) { return statelog.Usage{}, nil })
 	w.must(err)
 	pub, err := statelog.NewPublisher(statelog.Deps{
-		Domain: chatlet.Domain{}, Spec: spec, Log: w.log, Standings: w.log,
+		Domain: chatlet.Domain{}, Spec: spec, Log: w.log, Standings: w.log, Peers: w.standsOn,
 		Records: statelog.VerifiedLog{Log: w.log, Verifier: w.verifier}, Rows: rows, Fence: fence, Signer: w.signer,
 		Gates: chatlet.NewGates(n.estate.Reader()), Waiter: fleetWaiter{n}, Voids: n.runner, Identity: n.runner,
 		NodeID: n.id, Admission: reserve, Generation: func() uint32 { return n.runner.Committed().Generation },
@@ -398,7 +419,7 @@ func (n *fleetNode) publish() {
 	cp, found, err := statelog.CheckpointOf(n.w.t.Context(), n.estate, chatlet.Domain{}.Stream().Name)
 	n.w.must(err)
 	if found {
-		n.w.register[n.id] = fleetStands{cp.At.Generation, cp.At.Seq, cp.StoredAt, cp.KeyedTo}
+		n.w.register[n.id] = fleetStands{cp.At.Generation, cp.At.Seq, cp.StoredAt, cp.KeyedTo, cp.Opener}
 	}
 }
 
@@ -415,7 +436,7 @@ func (n *fleetNode) sync() {
 	}
 	fleet := uint32(0)
 	ids := slices.Sorted(maps.Keys(w.register))
-	evicted, err := n.evictedOn(ctx, ids...)
+	evicted, err := n.goneOn(ctx, false, 0, ids...)
 	w.must(err)
 	for id, r := range w.register {
 		if id != n.id && !evicted[id] && sameLog(r.created, created) && n.keyed(created) {
@@ -423,6 +444,24 @@ func (n *fleetNode) sync() {
 		}
 	}
 	n.runner.ObserveFleetGeneration(fleet)
+	// NOBODY STANDS PAST IT ANY MORE, by the register and by the log: it goes on from its rows, as
+	// internal/engine's heartbeat has it.
+	given := uint32(0)
+	for id, r := range w.register {
+		if evicted[id] && sameLog(r.created, created) && n.keyed(created) {
+			given = max(given, r.gen)
+		}
+	}
+	_, _, err = n.runner.RecheckPassed(ctx, statelog.GenerationHolders{Fleet: fleet, Evicted: given,
+		Runs: func(context.Context, string) (bool, error) { return true, nil },
+		Openers: func(ctx context.Context, above uint32) (map[uint32]string, error) {
+			return statelog.GenerationOpeners(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), chatlet.GenerationRecord{},
+				w.standing(), above)
+		}})
+	w.must(err)
+	if n.runner.StopLifted() {
+		n.build()
+	}
 	n.runner.ObserveEnd(n.runner.Stance(), last)
 	for n.runner.Stopped() == nil && !n.pastEnd() {
 		n.follow(ctx)
@@ -527,6 +566,28 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 	return out, nil
 }
 
+// goneOn is internal/engine's stateLog.goneOn.
+func (n *fleetNode) goneOn(ctx context.Context, passing bool, below uint64, nodes ...string) (map[string]bool, error) {
+	out := map[string]bool{}
+	s, err := statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), n.w.standing(), n.estate.Reader())
+	for _, node := range nodes {
+		if err == nil {
+			out[node], err = s.Gone(ctx, node, statelog.Register{Stands: n.w.standsOn, Walks: &n.walks, Passing: passing}, below)
+		}
+	}
+	return out, err
+}
+
+// standsOn is internal/engine's stateLog.standsOn, over the model's register.
+func (w *fleetWorld) standsOn(_ context.Context, node string) (statelog.PeerStands, error) {
+	at, listed := w.register[node]
+	if !listed {
+		return statelog.PeerStands{}, nil
+	}
+	return statelog.PeerStands{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored,
+		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt}, nil
+}
+
 // rows is who the node's rows alone hold evicted.
 func (n *fleetNode) rows() map[string]bool {
 	out := map[string]bool{}
@@ -576,6 +637,11 @@ func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result
 			w.accepted = append(w.accepted, fleetAccepted{by: n.id, op: op, what: what + " " + node, seq: res.Position.Seq,
 				created: created, live: live, past: past, applied: res.Outcome == statelog.OutcomeApplied,
 				gen: res.Position.Generation})
+			for _, m := range w.nodes {
+				if at := m.stands(); at.live && at.gen > res.Position.Generation {
+					m.left[op] = true
+				}
+			}
 		}
 	}
 	return res, err
@@ -710,7 +776,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			candidates = append(candidates, writer)
 		}
 	}
-	evicted, err := n.evictedOn(ctx, candidates...)
+	evicted, err := n.goneOn(ctx, true, 0, candidates...)
 	if err != nil {
 		return in, err
 	}
@@ -755,6 +821,24 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			in.FurtherOnDeleted = append(in.FurtherOnDeleted, statelog.FurtherPeer{Node: id, Level: w.register[id].gen < past.own})
 		}
 	}
+	for _, id := range slices.Sorted(maps.Keys(live)) {
+		if evicted[id] {
+			in.GonePeers = append(in.GonePeers, id)
+		}
+	}
+	counted := slices.Clone(in.ReanchoredPeers)
+	for _, peer := range in.FurtherOnDeleted {
+		counted = append(counted, peer.Node)
+	}
+	out, err := n.evictedOn(ctx, counted...)
+	if err != nil {
+		return in, err
+	}
+	for _, id := range counted {
+		if out[id] {
+			in.CameBack = append(in.CameBack, id)
+		}
+	}
 	unlisted := map[string]uint32{}
 	for gen, writer := range openers {
 		if evicted[writer] {
@@ -796,15 +880,15 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	if which == statelog.ReanchorRepeated {
 		in.Unheld, err = statelog.VoidedTail(ctx, d, spec, enc, w.standing(), statelog.RepeatVoids{From: in.Repeats.From,
-			Opens: next, After: in.Position, Last: bound, Node: n.id, Evicted: n.peerEvicted})
+			Opens: next, After: in.Position, Last: bound, Node: n.id, Gone: n.peerGone, Below: in.Opened})
 		return in, err
 	}
 	in.Unheld, err = statelog.UnheldTail(ctx, d, spec, db, w.standing(), in.Generation, in.FirstSeq, bound)
 	return in, err
 }
 
-func (n *fleetNode) peerEvicted(ctx context.Context, node string) (bool, error) {
-	out, err := n.evictedOn(ctx, node)
+func (n *fleetNode) peerGone(ctx context.Context, node string, below uint64) (bool, error) {
+	out, err := n.goneOn(ctx, true, below, node)
 	return out[node], err
 }
 
@@ -843,7 +927,7 @@ func fleetGuard(in statelog.ReanchorInputs, force bool) statelog.ReanchorGuard {
 func (n *fleetNode) reanchorDeps(stream statelog.ReanchorStream, consumer statelog.ReanchorConsumer) statelog.ReanchorDeps {
 	return statelog.ReanchorDeps{Domain: chatlet.Domain{}, Spec: chatlet.Domain{}.Stream(), Stream: stream,
 		Record: chatlet.GenerationRecord{}, Consumer: consumer, Runner: n.runner,
-		Evicted: chatlet.NewFence(n.estate.Reader(), n.id).Evicted, PeerEvicted: n.peerEvicted,
+		Evicted: chatlet.NewFence(n.estate.Reader(), n.id).Evicted, PeerGone: n.peerGone,
 		Evictions: func(ctx context.Context) ([]statelog.EvictionRow, error) {
 			return chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
 		},
@@ -865,10 +949,18 @@ func (n *fleetNode) reanchorsUntil(force, dies bool) error {
 		if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {
 			number, _ := strconv.ParseUint(gen, 10, 32)
 			w.opened[uint32(number)] = len(w.evicts)
+			w.passed[uint32(number)] = fleetPassed{in.StreamCreatedAt, len(w.accepted), force}
 		}
 	}
 	for i := range w.accepted {
-		w.accepted[i].given = w.accepted[i].given || force && err == nil
+		if a := &w.accepted[i]; force && err == nil {
+			a.given = true
+			from := plan.From
+			if plan.Case == statelog.ReanchorRecreated {
+				from = 0 // that one's number is of the deleted log
+			}
+			a.abandoned = a.abandoned || sameLog(a.created, in.StreamCreatedAt) && a.gen > from && a.gen < plan.Generation
+		}
 	}
 	if err != nil {
 		w.say("  %s re-anchors: refused: %.900s", n.id, err)
@@ -927,7 +1019,8 @@ func (n *fleetNode) adopts(from *fleetNode) {
 		}
 		return nil
 	}))
-	n.astray, n.shared = from.astray, from.shared
+	n.astray, n.shared, n.took = from.astray, from.shared, maps.Clone(from.took)
+	n.left, n.given = maps.Clone(from.left), maps.Clone(from.given)
 	n.build()
 }
 
@@ -968,18 +1061,19 @@ func (n *fleetNode) up() bool {
 	return at.live && !at.stopped && !n.pastEnd() && at.seq+1 >= n.w.log.first
 }
 
-// goesOnAlone is [fleetNode.alone] of a node that counts, which evicts every other but spared.
+// goesOnAlone is [fleetNode.alone] of a node that counts, which evicts every other, and spared
+// too once a refusal still stands: it names whoever its operator has to evict again.
 func (n *fleetNode) goesOnAlone(spared ...string) (found []string) {
 	w := n.w
 	var last error
-	for range 3 {
+	for try := range 3 {
 		w.log.forget() // each try is minutes after the one before
 		n.sync()
 		if at := n.stands(); at.live && !at.stopped && !n.pastEnd() {
 			break
 		}
 		for _, m := range w.nodes {
-			if m != n && !slices.Contains(spared, m.id) {
+			if m != n && (try > 0 || !slices.Contains(spared, m.id)) {
 				_, _ = n.gates(m.id, false, w.op())
 			}
 		}
@@ -1080,10 +1174,18 @@ func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first ui
 	}
 }
 
-// judge compares every reading with the rows of who applied it all.
-func (w *fleetWorld) judge() (found []string) {
+// fleetDiffers is one node's reading that isn't what the rows of who applied it all say.
+type fleetDiffers struct {
+	reader *fleetNode
+	says   string
+}
+
+// differ is every such reading as things stand. TWO MAY DIFFER FOR A WHILE, where a trim or a
+// restore took what tells them apart, or a log was built again under one of them: what it may
+// never do is lose a write meanwhile ([fleetWorld.judge]) or last ([fleetWorld.settles]).
+func (w *fleetWorld) differ() (found []fleetDiffers) {
 	ctx := w.t.Context()
-	created, first, _, _ := w.log.Span(ctx)
+	_, first, _, _ := w.log.Span(ctx)
 	ids := []string{}
 	for _, n := range w.nodes {
 		ids = append(ids, n.id)
@@ -1106,10 +1208,6 @@ func (w *fleetWorld) judge() (found []string) {
 			case at.seq < m.stands().seq:
 				how = "behind"
 			}
-			if at.live && at.gen == m.stands().gen && n.astray {
-				// On what a restored log lost: which rows go on is what the reanchor decides.
-				continue
-			}
 			unread := uint64(1)
 			switch {
 			case at.live && n.astray:
@@ -1123,26 +1221,66 @@ func (w *fleetWorld) judge() (found []string) {
 					// node that can't tell counts it.
 					continue
 				}
-				want, by := truth[x], m.id+"'s rows say"
-				if gate, its := w.itsOwn(m, n, x); its {
-					want, by = gate.evicts, "the last gate where it stands says"
-				}
-				if reads[x] != want {
-					found = append(found, fmt.Sprintf("READS %s: %s reads %s evicted=%v, %s %v", how, n.id, x, reads[x], by, want))
+				if reads[x] != truth[x] {
+					found = append(found, fleetDiffers{n, fmt.Sprintf("READS %s: %s reads %s evicted=%v, %s's rows say %v",
+						how, n.id, x, reads[x], m.id, truth[x])})
 				}
 			}
 		}
-		for _, a := range w.accepted {
+	}
+	return found
+}
+
+// settles plays on while readings differ: the operator of each node that doesn't follow the log
+// asks it to re-anchor, and it goes on, or is told why it may not and so writes nothing. It
+// answers the readings that then still differ, of a node that goes on or was told nothing.
+func (w *fleetWorld) settles(up map[string]bool) (found []string) {
+	told := map[*fleetNode]bool{}
+	for range 3 {
+		if len(w.differ()) == 0 {
+			return nil
+		}
+		w.say("  THE READINGS DIFFER, and whoever stands still is asked to go on")
+		w.log.forget()
+		for _, n := range w.nodes {
+			if told[n] = false; up[n.id] && !n.up() {
+				told[n] = n.reanchors(false) != nil
+			}
+		}
+		for _, n := range w.nodes {
+			n.beat(true, up)
+		}
+		found = append(found, w.judge()...)
+	}
+	for _, f := range w.differ() {
+		if f.reader.up() || !told[f.reader] {
+			found = append(found, f.says)
+		}
+	}
+	return found
+}
+
+// judge is what was answered and isn't so in the rows of who applied it all, and who may go on
+// past whom.
+func (w *fleetWorld) judge() (found []string) {
+	ctx := w.t.Context()
+	created, _, _, _ := w.log.Span(ctx)
+	for _, m := range w.truths() {
+		for i, a := range w.accepted {
 			if !sameLog(a.created, created) || a.seq > m.stands().seq || m.holdsOp(a.op) {
 				continue
 			}
 			_, _, _, held, _ := w.log.At(ctx, a.seq)
 			switch {
-			case !held || w.log.recs[a.seq-1].id != a.op || w.taken(m, a.seq):
+			case !held || w.log.recs[a.seq-1].id != a.op || m.took[a.op] || m.given[a.op] || a.abandoned || w.givenBack(m, a.seq):
+			case w.taken(m, a.seq):
+				m.took[a.op] = true
 			case a.applied && !w.told(a):
 				found = append(found, fmt.Sprintf("LOST: %s's %s at %d was applied, and %s went past it with nobody told", a.by,
 					a.what, a.seq, m.id))
-			case !w.voided(m, a.seq) && (!a.live || !w.contested(m, a.seq, w.genAt(a.seq), a.past)):
+			case w.voided(m, a.seq):
+				m.given[a.op] = true
+			case !a.live && !m.left[a.op] || !w.contested(m, a, i):
 				found = append(found, fmt.Sprintf("LOST: %s's %s at %d was accepted, and %s applied it nowhere", a.by, a.what, a.seq, m.id))
 			}
 		}
@@ -1194,33 +1332,47 @@ func gateSubject(node string) string {
 	return chatlet.Domain{}.Stream().SubjectPrefix + "." + chatlet.Domain{}.EvictionSubject(node).String()
 }
 
-// contested is whether m's rows drop the gate at seq though it holds for rows at generation line,
-// which m's reanchor went past: for whoever stands there and goes on, it counts. Until
-// somebody does, m's rows and the nodes left behind answer differently, by design.
-func (w *fleetWorld) contested(m *fleetNode, seq uint64, line uint32, past map[uint32]bool) bool {
-	gate, held := w.gateAt(seq)
-	return held && line < m.stands().gen && !m.holdsOp(gate.op) && !w.taken(m, seq) && w.holds(seq, line, past)
-}
-
-// itsOwn is the contested gate on node that n, left behind by m, goes by: the last that holds
-// where n stands, unless m's rows took one after it. One n's own rows took is the peers' to
-// judge: their reanchor made it void, and a new one says that node is gone. On a log built again
-// under n's rows it goes by none: there the first eviction decides.
-func (w *fleetWorld) itsOwn(m, n *fleetNode, node string) (fleetGate, bool) {
-	if !n.stands().live {
-		return fleetGate{}, false
-	}
-	for seq := uint64(len(w.log.recs)); seq > 0; seq-- {
-		gate, is := w.gateAt(seq)
-		switch {
-		case !is || gate.node != node:
-		case w.contested(m, seq, n.stands().gen, n.past()):
-			return gate, !n.holdsOp(gate.op)
-		case m.holdsOp(gate.op) || w.taken(m, seq):
-			return fleetGate{}, false
+// givenBack is whether the gate at seq evicts a node that has forced its own way on since, over a
+// log nobody could put in order, behind m's rows: its record says that it counts all the same. Only
+// one its operator asked for with the force flag: whoever evicted the node was told otherwise.
+func (w *fleetWorld) givenBack(m *fleetNode, seq uint64) bool {
+	gate, _ := w.gateAt(seq)
+	past := m.past()
+	for gen := uint32(1); gen <= m.stands().gen; gen++ {
+		opened := w.openedAt(gen)
+		if past[gen] || opened <= seq || !w.passed[gen].forced {
+			continue
+		}
+		_, payload, _, _, err := w.whole().At(w.t.Context(), opened)
+		w.must(err)
+		env, err := chatlet.Domain{}.Envelope(payload)
+		w.must(err)
+		says, err := chatlet.GenerationRecord{}.GenerationDecided(payload)
+		w.must(err)
+		if gate.evicts && says.Gates.Back && env.Writer == gate.node {
+			return true
 		}
 	}
-	return fleetGate{}, false
+	return false
+}
+
+// contested is whether m's rows drop a, the i-th gate accepted, though it holds for rows where
+// its writer stood, which m's had left when it landed: for whoever stands there and goes on, it
+// counts. Until somebody does, m's rows and the nodes left behind answer differently, by
+// design. One accepted while m's rows stood there too was m's to take or to make void.
+func (w *fleetWorld) contested(m *fleetNode, a fleetAccepted, i int) bool {
+	line, past, left := w.genAt(a.seq), m.past(), m.left[a.op]
+	for gen := line + 1; gen <= m.stands().gen; gen++ {
+		at := w.passed[gen]
+		left = left || !past[gen] && sameLog(at.created, a.created) && at.gates <= i
+	}
+	return left && !w.taken(m, a.seq) && w.holds(a.seq, line, a.past)
+}
+
+// openedAt is where the newest record that opened gen landed, trimmed or not.
+func (w *fleetWorld) openedAt(gen uint32) uint64 {
+	subject, _ := chatlet.GenerationRecord{}.GenerationSubject(gen)
+	return w.untrimmed().lastOn(chatlet.Domain{}.Stream().SubjectPrefix + "." + subject.String())
 }
 
 // holds is whether the gate at seq applies for rows at generation line: it is of one that they
@@ -1259,9 +1411,9 @@ func (w *fleetWorld) gateAt(seq uint64) (fleetGate, bool) {
 	}
 	env, err := chatlet.Domain{}.Envelope(body)
 	w.must(err)
-	_, evicts, err := chatlet.Domain{}.Evicts(body)
+	says, err := chatlet.Domain{}.Evicts(body)
 	w.must(err)
-	return fleetGate{node, env.Writer, env.OpID, env.Gen, evicts}, true
+	return fleetGate{node, env.Writer, env.OpID, env.Gen, says.Evicts}, true
 }
 
 // taken is whether m's rows have the gate at seq by the reanchor of a restored log, which takes
@@ -1271,8 +1423,7 @@ func (w *fleetWorld) taken(m *fleetNode, seq uint64) bool {
 	ctx := w.t.Context()
 	cp, _ := m.checkpoint(ctx)
 	for gen := cp.At.Generation; gen > 0; gen-- {
-		subject, _ := chatlet.GenerationRecord{}.GenerationSubject(gen)
-		opened := w.untrimmed().lastOn(chatlet.Domain{}.Stream().SubjectPrefix + "." + subject.String())
+		opened := w.openedAt(gen)
 		if opened <= seq {
 			continue
 		}
@@ -1289,9 +1440,9 @@ func (w *fleetWorld) taken(m *fleetNode, seq uint64) bool {
 		}
 		_, body, _, _, err := w.whole().At(ctx, seq)
 		w.must(err)
-		_, evicts, err := chatlet.Domain{}.Evicts(body)
+		on, err := chatlet.Domain{}.Evicts(body)
 		w.must(err)
-		return m.rows()[gate[strings.LastIndex(gate, ".")+1:]] == evicts
+		return m.rows()[gate[strings.LastIndex(gate, ".")+1:]] == on.Evicts
 	}
 	return false
 }

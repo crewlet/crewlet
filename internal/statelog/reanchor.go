@@ -231,6 +231,10 @@ type ReanchorInputs struct {
 	// the checkpoint is what every other reader of the generation takes.
 	Generation uint32
 
+	// GonePeers is who the plan goes past because an eviction lets it ([Standings.Gone]), and
+	// CameBack who was evicted and has gone on since, so that it counts again.
+	GonePeers, CameBack []string
+
 	// Abandoned is the highest generation of this domain opened by a node
 	// the fleet has EVICTED, when above Generation, else zero: read from the
 	// evicted node's position row, its trim floor and its generation records
@@ -382,6 +386,27 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 		"of the lost history, and the identity claim would be violated "+
 		"silently and for ever, with no log left to reconcile the two from. "+
 		"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
+}
+
+// evictAgain is what an operator does about a peer whose eviction no longer counts.
+func evictAgain(peer string) string {
+	return fmt.Sprintf("If its rows go on, adopt them. If it's to go for good, stop it, evict it again (`crewlet "+
+		"retention evict %s -confirm %s`) and re-run", peer, peer)
+}
+
+// withCameBack is refusal, saying of each peer that was evicted that this doesn't count.
+func (in ReanchorInputs) withCameBack(refusal error) error {
+	var told *Telling
+	if len(in.CameBack) == 0 || !errors.As(refusal, &told) {
+		return refusal
+	}
+	it, went := "it", "it went"
+	if len(in.CameBack) > 1 {
+		it, went = "them", "they went"
+	}
+	return &Telling{Say: fmt.Sprintf("%s. The eviction of %s on the log doesn't let this node past %s: %s on since, "+
+		"the record doesn't say how a node stood, or this reanchor would make it void. Stop %s before you evict again",
+		strings.TrimSuffix(told.Say, "."), words.And(in.CameBack), it, went, it), Err: told.Err}
 }
 
 // splittingFurther is it where peers stand further on the stream that was deleted.
@@ -745,7 +770,8 @@ func (in ReanchorInputs) Gone() *GoneRecords {
 // Discarding is the refusal a reanchor of these facts makes unless the operator
 // accepts discarding what it names ([ReanchorGuard.Discard]), and nil when it
 // discards nothing: the restored case over a log holding records these rows do
-// not, or that held some it has since lost ([ReanchorInputs.Gone]), and the repeated one over what other nodes wrote in the generations it skips
+// not, or that held some it has since lost ([ReanchorInputs.Gone]), and the
+// repeated one over what other nodes wrote in the generations it skips
 // ([ReanchorInputs.Unheld]). A method of the facts, like
 // [ReanchorInputs.Case], so the status and the transition agree.
 func (in ReanchorInputs) Discarding() error {
@@ -844,7 +870,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	// are missing leaves no guard below anything to weigh.
 	which, cursor, err := in.Case()
 	if err != nil {
-		return ReanchorPlan{}, err
+		return ReanchorPlan{}, in.withCameBack(err)
 	}
 	// THEN WHAT IT WOULD DISCARD, which only the operator may accept: before
 	// the fleet guards, as a fact about the log whichever node runs the verb.
@@ -852,7 +878,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 		return ReanchorPlan{}, refusal
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
-		return ReanchorPlan{}, refusal
+		return ReanchorPlan{}, in.withCameBack(refusal)
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
 		return ReanchorPlan{}, refusal
@@ -1068,9 +1094,9 @@ type ReanchorDeps struct {
 	// with an eviction gate alone ([EvictionProbe]).
 	Evictions func(ctx context.Context) ([]EvictionRow, error)
 
-	// PeerEvicted reports whether the fleet evicted a node from the domain, nil for a
-	// domain with no eviction gate ([RepeatVoids.Evicted]).
-	PeerEvicted func(ctx context.Context, node string) (bool, error)
+	// PeerGone is [Standings.Gone] on this log, asked again once this node's own record is on
+	// it; nil for a domain with no eviction gate.
+	PeerGone func(ctx context.Context, node string, below uint64) (bool, error)
 
 	// Readers is what every other node the log counts says it reads there, for a generation
 	// record that needs a field ([RecordFields]).
@@ -1310,7 +1336,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		// learns of this one. From where the first walk began, which asked about all below,
 		// unless the log came back shorter since.
 		walk := RepeatVoids{From: plan.From, Opens: gen, After: in.LastSeq, Last: opened - 1,
-			Node: d.NodeID, Evicted: d.PeerEvicted}
+			Node: d.NodeID, Gone: d.PeerGone, Below: opened}
 		if in.Opened > 0 {
 			walk.After = in.Opened - 1
 		}
@@ -1333,6 +1359,24 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		}
 		if voided != nil {
 			plan.Discarded = voided
+		}
+	}
+
+	// AND STILL WITHOUT THE PEERS it goes past: one that came back since the log was read can
+	// have been told that what it wrote below this node's record is applied.
+	if keeps && d.PeerGone != nil {
+		for _, peer := range in.GonePeers {
+			gone, goneErr := d.PeerGone(post, peer, opened)
+			if goneErr != nil {
+				return ReanchorPlan{}, stoppedReanchor(goneErr, "%s's generation %d is open at sequence %d, and "+
+					"whether %s, which was evicted, came back meanwhile couldn't be read. Nothing else is "+
+					"committed; re-run the reanchor", d.Domain.Name(), gen, opened, peer)
+			}
+			if !gone {
+				return ReanchorPlan{}, refuseReanchor("%s came back to %s while this node re-anchored it, so its "+
+					"eviction no longer counts. This node's generation %d is open at sequence %d, and nothing "+
+					"else is committed. %s", peer, in.Stream, gen, opened, evictAgain(peer))
+			}
 		}
 	}
 
@@ -1598,25 +1642,40 @@ func generationIsOurs(ctx context.Context, d ReanchorDeps, subject string, seq u
 func nobodyMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in ReanchorInputs, gen uint32,
 	guard ReanchorGuard, state string) error {
 
-	other, err := openedMeanwhile(ctx, d, spec, in, gen, guard)
+	others, err := openedMeanwhile(ctx, d, spec, in, gen, guard)
 	if err != nil {
 		return stoppedReanchor(err, "whether another node opened a generation of %s below %d meanwhile couldn't "+
 			"be read. %s; re-run the reanchor", d.Domain.Name(), gen, state)
 	}
-	if other == nil {
+	if len(others) == 0 {
 		return nil
 	}
-	writer := other.writer
-	mine := fmt.Sprintf("stop %s, evict it here (`crewlet retention evict %s -confirm %s`) and re-run",
-		writer, writer, writer)
+	// EVERY ONE, since the force flag goes past them all when it is given again.
+	var writers []string
+	newest := uint32(0)
+	for _, other := range others {
+		newest = max(newest, other.gen)
+		if !slices.Contains(writers, other.writer) {
+			writers = append(writers, other.writer)
+		}
+	}
+	opened, it := fmt.Sprintf("generation %d", newest), "it"
+	if len(others) > 1 {
+		opened = fmt.Sprintf("generations up to %d", newest)
+	}
+	if len(writers) > 1 {
+		it = "them"
+	}
+	_, _, evict := reanchoredPast(writers)
+	mine := fmt.Sprintf("stop %s, evict %s here (%s) and re-run", words.And(writers), it, evict)
 	if in.Trimmed {
 		// NO EVICTION IS TAKEN from a node left behind there ([ReanchorInputs.goesOn]).
-		mine = fmt.Sprintf("stop %s and re-run with the force flag", writer)
+		mine = fmt.Sprintf("stop %s and re-run with the force flag", words.And(writers))
 	}
-	return refuseReanchor("%s opened generation %d of %s while this node re-anchored it. %s, and one of the two "+
-		"has to give way. To go on with %s's rows, stop this node, evict it there (`crewlet retention evict %s "+
-		"-confirm %s`) and re-anchor the log there if it asks for that. To go on with this node's, %s", writer,
-		other.gen, in.Stream, state, writer, d.NodeID, d.NodeID, mine)
+	return refuseReanchor("%s opened %s of %s while this node re-anchored it. %s, and only one node's rows can go "+
+		"on. For those of %s, stop this node, evict it there (`crewlet retention evict %s -confirm %s`) and "+
+		"re-anchor the log there if it asks for that. For this node's, %s", words.And(writers), opened, in.Stream,
+		state, words.Or(writers), d.NodeID, d.NodeID, mine)
 }
 
 // stillConfirmed reads the stream's instant again and refuses unless it is the

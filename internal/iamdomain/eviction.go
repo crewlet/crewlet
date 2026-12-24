@@ -56,21 +56,21 @@ func (Domain) EvictionSubject(node string) statelog.Subject {
 // It takes the record's BODY, which a verified log hands back
 // ([statelog.VerifiedLog]): every record here is a signed frame, and decoding
 // the frame itself would read every record as unreadable.
-func (Domain) Evicts(payload []byte) (by string, evicts bool, err error) {
+func (Domain) Evicts(payload []byte) (statelog.NodeGate, error) {
 	record, err := Decode(payload)
 	if err != nil {
-		return "", false, fmt.Errorf("iamdomain: decode a record from an eviction "+
+		return statelog.NodeGate{}, fmt.Errorf("iamdomain: decode a record from an eviction "+
 			"subject: %w", err)
 	}
 	if record.Subject.Kind != KindEviction || record.Op != OpEviction {
-		return "", false, fmt.Errorf("iamdomain: the record on an eviction subject "+
+		return statelog.NodeGate{}, fmt.Errorf("iamdomain: the record on an eviction subject "+
 			"is op %q on %s", record.Op, record.Subject)
 	}
 	eviction, err := DecodeEviction(record.Mutation)
 	if err != nil {
-		return "", false, err
+		return statelog.NodeGate{}, err
 	}
-	return eviction.By, !eviction.Readmit, nil
+	return statelog.NodeGate{By: eviction.By, Evicts: !eviction.Readmit, Stands: eviction.Stands}, nil
 }
 
 // Generations is this log's reanchor record.
@@ -181,17 +181,21 @@ func (w *Writer) gateNode(ctx context.Context, opID, nodeID string,
 	if err := w.mayOperate(OpEviction); err != nil {
 		return statelog.Result{}, err
 	}
-	mutation, err := EncodeEviction(Eviction{Readmit: readmit, By: w.Actor})
-	if err != nil {
-		return statelog.Result{}, err
-	}
 	rec, err := w.record(EvictionSubject(nodeID), OpEviction, "", RootScope(),
-		mutation, "")
+		nil, "")
 	if err != nil {
 		return statelog.Result{}, err
 	}
 	req := w.request(ctx, &rec, opID, statelog.PatternArbitrated, nil)
 	req.NodeGate = true
+	write := req.Decide
+	req.Decide = func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+		var err error
+		if rec.Mutation, err = EncodeEviction(Eviction{Readmit: readmit, By: w.Actor, Stands: stamp.Stands}); err != nil {
+			return statelog.Decision{}, err
+		}
+		return write(tx, stamp)
+	}
 	req.Standing = func(tx *sql.Tx, held statelog.Position) error {
 		row, found, err := standingIn(ctx, tx, nodeID)
 		if err != nil {

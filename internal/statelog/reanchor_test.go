@@ -2272,7 +2272,7 @@ func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
 				openedBy(t, f, 1, tc.before)
 			}
 			deps := f.deps(probeDomain{})
-			deps.PeerEvicted = func(_ context.Context, node string) (bool, error) { return node == "node-x", nil }
+			deps.PeerGone = func(_ context.Context, node string, _ uint64) (bool, error) { return node == "node-x", nil }
 			if tc.after != "" {
 				deps.Stream = landsAfter{f.log, func() { openedBy(t, f, 1, tc.after) }}
 			}
@@ -2281,7 +2281,7 @@ func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
 			}
 			plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
 			if tc.refused != "" {
-				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "node-b opened generation 1") ||
+				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), `"node-b" opened generation 1`) ||
 					!strings.Contains(err.Error(), tc.refused) || !strings.Contains(err.Error(), "retention evict node-b") {
 					t.Fatalf("over a peer's record landed since = %v, want a refusal naming it", err)
 				}
@@ -2311,26 +2311,81 @@ func (l landsWith) Append(ctx context.Context, subject, msgID string, expect *ui
 	return l.reanchorLog.Append(ctx, subject, msgID, expect, body)
 }
 
-// A PEER THAT GAVE ITS ROWS UP THERE HOLDS NOBODY BACK: it evicted itself in the generation it
-// opened, which this node's record makes void along with that eviction. So it's judged as the
-// log stood below that record.
+// A PEER'S OWN WORD THAT IT IS GONE LETS NOBODY PAST IT where it wrote that in the generation it
+// opened: this node's record makes both void, and the peer would count again beside this node.
+// This node's own eviction of it outlasts that record, so it goes on.
 //
-// Mutation: judge it by the whole log.
-func TestAReanchorGoesOnPastAPeerThatEvictedItself(t *testing.T) {
+// Mutations: weigh an eviction the reanchor makes void; weigh none.
+func TestAReanchorGoesPastAPeerOnlyByAnEvictionThatOutlastsIt(t *testing.T) {
+	t.Parallel()
+	const byPeer = `{"gen":1,"writer":"node-b","evicts":true,"stands":{}}`
+	const byThis = `{"gen":0,"writer":"node-a","evicts":true,"stands":{}}`
+	for name, c := range map[string]struct {
+		gates []string
+		past  bool
+	}{
+		"the peer's own, in what it opened": {gates: []string{byPeer}},
+		"this node's":                       {gates: []string{byThis}, past: true},
+		"the peer's, then this node's":      {gates: []string{byPeer, byThis}, past: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReanchorFixture(t)
+			seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+			openedBy(t, f, 1, "node-b")
+			for i, gate := range c.gates {
+				if _, _, err := f.log.Append(t.Context(), probePrefix+".eviction.node-b", fmt.Sprint("evict-", i), nil,
+					[]byte(gate)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := f.log.records()
+			in := reanchorInputs()
+			in.Position, in.Highest, in.Through = 4, 4, []uint32{0}
+			deps := f.deps(evictingProbe{})
+			deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
+			deps.PeerGone = func(ctx context.Context, node string, below uint64) (bool, error) {
+				return standingsOn(t, evictingProbe{}, f.log, f.estate.Reader()).Gone(ctx, node,
+					statelog.Register{Stands: noPeers, Passing: true}, below)
+			}
+			plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
+			if c.past {
+				if err != nil || plan.Generation != 2 {
+					t.Fatalf("Reanchor = %+v (%v), want it done, into 2", plan, err)
+				}
+				return
+			}
+			if after := f.log.records(); err == nil || after != before {
+				t.Fatalf("Reanchor = %+v (%v) with %d records on the log, want it refused with the %d it had",
+					plan, err, after, before)
+			}
+		})
+	}
+}
+
+// A GENERATION THAT OPENED NOTHING STAYS THAT, though this node's record makes void the eviction
+// that dropped it: node-c opened one while node-b, which this node goes past, had it evicted.
+//
+// Mutation: judge the records of others with this node's own on the log.
+func TestAReanchorGoesPastAGenerationThatOpenedNothing(t *testing.T) {
 	t.Parallel()
 	f := newReanchorFixture(t)
 	seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
-	in := reanchorInputs()
-	in.Position, in.Highest, in.Through = 4, 4, []uint32{0}
 	openedBy(t, f, 1, "node-b")
-	if _, _, err := f.log.Append(t.Context(), probePrefix+".eviction.node-b", "evict-b", nil,
-		[]byte(`{"gen":1,"writer":"node-b","evicts":true}`)); err != nil {
-		t.Fatal(err)
-	}
+	f.log.put(probePrefix+".eviction.node-c", "evict-c", []byte(`{"gen":1,"writer":"node-b","evicts":true,"stands":{}}`))
+	openedBy(t, f, 2, "node-c")
+	f.log.put(probePrefix+".eviction.node-b", "evict-b", []byte(`{"gen":0,"writer":"node-a","evicts":true,"stands":{}}`))
+	in := reanchorInputs()
+	in.Position, in.Highest, in.Abandoned, in.Through = 4, 4, 2, []uint32{0}
 	deps := f.deps(evictingProbe{})
 	deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
-	if plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed()); err != nil || plan.Generation != 2 {
-		t.Fatalf("Reanchor = %+v (%v), want it done, into 2", plan, err)
+	deps.PeerGone = func(ctx context.Context, node string, below uint64) (bool, error) {
+		return standingsOn(t, evictingProbe{}, f.log, f.estate.Reader()).Gone(ctx, node,
+			statelog.Register{Stands: noPeers, Passing: true}, below)
+	}
+	plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
+	if err != nil || plan.Generation != 3 {
+		t.Fatalf("Reanchor = %+v (%v), want it done, into 3", plan, err)
 	}
 }
 
@@ -2450,6 +2505,33 @@ func TestAReanchorAsksWhoReadsItsRecord(t *testing.T) {
 				t.Errorf("a refused reanchor moved the log's end from %d to %d", before, after)
 			}
 		})
+	}
+}
+
+// A PEER THAT WAS EVICTED AND COUNTS AGAIN is told as that: the operator evicted it once, and
+// the refusal has to say why that isn't enough.
+//
+// Mutation: refuse with the plain words.
+func TestARefusalSaysWhichEvictionsNoLongerCount(t *testing.T) {
+	t.Parallel()
+	in := reanchorInputs()
+	in.ReanchoredPeers = []string{"node-2", "node-3"}
+	for _, tc := range []struct {
+		back []string
+		says string
+	}{
+		{nil, ""},
+		{[]string{"node-2"}, `The eviction of "node-2" on the log doesn't let this node past it: it went on since`},
+		{[]string{"node-2", "node-3"},
+			`The eviction of "node-2" and "node-3" on the log doesn't let this node past them: they went on since`},
+	} {
+		in.CameBack = tc.back
+		_, err := statelog.PermitReanchor(in, confirmed())
+		said, _ := statelog.Tell(err)
+		if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "already re-anchored") ||
+			!strings.Contains(said, tc.says) || (tc.back == nil) == strings.Contains(said, "The eviction of") {
+			t.Errorf("with %v back the refusal is %q (%v), want it saying %q", tc.back, said, err, tc.says)
+		}
 	}
 }
 
@@ -2955,12 +3037,13 @@ func (evictingProbe) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{Kind: "eviction", ID: node}
 }
 
-func (evictingProbe) Evicts(payload []byte) (string, bool, error) {
+func (evictingProbe) Evicts(payload []byte) (statelog.NodeGate, error) {
 	var body struct {
-		Evicts bool `json:"evicts"`
+		Evicts bool                 `json:"evicts"`
+		Stands *statelog.PeerStands `json:"stands"`
 	}
 	err := json.Unmarshal(payload, &body)
-	return "ops", body.Evicts, err
+	return statelog.NodeGate{By: "ops", Evicts: body.Evicts, Stands: body.Stands}, err
 }
 
 // WHO OPENED EACH GENERATION IS READ OFF THE LOG, past what the register knows.

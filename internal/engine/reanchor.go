@@ -123,9 +123,9 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 		Evicted:  running.evicted,
 		DB:       s.estate(),
 
-		PeerEvicted: running.evictedPeer(s),
-		Evictions:   running.evictionsOf(s),
-		Readers:     func(ctx context.Context) (statelog.LogReaders, error) { return e.readersOf(ctx, running) },
+		PeerGone:  running.gonePeer(s),
+		Evictions: running.evictionsOf(s),
+		Readers:   func(ctx context.Context) (statelog.LogReaders, error) { return e.readersOf(ctx, running) },
 		// The operator in the three columns every write carries, in the
 		// actor vocabulary every domain's generation record reads.
 		By: req.By.Name, ByKind: req.By.Kind, OperatorID: req.By.OperatorID,
@@ -376,7 +376,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			candidates = append(candidates, writer)
 		}
 	}
-	evicted, err := c.log.evictedOn(ctx, running.domain, running.spec, running.standing(), candidates)
+	evicted, err := c.log.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true, 0)
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the peers ahead "+
 			"of this node on %s are evicted couldn't be read, and an evicted "+
@@ -431,6 +431,10 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		}
 	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
+	if err = c.log.weighEvictions(ctx, running, &in, rows, past, openers, evicted); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "which peers of %s were evicted couldn't be read. "+
+			"Check the broker and re-run", stream)
+	}
 	if err = passedAt(ctx, &in, rows, domain, openers, running.log); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "the last record of %s, which bounds what a peer "+
 			"with no position row can hold, couldn't be read. Check the broker and re-run", stream)
@@ -453,6 +457,38 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		return statelog.ReanchorInputs{}, err
 	}
 	return in, nil
+}
+
+// weighEvictions fills in who the reanchor goes past because an eviction lets it, and which
+// of the peers it can't go past were evicted all the same.
+func (s *stateLog) weighEvictions(ctx context.Context, running *runningLog, in *statelog.ReanchorInputs,
+	rows []coord.NodePositions, past pastRows, openers map[uint32]string, gone map[string]bool) error {
+
+	stands := map[string]bool{}
+	for _, row := range rows {
+		if at, runs := row.Domains[running.domain.Name()]; runs && past.overtakenBy(at) {
+			stands[row.NodeID] = true
+		}
+	}
+	for _, writer := range openers {
+		stands[writer] = true
+	}
+	counted := slices.Clone(in.ReanchoredPeers)
+	for _, peer := range in.FurtherOnDeleted {
+		counted = append(counted, peer.Node)
+	}
+	for _, node := range slices.Sorted(maps.Keys(stands)) {
+		if gone[node] {
+			in.GonePeers = append(in.GonePeers, node)
+		}
+	}
+	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), counted)
+	for _, node := range counted {
+		if evicted[node] {
+			in.CameBack = append(in.CameBack, node)
+		}
+	}
+	return err
 }
 
 // passedAt fills in how far the peers that re-anchored the log stand, and with which rows
@@ -529,7 +565,7 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	if which == statelog.ReanchorRepeated {
 		in.Unheld, err = statelog.VoidedTail(ctx, running.domain, running.spec, enc, running.standing(),
 			statelog.RepeatVoids{From: in.Repeats.From, Opens: next, After: in.Position, Last: bound,
-				Node: c.nodeID, Evicted: running.evictedPeer(c.log)})
+				Node: c.nodeID, Gone: running.gonePeer(c.log), Below: in.Opened})
 		if err != nil {
 			return reanchorUnread(err, "what other nodes wrote to %s in the generations this reanchor would "+
 				"make void couldn't be read. %s", stream, statelog.WalkRemedy(err, false))

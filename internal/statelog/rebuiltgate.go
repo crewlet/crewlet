@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // onRebuilt is whether err refused req because its log was built again under this node's
@@ -37,13 +38,19 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 	}
 	subject := p.subjectOf(req.Subject)
 	word, held := gates.standing[subject]
+	later := held && word.opID != req.OpID && word.seq > gates.landed(req.OpID)
+	if !later {
+		if err = p.outlived(ctx, req, gates); err != nil {
+			return Result{}, err
+		}
+	}
 	if gates.whole && held && word.opID == req.OpID && gates.lasts(word) {
 		return p.afterReanchor(req, word, true), nil
 	}
 	if err = p.standsOnRebuilt(req, gates, rebuilt); err != nil {
 		return Result{}, err
 	}
-	if at := gates.landed(req.OpID); at > 0 && held && word.opID != req.OpID && word.seq > at {
+	if later && gates.landed(req.OpID) > 0 {
 		// THE LOG KNOWS EVERY OPERATION ON IT, however long ago it came: past the broker's
 		// duplicate window a repeat would land again, over what was decided since.
 		return Result{}, p.supersededBy(req, word)
@@ -51,9 +58,12 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 
 	// NO OPERATION IS LOOKED UP: the ledger's rows are of the deleted stream, and one of them
 	// would answer for a record this log never held.
+	stands := p.standsNow(ctx, req)
 	snap, err := p.rows.Snapshot(ctx, req.Subject, req.Scope, "", nil,
 		func(tx *sql.Tx, _ Position) (Decision, error) {
-			return req.Decide(tx, p.stampAt(Position{Stream: p.stream}))
+			stamp := p.stampAt(Position{Stream: p.stream})
+			stamp.Stands = stands
+			return req.Decide(tx, stamp)
 		})
 	if err != nil {
 		return Result{}, err
@@ -140,6 +150,52 @@ func (p *Publisher) afterReanchor(req Request, word standingRecord, collapsed bo
 		Rounds:        1,
 		Collapsed:     collapsed,
 		AfterReanchor: true,
+	}
+}
+
+// standsNow is where the register has the node req is about, nil for any other write and
+// where it can't be read: the eviction then holds as every other, and lets nobody go on past
+// a peer that stands further.
+func (p *Publisher) standsNow(ctx context.Context, req Request) *PeerStands {
+	if !req.NodeGate || p.peers == nil || !evictions(p.domain) {
+		return nil
+	}
+	node := p.gateReader().nodeOf(p.subjectOf(req.Subject))
+	row, err := p.peers(ctx, node)
+	if err != nil {
+		p.logger.WarnContext(ctx, "statelog_peer_unread", "domain", p.domain.Name(), "node", node,
+			"error", err.Error(), "detail", "where the node stands couldn't be read off the register, so "+
+				"this record doesn't say it. Evict the node again before a reanchor goes past it")
+		return nil
+	}
+	return &row
+}
+
+// outlived refuses to answer an eviction from the record it already wrote, once the node it
+// evicts has gone on since: that record lets nobody go on without it any more
+// ([Standings.Gone]), and a repeat under the same id writes no other.
+func (p *Publisher) outlived(ctx context.Context, req Request, gates foldedGates) error {
+	at := gates.landed(req.OpID)
+	i := slices.IndexFunc(gates.events, func(e gateEvent) bool { return at > 0 && e.seq == at })
+	if i < 0 || !gates.events[i].evicts {
+		return nil
+	}
+	gate := gates.events[i]
+	if !gates.cameBack(gate.node, at) {
+		row, err := p.peers(ctx, gate.node)
+		if err != nil {
+			return fmt.Errorf("statelog: read where %s stands on %s: %w", gate.node, p.stream, err)
+		}
+		if gate.names == nil || gate.names.Same(row) {
+			return nil
+		}
+	}
+	return &Unavailable{
+		Reason: ReasonSuperseded,
+		Detail: fmt.Sprintf("this operation evicted %s from %s at sequence %d, and %s has gone on since. Stop "+
+			"it, then evict it again under a fresh operation id", gate.node, p.stream, at, gate.node),
+		Position: Position{Stream: p.stream, Generation: gate.gen, Seq: at},
+		OpID:     req.OpID,
 	}
 }
 
@@ -234,6 +290,9 @@ func (p *Publisher) expectOnLog(ctx context.Context, req Request, snap Snap) (*u
 	word := gates.leftWord(p.generation(), subject)
 	if at := gates.landed(req.OpID); at > 0 && word.opID != req.OpID && word.seq > at {
 		return nil, p.supersededBy(req, word)
+	}
+	if err = p.outlived(ctx, req, gates); err != nil {
+		return nil, err
 	}
 	expect := gates.last[subject]
 	if expect == 0 {

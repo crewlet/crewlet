@@ -1343,13 +1343,24 @@ func appendReadmission(t *testing.T, running *runningLog, opID, node string) uin
 	return appendStanding(t, running, opID, 0, "", worklet.Eviction{NodeID: node, Readmitted: true})
 }
 
+// appendEvictionOf is [appendEviction] saying where the register has node, as the engine's
+// own record does; the others say it has no row.
+func appendEvictionOf(t *testing.T, s *stateLog, running *runningLog, opID, node string) uint64 {
+	t.Helper()
+	stands, err := s.standsOn(running.domain)(t.Context(), node)
+	if err != nil {
+		t.Fatalf("read where %s stands: %v", node, err)
+	}
+	return appendStanding(t, running, opID, 0, "", worklet.Eviction{NodeID: node, Stands: &stands})
+}
+
 // appendEvictionAs is [appendEviction] as a named writer standing in a given
 // generation publishes it: the two stamps a peer's record carries.
 func appendEvictionAs(t *testing.T, running *runningLog, opID, node string,
 	gen uint32, writer string) uint64 {
 
 	t.Helper()
-	return appendStanding(t, running, opID, gen, writer, worklet.Eviction{NodeID: node})
+	return appendStanding(t, running, opID, gen, writer, worklet.Eviction{NodeID: node, Stands: &statelog.PeerStands{}})
 }
 
 // appendStanding appends one record on a node's standing, an eviction or a readmission.

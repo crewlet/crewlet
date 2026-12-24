@@ -24,6 +24,7 @@ chatlet.Eviction.evicted_at
 chatlet.Eviction.evicted_by
 chatlet.Eviction.node_id
 chatlet.Eviction.readmitted
+chatlet.Eviction.stands
 chatlet.Generation.by
 chatlet.Generation.from
 chatlet.Generation.generation
@@ -176,6 +177,12 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
 types.WorkingFor.apps
 types.WorkingFor.kind
 types.WorkingFor.login

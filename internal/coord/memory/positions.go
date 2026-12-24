@@ -58,6 +58,15 @@ func (f *Fleet) Positions(_ context.Context) ([]coord.NodePositions, error) {
 	return out, nil
 }
 
+// PositionsOf reads one node's row.
+func (f *Fleet) PositionsOf(_ context.Context, nodeID string) (coord.NodePositions, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := f.positions[nodeID]
+	row.Domains = maps.Clone(row.Domains)
+	return row, ok, nil
+}
+
 // PutHold writes or renews a trim hold. See the KV backend for why it lives
 // in the same register as a node's positions.
 func (f *Fleet) PutHold(_ context.Context, h coord.TrimHold) error {
