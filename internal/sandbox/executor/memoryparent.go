@@ -117,7 +117,7 @@ func (row memoryStore) movable(outside map[string]bool, facts memoryFacts) bool 
 	out := false
 	for _, s := range row.Scopes {
 		if _, goes := row.Move.Scopes[s.Dir]; goes {
-			if s.Place != nil && s.Place(facts).Chosen {
+			if s.Place != nil && s.Place(facts).By != "" {
 				return false
 			}
 			out = out || outside[s.stored()]

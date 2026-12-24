@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -322,16 +323,17 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 `
 
 // claudeLoads is Claude Code's row. The home's `.claude.json`, which the
-// pinned CLAUDE_CONFIG_DIR would hide, holds its user and local MCP servers;
-// the home's `.claude/` its settings with a hook, CLAUDE.md and a skill; the start directory its
-// own of each and an `.mcp.json`. A home with no `.claude.json` gets the one
-// the harness writes, as a person's does; a `.claude.json` the configuration
-// directory holds of its own is the one read, and left as it was.
+// pinned CLAUDE_CONFIG_DIR would hide, holds its user and local MCP servers; the
+// home's `.claude/` its settings with a hook, CLAUDE.md and a skill; the start
+// directory its own of each and an `.mcp.json`. A home with no `.claude.json` gets
+// the one the harness writes; one the configuration directory holds of its own is
+// read, and left as it was. A `.claude` linked out of the home is loaded alike, and
+// a run that reads the state there says that it reads none of the home's servers.
 //
-// Mutations, each red: drop [claudeStateLink] from the script (the home's
-// servers are gone, its state never written); link over a file the directory
-// holds (the "own state" case); pass --strict-mcp-config or
-// --setting-sources (argv); drop the notes' hooks from their settings.
+// Mutations, each red: drop [claudeStateLink] from the script (the home's servers
+// are gone, its state never written); link over a file the directory holds, or copy
+// a linked one's; pass --strict-mcp-config or --setting-sources (argv); drop the
+// notes' hooks from their settings.
 func claudeLoads(t *testing.T) {
 	const home = `{"mcpServers":{"home-mcp":{"command":"home-mcp-server"}},` +
 		`"projects":{"%s":{"mcpServers":{"local-mcp":{"command":"local-mcp-server"}}}}}`
@@ -352,11 +354,17 @@ func claudeLoads(t *testing.T) {
 		state string // the home's .claude.json, "" for none
 		own   string // the configuration directory's own .claude.json, "" for none
 		want  []string
+		// out has the home's `.claude` linked out of it.
+		out bool
 	}{
 		"the home's state": {state: home,
 			want: []string{`"home-mcp"`, `"home-mcp-server"`, `"local-mcp"`}},
 		"no state yet": {},
 		"own state": {state: home, own: `{"mcpServers":{"own-mcp":{"command":"own-mcp-server"}}}`,
+			want: []string{`"own-mcp"`}},
+		"the home's state, linked out": {state: home, out: true,
+			want: []string{`"home-mcp"`, `"home-mcp-server"`, `"local-mcp"`}},
+		"own state, linked out": {state: home, own: `{"mcpServers":{"own-mcp":{"command":"own-mcp-server"}}}`, out: true,
 			want: []string{`"own-mcp"`}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -372,7 +380,16 @@ func claudeLoads(t *testing.T) {
 			if tc.own != "" {
 				plant(t, box, map[string]string{".claude/.claude.json": tc.own})
 			}
+			if tc.out {
+				linked := filepath.Join(t.TempDir(), "claude")
+				if err := errors.Join(os.Rename(p.ClaudeConfigDir(), linked), os.Symlink(linked, p.ClaudeConfigDir())); err != nil {
+					t.Fatal(err)
+				}
+			}
 			waitRun(t, runner, box, req)
+			if said := boxFile(t, box, p.Err()); strings.Contains(said, "none of the MCP servers") != (tc.out && tc.own != "") {
+				t.Errorf("the run says of the home's servers: %q", said)
+			}
 			view := boxFile(t, box, box.Home()+"/observed.view")
 			for _, want := range slices.Concat(tc.want, []string{
 				"== cwd " + filepath.Join(box.Home(), sandbox.WorkspaceSubdir) + "\n",
@@ -396,7 +413,8 @@ func claudeLoads(t *testing.T) {
 					t.Errorf("the harness was started with %s, which keeps a person's config out:\n%s", never, view)
 				}
 			}
-			// The harness's own write lands where a person's session puts it.
+			// The harness's own write lands where a person's session puts it, read off
+			// the host: a plain read of the box follows no link out of the home.
 			at := p.ClaudeState()
 			if tc.own != "" {
 				at = p.ClaudeConfigDir() + "/.claude.json"
@@ -405,7 +423,7 @@ func claudeLoads(t *testing.T) {
 					t.Errorf("the home's own state changed under a directory holding its own: %s", state)
 				}
 			}
-			if state := boxFile(t, box, at); !strings.Contains(state, `"numStartups":1`) ||
+			if state := hostFile(t, at); !strings.Contains(state, `"numStartups":1`) ||
 				(tc.state != "" && tc.own == "" && !strings.Contains(state, `"home-mcp"`)) {
 				t.Errorf("the harness's state at %s is not the one it read and wrote: %s", at, state)
 			}
