@@ -18,8 +18,10 @@ func (p Paths) PiSessionFile(session string) string { return p.PiSessions() + "/
 
 // PiRun is the directory of what a Pi run is written of its own: its
 // extension, its skills, the note helper and its checkouts' state and skills,
-// removed whole before the next run's are written ([Pi.artifactDirs]).
-func (p Paths) PiRun() string { return p.Home + "/.pi/crewlet" }
+// removed whole before the next run's are written ([Pi.artifactDirs]). It is in
+// the work directory, never `~/.pi`: that may be a link out of the box, where
+// another box's clear would remove what a running pi still reads.
+func (p Paths) PiRun() string { return p.WorkDir() + "/pi" }
 
 // PiExtension is the run's extension (pi_extension.mjs), loaded with `-e`.
 func (p Paths) PiExtension() string { return p.PiRun() + "/extension.mjs" }

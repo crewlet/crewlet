@@ -1975,6 +1975,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	steers.runs = e.runSteers
 	// A wake a run reads takes its message's queued line down (queued.go).
 	e.runSteers.telling(e.tookOver)
+	e.runSteers.giving(e.gaveOver)
 	e.runSteers.weighedIn(&e.intakes)
 	// The settles those records take off the path that took end with the node:
 	// each asks its store until it answers, no longer than this node's
@@ -3936,6 +3937,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Reply:   reply,
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
+		HandOver:     e.takeOverCheck(req.Handle, req.RunID),
 		TaskLeft: e.taskLeftFor(req.Handle, req.RunID, tel.workItem,
 			cmp.Or(tel.workSince, tel.startedAt), tel.wakeIDs),
 		// Bounded at render: newest endings whole while they fit, the rest
@@ -4033,6 +4035,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 			res.Suspended, err, stoppedAtPark = false, parkErr, true
 		} else {
 			working = stillWorking(parked, parkErr)
+			if working {
+				e.keepRunStart(ctx, req)
+			}
 		}
 	}
 	// The turn's end, where it ended here (a parked turn's is the frame that ends

@@ -1291,8 +1291,8 @@ func TestTheBriefTellsAReadyBrowserAndAWithheldOneInTheEnginesWords(t *testing.T
 	for _, said := range []string{
 		"**Your browser.** This box has a web browser: a headless Chromium you drive through the `" +
 			browser.ServerName + "` MCP server",
-		"go to " + path.Join(boxhelper.Folder("~"), "output") + ";",
-		"a file you name is saved in your working directory",
+		"without a name goes to " + path.Join(boxhelper.Folder("~"), "output") + ", and one you name into your " +
+			"working directory",
 		"a new box starts it empty",
 		"fenced as text somebody else wrote",
 		"ask a person with `" + toolname.AskAndWait + "`",
@@ -1321,18 +1321,13 @@ func TestTheBriefTellsAReadyBrowserAndAWithheldOneInTheEnginesWords(t *testing.T
 	}
 }
 
-// THE BRIEF TELLS A BROWSER SEAT HOW A PERSON TAKES ITS BROWSER, in the words
-// it is told as it happens: from the dashboard; every call refused while they
-// hold it, closed as each refusal is (browser.OtherWorkWords, naming the wait
-// for a hand-back); one call refused as their control ends, with the note they
-// handed it back with, unless the wait told the end first, closed as that
-// refusal is (browser.SnapshotWords); never ending its run for it
-// (browser.GoOnWords). All ASCII, promising nothing a harness may withhold. A
-// ready browser below the floor, which nobody can take, is told none of it.
+// THE BRIEF TELLS A BROWSER SEAT HOW A PERSON TAKES ITS BROWSER, from the
+// dashboard, and leaves what a held browser refuses to each refusal, which
+// names the wait for a hand-back (browser.OtherWorkWords). All ASCII. A ready
+// browser below the floor, which nobody can take, is told none of it.
 //
-// Mutations, each red: drop "from the dashboard", the call refused once, its
-// note or the wait's sentence; quote the refusal's close in other words, or
-// naming no wait; say "where your harness allows"; tell one below the floor.
+// Mutations, each red: drop "from the dashboard"; tell one below the floor;
+// close the refusals naming no wait.
 func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
 	t.Parallel()
 	tools := []string{toolname.AskAndWait, toolname.CommentOnWorkItem, toolname.WaitForBrowser}
@@ -1345,18 +1340,9 @@ func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
 	ready := below
 	ready.Record.ChromiumMajor = browser.MinChromiumMajor
 	brief := ready.Brief(tools, leads)
-	for _, said := range []string{
-		"The people who lead you can take control of your browser from the dashboard.",
-		"While a person has your browser, your browser tools are refused with a message saying who has it and " +
-			"since when. " + browser.OtherWorkWords,
-		"When their control ends, your next browser call is refused once, saying how it ended and giving " +
-			"you any note of theirs that reached your browser; an end that " + toolname.WaitForBrowser +
-			" told you of first is usually not told again. " + browser.SnapshotWords,
-		browser.GoOnWords,
-	} {
-		if strings.Count(brief, said) != 1 {
-			t.Errorf("the ready paragraph does not say %q once:\n%s", said, brief)
-		}
+	if said := "The people who lead you can take control of your browser from the dashboard."; strings.Count(brief,
+		said) != 1 {
+		t.Errorf("the ready paragraph does not say %q once:\n%s", said, brief)
 	}
 	if !strings.Contains(browser.OtherWorkWords, "call "+toolname.WaitForBrowser+" to wait") {
 		t.Errorf("the words closing every refusal, %q, name no wait for a hand-back", browser.OtherWorkWords)
@@ -1365,9 +1351,6 @@ func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
 		if r > 0x7e || r < 0x20 {
 			t.Errorf("the ready paragraph holds %q at %d: it is ASCII alone", r, i)
 		}
-	}
-	if strings.Contains(strings.ToLower(brief), "where your harness allows") {
-		t.Errorf("the ready paragraph promises what a harness may withhold:\n%s", brief)
 	}
 }
 
@@ -1417,15 +1400,13 @@ func TestTheBriefNamesThePeopleWhoLeadTheRunOnce(t *testing.T) {
 // THE BRIEF TELLS A RUN WHOM TO ASK TO ACT IN ITS BROWSER, WITH NO TOOL IT
 // LACKS: the people who lead it, or an administrator where no person does, in a
 // message alone where it holds no comment tool or no chart names whom to ask.
-// It waits inside its turn for that one answer and never parks for it, as
-// nobody can act in a parked run's browser, unless work still running holds the
-// run open, which only a run listed finish_run is told. Then it closes the ask.
+// It waits for that answer inside its turn and never parks for it, as nobody can
+// act in a parked run's browser. Then it closes the ask.
 //
-// Mutations, each red: drop the ask, its close, or that no other answer is
-// waited for; name ask_and_wait as the way to ask, or rule it out for every
-// question; name the comment tool to a run without it or that no person leads,
-// or withdraw_ask to a run without it; say work holds the run open whatever it
-// is listed, or name finish_run; tell one no person leads of people leading it.
+// Mutations, each red: drop the ask, its close or the wait; name ask_and_wait as
+// the way to ask; name the comment tool to a run without it or that no person
+// leads, or withdraw_ask to a run without it; tell one no person leads of people
+// leading it.
 func TestTheBriefTellsARunHowToAskAPersonToActInItsBrowser(t *testing.T) {
 	t.Parallel()
 	ready := BrowserOutcome{}
@@ -1436,44 +1417,33 @@ func TestTheBriefTellsARunHowToAskAPersonToActInItsBrowser(t *testing.T) {
 		"To have one act in it, ask them with "
 	onAWorkItem := led + "`" + toolname.CommentOnWorkItem + "`'s `ask` or a message"
 	for name, c := range map[string]struct {
-		tools, leads           []string
-		ask                    string
-		comment, closes, holds bool
+		tools, leads    []string
+		ask             string
+		comment, closes bool
 	}{
 		"a run with the comment tool": {tools: comments, leads: leads, ask: onAWorkItem, comment: true, closes: true},
 		"a run with it but no withdraw_ask": {tools: append(slices.Clone(held), toolname.CommentOnWorkItem),
 			leads: leads, ask: onAWorkItem, comment: true},
 		"a run without it": {tools: held, leads: leads, ask: led + "a message"},
-		"a run no person leads": {tools: comments, ask: "Only an administrator can take control of your browser, " +
-			"from the dashboard. To have one act in it, ask for one with a message"},
-		"a run whose work can hold it open": {tools: append(slices.Clone(comments), toolname.FinishRun),
-			leads: leads, ask: onAWorkItem, comment: true, closes: true, holds: true},
+		"a run no person leads": {tools: comments, ask: "Only an administrator can take control of your browser " +
+			"from the dashboard. To have one act in it, ask an administrator with a message"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			brief := ready.Brief(c.tools, c.leads)
-			closed, parks := "", "."
+			want := browserReadyBrief(c.leads) + " " + c.ask + ", then wait with `" + toolname.WaitForBrowser +
+				"`, not `" + toolname.AskAndWait + "`, which can park your run and your browser with it."
 			if c.closes {
-				closed = "Once they hand back, close the `ask` with `" + toolname.WithdrawAsk + "`. "
+				want += " Once they hand it back, close the `ask` with `" + toolname.WithdrawAsk + "`."
 			}
-			if c.holds {
-				parks = " unless work still running holds it open."
-			}
-			said := browserReadyBrief(c.leads) + " " + c.ask + ", saying what to do, then call `" +
-				toolname.WaitForBrowser + "` for their hand-back, the one answer you wait for inside your turn; " +
-				"never `" + toolname.AskAndWait + "` for it, which parks your run and your browser with it" + parks +
-				" " + closed + "While a person has your browser, "
-			if !strings.HasPrefix(brief, said) {
-				t.Errorf("the run is told\n%s\nwant it to open\n%s", brief, said)
+			if brief != want {
+				t.Errorf("the run is told\n%s\nwant\n%s", brief, want)
 			}
 			for tool, named := range map[string]bool{toolname.CommentOnWorkItem: c.comment,
-				toolname.WithdrawAsk: c.closes, toolname.FinishRun: false} {
+				toolname.WithdrawAsk: c.closes} {
 				if strings.Contains(brief, tool) != named {
 					t.Errorf("the run is told of %s: %v, want %v:\n%s", tool, !named, named, brief)
 				}
-			}
-			if strings.Contains(brief, "holds it open") != c.holds {
-				t.Errorf("the run is told work can hold it open: %v, want %v:\n%s", !c.holds, c.holds, brief)
 			}
 		})
 	}

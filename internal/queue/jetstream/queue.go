@@ -2160,9 +2160,10 @@ func (q *Queue) Stop(ctx context.Context) error {
 	q.closed = true
 	atts := q.attachmentsLocked()
 	q.attachments = map[attachKey][]*attachment{}
-	// Reported by Loops until each loop returns, as on a Detach: the wait
-	// below is bounded, and a loop inside a handler outlasts it.
-	q.retireLocked(atts)
+	// EVERY GATE SHUT before the holds go, below. Reported by Loops until each
+	// loop returns, as on a Detach: the wait below is bounded, and a loop inside
+	// a handler outlasts it.
+	q.shutLocked(atts)
 	// EVERY LOOP THAT HAS NOT RETURNED, one a Detach let go of too: a drain
 	// detaches its seats moments before, and what such a loop holds goes back as
 	// it ends.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -250,5 +251,61 @@ func TestAnEndingNamesEveryPartyItsReplyWasOwedTo(t *testing.T) {
 		if got := endingDelivery(b, turn); got != want {
 			t.Errorf("delivered %v says %q, want %q", delivered, got, want)
 		}
+	}
+}
+
+// AN ENDING NO REVIEWER DECIDED SAYS WHAT THE TURN DID INSTEAD, and none is given a
+// reviewer it never had: one that gave its work away names the run that owed the answer
+// from there, so its missing reply is no reply it failed to send; and one that took its
+// message as asking nothing says that.
+//
+// Mutations: say either as its reviewer's decision; report a turn that gave its work away
+// as one whose reply did not reach the party waiting, or leave out a reply it did make.
+func TestAnEndingWithoutAReviewSaysWhatTheTurnDidInstead(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	over := TurnEnding{Turn: "t-1", Outcome: "completed", Decision: "handed_over", HandedTo: "t-2",
+		DeliveredTo: "slack"}
+	skipped := TurnEnding{Turn: "t-1", Outcome: "completed", Decision: "skipped", Skipped: true}
+	reviewed := TurnEnding{Turn: "t-1", Outcome: "completed", Decision: "done"}
+	for name, tc := range map[string]struct {
+		turn      TurnEnding
+		want, not string
+	}{
+		"handed over": {over, "It gave what it was asked to your run `t-2`, which owed the answer from there.",
+			"reviewer"},
+		"skipped":  {skipped, "It took what it was sent as asking nothing of it, and did nothing.", "reviewer"},
+		"reviewed": {reviewed, "Its reviewer's last decision was `done`.", "gave what it was asked"},
+	} {
+		if got := endingOutcome(b, tc.turn); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
+			t.Errorf("a turn %s ended as %q, want %q and no %q", name, got, tc.want, tc.not)
+		}
+	}
+	if got := endingDelivery(b, over); got != "" {
+		t.Errorf("a turn that gave its work away unanswered is said to owe a reply: %q", got)
+	}
+	over.Delivered = true
+	if got := endingDelivery(b, over); got != "Its reply reached the party waiting on `slack`." {
+		t.Errorf("a turn that answered before it gave its work away says %q of its reply", got)
+	}
+}
+
+// A TURN IS TOLD WHICH RUN GAVE ITS MESSAGES TO WHICH, and that neither answered: the run
+// they were given to may have acted on them too, though it is the turn's to answer now.
+//
+// Mutation: tell one that gave them away as one that ended without answering, and the
+// turn never hears of the other.
+func TestAnEarlierRunThatGaveItsMessagesAwayIsToldAsThat(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	got := EarlierRuns([]EarlierRun{
+		{Turn: "t-1", Outcome: executorkeep.OutcomeCompleted, GaveTo: "t-2", Messages: 2, Of: 3},
+		{Turn: "t-2", Outcome: executorkeep.OutcomeLost, Messages: 3, Of: 3}}, b)
+	want := earlierRunHeader + "\nYour earlier turn t-1 gave 2 of these 3 messages to your run t-2 as it ended, and " +
+		"that run has not answered. Either may already have acted on what it read.\nYour earlier turn t-2 read " +
+		"these messages while it was working and ended without answering. Its run was lost. It may already have " +
+		"acted on what it read."
+	if got != want {
+		t.Errorf("the turn is told:\n%s\nwant:\n%s", got, want)
 	}
 }

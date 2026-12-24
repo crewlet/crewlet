@@ -458,6 +458,7 @@ flowchart TB
     SUSP["<b>Parked</b><br/>the executor's run, detached in its box:<br/>the turn's state, no conversation,<br/>on the run's record"]
     CHECK["<b>Engine check</b><br/>does the record support<br/>what it says it did?"]
     SKIP["<b>skipped</b><br/>nobody was asking<br/>this seat to do anything"]
+    OVERTO["<b>handed over</b><br/>another run of the seat<br/>owes the answer from here"]
     REV["<b>Reviewer</b><br/>is the work any good?"]
     OVER["<b>Override</b><br/>a done that answered in text<br/>on a turn somebody is waiting for"]
     DONE["<b>done</b>"]
@@ -475,6 +476,7 @@ flowchart TB
     OVER -->|"nothing reached anybody"| EXEC
     REV -->|"self_iterate — carrying the<br/>prior-work ledger"| EXEC
     REV -->|failed| FAIL
+    CHECK -->|"handed_over"| OVERTO
     DONE --> AFTER
     FAIL --> AFTER
 

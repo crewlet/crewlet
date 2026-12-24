@@ -856,7 +856,7 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 		if ender, ok := provider.(takenEnder); ok {
 			r.noted, err = ender.endTaken(killCtx, r.Box, r.Turn, cmp.Or(reason, executorkeep.BoxTaken))
 		} else {
-			err = provider.Kill(killCtx, r.Box)
+			err = EndBox(killCtx, provider, r.Box)
 		}
 		if err != nil {
 			log.WarnContext(ctx, "sandbox_kept_reclaim_failed", "sandbox_id", r.Box, "turn_id", r.Turn,

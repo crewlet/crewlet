@@ -362,16 +362,22 @@ func TestARepositoryCannotDisplaceOrImpersonateTheMuseChannels(t *testing.T) {
 //
 // Mutation: install before removing, or add the servers first.
 func TestTheMuseScriptWiresItsPluginBeforeItsServers(t *testing.T) {
-	script := museWiring(Paths{Home: "/h"})
-	order := []string{"muse plugins remove " + museNotesPlugin, "muse plugins install ",
-		"muse plugins approve " + museNotesPlugin, "muse mcp add-json "}
-	last := -1
-	for _, step := range order {
-		at := strings.Index(script, step)
-		if at <= last {
-			t.Fatalf("%q is not after the step before it in:\n%s", step, script)
+	p := Paths{Home: "/h"}
+	for _, c := range []struct {
+		script string
+		order  []string
+	}{
+		{museWiring(p), []string{"muse plugins remove ", "museplug ", "muse mcp add-json "}},
+		{musePlugged(p), []string{"touch ", "muse plugins install ", "muse plugins approve "}},
+	} {
+		last := -1
+		for _, step := range c.order {
+			at := strings.Index(c.script, step)
+			if at <= last {
+				t.Fatalf("%q is not after the step before it in:\n%s", step, c.script)
+			}
+			last = at
 		}
-		last = at
 	}
 }
 

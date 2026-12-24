@@ -51,8 +51,8 @@ func (a boxAsks) add(run sandbox.PendingRun, commits ...string) {
 // run's. Where a box has yet to say, it adds the question to asks and reports true,
 // and ev waits aside for the answer ([Engine.askMakers]), only where one could change
 // whose it is: never where it is worked, where a run already ranks first
-// ([routed.farther], by capped), nor for the only run, already related. One a run's
-// record holds is that run's whatever a box says.
+// ([routed.farther], by capped) or was given it ([takerOf]), nor for the only run,
+// already related. One a run's record holds is that run's whatever a box says.
 //
 // A BOX MADE IT, DID NOT, OR COULD NOT SAY, and only the first decides: one that
 // made it is the maker whatever another failed to say, since a box that fetched the
@@ -62,6 +62,9 @@ func (e *Engine) findMaker(handle string, runs []sandbox.PendingRun, ev *events.
 	memo *routeMemo, work map[string]runWork, asks boxAsks) (waits bool) {
 
 	o := e.originOf(handle, ev)
+	if _, handed := takerOf(runs, ev, work); handed {
+		return false
+	}
 	if o.commit == "" || worked || !relates(ev, o) || slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
 		at := routed{run, aboutRun(run, o, work[run.TurnID])}
 		return at.rule != ruleNone && (len(runs) == 1 || at.farther(capped) == 0)

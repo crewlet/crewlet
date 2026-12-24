@@ -94,17 +94,17 @@ func TestAFireItsSeatDidNotRunReadsAsSkipped(t *testing.T) {
 				t.Fatalf("flush the seat's day: %v", err)
 			}
 
-			for _, q := range []usage.ScheduleRunsQuery{
+			for _, q := range []usage.ScheduleHistoryQuery{
 				{Limit: 10},
 				{ScopeType: "role", ScopeID: "Sre", Name: "health-check", Limit: 10},
 			} {
-				runs, _, err := usage.ScheduleRuns(t.Context(), estate.Replicated(), q)
+				rows, _, err := usage.ScheduleHistory(t.Context(), estate.Replicated(), q)
 				if err != nil {
-					t.Fatalf("ScheduleRuns: %v", err)
+					t.Fatalf("ScheduleHistory: %v", err)
 				}
 				outcomes := map[string]string{}
-				for _, run := range runs {
-					outcomes[run.TraceID] = run.Outcome
+				for _, row := range rows {
+					outcomes[row.TraceID] = row.Outcome
 				}
 				if got := outcomes["trace-check-8"]; got != types.ScheduleOutcomeSuperseded {
 					t.Errorf("%+v: the superseded fire reads %q, want %s", q, got,
@@ -153,8 +153,8 @@ func TestAFiresTickReachesTheHistory(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	runs, _, err := usage.ScheduleRuns(t.Context(), db.Replicated(),
-		usage.ScheduleRunsQuery{ScopeType: "role", ScopeID: "Pm", Name: "standup", Limit: 1})
+	runs, _, err := usage.ScheduleHistory(t.Context(), db.Replicated(),
+		usage.ScheduleHistoryQuery{ScopeType: "role", ScopeID: "Pm", Name: "standup", Limit: 1})
 	if err != nil {
 		t.Fatalf("ScheduleRuns: %v", err)
 	}
@@ -219,8 +219,8 @@ func TestARunAPersonAskedForReadsAsOneUntilALaterFireRanInItsPlace(t *testing.T)
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("flush the day: %v", err)
 	}
-	runs, _, err := usage.ScheduleRuns(t.Context(), estate.Replicated(),
-		usage.ScheduleRunsQuery{ScopeType: "role", ScopeID: "Sre", Name: "health-check", Limit: 10})
+	runs, _, err := usage.ScheduleHistory(t.Context(), estate.Replicated(),
+		usage.ScheduleHistoryQuery{ScopeType: "role", ScopeID: "Sre", Name: "health-check", Limit: 10})
 	if err != nil {
 		t.Fatalf("ScheduleRuns: %v", err)
 	}

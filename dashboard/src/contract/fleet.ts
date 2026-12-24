@@ -44,6 +44,23 @@ export const BROKER_FINDING_KINDS = ["dead_member", "not_in_group", "unknown_kin
  */
 export const BROKER_REMOVE_TIMEOUT_MS = 185_000;
 
+/** What a node can be told, `engine.NodeOps`: each is its route's own word. */
+export const NODE_OPS = ["restart", "drain"] as const;
+
+/**
+ * What a node can run as, `statelog.MaintenanceModes`: a restart may name the one its
+ * next start runs as, for that start alone.
+ */
+export const NODE_MODES = ["normal", "maintenance", "seal"] as const;
+
+/**
+ * How long an order to a node may take before the dialog gives up on it: past
+ * `engine.NodeOrderWait`, which bounds what the node answering spends on it, by the
+ * command line's own margin. One that gave up first would report an order the node
+ * went on to follow as unanswered.
+ */
+export const NODE_ORDER_TIMEOUT_MS = 27_000;
+
 /**
  * Why a node takes no work now, `coord.AwayReasons`: it was told to go down and
  * be started again, it was told to take none and go on serving, or it was

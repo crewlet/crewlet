@@ -216,13 +216,9 @@ func ApplySetup(ctx context.Context, box Sandbox, steps []SetupStep, env map[str
 func EnvironmentBrief(workspace string, steps []SetupStep, servers map[string]MCPServer, browserBrief string) string {
 	lines := []string{
 		"\n## Your environment",
-		"You are running autonomously inside an isolated sandbox with your " +
-			"own shell, filesystem, and a full developer toolchain (git, " +
-			"language runtimes, build tools). Work directly here — there is no " +
-			"other machine to set up.",
-		"Your workspace is `" + workspace + "` (`$" + WorkspaceVar + "`), whatever directory you start in: each " +
-			"repository checked out for you is a directory in it, and a path you give a tool to read from this " +
-			"box counts from it.",
+		"This box is yours to work in: a shell and a developer toolchain (git, language runtimes, build tools).",
+		"Your workspace is `" + workspace + "` (`$" + WorkspaceVar + "`), whatever directory you start in: " +
+			"repositories checked out for you are in it, and a path you give a tool counts from it.",
 	}
 	for _, step := range steps {
 		if step.Brief != "" {
@@ -231,8 +227,7 @@ func EnvironmentBrief(workspace string, steps []SetupStep, servers map[string]MC
 	}
 	if len(servers) > 0 {
 		names := slices.Sorted(maps.Keys(servers))
-		lines = append(lines, "You also have these MCP tool servers connected: "+
-			strings.Join(names, ", ")+".")
+		lines = append(lines, "MCP servers connected: "+strings.Join(names, ", ")+".")
 		for _, name := range names {
 			if description := strings.TrimSpace(servers[name].Description); description != "" {
 				lines = append(lines, "`"+name+"`: "+description)

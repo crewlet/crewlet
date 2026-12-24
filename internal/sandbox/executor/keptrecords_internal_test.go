@@ -19,6 +19,7 @@ import (
 // sweep below cannot reach by reflection: a method expression, or a call with
 // the sweep's sample argument, so an entry whose method is gone does not compile.
 var unexportedPaths = map[string]func(Paths) string{
+	"boxTag":                 Paths.boxTag,
 	"claudeMemorySeen":       Paths.claudeMemorySeen,
 	"codexRememberedAnswer":  Paths.codexRememberedAnswer,
 	"codexRememberedControl": Paths.codexRememberedControl,

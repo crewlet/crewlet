@@ -381,17 +381,21 @@ func (p *put) answered(msg *nats.Msg, err error) {
 	}
 }
 
-// settle counts msg, one message of the put's, no longer out, and gives its
-// take of the window back: what [put.publish] took for it, read off the
-// message's own length, which the buffer refilled behind it does not move.
+// settle gives msg's take of the window back, what [put.publish] took for it,
+// read off the message's own length, which the buffer refilled behind it does
+// not move, and then counts msg, one message of the put's, no longer out.
+//
+// IN THAT ORDER: a put returns once it counts nothing out, and it must hold
+// nothing of the link by then. Counted out first, a put returned with its last
+// message's bytes still held.
 func (p *put) settle(msg *nats.Msg) {
+	p.b.window.Give(p.b.pieceTake(len(msg.Data)))
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.out = max(p.out-1, 0)
 	p.last = time.Now()
 	close(p.changed)
 	p.changed = make(chan struct{})
-	p.mu.Unlock()
-	p.b.window.Give(p.b.pieceTake(len(msg.Data)))
 }
 
 // check is the stall timer: a put whose messages are out and that has had no

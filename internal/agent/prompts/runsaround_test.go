@@ -101,6 +101,27 @@ func TestTheRunsAroundOfferAMeetWhereCallMeetReachesThem(t *testing.T) {
 	}
 }
 
+// A RUN IS TOLD WHAT CAN TAKE ITS WORK OVER, where that is a run of its own seat, whatever
+// it is offered to meet: another seat's run can take none, so with those alone it is told
+// of nothing it cannot do.
+//
+// Mutation: say it wherever a run is listed, or only where a meet is offered.
+func TestTheRunsAroundSayThatOneOfTheSeatsOwnCanTakeTheWork(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	const takes = "`submit_work` with `handed_over` gives it to that run and ends this one"
+	own := RunAround{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running"}
+	other := RunAround{Turn: "run-q", Seat: "qa", Stage: "running", Relation: RelationSameItem}
+	for _, meet := range []RunsMeet{{}, {Offered: true, Colleagues: true}} {
+		if got := RunsAround([]RunAround{other, own}, token, meet); !strings.Contains(got, takes) {
+			t.Errorf("a run beside another of its seat (a meet %+v) is not told it can hand its work over:\n%s", meet, got)
+		}
+		if got := RunsAround([]RunAround{other}, token, meet); strings.Contains(got, "handed_over") {
+			t.Errorf("a run beside another seat's alone (a meet %+v) is told of a hand-over:\n%s", meet, got)
+		}
+	}
+}
+
 // EVERY RUN RELATION IS SAID, each in words of its own. A line names how
 // another seat's run bears on the caller's work, so a relation without words
 // would list the run as bearing on nothing, and two relations said alike (the

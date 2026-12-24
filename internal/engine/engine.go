@@ -374,6 +374,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Context:      in.Context,
 		Reply:        in.Reply,
 		PickupAnswer: in.PickupAnswer,
+		HandOver:     in.HandOver,
 		TaskLeft:     in.TaskLeft,
 		Endings:      in.Endings,
 		// Rendered at the dispatch and frozen with the endings (capability.go).
@@ -472,6 +473,10 @@ type RunnerInput struct {
 	// handed it ([Engine.pickupAnswerFor]); required where Reply names an
 	// item, nil otherwise.
 	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
+
+	// HandOver answers whether another run of the seat can take this turn's work
+	// over ([runner.Config.HandOver]): [Engine.takeOverCheck]'s.
+	HandOver func(ctx context.Context, to string) error
 
 	// TaskLeft reads how the turn's task ended for its seat, before or after the
 	// turn's work began ([Engine.taskLeftFor]); nil for a turn on no task of the tracker.

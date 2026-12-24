@@ -108,8 +108,9 @@ type RunsMeet struct{ Offered, Colleagues bool }
 
 // RunsAround is the section of a launch's brief listing the runs in flight
 // around it, one line each in `list_runs`'s form, under b, with one line on
-// when to use the tools, a meet with the runs meet reaches among them: "" for
-// none, so a run alone is told nothing.
+// when to use the tools, a meet with the runs meet reaches among them, and that
+// one of the seat's own can take this run's work over: "" for none, so a run
+// alone is told nothing.
 func RunsAround(runs []RunAround, b provenance.Boundary, meet RunsMeet) string {
 	if len(runs) == 0 {
 		return ""
@@ -124,6 +125,10 @@ func RunsAround(runs []RunAround, b provenance.Boundary, meet RunsMeet) string {
 		"with its work. " +
 		"A run on unrelated work is unrelated: leave it be.")
 	w.WriteString(meetAround(runs, meet))
+	if slices.ContainsFunc(runs, func(r RunAround) bool { return r.OwnSeat }) {
+		w.WriteString(" A run of your own seat can take over what this run was asked: `" + toolname.SubmitWork +
+			"` with `handed_over` gives it to that run and ends this one.")
+	}
 	if slices.ContainsFunc(runs, func(r RunAround) bool { return r.Whole() && !r.SameRequester }) {
 		w.WriteString(" You are shown your own seat's runs whole, whoever asked for each: what of one to pass on " +
 			"to whom is yours to judge.")

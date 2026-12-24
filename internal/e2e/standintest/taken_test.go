@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A TAKEN RUN MAKES THE CALL ITS CASE NAMES, ONCE, AND LISTS ITS TABS WHERE
@@ -41,6 +44,29 @@ func TestATakenRunMakesTheCallItsCaseNames(t *testing.T) {
 		name(raw)
 		if call, err := nextCall(release); err == nil || !strings.Contains(err.Error(), NextCall(release)) {
 			t.Errorf("a file of %s made %+v (%v), want the run failed naming the file", raw, call, err)
+		}
+	}
+}
+
+// A TAKEN RUN KNOWS THE BRIEF OF A BROWSER A PERSON CAN TAKE, whoever leads its seat,
+// from one nobody can: a run that does not ends before it opens a page, and its case,
+// in a container, says only that it waited.
+//
+// Mutation: reword the brief, or takesTold, alone.
+func TestATakenRunKnowsTheBriefOfABrowserAPersonCanTake(t *testing.T) {
+	t.Parallel()
+	for major, want := range map[int]bool{browser.MinChromiumMajor: true, browser.MinChromiumMajor - 1: false} {
+		for _, leads := range [][]string{nil, {"jane-founder"}} {
+			ready := sandbox.BrowserOutcome{}
+			ready.Record.State, ready.Record.ChromiumMajor = browser.EnsureReady, major
+			file := filepath.Join(t.TempDir(), "system.md")
+			if err := os.WriteFile(file, []byte(ready.Brief(nil, leads)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if told, err := toldOfTakes(codingArgs{systemFile: file}); err != nil || told != want {
+				t.Errorf("on Chromium %d, led by %q, the run is told a person can take its browser: %t (%v), want %t",
+					major, leads, told, err, want)
+			}
 		}
 	}
 }
