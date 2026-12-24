@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -137,6 +138,26 @@ type MemorySaved struct {
 // job's final take keeps what it asked.
 var ErrMemoryNotSaved = errors.New("sandbox: the run's memory is not saved here now; its end keeps it")
 
+// ErrMemorySaveTooSoon is a save asked before its job's pause was over: its next asks
+// for all this one did.
+var ErrMemorySaveTooSoon = errors.New("sandbox: the run saved its memory a moment ago; its next save holds this one")
+
+// The PAUSE BETWEEN A JOB'S SAVES, which grows with those made, as its box's helper
+// keeps it (internal/notehelper's memoryPause): some 330 records in a day.
+// memorySaveBurst is how many may come with no pause: a finish saves at once, however
+// new the last save, and its agent is asked at most three times to merge one note, each
+// answer a save more. What is still too soon loses nothing: the box holds every file,
+// and the job's end takes them.
+const (
+	memorySavePause     = 15 * time.Second
+	memorySavePauseEach = 1500 * time.Millisecond
+	memorySaveBurst     = 4
+
+	// memoryPaceKept is how long a job that saves no more is remembered: one whose take
+	// another node made leaves its pace here.
+	memoryPaceKept = 24 * time.Hour
+)
+
 // memorySaveWait bounds one save, past the few seconds its box waits for the answer:
 // the box's login and record read, the scrub and one apply through the router. A
 // save that needs more is worth less than the next, which holds all it did.
@@ -145,8 +166,36 @@ const memorySaveWait = 30 * time.Second
 // memorySaves keeps a job's saves and its take apart, by launch: one at a time, and
 // a take ends the save under way, whose files its box still holds.
 type memorySaves struct {
-	mu   sync.Mutex
-	jobs map[string]*memoryHold
+	mu    sync.Mutex
+	jobs  map[string]*memoryHold
+	paces map[string]memoryPace
+}
+
+// memoryPace is how a job paces its saves: how many it made, and the instant its pauses
+// for them are over.
+type memoryPace struct {
+	saves int
+	over  time.Time
+}
+
+// paced counts one save of launch at now, or answers false where it is too soon.
+func (s *memorySaves) paced(launch string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pace := s.paces[launch]
+	pause := memorySavePause + time.Duration(pace.saves)*memorySavePauseEach
+	if pace.over.Sub(now) > (memorySaveBurst-1)*pause {
+		return false
+	}
+	if pace.over.Before(now) {
+		pace.over = now
+	}
+	maps.DeleteFunc(s.paces, func(_ string, p memoryPace) bool { return now.Sub(p.over) > memoryPaceKept })
+	if s.paces == nil {
+		s.paces = map[string]memoryPace{}
+	}
+	s.paces[launch] = memoryPace{saves: pace.saves + 1, over: pace.over.Add(pause)}
+	return true
 }
 
 // memoryHold is one job's: turn holds a token while nobody does, users how many hold
@@ -171,6 +220,9 @@ func (s *memorySaves) hold(ctx context.Context, launch string, taking bool) (con
 		s.jobs[launch] = job
 	}
 	job.users++
+	if taking {
+		delete(s.paces, launch)
+	}
 	if taking && job.end != nil {
 		job.end()
 	}
@@ -220,9 +272,9 @@ func (c *Coordinator) SavedMemoryDir(harness string) (string, bool) {
 }
 
 // SaveMemory saves what the job of launch, run turnID's, changed of its seat's
-// harness memory, or answers [ErrMemoryNotSaved]. IT OUTLASTS ctx, the box's request,
-// which waits only seconds: a save the box gave up on still counts, and its next asks
-// for the same answer.
+// harness memory, or answers [ErrMemoryNotSaved] or [ErrMemorySaveTooSoon]. IT OUTLASTS
+// ctx, the box's request, which waits only seconds: a save the box gave up on still
+// counts, and its next asks for the same answer.
 func (c *Coordinator) SaveMemory(ctx context.Context, turnID, launch string, save MemorySave) (MemorySaved, error) {
 	c.mu.Lock()
 	if c.closed {
@@ -241,6 +293,9 @@ func (c *Coordinator) SaveMemory(ctx context.Context, turnID, launch string, sav
 		return MemorySaved{}, fmt.Errorf("%w: an earlier save of the job goes on: %w", ErrMemoryNotSaved, err)
 	}
 	defer release()
+	if !c.memorySaves.paced(launch, c.now()) {
+		return MemorySaved{}, ErrMemorySaveTooSoon
+	}
 	return c.saveMemory(saving, turnID, launch, save)
 }
 

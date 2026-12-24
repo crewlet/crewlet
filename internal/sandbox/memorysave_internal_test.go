@@ -234,3 +234,51 @@ func TestAJobThatSavedIsTakenAgainstItsLastSave(t *testing.T) {
 		})
 	}
 }
+
+// THE ENGINE KEEPS THE PAUSE BETWEEN A JOB'S SAVES AS ITS BOX DOES, four at once and no
+// more: a day of them is some 330, the saves a finish asks for at once go through, and
+// another job's pace is its own. Its take forgets it.
+//
+// Mutations, each red: let every save through; hold a finish to the pause; keep one pace
+// for all; grow no pause; count a save that was too soon.
+func TestTheSavesOfAJobArePaced(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, writes, _ := saveRig(t)
+		job, saves := rig.get("t1").LaunchID, &rig.coordinator.memorySaves
+		save := MemorySave{Files: []MemorySent{{Path: "notes/a.md", Content: "a"}}}
+		for i := range memorySaveBurst + 1 {
+			_, err := rig.coordinator.SaveMemory(t.Context(), "t1", job, save)
+			if errors.Is(err, ErrMemorySaveTooSoon) != (i == memorySaveBurst) {
+				t.Fatalf("save %d at once = %v", i+1, err)
+			}
+		}
+		if len(writes.saves) != memorySaveBurst {
+			t.Errorf("%d saves were handed over, want %d", len(writes.saves), memorySaveBurst)
+		}
+		now, made := time.Unix(1_800_000_000, 0), 0
+		for i := range 24 * 60 * 60 {
+			if saves.paced("busy", now.Add(time.Duration(i)*time.Second)) {
+				made++
+			}
+		}
+		if made < 300 || made > 360 {
+			t.Errorf("a day of saves is %d, want about 330", made)
+		}
+		end := now.Add(24 * time.Hour)
+		if !saves.paced("another", end) {
+			t.Error("one job's saves hold another's back")
+		}
+		_, release, err := saves.hold(t.Context(), "busy", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+		if _, kept := saves.paces["busy"]; kept {
+			t.Error("a job whose memory is taken keeps its pace")
+		}
+		if saves.paced("a week later", end.Add(7*24*time.Hour)); len(saves.paces) != 1 {
+			t.Errorf("%d jobs' paces are kept a week after their last save", len(saves.paces))
+		}
+	})
+}

@@ -88,6 +88,10 @@ type MemorySaved struct {
 	// Declined says nothing was saved, nor will be by asking again at once: the run's
 	// end keeps it.
 	Declined bool `json:"declined"`
+
+	// Soon says nothing was saved, the last save being too new: the box sends it all
+	// after its usual pause.
+	Soon bool `json:"soon"`
 }
 
 // MemoryStanding is a file the save changed that stands as stored: Stored is that
@@ -143,6 +147,8 @@ func (b *Bridge) serveMemory(w http.ResponseWriter, r *http.Request, opened *bin
 	}
 	saved, err := save(r.Context(), in)
 	switch {
+	case errors.Is(err, sandbox.ErrMemorySaveTooSoon):
+		httpjson.Write(w, http.StatusOK, MemorySaved{Soon: true})
 	case errors.Is(err, sandbox.ErrMemoryNotSaved):
 		log.DebugContext(r.Context(), "run_memory_save_declined", "run_id", opened.session.RunID, "detail", err.Error())
 		httpjson.Write(w, http.StatusOK, MemorySaved{Declined: true})

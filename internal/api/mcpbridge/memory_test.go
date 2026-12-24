@@ -83,7 +83,8 @@ func TestASaveThatIsNotMadeIsNeverReadAsKept(t *testing.T) {
 		"no save":           {edit: savedAs(nil), body: "notes", want: http.StatusBadRequest},
 		"declined": {edit: savedAs(fmt.Errorf("%w: another node drives the box", sandbox.ErrMemoryNotSaved)),
 			want: http.StatusOK, says: `"declined":true`},
-		"failed": {edit: savedAs(errors.New("the log")), want: http.StatusServiceUnavailable},
+		"too soon": {edit: savedAs(sandbox.ErrMemorySaveTooSoon), want: http.StatusOK, says: `"declined":false,"soon":true`},
+		"failed":   {edit: savedAs(errors.New("the log")), want: http.StatusServiceUnavailable},
 		"the seat left": {edit: func(s *mcpbridge.Session) {
 			savedAs(nil)(s)
 			s.Fence = func() error { return coord.ErrUnavailable }

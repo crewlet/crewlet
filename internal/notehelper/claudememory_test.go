@@ -947,6 +947,26 @@ func TestTheIndexGoesWithEachNote(t *testing.T) {
 	}
 }
 
+// A SAVE ANSWERED TOO SOON COUNTS FOR NOTHING: its files go again after the usual pause,
+// which grows by none.
+//
+// Mutations, each red: take the files for saved; count the save; wait as for a node that
+// saves nothing.
+func TestASaveAnsweredTooSoonIsSentAgain(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = func(memorySave) memorySaved { return memorySaved{Soon: len(r.asked()) == 1} }
+	r.begin()
+	r.note("a.md", "a")
+	r.batch()
+	if s := r.state(); s.Saves != 0 || !s.Next.Equal(r.at.Add(memoryPause+memoryPauseEach)) {
+		t.Errorf("a save too soon left %d saves and the next at %s, asked at %s", s.Saves, s.Next, r.at)
+	}
+	r.batch()
+	if r.batch(); len(r.asked()) != 2 || !slices.Equal(paths(r.asked()[1]), []string{"a.md"}) {
+		t.Errorf("the saves were %+v; want the note twice", r.asked())
+	}
+}
+
 // WHERE THE TEXT A NOTE WOULD REPLACE HAS NO ROOM ASIDE, THE AGENT IS TOLD WHY its note is
 // not saved, once.
 //

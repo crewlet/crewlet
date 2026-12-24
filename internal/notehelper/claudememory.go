@@ -182,6 +182,7 @@ type (
 		Standing []memoryStanding `json:"standing"`
 		Later    []string         `json:"later"`
 		Declined bool             `json:"declined"`
+		Soon     bool             `json:"soon"`
 	}
 	memoryStanding struct {
 		Path    string `json:"path"`
@@ -431,6 +432,8 @@ func (m memorySaver) save(ctx context.Context, dir, event string, now map[string
 		sendErr = nil
 	case errors.Is(sendErr, errMemorySlow):
 		s.Slow++
+	case sendErr == nil && answer.Soon:
+		s.Slow, s.Saves = 0, s.Saves-1
 	case sendErr == nil && answer.Declined:
 		s.Slow, pause = 0, max(pause, memoryDeclined)
 	case sendErr == nil:
