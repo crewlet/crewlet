@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/codeindex"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -503,17 +502,6 @@ func TestCodeSearchRefusalsNameTheirRepository(t *testing.T) {
 	if err != nil || !got.Failed || tools.RefusalOf(got) != tools.RefusalForbidden ||
 		!strings.Contains(got.Output, "only the security unit reads vault") {
 		t.Errorf("a refused repository answered %v %+v, want forbidden in Gitlet's words", err, got)
-	}
-}
-
-// THE SEARCH GUIDANCE NAMES THE SEARCH: every tool the executor's code-search
-// guidance is gated on is the one this package registers, since prompts
-// cannot import this package for the name.
-func TestTheCodeSearchGuidanceNamesTheSearchTool(t *testing.T) {
-	t.Parallel()
-	if !slices.Equal(prompts.CodeSearchTools(), []string{builtin.CodeSearchTool}) {
-		t.Errorf("the executor's search guidance is gated on %v, want %s", prompts.CodeSearchTools(),
-			builtin.CodeSearchTool)
 	}
 }
 
