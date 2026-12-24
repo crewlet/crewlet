@@ -1,6 +1,6 @@
 // The hold client a run's own node script asks the engine through how the run
 // ends where its main agent leaves work running, one copy for each such script
-// (opencode_over.js, kimi_driver.js, qwen_helper.mjs), written beside it in the box
+// (opencode_over.js, kimi_driver.js, qwen_helper.mjs, pi_hold.mjs), written beside it in the box
 // (holdclient.go). It runs the note helper's hold client (`-adapter
 // hold-stdio`, whose lines internal/notehelper's holdstdio.go gives) for as
 // long as the run goes on, and starts it again where it exits: a box that
@@ -63,8 +63,10 @@ export function unheardClock({ unheardMs, waiting, over, lost }) {
 // what to send, or null with nothing to ask; say hands a note to the session,
 // resolving false where it could not; end is told why once, and nothing is
 // asked after; gone, where given, says the run is over and no helper is to be
-// started again.
-export function holdThrough({ helper, url, tries, report, say, end, gone = () => false }) {
+// started again. tells is whether the harness itself tells its main agent of
+// the end of what it left running; where it does not, the engine does. stop ends
+// the asking from the run's side.
+export function holdThrough({ helper, url, tries, report, say, end, gone = () => false, tells = true }) {
   let child
   let sent
   let given = 0
@@ -91,7 +93,7 @@ export function holdThrough({ helper, url, tries, report, say, end, gone = () =>
     // A helper just started has nothing to ask, as a null report says, so it is
     // sent the report only once there is one.
     sent = "null"
-    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", HOLD_ENV, "-tries", tries, "-tells"], {
+    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", HOLD_ENV, "-tries", tries, ...(tells ? ["-tells"] : [])], {
       env: { ...process.env, [HOLD_ENV]: url },
       stdio: ["pipe", "pipe", "inherit"],
     })
@@ -143,5 +145,9 @@ export function holdThrough({ helper, url, tries, report, say, end, gone = () =>
     given = number
     if (child !== undefined) write(child, { delivered: number })
   }
-  return { changed, delivered }
+  const stop = () => {
+    over = true
+    child?.stdin.end()
+  }
+  return { changed, delivered, stop }
 }
