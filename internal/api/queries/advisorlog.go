@@ -231,7 +231,8 @@ func (v findingView) finding(row advisordomain.FindingRow) (AdvisorFinding, erro
 			out.Impact.HoursPerWeek = &hours
 		}
 	}
-	if row.IneffectiveFix != "" {
+	// AN OPEN FINDING'S ALONE: applying a newer fix moves the time this reads.
+	if row.IneffectiveFix != "" && row.State == advisordomain.StateOpen {
 		out.Ineffective = &AdvisorIneffective{FixDigest: row.IneffectiveFix, AppliedAt: row.AppliedAt}
 	}
 	out.SnoozedUntil = after(row.SnoozedUntil, v.now)

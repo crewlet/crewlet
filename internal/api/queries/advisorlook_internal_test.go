@@ -264,6 +264,25 @@ func TestAFindingsPressesStartFromItsLook(t *testing.T) {
 	}
 }
 
+// A CHANGE THAT DID NOT CLEAR A FINDING IS SAID WHILE IT IS OPEN, and no longer once a newer one
+// is applied: the time it is said with is then the newer one's, which nobody has judged yet.
+// Mutation: say it in every state.
+func TestAChangeThatDidNotHelpIsSaidWhileItsFindingIsOpen(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[advisordomain.State]bool{advisordomain.StateOpen: true, advisordomain.StateApplied: false,
+		advisordomain.StateResolved: false} {
+		row := askRow(t, nil)
+		row.State, row.AppliedFix, row.IneffectiveFix, row.AppliedAt = state, "4b1c", "3f2a", lookedAt
+		got := detailOf(t, lookLog{row: row}).Ineffective
+		if (got != nil) != want {
+			t.Errorf("%s: it answered %+v, want something said: %t", state, got, want)
+		}
+		if got != nil && (got.FixDigest != "3f2a" || !got.AppliedAt.Equal(lookedAt)) {
+			t.Errorf("%s: it answered %+v, want the fix that did not help and when it was applied", state, got)
+		}
+	}
+}
+
 // A FINDING SAYS IT IS BEING LOOKED INTO while a look begun for it has neither answered it nor
 // ended, and for no longer than a run can go on: one whose holder stopped would say so for
 // good. Mutations: forget the bound; go by the run's end alone.
