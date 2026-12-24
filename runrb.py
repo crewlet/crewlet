@@ -120,6 +120,8 @@ B('open-below-its-own-unfinished-one',A,', in.PassedAt+1, in.OwnOpened)',', in.P
 B('its-unfinished-record-is-kept',R,'		if back && !own.decided.Gates.Back {','		if false && back {',CH,CASES),
 B('evicted-since-its-unfinished-record',R,'guard.Force && (self.evicts || untold) {','guard.Force && untold {',CH,CASES),
 B('a-newcomer-asks-the-last-gate-alone',S,'	if !s.held {\n		// NO ROWS YET','	if false {\n		// NO ROWS YET',CH,CASES),
+B('a-generation-opened-meanwhile-passed-in-silence',A,'	if keeps && in.ClaimsIdentity {\n		// AND LOOKED','	if keeps && plan.Case == ReanchorRecreated && in.ClaimsIdentity {\n		// AND LOOKED',CH,CASES),
+B('shared-history-taken-for-news',ST+'standing.go','which != ReanchorRecreated && rec.seq <= in.LastSeq','which != ReanchorRecreated && rec.seq == 0',CH+' '+SP,CASES+'|'+CORE),
 B('evicted-since-by-one-nobody-can-place',R,'guard.Force && (self.evicts || untold) {','(untold || !untold) && guard.Force && self.evicts {',CH,CASES),
 B('stuck-where-another-node-has-to-evict',A,'	} else if in.offLog() {\n		mine =','	} else if false && in.offLog() {\n		mine =',CH,CASES),
 B('no-way-on-past-a-restored-log',A,'	return (in.Trimmed || in.offLog() ||','	return (in.Trimmed ||',CH+' '+SP,CASES+'|'+MODEL),

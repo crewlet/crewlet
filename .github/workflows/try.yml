@@ -15,8 +15,11 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'seeds 1000000-1000400 600000-600300 1000044'
-          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000400'
+          - 'suite ./internal/statelog'
+          - 'suite ./internal/engine -run Reanchor|Rebuilt|Restor|Evict|Gate|Generation'
+          - 'brkone a-generation-opened-meanwhile-passed-in-silence TestAPeerThatOpened'
+          - 'brkone shared-history-taken-for-news ^Test'
+          - 'brkone stuck-where-another-node-has-to-evict TestAPeerThatOpened'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: cabe000d16d8b9349d33be60bf40c7772150055d
+          ref: 455b346d7d7571aba82fd85c061190c787493469
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
