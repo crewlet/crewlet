@@ -29,8 +29,8 @@ type Scheduling struct {
 	JitterSeconds int `yaml:"jitter_seconds,omitempty" json:"jitter_seconds,omitempty" js:"min=0" desc:"Deterministic per-schedule jitter to spread a popular minute."`
 
 	// CatchupMinSeconds and CatchupMaxSeconds clamp the missed-tick window:
-	// after a restart the single most recent missed run fires if it falls
-	// inside it, and older ticks are never backfilled.
+	// of the fires nobody was up to send, the most recent still goes out if it
+	// falls inside it, and the older are recorded as missed.
 	//
 	// The maximum is also how late any fire that had to wait is still sent
 	// (never under internal/schedule's DutyTTL), and so the floor for how long
