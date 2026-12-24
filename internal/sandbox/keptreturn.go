@@ -400,6 +400,9 @@ func (c *Coordinator) returnsUnstarted(ctx context.Context, run PendingRun) bool
 		return false
 	}
 	records, err := store.List(ctx)
+	if err != nil && run.Launch.Started {
+		return false // ITS JOB RAN IN IT, and an ending reclaims a box it cannot record
+	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error",
 			err.Error(), "detail", "whether the box is its conversation's is not known; its host's sweep asks again")

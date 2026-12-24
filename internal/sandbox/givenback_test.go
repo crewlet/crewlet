@@ -64,6 +64,7 @@ func TestAnEndingFinishedAfterTheGiveBackLeavesTheBox(t *testing.T) {
 				old, next := rig.coordinator, rig.peer(t)
 				next.SetManager(m)
 				next.node, next.keep, next.kept.heads, next.kept.meter = old.node, old.keep, old.kept.heads, old.kept.meter
+				next.sessions, next.restore, next.beginBudget = old.sessions, old.restore, old.beginBudget
 				old.Stop()
 				rig.coordinator = next
 				if err := rig.recoverSeat(t.Context(), "node-a:2", rigLease.Epoch+1); err != nil {
