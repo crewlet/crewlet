@@ -186,7 +186,7 @@ func helperStub(t *testing.T, p Paths, does string) {
 // deleted note the agent left alone as written again; read a note a person deleted as
 // written by an agent that knows, though it wrote it before it was told; read a merge
 // directory that is gone as every text merged; an index the job lacked nothing of as
-// unmerged.
+// unmerged; say nothing of a text merged while a note waited.
 func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	t.Parallel()
 	r, box, dir, _ := restoredBox(t, map[string]string{"deploy.md": "as restored\n"})
@@ -249,6 +249,7 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	}
 	untold := strings.Replace(string(raw), `"texts":[`, `"texts":[{"path":"a.md","digest":"d4","file":"9-a.md","kept":true},
 		{"path":"MEMORY.md","digest":"d5","wrote":"w5","told":true,"merged":true},`, 1)
+	untold = strings.Replace(untold, `{`, `{"over":[{"path":"waited.md","digest":"d6"}],`, 1)
 	if err = box.WriteFile(t.Context(), p.memorySavesState(), []byte(untold)); err != nil || untold == string(raw) {
 		t.Fatalf("add a text to the state %s: %v", raw, err)
 	}
@@ -265,7 +266,7 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(take.Past, []sandbox.MemoryText{{Path: cm + "MEMORY.md", Digest: "w5"},
+	if !slices.Equal(take.Past, []sandbox.MemoryText{{Path: cm + "waited.md", Digest: "d6"}, {Path: cm + "MEMORY.md", Digest: "w5"},
 		{Path: cm + "a.md", Digest: "d1"}, {Path: cm + "deploy.md", Digest: "mine"},
 		{Path: cm + "again.md", Digest: executorkeep.FileDigest("at first\n")}}) ||
 		!slices.Equal(take.Shown, []sandbox.MemoryText{{Path: cm + "a.md", Digest: "d2"}}) ||
@@ -278,7 +279,7 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	if err = os.RemoveAll(p.memoryMerge()); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil); err != nil || len(take.Past) != 2 ||
+	if take, err = r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil); err != nil || len(take.Past) != 3 ||
 		len(take.Handed) != 3 || len(take.Shown) != 2 {
 		t.Errorf("with its texts' directory gone the take says past %+v, shown %+v, handed %+v (%v); want no more of them merged",
 			take.Past, take.Shown, take.Handed, err)
@@ -455,14 +456,16 @@ func TestACutRunsIndexLosesTheLineOfANoteItSavedAsRemoved(t *testing.T) {
 // record of the launch. A run with a round cap has its helper hand it nothing at its
 // finish.
 //
-// Mutations, each red: leave it off a save; off the take; cap no run's helper.
+// Mutations, each red: leave it off a save; off the take; cap no run's helper; name a text
+// of a file no save covers as handed.
 func TestASaveAndATakeSayWhatTheLaunchRead(t *testing.T) {
 	t.Parallel()
 	r, box, dir := memoryBox(t)
 	p := PathsFor(box)
 	req := sandbox.RunRequest{MemorySaves: "https://engine.example.com/memory", Limits: sandbox.Limits{MaxTurns: 9},
 		Memory: &sandbox.HarnessMemory{At: 7, Files: []sandbox.HarnessMemoryFile{{Path: cm + "a.md", Content: "a"}},
-			Open: []sandbox.MemoryOpenText{{MemoryText: sandbox.MemoryText{Path: cm + "b.md", Digest: "d"}, Content: "b"}}}}
+			Open: []sandbox.MemoryOpenText{{MemoryText: sandbox.MemoryText{Path: cm + "b.md", Digest: "d"}, Content: "b"},
+				{MemoryText: sandbox.MemoryText{Path: ".claude/skills/x/SKILL.md", Digest: "s"}, Content: "s"}}}}
 	cleared, err := r.clearMemory(t.Context(), box, p, req, "")
 	if err == nil {
 		_, err = r.restoreMemory(t.Context(), box, p, req, cleared)

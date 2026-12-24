@@ -340,8 +340,10 @@ func TestANoteIsAskedForAtMostThreeTimes(t *testing.T) {
 // WHAT IT MOVED INTO A NOTE A PERSON DELETED it is told to write elsewhere, whether or not
 // another run has written that note anew: no engine can tell those words from the rest.
 //
+// ITS COPY OF THAT NOTE IT IS TO DELETE THEN: while it is there, a note waits.
+//
 // Mutations, each red: tell both deletes alike; call every earlier run's note there; say
-// nothing of what it moved, of either.
+// nothing of what it moved, of either; say nothing of its copy.
 func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
 	for name, tc := range map[string]struct {
 		deleted   int64
@@ -360,7 +362,8 @@ func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
 			const moved = "moved something into it from another note"
 			told := r.batch()
 			if !strings.Contains(told, tc.says) || strings.Contains(told, tc.not) ||
-				strings.Contains(told, moved) != (tc.deleted != 0) {
+				strings.Contains(told, moved) != (tc.deleted != 0) ||
+				strings.Contains(told, "Then delete this note's file") != (tc.deleted != 0) {
 				t.Errorf("the agent was told %q", told)
 			}
 			if tc.deleted == 0 {
@@ -698,6 +701,87 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 	last("the next save", memoryIndexMore, memoryIndexName)
 }
 
+// WHAT A NOTE HOLDS SINCE A SAVE THAT ANOTHER NOTE WAITED AT IS NAMED ONCE NONE DOES, though
+// no note changed: the text its agent merged, and the run's own drafts that stood against
+// it, merged or not. The engine keeps each while a note waits, and the run is asked of none
+// again. While another's text stands in that note's place again, nothing of it is named.
+//
+// Mutations, each red: forget the text once merged; forget the drafts, of a text merged or
+// of one written over; name them while the note still waits, or where another's stands;
+// name them again at every save after; name them only with a note that changed.
+func TestWhatANoteHoldsIsNamedOnceNoNoteWaits(t *testing.T) {
+	theirs, ours := memoryPast{Path: "a.md", Digest: "abcdef0123"}, memoryPast{Path: "a.md", Digest: "of ours"}
+	for name, tc := range map[string]struct {
+		merges, again bool
+		want          []memoryPast
+	}{
+		"merged": {merges: true, want: []memoryPast{theirs, ours}}, "written over": {want: []memoryPast{ours}},
+		"another's stands again": {merges: true, again: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newMemoryRig(t)
+			r.begin()
+			stands := "abcdef0123"
+			r.answer = func(in memorySave) memorySaved {
+				if stands == "" || !slices.Contains(paths(in), "a.md") {
+					return memorySaved{}
+				}
+				return memorySaved{Standing: []memoryStanding{{Path: "a.md", Wrote: "of ours", Stored: stands, Content: "theirs"}}}
+			}
+			save := func(note, says string) memorySave {
+				t.Helper()
+				if says == "" {
+					if err := os.Remove(filepath.Join(r.dir, note)); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					r.note(note, says)
+				}
+				before := len(r.asked())
+				r.batch()
+				if len(r.asked()) != before+1 {
+					t.Fatalf("with %s written the helper sent %d saves, want one", note, len(r.asked())-before)
+				}
+				return r.asked()[before]
+			}
+			save("a.md", "ours")
+			if tc.merges {
+				if err := os.Remove(r.state().Texts[0].File); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.note("b.md", strings.Repeat("b", memoryFileBytes+1))
+			stands = ""
+			if last := save("a.md", "ours, and theirs"); !last.Waits || last.Handed["a.md"].Merged != tc.merges {
+				t.Fatalf("the note went as %+v", last)
+			}
+			if tc.again {
+				stands = "fedcba9876"
+				save("a.md", "ours, and theirs, and more")
+			}
+			if last := save("c.md", "another"); !last.Waits || len(last.Past) != 0 {
+				t.Fatalf("while a note waits a save says %+v is over", last.Past)
+			}
+			var last memorySave
+			if tc.again { // nothing is there to say, so a note goes with it
+				if err := os.Remove(filepath.Join(r.dir, "b.md")); err != nil {
+					t.Fatal(err)
+				}
+				last = save("c.md", "another, more")
+			} else {
+				last = save("b.md", "") // never saved, so nothing of it is sent
+			}
+			slices.SortFunc(last.Past, func(a, b memoryPast) int { return strings.Compare(a.Digest, b.Digest) })
+			if last.Waits || !slices.Equal(last.Past, tc.want) {
+				t.Errorf("once no note waits the save says %+v is over, want %+v", last.Past, tc.want)
+			}
+			if last = save("c.md", "another, longer"); len(last.Past) != 0 {
+				t.Errorf("the save after says %+v is over again", last.Past)
+			}
+		})
+	}
+}
+
 // A KEPT TEXT IS OVER NO SOONER THAN THE NOTE IT WENT INTO IS SAVED: not while the note is
 // too large to save or behind a link, again with a note that waits, and never by a save
 // after one whose answer nobody saw or that another's text stands against: the run's
@@ -776,6 +860,18 @@ func TestAMergeIsOverWithItsNote(t *testing.T) {
 		r.batch()
 		r.batch()
 		check(t, r, []int{1, 1}, 0)
+	})
+	t.Run("another stood before", func(t *testing.T) {
+		r, merge := rig(t)
+		r.answer = func(in memorySave) memorySaved {
+			return memorySaved{Standing: []memoryStanding{{Path: "team/b.md", Wrote: digest, Stored: "fedcba9876", Content: "theirs"}}}
+		}
+		r.note("team/b.md", "left behind")
+		r.batch()
+		merge()
+		r.note("a.md", "another")
+		r.batch()
+		check(t, r, []int{0, 0}, 2)
 	})
 	t.Run("another stands", func(t *testing.T) {
 		r, merge := rig(t)

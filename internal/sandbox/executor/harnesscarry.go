@@ -1934,8 +1934,12 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		Home: placing.home, Release: placing.release, Moved: placing.moved, Setup: setup.Files,
 		SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)),
 		Unlisted: delivered.unlisted, Uncleared: setup.uncleared, InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
-	for _, t := range mem.Open {
-		rec.Open = append(rec.Open, t.Path)
+	if dir, saves := r.SavedMemoryDir(); saves {
+		for _, t := range mem.Open {
+			if strings.HasPrefix(t.Path, dir+"/") { // the run is handed no other
+				rec.Open = append(rec.Open, t.Path)
+			}
+		}
 	}
 	if len(placing.also) > 0 {
 		rec.Also, rec.AlsoFiles = placing.also, map[string][]string{}

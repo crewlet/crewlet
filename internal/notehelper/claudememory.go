@@ -159,6 +159,10 @@ type memoryState struct {
 	Known  map[string]int64 `json:"known,omitempty"`
 	Unkept map[string]bool  `json:"unkept,omitempty"`
 
+	// Over is each text the notes hold that the engine keeps still, since a note waited as
+	// they were saved: a save says so once none does.
+	Over []memoryPast `json:"over,omitempty"`
+
 	Saves int       `json:"saves,omitempty"`
 	Slow  int       `json:"slow,omitempty"`
 	Next  time.Time `json:"next,omitzero"`
@@ -421,7 +425,8 @@ func (m memorySaver) save(ctx context.Context, dir, event string, now map[string
 		}
 	}
 	maps.DeleteFunc(changed, func(p string, _ bool) bool { return behind[p] })
-	if len(changed) == 0 && len(merged) == 0 || event != claudeFinishEvent && m.now().Before(s.Next) {
+	if len(changed)+len(merged) == 0 && (waits || len(s.Over) == 0) ||
+		event != claudeFinishEvent && m.now().Before(s.Next) {
 		return nil
 	}
 	maps.DeleteFunc(asIs, func(p string, _ bool) bool {
@@ -450,7 +455,7 @@ func (m memorySaver) save(ctx context.Context, dir, event string, now map[string
 	case sendErr == nil:
 		s.Slow = 0
 		s.took(sent, answer.Later)
-		s.settle(req, answer)
+		s.settle(req, answer, now)
 		sendErr = m.stand(s, answer)
 	}
 	s.Next = m.now().Add(pause)
@@ -522,6 +527,17 @@ func (s *memoryState) mergedNow(merge string) []int {
 func (s *memoryState) nowhere(now map[string]memoryFile) bool {
 	for p := range s.Unkept {
 		if _, there := now[p]; there {
+			return true
+		}
+	}
+	return false
+}
+
+// stands reports whether another's text stands in the place of the note at p, and is none
+// of those merged now.
+func (s *memoryState) stands(p string, merged []int) bool {
+	for i, t := range s.Texts {
+		if t.Path == p && !t.Kept && !slices.Contains(merged, i) {
 			return true
 		}
 	}
@@ -601,11 +617,12 @@ func (s *memoryState) request(dir string, changed, asIs map[string]bool, merged 
 		done := slices.Contains(merged, i)
 		if t.Kept {
 			// NEVER AHEAD OF THE NOTE THAT HOLDS IT, or the text would be in the box alone:
-			// any of them, for the text of a note that was gone.
+			// any of them, for the text of a note that was gone. Nor while another's text
+			// stands in the note's place: it may be the only copy of what the note says.
 			was, had := s.Files[t.Path]
 			f, still := now[t.Path]
 			if done && (sends || had == still && was == f && !behindLink(t.Path, unread)) &&
-				(still && !t.Gone || !waits) && !nowhere {
+				(still && !t.Gone || !waits) && !nowhere && !s.stands(t.Path, merged) {
 				req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: t.Digest})
 			}
 			continue
@@ -619,6 +636,11 @@ func (s *memoryState) request(dir string, changed, asIs map[string]bool, merged 
 			for _, digest := range append(t.Before, t.Wrote) {
 				req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: digest})
 			}
+		}
+	}
+	for _, t := range s.Over {
+		if !waits && !nowhere && !s.stands(t.Path, merged) {
+			req.Past = append(req.Past, t)
 		}
 	}
 	for _, f := range req.Files {
@@ -652,8 +674,9 @@ func (s *memoryState) took(sent map[string]memoryFile, later []string) {
 // over, and one it replaced unmerged is kept beside the notes until its file goes. While
 // a file of the save waits, no text but one handed in its note's place is over: the
 // merge may be in that file, and the engine keeps the text too. One merged into a note
-// another's stands in the place of is over at the run's end.
-func (s *memoryState) settle(req memorySave, answer memorySaved) {
+// another's stands in the place of is over at the run's end. WHILE A NOTE WAITS the engine
+// keeps each text that is over, so Over says it again once none does.
+func (s *memoryState) settle(req memorySave, answer memorySaved, now map[string]memoryFile) {
 	left := func(p string) bool {
 		return slices.Contains(answer.Later, p) ||
 			slices.ContainsFunc(answer.Standing, func(at memoryStanding) bool { return at.Path == p })
@@ -676,15 +699,37 @@ func (s *memoryState) settle(req memorySave, answer memorySaved) {
 		}
 	}
 	s.leave(func(t memoryText) bool { return req.ends(t) && left(t.Path) && !again(t) })
-	s.Texts = slices.DeleteFunc(s.Texts, func(t memoryText) bool {
-		if t.Kept {
-			return req.ends(t) && !left(t.Path) && !again(t)
+	held := req.Waits || len(answer.Later) > 0 || s.nowhere(now)
+	s.Over = slices.DeleteFunc(s.Over, func(t memoryPast) bool {
+		return !held && !left(t.Path) && slices.Contains(req.Past, t)
+	})
+	over := func(p string, digests ...string) {
+		for _, digest := range digests {
+			if t := (memoryPast{Path: p, Digest: digest}); held && digest != "" && !slices.Contains(s.Over, t) {
+				s.Over = append(s.Over, t)
+			}
 		}
+		s.Over = s.Over[max(0, len(s.Over)-memoryDrafts):]
+	}
+	s.Texts = slices.DeleteFunc(s.Texts, func(t memoryText) bool {
 		h, handed := req.Handed[t.Path]
-		return handed && h.Merged && !left(t.Path)
+		ended := handed && h.Merged && !left(t.Path)
+		if t.Kept {
+			ended = req.ends(t) && !left(t.Path) && !again(t)
+		}
+		if ended {
+			over(t.Path, t.Digest)
+		}
+		if ended && t.Deleted == 0 {
+			over(t.Path, append(t.Before, t.Wrote)...)
+		}
+		return ended
 	})
 	for i, t := range s.Texts {
 		if _, handed := req.Handed[t.Path]; handed && !t.Kept && !left(t.Path) {
+			if t.Deleted == 0 {
+				over(t.Path, append(t.Before, t.Wrote)...)
+			}
 			s.Texts[i].Kept, s.Texts[i].Wrote, s.Texts[i].Before = true, "", nil
 		}
 	}
@@ -769,7 +814,8 @@ func (m memorySaver) tell(s *memoryState, now map[string]memoryFile) string {
 		case t.File == "" && t.Deleted != 0:
 			say = fmt.Sprintf("A person deleted your note `%s` while you worked. It stays deleted, and what you wrote in "+
 				"it is not kept. If you moved something into it from another note, write that into another one now: it is "+
-				"kept nowhere else. Write this note again only if somebody asks you to.", t.Path)
+				"kept nowhere else. Then delete this note's file if it is still there, and write the note again only if "+
+				"somebody asks you to.", t.Path)
 		case t.File == "":
 			say = fmt.Sprintf("Another run of yours deleted your note `%s` while you worked, so it stays deleted. It may "+
 				"have moved what the note said into another one: look there first, and write the note again only if "+
