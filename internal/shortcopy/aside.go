@@ -167,10 +167,12 @@ func streamDir(storeDir, stream string) string {
 }
 
 // setAside gives the blocks of a short copy a second name each in a directory
-// of their own, while the server uses them. A block is never changed in place but
-// the last one, which it appends to and is copied (nats-server 2.15.3,
-// filestore.go); one it compacts or removes meanwhile keeps its content here, or is
-// skipped. The index beside them is left: a server makes it anew.
+// of their own, while the server uses them. It appends to the last one, which is
+// copied; one it compacts or removes meanwhile keeps its content here, or is skipped
+// (nats-server 2.15.3, filestore.go). It cuts an older one in place only to replay
+// its log, as after a kill (prepareForWALReplay): what goes is newer than the log's
+// snapshot, and the group has it. The index beside them is left: a server makes it
+// anew.
 func setAside(storeDir string, s Short, now time.Time) (*aside, error) {
 	from := filepath.Join(streamDir(storeDir, s.Stream), blocksDir)
 	blocks, last, err := blocksIn(from)
