@@ -47,6 +47,10 @@ type loginHolder interface {
 	// written into it, not only named, as an entry's nobody signed in to is, and
 	// not kept out of it or failed.
 	LoginGiven() bool
+
+	// LoginsElsewhere is what the box holds of its logins, and may, but at their paths
+	// ([boxCopy]), or why that cannot be known.
+	LoginsElsewhere() ([][]byte, error)
 }
 
 // launchSeeded reports whether req's launch put its entry's login into box, which
@@ -72,6 +76,39 @@ func (b *directBox) LoginGiven() bool { return givenLogin(b.credentials) }
 
 // LoginGiven implements [loginHolder].
 func (b *containerBox) LoginGiven() bool { return givenLogin(b.credentials) }
+
+// loginsElsewhere is [loginHolder.LoginsElsewhere] by a box's record.
+func (l boxLayout) loginsElsewhere(seeded map[string]seededCredential) ([][]byte, error) {
+	held, err := l.copies(seeded, func(string, *unplacedLoginError) {}) // said as the box's login goes
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: opening box %s's home: %w", l.id, err)
+	}
+	var found [][]byte
+	for _, rel := range slices.Sorted(maps.Keys(held)) {
+		file := held[rel].beside
+		if c := held[rel]; c.moved {
+			file = &c.loginFile
+		}
+		switch {
+		case file == nil:
+		case file.err != nil:
+			return nil, file.unread(rel)
+		default:
+			found = append(found, file.content)
+		}
+	}
+	return found, nil
+}
+
+// LoginsElsewhere implements [loginHolder].
+func (b *directBox) LoginsElsewhere() ([][]byte, error) {
+	return b.layout.loginsElsewhere(b.credentials)
+}
+
+// LoginsElsewhere implements [loginHolder].
+func (b *containerBox) LoginsElsewhere() ([][]byte, error) {
+	return b.layout.loginsElsewhere(b.credentials)
+}
 
 // droppedLogin is what a box's logins held as they were taken out of it, for the
 // scrub of the job that continues there ([Coordinator.sealHanded]): the session it
@@ -218,7 +255,8 @@ func (l boxLayout) loginStepped(step string) {
 // A path that leads out of the home is left alone ([boxLayout.loginPlace]). One in it
 // that the engine cannot get at FAILS THE DROP, since the home may hold a login still:
 // the box is not kept, nor continued in. But where stepped says that setup steps just
-// ran, they left it so, and it stays theirs.
+// ran, they left it so, and it stays theirs. Which file is the login's, and which goes
+// beside it, is [boxLayout.copiesToDrop]'s to say.
 func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnessprofile.FileRule, stepped bool) (droppedLogin, error) {
 	seeded, err := seededLogins(layout)
 	if err != nil {
@@ -238,18 +276,13 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 	if err != nil {
 		return droppedLogin{}, err
 	}
-	left := leftBehind(home, places, seeded)
 	lessSettingsAlone(home, places, seeded, by)
-	seeded = givenAt(layout, home, places, seeded, stepped)
-	dropped := readLogins(home, seeded, by, places, left)
-	failed := collectCredentials(ctx, layout, seeded)
-	if stepped {
-		failed = slices.DeleteFunc(failed, func(failure error) bool {
-			var unplaced *unplacedLoginError
-			return errors.As(failure, &unplaced) // made so since, and left as the steps' too
-		})
+	held, left, err := layout.copiesToDrop(home, places, seeded, stepped)
+	if err != nil {
+		return droppedLogin{}, err
 	}
-	if err = errors.Join(failed...); err != nil {
+	dropped := readLogins(home, seeded, by, places, left)
+	if err = errors.Join(collectCopies(ctx, layout, seeded, held)...); err != nil {
 		return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, err)
 	}
 	layout.loginStepped(loginWrittenBack)
@@ -290,32 +323,6 @@ func lessSettingsAlone(home *os.Root, places map[string]string, seeded map[strin
 		content, present, err := readBoxFile(home, at)
 		return err == nil && present && !mayHoldLogin(rules[rel], content)
 	})
-}
-
-// givenAt is seeded with each path that has no place left in the box marked so: nothing
-// of it is written back, while its seed still tells whether the shared login moved.
-// Where stepped says that setup steps just ran, neither has one whose file the engine
-// cannot read as a login, which is said and dropped from places: a step put it there,
-// so it is not the engine's.
-func givenAt(layout boxLayout, home *os.Root, places map[string]string,
-	seeded map[string]seededCredential, stepped bool) map[string]seededCredential {
-
-	given := maps.Clone(seeded)
-	for rel, rec := range seeded {
-		at, is := places[rel]
-		if is && stepped {
-			if _, _, err := readBoxFile(home, at); err != nil && holdsNoLogin(err) {
-				layout.saysUnplaced(rel, &unplacedLoginError{path: rel, why: "holds nothing that reads as a login: " + err.Error(), inHome: true})
-				delete(places, rel)
-				is = false
-			}
-		}
-		if !is {
-			rec.unplaced = true
-			given[rel] = rec
-		}
-	}
-	return given
 }
 
 // broughtTo is what the login at rel brought the box by seeded, its record; nil where
@@ -444,7 +451,7 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 
 // stillAt records where the files of seeded lie once setup steps ran, which may have
 // moved one behind a link: a harness that writes a file in the link's place leaves the
-// one it led to, which only the record then names ([leftBehind]).
+// one it led to, which only the record then names ([boxCopy]).
 func (l boxLayout) stillAt(seeded map[string]seededCredential) error {
 	if len(seeded) == 0 {
 		return nil
@@ -481,24 +488,6 @@ func sourcesOf(seeded map[string]seededCredential) map[string]string {
 		files[rel] = rec.Source
 	}
 	return files
-}
-
-// leftBehind is each file of seeded that still lies where the record says, though the
-// login's path leads elsewhere now, or nowhere: Claude Code writes a refreshed login as
-// a file in the link's place (measured on 2.1.357), and leaves the one it led to. Only
-// one that is the seed to its digest is the engine's to take out.
-func leftBehind(home *os.Root, places map[string]string, seeded map[string]seededCredential) map[string]string {
-	left := map[string]string{}
-	for rel, rec := range seeded {
-		if rec.At == "" || rec.Seed == "" || rec.At == places[rel] {
-			continue
-		}
-		content, present, err := readBoxFile(home, rec.At)
-		if err == nil && present && seedDigest(rec.Rule, content) == rec.Seed {
-			left[rel] = rec.At
-		}
-	}
-	return left
 }
 
 // loginCurrent reports whether the box at layout still holds the login that is

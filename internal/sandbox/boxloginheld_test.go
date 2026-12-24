@@ -245,7 +245,7 @@ func TestARefreshTheHostHoldsAlreadyIsNoSupersededOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := writeBackLogin(t.Context(), b.layout, loginsOf(b.files)[0], seeded,
+	got, err := writeBackLogin(t.Context(), b.layout, loginsOf(b.files)[0], seeded, heldIn(t, b.layout, seeded),
 		func(string, []string, map[string][]byte) error { t.Error("a login was written"); return nil })
 	if err != nil || got[loginRel] != writeBackHeld {
 		t.Errorf("the write-back = %v, %v, want %q", got, err, writeBackHeld)

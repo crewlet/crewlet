@@ -353,10 +353,6 @@ type seededCredential struct {
 	// the box with the login. NIL IS NOT RECORDED, by a build that does not know the
 	// field: every login key goes then. A build that drops it leaves the settings.
 	Brought *harnessprofile.Brought `json:"brought,omitempty"`
-
-	// unplaced marks one whose path names no file of the engine's any more, for the
-	// drop that found it so ([givenAt]). Never recorded: the next look finds it again.
-	unplaced bool
 }
 
 // brought is Brought, nothing for none recorded.
@@ -683,16 +679,27 @@ func digestOf(content []byte) string {
 // box's RECORD, out of its reach: the operator's profile says where it is written.
 //
 // A TEARDOWN, so it takes [context.WithoutCancel]; its one wait, another
-// writer's lock, is bounded. The errors, each a login not written back, are logged
-// already: a box that ends goes on without it, one that lives on keeps its copy.
-func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seededCredential) []error {
+// writer's lock, is bounded. A login not written back is logged, and the box ends
+// without it.
+func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seededCredential) {
+	held, err := l.copies(seeded, l.saysUnplaced)
+	if err != nil {
+		localLog.Warn("local_sandbox_credential_writeback_failed", "sandbox_id", l.id, "error", err.Error())
+		return
+	}
+	_ = collectCopies(ctx, l, seeded, held) // logged, and the box ends either way
+}
+
+// collectCopies is collectCredentials of held, the box's copies of the files of seeded, and
+// answers why each login not written back was not: a box that lives on keeps its copy.
+func collectCopies(ctx context.Context, l boxLayout, seeded map[string]seededCredential, held map[string]boxCopy) []error {
 	ctx = context.WithoutCancel(ctx)
 	commit := func(dir string, names []string, next map[string][]byte) error {
 		return hostbox.WriteCredentials(dir, names, next, l.credentialSteps)
 	}
 	var failed []error
 	for _, login := range loginsOf(sourcesOf(seeded)) {
-		got, err := writeBackLogin(ctx, l, login, seeded, commit)
+		got, err := writeBackLogin(ctx, l, login, seeded, held, commit)
 		if err != nil {
 			localLog.Warn("local_sandbox_credential_writeback_failed",
 				"sandbox_id", l.id, "dir", login.dir, "error", err.Error())
@@ -770,50 +777,25 @@ const (
 // one step under [hostbox.LockCredentials], which every writer takes. A file
 // the box was not seeded with is never written. commit: see [loginCommit].
 func writeBackLogin(
-	ctx context.Context, l boxLayout, login boxLogin, seeded map[string]seededCredential, commit loginCommit,
+	ctx context.Context, l boxLayout, login boxLogin, seeded map[string]seededCredential, copies map[string]boxCopy,
+	commit loginCommit,
 ) (map[string]writeBack, error) {
 	got := map[string]writeBack{}
 	changed := map[string][]byte{}
-	// held is the box's copy of every seeded file it still holds, which the
-	// account check reads whole, changed or not.
-	held := map[string][]byte{}
 	byName := map[string]string{}
-	home, err := l.openHome()
-	switch {
-	case absent(err):
-		// A HOME THAT IS GONE holds no refresh, as a file that is gone
-		// holds none: there is nothing to write back.
-		return got, nil
-	case err != nil:
-		return nil, err
-	}
-	defer func() { _ = home.Close() }()
 	for _, relative := range slices.Sorted(maps.Keys(login.files)) {
-		rec := seeded[relative]
+		rec, held := seeded[relative], copies[relative]
 		name := filepath.Base(rec.Source)
 		byName[name] = relative
-		if rec.Seed == "" || rec.unplaced {
-			continue
-		}
-		// READ WHERE ITS PATH LEADS, after the run that had the home to itself, and
-		// through the home's root, so whatever it made of the way the read stays in
-		// the box. A path that leads out of the home holds no login of the run's, as
-		// one that is gone.
-		content, present, readErr := l.readLogin(home, relative)
-		var unplaced *unplacedLoginError
-		if errors.As(readErr, &unplaced) && !unplaced.inHome {
-			l.saysUnplaced(relative, unplaced)
-		} else if readErr != nil {
-			return nil, readErr
-		}
-		if present {
-			held[relative] = content
-		}
-		if !present || seedDigest(rec.Rule, content) == rec.Seed {
+		switch {
+		case rec.Seed == "":
+		case held.err != nil:
+			return nil, held.unread(relative)
+		case !held.present || seedDigest(rec.Rule, held.content) == rec.Seed:
 			got[relative] = writeBackIdle
-			continue
+		default:
+			changed[name] = held.content
 		}
-		changed[name] = content
 	}
 	if len(changed) == 0 {
 		return got, nil
@@ -890,8 +872,8 @@ func writeBackLogin(
 		if rec.Seed == "" || len(rec.Rule.IdentityKeys) == 0 {
 			continue
 		}
-		copied, present := held[relative]
-		if !present || !rec.Rule.SameAccountOf(copied, current[filepath.Base(login.files[relative])], rec.brought()) {
+		held := copies[relative]
+		if !held.present || !rec.Rule.SameAccountOf(held.content, current[filepath.Base(login.files[relative])], rec.brought()) {
 			return verdict(writeBackOtherAccount), nil
 		}
 	}
@@ -1796,7 +1778,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	// `docker rm -f`, so a harness keeping its login in a database has it on disk
 	// only as far as its runner exported it, which is why such a runner exports
 	// while the run works (executor's OpenCode).
-	_ = collectCredentials(ctx, layout, readCredentialMap(layout)) // logged, and the box ends either way
+	collectCredentials(ctx, layout, readCredentialMap(layout))
 	if l.opts.Placement == Direct {
 		sweepPlaced(layout)
 	}
@@ -2066,7 +2048,7 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if l.boxIsAlive(layout, live) {
 			continue
 		}
-		_ = collectCredentials(ctx, layout, readCredentialMap(layout)) // logged, and the box ends either way
+		collectCredentials(ctx, layout, readCredentialMap(layout))
 		if l.opts.Placement == Direct {
 			sweepPlaced(layout)
 		}

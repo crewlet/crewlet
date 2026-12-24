@@ -989,6 +989,9 @@ func (s *FakeSandbox) HoldLogin(_ context.Context, files map[string]string,
 	return droppedLogin{values: s.login.Values, unread: s.login.Unread, keptOut: s.login.KeptOut}, s.login.Refuse
 }
 
+// LoginsElsewhere implements [loginHolder]: as HoldSeeded, none.
+func (s *FakeSandbox) LoginsElsewhere() ([][]byte, error) { return nil, nil }
+
 // LoginGiven implements [loginHolder].
 func (s *FakeSandbox) LoginGiven() bool {
 	s.mu.Lock()

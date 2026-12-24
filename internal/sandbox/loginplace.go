@@ -46,6 +46,9 @@ func (l boxLayout) loginPlace(home *os.Root, rel string) (string, error) {
 		top = resolved
 	}
 	at, hops, rest := top, 0, strings.Split(filepath.ToSlash(rel), "/")
+	nothing := func(why string) (string, error) { // of the home, and so of the engine's
+		return "", &unplacedLoginError{path: rel, why: why}
+	}
 	unplaced := func(why string) (string, error) {
 		return "", &unplacedLoginError{path: rel, why: why, inHome: beneathOrAt(top, at)}
 	}
@@ -61,7 +64,7 @@ func (l boxLayout) loginPlace(home *os.Root, rel string) (string, error) {
 		}
 		next := filepath.Join(at, part)
 		if in, _ := strings.CutPrefix(next, strings.TrimSuffix(top, "/")+"/"); l.volumeAt(in) != "" {
-			return "", &unplacedLoginError{path: rel, why: "lies in a volume mounted at ~/" + l.volumeAt(in)}
+			return nothing("lies in a volume mounted at ~/" + l.volumeAt(in))
 		}
 		mode, target, err := l.look(home, top, next)
 		switch {
@@ -71,6 +74,8 @@ func (l boxLayout) loginPlace(home *os.Root, rel string) (string, error) {
 			}
 			at, rest = filepath.Join(append([]string{next}, rest...)...), nil
 			continue
+		case errors.Is(err, syscall.ENAMETOOLONG):
+			return nothing("leads through a name too long for a file: " + next)
 		case holdsNoLogin(err) || err != nil && !beneathOrAt(top, at):
 			// OUT OF THE HOME WHATEVER THE ERROR, which says nothing of the home itself.
 			return unplaced(fmt.Sprintf("cannot be followed past %s: %v", next, err))
@@ -78,8 +83,7 @@ func (l boxLayout) loginPlace(home *os.Root, rel string) (string, error) {
 			return "", err
 		case mode&fs.ModeSymlink != 0:
 			if hops++; hops > linkHops() {
-				return "", &unplacedLoginError{path: rel,
-					why: "leads round in a loop of links, or through more of them than the system follows"}
+				return nothing("leads round in a loop of links, or through more of them than the system follows")
 			}
 			if strings.Contains(target, "\n") {
 				return unplaced("leads through a link whose target holds a newline")
@@ -90,7 +94,7 @@ func (l boxLayout) loginPlace(home *os.Root, rel string) (string, error) {
 			rest = append(strings.Split(filepath.ToSlash(target), "/"), rest...)
 			continue
 		case !mode.IsDir() && len(rest) > 0:
-			return unplaced("leads through " + next + ", which is no directory")
+			return nothing("leads through " + next + ", which is no directory")
 		}
 		at = next
 	}

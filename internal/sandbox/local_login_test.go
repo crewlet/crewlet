@@ -291,7 +291,7 @@ func TestABoxRefreshThatCommittedIsWrittenThoughAFileWasRefused(t *testing.T) {
 		return hostbox.WriteCredentials(d, names, login, nil)
 	}
 
-	got, err := writeBackLogin(t.Context(), layout, twoFileLogin(dir, files), seeded, refuseSecond)
+	got, err := writeBackLogin(t.Context(), layout, twoFileLogin(dir, files), seeded, heldIn(t, layout, seeded), refuseSecond)
 	if err != nil {
 		t.Fatalf("a refresh whose write committed was reported as failed: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestABoxLoginFilePastTheBoundCarriesNothing(t *testing.T) {
 	commit := func(d string, names []string, login map[string][]byte) error {
 		return hostbox.WriteCredentials(d, names, login, nil)
 	}
-	if _, err := writeBackLogin(t.Context(), layout, boxLogin{dir: dir, files: files}, seeded, commit); err == nil {
+	if _, err := writeBackLogin(t.Context(), layout, boxLogin{dir: dir, files: files}, seeded, heldIn(t, layout, seeded), commit); err == nil {
 		t.Error("a box login file past the bound was read for its write-back")
 	}
 	if got, err := os.ReadFile(filepath.Join(dir, ".credentials.json")); err != nil || string(got) != seed {
