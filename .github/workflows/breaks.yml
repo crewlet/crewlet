@@ -1,0 +1,56 @@
+name: breaks
+# TEMPORARY, this branch only: each deliberate break of a change, its test expected red.
+on:
+  push:
+    branches: [tmp/rebuilt-breaks]
+permissions:
+  contents: read
+concurrency:
+  group: rebuilt-breaks
+  cancel-in-progress: true
+jobs:
+  breaks:
+    name: breaks ${{ strategy.job-index }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - 'own-opener-unread-not-seen the-rows-refuse-a-gate-once-a-record-stands any-later-gate-over-the-peers-word an-eviction-counts-on-a-trimmed-log gates-since-a-restore-dropped the-trackers-record-that-says-who-stood-carries nobody-looked-for-before-the-record its-own-rows-refuse-force-too gone-past-this-nodes-record told-to-evict-where-it-cant left-behind-though-it-diverged'
+          - 'own-opener-read-asked-again an-evicted-node-writes a-dropped-gate-not-taken only-generation-0-cant-be-placed gates-since-a-restore-read-again left-behind-expects-its-rows-word nobody-looked-for-behind-the-record its-own-rows-refuse-nothing-there a-walk-goes-on-over-a-restored-log an-unplaced-eviction-of-it-not-said'
+          - 'rows-answer-once-a-record-stands a-trimmed-log-takes-a-gate a-void-gate-not-taken rows-the-trim-went-past-place-a-gate gates-since-a-restore-of-a-void-generation left-behind-learns-it-waiting openers-up-to-a-gap set-forgets-that-one-is-back nobody-looked-for-a-peer-that-came-back alone-past-a-restored-log-it-stays-out'
+          - 'a-trimmed-log-lets-the-rows-answer force-passes-a-whole-log a-drop-forgotten-at-a-restore no-rows-place-a-gate reanchor-though-the-log-evicts-this-node left-behind-asked-again-lands-again deciders-up-to-a-gap the-tracker-forgets-that-one-is-back one-that-came-back-is-not-named a-readmission-on-the-new-log-not-asked'
+          - 'carried-over-what-the-log-said force-never-passes a-left-behind-gate-its-rows-settled a-record-that-says-who-stood-places-nobody reanchor-though-its-record-leaves-it-evicted asked-again-by-the-peers-word-alone sent-to-an-eviction-the-log-takes-from-nobody gone-by-the-log-alone an-eviction-says-nothing-of-the-peer a-readmitted-one-writes-nothing'
+          - 'a-second-reanchor-forgets-what-the-first-carried a-peer-judged-by-the-whole-log a-later-generations-gate-taken-for-its-own a-restored-logs-record-not-asked evicted-while-it-reanchors-goes-on no-generation-is-void a-peer-with-no-row-not-named gone-by-an-eviction-that-names-nothing a-repeat-answers-for-one-that-went-on what-a-reanchor-took-asked-of-the-clock'
+          - 'carry-nothing ask-nobody-who-reads-it a-pending-gate-not-asked-of-the-log the-gates-below-it-not-asked gates-past-its-record-count-at-it void-what-the-log-lost its-record-doesnt-say-it-is-back gone-though-it-wrote a-repeat-says-it-went-on-over-what-came-later taken-over-by-its-sequence-alone'
+          - 'carry-over-the-new-logs-word unsaid-reads-it a-later-eviction-refuses-a-gate a-lost-one-stays-lost the-deleted-logs-evictions-stay-in-the-rows anothers-of-that-number-counts it-is-back-on-a-whole-log gone-though-it-was-readmitted open-below-its-own-unfinished-one the-record-read-by-the-clock'
+          - 'carry-a-readmitted-one force-waits-too a-copy-refused-for-this-node its-own-gate-not-found a-restored-logs-evictions-not-set through-what-it-passed its-rows-dont-hold-it-back gone-by-a-gate-its-reanchor-makes-void its-unfinished-record-is-kept gone-by-the-eviction-alone'
+          - 'its-own-records-verdict-not-asked every-pending-gate-finishes-by-itself a-gate-nobody-can-place-is-pending nothing-is-lost an-eviction-asks-for-the-discard-flag force-weighs-nobody the-fold-reads-no-back gone-asked-of-every-peer evicted-since-its-unfinished-record gone-though-its-row-vanished'
+          - 'its-record-dropped-and-it-goes-on a-left-behind-gate-not-asked fold-an-evicted-writers-gate nothing-is-older a-restored-logs-dropped-record-not-known force-weighs-everybody a-trimmed-log-forgets-the-rows-evictions gone-never-by-one-the-rows-read no-way-on-past-a-restored-log left-behind-by-another-log'
+          - 'a-repeat-lands-again a-left-behind-gate-over-a-later-word a-lost-eviction-drops-what-its-node-wrote everything-is-older a-record-that-says-who-stood-carries force-weighs-a-peers-later-record its-own-record-evicts-it gone-asked-without-its-row another-log-a-restore-took-splits left-behind-without-the-opener'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rig
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tree
+          ref: 91d1250a9f03e0da99c32b6cf087ffd7eda0992c
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tree/go.mod
+          cache: false
+      - name: break it
+        working-directory: tree
+        env:
+          WHAT: ${{ matrix.what }}
+          MUT_SECONDS: 3000
+          MUTSWITCH: ${{ github.workspace }}/rig/breaks/mutswitch.go
+        run: |
+          # shellcheck disable=SC2086 # WHAT is a list of breaks
+          python3 ../rig/breaks/switch.py ../rig/breaks/runrb.py $WHAT 2>&1 | tee ../out.txt
+          if grep -E 'GREEN|NOT CLEAN|NOT BUILT|NO TESTS|: BUILD|NOT RUN|NOT APPLIED' ../out.txt; then exit 1; fi
+          grep -q 'MUTANTS done, 0 not red' ../out.txt
