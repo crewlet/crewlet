@@ -475,7 +475,7 @@ func MeetTools() []string {
 // meetSection is the executor's contract for a meet (docs/concepts/meets.md):
 // when to call one rather than write, and what to do when it cannot start, only
 // where the run is offered `call_meet`, whose description says how to call one;
-// what a colleague's message in one is and how a meet ends, wherever it is
+// what another member's message in one is and how a meet ends, wherever it is
 // offered the tools used inside one. The refusal of a call carries the fallback
 // again (internal/agent/builtin's MeetFallback), naming the seats.
 func meetSection(offered []string) []string {

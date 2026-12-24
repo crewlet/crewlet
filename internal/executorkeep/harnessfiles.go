@@ -416,8 +416,17 @@ type AuthorLedger struct {
 }
 
 // Add records that the turn read a, answering whether the ledger changed: an
-// author it already holds, or any past its count's stop, changes nothing.
+// author it already holds, or any past its count's stop, changes nothing. IT
+// HOLDS ONLY WHAT [TurnProvenance.Validate] TAKES, since a name refused at the
+// take costs the turn everything it wrote: a seat no handle spells and a kind no
+// build names are left off, and what is left of a is judged.
 func (l *AuthorLedger) Add(a provenance.Author) bool {
+	if !iam.ValidSeatHandle(a.Seat) {
+		a.Seat = ""
+	}
+	if !a.Kind.Valid() {
+		a.Kind = ""
+	}
 	changed := false
 	if a.Outside() && !l.Outside {
 		l.Outside, changed = true, true

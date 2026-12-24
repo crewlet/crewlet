@@ -22,8 +22,11 @@ import (
 func TestWhatIsSaidInAMeetIsInTheTranscriptOfItsRun(t *testing.T) {
 	t.Parallel()
 	claude := executor.Registered()[slices.Index(executor.Names(), executor.ClaudeCodeName)]
+	const run = "agent-cto/" + sweepMeetRun
 	messages := []string{"[heard 1 agent-ceo] Keep the flag.", "[heard 1 agent-ceo] It goes in the next release.",
-		"[heard 2] Crewlet: Keep the flag.", "[heard 2] It goes in the next release."}
+		"[heard 2] Crewlet: Keep the flag.", "[heard 2] It goes in the next release.",
+		"[heard 3 " + run + "] Keep the flag.", "[heard 3 " + run + "] It goes in the next release.",
+		"[heard 4 agent-cto] Keep the flag.", "[heard 4 agent-cto] It goes in the next release."}
 	for name, want := range map[string]struct {
 		says  string
 		heard []string
