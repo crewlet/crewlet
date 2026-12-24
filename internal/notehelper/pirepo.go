@@ -43,7 +43,7 @@ func runPiNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Wr
 // its skills listed by path ([skillsListing]), since Pi lists no skill added
 // after it started (measured); then what the firing left out
 // ([skippedListing]), the listings within listings bytes, which no count of
-// their characters passes ([listingBudget.listings], the left out first),
+// their characters passes ([listingBudget.listings]),
 // none where that cannot even say they are cut. The files take what the room
 // leaves the listings, so the answer stays within the room. "" where they
 // hand nothing.
