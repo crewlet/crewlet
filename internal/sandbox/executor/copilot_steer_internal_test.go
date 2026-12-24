@@ -144,9 +144,11 @@ func startCopilotProbe(t *testing.T, settings copilotExtensionSettings, env ...s
 	for name, body := range map[string]string{
 		filepath.Join(sdk, "package.json"): `{"name":"@microsoft/copilot-sdk","type":"module",` +
 			`"exports":{".":"./index.mjs","./extension":"./extension.mjs"}}`,
-		filepath.Join(sdk, "extension.mjs"):        string(stub),
-		filepath.Join(sdk, "index.mjs"):            string(client),
-		filepath.Join(dir, "ext", "extension.mjs"): source,
+		filepath.Join(sdk, "extension.mjs"):           string(stub),
+		filepath.Join(sdk, "index.mjs"):               string(client),
+		filepath.Join(dir, "ext", "extension.mjs"):    source,
+		filepath.Join(dir, "ext", "copilot_hold.mjs"): string(copilotHoldScript),
+		filepath.Join(dir, "ext", holdClientFile):     string(holdClient),
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)

@@ -404,11 +404,15 @@ func (r *copilotReading) wordsInto(s *entryShape) {
 	}
 }
 
+// copilotDeliveries is how Copilot says a note reached its main agent: during a
+// turn, behind one, or, in a run held open, at rest (1.0.129).
+var copilotDeliveries = []string{"steering", "queued", "idle"}
+
 // copilotNotesHeld is the notes of takes, in serve order and once each, seen as
 // the request that carried them began ([copilotBegan]), whose note a session's
 // events.jsonl shows reached the model as a current message: the main agent's
-// `user.message` under its clientTurnId ([CopilotClientTurnID]), `steering` or
-// `queued`, then a main agent's request ([copilotMainRequest]) begun after the
+// `user.message` under its clientTurnId ([CopilotClientTurnID]), given as one of
+// [copilotDeliveries], then a main agent's request ([copilotMainRequest]) begun after the
 // line ([copilotBegan]), with no compaction between that may have left it only in
 // the summary (ADR-0177): one not stated failed, unless the note stands among the
 // trailing messages its start counts (`retainedInputMessages`; measured on
@@ -489,7 +493,7 @@ func (c *copilotNotes) read(ev copilotNoteLine, ok bool) {
 		at, timed := copilotTime(ev.Timestamp)
 		// A line whose time cannot be read is one no request can be
 		// shown to have begun after.
-		if ours && timed && (ev.Data.Delivery == "steering" || ev.Data.Delivery == "queued") {
+		if ours && timed && slices.Contains(copilotDeliveries, ev.Data.Delivery) {
 			c.pending[inbox] = copilotPending{line: c.n, at: at}
 		}
 	case "session.usage_record":

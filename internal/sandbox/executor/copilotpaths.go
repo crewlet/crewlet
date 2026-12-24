@@ -41,6 +41,15 @@ func (p Paths) CopilotHeldSettings() string { return p.WorkDir() + "/copilot-hom
 // a turn cap or a bridge to guard, and removed where it has none of them.
 func (p Paths) CopilotExtension() string { return p.CopilotHome() + "/extensions/crewlet-notes" }
 
+// CopilotAsking is the file naming the process that holds a run open, its pid and
+// its start, while it does (copilot_hold.mjs), so the run's script ends no run
+// the engine holds ([copilotAsking]).
+func (p Paths) CopilotAsking() string { return p.WorkDir() + "/copilot-asking" }
+
+// CopilotStopped is the line of the shells that ended with a held run, which its
+// script adds to its stream ([copilotShellsEvent]).
+func (p Paths) CopilotStopped() string { return p.WorkDir() + "/copilot-stopped.json" }
+
 // CopilotSessionDir is session's directory under the run's home: its
 // `events.jsonl`, the conversation, and `session.db`, the sql tool's tables,
 // which a pack never takes ([copilotPack]).

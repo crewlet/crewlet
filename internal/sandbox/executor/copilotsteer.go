@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // CopilotSteerInstruction is the standing instruction about notes a Copilot run
@@ -24,6 +26,46 @@ const CopilotSteerInstruction = steerInstructionHead +
 //go:embed copilot_steer.js
 var copilotNotesExtension string
 
+// copilotHoldScript is what the extension imports from beside itself to hold a run
+// open while the engine is asked how it ends (copilot_hold.mjs).
+//
+//go:embed copilot_hold.mjs
+var copilotHoldScript []byte
+
+// copilotShellsEvent is the type of the line a held run's script adds to its
+// stream for the shells that ended with it ([Paths.CopilotStopped]).
+const copilotShellsEvent = "crewlet.copilot_shells"
+
+// copilotHold is a run's [holdSettings] with what holding a Copilot run needs
+// besides: the file naming the process that holds it ([Paths.CopilotAsking]), and
+// that of the shells that ended with it, with its line's type.
+type copilotHold struct {
+	holdSettings
+	Asking      string `json:"asking"`
+	Stopped     string `json:"stopped"`
+	StoppedType string `json:"stoppedType"`
+}
+
+// copilotHoldOf is route's [copilotHold], nil for no route.
+func copilotHoldOf(route string, paths Paths) *copilotHold {
+	settings := holdSettingsOf(route, paths.CopilotNoteHelper(), paths)
+	if settings == nil {
+		return nil
+	}
+	return &copilotHold{holdSettings: *settings, Asking: paths.CopilotAsking(), Stopped: paths.CopilotStopped(),
+		StoppedType: copilotShellsEvent}
+}
+
+// asksHold implements [holdAsker]: the extension asks, where the run has a hold
+// route (copilot_hold.mjs, through hold_client.mjs).
+func (Copilot) asksHold() {}
+
+// copilotWiredToHold is whether the run asks the engine how it ends, under either
+// of its job's bridge tokens ([sandbox.RunRequest.FreshWiring]).
+func copilotWiredToHold(req sandbox.RunRequest) bool {
+	return req.Hold != "" || req.FreshWiring != nil && req.FreshWiring.Hold != ""
+}
+
 // copilotExtensionConfig is the placeholder copilot_steer.js holds once, which
 // [copilotExtension] replaces with the run's own settings. A JavaScript comment
 // before `null`, so the embedded file is valid as it stands and does nothing.
@@ -33,6 +75,10 @@ const copilotExtensionConfig = "/*crewlet:config*/ null"
 // (copilot_steer.js's turnPrefix), so the confirm reader takes no other
 // message for a note ([copilotNotesHeld]).
 const copilotTurnPrefix = "crewlet-note:"
+
+// copilotHoldPrefix opens that of the engine's own notes to a held run
+// (copilot_hold.mjs's notePrefix).
+const copilotHoldPrefix = "crewlet-hold:"
 
 // copilotCapMessage opens the line copilot_steer.js logs as the turn cap stops
 // its run (its capMessage), which labels a run's abort as the cap's
@@ -113,6 +159,9 @@ type copilotExtensionSettings struct {
 	// Copilot holds nothing of it ([Paths.CopilotUnheld]).
 	Record string `json:"record,omitempty"`
 	Unheld string `json:"unheld,omitempty"`
+	// Hold is how the run asks the engine what becomes of the work its agent
+	// leaves running, nil for one that does not.
+	Hold *copilotHold `json:"hold,omitempty"`
 }
 
 // copilotMapWatch is how the extension tells that a release leaked the
