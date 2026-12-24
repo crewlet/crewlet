@@ -27,9 +27,14 @@ const (
 	// everyone, at the ticks right after it.
 	freshFor = 2 * relookEvery
 
-	// answerWait bounds one request to the group's leader, and what the watch still
-	// does for a lowered stream once it is closed.
+	// answerWait bounds one request to the group's leader. Once the watch is closed it
+	// bounds what is left of a refill, and then the count's way back.
 	answerWait = 5 * time.Second
+
+	// askWait bounds each request for the removal while the count is lowered: one that
+	// met the metadata group without a leader is never answered, and an election takes
+	// a few seconds.
+	askWait = time.Second
 
 	// hearWait bounds the wait for the members' answers, which take under a
 	// millisecond: past it one is away, which the look then says.
@@ -163,21 +168,29 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	}
 	m.ends.next()
 	m.raiseLeft(ctx, own, now)
-	m.takeNext(ctx, own, m.keep(ctx, own, now), now)
+	kept, err := m.keep(ctx, own, now)
+	m.takeNext(ctx, own, kept, err, now)
 }
 
 // takeNext takes one short copy anew, unless another is still being filled, and
-// notes of every other why it isn't.
-func (m *mender) takeNext(ctx context.Context, own map[string]streamCopy, kept map[string][]*aside, now time.Time) {
+// notes of every other why it isn't. unread is why kept may lack what was set aside,
+// and with it that a copy was taken anew already.
+func (m *mender) takeNext(ctx context.Context, own map[string]streamCopy, kept map[string][]*aside, unread error, now time.Time) {
 	filling := m.filling()
 	for _, s := range m.w.Short() {
 		if s.Stream == filling {
 			continue
 		}
 		var held string
-		if filling != "" {
+		switch {
+		case filling != "":
 			held = "stream " + filling + " is refilled first"
-		} else if held = m.takeAnew(ctx, s, own, kept[s.Stream], now); held == "" {
+		case unread != nil:
+			held = "what this member set aside before can't be read or cleaned up: " + unread.Error()
+		default:
+			held = m.takeAnew(ctx, s, own, kept[s.Stream], now)
+		}
+		if held == "" {
 			filling = s.Stream
 			continue
 		}
@@ -235,7 +248,9 @@ func (w *Watch) others(ctx context.Context, stream string) map[string]streamCopy
 	defer w.mu.Unlock()
 	for member, said := range w.record.said {
 		if !said.at.Before(at) {
-			out[member] = said.copies[stream]
+			c := said.copies[stream]
+			c.server = said.server
+			out[member] = c
 		}
 	}
 	return out
@@ -243,9 +258,10 @@ func (w *Watch) others(ctx context.Context, stream string) map[string]streamCopy
 
 // letGo is the members whose copy the group dropped between two reports, before
 // and after: a copy never goes back, so one that is gone, or ends earlier, is a new one.
+// A server that started in between may not have opened its copy yet, which says nothing.
 func letGo(before, after map[string]streamCopy) (members []string) {
 	for member, was := range before {
-		if is, answered := after[member]; answered && is.last < was.last {
+		if is, answered := after[member]; answered && is.server == was.server && is.last < was.last {
 			members = append(members, member)
 		}
 	}
@@ -315,6 +331,31 @@ func (r *record) group(stream string, own map[string]streamCopy, ends ends, now 
 			state = groupShort
 		case !ends.reachedBy(c, stream):
 			return groupUnknown
+		}
+	}
+	return state
+}
+
+// filled judges this member's own new copy of stream: whole once it goes as far as the
+// log did and lacks nothing that a member which answers holds. What another one lacks is
+// that one's to refill.
+func (r *record) filled(stream string, own map[string]streamCopy, ends ends, now time.Time) groupState {
+	mine, copies := own[stream], r.copiesOf(stream, own, now)
+	ends.note(stream, copies)
+	if _, led := leading(copies); !led || mine.lowered || mine.moving || len(mine.members) != mine.copies || !ends.reachedBy(mine, stream) {
+		return groupUnknown
+	}
+	state := groupUnknown
+	for member, c := range copies {
+		if member == r.self {
+			continue
+		}
+		v := judge(mine, c)
+		if v.missing > 0 {
+			return groupShort
+		}
+		if v.compared {
+			state = groupWhole
 		}
 	}
 	return state
@@ -394,7 +435,7 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
 	}
 	log := logging.Get("shortcopy").With("stream", s.Stream, "missing", s.Missing, "from", leader.member)
-	a, err := setAside(m.w.storeDir, s, time.Now())
+	a, err := setAside(m.w.storeDir, s, own[s.Stream].group, time.Now())
 	if err == nil {
 		// The alarm stands from here on, whatever becomes of either copy.
 		m.w.fills(a)
@@ -402,7 +443,7 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 	}
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
-	if a == nil || a.inUse(m.w.storeDir) {
+	if err != nil && (a == nil || !a.left(m.w.storeDir)) {
 		delete(m.w.record.filling, s.Stream)
 		m.tried[s.Stream] = now
 		log.Warn("stream_copy_not_refilled", "error", err, "again_in", againAfter)
@@ -451,17 +492,7 @@ func (m *mender) spareNow(stream string, own map[string]streamCopy, now time.Tim
 	return m.w.record.spare(stream, own, m.ends, now)
 }
 
-// refill has the group let this member go with the copy a holds the blocks of, and
-// take it in again with none.
-//
-// WHERE THE CLUSTER HAS A MEMBER TO SPARE, the server gives it the copy as soon as
-// this one leaves, and no count changes. Without one it refuses (10075) while the
-// stream asks for as many copies as there are members, so the count goes down by one.
-//
-// THE REMOVAL IS ASKED FOR FROM BEFORE THE COUNT IS LOWERED, again and again: 50 ms
-// after it is, the leader picks who goes, and may pick a whole copy. Where the removal
-// comes too late the server refills both, and the leader's is the only whole copy
-// meanwhile. The count goes up only once the old copy is gone, or the server keeps it.
+// refill gives the copy a holds the blocks of away, where the others still can do without.
 func (m *mender) refill(ctx context.Context, a *aside) error {
 	w, stream := m.w, a.Stream
 	// Judged by two new looks: setting many blocks aside can take minutes.
@@ -475,7 +506,34 @@ func (m *mender) refill(ctx context.Context, a *aside) error {
 	if why != "" || ctx.Err() != nil {
 		return errors.New(cmp.Or(why, "this node is stopping"))
 	}
-	err := w.leave(ctx, stream)
+	if err := w.giveAway(ctx, a); err != nil {
+		return err
+	}
+	if also := letGo(others, w.others(ctx, stream)); len(also) > 0 {
+		logging.Get("shortcopy").Warn("stream_copies_let_go", "stream", stream, "members", also,
+			"detail", "the stream's group let these members' whole copies go too. They are filled again from the leader's, the only whole one until then")
+	}
+	return nil
+}
+
+// giveAway has the group let this member go with the copy a holds the blocks of, and
+// take it in again with none.
+//
+// WHERE THE CLUSTER HAS A MEMBER TO SPARE, the server gives it the copy as soon as
+// this one leaves, and no count changes. Without one it refuses (10075) while the
+// stream asks for as many copies as there are members, so the count goes down by one.
+//
+// THE REMOVAL IS ASKED FOR FROM BEFORE THE COUNT IS LOWERED, again and again: 50 ms
+// after it is, the leader picks who goes, and may pick a whole copy. Where the removal
+// comes too late the server refills both, and the leader's is the only whole copy
+// meanwhile. The count goes up only once the old copy is gone, or the server keeps it.
+func (w *Watch) giveAway(ctx context.Context, a *aside) error {
+	stream := a.Stream
+	// A stop of this member waits for it, milliseconds as a rule: a server that stops
+	// before it dropped the copy may leave its raft log behind ([outcomeCut]).
+	ctx, done := outlast(ctx, answerWait)
+	defer done()
+	err := w.leave(ctx, stream, answerWait)
 	if errors.Is(err, errNoneToSpare) {
 		// Whatever becomes of it from here, the count is put back.
 		defer func() {
@@ -491,31 +549,38 @@ func (m *mender) refill(ctx context.Context, a *aside) error {
 	if err != nil {
 		return err
 	}
-	for at := time.Now(); a.inUse(w.storeDir); {
+	for at := time.Now(); !a.left(w.storeDir); {
 		if time.Since(at) > letGoWait || ctx.Err() != nil {
 			return fmt.Errorf("shortcopy: stream %s's group let this member go, and its server still keeps the copy", stream)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if also := letGo(others, w.others(ctx, stream)); len(also) > 0 {
-		logging.Get("shortcopy").Warn("stream_copies_let_go", "stream", stream, "members", also,
-			"detail", "the stream's group let these members' whole copies go too. They are filled again from the leader's, the only whole one until then")
-	}
 	return nil
 }
 
-// leaveLowered lowers the stream's count and has its group remove this member,
-// which it asks for from before the count is lowered until it is done.
+// outlast is a context that ends the given time after ctx.
+func outlast(ctx context.Context, by time.Duration) (context.Context, func()) {
+	longer, end := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(by, end) })
+	return longer, func() {
+		stop()
+		end()
+	}
+}
+
+// leaveLowered lowers the stream's count and has its group remove this member, which
+// it asks for from before the count is lowered until it is done: an answer that doesn't
+// come, as while the metadata group elects a leader, leaves the count lowered all the same.
 func (w *Watch) leaveLowered(ctx context.Context, stream string) error {
 	asking, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	left := make(chan error, 1)
 	var asks sync.WaitGroup
 	asks.Go(func() {
-		err := w.leave(asking, stream)
-		for errors.Is(err, errNoneToSpare) && asking.Err() == nil {
+		err := w.leave(asking, stream, askWait)
+		for (errors.Is(err, errNoneToSpare) || errors.Is(err, errUnanswered)) && asking.Err() == nil {
 			time.Sleep(leaveEvery)
-			err = w.leave(asking, stream)
+			err = w.leave(asking, stream, askWait)
 		}
 		left <- err
 	})
@@ -585,14 +650,14 @@ var (
 	errUnanswered  = errors.New("the cluster gave no answer")
 )
 
-// leave has the stream's group remove this member. Not being in it any more is what
-// was asked for.
-func (w *Watch) leave(ctx context.Context, stream string) error {
+// leave has the stream's group remove this member, and waits for the answer that long.
+// Not being in it any more is what was asked for.
+func (w *Watch) leave(ctx context.Context, stream string, wait time.Duration) error {
 	body, err := json.Marshal(server.JSApiStreamRemovePeerRequest{Peer: w.ns.Name()})
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, answerWait)
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	reply, err := w.engine.RequestMsgWithContext(ctx, &nats.Msg{
 		Subject: fmt.Sprintf(server.JSApiStreamRemovePeerT, stream), Data: body})
@@ -611,6 +676,8 @@ func (w *Watch) leave(ctx context.Context, stream string) error {
 		return nil
 	case resp.Error.ErrCode == uint16(server.JSPeerRemapErr):
 		return errNoneToSpare
+	case resp.Error.ErrCode == uint16(server.JSClusterNotAvailErr):
+		return fmt.Errorf("shortcopy: leave the group of stream %s: %w: %w", stream, errUnanswered, resp.Error)
 	}
 	return fmt.Errorf("shortcopy: leave the group of stream %s: %w", stream, resp.Error)
 }
@@ -641,9 +708,10 @@ func (m *mender) raiseLeft(ctx context.Context, own map[string]streamCopy, now t
 }
 
 // keep judges every copy set aside by one look at its stream's group, removes the
-// ones kept long enough, and answers the rest by stream. A stream whose new copy
-// hasn't been seen whole counts as short until it is, a restart of this member included.
-func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.Time) map[string][]*aside {
+// ones kept long enough, and answers the rest by stream, with what couldn't be read. A
+// stream whose new copy hasn't been seen whole counts as short until it is, a restart of
+// this member included.
+func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.Time) (map[string][]*aside, error) {
 	log := logging.Get("shortcopy")
 	all, err := setAsideIn(m.w.storeDir, func(stream string) bool { return own[stream].lowered }, now)
 	if err != nil {
@@ -664,7 +732,7 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 		was, open := a.Whole, a.Outcome == outcomeOpen && !a.used
 		if open {
-			a.Outcome = m.w.outcome(a, state, now)
+			a.Outcome = m.outcome(a, state, own, now)
 		}
 		if a.Outcome == outcomeOpen && !a.used {
 			filling[a.Stream] = a.short()
@@ -696,19 +764,25 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	m.w.mu.Unlock()
 	m.keeping = len(out) > 0
 	if m.keeping && now.Sub(m.warned) >= awayFor {
-		if free, err := machine.FreeBytes(m.w.storeDir); err == nil && free < roomLeft {
+		if free, freeErr := machine.FreeBytes(m.w.storeDir); freeErr == nil && free < roomLeft {
 			m.warned = now
 			log.Warn("stream_blocks_hold_space", "dir", filepath.Join(m.w.storeDir, AsideDir), "streams", len(out), "free_bytes", free,
 				"detail", "the volume is nearly full, and blocks set aside take some of it. They stay until every copy has been whole for three days; whether to delete them sooner is yours to decide")
 		}
 	}
-	return out
+	return out, err
 }
 
-// outcome is what became of the copy made in the place of a's, by one look at the
-// stream's group. A new copy is short once it has been for a minute, as any is.
-func (w *Watch) outcome(a *aside, state groupState, now time.Time) outcome {
+// outcome is what became of the copy made in the place of a's, by one look. Where this
+// member holds it, it is judged alone ([record.filled]), so that another short copy, which
+// may stay so, holds up neither this alarm nor the next refill. Where another member got
+// it, state says it, the group's. A copy is short once it has been for a minute, as any is.
+func (m *mender) outcome(a *aside, state groupState, own map[string]streamCopy, now time.Time) outcome {
+	w := m.w
 	w.mu.Lock()
+	if _, held := own[a.Stream]; held {
+		state = w.record.filled(a.Stream, own, m.ends, now)
+	}
 	if _, known := w.record.filling[a.Stream]; !known {
 		// It went after the try for it was given up: what was found is of the old one.
 		w.record.drop(func(stream string) bool { return stream == a.Stream })
@@ -720,6 +794,10 @@ func (w *Watch) outcome(a *aside, state groupState, now time.Time) outcome {
 	case state == groupWhole:
 		log.Info("stream_copy_refilled")
 		return outcomeWhole
+	case short && a.onOldLog(w.storeDir):
+		log.Warn("stream_copy_refilled_short", "dir", a.dir,
+			"detail", "this member was restarted while its copy was let go, and the new one was made on the old one's log, so it is short like that one, whose blocks stay. It is tried again")
+		return outcomeCut
 	case short:
 		log.Warn("stream_copy_refilled_short", "dir", a.dir,
 			"detail", "the copy this member made anew is short like the one before it, whose blocks stay. It is tried once more")

@@ -8,12 +8,13 @@ import (
 	"time"
 )
 
-// blocksOf makes a stream's directory of a member, as its server keeps it.
+// blocksOf makes a stream's directory of a member, as its server keeps it, and that of its
+// raft group S-1.
 func blocksOf(t *testing.T, stream string, files map[string]string) (storeDir, msgs string) {
 	t.Helper()
 	storeDir = t.TempDir()
 	msgs = filepath.Join(streamDir(storeDir, stream), blocksDir)
-	if err := os.MkdirAll(msgs, 0o700); err != nil {
+	if err := errOf(os.MkdirAll(msgs, 0o700), os.MkdirAll(groupDir(storeDir, "S-1"), 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range files {
@@ -32,7 +33,7 @@ func TestWhatIsSetAsideStaysAsItWas(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"2.blk": "two", "9.blk": "nine", "10.blk": "ten",
 		"index.db": "i", "x.blk": "no block"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, noon)
+	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,15 +73,19 @@ func TestWhatIsSetAsideStaysAsItWas(t *testing.T) {
 func TestNothingIsLeftOfACopyThatCannotBeSetAside(t *testing.T) {
 	t.Parallel()
 	storeDir := t.TempDir()
-	if _, err := setAside(storeDir, Short{Stream: "S"}, noon); err == nil {
+	if _, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon); err == nil {
 		t.Error("a stream this member doesn't keep was set aside")
 	}
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
 	if err := os.Mkdir(filepath.Join(msgs, "2.blk"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setAside(storeDir, Short{Stream: "S"}, noon); err == nil {
+	if _, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon); err == nil {
 		t.Error("a last block that can't be read was set aside")
+	}
+	storeDir, _ = blocksOf(t, "S", map[string]string{"1.blk": "one"})
+	if _, err := setAside(storeDir, Short{Stream: "S"}, "S-2", noon); err == nil {
+		t.Error("a copy was set aside whose raft log isn't where it is looked for")
 	}
 	if left, _ := filepath.Glob(filepath.Join(storeDir, AsideDir, "S", "*")); len(left) > 0 {
 		t.Errorf("left %q", left)
@@ -95,7 +100,7 @@ func TestNothingIsLeftOfACopyThatCannotBeSetAside(t *testing.T) {
 func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, noon)
+	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +117,7 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	}
 	there := func(dir string) bool { _, err := os.Stat(dir); return err == nil }
 
-	mark := filepath.Join(streamDir(storeDir, "S"), markFile)
+	mark, logMark := filepath.Join(streamDir(storeDir, "S"), markFile), filepath.Join(groupDir(storeDir, "S-1"), markFile)
 	lowered := func(stream string) bool { return stream == "S" }
 	got, err := setAsideIn(storeDir, lowered, noon.Add(24*time.Hour))
 	if err != nil || len(got) != 1 || got[0].dir != a.dir || !got[0].used || !got[0].Whole.Equal(a.Whole) || !got[0].Seen.Equal(a.Seen) || got[0].Bytes != 6 {
@@ -129,11 +134,11 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	if got, err = setAsideIn(storeDir, never, noon.Add(againAfter-time.Second)); err != nil || len(got) != 1 || !got[0].used {
 		t.Errorf("right after the try: %+v (%v), want it kept, in use", got, err)
 	}
-	if got, err = setAsideIn(storeDir, never, noon.Add(againAfter)); err != nil || len(got) != 0 || there(a.dir) || there(mark) || !there(other) {
-		t.Errorf("with its copy still in use: %+v (%v), directory there %t, mark there %t; want them gone", got, err, there(a.dir), there(mark))
+	if got, err = setAsideIn(storeDir, never, noon.Add(againAfter)); err != nil || len(got) != 0 || there(a.dir) || there(mark) || there(logMark) || !there(other) {
+		t.Errorf("with its copy still in use: %+v (%v), directory there %t, marks there %t and %t; want them gone", got, err, there(a.dir), there(mark), there(logMark))
 	}
 
-	if _, err = setAside(storeDir, Short{Stream: "S"}, noon); err != nil {
+	if _, err = setAside(storeDir, Short{Stream: "S"}, "S-1", noon); err != nil {
 		t.Fatal(err)
 	}
 	// The server replaced the copy: the blocks are the only ones left of it.
@@ -150,11 +155,41 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 		t.Errorf("with a new copy in its place: %+v (%v), want it kept, not in use", got, err)
 	}
 	// Another try sets the new copy aside too.
-	if _, err = setAside(storeDir, Short{Stream: "S"}, noon.Add(time.Hour)); err != nil {
+	if _, err = setAside(storeDir, Short{Stream: "S"}, "S-1", noon.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err = setAsideIn(storeDir, never, noon.Add(time.Hour)); err != nil || len(got) != 2 || got[0].used || !got[1].used {
 		t.Errorf("with a second one set aside: %+v (%v), want both, the second in use", got, err)
+	}
+}
+
+// WHAT CAN'T BE READ IS NOT GONE. A copy counts as gone only where its mark isn't there: one
+// failed read would else end the wait for it, or pass its blocks for those of a copy that left.
+func TestACopyWhoseMarkCannotBeReadIsNotGone(t *testing.T) {
+	t.Parallel()
+	storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one"})
+	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := filepath.Join(streamDir(storeDir, "S"), markFile)
+	if err := errOf(os.Remove(mark), os.Mkdir(mark, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if a.left(storeDir) {
+		t.Error("a mark that can't be read says the copy is gone")
+	}
+	if got, err := setAsideIn(storeDir, never, noon.Add(24*time.Hour)); err == nil || len(got) != 0 {
+		t.Errorf("set aside: %+v (%v), want an error", got, err)
+	}
+	if _, err := os.Stat(a.dir); err != nil {
+		t.Errorf("its blocks: %v", err)
+	}
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	if !a.left(storeDir) {
+		t.Error("a mark that isn't there says the copy is still kept")
 	}
 }
 
@@ -166,7 +201,8 @@ func errOf(errs ...error) error {
 }
 
 // A copy that lost messages after it had been made anew whole is on a volume that loses files.
-// One that came out short itself is made anew once more, and then no more.
+// One that came out short itself is made anew once more, and then no more until a person had
+// a look: the alarm says how. One made on the old copy's log doesn't count.
 func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
 	t.Parallel()
 	of := func(outcomes ...outcome) (kept []*aside) {
@@ -183,7 +219,10 @@ func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
 	}{
 		"nothing kept":          {nil, ""},
 		"short":                 {of(outcomeShort), ""},
-		"short twice":           {of(outcomeShort, outcomeShort), "it was refilled 2 times and came out short each time; the old blocks are in /kept/S"},
+		"short twice":           {of(outcomeShort, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then remove /kept/S to have it tried again"},
+		"short on the old log":  {of(outcomeCut), ""},
+		"and then short":        {of(outcomeCut, outcomeShort), ""},
+		"and twice":             {of(outcomeShort, outcomeCut, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then remove /kept/S to have it tried again"},
 		"whole":                 {of(outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"whole the second time": {of(outcomeShort, outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"a try not finished":    {used, "the last try was not finished, and is given up at 2026-12-23T12:10:00Z"},

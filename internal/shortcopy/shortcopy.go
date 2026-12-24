@@ -121,9 +121,19 @@
 // ([jsprovision.Copies]), or it would refuse a stream that keeps fewer copies than it
 // is configured for.
 //
+// A STOP OF THIS MEMBER WAITS for the moment in which its server drops the copy
+// ([Watch.giveAway]). A server cut off in it drops the copy at its next start and leaves
+// the copy's raft log behind, and the new copy, made on that log, lacks what the old one
+// did: measured in eight restarts of nine, and in none of 14 with the log taken away
+// before the start. But at its start a member can't tell whether the group let it go, and
+// one that is still in it needs its log, so nothing is taken away then. The mark that the
+// log got tells such a copy apart, and it is made anew without counting ([aside.onOldLog]).
+//
 // THE ALARM STANDS UNTIL THE NEW COPY HAS BEEN SEEN WHOLE, through a restart of this
-// member too ([mender.keep]). One that comes out short itself is made anew once more; one
-// that is short again after it was whole isn't while its old blocks are there ([refusal]).
+// member too ([mender.keep]), and no longer: what another member's copy lacks is that
+// one's to refill ([record.filled]), or two could wait for each other for ever. One that
+// comes out short itself is made anew once more; one that is short again after it was
+// whole isn't while its old blocks are there ([refusal]).
 //
 // OF TWO SHORT COPIES NEITHER IS REFILLED, though the leader is whole. While the first one
 // leaves, the second is one of the two that stay. Measured with that one leading: a
