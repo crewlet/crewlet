@@ -6,6 +6,11 @@ model() { go test -c -vet=off -o /tmp/ch.test ./internal/chatlet || exit 4; }
 run() { (cd internal/chatlet && /tmp/ch.test -test.count=1 -test.v -test.timeout "${2:-5m}" -test.run "$1") > /tmp/m.log 2>&1; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
+onmain)
+	R=$PWD/../rig; git fetch -q --depth 1 origin "$1" && mkdir /tmp/main && git archive FETCH_HEAD | tar x -C /tmp/main && cd /tmp/main || exit 4
+	rm -f internal/chatlet/fleet*_test.go; cp "$R/onmain_world_test.go.txt" internal/chatlet/fleetworld_test.go; cp "$R/onmain_zz_test.go.txt" internal/chatlet/zz_test.go
+	go test -vet=off -count=1 -v -run '^TestZZ$' ./internal/chatlet > /tmp/m.log 2>&1
+	grep -E 'ZZ|^#|_test.go:|FAIL' /tmp/m.log | sed 's/^ *zz_test.go:[0-9]*: ZZ//' | cut -c1-330 | head -120 ;;
 cases)
 	model
 	CREWLET_FLEET_SEEDS=0-1 run '^Test' 10m

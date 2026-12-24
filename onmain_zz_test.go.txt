@@ -1,0 +1,153 @@
+package chatlet_test
+
+import (
+	"maps"
+	"testing"
+	"time"
+)
+
+func zzDeleted(w *fleetWorld) {
+	w.log.rebuild()
+	for _, m := range w.nodes {
+		m.build()
+	}
+}
+
+func zzRestored(w *fleetWorld, seq int) {
+	maps.DeleteFunc(w.log.ids, func(_ string, at uint64) bool { return at > uint64(seq) })
+	w.log.clock = w.log.clock.Add(time.Second)
+	w.shorten(w.log.recs[:seq], w.log.ids, w.log.first)
+}
+
+func TestZZ(t *testing.T) {
+	type tools struct {
+		w     *fleetWorld
+		gate  func(n *fleetNode, node string, readmit bool)
+		opens func(n *fleetNode, force, dies bool)
+		tell  func(what string)
+	}
+	for name, run := range map[string]func(z tools, a, b, c, d *fleetNode){
+		"restored dead end": func(z tools, a, b, c, _ *fleetNode) {
+			saved := len(z.w.log.recs)
+			for _, x := range []string{"z1", "z2", "z3", "z4", "z5", "z6"} {
+				z.gate(c, x, false)
+			}
+			b.sync()
+			zzRestored(z.w, saved)
+			z.opens(b, false, false)
+			z.gate(b, "z7", false)
+			b.sync()
+			z.gate(c, "b", false)
+			z.opens(c, false, false)
+			z.opens(c, true, false)
+			z.tell("end")
+		},
+		"clock behind": func(z tools, a, b, c, d *fleetNode) {
+			saved := len(z.w.log.recs)
+			z.gate(b, "z1", false)
+			d.sync()
+			z.gate(c, "d", false)
+			c.sync()
+			z.w.log.skew = -3 * time.Minute
+			zzRestored(z.w, saved)
+			z.opens(c, false, false)
+			z.tell("c went on")
+			z.gate(d, "z5", false)
+			c.sync()
+			z.tell("end")
+		},
+		"evicted by one at zero, trimmed": func(z tools, a, b, c, d *fleetNode) {
+			zzDeleted(z.w)
+			e := z.w.join("e")
+			e.sync()
+			z.gate(e, "z1", false)
+			z.gate(e, "d", false)
+			z.gate(e, "z2", false)
+			e.sync()
+			z.w.log.first = 2
+			z.opens(d, false, false)
+			z.gate(d, "z3", false)
+			d.sync()
+			z.tell("end")
+		},
+		"attempt died, then evicted": func(z tools, a, b, c, d *fleetNode) {
+			zzDeleted(z.w)
+			e := z.w.join("e")
+			e.sync()
+			for _, x := range []string{"z1", "z2", "z3"} {
+				z.gate(e, x, false)
+			}
+			z.opens(d, false, true)
+			z.gate(e, "d", false)
+			z.w.log.first = 3
+			d.build()
+			z.opens(d, false, false)
+			z.opens(d, true, false)
+			z.gate(d, "z4", false)
+			d.sync()
+			z.tell("end")
+		},
+		"own record restored away": func(z tools, a, b, c, d *fleetNode) {
+			zzDeleted(z.w)
+			for _, x := range []string{"z1", "d", "z2"} {
+				z.gate(b, x, false)
+			}
+			z.w.log.first = 2
+			copied := len(z.w.log.recs)
+			z.opens(d, true, false)
+			z.gate(d, "z3", false)
+			zzRestored(z.w, copied)
+			d.build()
+			d.sync()
+			z.opens(d, false, false)
+			z.opens(d, true, false)
+			z.gate(d, "z4", false)
+			d.sync()
+			z.tell("end")
+		},
+		"lower generation meanwhile": func(z tools, a, b, c, d *fleetNode) {
+			for range 3 {
+				zzDeleted(z.w)
+				z.opens(d, false, false)
+			}
+			zzDeleted(z.w)
+			delete(z.w.register, "d")
+			z.gate(b, "z1", false)
+			z.w.log.before = func() { z.opens(c, false, false) }
+			z.opens(d, false, false)
+			z.w.log.before = nil
+			z.gate(d, "c", false)
+			z.opens(d, false, false)
+			z.opens(d, true, false)
+			z.tell("end")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newFleetWorld(t, "a", "b", "c", "d")
+			z := tools{w: w}
+			z.gate = func(n *fleetNode, node string, readmit bool) {
+				res, err := n.gates(node, readmit, w.op())
+				t.Logf("ZZ %s gates %s (readmit %v): %v %v", n.id, node, readmit, res.Outcome, err)
+			}
+			z.opens = func(n *fleetNode, force, dies bool) {
+				err := n.reanchorsUntil(force, dies)
+				if !dies {
+					n.sync()
+				}
+				t.Logf("ZZ %s re-anchors (force %v, dies %v): %v", n.id, force, dies, err)
+			}
+			z.tell = func(what string) {
+				t.Logf("ZZ -- %s: %s", what, w.line())
+				for _, n := range w.nodes {
+					on, _ := n.evictedOn(t.Context(), n.id)
+					t.Logf("ZZ   %s stands %+v out %v stopped %.120v", n.id, n.stands(), on[n.id], n.runner.Stopped())
+				}
+			}
+			z.gate(w.nodes[0], "z0", false)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			run(z, w.nodes[0], w.nodes[1], w.nodes[2], w.nodes[3])
+		})
+	}
+}
