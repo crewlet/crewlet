@@ -57,7 +57,7 @@ func undeclaredSize(ctx context.Context, cfg Config) error {
 // START; an in-memory broker is not asked. TOLD BY THE NAME
 // ([testbinary.InStoreDir]), not a record: a child test binary may run on its
 // parent's directory. Checked in [startEmbedded] as [ErrUndeclaredSize] is;
-// brokertest's TestEveryNATSServerATestBuildsKeepsItsStoreInATempDir holds
+// brokergate's TestEveryNATSServerATestBuildsKeepsItsStoreInATempDir holds
 // servers a case builds itself. The rule goes once nats-server joins that
 // flush in its stop.
 var ErrStoreOutsideTempDir = errors.New("jetstream: a test's broker keeps its store outside a brokertest.TempDir")

@@ -336,8 +336,11 @@
 | `commentgate` | Test-only: holds every comment block outside a package doc to 12 lines and every row of this file to one line, each against an inventory of older code that only shrinks (#1474) |
 | `publishgate` | Test-only: holds the workflows that publish the engine's image, and the scripts they ask the registry with, to a signature, a provenance and tags the registry really shows |
 | `devtoolsgate` | Test-only: no Go text but the artifact render's client names a DevTools method either pinned Chromium describes (ADR-0165) |
+| `storegate` | Test-only: one writer and one reader of each database file, one door to the driver, and release targets that are the driver's |
+| `brokergate` | Test-only: every subject and seat mailbox comes from `queue/topics`, every answer counts against the node's budget, and every test's NATS server declares its size and store |
+| `loggate` | Test-only: no collected log line carries a company's content, and no logger is dropped or bound to the boot default |
 | `prefixgate` | Test-only: `api/httpjson`'s table of the module's package names is the tree's packages, both ways |
-| `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why it may be left out, and the dashboard's wire types declare each as it is sent, each against an inventory of older code that only shrinks |
+| `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why not, the dashboard's wire types declare each as it is sent, and its contract directory is `clientsource`'s contract, both ways |
 | `docslinks` | Test-only guard that every docs-site link this repository carries names a page the site builds under its product and version segment. |
 | `clientsource` | Finds a declaration the dashboard makes, by name and syntax rather than path or layout, so a gate can hold it against the engine's own copy |
 | `sourcetree` | Where this repository's tree is for everything that reads its own files: the module root and a walk that skips VCS metadata, nested checkouts and `node_modules`; plus the module's one type-check loader for gates. |

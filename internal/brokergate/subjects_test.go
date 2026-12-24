@@ -1,16 +1,14 @@
-package topics_test
+package brokergate
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-
-	"go/ast"
-	"go/parser"
-	"go/token"
 
 	"github.com/google/uuid"
 
@@ -443,7 +441,7 @@ func isWireName(s string) bool {
 func subjectMarkers(t *testing.T, dir string) markerSet {
 	t.Helper()
 
-	values := constStrings(t, dir)
+	values := sourcetree.StringConstants(t, dir)
 	if len(values) == 0 {
 		t.Fatal("derived no constants from the topics package; the guard has nothing to look for")
 	}
@@ -482,119 +480,6 @@ func markersFor(v string) []string {
 		out = append(out, bare)
 	}
 	return out
-}
-
-// constStrings evaluates every top-level string constant in a package.
-//
-// It folds concatenation and constant references itself rather than reaching
-// for go/types, because the grammar defines its leaves from its prefixes
-// (NotificationsInbound = NotificationsPrefix + "inbound") and reading only
-// the literals would yield the fragment "inbound" instead of the subject.
-func constStrings(t *testing.T, dir string) map[string]string {
-	t.Helper()
-
-	// The directory is read and parsed file by file rather than through
-	// go/parser's ParseDir: that helper cannot see build tags, so it
-	// groups files into packages by name alone, and it is deprecated for
-	// exactly that reason. Nothing here needs the grouping — every
-	// non-test file in this ONE directory holds grammar, and a file that
-	// stopped being parsed would silently shrink the marker set this
-	// guard searches for, which is the failure that reads as a pass.
-	fset := token.NewFileSet()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("reading the topics package at %s: %v", dir, err)
-	}
-	var files []*ast.File
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
-		if err != nil {
-			t.Fatalf("parsing %s: %v", filepath.Join(dir, name), err)
-		}
-		files = append(files, file)
-	}
-	if len(files) == 0 {
-		t.Fatalf("no non-test Go files under %s; the guard would derive no markers", dir)
-	}
-
-	type binding struct {
-		name string
-		expr ast.Expr
-	}
-	var bindings []binding
-	for _, file := range files {
-		for _, decl := range file.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.CONST {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				for i, name := range vs.Names {
-					if i < len(vs.Values) {
-						bindings = append(bindings, binding{name.Name, vs.Values[i]})
-					}
-				}
-			}
-		}
-	}
-
-	env := map[string]string{}
-	// Each round resolves at least one more binding or none at all, so the
-	// number of bindings bounds the rounds.
-	for range bindings {
-		progress := false
-		for _, b := range bindings {
-			if _, done := env[b.name]; done {
-				continue
-			}
-			if v, ok := evalString(b.expr, env); ok {
-				env[b.name] = v
-				progress = true
-			}
-		}
-		if !progress {
-			break
-		}
-	}
-	return env
-}
-
-func evalString(e ast.Expr, env map[string]string) (string, bool) {
-	switch n := e.(type) {
-	case *ast.BasicLit:
-		if n.Kind != token.STRING {
-			return "", false
-		}
-		v, err := strconv.Unquote(n.Value)
-		return v, err == nil
-	case *ast.Ident:
-		v, ok := env[n.Name]
-		return v, ok
-	case *ast.ParenExpr:
-		return evalString(n.X, env)
-	case *ast.BinaryExpr:
-		if n.Op != token.ADD {
-			return "", false
-		}
-		l, ok := evalString(n.X, env)
-		if !ok {
-			return "", false
-		}
-		r, ok := evalString(n.Y, env)
-		if !ok {
-			return "", false
-		}
-		return l + r, true
-	}
-	return "", false
 }
 
 func shortPos(root, pos string) string {

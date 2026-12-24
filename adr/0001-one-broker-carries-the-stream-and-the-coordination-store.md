@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Authority:** `internal/queue`
 - **Enforced-by:**
-  - `internal/queue/topics.TestNoPackageBuildsASubjectByHand`
+  - `internal/brokergate.TestNoPackageBuildsASubjectByHand`
   - the `queuetest` conformance suite every backend runs
   - `internal/queue/jetstream.TestEveryConnectionANodeDependsOnIsWatched`, which holds that the queue's own connection, every second one `DialWatched` opens and the lease connection `DialLeases` opens are watched on both dials while a donor's `DialOwned` one is not
   - `internal/engine.TestTheCoordinationConnectionIsWatched`, which holds that the embedded broker's coordination connection is one of the watched kind

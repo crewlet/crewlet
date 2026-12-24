@@ -954,7 +954,7 @@ volume every package shares, and a fresh node reserves several gibibytes of it
 at boot, so a case passes on a roomy runner and fails on a fuller one. So a
 test binary refuses to start an embedded broker with a store directory and no
 limit (`jetstream.ErrUndeclaredSize`), however the case reached it, and
-`brokertest`'s `TestEveryNATSServerATestBuildsDeclaresItsSize` fails a server
+`brokergate`'s `TestEveryNATSServerATestBuildsDeclaresItsSize` fails a server
 built from nats-server's options without one. A node on an external broker
 reads the account's limit, never the server's cap, and where the account states
 none it stands three quarters of its own volume's free space in for one, which
@@ -983,7 +983,7 @@ case on a file it never wrote. `brokertest.TempDir`'s removal retries while,
 and only while, the directory comes back not empty, a bounded number of times
 with no pause; the retry goes once a pinned nats-server joins the flush loop.
 So a test binary refuses to start an embedded broker whose store lies in no
-`brokertest.TempDir` (`jetstream.ErrStoreOutsideTempDir`), and `brokertest`'s
+`brokertest.TempDir` (`jetstream.ErrStoreOutsideTempDir`), and `brokergate`'s
 `TestEveryNATSServerATestBuildsKeepsItsStoreInATempDir` fails a server built
 from nats-server's options whose store is a test's own temporary directory (a
 `testing.TB`'s `TempDir`, or `os.MkdirTemp` in a test file). A store directory

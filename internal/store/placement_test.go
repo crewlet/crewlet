@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // EVERY TABLE IN THIS FILE ANSWERS "WHO HAS TO AGREE ON IT?" IN WRITING.
@@ -21,11 +22,11 @@ import (
 // The gate cannot judge what a table MEANS. It makes the judgement
 // un-skippable: every table appears below with an answer and a reason, two-sided,
 // so a table without one fails and so does an entry for a gone table. The
-// REPLICATED estate's gate is [TestOnlyTheApplierWritesTheReplicatedEstate].
+// REPLICATED estate's gate is internal/storegate.
 func TestEveryNodeTableSaysWhoHasToAgreeOnIt(t *testing.T) {
 	t.Parallel()
 
-	declared := tablesIn(t, store.EstateNode)
+	declared := storetest.Tables(t, store.EstateNode)
 	if len(declared) == 0 {
 		t.Fatal("no tables were derived from the node estate's schema; this " +
 			"guard is watching an estate it cannot see and would pass " +
@@ -366,13 +367,13 @@ var nodeEstatePlacements = []placement{
 //
 // The node estate only, deliberately: the page describes the REPLICATED estate
 // by family, because sixty rows would be a schema dump. A new replicated table
-// can arrive unnamed there; [TestOnlyTheApplierWritesTheReplicatedEstate]
-// covers it instead, failing a write unless its author says why.
+// can arrive unnamed there; internal/storegate's applier gate covers it
+// instead, failing a write unless its author says why.
 func TestTheArchitecturePageNamesEveryNodeTable(t *testing.T) {
 	t.Parallel()
 
 	page := estatePage(t)
-	node, replicated := tablesIn(t, store.EstateNode), tablesIn(t, store.EstateReplicated)
+	node, replicated := storetest.Tables(t, store.EstateNode), storetest.Tables(t, store.EstateReplicated)
 
 	names := make([]string, 0, len(node))
 	for name := range node {
@@ -488,4 +489,26 @@ func isTableish(s string) bool {
 		}
 	}
 	return false
+}
+
+// EVERY TABLE BELONGS TO EXACTLY ONE ESTATE.
+//
+// A node's own file and its replicated estate carry two migration sequences, and
+// nothing stops a table name being declared in both — at which point every rule
+// above it is meaningless: a statement naming that table is in neither estate
+// and in both, and a reader tracing a row has two places to look.
+func TestNoTableIsDeclaredInBothEstates(t *testing.T) {
+	t.Parallel()
+	node, replicated := storetest.Tables(t, store.EstateNode), storetest.Tables(t, store.EstateReplicated)
+	var shared []string
+	for name := range node {
+		if replicated[name] {
+			shared = append(shared, name)
+		}
+	}
+	slices.Sort(shared)
+	if len(shared) > 0 {
+		t.Errorf("declared in both estates: %v — a table lives in one file, "+
+			"or a reader tracing a row has two places to look", shared)
+	}
 }

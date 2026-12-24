@@ -387,7 +387,7 @@ as `crewlet:dev`; push, scan, signature and cleanup run on `main` only.
 end-to-end gates, a cross-compile of every release target and the linter on
 every pull request. The race suite holds `.goreleaser.yaml`'s targets, its
 notices hook's and the Makefile's `CROSS_TARGETS` to the platforms the store
-builds for (`internal/store`'s `TestTheReleaseMatrixIsTheDriversMatrix`). The
+builds for (`internal/storegate`'s `TestTheReleaseMatrixIsTheDriversMatrix`). The
 rest of the release surface is guarded only by what the release pipeline does
 when it runs:
 

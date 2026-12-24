@@ -249,7 +249,7 @@ TIMED_SKIPGATE  = $(SKIPGATE)$(if $(TEST_TIMINGS), -timings $(TEST_TIMINGS))
 # breaks darwin reaches the tag — and a broken tag is a release to re-cut.
 # ci.yml's cross matrix is this list (`make cross-targets`). .goreleaser.yaml
 # writes the same pairs twice, as its builds and its notices hook's -targets,
-# and internal/store's TestTheReleaseMatrixIsTheDriversMatrix holds all three
+# and internal/storegate's TestTheReleaseMatrixIsTheDriversMatrix holds all three
 # to the platforms the store builds for (ADR-0007).
 CROSS_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
