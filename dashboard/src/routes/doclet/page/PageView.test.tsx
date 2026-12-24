@@ -1369,10 +1369,9 @@ test("a page title past the engine's cap is held whole and said, not cut", async
 });
 
 // A PAGE'S BAR IS THE PAGE'S OWN ACTIONS, and so is the composer's. The trail
-// is the one thing on a bar that gives way, and a search field with its
-// ranking menu beside a page's watch, History, Edit and More took the room its
-// ancestors needed: at 1440 "Doclet" fell to "D…", and at 390 the bar took
-// three rows. Mutation: draw `DocletBar` on either screen and this fails.
+// is the one thing on a bar that gives way, and a search field beside a page's
+// watch, History, Edit and More takes the room its ancestors need. Mutation:
+// draw `DocletBar` on either screen and this fails.
 test("a page's bar and the composer's hold their own actions and no search", async () => {
   mount(<PageView id={ID} />, { page: detail(), page_reads: reads() });
   await settle();
@@ -1380,7 +1379,6 @@ test("a page's bar and the composer's hold their own actions and no search", asy
   expect(screen.getByRole("button", { name: /History/ })).toBeTruthy();
   expect(screen.queryByRole("search")).toBeNull();
   expect(screen.queryByRole("searchbox", { name: "Search pages" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Rank by/ })).toBeNull();
 
   cleanup();
   location.hash = "#/doclet/new?space=ENG";
@@ -1388,5 +1386,4 @@ test("a page's bar and the composer's hold their own actions and no search", asy
   await settle();
   expect(screen.getByRole("button", { name: /Save as draft/ })).toBeTruthy();
   expect(screen.queryByRole("search")).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Rank by/ })).toBeNull();
 });

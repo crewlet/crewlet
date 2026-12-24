@@ -12,9 +12,9 @@
  *    pages (three of each), seats and units, the tools the company connected,
  *    a row into the Artifacts scope, and the three actions;
  *    when nothing is typed, the turns running now and then the recents;
- *  - TASKS — `work_search`, hybrid, eight hits, with its four answers kept
- *    apart (too short, searching, refused, nothing matched) and a row to the
- *    full search screen;
+ *  - TASKS — `work_search`, eight hits, with its four answers kept apart (too
+ *    short, searching, refused, nothing matched) and a row to the full search
+ *    screen;
  *  - PAGES — `knowledge`, the company's one knowledge backend;
  *  - ARTIFACTS: `artifacts` with the term, everything the reader can open,
  *    eight hits; All offers a row that carries the term here rather than
@@ -76,7 +76,6 @@ import {
 } from "@crewlethq/ui";
 import { isThemeId, themeGroups, themeRegistry } from "@crewlethq/tokens";
 import {
-  CircleAlertGlyph,
   Columns3Glyph,
   FileTextGlyph,
   FolderGlyph,
@@ -85,7 +84,6 @@ import {
   PlusGlyph,
   SearchGlyph,
   UsersGlyph,
-  ZapGlyph,
 } from "@crewlethq/icons/glyphs";
 import { useNavigator, useRoute } from "../router.tsx";
 import { ProductMark } from "@crewlethq/icons/product-mark";
@@ -127,8 +125,8 @@ import { useOpenProjectSwitcher } from "../header/ProjectSwitcher.tsx";
 import { goSignIn } from "~/lib/session.ts";
 import { copyPageLink } from "~/lib/pageLink.ts";
 import type { ActResult } from "~/protocol/act.ts";
-import type { LogRefusal, QueryRefusal, SearchOutcome, WorkProjectRow } from "~/protocol/index.ts";
-import { SEARCH_MODES, modeLabel, searchTooLong, servedNote } from "~/lib/search.ts";
+import type { LogRefusal, QueryRefusal, WorkProjectRow } from "~/protocol/index.ts";
+import { searchTooLong } from "~/lib/search.ts";
 import { PriorityMark, StatusMark } from "~/components/work.tsx";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { KIND_LIST } from "~/lib/artifacts/words.ts";
@@ -321,7 +319,7 @@ export function CommandPalette({
     askable;
   const tasks = useSearchQuery(
     "work_search",
-    { q: searchTerm, mode: "hybrid", limit: TASK_HITS },
+    { q: searchTerm, limit: TASK_HITS },
     { enabled: wantsTasks },
   );
   const wantsPages =
@@ -1121,7 +1119,7 @@ export function CommandPalette({
         id: "task-all",
         icon: <SearchGlyph size="sm" />,
         label: `See every match for “${term}” →`,
-        hint: "the full search, with its modes",
+        hint: "the full search",
         onSelect: () => nav.to(["worklet", "search"], { q: term }),
       });
     }
@@ -1333,8 +1331,6 @@ export function CommandPalette({
     editQuery(value);
   };
 
-  const mode = modeWord(taskAnswer.data, pageAnswer.data);
-
   // A PICKER HAS NO SCOPES: it is one list, of agents, until it is left. Nor
   // does the theme step, which is one list of themes.
   const scoped: CommandPaletteScopeProps =
@@ -1420,17 +1416,6 @@ export function CommandPalette({
               )}
             </span>
           )}
-          {/* THE MODE, where a ranked search is what the scope runs — drawn
-              at the END OF THE SCOPE ROW, as the approved palette places it
-              (frame.css), since the kit's scope row takes no trailing slot. */}
-          {!picking &&
-            !themeStep &&
-            (scope === "all" || scope === "tasks" || scope === "pages") && (
-              <span className="palette-mode" title={mode.title}>
-                {mode.degraded ? <CircleAlertGlyph size="xs" /> : <ZapGlyph size="xs" />}
-                {mode.word}
-              </span>
-            )}
           <span className="palette-scope-note">
             <GlobeGlyph size="xs" />{" "}
             {themeStep
@@ -1482,34 +1467,6 @@ const SCOPE_NOTES: Record<Exclude<ScopeId, "actions">, string> = {
   code: "Repositories, changes and lines you read",
   agents: "The org chart",
 };
-
-/** The mode the searches on screen were served in, as the design's pill says it. */
-function modeWord(...answers: (SearchOutcome | null | undefined)[]): {
-  word: string;
-  title: string;
-  degraded: boolean;
-} {
-  // THE MODE SERVED, not the mode asked: a company with no embeddings asks
-  // hybrid and is answered keyword, and a pill saying "Hybrid search" over a
-  // keyword ranking is the claim this footer exists to make honestly.
-  for (const a of answers) {
-    if (a && a.served_mode && a.served_mode !== a.mode) {
-      return {
-        word: `${modeLabel(a.served_mode)} search`,
-        // THE SEARCH SCREENS' OWN SENTENCE ([servedNote]), so the pill and
-        // the note above a ranking say one thing in one vocabulary — "Asked
-        // for Hybrid, served Meaning" — never the wire's `semantic`.
-        title: servedNote(a) ?? `Served ${modeLabel(a.served_mode)}`,
-        degraded: true,
-      };
-    }
-  }
-  return {
-    word: `${modeLabel("hybrid")} search`,
-    title: SEARCH_MODES[0]!.hint,
-    degraded: false,
-  };
-}
 
 /** What a press came to, while it is out or when it was refused. */
 function NoticeLine({ notice, busy }: { notice: Notice | null; busy: boolean }) {

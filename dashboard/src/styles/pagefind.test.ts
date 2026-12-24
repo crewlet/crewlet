@@ -17,7 +17,7 @@ const rule = (selector: string) =>
     .join("");
 
 test("the find field keeps a floor on a phone", () => {
-  expect(rule(".page-find")).toMatch(/min-width: min\(var\(--page-find-floor, 10rem\), 100%\);/);
+  expect(rule(".page-find")).toMatch(/min-width: min\(10rem, 100%\);/);
 });
 
 test("the actions wrap and never shrink under the field", () => {

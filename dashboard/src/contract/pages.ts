@@ -25,13 +25,13 @@ export interface TurnPlace {
 export interface PageReadRow {
   handle: string;
   role?: string;
-  /** `get_page`, `search`, `prefetch` or `skill_loaded`. */
+  /** `get_page`, `search` or `skill_loaded`: a skill only offered is not a read. */
   via: string;
   count: number;
   last_at: string;
   last_turn_id?: string;
   last_work_key?: string;
-  /** The query a search or the turn-start prefetch ran. */
+  /** The query a search ran. */
   last_query?: string;
   last_work_item?: TurnPlace;
 }

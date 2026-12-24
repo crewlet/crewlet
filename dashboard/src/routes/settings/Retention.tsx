@@ -378,7 +378,7 @@ function AlarmLogText({
   );
 }
 
-/** Logs in a sentence: "tracker, vectors and pages", each one a link to its page. */
+/** Logs in a sentence: "tracker, pages and usage", each one a link to its page. */
 function LogNames({ domains }: { domains: string[] }) {
   return (
     <>

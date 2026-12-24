@@ -13,7 +13,7 @@ import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { SEARCH_QUERY_MAX } from "~/contract/wire.ts";
-import { useSearchQuery } from "./useSearchQuery.ts";
+import { useSearchQuery, type SearchParams } from "./useSearchQuery.ts";
 import { useClient, useConnection } from "./store-hooks.ts";
 import { useViewer } from "./viewer.ts";
 import { eventually, settled } from "~/test/settle.ts";
@@ -42,12 +42,27 @@ afterEach(() => {
 test("a phrase inside the bound is asked as useQuery asks it", async () => {
   const query = answering({ hits: [{ key: "ENG-1" }] });
   const { result } = renderHook(() =>
-    useSearchQuery("work_search", { q: "x".repeat(SEARCH_QUERY_MAX), mode: "hybrid" }),
+    useSearchQuery("work_search", { q: "x".repeat(SEARCH_QUERY_MAX) }),
   );
   await eventually(() => expect(result.current.data).not.toBeNull());
   expect(query).toHaveBeenCalledTimes(1);
   expect(query.mock.calls[0]![0]).toBe("work_search");
   expect(result.current.tooLong).toBeNull();
+});
+
+// THE ENGINE RANKS ONE WAY, so no search has a mode to send, and one sent by
+// mistake would look asked for: it does not compile. Mutation: give any of the
+// three a `mode`, and its expected error is unused, which `tsc` refuses.
+test("no ranked search takes a mode", () => {
+  const asked: SearchParams = {
+    // @ts-expect-error -- not a parameter of the task search.
+    work_search: { q: "join timeout", mode: "keyword" },
+    // @ts-expect-error -- nor of the pages'.
+    knowledge: { q: "join timeout", mode: "keyword" },
+    // @ts-expect-error -- nor of the messages'.
+    chat_search: { q: "join timeout", mode: "keyword" },
+  };
+  expect(Object.keys(asked)).toHaveLength(3);
 });
 
 test("a phrase past the bound is never sent, and says why", async () => {

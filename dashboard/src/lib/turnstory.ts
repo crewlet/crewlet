@@ -318,7 +318,7 @@ export interface PrefetchBlock {
 /**
  * The context blocks an executor's prompt is built from.
  *
- * The event's own one-line summary collapses this to "2/5 hits", which is the
+ * The event's own one-line summary collapses this to "2/3 hits", which is the
  * right shape for a feed and the wrong one for the screen about this turn:
  * which block the prompt got is the whole question here. Every block the
  * engine measures (`types.PrefetchSummary`) is named, hit or not.

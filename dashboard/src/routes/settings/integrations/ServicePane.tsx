@@ -86,7 +86,7 @@ const GIVES: Record<BuiltInService["key"], string[]> = {
   ],
   doclet: [
     "Spaces and pages, with every revision kept",
-    "Search across pages and work, by words and meaning",
+    "Search across pages and work, finding a word in any form",
     "Skills the agents read before they act",
   ],
   chat: [
@@ -620,7 +620,7 @@ function WorkletPane({ service, head }: { service: BuiltInService; head: Head })
 }
 
 /**
- * Doclet's four settings, each the engine's row (`settings`) changed in place:
+ * Doclet's three settings, each the engine's row (`settings`) changed in place:
  * what each is called here, the short line under its field, and how a value reads
  * where the plain words would mislead (an empty reach is every space).
  */
@@ -645,11 +645,6 @@ const DOCLET_SETTINGS: readonly {
     label: "Search reaches",
     hint: "Empty reaches every space.",
     words: (value) => (Array.isArray(value) && value.length > 0 ? value.join(", ") : "Every space"),
-  },
-  {
-    key: "knowledge.vectors",
-    label: "Search by meaning",
-    hint: "Off also stops embedding pages.",
   },
 ];
 

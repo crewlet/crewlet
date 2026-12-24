@@ -53,8 +53,14 @@ test("what a field saves: trimmed text and lists, an empty one the default, Off 
     "PROD",
   ]);
   expect(draftTarget(scope, { mode: "value", value: [] })).toBeNull();
-  const vectors = row({ key: "knowledge.vectors", kind: "switch", value: true, default: true });
-  expect(draftTarget(vectors, { mode: "value", value: false })).toBe(false);
+  const alone = row({
+    key: "advisor.acts_alone",
+    group: "advisor",
+    kind: "switch",
+    value: true,
+    default: true,
+  });
+  expect(draftTarget(alone, { mode: "value", value: false })).toBe(false);
 });
 
 test("unchanged is what the document writes; served is what the engine applies", () => {

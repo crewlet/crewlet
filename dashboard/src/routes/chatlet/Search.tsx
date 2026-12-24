@@ -32,9 +32,9 @@
  * reader may read (`chat_rooms`, the list Browse rooms draws): both are
  * matched here on the words a row draws, so they need no ranking.
  *
- * # Keyword, and deliberately nothing else
+ * # An index of its own
  *
- * Chatlet has its own lexical index and no semantic search: a message is a
+ * Messages are ranked by their words, apart from the pages: a message is a
  * remark about work rather than a statement of it, and mixing the corpora
  * would let one busy conversation outrank every page written on purpose.
  */
