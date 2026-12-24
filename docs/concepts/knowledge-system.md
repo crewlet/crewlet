@@ -27,7 +27,7 @@ Every page change is one record on an ordered log; every data node applies it in
 
 So a search on a freshly joined node can run against an index still building, which is **a different fact from an empty company**. The dashboard and a seat's own prompt both say which: a seat is told "the knowledge base is not searchable from this node yet — ask a colleague rather than concluding nothing has been written down", because a seat reading an empty result would write a page that already exists.
 
-Ranking is BM25 with term-frequency saturation and length normalisation (so a 20 KB runbook does not outrank the one-paragraph page that is the answer). A word is found in any of its forms, and inside text written without spaces ([How words match](../guides/search.md#how-words-match)). There is no phrase query, proximity or query language: an agent writes a keyword line and a person types into a box.
+Ranking is BM25 with term-frequency saturation and length normalisation (so a 20 KB runbook does not outrank the one-paragraph page that is the answer), and each word a page holds counts however long the page (so a long reference table that lists a name is still found by it). A word is found in any of its forms, and inside text written without spaces ([How words match](../guides/search.md#how-words-match)). There is no phrase query, proximity or query language: an agent writes a keyword line and a person types into a box.
 
 The engine keeps three keyword indexes, each over its own rows and none ranked against another: the knowledge base's (pages and work items); chat's ([Chatlet](chatlet.md)); and the words of Gitlet's changes ([Searching changes by their words](gitlet.md#searching-changes-by-their-words)), which narrow a listing of changes and are never ranked.
 

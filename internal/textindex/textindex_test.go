@@ -127,7 +127,8 @@ func TestADocumentsTermsSayWhichFormsItWrote(t *testing.T) {
 
 // THE FORM TYPED COUNTS IN FULL AND ANY OTHER AT A THIRD, in one term frequency: a document that writes the
 // word as it was typed outranks one that writes it as often otherwise, which is still found; and a document's
-// occurrences add up before they saturate, so writing both forms is worth no more than writing one as often.
+// occurrences add up before they saturate, so writing both forms is worth no more than writing one as often. Beside
+// that the term's presence counts once, in whichever forms.
 //
 // Mutation: count every form alike, count none but the typed, or score each form on its own, and this goes red.
 func TestTheFormTypedCountsMore(t *testing.T) {
@@ -153,8 +154,9 @@ func TestTheFormTypedCountsMore(t *testing.T) {
 		{3, "deploying 3", 3}, {3, "deployed 1 deploys 2", 0.9}, {3, "deployed 1 deploying 2", 2.3},
 		{2, "", 0.6}, // the term written as itself is a form like another
 	} {
-		if got, want := score(tc.freq, tc.forms), idf*tc.tf*(k1+1)/(tc.tf+k1); math.Abs(got-want) > 1e-9 {
-			t.Errorf("%q scores %v, want %v: a term frequency of %v, saturated once", tc.forms, got, want, tc.tf)
+		if got, want := score(tc.freq, tc.forms), idf*(tc.tf*(k1+1)/(tc.tf+k1)+1); math.Abs(got-want) > 1e-9 {
+			t.Errorf("%q scores %v, want %v: a term frequency of %v, saturated once, and the term's presence",
+				tc.forms, got, want, tc.tf)
 		}
 	}
 	if got := textindex.QueryTerms("deploy")[0].Typed(2, ""); got != 2 {
@@ -261,8 +263,9 @@ func TestFrequencySaturates(t *testing.T) {
 			"without saturation a document ranks by how verbosely it repeats "+
 			"one word", late, early)
 	}
-	// Bounded above by idf*(K1+1), which is what saturation MEANS.
-	if ceiling := idf * (textindex.ProseProfile.K1() + 1); at(1_000_000) > ceiling {
+	// Bounded above by idf*(K1+1), which is what saturation MEANS, past the idf
+	// the term's presence adds.
+	if ceiling := idf * (textindex.ProseProfile.K1() + 2); at(1_000_000) > ceiling {
 		t.Errorf("score exceeded its ceiling %v", ceiling)
 	}
 }
@@ -295,16 +298,37 @@ func TestCoveringMoreOfTheQueryWins(t *testing.T) {
 
 	// THIS IS WHAT K1 BUYS, and the only assertion that pins its value.
 	// At the tuned 1.2, covering both terms twice still beats saying the
-	// rarer one five times — which is the case the doc names: these
+	// rarer one ten times — which is the case the doc names: these
 	// documents repeat their subject constantly, so a K1 anywhere near the
 	// top of the usual range ranks by verbosity instead of by coverage.
-	// (Measured: the two are equal at about six occurrences with K1=1.2,
-	// and coverage already loses at three with K1=2.0.)
-	verbose := textindex.ProseProfile.Score(rare, textindex.Posting{DocID: "c", Freq: 5, Typed: 5, Length: 200}, c)
+	// (Measured: the two are equal at about 32 occurrences with K1=1.2,
+	// and coverage already loses at seven with K1=2.0.)
+	verbose := textindex.ProseProfile.Score(rare, textindex.Posting{DocID: "c", Freq: 10, Typed: 10, Length: 200}, c)
 	if covers <= verbose {
-		t.Errorf("covering both terms (%v) lost to five occurrences of the rarer "+
+		t.Errorf("covering both terms (%v) lost to ten occurrences of the rarer "+
 			"one (%v) — K1=%v saturates too slowly for a corpus that repeats "+
 			"its subject", covers, verbose, textindex.ProseProfile.K1())
+	}
+}
+
+// A WORD COUNTS HOWEVER LONG THE DOCUMENT THAT HOLDS IT, in any form: a
+// reference table that holds every word of a name once outranks a page that
+// repeats one of them, where length normalisation alone buries it.
+//
+// Mutation: a presence of 0, or one weighed by the form, and the page wins.
+func TestEveryWordOnceInALongDocumentBeatsOneWordRepeated(t *testing.T) {
+	t.Parallel()
+	c := textindex.Corpus{Docs: 1000, AvgLength: 400}
+	idf := textindex.IDF(1000, 20)
+	for _, p := range []textindex.Profile{textindex.ProseProfile, textindex.ChatProfile} {
+		page := p.Score(idf, textindex.Posting{DocID: "page", Freq: 1000, Typed: 1000, Length: 1000}, c)
+		for form, typed := range map[string]int{"as typed": 1, "in another form": 0} {
+			word := p.Score(idf, textindex.Posting{DocID: "table", Freq: 1, Typed: typed, Length: 1_000_000}, c)
+			if table := 4 * word; table <= page {
+				t.Errorf("%s: a table holding all four words %s scores %v, a page repeating one %v",
+					p, form, table, page)
+			}
+		}
 	}
 }
 
@@ -429,7 +453,7 @@ func TestASnippetCentresOnTheMatch(t *testing.T) {
 // assumption inverts. Under the chat tuning the paragraph wins.
 //
 // Measured at these values, per unit of IDF: prose weighs the acknowledgement
-// 1.68 and the paragraph 1.29; chat weighs them 1.19 and 1.45. That reversal
+// 2.68 and the paragraph 2.29; chat weighs them 2.19 and 2.45. That reversal
 // is the whole of the change, and it is why neither value may be tidied
 // toward the other.
 func TestTheChatProfileRanksTheAnswerAboveTheAcknowledgement(t *testing.T) {

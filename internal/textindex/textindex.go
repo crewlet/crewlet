@@ -46,9 +46,14 @@
 // ("project" and "projection", "option" and "optional"), so counting every form
 // alike ranks worse than exact words for the word a page uses. Measured over the
 // docs of three projects, a heading searched for and its section wanted, as mean
-// reciprocal rank: exact words .547, .768 and .841, every form alike .523, .741
-// and .818, this .555, .774 and .832; with one word typed in another form, exact
-// words .403, .599 and .690 and this .528, .728 and .795.
+// reciprocal rank: exact words .554, .785 and .866, every form alike .503, .748
+// and .843, this .549, .783 and .855; with one word typed in another form, exact
+// words .368, .588 and .686 and this .519, .748 and .829.
+//
+// A TERM A DOCUMENT HOLDS COUNTS HOWEVER LONG THE DOCUMENT ([presence]), which is
+// BM25+. BM25 alone leaves a word in a document many times the average length
+// next to nothing, so a reference table that lists the very name typed ranks
+// below short pages that repeat one of its words.
 //
 // The stemmer is the published one with a short list of exceptions (stem.go): a
 // search that ranks nothing ([Reading.Find], the index of changes' words) shows
@@ -810,9 +815,17 @@ func IDF(corpusDocs, termDocs int) float64 {
 }
 
 // otherFormWeight is what an occurrence of a term in a form the query did not
-// type counts, against 1 for one it did: the value that ranks best over the docs
-// the package doc's figures are from ("A term and its forms").
+// type counts, against 1 for one it did. Over the docs the package doc's figures
+// are from ("A term and its forms"), 0.2 ranks the word a page uses a little
+// better and its other forms a little worse, and 0.4 the reverse.
 const otherFormWeight = 0.3
+
+// presence is what a term a document holds in any form adds beside its
+// frequency's part, times the term's IDF: the δ of BM25+, at the 1 its authors
+// give it (Lv and Zhai, "Lower-Bounding Term Frequency Normalization", 2011).
+// Over the same docs, three words of a section's own text find it at a mean
+// reciprocal rank of .812, .943 and .944, against .775, .893 and .910 without.
+const presence = 1
 
 // Score is one term's BM25 contribution to one document, under this profile.
 //
@@ -842,7 +855,7 @@ func (p Profile) Score(idf float64, posting Posting, c Corpus) float64 {
 	}
 	tf := float64(posting.Typed) + otherFormWeight*float64(posting.Freq-posting.Typed)
 	norm := k1 * (1 - b + b*length/avg)
-	return idf * (tf * (k1 + 1)) / (tf + norm)
+	return idf * (tf*(k1+1)/(tf+norm) + presence)
 }
 
 // Snippet is the best window of body text for a hit, cut to limit bytes.
