@@ -14,12 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestANewcomerReadsTheEvictionsAReanchorCarried TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords'
-          - 'brkone a-newcomer-asks-the-last-gate-alone TestANewcomer'
-          - 'brkone through-what-it-passed TestAPassedGenerationStaysPassed'
-          - 'suite ./internal/statelog/...'
-          - 'cases'
-          - 'suite ./internal/engine -run Reanchor|Rebuilt|Evict|Gate|Stand|Adopt|Join'
+          - 'one TestAPeerThatOpenedAGenerationMeanwhileOnARestoredLogIsGonePast'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: eba15267e46ddca7ab30661cb012dffb880d1724
+          ref: bf5954f5314407c0708efc662859d952c73daca0
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
