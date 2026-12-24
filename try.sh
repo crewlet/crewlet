@@ -49,6 +49,11 @@ step)
 		grep -E '^(ok|FAIL|#)|--- FAIL|\.go:[0-9]+:' /tmp/m.log | cut -c1-260 | head -30
 	done
 	exit $bad ;;
+suiteof)
+	c=$1; shift; mkdir /tmp/of; git fetch -q --depth 1 origin "$c" && git archive FETCH_HEAD | tar x -C /tmp/of && cd /tmp/of || exit 4
+	echo "== OF $c"; go test -vet=off -count=1 -timeout 25m -v "$@" > /tmp/m.log 2>&1; rc=$?
+	echo "pass $(grep -c '^--- PASS' /tmp/m.log) fail $(grep -c '^--- FAIL' /tmp/m.log)"; grep '^--- FAIL' /tmp/m.log | sort | uniq -c | head -20
+	grep -E '^\s+[a-z_]+\.go:[0-9]+:' /tmp/m.log | cut -c1-400 | sort | uniq -c | head -20; exit $rc ;;
 suite)
 	go vet "$@" 2>&1 | head -40
 	go test -vet=off -count=1 -timeout 25m "$@" > /tmp/m.log 2>&1; rc=$?
