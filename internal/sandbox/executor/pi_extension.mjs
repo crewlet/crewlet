@@ -239,8 +239,8 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
   })
 
   // sayLeft writes what the agent left running, which ends with the run, for the
-  // run's script to add to its stream (pi.go): never an entry of pi's,
-  // whose session would keep each command line, its variables filled in.
+  // run's script to add to its stream (pi.go): never an entry of pi's, which
+  // would stay in the session.
   const sayLeft = () => {
     const ending = typeof left?.file === "string" ? (jobs() ?? []) : []
     if (ending.length === 0) return

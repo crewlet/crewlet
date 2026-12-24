@@ -1,7 +1,8 @@
 // pi_hold_probe.mjs WHAT INPUT: plays pi_hold.mjs under node (pihold_internal_test.go)
 // and prints what it did, one JSON array.
 //
-// `jobs`: INPUT is {"pi": PID, "session": ID, "looks": [LOOK…]}, each LOOK the
+// `jobs`: INPUT is {"pi": PID, "session": ID, "env": {…}, "looks": [LOOK…]}, env
+// pi's own environment and each LOOK the
 // processes a look finds in a /proc of the probe's own, by pid: parent, group,
 // session, start, state, env, cmd; "gone" for one whose files went between two
 // reads, "shut" for one whose environment cannot be read. Prints each look's jobs.
@@ -36,7 +37,7 @@ async function looks() {
   const { jobsOf } = await load()
   const root = mkdtempSync(join(tmpdir(), "crewlet-proc-"))
   const proc = join(root, "proc")
-  const look = jobsOf(input.pi, proc)
+  const look = jobsOf(input.pi, proc, input.env ?? {})
   for (const [n, processes] of input.looks.entries()) {
     const at = join(root, String(n))
     mkdirSync(at)

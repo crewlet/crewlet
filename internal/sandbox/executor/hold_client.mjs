@@ -30,6 +30,40 @@ export const boundedName = (name) => {
   return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
 }
 
+// oneLine is text on one line, its words a space apart: a command line's
+// arguments, or a value as a shell splits it into some.
+const oneLine = (text) => text.replace(/[\0\s]+/g, " ").trim()
+
+// VALUE_CHARS is the shortest value commandName puts back: a shorter one is as
+// likely an ordinary word of the command as the variable.
+const VALUE_CHARS = 8
+
+// AS_IS names the variables commandName leaves filled in: paths, no secret
+// among them, which an agent mostly types out itself.
+const AS_IS = new Set(["HOME", "OLDPWD", "PWD", "SHELL", "_"])
+
+// commandName names a piece of work by line, the command line of its process as
+// /proc has it, WITH ITS VARIABLES AS TYPED: a shell has filled them in, and a
+// name leaves the box, for the run's record and its page. Each value of env,
+// the environment the harness starts its commands with, is its variable again,
+// all in one pass, the longest first: one that holds another goes whole, and a
+// variable's name put in is not read again. BOUNDED LAST: a value cut short is
+// no longer found.
+export function commandName(line, env = process.env) {
+  const names = new Map()
+  for (const [name, set] of Object.entries(env)) {
+    const value = oneLine(set)
+    if (value.length >= VALUE_CHARS && !AS_IS.has(name) && !names.has(value)) names.set(value, name)
+  }
+  let command = oneLine(line)
+  if (names.size > 0) {
+    const values = [...names.keys()].sort((a, b) => b.length - a.length)
+    const any = new RegExp(values.map((value) => value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|"), "g")
+    command = command.replace(any, (value) => "$" + names.get(value))
+  }
+  return boundedName(command)
+}
+
 // unheardClock calls lost once a note given to the session has gone unheardMs
 // undelivered while not waiting: waiting says whether it waits behind a turn
 // of the harness's own (queued behind it, or the agent at work), time that is

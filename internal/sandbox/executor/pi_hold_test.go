@@ -177,7 +177,8 @@ func newPiHoldEngine(t *testing.T, silent bool, choose func(sandbox.RunHold, coo
 //
 // Mutations, each red: leave the listing or the ask out; tell the engine Pi
 // tells its agent of an end; hold a run whose pi does not wait; leave the
-// SIGTERM unheard; write nothing of what was left, or print it nowhere.
+// SIGTERM unheard; write nothing of what was left, or print it nowhere; name a
+// command with its variables filled in.
 func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 	t.Parallel()
 	node := prereqtest.OnPath(t, "node", "the Pi stand-in loads the run's extension under it",
@@ -206,8 +207,10 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 			handed: []string{"crewlet-hold asked: unchosen", "crewlet-hold asked: finished"}, why: sandbox.WhyFinished},
 		"a person's note while it is held": {calls: []any{"sleep 6 &"}, choose: keep, note: true,
 			handed: []string{"crewlet-hold asked: unchosen", "crewlet-note " + piHoldNote, "crewlet-hold asked: finished"}, why: sandbox.WhyFinished},
-		"a cap that is spent":                     {calls: []any{"sleep 305 &"}, cap: 1, stopped: []string{"sleep 305"}},
-		"nothing left running":                    {calls: []any{"true"}},
+		"a cap that is spent":  {calls: []any{"sleep 305 &"}, cap: 1, stopped: []string{"sleep 305"}},
+		"nothing left running": {calls: []any{"true"}},
+		"a command with a variable in it": {calls: []any{`sh -c 'sleep 306; :' "probe-$SEAT_WORD-end" &`},
+			handed: []string{"crewlet-hold asked: unchosen", "crewlet-hold asked: unchosen"}, stopped: []string{"sh -c sleep 306; : probe-$SEAT_WORD-end"}, why: sandbox.WhyDefault},
 		"a pi that does not wait":                 {calls: []any{"sleep 302 &"}, settle: "not waited for", stopped: []string{"sleep 302"}, says: unwaited},
 		"a pi that does not ask":                  {calls: []any{"sleep 303 &"}, settle: "never asked", stopped: []string{"sleep 303"}, says: unwaited},
 		"asked to end, the engine answering not":  {calls: []any{"sleep 304 &"}, silent: true, end: true, stopped: []string{"sleep 304"}},
@@ -224,7 +227,8 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 			if err := box.WriteFile(t.Context(), box.Home()+"/plan.json", plan); err != nil {
 				t.Fatal(err)
 			}
-			req := sandbox.RunRequest{Brief: "begin", Hold: engine.URL + "/mcp/t/hold", Limits: sandbox.Limits{MaxTurns: c.cap}}
+			req := sandbox.RunRequest{Brief: "begin", Hold: engine.URL + "/mcp/t/hold", Limits: sandbox.Limits{MaxTurns: c.cap},
+				Env: map[string]string{"SEAT_WORD": "planted-306-word"}}
 			if c.note {
 				req.Steer = sandbox.SteerWiring{Server: "crewlet", Tool: "steer_take", URL: engine.URL + "/mcp/t"}
 			}
@@ -262,6 +266,9 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 				t.Errorf("the engine ended the run as %q, want %q", engine.hold.Ended, c.why)
 			}
 			for _, report := range engine.reports {
+				if slices.ContainsFunc(report.Work, func(w sandbox.HeldWork) bool { return strings.Contains(w.Name, "planted-306-word") }) {
+					t.Errorf("the run reported %+v, a variable's value in a name", report)
+				}
 				if report.Tells || slices.ContainsFunc(report.Work, func(w sandbox.HeldWork) bool { return w.Kind != sandbox.WorkShell }) {
 					t.Errorf("the run reported %+v, want shells, their ends the engine's to tell", report)
 				}

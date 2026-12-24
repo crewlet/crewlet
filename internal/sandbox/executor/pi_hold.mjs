@@ -5,7 +5,7 @@
 // `&` is a process and nothing else, so what runs is read off /proc.
 import { readFileSync, readdirSync } from "node:fs"
 
-import { boundedName, holdThrough } from "./hold_client.mjs"
+import { commandName, holdThrough } from "./hold_client.mjs"
 
 // lookMs is how often a held run looks at what runs: a job's end reaches the
 // agent within it. A look took 1 to 10 ms beside 126 processes (measured).
@@ -37,11 +37,12 @@ function marked(proc, pid, session) {
   }
 }
 
-// command is pid's command line, its name where that is empty or gone.
-function command(proc, pid) {
+// named is what a job is named by: pid's command line, the variables of env,
+// pi's environment, in it as typed; its program's name where that names nothing.
+function named(proc, pid, env) {
   const read = (file) => {
     try {
-      return readFileSync(`${proc}/${pid}/${file}`, "utf8").replace(/[\0\s]+/g, " ").trim()
+      return commandName(readFileSync(`${proc}/${pid}/${file}`, "utf8"), env)
     } catch {
       return ""
     }
@@ -49,10 +50,10 @@ function command(proc, pid) {
   return read("cmdline") || read("comm")
 }
 
-// jobsOf is a look at what the agent of pi (process pid) left running, called
-// with the session's id: each job {id, name}, null where the box keeps no
-// /proc. A job is a process group, which each bash call has of its own, with a
-// live process
+// jobsOf is a look at what the agent of pi (process pid, its environment env,
+// which each command it runs is started with) left running, called with the
+// session's id: each job {id, name}, null where the box keeps no /proc. A job
+// is a process group, which each bash call has of its own, with a live process
 //   - whose parent is an ancestor of pi, up to its session's leader, or pid 1:
 //     where a command's processes go once its shell has exited;
 //   - outside pi's own session, the run's script's;
@@ -60,7 +61,7 @@ function command(proc, pid) {
 //   - and marked.
 // ITS ID NEVER CHANGES: the oldest such process's pid and start, kept while any
 // process seen in the group lives, whichever of them has ended.
-export function jobsOf(pid, proc = "/proc") {
+export function jobsOf(pid, proc = "/proc", env = process.env) {
   let known = new Map()
   return (session) => {
     let names
@@ -89,7 +90,7 @@ export function jobsOf(pid, proc = "/proc") {
       const seen = new Set([...all.values()].filter((p) => p.group === group).map(key))
       const was = known.get(group)
       const same = was !== undefined && [...was.seen].some((k) => seen.has(k))
-      now.set(group, { id: same ? was.id : key(first), name: (same && was.name) || boundedName(command(proc, first.pid)), seen })
+      now.set(group, { id: same ? was.id : key(first), name: (same && was.name) || named(proc, first.pid, env), seen })
     }
     known = now
     return [...now.values()].map(({ id, name }) => ({ id, name }))

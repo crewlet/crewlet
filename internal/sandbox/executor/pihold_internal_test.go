@@ -117,6 +117,52 @@ func TestWhatAPiAgentLeftRunningIsItsOwnCommandsAlone(t *testing.T) {
 	}
 }
 
+// A JOB'S NAME HOLDS NO VALUE OF PI'S ENVIRONMENT: a command line has its
+// variables filled in, and its name goes to the engine, the run's record and
+// its page. Each value is its variable again, wherever in a word it is, before
+// the name is cut to its bound.
+//
+// Mutations, each red: put none back; the shortest value first; cut the name
+// first; read a value's whitespace as it is; put a value's variable back in a
+// name just put in; put back a short value, or the home's path.
+func TestAPiJobIsNamedWithItsVariablesAsTyped(t *testing.T) {
+	t.Parallel()
+	const phrase = "planted horse battery staple"
+	lead := strings.Repeat("a", 380)
+	for name, c := range map[string]struct {
+		env  map[string]string
+		cmd  []string
+		want string
+	}{
+		"in the middle of a word": {map[string]string{"DB_WORD": "planted.w+rd"}, []string{"psql", "postgres://u:planted.w+rd@db.example.com/x"},
+			"psql postgres://u:$DB_WORD@db.example.com/x"},
+		"every time it is there": {map[string]string{"DB_WORD": "planted-word"}, []string{"x", "planted-word", "--w=planted-word"}, "x $DB_WORD --w=$DB_WORD"},
+		"one value holding another": {map[string]string{"A_PART": "planted-word", "Z_WHOLE": "planted-word@db"}, []string{"x", "planted-word@db", "planted-word"},
+			"x $Z_WHOLE $A_PART"},
+		"a value that is in a variable's name": {map[string]string{"DATABASE_URL": "planted-address", "KIND": "DATABASE"}, []string{"x", "planted-address"},
+			"x $DATABASE_URL"},
+		"a value of words, across the bound":   {map[string]string{"PHRASE": phrase}, []string{"x", lead, phrase, "-v"}, "x " + lead + " $PHRASE -v"},
+		"a value of lines, split into words":   {map[string]string{"KEY": "planted\nline one\n"}, []string{"x", "planted", "line", "one"}, "x $KEY"},
+		"a value of lines, as one argument":    {map[string]string{"KEY": "planted\nline one\n"}, []string{"x", "planted\nline one\n"}, "x $KEY"},
+		"a short value, and the home's path":   {map[string]string{"MODE": "release", "HOME": "/home/agent"}, []string{"/home/agent/x", "release"}, "/home/agent/x release"},
+		"values of seven characters and eight": {map[string]string{"SEVEN": "planted", "EIGHT": "planted8"}, []string{"x", "planted", "planted8"}, "x planted $EIGHT"},
+		"nothing of the environment's in it":   {map[string]string{"DB_WORD": "planted-word"}, []string{"make", "watch"}, "make watch"},
+		"an empty environment, and a long one": {nil, []string{"x", lead, strings.Repeat("b", 30)}, "x " + lead},
+		"one word past the bound":              {nil, []string{lead + lead}, "named"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var looks [][]struct{ ID, Name string }
+			playPiHold(t, "jobs", map[string]any{"pi": 20, "session": "s-1", "env": c.env, "looks": []any{map[string]piProcess{
+				"10": {Parent: 1, Group: 10, Session: 10, Start: 100}, "20": {Parent: 10, Group: 10, Session: 10, Start: 200},
+				"30": {Parent: 10, Group: 29, Session: 29, Start: 300, Env: []string{"PI_SESSION_ID=s-1"}, Cmd: c.cmd}}}}, &looks)
+			if len(looks[0]) != 1 || looks[0][0].Name != c.want {
+				t.Errorf("the job is named %+v, want %q", looks[0], c.want)
+			}
+		})
+	}
+}
+
 // A PIECE OF WORK KEEPS ITS ID, or the engine asks about it as a new one: as
 // its first process ends and leaves another of its group, which moves up, and
 // as it runs another program in its place. A group's number taken again by
