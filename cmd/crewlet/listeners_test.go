@@ -831,6 +831,8 @@ func (i *quietInbox) Wait(context.Context, int) ([]mcpbridge.SteerNote, <-chan s
 	return nil, nil
 }
 
+func (*quietInbox) Due(context.Context) (bool, <-chan struct{}) { return false, nil }
+
 func (*quietInbox) Read(context.Context, []string, map[string]time.Time) error { return nil }
 
 func (*quietInbox) Again(context.Context, []string) (map[string]string, []string, error) {

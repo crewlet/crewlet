@@ -9,7 +9,8 @@ import (
 
 // oneShotTake is the note helper's take config, which every hook of a run that
 // runs the helper once per firing reads (internal/notehelper's takeConfig):
-// the bridge's endpoint and headers, the tool a take calls, the skill route
+// the bridge's endpoint and headers, the tool a take calls, the notes route a
+// Stop hook holding its agent's rest asks whether a note waits, the skill route
 // and, for a harness whose skill load is a read of the skill's file, the
 // directory the run's skills are written in. A file, since a hook's
 // environment is the harness's to scrub ([Paths.MuseTakeConfig],
@@ -18,6 +19,7 @@ type oneShotTake struct {
 	Endpoint  string            `json:"endpoint,omitempty"`
 	Headers   map[string]string `json:"headers,omitempty"`
 	Tool      string            `json:"tool,omitempty"`
+	Notes     string            `json:"notes,omitempty"`
 	Skills    string            `json:"skills,omitempty"`
 	SkillsDir string            `json:"skillsDir,omitempty"`
 }
@@ -41,6 +43,7 @@ func hookTakeConfig(servers map[string]sandbox.MCPServer, steer sandbox.SteerWir
 				"handed over HTTP, so no take could reach it", steer.Server)
 		}
 		take.Endpoint, take.Headers, take.Tool = server.URL, server.Headers, steer.Tool
+		take.Notes = steer.URL
 	}
 	return json.Marshal(take)
 }

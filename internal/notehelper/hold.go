@@ -88,6 +88,12 @@ type holdWord struct {
 	// held is how much work ran in the report the engine said it over: never
 	// the engine's, and no field of the wire.
 	held int
+	// note is the note that ended the ask, where Do is [doNote]: no field of the
+	// wire either.
+	note takenNote
+	// forgot is that the engine no longer knows the run's token, read as an end:
+	// no field of the wire either.
+	forgot bool
 }
 
 // errHoldSourceGone is a run whose own source of what it runs is gone, its
@@ -106,9 +112,14 @@ type holdSource struct {
 	// with what it follows ([holdSource.now]), it never tells of a change
 	// already read, which would send the same report again.
 	changed chan struct{}
+	// over is closed once the source is gone: it cuts short the pauses a change
+	// does not.
+	over chan struct{}
 }
 
-func newHoldSource() *holdSource { return &holdSource{changed: make(chan struct{})} }
+func newHoldSource() *holdSource {
+	return &holdSource{changed: make(chan struct{}), over: make(chan struct{})}
+}
 
 // set says r is what the run is doing now, nil for nothing to ask: a change
 // only where it is not what was said last.
@@ -122,11 +133,15 @@ func (s *holdSource) set(r *holdReport) {
 	s.change()
 }
 
-// fail ends the source with err.
+// fail ends the source with err; the first end stands.
 func (s *holdSource) fail(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.gone != nil {
+		return
+	}
 	s.gone = err
+	close(s.over)
 	s.change()
 }
 
@@ -238,7 +253,7 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			// asks nothing does, its results handed over.
 			return holdWord{Do: "none"}, nil
 		case word.Do == "end", unknown:
-			return holdWord{Do: "end", Why: word.Why}, nil
+			return holdWord{Do: "end", Why: word.Why, forgot: unknown}, nil
 		case word.Do == "say" && once && word.Said > r.Said:
 			word.held = len(r.Work)
 			return word, nil
@@ -250,7 +265,7 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			continue
 		}
 		failed = next(failed, h.pace.backoffFirst, h.pace.backoffMost)
-		if !pause(ctx, nil, cmp.Or(after, failed)) {
+		if !pause(ctx, src.over, cmp.Or(after, failed)) {
 			return holdWord{}, ctx.Err()
 		}
 	}
