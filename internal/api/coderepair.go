@@ -82,7 +82,7 @@ func (a *App) repairCode(w http.ResponseWriter, r *http.Request) int {
 		return 0
 	}
 	if len(bytes.TrimSpace(body)) > 0 {
-		if err := httpjson.DecodeStrict(body, &struct{}{}); err != nil {
+		if err = httpjson.DecodeStrict(body, &struct{}{}); err != nil {
 			httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{
 				"detail": "a repair takes no fields, since every damaged copy is repaired: " + err.Error()})
 			return 0

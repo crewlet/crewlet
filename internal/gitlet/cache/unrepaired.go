@@ -21,25 +21,24 @@ import (
 type Unrepaired string
 
 const (
-	// UnrepairedStoreUnread: the object store could not be read for a pack
-	// ([ErrStoreRead]).
+	// UnrepairedStoreUnread is an object store that could not be read for a
+	// pack ([ErrStoreRead]).
 	UnrepairedStoreUnread Unrepaired = "store_unread"
-	// UnrepairedPackMissing: the object store no longer holds a pack the
+	// UnrepairedPackMissing is an object store that no longer holds a pack the
 	// repository's rows name ([ErrPackMissing]).
 	UnrepairedPackMissing Unrepaired = "pack_missing"
-	// UnrepairedPackDamaged: a pack is damaged in the object store as well
+	// UnrepairedPackDamaged is a pack damaged in the object store as well
 	// ([ErrPackMissing].Damaged, [ErrCorruptPack]).
 	UnrepairedPackDamaged Unrepaired = "pack_damaged"
-	// UnrepairedRebuilt: the copy was built again, and what was wrong with it
-	// still is.
+	// UnrepairedRebuilt is a copy built again whose damage that did not end.
 	UnrepairedRebuilt Unrepaired = "rebuilt"
-	// UnrepairedChecked: a check found it, and was asked to repair nothing.
+	// UnrepairedChecked is what a check found that was asked to repair nothing.
 	UnrepairedChecked Unrepaired = "checked"
-	// UnrepairedNoMemory: the node gives its background work too little memory
-	// for the check an asked repair begins with ([ErrNoMemory]).
+	// UnrepairedNoMemory is a node that gives its background work too little
+	// memory for the check an asked repair begins with ([ErrNoMemory]).
 	UnrepairedNoMemory Unrepaired = "no_memory"
-	// UnrepairedFailed: a repair failed for another reason, which the node's
-	// log has.
+	// UnrepairedFailed is a repair that failed for another reason, which the
+	// node's log has.
 	UnrepairedFailed Unrepaired = "failed"
 )
 
