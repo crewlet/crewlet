@@ -113,9 +113,11 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 					if outside && !maps.Equal(treeOf(t, target), before) {
 						t.Fatalf("launch %d changed the person's directory:\n%v\nwant\n%v", i, treeOf(t, target), before)
 					}
-					for f := range readLaunchRecord(t, box).Setup {
-						if outside && within(path.Join(PathsFor(box).Home, f), at) {
-							t.Errorf("launch %d records the person's %s as the setup's", i, f)
+					for _, listed := range readLaunchRecord(t, box).Setup {
+						for f := range listed.Files {
+							if outside && within(path.Join(PathsFor(box).Home, f), at) {
+								t.Errorf("launch %d records the person's %s as the setup's", i, f)
+							}
 						}
 					}
 					kept, want := at, executorkeep.LeftOutReason("")

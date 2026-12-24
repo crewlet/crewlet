@@ -1,10 +1,13 @@
 package executor
 
 import (
+	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -451,5 +454,174 @@ func TestQwensOtherKeysBehindTheSetupsLinkAreNotRead(t *testing.T) {
 	}
 	if kept := readBoxFile("/", paths.memoryStated(QwenCodeName)); kept != "" {
 		t.Errorf("the take kept %q as where the box's Qwen Code keeps its notes", kept)
+	}
+}
+
+// A SINGLE LINK INSIDE A MEMORY DIRECTORY IS NO WAY TO KEEP A PERSON'S FILES THERE, to a
+// file or to a directory: where the harness shares the directory with no setup, a launch
+// takes the link out with all else in it, never what it leads to; where it shares it, what
+// the setup left cannot be listed past the link, so that directory is left out by name for
+// as long as the box is kept, the link and what it leads to as they were.
+//
+// Mutations, each red: remove through the link; list the setup's files past a link.
+func TestASingleLinkInAMemoryDirectoryIsNoWayToKeepAPersonsFiles(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		if s.stands {
+			continue // no launch lists or empties it
+		}
+		for _, to := range []string{"a file", "a directory"} {
+			t.Run(name+"/"+to, func(t *testing.T) {
+				t.Parallel()
+				theirs := s.person(t)
+				before, target := treeOf(t, theirs), theirs
+				if to == "a file" {
+					target = filepath.Join(theirs, theOwnFile)
+				}
+				box, dir := s.setupLinked(t, theirs)
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+				at := filepath.Join(dir, "theirs")
+				link(t, target, at)
+				src := sandbox.MemorySetup{Made: true}
+				for range 2 {
+					src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, s.memory(), src)}
+					_, err := os.Lstat(at)
+					if stays := err == nil; stays != s.scope.Shared || s.holds(dir, s.memory()) == s.scope.Shared {
+						t.Errorf("the link stays: %t, the seat's files are there: %t; want the link alone in a shared directory, the files alone in another",
+							stays, s.holds(dir, s.memory()))
+					}
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
+					if err != nil {
+						t.Fatal(err)
+					}
+					left := leftByPath(take)
+					for _, sc := range s.row.Scopes {
+						want := s.scope.Shared && sc.stored() == s.scope.stored()
+						if (left[sc.stored()] == executorkeep.LeftSetupUnknown) != want {
+							t.Errorf("the take names %s %q, want it left out for the link: %t", sc.stored(), left[sc.stored()], want)
+						}
+					}
+					if len(take.Changes) != 0 {
+						t.Errorf("the take changes %v, want nothing", takenPaths(take))
+					}
+				}
+				if after := treeOf(t, theirs); !maps.Equal(after, before) {
+					t.Errorf("two launches and takes left a person's directory as\n%v\nwant\n%v", after, before)
+				}
+			})
+		}
+	}
+}
+
+// sharedPairs is each two directories one harness shares with a box's setup, by name.
+func sharedPairs(t *testing.T) map[string][2]linkedStore {
+	t.Helper()
+	out := map[string][2]linkedStore{}
+	for name, s := range linkedStores(t) {
+		for _, o := range linkedStores(t) {
+			if s.runner.harness.Name() == o.runner.harness.Name() && s.scope.Shared && o.scope.Shared &&
+				!s.stands && !o.stands && s.scope.stored() != o.scope.stored() {
+				out[name+" beside "+o.scope.stored()] = [2]linkedStore{s, o}
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("no harness shares two directories with a box's setup: the case holds nothing")
+	}
+	return out
+}
+
+// ONE DIRECTORY'S UNKNOWN SETUP COSTS NO OTHER ITS MEMORY, BUT COSTS THE BOX: with a link
+// in one shared directory, the harness's other one gets the seat's files and gives back
+// what the run changed, and the one with the link is named alone. A next turn doesn't take
+// the box: what the run left beside the link can't be emptied, and would load.
+//
+// Mutations, each red: leave out every shared directory; revert a box with one unknown.
+func TestALinkInOneSharedDirectoryLeavesTheOthers(t *testing.T) {
+	t.Parallel()
+	for name, pair := range sharedPairs(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, other := pair[0], pair[1]
+			theirs, box := s.person(t), storesBox(t)
+			root := s.row.Root(PathsFor(box))
+			dir, others := filepath.Join(root, s.scope.Dir), filepath.Join(root, other.scope.Dir)
+			link(t, theirs, filepath.Join(dir, "theirs"))
+			mem := memoryOfFiles(slices.Concat(s.memory().Files, other.memory().Files)...)
+			src := sandbox.MemorySetup{Made: true}
+			for range 2 {
+				src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, mem, src)}
+				if !other.holds(others, other.memory()) || s.holds(dir, s.memory()) {
+					t.Errorf("the launch put the seat's files into %v and %v, want the second alone", treeOf(t, dir), treeOf(t, others))
+				}
+				put(t, others, other.under(other.files[1]), "the second note, changed\n")
+				put(t, dir, s.under(s.files[1]), "the run's\n")
+				other.takes(t, box, "beside a link", "", other.files[1])
+				s.takes(t, box, "with a link in it", executorkeep.LeftSetupUnknown, other.files[1])
+			}
+			if _, err := s.runner.RevertSetup(t.Context(), box, src.From); !errors.Is(err, sandbox.ErrSetupUnknown) ||
+				!strings.Contains(err.Error(), s.scope.stored()) || strings.Contains(err.Error(), other.scope.stored()) {
+				t.Errorf("the revert answered %v, want the box not taken for %s alone", err, s.scope.stored())
+			}
+			fresh := storesBox(t)
+			launchMemory(t, s.runner, fresh, mem, sandbox.MemorySetup{Made: true})
+			if !s.holds(s.dir(t, fresh), s.memory()) {
+				t.Errorf("a new box holds %v, want the seat's files and nothing the run left", treeOf(t, s.dir(t, fresh)))
+			}
+		})
+	}
+}
+
+// A RECORD WITHOUT A DIRECTORY'S LISTING SAYS NOTHING OF IT, NEVER THAT ITS SETUP LEFT IT
+// EMPTY: a record of a build that kept one listing for all, or one that holds none for a
+// single directory, has a launch empty and restore nothing there and a take change
+// nothing there, and the box is not taken.
+//
+// Mutation, red: read a missing listing as an empty one.
+func TestARecordWithoutADirectorysListingDoesNoHarm(t *testing.T) {
+	t.Parallel()
+	for name, pair := range sharedPairs(t) {
+		for shape, rewrite := range map[string]func(rec map[string]any, scope string){
+			"another build's": func(rec map[string]any, _ string) {
+				delete(rec, "setup_scopes")
+				rec["setup"] = map[string]any{}
+			},
+			"one missing": func(rec map[string]any, scope string) {
+				delete(rec["setup_scopes"].(map[string]any), scope)
+			},
+		} {
+			t.Run(name+"/"+shape, func(t *testing.T) {
+				t.Parallel()
+				s, other := pair[0], pair[1]
+				box := storesBox(t)
+				paths := PathsFor(box)
+				dir := filepath.Join(s.row.Root(paths), s.scope.Dir)
+				mem := memoryOfFiles(slices.Concat(s.memory().Files, other.memory().Files)...)
+				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+				put(t, dir, s.under(s.files[1]), "the run's\n")
+				var rec map[string]any
+				if err := json.Unmarshal([]byte(readBoxFile("/", paths.memoryLaunchRecord())), &rec); err != nil {
+					t.Fatal(err)
+				}
+				rewrite(rec, s.scope.stored())
+				raw, err := json.Marshal(rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				put(t, "/", paths.memoryLaunchRecord(), string(raw))
+				before, last := treeOf(t, dir), memoryLaunchDigest(raw)
+				s.takes(t, box, "by that record", executorkeep.LeftSetupUnknown)
+				if _, err := s.runner.RevertSetup(t.Context(), box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
+					t.Errorf("the revert answered %v, want the box not taken", err)
+				}
+				launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: last})
+				if after := treeOf(t, dir); !maps.Equal(after, before) {
+					t.Errorf("the launch left\n%v\nwant all as it stood\n%v", after, before)
+				}
+				s.takes(t, box, "after the next launch", executorkeep.LeftSetupUnknown)
+			})
+		}
 	}
 }
