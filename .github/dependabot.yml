@@ -196,13 +196,6 @@ updates:
       interval: weekly
     commit-message:
       prefix: "build(deps)"
-    ignore:
-      # Vitest 5.1.2 reads a jsdom Blob's bytes through a file jsdom 31.3.0
-      # removed, so its URL.createObjectURL throws (vitest-dev/vitest#12288,
-      # repaired on Vitest's main). DELETE THIS with the bump to the first
-      # Vitest release that carries the repair.
-      - dependency-name: jsdom
-        versions: [">=31.3.0"]
     groups:
       # The identifier names the branch and the pull request title, so it is
       # short on purpose: it has to leave the generated subject under the
