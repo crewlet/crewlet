@@ -16,14 +16,14 @@ jobs:
         what:
           - 'cases'
           - 'suite ./internal/statelog/... ./internal/usage ./internal/worklet ./internal/doclet'
-          - 'suite ./internal/iamdomain ./internal/gitlet ./internal/artifactdata ./internal/artifactupload ./internal/artifactsdomain ./internal/assistantdomain ./internal/atlasdomain ./internal/accessdomain ./internal/advisordomain ./internal/executordomain ./internal/artifactspike'
+          - 'suite ./internal/coord/... ./internal/iamdomain ./internal/gitlet ./internal/artifactdata ./internal/artifactupload ./internal/artifactsdomain ./internal/assistantdomain ./internal/atlasdomain ./internal/accessdomain ./internal/advisordomain ./internal/executordomain ./internal/artifactspike'
           - 'suite ./internal/engine -run Reanchor|Evict|Gate|Statelog|StateLog|Adopt|Generation|Truncat|Regist'
           - 'seeds 511087 603060 530088 512005 601017 607121 607369 609585 603802 600705 602393 604605 605753 601061'
           - 'seeds 1000010 1000018 1000021 1000025 1000056 1000062 1000063 600192 600288 600417 600492 600612 600705 600738 600900 601017 601061 601698 602393 602394 602400 602736 603060 603126 603802 603805 603912 604080 604605 604717 605753 606213 606521 607121 607369 608238 608336 608481 608586 608761 609585 609696 609701 '
           - 'seeds 0-500'
           - 'seeds 600000-600400'
           - 'seeds 1000000-1000300'
-          - 'hist 600122 1000010'
+          - 'hist 600122 1000010 1000018 601017'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e3de0e1f51e893cc35f0e6fefd99104b47e4b0fe
+          ref: c558bb24297c96fd5cd518520351cb6b9a767f08
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -20,7 +20,7 @@ suite)
 	go vet "$@" 2>&1 | head -40
 	go test -vet=off -count=1 -timeout 25m "$@" > /tmp/m.log 2>&1; rc=$?
 	grep -E '^(ok|FAIL|---)|^\s+--- FAIL|panic:' /tmp/m.log | cut -c1-200 | head -60
-	grep -E '^\s+[a-z_]+_test\.go:[0-9]+:' /tmp/m.log | cut -c1-500 | head -40
+	grep -E '^\s+[a-z_]+\.go:[0-9]+:' /tmp/m.log | cut -c1-500 | head -40
 	exit $rc ;;
 seeds)
 	model; bad=0
