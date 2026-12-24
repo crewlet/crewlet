@@ -1187,10 +1187,10 @@ var suiteNames = []string{"parallel", "solo", "dashboard"}
 // maxShards bounds a suite's shards: at the shortest a shard is sized to
 // ([minShardSeconds]), the parallel half's 10,500 seconds of runners are 35, so
 // it stops nothing the measurement asks for and only holds a suite it does not
-// time, or one grown past it. THE RUNNERS SEEN SO FAR ALLOW IT: on 2026-12-24
-// GitHub ran 146 jobs of this repository at once, and none of 1,287 waited over
-// eleven seconds for its runner. How many the plan allows is not known, and
-// several pull requests at this many shards pass 146: lower this if jobs wait.
+// time, or one grown past it. IT IS NO LIMIT OF THE RUNNERS', which is not
+// known: on 2026-12-24 GitHub ran 146 jobs of this repository at once with
+// none of 1,287 waiting over eleven seconds, and later that day, several pull
+// requests together, 164 to 181 with waits of up to 254 seconds.
 const maxShards = 36
 
 // minShardSeconds is the shortest a shard is sized to run its tests: a shard
