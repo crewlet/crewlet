@@ -26,14 +26,10 @@ import (
 // linear in the store and cannot be stopped — a store whose recovery outran it
 // could otherwise never boot.
 //
-// The recovery is HELD by a named pipe in place of one stream's checksum file,
-// from the recovery's open of it until the boot's own report says the start ran
-// five listener budgets; then let go, and nats-server skips that stream. The
-// checksum, never the metadata beside it: the recovery opens that twice
-// (nats-server v2.15.4, jetstream.go's EnableJetStream), and a second open,
-// its writer gone, never returns. Held by the boot's clock, not the test's, so
-// a late-scheduled boot can neither hang on the pipe nor be held for less than
-// the budget.
+// A named pipe in place of a stream's checksum HOLDS the recovery (the metadata
+// is opened twice, and a second open, its writer gone, never returns) until the
+// boot's own report, never the test's clock, says the start ran five listener
+// budgets; then it is let go, and nats-server skips that stream.
 //
 // NOT PARALLEL: the report is a line on the process's logger.
 func TestARecoveryLongerThanTheListenerBudgetStillBoots(t *testing.T) {
