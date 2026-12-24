@@ -648,13 +648,18 @@ func (q *Queue) createStream(ctx context.Context, config jetstream.StreamConfig)
 }
 
 // provisioning is every duration this queue's provisioning calls wait on:
-// the production timing for its topology — see [jsprovision] — unless this
+// the production timing for its topology — see [jsprovision] — across the link
+// its connection crosses, where it crosses one ([jsapi.Across]), unless this
 // package's own tests set [Queue.timing].
 func (q *Queue) provisioning() jsprovision.Timing {
 	if q.timing != (jsprovision.Timing{}) {
 		return q.timing
 	}
-	return q.Clustered().Timing()
+	timing := q.Clustered().Timing()
+	if q.link.pace > 0 {
+		timing = jsapi.Across(timing)
+	}
+	return timing
 }
 
 // Clustered is whether this queue's broker has peers, which is the fact every

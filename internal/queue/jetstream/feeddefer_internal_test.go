@@ -181,17 +181,15 @@ func TestAListingMovesNoFrameAndLeavesNoConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read %s: %v", streamDeadLetter, err)
 	}
-	names := st.ListConsumers(t.Context())
-	var left []string
-	for info := range names.Info() {
-		left = append(left, info.Name)
-	}
-	if err := names.Err(); err != nil {
-		t.Fatalf("list the consumers on %s: %v", streamDeadLetter, err)
-	}
-	if len(left) != 0 {
-		t.Errorf("the listing left the consumers %v on %s", left, streamDeadLetter)
-	}
+	// ASKED UNTIL IT IS GONE, since no listing waits for the broker's word that
+	// it is ([Queue.discarding]).
+	waitUntil(t, "the listing's consumer to be removed", func() bool {
+		info, err := st.Info(t.Context())
+		if err != nil {
+			t.Fatalf("read %s: %v", streamDeadLetter, err)
+		}
+		return info.State.Consumers == 0
+	})
 }
 
 // THE FRAMING A KEEP IS HELD TO COVERS EVERY BYTE THIS BACKEND ADDS: a keep is

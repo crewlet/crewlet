@@ -634,7 +634,6 @@ func (l *DomainLog) Watch(ctx context.Context, filter string, h WatchHandler) (*
 	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w := &DomainWatch{
 		l: l, filter: filter, h: h, timing: l.watching(), logger: l.q.log,
-		prefix: "watch_" + nuid.Next() + "_",
 		cancel: cancel,
 		wake:   make(chan struct{}, 1), done: make(chan struct{}),
 	}
@@ -683,12 +682,11 @@ type watchTiming struct {
 	// count, and how soon a read of the log's end that failed is asked
 	// again: every heartbeat, in production.
 	recheck time.Duration
-	// attempt bounds one create of a replacement consumer: in production a
-	// metadata write's term ([jsprovision.AskTerm]). A loaded member takes
-	// seconds over a create's file-store work, and an ask abandoned sooner
-	// queues the next behind the same backlog, so none is ever taken (#2482);
-	// one lost with a member going down is asked again under the SAME name,
-	// answered with the consumer already made. It also bounds
+	// attempt bounds one try at a replacement consumer, every ask it makes
+	// ([jsprovision.MakeOwn]): in production a metadata write's term
+	// ([jsprovision.AskTerm]). A loaded member takes seconds over a create's
+	// file-store work, and a try ended sooner queues the next behind the same
+	// backlog, so none is ever taken (#2482). It also bounds
 	// [DomainWatch.placeGap]'s read of the log's end, hedged like every state
 	// read ([DomainLog.stateInfo]).
 	attempt time.Duration
@@ -750,11 +748,6 @@ type DomainWatch struct {
 	h      WatchHandler
 	timing watchTiming
 	logger *slog.Logger
-
-	// prefix begins each GENERATION's consumer name, its number after it, so
-	// a create asked again after a lost reply is answered with the consumer
-	// already made rather than a second beside it.
-	prefix string
 
 	// cancel ends the watch's own context, under which the supervisor asks
 	// every create and read; Stop calls it.
@@ -830,28 +823,23 @@ func (w *DomainWatch) config(name string) jetstream.ConsumerConfig {
 // begin creates generation gen's consumer at the log's end, under ctx, and
 // starts its standing pull.
 func (w *DomainWatch) begin(ctx context.Context, gen uint64) error {
-	name := w.prefix + strconv.FormatUint(gen, 10)
 	// READ BEFORE THE CONSUMER EXISTS, so a reconnect during the create is
 	// noticed at the next recheck. One before it needs no Gap of its own:
 	// what it lost lies at or below where this consumer begins, which the
 	// loss's Gap reaches, or this consumer delivers it.
 	reconnects := w.l.js.Conn().Stats().Reconnects
-	w.l.q.noteConsumerProposal()
-	var cons jetstream.Consumer
-	err := w.l.q.provisioning().Write(ctx, func(ctx context.Context) error {
-		var err error
-		cons, err = w.l.js.CreateConsumer(ctx, w.l.name, w.config(name))
-		return err
-	}, func(int) { w.l.q.noteConsumerProposal() })
+	cons, err := jsprovision.MakeOwn(ctx, w.l.q.provisioning(), func(ctx context.Context) (jetstream.Consumer, error) {
+		w.l.q.noteConsumerProposal()
+		return w.l.js.CreateConsumer(ctx, w.l.name, w.config("watch_"+nuid.Next()))
+	}, w.l.q.discarding(w.l.name))
 	if err != nil {
-		return fmt.Errorf("create the consumer %s: %w", name, err)
+		return fmt.Errorf("create a consumer: %w", err)
 	}
 	// WHERE IT BEGINS, from the create's own reply: a DeliverNew consumer
 	// reports the log's end at its creation as delivered and delivers every
 	// record after, so that end is how far the rows must reach, at no extra
-	// request. A create asked again returns the earlier attempt's consumer,
-	// whose own beginning is the one that holds.
-	began := cons.CachedInfo().Delivered.Stream
+	// request.
+	name, began := cons.CachedInfo().Name, cons.CachedInfo().Delivered.Stream
 	w.mu.Lock()
 	if w.stopped {
 		// The consumer stays behind, and the broker reaps it within
