@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -305,7 +307,7 @@ func TestABoxClearedPastItsBoundWaits(t *testing.T) {
 				rig.coordinator.leftUnfit(kept.Box)
 				rig.coordinator.returnTaken(t.Context(), m, r, kept.Box, true)
 				r, _ = store.record(kept.Box)
-				if r.Gone != tc.gone || r.TakenBy == "" != (tc.gone == "") {
+				if r.Gone != tc.gone || r.TakenBy != "" {
 					t.Errorf("the box is recorded as %+v, want gone %q", r, tc.gone)
 				}
 				if tc.gone != "" && rig.coordinator.unfitBox(kept.Box) {
@@ -316,49 +318,111 @@ func TestABoxClearedPastItsBoundWaits(t *testing.T) {
 	}
 }
 
-// A BOX WHOSE KILL IS REFUSED IS NOT SAID TO BE GONE: its record stays and each pass of the
-// watch deletes it again, without clearing it again. No turn waits for it or takes it, its
-// own turn's relaunch included: it starts in a new box, told why.
+// A BOX TO BE DELETED IS OFFERED TO NOBODY AGAIN, WHATEVER ITS KILL COMES TO: its record says
+// so before the kill, so neither the watch nor its own turn's relaunch goes on in it, and the
+// node's sweep deletes it once it may, by an engine started since too.
 //
-// Mutations: write it gone whatever the delete answered; clear it again at each pass; let
-// its turn's relaunch take it.
-func TestABoxWhoseKillIsRefusedIsTriedAgain(t *testing.T) {
+// Mutations: close the record after the kill; leave the taker on it, whose next turn is not
+// told why it went.
+func TestABoxWhoseKillIsRefusedIsTheSweeps(t *testing.T) {
 	t.Parallel()
-	inBubble(t, func(t *testing.T) {
-		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
-		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
-		var clears atomic.Int32
-		provider.onKeep = func() error {
-			clears.Add(1)
-			return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box)
-		}
-		provider.KillErr = errors.New("the runtime refuses")
-		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
-		for range 2 {
-			rig.coordinator.WatchKept(t.Context())
-			synctest.Wait()
-			if r, _ := store.record(kept.Box); r.Gone != "" || r.TakenBy != "t3" || r.Handed == "" {
-				t.Fatalf("the box that is still there is recorded as %+v, want it as it was", r)
-			}
-		}
-		if n := clears.Load(); n != 1 {
-			t.Errorf("the box was cleared %d times, want once", n)
-		}
-		startsAnew(t, rig, m, nextTurn(t, rig, logbook, "t3", base), kept, meter, executorkeep.BoxFailed)
-		rig.suspend("t3") // its launch over, its job in the new box
-		provider.KillErr = nil
-		rig.coordinator.WatchKept(t.Context())
-		synctest.Wait()
-		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxFailed || !slices.Contains(provider.KilledIDs(), kept.Box) {
-			t.Errorf("once it can be deleted the box is recorded as %+v, killed %v", r, provider.KilledIDs())
-		}
-	})
+	for name, clears := range map[string]func(box string) error{
+		"its login stays in it": func(box string) error { return fmt.Errorf("%w: box %s", errMarkedBox, box) },
+		"its clear outran its bound": func(string) error {
+			time.Sleep(returnBound + time.Second) //fixedwait:simulated the bubble's clock, a scan past its bound
+			return errors.New("a file would not open")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
+				kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+				provider.hosts(kept.Box, "t2")
+				var cleared atomic.Int32
+				provider.onKeep = func() error { cleared.Add(1); return clears(kept.Box) }
+				refuses := errors.New("the runtime refuses")
+				provider.KillFunc = func(context.Context, string) error { return refuses }
+				takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+				r, _ := store.record(kept.Box)
+				rig.coordinator.returnTaken(t.Context(), m, r, kept.Box, true)
+				rig.coordinator.WatchKept(t.Context())
+				synctest.Wait()
+				if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxFailed || r.TakenBy != "" || cleared.Load() != 1 {
+					t.Fatalf("the box is recorded as %+v, cleared %d times; want it to go, cleared once", r, cleared.Load())
+				}
+				startsAnew(t, rig, m, nextTurn(t, rig, logbook, "t3", base), kept, meter, executorkeep.BoxFailed)
+				rig.suspend("t3")    // its launch over, its job in the new box
+				after := rig.peer(t) // AN ENGINE STARTED SINCE
+				after.SetManager(m)
+				waiter, err := NewWaiter(WaiterOptions{Fleet: fleetOf(nil), Queue: rig.queue, Pending: rig.pending,
+					Manager: func() *Manager { return m }, Kept: after,
+					Readings: nodeReadings(t, func() *Manager { return m })})
+				if err != nil {
+					t.Fatalf("NewWaiter: %v", err)
+				}
+				waiter.sweep(t.Context(), m, nil, "")
+				if slices.Contains(provider.KilledIDs(), kept.Box) {
+					t.Fatal("the box went though its kill was refused")
+				}
+				provider.KillFunc = nil
+				waiter.sweep(t.Context(), m, nil, "")
+				if !slices.Contains(provider.KilledIDs(), kept.Box) {
+					t.Error("the sweep left a box that is to go")
+				}
+			})
+		})
+	}
 }
 
-// A BOX THAT LEFT FILES IS OVER, its record closed at once: no later pass of the watch
-// could do better, and nothing continues in it.
+// NO BOX IS DELETED BEFORE ITS RECORD SAYS SO: a record that cannot be written leaves the box
+// whole for a later pass. A full disk takes no tombstone, and deleting is what makes room on
+// it, so there the record goes instead.
 //
-// Mutation: keep its record as a refused kill's.
+// Mutations: kill it whatever the write came to; keep a box on a full disk.
+func TestNoBoxIsDeletedBeforeItsRecordSaysSo(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reason  executorkeep.BoxLoss
+		write   error
+		deleted bool
+		stands  bool
+	}{
+		"a tombstone":          {reason: executorkeep.BoxAged, deleted: true, stands: true},
+		"forgotten":            {deleted: true},
+		"the write fails":      {reason: executorkeep.BoxAged, write: errRefusedCall, stands: true},
+		"a disk without space": {reason: executorkeep.BoxAged, write: fmt.Errorf("staging: %w", syscall.ENOSPC), deleted: true},
+		"a quota spent":        {reason: executorkeep.BoxAged, write: fmt.Errorf("staging: %w", syscall.EDQUOT), deleted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+				store.failKeep = func() (bool, error) { return false, tc.write }
+				killed := false
+				provider.KillFunc = func(context.Context, string) error {
+					killed = true
+					if r, found := store.record(kept.Box); found && r.Gone == "" {
+						t.Errorf("the box is deleted while its record offers it: %+v", r)
+					}
+					return nil
+				}
+				gone := rig.coordinator.dropKept(t.Context(), m, kept, tc.reason)
+				r, found := store.record(kept.Box)
+				if gone != tc.deleted || killed != tc.deleted || found != tc.stands || !tc.deleted && !reflect.DeepEqual(r, kept) {
+					t.Errorf("deleted %v (its kill made: %v), recorded %v as %+v; want deleted %v, recorded %v", gone, killed,
+						found, r, tc.deleted, tc.stands)
+				}
+			})
+		})
+	}
+}
+
+// A BOX THAT LEFT FILES IS OVER, the room it held free: no later kill could do better, and
+// nothing continues in it.
+//
+// Mutation: count one that left files as a refused kill.
 func TestABoxGivenBackThatLeavesFilesIsGone(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -367,10 +431,11 @@ func TestABoxGivenBackThatLeavesFilesIsGone(t *testing.T) {
 		provider.onKeep = func() error { return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box) }
 		provider.KillErr = fmt.Errorf("%w: another user's", ErrBoxFilesLeft)
 		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+		rig.coordinator.leftUnfit(kept.Box)
 		rig.coordinator.WatchKept(t.Context())
 		synctest.Wait()
-		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxFailed || rig.coordinator.undeletedFor(kept.Box) != "" {
-			t.Errorf("the box is recorded as %+v, want it gone", r)
+		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxFailed || rig.coordinator.unfitBox(kept.Box) {
+			t.Errorf("the box is recorded as %+v, the node still counting it: %v; want it gone", r, rig.coordinator.unfitBox(kept.Box))
 		}
 	})
 }

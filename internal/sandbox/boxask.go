@@ -247,8 +247,7 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 	}
 	r, found, err := recordOf(ctx, store, req.BaseTurn)
 	overdue := BoxArchiveBusy
-	stays := c.undeletedFor(r.Box)
-	if err == nil && found && r.Handle == req.Handle && r.unsettled() && stays == "" {
+	if err == nil && found && r.Handle == req.Handle && r.unsettled() {
 		if why := c.askLicensed(ctx, ask, r); why != "" {
 			return refused(why)
 		}
@@ -265,7 +264,6 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 			return reply
 		}
 		r, found, err = recordOf(ctx, store, req.BaseTurn)
-		stays = c.undeletedFor(r.Box)
 	}
 	switch {
 	case err != nil:
@@ -274,8 +272,6 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 		return c.namedOr(ctx, reply, req, "no box is kept here for the turn")
 	case r.Handle != req.Handle:
 		return refused("the turn's box is kept for another seat")
-	case stays != "":
-		return unsealed(stays, "the box is to go, and could not be deleted yet")
 	case r.TakenBy != "":
 		// THE ASKING TURN'S OWN TAKE TOO: the box is no longer as it was kept.
 		return unsealed(executorkeep.BoxTaken, "a turn on this node took the box")

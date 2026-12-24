@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/configplane"
@@ -423,10 +424,6 @@ type keptState struct {
 	// returning is the box each turn left that is being given back now, by that turn
 	// ([Coordinator.returnLater]).
 	returning map[string]string
-	// undeleted is why each box a give-back let go is to go, where its delete was refused:
-	// each pass of the watch tries only that again, and no turn waits for the box or takes
-	// it. In memory, so a restarted engine clears such a box once more first.
-	undeleted map[string]executorkeep.BoxLoss
 	// kick asks the watch for a pass now; one waiting pass covers every kick.
 	kick chan struct{}
 	// parked is the bytes of each box a run's row holds at rest on this node,
@@ -944,12 +941,27 @@ func (c *Coordinator) parkRoom(ctx context.Context, run PendingRun) {
 
 // dropKept deletes a kept box's box and, where its session lives on, keeps its
 // record as a tombstone saying why ([KeptBox.Gone]); reason "" forgets it.
-// False where the box could not be deleted, which the next pass tries again.
 // Through m, the manager whose records r was read from: another's root may hold
 // no such box, and would say it deleted one.
+//
+// THE RECORD FIRST, on this host: from then on no launch takes the box, none is
+// given it back and [Coordinator.KeepsBox] keeps it from no sweep, so one half
+// deleted is offered to nobody, a restart between the two included. False where
+// the box may still be there: its record not written, which leaves the box as it
+// was for the next pass, or its kill refused, which the host's sweep tries again
+// ([Waiter.sweep]). A cell's own record goes with its home, so after the box.
 func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reason executorkeep.BoxLoss) bool {
 	killCtx, cancel := detached(ctx)
 	defer cancel()
+	keeper, store := keeperAndRecordsIn(m, r.Placement)
+	_, own := keeper.(SelfRecording)
+	if !own {
+		if err := closeKept(killCtx, store, r, reason); err != nil {
+			log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", r.runs(), "turn_id", r.Turn,
+				"error", err.Error(), "detail", "the box is not deleted before its record says so; a later pass tries again")
+			return false
+		}
+	}
 	if provider, err := m.Provider(r.Placement); err == nil {
 		if ender, ok := provider.(takenEnder); ok {
 			r.noted, err = ender.endTaken(killCtx, r.runs(), r.Turn, cmp.Or(reason, executorkeep.BoxTaken))
@@ -962,21 +974,31 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 			return false
 		}
 	}
-	_, store := keeperAndRecordsIn(m, r.Placement)
-	var err error
-	if reason == "" {
-		err = store.Forget(killCtx, r)
-	} else {
-		r.Gone, r.Bytes, r.Handed = reason, 0, ""
-		err = store.Keep(killCtx, r)
-	}
-	if err != nil {
-		log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", r.runs(), "turn_id", r.Turn,
-			"error", err.Error())
+	if own {
+		if err := closeKept(killCtx, store, r, reason); err != nil {
+			log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", r.runs(), "turn_id", r.Turn,
+				"error", err.Error())
+		}
 	}
 	log.InfoContext(ctx, "sandbox_kept_reclaimed", "sandbox_id", r.runs(), "turn_id", r.Turn,
 		"reason", string(reason), "kept_at", r.KeptAt)
 	return true
+}
+
+// closeKept closes r's record in store: a tombstone saying reason, none for "".
+// A FULL DISK takes no tombstone and still lets a file go, and deleting kept
+// boxes is what makes room on it: there the record goes, and the next turn is
+// told its box was not kept.
+func closeKept(ctx context.Context, store KeptBoxes, r KeptBox, reason executorkeep.BoxLoss) error {
+	if reason == "" {
+		return store.Forget(ctx, r)
+	}
+	r.Gone, r.Bytes, r.Handed = reason, 0, ""
+	err := store.Keep(ctx, r)
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		return store.Forget(ctx, r)
+	}
+	return err
 }
 
 // forgetKept forgets, in m's records, a box reclaimed by any other path, so no
@@ -1134,7 +1156,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	r, recorded := recordFor(records, base)
-	waits := recorded && r.WaitsFor(req.Turn.TurnID) && c.undeletedFor(r.Box) == ""
+	waits := recorded && r.WaitsFor(req.Turn.TurnID)
 	// NO LEAD FOR A BOX WAITING HERE: its caller read none (kept after that
 	// read, or the read failed), so it takes none. One taken or gone is still
 	// told, from the leads written for a box kept anywhere.
@@ -1201,7 +1223,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case r.Gone != "":
 		return keptTake{reason: r.Gone}
 	case !waits:
-		return keptTake{reason: cmp.Or(c.undeletedFor(r.Box), executorkeep.BoxTaken)}
+		return keptTake{reason: executorkeep.BoxTaken}
 	case r.newer():
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"detail", "a later build wrote the kept box's record, so the launch starts in a new box")
