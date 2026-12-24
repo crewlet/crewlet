@@ -36,7 +36,7 @@ func TestTheServerThatAsksIsNoPeer(t *testing.T) {
 		t.Errorf("the asking server has JetStream: %t, a store %q, a leaf port %d, a client listener on %s and routes on %s:%d, advertised as %q",
 			opts.JetStream, opts.StoreDir, opts.LeafNode.Port, opts.Host, opts.Cluster.Host, opts.Cluster.Port, opts.Cluster.Advertise)
 	}
-	system, leave, err := joinToAsk(t.Context(), cfg)
+	system, leave, err := JoinToAsk(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
