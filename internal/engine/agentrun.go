@@ -1058,7 +1058,7 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
 	s.Hold = nil
 	if job.AsksHold {
-		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, sessionFence(s.Surface))
+		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, job.ShellLimit, sessionFence(s.Surface))
 	}
 	s.Memory = nil
 	if job.SavedMemoryDir != "" {

@@ -434,7 +434,7 @@ func TestASubAgentIsHandedNoText(t *testing.T) {
 		t.Helper()
 		var out, errs bytes.Buffer
 		if code := runClaudeMemory(t.Context(), flags{config: file, event: "PostToolBatch"}, strings.NewReader(stdin), &out,
-			&errs, nil); code != exitDone || errs.Len() != 0 {
+			&errs, nil); code != exitDone || (errs.Len() != 0) != (out.Len() != 0) {
 			t.Fatalf("the hook exited %d: %s", code, errs.String())
 		}
 		return out.String()
@@ -648,7 +648,7 @@ func TestTheMemoryHookAnswersItsHarness(t *testing.T) {
 			Context string `json:"additionalContext"`
 		} `json:"hookSpecificOutput"`
 	}
-	if err := json.Unmarshal([]byte(out), &answer); err != nil || code != exitDone || errs != "" ||
+	if err := json.Unmarshal([]byte(out), &answer); err != nil || code != exitDone || !claudeOwnHook(out, errs) ||
 		answer.Out.Event != claudeFinishEvent || !strings.Contains(answer.Out.Context, "theirs") {
 		t.Errorf("the hook = %d, %q, %q (%v)", code, out, errs, err)
 	}

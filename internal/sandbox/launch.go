@@ -654,6 +654,10 @@ type OpenedJob struct {
 	// agent leaves running ([HoldAsker]): the runner's, as CallIDMeta is.
 	AsksHold bool
 
+	// ShellLimit is what the job's agent is told of its harness's bound on a
+	// background shell ([ShellLimiter]): the runner's, as CallIDMeta is.
+	ShellLimit string
+
 	// SavedMemoryDir is where the job's harness keeps the notes its box sends while
 	// it works ([MemorySaver]), empty for a job whose box sends none: the runner's.
 	SavedMemoryDir string
@@ -690,8 +694,10 @@ const (
 type JobTerms struct {
 	CallIDMeta  string
 	CallCeiling time.Duration
-	// AsksHold is [HoldAsker]'s, and SavedMemoryDir [MemorySaver]'s.
+	// AsksHold is [HoldAsker]'s, ShellLimit [ShellLimiter]'s, and SavedMemoryDir
+	// [MemorySaver]'s.
 	AsksHold       bool
+	ShellLimit     string
 	SavedMemoryDir string
 }
 
@@ -706,7 +712,7 @@ type JobTerms struct {
 func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
 		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold,
-		SavedMemoryDir: terms.SavedMemoryDir}
+		ShellLimit: terms.ShellLimit, SavedMemoryDir: terms.SavedMemoryDir}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}
@@ -1517,7 +1523,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	loginFiles, logins := loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules)
 	handle, err := runner.Start(startCtx, box, RunRequest{
 		Begin:        func(ctx context.Context) error { return opening.begins(ctx, &opened, ref, admission) },
-		System:       buildSystem(req, Workspace(box.Home()), browserOut),
+		System:       buildSystem(req, Workspace(box.Home()), browserOut, shellLimitOf(runner)),
 		Brief:        memory.noted(continued.brief),
 		FreshBrief:   memory.noted(continued.fresh),
 		RefusedBrief: memory.noted(continued.refused),
@@ -2083,13 +2089,12 @@ func summarise(brief string) string {
 // prompt), what the environment provides (the setup steps' own briefs, so the
 // agent does not rediscover that git auth is wired, and a browser seat's
 // browser, browserOut's), how to ask a person, and what becomes of the work its
-// agent leaves running ([workLeftRunning]). Not the brief: these hold for every
-// round. The runner adds the report it must write (only it knows the box's
-// path). THE RUN'S OWN TEXT FIRST: it is who the model is. The environment
-// lists the operator's steps alone: a Gitlet repository is not the box's at
-// launch, and `code_checkout` tells the run where each checkout is and how it
-// pushes.
-func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome) string {
+// agent leaves running, shellLimit its harness's bound on it ([workLeftRunning]).
+// Not the brief: these hold for every round. The runner adds the report it must
+// write (only it knows the box's path). THE RUN'S OWN TEXT FIRST: it is who the
+// model is. The environment lists the operator's steps alone: a Gitlet repository
+// is not the box's at launch, and `code_checkout` tells the run where each is.
+func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome, shellLimit string) string {
 	own := strings.TrimSpace(req.System)
 	if own != "" {
 		own = agentRunNote + "\n\n" + own
@@ -2100,7 +2105,7 @@ func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome
 		strings.TrimSpace(EnvironmentBrief(workspace, req.given.Setup, req.given.MCPServers,
 			browserOut.Brief(listed, req.Ask.Leads))),
 		strings.TrimSpace(req.Ask.text(listed)),
-		workLeftRunning(listed),
+		workLeftRunning(listed, shellLimit),
 	}
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n\n")
 }

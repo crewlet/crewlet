@@ -246,6 +246,9 @@ func runClaudeMemory(ctx context.Context, f flags, stdin io.Reader, stdout, stde
 		fmt.Fprintf(stderr, "notehelper: saving the run's notes: %v\n", err)
 	}
 	if told != "" {
+		// SAID ON THE RUN'S STREAM TOO, where it names the answer as the run's own
+		// ([claudeOwnHook]).
+		fmt.Fprintln(stderr, "notehelper: the agent was told of its notes")
 		out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 			"hookEventName": f.event, "additionalContext": told}})
 		_, _ = stdout.Write(append(out, '\n'))
