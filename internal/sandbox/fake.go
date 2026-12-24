@@ -1234,6 +1234,9 @@ type FakeRunner struct {
 	// HoldAsks is what [FakeRunner.AsksHold] answers.
 	HoldAsks bool
 
+	// Limit is what [FakeRunner.ShellLimit] answers.
+	Limit string
+
 	// Tries is what [FakeRunner.HoldTries] answers.
 	Tries func() (HoldTries, error)
 
@@ -1574,6 +1577,9 @@ func (r *FakeRunner) CallIDMeta() string { return r.CallIDKey }
 
 // AsksHold answers [FakeRunner.HoldAsks] ([HoldAsker]).
 func (r *FakeRunner) AsksHold() bool { return r.HoldAsks }
+
+// ShellLimit answers [FakeRunner.Limit] ([ShellLimiter]).
+func (r *FakeRunner) ShellLimit() string { return r.Limit }
 
 // HoldTries answers [FakeRunner.Tries], and a box that never tried where it is
 // unset ([HoldAsker]).

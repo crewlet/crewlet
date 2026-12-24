@@ -44,7 +44,10 @@ opid= over=; [ ! -e %s ] || [ -n "$endasked" ] || { over=1 code=0; }
 // overInterrupt is [overWatch]'s stop for a harness that stops its shells and
 // exits on SIGINT, killed where it has not within ten seconds: Claude Code
 // 2.1.310 took 0.7 s and Copilot 1.0.129 0.07 s.
-const overInterrupt = `kill -INT "$harness"; for oi in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$harness" 2> /dev/null || exit; sleep 1; done; kill -KILL "$harness" 2> /dev/null`
+const overInterrupt = `kill -INT "$harness"; ` + overLeaves
+
+// overLeaves waits ten seconds for a harness told to end, then kills it.
+const overLeaves = `for oi in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$harness" 2> /dev/null || exit; sleep 1; done; kill -KILL "$harness" 2> /dev/null`
 
 // claudeOverEvent is the type of the line the script ends a run's stream with
 // where it ended the harness ([claudeOver]): the run's result, which the lines
@@ -72,10 +75,14 @@ func claudeOver(paths Paths) string {
 		shellword.Quote(ClaudeCode{}.Output(paths).Stdout), claudeResultLine)
 }
 
-// claudeOverLine prints the [claudeOverEvent] line.
+// claudeOverLine prints the [claudeOverEvent] line, and for a run whose last turn
+// a hook ended for good, whose result has no text, that line with the turn's last
+// words as `said` ([claudeSaid]).
 func claudeOverLine(paths Paths) string {
-	return fmt.Sprintf(`if [ -n "$over" ]; then printf '{"type":"%s","result":'; grep %s %s | sed -n '$p' | tr -d '\n'; printf '}\n'; fi
-`, claudeOverEvent, claudeResultLine, shellword.Quote(ClaudeCode{}.Output(paths).Stdout))
+	return fmt.Sprintf(`said=; if %s; then said=1; fi
+if [ -n "$over$said" ]; then printf '{"type":"%s","result":'; grep %s %s | sed -n '$p' | tr -d '\n'; [ -z "$said" ] || { printf ',"said":'; cat %s; }; printf '}\n'; fi
+`, claudeSaid(paths), claudeOverEvent, claudeResultLine, shellword.Quote(ClaudeCode{}.Output(paths).Stdout),
+		shellword.Quote(paths.ClaudeSaid()))
 }
 
 // copilotOverEvent is the type of the line the script adds where it ended the
