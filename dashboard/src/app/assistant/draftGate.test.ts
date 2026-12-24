@@ -47,12 +47,7 @@
 
 import { posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import {
-  SymbolFlags,
-  TypeFlags,
-  type Symbol as TsSymbol,
-  type Type,
-} from "typescript/unstable/sync";
+import { SymbolFlags, TypeFlags, type Symbol as TsSymbol, type Type } from "typescript/sync";
 import {
   isArrowFunction,
   isAsExpression,
@@ -83,7 +78,7 @@ import {
   type JsxTagNameExpression,
   type Node as TsNode,
   type SourceFile,
-} from "typescript/unstable/ast";
+} from "typescript/ast";
 import { nodesOf, placeOf, typedFixture, typedTree, type Typed } from "~/test/checker.ts";
 import { modules, parse, stringValue, walk, type Module, type Node } from "~/test/source.ts";
 
