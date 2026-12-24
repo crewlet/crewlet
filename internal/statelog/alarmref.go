@@ -10,10 +10,10 @@ import (
 
 // AlarmReference renders the part of docs/reference/alarms.md that changes when
 // an alarm does: the table, then which alarms are about a log, a model, an MCP
-// server or a node without `data`, which halt work, and which explain errors. The
-// page commits the rest as prose around a marker (internal/reference), so adding an
-// alarm touches no file two changes share;
-// TestTheCommittedAlarmProseStatesTheConstants holds its cadences.
+// server or a node without `data`, which halt work, which say all there is to
+// know, and which explain errors. The page commits the rest as prose around a
+// marker (internal/reference), so adding an alarm touches no file two changes
+// share; TestTheCommittedAlarmProseStatesTheConstants holds its cadences.
 //
 // THE TABLE COMES FIRST, under the page's own "Every alarm" heading, which is
 // where the links into the page land.
@@ -42,6 +42,7 @@ func AlarmReference() string {
 	}
 	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
 	fmt.Fprintf(&b, haltsNote, saidKinds(kindsWhere(func(r rule) bool { return r.halts })))
+	fmt.Fprintf(&b, knownNote, saidKinds(kindsWhere(func(r rule) bool { return r.known })))
 	fmt.Fprintf(&b, explainsNote, saidKinds(EnvironmentKinds()))
 	for _, r := range table {
 		if len(r.explains) > 0 {
@@ -513,6 +514,17 @@ const haltsNote = `
 
 Work stands still under each until a person ends what holds it, so none waits to
 be told.
+`
+
+// knownNote says which alarms leave nothing to find out, from the table's own rows.
+const knownNote = `
+### Alarms whose own words say it all
+
+%s.
+
+Each names the one step that ends it, which only a person takes, or needs none. So
+it is told as it is, and the Advisor lists no finding of it. Any other alarm that
+stays has a cause somebody has to look for, and is found.
 `
 
 // explainsNote says which errors an alarm accounts for, from the table's own rows;

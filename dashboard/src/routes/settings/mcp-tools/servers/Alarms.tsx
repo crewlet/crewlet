@@ -27,6 +27,7 @@ import { retryServer } from "../api.ts";
 import type { McpData } from "../data.ts";
 import { DriftActions, ServerMark, type OnFlow } from "../parts.tsx";
 import { failureWords, FIX } from "../words.ts";
+import { AlarmFinding, useAlarmFindings, type AlarmFindingOf } from "~/lib/alarmFindings.tsx";
 import { ALARM } from "~/lib/mcpAlarmWords.ts";
 import { AgoTime } from "~/components/AgoTime.tsx";
 
@@ -155,6 +156,7 @@ function itemFor(
   onServerPage: boolean,
   integration: string,
   onFlow: OnFlow,
+  findingOf: AlarmFindingOf,
 ): AttentionItem {
   const server = data.server(entry.key);
   const row = data.adminRow(entry.key);
@@ -223,6 +225,7 @@ function itemFor(
         "Sign in again before then. A new sign-in replaces the old one, and the agents keep the server throughout.";
       break;
   }
+  const finding = findingOf(alarm.kind, entry.key);
   return {
     key: `${alarm.kind}:${entry.key}:${entry.seat}`,
     tone: words.tone,
@@ -234,7 +237,13 @@ function itemFor(
       node: cell?.node ?? "",
       count: row?.refused_count ?? refused.length,
     }),
-    meta,
+    meta: finding ? (
+      <>
+        {meta} · <AlarmFinding finding={finding} />
+      </>
+    ) : (
+      meta
+    ),
     action: (
       <Fix
         entry={entry}
@@ -272,12 +281,13 @@ export function Alarms({
   /** The integration the server reads its agents' credentials from, where the page knows it. */
   integration?: string;
 }) {
+  const findingOf = useAlarmFindings(data.admin);
   // ON A SERVER'S PAGE a waiting call is answered in its own row over this
   // list (the Overview's held calls), so its alarm would say it twice.
   const items = data.alarms.flatMap((alarm) =>
     alarm.entries
       .filter((entry) => !server || (entry.key === server && alarm.kind !== "mcp_approval_waiting"))
-      .map((entry) => itemFor(alarm, entry, data, Boolean(server), integration, onFlow)),
+      .map((entry) => itemFor(alarm, entry, data, Boolean(server), integration, onFlow, findingOf)),
   );
   return <AttentionList items={items} collapseAfter={3} />;
 }

@@ -37,6 +37,7 @@ const FINDING: AdvisorKeptFinding = {
     unit: "eng",
     schedule: "",
   },
+  alarm: null,
   title: "Work waits for Backend Engineer every day",
   why: "Ready work waited 5 item-hours a day while the seat was busy 85% of the time.",
   item: "",

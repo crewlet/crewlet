@@ -314,6 +314,9 @@ type NodeRuntime interface {
 	// AlarmMarks is that evaluation as this node's heartbeat gives it to its
 	// peers, false before one has run.
 	AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
+	// AlarmEntries is that evaluation by model entry and MCP server, false
+	// before one has run.
+	AlarmEntries() ([]statelog.EntryRun, bool)
 
 	// MCPChecker tests an MCP server where it runs and checks an address
 	// before one is added (`POST /mcp-servers/{name}/check`,

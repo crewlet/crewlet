@@ -45,6 +45,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
       unit: "",
       schedule: "",
     },
+    alarm: null,
     title: `Finding ${serial}`,
     why: "Because the records say so.",
     item: "",

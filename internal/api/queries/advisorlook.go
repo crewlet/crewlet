@@ -26,6 +26,9 @@ var lookReads = slices.Concat([]modelpass.Question{
 	{Name: "changes", Params: "{since, until: RFC 3339}", About: "what changed in the window, newest first: the company's configuration, a server's own file, its release or a harness's, and each start of a server", Words: "what changed"},
 	{Name: "fleet", Params: "{}", About: "every server as it says it is: its release, its parts, what it does, and each alarm it has with its reading", Words: "the servers"},
 	{Name: "fleet_broker", Params: "{}", About: "what each server says of the message broker it is part of, and where they disagree", Words: "the message broker"},
+	{Name: "mcp_servers_status", Params: "{}", About: "every tool server the agents use: how many of its instances serve, are down or wait on each server of the fleet, since when, what each said last, how it is signed in, and each alarm it has", Words: "the tool servers"},
+	{Name: "llm_entries", Params: "{}", About: "every model the company runs on: how it signs in, what refused it last, the limit it sits out and until when, the agents waiting for it, and each alarm it has", Words: "the models"},
+	{Name: "llm_check", Params: "{key: a model's key}", About: "what the last check of one model found, step by step", Words: "a model's last check"},
 	{Name: "machine_histories", Params: "{}", About: "which servers have a history of their machine, a server that is gone included", Words: "the servers' machines"},
 	{Name: "machine_history", Params: "{node, window: " + words.Or(advisordomain.MachineWindows) + ", until: RFC 3339}", About: "what one server's machine did over the window: processor, memory, disk and network", Words: "a server's machine"},
 	{Name: "config_entities", Params: "{kind: " + words.Or(configapi.EntityKinds()) + ", id}", About: "one kind of the company's configuration: the ids it has, or the one named as it is set", Words: "the company's configuration"},
@@ -33,8 +36,8 @@ var lookReads = slices.Concat([]modelpass.Question{
 }, advisorReads)
 
 // firstLookReads are the reads the engine asks before a look's first round: the errors, what
-// changed in the day before the first of its findings opened until the last did, and the
-// servers where one of them is about those.
+// changed in the day before the first of its findings opened until the last did, and how the
+// servers, the tool servers and the models stand where one of them is about those.
 func firstLookReads(findings []advisor.Lookable) []modelpass.FirstRead {
 	opened := func(f advisor.Lookable) time.Time { return f.Since }
 	byOpening := slices.SortedFunc(slices.Values(findings), func(a, b advisor.Lookable) int {
@@ -46,12 +49,24 @@ func firstLookReads(findings []advisor.Lookable) []modelpass.FirstRead {
 	first := []modelpass.FirstRead{{Name: "engine_errors"}, {Name: "changes", Params: map[string]any{
 		"since": opened(byOpening[0]).Add(-changesSpan).UTC().Format(time.RFC3339),
 		"until": opened(byOpening[len(byOpening)-1]).UTC().Format(time.RFC3339)}}}
-	if slices.ContainsFunc(findings, func(f advisor.Lookable) bool {
-		return f.Class == advisor.ClassEngineAlarm || f.Class == advisor.ClassEngineError || f.Class == advisor.ClassNodeGone
-	}) {
-		first = append(first, modelpass.FirstRead{Name: "fleet"})
+	for _, r := range lookStates {
+		if slices.ContainsFunc(findings, r.of) {
+			first = append(first, modelpass.FirstRead{Name: r.read})
+		}
 	}
 	return first
+}
+
+// lookStates is the read that says how a finding's subject stands now, by what it is about.
+var lookStates = []struct {
+	of   func(advisor.Lookable) bool
+	read string
+}{
+	{func(f advisor.Lookable) bool {
+		return f.Subject.Kind == advisor.SubjectAlarm || f.Class == advisor.ClassEngineError || f.Class == advisor.ClassNodeGone
+	}, "fleet"},
+	{func(f advisor.Lookable) bool { return f.Subject.Kind == advisor.SubjectToolServer }, "mcp_servers_status"},
+	{func(f advisor.Lookable) bool { return f.Subject.Kind == advisor.SubjectModel }, "llm_entries"},
 }
 
 // advisorLookData is what one look reads: the company it is charged to, the allowlisted

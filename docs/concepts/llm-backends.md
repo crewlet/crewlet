@@ -3283,6 +3283,8 @@ name as text.
 `llm_sign_in_refused`, `llm_limit`, and `llm_limit_waiting` once a seat has waited 15 minutes) are
 the node's own evaluation, shown at the top of the page, on `/health` and in the alarm reference.
 Each offers the gesture that fixes it: a credential's opens its sign-in, a limit's is **Retry now**.
+A refused sign-in and a limit that keeps seats waiting also link
+[the Advisor's finding](../guides/advisor.md#what-it-lists) of each model, with its cause once found.
 A limit that holds seats also offers to move them, to a model that answers now (never one on the
 same plan, whose session or weekly limit holds it too) or to a new one, with the wizard's *Use it
 for* opened on those seats' categories.
