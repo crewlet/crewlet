@@ -329,8 +329,7 @@ func (e *Engine) newCollector(store *objstore.Store, refs collect.References) (*
 func (e *Engine) collectorTurn(ctx context.Context, claim func(context.Context) (bool, error),
 	duty *collectorDuty) {
 
-	if _, out := duty.declines.check(ctx, collectorDecline, e.copyOutOfService,
-		duty.decidesFrom); out {
+	if duty.declines.check(ctx, collectorDecline, e.copyOutOfService, duty.decidesFrom) {
 		// A NODE THAT GAVE THE DUTY BACK IS NO LONGER ITS HOLDER, and lets
 		// go of what only the holder reports (the bucket's gauges, its
 		// near-ceiling alarm, the missing count) as a "not held" claim does

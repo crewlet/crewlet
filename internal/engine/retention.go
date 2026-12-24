@@ -508,7 +508,7 @@ func (r *retention) tick(ctx context.Context) {
 	// THEN THE DUTY IS DECLINED, before it is claimed, while this node's
 	// copy of a log whose evictions the trim counts is out of service — and
 	// given back, if this node holds it ([dutyDecline]).
-	if _, out := r.declines.check(ctx, retentionDecline, r.copies, r.decidesFrom()); out {
+	if r.declines.check(ctx, retentionDecline, r.copies, r.decidesFrom()) {
 		r.declines.giveBack(ctx, retentionDecline, r.giveBack)
 		return
 	}
