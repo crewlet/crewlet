@@ -167,8 +167,9 @@ type Config struct {
 
 	// SeatAdmitted runs when a seat this node holds STARTS ADMITTING TURNS:
 	// once its acquisition is established (mailbox attached, [seat.Host.MayStart]
-	// yes), and again whenever a renew re-proves ownership after a stretch in
-	// which it could not (the edge [Node.OnAdmission] resumes the consumer on).
+	// yes), and again whenever a renew resumes a mailbox that had stopped: its
+	// ownership could not be proven, or a delivery was deferred
+	// ([Node.OnAdmission]).
 	// Nil does nothing. It tells what was refused for want of an admitting seat
 	// (the engine's: a recorded answer's resume) that the refusal has lifted,
 	// and never fails anything. Handed THE WHOLE SEAT, as every seat hook is:
@@ -684,7 +685,6 @@ func (n *Node) OnEstablished(ctx context.Context, s placement.Seat, lease coord.
 func (n *Node) runTurn(ctx context.Context, handle string, evs []*events.Event) queue.Result {
 	ctx, release, err := n.AdmitTurn(mailboxTurn(ctx), handle, notify.ConversationIdentityOfAll(evs))
 	if err != nil {
-		n.host.NoteDeliveryDeferred(handle)
 		cause := queue.DeferDraining
 		if errors.Is(err, ErrSeatNotOwned) {
 			cause = queue.DeferSeatMoved
@@ -730,34 +730,47 @@ func (n *Node) OnRelease(ctx context.Context, s placement.Seat, lease coord.Leas
 	return nil
 }
 
-// OnAdmission quiesces or resumes a seat's mailbox as ownership becomes
-// uncertain and then certain again.
+// OnAdmission quiesces a seat's mailbox as its ownership becomes uncertain, and
+// resumes a quiesced one behind every renew that proves it.
 //
 // This is the half that makes a store blip survivable. A node that cannot
 // prove ownership stops taking NEW work but keeps the seat; when a renew
 // succeeds again the consumer must be told to resume, or the seat stays
-// owned, attached, and permanently deaf.
+// owned, attached, and permanently deaf. A deferral quiesces it too, on its own
+// ([queue.OutcomeDefer]), and nothing but the queue knows when, so the resume
+// asks the queue. A mailbox that reads already is one local look: no request,
+// no line, and no [Config.SeatAdmitted].
 func (n *Node) OnAdmission(ctx context.Context, s placement.Seat, admitted bool) error {
 	handle := s.Handle
 	inbox, group := topics.AgentInbox(s.ID), topics.AgentInboxGroup(s.ID)
 	if inbox == "" {
 		return nil
 	}
-	var err error
+	var (
+		changed bool
+		err     error
+	)
 	if admitted {
-		_, err = n.cfg.Queue.Unquiesce(ctx, inbox, group)
+		changed, err = n.cfg.Queue.Unquiesce(ctx, inbox, group)
 	} else {
-		_, err = n.cfg.Queue.Quiesce(ctx, inbox, group)
+		changed, err = n.cfg.Queue.Quiesce(ctx, inbox, group)
 	}
 	// Same reading as OnRelease: a queue that is not live delivers nothing,
 	// so an admission change against one has already taken effect.
 	if err != nil && !errors.Is(err, queue.ErrNotLive) {
 		return fmt.Errorf("node: set admission for %q: %w", handle, err)
 	}
-	n.log.Debug("seat_admission", "handle", handle, "admitted", admitted)
+	if !changed {
+		return nil
+	}
+	if !admitted {
+		n.log.Debug("seat_inbox_stopped", "handle", handle)
+		return nil
+	}
+	n.log.Info("seat_inbox_resumed", "handle", handle)
 	// THE SAME EDGE AS AN ESTABLISHMENT, for whatever was refused while
 	// ownership could not be proven — see [Config.SeatAdmitted].
-	if admitted && n.cfg.SeatAdmitted != nil {
+	if n.cfg.SeatAdmitted != nil {
 		n.cfg.SeatAdmitted(ctx, s)
 	}
 	return nil

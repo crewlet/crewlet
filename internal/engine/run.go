@@ -2757,9 +2757,6 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 		// by apply would offer no reply to any parked run for the process's life.
 		d.Answer = e.answerParkedRun
 	}
-	if d.NoteDeferred == nil {
-		d.NoteDeferred = e.node.Host().NoteDeliveryDeferred
-	}
 	if d.ReviewSettled == nil {
 		d.ReviewSettled = e.AccessReviewSettled
 	}
