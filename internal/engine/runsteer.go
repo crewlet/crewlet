@@ -536,12 +536,12 @@ func (s *runSteers) briefNotes(turnID string, round int, notes []steer.Note, fro
 	return out, nil
 }
 
-// retoldNotes is the notes a launch's brief tells again, by id, each read at
-// the brief ([sandbox.LaunchRequest.RetoldNotes]): read notes whose read the
-// record marked unanswered as the brief was built, which the launch's write
-// records read by the job it opens, told again. Never sealed: the record holds
-// each note already, and the write finds it by its id.
-func retoldNotes(round int, ids []string) []sandbox.RunNote {
+// readAtBrief is the record's items a launch's brief tells, by id, each read at
+// the brief: the read notes it tells again, whose read the record marked
+// unanswered as the brief was built ([sandbox.LaunchRequest.RetoldNotes]), or the
+// meets' messages no step read ([sandbox.LaunchRequest.BriefWakes]). Never sealed:
+// the record holds each already, and the launch's write finds it by its id.
+func readAtBrief(round int, ids []string) []sandbox.RunNote {
 	out := make([]sandbox.RunNote, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, sandbox.RunNote{ID: id, Read: briefRead(round)})
@@ -1199,7 +1199,7 @@ func (s *runSteers) ended(ctx context.Context, run sandbox.PendingRun) error {
 				run.TurnID, err)
 		}
 	}
-	if err := s.endWakes(ctx, run, wakeItems(run.Steer.Notes), run.Ending.At); err != nil {
+	if err := s.endWakes(ctx, run, endedWakes(run), run.Ending.At); err != nil {
 		return err
 	}
 	s.takenOver(ctx, run)

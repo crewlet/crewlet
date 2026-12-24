@@ -579,7 +579,7 @@ func (r PendingRun) endOf(n RunNote) (EndedNote, bool) {
 		return EndedNote{}, false
 	}
 	read := n.Read
-	if r.briefNeverRan(n) {
+	if r.BriefNeverRan(n) {
 		read = read.Retold
 	}
 	lost, mayHold := lostServe(n)
@@ -631,9 +631,9 @@ func lostServe(n RunNote) (*HookServed, bool) {
 	return last, mayHold
 }
 
-// briefNeverRan reports whether n was read by the brief of the record's job
-// while that job has not started.
-func (r PendingRun) briefNeverRan(n RunNote) bool {
+// BriefNeverRan reports whether n was read by the brief of the record's job
+// while that job has not started: the brief handed it to nobody.
+func (r PendingRun) BriefNeverRan(n RunNote) bool {
 	return n.Read != nil && !r.Launch.Started && r.LaunchID != "" &&
 		n.Read.Launch == r.LaunchID && n.Read.Boundary == string(types.SteerBoundaryBrief)
 }
@@ -1758,15 +1758,16 @@ func (s *CoordStore) WatchNotes(ctx context.Context, turnID string) (<-chan Note
 // openNotes is the write a launch makes of the turn's notes on the record it
 // opens ([PendingStore.BeginLaunch]), in order: every item for one job removed,
 // but a wake item read, whose delivery the turn worked and every later launch
-// tells ([RunNote.Wake]); the brief's notes ([PendingRun.BriefNotes]) recorded
-// read by the job; the notes it tells again ([PendingRun.RetoldNotes])
+// tells ([RunNote.Wake]), or one of a meet's messages the brief tells
+// ([PendingRun.BriefWakes]); the brief's notes ([PendingRun.BriefNotes]) and those
+// items recorded read by the job; the notes it tells again ([PendingRun.RetoldNotes])
 // recorded read, told again; then the notes the first segment's box held
 // ([PendingRun.HandedNotes]) filed waiting, whatever the turn's bounds say,
 // since the box accepted each under them. See the package doc, "A turn's notes".
 func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.Instant) {
 	at := seen.At
 	steer.Notes = slices.DeleteFunc(steer.Notes, func(held RunNote) bool {
-		return held.For != "" && (!held.IsWake() || held.Read == nil)
+		return held.For != "" && (!held.IsWake() || (held.Read == nil && !run.briefTells(held)))
 	})
 	order := steer.Reads + 1
 	for _, note := range run.BriefNotes {
@@ -1811,6 +1812,26 @@ func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.
 			ID: note.ID, Seq: steer.Seq, Sealed: bytes.Clone(note.Sealed), At: note.At, Read: &read,
 		})
 		steer.Reads = order
+	}
+	for i, held := range steer.Notes {
+		told := run.briefWake(held)
+		if told == nil {
+			continue
+		}
+		// AS A NOTE OF THE BRIEF ABOVE: at the item's own place where a hook
+		// served it, else at this write's.
+		read := NoteRead{Phase: string(types.PhaseExecute), Round: 1, Boundary: string(types.SteerBoundaryBrief)}
+		if told.Read != nil {
+			read = *told.Read
+		}
+		read.At, read.Launch, read.Order = at, launch, order
+		if held.Place > 0 {
+			read.Order = held.Place
+		} else {
+			steer.Reads = order
+		}
+		read = read.seenAt(seen)
+		steer.Notes[i].Read = &read
 	}
 	for _, note := range run.RetoldNotes {
 		i := slices.IndexFunc(steer.Notes, func(held RunNote) bool { return held.ID == note.ID })

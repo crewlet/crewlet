@@ -513,7 +513,10 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		BriefNotes: brief,
 		// AND THE NOTES ITS BRIEF TELLS AGAIN, whose reads the record marked
 		// unanswered: recorded read by the job, at their takes' own places.
-		RetoldNotes: retoldNotes(req.Round, req.Retold),
+		RetoldNotes: readAtBrief(req.Round, req.Retold),
+		// AND THE MEETS' MESSAGES NO STEP READ, which it tells: recorded read
+		// by the job, where every other wake unread is removed.
+		BriefWakes:  readAtBrief(req.Round, req.Wakes),
 		HandedNotes: handed,
 		CodeHolds:   holds.ids,
 		CodeFloor:   grants.CodeFloor,
@@ -606,6 +609,9 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	}
 	if result.Read != nil {
 		e.keepBoxReading(ctx, company, handle, cell, *result.Read)
+	}
+	if l.notes != nil {
+		e.runSteers.briefedWakes(ctx, l.notes.run, result.LaunchID, req.Round, req.Wakes)
 	}
 	return runner.Launched{LaunchID: result.LaunchID, BridgeFrom: bridgeFrom}, nil
 }

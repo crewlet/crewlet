@@ -313,6 +313,44 @@ func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
 	}
 }
 
+// A MEET'S MESSAGE TOLD LATER SAYS HOW ITS MEET STANDS, and never that an answer is
+// awaited, or goes, in one that closed or that the run left; the engine's word stays its
+// record whatever the meet does.
+//
+// Mutation: tell each as the open meet's, or drop a standing, and this goes red.
+func TestAMeetsMessageToldLaterSaysHowItsMeetStands(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	told := func(now steer.MeetNow, asks bool, from steer.Relation) string {
+		return WakeMessage(steer.Wake{ID: "m-1", Name: "ops", Meet: "6f1c1a52", Seq: 3, OwesAnswer: asks, Relation: from,
+			Text: "is it green?", MeetNow: now}, token, "")
+	}
+	speak := "`" + toolname.SpeakInMeet + "`"
+	for now, says := range map[steer.MeetNow]string{
+		steer.MeetClosed:  "The meet has closed since",
+		steer.MeetLeft:    "This run has left the meet since",
+		steer.MeetUnknown: "could not be read just now",
+	} {
+		if !now.Valid() {
+			t.Errorf("%q is no standing", now)
+		}
+		for _, asks := range []bool{true, false} {
+			text := told(now, asks, steer.RelationColleague)
+			if !strings.Contains(text, says) || strings.Contains(text, "It asks") ||
+				strings.Contains(text, "It asked you for an answer.") != asks ||
+				strings.Contains(text, speak) != (now == steer.MeetUnknown) {
+				t.Errorf("%s, asking %v, does not say %q, or tells an answer as awaited:\n%s", now, asks, says, text)
+			}
+		}
+		if engine := told(now, false, steer.RelationEngine); engine != told(steer.MeetOpen, false, steer.RelationEngine) {
+			t.Errorf("the engine's word reads otherwise in a meet %s:\n%s", now, engine)
+		}
+	}
+	if steer.MeetNow("adjourned").Valid() {
+		t.Error("a standing nobody names is valid")
+	}
+}
+
 // AN EVENT IS TOLD AS WHAT HAPPENED, UNDER THE ENGINE'S HEADING: its sentence, each
 // thing it names quoted on a line of its own, who did it, and the words it
 // carries inside their fence, nobody said to have written them. What it names
