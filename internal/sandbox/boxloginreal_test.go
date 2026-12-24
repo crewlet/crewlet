@@ -122,9 +122,9 @@ func TestARealContainersLinkedLoginIsRefreshedWhereItLeads(t *testing.T) {
 // A LOGIN PATH A REAL CONTAINER HAS A VOLUME ON HOLDS NONE OF THE ENTRY'S, however the
 // volume came there: run_args names one at the harness's directory, or elsewhere in the
 // home where a setup step's link leads, or a tmpfs, or the image's own VOLUME line makes
-// one no command line names. The runtime names each and the box itself agrees, the job is not
-// signed in by its entry, and neither the volume nor the directory beneath it holds the
-// login.
+// one no command line names. The runtime names each and the box itself agrees, the job is
+// not signed in by its entry, and neither the volume nor the directory beneath it holds
+// the login.
 //
 // Mutation: ask the runtime for no mounts.
 func TestARealContainersVolumeHoldsNoLogin(t *testing.T) {
@@ -161,9 +161,11 @@ func TestARealContainersVolumeHoldsNoLogin(t *testing.T) {
 			if err != nil || !slices.Equal(got, []string{tc.at}) {
 				t.Errorf("the runtime names the volumes %q (%v), want %q alone", got, err, tc.at)
 			}
-			// THE BOX'S OWN ANSWER, which tells a volume beyond the home ([landedEmptyScript]).
-			if said := inBox(t, local, box, "df -P -- "+tc.at); !strings.HasSuffix(strings.TrimSpace(said), " "+DefaultHome+"/"+tc.at) {
-				t.Errorf("the box says %s lies in %q, want a filesystem of its own", tc.at, said)
+			// THE BOX'S OWN TABLE of where something is mounted, its fifth field. Not df, which
+			// names any mount of the same device, and a volume shares the host's disk.
+			mounted := strings.Split(inBox(t, local, box, "cut -d ' ' -f 5 /proc/self/mountinfo"), "\n")
+			if !slices.Contains(mounted, DefaultHome+"/"+tc.at) {
+				t.Errorf("the box has mounts at %q, want one at %s in its home", mounted, tc.at)
 			}
 			if held := inBox(t, local, box, "find "+tc.at+" -mindepth 1"); held != "" {
 				t.Errorf("the volume holds %q, want nothing", held)
