@@ -9578,14 +9578,14 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `400` | `node_order_invalid` | The name is no node id, the mode is none a node runs in, or a drain was given one |
 | `404` | `node_not_running` | No process answers for the node |
 | `409` | `nodes_away` | Another node is restarting, draining, drained or stopping |
-| `409` | `node_needed` | The broker would lose its majority with the node |
+| `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks |
 | `409` | `node_starting` | The node has not finished starting |
 | `409` | `node_restarting` | A drain of a node that is restarting |
 | `409` | `node_stopping` | The node's own machine is stopping it |
 | `409` | `node_restarted` | The node restarted while it was asked: nothing was done |
 | `503` | `node_undecided` | Who else is away, or what the broker needs, could not be read: nothing was done |
 | `503` | `node_not_asked` | The order did not reach the node, or the node did not take it: nothing was done |
-| `504` | `node_unanswered` | The node gave no answer within 17 seconds and may be doing it: read `GET /fleet` first |
+| `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
 ### The broker's membership

@@ -11,6 +11,35 @@ type brokerWrites interface {
 	StoppedWrites() []stoppedwrites.Stop
 }
 
+// unwritten is which copies this node's embedded broker no longer writes. They stand still
+// while the others go on, and only the node's next start mends them. So none is part of a
+// majority, and what one holds more than another can be what the others dropped since.
+type unwritten struct {
+	// all is every copy, metadata the one of the metadata group.
+	all, metadata bool
+	streams       map[string]bool
+}
+
+func (e *Engine) unwritten() unwritten {
+	out := unwritten{streams: map[string]bool{}}
+	b, ok := e.backends.Queue.(brokerWrites)
+	if !ok {
+		return out
+	}
+	for _, stop := range b.StoppedWrites() {
+		switch stop.Scope {
+		case stoppedwrites.Broker:
+			out.all = true
+		case stoppedwrites.Metadata:
+			out.metadata = true
+		case stoppedwrites.Stream:
+			out.streams[stop.Stream] = true
+		case stoppedwrites.Consumer: // its stream's copy is written
+		}
+	}
+	return out
+}
+
 // stoppedWritesReading fills the alarm reading with what this node's embedded broker
 // no longer writes (`stream_writes_stopped`).
 func (e *Engine) stoppedWritesReading(out *statelog.Reading) {

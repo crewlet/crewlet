@@ -550,7 +550,8 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 
 // WHOEVER APPROVES A NODE'S RESTART READS WHAT IT DOES TO THE COMPANY, and reads that
 // it waits for nothing, or goes in spite of the fleet, where that is what they approve. A
-// drained node keeps serving, so forcing one never stops the company writing.
+// drained node keeps serving, so forcing one never stops the company writing, nor loses it
+// a message.
 //
 // Mutations: say one sentence whatever the query asks for; say a drain as a restart, or its
 // forcing as a restart's.
@@ -578,11 +579,11 @@ func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
 		{op: "restart", title: "Restart node node-b", query: map[string]any{"now": "true"},
 			says: []string{"ends the turns", "run those turns again"}, not: []string{"although"}},
 		{op: "restart", title: "Restart node node-b", query: map[string]any{"force": "true"},
-			says: []string{"although another node is away", "unable to write"}},
+			says: []string{"although another node is away", "unable to write", "lose for good"}},
 		{op: "drain", title: "Drain node node-b", query: map[string]any{"force": "true"},
 			says: []string{"finishes the turns", "takes no work until it is restarted",
 				"although another node is away"},
-			not: []string{"goes down", "unable to write"}},
+			not: []string{"goes down", "unable to write", "lose for good"}},
 	} {
 		query := map[string]any{"confirm": "node-b"}
 		maps.Copy(query, c.query)
