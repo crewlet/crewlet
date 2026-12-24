@@ -173,7 +173,13 @@ func TestALongOutageIsHeldAsOneStretchASchedule(t *testing.T) {
 	}
 	holds, h.opts.Ledger = true, h.ledger
 	h.restart() // the next holder goes on from the mark
-	h.tick(at.Add(20 * time.Second))
+	// AS MANY TICKS AS THEY TAKE: how many misses one records is the machine's to say.
+	for i := time.Duration(0); i == 0 || h.waiting() > 0; i++ {
+		if i == 90 {
+			t.Fatalf("%d stretches are left after %d ticks", h.waiting(), i)
+		}
+		h.tick(at.Add(20*time.Second + i*time.Second))
+	}
 	rows := map[string]int{}
 	for _, row := range h.ledger.rows(t) {
 		rows[row.ScheduleName+" "+string(row.Outcome)]++
