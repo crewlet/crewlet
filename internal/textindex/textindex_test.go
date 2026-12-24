@@ -34,16 +34,16 @@ func TestTheQuerySideTokenizesLikeTheIndexSide(t *testing.T) {
 		"Kubernetes集群管理, サーバーを再起動する",
 	} {
 		indexed := counted(text)
-		queried := textindex.Terms(text)
+		queried := textindex.QueryTerms(text)
 		if len(indexed) != len(queried) {
 			t.Errorf("%q indexed %d terms and queried %d: %v vs %v",
 				text, len(indexed), len(queried), indexed, queried)
 			continue
 		}
-		for _, term := range queried {
-			if indexed[term] == 0 {
+		for _, asked := range queried {
+			if indexed[asked.Term] == 0 {
 				t.Errorf("%q: query term %q is not in the indexed set %v",
-					text, term, indexed)
+					text, asked.Term, indexed)
 			}
 		}
 	}

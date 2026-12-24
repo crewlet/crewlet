@@ -140,10 +140,11 @@ type Indexer struct {
 // version walk alone would never look at it again. A row below this is stale
 // as a moved source is, and the next ordinary lap derives it again: the whole
 // backfill. 1 is the backlinks, 2 the excerpt read as text, 3 a word under the
-// term its forms share. A change to what the analyzer reads is one, and owes
-// chat's index and the changes', which walk only what moved, a node migration
-// that empties them, as 0094 did.
-const IndexDerivation = 3
+// term its forms share, 4 a name under itself. A change to what the analyzer
+// reads is one, and owes chat's index, and the changes' where a word is read
+// otherwise, a node migration that empties it, as 0094 did: they walk only what
+// moved.
+const IndexDerivation = 4
 
 // WithLinks has this index derive the backlinks from every body it indexes,
 // through the grammar given (`doclet.Links`). Called once, at construction,

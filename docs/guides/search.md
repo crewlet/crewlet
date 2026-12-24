@@ -52,6 +52,12 @@ and the one over the engine's built-in documentation.
   `deploy-pipeline` is "deploy" and "pipeline". A word is never matched by a
   piece of it (`dep` does not find "deploy"), and there are no phrases,
   wildcards or operators.
+- **A name typed whole finds what writes it whole first.** A path, a metric, a
+  setting, a host or a work item's key (`internal/search/fanout.go`,
+  `PAY-123`) counts as it is written, beside its words, wherever a search ranks:
+  pages, work items, chat and the built-in documentation. A name is words with
+  one `.`, `_`, `-`, `/` or `:` between each two, up to 64 bytes in all, so an
+  address is found with or without its `https://`.
 - **What shares no word with the query is not found**, however close it is in
   meaning ([why](../concepts/knowledge-system.md#nothing-is-ranked-by-meaning)).
   Ask again in the words the text would use.

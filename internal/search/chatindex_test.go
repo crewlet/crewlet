@@ -375,6 +375,25 @@ func TestAMessageIsFoundInAnyFormOfItsWords(t *testing.T) {
 	}
 }
 
+// A NAME TYPED WHOLE FINDS THE MESSAGE THAT WRITES IT FIRST: a work item's key is a word and a number any message may
+// hold. Its room's statistics count it as they count a word.
+//
+// Mutation: rank a query by its words alone, and the shorter message comes first.
+func TestAWorkItemsKeyFindsTheMessageThatNamesIt(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	ctx := t.Context()
+	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
+	writeMessages(t, db, 0, 1, "c1", "did we pay the 123 dollars, or pay 123 of them twice")
+	writeMessages(t, db, 1, 1, "c1", "after the review of last night's run I would rather hold PAY-123 until the next release")
+	sweepAll(ctx, t, indexer)
+	assertStatisticsCounted(ctx, t, db)
+	hits := searchChat(ctx, t, indexer, "pay-123", "c1")
+	if len(hits) != 2 || hits[0].MessageID != "m1" {
+		t.Errorf("the key finds %+v, want both messages and the one that names it, m1, first", hits)
+	}
+}
+
 // A HIT SAYS WHAT KIND OF AUTHOR WROTE IT, as the transcript recorded it. A
 // reader fences a snippet as its author's words, and the handle alone cannot
 // say who that was: the engine's own narration has no seat to resolve, and a
