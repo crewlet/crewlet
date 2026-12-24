@@ -297,7 +297,7 @@ func TestABoxClearedPastItsBoundWaits(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
 				provider.onKeep = func() error {
-					time.Sleep(returnBound + time.Second) //fixedwait:simulated the bubble's clock, a slow scan
+					time.Sleep(returnBound + time.Second)
 					return tc.err
 				}
 				takenBefore(t, rig, store, kept, "t3", deadLaunchs)

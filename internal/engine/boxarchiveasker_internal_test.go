@@ -178,12 +178,15 @@ type returningKeeper struct {
 	back time.Time
 }
 
+// SealAsked answers as the give-back's end, or the ask's, comes first.
+//
+//fixedwait:bubble
 func (k returningKeeper) SealAsked(ctx context.Context, ask sandbox.ArchiveAsk) sandbox.BoxArchiveReply {
 	if time.Now().Before(k.back) && ask.AnswerBy.Before(k.back) {
-		time.Sleep(time.Until(ask.AnswerBy)) //fixedwait:simulated the bubble's clock, the give-back outlasting the ask
+		time.Sleep(time.Until(ask.AnswerBy))
 		return sandbox.BoxArchiveReply{Request: ask.Request.ID, Code: sandbox.BoxArchiveReturning}
 	}
-	time.Sleep(time.Until(k.back)) //fixedwait:simulated the bubble's clock, the give-back's end
+	time.Sleep(time.Until(k.back))
 	return k.cannedKeeper.SealAsked(ctx, ask)
 }
 
