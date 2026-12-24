@@ -1,0 +1,50 @@
+name: breaks
+# TEMPORARY, this branch only: each deliberate break of a change, its test expected red.
+on:
+  push:
+    branches: [tmp/spent-breaks]
+permissions:
+  contents: read
+concurrency:
+  group: spent-breaks
+  cancel-in-progress: true
+jobs:
+  breaks:
+    name: ${{ matrix.of }} ${{ strategy.job-index }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {of: spent, tree: 6cca4a2a58a2b40d74b021a831d3416b64761c71, what: 'internal/providers/llm/harness/'}
+          - {of: spent, tree: 6cca4a2a58a2b40d74b021a831d3416b64761c71, what: 'internal/providers/llm/harness/harnessprofile/'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rig
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tree
+          ref: ${{ matrix.tree }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tree/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: latest
+      - name: break it
+        working-directory: tree
+        env:
+          OF: ${{ matrix.of }}
+          WHAT: ${{ matrix.what }}
+          MUT_SECONDS: 2100
+          MUTSWITCH: ${{ github.workspace }}/rig/breaks/mutswitch.go
+        run: |
+          # shellcheck disable=SC2086 # WHAT is a list of breaks or package parts
+          python3 ../rig/breaks/switch.py "../rig/breaks/$OF.py" $WHAT 2>&1 | tee ../out.txt
+          if grep -E 'GREEN|NOT CLEAN|NOT BUILT|NO TESTS|: BUILD|NOT RUN|NOT APPLIED' ../out.txt; then exit 1; fi
+          grep -q 'MUTANTS done, 0 not red' ../out.txt
