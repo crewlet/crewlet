@@ -14,13 +14,22 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 600582 600768 1000458 1000044'
           - 'cases'
-          - 'seeds 1000000-1000400'
-          - 'seeds 600400-600900'
           - 'suite ./internal/statelog'
-          - 'suite ./internal/engine -run Reanchor|Evict|Gate|Statelog|StateLog|Adopt|Generation|Truncat|Regist|Listing|Floor|Restored|Rebuilt|Copy'
-          - 'onmain 93c9432fc302c77c3cf5e685a0ddd4469fea5fd5'
+          - 'suite ./internal/engine -run Reanchor|Evict|Gate|Statelog|StateLog|Adopt|Generation|Truncat|Regist|Peer'
+          - 'hist 600582 600768 1000458 1000044'
+          - 'seeds 511087 512005 601560 601698 606213 608336 608586 603802 600417 600582 600768 1000458 1000044'
+          - 'seeds 600400-600900'
+          - 'seeds 1000000-1000500'
+          - 'seeds 1000500-1001000'
+          - 'onmain 2dfc2f7fbe'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000400'
+          - 'brk gone-though-it-wrote 600000-600300 608586 512005'
+          - 'brk gone-by-the-log-alone 600000-600300 608586 512005'
+          - 'brk no-way-on-past-a-restored-log 600000-600200 601560 601698'
+          - 'brk what-a-reanchor-took-asked-of-the-clock 511087 600000-600300'
+          - 'brk open-below-its-own-unfinished-one 608336 600000-600300'
+          - 'brk evicted-since-its-unfinished-record 606213 600000-600300'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 7b87f09917b786321cd3fcb9e0a136739e2d717d
+          ref: 0d7daef4bd422064233ccc860ef208a919157c92
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

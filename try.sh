@@ -21,6 +21,15 @@ cases)
 hist)
 	model
 	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; clean | cut -c1-330 | tail -n 75; done ;;
+brk)
+	python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$1" || exit 4
+	name=$1; shift; model; echo "BREAK $name"
+	for s in "$@"; do
+		a=${s%-*} b=${s#*-}; [ "$a" = "$b" ] && b=$((a + 1))
+		CREWLET_FLEET_SEEDS=$a-$b run '^TestAFleetAgreesWhoIsEvicted$' 40m
+		echo "== $a-$b red: $(grep -oE '^    --- FAIL: [^ ]*' /tmp/m.log | sed 's#.*/##' | head -20 | tr '\n' ' ')"
+		grep -oE '(!!|##) (LOST|READS|BOTH|DEAD|[A-Z]+).*' /tmp/m.log | cut -c1-200 | sort -u | head -3
+	done ;;
 suite)
 	go vet "$@" 2>&1 | head -40
 	go test -vet=off -count=1 -timeout 25m "$@" > /tmp/m.log 2>&1; rc=$?
