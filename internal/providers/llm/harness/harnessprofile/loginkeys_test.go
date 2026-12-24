@@ -688,7 +688,7 @@ func TestAnAddressIsTakenOutOfAnyLineThatSetsIt(t *testing.T) {
 			if end != "" {
 				content = line + end + "A='1'" + end + "# " + address + "=x" + end + "A=2" + end + line + end
 			}
-			rest, names := rule.LessAddresses([]byte(content), []string{"OPENAI_API_KEY"}, nil)
+			rest, names, _ := rule.LessAddresses([]byte(content), []string{"OPENAI_API_KEY"}, nil)
 			want := commentMark + strings.TrimSpace(strings.TrimPrefix(line, "\ufeff")) + end
 			if end != "" {
 				want += "A='1'" + end + "# " + address + "=x" + end + "A=2" + end
@@ -696,18 +696,18 @@ func TestAnAddressIsTakenOutOfAnyLineThatSetsIt(t *testing.T) {
 			if string(rest) != want || !slices.Equal(names, []string{address}) {
 				t.Errorf("%q leaves %q without %q, want %q", content, rest, names, want)
 			}
-			if again, _ := rule.LessAddresses(append(slices.Clone(rest), "\n"+line...), []string{"OPENAI_API_KEY"}, nil); strings.Count(
+			if again, _, _ := rule.LessAddresses(append(slices.Clone(rest), "\n"+line...), []string{"OPENAI_API_KEY"}, nil); strings.Count(
 				string(again), commentMark) != 1 {
 				t.Errorf("%q set anew leaves %q, want it said once", line, again)
 			}
 		}
 	}
 	for _, own := range []string{"OPENAI_API_KEY=k\n", "export OPENAI_API_KEY='k'\n"} {
-		if rest, names := rule.LessAddresses([]byte(own+address+"=x\n"), []string{"OPENAI_API_KEY"}, nil); len(names) > 0 {
+		if rest, names, _ := rule.LessAddresses([]byte(own+address+"=x\n"), []string{"OPENAI_API_KEY"}, nil); len(names) > 0 {
 			t.Errorf("a key the file holds lost its address: %q", rest)
 		}
 	}
-	if rest, _ := rule.LessAddresses([]byte("OPENAI_API_KEY=\n"+address+"=x\n"), []string{"OPENAI_API_KEY"}, nil); sets(rest, address) {
+	if rest, _, _ := rule.LessAddresses([]byte("OPENAI_API_KEY=\n"+address+"=x\n"), []string{"OPENAI_API_KEY"}, nil); sets(rest, address) {
 		t.Error("an empty key kept its address")
 	}
 }
@@ -739,7 +739,7 @@ func TestAnAddressIsOfTheKeyBesideIt(t *testing.T) {
 		"not the entry's file's":            {"", "OPENAI_BASE_URL", nil, false},
 	} {
 		file := tc.file + tc.address + "=https://a.example.com\n"
-		if rest, names := rule.LessAddresses([]byte(file), []string{"OPENAI_API_KEY"}, tc.entrys); sets(rest, tc.address) != tc.stays ||
+		if rest, names, _ := rule.LessAddresses([]byte(file), []string{"OPENAI_API_KEY"}, tc.entrys); sets(rest, tc.address) != tc.stays ||
 			(len(names) == 0) != tc.stays {
 			t.Errorf("%s: with OpenAI's key in the environment the file holds %q less %q, want %s there: %v",
 				name, rest, names, tc.address, tc.stays)
@@ -839,7 +839,7 @@ func TestAnAddressTwoKeysSignInAtStaysWithTheOneThatIsKept(t *testing.T) {
 		t.Fatalf("the premise: %s is a login key of the file's and %s is none", login, other)
 	}
 	const file = other + "=own\n" + address + "=https://a.example.com\n"
-	if rest, names := rule.LessAddresses([]byte(file), []string{login}, nil); !sets(rest, address) || len(names) > 0 {
+	if rest, names, _ := rule.LessAddresses([]byte(file), []string{login}, nil); !sets(rest, address) || len(names) > 0 {
 		t.Errorf("with %s in the environment a box's file holds %q less %q, want %s there", login, rest, names, address)
 	}
 	in, dropped, err := rule.Onto([]byte(file), []byte(login+"=new\n"))

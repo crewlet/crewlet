@@ -35,7 +35,7 @@ func TestEveryFailureKindIsClassified(t *testing.T) {
 			t.Errorf("sandbox reason %q is neither a failure that pauses its seat nor one left to the retry", why)
 			continue
 		}
-		if kind != "" && failureRules[kind].says == "" {
+		if kind != "" && failureRules[kind] == "" {
 			t.Errorf("sandbox reason %q pauses its seat as %q, which the table does not word", why, kind)
 		}
 	}
@@ -203,5 +203,109 @@ roles:
 	all, err := fleet.ListSeatPauses(ctx)
 	if err != nil || len(all) != 1 || all[0].Seat != seatOf("cto") {
 		t.Errorf("after the failing seat's sandbox changed the pauses are %+v (%v), want the person's alone", all, err)
+	}
+}
+
+// A SIGN-IN'S ADDRESS HAS TWO WAYS OUT, AND EITHER LIFTS ITS PAUSE: the address set at the
+// model's entry, or a setup step that puts another file in the box. An apply that changes
+// neither leaves the seat paused, and a sandbox that would not start is no model's.
+//
+// Mutations, each red: judge the failure by the sandbox alone; by the models alone.
+func TestEitherWayOutOfASignInsAddressLiftsItsPause(t *testing.T) {
+	t.Parallel()
+	company := func(model, setup, mission string) *Company {
+		return companyFor(t, `
+name: Acme
+mission: `+mission+`
+providers:
+  llm:
+    zulu:
+      model: `+model+`
+  sandbox:
+    local: {}
+    default_run_in: direct
+    setup:
+      - name: settings
+        commands: ["`+setup+`"]
+roles:
+  - name: CEO
+    handle: ceo
+`)
+	}
+	if kind, repeats := repeatingFailure(sandbox.Because(sandbox.WhySignInAddress, errors.New("a linked file"))); !repeats ||
+		kind != failureSignInAddress {
+		t.Fatalf("the failure is %q (%v), want one that pauses its seat as %q", kind, repeats, failureSignInAddress)
+	}
+	before := company("claude-sonnet-5", "true", "sell")
+	for kind := range failureRules {
+		if _, known := failureBasis(before, "ceo", kind); !known {
+			t.Errorf("no setting is what a pause for %s waits on", kind)
+		}
+	}
+	for _, kind := range conversationFailures {
+		if _, known := failureBasis(before, "ceo", kind); !known {
+			t.Errorf("no setting is what a hold for %s waits on", kind)
+		}
+	}
+	for name, tc := range map[string]struct {
+		next         *Company
+		lifts, image bool // the address's pause, and one of a sandbox that would not start
+	}{
+		"the entry":      {company("claude-opus-5-5", "true", "sell"), true, false},
+		"the setup step": {company("claude-sonnet-5", "false", "sell"), true, true},
+		"neither":        {company("claude-sonnet-5", "true", "buy"), false, false},
+	} {
+		for kind, want := range map[failureKind]bool{failureSignInAddress: tc.lifts, failureSandboxSettings: tc.image} {
+			was, known := failureBasis(before, "ceo", kind)
+			is, still := failureBasis(tc.next, "ceo", kind)
+			if !known || !still || (was != is) != want {
+				t.Errorf("a change of %s lifts a pause for %s: %v, want %v", name, kind, was != is, want)
+			}
+		}
+	}
+}
+
+// WHAT A NEWER NODE HOLDS FOR A FAILURE THIS BUILD DOES NOT KNOW IS NOT ITS TO LIFT: a
+// seat's pause on an apply, and a conversation's hold on its next delivery, both stay
+// whatever changed, since only a build that knows the failure knows what it waits on.
+//
+// Mutation: give a kind nobody listed the settings of the sandbox.
+func TestAFailureThisBuildDoesNotKnowIsNotLifted(t *testing.T) {
+	t.Parallel()
+	e, _, fleet := pausingEngine(t)
+	ctx := t.Context()
+	later := coord.SeatFailure{Kind: "a_later_kind", Basis: "what that node judged"}
+	if _, created, err := fleet.CreateSeatPause(ctx, coord.SeatPause{Seat: ceoSeat, By: engineActor,
+		ByKind: iam.ActorSystem, Reason: "A later reason.", At: time.Now().UTC(), Failure: &later}); err != nil || !created {
+		t.Fatalf("CreateSeatPause: %v (%v)", created, err)
+	}
+	if ok, err := fleet.CreateConversationHold(ctx, coord.ConversationHold{Seat: ceoSeat, Conversation: longRoom,
+		Kind: later.Kind, Basis: later.Basis, At: time.Now()}); err != nil || !ok {
+		t.Fatalf("CreateConversationHold: %v (%v)", ok, err)
+	}
+	waitFor(t, "the copy to see the newer node's pause", func() bool {
+		p, paused, _ := e.pauseOf(ceoSeat)
+		return paused && p.Failure != nil && *p.Failure == later
+	})
+	activated, err := fleet.Activate(ctx, coord.ActivationRequest{RevisionID: "rev-1", Payload: []byte("{}"),
+		At: time.Now(), Origin: coord.RevisionOrigin{Author: "maya", AuthorKind: iam.ActorHuman, Source: "api", CreatedAt: time.Now()}})
+	if err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+	changed := companyFor(t, `
+name: Acme
+roles:
+  - name: CEO
+    handle: ceo
+    sandbox:
+      max_turns: 5
+`)
+	changed.ActivatedAt = activated.At
+	e.liftChangedFailurePauses(ctx, changed)
+	if all, err := fleet.ListSeatPauses(ctx); err != nil || len(all) != 1 {
+		t.Errorf("after an apply the pauses are %+v (%v), want the newer node's kept", all, err)
+	}
+	if !e.conversationHeld(ctx, "ceo", longRoom, []*events.Event{message(longRoom, iam.ActorAgent)}) {
+		t.Error("the newer node's hold on a conversation was lifted")
 	}
 }

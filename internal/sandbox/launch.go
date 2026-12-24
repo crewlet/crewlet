@@ -1376,7 +1376,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
-	settled, err := c.settleAddresses(ctx, req, box, !reused)
+	settled, err := c.settleAddresses(ctx, req, box, runner, !reused)
 	if err != nil {
 		// NO JOB CONTINUES IN THIS BOX, a kept one too: left for the next launch,
 		// it would fail that one the same way.

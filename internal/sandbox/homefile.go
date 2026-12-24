@@ -534,6 +534,24 @@ func (h *HomeFiles) WriteFile(ctx context.Context, p string, content []byte) err
 	return h.writeFile(ctx, p, content, nil)
 }
 
+// WriteWithin is [HomeFiles.WriteFile] of a file that lies in the home: one its links
+// lead out of it to is left as it is, with an [outsideHomeError]. Judged by the write
+// itself, where it would follow the link, so none put there since is followed.
+func (h *HomeFiles) WriteWithin(ctx context.Context, p string, content []byte) error {
+	h.writing.Lock()
+	defer h.writing.Unlock()
+	return h.writeFile(ctx, p, content, func(at string) (func(error), error) {
+		return nil, &outsideHomeError{at: at}
+	})
+}
+
+// outsideHomeError is a home file whose links lead out of the home, to at.
+type outsideHomeError struct{ at string }
+
+func (e *outsideHomeError) Error() string {
+	return e.at + " is outside the box's home, so the engine leaves it as it is"
+}
+
 // replace is [ReplaceHomeFile] of p, its stage recorded as every home write's
 // is, so an engine killed before the rename leaves no value where nothing
 // clears it. A link's refusal is [HomeFiles.writeFile]'s to follow, and a

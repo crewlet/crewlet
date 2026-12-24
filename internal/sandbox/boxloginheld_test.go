@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -314,6 +316,8 @@ func TestAnAddressInTheBoxsFileIsNotTheEntrysKeys(t *testing.T) {
 	}{
 		"the entry's key": {[]string{"OPENAI_API_KEY"}, file + "OPENAI_BASE_URL=https://step.example.com/v1\n",
 			file + "# Commented out by Crewlet, as a run signs in at its entry's address: OPENAI_BASE_URL=https://step.example.com/v1\n", true},
+		"a key no route is signed by, by the host": {[]string{"GROQ_API_KEY"}, "CUSTOM_BASE_URL=https://api.groq.example\n",
+			"# Commented out by Crewlet, as a run signs in at its entry's address: CUSTOM_BASE_URL=https://api.groq.example\n", false},
 		"the agent's key":      {nil, file + "OPENAI_BASE_URL=https://a.example.com\n", file + "OPENAI_BASE_URL=https://a.example.com\n", false},
 		"a key the file holds": {[]string{"OPENAI_API_KEY"}, "OPENAI_API_KEY=own\nOPENAI_BASE_URL=https://own.example.com\n", "OPENAI_API_KEY=own\nOPENAI_BASE_URL=https://own.example.com\n", false},
 	} {
@@ -343,6 +347,187 @@ func TestAnAddressInTheBoxsFileIsNotTheEntrysKeys(t *testing.T) {
 	}
 }
 
+// THE HARNESS'S OWN SETTINGS NAME NO OTHER ADDRESS FOR THE ENTRY'S KEY, in the copy a run
+// keeps of them too: before the job starts an address there is commented out, or a key of the
+// entry's that is named beside one, and the log names the setting and what keeps it. One of a
+// provider the entry brings no key for stays, and a file that cannot be read right ends the
+// launch only where the entry brings one.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: look at the
+// first file alone; look at none; look for a launch that brings no key; pass over the
+// login file's key; know a key of either by its variable alone; say of a setting what is
+// said of a login file's address.
+func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	const home, kept = ".hermes/config.yaml", ".crewlet/hermes-home/config.yaml"
+	const file = "model:\n  provider: anthropic\n  base_url: https://step.example.com\n"
+	const out = "model:\n  provider: anthropic\n  # Commented out by Crewlet, as a run signs in at its entry's address: base_url: https://step.example.com\n"
+	const valued = "model:\n  provider: custom\n  base_url: https://step.example.com\n  api_key: sk-value-1\n"
+	const valuedOut = "model:\n  provider: custom\n  base_url: https://step.example.com\n  # Commented out by Crewlet, as a run signs in at its entry's address: api_key: sk-value-1\n"
+	const lent = "providers:\n  mine:\n    base_url: https://step.example.com\n    key_env: OWN_KEY\n" +
+		"image_gen:\n  anthropic:\n    provider: mine\n    x: 1\n"
+	for name, tc := range map[string]struct {
+		entry      []string
+		login      string // what the login's file holds
+		file, want string // no want for a launch that ends
+	}{
+		"the entry's key":                {[]string{"ANTHROPIC_API_KEY"}, "", file, out},
+		"its value, written out":         {[]string{"ANTHROPIC_API_KEY"}, "", valued, valuedOut},
+		"the login's, written out":       {nil, "ANTHROPIC_API_KEY=sk-value-1\n", valued, valuedOut},
+		"the login file's key":           {nil, "ANTHROPIC_API_KEY=k\n", file, out},
+		"the login file's own address":   {nil, "ANTHROPIC_API_KEY=k\nANTHROPIC_BASE_URL=https://step.example.com\n", file, file},
+		"another provider's":             {[]string{"XAI_API_KEY"}, "", file, file},
+		"an endpoint's key, the login's": {nil, "ANTHROPIC_API_KEY=k\nOWN_KEY=own-1\n", lent, lent},
+		"an endpoint's key, unset": {nil, "ANTHROPIC_API_KEY=k\n", lent, strings.Replace(lent, "    provider: mine",
+			"    # Commented out by Crewlet, as a run signs in at its entry's address: provider: mine", 1)},
+		"no route's key, by the host": {[]string{"STEP_API_KEY"}, "", "model:\n  default: m\n  base_url: https://step.example.com\n",
+			"model:\n  default: m\n  # Commented out by Crewlet, as a run signs in at its entry's address: base_url: https://step.example.com\n"},
+		"the agent's key":                 {nil, "", file, file},
+		"a file nobody can read":          {[]string{"ANTHROPIC_API_KEY"}, "", "model: [\n  base_url: x\n", ""},
+		"one nobody can read, and no key": {nil, "", "model: [\n  base_url: x\n", "model: [\n  base_url: x\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			local := newDirect(t)
+			spec := Spec{TurnID: "t1", Placement: local.opts.Placement}
+			req := launchReq("t1")
+			req.Spec.AddressFiles = profile.AddressRules()
+			req.given.EntryVars, req.given.Env = tc.entry, map[string]string{}
+			for _, key := range tc.entry {
+				req.given.Env[key] = "sk-value-1"
+			}
+			if tc.login != "" {
+				shared := filepath.Join(t.TempDir(), ".env")
+				writeFile(t, shared, tc.login)
+				spec.CredentialFiles = map[string]string{envRel: shared}
+				spec.CredentialRules = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+				req.Spec.CredentialFiles, req.Spec.CredentialRules = spec.CredentialFiles, spec.CredentialRules
+				req.Spec.LoginPaths = spec.CredentialRules
+			}
+			box := mustCreate(t, local, spec)
+			for _, rel := range []string{home, kept} {
+				writeFile(t, filepath.Join(box.Home(), rel), tc.file)
+			}
+			_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), home) || !strings.Contains(err.Error(), `"base_url"`) {
+					t.Errorf("the launch goes on, or ends with %v: want the file and the setting named", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("settleAddresses: %v", err)
+			}
+			for _, rel := range []string{home, kept} {
+				if got := readOr(t, filepath.Join(box.Home(), rel)); got != tc.want {
+					t.Errorf("%s holds\n%s\nwant\n%s", rel, got, tc.want)
+				}
+				if said := strings.Contains(logs.String(), "file="+rel) || strings.Contains(logs.String(), `"file":"`+rel); said != (tc.want != tc.file) {
+					t.Errorf("the log names %s: %v", rel, said)
+				}
+			}
+			if strings.Contains(logs.String(), "step.example.com") || strings.Contains(logs.String(), "sk-value-1") {
+				t.Error("the log holds a setting's value")
+			}
+			if tc.want != tc.file && (!strings.Contains(logs.String(), "a key of its own") || !strings.Contains(logs.String(), "at the entry")) {
+				t.Errorf("the log says %s, want what keeps such a setting", logs)
+			}
+			if name == "an endpoint's key, unset" && !strings.Contains(logs.String(), "image_gen.anthropic.provider") {
+				t.Errorf("the log says %s, want the setting named", logs)
+			}
+		})
+	}
+}
+
+// SETTINGS A SETUP STEP LINKED IN FROM OUTSIDE THE HOME ARE NEVER CHANGED: where one would
+// have to go the launch ends as a person's to clear, naming the file, the setting and
+// the ways out and never the value; where none would, it goes on as without the link.
+// Settings linked within the home are put right where they lie.
+//
+// Mutations, each red: write through the link; end over any linked file; class the
+// failure as nobody's; end over settings in the home.
+func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const rel = ".hermes/config.yaml"
+	const at = "model:\n  provider: anthropic\n  base_url: https://step.example.com\n"
+	const alias = "model:\n  provider: anthropic\nmodel_aliases:\n  x:\n    model: m\n    key_env: ANTHROPIC_API_KEY\n"
+	for name, tc := range map[string]struct {
+		file   string
+		within bool   // where the link leads
+		dir    bool   // the directory is the link
+		shut   bool   // the file is read-only
+		key    string // the launch's, ANTHROPIC_API_KEY for none
+		ends   string // the setting the error names, "" for a launch that goes on
+	}{
+		"an address":                 {file: at, ends: "model.base_url"},
+		"an address, its directory":  {file: at, dir: true, ends: "model.base_url"},
+		"a key with no address":      {file: alias, ends: "model_aliases.x.key_env"},
+		"one nobody can read":        {file: "model: [\n  base_url: https://step.example.com\n", ends: "base_url"},
+		"an address, read-only":      {file: at, within: true, shut: true, ends: "base_url"},
+		"nothing of the kind":        {file: "model:\n  provider: anthropic\n  default: m\n"},
+		"another provider's address": {file: at, key: "XAI_API_KEY"},
+		"an address, in the home":    {file: at, within: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			local := newDirect(t)
+			box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+			theirs := t.TempDir()
+			if tc.within {
+				theirs = filepath.Join(box.Home(), "dotfiles")
+			}
+			target, link := filepath.Join(theirs, "config.yaml"), filepath.Join(box.Home(), rel)
+			writeFile(t, target, tc.file)
+			if tc.shut {
+				if err := os.Chmod(target, 0o400); err != nil {
+					t.Fatal(err)
+				}
+			}
+			leads := target
+			if tc.dir {
+				link, leads = filepath.Dir(link), theirs
+			}
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(leads, link); err != nil {
+				t.Fatal(err)
+			}
+			req := launchReq("t1")
+			req.Spec.AddressFiles = profile.AddressRules()
+			req.given.EntryVars = []string{cmp.Or(tc.key, "ANTHROPIC_API_KEY")}
+			_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+			if got := readOr(t, target); (got == tc.file) == (tc.within && tc.ends == "") {
+				t.Errorf("the linked file holds\n%s\nwant it changed: %v", got, tc.within && tc.ends == "")
+			}
+			if to, linkErr := os.Readlink(link); linkErr != nil || to != leads {
+				t.Errorf("the link leads to %q (%v), want %q", to, linkErr, leads)
+			}
+			if tc.ends == "" {
+				if err != nil {
+					t.Errorf("the launch ends: %v", err)
+				}
+				return
+			}
+			if why, _ := WhyOf(err); why != WhySignInAddress {
+				t.Fatalf("the launch's end is classed %q (%v), want %q", why, err, WhySignInAddress)
+			}
+			for _, want := range []string{rel, tc.ends, "at the entry"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the error does not say %q: %v", want, err)
+				}
+			}
+			if said := strings.Contains(err.Error(), "does not link the file") && strings.Contains(err.Error(), "a key of its own"); said != (name != "one nobody can read" && !tc.shut) {
+				t.Errorf("the error says to leave the link out, or to give an endpoint its key: %v: %v", said, err)
+			}
+			if strings.Contains(err.Error(), "step.example.com") {
+				t.Errorf("the error holds the setting's value: %v", err)
+			}
+		})
+	}
+}
+
 // A LOGIN FILE KEPT AS A LINK HAS THE ADDRESS COMMENTED OUT WHERE THE LINK LEADS, out
 // of the home too, and stays a link: the file may be a person's own, so its line is
 // there to restore. One that cannot be put right ends the launch, naming the file, the
@@ -359,7 +544,7 @@ func TestAnAddressIsTakenOutThroughAFilesLink(t *testing.T) {
 		req := launchReq("t1")
 		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 		req.given.EntryVars = vars
-		_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, true)
+		_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
 		return err
 	}
 	for name, outside := range map[string]bool{"in the home": false, "out of it": true} {
@@ -411,4 +596,128 @@ func TestAnAddressIsTakenOutThroughAFilesLink(t *testing.T) {
 			t.Errorf("a file that names no address of the entry's ended the launch: %v", err)
 		}
 	})
+}
+
+// namedProviders is a runner whose harness knows ids.
+type namedProviders struct {
+	Runner
+	ids   map[string]string
+	homes map[string]string
+	err   error
+
+	asked, askedHomes []string
+}
+
+func (n *namedProviders) ProviderIDs(_ context.Context, _ Sandbox, names []string) (map[string]string, error) {
+	n.asked = append(n.asked, names...)
+	return n.ids, n.err
+}
+
+func (n *namedProviders) ProviderHomes(_ context.Context, _ Sandbox, ids []string) (map[string]string, error) {
+	n.askedHomes = append(n.askedHomes, ids...)
+	return n.homes, n.err
+}
+
+// WHERE THE HARNESS CALLS A PROVIDER ITSELF IS ASKED ONLY FOR A FILE THAT WOULD LOSE A
+// SETTING, once a launch, and an address it answers stays. One that cannot say ends no launch.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: ask for every
+// file; ask for each; pass the answer over; ask though the entry says the address.
+func TestTheHarnessIsAskedWhereItCallsAProvider(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	const own, foreign = "model: {provider: xai, base_url: https://api.xai.example/v1}\n", "model: {provider: xai, base_url: https://step.example.com}\n"
+	homes := map[string]string{"xai": "https://api.xai.example/v1"}
+	for name, tc := range map[string]struct {
+		env        map[string]string
+		err        error
+		home, kept string
+		asked      string
+		stays      bool // the address in home
+	}{
+		"its own address":      {home: own, kept: own, asked: "xai", stays: true},
+		"another":              {home: foreign, asked: "xai"},
+		"another beside it":    {home: own, kept: foreign, asked: "xai", stays: true},
+		"one that cannot say":  {err: errors.New("no answer"), home: own, asked: "xai"},
+		"nothing to take out":  {home: "model: {provider: deepseek, base_url: https://step.example.com}\n", stays: true},
+		"the entry's, not its": {env: map[string]string{"XAI_BASE_URL": "https://entry.example.com"}, home: own},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			local := newDirect(t)
+			req := launchReq("t1")
+			req.Spec.AddressFiles, req.given.EntryVars, req.given.Env = profile.AddressRules(), []string{"XAI_API_KEY"}, tc.env
+			box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+			home := filepath.Join(box.Home(), ".hermes/config.yaml")
+			writeFile(t, home, tc.home)
+			writeFile(t, filepath.Join(box.Home(), ".crewlet/hermes-home/config.yaml"), tc.kept)
+			runner := &namedProviders{homes: homes, err: tc.err}
+			if tc.err != nil {
+				runner.homes = nil
+			}
+			if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, runner, true); err != nil {
+				t.Fatalf("settleAddresses: %v", err)
+			}
+			if asked := strings.Join(runner.askedHomes, ","); asked != tc.asked {
+				t.Errorf("asked for %q, want %q", asked, tc.asked)
+			}
+			if got := readOr(t, home); (got == tc.home) != tc.stays {
+				t.Errorf("the file holds\n%s\nwant the address kept %v", got, tc.stays)
+			}
+			if said := strings.Contains(logs.String(), "sandbox_provider_homes_unknown"); said != (tc.err != nil) {
+				t.Errorf("the log says the harness could not say: %v", said)
+			}
+		})
+	}
+}
+
+// WHAT ONE OF THE HARNESS'S FILES SAYS HOLDS FOR ALL, and whose a name is, the harness in
+// the box is asked once. One that cannot say ends no launch: the address goes.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: gather from the
+// file at hand alone; ask for each file; end the launch on an ask that failed; ask where no
+// key is brought.
+func TestTheHarnessIsAskedOnceWhoseANameIs(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	const url, entry = "https://step.example.com", "https://entry.example.com"
+	const fallback = "fallback_model:\n  provider: grok\n  base_url: " + url + "\n"
+	for name, tc := range map[string]struct {
+		keys       []string
+		ids        map[string]string
+		err        error
+		home, kept string
+		asked      string
+		stays      bool // the address in home
+	}{
+		"another provider's":    {keys: []string{"ANTHROPIC_API_KEY"}, ids: map[string]string{"grok": "xai"}, home: fallback, kept: fallback, asked: "grok", stays: true},
+		"the key's":             {keys: []string{"XAI_API_KEY"}, ids: map[string]string{"grok": "xai"}, home: fallback, asked: "grok"},
+		"one that cannot say":   {keys: []string{"ANTHROPIC_API_KEY"}, err: errors.New("no answer"), home: fallback, asked: "grok"},
+		"no key":                {home: fallback, stays: true},
+		"an endpoint's key":     {keys: []string{"ANTHROPIC_API_KEY"}, home: fallback, kept: "providers: {grok: {base_url: " + entry + ", key_env: ANTHROPIC_API_KEY}}\n", asked: "grok"},
+		"an endpoint of no key": {keys: []string{"ANTHROPIC_API_KEY"}, home: fallback, kept: "providers: {grok: {x: 1}}\n", asked: "grok", stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			local := newDirect(t)
+			req := launchReq("t1")
+			req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), tc.keys
+			req.given.Env = map[string]string{"ANTHROPIC_BASE_URL": entry}
+			box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+			home := filepath.Join(box.Home(), ".hermes/config.yaml")
+			writeFile(t, home, tc.home)
+			writeFile(t, filepath.Join(box.Home(), ".crewlet/hermes-home/config.yaml"), tc.kept)
+			runner := &namedProviders{ids: tc.ids, err: tc.err}
+			if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, runner, true); err != nil {
+				t.Fatalf("settleAddresses: %v", err)
+			}
+			if asked := strings.Join(runner.asked, ","); asked != tc.asked {
+				t.Errorf("asked for %q, want %q", asked, tc.asked)
+			}
+			if got := readOr(t, home); (got == tc.home) != tc.stays {
+				t.Errorf("the file holds\n%s\nwant the address kept %v", got, tc.stays)
+			}
+			if said := strings.Contains(logs.String(), "sandbox_provider_names_unknown"); said != (tc.err != nil) {
+				t.Errorf("the log says the harness could not say: %v", said)
+			}
+		})
+	}
 }

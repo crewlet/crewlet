@@ -52,6 +52,10 @@ type SignInRoute struct {
 	// agent itself turns on, or in place of the entry's own ([SignIns.displaces]).
 	MaySign []string `yaml:"may_sign,omitempty"`
 
+	// ByHost says that the key its address's host is named for may sign its calls in
+	// too, whichever that is ([keysAt]).
+	ByHost bool `yaml:"by_host,omitempty"`
+
 	// Skip is the one of MaySign that turns off the signing of the route's calls by
 	// a cloud's keys (CLAUDE_CODE_SKIP_BEDROCK_AUTH); empty for none.
 	Skip string `yaml:"skip,omitempty"`
@@ -500,6 +504,9 @@ func (p *Profile) validateSignInRoutes(add func(string, ...any)) {
 		}
 		if r.Skip != "" && !slices.Contains(r.MaySign, r.Skip) {
 			add("sign_in_routes[%d] skip %q is not one of the route's may_sign", i, r.Skip)
+		}
+		if r.ByHost && len(r.Address) == 0 {
+			add("sign_in_routes[%d] by_host is set without an address, whose host names the key", i)
 		}
 		if r.SkipValue != "" && r.Skip == "" {
 			add("sign_in_routes[%d] skip_value is set without skip", i)

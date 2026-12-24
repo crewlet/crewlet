@@ -4407,6 +4407,9 @@ type executorRun struct {
 	// loginPaths is, by every path the harness keeps a login at in a box, the rule
 	// of the file there ([sandbox.Spec.LoginPaths]), whether or not the entry has one.
 	loginPaths map[string]harnessprofile.FileRule
+
+	// addressFiles is the harness's own ([sandbox.Spec.AddressFiles]).
+	addressFiles []harnessprofile.AddressRule
 }
 
 // newExecutorRun is the [executorRun] of a box run on agent, the executor-chain
@@ -4428,6 +4431,7 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
 		workflows: agent.Workflows(),
 	}
+	run.addressFiles = profile.AddressRules()
 	run.loginPaths = map[string]harnessprofile.FileRule{}
 	for _, rel := range profile.CredentialPaths {
 		run.loginPaths[rel] = profile.FileRule(path.Base(rel))

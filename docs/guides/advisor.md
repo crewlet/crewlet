@@ -143,6 +143,7 @@ So is an agent the engine paused. When a failure a retry cannot cure happens twi
 | Finding | The fix |
 |---|---|
 | The sandbox could not start as configured (`sandbox.image_unstartable`) | Correct the sandbox settings (`providers.sandbox`), such as the image; saving resumes the agents. If fixed on the host instead (the image pulled, the runtime started), resume each agent from its page. |
+| A sandbox file may name another address for a sign-in (`sandbox.sign_in_address`) | The failed turn's error names the file and says what is wrong with it. Where a setting names another address, set that address at the model's entry (`providers.llm`), give an endpoint of your own a key of its own, or change the setup step that links or writes the file; saving either resumes the agents. Where the file couldn't be read or written, correct the file, then resume each agent from its page. |
 | No model accepted the credential (`models.credential_refused`) | Replace the models' credentials under Settings, Models, then resume each agent from its page. Changing the models they run on resumes them too. |
 
 Work sent to a paused agent waits; nothing is dropped.

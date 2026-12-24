@@ -205,6 +205,16 @@ func (p Profile) Clone() Profile {
 			out.TokenKeys[name] = slices.Clone(keys)
 		}
 	}
+	out.AddressFiles = slices.Clone(p.AddressFiles)
+	for i := range out.AddressFiles {
+		f := &out.AddressFiles[i]
+		f.KeyCommand, f.KeyVariable, f.ByHost = slices.Clone(f.KeyCommand), slices.Clone(f.KeyVariable), slices.Clone(f.ByHost)
+		f.Parts = slices.Clone(f.Parts)
+		for k := range f.Parts {
+			f.Parts[k].Address = slices.Clone(f.Parts[k].Address)
+			f.Parts[k].Key = slices.Clone(f.Parts[k].Key)
+		}
+	}
 	if p.IdentityKeys != nil {
 		out.IdentityKeys = make(map[string][]string, len(p.IdentityKeys))
 		for name, keys := range p.IdentityKeys {

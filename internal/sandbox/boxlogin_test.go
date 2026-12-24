@@ -748,7 +748,7 @@ func TestAWrappedBoxAnswersForItsLogin(t *testing.T) {
 	if !launchSeeded(req, wrapped) {
 		t.Error("the run is not told that its entry's login is in its box")
 	}
-	if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, wrapped, true); err != nil {
+	if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, wrapped, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := box.Login().Stepped; got != 1 {

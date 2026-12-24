@@ -169,6 +169,10 @@ type Spec struct {
 	// launch that continues in a box looks at ([Coordinator.settleLogin]).
 	LoginPaths map[string]harnessprofile.FileRule
 
+	// AddressFiles is each file of Harness's own settings under a box's home that may
+	// name a sign-in's address ([Coordinator.settleAddresses]), looked at in order.
+	AddressFiles []harnessprofile.AddressRule
+
 	// Secrets is every value the launch hands the box from a credential
 	// position ([HandedSecrets.Values]). A container box's home cache
 	// ([Local.CreateProvisioned]) caches no step that writes one into a file,
@@ -1457,6 +1461,19 @@ type HoldTries struct {
 	// as its harness puts the note in the session, before the agent acts on
 	// it; zero for none.
 	Given int
+}
+
+// ProviderNamer is the optional word of a runner whose harness can be asked whose the
+// names in its settings are, before a job starts.
+type ProviderNamer interface {
+	// ProviderIDs is the provider's id, in small letters, for each of names that the
+	// harness in box knows, an alias's too; a name it does not know is not in it.
+	ProviderIDs(ctx context.Context, box Sandbox, names []string) (map[string]string, error)
+
+	// ProviderHomes is where the harness itself calls each provider of ids, by its id,
+	// AS NOTHING OF THE BOX'S SAYS IT: no setting, variable or plugin of a person's has
+	// a word in the answer.
+	ProviderHomes(ctx context.Context, box Sandbox, ids []string) (map[string]string, error)
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to

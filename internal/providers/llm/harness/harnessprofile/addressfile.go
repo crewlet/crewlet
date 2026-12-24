@@ -1,0 +1,572 @@
+package harnessprofile
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// AddressFile is a file of a harness's own beside its login that says where a model
+// provider's calls go: its settings in YAML, or, for a name that ends in `.env`, variables.
+//
+// EVERY PLACE THE HARNESS MAY READ IS LISTED, in no order: which of them it reads first
+// is its own, and moves with its releases.
+type AddressFile struct {
+	// Path is the file, relative to the home.
+	Path string `yaml:"path"`
+
+	// Provider is the setting that names the provider a mapping's calls go to, and
+	// KeyCommand each whose command prints an endpoint's key. WHAT A SCRIPT PRINTS its
+	// command doesn't say: one that names no key of the launch's counts as a person's own.
+	// KeyVariable is each setting of a [AddressPart]'s Key that holds a variable's name.
+	Provider    string   `yaml:"provider,omitempty"`
+	KeyCommand  []string `yaml:"key_command,omitempty"`
+	KeyVariable []string `yaml:"key_variable,omitempty"`
+
+	// Parts are the settings at the file's top that hold model providers. An address
+	// counts by its NAME, at any depth under one, never by a list of whole paths.
+	Parts []AddressPart `yaml:"parts,omitempty"`
+
+	// ByHost is each name of a provider the harness calls at the address with the key
+	// its host is named for (DEEPSEEK_API_KEY at llm.deepseek.example) and no other; one
+	// that ends in a colon is each name it begins. A file that names no provider is one.
+	ByHost []string `yaml:"by_host,omitempty"`
+
+	// Variables says that a setting at the top of the file whose name is a variable's
+	// is that variable, where the run's environment sets none. All a `.env` file has.
+	Variables bool `yaml:"variables,omitempty"`
+}
+
+// AddressPart is one part of an [AddressFile].
+type AddressPart struct {
+	// Part is the setting at the file's top, or one within another by a dot
+	// (model.aliases), which is then no part of that; empty for the top's own alone.
+	Part string `yaml:"part,omitempty"`
+
+	// Address is each setting that may hold an address there. One that is a reference
+	// to a variable, ${VAR}, is the run's.
+	Address []string `yaml:"address"`
+
+	// Entries says what names each of its entries, empty for a part whose mappings
+	// name their provider.
+	Entries AddressEntries `yaml:"entries,omitempty"`
+
+	// Key is each setting that gives a mapping there a key of its own, the key itself or
+	// the name of its variable: ONLY ONE EVERY RELEASE READS THERE. An alias's is none
+	// that keeps an address: where its variable is unset, the host's key goes.
+	Key []string `yaml:"key,omitempty"`
+
+	// AsTop says that the harness reads the part's own settings and the top's as one.
+	AsTop bool `yaml:"as_top,omitempty"`
+}
+
+// AddressEntries is what the name of an entry in an [AddressPart] is.
+type AddressEntries string
+
+const (
+	// EntriesEndpoint is an endpoint's own name, which any provider setting may refer to.
+	EntriesEndpoint AddressEntries = "endpoint"
+	// EntriesVendor is a vendor's, whose key signs the entry's calls in.
+	EntriesVendor AddressEntries = "vendor"
+	// EntriesAlias is another name of a model.
+	EntriesAlias AddressEntries = "alias"
+)
+
+// Valid reports whether e is one of the above, or empty.
+func (e AddressEntries) Valid() bool {
+	return e == "" || e == EntriesEndpoint || e == EntriesVendor || e == EntriesAlias
+}
+
+// byHost reports whether the harness calls an entry at its address with the key the host
+// is named for, whichever provider it names beside it.
+func (e AddressEntries) byHost() bool { return e == EntriesEndpoint || e == EntriesAlias }
+
+// AddressRule is an [AddressFile] with what each provider's calls are signed by, for a
+// launch that holds the file to the address its sign-in was configured with.
+type AddressRule struct {
+	AddressFile
+
+	// Routes is by its id, as the harness names its provider.
+	Routes map[string]SignInRoute
+}
+
+// Launched is what a launch signs its run in with, and where it says that goes.
+type Launched struct {
+	// Keys is each variable it brings that may sign a route in, by the run's
+	// environment or by a login's file.
+	Keys []string
+
+	// Env is the run's environment, and Login what a login's file names.
+	Env   map[string]string
+	Login map[string]string // digests ([Brought.Addresses])
+
+	// Values is what a login's file sets a key to ([FileRule.KeyValues]). Env has those
+	// of the environment's.
+	Values map[string]string
+}
+
+// keysIn is each key text names, BY ITS VARIABLE OR BY ITS VALUE: a setup step may have
+// written either.
+func (l Launched) keysIn(text string) []string {
+	return slices.DeleteFunc(slices.Clone(l.Keys), func(key string) bool {
+		return !slices.ContainsFunc([]string{key, l.Env[key], l.Values[key]}, func(word string) bool {
+			return word != "" && containsWord(text, word)
+		})
+	})
+}
+
+// AddressRules is the rule of each of the profile's AddressFiles, in their order.
+func (p *Profile) AddressRules() []AddressRule {
+	routes := make(map[string]SignInRoute, len(p.SignInRoutes))
+	for _, r := range p.SignInRoutes {
+		routes[r.ID] = r
+	}
+	var rules []AddressRule
+	for _, f := range p.AddressFiles {
+		rules = append(rules, AddressRule{AddressFile: f, Routes: routes})
+	}
+	return rules
+}
+
+// Concerns reports whether by brings a key of any route's, or one a host may be named
+// for: a file is looked at for no other launch.
+func (r AddressRule) Concerns(by Launched) bool {
+	for _, route := range r.Routes {
+		if route.takes(by.Keys) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(by.Keys, func(key string) bool { return vendorOf(key) != "" })
+}
+
+// takes reports whether any of keys signs the route in, or may.
+func (r SignInRoute) takes(keys []string) bool {
+	return slices.ContainsFunc(slices.Concat(r.Signs, r.MaySign), func(key string) bool { return slices.Contains(keys, key) })
+}
+
+// LessAddress is content, a copy of the file, with each address commented out where a key
+// by brings may sign the calls to it and by does not name it for that key; names is theirs,
+// sorted, and content itself and none otherwise. between is what the launch's files name
+// between them ([AddressRule.Gather]).
+//
+// A KEY OF THE LAUNCH'S STAYS NAMED ONLY WHERE ITS CALLS ARE KNOWN TO GO TO THE LAUNCH'S
+// OWN ADDRESS ([AddressRule.goesHome]), in whichever mapping of the file it is. An address
+// is held to the keys that stay and to every provider its mapping names, or the file does.
+//
+// EVERY OTHER BYTE STAYS where each setting is a line of its own beside others. Elsewhere
+// (the only one, a flow mapping, an anchor's) the file is written anew, the setting empty
+// and what it was in a comment.
+func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNames) (rest []byte, names []string, err error) {
+	if r.dotenv() {
+		return r.lessVariables(content, by, between)
+	}
+	doc, err := decodeYAML(content)
+	if err != nil {
+		if !r.mayName(content, by) {
+			return content, nil, nil
+		}
+		return nil, nil, fmt.Errorf("reading it as YAML: %w", err)
+	}
+	places := r.places(doc, by)
+	var all []string
+	for _, p := range places {
+		if !p.elsewhere {
+			all = append(all, p.providers...)
+		}
+	}
+	var out [][]any
+	for _, p := range places {
+		signed, ownKey := r.signs(p, by, between)
+		for _, name := range slices.Sorted(maps.Keys(p.addresses)) {
+			if !r.keeps(p.addresses[name], p, signed, ownKey, all, by, between) {
+				out = append(out, append(slices.Clone(p.path), name))
+				delete(p.addresses, name)
+			}
+		}
+	}
+	for _, p := range places { // BY THE ADDRESSES THAT STAY.
+		for _, named := range p.named {
+			taken := slices.ContainsFunc(out, func(path []any) bool { return slices.Equal(path, named.path) })
+			if !taken && !r.goesHome(p, named.keys, by, between) {
+				out = append(out, named.path)
+			}
+		}
+		if len(p.addresses) == 0 {
+			for _, ref := range p.refers {
+				if r.lendsKey(p, ref.name, by, between) {
+					out = append(out, ref.path)
+				}
+			}
+		}
+	}
+	if r.Variables {
+		for _, name := range slices.Sorted(maps.Keys(doc)) {
+			if value := textOf(doc[name]); value != "" && r.moves(name, value, by, between) {
+				out = append(out, []any{name})
+			}
+		}
+	}
+	if len(out) == 0 {
+		return content, nil, nil
+	}
+	for _, path := range out {
+		names = append(names, pathText(path))
+	}
+	slices.Sort(names)
+	if rest, err = settingsOut(content, out); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", strings.Join(names, ", "), err)
+	}
+	return rest, names, nil
+}
+
+// lessVariables is [AddressRule.LessAddress] of a file of variables.
+func (r AddressRule) lessVariables(content []byte, by Launched, between *AddressNames) (rest []byte, names []string, err error) {
+	lines, err := linesOf(content)
+	if err != nil {
+		return nil, nil, err
+	}
+	rest, names = lessLines(content, lines, func(line envLine) bool {
+		return line.set && r.moves(line.name, line.valueText(), by, between)
+	})
+	return rest, names, nil
+}
+
+// mayName reports whether content, which this parser refuses and the harness may not,
+// may name an address, or a key of the launch's: one of the settings as it is written, or
+// whatever it may be written as, by an escape or in another encoding.
+func (r AddressRule) mayName(content []byte, by Launched) bool {
+	if !utf8.Valid(content) || bytes.ContainsAny(content, "\\\x00") {
+		return true
+	}
+	names := r.addressNames()
+	if len(by.keysIn(string(content))) > 0 {
+		names = append(names, r.keyNames()...)
+	}
+	if slices.ContainsFunc(names, func(name string) bool { return containsWord(string(content), name) }) {
+		return true
+	}
+	for _, route := range r.Routes {
+		if r.Variables && slices.ContainsFunc(route.addresses(), func(name string) bool { return bytes.Contains(content, []byte(name)) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// signs is what may sign p's calls in at an address, by its own words and those of each
+// mapping that shares an endpoint with it, and whether p has a key of its own: a person's,
+// or one of the launch's that stays there.
+func (r AddressRule) signs(p *addressPlace, by Launched, between *AddressNames) (signed []string, ownKey bool) {
+	ownKey = p.ownKey
+	for _, with := range append(between.sharing(p), p) {
+		signed = append(signed, with.signed...)
+		for _, named := range with.named {
+			if r.goesHome(with, named.keys, by, between) {
+				signed = append(signed, named.keys...)
+				ownKey = ownKey || with == p && named.own
+			}
+		}
+	}
+	return signed, ownKey
+}
+
+// goesHome reports whether the calls of p, which names keys of the launch's, are KNOWN to
+// go where each of them was configured for: to an address by names for it, or, with none
+// there, to its own provider, or one it may sign in whose address the launch says.
+func (r AddressRule) goesHome(p *addressPlace, keys []string, by Launched, between *AddressNames) bool {
+	return every(keys, func(key string) bool {
+		named := func(address string) bool { return r.isHome(address, key, by, between) }
+		if at := p.at(); len(at) > 0 {
+			return every(at, named)
+		}
+		if p.entries == EntriesVendor {
+			return slices.Contains(p.signed, key)
+		}
+		providers := p.providers
+		if p.entries == EntriesEndpoint {
+			providers = p.endpoint
+		}
+		return len(providers) > 0 && every(providers, func(name string) bool {
+			if at := between.addressesOf(name); p.entries != EntriesEndpoint && len(at) > 0 {
+				return every(at, named)
+			}
+			if id, known := between.id(name); known {
+				name = id
+			}
+			route := r.Routes[name]
+			return !r.goesByHost(name) && (slices.Contains(route.Signs, key) || route.takes([]string{key}) && by.places(route))
+		})
+	})
+}
+
+// isHome reports whether address is one the launch's sign-in says key's calls go to.
+func (r AddressRule) isHome(address, key string, by Launched, between *AddressNames) bool {
+	return slices.ContainsFunc(r.routesOf(key), func(route SignInRoute) bool { return between.names(address, route, by) })
+}
+
+// lendsKey reports whether the vendor's key may sign the calls of p, a vendor's entry with no
+// address of its own, at the endpoint name: one that has no key of its own, or only one whose
+// variable nothing sets, at an address by doesn't name. ONLY THE REFERENCE GOES, since no
+// other setting that calls the endpoint is signed by that key.
+func (r AddressRule) lendsKey(p *addressPlace, name string, by Launched, between *AddressNames) bool {
+	if every(between.addressesOf(name), func(address string) bool {
+		return every(p.signed, func(key string) bool { return r.isHome(address, key, by, between) })
+	}) {
+		return false
+	}
+	return slices.ContainsFunc(between.declared[endpointName(name)], func(at *addressPlace) bool {
+		return !slices.ContainsFunc(at.own, func(variable string) bool {
+			return variable == "" || by.Env[variable] != "" || between.sets[variable]
+		})
+	})
+}
+
+func every(all []string, is func(string) bool) bool {
+	return !slices.ContainsFunc(all, func(one string) bool { return !is(one) })
+}
+
+// keeps reports whether address may stay in the mapping p, whose calls signed signs in: no
+// key by brings goes there, or by names it for each that may. all is every provider the
+// file names. IN NO PART OF THE PROFILE'S an address is one of a model provider's only
+// beside a provider that is known.
+func (r AddressRule) keeps(address string, p *addressPlace, signed []string, ownKey bool,
+	all []string, by Launched, between *AddressNames) bool {
+
+	if !every(signed, func(key string) bool { return r.isHome(address, key, by, between) }) {
+		return false
+	}
+	// A KEY OF ITS OWN GOES WITH IT, set or not, and no other by the host alone.
+	atHost := ownKey || r.keepsAtHost(address, by, between)
+	providers := p.providers
+	if p.elsewhere {
+		return every(providers, func(name string) bool {
+			return !r.goesByHost(name) && !r.isProvider(name, between) || r.keepsBeside(address, name, atHost, by, between)
+		})
+	}
+	if p.entries.byHost() {
+		providers = nil
+	}
+	if len(providers) == 0 {
+		if !atHost {
+			return false
+		}
+		if !ownKey && p.entries == "" {
+			providers = all
+		}
+	}
+	for _, name := range p.endpoint {
+		if r.isProvider(name, between) {
+			providers = append(slices.Clone(providers), name)
+		}
+	}
+	return !slices.ContainsFunc(providers, func(name string) bool { return !r.keepsBeside(address, name, atHost, by, between) })
+}
+
+// keepsBeside is [AddressRule.keeps] for one provider's name. ONE NEITHER THE PROFILE NOR
+// THE HARNESS KNOWS may be any route's, unless it is an endpoint's of the files' own.
+// atHost is whether address may stay beside one that goes by the host.
+func (r AddressRule) keepsBeside(address, provider string, atHost bool, by Launched, between *AddressNames) bool {
+	if r.goesByHost(provider) {
+		return atHost
+	}
+	id := provider
+	if _, known := r.Routes[id]; !known {
+		declared := between.declares(provider)
+		if declared && !atHost {
+			return false
+		}
+		if id, known = between.id(provider); !known {
+			return declared
+		}
+		if r.goesByHost(id) {
+			return atHost
+		}
+	}
+	route, known := r.Routes[id]
+	return known && (!route.takes(by.Keys) || between.names(address, route, by))
+}
+
+// keepsAtHost is [AddressRule.keeps] for a mapping whose calls are signed by the key the
+// address's host is named for.
+func (r AddressRule) keepsAtHost(address string, by Launched, between *AddressNames) bool {
+	return every(keysAt(address, by.Keys), func(key string) bool { return r.isHome(address, key, by, between) })
+}
+
+// isProvider reports whether name, an endpoint's own, is a provider's too: a route's id,
+// or one the installed harness knows. Unasked or unknown, it is an endpoint's alone.
+func (r AddressRule) isProvider(name string, between *AddressNames) bool {
+	if _, known := r.Routes[name]; known {
+		return true
+	}
+	_, known := between.id(name)
+	return known
+}
+
+func (r AddressRule) goesByHost(provider string) bool {
+	return provider == "" || slices.ContainsFunc(r.ByHost, func(name string) bool {
+		return provider == name || strings.HasSuffix(name, ":") && strings.HasPrefix(provider, name)
+	})
+}
+
+// routesOf is each route key signs in, or may.
+func (r AddressRule) routesOf(key string) []SignInRoute {
+	var routes []SignInRoute
+	for _, route := range r.Routes {
+		if route.takes([]string{key}) {
+			routes = append(routes, route)
+		}
+	}
+	return routes
+}
+
+// moves reports whether the variable name, set to value where by sets none, would be the
+// address of a key by brings.
+func (r AddressRule) moves(name, value string, by Launched, between *AddressNames) bool {
+	if by.Env[name] != "" || by.Login[name] != "" {
+		return false
+	}
+	for _, route := range r.Routes {
+		if standsIn(route.addresses(), name) && !between.names(value, route, by) && (route.takes(by.Keys) || route.ByHost && len(keysAt(value, by.Keys)) > 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// Named is what of the file may be an address, for an error a person reads.
+func (f AddressFile) Named() string {
+	var said []words.Said
+	if names := f.addressNames(); len(names) > 0 {
+		said = append(said, words.Said("each "+words.Or(names)+" of a model provider"))
+	}
+	if f.Variables {
+		said = append(said, "each variable that is a provider's address")
+	}
+	return words.And(said)
+}
+
+// addressNames is each setting that may hold an address in any part, sorted.
+func (f AddressFile) addressNames() []string {
+	var names []string
+	for _, part := range f.Parts {
+		names = append(names, part.Address...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// keyNames is each setting that gives a mapping a key in any part, a command's too, sorted.
+func (f AddressFile) keyNames() []string {
+	names := slices.Clone(f.KeyCommand)
+	for _, part := range f.Parts {
+		names = append(names, part.Key...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+func (f AddressFile) dotenv() bool { return strings.HasSuffix(f.Path, ".env") }
+
+// addresses is each variable that says where the route's calls go.
+func (r SignInRoute) addresses() []string { return slices.Concat(r.Address, r.Endpoint) }
+
+// names reports whether the launch says itself that route's calls go to address: by an
+// address variable of the route's, a last slash aside, or address refers to one. A
+// REFERENCE TO ANY OTHER VARIABLE NAMES NOTHING: a file of the box may set it anew.
+func (l Launched) names(address string, route SignInRoute) bool {
+	bare := func(s string) string { return strings.TrimRight(strings.TrimSpace(s), "/") }
+	referred := ""
+	if found := refs().FindStringSubmatch(address); found != nil {
+		referred = found[1]
+	}
+	address = bare(address)
+	return slices.ContainsFunc(route.addresses(), func(name string) bool {
+		value, digest := l.Env[name], l.Login[name]
+		if value == "" && digest == "" {
+			return false
+		}
+		return name == referred || value != "" && bare(value) == address ||
+			digest != "" && (digest == digestOf(address) || digest == digestOf(address+"/"))
+	})
+}
+
+// places reports whether the launch says where route's calls go.
+func (l Launched) places(route SignInRoute) bool {
+	return slices.ContainsFunc(route.addresses(), func(name string) bool { return l.Env[name] != "" || l.Login[name] != "" })
+}
+
+// refs finds a text that is a reference to a variable, ${VAR} or ${env:VAR}, and no more.
+var refs = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s*\$\{\s*(?:env:)?\s*(\w+)\s*\}\s*$`) })
+
+// plain finds the host of an address that is no more than scheme://host[:port]/path.
+var plain = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?(?:/[A-Za-z0-9._~/-]*)?$`)
+})
+
+// keysAt is each of keys that is named for a part of address's host
+// (DEEPSEEK_API_KEY at llm.deepseek.example). AN ADDRESS THAT SAYS MORE THAN A HOST AND A
+// PATH MAY BE ANY HOST, since two readers of it need not agree on one. A host of a
+// single part names a machine beside the box, never a vendor.
+func keysAt(address string, keys []string) []string {
+	var parts []string
+	found := plain().FindStringSubmatch(strings.TrimSpace(address))
+	if found != nil {
+		parts = strings.Split(strings.Trim(found[1], "."), ".")
+	}
+	return slices.DeleteFunc(slices.Clone(keys), func(key string) bool {
+		vendor := vendorOf(key)
+		return vendor == "" || found != nil && (len(parts) < 2 || !slices.ContainsFunc(parts, func(part string) bool {
+			return strings.ToUpper(strings.ReplaceAll(part, "-", "_")) == vendor
+		}))
+	})
+}
+
+// vendorOf is what key is named for, DEEPSEEK of DEEPSEEK_API_KEY, "" for another name.
+func vendorOf(key string) string {
+	vendor, _ := strings.CutSuffix(key, "_API_KEY")
+	if vendor == key {
+		return ""
+	}
+	return vendor
+}
+
+// addressFileFaults is what is wrong with the profile's AddressFiles.
+func (p *Profile) addressFileFaults(add func(format string, args ...any)) {
+	for i, f := range p.AddressFiles {
+		if f.Path == "" || path.IsAbs(f.Path) || path.Clean(f.Path) != f.Path || strings.HasPrefix(f.Path, "..") {
+			add("address_files[%d] path %q is no path under the home: name the file relative to it", i, f.Path)
+		}
+		if f.dotenv() {
+			if !f.Variables || f.Provider != "" || len(f.Parts)+len(f.ByHost)+len(f.KeyCommand) > 0 {
+				add("address_files[%d] path %q is a file of variables: set variables and no more", i, f.Path)
+			}
+			continue
+		}
+		if f.Provider == "" {
+			add("address_files[%d] provider is empty: name the setting that names a mapping's provider", i)
+		}
+		if slices.ContainsFunc(f.ByHost, func(name string) bool { return name == "" || name != strings.ToLower(name) }) {
+			add("address_files[%d] by_host holds a name no provider is read by: write each in small letters", i)
+		}
+		if len(f.Parts) == 0 {
+			add("address_files[%d] names no parts: name each setting at the file's top that holds model providers", i)
+		}
+		for _, part := range f.Parts {
+			if len(part.Address) == 0 || slices.Contains(part.Address, "") {
+				add("address_files[%d] part %q names no address: name each setting that may hold one there", i, part.Part)
+			}
+			if !part.Entries.Valid() || part.Entries != "" && (part.Part == "" || part.AsTop) {
+				add("address_files[%d] part %q has entries %q: set endpoint, vendor or alias, on a part of its own, or leave it out",
+					i, part.Part, part.Entries)
+			}
+		}
+	}
+}

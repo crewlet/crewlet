@@ -64,6 +64,10 @@ type FileRule struct {
 	// MaySign are those of Addresses a key signs in at only where the route's own
 	// key is not set: beside that one, the address is not this key's.
 	MaySign map[string][]string `json:"may_sign,omitempty"`
+
+	// ByHost are, for a `.env` file, the addresses whose calls the key their host is
+	// named for signs in too ([SignInRoute.ByHost]).
+	ByHost []string `json:"by_host,omitempty"`
 }
 
 // FileRule is the rule of the credential file named name.
@@ -78,6 +82,11 @@ func (p *Profile) FileRule(name string) FileRule {
 	}
 	if rule.dotenv() {
 		rule.Addresses, rule.MaySign = p.addressesByKey()
+		for _, r := range p.SignInRoutes {
+			if r.ByHost {
+				rule.ByHost = append(rule.ByHost, r.Address...)
+			}
+		}
 	}
 	return rule
 }
@@ -149,7 +158,9 @@ func (r FileRule) login(content []byte, addressed bool) ([]byte, error) {
 		// out, and would keep the address from the one that goes.
 		keys := maps.Clone(login)
 		for name, value := range doc {
-			if r.goesWith(name, keys, keys) {
+			beside := maps.Clone(keys)
+			beside[name] = value
+			if r.goesWith(name, keys, beside) {
 				login[name] = value
 			}
 		}

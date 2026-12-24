@@ -12,6 +12,7 @@
   - `internal/notice.TestAHeldConversationIsANotice`
   - `internal/engine.TestOnlyARunOfOneFailurePausesTheSeat`
   - `internal/engine.TestAChangedSettingLiftsTheFailurePause`
+  - `internal/engine.TestEitherWayOutOfASignInsAddressLiftsItsPause`
   - `internal/engine.TestEveryFailureKindIsClassified`
   - `internal/engine.TestAChainThatRefusedEveryCredentialIsAFailureThatWillRepeat`
   - `internal/queue/jetstream.TestARedeliveryIsSpreadAroundItsSpacing`
@@ -33,7 +34,8 @@
 
 **A turn failure the engine knows will happen again until a person changes
 something pauses its seat on its second time in a row.** The failures are a
-closed table: the sandbox runtime refusing the box as configured, and every
+closed table: the sandbox runtime refusing the box as configured, a settings
+file in the box naming another address for a sign-in the launch brings, and every
 model of the seat's chain refusing its credential. Every other failure,
 including a sandbox runtime that is down, is left to the redelivery, whose
 spacing is now spread by a fifth so seats that failed together do not come
@@ -42,7 +44,8 @@ back on one second.
 The pause is a seat pause like a person's: one record per seat in the
 coordination store, taken by the engine (`by: engine`, kind `system`), with the
 failure's kind and a fingerprint of the settings it depends on (the seat's
-sandbox and the company's, or the seat's models and the company's). So it holds
+sandbox and the company's, the seat's models and the company's, or both for a
+sign-in's address). So it holds
 the seat's inbox on whichever node holds the seat, survives a restart and a
 move, says why on every screen that shows a paused seat, and drops nothing:
 the delivery that tripped it waits at the head of the inbox.

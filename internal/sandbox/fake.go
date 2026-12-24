@@ -991,8 +991,8 @@ func (s *FakeSandbox) HoldSeeded(context.Context, map[string]string,
 	return droppedLogin{}, nil
 }
 
-// LoginAddresses implements [loginHolder]: as HoldSeeded, none.
-func (s *FakeSandbox) LoginAddresses(string) []string { return nil }
+// LoginBrought implements [loginHolder]: as HoldSeeded, nothing.
+func (s *FakeSandbox) LoginBrought(string) harnessprofile.Brought { return harnessprofile.Brought{} }
 
 // HoldLogin implements [loginHolder]: see [FakeSandbox.Login].
 func (s *FakeSandbox) HoldLogin(_ context.Context, files map[string]string,

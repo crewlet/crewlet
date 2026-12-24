@@ -4329,12 +4329,16 @@ hermes:
   # Which key goes to which of those addresses, as 0.23.3 reads them: its
   # PROVIDER_REGISTRY's api_key_env_vars and base_url_env_var, its provider
   # plugins' env_vars, and the keys its OpenRouter and custom routes fall back to.
-  # Never by the names, which don't pair: GLM_BASE_URL takes ZAI_API_KEY.
+  # Never by the names, which don't pair: GLM_BASE_URL takes ZAI_API_KEY. A custom
+  # endpoint with no address is called at CUSTOM_BASE_URL, then at OPENROUTER_BASE_URL, with
+  # the key its host is named for (by_host; 1.0.8 and 1.1.0 too).
   provider_named_by: HERMES_INFERENCE_PROVIDER
   sign_in_routes:
     - {id: openai-api, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY]}
-    - {id: openrouter, address: [OPENROUTER_BASE_URL], signs: [OPENROUTER_API_KEY], may_sign: [OPENAI_API_KEY]}
-    - {id: custom, address: [CUSTOM_BASE_URL], may_sign: [OPENAI_API_KEY, OPENROUTER_API_KEY, OLLAMA_API_KEY]}
+    - {id: openrouter, address: [OPENROUTER_BASE_URL], signs: [OPENROUTER_API_KEY], may_sign: [OPENAI_API_KEY],
+       by_host: true}
+    - {id: custom, address: [CUSTOM_BASE_URL], may_sign: [OPENAI_API_KEY, OPENROUTER_API_KEY, OLLAMA_API_KEY],
+       by_host: true}
     - {id: anthropic, address: [ANTHROPIC_BASE_URL],
        signs: [ANTHROPIC_API_KEY, ANTHROPIC_TOKEN, CLAUDE_CODE_OAUTH_TOKEN]}
     - {id: gemini, address: [GEMINI_BASE_URL], signs: [GOOGLE_API_KEY, GEMINI_API_KEY]}
@@ -4402,6 +4406,51 @@ hermes:
        may_sign: [GOOGLE_APPLICATION_CREDENTIALS]}
     - {id: azure-foundry, address: [AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT, ANTHROPIC_FOUNDRY_BASE_URL],
        signs: [AZURE_FOUNDRY_API_KEY, AZURE_OPENAI_API_KEY, AZURE_ANTHROPIC_KEY, ANTHROPIC_FOUNDRY_API_KEY]}
+  # Its settings name both at the top or under model, which it reads as one, and the
+  # provider beside the model's name too (_normalize_root_model_keys, 1.0.8 and 1.1.0). It
+  # goes on with a fallback, and hands work to a helper model (auxiliary), a subagent
+  # (delegation) or another name of a model (an alias), each of which may name its own. An
+  # endpoint (providers, custom_providers) is called with the key it names, and any of the
+  # others may refer to it by its name. None, auto and custom, by any of its names, are
+  # called with the key the address's host is named for alone, and so are an endpoint and an
+  # alias at an address, whichever provider they name. Speech and images name their vendor by
+  # their settings' own name. Its gateway takes a variable at the top where the run's
+  # environment sets none. All measured on both, but for speech to text (stt), held as the
+  # other two are. A mixture's slots (moa) are not here: their address is not read.
+  # The second is the copy a run keeps where its home is a link out of the box, and
+  # everywhere else a link to the first (hermesOwnHome), so it is looked at after it.
+  address_files:
+    - path: .hermes/config.yaml
+      provider: provider
+      key_command: &hermes_key_command [key_cmd]
+      key_variable: &hermes_key_variable [key_env]
+      # A KEY COUNTS ONLY WHERE 0.23.3, 1.0.8 AND 1.1.0 ALL READ IT (measured on each).
+      parts: &hermes_parts
+        - {address: [base_url, api_base]}
+        - {part: model, address: [base_url, api_base], key: [api_key], as_top: true}
+        - {part: model.aliases, address: [base_url], key: [api_key, key_env], entries: alias}
+        - {part: fallback_providers, address: [base_url], key: [api_key, key_env]}
+        - {part: fallback_model, address: [base_url], key: [api_key, key_env]}
+        - {part: auxiliary, address: [base_url], key: [api_key, key_env]}
+        - {part: delegation, address: [base_url], key: [api_key]}
+        - {part: model_aliases, address: [base_url], key: [api_key, key_env], entries: alias}
+        - {part: providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env], entries: endpoint}
+        - {part: custom_providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env], entries: endpoint}
+        - {part: tts, address: [base_url], entries: vendor}
+        - {part: image_gen, address: [base_url], entries: vendor}
+        - {part: stt, address: [base_url], entries: vendor}
+      by_host: &hermes_by_host [auto, custom, "custom:", local, ollama, vllm, llamacpp, llama.cpp, llama-cpp]
+      variables: true
+    - path: .crewlet/hermes-home/config.yaml
+      provider: provider
+      key_command: *hermes_key_command
+      key_variable: *hermes_key_variable
+      parts: *hermes_parts
+      by_host: *hermes_by_host
+      variables: true
+    # Read beside .env, for what neither it nor the environment sets (measured on both).
+    - {path: .hermes/.op.env, variables: true}
+    - {path: .crewlet/hermes-home/.op.env, variables: true}
   #
   # FAILURES ARE PRINTED ON STDOUT, so the default scope is the right one. A
   # turn the provider refused ends with the harness's own explanation where the

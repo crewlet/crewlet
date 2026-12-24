@@ -2,8 +2,10 @@ package harnessprofile
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -197,6 +199,38 @@ func (r FileRule) Onto(home, shared []byte) (out []byte, dropped []string, err e
 	return withNotes(out, notes), dropped, nil
 }
 
+// AddressesOf is each variable of a `.env` file that may say where key goes.
+func (r FileRule) AddressesOf(key string) []string {
+	if vendorOf(key) == "" {
+		return r.Addresses[key]
+	}
+	return slices.Concat(r.Addresses[key], r.ByHost)
+}
+
+// KeyValues is what content, a copy of a `.env` file, sets each of keys to that it sets.
+func (r FileRule) KeyValues(content []byte, keys []string) (map[string]string, error) {
+	doc, err := r.decode(content)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s for its keys: %w", r.Name, err)
+	}
+	values := map[string]string{}
+	for _, key := range keys {
+		if value := textOf(doc[key]); value != "" {
+			values[key] = value
+		}
+	}
+	return values, nil
+}
+
+// Variables is the name of each variable content, a copy of a `.env` file, sets, none for
+// any other file.
+func (r FileRule) Variables(content []byte) []string {
+	if !r.dotenv() {
+		return nil
+	}
+	return variablesOf(content)
+}
+
 // LessAddresses is content, a copy of a `.env` file, with each address there of a
 // key of keys, which a launch hands its run beside the file, commented out
 // ([commentedOut]), and their names sorted; content itself for none. One that own
@@ -204,20 +238,46 @@ func (r FileRule) Onto(home, shared []byte) (out []byte, dropped []string, err e
 // of: the two are one sign-in, and the file's. LINE BY LINE, never decoded: the file
 // is not the engine's, so one [envfile.ReadFile] refuses loses the address too, and
 // every other line stays as it is.
-func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte, names []string) {
+func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte, names []string, err error) {
 	if len(r.Addresses) == 0 {
-		return content, nil
+		return content, nil, nil
 	}
-	lines, held := envLines(content), map[string]any{}
+	lines, err := linesOf(content)
+	if err != nil {
+		return nil, nil, err
+	}
+	held := map[string]any{}
 	for _, line := range lines {
 		if line.set {
-			held[line.name] = line.name
+			held[line.name] = cmp.Or(line.valueText(), unread)
 		}
 	}
 	brought := setOf(slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return held[key] != nil }))
+	rest, names = lessLines(content, lines, func(line envLine) bool {
+		return !slices.Contains(own, line.name) && r.goesWith(line.name, brought, held)
+	})
+	return rest, names, nil
+}
+
+// unread stands for a value the engine's reader does not find, as beside a quoted name:
+// as an address, any host.
+const unread = "?"
+
+// linesOf is content, a copy of a `.env` file, by its lines. ONE IN ANOTHER ENCODING IS
+// REFUSED, since a harness may put it right before it reads it and no name here is found.
+func linesOf(content []byte) ([]envLine, error) {
+	if bytes.IndexByte(content, 0) >= 0 {
+		return nil, errors.New("it holds a NUL byte, as one that is no UTF-8 does: write it as UTF-8")
+	}
+	return envLines(content), nil
+}
+
+// lessLines is content with each of its lines that assigns a variable and out answers for
+// commented out, saying none twice, and the variables' names sorted; content for none.
+func lessLines(content []byte, lines []envLine, out func(envLine) bool) (rest []byte, names []string) {
 	said := map[string]bool{}
 	for _, line := range lines {
-		if line.name == "" || slices.Contains(own, line.name) || !r.goesWith(line.name, brought, held) {
+		if line.name == "" || !out(line) {
 			if note := string(bytes.TrimRight(line.text, "\r\n")); strings.HasPrefix(note, commentMark) {
 				if said[note] {
 					continue
@@ -252,7 +312,8 @@ func (r FileRule) names(name string) bool {
 
 // goesWith reports whether name is an address of a key that keys holds, and no other
 // key's, which doc holds beside it: AN ADDRESS BELONGS TO THE KEY BESIDE IT that
-// signs its route in, before one that only may ([FileRule.MaySign]).
+// signs its route in, before one that only may ([FileRule.MaySign]). One whose host may
+// name the key is the key's too, by its value in doc ([FileRule.ByHost]).
 func (r FileRule) goesWith(name string, keys, doc map[string]any) bool {
 	goes := false
 	for key, declared := range r.Addresses {
@@ -265,7 +326,16 @@ func (r FileRule) goesWith(name string, keys, doc map[string]any) bool {
 			return false
 		}
 	}
-	return goes
+	if goes || !heldValue(doc[name]) || !standsIn(r.ByHost, name) {
+		return goes
+	}
+	var held []string
+	for key, value := range keys {
+		if heldValue(value) {
+			held = append(held, key)
+		}
+	}
+	return len(keysAt(fmt.Sprint(doc[name]), held)) > 0
 }
 
 // dropAddresses moves each address in doc of a key that keys holds
@@ -370,6 +440,12 @@ func (l envLine) value() any {
 		return ""
 	}
 	return vars[l.name]
+}
+
+// valueText is value as text.
+func (l envLine) valueText() string {
+	text, _ := l.value().(string)
+	return text
 }
 
 func (l envLine) ending() []byte { return l.text[len(bytes.TrimRight(l.text, "\r\n")):] }

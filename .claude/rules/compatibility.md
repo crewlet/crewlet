@@ -20,6 +20,7 @@ An older UNRELEASED build gets no compatibility (`CLAUDE.md`, "Breaking Changes 
 - A run's standing this build cannot read (an older build wrote the record without its headers) is judged on its record, read whole, never skipped.
 - `internal/estate`'s wire rule: a data node refuses a routed request whose arguments or actor hold a key its build does not declare, rather than run it short. The router leaves every input field at its zero off the wire, so only a request that sets a newer field is refused. A read carrying a newer argument is refused the same way, never answered with the argument ignored. An answer a caller carries into another request is read whole or refused.
 - An apply refuses only a revision that cannot run.
+- A seat's pause or a conversation's hold for a failure kind this build does not know is kept: only a build that knows the kind lifts it (`internal/engine`'s `failureBasis`).
 - A kept box's record names the version it was written as (`sandbox.KeptBox.Version`), and a box whose record a later build wrote is neither taken nor sealed.
 - A `coord.ProtocolVersion` bump makes the newer node refuse to claim beside a live lower lease.
 - A node restarted after an upgrade starts the next release from this one: this build's parent and engine run the program installed by then as `crewlet engine`, first with `-check`, over the two pipes of `internal/engineparent`. That command, that flag and what the pipes carry stay as they are, and either side passes over a word it does not know.
