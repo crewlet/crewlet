@@ -131,25 +131,44 @@ func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) ([]Eviction
 	return out, nil
 }
 
-// Rebuilt is what a log built again says of the generations opened on it and of the gates it
+// Rebuilt is what a log says of the generations opened on it and of the gates it
 // can no longer place.
 type Rebuilt struct {
 	// Dropped is the generations whose record applies nowhere, its writer evicted at it.
 	Dropped []uint32
 
 	// Trimmed is whether the log lost its beginning since, and Unplaced the nodes whose last
-	// eviction there is one a node left behind wrote, which then releases nobody.
-	Trimmed  bool
-	Unplaced []string
+	// eviction there then releases nobody. Lasting is those among them whose eviction is
+	// stamped generation 0, which no reanchor makes void: one made here applies it.
+	Trimmed           bool
+	Unplaced, Lasting []string
 }
 
-// Rebuilt is the zero value on a log that was not built again under these rows.
+// Rebuilt says of a log that was not built again under these rows only what is Dropped.
 func (s *Standings) Rebuilt(ctx context.Context) (Rebuilt, error) {
-	gates, err := s.folded(ctx)
-	if err != nil || gates == nil || !s.rebuilt {
+	if !s.gated || !s.held {
+		return Rebuilt{}, nil
+	}
+	if !s.rebuilt {
+		if unread, err := s.unreadOpener(ctx); err != nil || !unread {
+			return Rebuilt{}, err
+		}
+	}
+	gates, err := s.ordered(ctx)
+	if err != nil {
 		return Rebuilt{}, err
 	}
-	return Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)), Trimmed: !gates.whole, Unplaced: slices.Sorted(maps.Keys(gates.unplaced))}, nil
+	if !s.rebuilt {
+		return Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped))}, nil
+	}
+	out := Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)), Trimmed: !gates.whole,
+		Unplaced: slices.Sorted(maps.Keys(gates.unplaced))}
+	for _, node := range out.Unplaced {
+		if gates.unplaced[node] == 0 {
+			out.Lasting = append(out.Lasting, node)
+		}
+	}
+	return out, nil
 }
 
 // folded is the gates of a log built again, or of one that holds a generation record these
@@ -222,10 +241,11 @@ func (s *Standings) unreadOpener(ctx context.Context) (bool, error) {
 	}
 }
 
-// seeds is the evictions these rows hold off records below first, which the log has trimmed.
-func (s *Standings) seeds(ctx context.Context, first uint64) ([]standingRecord, error) {
+// seeds is the evictions these rows hold off records below first, which the log has trimmed,
+// and whether the rows read every one of those: a node the trim went past can't say who stood.
+func (s *Standings) seeds(ctx context.Context, first uint64) ([]standingRecord, bool, error) {
 	if first <= 1 {
-		return nil, nil
+		return nil, true, nil
 	}
 	rows, err := s.rows(ctx)
 	var out []standingRecord
@@ -236,7 +256,7 @@ func (s *Standings) seeds(ctx context.Context, first uint64) ([]standingRecord, 
 				gen: from.Generation, evicts: true})
 		}
 	}
-	return out, err
+	return out, s.cp.At.Seq+1 >= first, err
 }
 
 // word is the gate record that says where node stands.

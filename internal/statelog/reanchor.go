@@ -203,14 +203,14 @@ type ReanchorInputs struct {
 	HighestPeer string
 
 	// Trimmed is whether the log was built again under these rows and lost its beginning
-	// since, and Unplaced the nodes whose eviction there releases nobody for that
-	// ([Rebuilt]). PassedAt is the highest generation ReanchoredPeers opened or stand at, and
-	// Passed the rows the register has of theirs on the live log: what a forced reanchor
-	// opens past, and gives up.
-	Trimmed  bool
-	Unplaced []string
-	PassedAt uint32
-	Passed   []GivenUp
+	// since, Unplaced the nodes whose eviction there releases nobody for that, and Lasting
+	// those among them whose eviction this node then applies ([Rebuilt]). PassedAt is the
+	// highest generation ReanchoredPeers opened or stand at, and Passed the rows the register
+	// has of theirs on the live log: what a forced reanchor opens past, and gives up.
+	Trimmed           bool
+	Unplaced, Lasting []string
+	PassedAt          uint32
+	Passed            []GivenUp
 
 	// Ahead is every peer Highest was chosen from, whose rows a forced reanchor gives
 	// up ([ReanchorPlan.GivenUp]).
@@ -405,17 +405,21 @@ func (in ReanchorInputs) pastRemedy() string {
 		return rebuiltRemedy
 	}
 	unplaced, back := "", ""
-	if len(in.Unplaced) > 0 {
-		out := words.And(in.Unplaced)
-		unplaced = fmt.Sprintf(" The eviction of %s there is such a one, and releases nobody.", out)
-		back = fmt.Sprintf(". This node then applies the eviction of %s, so readmit it here before it comes back", out)
+	if of := slices.DeleteFunc(slices.Clone(in.Unplaced), func(node string) bool {
+		return !slices.Contains(in.ReanchoredPeers, node)
+	}); len(of) > 0 {
+		unplaced = fmt.Sprintf(" So the eviction of %s there releases nobody.", words.And(of))
+	}
+	if len(in.Lasting) > 0 {
+		back = fmt.Sprintf(". This node then applies the eviction of %s, so readmit it here before it comes back",
+			words.And(in.Lasting))
 	}
 	peers := words.And(in.ReanchoredPeers)
-	return fmt.Sprintf("That log lost its first records since, so an eviction by a node left behind can't be "+
-		"placed on it.%s To go on with this node's rows instead, evict %s on a node at its newest generation, and "+
-		"re-run here. If no such node is left, stop %s and re-run here with the force flag. That gives up what only "+
-		"their rows hold, and what they were told is applied: one that comes back takes this node's snapshot%s",
-		unplaced, peers, peers, back)
+	return fmt.Sprintf("That log lost its first records since, so nobody can tell whether who wrote an eviction "+
+		"there was evicted itself before that.%s This node takes the snapshot of a node at that log's newest "+
+		"generation by itself, so start one if any is left. If none is, stop %s and re-run here with the force "+
+		"flag. That gives up what only their rows hold, and what they were told is applied: one that comes back "+
+		"takes this node's snapshot%s", unplaced, peers, back)
 }
 
 // splittingElsewhere is it where a peer re-anchored another log, by whether that peer has
@@ -1175,7 +1179,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 			"written since", d.Domain.Name())
 	}
 	gen := plan.Generation
-	carried, err := reanchorStanding(ctx, d, spec, in, plan, guard)
+	says, err := reanchorStanding(ctx, d, spec, in, plan, guard)
 	if err != nil {
 		return ReanchorPlan{}, err
 	}
@@ -1195,7 +1199,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// same generation and finds its own record ([appendGeneration]).
 	record, keeps, err := d.Record.GenerationRecord(GenerationFacts{
 		Generation: gen, Case: plan.Case, Discarded: plan.Discarded, Gone: plan.Gone, GivenUp: plan.GivenUp,
-		Gates: DecidedGates{Above: plan.From, Evicted: carried}, Inputs: in,
+		Gates: says, Inputs: in,
 		By: d.By, ByKind: d.ByKind, OperatorID: d.OperatorID, Writer: d.NodeID,
 		At: d.Now().UTC(),
 	})
@@ -1223,7 +1227,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// [ReanchorDeps.CompletionBudget]. Then the instant is read again.
 	post, cancelPost := context.WithTimeout(context.WithoutCancel(ctx), d.CompletionBudget)
 	defer cancelPost()
-	if err := stillConfirmed(post, d.Stream, in); err != nil {
+	if err = stillConfirmed(post, d.Stream, in); err != nil {
 		return ReanchorPlan{}, err
 	}
 	var opener Opener
@@ -1332,8 +1336,9 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 
 	// STILL COUNTED, over what landed below the record meanwhile: another node can have
 	// evicted this one since the log was read, and then no node applies the record.
+	var evicted []EvictionRow
 	if keeps {
-		if err := stillStands(post, d, spec, plan, opened); err != nil {
+		if evicted, err = stillStands(post, d, spec, plan, opened); err != nil {
 			return ReanchorPlan{}, err
 		}
 	}
@@ -1377,11 +1382,18 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		placed.NewestAt = AppliedInstant(in.RemovedAt)
 	}
 
-	// THE ONE CHECKPOINT, and on a log built again the deleted one's evictions with it: the
-	// applier reads this log's from its beginning, and the generation record carries those.
+	// THE ONE CHECKPOINT, and with it who is evicted. A log built again is read from its
+	// beginning, so the deleted one's go, and the generation record brings them back. A
+	// restored one is followed from that record on, so the rows take what it says of every
+	// gate below. Any other's are what the rows went on from.
 	if err := d.DB.Tx(post, func(tx *sql.Tx) error {
-		if probe, gated := d.Domain.(EvictionProbe); gated && plan.Case == ReanchorRecreated {
-			if err := probe.ClearEvictions(post, tx, spec.Name); err != nil {
+		if probe, gated := d.Domain.(EvictionProbe); gated && keeps &&
+			(plan.Case == ReanchorRecreated || plan.Case == ReanchorRestored) {
+			set := evicted
+			if plan.Case == ReanchorRecreated {
+				set = nil
+			}
+			if err := probe.SetEvictions(post, tx, spec.Name, set); err != nil {
 				return err
 			}
 		}

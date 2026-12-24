@@ -223,8 +223,8 @@ func (b bent) Generations() statelog.GenerationEncoder {
 	return b.Domain.(statelog.EvictionProbe).Generations()
 }
 
-func (b bent) ClearEvictions(ctx context.Context, tx *sql.Tx, stream string) error {
-	return b.Domain.(statelog.EvictionProbe).ClearEvictions(ctx, tx, stream)
+func (b bent) SetEvictions(ctx context.Context, tx *sql.Tx, stream string, evicted []statelog.EvictionRow) error {
+	return b.Domain.(statelog.EvictionProbe).SetEvictions(ctx, tx, stream, evicted)
 }
 
 func (b bent) Evicts(payload []byte) (string, bool, error) {

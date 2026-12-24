@@ -716,6 +716,7 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 		Generation: own.Generation, Seq: own.Seq + 500, AppliedThrough: own.Seq + 500,
 		StreamCreatedAt: live,
 	})
+	saysItReads(t, e, e.core.Load().log.Domain(name), "behind-on-the-lost-stream", "fresh-on-the-new-stream")
 	plan, err := reanchor()
 	if err != nil {
 		t.Fatalf("the most caught-up node on the lost stream could not re-anchor it: "+

@@ -368,7 +368,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "who counts on %s, which was built again, "+
 			"couldn't be read off it. Check the broker and re-run", stream)
 	}
-	in.Trimmed, in.Unplaced = rebuilt.Trimmed, rebuilt.Unplaced
+	in.Trimmed, in.Unplaced, in.Lasting = rebuilt.Trimmed, rebuilt.Unplaced, rebuilt.Lasting
 	for _, gen := range rebuilt.Dropped {
 		// OPENED BY NOBODY: no node applies the record, yet the number is taken.
 		delete(openers, gen)

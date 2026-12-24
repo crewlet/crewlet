@@ -118,6 +118,18 @@ func TestAReanchorWaitsForANodeThatCantReadItsRecord(t *testing.T) {
 	}
 }
 
+// saysItReads records that node's build reads every field of running's log, as a running node
+// of this build does.
+func saysItReads(t *testing.T, e *Engine, running *runningLog, nodes ...string) {
+	t.Helper()
+	for _, node := range nodes {
+		if err := e.backends.Fleet.PutRecordReads(t.Context(), coord.RecordReads{Log: running.domain.Name(),
+			NodeID: node, Fields: running.domain.RecordFields().Names(), At: time.Now().UTC()}); err != nil {
+			t.Fatalf("record what %s reads: %v", node, err)
+		}
+	}
+}
+
 // leftOnARebuiltLog is a stopped node with a row of the tracker's, whose log was deleted since.
 func leftOnARebuiltLog(t *testing.T) (config.Bootstrap, *config.Company) {
 	t.Helper()

@@ -825,7 +825,7 @@ func applyGeneration(ctx context.Context, tx *sql.Tx, c applyContext, payload an
 	if err != nil {
 		return 0, fmt.Errorf("advisordomain: record generation %d at %s: %w", g.Generation, c.position, err)
 	}
-	carried, err := evictions.Carry(ctx, tx, c.position, g.Gates.Evicted)
+	carried, err := evictions.Carry(ctx, tx, c.position, g.Gates)
 	return affected(res) + carried, err
 }
 

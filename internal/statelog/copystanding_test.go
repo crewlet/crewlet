@@ -29,7 +29,9 @@ type probeGates struct{}
 
 func (probeGates) Generations() statelog.GenerationEncoder { return probeGeneration{keeps: true} }
 
-func (probeGates) ClearEvictions(context.Context, *sql.Tx, string) error { return nil }
+func (probeGates) SetEvictions(context.Context, *sql.Tx, string, []statelog.EvictionRow) error {
+	return nil
+}
 
 func (standingDomain) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{Kind: "evict", ID: node}

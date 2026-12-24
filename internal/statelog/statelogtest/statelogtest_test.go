@@ -341,11 +341,17 @@ func (controlDomain) Evicts(payload []byte) (string, bool, error) {
 	return "control", !gate.Readmit, nil
 }
 
-// Generations and ClearEvictions are the half a log built again asks for.
+// Generations and SetEvictions are the half a reanchor asks for.
 func (controlDomain) Generations() statelog.GenerationEncoder { return controlGeneration{} }
 
-func (controlDomain) ClearEvictions(ctx context.Context, tx *sql.Tx, _ string) error {
+func (controlDomain) SetEvictions(ctx context.Context, tx *sql.Tx, _ string, evicted []statelog.EvictionRow) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM control_evictions`)
+	for _, e := range evicted {
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `INSERT INTO control_evictions (node_id, at, by, from_position) VALUES (?, ?, ?, ?)`,
+				e.NodeID, store.EncodeTime(e.At), e.By, int64(e.From))
+		}
+	}
 	return err
 }
 
@@ -441,7 +447,7 @@ func (controlApplier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record
 		return applyControlGate(ctx, tx, rec, false)
 	case controlGenerationKind:
 		decided, err := controlGeneration{}.GenerationDecided(rec.Payload)
-		if err != nil {
+		if err != nil || decided.Gates.Since > 0 {
 			return 0, err
 		}
 		for _, e := range decided.Gates.Evicted {

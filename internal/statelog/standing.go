@@ -39,10 +39,11 @@ type EvictionProbe interface {
 	// from a deleted one ([Decided.Evicted]).
 	Generations() GenerationEncoder
 
-	// ClearEvictions drops the evictions the rows hold on stream, in the
-	// transaction that re-anchors them on a log built again: they come back
-	// from that log, whose generation record carries them ([Reanchor]).
-	ClearEvictions(ctx context.Context, tx *sql.Tx, stream string) error
+	// SetEvictions leaves the rows holding exactly evicted on stream, in the
+	// transaction that re-anchors them: none on a log built again, since they
+	// come back from that log, whose generation record carries them, and on a
+	// restored one what that record says and the log since ([Reanchor]).
+	SetEvictions(ctx context.Context, tx *sql.Tx, stream string, evicted []EvictionRow) error
 }
 
 // LastReads is what the broker answers about the last record on a subject.
@@ -113,6 +114,10 @@ type standingRecord struct {
 	evicts bool
 
 	carried bool
+
+	// listed is one a generation record says stood, whose own gate the log doesn't hold, and
+	// lost one that counts from that record on alone ([CarriedEviction.Lost]).
+	listed, lost bool
 }
 
 // gateReader reads one domain's gate records off its log.
@@ -329,16 +334,22 @@ type Decided struct {
 // DecidedGates is what a reanchor decided about who is evicted: one field of each domain's
 // generation record, which a build that doesn't read it stops at ([VersionedField.Gate]).
 type DecidedGates struct {
-	// Above is the generation past which the re-anchored rows make every lower one void
-	// ([ReanchorPlan.From]), 0 on a log built again. From leaves such a one out, and one
-	// whose record the log lost, too.
-	Above uint32 `json:"above,omitempty"`
+	// Through is the generations past 0 those rows went through, whether or not the log still
+	// holds the record of each: From names the ones it does. None on a log built again.
+	Through []uint32 `json:"through,omitempty"`
 
-	// Evicted is the evictions the re-anchored rows brought from the log that was deleted,
-	// for a log built again: in force from this record on for each node nothing on the new
-	// one has evicted or readmitted. IN THE RECORD, never as gates after it: a reanchor that
-	// stops in between would leave some of them out, and every node applies both at once.
+	// Evicted is the evictions the re-anchored rows brought. IN THE RECORD, never as gates
+	// after it: a reanchor that stops in between would leave some of them out, and every
+	// node applies both at once.
+	//
+	// On a log built again they are from the one that was deleted, in force from this record
+	// on for each node nothing on the new one has evicted or readmitted.
 	Evicted []CarriedEviction `json:"evicted,omitempty"`
+
+	// Since is, on any other log, the sequence from which those rows follow it, and Evicted
+	// then everybody who stood evicted before that: a restored log lost gates the rows hold,
+	// and holds some written since that they don't. 0 on a log built again.
+	Since uint64 `json:"since,omitempty"`
 }
 
 // gatesField is the name of each domain's row for it.
@@ -351,7 +362,9 @@ func GatesField(op string) VersionedField {
 }
 
 // IsZero is whether it says nothing, and its record then leaves it out.
-func (g DecidedGates) IsZero() bool { return g.Above == 0 && len(g.Evicted) == 0 }
+func (g DecidedGates) IsZero() bool {
+	return len(g.Through) == 0 && g.Since == 0 && len(g.Evicted) == 0
+}
 
 // GivenUp is one node's rows on one log, as the register had them when an operator
 // re-anchored it and accepted losing what they hold.

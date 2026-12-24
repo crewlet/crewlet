@@ -118,9 +118,9 @@ func (Domain) Generations() statelog.GenerationEncoder { return GenerationRecord
 // evictions is the table [Applier] keeps this log's evictions in.
 var evictions = statelog.EvictionTable{Name: "code_evictions"}
 
-// ClearEvictions drops them, for a log deleted and built again ([statelog.EvictionProbe]).
-func (Domain) ClearEvictions(ctx context.Context, tx *sql.Tx, _ string) error {
-	return evictions.Clear(ctx, tx)
+// SetEvictions leaves exactly evicted, for a reanchor ([statelog.EvictionProbe]).
+func (Domain) SetEvictions(ctx context.Context, tx *sql.Tx, _ string, evicted []statelog.EvictionRow) error {
+	return evictions.Set(ctx, tx, evicted)
 }
 
 // Tables is every durable table this domain writes, with its class. The scrub

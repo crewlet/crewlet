@@ -13,8 +13,8 @@ import (
 // the copy's age may have written past it, records then lost silently. Past
 // the copy every record postdates the restore, so the rows hold a prefix of the
 // log and the question is its NEWEST row-writing record. Framework records
-// (barriers; trimmed records, ADR-0080) write no domain row and carry no
-// operation id, so they are stepped over. "Held": the ledger, which travels in
+// (barriers; trimmed records, ADR-0080) write no domain row, and a node gate stays
+// taken ([DecidedGates.Since]), so they are stepped over. "Held": the ledger, which travels in
 // snapshots ([Domain.OpsTable]) so a donor's applies count, or a retained record
 // matches it at any generation up to the rows' ([logRecord.heldBy]). A "no" may be
 // false (lost ledger rows, [TailRecord.LedgerLostBefore]; a gate dropped the
@@ -111,7 +111,7 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 			return nil, fmt.Errorf("statelog: %s's record at %d does not decode, so "+
 				"whether it writes rows cannot be told: %w", t.stream, seq, decodeErr)
 		}
-		if frameworkRecord(env.Subject.Kind) {
+		if frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
 			continue
 		}
 		record := logRecord{opID: env.OpID, seq: seq, storedAt: storedAt}

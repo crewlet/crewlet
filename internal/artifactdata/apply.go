@@ -703,6 +703,6 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, c applyContex
 		return 0, fmt.Errorf("artifactdata: record generation %d at %s: %w", g.Generation, c.position, err)
 	}
 	n, _ := res.RowsAffected()
-	carried, err := evictions.Carry(ctx, tx, c.position, g.Gates.Evicted)
+	carried, err := evictions.Carry(ctx, tx, c.position, g.Gates)
 	return int(n) + carried, err
 }

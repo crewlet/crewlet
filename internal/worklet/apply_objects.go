@@ -499,7 +499,7 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, c applyContex
 	if err != nil {
 		return 0, err
 	}
-	carried, err := carryEvictions(ctx, tx, c, gen.Gates.Evicted)
+	carried, err := carryEvictions(ctx, tx, c, gen.Gates)
 	return written + carried, err
 }
 

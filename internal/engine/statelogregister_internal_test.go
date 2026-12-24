@@ -514,8 +514,8 @@ func (identityWithoutListing) Evicts(payload []byte) (string, bool, error) {
 func (identityWithoutListing) Generations() statelog.GenerationEncoder {
 	return worklet.GenerationRecord{}
 }
-func (identityWithoutListing) ClearEvictions(ctx context.Context, tx *sql.Tx, stream string) error {
-	return worklet.Domain{}.ClearEvictions(ctx, tx, stream)
+func (identityWithoutListing) SetEvictions(ctx context.Context, tx *sql.Tx, stream string, evicted []statelog.EvictionRow) error {
+	return worklet.Domain{}.SetEvictions(ctx, tx, stream, evicted)
 }
 
 // identityWithoutProbe lists its evictions and cannot be asked of its log.

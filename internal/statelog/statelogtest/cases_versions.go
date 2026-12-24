@@ -68,7 +68,7 @@ func (c Candidate) carrying(field statelog.VersionedField) ([]byte, error) {
 	if !gated || !decidesGates(field) {
 		return c.Carrying(field)
 	}
-	record, _, err := probe.Generations().GenerationRecord(suiteGeneration(statelog.DecidedGates{Above: 1}))
+	record, _, err := probe.Generations().GenerationRecord(suiteGeneration(statelog.DecidedGates{Through: []uint32{1}}))
 	return record.Payload, err
 }
 

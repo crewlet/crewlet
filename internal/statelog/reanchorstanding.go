@@ -4,100 +4,202 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// reanchorStanding refuses a reanchor by a node that is evicted, and answers the evictions
-// its generation record carries onto a log built again ([DecidedGates.Evicted]).
+// reanchorStanding refuses a reanchor by a node that is evicted, and answers what its
+// generation record says of who is ([DecidedGates]).
 //
 // FENCE 0's QUESTION, since that record is an append: every applier drops an evicted node's,
 // so the reanchor would leave a node whose every write applies nowhere. ASKED OF THE LOG AS
 // WELL AS OF THE ROWS: an eviction written after these rows stopped is only there. Judged as
-// the log stands, and again as it will be read once this node's record is on it, which makes
-// some gates void.
+// the log will be read once this node's record is on it, which makes some gates void, and on
+// a log built again as it stands too.
 func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in ReanchorInputs, plan ReanchorPlan,
-	guard ReanchorGuard) ([]CarriedEviction, error) {
+	guard ReanchorGuard) (DecidedGates, error) {
 
-	g, gated := gateReaderOf(d.Domain, spec, standing{VerifiedReader: d.Stream, StandingReads: d.Stream})
-	if !gated || plan.Case == ReanchorRestored {
-		return nil, d.rowsStand(ctx)
-	}
-	if plan.Case != ReanchorRecreated {
-		if err := d.rowsStand(ctx); err != nil {
-			return nil, err
-		}
-		return nil, d.standsPast(ctx, g, plan, "")
+	says := DecidedGates{}
+	g, gated := d.gates(spec)
+	if !gated {
+		return says, d.rowsStand(ctx)
 	}
 	gates, err := g.fold(ctx, nil)
 	if err != nil {
-		return nil, unreadStanding(err, d, spec.Name)
+		return says, unreadStanding(err, d, spec.Name)
 	}
-	carried := gates.carried()
-	if !gates.alone() {
-		if err = d.rowsStand(ctx); err != nil {
-			return nil, err
+	if plan.Case == ReanchorRecreated {
+		// FORCED OVER A LOG NOBODY CAN PUT IN ORDER, only what its record leaves counts: no
+		// node at the new generation is left to readmit this one.
+		self := gates.standing[g.subject(d.NodeID)]
+		if self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {
+			return says, evictedOnLog(d.NodeID, spec.Name, self, "")
 		}
-		rows, readErr := d.evictions(ctx)
-		if readErr != nil {
-			return nil, readErr
-		}
-		for _, row := range rows {
-			if _, said := gates.standing[g.subject(row.NodeID)]; !said && !row.Back {
-				carried = append(carried, CarriedEviction{Node: row.NodeID, By: row.By, At: row.At})
-			}
-		}
-		sortCarried(carried)
+		says.Evicted, err = d.carries(ctx, gates)
+	} else {
+		says, err = d.stood(ctx, gates, in, plan)
 	}
-	// FORCED OVER A LOG NOBODY CAN PUT IN ORDER, only what its record leaves counts: no node
-	// at the new generation is left to readmit this one.
-	if self := gates.standing[g.subject(d.NodeID)]; self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {
-		return nil, evictedOnLog(d.NodeID, spec.Name, self, "")
+	if err != nil {
+		return says, err
 	}
 	events := gates.events
 	if !opens(events, plan.Generation, d.NodeID) {
-		events = append(events[:len(events):len(events)], gateEvent{opens: true,
-			standingRecord: standingRecord{seq: in.LastSeq + 1, gen: plan.Generation, writer: d.NodeID},
-			decided:        Decided{From: in.Through, Gates: DecidedGates{Above: plan.From, Evicted: carried}}})
+		events = append(events[:len(events):len(events)], opening(d.NodeID, in, plan, says))
 	}
 	after := gates.replay(events, false)
 	self, out := after.dropped[plan.Generation]
 	if !out {
 		self = after.standing[g.subject(d.NodeID)]
 	}
-	if self.evicts {
-		return nil, evictedOnLog(d.NodeID, spec.Name, self, "")
+	if !self.evicts {
+		return says, nil
 	}
+	if self.listed && self.writer == d.NodeID {
+		// ITS OWN ROWS SAY SO, and name who did it.
+		if err = d.rowsStand(ctx); err != nil {
+			return says, err
+		}
+	}
+	return says, evictedOnLog(d.NodeID, spec.Name, self, "")
+}
+
+// gates reads the node gates off d's log, and is false for a domain that keeps none, or no
+// generation record to say anything of them in.
+func (d ReanchorDeps) gates(spec StreamSpec) (gateReader, bool) {
+	g, gated := gateReaderOf(d.Domain, spec, standing{VerifiedReader: d.Stream, StandingReads: d.Stream})
+	if gated {
+		_, gated = g.probe.Generations().GenerationSubject(1)
+	}
+	return g, gated
+}
+
+// opening is node's generation record of plan as the log's next one.
+func opening(node string, in ReanchorInputs, plan ReanchorPlan, says DecidedGates) gateEvent {
+	return gateEvent{opens: true,
+		standingRecord: standingRecord{seq: in.LastSeq + 1, gen: plan.Generation, writer: node},
+		decided:        Decided{From: in.Through, Gates: says}}
+}
+
+// carries is the evictions brought onto a log built again: those of a log deleted before that
+// still stand on it, or the rows' own while nothing on it answers.
+func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates) ([]CarriedEviction, error) {
+	carried := gates.carried()
+	if gates.alone() {
+		return carried, nil
+	}
+	if err := d.rowsStand(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := d.evictions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if _, said := gates.standing[gates.reader.subject(row.NodeID)]; !said && !row.Back {
+			carried = append(carried, CarriedEviction{Node: row.NodeID, By: row.By, At: row.At})
+		}
+	}
+	sortCarried(carried)
 	return carried, nil
 }
 
-// stillStands refuses to go on where this node was evicted while it re-anchored: its record
-// opened at sequence opened then applies nowhere, or everything it writes after it.
-func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan ReanchorPlan, opened uint64) error {
-	g, gated := gateReaderOf(d.Domain, spec, standing{VerifiedReader: d.Stream, StandingReads: d.Stream})
-	if !gated || plan.Case == ReanchorRestored {
-		return nil
+// stood is what this node's rows say on a log that wasn't built again: the generations they went
+// through, the sequence from which they follow it, and who stands evicted before that
+// ([DecidedGates.Since]), which is the rows' own where they go on from their checkpoint.
+//
+// OF A RESTORED LOG, which they follow from its end, also what its gates say that they never
+// read: whoever wrote one was told it's taken. Those are judged by who stood on THAT log, so
+// not by an eviction of the writer that it had lost ([CarriedEviction.Lost]).
+func (d ReanchorDeps) stood(ctx context.Context, gates foldedGates, in ReanchorInputs, plan ReanchorPlan) (
+	DecidedGates, error) {
+
+	g, restored := gates.reader, plan.Case == ReanchorRestored
+	says := DecidedGates{Since: plan.Cursor + 1}
+	if restored {
+		says.Since = in.LastSeq + 1
 	}
-	open := fmt.Sprintf(" This node's generation %d is open at sequence %d, and nothing else is committed.",
-		plan.Generation, opened)
-	if plan.Case != ReanchorRecreated {
-		return d.standsPast(ctx, g, plan, open)
+	rows, err := d.evictions(ctx)
+	if err != nil {
+		return says, err
+	}
+	read := &Standings{gated: true}
+	if read.cp, read.reanchors, read.held, err = reanchoredCheckpoint(ctx, d.DB, g.stream); err != nil {
+		return says, err
+	}
+	for gen := uint32(1); gen <= plan.From; gen++ {
+		if _, void := read.reanchors.voids(gen, 0, true); !void {
+			says.Through = append(says.Through, gen)
+		}
+	}
+	view := newGateView()
+	for _, row := range rows {
+		if row.Back {
+			continue
+		}
+		from := Unpack(g.stream, int64(row.From))
+		lost, older := gates.brought(row.NodeID, from.Seq, read.settled)
+		view.standing[g.subject(row.NodeID)] = standingRecord{node: row.NodeID, by: row.By, seq: from.Seq, at: row.At,
+			gen: from.Generation, evicts: true, carried: older, lost: restored && lost}
+	}
+	if restored {
+		void := passedBy(opening(d.NodeID, in, plan, says), gates.events)
+		for _, e := range gates.events {
+			if !e.opens && e.seq < says.Since && !void[e.gen] && !read.settled(e.standingRecord) {
+				g.apply(&view, e, true)
+			}
+		}
+	}
+	for _, word := range view.standing {
+		if word.evicts {
+			says.Evicted = append(says.Evicted, CarriedEviction{Node: word.node, By: word.by, At: AppliedInstant(word.at),
+				Lost: word.lost, Older: word.carried})
+		}
+	}
+	sortCarried(says.Evicted)
+	return says, nil
+}
+
+// stillStands refuses to go on where this node was evicted while it re-anchored: its record
+// opened at sequence opened then applies nowhere, or everything it writes after it. It
+// answers who stands evicted at that record, as every reader of the log will find it.
+func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan ReanchorPlan, opened uint64) (
+	[]EvictionRow, error) {
+
+	g, gated := d.gates(spec)
+	if !gated {
+		return nil, nil
 	}
 	gates, err := g.fold(ctx, nil)
 	if err != nil {
-		return stoppedReanchor(err, "%s's generation %d is open at sequence %d, and whether this node was "+
+		return nil, stoppedReanchor(err, "%s's generation %d is open at sequence %d, and whether this node was "+
 			"evicted meanwhile couldn't be read. Nothing else is committed; re-run the reanchor",
 			d.Domain.Name(), plan.Generation, opened)
 	}
+	open := fmt.Sprintf(" This node's generation %d is open at sequence %d, and nothing else is committed.",
+		plan.Generation, opened)
 	if self := gates.standing[g.subject(d.NodeID)]; self.evicts {
-		return evictedOnLog(d.NodeID, spec.Name, self, open)
+		return nil, evictedOnLog(d.NodeID, spec.Name, self, open)
 	}
 	if _, out := gates.dropped[plan.Generation]; out {
-		return refuseReanchor("this node was evicted from %s when its record opened generation %d at sequence %d, "+
-			"so every node drops that record, and readmitted since. Nothing else is committed; re-run the reanchor, "+
-			"which opens the next one", spec.Name, plan.Generation, opened)
+		return nil, refuseReanchor("this node was evicted from %s when its record opened generation %d at sequence "+
+			"%d, so every node drops that record, and readmitted since. Nothing else is committed; re-run the "+
+			"reanchor, which opens the next one", spec.Name, plan.Generation, opened)
 	}
-	return nil
+	upTo := slices.IndexFunc(gates.events, func(e gateEvent) bool { return e.seq > opened })
+	if upTo < 0 {
+		upTo = len(gates.events)
+	}
+	var evicted []EvictionRow
+	for _, word := range gates.replay(gates.events[:upTo], false).standing {
+		if word.evicts {
+			evicted = append(evicted, EvictionRow{NodeID: word.node, At: word.at, By: word.by,
+				From: uint64(Position{Stream: g.stream, Generation: word.gen, Seq: word.seq}.Packed())})
+		}
+	}
+	slices.SortFunc(evicted, func(a, b EvictionRow) int { return strings.Compare(a.NodeID, b.NodeID) })
+	return evicted, nil
 }
 
 // opens is whether node's record opening gen is among events.
@@ -162,35 +264,6 @@ func (d ReanchorDeps) readable(ctx context.Context, record []byte, guard Reancho
 	if node, unsaid := readers.Unsaid(); unsaid {
 		return refuseReanchor("%s hasn't said whether its build can read this reanchor's record, and one that can't "+
 			"would stop there. Start it on this node's build, or evict it if it's gone for good. "+then, node)
-	}
-	return nil
-}
-
-// standsPast refuses a reanchor whose checkpoint stays where the rows are, over a gate past
-// it that evicts this node once it is applied. open is what a refusal past the append adds.
-func (d ReanchorDeps) standsPast(ctx context.Context, g gateReader, plan ReanchorPlan, open string) error {
-	rows, err := d.evictions(ctx)
-	if err != nil {
-		return err
-	}
-	view := newGateView()
-	for _, row := range rows {
-		if !row.Back {
-			view.standing[g.subject(row.NodeID)] = standingRecord{node: row.NodeID, by: row.By, at: row.At,
-				evicts: true}
-		}
-	}
-	gates, err := g.fold(ctx, nil)
-	if err != nil {
-		return unreadStanding(err, d, g.stream)
-	}
-	for _, e := range gates.events {
-		if e.seq > plan.Cursor && (e.gen <= plan.From || e.gen >= plan.Generation) {
-			g.apply(&view, e, true)
-		}
-	}
-	if self := view.standing[g.subject(d.NodeID)]; self.evicts {
-		return evictedOnLog(d.NodeID, g.stream, self, open)
 	}
 	return nil
 }

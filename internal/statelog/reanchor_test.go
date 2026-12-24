@@ -851,7 +851,8 @@ func (p probeGeneration) GenerationRecord(f statelog.GenerationFacts) (statelog.
 	if !p.keeps {
 		return statelog.GenerationRecord{}, false, nil
 	}
-	decided, err := json.Marshal(map[string]any{"from": f.Inputs.Through, "evicted": f.Gates.Evicted, "above": f.Gates.Above})
+	decided, err := json.Marshal(map[string]any{"from": f.Inputs.Through, "evicted": f.Gates.Evicted, "through": f.Gates.Through,
+		"since": f.Gates.Since})
 	return statelog.GenerationRecord{
 		Subject: statelog.Subject{Kind: "generation", ID: fmt.Sprint(f.Generation)},
 		OpID:    f.OpID(),
@@ -865,10 +866,12 @@ func (probeGeneration) GenerationDecided(payload []byte) (statelog.Decided, erro
 	var body struct {
 		From    []uint32                   `json:"from"`
 		Evicted []statelog.CarriedEviction `json:"evicted"`
-		Above   uint32                     `json:"above"`
+		Through []uint32                   `json:"through"`
+		Since   uint64                     `json:"since"`
 	}
 	err := json.Unmarshal(payload, &body)
-	return statelog.Decided{From: body.From, Gates: statelog.DecidedGates{Evicted: body.Evicted, Above: body.Above}}, err
+	return statelog.Decided{From: body.From, Gates: statelog.DecidedGates{Evicted: body.Evicted, Through: body.Through,
+		Since: body.Since}}, err
 }
 
 // reanchorConsumer records where it was moved to, and can refuse.

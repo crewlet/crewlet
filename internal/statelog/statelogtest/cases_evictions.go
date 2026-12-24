@@ -154,15 +154,40 @@ func CarriedEvictions(t *testing.T, new Factory) error {
 	if row := rows()[away]; !row.Back {
 		return fmt.Errorf("%s keeps a carried eviction over a readmission: %+v", name, row)
 	}
-	if err = w.Tx(t.Context(), func(tx *sql.Tx) error {
-		return probe.ClearEvictions(t.Context(), tx, c.spec().Name)
-	}); err != nil {
-		return fmt.Errorf("%s could not drop the evictions of a deleted log: %w", name, err)
+	set := func(evicted ...statelog.EvictionRow) error {
+		if sErr := w.Tx(t.Context(), func(tx *sql.Tx) error {
+			return probe.SetEvictions(t.Context(), tx, c.spec().Name, evicted)
+		}); sErr != nil {
+			return fmt.Errorf("%s could not set the evictions a reanchor leaves: %w", name, sErr)
+		}
+		if left := rows(); len(left) != len(evicted) {
+			return fmt.Errorf("%s lists %d evictions where a reanchor left %d", name, len(left), len(evicted))
+		}
+		return nil
 	}
-	if left := rows(); len(left) != 0 {
-		return fmt.Errorf("%s still lists %d of them", name, len(left))
+	if err = set(statelog.EvictionRow{NodeID: back, At: evicted, By: "ops-2", From: at(4)}); err != nil {
+		return err
 	}
-	return nil
+	if row := rows()[back]; row.Back || row.From != at(4) || row.By != "ops-2" || !row.At.Equal(evicted) {
+		return fmt.Errorf("%s lists the eviction a reanchor left as %+v", name, row)
+	}
+	// ONE THAT SAYS WHO STOOD EVICTED BEFORE IT adds nothing to the rows it set.
+	facts := suiteGeneration(statelog.DecidedGates{Since: 6, Evicted: []statelog.CarriedEviction{
+		{Node: away, By: "ops-1", At: evicted}, {Node: back, By: "ops-1", At: evicted, Lost: true, Older: true}}})
+	facts.Generation++
+	restored, _, err := probe.Generations().GenerationRecord(facts)
+	if err != nil {
+		return fmt.Errorf("%s can't write a restored log's generation record: %w", name, err)
+	}
+	if decided, err = probe.Generations().GenerationDecided(restored.Payload); err != nil ||
+		decided.Gates.Since != 6 || !decided.Gates.Evicted[1].Lost || !decided.Gates.Evicted[1].Older {
+		return fmt.Errorf("%s reads back %+v as what a restored log's generation record says (%w)", name, decided, err)
+	}
+	apply(6, restored.Payload)
+	if left := rows(); len(left) != 1 || left[back].From != at(4) {
+		return fmt.Errorf("%s adds to the evictions a reanchor of a restored log set: %+v", name, left)
+	}
+	return set()
 }
 
 // Evictions certifies that a domain which claims identity answers, from its

@@ -244,7 +244,7 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, at applyConte
 		return 0, fmt.Errorf("gitlet: record generation %d at %s: %w", g.Generation, at.position, err)
 	}
 	n, _ := res.RowsAffected()
-	carried, err := evictions.Carry(ctx, tx, at.position, g.Gates.Evicted)
+	carried, err := evictions.Carry(ctx, tx, at.position, g.Gates)
 	return int(n) + carried, err
 }
 

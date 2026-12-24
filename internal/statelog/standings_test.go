@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"testing"
@@ -19,11 +20,13 @@ type gateLine struct {
 	evicts bool
 	opens  bool
 
-	// carries is whom a generation record brings as evicted, and from and above what its
+	// carries is whom a generation record brings as evicted, and from and through what its
 	// opener's rows went through ([statelog.Decided]).
 	carries string
+	lost    bool
 	from    []uint32
-	above   uint32
+	through []uint32
+	since   uint64
 }
 
 func evictsNode(writer, node string) gateLine {
@@ -41,9 +44,10 @@ func gateLog(lines ...gateLine) *reanchorLog {
 	for i, l := range lines {
 		if l.opens {
 			facts := statelog.GenerationFacts{Generation: l.gen, Writer: l.writer,
-				Inputs: statelog.ReanchorInputs{Through: l.from}, Gates: statelog.DecidedGates{Above: l.above}}
+				Inputs: statelog.ReanchorInputs{Through: l.from}, Gates: statelog.DecidedGates{Through: l.through, Since: l.since}}
 			if l.carries != "" {
-				facts.Gates.Evicted = []statelog.CarriedEviction{{Node: l.carries, By: "ops", At: reanchorCreated.Add(-time.Hour)}}
+				facts.Gates.Evicted = []statelog.CarriedEviction{{Node: l.carries, By: "ops", Lost: l.lost,
+					At: reanchorCreated.Add(-time.Hour)}}
 			}
 			rec, _, _ := probeGeneration{keeps: true}.GenerationRecord(facts)
 			log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
@@ -91,6 +95,13 @@ func said(t *testing.T, s *statelog.Standings, node string) string {
 	return "readmitted"
 }
 
+// listingProbe is the evicting probe whose rows can be asked whom they hold evicted: nobody.
+type listingProbe struct{ evictingProbe }
+
+func (listingProbe) Evictions(context.Context, store.ReplicatedReader) ([]statelog.EvictionRow, error) {
+	return nil, nil
+}
+
 // THE ROWS ANSWER FOR A GATE THEY SETTLED, and the log for every other.
 //
 // The last record on a node's eviction subject can apply nowhere, its writer evicted before
@@ -101,8 +112,8 @@ func said(t *testing.T, s *statelog.Standings, node string) string {
 //
 // Mutations: take the log's word though the rows read it; judge a gate read by its position
 // alone; ask no reanchor; ask one of a log built again; let the rows answer until the record
-// that opened their own generation is read; take an unread gate whatever its
-// writer's standing; ask for that where a generation record is unread too.
+// that opened their own generation is read; take an unread gate whatever its writer's standing;
+// ask for that where a generation record is unread too; place one behind what the trim took.
 func TestTheRowsAnswerForAGateTheySettled(t *testing.T) {
 	t.Parallel()
 	live, deleted := reanchorCreated, reanchorCreated.Add(-time.Hour)
@@ -111,6 +122,7 @@ func TestTheRowsAnswerForAGateTheySettled(t *testing.T) {
 	abandoned := []gateLine{{writer: "node-b", gen: 2, node: "node-a", evicts: true}}
 	for name, tc := range map[string]struct {
 		lines     []gateLine
+		trim      []uint64
 		rows      func(t *testing.T) store.ReplicatedHandle
 		reanchors bool
 		want      string
@@ -122,6 +134,18 @@ func TestTheRowsAnswerForAGateTheySettled(t *testing.T) {
 			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 1, live, 1) }},
 		"rows a peer re-anchored past": {lines: passed, want: "evicted",
 			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, live, 0) }},
+		"rows the trim went past": {lines: mutual, trim: []uint64{1}, want: "the rows'",
+			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, live, 0) }},
+		"a log built again and trimmed, whose next opener says who stood": {want: "evicted",
+			lines: []gateLine{{writer: "node-b", gen: 1, opens: true}, evictsNode("node-b", "node-c"),
+				{writer: "node-b", gen: 2, opens: true, from: []uint32{1}, through: []uint32{1}, since: 2},
+				{writer: "node-b", gen: 2, node: "node-a", evicts: true}},
+			trim: []uint64{1}, rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, deleted, 0) }},
+		"the same, trimmed past what it says": {want: "readmitted",
+			lines: []gateLine{{writer: "node-b", gen: 1, opens: true}, evictsNode("node-b", "node-c"), evictsNode("node-b", "node-d"),
+				{writer: "node-b", gen: 2, opens: true, from: []uint32{1}, through: []uint32{1}, since: 2},
+				{writer: "node-b", gen: 2, node: "node-a", evicts: true}},
+			trim: []uint64{1, 2}, rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, deleted, 0) }},
 		"rows re-anchored by a record they have yet to read": {
 			lines: []gateLine{{writer: "node-z", gen: 3, opens: true, carries: "node-a"}}, want: "evicted",
 			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, live, 0) }},
@@ -144,7 +168,9 @@ func TestTheRowsAnswerForAGateTheySettled(t *testing.T) {
 					placeReanchor(t, estate, 3, 1, 0, statelog.Opener{})
 				}
 			}
-			if got := said(t, standingsOn(t, evictingProbe{}, gateLog(tc.lines...), db), "node-a"); got != tc.want {
+			log := gateLog(tc.lines...)
+			log.forget(tc.trim...)
+			if got := said(t, standingsOn(t, listingProbe{}, log, db), "node-a"); got != tc.want {
 				t.Errorf("node-a's standing is %s, want %s", got, tc.want)
 			}
 		})
@@ -195,21 +221,42 @@ func TestAGateOnALogBuiltAgainCountsWhereItsWriterStood(t *testing.T) {
 		"a generation an earlier reanchor of the opener's passed": {
 			lines: []gateLine{{writer: "node-x", gen: 1, opens: true}, evictsNode("node-x", "node-a"),
 				{writer: "node-b", gen: 2, opens: true, from: []uint32{0}},
-				{writer: "node-b", gen: 3, opens: true, from: []uint32{0, 2}, above: 2}},
+				{writer: "node-b", gen: 3, opens: true, from: []uint32{0, 2}, through: []uint32{2}}},
 			want: map[string]string{"node-a": "readmitted"},
 		},
 		"a generation the opener stood at, whose record a trim took": {
-			lines: []gateLine{{writer: "node-x", gen: 1, opens: true}, evictsNode("node-x", "node-a"),
-				{writer: "node-b", gen: 2, opens: true, from: []uint32{0}, above: 1}},
+			lines: []gateLine{{writer: "node-x", gen: 1, opens: true}, {writer: "node-x", gen: 1, node: "node-a"},
+				{writer: "node-b", gen: 2, opens: true, from: []uint32{0}, through: []uint32{1}, carries: "node-a"}},
 			trim: []uint64{1},
+			want: map[string]string{"node-a": "readmitted"},
+		},
+		"a generation the opener stood at, whose record a restore took": {
+			lines: []gateLine{{writer: "node-c", gen: 1, node: "node-a", evicts: true},
+				{writer: "node-c", gen: 2, opens: true, from: []uint32{0}, through: []uint32{1}, since: 1}},
 			want: map[string]string{"node-a": "evicted"},
+		},
+		"one the log holds another's record of": {
+			lines: []gateLine{{writer: "node-d", gen: 1, opens: true}, {writer: "node-d", gen: 1, node: "node-a", evicts: true},
+				{writer: "node-c", gen: 2, opens: true, from: []uint32{0}, through: []uint32{1}, since: 1}},
+			want: map[string]string{"node-a": "readmitted"},
+		},
+		"one an earlier reanchor of the opener's passed, whose record a restore took": {
+			lines: []gateLine{{writer: "node-x", gen: 1, node: "node-a", evicts: true},
+				{writer: "node-c", gen: 3, opens: true, from: []uint32{0}, through: []uint32{2}, since: 1}},
+			want: map[string]string{"node-a": "readmitted"},
+		},
+		"a writer whose eviction a restore lost": {
+			lines: []gateLine{{writer: "node-x", gen: 1, opens: true}, evictsNode("node-c", "node-a"),
+				{writer: "node-x", gen: 2, opens: true, from: []uint32{0, 1}, through: []uint32{1}, since: 2, carries: "node-c", lost: true},
+				evictsNode("node-c", "node-b")},
+			want: map[string]string{"node-a": "evicted", "node-b": "readmitted", "node-c": "evicted"},
 		},
 		"a log that lost its beginning": {
 			lines: []gateLine{evictsNode("node-d", "node-a"), evictsNode("node-a", "node-b"),
 				{writer: "node-b", node: "node-c", evicts: true}, readmitsNode("node-d", "node-e"),
 				{writer: "node-b", node: "node-e", evicts: true}},
 			trim: []uint64{1},
-			want: map[string]string{"node-a": "readmitted", "node-b": "evicted", "node-c": "readmitted", "node-e": "readmitted"},
+			want: map[string]string{"node-a": "readmitted", "node-b": "readmitted", "node-c": "readmitted", "node-e": "readmitted"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -29,15 +29,18 @@ type foldedGates struct {
 	// last is the last sequence on each eviction subject, whatever became of its record.
 	last map[string]uint64
 
-	// whole is whether the log still held its beginning.
+	// first is the log's first sequence, and whole whether it still held its beginning.
+	first uint64
 	whole bool
 
 	reader gateReader
 	seeds  []standingRecord
+	seeded bool
 }
 
-// seedGates is what stood before the log's first sequence, by rows that applied it.
-type seedGates func(ctx context.Context, first uint64) ([]standingRecord, error)
+// seedGates is who stood evicted before the log's first sequence by a node's rows, and
+// whether those read up to it.
+type seedGates func(ctx context.Context, first uint64) (evicted []standingRecord, reads bool, err error)
 
 // gateView is who counts after a run of a log's gate records.
 type gateView struct {
@@ -53,9 +56,9 @@ type gateView struct {
 	opened uint32
 	opener standingRecord
 
-	// unplaced is the nodes evicted by a record stamped generation 0 on a log that lost its
-	// beginning.
-	unplaced map[string]bool
+	// unplaced is the nodes evicted on a log that lost its beginning, each with the
+	// generation of the record.
+	unplaced map[string]uint32
 }
 
 // alone is whether the log answers for every node, with no rows asked: a generation record
@@ -142,13 +145,13 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 	case !created.Equal(before):
 		return foldedGates{}, fmt.Errorf("statelog: %s was built again while its gate records were read", g.stream)
 	}
-	f.whole = f.whole && first <= 1
+	f.first, f.whole = first, f.whole && first <= 1
 	if seed != nil {
-		if f.seeds, err = seed(ctx, first); err != nil {
+		if f.seeds, f.seeded, err = seed(ctx, first); err != nil {
 			return foldedGates{}, err
 		}
 	}
-	f.gateView = f.replay(f.events, seed != nil)
+	f.gateView = f.replay(f.events, f.seeded)
 	return f, nil
 }
 
@@ -187,10 +190,11 @@ func (g gateReader) event(ctx context.Context, seq uint64, opens bool) (gateEven
 //   - A generation record makes the generations void that its opener's rows didn't go through
 //     ([passedBy]), from the log's beginning. One whose writer is evicted once they are void
 //     does nothing.
-//   - What it carries applies where nothing on this log has said otherwise.
+//   - What it says of who is evicted applies there ([foldedGates.below]).
 //
-// A LOG THAT LOST ITS BEGINNING can't say where the writer of an eviction stamped generation
-// 0 stood: such a one releases nobody (unplaced), unless rows say who stood before (seeded).
+// A LOG THAT LOST ITS BEGINNING can't say whether the writer of an eviction stood evicted at
+// it, at whatever generation: that one's check and its record are two moments. So it releases
+// nobody (unplaced), unless rows say who stood before (seeded), or a generation record does.
 func (f foldedGates) replay(events []gateEvent, seeded bool) gateView {
 	g, placed := f.reader, f.whole || seeded
 	view, void := f.newView(nil), map[uint32]bool{}
@@ -200,27 +204,88 @@ func (f foldedGates) replay(events []gateEvent, seeded bool) gateView {
 		case !e.opens:
 			g.apply(&view, e, placed)
 		default:
-			passed := passedBy(e, events, f.whole)
-			again := f.newView(passed)
-			for _, was := range events[:i] {
-				if !passed[was.gen] {
-					g.apply(&again, was, placed)
-				}
-			}
+			passed := passedBy(e, events)
+			again, stood := f.below(e, events[:i], passed, seeded)
 			if out := again.standing[g.subject(e.writer)]; out.evicts {
 				view.dropped[e.gen] = out
 				continue
 			}
-			view, void = again, passed
+			view, void, placed = again, passed, stood
 			g.apply(&view, e, placed)
 		}
 	}
 	return view
 }
 
+// below is who counts at record e, which opens a generation, once it makes void what it does,
+// and whether that places every later writer. events are the ones before it.
+//
+// FROM WHAT IT SAYS OF THE SEQUENCE ITS OPENER'S ROWS FOLLOW THE LOG FROM, where it does
+// ([DecidedGates.Since]): those rows alone know what a restored log lost. The gates between
+// that sequence and the record apply over it like any other, on each node.
+func (f foldedGates) below(e gateEvent, events []gateEvent, void map[uint32]bool, seeded bool) (gateView, bool) {
+	since, placed := e.decided.Gates.Since, f.whole || seeded
+	view := f.newView(void)
+	if since > 0 {
+		view, placed = f.said(e, events), f.first <= since || seeded
+	}
+	for _, was := range events {
+		if was.seq >= since && !void[was.gen] {
+			f.reader.apply(&view, was, placed)
+		}
+	}
+	for subject, word := range view.standing {
+		word.lost = false
+		view.standing[subject] = word
+	}
+	return view, placed
+}
+
+// said is who stood evicted before the sequence e's rows follow the log from, by e: each by
+// its own gate where the log holds that one.
+func (f foldedGates) said(e gateEvent, events []gateEvent) gateView {
+	view := newGateView()
+	for _, c := range e.decided.Gates.Evicted {
+		word := standingRecord{seq: e.seq, at: c.At, gen: e.gen, writer: e.writer, node: c.Node, by: c.By,
+			evicts: true, listed: true}
+		for _, was := range events {
+			if was.seq < e.decided.Gates.Since && !was.opens && was.evicts && was.node == c.Node &&
+				AppliedInstant(was.at).Equal(AppliedInstant(c.At)) {
+				word = was.standingRecord
+			}
+		}
+		word.lost, word.carried = c.Lost, c.Older
+		view.standing[f.reader.subject(c.Node)] = word
+	}
+	return view
+}
+
+// brought is what a generation record's writer says of an eviction of node that its rows hold
+// from sequence from on: whether the log lost its record since, and whether it is of a log
+// deleted before this one ([CarriedEviction]). settled is what those rows read.
+func (f foldedGates) brought(node string, from uint64, settled func(standingRecord) bool) (lost, older bool) {
+	if from < f.first {
+		return false, true // trimmed, so nothing says it isn't
+	}
+	for _, e := range f.events {
+		switch {
+		case e.seq != from || !settled(e.standingRecord):
+		case !e.opens:
+			return e.node != node, false
+		default:
+			for _, c := range e.decided.Gates.Evicted {
+				if c.Node == node {
+					return false, e.decided.Gates.Since == 0 || c.Older
+				}
+			}
+		}
+	}
+	return true, false
+}
+
 func newGateView() gateView {
 	return gateView{standing: map[string]standingRecord{}, dropped: map[uint32]standingRecord{},
-		unplaced: map[string]bool{}}
+		unplaced: map[string]uint32{}}
 }
 
 // newView is what stood before the log's first record, but for the generations void.
@@ -234,21 +299,19 @@ func (f foldedGates) newView(void map[uint32]bool) gateView {
 	return view
 }
 
-// passedBy is the generations of the log that opener makes void: those between the one its
-// rows stood at and its own, as those rows do ([ReanchorPlan.From]), and any below that it
-// says they didn't go through, which an earlier one of theirs made void. A log that lost its
-// beginning may have lost the record of one they went through, so there it has to be on it.
-// An opener that doesn't say makes none void.
-func passedBy(opener gateEvent, events []gateEvent, whole bool) map[uint32]bool {
+// passedBy is the generations of the log that opener makes void: each below its own that its
+// rows didn't go through. They say which they did ([DecidedGates.Through]), since a trim or a
+// restore can take the record of one off the log. Where the log holds another's under that
+// number, they went through that one no more than through any other peer's. An opener that
+// doesn't say makes none void.
+func passedBy(opener gateEvent, events []gateEvent) map[uint32]bool {
 	void := map[uint32]bool{}
 	if opener.decided.From == nil {
 		return void
 	}
 	for _, e := range events {
-		if e.gen == 0 || e.gen >= opener.gen || slices.Contains(opener.decided.From, e.gen) {
-			continue
-		}
-		if e.gen > opener.decided.Gates.Above || whole || e.opens {
+		if e.gen > 0 && e.gen < opener.gen && !slices.Contains(opener.decided.From, e.gen) &&
+			(e.opens || !slices.Contains(opener.decided.Gates.Through, e.gen)) {
 			void[e.gen] = true
 		}
 	}
@@ -258,7 +321,7 @@ func passedBy(opener gateEvent, events []gateEvent, whole bool) map[uint32]bool 
 // apply is one record a view's generation doesn't make void. placed is whether v says where
 // every writer stood ([foldedGates.replay]).
 func (g gateReader) apply(v *gateView, e gateEvent, placed bool) {
-	if out := v.standing[g.subject(e.writer)]; out.evicts {
+	if out := v.standing[g.subject(e.writer)]; out.evicts && !out.lost {
 		if e.opens {
 			v.dropped[e.gen] = out
 		}
@@ -275,8 +338,8 @@ func (g gateReader) apply(v *gateView, e gateEvent, placed bool) {
 		}
 		return
 	}
-	if !placed && e.evicts && e.gen == 0 {
-		v.unplaced[e.node] = true
+	if !placed && e.evicts {
+		v.unplaced[e.node] = e.gen
 		return
 	}
 	delete(v.unplaced, e.node)
@@ -285,7 +348,11 @@ func (g gateReader) apply(v *gateView, e gateEvent, placed bool) {
 
 // saidOf is who evicted a node by word, and where, for a refusal.
 func (w standingRecord) saidOf(stream string) string {
-	if !w.carried {
+	switch {
+	case w.listed:
+		return fmt.Sprintf("this node was evicted from %s (%s), as %s says in the record that re-anchored it at "+
+			"sequence %d", stream, w.at.UTC().Format(time.RFC3339), w.writer, w.seq)
+	case !w.carried:
 		return fmt.Sprintf("%s evicted this node from %s at sequence %d", w.writer, stream, w.seq)
 	}
 	return fmt.Sprintf("this node was evicted before %s was deleted (%s), and %s carried that onto the new one "+

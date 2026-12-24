@@ -9,15 +9,23 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// CarriedEviction is an eviction a node's rows brought to a log built again, from the one
-// that was deleted ([DecidedGates.Evicted]).
+// CarriedEviction is an eviction a node's rows brought to the log it re-anchored
+// ([DecidedGates.Evicted]).
 type CarriedEviction struct {
 	// Node is who was evicted, By the operator who did it and At the broker's instant of
-	// the eviction record on the deleted log, which is how a node whose own rows hold the
-	// readmission from that very eviction knows it again.
+	// the eviction record on the log it was written to, which is how a node whose own rows
+	// hold the readmission from that very eviction knows it again.
 	Node string    `json:"node"`
 	By   string    `json:"by,omitempty"`
 	At   time.Time `json:"at"`
+
+	// Lost is whether a restored log no longer holds it. What Node wrote there meanwhile was
+	// taken by everybody on that log, so it counts from the generation record on alone.
+	Lost bool `json:"lost,omitempty"`
+
+	// Older is whether it is of a log deleted before the one restored, which no later
+	// reanchor makes void.
+	Older bool `json:"older,omitempty"`
 }
 
 // EvictionTable is the table a domain keeps the nodes evicted from its log in: node_id, at,
@@ -68,9 +76,15 @@ func (t EvictionTable) Readmit(ctx context.Context, tx *sql.Tx, p Position, node
 
 // Carry applies the evictions a generation record at p carries, each from p on, but for a
 // node something on this log has evicted or readmitted already: that came later.
-func (t EvictionTable) Carry(ctx context.Context, tx *sql.Tx, p Position, carried []CarriedEviction) (int, error) {
+//
+// ONE THAT SAYS WHO STOOD EVICTED BEFORE IT ([DecidedGates.Since]) adds nothing: only rows
+// that went through that reanchor apply it, and it set them ([EvictionTable.Set]).
+func (t EvictionTable) Carry(ctx context.Context, tx *sql.Tx, p Position, gates DecidedGates) (int, error) {
+	if gates.Since > 0 {
+		return 0, nil
+	}
 	rows := 0
-	for _, c := range carried {
+	for _, c := range gates.Evicted {
 		n, err := t.exec(ctx, tx, "carry the eviction of node "+c.Node, `
 			INSERT INTO `+t.Name+`
 				(node_id, at, by, from_position, readmitted_position, version)
@@ -85,11 +99,21 @@ func (t EvictionTable) Carry(ctx context.Context, tx *sql.Tx, p Position, carrie
 	return rows, nil
 }
 
-// Clear drops every row: the evictions of a log deleted since, which count on the one built
-// in its place from the record that carries them there ([EvictionProbe.ClearEvictions]).
-func (t EvictionTable) Clear(ctx context.Context, tx *sql.Tx) error {
-	_, err := t.exec(ctx, tx, "drop the evictions of a deleted log", `DELETE FROM `+t.Name)
-	return err
+// Set leaves the table holding exactly evicted ([EvictionProbe.SetEvictions]).
+func (t EvictionTable) Set(ctx context.Context, tx *sql.Tx, evicted []EvictionRow) error {
+	if _, err := t.exec(ctx, tx, "drop the evictions", `DELETE FROM `+t.Name); err != nil {
+		return err
+	}
+	for _, row := range evicted {
+		if _, err := t.exec(ctx, tx, "set the eviction of node "+row.NodeID, `
+			INSERT INTO `+t.Name+`
+				(node_id, at, by, from_position, readmitted_position, version)
+			VALUES (?, ?, ?, ?, NULL, ?)`,
+			row.NodeID, t.instant(row.At), row.By, int64(row.From), int64(row.From)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // exec runs one statement on the table and counts the rows it wrote. The table's name is

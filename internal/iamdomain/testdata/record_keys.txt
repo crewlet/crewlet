@@ -142,9 +142,12 @@ op trimmed
 op update
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
+statelog.CarriedEviction.lost
 statelog.CarriedEviction.node
-statelog.DecidedGates.above
+statelog.CarriedEviction.older
 statelog.DecidedGates.evicted
+statelog.DecidedGates.since
+statelog.DecidedGates.through
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

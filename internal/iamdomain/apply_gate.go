@@ -114,7 +114,7 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, at applyConte
 			generation.Generation, err)
 	}
 	written, _ := result.RowsAffected()
-	carried, err := evictions.Carry(ctx, tx, at.position, generation.Gates.Evicted)
+	carried, err := evictions.Carry(ctx, tx, at.position, generation.Gates)
 	return int(written) + carried, err
 }
 
