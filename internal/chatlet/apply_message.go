@@ -9,7 +9,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -179,16 +178,15 @@ func (a *Applier) applyPost(ctx context.Context, tx *sql.Tx, at applyContext,
 		INSERT INTO chat_messages
 			(id, channel_id, thread_root, author_handle, author_kind, body,
 			 links, channel_seq, created_at, edited_at, deleted_at,
-			 log_stream, log_generation, log_seq, version, shard, document,
+			 log_stream, log_generation, log_seq, version, document,
 			 event, collective)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, '', ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, '', ?)
 		ON CONFLICT (id) DO NOTHING`,
 		message.ID, message.ChannelID, message.ThreadRoot, message.Author,
 		string(message.AuthorKind), message.Body, links, seq,
 		store.EncodeTime(at.brokerAt),
 		at.position.Stream, at.position.Generation, int64(at.position.Seq),
-		at.packed, search.ChatShardOf(message.ID), document,
-		boolValue(message.Collective))
+		at.packed, document, boolValue(message.Collective))
 	if err != nil {
 		return 0, "", fmt.Errorf("chatlet: write message %s at %s: %w",
 			message.ID, at.position, err)

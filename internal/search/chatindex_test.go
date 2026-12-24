@@ -1155,10 +1155,10 @@ func writeChatRows(t *testing.T, db *store.DB, rows ...chatRow) {
 			if _, err := tx.ExecContext(t.Context(), `
 				INSERT INTO chat_messages (id, channel_id, thread_root, author_handle,
 				                           author_kind, body, links, channel_seq,
-				                           created_at, version, shard, document)
-				VALUES (?, ?, '', ?, ?, ?, '', ?, ?, ?, ?, X'')`,
+				                           created_at, version, document)
+				VALUES (?, ?, '', ?, ?, ?, '', ?, ?, ?, X'')`,
 				r.id, r.room, r.author, cmp.Or(r.kind, "human"), r.body, i+1, r.createdAt,
-				r.version, search.ChatShardOf(r.id)); err != nil {
+				r.version); err != nil {
 				return fmt.Errorf("insert message %s: %w", r.id, err)
 			}
 		}
