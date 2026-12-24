@@ -1212,6 +1212,7 @@ type DomainGroup struct {
 	messages jetstream.MessagesContext
 	stream   string
 	name     string
+	answered *answeredConsumers // [Queue.awaitAnswers]
 
 	// closed ends the context watcher, and once makes a caller's Stop and a
 	// cancelled context's the same Stop. The iterator has no context:
@@ -1297,7 +1298,7 @@ func (l *DomainLog) Group(ctx context.Context, name string, from uint64) (*Domai
 	}
 	group := &DomainGroup{
 		cons: cons, messages: messages, stream: l.name, name: safe,
-		closed: make(chan struct{}),
+		answered: &l.q.answered, closed: make(chan struct{}),
 	}
 	// ctx becomes a Stop through a goroutine ([DomainGroup.closed] says
 	// why), one per group rather than per read: it exits with the group.
@@ -1355,11 +1356,12 @@ func (g *DomainGroup) Next(ctx context.Context) (*DomainDelivery, error) {
 		// can be derived, and an ack would drop the wake outright.
 		return nil, fmt.Errorf("jetstream: read %s's metadata: %w", g.name, err)
 	}
+	sent := func(err error) error { return g.answered.sent(pullKey{g.stream, g.name}, msg.Reply(), err) }
 	return &DomainDelivery{
 		Subject: msg.Subject(), Seq: meta.Sequence.Stream,
 		StoredAt: meta.Timestamp, Delivered: meta.NumDelivered, Payload: msg.Data(),
-		Ack: msg.Ack,
-		Nak: func(delay time.Duration) error { return msg.NakWithDelay(delay) },
+		Ack: func() error { return sent(msg.Ack()) },
+		Nak: func(delay time.Duration) error { return sent(msg.NakWithDelay(delay)) },
 	}, nil
 }
 
