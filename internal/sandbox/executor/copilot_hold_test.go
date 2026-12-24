@@ -61,7 +61,7 @@ writeFileSync(join(sdk, "extension.mjs"), plan.sdk)
 const tasks = new Map(), queue = [], ended = [], hooked = new Map()
 let wake = () => {}, asked = 0, joined, requests = 0
 const ready = new Promise((done) => (joined = done))
-const ext = fork(join(process.env.COPILOT_HOME, "extensions", "crewlet-notes", "extension.mjs"), { stdio: ["ignore", "ignore", "inherit", "ipc"],
+const ext = fork(join(process.env.COPILOT_HOME, "extensions", process.env.CREWLET_COPILOT_EXTENSION, "extension.mjs"), { stdio: ["ignore", "ignore", "inherit", "ipc"],
   env: { ...process.env, SESSION_ID: args[args.indexOf("--session-id") + 1] } })
 const tell = (m) => ext.connected && ext.send(m, () => {})
 const out = (type, data = {}) => { process.stdout.write(JSON.stringify({ type, data }) + "\n"); tell({ event: { type, data } }) }

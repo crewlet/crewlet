@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,8 @@ func (Muse) NoteInstruction() string { return MuseSteerInstruction }
 // which Muse catalogues under that name and loads with its read_skill tool.
 func (Muse) HandsSkills() bool { return true }
 
-// museNotesPlugin is the plugin's id, and museNoteHooks its note hooks' ids:
+// museNotesPlugin is the plugin's id, in a store out of the box's home with the box's
+// own part after it ([Paths.MuseOwnPlugin]), and museNoteHooks its note hooks' ids:
 // three PostToolUse hooks and the finish's. The receipts are taken from these
 // hooks' records alone, whose key is `plugin:<id>:<hook id>`; a repository's
 // hook is recorded under its own file's path.
@@ -52,9 +54,6 @@ type museHook struct {
 	id, event string
 	slot      int
 }
-
-// museHookKey is how the session's record names hook h's run.
-func museHookKey(h museHook) string { return "plugin:" + museNotesPlugin + ":" + h.id }
 
 // museHookTimeout is how long Muse Code waits on one of the run's hooks
 // before killing it and going on with nothing from it: Claude Code's ten
@@ -150,7 +149,8 @@ func museJSONString(s string) string {
 	return b.String()
 }
 
-// musePluginManifest is the run's plugin's manifest for a run whose take config
+// musePluginManifest is the manifest of the run's plugin id, every hook of it run
+// through the words before it ([museOwnHook]), for a run whose take config
 // is config: a hook per [museNoteHooks], each the note helper at helper once
 // per firing, where notes says so; the first PostToolUse hook also reports
 // skill loads where skills says so; the Stop hook also asks at the hold route
@@ -159,7 +159,7 @@ func museJSONString(s string) string {
 // PostToolUse hook of its own, so its answer has Muse's 16,384-byte ceiling to
 // itself, never the notes' room. Its approval is the definition's hash, which
 // the run's script asks for after installing it.
-func musePluginManifest(helper, config string, notes, skills bool, nested, ask []string) ([]byte, error) {
+func musePluginManifest(id string, through []string, helper, config string, notes, skills bool, nested, ask []string) ([]byte, error) {
 	var hooks []map[string]any
 	for _, h := range museNoteHooks {
 		takes := notes
@@ -180,15 +180,15 @@ func musePluginManifest(helper, config string, notes, skills bool, nested, ask [
 			command = append(command, ask...)
 			timeout = time.Duration(hookHoldSeconds) * time.Second
 		}
-		hooks = append(hooks, map[string]any{"id": h.id, "event": h.event, "command": command,
+		hooks = append(hooks, map[string]any{"id": h.id, "event": h.event, "command": slices.Concat(through, command),
 			"timeoutMs": timeout.Milliseconds(), "async": false})
 	}
 	if nested != nil {
-		hooks = append(hooks, map[string]any{"id": museNestedHookID, "event": "PostToolUse", "command": nested,
+		hooks = append(hooks, map[string]any{"id": museNestedHookID, "event": "PostToolUse", "command": slices.Concat(through, nested),
 			"timeoutMs": museHookTimeout.Milliseconds(), "async": false})
 	}
 	return json.MarshalIndent(map[string]any{
-		"schemaVersion": 1, "name": museNotesPlugin, "displayName": "Crewlet notes", "version": "1.0.0",
+		"schemaVersion": 1, "name": id, "displayName": "Crewlet notes", "version": "1.0.0",
 		"description": "A person's notes to this run between its steps, and the instructions of a repository cloned during it.",
 		"compat":      map[string]string{"source": "native", "manifestDir": ".muse-plugin"},
 		"capabilities": map[string]any{"skills": []any{}, "developerPrompts": []any{}, "mcpServers": []any{},

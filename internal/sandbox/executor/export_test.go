@@ -930,3 +930,6 @@ var ClaudeAddressPin = claudeAddressPin
 
 // ClaudeAWSPins is what that step writes of AWS's endpoints for routes.
 var ClaudeAWSPins = claudeAWSPins
+
+// MuseOwnHookScript is the script a run's plugin's hooks go through ([museOwnHook]).
+func MuseOwnHookScript(p Paths) string { return museOwnHook(p) }
