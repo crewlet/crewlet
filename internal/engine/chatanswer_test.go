@@ -162,8 +162,7 @@ func newChatAnswerRig(t *testing.T) *chatAnswerRig {
 			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true,
 				SeatHeldBySandbox: held, SandboxAwaitsAnswer: awaits}
 		},
-		Park:         func(context.Context, string, []*events.Event) error { return nil },
-		NoteDeferred: func(string) {},
+		Park: func(context.Context, string, []*events.Event) error { return nil },
 	}
 	rig.coordinator = coordinator
 	return rig

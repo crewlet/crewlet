@@ -593,7 +593,7 @@ func TestWhatElseUsesTheMachineIsWhatItsReadingLeavesOver(t *testing.T) {
 func TestANodeAsksForItsTurnsRoom(t *testing.T) {
 	t.Parallel()
 	r := newRoomRig(t, 1)
-	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{NoteDeferred: func(string) {}}}, r.e.backends)
+	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{}}, r.e.backends)
 	if d.Room == nil {
 		t.Fatal("a node's dispatcher asks for no turn's room")
 	}

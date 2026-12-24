@@ -216,10 +216,6 @@ type Dispatcher struct {
 	// whether it followed the question ([sandbox.PendingRun.AskedAt]).
 	Answer func(ctx context.Context, handle string, reply sandbox.Reply) (sandbox.AnswerDisposition, error)
 
-	// NoteDeferred tells the seat host a consumer stopped, so the next
-	// successful renew resumes it.
-	NoteDeferred func(handle string)
-
 	// ReviewSettled reports an access review with nothing left to tell
 	// ([Engine.AccessReviewSettled]), acked without a turn. Nil settles nothing.
 	ReviewSettled func(ctx context.Context, handle string) bool
@@ -592,9 +588,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 
 	conditions := d.conditions(handle)
 	screening := inbox.Screen(conditions, evs)
-	if screening.NoteDeferred && d.NoteDeferred != nil {
-		d.NoteDeferred(handle)
-	}
 	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would
 	// park it and a seat at its cap defer it, and the meet's delivery order
 	// queues nothing ([Dispatcher.Meet]).
@@ -602,11 +595,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		held.room.Release() // An earlier pass's: this one asks as if it held none.
 		room, result, decided := d.Meet(ctx, handle, evs, conditions, screening)
 		if held.room = room; decided {
-			if result.Outcome == queue.OutcomeDefer && d.NoteDeferred != nil {
-				// The deferral quiesces the seat's consumer: noted, the next
-				// lease renew resumes it, which nothing else would.
-				d.NoteDeferred(handle)
-			}
 			return nil, result, true
 		}
 	}
@@ -626,9 +614,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 				// (queue.OutcomeNak), into the very park this one could
 				// not set up. A deferral keeps its place at the head and
 				// stops the attachment until the seat host's next renew.
-				if d.NoteDeferred != nil {
-					d.NoteDeferred(handle)
-				}
 				return nil, queue.Defer(queue.DeferHoldRefused,
 					fmt.Sprintf("engine: pause %s: %s", handle, err)), true
 			}
@@ -671,9 +656,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	if undecided {
 		// ITS PLACE KEPT until the ending says which runs, soon: the run is over
 		// but for that write.
-		if d.NoteDeferred != nil {
-			d.NoteDeferred(handle)
-		}
 		return nil, queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether a run's ending "+
 			"publishes a message it read in its delivery's place is not decided yet", handle)), true
 	}
@@ -780,9 +762,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 			// delivery's deliveries, which is why [Dispatcher.mayOfferAnswer]
 			// stops offering while [sandbox.AnswerDeliveryReserve] are left
 			// and [sandbox.MaxAnswerAttempts] bounds the series on this node.
-			if d.NoteDeferred != nil {
-				d.NoteDeferred(handle)
-			}
 			return nil, queue.Defer(queue.DeferAnswerOwed, answerOwedReason(handle, cause)), true
 		case sandbox.AnswerRefused:
 			// A REPLY TOO LARGE TO BE ITS RUN'S ANSWER: its REFUSAL is
@@ -796,9 +775,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 			// delivery is its one copy: a turn that takes the refusal
 			// records it worked; a refusal let go of leaves it to come
 			// round as the ordinary message it is. Acked, it would be lost.
-			if d.NoteDeferred != nil {
-				d.NoteDeferred(handle)
-			}
 			return nil, queue.Defer(queue.DeferAnswerOwed, refusedReplyReason(handle)), true
 		}
 	}
@@ -1054,9 +1030,6 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// attachment. BELOW [turn.Abandon]: a turn that panicked or
 			// wrote outward must not run again where the seat now lives.
 			if errors.Is(err, seat.ErrSeatMoved) {
-				if d.NoteDeferred != nil {
-					d.NoteDeferred(handle)
-				}
 				log.InfoContext(ctx, "turn_seat_moved", "seat", handle,
 					"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 				return queue.Defer(queue.DeferSeatMoved, "the seat moved to another node mid-turn")
@@ -1066,9 +1039,6 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// on a delivery it admits no turn for ([node.Node]), counted as no
 			// failure of the seat's or the mail's.
 			if errors.Is(err, node.ErrDraining) {
-				if d.NoteDeferred != nil {
-					d.NoteDeferred(handle)
-				}
 				log.InfoContext(ctx, "turn_drained", "seat", handle,
 					"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 				return queue.Defer(queue.DeferDraining, "this node drains, and the turn had yet to start its run")
@@ -1195,16 +1165,10 @@ func (d *Dispatcher) parkOn(ctx context.Context, handle, what string,
 		// would return it behind the conversation's newer mail
 		// (queue.OutcomeNak), and the turn that next ran on this seat
 		// would be answering a later message first.
-		if d.NoteDeferred != nil {
-			d.NoteDeferred(handle)
-		}
 		return queue.Defer(queue.DeferHoldRefused, what+" could not be taken: "+err.Error()), true
 	}
 	if !parked {
 		return queue.Result{}, false
-	}
-	if d.NoteDeferred != nil {
-		d.NoteDeferred(handle)
 	}
 	return queue.Defer(queue.DeferParked, reason), true
 }
