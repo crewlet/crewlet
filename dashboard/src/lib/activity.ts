@@ -3,7 +3,7 @@
  * into the rows a `ToolCallLog` draws.
  */
 
-import type { ToolCallLogCall, ToolCallLogEntry, ToolCallLogNote } from "@crewlethq/ui";
+import type { ToolCallLogCall, ToolCallLogEntry, ToolCallLogHeard } from "@crewlethq/ui";
 import { ACTIVITY_TAGS } from "~/contract/activity.ts";
 import { indentJSON } from "~/lib/jsontext.ts";
 import { utf8Bytes } from "~/lib/format.ts";
@@ -154,7 +154,7 @@ export function activityEntries(
 ): ToolCallLogEntry[] {
   const entries: ToolCallLogEntry[] = [];
   // The message whose lines are being read: they follow each other under one number.
-  let heard: { seq: number; entry: ToolCallLogNote } | null = null;
+  let heard: { seq: number; entry: ToolCallLogHeard } | null = null;
   type Held = { entry: ToolCallLogCall; input: string[]; more: number };
   const calls = new Map<number, Held>();
   const held: Held[] = [];
@@ -226,12 +226,8 @@ export function activityEntries(
           heard.entry.text += `\n${line.text}`;
           return;
         }
-        const entry: ToolCallLogNote = {
-          kind: "note",
-          key,
-          tone: "neutral",
-          text: `${speaker(line.who, seatName)}: ${line.text}`,
-        };
+        const from = speaker(line.who, seatName);
+        const entry: ToolCallLogHeard = { kind: "heard", key, from, text: line.text };
         heard = { seq: line.seq, entry };
         entries.push(entry);
         return;
