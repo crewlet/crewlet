@@ -496,7 +496,7 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 	if len(files) > 0 {
 		seeded, dropped.keptOut, err = seedLoginless(ctx, layout, files, rules, kept, had, dropped.shut)
 	}
-	if err == nil && replaced && dropped.keptOut == "" {
+	if err == nil && replaced && dropped.keptOut == "" && len(dropped.shut) == 0 {
 		localLog.Info("local_sandbox_login_replaced", "sandbox_id", layout.id,
 			"detail", "the login the box held is not the one this launch signs in by, so it was taken out")
 	}

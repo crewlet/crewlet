@@ -2277,21 +2277,21 @@ func TestAContainerMadeAgainIsAskedForItsVolumes(t *testing.T) {
 }
 
 // A LOGIN THE BOX'S USER CANNOT TAKE OUT DOES NOT END THE LAUNCH whose steps left it so:
-// the company's is not put in, and the log names the file, why, and the way out, which is
-// another for a login a step wrote than for an older one of the entry's own. A launch that
-// ran no steps is refused.
-//
-// THE LOGIN IS NEVER THE ENTRY'S AFTER THAT: no record names it, a refresh in it reaches
-// no shared login, the box is neither kept nor continued in, and its session is scrubbed
-// of it.
+// the company's, if the launch brings one, is not put in, and the log names the file, why
+// and the way out, one for a step's login and one for an older of the entry's own, and
+// never says that it went. A launch that ran no steps is refused. AND IT IS NEVER THE
+// ENTRY'S AFTER THAT: no record names it, a refresh in it reaches no shared login, the box
+// is neither kept nor continued in, and its session is scrubbed of it.
 //
 // Mutations, each red: end the launch over the file, or over one it takes the login out
-// of; put the company's in over it; tell either login as the other; keep its record.
+// of; put the company's in over it; tell either login as the other; keep its record; say
+// that it was taken out.
 func TestALoginThatCannotBeTakenOutStaysAndIsSaidSo(t *testing.T) {
 	if os.Geteuid() == 0 {
 		return // root is refused nothing in a directory
 	}
 	const seed, theirs = `{"account":"a","token":"first"}`, `{"account":"b","token":"theirs"}`
+	const noFiles, sharedGone = "the launch brings none", "the shared login is gone"
 	const anothers, older = "the login there cannot be taken out: ", "an older sign-in of this entry stays there, since its directory cannot be written: "
 	whole := harnessprofile.FileRule{RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
 	mixed := harnessprofile.FileRule{LoginKeys: []string{"token", "account"}, RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
@@ -2299,11 +2299,13 @@ func TestALoginThatCannotBeTakenOutStaysAndIsSaidSo(t *testing.T) {
 		dir, step, holds, why string
 		rule                  harnessprofile.FileRule
 	}{
-		"a step's":                            {".claude", `printf %s "$OUT" > ` + loginRel, theirs, anothers, whole},
-		"a step's behind a link":              {"ro", `mkdir ro && printf %s "$OUT" > ro/x.json && ln -sf ../ro/x.json ` + loginRel, theirs, anothers, whole},
-		"a step's beside settings":            {".claude", `printf '{"theme":"dark",%s' "${OUT#?}" > ` + loginRel, `{"theme":"dark",` + theirs[1:], anothers, mixed},
-		"the entry's older one":               {".claude", "true", seed, older, whole},
-		"the entry's older one behind a link": {"ro", `mkdir ro && mv ` + loginRel + ` ro/x.json && ln -s ../ro/x.json ` + loginRel, seed, older, whole},
+		"a step's":                              {".claude", `printf %s "$OUT" > ` + loginRel, theirs, anothers, whole},
+		"a step's behind a link":                {"ro", `mkdir ro && printf %s "$OUT" > ro/x.json && ln -sf ../ro/x.json ` + loginRel, theirs, anothers, whole},
+		"a step's beside settings":              {".claude", `printf '{"theme":"dark",%s' "${OUT#?}" > ` + loginRel, `{"theme":"dark",` + theirs[1:], anothers, mixed},
+		"the entry's older one":                 {".claude", "true", seed, older, whole},
+		"the entry's older one behind a link":   {"ro", `mkdir ro && mv ` + loginRel + ` ro/x.json && ln -s ../ro/x.json ` + loginRel, seed, older, whole},
+		"the entry's, the launch bringing none": {".claude", "true", seed, noFiles, whole},
+		"the entry's, the shared one gone":      {".claude", "true", seed, sharedGone, whole},
 	} {
 		for _, stepped := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, setup steps just ran %v", name, stepped), func(t *testing.T) {
@@ -2326,25 +2328,37 @@ func TestALoginThatCannotBeTakenOutStaysAndIsSaidSo(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = setDirMode(shut, 0o700) })
 				now := seed
-				if tc.why == older { // the entry was signed in anew since
+				brought, keptOut := files, loginRel
+				switch tc.why {
+				case older: // the entry was signed in anew since
 					now = `{"account":"c","token":"anew"}`
 					writeFile(t, shared, now)
+				case noFiles:
+					brought, keptOut = nil, ""
+				case sharedGone:
+					now, keptOut = "", ""
+					if err = os.Remove(shared); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if !stepped {
-					if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), files, rules, rules, false); !errors.Is(err, fs.ErrPermission) {
+					if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), brought, rules, rules, false); !errors.Is(err, fs.ErrPermission) {
 						t.Errorf("a launch that ran no steps ends with %v, want why the login cannot be taken out", err)
 					}
 					return
 				}
-				held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), files, rules, rules)
-				if err != nil || held.keptOut != loginRel {
-					t.Fatalf("HoldSeeded: %+v, %v, want the launch to go on, its login kept out", held, err)
+				held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), brought, rules, rules)
+				if err != nil || held.keptOut != keptOut {
+					t.Fatalf("HoldSeeded: %+v, %v, want the launch to go on, its login kept out for %q", held, err, keptOut)
 				}
 				if got := readOr(t, filepath.Join(b.Home(), loginRel)); got != tc.holds {
 					t.Errorf("the path holds %q, want it as the steps left it", got)
 				}
 				said := logs.String()
-				if !strings.Contains(said, "msg=local_sandbox_login_not_put_in") || !strings.Contains(said, tc.why) ||
+				if !strings.Contains(said, "msg=local_sandbox_credential_passed_by") || strings.Contains(said, "msg=local_sandbox_login_replaced") {
+					t.Errorf("the log says %q, want that the login stays, and never that it was taken out", said)
+				}
+				if strings.Contains(said, "msg=local_sandbox_login_not_put_in") != (keptOut != "") || strings.Contains(said, tc.why) != (keptOut != "") ||
 					strings.Contains(said, "role.sandbox.env") != (tc.why == anothers) ||
 					strings.Contains(said, "leave its directory one the box's user can write") != (tc.why == older) {
 					t.Errorf("the log says %q, want the file, why and the way out", said)
@@ -2359,7 +2373,7 @@ func TestALoginThatCannotBeTakenOutStaysAndIsSaidSo(t *testing.T) {
 				if _, err = b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
 					t.Error("the box is kept with a login the entry does not sign in by")
 				}
-				if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), files, rules, rules, false); err == nil {
+				if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), brought, rules, rules, false); err == nil {
 					t.Error("a next launch continues in the box")
 				}
 				if err = setDirMode(shut, 0o700); err != nil {
