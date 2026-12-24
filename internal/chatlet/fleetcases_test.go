@@ -1794,6 +1794,71 @@ func TestAPeersRecordAtTheRowsOwnSequenceIsUnread(t *testing.T) {
 	w.agrees()
 }
 
+// AN ATTEMPT THAT DIED BEHIND ITS RECORD, EVICTED SINCE, on a log that lost its beginning: the
+// record doesn't say that its node counts, so finishing it takes the force flag, and the next
+// generation says it.
+func TestAnAttemptThatDiedBeforeItsNodeWasEvictedOpensTheNext(t *testing.T) {
+	t.Parallel()
+	w, _, _, _ := fleetOf(t, "d")
+	d := w.nodes[3]
+	w.deleted()
+	e := w.join("e")
+	e.sync()
+	for _, node := range []string{"z1", "z2", "z3"} {
+		e.takes(node, false)
+	}
+	if err := d.reanchorsUntil(false, true); err == nil {
+		w.fails("d's re-anchor didn't stop behind its record")
+	}
+	e.takes("d", false)
+	w.trimmedTo(3)
+	d.build()
+	d.staysOut(false)
+	d.goesOn(true)
+	if at := d.stands(); at.gen != 2 {
+		w.fails("d stands at %d, want the generation after its first attempt's", at.gen)
+	}
+	d.takes("z4", false)
+	d.sync()
+	d.runs()
+}
+
+// NOR IS ONE FINISHED WHOSE RECORD SAYS THAT ITS NODE COUNTS, evicted after it by a node left
+// behind: these rows would apply that eviction next, and the node would stop for good.
+//
+// Mutation: ask only whether the record says it.
+func TestAnAttemptThatDiedOnATrimmedLogBeforeItsNodeWasEvictedOpensTheNext(t *testing.T) {
+	t.Parallel()
+	w, _, _, _ := fleetOf(t, "d")
+	d := w.nodes[3]
+	w.deleted()
+	e := w.join("e")
+	e.sync()
+	for _, node := range []string{"z1", "z2", "z3"} {
+		e.takes(node, false)
+	}
+	w.trimmedTo(3)
+	diesAndIsEvicted(w, d, e)
+}
+
+// diesAndIsEvicted is n's attempt that stops behind its record, n's eviction by m, and n's way on.
+func diesAndIsEvicted(w *fleetWorld, n, m *fleetNode) {
+	w.t.Helper()
+	if err := n.reanchorsUntil(true, true); !errors.Is(err, errDied) {
+		w.fails("%s's re-anchor didn't stop behind its record", n.id)
+	}
+	m.takes(n.id, false)
+	n.build()
+	n.staysOut(false)
+	n.goesOn(true)
+	if at := n.stands(); at.gen != 2 {
+		w.fails("%s stands at %d, want the generation after its first attempt's", n.id, at.gen)
+	}
+	n.takes("z9", false)
+	n.sync()
+	n.runs()
+}
+
 // A PEER THAT STARTED EMPTY ON THE NEW LOG stands on it at 0 and evicted this node, by a record
 // nobody can place since the trim. Its word may count, and it may go on writing: no re-anchor
 // goes past it unasked, and that peer's readmission is the way back. Nor where the trim took that

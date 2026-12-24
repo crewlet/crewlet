@@ -1216,11 +1216,19 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 			"record to follow the restored log from, and its end would skip what was "+
 			"written since", d.Domain.Name())
 	}
-	gen := plan.Generation
-	says, err := reanchorStanding(ctx, d, spec, in, plan, guard)
+	says, reopen, err := reanchorStanding(ctx, d, spec, in, plan, guard)
+	if err == nil && reopen {
+		// ITS OWN EARLIER RECORD SAYS LESS than this run has to, and no node reads a second
+		// one under that number: the next one says it, and makes that generation void.
+		in.OwnOpened = plan.Generation + 1
+		if plan, err = PermitReanchor(in, guard); err == nil {
+			says, _, err = reanchorStanding(ctx, d, spec, in, plan, guard)
+		}
+	}
 	if err != nil {
 		return ReanchorPlan{}, err
 	}
+	gen := plan.Generation
 	at := Position{Stream: spec.Name, Generation: gen, Seq: plan.Cursor}
 	if err = at.Valid(); err != nil {
 		return ReanchorPlan{}, err

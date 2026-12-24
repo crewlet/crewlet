@@ -18,28 +18,30 @@ import (
 // WELL AS OF THE ROWS: an eviction written after these rows stopped is only there. Judged as
 // the log will be read once this node's record is on it, which makes some gates void, and on
 // a log built again as it stands too.
+//
+// reopen is whether an earlier attempt's record stands under the plan's number and doesn't say
+// that this node counts, which this run has to.
 func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in ReanchorInputs, plan ReanchorPlan,
-	guard ReanchorGuard) (DecidedGates, error) {
+	guard ReanchorGuard) (says DecidedGates, reopen bool, err error) {
 
-	says := DecidedGates{}
 	g, gated := d.gates(spec)
 	if !gated {
-		return says, d.rowsStand(ctx)
+		return says, false, d.rowsStand(ctx)
 	}
 	gates, err := g.fold(ctx, nil)
 	if err != nil {
-		return says, unreadStanding(err, d, spec.Name)
+		return says, false, unreadStanding(err, d, spec.Name)
 	}
 	if plan.Case == ReanchorRecreated {
 		// FORCED OVER A LOG NOBODY CAN PUT IN ORDER, only what its record leaves counts: no
 		// node at the new generation is left to readmit this one.
 		self := gates.standing[g.subject(d.NodeID)]
 		if self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {
-			return says, evictedOnLog(d.NodeID, spec.Name, self, "")
+			return says, false, evictedOnLog(d.NodeID, spec.Name, self, "")
 		}
 		if !gates.whole && !guard.Force {
 			_, evicts := gates.unplaced[d.NodeID]
-			return says, in.lostBeginning(d.NodeID, evicts)
+			return says, false, in.lostBeginning(d.NodeID, evicts)
 		}
 		says.Back = !gates.whole
 		says.Evicted, err = d.carries(ctx, gates, guard.Force && in.goesOn())
@@ -47,13 +49,19 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		says, err = d.stood(ctx, gates, in, plan)
 	}
 	if err != nil {
-		return says, err
+		return says, false, err
 	}
 	if says.Back {
 		says.Evicted = slices.DeleteFunc(says.Evicted, func(c CarriedEviction) bool { return c.Node == d.NodeID })
 	}
-	events := gates.events
-	if !opens(events, plan.Generation, d.NodeID) {
+	events, back := gates.events, says.Back
+	own, held := opens(events, plan.Generation, d.NodeID)
+	if held {
+		if back && !own.decided.Gates.Back {
+			return says, true, nil
+		}
+		says.Back = own.decided.Gates.Back
+	} else {
 		events = append(events[:len(events):len(events)], opening(d.NodeID, in, plan, says))
 	}
 	after := gates.replay(events, false)
@@ -61,16 +69,19 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	if !out {
 		self = after.standing[g.subject(d.NodeID)]
 	}
+	if _, untold := after.unplaced[d.NodeID]; held && back && guard.Force && (self.evicts || untold) {
+		return says, true, nil // evicted since that record, which these rows would apply after it
+	}
 	if !self.evicts {
-		return says, nil
+		return says, false, nil
 	}
 	if self.listed && self.writer == d.NodeID {
 		// ITS OWN ROWS SAY SO, and name who did it.
 		if err = d.rowsStand(ctx); err != nil {
-			return says, err
+			return says, false, err
 		}
 	}
-	return says, evictedOnLog(d.NodeID, spec.Name, self, "")
+	return says, false, evictedOnLog(d.NodeID, spec.Name, self, "")
 }
 
 // gates reads the node gates off d's log, and is false for a domain that keeps none, or no
@@ -235,14 +246,14 @@ func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan Rean
 	return evicted, takenOver, nil
 }
 
-// opens is whether node's record opening gen is among events.
-func opens(events []gateEvent, gen uint32, node string) bool {
+// opens is node's record opening gen among events, false where there is none.
+func opens(events []gateEvent, gen uint32, node string) (gateEvent, bool) {
 	for _, e := range events {
 		if e.opens && e.gen == gen && e.writer == node {
-			return true
+			return e, true
 		}
 	}
-	return false
+	return gateEvent{}, false
 }
 
 // lostBeginning is the refusal of a reanchor by node of a log built again that lost its first
