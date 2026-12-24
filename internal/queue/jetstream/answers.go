@@ -36,6 +36,9 @@ var changesNothing = server.AckProgress
 type answeredConsumers struct {
 	mu    sync.Mutex
 	askOn map[pullKey]string
+	// back is the consumers handed a delivery back at once since they were last
+	// asked ([Queue.awaitReturned]).
+	back map[pullKey]struct{}
 }
 
 // sent records an answer sent on reply, a delivery's own reply subject, unless
@@ -66,6 +69,29 @@ func (a *answeredConsumers) dropped(key pullKey) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.askOn, key)
+	delete(a.back, key)
+}
+
+// returned records that key was handed a delivery back at once.
+func (a *answeredConsumers) returned(key pullKey) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.back == nil {
+		a.back = map[pullKey]struct{}{}
+	}
+	a.back[key] = struct{}{}
+}
+
+// takeReturned is the subject to ask key on, once per [answeredConsumers.returned].
+func (a *answeredConsumers) takeReturned(key pullKey) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, back := a.back[key]; !back {
+		return "", false
+	}
+	delete(a.back, key)
+	subject, known := a.askOn[key]
+	return subject, known
 }
 
 func (a *answeredConsumers) subjects() []string {
@@ -131,4 +157,35 @@ func (q *Queue) awaitAnswers(ctx context.Context) {
 			"detail", "the broker did not say in time that it took this node's last answers, so mail "+
 				"handed back or finished just now may be delivered again once its ack window passes")
 	}
+}
+
+// awaitReturned waits, before a consumer is asked for more, until its leader has
+// TAKEN what this client handed back at once: a deferral, or mail a hold met. The
+// leader takes answers and pulls apart, so a pull sent right behind a hand-back
+// could be served first, with mail nobody had been given yet, and a seat read its
+// messages out of order (#1259). Asked as a stop asks ([Queue.awaitAnswers]), at
+// one request per fetch that follows a hand-back.
+//
+// NO LONGER THAN A STOP WAITS, AND ONCE: unanswered, the fetch goes ahead as if
+// it had been, its order the only thing at stake. The delivery is not handed back
+// again, which would spend another. With the connection down nothing is asked, and
+// the next fetch asks instead.
+func (q *Queue) awaitReturned(ctx context.Context, key pullKey) {
+	if !q.nc.IsConnected() {
+		return
+	}
+	subject, back := q.answered.takeReturned(key)
+	if !back {
+		return
+	}
+	asking, cancel := context.WithTimeout(ctx, answersTerm)
+	defer cancel()
+	_, err := q.nc.RequestWithContext(asking, subject, changesNothing)
+	if err == nil || errors.Is(err, nats.ErrNoResponders) || ctx.Err() != nil {
+		return
+	}
+	q.log.WarnContext(ctx, "return_unconfirmed", "stream", key.stream, "consumer", key.consumer,
+		"error", err.Error(),
+		"detail", "the broker did not say in time that it took the mail this node handed back, "+
+			"so mail behind it may be delivered first")
 }
