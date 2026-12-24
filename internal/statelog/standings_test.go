@@ -244,7 +244,9 @@ func TestTheRowsAnswerForAGateTheySettled(t *testing.T) {
 		reanchors bool
 		want      string
 	}{
-		"no rows": {lines: mutual, want: "evicted"},
+		"no rows":                             {lines: mutual, want: "the rows'"},
+		"no rows, on a log that was trimmed":  {lines: mutual, trim: []uint64{1}, want: "evicted"},
+		"no rows, by what a reanchor carried": {lines: []gateLine{{writer: "node-z", gen: 3, opens: true, carries: "node-a"}}, want: "evicted"},
 		"rows that read it": {lines: mutual, want: "the rows'",
 			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 2, live, 2) }},
 		"rows that have yet to read it": {lines: mutual, want: "the rows'",

@@ -1312,6 +1312,24 @@ func TestAGenerationNobodyStandsInKeepsNobodyOut(t *testing.T) {
 	}
 }
 
+// A NODE WITH NO ROWS YET READS AN EVICTION THAT A REANCHOR CARRIED onto the log, its own
+// included: no record of its own says it there.
+//
+// Mutation: let one without rows ask for the last gate alone.
+func TestANewcomerReadsTheEvictionsAReanchorCarried(t *testing.T) {
+	t.Parallel()
+	w, a, b, _ := fleetOf(t)
+	d := w.join("d")
+	a.takes("d", false)
+	a.takes("b", false)
+	w.deleted()
+	a.goesOn(false)
+	d.reads("b", "d")
+	a.takes("d", true)
+	d.reads("b")
+	b.reads("b")
+}
+
 // A NODE THAT GOES ON ALONE OVER A LOG THAT LOST ITS BEGINNING counts there, though an eviction
 // of it by a node left behind is still on it, or its own rows hold one: nobody is left to take
 // it back. It keeps every other eviction its rows brought, where the record of the peer that

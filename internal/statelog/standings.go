@@ -216,7 +216,7 @@ func (s *Standings) folded(ctx context.Context) (*foldedGates, error) {
 func (s *Standings) ordered(ctx context.Context) (*foldedGates, error) {
 	if s.fold == nil {
 		var seed seedGates
-		if !s.rebuilt {
+		if s.held && !s.rebuilt {
 			seed = s.seeds
 		}
 		fold, err := s.gates.fold(ctx, seed)
@@ -286,6 +286,15 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 	if s.rebuilt && gates != nil {
 		word, found := gates.standing[s.gates.subject(node)]
 		return word, found || gates.alone(), nil
+	}
+	if !s.held {
+		// NO ROWS YET: the log's own order says it, what a reanchor carried onto it included.
+		if gates, err = s.ordered(ctx); err != nil {
+			return standingRecord{}, false, err
+		}
+		if word, said := gates.standing[s.gates.subject(node)]; said || gates.whole {
+			return word, said, nil
+		}
 	}
 	last, found, err := s.gates.last(ctx, node)
 	if err != nil {
