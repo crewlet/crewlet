@@ -514,8 +514,8 @@ func (t *callMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 }
 
 // MeetFallback is what a call some needed seat could not join tells its
-// caller to do instead: the contract's third and fourth sentences
-// (internal/agent/prompts' meet section), each with a person's alternative.
+// caller to do instead: said here, when it matters, and nowhere in the
+// executor's contract (internal/agent/prompts' meet section).
 const MeetFallback = "Either meet those who can, and afterwards post the outcome where the work lives for " +
 	"whoever missed it, with what is still needed from them; or " + meetWrite
 
