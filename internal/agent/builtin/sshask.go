@@ -78,26 +78,24 @@ var _ tools.SeatCallable = (*askToOperate)(nil)
 func (t *askToOperate) Name() string { return SSHAskOperateTool }
 
 func (t *askToOperate) Description() string {
-	return "Ask a person, on the work item that needs it, to approve one exact operate command before " +
-		"you run it: the engine quotes the server, the command and the stdin's SHA-256 in the question. " +
-		"Once they choose Run it once, your " + SSHOperateTool + " call with exactly the same host, " +
-		"command and stdin runs without a second prompt, once, in the turn their answer starts; any " +
-		"difference is asked again. Ask an administrator or a person the company names as an SSH approver."
+	return "Ask an administrator or a named SSH approver, on the work item that needs it, to approve one operate " +
+		"command before you run it. Once they do, your " + SSHOperateTool + " call with exactly the same host, " +
+		"command and stdin runs once without a second prompt, in the turn their answer starts. Any difference " +
+		"is asked again."
 }
 
 func (t *askToOperate) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"item": map[string]any{"type": "string", "description": "The work item the command is for. " + itemRef},
-			"ask":  map[string]any{"type": "string", "description": "The handle of the person to ask."},
-			"host": map[string]any{"type": "string",
-				"description": "The server's id: one of the servers your SSH access names."},
-			"command": map[string]any{"type": "string", "description": "The command exactly as you will run it."},
+			"item":    map[string]any{"type": "string", "description": itemRef},
+			"ask":     map[string]any{"type": "string", "description": "The person's handle."},
+			"host":    map[string]any{"type": "string", "description": "The server's id, as your SSH access names it."},
+			"command": map[string]any{"type": "string", "description": "Exactly as you will run it."},
 			"stdin": map[string]any{"type": "string",
-				"description": "The stdin exactly as you will send it, if any. At most 128 KiB."},
+				"description": "Exactly as you will send it. At most 128 KiB."},
 			"reason": map[string]any{"type": "string",
-				"description": "Why the command is needed, in one line of up to 500 characters."},
+				"description": "Why it is needed: one line of at most 500 characters."},
 		},
 		"required":             []string{"item", "ask", "host", "command", "reason"},
 		"additionalProperties": false,

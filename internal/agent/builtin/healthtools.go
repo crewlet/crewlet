@@ -220,21 +220,10 @@ var _ tools.SeatCallable = (*fleetHealth)(nil)
 func (t *fleetHealth) Name() string { return FleetHealthTool }
 
 func (t *fleetHealth) Description() string {
-	return "The fleet as each live node's own heartbeat states it: its roles, how its broker takes " +
-		"part, the turns it is running, whether it is draining, what it concluded about its config, " +
-		"the seats it holds — and every alarm its own table has firing, with when it was raised. " +
-		"What is wrong is the alarms' to say: this reports them as the nodes did and judges nothing " +
-		"else. A node with `alarms_evaluated: false` has no table it has evaluated (a node holding " +
-		"no data, or one still booting), which is not the same as nothing firing. `machine` is what " +
-		"the node runs on, as it measured itself in the last minute: the processors, memory and disk " +
-		"it has, and how much of each is in use. `box_pods`, beside the nodes, is the boxes of runs on " +
-		"Kubernetes, which are on no node's machine: how many are open, what the cluster measures of " +
-		"them together, and how much of the quota on them is taken; a run that finds no room there " +
-		"waits. Nodes by id, a page at a time: pass `next` back as " +
-		"`cursor` until no `next` comes back. `firing` lists only the nodes with an alarm firing — " +
-		"what an alarm's wake asks — and `node` reads one node, with everything it measured of its " +
-		"machine: what its disks and network move a second, how much of the time work waited, and " +
-		"its system. A figure left out there is one that machine does not give, never zero."
+	return "Each live node as it states itself: its roles, running turns, seats, config and firing alarms, whether " +
+		"it is draining, and how much of its machine is in use. `alarms_evaluated: false` means it has judged " +
+		"none, not that none fires. `box_pods` is the boxes of runs on Kubernetes, which are on no node. `node` " +
+		"reads one node with all it measured. A figure left out is unknown, never zero."
 }
 
 func (t *fleetHealth) Parameters() map[string]any {
@@ -243,23 +232,14 @@ func (t *fleetHealth) Parameters() map[string]any {
 		"properties": map[string]any{
 			"firing": map[string]any{
 				"type": "boolean",
-				"description": "Only the nodes whose own table has an alarm firing. A node with no table " +
-					"it evaluated cannot say, so it is counted (`unevaluated`) rather than listed.",
+				"description": "Only the nodes with an alarm firing. One that has judged none is counted in " +
+					"`unevaluated`.",
 			},
-			"node": map[string]any{
-				"type":        "string",
-				"description": "One node's id, to read that node alone.",
-			},
-			"cursor": map[string]any{
-				"type": "string",
-				"description": "The `next` of the previous page, handed back unchanged; leave it out " +
-					"for the first page.",
-			},
+			"node":   map[string]any{"type": "string", "description": "One node's id."},
+			"cursor": codeCursorArg(),
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many nodes a page lists, 1 to %d; %d by default. A page "+
-					"that would outgrow one answer holds fewer, and says where the next begins.",
-					maxFleetHealthPage, defaultFleetHealthPage),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxFleetHealthPage, defaultFleetHealthPage),
 			},
 		},
 	}
@@ -688,17 +668,10 @@ func (t *codeStatus) Description() string { return t.DescriptionAmong(nil) }
 // the listing a `repo` is named as, named where the reader holds it, as its
 // schema cannot (ADR-0214).
 func (t *codeStatus) DescriptionAmong(offered []string) string {
-	return fmt.Sprintf("The company's Gitlet nodes as each states itself: its cache's bytes against "+
-		"its budget, how many repositories it holds a copy of, the copies it evicted and repaired "+
-		"over the last hour and day, and the fleet's hottest repositories — each node's own count "+
-		"of the fetches, clones, pushes and bytes it served of one, and its copy there, the %d "+
-		"hottest of the hour and of the day. With `repo`%s, that one repository on every Gitlet node "+
-		"instead. Gitlet nodes by id, a page at a time: pass `next` back as `cursor` until no `next` "+
-		"comes back; the hot list rides the first page. `node` reads one Gitlet node, with its own hot "+
-		"list. A page asks only its own Gitlet nodes. It reports what the nodes counted and judges "+
-		"nothing; `coverage` names a node of the page that did not answer, and its `complete` says "+
-		"whether every node the page lists answered — on the fleet's first page, whose hot list is "+
-		"every Gitlet node's, whether every Gitlet node did.", cache.HotRepos,
+	return fmt.Sprintf("Each Gitlet node as it states itself: how full its cache is and the repository copies it "+
+		"holds, evicted and repaired, with the fleet's %d hottest repositories of the hour and of the day, by each "+
+		"node's own count of what it served. With `repo`%s, that one repository instead. `coverage` names a node "+
+		"that did not answer, and its `complete` says whether all did.", cache.HotRepos,
 		ifOffered(offered, CodeListReposTool, ", named as "+CodeListReposTool+" lists it"))
 }
 
@@ -706,25 +679,12 @@ func (t *codeStatus) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"repo": map[string]any{
-				"type": "string",
-				"description": "One repository's name, as the repositories are listed, " +
-					"to read on every Gitlet node; the fleet's hottest when left out.",
-			},
-			"node": map[string]any{
-				"type":        "string",
-				"description": "One Gitlet node's id, to read that node alone.",
-			},
-			"cursor": map[string]any{
-				"type": "string",
-				"description": "The `next` of the previous page, handed back unchanged; leave it out " +
-					"for the first page.",
-			},
+			"repo":   map[string]any{"type": "string", "description": "One repository, by name, on every Gitlet node."},
+			"node":   map[string]any{"type": "string", "description": "One Gitlet node's id."},
+			"cursor": codeCursorArg(),
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many Gitlet nodes a page lists, 1 to %d; %d by default. A "+
-					"page that would outgrow one answer holds fewer, and says where the next begins.",
-					maxCodeStatusPage, defaultCodeStatusPage),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxCodeStatusPage, defaultCodeStatusPage),
 			},
 		},
 	}

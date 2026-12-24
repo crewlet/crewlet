@@ -430,11 +430,9 @@ const searchUnremovedMax = executorkeep.UnkeptReasonMaxBytes
 // script goes through the standard library's cProfile, whose output is
 // discarded; it keeps no exit status, so the answer is the last line printed.
 //
-// And `unchecked`, which says on the run's error stream what a launch could not
-// check or loses, and keeps it in $unc for the session record: nobody reads the
-// error stream of a run that succeeds.
+// And `unchecked`, for what a launch could not check or loses ([uncheckedShell]).
 func hermesCarryRun(paths Paths) string {
-	return "unc=\nunchecked() { printf 'crewlet: %s\\n' \"$1\" >&2; unc=\"$unc${unc:+; }$1\"; }\n" +
+	return uncheckedShell +
 		fmt.Sprintf("hcarry() { CREWLET_HERMES_OWN_HOME=\"$hhown\" hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
 			shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
 }

@@ -404,13 +404,13 @@ type memoryScope struct {
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
 // row's root, or why a launch neither restores nor takes it; Abs is the
-// directory as its harness names it, absolute, where known, and Chosen whether
-// a setting of the person's or the box's named it, not the harness's default.
+// directory as its harness names it, absolute, where known, and By the setting of
+// the person's or the box's that named it, "" for the harness's default.
 type memoryPlace struct {
-	Dir    string
-	Left   executorkeep.LeftOutReason
-	Abs    string
-	Chosen bool
+	Dir  string
+	Left executorkeep.LeftOutReason
+	Abs  string
+	By   string
 }
 
 // memoryKeyToken is what a stored set names a keyed scope's directory.

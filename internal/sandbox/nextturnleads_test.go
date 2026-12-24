@@ -151,7 +151,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			setup: "setup-2", lead: "Mismatch", counts: "fresh/mismatch", moved: executorkeep.BoxMismatch},
 		"taken by another turn": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if lost, err := rig.coordinator.hostRecords().Take(t.Context(), kept.Box, "t2", "t9"); err != nil || lost != "" {
+				if lost, err := rig.coordinator.hostRecords().Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t9", ""); err != nil || lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
 				}
 				return nil, ""

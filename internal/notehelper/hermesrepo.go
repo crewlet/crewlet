@@ -130,7 +130,7 @@ const hermesListingRoom = 4 << 10
 // lists is whether h's skills are listed whole in what is left beside the line of a
 // cut; or cut, the first the answer lists and [hermesListingRoom] left. leftOut, the
 // lines the answer names, never decides it: they are cut for the skills
-// ([listingBudget.keepsSkills]). hold reserves the room of both: a skill is copied,
+// ([listingBudget.listings]). hold reserves the room of both: a skill is copied,
 // and no longer owed, only where the answer then names it.
 func (r *hermesRoom) lists(h handedCheckout, leftOut []string) (hold func(), fits bool) {
 	skills := r.skills + listingCost(skillsListing(h))
@@ -149,7 +149,7 @@ func (r *hermesRoom) lists(h handedCheckout, leftOut []string) (hold func(), fit
 // one's instructions as its room took them ([hermesRoom.take]), then the
 // skills copied ([skillsListing]) and what was left out ([skippedListing]),
 // within what the room has left and [maxListing], the left out cut for the
-// skills ([listingBudget.keepsSkills]); "" for nothing.
+// skills ([listingBudget.listings]); "" for nothing.
 func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) string {
 	var blocks []string
 	for _, h := range handed {
@@ -163,7 +163,6 @@ func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) stri
 	}
 	// IN BYTES, which no character count passes, from what the blocks left.
 	b := newListingBudgetWithin(min(maxListing, r.left))
-	b.keepsSkills = true
 	skills, left := b.listings(handed, skipped)
 	return strings.Join(appendNonEmpty(appendNonEmpty(blocks, skills...), left), "\n\n")
 }

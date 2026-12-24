@@ -100,6 +100,10 @@ type joinHarness struct {
 	holding map[string]statelog.AskedRecord
 	holds   func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error)
 
+	// lost is the last record of each log that the joiner's rows applied and the log lost
+	// since, nil by default.
+	lost map[string]uint64
+
 	// broker is the one the donor serves on, for a case that stands up
 	// another.
 	broker *js.Queue
@@ -241,9 +245,10 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 		},
 		Need: func(context.Context) (statelog.OfferRequest, error) {
 			return statelog.OfferRequest{
-				Need:        map[string]uint64{"probe": 4_000},
+				Need:        map[string]uint64{"probe": max(4_000, h.lost["probe"])},
 				Generations: map[string]uint32{"probe": 1},
 				Holding:     h.holding,
+				Lost:        h.lost,
 			}, nil
 		},
 		Hold: func(_ context.Context, at map[string]statelog.DomainPosition) (func(), error) {

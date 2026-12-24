@@ -152,6 +152,12 @@ func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		head, holder := "copy "+list.sum+"\n", held.own(list.sum)
+		if c.killed { // another run's, joined
+			holder = heldByMany
+			was = strings.Replace(was, head, head+"h "+holder+"\n", 1)
+		}
+		whole = strings.Replace(whole, head, head+"h "+holder+"\n", 1)
 		var landed []string
 		renameCopy = func(from, to string) error {
 			if raw, err := os.ReadFile(at); err != nil || string(raw) != whole {
@@ -183,6 +189,139 @@ func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 		if got := treeOf(t, final); !maps.Equal(got, want) {
 			t.Errorf("%s: the directory holds %q, want %q", name, got, want)
 		}
+	}
+}
+
+// WHOSE COPY IT IS STANDS BEFORE ANYTHING OF IT DOES: a run's own from the landing
+// on, many runs' from before another joins it, and while a file changed under it is
+// still in its place, the run's own again once all of them are aside, unless an
+// earlier copy's file stays. So a landing or a join killed at any point leaves no
+// file another run changed for the run's own. Not parallel: it stands in for
+// renameCopy.
+//
+// Mutations, each red: write it after the files; write the run's own before what is
+// changed is aside, or whatever stays; count a join before it is written; keep a
+// file changed under another version, or one put for a directory.
+func TestWhoseCopyItIsStandsBeforeAnyOfIt(t *testing.T) {
+	t.Cleanup(func() { renameCopy = renameNoReplace })
+	other := strings.Repeat("e", 24)
+	stays := "f " + strings.Repeat("0", 64) + " gone"
+	for name, c := range map[string]struct {
+		holder  string            // of what stands, "own" this run's of this version
+		changed map[string]string // files changed under it, "" nothing standing
+		stays   bool              // whether a changed file the copy does not bring stays
+		aside   int               // the files set aside, first
+		during  string            // the holder as each is, "own" this run's
+		after   string            // the holder as the others land, and at the end
+	}{
+		"into nothing":                     {after: "own"},
+		"around another run's change":      {holder: other, changed: map[string]string{"a": "X", "sub/b": "Y"}, aside: 2, during: heldByMany, after: "own"},
+		"around many runs' change":         {holder: heldByMany, changed: map[string]string{"a": "X"}, aside: 1, during: heldByMany, after: "own"},
+		"around one with no holder":        {changed: map[string]string{"a": "X"}, aside: 1, during: heldByMany, after: "own"},
+		"around the run's own change":      {holder: "own", changed: map[string]string{"a": "X", "sub/b": "Y"}, after: "own"},
+		"around its file for a directory":  {holder: "own", changed: map[string]string{"sub": "X"}, aside: 1, during: "own", after: "own"},
+		"around its change of another one": {holder: "own of another", changed: map[string]string{"a": "X"}, aside: 1, during: heldByMany, after: "own"},
+		"where another run's file stays":   {holder: other, changed: map[string]string{"a": "X"}, stays: true, aside: 1, during: heldByMany, after: heldByMany},
+	} {
+		spec, built, list := changedCopy(t, c.changed)
+		held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := filepath.Join(spec.Skills+copyLists, "repo:s")
+		named := map[string]string{"own": held.own(list.sum), "own of another": held.own(strings.Repeat("0", 64))}
+		real := func(holder string) string {
+			if own := named[holder]; own != "" {
+				return own
+			}
+			return holder
+		}
+		if c.changed == nil {
+			if err = os.RemoveAll(spec.Skills + copyLists); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			was, err := readList(at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if was.holder = real(c.holder); c.stays {
+				was.lines = append(was.lines, stays)
+				writeAt(t, filepath.Join(spec.Skills, "repo:s/gone"), "THEIRS")
+			}
+			writeAt(t, at, was.text())
+		}
+		moves := 0
+		renameCopy = func(from, to string) error {
+			want := c.after
+			if moves++; moves <= c.aside {
+				want = c.during
+			}
+			if now, err := readList(at); err != nil || now.holder != real(want) {
+				t.Errorf("%s: as %s moves to %s the holder reads %q (%v), want %q", name, from, to, now.holder, err, want)
+			}
+			return renameNoReplace(from, to)
+		}
+		if err = held.land(t.Context(), built, "repo:s", list); err != nil {
+			t.Errorf("%s: the landing failed: %v", name, err)
+		}
+		for rel, text := range c.changed {
+			if kept := treeOf(t, filepath.Join(spec.Skills, "repo:s"))[rel] == text; kept != (c.holder == "own" && c.aside == 0) {
+				t.Errorf("%s: the changed %s is in its place: %v", name, rel, kept)
+			}
+		}
+		held.release()
+	}
+}
+
+// ANOTHER RUN'S JOIN IS ON RECORD BEFORE IT COUNTS, by a launch and by a run that
+// takes its copies back alike, and stays there: one whose entry could not be written
+// then, as one killed there, leaves the copy many runs'; the run that landed it, which
+// joins it again, leaves it its own.
+//
+// Mutations, each red: record a join after its entry; record none where a run takes
+// its copy back; record the run's own.
+func TestAJoinOfASharedCopyIsOnRecordBeforeItCounts(t *testing.T) {
+	t.Parallel()
+	for name, joins := range map[string]func(h *heldCopies, built string, list copyList) error{
+		"a launch": func(h *heldCopies, built string, list copyList) error {
+			return h.land(t.Context(), built, "repo:s", list)
+		},
+		"a run that takes it back": func(h *heldCopies, built string, list copyList) error {
+			return h.retake(t.Context(), copyRecord{Name: "repo:s", Lines: list.lines}, filepath.Dir(built))
+		},
+	} {
+		spec, built, list := changedCopy(t, nil)
+		if err := os.RemoveAll(spec.Skills + copyLists); err != nil {
+			t.Fatal(err)
+		}
+		held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = held.land(t.Context(), built, "repo:s", list); err != nil {
+			t.Fatal(err)
+		}
+		at, own := filepath.Join(spec.Skills+copyLists, "repo:s"), held.own(list.sum)
+		held.names = nil
+		if err = joins(held, built, list); err != nil {
+			t.Errorf("%s: the run itself did not join it: %v", name, err)
+		}
+		if now, err := readList(at); err != nil || now.holder != own {
+			t.Errorf("%s: once the run joined its own copy the holder reads %q (%v), want %q", name, now.holder, err, own)
+		}
+		// Its entry has no place to be written.
+		if err = errors.Join(os.RemoveAll(held.at+".d"), os.WriteFile(held.at+".d", nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		held.names, held.entry = nil, strings.Repeat("e", 24)
+		if err = joins(held, built, list); err == nil {
+			t.Fatalf("%s: another run's join went through without its entry, so this case shows nothing", name)
+		}
+		if now, err := readList(at); err != nil || now.holder != heldByMany {
+			t.Errorf("%s: as another run joined it the holder reads %q (%v), want %q", name, now.holder, err, heldByMany)
+		}
+		held.release()
 	}
 }
 

@@ -24,11 +24,9 @@ var _ tools.SeatCallable = (*dashboardSources)(nil)
 func (t *dashboardSources) Name() string { return DashboardSourcesTool }
 
 func (t *dashboardSources) Description() string {
-	return "List the engine sources a dashboard's `engine` datasets may read: each " +
-		"source's name, what it reads, who may read it, its typed parameters, its " +
-		"columns and how it is kept current. Every viewer of a dashboard sees what " +
-		"they themselves may read from a source, so a board you publish shows each " +
-		"person their own rows. Pass `name` for one source."
+	return "List the engine's sources a dashboard's `engine` datasets may read, each with who may read it, " +
+		"its parameters and its columns. A dashboard you publish shows each viewer only what they may " +
+		"read themselves."
 }
 
 func (t *dashboardSources) Parameters() map[string]any {
@@ -37,7 +35,7 @@ func (t *dashboardSources) Parameters() map[string]any {
 		"properties": map[string]any{
 			"name": map[string]any{
 				"type": "string", "enum": stringsToAny(dashspec.SourceNames()),
-				"description": "One source. Omit for the whole catalogue.",
+				"description": "One source; the whole catalogue by default.",
 			},
 		},
 	}

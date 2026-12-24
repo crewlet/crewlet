@@ -68,30 +68,30 @@ var _ tools.SeatCallable = (*codeMergeChange)(nil)
 func (t *codeMergeChange) Name() string { return CodeMergeChangeTool }
 
 func (t *codeMergeChange) Description() string {
-	return "Merge a change into its target from the head you read (`expected_head`): merged at once, or — where " +
-		"the target's gate requires a check — queued, answered with its place, and merged when its checks pass. " +
-		"A change its gate does not allow yet is refused `not_ready`, naming every precondition left and who " +
-		"clears it; a ready_to_merge wake follows, so end the turn rather than ask again."
+	return "Merge a change at the head you read. Where the target's gate requires a check it is queued, and " +
+		"merges when its checks pass. One the gate does not allow yet is refused, naming what is left and who " +
+		"clears it. A ready_to_merge wake follows, so end the turn rather than ask again."
 }
 
 func (t *codeMergeChange) Parameters() map[string]any {
-	return t.deps.ops.param(map[string]any{
+	return t.deps.ops.param(t.deps.ops.forPeople(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"repo":          changeRepoParam(),
 			"change":        changeParam(),
-			"expected_head": map[string]any{"type": "string", "description": "The change's head, as you read it."},
+			"expected_head": expectedHeadParam(),
 			"method": map[string]any{"type": "string", "enum": spelled(gitlet.MergeMethods()),
-				"description": "A merge commit (the default), one squashed commit, or a fast-forward of the target."},
-			"delete_branch": map[string]any{"type": "boolean", "description": "Delete the change's branch as it " +
-				"merges. Unsaid: a seat's branch is deleted unless the target's rule keeps it; any other is kept."},
+				"description": "A merge commit by default."},
+			"delete_branch": map[string]any{"type": "boolean", "description": "By default a seat's branch is " +
+				"deleted unless the target's rule keeps it, and any other is kept."},
 			"close_task": map[string]any{"type": "boolean", "description": "Close the change's work item once it " +
-				"merges. Default false."},
-			"override_reason": map[string]any{"type": "string", "description": "A person's reason to merge past " +
-				"the target's merge gate — merged directly, audited. A seat cannot override."},
+				"merges."},
 		},
 		"required": []string{"change", "expected_head"},
-	})
+	}, map[string]any{
+		"override_reason": map[string]any{"type": "string", "description": "Why to merge past the target's gate: " +
+			"merged directly, and audited."},
+	}))
 }
 
 func (t *codeMergeChange) Call(ctx context.Context, args map[string]any) (tools.Result, error) {
@@ -396,8 +396,8 @@ var _ tools.SeatCallable = (*codeDequeueChange)(nil)
 func (t *codeDequeueChange) Name() string { return CodeDequeueChangeTool }
 
 func (t *codeDequeueChange) Description() string {
-	return "Take a queued change out of its target's merge queue: its enqueuer, its owner, a maintainer of the " +
-		"repository or a person may. The change stays open, and merges again only when it is merged again."
+	return "Take a change out of its target's merge queue. Its enqueuer, its owner, a maintainer of the " +
+		"repository or a person may. The change stays open."
 }
 
 func (t *codeDequeueChange) Parameters() map[string]any {

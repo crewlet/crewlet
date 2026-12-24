@@ -78,7 +78,11 @@ func (c clusterHomes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 
 func (clusterHomes) Keep(context.Context, sandbox.KeptBox) error { return nil }
 
-func (clusterHomes) Take(context.Context, string, string, string) (executorkeep.BoxLoss, error) {
+func (clusterHomes) Hand(context.Context, string, string, string) error {
+	return errors.New("no case here hands a home anything")
+}
+
+func (clusterHomes) Take(context.Context, sandbox.KeptBox, string, string) (executorkeep.BoxLoss, error) {
 	return executorkeep.BoxTaken, nil
 }
 
@@ -228,7 +232,7 @@ func TestADrainEndsAWaitForRoomOnlyWhereTheTurnsMessagesCanGoBack(t *testing.T) 
 // want, with no failure of the seat's counted.
 func (k conversingLaunch) settles(t *testing.T, err error, want queue.Result) {
 	t.Helper()
-	d := &Dispatcher{NoteDeferred: func(string) {},
+	d := &Dispatcher{
 		Turn: func(context.Context, Request) (turn.Result, error) { return turn.Result{}, err },
 		Failure: func(context.Context, string, error) (string, bool, error) {
 			t.Error("the seat was counted a failure")

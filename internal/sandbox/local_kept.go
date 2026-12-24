@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -225,24 +226,29 @@ func (l *Local) keptLayer(ctx context.Context, container string) (string, int64,
 // credential that it can name: the login files at names, the place of each
 // ([boxLayout.loginPlace]), and the run's Gitlet credential ([GitAccessFile]). Every
 // other such file is the scan's ([homecache.Scrub]). Through the home's root, so no
-// link the box made leads a removal elsewhere: a login behind one put there since is
-// an error, but where stepped left ([dropLogin]).
-func removeLoginFiles(layout boxLayout, names []string, stepped bool) error {
+// link the box made leads a removal elsewhere: a login behind one put there since, or
+// that the box's user may not remove, is an error, but where stepped left ([dropLogin]),
+// the last in shut.
+func removeLoginFiles(layout boxLayout, names []string, stepped bool, shut map[string]error) error {
 	home, err := layout.openHome()
 	if err != nil {
 		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
 	}
 	defer func() { _ = home.Close() }()
-	return removeFiles(layout, home, slices.Concat(names, []string{GitAccessFile}), stepped)
+	return removeFiles(layout, home, slices.Concat(names, []string{GitAccessFile}), stepped, shut)
 }
 
 // removeFiles is [removeLoginFiles] of names alone, home being the box's.
-func removeFiles(layout boxLayout, home *os.Root, names []string, stepped bool) error {
+func removeFiles(layout boxLayout, home *os.Root, names []string, stepped bool, shut map[string]error) error {
 	for _, rel := range names {
 		err := home.Remove(rel)
-		if rel != GitAccessFile && stepped && movedSince(err) {
+		passed := stepped && rel != GitAccessFile
+		switch {
+		case passed && movedSince(err):
 			layout.saysUnplaced(rel, loginMoved(rel))
-		} else if err != nil && !absent(err) {
+		case passed && holdsNoLogin(err):
+			shut[rel] = err
+		case err != nil && !absent(err):
 			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
 		}
 	}
@@ -282,6 +288,7 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	if _, err = dropLogin(ctx, layout, nil, false); err != nil {
 		return nil, "", err
 	}
+	layout.handing = spec.Handing
 	seeded, err := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
 	if err != nil {
 		return nil, "", err
@@ -302,6 +309,30 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 		return nil, "", err
 	}
 	return box, outcome, nil
+}
+
+var _ takenScrubber = (*Local)(nil)
+
+// ScrubTaken removes from kept's box what a launch that took it and did not finish
+// handed it, secrets, before the next take writes anything of its own: by the keep's own
+// steps ([Local.KeepBox]), which end whatever that launch left running first. A container
+// is run again for them, since where it landed credentials beyond its home only it sees.
+func (l *Local) ScrubTaken(ctx context.Context, kept KeptBox, secrets []string) error {
+	layout, err := l.layout(kept.Box)
+	if err != nil {
+		return err
+	}
+	if !l.HoldsBox(kept.Box) {
+		return boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
+	}
+	if l.opts.Placement == Container {
+		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box)}
+		if _, err = l.restart(ctx, box, cmp.Or(kept.ImageID, l.opts.Image)); err != nil {
+			return err
+		}
+	}
+	_, err = l.KeepBox(ctx, kept.Box, secrets)
+	return err
 }
 
 // restart runs a kept box's container again, by the state its runtime lists it

@@ -89,9 +89,6 @@ func (d *Dispatcher) askBeside(ctx context.Context, handle string,
 	}
 	log.WarnContext(ctx, "seat_wake_aside_unread", "seat", handle, "error", err.Error(),
 		"detail", "the delivery is deferred rather than run beside a run that may be doing its work")
-	if d.NoteDeferred != nil {
-		d.NoteDeferred(handle)
-	}
 	return besideAnswer{}, queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether the seat's "+
 		"runs work this delivery could not be read: %s", handle, err)), true
 }
@@ -106,9 +103,6 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 		return known && room < len(evs)
 	}
 	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, full)) {
-		if d.NoteDeferred != nil {
-			d.NoteDeferred(handle)
-		}
 		return queue.Defer(queue.DeferExecutorHolds,
 			"the seat's inbox holds as many deliveries aside as it keeps")
 	}
@@ -117,9 +111,6 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 			log.WarnContext(ctx, "seat_wake_aside_unrecorded", "seat", handle, "turn_id", at.Run,
 				"error", err.Error(), "detail", "the delivery is deferred and offered again: the run's "+
 					"harness would otherwise keep it waiting to the end of its passes' own bound")
-			if d.NoteDeferred != nil {
-				d.NoteDeferred(handle)
-			}
 			return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: the run's passes could "+
 				"not be told that a message waits on them: %s", handle, err))
 		}

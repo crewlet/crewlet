@@ -99,9 +99,8 @@ func listUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader, 
 		return err
 	}
 	latest, err := p.walk(ctx, what)
-	// STOPPED THE MOMENT THE PASS ENDS, before certifying: later writes go into
-	// the client's blocking 256-entry handoff, which nothing reads, and would
-	// park a goroutine and a server-side consumer on it for ever.
+	// STOPPED THE MOMENT THE PASS ENDS, before certifying: nothing reads what
+	// its consumer delivers from here on.
 	p.stop()
 	if err != nil {
 		return err

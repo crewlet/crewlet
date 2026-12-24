@@ -228,28 +228,21 @@ var _ tools.SeatCallable = (*codeRepoReaders)(nil)
 func (t *codeRepoReaders) Name() string { return CodeRepoReadersTool }
 
 func (t *codeRepoReaders) Description() string {
-	return fmt.Sprintf("Who has read a `visibility: unit` repository's contents: every credential — and the "+
-		"person it is bound to — and every seat that fetched it or read it through a code tool, with how "+
-		"often and how many bytes, summed over a range of company days on every node, a page at a time "+
-		"(pass `next` back as `cursor` until none comes back). The first page says how many readers the "+
-		"record's per-day cap left out. The last %d days by default. A `visibility: company` "+
-		"repository's readers are not recorded, and its answer says so.", RepoReadersDefaultDays)
+	return "Who has read a `visibility: unit` repository: each seat, and each credential with the person it is " +
+		"bound to, that fetched it or read it through a code tool, how often and how many bytes, over a range " +
+		"of company days. The first page says how many readers the record's daily cap left out. A " +
+		"`visibility: company` repository's readers are not recorded."
 }
 
 func (t *codeRepoReaders) Parameters() map[string]any {
-	day := func(what string) map[string]any {
-		return map[string]any{
-			"type": "string",
-			"description": what + ", a company day as YYYY-MM-DD, at most " +
-				fmt.Sprint(usage.RepoReadsMaxDays) + " days apart.",
-		}
-	}
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"repo":   codeRepoArg(),
-			"from":   day(fmt.Sprintf("The range's first day; %d days back from `to` when left out", RepoReadersDefaultDays)),
-			"to":     day("The range's last day; today when left out"),
+			"repo": codeRepoArg(),
+			"from": map[string]any{"type": "string",
+				"description": fmt.Sprintf("YYYY-MM-DD. A range is at most %d days, and %d by default.",
+					usage.RepoReadsMaxDays, RepoReadersDefaultDays)},
+			"to":     map[string]any{"type": "string", "description": "YYYY-MM-DD; today by default."},
 			"cursor": codeCursorArg(),
 		},
 		"required": []string{"repo"},

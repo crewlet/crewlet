@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -37,6 +38,12 @@ type scriptedConsumer struct {
 	// emptied is the newest pull, by its number, the broker answered with
 	// nothing left ([mailbox.emptiedAfter]).
 	emptied uint64
+
+	// waiting is what an earlier pull left in the mailbox, handed over ahead
+	// of the next take's answer ([scriptedConsumer.leave]). Under mu, as the
+	// loop takes it while the keeper reads it ([attachment.keepHeld]).
+	mu      sync.Mutex
+	waiting []mail
 }
 
 // pullAnswer is the broker's answer to one pull request: the messages it
@@ -72,16 +79,50 @@ func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bo
 	if answer.lateEmpty {
 		c.emptied = max(c.emptied, uint64(len(c.fetches)-1))
 	}
-	return slices.Clone(answer.delivered), answered, answer.refusal
+	return append(c.late(), answer.delivered...), answered, answer.refusal
 }
 
 func (c *scriptedConsumer) asked() uint64                  { return uint64(len(c.fetches)) }
 func (c *scriptedConsumer) emptiedAfter(asked uint64) bool { return c.emptied > asked }
-func (*scriptedConsumer) late() []mail                     { return nil }
-func (*scriptedConsumer) held() []mail                     { return nil }
 func (*scriptedConsumer) lend(func(mail))                  {}
 func (*scriptedConsumer) release(func(mail))               {}
 func (*scriptedConsumer) end(func(mail))                   {}
+
+// leave puts left in the mailbox, in place of what waited there.
+func (c *scriptedConsumer) leave(left []mail) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting = left
+}
+
+func (c *scriptedConsumer) held() []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.waiting)
+}
+
+func (c *scriptedConsumer) late() []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.waiting
+	c.waiting = nil
+	return out
+}
+
+func (c *scriptedConsumer) again(seq uint64) []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []mail
+	c.waiting = slices.DeleteFunc(c.waiting, func(m mail) bool {
+		md, err := m.Metadata()
+		if err != nil || md.Sequence.Stream != seq {
+			return false
+		}
+		out = append(out, m)
+		return true
+	})
+	return out
+}
 
 // eventMsg is a delivered message holding an event, its metadata unreadable
 // (a drain takes a message's stream sequence where it parses), and nothing

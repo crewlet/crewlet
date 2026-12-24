@@ -394,7 +394,7 @@ func (e *embeddedServer) watchCopies(ctx context.Context) error {
 		system.Close()
 		return fmt.Errorf("jetstream: connect to hand a stream's lead over: %w", err)
 	}
-	if e.copies, err = shortcopy.Start(ctx, e.ns, system, engine); err != nil {
+	if e.copies, err = shortcopy.Start(ctx, e.ns, e.storeDir, system, engine); err != nil {
 		return fmt.Errorf("jetstream: compare this member's copies: %w", err)
 	}
 	return nil
@@ -408,6 +408,14 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 		return nil
 	}
 	return q.embedded.copies.Short()
+}
+
+// RefillShortCopies lets this node's embedded broker take a copy that stays short
+// anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
+func (q *Queue) RefillShortCopies(ctx context.Context) {
+	if q.embedded != nil {
+		q.embedded.copies.Refill(ctx, q.embedded.stopped.Look, q.cfg.RefillSettled)
+	}
 }
 
 // StoppedWrites is what this node's embedded broker no longer writes, the widest

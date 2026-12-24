@@ -658,7 +658,7 @@ func TestGoldenAnAskWithADecisionEndsTheTurnBlockedOnThatBranch(t *testing.T) {
 	first := plays[0].req.System
 	for _, want := range []string{
 		"## When a decision is not yours to make",
-		"END THIS TURN BLOCKED ON THAT BRANCH",
+		"Don't choose for them",
 	} {
 		if !strings.Contains(first, want) {
 			t.Errorf("the executor's prompt lacks %q", want)

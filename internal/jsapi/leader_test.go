@@ -60,16 +60,18 @@ func leaderServerFor(t *testing.T, opts ...jetstream.JetStreamOpt) (*server.Serv
 // — the one broker every case of this package's own reads stands up.
 func testBroker(t *testing.T, name string) (*server.Server, *nats.Conn) {
 	t.Helper()
-	return testBrokerIn(t, name, brokertest.TempDir(t))
+	return testBrokerIn(t, name, brokertest.TempDir(t), "")
 }
 
 // testBrokerIn is [testBroker] with its store in dir, which a case that starts it
-// again on what it held gives twice.
-func testBrokerIn(t *testing.T, name, dir string) (*server.Server, *nats.Conn) {
+// again on what it held gives twice, its JetStream serving domain, or none where
+// it is empty.
+func testBrokerIn(t *testing.T, name, dir, domain string) (*server.Server, *nats.Conn) {
 	t.Helper()
 	srv, err := server.NewServer(&server.Options{
 		ServerName:        name,
 		JetStream:         true,
+		JetStreamDomain:   domain,
 		DontListen:        true,
 		StoreDir:          dir,
 		JetStreamMaxStore: brokertest.StoreMaxBytes,

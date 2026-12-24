@@ -359,7 +359,7 @@ func grantReach(g seataccess.Grant, opts seataccess.Options) string {
 var grantTerms = seataccess.GrantTerms{
 	Refusal:    "403 `permissions_denied`, or `AccessDenied` from Object Storage",
 	Permission: "a permission set, such as `KubernetesFullAccess`, or `ObjectStorageBucketsWrite` for a bucket's ACL",
-	Scope:      "project IDs; none is your own projects, and an Organization set takes none",
+	Scope:      "project IDs, else your own projects",
 	Whole:      "the agent's own projects",
 	Account:    "the Organization",
 }

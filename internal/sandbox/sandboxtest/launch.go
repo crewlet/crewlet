@@ -5,7 +5,6 @@ import (
 	"errors"
 	"reflect"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -13,114 +12,123 @@ import (
 )
 
 func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.PendingStore) {
-	// IN A BUBBLE, so the store's clock is the case's: the box is dated at the
-	// write that opened its launch, a second before its attach, and the
-	// relaunch comes a second after that.
-	synctest.Test(t, func(t *testing.T) {
-		// A second launch in one turn presents the same turn id, and the box
-		// on that row is the paused checkout it may reattach to. A launch
-		// that erased it would re-clone the work, and one that did not name
-		// the box could not reclaim it when the next job runs elsewhere.
-		//
-		// AND WHOSE HOST IT IS ON, with it: a box is a process tree or a
-		// container on the launching node's host, so the relaunch may
-		// continue in it only there, and until this launch attaches a box of
-		// its own the row's box is still that one. What was the previous
-		// JOB's and not its box's (command, session) is not the relaunch's:
-		// a reader finding it would read the finished job back as this one.
-		first := run("t1")
-		first.Placement, first.LaunchNode = "direct", "node-a"
-		// AND THE ENTRY ITS JOB RAN UNDER, which a relaunch is handed with
-		// the box: its copy of the session continues only under it.
-		first.Launch.Entry = "entry-primary"
-		mustLaunched(t, s, first)
-		launched := mustGet(t, s, "t1").LaunchOpened
-		if launched.IsZero() {
-			t.Fatal("the launch's row carries no stamp of the write that opened it")
-		}
-		time.Sleep(time.Second)
-		if err := s.AttachSandbox(t.Context(), "t1",
-			sandbox.BoxRef{SandboxID: "box-9", CommandID: "c-1", SessionID: "s-1", Harness: "claude-code",
-				SignInID: "sign-in-1"},
-			sandbox.Fence{}); err != nil {
-			t.Fatalf("attach: %v", err)
-		}
-		// AND DATED AT ITS LAUNCH'S WRITE, before its setup checked anything
-		// out, which is how old its checkouts can be: a relaunch continues in it
-		// only while it is young enough ([sandbox.KeptBoxMaxAge]), so a box the
-		// attach left undated, or a reset that handed the launch no date, would
-		// never be continued in; and one dated at its attach, a second later,
-		// would be continued in that much past the bound.
-		attachedRow := mustGet(t, s, "t1")
-		if dated := attachedRow.BoxSince; !dated.Equal(launched) {
-			t.Fatalf("attaching a box to a run that named none dated it %v, want %v, its launch's "+
-				"write", dated, launched)
-		}
-		// THE STAMP IS THE OPENING WRITE'S, carried by every later one: a row
-		// read after its attach still names the launch's write, not the attach's.
-		if opened := attachedRow.LaunchOpened; !opened.Equal(launched) {
-			t.Fatalf("after its attach the launch is stamped %v, want its opening write's %v", opened, launched)
-		}
-		time.Sleep(time.Second)
-		next := run("t1")
-		next.LaunchNode = "node-b"
-		next.Launch.Entry = "entry-secondary"
-		opened, err := s.BeginLaunch(t.Context(), next, sandbox.Fence{})
-		if err != nil {
-			t.Fatalf("relaunch: %v", err)
-		}
+	// A second launch in one turn presents the same turn id, and the box
+	// on that row is the paused checkout it may reattach to. A launch
+	// that erased it would re-clone the work, and one that did not name
+	// the box could not reclaim it when the next job runs elsewhere.
+	//
+	// AND WHOSE HOST IT IS ON, with it: a box is a process tree or a
+	// container on the launching node's host, so the relaunch may
+	// continue in it only there, and until this launch attaches a box of
+	// its own the row's box is still that one. What was the previous
+	// JOB's and not its box's (command, session) is not the relaunch's:
+	// a reader finding it would read the finished job back as this one.
+	first := run("t1")
+	first.Placement, first.LaunchNode = "direct", "node-a"
+	// AND THE ENTRY ITS JOB RAN UNDER, which a relaunch is handed with
+	// the box: its copy of the session continues only under it.
+	first.Launch.Entry = "entry-primary"
+	mustLaunched(t, s, first)
+	launched := mustGet(t, s, "t1").LaunchOpened
+	if launched.IsZero() {
+		t.Fatal("the launch's row carries no stamp of the write that opened it")
+	}
+	afterStamp(t, s, launched)
+	if err := s.AttachSandbox(t.Context(), "t1",
+		sandbox.BoxRef{SandboxID: "box-9", CommandID: "c-1", SessionID: "s-1", Harness: "claude-code",
+			SignInID: "sign-in-1"},
+		sandbox.Fence{}); err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	// AND DATED AT ITS LAUNCH'S WRITE, before its setup checked anything
+	// out, which is how old its checkouts can be: a relaunch continues in it
+	// only while it is young enough ([sandbox.KeptBoxMaxAge]), so a box the
+	// attach left undated, or a reset that handed the launch no date, would
+	// never be continued in; and one dated at its attach would
+	// be continued in past the bound.
+	attachedRow := mustGet(t, s, "t1")
+	if dated := attachedRow.BoxSince; !dated.Equal(launched) {
+		t.Fatalf("attaching a box to a run that named none dated it %v, want %v, its launch's "+
+			"write", dated, launched)
+	}
+	// THE STAMP IS THE OPENING WRITE'S, carried by every later one: a row
+	// read after its attach still names the launch's write, not the attach's.
+	if opened := attachedRow.LaunchOpened; !opened.Equal(launched) {
+		t.Fatalf("after its attach the launch is stamped %v, want its opening write's %v", opened, launched)
+	}
+	next := run("t1")
+	next.LaunchNode = "node-b"
+	next.Launch.Entry = "entry-secondary"
+	opened, err := s.BeginLaunch(t.Context(), next, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
 
-		got := mustGet(t, s, "t1")
-		if got.SandboxID != "box-9" || got.Placement != "direct" || got.LaunchNode != "node-a" {
-			t.Errorf("a second launch erased the attached box, its cell or its host: box %q in %q on %q",
-				got.SandboxID, got.Placement, got.LaunchNode)
+	got := mustGet(t, s, "t1")
+	if got.SandboxID != "box-9" || got.Placement != "direct" || got.LaunchNode != "node-a" {
+		t.Errorf("a second launch erased the attached box, its cell or its host: box %q in %q on %q",
+			got.SandboxID, got.Placement, got.LaunchNode)
+	}
+	if got.CommandID != "" || got.SessionID != "" {
+		t.Errorf("the relaunch's row still names the previous job: command %q, session %q",
+			got.CommandID, got.SessionID)
+	}
+	if got.Launch.Entry != "entry-secondary" {
+		t.Errorf("the relaunch's record names entry %q, want its own", got.Launch.Entry)
+	}
+	want := sandbox.PriorBox{Job: attachedRow.LaunchID, SandboxID: "box-9", Placement: "direct",
+		Harness: "claude-code", Status: sandbox.StatusRunning, LaunchNode: "node-a", Entry: "entry-primary",
+		SignInID: "sign-in-1"}
+	prior := opened.Prior
+	since := prior.Since
+	prior.Since = coord.Stored[coord.InRuns]{}
+	if !reflect.DeepEqual(prior, want) || !since.Equal(launched) {
+		t.Errorf("the relaunch was handed %+v, dated %v, as the box it found, want %+v dated %v",
+			prior, since, want, launched)
+	}
+	if !got.BoxSince.Equal(launched) {
+		t.Errorf("the relaunch's row dates its box %v, want its first launch's %v", got.BoxSince, launched)
+	}
+	relaunched := got.LaunchOpened
+	if !launched.Before(relaunched) {
+		t.Errorf("the relaunch's write is stamped %v, want after the first launch's %v", relaunched, launched)
+	}
+	// THE ATTACH THAT NAMES THIS JOB'S BOX NAMES ITS HOST WITH IT.
+	if err := s.AttachSandbox(t.Context(), "t1",
+		sandbox.BoxRef{SandboxID: "box-10", Placement: "direct", Node: "node-b", Harness: "claude-code"},
+		sandbox.Fence{}); err != nil {
+		t.Fatalf("attach the relaunch's box: %v", err)
+	}
+	if got := mustGet(t, s, "t1"); got.SandboxID != "box-10" || got.LaunchNode != "node-b" ||
+		!got.BoxSince.Equal(relaunched) {
+		t.Errorf("the relaunch's box %q is named on %q dated %v, want box-10 on node-b dated at "+
+			"the relaunch's write %v", got.SandboxID, got.LaunchNode, got.BoxSince, relaunched)
+	}
+	// A BOX RESTORED FROM A SEALED ONE IS DATED AT THAT BOX'S FIRST ATTACH
+	// ([sandbox.BoxRef.Since]): its checkouts are as old as that box's.
+	sealedSince := coord.StoredOn[coord.InRuns](launched.Shown().Add(-48 * time.Hour))
+	if err := s.AttachSandbox(t.Context(), "t1", sandbox.BoxRef{SandboxID: "box-11", Placement: "direct",
+		Node: "node-b", Harness: "claude-code", Since: sealedSince}, sandbox.Fence{}); err != nil {
+		t.Fatalf("attach a restored box: %v", err)
+	}
+	if dated := mustGet(t, s, "t1").BoxSince; !dated.Equal(sealedSince) {
+		t.Errorf("a restored box was dated %v, want the date of the box it was sealed from, %v", dated, sealedSince)
+	}
+}
+
+// afterStamp returns once the runs bucket's clock reads past at, so its next
+// write is stamped later: a clock may stand still between two writes.
+func afterStamp(t *testing.T, s sandbox.PendingStore, at coord.Stored[coord.InRuns]) {
+	t.Helper()
+	for {
+		now, err := s.RunsNow(t.Context())
+		if err != nil {
+			t.Fatalf("read the runs bucket's clock: %v", err)
 		}
-		if got.CommandID != "" || got.SessionID != "" {
-			t.Errorf("the relaunch's row still names the previous job: command %q, session %q",
-				got.CommandID, got.SessionID)
+		if at.Age(now) > 0 {
+			return
 		}
-		if got.Launch.Entry != "entry-secondary" {
-			t.Errorf("the relaunch's record names entry %q, want its own", got.Launch.Entry)
-		}
-		want := sandbox.PriorBox{Job: attachedRow.LaunchID, SandboxID: "box-9", Placement: "direct",
-			Harness: "claude-code", Status: sandbox.StatusRunning, LaunchNode: "node-a", Entry: "entry-primary",
-			SignInID: "sign-in-1"}
-		prior := opened.Prior
-		since := prior.Since
-		prior.Since = coord.Stored[coord.InRuns]{}
-		if !reflect.DeepEqual(prior, want) || !since.Equal(launched) {
-			t.Errorf("the relaunch was handed %+v, dated %v, as the box it found, want %+v dated %v",
-				prior, since, want, launched)
-		}
-		if !got.BoxSince.Equal(launched) {
-			t.Errorf("the relaunch's row dates its box %v, want its first launch's %v", got.BoxSince, launched)
-		}
-		relaunched := got.LaunchOpened
-		if !launched.Before(relaunched) {
-			t.Errorf("the relaunch's write is stamped %v, want after the first launch's %v", relaunched, launched)
-		}
-		// THE ATTACH THAT NAMES THIS JOB'S BOX NAMES ITS HOST WITH IT.
-		if err := s.AttachSandbox(t.Context(), "t1",
-			sandbox.BoxRef{SandboxID: "box-10", Placement: "direct", Node: "node-b", Harness: "claude-code"},
-			sandbox.Fence{}); err != nil {
-			t.Fatalf("attach the relaunch's box: %v", err)
-		}
-		if got := mustGet(t, s, "t1"); got.SandboxID != "box-10" || got.LaunchNode != "node-b" ||
-			!got.BoxSince.Equal(relaunched) {
-			t.Errorf("the relaunch's box %q is named on %q dated %v, want box-10 on node-b dated at "+
-				"the relaunch's write %v", got.SandboxID, got.LaunchNode, got.BoxSince, relaunched)
-		}
-		// A BOX RESTORED FROM A SEALED ONE IS DATED AT THAT BOX'S FIRST ATTACH
-		// ([sandbox.BoxRef.Since]): its checkouts are as old as that box's.
-		sealedSince := coord.StoredOn[coord.InRuns](launched.Shown().Add(-48 * time.Hour))
-		if err := s.AttachSandbox(t.Context(), "t1", sandbox.BoxRef{SandboxID: "box-11", Placement: "direct",
-			Node: "node-b", Harness: "claude-code", Since: sealedSince}, sandbox.Fence{}); err != nil {
-			t.Fatalf("attach a restored box: %v", err)
-		}
-		if dated := mustGet(t, s, "t1").BoxSince; !dated.Equal(sealedSince) {
-			t.Errorf("a restored box was dated %v, want the date of the box it was sealed from, %v", dated, sealedSince)
-		}
-	})
+	}
 }
 
 // A RELAUNCH'S BOX MOVES THE ROW TO ITS CELL. The next job can land in
@@ -240,35 +248,32 @@ func testALaunchNeedsATurnID(t *testing.T, s sandbox.PendingStore) {
 // previous job's — would file every call the box makes under a job that is not
 // its own.
 //
-// IN A BUBBLE, so the store's clock is the case's: each launch is held to the
-// instant it was made, a second after the one before, where a relaunch that
-// answered the previous job's start read equal to its own inside one tick of
-// the machine's clock.
-func testALaunchAnswersTheJobItOpened(t *testing.T, s sandbox.PendingStore) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		var names []string
-		for i := range 2 {
-			launched := time.Now().UTC()
-			opened, err := s.BeginLaunch(ctx, run("t-answered"), sandbox.Fence{})
-			if err != nil {
-				t.Fatalf("launch %d: %v", i+1, err)
-			}
-			row := mustGet(t, s, "t-answered")
-			if opened.LaunchID == "" || opened.LaunchID != row.LaunchID {
-				t.Fatalf("launch %d answered job %q, and the row holds %q", i+1, opened.LaunchID, row.LaunchID)
-			}
-			if facts := row.Launch; !facts.StartedAt.Equal(launched) || !opened.Launch.StartedAt.Equal(launched) {
-				t.Errorf("launch %d answered a start of %v, and the row records %v; want both %v, the "+
-					"instant it launched", i+1, opened.Launch.StartedAt, facts.StartedAt, launched)
-			}
-			names = append(names, opened.LaunchID)
-			time.Sleep(time.Second)
+// Each launch is held to the instant it was made, a second after the one before
+// ([timed]), so a relaunch that answered the previous job's start is told apart.
+func testALaunchAnswersTheJobItOpened(t *testing.T, b timed) {
+	s, clock := b.store, b.clock
+	ctx := t.Context()
+	var names []string
+	for i := range 2 {
+		launched := clock.Now()
+		opened, err := s.BeginLaunch(ctx, run("t-answered"), sandbox.Fence{})
+		if err != nil {
+			t.Fatalf("launch %d: %v", i+1, err)
 		}
-		if names[0] == names[1] {
-			t.Error("a relaunch answered the first job's name — the case exercises nothing")
+		row := mustGet(t, s, "t-answered")
+		if opened.LaunchID == "" || opened.LaunchID != row.LaunchID {
+			t.Fatalf("launch %d answered job %q, and the row holds %q", i+1, opened.LaunchID, row.LaunchID)
 		}
-	})
+		if facts := row.Launch; !facts.StartedAt.Equal(launched) || !opened.Launch.StartedAt.Equal(launched) {
+			t.Errorf("launch %d answered a start of %v, and the row records %v; want both %v, the "+
+				"instant it launched", i+1, opened.Launch.StartedAt, facts.StartedAt, launched)
+		}
+		names = append(names, opened.LaunchID)
+		clock.Advance(time.Second)
+	}
+	if names[0] == names[1] {
+		t.Error("a relaunch answered the first job's name — the case exercises nothing")
+	}
 }
 
 // A LAUNCH ON A ROW A NEWER LEASE HOLDS IS REFUSED, not reported open. The

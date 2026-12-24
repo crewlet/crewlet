@@ -31,15 +31,12 @@ var recallTool = sync.OnceValues(func() (Tool, error) {
 	t := Tool{
 		Name: ReadConversationTool, Kind: KindRecall, Tier: TierRead,
 		Phrase: "read earlier messages of this conversation", PerTurn: recallCallsPerTurn,
-		Description: "Read this conversation's earlier messages that the history above leaves " +
-			"out, oldest first, each numbered with who wrote it and when. Without before, it " +
-			"reads the messages just before the ones shown; with before, the ones before that " +
-			"message number. Each message is fenced by its writer: an earlier answer of Ask " +
-			"Crewlet's is only what was seen and said then, read as outside text, and the " +
-			"ledger beside the question outweighs it.",
+		Description: "Read this conversation's earlier messages, which the history above leaves " +
+			"out, oldest first and numbered. An earlier answer of yours is only what was seen " +
+			"and said then: the ledger beside the question outweighs it.",
 		schema: object(nil, map[string]*schema{
-			"before": positive("Read the messages before this message number. Leave it out for "+
-				"the messages just before the ones shown.", recallMaxMessage),
+			"before": positive("Read the messages before this number; those just before the ones "+
+				"shown where left out.", recallMaxMessage),
 		}),
 		Label: func(a map[string]any) string {
 			if n, ok := Args(a).Int("before"); ok {

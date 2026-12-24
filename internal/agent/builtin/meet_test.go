@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -601,18 +600,6 @@ func TestEveryMeetToolSaysWhetherItReadsAndWhetherItActs(t *testing.T) {
 	}
 	if builtin.NewMeetTools(nil) != nil {
 		t.Error("a node with no desk is handed meet tools")
-	}
-}
-
-// THE PROMPT'S MEET TOOLS ARE THE ONES A RUN USES IN A MEET. The executor's
-// contract renders where the run is offered every one of prompts.MeetTools,
-// so that list is held to the tools made here, call_meet apart.
-//
-// Mutation: drop a tool from prompts.MeetTools, and this goes red.
-func TestThePromptsMeetToolsAreTheOnesARunUsesInAMeet(t *testing.T) {
-	t.Parallel()
-	if !slices.Equal(prompts.MeetTools(), builtin.InMeetTools()) {
-		t.Errorf("the prompt gates on %v, the run is offered %v", prompts.MeetTools(), builtin.InMeetTools())
 	}
 }
 

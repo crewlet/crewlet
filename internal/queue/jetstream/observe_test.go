@@ -9,6 +9,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -166,7 +167,8 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 
 // AN R3-CONFIGURED NODE AGAINST AN R1 STREAM REFUSES: an acknowledged publish
 // there proves fewer copies than stream.replicas promises. The other direction
-// (more durability than asked) starts normally.
+// (more durability than asked) starts normally, and so does one lowered for as long
+// as a short copy is refilled: this node may start in that very second.
 func TestR3ConfiguredAgainstAnR1StreamRefusesDurably(t *testing.T) {
 	t.Parallel()
 	q := domainQueue(t, probeDomain())
@@ -189,6 +191,15 @@ func TestR3ConfiguredAgainstAnR1StreamRefusesDurably(t *testing.T) {
 	wantOne.Replicas = 1
 	if err := q.observeStream(probeDomain().spec(), wantOne, live); err != nil {
 		t.Errorf("a node configured for 1 replica refused a 1-replica stream: %v", err)
+	}
+
+	lowered := live.CachedInfo().Config
+	lowered.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
+	if live, err = q.js.UpdateStream(t.Context(), lowered); err != nil {
+		t.Fatalf("mark the stream: %v", err)
+	}
+	if err := q.observeStream(probeDomain().spec(), wantThree, live); err != nil {
+		t.Errorf("a stream that goes back to 3 replicas was refused: %v", err)
 	}
 }
 

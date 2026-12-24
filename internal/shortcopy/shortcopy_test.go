@@ -1,6 +1,9 @@
 package shortcopy
 
 import (
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -292,7 +295,7 @@ func TestAShortCopyIsReportedUntilItIsWhole(t *testing.T) {
 		t.Errorf("before a minute %+v is reported, unsettled %t; want nothing and true", r.short(), r.unsettled(later))
 	}
 	r := start(later)
-	if got := r.short(); len(got) != 1 || got[0] != (Short{Stream: "S", Member: "b", Missing: 69, Since: noon}) {
+	if got := r.short(); len(got) != 1 || !reflect.DeepEqual(got[0], Short{Stream: "S", Member: "b", Missing: 69, Since: noon, Whole: []string{"b"}}) {
 		t.Fatalf("after a minute %+v is reported, want S, 69 that b holds", got)
 	}
 	if !r.unsettled(later) {
@@ -387,13 +390,66 @@ func TestAShortCopyNamesTheMemberThatHoldsTheMost(t *testing.T) {
 	}
 }
 
+// The members nobody may stop are named: the one that holds the most, whether it answers
+// or not, and each whose last answer holds as much. One that is short as well, whose
+// counts are open or that holds none isn't.
+func TestAShortCopyNamesTheWholeOnes(t *testing.T) {
+	t.Parallel()
+	other := held("e", 266, 1, 266)
+	other.group = "another"
+	r := newRecord("a")
+	for _, c := range []streamCopy{held("b", 266, 1, 266), held("c", 197, 70, 266), held("d", 270, 1, 270), other, held("f", 260, 1, 260)} {
+		c.members = []string{"a", "b", "c", "d", "e", "f"}
+		r.said[c.member] = report{at: noon, copies: copies(c, false)}
+	}
+	r.said["g"] = report{at: noon, copies: map[string]streamCopy{}}
+	r.differs[pair{"S", "b"}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	if got := r.short(); len(got) != 1 || !slices.Equal(got[0].Whole, []string{"b", "d"}) {
+		t.Errorf("reported %+v, want b and d named as whole", got)
+	}
+	r.said["b"] = report{}
+	if got := r.short(); len(got) != 1 || !slices.Equal(got[0].Whole, []string{"b"}) {
+		t.Errorf("with b's copy not reported %+v, want b alone named", got)
+	}
+}
+
+// THE ONLY WHOLE COPY STAYS THE ONLY ONE WHILE ITS MEMBER IS AWAY: the others go on taking
+// messages, and a short copy soon counts more than the whole one did. Whoever starts that
+// member is told to copy its store first. Back, it is judged by what it holds then.
+func TestTheOnlyWholeCopyIsStillNamedWhenItsMemberIsAway(t *testing.T) {
+	t.Parallel()
+	r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), leader(held("c", 197, 70, 266)), noon)
+	r.differs[pair{"S", "b"}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	m := menderOf(r, t.TempDir())
+	const start = "copy its stream.store_dir, then start it"
+	whole := func(now time.Time, want ...string) {
+		t.Helper()
+		m.halts(own, now)
+		if got := r.short(); len(got) != 1 || !slices.Equal(got[0].Whole, want) {
+			t.Errorf("reported %+v, want %q named as whole", got, want)
+		}
+	}
+	whole(noon, "b")
+	later := noon.Add(time.Hour)
+	own["S"] = with(held("a", 1197, 70, 1266), func(c *streamCopy) { c.copies = 3 })
+	c := with(leader(held("c", 1197, 70, 1266)), func(c *streamCopy) { c.copies = 3 })
+	r.said["c"] = report{at: later, copies: map[string]streamCopy{"S": c}, since: noon, stood: map[string]time.Time{"S": later}}
+	whole(later, "b")
+	if _, why := r.spare("S", own, before(250), later); !strings.HasSuffix(why, start) {
+		t.Errorf("with b away: %q, want %q", why, start)
+	}
+	r.said["b"] = report{at: later, copies: map[string]streamCopy{"S": with(held("b", 1266, 1, 1266), func(c *streamCopy) { c.copies = 3 })}, since: later}
+	r.said["c"].copies["S"] = with(c, func(c *streamCopy) { c.msgs, c.first = 1266, 1 })
+	whole(later, "b", "c")
+}
+
 // A server's report is read into copies of the engine's own account alone, and a stream
 // with no raft group is no copy of anything.
 func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 	t.Parallel()
 	stream := func(name, group string) server.StreamDetail {
 		return server.StreamDetail{Name: name, RaftGroup: group,
-			Cluster: &server.ClusterInfo{Leader: "a", Replicas: []*server.PeerInfo{{Name: "b"}, {Name: "c"}}},
+			Cluster: &server.ClusterInfo{RaftGroup: "S-1", Leader: "a", LeaderSince: &noon, Replicas: []*server.PeerInfo{{Name: "b"}, {Name: "c"}}},
 			Config:  &server.StreamConfig{MaxAge: time.Minute, Retention: server.InterestPolicy},
 			State:   server.StreamState{Msgs: 5, FirstSeq: 2, LastSeq: 9, FirstTime: noon}}
 	}
@@ -406,9 +462,21 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 		t.Fatalf("read %d copies, want S alone: %+v", len(got), got)
 	}
 	s := got["S"]
-	if !s.leads || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
+	if !s.leads || s.leader != "a" || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
 		!s.firstAt.Equal(noon) || !s.at.Equal(info.Now) || s.server != info.ID || s.keepsFor != time.Minute || !s.dropsOnAcks {
 		t.Errorf("S reads as %+v", s)
+	}
+	// A stream of one copy has no group and a leader all the same. One whose log closed while
+	// it led goes on naming itself, without since when.
+	cluster := info.AccountDetails[0].Streams[0].Cluster
+	for _, c := range []struct {
+		group, leader, member, want string
+	}{{"", "a", "a", "a"}, {"S-1", "a", "a", ""}, {"S-1", "a", "b", "a"}, {"S-1", "", "a", ""}} {
+		cluster.RaftGroup, cluster.Leader, cluster.LeaderSince = c.group, c.leader, nil
+		if s := copiesIn(info, c.member)["S"]; s.leader != c.want || s.leads != (c.want == c.member) {
+			t.Errorf("%s, naming %q in group %q without since when, reads as led by %q, by itself %t; want %q",
+				c.member, c.leader, c.group, s.leader, s.leads, c.want)
+		}
 	}
 	if len(copiesIn(nil, "a")) != 0 {
 		t.Error("no report read as copies")

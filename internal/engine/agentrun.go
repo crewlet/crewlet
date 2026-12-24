@@ -1058,7 +1058,7 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
 	s.Hold = nil
 	if job.AsksHold {
-		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, sessionFence(s.Surface))
+		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, job.ShellLimit, sessionFence(s.Surface))
 	}
 	s.Memory = nil
 	if job.SavedMemoryDir != "" {
@@ -1139,7 +1139,7 @@ func (e *Engine) callRunner() string {
 // where its browser's relay posts where it has a screen — under THE SAME
 // NAMES THE BRIDGE SERVES, so the box and the bridge cannot disagree.
 func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait time.Duration) sandbox.Opening {
-	opening := sandbox.Opening{Servers: bridgeServers(endpoint, s, wait)}
+	opening := sandbox.Opening{Servers: bridgeServers(endpoint, s, wait), Token: mcpbridge.TokenOf(endpoint)}
 	if steered {
 		opening.Steer = sandbox.SteerWiring{Server: config.ToolServerName,
 			Tool: mcpbridge.SteerTool, URL: mcpbridge.SteerURL(endpoint)}

@@ -176,6 +176,12 @@ type Spec struct {
 	// caller, and never written into a box.
 	Secrets []string
 
+	// Handing is told every value a login about to be written into the box holds, off
+	// the very read it is written from, before the box or its records name it: an error
+	// writes none of it. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
+	// launch makes.
+	Handing func(ctx context.Context, values []string) error
+
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
 	// for a run that clones nothing from Gitlet — a repository on
@@ -1459,6 +1465,12 @@ type HoldAsker interface {
 	// HoldTries is how the reports of run's script in box have gone.
 	HoldTries(ctx context.Context, box Sandbox, run RunHandle) (HoldTries, error)
 }
+
+// ShellLimiter is the optional word of a runner whose harness ends a background
+// shell on a bound of its own, whoever waits for it: what the run's agent is told
+// of it, where it chooses what becomes of its work ([workLeftRunning]) and where
+// it is asked about a shell; empty for one that ends none.
+type ShellLimiter interface{ ShellLimit() string }
 
 // CallCeilinged is a [Runner] that states how long its harness waits for one
 // call over the bridge whatever its box's settings say: MCPCallCeiling is that

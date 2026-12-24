@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -40,8 +41,9 @@ func person(grants ...iam.Grant) iam.Principal {
 // DESCRIBE_API LISTS ONLY WHAT THE PERSON MAY READ: a read on an app they do not
 // hold or an administrator's read to anybody else is left out, a verb only a
 // seat takes or one the assistant only proposes is never listed as a read, and
-// the domain map names only domains holding a read they may make. Mutation:
-// list every read route, or drop the assist class check, and this fails.
+// the domains it takes, and maps where asked for none, hold a route they may use.
+// Mutation: list every read route, drop the assist class check, or offer every
+// domain, and this fails.
 func TestDescribeAPIListsOnlyWhatThePersonMayRead(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable(listedRoutes)
@@ -73,15 +75,17 @@ func TestDescribeAPIListsOnlyWhatThePersonMayRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		domain, _ := docs.Parameters["properties"].(map[string]any)["domain"].(map[string]any)
+		if got := fmt.Sprint(domain["enum"]); got != fmt.Sprint(c.domains) {
+			t.Errorf("%s may ask for the domains %s, want %v", name, got, c.domains)
+		}
 		for _, domain := range c.domains {
-			if !strings.Contains(domainMap, "- "+domain+": ") ||
-				!strings.Contains(docs.Description, "- "+domain+": ") {
+			if !strings.Contains(domainMap, "- "+domain+": ") {
 				t.Errorf("%s's domain map does not name %s:\n%s", name, domain, domainMap)
 			}
 		}
 		for _, domain := range c.hidden {
-			if strings.Contains(domainMap, "- "+domain+": ") ||
-				strings.Contains(docs.Description, "- "+domain+": ") {
+			if strings.Contains(domainMap, "- "+domain+": ") {
 				t.Errorf("%s's domain map names %s:\n%s", name, domain, domainMap)
 			}
 		}

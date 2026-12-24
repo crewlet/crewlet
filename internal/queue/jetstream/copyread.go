@@ -13,47 +13,37 @@ import (
 	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
+// discarding answers what removes a consumer of stream its maker alone reads
+// ([jsprovision.MakeOwn]), waiting for no answer ([jsapi.API.Discard]).
+func (q *Queue) discarding(stream string) func(jetstream.Consumer) {
+	return func(cons jetstream.Consumer) { q.API().Discard(q.nc, stream, cons) }
+}
+
 // throwaway makes a consumer of stream, as cfg says, for its reader to read and
-// delete, and answers it with the delete the reader defers. It acknowledges
+// drop, and answers it with the drop the reader defers. It acknowledges
 // nothing, since a read must never change what the stream retains, and the
 // broker reaps it [peekBackstop] after its reader stops pulling should the
-// reader die first.
-//
-// NAMED HERE, so the create is asked again while unanswered
-// ([jsprovision.Timing.Write]): a second ask of one name is answered with the
-// consumer the first made, where an unnamed one would make a second (#2482).
+// reader die first, or its removal be lost.
 func (q *Queue) throwaway(ctx context.Context, stream string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, func(), error) {
 
 	cfg.AckPolicy = jetstream.AckNonePolicy
 	cfg.InactiveThreshold = peekBackstop
-	if cfg.Name == "" {
-		cfg.Name = "peek_" + nuid.Next()
-	}
-	var cons jetstream.Consumer
-	q.noteConsumerProposal()
-	err := q.provisioning().Write(ctx, func(ctx context.Context) error {
-		var err error
-		cons, err = q.js.CreateConsumer(ctx, stream, cfg)
-		return err
-	}, func(int) { q.noteConsumerProposal() })
+	discard := q.discarding(stream)
+	cons, err := jsprovision.MakeOwn(ctx, q.provisioning(), func(ctx context.Context) (jetstream.Consumer, error) {
+		q.noteConsumerProposal()
+		own := cfg
+		own.Name = "peek_" + nuid.Next()
+		return q.js.CreateConsumer(ctx, stream, own)
+	}, discard)
 	if err != nil {
 		return nil, nil, err
 	}
-	return cons, func() {
-		// BOUNDED BY THE BACKSTOP, because WithoutCancel drops the deadline
-		// too: past it the broker has reaped the consumer, so waiting longer
-		// buys nothing, and an ask abandoned sooner leaves it holding what
-		// the stream retains until then.
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), peekBackstop)
-		defer stop()
-		_ = q.provisioning().Write(cleanup, func(ctx context.Context) error {
-			return q.js.DeleteConsumer(ctx, stream, cfg.Name)
-		}, nil)
-	}, nil
+	return cons, func() { discard(cons) }, nil
 }
 
 // pulls opens a reader's pulls of cons, a consumer of stream, on an inbox of

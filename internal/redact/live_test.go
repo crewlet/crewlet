@@ -52,7 +52,7 @@ func readLive(t testing.TB, text string, h int, r *rand.Rand, most int, flush fu
 // whether it is built in a layout that can refuse at that hold
 // ([redact.ErrDecidedEarly]): a run about as long as the hold beside a key's
 // block and a claim decided past it, and whether it is read only flushed in
-// 96 KiB pieces, a layout [TestAStreamThatDecidesEarlySaysSo] reads unflushed.
+// 96 KiB pieces, a layout [TestALayoutThatDecidesEarlyRefuses] reads unflushed.
 type liveText struct {
 	name, text  string
 	hold        int

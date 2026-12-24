@@ -112,10 +112,11 @@ jobs:
         with:
           path: ${{ env.GOMODCACHE }}
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      # The lint's entry, which its run on main saves with this build and vet in
-      # it. That adds 8 MB, where an entry of this job's own held the same
-      # packages a second time in 1.1 GB.
-      - name: restore the lint's build cache
+      # The lint's entry, which `lint build cache` saves on main with this build
+      # and vet in it. That adds 8 MB, where an entry of this job's own held the
+      # same packages a second time in 1.1 GB.
+      - &lintbuild-restore
+        name: restore the lint's build cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOCACHE }}
@@ -1260,40 +1261,68 @@ jobs:
           GOOS: linux
           GOARCH: ${{ matrix.goarch }}
 
-  lint:
-    name: golangci-lint
+  # THE LINT IN HALVES, side by side, each package linted in one of them:
+  # `lintshare` deals what `go list ./...` answers by size, and refuses a deal
+  # that leaves a package out or holds one twice (`go doc
+  # ./internal/sourcetree/lintshare`). One job over the whole module took up to
+  # 20 minutes, the last check of its run, and 14 GB of its runner's 16 with
+  # the collector let run less often. fail-fast is off, so a red run shows both
+  # halves' findings.
+  lint-shards:
+    name: golangci-lint ${{ matrix.share }}/${{ strategy.job-total }}
     runs-on: *linux
     timeout-minutes: 120 # run.timeout 100 + slowest green 15.6
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
       - *gomod-restore
-      # The one entry this job and `build + vet` restore, saved here because
-      # loading the lint's packages compiles every test variant, which that job
-      # never builds.
-      - name: restore this job's build cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.GOCACHE }}
-          key: gobuild-${{ runner.os }}-${{ github.job }}-0-${{ github.sha }}
-          restore-keys: |
-            gobuild-${{ runner.os }}-${{ github.job }}-0-
-      - *gobuild-age
+      - *lintbuild-restore
       # THE LINTER'S ANALYSIS CACHE, kept here rather than by the action, which
       # keys its own on a 7-day interval and saves only on a miss: its entry
       # stayed the first one saved for a week, and a pull request's miss saved
       # one only it could read. Restored from main's newest, saved by a push to
       # main, and pruned first (below).
+      #
+      # BOTH HALVES' ENTRIES, whichever half this is: a change to one package's
+      # size can deal others to the other half, whose analysis is in that half's
+      # entry. The files are named by what they hold, so one restore adds to the
+      # other.
       - name: locate the linter's analysis cache
         run: echo "GOLANGCI_LINT_CACHE=$HOME/.cache/golangci-lint" >> "$GITHUB_ENV"
-      - name: restore the linter's analysis cache
+      - name: restore the first half's analysis
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
-          key: golangci-lint-${{ runner.os }}-${{ github.sha }}
+          key: golangci-lint-${{ runner.os }}-0-${{ github.sha }}
           restore-keys: |
-            golangci-lint-${{ runner.os }}-
+            golangci-lint-${{ runner.os }}-0-
+      - name: restore the second half's analysis
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOLANGCI_LINT_CACHE }}
+          key: golangci-lint-${{ runner.os }}-1-${{ github.sha }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-1-
+      - name: the packages of this half
+        id: share
+        run: |
+          packages="$(go run ./internal/sourcetree/lintshare "${{ matrix.share }}/${{ strategy.job-total }}")"
+          echo "$packages"
+          echo "packages=${packages//$'\n'/ }" >> "$GITHUB_OUTPUT"
+      # Apart from the lint, which would compile them itself with the memory
+      # settings below. `-e`, so a package that does not compile is the lint's
+      # to report, beside its other findings.
+      - name: compile what this half's lint loads
+        env:
+          PACKAGES: ${{ steps.share.outputs.packages }}
+        run: |
+          # shellcheck disable=SC2086 # PACKAGES is a list
+          go list -e -export -test -deps $PACKAGES > /dev/null
       # `latest`, deliberately, as are the repository's other floating versions,
       # each for the reason at its line: `node-version: latest` (`&setup-node`
       # here, which every job running node aliases) and goreleaser's `~> v2`
@@ -1309,6 +1338,15 @@ jobs:
         with:
           version: latest
           skip-cache: true
+          args: ${{ steps.share.outputs.packages }}
+        # Collecting half as often took an eighth to a seventh off a half's lint
+        # on runners that compiled equally fast, and alone peaks at 12 GB of the
+        # runner's 16, where a lint of the whole module, at 14, lost its runner.
+        # The limit holds the peak to 9.6 GB, with every package analysed anew
+        # as after a change most of them import (2026-12-24).
+        env:
+          GOGC: "200"
+          GOMEMLIMIT: 9GiB
       - *superseded
       # Kept whole, it only grew: 705,048 files, 4.1 GB unpacked, of which a
       # lint read 13-14 thousand. The linter refreshes an entry's time when it
@@ -1322,19 +1360,55 @@ jobs:
         run: |
           find "$GOLANGCI_LINT_CACHE" -mindepth 2 -type f -mmin +1440 -delete
           du -sh "$GOLANGCI_LINT_CACHE"
-      - name: save the linter's analysis cache
+      - name: save this half's analysis
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.superseded.outputs.yes != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
-          key: golangci-lint-${{ runner.os }}-${{ github.sha }}
-      # What `build + vet` runs, so the entry saved here is whole for that job
-      # too. On main only: a pull request saves none.
-      - name: build and vet, for the build cache both jobs restore
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.superseded.outputs.yes != 'true' }}
+          key: golangci-lint-${{ runner.os }}-${{ strategy.job-index }}-${{ github.sha }}
+
+  # THE CHECK `main`'s RULESET REQUIRES, by its exact name, as `test (race)` is
+  # for the race half: green only where both halves say `success`, and
+  # `always()`, since a required check that is skipped counts as passed.
+  golangci:
+    name: golangci-lint
+    needs: lint-shards
+    if: ${{ always() }}
+    runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.1, `dashboard`'s
+    steps:
+      - name: both halves of the lint passed
+        env:
+          HALVES_RESULT: ${{ needs.lint-shards.result }}
         run: |
+          echo "the lint's halves: $HALVES_RESULT"
+          if [ "$HALVES_RESULT" != success ]; then
+            echo "::error::a half of the lint did not pass: see golangci-lint 1/2 and 2/2 above"; exit 1
+          fi
+
+  # THE LINT'S BUILD CACHE, the one entry its halves and `build + vet` restore:
+  # every package and test variant as loading the lint's packages compiles them,
+  # and what that job builds and vets. Main only, beside the halves, as `suite
+  # build cache` is beside the shards: it serves the runs after this one, so no
+  # check waits for it. The entry is named by this job's id.
+  lint:
+    name: lint build cache
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: *linux
+    timeout-minutes: 45 # twice the slowest compile the lint job ran cold, 1055 s, and its caches
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *setup-go
+      - *go-caches
+      - *gomod-restore
+      - *lintbuild-restore
+      - *gobuild-age
+      - name: compile what the lint loads, and what `build + vet` runs
+        run: |
+          go list -export -test -deps ./... > /dev/null
           go build ./...
           go vet ./...
+      - *superseded
       - *gobuild-prune
       - *gobuild-save
 
@@ -1418,7 +1492,7 @@ jobs:
       - *keep-newest
 
   caches-after-lint:
-    name: keep main's newest caches, after the lint's
+    name: keep main's newest caches, after the lint build's
     needs: lint
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
@@ -1430,7 +1504,7 @@ jobs:
 
   caches:
     name: keep main's newest caches
-    needs: [build, dashboard, plan, race-shards, e2e-shards, measure, suitebuild, macos, lint]
+    needs: [build, dashboard, plan, race-shards, e2e-shards, measure, suitebuild, macos, lint, lint-shards]
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     timeout-minutes: 5 # slowest green 0.1

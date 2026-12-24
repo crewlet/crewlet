@@ -362,14 +362,10 @@ var _ tools.SeatCallable = (*createArtifactFolder)(nil)
 func (t *createArtifactFolder) Name() string { return CreateArtifactFolderTool }
 
 func (t *createArtifactFolder) Description() string {
-	return "Create a folder for artifacts in this Crewlet company, inside a folder that " +
-		"already exists. Folders organise and never share: filing an artifact changes where " +
-		"people find it, never who can open it. `parent` is the existing folder (its id, or " +
-		"its path from the top level such as `Marketing/Campaigns`); `name` is the new folder, " +
-		"or a path of names (`Q3/Launch`) whose missing folders are all made. A folder that " +
-		"already exists is answered as it is. Only a person creates a top-level folder. " +
-		"Prefer an existing folder: make one when a person asked for it, or for three or " +
-		"more related artifacts no folder fits."
+	return "Create a folder for artifacts, inside one that exists. It organises and never changes who can " +
+		"open an artifact. Make one when a person asked for it, or for three or more related artifacts no " +
+		"folder fits. A folder that already exists is answered as it is, and only a person creates a " +
+		"top-level one."
 }
 
 func (t *createArtifactFolder) Parameters() map[string]any {
@@ -377,14 +373,13 @@ func (t *createArtifactFolder) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"parent": map[string]any{
-				"type": "string",
-				"description": "The existing folder to create in: its `folder` id, or its path " +
-					"of names from the top level (`Marketing/Campaigns`).",
+				"type":        "string",
+				"description": "The existing folder: its id, or its path of names (`Marketing/Campaigns`).",
 			},
 			"name": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("The new folder's name, one to four words and at most "+
-					"%d bytes, or a path of names (`Q3/Launch`); folders go at most %d deep.",
+				"description": fmt.Sprintf("One to four words, at most %d bytes, or a path of names "+
+					"(`Q3/Launch`) whose missing folders are all made. Folders go at most %d deep.",
 					artifacts.MaxFolderNameBytes, artifacts.MaxFolderDepth),
 			},
 		},
@@ -519,12 +514,9 @@ var _ tools.SeatCallable = (*moveArtifact)(nil)
 func (t *moveArtifact) Name() string { return MoveArtifactTool }
 
 func (t *moveArtifact) Description() string {
-	return fmt.Sprintf("File artifacts in a folder in this Crewlet company, or take them out "+
-		"to the top level: up to %d at once, each decided and filed on its own, and the answer "+
-		"says what happened to each. A folder grants nothing: moving an artifact changes where "+
-		"people find it, never who can open it. You move an artifact you may edit into a folder "+
-		"you may file in. Never move an artifact you do not own unless a person asked.",
-		artifacts.MaxMovesPerCall)
+	return "File artifacts in a folder, or take them out to the top level; the answer says what happened " +
+		"to each. It never changes who can open one. Never move an artifact you do not own unless a " +
+		"person asked."
 }
 
 func (t *moveArtifact) Parameters() map[string]any {
@@ -534,12 +526,11 @@ func (t *moveArtifact) Parameters() map[string]any {
 			"artifacts": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
 				"minItems": 1, "maxItems": artifacts.MaxMovesPerCall,
-				"description": "The artifacts to move: each its `artifact` id or `url`.",
+				"description": "Each its `artifact` id or `url`.",
 			},
 			"folder": map[string]any{
-				"type": "string",
-				"description": "Where they go: a folder's id, or its path of names from the top " +
-					"level (`Marketing/Q3`). An empty string is the top level.",
+				"type":        "string",
+				"description": "A folder's id, or its path of names (`Marketing/Q3`); empty for the top level.",
 			},
 		},
 		"required": []any{"artifacts", "folder"},

@@ -217,19 +217,6 @@ func grantAsk(seat *org.Role, req seataccess.GrantRequest, entry seataccess.Gran
 			"recommended": asked.Recommended, "rationale": asked.Rationale, "options": options}}
 }
 
-// grantLaneTerms is one sentence part per lane an agent may ask a grant on:
-// the lane's name and what of its [seataccess.GrantTerms] part picks, each
-// lane whose part is empty left out.
-func grantLaneTerms(part func(seataccess.GrantTerms) string) string {
-	var out []string
-	for _, lane := range seataccess.GrantLanes() {
-		if text := part(seataccess.GrantTermsOf(lane)); text != "" {
-			out = append(out, seataccess.LaneName(lane)+": "+text)
-		}
-	}
-	return strings.Join(out, "; ")
-}
-
 // grantLaneList is the lanes an agent may ask a grant on, for a sentence.
 func grantLaneList() string {
 	parts := make([]words.Said, 0, len(seataccess.GrantLanes()))

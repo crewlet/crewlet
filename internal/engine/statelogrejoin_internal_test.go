@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,52 +46,7 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 	running, at, last := pushBelowTheFloor(t, e, q)
 
 	// THE DONOR: this node's own rows at the purged position.
-	donorDir := t.TempDir()
-	replicated := filepath.Join(donorDir, "crewlet-replicated.db")
-	copyAdvancedTo(t, back, running, at, last, replicated)
-	donorNode, _ := storetest.OpenEstate(t, filepath.Join(donorDir, "node.db"), store.Options{ReplicatedPath: replicated}, 1)
-	t.Cleanup(func() { _ = donorNode.Close() })
-	lag := uint64(0)
-	var registered []statelog.Registered
-	for _, domain := range registeredDomains() {
-		registered = append(registered, statelog.Registered{
-			Domain: domain, Spec: domain.Stream(),
-			Health: func() statelog.Health { return statelog.Health{Drained: true, Lag: &lag} },
-		})
-	}
-	snapDir := filepath.Join(donorDir, "snapshots")
-	snapper, err := statelog.NewSnapshotter(statelog.SnapshotDeps{
-		Domains: registered, File: donorNode.Replicated(), Dir: snapDir, NodeID: "donor",
-		EngineVersion: "v0.0.0-test",
-		Recipients:    func(context.Context) (int, error) { return 1, nil },
-		Interval:      24 * time.Hour,
-	})
-	if err != nil {
-		t.Fatalf("NewSnapshotter: %v", err)
-	}
-	manifest, err := snapper.Take(t.Context())
-	if err != nil {
-		t.Fatalf("Take: %v", err)
-	}
-	donor, err := statelog.NewDonor(statelog.DonorDeps{
-		NodeID: "donor",
-		Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
-		Newest: func() (statelog.Manifest, bool) { return manifest, true },
-		Path: func(m statelog.Manifest) string {
-			// THE NAME THE MANIFEST CARRIES, as the engine's own donor
-			// uses: never another derivation of the file's name.
-			return filepath.Join(snapDir, m.Artifact)
-		},
-		Holds: holdsNothing,
-	})
-	if err != nil {
-		t.Fatalf("NewDonor: %v", err)
-	}
-	// A LIVE DATA NODE, as every donor is: the join waits for those.
-	presentAsDataNode(t, e, "donor")
-	donorCtx, stopDonor := context.WithCancel(t.Context())
-	t.Cleanup(stopDonor)
-	go func() { _ = donor.Serve(donorCtx) }()
+	manifest := serveAdvancedDonor(t, e, back, q, running, at, last, nil)
 
 	// THE HEARTBEAT NOTICES, the node adopts, and its appliers come back
 	// over the artefact — with no restart and no operator.
@@ -415,6 +372,88 @@ func (d refuseInstalledDriver) Open(name string) (driver.Conn, error) {
 	return d.inner.Open(name)
 }
 
+// serveAdvancedDonor puts a live data node named donor beside e, answering offers with a snapshot
+// of this node's own rows at last on the tracker's log, as a peer that applied that far
+// holds them. offered, where given, has it offer an older one until it is asked for more.
+func serveAdvancedDonor(t *testing.T, e *Engine, back *Backends, q *jetstream.Queue, running *runningLog,
+	at statelog.Position, last uint64, offered *staleOffer) statelog.Manifest {
+
+	t.Helper()
+	donorDir := t.TempDir()
+	replicated := filepath.Join(donorDir, "crewlet-replicated.db")
+	copyAdvancedTo(t, back, running, at, last, replicated)
+	donorNode, _ := storetest.OpenEstate(t, filepath.Join(donorDir, "node.db"), store.Options{ReplicatedPath: replicated}, 1)
+	t.Cleanup(func() { _ = donorNode.Close() })
+	lag := uint64(0)
+	var registered []statelog.Registered
+	for _, domain := range registeredDomains() {
+		registered = append(registered, statelog.Registered{
+			Domain: domain, Spec: domain.Stream(),
+			Health: func() statelog.Health { return statelog.Health{Drained: true, Lag: &lag} },
+		})
+	}
+	snapDir := filepath.Join(donorDir, "snapshots")
+	snapper, err := statelog.NewSnapshotter(statelog.SnapshotDeps{
+		Domains: registered, File: donorNode.Replicated(), Dir: snapDir, NodeID: "donor",
+		EngineVersion: "v0.0.0-test",
+		Recipients:    func(context.Context) (int, error) { return 1, nil },
+		Interval:      24 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("NewSnapshotter: %v", err)
+	}
+	manifest, err := snapper.Take(t.Context())
+	if err != nil {
+		t.Fatalf("Take: %v", err)
+	}
+	serveDonor(t, e, q.Conn(), statelog.DonorDeps{
+		NodeID: "donor",
+		Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
+		Newest: func() (statelog.Manifest, bool) {
+			if offered == nil {
+				return manifest, true
+			}
+			return offered.newest(manifest), true
+		},
+		Path: func(m statelog.Manifest) string {
+			// THE NAME THE MANIFEST CARRIES, as the engine's own donor
+			// uses: never another derivation of the file's name.
+			return filepath.Join(snapDir, m.Artifact)
+		},
+		Holds: holdsNothing,
+		Short: offered.asked,
+	})
+	return manifest
+}
+
+// staleOffer is a donor whose newest snapshot is older than its rows, until an ask it is
+// too old for has it take another. The snapshot stops at seq on the log on, the tracker's
+// where empty; stuck, where set, is a donor whose rows stop there too.
+type staleOffer struct {
+	on      string
+	seq     uint64
+	stuck   atomic.Bool
+	retaken atomic.Bool
+}
+
+func (o *staleOffer) asked(statelog.OfferRequest) {
+	if o != nil && !o.stuck.Load() {
+		o.retaken.Store(true)
+	}
+}
+
+func (o *staleOffer) newest(m statelog.Manifest) statelog.Manifest {
+	if o.retaken.Load() {
+		return m
+	}
+	m.Domains = maps.Clone(m.Domains)
+	on := cmp.Or(o.on, worklet.Domain{}.Name())
+	pos := m.Domains[on]
+	pos.Seq = o.seq
+	m.Domains[on] = pos
+	return m
+}
+
 // trackerCheckpoint is the tracker's checkpoint in the node's replicated file.
 func trackerCheckpoint(t *testing.T, e *Engine) statelog.Position {
 	t.Helper()
@@ -448,6 +487,15 @@ func pushBelowTheFloor(t *testing.T, e *Engine, q *jetstream.Queue) (
 // the position the node had applied, the log, and the last sequence appended:
 // the position a peer that applied those barriers would hold.
 func appendPastTheNode(t *testing.T, e *Engine, q *jetstream.Queue) (
+	running *runningLog, at statelog.Position, log *jetstream.DomainLog, last uint64) {
+
+	t.Helper()
+	return appendSubjectsPastTheNode(t, e, q, statelog.BarrierKind, statelog.BarrierKind)
+}
+
+// appendSubjectsPastTheNode is [appendPastTheNode] with one barrier on each of subjects,
+// under the log's prefix.
+func appendSubjectsPastTheNode(t *testing.T, e *Engine, q *jetstream.Queue, subjects ...string) (
 	running *runningLog, at statelog.Position, log *jetstream.DomainLog, last uint64) {
 
 	t.Helper()
@@ -502,14 +550,14 @@ func appendPastTheNode(t *testing.T, e *Engine, q *jetstream.Queue) (
 		info, err := cons.Info(t.Context())
 		return err == nil && info.NumWaiting == 0
 	})
-	for range 2 {
-		if last, _, err = log.Append(t.Context(), spec.SubjectPrefix+"."+statelog.BarrierKind,
+	for _, subject := range subjects {
+		if last, _, err = log.Append(t.Context(), spec.SubjectPrefix+"."+subject,
 			"", nil, running.signer.Seal(body)); err != nil {
 			t.Fatalf("append a barrier: %v", err)
 		}
 	}
-	if last != at.Seq+2 {
-		t.Fatalf("the barriers landed at %d, want %d", last, at.Seq+2)
+	if want := at.Seq + uint64(len(subjects)); last != want {
+		t.Fatalf("the barriers landed at %d, want %d", last, want)
 	}
 	return running, at, log, last
 }

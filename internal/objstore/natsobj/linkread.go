@@ -33,7 +33,7 @@ import (
 func (r *reading) pulled(ctx context.Context, cons jetstream.Consumer, fresh bool) (*message, error) {
 	p, err := jsapi.NewPulls(r.b.js.Conn(), r.b.api, Stream, cons, r.b.timing)
 	if err != nil {
-		r.b.drop(ctx, cons)
+		r.b.drop(cons)
 		return nil, err
 	}
 	r.cons, r.pulls, r.hand, r.fresh, r.lost = cons, p, nil, fresh, false
@@ -256,7 +256,7 @@ func (r *reading) again(ctx context.Context) (*message, error) {
 		if r.seq > 0 {
 			msg, err = r.resume(ctx, r.seq)
 		} else {
-			r.stop(ctx)
+			r.stop()
 			msg, err = r.open(ctx)
 		}
 		if err == nil || !jsprovision.Unanswered(ctx, err) || time.Since(r.word) >= r.stall {

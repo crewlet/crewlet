@@ -991,8 +991,8 @@ func (a *attachment) logFetchErr(ctx context.Context, err error) {
 // readmitted says a Readmit handed it back ([queue.OutcomeAside]). The spaced
 // returns the loop owes go back first, behind msg ([attachment.sendSpaced]).
 func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool, h queue.Handler) {
-	a.sendSpaced()
 	held, ok := a.toDelivery(msg)
+	a.sendSpaced()
 	if !ok {
 		return
 	}
@@ -1148,6 +1148,7 @@ func runBatchHandler(ctx context.Context, log *slog.Logger, evs []*events.Event,
 
 // apply turns a handler outcome into broker operations.
 func (a *attachment) apply(ctx context.Context, held delivery, res queue.Result) {
+	held = a.newest([]delivery{held})[0]
 	msg, ev := held.msg, held.ev
 	queue.LogResult(ctx, a.log, a.key.topic, a.key.group, ev, res)
 	switch res.Outcome {
@@ -1331,16 +1332,22 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 			"detail", "the owed delivery's ack window restarts at the keeper's next renewal")
 	}
 	a.spacedMu.Lock()
-	a.spaced = append(a.spaced, spacedReturn{msg: msg, delay: delay})
+	owed := spacedReturn{msg: msg, delay: delay}
+	if md != nil {
+		owed.seq = md.Sequence.Stream
+	}
+	a.spaced = append(a.spaced, owed)
 	a.spacedMarked = false
 	a.spacedMu.Unlock()
 	return false
 }
 
 // spacedReturn is a failure's or a pass's return of msg at delay, which the
-// loop owes until [attachment.sendSpaced].
+// loop owes until [attachment.sendSpaced], and its stream sequence, as
+// [delivery] has it.
 type spacedReturn struct {
 	msg   mail
+	seq   uint64
 	delay time.Duration
 }
 
@@ -1392,9 +1399,10 @@ func (a *attachment) sendSpacedLocked() {
 //
 // LAPSED, AN OWED DELIVERY IS DELIVERED AGAIN, and the broker matches the owed
 // return to a message by its stream sequence alone, not by delivery: sent once
-// the loop holds that newer delivery, it reschedules it under its handler, and
+// a peer holds that newer delivery, it reschedules it under its handler, and
 // the broker hands it over again before the handler's settlement lands, a
 // delivery past the budget (TestAReturnOwedPastItsAckWindowIsKeptInProgress).
+// One this attachment took itself drops the return ([attachment.supersede]).
 func (a *attachment) keepHeld() {
 	t := time.NewTicker(a.q.ackWait() / 3)
 	defer t.Stop()

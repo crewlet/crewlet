@@ -275,8 +275,10 @@ var alarmMeaning = map[Kind]string{
 	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +
 		"another member for a minute or longer. The member compares its count with the others' " +
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
-		"names the stream missing the most, how many messages and who holds them, and stands " +
-		"until the copy holds as much again. An external cluster's copies are its operator's, and raise nothing.",
+		"names the stream missing the most, how many messages, who holds them, which members hold it whole " +
+		"and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
+		"as much again. Stop or restart no other member meanwhile. An external cluster's copies are " +
+		"its operator's, and raise nothing.",
 	KindStreamWritesStopped: "This node's embedded broker no longer writes a stream, or its copy of one. After a " +
 		"file it could not write or make, the broker refuses every later write to that stream until it " +
 		"starts again, and goes on answering reads. The alarm names the stream, says whether other " +
