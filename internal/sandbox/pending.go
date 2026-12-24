@@ -159,10 +159,19 @@ type Release struct {
 	// ([LaunchRecord.Published]).
 	Published bool
 
+	// Spent is what the claim's collection read the job had spent
+	// ([LaunchRecord.Spent]), nil where it read nothing.
+	Spent *ReadSpend
+
 	// BoxGone says the box the row names was reclaimed for a relaunch given back
 	// whose own write did not say so ([PendingStore.WithdrawLaunch]), so it goes
 	// off the row here.
 	BoxGone bool
+
+	// Node, where set, is the node that announces the job again if the row names no
+	// box after this release ([PendingRun.LaunchNode]): the box's host has nothing
+	// left to say of it, and may be gone.
+	Node string
 
 	// CollectFailedAt, when set, is when a collection could not read the box
 	// back: the release counts it onto [LaunchRecord.CollectFailures], dating
@@ -325,6 +334,25 @@ type License struct {
 	// row ([launchOpening.givesBack]): put back on it as one no turn took, in the
 	// write that decides the ending, so it goes back to the seat as any such does.
 	GiveBack *RecordedAnswer
+}
+
+// ResumeBegun is what a claim's resumed turn does with its job's round, and what
+// the claim did before the turn began ([PendingStore.MarkResumeBegun]).
+type ResumeBegun struct {
+	Carry ResumeCarry
+
+	// Steps are the round's with the job's among them, for the row
+	// ([PendingRun.RoundSteps]), which a job carrying the round on keeps; nil
+	// leaves the row's.
+	Steps *RoundSteps
+
+	// Charge and Published are what the claim's collection charged and published
+	// ([Release.Charge]), so a next holder that has the job collected again
+	// ([Coordinator.reviveRound]) does neither twice, and Spent what it read
+	// ([Release.Spent]), for one that can't read its box.
+	Charge    ChargedMark
+	Published bool
+	Spent     *ReadSpend
 }
 
 // Withdrawal is a reserved job taken off its claim ([PendingStore.WithdrawLaunch]).
@@ -561,9 +589,11 @@ type PassCollection struct {
 	Over PassOutcome
 	Why  string
 	// Charge is what the charges made so far have counted ([PendingRun.Charge]),
-	// and Published [LaunchRecord.Published], both made before the write.
+	// and Published [LaunchRecord.Published], both made before the write. Spent is
+	// what the collection read the whole job had spent, nil where it read nothing.
 	Charge    ChargedMark
 	Published bool
+	Spent     *ReadSpend
 	// Collector is the claim the collection was made under
 	// ([PendingStore.ClaimPasses]).
 	Collector string
@@ -2410,6 +2440,12 @@ type PendingStore interface {
 	// whether the answer was heard.
 	WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error)
 
+	// MarkRelaunchBox records on the claim, before anything in it is touched, that
+	// the launch of its reserved job begins to prepare box, one an earlier job ran
+	// in ([RunRelaunch.Box]): whichever write then takes the job off the claim takes
+	// that box off the row too. Refused as BeginLaunch is.
+	MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) error
+
 	// KeepOutcome keeps what the box of run's collected job was read to hold,
 	// beside the row, for a claim given back after that box was reclaimed for a
 	// relaunch that got none; Outcome reads it, false where none of run's job is
@@ -3445,11 +3481,8 @@ type PendingStore interface {
 	// whether this call recorded it. Only while the run is [StatusResumed] on that job,
 	// ending undecided, under a fence no newer lease outranks. FALSE IS NOT AN ERROR:
 	// moved on, already said, or gone. A carry that is not [ResumeCarry.Valid] is an
-	// error. IN THE SAME WRITE it puts steps, the round's with the job's among them,
-	// on the row ([PendingRun.RoundSteps]), which a job carrying the round on keeps;
-	// nil leaves the row's.
-	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, carry ResumeCarry,
-		steps *RoundSteps) (bool, error)
+	// error. What the claim did so far goes on in the same write ([ResumeBegun]).
+	MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence, begun ResumeBegun) (bool, error)
 
 	// WatchNotes follows one run's notes: the record's state when the watch began
 	// ([NotesView.Found] false where it has none), then each state it reaches as
@@ -4159,6 +4192,12 @@ type LaunchRecord struct {
 	// delivered.
 	Started bool `json:"started,omitempty"`
 
+	// TookAnswer says the job was opened to tell its round what a person answered,
+	// which that write took off the row: where the job is lost before its turn
+	// parks on it, whoever ends the run says what became of the answer
+	// ([Coordinator.reapTail]).
+	TookAnswer bool `json:"took_answer,omitempty"`
+
 	// Model is the model the harness was pointed at, empty when the launch named none
 	// and the harness chose.
 	Model string `json:"model,omitempty"`
@@ -4322,6 +4361,12 @@ type LaunchRecord struct {
 	// WRITTEN BY THE RELEASE ([Release.Published]), the one write a retry reaches the
 	// publish through.
 	Published bool `json:"published,omitempty"`
+
+	// Spent is what the newest collection that read the job's box found it had spent, written
+	// with Published. FOR A JOB COLLECTED AND THEN LOST with its box before its round went
+	// on ([Coordinator.reviveRound]): the segment that carries the round on states it to its
+	// work item ([ResumeRequest.InputTokens]) rather than an unknown spend.
+	Spent *ReadSpend `json:"spent,omitempty"`
 
 	// CollectFailures is how many collections of this job failed to read its box back
 	// SINCE THE LAST ONE THAT DID, CollectFailingSince when the first failed and

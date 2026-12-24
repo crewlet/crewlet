@@ -218,6 +218,42 @@ func TestAHoldHeardOfGoesOn(t *testing.T) {
 	}
 }
 
+// A RUN TOLD TO END HAS ITS LAST TURN, however long: a note that crossed the end
+// gives its agent one, whose reports are answered the end again and never timed, so
+// neither the box's silence nor a check gone by ends the job under it.
+//
+// Mutation: a box told to end timed as any other.
+func TestARunToldToEndIsLeftItsLastTurn(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.waiter.holdCheck = func(string) time.Duration { return heldMissed * HoldBeat }
+	rig.launch("t1")
+	state := JobRunning
+	rig.polls(&state)
+	rig.runner.HoldAsks = true
+	rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Last: new(time.Minute)}, nil }
+	if _, live, err := rig.pending.StepHold(t.Context(), "t1", rig.get("t1").LaunchID,
+		func(h RunHold, now coord.StoreNow[coord.InRuns]) RunHold { return h.Choose(HoldEnd, nil, 0, now) }); err != nil || !live {
+		t.Fatalf("choosing the end = %v, %v", live, err)
+	}
+	rig.reports("t1", atRest(0, subWork))
+	if why := rig.get("t1").JobHold().Ended; why != WhyChosen {
+		t.Fatalf("the premise: the run is told to end for %q, want %q", why, WhyChosen)
+	}
+	for waited := time.Duration(0); waited < 3*time.Hour; waited += HoldBeat {
+		rig.now = rig.now.Add(HoldBeat)
+		rig.reports("t1", HoldReport{Working: true})
+		if fired := rig.tick(); fired != 0 {
+			t.Fatalf("its last turn was ended %s in, recorded %q", waited, rig.get("t1").Launch.EndedHeld)
+		}
+	}
+	state = JobEnded
+	if fired := rig.tick(); fired != 1 || rig.get("t1").Launch.EndedHeld != "" {
+		t.Errorf("once its box ended: fired %d, recorded %q; want its one completion and no end of the engine's", fired,
+			rig.get("t1").Launch.EndedHeld)
+	}
+}
+
 // A LATER BUILD'S REASON ENDS A RUN AS THIS ONE'S DO: a job a newer node recorded
 // as ended, in a fleet mid-upgrade, is collected as ended and said to be.
 //

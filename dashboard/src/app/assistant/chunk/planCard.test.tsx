@@ -5172,10 +5172,10 @@ test("the plan keeps the step under way in view, only when it changes, minding r
   Element.prototype.scrollIntoView = anywhere;
   const reduce = { on: false };
   const media = window.matchMedia;
-  window.matchMedia = ((q: string) => ({
-    ...media(q),
-    matches: q.includes("prefers-reduced-motion") && reduce.on,
-  })) as typeof window.matchMedia;
+  window.matchMedia = (q) =>
+    Object.defineProperty(media(q), "matches", {
+      value: q.includes("prefers-reduced-motion") && reduce.on,
+    });
   let now = watchPlan("next", "check", "guide");
   call.mockImplementation(async () => now);
   const own = event(now);

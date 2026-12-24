@@ -2035,8 +2035,30 @@ func (i *runInbox) candidates(ctx context.Context, event, launch string, watch *
 	if !found || run.Ending != nil || run.LaunchID != launch || !run.TakesItems() {
 		return types.SteerBoundaryFinish, nil, nil
 	}
-	return types.SteerBoundaryFinish, run.Steer.Notes, slices.DeleteFunc(
-		i.steers.waiting(run.TurnID, run.Steer.Notes, launch), func(o openedNote) bool { return o.call != nil })
+	return types.SteerBoundaryFinish, run.Steer.Notes, atFinish(i.steers.waiting(run.TurnID, run.Steer.Notes, launch))
+}
+
+// atFinish is the items of opened a finish hands over: no late call.
+func atFinish(opened []openedNote) []openedNote {
+	return slices.DeleteFunc(opened, func(o openedNote) bool { return o.call != nil })
+}
+
+// Due reports whether a take at the finish would serve something, off the
+// view, for a hook that holds its agent's rest open — see
+// [mcpbridge.SteerInbox]. What a live serve of the job holds is not due
+// ([runInbox.servable]), or a hook would take again and again what it was
+// answered nothing for.
+func (i *runInbox) Due(ctx context.Context) (bool, <-chan struct{}) {
+	launch, watch := i.bound()
+	if launch == "" {
+		return false, closedChan
+	}
+	view, opened, changed := watch.snapshot()
+	if !liveFor(view, launch) {
+		return false, changed
+	}
+	cancelled, unanswered := i.hooks.losses()
+	return len(i.servable(ctx, launch, atFinish(forJob(opened, launch)), cancelled, unanswered)) > 0, changed
 }
 
 // servable is the candidates a hook of launch may still be served: none

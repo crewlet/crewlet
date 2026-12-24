@@ -248,7 +248,8 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence F
 		collection.Charge = c.charge(ctx, run, result)
 		charged := run
 		charged.Charge = collection.Charge
-		collection.Published = c.publishCollected(ctx, charged, result).Published
+		launch := c.publishCollected(ctx, charged, result)
+		collection.Published, collection.Spent = launch.Published, launch.Spent
 	} else {
 		collection.Charge = run.Charge
 		collection.Published = c.publishUnread(ctx, run, result).Published

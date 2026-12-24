@@ -677,7 +677,7 @@ func TestASeatThatMovesWhileItsExecutorLaunchesIsHandedOn(t *testing.T) {
 		want         queue.Outcome
 	}{
 		"a newer lease stamped the row as its box was made": {
-			held: true, stamp: true, moved: true, notHeld: true, want: queue.OutcomeDefer},
+			held: true, stamp: true, moved: true, want: queue.OutcomeDefer},
 		"the next holder ended the launching row as its box was made": {
 			held: true, recover: true, moved: true, want: queue.OutcomeDefer},
 		"the seat was let go once the turn's fence had passed": {

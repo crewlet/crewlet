@@ -174,7 +174,7 @@ const LeaseAccount = "CREWLET_LEASES"
 // leafPingTolerance is how long a leaf's link may go without a pong before the
 // leaf closes it as stale, read from opts as nats-server built them: the
 // leaf-node ping settings where set, else the server's, defaults filled in
-// (client.go setPingTimer, processPingTimer, v2.15.3). A PING whose round trip
+// (client.go setPingTimer, processPingTimer, v2.15.4). A PING whose round trip
 // exceeds MaxPingsOut intervals closes the link. Zero on a member.
 func leafPingTolerance(opts *server.Options) time.Duration {
 	if len(opts.LeafNode.Remotes) == 0 {
@@ -1284,7 +1284,7 @@ func (e *embeddedServer) linked(account string) bool {
 
 // relink drops this leaf's link in account, so its remote dials the next of
 // its URLs once the leaf's reconnect interval has passed (leafnode.go
-// pickNextURL, v2.15.3): how the lease link leaves a member that answers
+// pickNextURL, v2.15.4): how the lease link leaves a member that answers
 // nothing ([Queue.DialLeases]).
 func (e *embeddedServer) relink(account string) error {
 	leafz, err := e.ns.Leafz(&server.LeafzOptions{Account: account})
@@ -1404,7 +1404,7 @@ type stoppable interface {
 // deleted scratch directory made again (server.go Start, v2.15.1). Both calls:
 // Shutdown returns at once if one is running, WaitForShutdown waits for it.
 // Neither joins a consumer's state flush (consumerFileStore.flushLoop), which
-// v2.15.1 polls for only 100 ms, so under load a write can land after this
+// v2.15.4 waits for only 100 ms, so under load a write can land after this
 // returns. Until a pinned nats-server joins that loop, a test's store must be
 // in a brokertest.TempDir ([ErrStoreOutsideTempDir]), whose removal retries
 // (crewlet/crewlet#1079); both go once it does.
@@ -1445,7 +1445,7 @@ func (e *embeddedServer) presentedKey() string {
 // interest in by every link; a remote rotates through its own shuffled copy,
 // so the links land on members independently. A second remote in the global
 // account would evict the first on every connect (leafnode.go
-// addLeafNodeConnection, v2.15.3: same leaf, cluster and remote account). An
+// addLeafNodeConnection, v2.15.4: same leaf, cluster and remote account). An
 // nkey, never a credential in the URL (Tier A refuses one): CONNECT signs the
 // member's nonce, where a userinfo would cross in clear. The member's first
 // INFO is waited for [leafHandshakeTerm].

@@ -89,9 +89,9 @@ const copilotOverEvent = "crewlet.over"
 // sub-agent that started has ended and been handed, as [copilotEvents] reads
 // both. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no `subagent`
 // line says either (1.0.129), so it ends with the turn whose last message asked
-// for no tool.
+// for no tool. NEVER A RUN THE ENGINE HOLDS ([copilotAsking]).
 func copilotOver(paths Paths) string {
-	return fmt.Sprintf(`{ tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk '
+	return fmt.Sprintf(`{ ! %[2]s && tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk '
     function val(s, k) { return match(s, "\"" k "\":\"[^\"]*\"") ? substr(s, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" }
     function works(a) { work[a] = 1; delete owed[a]; delete said[a] }
     function hand(a) { if (a in owed) { delete owed[a]; told = NR } }
@@ -120,5 +120,15 @@ func copilotOver(paths Paths) string {
     type == "assistant.idle" || type == "session.error" { done = NR }
     type == "result" { done = 0 }
     END { for (a in work) exit 1; for (a in owed) exit 1; exit !(done > asked && asked > told) }' %[1]s; }`,
-		shellword.Quote(Copilot{}.Output(paths).Stdout))
+		shellword.Quote(Copilot{}.Output(paths).Stdout), copilotAsking(paths))
+}
+
+// copilotAsking is the shell condition that the process holding the run open
+// ([Paths.CopilotAsking]) lives: its pid AND ITS START, which a later process
+// given the same pid has not (copilot_hold.mjs, startOf).
+func copilotAsking(paths Paths) string {
+	return fmt.Sprintf(`{ [ -s %[1]s ] && read -r ap as < %[1]s && [ -n "$as" ] && if [ -e /proc/self/stat ]; then
+      an=$(sed -n '$s/.*) //p' "/proc/$ap/stat" 2> /dev/null | cut -d ' ' -f 20)
+    else an=$(LC_ALL=C ps -o lstart= -p "$ap" 2> /dev/null | awk '{ $1 = $1; print }'); fi && [ "$an" = "$as" ]; }`,
+		shellword.Quote(paths.CopilotAsking()))
 }

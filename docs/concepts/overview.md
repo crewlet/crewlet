@@ -56,7 +56,7 @@ flowchart TB
     EXT["<b>External surfaces</b> (all optional)<br/>Slack · Jira · Confluence · GitHub · GitLab"]
     SUPPLY["<b>What a turn consumes</b><br/>a harness per model — Claude Code · Codex · OpenCode · …<br/>MCP servers · a code sandbox"]
 
-    subgraph proc["<b>crewlet run</b> — one process by default; node.roles picks the groups"]
+    subgraph proc["<b>crewlet run</b> — one node by default; node.roles picks the groups"]
         direction TB
         API["<b>ingress — API + dashboard</b><br/>webhook routes · REST · /config · /secrets<br/>/ws/stream · OTLP ingest · /health · /ready"]
         SEAT["<b>seats — the agents</b><br/>Seat host: leases, mailboxes, MCP children<br/>Turn engine: executor → reviewer, one per running turn<br/>Tool registry: builtins · per-role MCP · meets<br/>Provider chain: fallback models, each a harness"]
@@ -88,7 +88,7 @@ flowchart TB
 
 **Infrastructure**: none to operate. The stream is a NATS JetStream server the process embeds; the store is two local files it creates. Outgrowing one node moves only the stream: the embedded servers join one cluster, or every node dials one external NATS (see [Running a Fleet](../guides/fleet.md)). The client code is the same either way, and the store stays each node's own files. Tracing is OpenTelemetry.
 
-**One node type**: `crewlet run` is the node; `node.roles` picks what it does from `data` (hold the company's durable state), `gitlet` (serve the company's git repositories, where it hosts them), `ingress` (serve the HTTP API and webhooks), `seats` (run agents) and `workers` (the company-wide singleton duties). The default is all five: the whole stack in one process. API nodes of their own are the same command with `-roles data,ingress` (serves the API, claims no seats), so both topologies are one code path. An agent host can hold no data: `-roles seats` on a scratch store, joined as a leaf, small and disposable, its seats reading and writing through a node that holds the data ([ADR-0025](https://github.com/crewlet/crewlet/blob/main/adr/0025-a-node-without-data-reaches-the-estate-through-one-that-holds-it.md)).
+**One node type**: `crewlet run` is the node; `node.roles` picks what it does from `data` (hold the company's durable state), `gitlet` (serve the company's git repositories, where it hosts them), `ingress` (serve the HTTP API and webhooks), `seats` (run agents) and `workers` (the company-wide singleton duties). The default is all five: the whole stack in one engine. API nodes of their own are the same command with `-roles data,ingress` (serves the API, claims no seats), so both topologies are one code path. An agent host can hold no data: `-roles seats` on a scratch store, joined as a leaf, small and disposable, its seats reading and writing through a node that holds the data ([ADR-0025](https://github.com/crewlet/crewlet/blob/main/adr/0025-a-node-without-data-reaches-the-estate-through-one-that-holds-it.md)).
 
 **One node is enough, and more is supported.** Agents are stateful seats, not interchangeable workers, so a lease decides which node runs which seat ([Seat ownership](seat-ownership.md)). Scale up (a bigger host, a higher `node.max_concurrent`) before out; one node is the design's degenerate case, not a lesser path. Run a fleet when a node's failure is unacceptable downtime, when traffic must terminate apart from the agents, or when some seats must run somewhere specific ([Running a Fleet](../guides/fleet.md); the model is [Scaling Out](scaling.md)).
 

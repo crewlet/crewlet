@@ -213,7 +213,7 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 			case errors.Is(refused, sandbox.ErrWakesSpent), errors.Is(refused, sandbox.ErrWakeTooLarge):
 				// ITS WRITER SENDS IT AGAIN: the delivery is spent. The engine's own
 				// word has none, and the run's next call in the meet says it.
-				if err := e.tellNotDelivered(context.WithoutCancel(ctx), &h.msg, key); err != nil {
+				if err := e.tellNotDelivered(context.WithoutCancel(ctx), &h.msg, key, meetRunFull); err != nil {
 					log.WarnContext(ctx, "seat_meet_message_lost", "seat", handle, "turn_id", turn, "job", job,
 						"meet_id", id.String(), "wake_id", w.ID, "error", errors.Join(refused, err).Error(),
 						"detail", "a held wait was cut with a message handed to it, its job has no room for "+

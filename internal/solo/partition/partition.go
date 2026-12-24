@@ -1184,15 +1184,20 @@ func writeMeasurement(w io.Writer, m measurement) error {
 // and the dashboard's unit suite, which times only its run line.
 var suiteNames = []string{"parallel", "solo", "dashboard"}
 
-// maxShards bounds a suite's shards. Three suites at the bound are 48 legs,
-// which with a run's dozen other jobs is the 60 Linux jobs an organization on
-// GitHub's Team plan runs at once; a run whose measurement sizes them, about
-// 13, 4 and 2 legs, leaves most of that to the other pull requests' runs.
-const maxShards = 16
+// maxShards bounds a suite's shards: at the shortest a shard is sized to
+// ([minShardSeconds]), the parallel half's 10,500 seconds of runners are 35, so
+// it stops nothing the measurement asks for and only holds a suite it does not
+// time, or one grown past it. THE RUNNERS SEEN SO FAR ALLOW IT: on 2026-12-24
+// GitHub ran 146 jobs of this repository at once, and none of 1,287 waited over
+// eleven seconds for its runner. How many the plan allows is not known, and
+// several pull requests at this many shards pass 146: lower this if jobs wait.
+const maxShards = 36
 
 // minShardSeconds is the shortest a shard is sized to run its tests: a shard
-// spends one to two minutes on its runner, caches and tools before its first
-// test, and at five minutes of tests that is at most a third of its runner.
+// spends one and a half to two minutes on its runner, caches and tools before
+// its first test, and up to four where it compiles what a change to a widely
+// imported package reaches (measured with every cache hit, 2026-12-24). At five
+// minutes of tests that is under half its runner; shorter shards mostly set up.
 const minShardSeconds = 300.0
 
 // size counts each suite's shards from the measurement; see the package doc.

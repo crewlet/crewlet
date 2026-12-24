@@ -144,9 +144,11 @@ func startCopilotProbe(t *testing.T, settings copilotExtensionSettings, env ...s
 	for name, body := range map[string]string{
 		filepath.Join(sdk, "package.json"): `{"name":"@microsoft/copilot-sdk","type":"module",` +
 			`"exports":{".":"./index.mjs","./extension":"./extension.mjs"}}`,
-		filepath.Join(sdk, "extension.mjs"):        string(stub),
-		filepath.Join(sdk, "index.mjs"):            string(client),
-		filepath.Join(dir, "ext", "extension.mjs"): source,
+		filepath.Join(sdk, "extension.mjs"):           string(stub),
+		filepath.Join(sdk, "index.mjs"):               string(client),
+		filepath.Join(dir, "ext", "extension.mjs"):    source,
+		filepath.Join(dir, "ext", "copilot_hold.mjs"): string(copilotHoldScript),
+		filepath.Join(dir, "ext", holdClientFile):     string(holdClient),
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)
@@ -756,6 +758,31 @@ func TestARestartedCopilotExtensionKeepsItsRunsCap(t *testing.T) {
 		t.Fatalf("the restarted extension logged %+v, want the cap of 3 reached at the run's third request", logged)
 	}
 	second.expect("abort")
+}
+
+// EXTENSIONS_RELOAD IS REFUSED ONCE THE MAIN AGENT HAS RESTED, when Copilot
+// never returns from it, and never before.
+//
+// Mutation: refuse it from the start, or never.
+func TestACopilotReloadIsRefusedOnlyOnceItsAgentHasRested(t *testing.T) {
+	p := startCopilotProbe(t, copilotExtensionSettings{Cap: 9})
+	p.expect("joined")
+	p.expectArmed()
+	reload := func() any {
+		p.hook("onPreToolUse", map[string]any{"toolName": "extensions_reload"})
+		return p.expect("hooked").Output["permissionDecision"]
+	}
+	if got := reload(); got != nil {
+		t.Errorf("a reload in the first turn is answered %v, want it let be", got)
+	}
+	p.event("assistant.idle", "sub-1", nil)
+	if got := reload(); got != nil {
+		t.Errorf("a reload as a sub-agent rests is answered %v, want it let be", got)
+	}
+	p.event("assistant.idle", "", nil)
+	if got := reload(); got != "deny" {
+		t.Errorf("a reload once the main agent has rested is answered %v, want deny", got)
+	}
 }
 
 // A RESTARTED EXTENSION NEVER SENDS A NOTE ITS RUN SENT: the cursor and every

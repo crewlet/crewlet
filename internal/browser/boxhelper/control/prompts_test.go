@@ -441,7 +441,8 @@ func TestAFileChooserAskedDuringAHoldIsABanner(t *testing.T) {
 		h.asked(t, "the hold released", func(s browser.State) bool { return s.Hold == nil })
 
 		toldOnce(t, h.model.Call("browser_snapshot", nil), "the first call once the hold ended", lost)
-		acted(t, h.model.Call("browser_file_upload", nil), "the model letting its chooser go, uploading nothing")
+		// The navigation took the model's own chooser with it, so nothing holds
+		// its next call back.
 		acted(t, h.model.Call("browser_evaluate", map[string]any{"function": chooserPage("again", false)}),
 			"the next page whose button asks for a file")
 		acted(t, h.model.Call("browser_click", map[string]any{"target": "#f"}), "the model's own click on the input")

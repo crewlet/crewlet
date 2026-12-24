@@ -440,8 +440,7 @@ func (r *Reporter) DeadLettered(ctx context.Context, seat string, cause queue.De
 }
 
 // Run records what crosses a threshold, and sends it where the company does, until
-// ctx ends. One at a time: the rate is a handful a week, and a second connection
-// would buy nothing. Beside it runs the watch that keeps the shadow current, which
+// ctx ends. Beside the sender runs the watch that keeps the shadow current, which
 // ends with it.
 func (r *Reporter) Run(ctx context.Context) {
 	r.sending.Store(true)
@@ -451,6 +450,12 @@ func (r *Reporter) Run(ctx context.Context) {
 		watch.Go(func() { r.watchFleet(ctx) })
 		defer watch.Wait()
 	}
+	r.sendQueued(ctx)
+}
+
+// sendQueued is the sender: one report at a time until ctx ends, because the
+// rate is a handful a week, and a second connection would buy nothing.
+func (r *Reporter) sendQueued(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():

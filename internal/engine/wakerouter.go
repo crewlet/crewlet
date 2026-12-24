@@ -175,6 +175,8 @@ type wakeOrigin struct {
 	// self is a record whose actor is the seat itself, and engine one the
 	// engine wrote as no actor ([recordActor]).
 	self, engine bool
+	// ownRun is a meet's message another run of the seat itself wrote.
+	ownRun       bool
 	sender       types.CanonicalIdentity
 	workingFor   *types.WorkingFor
 	conversation string
@@ -204,6 +206,7 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 		login:        login,
 		self:         self,
 		engine:       engine,
+		ownRun:       fromOwnRun(handle, ev),
 		sender:       sender,
 		workingFor:   workingForIn(evs),
 		conversation: notify.ConversationIdentityOf(ev),
@@ -236,6 +239,13 @@ func recordActor(registry *notify.Registry, handle string, ev *events.Event) (se
 	}
 	return notify.SelfAction(registry, n.NotificationSource, notify.ActorOf(n.Metadata),
 		notify.Party{Handle: handle}), false
+}
+
+// fromOwnRun reports whether ev is a meet's message another run of handle's
+// seat wrote ([types.MeetMessage.FromRunOf]).
+func fromOwnRun(handle string, ev *events.Event) bool {
+	msg, ok := events.DataAs[*types.MeetMessage](ev)
+	return ok && msg != nil && msg.FromRunOf(handle)
 }
 
 // roomOf is the chat room ev was written in, namespaced by its transport as
@@ -530,12 +540,13 @@ func somebody(as types.ActsAs) bool {
 }
 
 // wakeRelation is o's relation to run ([steer.Relation]) by identity alone, the
-// first that holds: its requester ([isRequester]); a lead of the seat by the
-// chart, lead asked only then ([Engine.writesAsLead]); outside the company
-// ([wakeOrigin.outside]); else a colleague. A write for the requester under
-// another pin ([pinApart]) is its writer's as they are, whom it carried left
-// out. NEVER BY A NAME its payload carries: a writer is whom the registry
-// resolved them to.
+// first that holds: another run of its seat ([wakeOrigin.ownRun]), WHOMEVER IT
+// WROTE FOR, which the wake says beside it ([steer.Wake.WritesFor]); its
+// requester ([isRequester]); a lead of the seat by the chart, lead asked only
+// then ([Engine.writesAsLead]); outside the company ([wakeOrigin.outside]); else
+// a colleague. A write for the requester under another pin ([pinApart]) is its
+// writer's as they are, whom it carried left out. NEVER BY A NAME its payload
+// carries: a writer is whom the registry resolved them to.
 func wakeRelation(run sandbox.PendingRun, o wakeOrigin, lead func(wakeOrigin) bool) steer.Relation {
 
 	if pinApart(run, o) {
@@ -546,6 +557,8 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, lead func(wakeOrigin) bo
 		return steer.RelationSelf
 	case o.engine:
 		return steer.RelationEngine
+	case o.ownRun:
+		return steer.RelationOwnRun
 	case isRequester(run, o):
 		return steer.RelationRequester
 	case lead(o):
@@ -557,13 +570,14 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, lead func(wakeOrigin) bo
 }
 
 // outside reports whether o's writer holds no seat, person or credential of
-// the company: no record of its own nor the engine's, writing as nobody, its
-// actor resolved to no handle or login. BY THE ACTOR ALONE: the words' label
-// is their author's ([notify.SalientLabel]), who may be a colleague quoted by
-// an account the company does not hold, and it fences the words, never this.
+// the company: no record of its own nor the engine's and no run of the seat's,
+// writing as nobody, its actor resolved to no handle or login. BY THE ACTOR
+// ALONE: the words' label is their author's ([notify.SalientLabel]), who may be
+// a colleague quoted by an account the company does not hold, and it fences the
+// words, never this.
 func (o wakeOrigin) outside(seat string) bool {
-	return !o.self && !o.engine && !somebody(o.as(seat)) && o.login == "" && o.sender.Handle == "" &&
-		o.sender.Login == ""
+	return !o.self && !o.engine && !o.ownRun && !somebody(o.as(seat)) && o.login == "" &&
+		o.sender.Handle == "" && o.sender.Login == ""
 }
 
 // stamped is w as filed for run: its writer's relation to the run
@@ -641,6 +655,8 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	switch {
 	case o.login != "":
 		by, kind = o.login, iam.ActorOperator
+	case o.ownRun:
+		by = handle
 	case o.requester == "":
 		// NO SEAT OR CREDENTIAL WROTE IT, so no actor kind is its: an
 		// outside writer is no agent, and its relation says who it is.

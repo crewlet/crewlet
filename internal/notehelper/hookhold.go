@@ -37,7 +37,8 @@ import (
 
 // hookHoldMargin is how long before the harness's limit on the hook the ask
 // gives up: a try in flight ends with its context at once, so this covers the
-// answer written, the beat started, and the hook started before this process.
+// answer written, the beat started, and the hook started before this process, as
+// well as a note's take under way and the last one, [onceBudget] each at most.
 const hookHoldMargin = time.Minute
 
 // hookFirstLook bounds the looks before one reads the run's work, and the
@@ -78,10 +79,15 @@ type stopAsk struct {
 	holder   func(holdConfig, io.Writer) (*holder, error)
 	beat     func(ctx context.Context, f flags, said int) error
 	stopBeat func(path string)
+	// due and take are the notes' half ([stopAsk.watchNotes]): whether one
+	// waits, and the take that is served it.
+	due  func(ctx context.Context, cfg takeConfig, bound time.Duration) (bool, error)
+	take func(ctx context.Context, cfg takeConfig, boundary string) (answer, token string, err error)
 }
 
 // hookAsk is a Stop hook's ask in a box.
-var hookAsk = stopAsk{holder: newHolder, beat: startBeat(selfCommand), stopBeat: stopBeat}
+var hookAsk = stopAsk{holder: newHolder, beat: startBeat(selfCommand), stopBeat: stopBeat,
+	due: noteDue, take: take}
 
 // hookHoldWired reports whether f asks at the finish.
 func hookHoldWired(f flags) bool { return f.holdFile != "" }
@@ -192,10 +198,13 @@ func owned(path string, mark []byte, outlived error) func() error {
 // where left reads them (nil for a run with no cap), until the engine's word,
 // and is that word with the note last heard: `say`, `end` (marked in -ended)
 // or `none`, the last also for every failure, so the finish goes on as one
-// that asks nothing. A hook given -asking asks, marks and hands on a note only
-// while it holds this firing's mark ([stopAsk.rest]): one its run outlived
-// would write the next job's tries, note and beat, and end that job's harness.
-func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string, look hookLook,
+// that asks nothing; or [doNote], a note that came meanwhile, or by the end of
+// the ask: with no `say` to hand over, this is the run's last step to read one,
+// so it takes once more, and an `end` it crossed is not marked. A hook given
+// -asking asks, marks and hands on a note only while it holds this firing's mark
+// ([stopAsk.rest]): one its run outlived would write the next job's tries, note
+// and beat, and end that job's harness.
+func (a stopAsk) ask(ctx context.Context, f flags, cfg takeConfig, stderr io.Writer, name string, look hookLook,
 	left func(context.Context) (*int, error)) (holdWord, int) {
 	logger := log.New(stderr, "notehelper: ", 0)
 	none := holdWord{Do: "none"}
@@ -216,16 +225,25 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 		logger.Printf("%s: nothing was asked: %v", name, err)
 		return none, said
 	}
+	firing := ctx
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	src := newHoldSource()
+	left = oneAtATime(left)
 	h.stepsLeft = counted(src, left)
 	if f.asking != "" {
 		h.mine = owned(f.asking, procMark(os.Getpid(), f.askingNonce), errHookOutlived)
 	}
 	go watchHook(ctx, look, said, src, h.pace)
+	stop := a.watchNotes(firing, cfg, left, src, h.pace, logger)
 	word, err := h.hold(ctx, src, true, nil)
+	note := stop()
+	if note.answer == "" && word.Do != "say" && h.outlived() == nil {
+		note = a.takeHeld(firing, cfg, left, logger)
+	}
 	switch {
+	case note.answer != "" && h.outlived() == nil:
+		return holdWord{Do: doNote, note: note}, said
 	case errors.Is(err, context.DeadlineExceeded):
 		logger.Printf("%s: no answer within the hook's limit (%v); the finish goes on unasked", name,
 			time.Duration(f.hookSeconds)*time.Second)
@@ -633,7 +651,7 @@ func beatIn(proc string, pid int, path, nonce string, ps func(int) ([]byte, erro
 // runHookBeat is -adapter hook-beat: a turn's beat for a run whose agent rests
 // in its Stop hook ([stopAsk]), going on once its stdin ends and saying within
 // every beat that the agent has a turn, until it is told to stop (SIGTERM),
-// the engine ends the run or -beat names it no more ([beatTurn]); then it
+// -beat names it no more, or the engine forgets the run ([beatTurn]); then it
 // removes -beat, where it names it, after its last try.
 func runHookBeat(ctx context.Context, f flags, stdin io.Reader, _, stderr io.Writer, _ func(string) string) int {
 	if f.holdFile == "" || f.tries == "" || f.beat == "" || !isNonce(f.beatNonce) {
@@ -652,16 +670,24 @@ func runHookBeat(ctx context.Context, f flags, stdin io.Reader, _, stderr io.Wri
 }
 
 // beatTurn beats on h, once marked has ended ([startBeat]: beat then names this
-// process, or never will), until ctx ends, the engine ends the run, or beat no
+// process, or never will), until ctx ends, the engine forgot the run, or beat no
 // longer holds mark, the beat's own, which the next job's clear removes and
 // that job's beat replaces: so outlived, the beat writes nothing more, says
-// so, and stops. Then it removes beat where it still holds mark.
+// so, and stops. THE ENGINE'S END IS NOT ITS END: a note that crossed it gives
+// the agent one more turn, which the run's script must not take for its rest
+// (internal/sandbox/executor's grokOver), so it reports on, and one whose script
+// was killed stops once the engine forgets the run. Then it removes beat where
+// it still holds mark.
 func beatTurn(ctx context.Context, h *holder, said int, beat string, mark []byte, marked io.Reader) {
 	_, _ = io.Copy(io.Discard, marked)
 	h.mine = owned(beat, mark, errBeatOutlived)
 	src := newHoldSource()
 	src.set(&holdReport{Work: []heldWork{}, Said: said, Working: true})
-	if _, err := h.hold(ctx, src, false, nil); errors.Is(err, errBeatOutlived) {
+	word, err := h.hold(ctx, src, false, nil)
+	for err == nil && !word.forgot && sleep(ctx, h.beat) {
+		word, err = h.hold(ctx, src, false, nil)
+	}
+	if errors.Is(err, errBeatOutlived) {
 		fmt.Fprintf(h.warn, "notehelper: hook-beat: %v\n", err)
 	}
 	removeOwn(beat, mark)

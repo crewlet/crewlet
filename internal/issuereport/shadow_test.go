@@ -6,6 +6,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -41,7 +43,7 @@ func (f *fleetAlarms) read(context.Context) (Fleet, error) {
 }
 
 // newShadowRig is a rig whose shadow reads the fleet, read once before it
-// returns.
+// returns and then only when the case reads it ([newRigOn]).
 func newShadowRig(t *testing.T, alarms *fleetAlarms) *rig {
 	t.Helper()
 	now := newClock()
@@ -104,7 +106,39 @@ func TestAShadowedClassIsNotCountedWhileAnEnvironmentAlarmStands(t *testing.T) {
 	for range threshold - 1 {
 		r.publish(failedTurn())
 	}
-	waitFor(t, "the loop's report", func() bool { return len(r.relay.received()) == 2 })
+	r.idle()
+	if got := r.relay.received(); len(got) != 2 {
+		t.Errorf("a loop that began once the alarm cleared made %d reports with the panic's, want 2", len(got))
+	}
+}
+
+// A RUNNING REPORTER READS THE FLEET AS IT STARTS AND AT EVERY BEAT: it starts
+// shadowed, so one that never read would count nothing an outage can cause, and
+// one that read only once would hold its first answer whatever stands since.
+//
+// Mutation: start no watch in Run, and the first read never comes; read once in
+// watchFleet, and the alarm raised after it shadows nothing.
+func TestARunningReporterReadsTheFleetEveryBeat(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		alarms := &fleetAlarms{}
+		r := New(Config{Store: memory.NewFleet(), Origin: releaseOrigin, Fleet: alarms.read})
+		go r.Run(t.Context())
+		synctest.Wait()
+		if r.shadow.Load() || r.moving.Load() {
+			t.Fatal("a running reporter on a quiet fleet is still shadowed after its first read")
+		}
+		for _, standing := range [][]string{{string(statelog.KindVolumeLow)}, nil} {
+			alarms.set(nil, standing...)
+			alarms.move(standing != nil)
+			time.Sleep(shadowInterval)
+			synctest.Wait()
+			if r.shadow.Load() != (standing != nil) || r.moving.Load() != (standing != nil) {
+				t.Errorf("a beat after the alarms standing became %q: shadowed %t, moving %t",
+					standing, r.shadow.Load(), r.moving.Load())
+			}
+		}
+	})
 }
 
 // A FLEET WHOSE ALARMS COULD NOT BE READ SHADOWS, and so does one not yet read:

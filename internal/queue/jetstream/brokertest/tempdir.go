@@ -19,7 +19,7 @@ import (
 //
 // NOT t.TempDir ITSELF, whose single removal fails while a stopped nats-server
 // can still write: a consumer's flush goroutine (consumerFileStore.flushLoop) is
-// joined by neither Shutdown nor WaitForShutdown, only polled 100 ms
+// joined by neither Shutdown nor WaitForShutdown, only waited on for 100 ms
 // (waitOnFlusher), so its write can land after the removal read the directory
 // (crewlet/crewlet#1079; jetstream's shutdownAndClean). So the removal is TRIED
 // AGAIN WHEN, AND ONLY WHILE, IT FAILS WITH ENOTEMPTY, up to [storeRetries]; any

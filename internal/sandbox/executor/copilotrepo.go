@@ -416,6 +416,7 @@ func copilotAttempts(paths Paths, harness string, mirrors map[string]string) str
 	watch, unwatch := overWatch(paths, copilotOver(paths), overInterrupt)
 	b.WriteString(launchWatched(harness, watch, paths))
 	b.WriteString(unwatch)
+	line(`[ ! -s %[1]s ] || cat %[1]s`, q(paths.CopilotStopped()))
 	line(`[ -z "$over" ] || printf '%%s\n' '{"type":"%s"}'`, copilotOverEvent)
 	if len(mirrors) > 0 {
 		b.WriteString(copilotMapSeen(paths))

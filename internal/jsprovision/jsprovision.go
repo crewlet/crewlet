@@ -101,7 +101,7 @@
 //
 // Silence is not the only sign of an election. A member that KNOWS its stream's
 // group, or the metadata group, has no leader answers 503, err_code 10008
-// (v2.15.3 server/jetstream_api.go, isGroupLeaderless, isLeaderless), and a publish
+// (v2.15.4 server/jetstream_api.go, isGroupLeaderless, isLeaderless), and a publish
 // to a stream nobody leads is heard by nobody, since only the leader subscribes
 // its subjects (server/stream.go, setLeader); the same answer to a stream that
 // is not there is that absence, so a caller first finds the stream ([Unheard]).
