@@ -645,7 +645,7 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 	elsewhere := map[string][2]types.SpendGapWhy{
 		executor.AntigravityCLIName: {unread, unread}, executor.ClaudeCodeName: {"", ""},
 		executor.CodexName: {unread, unread}, executor.CopilotName: {"", lost},
-		executor.HermesName: {unread, unread}, executor.MuseName: {"", lost}, executor.PiName: {unread, lost},
+		executor.HermesName: {unread, lost}, executor.MuseName: {"", lost}, executor.PiName: {unread, lost},
 	}
 	chargeNone := []string{executor.HermesName, executor.MuseName, executor.PiName}
 	for _, name := range executor.Names() {

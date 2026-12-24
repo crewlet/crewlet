@@ -90,6 +90,10 @@ _FLOOR_RESULT_CHARS = 8_000
 # another type: a 429 or a 500 bills nothing. One whose connection was never made was not sent; a refused port reads
 # as any other APIConnectionError, so it is marked.
 _REQUEST_LOST = '{"type":"crewlet.request_lost"}'
+# The record's lines for a run whose losses the plugin hears, and for one where that ceased (requestlost.go's
+# lostHeardMark and lostUnreadMark): with neither, or the second, the run's spend is marked as not read for them.
+_LOSSES_HEARD = '{"type":"crewlet.request_lost_heard"}'
+_LOSSES_UNHEARD = '{"type":"crewlet.request_lost_unread"}'
 # The open file's one line while a request has no answer (requestended.go's unansweredMark).
 _REQUEST_UNANSWERED = '{"type":"crewlet.request_unanswered"}'
 _LOST_LOGGERS = ("agent.stream_diag", "agent.conversation_loop")
@@ -109,6 +113,7 @@ class _LostRequests(logging.Handler):
     def __init__(self, record):
         super().__init__(logging.WARNING)
         self.record = record
+        self.said = None
 
     def emit(self, entry):
         try:
@@ -118,6 +123,40 @@ class _LostRequests(logging.Handler):
                 f.write(_REQUEST_LOST + "\n")
         except Exception as err:  # a warning of Hermes's never fails its request, nor is printed
             sys.stderr.write("crewlet: a model request Hermes lost could not be marked: %s\n" % type(err).__name__)
+
+    def hears(self):
+        """Whether a request Hermes loses now would be marked, ASKED OF THE HERMES THAT RUNS, NEVER OF ITS RELEASE: the
+        two functions that warn of one still hold the words _LOST_WARNING reads, and the logger each writes to lets a
+        warning through to this handler. What cannot be looked up is not heard."""
+        try:
+            from agent.stream_diag import log_stream_retry
+            from agent.turn_recovery import log_api_error_attempt
+            return (self._reaches(log_stream_retry, "Stream %s on attempt %s/%s") and
+                    self._reaches(log_api_error_attempt, "API call failed (%s) error_type=%s", "attempt "))
+        except Exception:
+            return False
+
+    def _reaches(self, warns, *words):
+        held = [text for text in warns.__code__.co_consts if isinstance(text, str)]
+        if not all(any(text.startswith(word) for text in held) for word in words):
+            return False
+        log = warns.__globals__["logger"]
+        if log.filters or not log.isEnabledFor(logging.WARNING):
+            return False
+        while log and self not in log.handlers:
+            log = log.parent if log.propagate else None
+        return log is not None
+
+    def say(self, **_):
+        """Writes in record, before the run's first request, whether its losses are heard, and once that ceases: a no is
+        for good, since one may have gone unheard."""
+        heard = self.hears()
+        with _lock:
+            if self.said is False or self.said == heard:
+                return
+            self.said = heard
+            with open(self.record, "a", encoding="utf-8") as f:
+                f.write((_LOSSES_HEARD if heard else _LOSSES_UNHEARD) + "\n")
 
 
 class _OpenRequests:
@@ -285,6 +324,8 @@ def _hook_up(ctx, settings):
         lost = _LostRequests(record)
         for name in _LOST_LOGGERS:
             logging.getLogger(name).addHandler(lost)
+        for asks in ("pre_api_request", "post_llm_call"):
+            ctx.register_hook(asks, lost.say)
 
     # A DELEGATED SUBAGENT'S TURN fires these hooks too, under its own session with parent_session_id set, inside
     # the run's turn (measured on 0.23.3); the notes are the run's session's, so only its own turns count: the

@@ -329,13 +329,14 @@ func hermesStopGateway(paths Paths, gateway time.Duration) string {
 }
 
 // hermesRecordLines is the part of a run's script that adds to its stream the
-// responses the run's plugin recorded ([hermesRequestEvent]) and its
-// [lostRequestMark] lines as they are, or that the
-// record is there and cannot be read ([unreadRecordShell]); and [unansweredMark]
+// responses the run's plugin recorded ([hermesRequestEvent]) and, as they are,
+// its lines on lost requests ([lostRequestMark] and the two beside it, none of
+// them a response), or that the record is there and cannot be read ([unreadRecordShell]); and [unansweredMark]
 // where the plugin left one ([Paths.HermesOpenRequests]).
 func hermesRecordLines(paths Paths) string {
 	record, open := shellword.Quote(paths.HermesRecord()), shellword.Quote(paths.HermesOpenRequests())
-	return unreadRecordShell + `if crrecord ` + record + `; then sed -e '/^` + lostRequestMark + `$/b' -e 's/^/{"type":"` + hermesRequestEvent +
+	return unreadRecordShell + `if crrecord ` + record + `; then sed -e '/^` + lostRequestMark + `$/b' -e '/^` + lostHeardMark +
+		`$/b' -e '/^` + lostUnreadMark + `$/b' -e 's/^/{"type":"` + hermesRequestEvent +
 		`","line":/' -e 's/$/}/' ` + record + " || crunread; fi\n" +
 		`if crrecord ` + open + `; then grep -x -F -m 1 -e '` + unansweredMark + `' ` + open + "; fi\n" + hermesSpentLine(paths) + recordsRead()
 }
