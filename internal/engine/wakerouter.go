@@ -1180,7 +1180,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		case !takesNow(run):
 			waits = true
 			continue
-		case memo.done(run.LaunchID, id):
+		case memo.answered(run.LaunchID, id):
 			continue
 		case e.moot(ctx, handle, ev):
 			// LEFT TO DISPATCH, which drops it: a run told now of an item handed on
@@ -1212,7 +1212,7 @@ func (e *Engine) tellEnd(ctx context.Context, handle string, runs []sandbox.Pend
 	id := ev.ID.String()
 	to = slices.DeleteFunc(slices.Clone(to), func(at routed) bool {
 		return !takesNow(at.run) || at.run.TurnID == endedIn(ev) || at.run.HoldsWake(id) ||
-			memo.done(at.run.LaunchID, id) ||
+			memo.answered(at.run.LaunchID, id) ||
 			!ev.Timestamp.IsZero() && !ev.Timestamp.After(takenUpAt(at.run))
 	})
 	if len(to) == 0 {
@@ -1264,7 +1264,7 @@ func (e *Engine) joinRun(ctx context.Context, handle string, at routed, id strin
 		return true, true
 	case refused:
 		// NEVER AGAIN FOR THIS JOB: the record said no.
-		memo.mark(run.LaunchID, id)
+		memo.refuse(run.LaunchID, id)
 		e.noteRouted(ctx, handle, run, id, routeRefused, rule, string(rule), err)
 		return false, true
 	}
@@ -1367,10 +1367,10 @@ func pinApart(run sandbox.PendingRun, o wakeOrigin) bool {
 }
 
 // routeMemo is what a router remembers across reads, by job: the wakes decided
-// for it, those of them filed for it, and those a held inbox kept from it,
-// counted once ([Engine.mailHeld]).
+// for it, those of them its record took, those it refused, and those a held inbox
+// kept from it, counted once ([Engine.mailHeld]).
 type routeMemo struct {
-	decided, filed, held map[string]map[string]bool
+	decided, filed, refused, held map[string]map[string]bool
 	// boxes is what each run's box said of a commit a wake names, by commit and
 	// turn ([Engine.askMakers]).
 	boxes map[string]map[string]boxAnswer
@@ -1378,10 +1378,18 @@ type routeMemo struct {
 
 func newRouteMemo() *routeMemo {
 	return &routeMemo{decided: map[string]map[string]bool{}, filed: map[string]map[string]bool{},
-		held: map[string]map[string]bool{}, boxes: map[string]map[string]boxAnswer{}}
+		refused: map[string]map[string]bool{}, held: map[string]map[string]bool{},
+		boxes: map[string]map[string]boxAnswer{}}
 }
 
+// done reports whether wake id is decided for job, which the router reads by to
+// look at no message twice.
 func (m *routeMemo) done(job, id string) bool { return m.decided[job][id] }
+
+// answered reports whether job's record took or refused wake id. NEVER BY
+// [routeMemo.done]: a message about none of the seat's runs is decided for every one
+// of their jobs, and is a run's once that run reads or writes in its conversation.
+func (m *routeMemo) answered(job, id string) bool { return m.filed[job][id] || m.refused[job][id] }
 
 // holds reports whether run was handed the wake named id: by its record, or by
 // a filing since that was read.
@@ -1391,10 +1399,16 @@ func (m *routeMemo) holds(run sandbox.PendingRun, id string) bool {
 
 func (m *routeMemo) mark(job, id string) { note(m.decided, job, id) }
 
-// file marks wake id decided for job, and filed for it.
+// file marks wake id decided for job, and taken by its record.
 func (m *routeMemo) file(job, id string) {
 	m.mark(job, id)
 	note(m.filed, job, id)
+}
+
+// refuse marks wake id decided for job, and refused by its record.
+func (m *routeMemo) refuse(job, id string) {
+	m.mark(job, id)
+	note(m.refused, job, id)
 }
 
 // hold reports whether wake id is news as kept from job, and remembers it.
@@ -1417,6 +1431,7 @@ func (m *routeMemo) prune(runs []sandbox.PendingRun) {
 	}
 	maps.DeleteFunc(m.decided, gone)
 	maps.DeleteFunc(m.filed, gone)
+	maps.DeleteFunc(m.refused, gone)
 	maps.DeleteFunc(m.held, gone)
 	maps.DeleteFunc(m.boxes, func(_ string, said map[string]boxAnswer) bool {
 		maps.DeleteFunc(said, func(turn string, _ boxAnswer) bool {

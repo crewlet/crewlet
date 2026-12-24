@@ -165,6 +165,7 @@
   - `internal/worklet.TestASeatsOwnEndIsForItsOtherRuns`
   - `internal/engine.TestARunThatEndsItsTaskTellsTheSeatsOtherRuns`
   - `internal/engine.TestATaskThatEndsWhileItsMailWaitsForRoomStartsATurnOnWordsAlone`
+  - `internal/engine.TestWhatWasAboutNoRunReachesTheRunItComesToBelongTo`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
