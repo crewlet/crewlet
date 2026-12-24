@@ -449,14 +449,23 @@ func (l boxLayout) stillAt(seeded map[string]seededCredential) error {
 	if len(seeded) == 0 {
 		return nil
 	}
-	places, err := l.takesLogin(sourcesOf(seeded))
-	var unplaced *unplacedLoginError
-	switch {
-	case errors.As(err, &unplaced):
-		return nil // made so since: the next look at the login says so
-	case err != nil:
-		return fmt.Errorf("sandbox: looking where box %s's login lies: %w", l.id, err)
-	case !nowAt(seeded, places):
+	home, err := l.openHome()
+	if err != nil {
+		return fmt.Errorf("sandbox: opening box %s's home: %w", l.id, err)
+	}
+	defer func() { _ = home.Close() }()
+	places := map[string]string{}
+	for rel := range seeded {
+		at, placeErr := l.loginPlace(home, rel)
+		var unplaced *unplacedLoginError
+		if errors.As(placeErr, &unplaced) {
+			continue // ITS OLD PLACE STAYS ON RECORD, and the others' new ones go there
+		} else if placeErr != nil {
+			return fmt.Errorf("sandbox: looking where box %s's login lies: %w", l.id, placeErr)
+		}
+		places[rel] = at
+	}
+	if !nowAt(seeded, places) {
 		return nil
 	}
 	if err = recordCredentialMap(l, seeded); err != nil {

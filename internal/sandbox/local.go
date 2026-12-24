@@ -510,12 +510,12 @@ func (l boxLayout) takesLogin(files map[string]string) (map[string]string, error
 	return places, nil
 }
 
-// nowAt sets where each file of seeded lies, by places, and reports whether one lay
-// elsewhere before.
+// nowAt sets where each file of seeded that places names lies, and reports whether one
+// lay elsewhere before.
 func nowAt(seeded map[string]seededCredential, places map[string]string) bool {
 	moved := false
-	for rel, rec := range seeded {
-		if at := places[rel]; at != rec.At {
+	for rel, at := range places {
+		if rec, recorded := seeded[rel]; recorded && at != rec.At {
 			moved, rec.At = true, at
 			seeded[rel] = rec
 		}

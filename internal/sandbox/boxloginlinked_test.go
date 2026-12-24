@@ -618,6 +618,48 @@ func TestALoginTakenFromItsOldPlaceIsAmongTheDropped(t *testing.T) {
 	}
 }
 
+// EACH FILE OF A LOGIN IS RECORDED WHERE IT LIES once setup steps ran, though another of
+// them, which nobody signed in, has no place left: so what a refresh leaves behind there
+// goes with the login.
+//
+// Mutation: record none where one has no place.
+func TestAFilesPlaceIsRecordedWhateverAnothers(t *testing.T) {
+	t.Parallel()
+	const second = ".second/auth.json"
+	for name, step := range map[string]string{"both have one": "true", "the other has none": "rm -rf .second; ln -s /srv/none .second"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newLoginBox(t, newDirect(t), false)
+			b.files[second] = filepath.Join(filepath.Dir(b.shared), "auth.json") // which nobody signed in
+			holder := b.Sandbox.(loginHolder)
+			if held, err := holder.HoldLogin(t.Context(), b.files, testRules(b.files), wholeFiles(loginRel, second), false); err != nil || held.keptOut != "" {
+				t.Fatalf("HoldLogin: %+v, %v", held, err)
+			}
+			res, err := b.Exec(t.Context(), `cd "$HOME" && mv `+loginRel+` dot.json && ln -s ../dot.json `+loginRel+` && { `+step+"; }", ExecOptions{})
+			if err != nil || res.ExitCode != 0 {
+				t.Fatalf("the step: %v, %+v", err, res)
+			}
+			if held, err := holder.HoldSeeded(t.Context(), b.files, testRules(b.files), wholeFiles(loginRel, second)); err != nil ||
+				held.keptOut != "" || held.changed() {
+				t.Fatalf("HoldSeeded: %+v, %v", held, err)
+			}
+			if err := os.Remove(b.boxs); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, b.boxs, rotatedLogin) // AS CLAUDE CODE REFRESHES behind a file's link
+			if _, err := b.drop(t); err != nil {
+				t.Fatalf("DropLogin: %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(b.Home(), "dot.json")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the login the box was given lies in its home still (%v)", err)
+			}
+			if got := readOr(t, b.shared); got != rotatedLogin {
+				t.Errorf("the shared login = %q, want the run's refresh", got)
+			}
+		})
+	}
+}
+
 // A FILE AT A LOGIN'S OLD PLACE IS TAKEN OUT ONLY WHERE IT IS STILL THE SEED: what
 // somebody wrote there since is theirs.
 //
