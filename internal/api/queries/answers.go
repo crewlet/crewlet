@@ -691,6 +691,11 @@ type Sources struct {
 	// Nil reads the heartbeat, as a peer's.
 	AlarmMarks func() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
 
+	// AlarmEntries is this node's alarms by model entry and MCP server
+	// ([statelog.Tracker.EntryRuns]), false before an evaluation: what the
+	// Advisor finds one by one ([Sources.standingAlarms]). Nil says none.
+	AlarmEntries func() ([]statelog.EntryRun, bool)
+
 	// AgentAccess reads what each agent may do and where it runs, the
 	// engine's; nil on a node with no engine.
 	AgentAccess AgentAccess

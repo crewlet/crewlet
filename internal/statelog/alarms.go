@@ -1198,6 +1198,11 @@ type rule struct {
 	// it: nothing the engine does will, so it is settled as it is raised.
 	halts bool
 
+	// known marks a condition the row itself says everything of: the one step that
+	// ends it, which only a person takes, or that nothing need be done. A notice
+	// says it, and the Advisor finds nothing to look into ([Known]).
+	known bool
+
 	// environment marks a state of the machine or of the fleet's shared parts (a
 	// volume, a pool, a clock, a feed, an applier): while it stands on a node, what
 	// fails there looks like the engine's own fault and is put down to it.
@@ -2559,6 +2564,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMCredentialExpiring,
+		known: true,
 		title: "A model sign-in expires soon",
 		person: "A model's sign-in expires within a month, and agents using it then stop. " +
 			"Renew it before it expires.",
@@ -2573,6 +2579,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMCredentialExpiresSoon,
+		known: true,
 		title: "A model sign-in expires this week",
 		person: "A model's sign-in expires within days, and agents using it then stop. " +
 			"Renew it now.",
@@ -2616,6 +2623,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMLimit,
+		known: true,
 		title: "A model reached its usage limit",
 		person: "A model hit its plan's usage limit, so its agents use their fallback until it resets. " +
 			"No action is needed unless this is unexpected.",
@@ -2801,6 +2809,7 @@ var table = []rule{
 		// Raised as soon as a node lists the tool: a name is refused by a rule,
 		// so no wait would change it.
 		kind:  KindMCPToolsRefused,
+		known: true,
 		title: "Some tools cannot be offered",
 		person: "Some of a tool server's tools have names agents cannot use, so no agent sees them. " +
 			"Shorten or change the server's tool prefix.",
@@ -2820,6 +2829,7 @@ var table = []rule{
 		// its grant (in the vendor's words). Raised at once: it is a person's
 		// step and no wait ends it.
 		kind:  KindMCPOAuthNeedsSignIn,
+		known: true,
 		title: "A tool server needs a sign-in",
 		person: "A tool server's sign-in is missing or can no longer be renewed, " +
 			"so no agent can use its tools. " +
@@ -2847,6 +2857,7 @@ var table = []rule{
 		// A grant running out within [MCPSignInNotice], where its vendor said
 		// when: nothing renews the grant itself but a person signing in again.
 		kind:  KindMCPOAuthExpiring,
+		known: true,
 		title: "A tool server sign-in runs out soon",
 		person: "A tool server's sign-in is running out, and agents lose its tools when it does. " +
 			"Sign in to it again.",
@@ -2872,6 +2883,7 @@ var table = []rule{
 		// A call waiting on a person past the grace: its run is parked and its
 		// seat free, so nothing fails, but the work waits on somebody.
 		kind:  KindMCPApprovalWaiting,
+		known: true,
 		title: "A tool call waits for approval",
 		person: "An agent's work is paused until someone answers a tool call it asked to make. " +
 			"Allow or deny it.",
@@ -2896,6 +2908,7 @@ var table = []rule{
 		// person before every call, which nobody is told otherwise until a call is
 		// held. No span: a definition is changed or it is not.
 		kind:  KindMCPToolsChanged,
+		known: true,
 		title: "A tool changed and needs review",
 		person: "A tool server changed or added tools, which now ask a person before every call. " +
 			"Review the change, then accept or block it.",
@@ -3394,6 +3407,12 @@ func EnvironmentKinds() []Kind {
 // Halts reports whether work stands still under kind until a person ends it.
 func Halts(kind Kind) bool {
 	return slices.Contains(kindsWhere(func(r rule) bool { return r.halts }), kind)
+}
+
+// Known reports whether kind's own words say all there is to know of it: the one step
+// that ends it, a person's, or that nothing need be done.
+func Known(kind Kind) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool { return r.known }), kind)
 }
 
 // Explains reports whether the line at error named event is put down to kind while it
