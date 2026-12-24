@@ -52,14 +52,15 @@ const (
 func TestAKeepAcrossASlowLinkKeepsOneEntryWhicheverNodeIsHandedTheRecord(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	link := linktest.Slow(t, "", slowKeepRate)
 	member, err := js.StartServer(ctx, js.Config{ServerName: "member",
-		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, StoreDir: brokertest.TempDir(t),
+		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, LeafAdvertise: link.Addr(), StoreDir: brokertest.TempDir(t),
 		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: slowKeepAuth()})
 	if err != nil {
 		t.Fatalf("start a member serving leaves: %v", err)
 	}
 	t.Cleanup(member.Shutdown)
-	link := linktest.Slow(t, fmt.Sprintf("127.0.0.1:%d", member.LeafPort()), slowKeepRate)
+	link.To(fmt.Sprintf("127.0.0.1:%d", member.LeafPort()))
 	leaf, err := js.StartServer(ctx, js.Config{ServerName: "leaf",
 		LeafURLs: []string{"nats-leaf://" + link.Addr()}, FleetAuth: slowKeepAuth()})
 	if err != nil {

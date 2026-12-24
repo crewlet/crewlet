@@ -552,11 +552,12 @@ type firingBound struct {
 	// left allows, a file past it kept unread for its adapter to name, not
 	// left out.
 	unitBytes, readCap int
-	// names is what is left, in nameCount (bytes where nil), for the lines
-	// naming the files left out, each with its "\n- ", and for nameCost's
-	// block naming a claimed checkout's files ([fitClaim]); namesCap whether
-	// no later firing names more, so the first checkout is claimed even past
-	// it; namesUsed whether one took any; namesSaid whether a wait was said.
+	// names is what is left, in nameCount (bytes where nil), for all the answer
+	// must name: the lines naming the files left out, each with its "\n- ",
+	// nameCost's block naming a claimed checkout's files ([fitClaim]), and the
+	// skills copied ([firingBound.lists]); namesCap whether no later firing names
+	// more, so the first is taken even past it; namesUsed whether one took any;
+	// namesSaid whether a wait was said.
 	names                          int
 	nameCount                      func(string) int
 	nameCost                       func(name, root string, parts []instructionPart) int
@@ -569,10 +570,29 @@ func unboundNames(b *firingBound) *firingBound {
 	return b
 }
 
-// namesWithin is the bytes a firing's left-out listing, taken first from
-// budget b ([listingBudget.listings]), holds for its lines.
+// namesWithin is what an answer listed within b holds for what it must name
+// ([firingBound.names]), beside the left-out listing's head and a cut's line.
 func (b *listingBudget) namesWithin() int {
-	return max(b.left-len(skippedListing([]string{""})), 0)
+	return max(b.left-b.count(skippedListing([]string{""})), 0)
+}
+
+// nameUnits is s's length in b's names.
+func (b *firingBound) nameUnits(s string) int {
+	if b.nameCount == nil {
+		return byteCount(s)
+	}
+	return b.nameCount(s)
+}
+
+// lists is whether the answer names h's skills whole beside all else it must name, or,
+// too long for any answer, first and cut. hold takes their room. Skills it does not are
+// owed, not copied unnamed: a later firing, with a room of its own, lists them.
+func (b *firingBound) lists(h handedCheckout) (hold func(), fits bool) {
+	cost := b.nameUnits(skillsListing(h) + "\n\n")
+	if cost > b.names && (b.namesUsed || !b.namesCap) {
+		return nil, false
+	}
+	return func() { b.names, b.namesUsed = b.names-cost, true }, true
 }
 
 // byteCount is s's length in bytes.
@@ -642,36 +662,48 @@ const maxListing = 64 << 10
 // listingCut ends a firing's listings cut at [maxListing].
 const listingCut = "(The rest of this listing passes its 64 KiB bound and is not shown.)"
 
-// listingBudget is one firing's bound on its listings, what is left of it, the
-// line a cut ends with, naming that bound, and whether they were cut.
+// listingBudget is one answer's bound on its listings, what is left of it, both as
+// count counts them, the line a cut ends with, and whether they were cut. Every
+// harness's answer is listed by it, so none lists by another rule ([listingBudget.listings]).
 type listingBudget struct {
 	bound   int
 	left    int
+	count   func(string) int
 	cutLine string
 	cut     bool
-	// keepsSkills lists the skills whole where they fit the bound alone, what was
-	// left out cut beside them, and else keeps them half of it: they are copied on
-	// the word that the answer names them ([hermesRoom.lists]).
-	keepsSkills bool
 }
 
 func newListingBudget() *listingBudget { return newListingBudgetWithin(maxListing) }
 
-// newListingBudgetWithin is a budget whose listings, with the blank line
-// before each, never pass bound bytes: the cut line and the separator before
-// the block it ends are reserved, since a cut keeps at most what is left (its
-// last newline standing in for the cut line's own). A bound below
-// [maxListing] is the room the answer had, which its cut line names; one too
-// small to say a cut lists nothing.
+// newListingBudgetWithin is a budget of bound bytes. A bound below [maxListing] is the
+// room the answer had, which its cut line names.
 func newListingBudgetWithin(bound int) *listingBudget {
 	cutLine := listingCut
 	if bound < maxListing {
 		cutLine = fmt.Sprintf("(The rest of this listing passes the %d bytes this answer had room for and is not shown.)",
 			bound)
 	}
-	b := &listingBudget{bound: bound, left: bound - len(cutLine) - len("\n\n"), cutLine: cutLine}
+	return newListingBudgetOf(bound, byteCount, cutLine)
+}
+
+// newListingBudgetOf is a budget whose listings, with the blank line before each,
+// never pass bound as count counts them: the cut line and the separator before the
+// block it ends are reserved, since a cut keeps at most what is left (its last newline
+// standing in for the cut line's own). One too small to say a cut cuts nothing: it
+// lists what fits it whole, or nothing.
+func newListingBudgetOf(bound int, count func(string) int, cutLine string) *listingBudget {
+	b := &listingBudget{bound: bound, count: count, cutLine: cutLine}
+	b.left = bound - b.cost(cutLine)
 	b.cut = b.left < 0
 	return b
+}
+
+// cost is what block takes of b: itself and the blank line before it, nothing for "".
+func (b *listingBudget) cost(block string) int {
+	if block == "" {
+		return 0
+	}
+	return b.count(block) + b.count("\n\n")
 }
 
 // take is block within what is left of b, block apart from the one before by
@@ -682,16 +714,19 @@ func (b *listingBudget) take(block string) string {
 	if block == "" || b.cut {
 		return ""
 	}
-	if len(block)+2 <= b.left {
-		b.left -= len(block) + 2
+	if n := b.cost(block); n <= b.left {
+		b.left -= n
 		return block
 	}
 	b.cut = true
-	kept := block[:min(max(b.left, 0), len(block))]
-	if i := strings.LastIndexByte(kept, '\n'); i >= 0 {
-		return kept[:i] + "\n" + b.cutLine
+	kept, left := 0, b.left
+	for line := range strings.Lines(block) {
+		if left -= b.count(line); left < 0 || !strings.HasSuffix(line, "\n") {
+			break
+		}
+		kept += len(line)
 	}
-	return b.cutLine
+	return block[:kept] + b.cutLine
 }
 
 // takeHalf is [listingBudget.take] of block within half the bound, the rest of what
@@ -701,7 +736,7 @@ func (b *listingBudget) takeHalf(block string) string {
 	half.left -= b.bound / 2
 	half.cut = b.cut || half.left < 0
 	kept := half.take(block)
-	b.left -= listingCost(kept)
+	b.left -= b.cost(kept)
 	return kept
 }
 
@@ -726,33 +761,31 @@ func appendNonEmpty(blocks []string, more ...string) []string {
 
 // listings is each handed checkout's skills' listing ([skillsListing]) and
 // what the firing left out ([skippedListing]) within b, in the order they
-// are shown (each checkout's, then the left out), the left-out lines taken
-// first: a checkout is claimed for good, so a file or skill it was not
-// handed is the model's to find only by the line naming it, but for a budget
-// that keeps the skills their room ([listingBudget.keepsSkills]). Where all of it
-// fits the bound, none is cut for the cut line's own room.
+// are shown (each checkout's, then the left out). THE SKILLS ARE LISTED WHOLE
+// where they fit the bound alone, the left-out lines cut beside them: a skill is
+// copied, and never listed again, on the word that this answer names it, as an
+// instruction file's line is, which comes first of the left out and has its room
+// ([firingBound.lists]). A list too long for any answer is cut, the left-out lines
+// held to half. Where all of it fits, none is cut for the cut line's own room.
 func (b *listingBudget) listings(handed []handedCheckout, skipped []string) (skills []string, left string) {
 	left = skippedListing(skipped)
 	skills = make([]string, len(handed))
 	own := 0
 	for i, h := range handed {
 		skills[i] = skillsListing(h)
-		own += listingCost(skills[i])
+		own += b.cost(skills[i])
 	}
-	if own+listingCost(left) <= b.bound {
+	if own+b.cost(left) <= b.bound {
 		return skills, left
 	}
-	last := b.keepsSkills && own <= b.left
-	switch {
-	case !b.keepsSkills:
-		left = b.take(left)
-	case !last:
+	long := own > b.left
+	if long {
 		left = b.takeHalf(left)
 	}
 	for i, listing := range skills {
 		skills[i] = b.take(listing)
 	}
-	if last {
+	if !long {
 		left = b.take(left)
 	}
 	return skills, left
@@ -867,15 +900,15 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		return spec.room.take(h, said)
 	}
 	lists := func(name string, planned []plannedSkill, leftOut []string) (hold func(), fits bool) {
-		if spec.room == nil {
-			return func() {}, true
-		}
 		h := handedCheckout{name: name, root: filepath.Join(work, name)}
 		if _, again := was[name]; !again && spec.gate != nil {
 			leftOut = slices.Concat(leftOut, spec.gate.Checkouts[h.root].Said)
 		}
 		for _, p := range planned {
 			h.skills = append(h.skills, p.listed(spec))
+		}
+		if spec.room == nil {
+			return firing.lists(h)
 		}
 		return spec.room.lists(h, slices.Concat(said.lines, leftOut))
 	}
@@ -1032,13 +1065,9 @@ func fitClaim(work, name string, limit int, spec checkoutSpec, firing *firingBou
 	read, _ := instructionPartsWithin(root, limit, spec.Instructions, firing, trial)
 	try := *firing
 	kept := fitFiring(read, &try, trial)
-	count := firing.nameCount
-	if count == nil {
-		count = byteCount
-	}
 	cost := 0
 	for _, line := range trial.lines {
-		cost += count(line + "\n- ")
+		cost += firing.nameUnits(line + "\n- ")
 	}
 	if firing.nameCost != nil && len(kept) > 0 {
 		cost += firing.nameCost(name, root, kept)

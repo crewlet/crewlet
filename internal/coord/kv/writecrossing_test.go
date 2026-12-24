@@ -46,7 +46,8 @@ const slowLinkRate = 96 << 10
 // five seconds.
 func TestAListingAcrossALeafsLinkIsWaitedForAsLongAsItsBytesTakeToCross(t *testing.T) {
 	t.Parallel()
-	link := linktest.Slow(t, fmt.Sprintf("127.0.0.1:%d", leafMember(t)), slowLinkRate)
+	link := linktest.Slow(t, "", slowLinkRate)
+	link.To(fmt.Sprintf("127.0.0.1:%d", leafMemberAt(t, link.Addr())))
 	fleet := openFleetVia(t, leafClientAt(t, link.Addr(), "leaf"), AcrossLink,
 		fmt.Sprintf("x%d", bucketSeq.Add(1)))
 	listing := listingNearTheBound(t)

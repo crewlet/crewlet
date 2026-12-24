@@ -54,9 +54,8 @@ var _ tools.SeatCallable = (*codeImportRepo)(nil)
 func (t *codeImportRepo) Name() string { return CodeImportRepoTool }
 
 func (t *codeImportRepo) Description() string {
-	return "Create a project repository filled from one at another host (an https URL), or kept in step " +
-		"with it (`mirror`). A person's alone; `credential` names the variable holding the source's token. " +
-		"The repository is `importing` until its home has fetched it."
+	return "Create a repository filled from one at another host (an https URL), or with `mirror` kept in step " +
+		"with it. A person's alone. It is `importing` until it has been fetched."
 }
 
 func (t *codeImportRepo) Parameters() map[string]any {

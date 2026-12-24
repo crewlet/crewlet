@@ -42,9 +42,7 @@ var _ tools.SeatCallable = (*codeRevertChange)(nil)
 func (t *codeRevertChange) Name() string { return CodeRevertChangeTool }
 
 func (t *codeRevertChange) Description() string {
-	return "Revert a merged change by a change of its own: what its merge brought into its target undone on a " +
-		"new branch from the target's tip, opened as \"Revert <repo>!<n>\" into the same target — never a move " +
-		"of the target. `merge` also merges that change once it is open, as its gate allows."
+	return "Revert a merged change: opens a new change that undoes it, into the same target."
 }
 
 func (t *codeRevertChange) Parameters() map[string]any {
@@ -53,8 +51,8 @@ func (t *codeRevertChange) Parameters() map[string]any {
 		"properties": map[string]any{
 			"repo":   changeRepoParam(),
 			"change": changeParam(),
-			"merge": map[string]any{"type": "boolean", "description": "Merge the revert's change once it is " +
-				"open. Default false."},
+			"merge": map[string]any{"type": "boolean", "description": "Also merge the new change, as its gate " +
+				"allows."},
 		},
 		"required": []string{"change"},
 	})

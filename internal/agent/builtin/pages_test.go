@@ -1147,10 +1147,10 @@ func TestARenameIsToTheTitleTheCheckReads(t *testing.T) {
 	}
 }
 
-// THE PAGE COMMENT TOOL SENDS A PERSON'S QUESTION ELSEWHERE: its words say
-// `asks` reaches the agents named and that a person is asked elsewhere, with
-// the work item tool for a reader offered it, so an agent following them is
-// never refused for asking a person here.
+// THE PAGE COMMENT TOOL SENDS A PERSON'S QUESTION ELSEWHERE: it says a person
+// is not asked here, and with the work item tool for a reader offered it, and
+// `asks` that it wakes agents, so an agent following them is never refused for
+// asking a person here.
 func TestThePageCommentToolSendsAPersonsQuestionElsewhere(t *testing.T) {
 	t.Parallel()
 	kb := newFakeKB()
@@ -1158,13 +1158,13 @@ func TestThePageCommentToolSendsAPersonsQuestionElsewhere(t *testing.T) {
 	if !ok {
 		t.Fatal("comment_on_page is not registered")
 	}
-	body := entry.Tool.Parameters()["properties"].(map[string]any)["body"].(map[string]any)["description"].(string)
+	asks := entry.Tool.Parameters()["properties"].(map[string]any)["asks"].(map[string]any)["description"].(string)
 	described := tools.DescriptionAmong(entry.Tool, []string{builtin.CommentOnWorkTool})
-	for name, said := range map[string]string{"the tool": described, "body": body} {
-		if !strings.Contains(said, "never asked here") && !strings.Contains(said, "not asked here") ||
-			strings.Contains(said, "anyone you @-mention") || strings.Contains(said, "colleague by handle") {
-			t.Errorf("%s says %q, want a person asked elsewhere and no invitation to ask anyone here", name, said)
-		}
+	if !strings.Contains(described, "A person is not asked here") {
+		t.Errorf("the tool says %q, want a person asked elsewhere", described)
+	}
+	if !strings.Contains(asks, "wakes the agents you @-mention") {
+		t.Errorf("`asks` says %q, want it to wake agents alone", asks)
 	}
 	if !strings.Contains(described, builtin.CommentOnWorkTool) {
 		t.Errorf("a reader offered %s is not told to ask a person with it: %q", builtin.CommentOnWorkTool, described)

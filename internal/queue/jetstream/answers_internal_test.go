@@ -126,7 +126,11 @@ func TestAStopEndsOnceItsBrokerTookWhatTheNodeAnswered(t *testing.T) {
 				t.Fatalf("Attachment: %v", err)
 			}
 			broker := newBehindOnAnswers()
-			first.answersAwaited = func() { close(broker.goOn) }
+			first.stopWaits = func(what stopWait) {
+				if what == waitForAnswers {
+					close(broker.goOn)
+				}
+			}
 			first.embedded.ns.SetLogger(broker, false, false)
 			closed := first.nc.StatusChanged(nats.CLOSED)
 			go func() {

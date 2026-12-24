@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -433,6 +434,11 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 	out := ran{bridge: serveBridge(t, c.name, slices.Contains(told, withNote))}
 	req = out.bridge.wire(req)
 	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
+	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
+	// says they could not be read, which is a store that did not answer.
+	if h := repoconfig.Harness(c.name); h.Valid() {
+		req.RepoConfig = &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: h}}
+	}
 	ctx, stop := context.WithTimeout(t.Context(), runWait)
 	defer stop()
 	handle, err := c.runner.Start(ctx, box, req)

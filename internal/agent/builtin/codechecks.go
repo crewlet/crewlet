@@ -217,10 +217,8 @@ var _ tools.SeatCallable = (*codeGetCheckFailures)(nil)
 func (t *codeGetCheckFailures) Name() string { return CodeGetCheckFailuresTool }
 
 func (t *codeGetCheckFailures) Description() string {
-	return "What a check of a commit said: its state, summary, the tail of its output and the failures its " +
-		"reports named — or, with `cursor`, a page of the log a failed run kept. Name the commit by `change` " +
-		"(its head) or `sha`, and the check by `name`; its latest attempt unless `attempt` says. The " +
-		"check's text arrives fenced."
+	return "What a check said of a commit, named by `change` (its head) or `sha`: its state, summary, last output " +
+		"and failures, or with `cursor` a page of a failed run's log."
 }
 
 func (t *codeGetCheckFailures) Parameters() map[string]any {
@@ -231,11 +229,11 @@ func (t *codeGetCheckFailures) Parameters() map[string]any {
 			"change": changeParam(),
 			"sha":    map[string]any{"type": "string", "description": "Or a commit's whole id."},
 			"checked_for": map[string]any{"type": "string",
-				"description": "With sha: the branch it was checked for, where it was checked for more than one."},
+				"description": "With `sha`: the branch it was checked for, where there are several."},
 			"name":    map[string]any{"type": "string", "description": "The check's name."},
-			"attempt": map[string]any{"type": "integer", "description": "An attempt; its latest by default."},
+			"attempt": map[string]any{"type": "integer", "description": "The latest by default."},
 			"cursor": map[string]any{"type": "string",
-				"description": "From an answer's `next` (more failures) or `log.cursor` (a page of its log)."},
+				"description": "An answer's `next` (more failures) or `log.cursor` (its log)."},
 		},
 		"required": []string{"name"},
 	}
@@ -593,10 +591,8 @@ var _ tools.SeatCallable = (*codeRerunChecks)(nil)
 func (t *codeRerunChecks) Name() string { return CodeRerunChecksTool }
 
 func (t *codeRerunChecks) Description() string {
-	return "Run checks of a commit again: each named check's next attempt after the one you read " +
-		"(`checks`: name and attempt), or with `all_failed` every check whose latest attempt did not pass. " +
-		"A seat runs again only an attempt its infrastructure or a stop ended (errored, cancelled) — a failure " +
-		"stands until the code changes, or a person runs it again."
+	return "Run checks of a commit again. A seat may rerun only an attempt that errored or was cancelled: a " +
+		"failure stands until the code changes, or a person reruns it."
 }
 
 func (t *codeRerunChecks) Parameters() map[string]any {
@@ -607,14 +603,14 @@ func (t *codeRerunChecks) Parameters() map[string]any {
 			"change": changeParam(),
 			"sha":    map[string]any{"type": "string", "description": "Or a commit's whole id."},
 			"checked_for": map[string]any{"type": "string",
-				"description": "With sha: the branch it was checked for, where it was checked for more than one."},
+				"description": "With `sha`: the branch it was checked for, where there are several."},
 			"checks": map[string]any{"type": "array", "maxItems": maxRerunsPerCall,
-				"description": "Each check to run again, with the attempt you read as its latest.",
+				"description": "Each with the attempt you read as its latest.",
 				"items": map[string]any{"type": "object", "required": []string{"name", "attempt"},
 					"properties": map[string]any{"name": map[string]any{"type": "string"},
 						"attempt": map[string]any{"type": "integer"}}}},
 			"all_failed": map[string]any{"type": "boolean",
-				"description": "Instead of checks: every check whose latest attempt ended without passing."},
+				"description": "Instead of `checks`: every one whose latest attempt did not pass."},
 		},
 	})
 }

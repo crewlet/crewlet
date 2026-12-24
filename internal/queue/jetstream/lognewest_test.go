@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -154,4 +155,118 @@ func (m walkedMsg) Subject() string { return m.subject }
 
 func (m walkedMsg) Metadata() (*jetstream.MsgMetadata, error) {
 	return &jetstream.MsgMetadata{Sequence: jetstream.SequencePair{Stream: m.seq}, NumPending: m.pending}, nil
+}
+
+// WHAT A LOG HOLDS AT OR PAST A SEQUENCE IS FOUND ACROSS THE RECORDS IT LOST, by its leader
+// and through a consumer alike, and "nothing" is no error.
+//
+// Mutation: answer the sequence asked about, and the removed ones read as held.
+func TestTheFirstRecordFromASequenceIsFoundPastTheLostOnes(t *testing.T) {
+	t.Parallel()
+	q := copyReadQueue(t)
+	for seq := uint64(2); seq <= 5; seq++ {
+		copyPublish(t, q, "copyread.a", seq)
+	}
+	stream, err := q.js.Stream(t.Context(), copiedStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seq := range []uint64{2, 3, 5} {
+		if err := stream.DeleteMsg(t.Context(), seq); err != nil {
+			t.Fatalf("delete %d: %v", seq, err)
+		}
+	}
+	byLeader, err := q.DomainLog(t.Context(), copiedStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byConsumer, err := q.DomainLog(t.Context(), copiedStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byConsumer.copies = q.copiesOf(copiedStream, byConsumer.leader)
+	for how, log := range map[string]*DomainLog{"by its leader": byLeader, "through a consumer": byConsumer} {
+		for from, want := range map[uint64]uint64{1: 1, 2: 4, 3: 4, 4: 4, 5: 0, 9: 0} {
+			got, held, err := log.FirstFrom(t.Context(), from)
+			if err != nil || got != want || held != (want > 0) {
+				t.Errorf("%s: the first record from %d = %d (held %v, %v), want %d", how, from, got, held, err, want)
+			}
+		}
+	}
+}
+
+// WHAT A LOG LOST FROM INSIDE IT IS NAMED IN ONE READ: its first and last within the range
+// asked, and how many. A log that lost nothing is asked nothing, and one that lost more
+// than an answer may carry answers the end of the range.
+//
+// Mutations: ask whatever was lost; ask for a list of any length; or count a record outside
+// the range.
+func TestWhatALogLostIsNamedWithinARange(t *testing.T) {
+	t.Parallel()
+	q := copyReadQueue(t)
+	for seq := uint64(2); seq <= 9; seq++ {
+		copyPublish(t, q, "copyread.a", seq)
+	}
+	stream, err := q.js.Stream(t.Context(), copiedStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := q.DomainLog(t.Context(), copiedStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unasked, cancel := context.WithCancel(t.Context())
+	cancel()
+	whole := LogStats{FirstSeq: 1, LastSeq: 9, Messages: 9}
+	if got, err := log.LostIn(unasked, whole, 1, 9); err != nil || got != (LostRun{}) {
+		t.Errorf("a whole log lost %+v (%v), want none and nothing asked", got, err)
+	}
+	many := LogStats{FirstSeq: 1, LastSeq: 1 << 40, Messages: 1}
+	if got, err := log.LostIn(unasked, many, 1, 9); err != nil || got != (LostRun{Last: 9}) {
+		t.Errorf("a log that lost more than an answer carries lost %+v (%v), want any up to 9", got, err)
+	}
+
+	for _, seq := range []uint64{2, 3, 6, 9} {
+		if err := stream.DeleteMsg(t.Context(), seq); err != nil {
+			t.Fatalf("delete %d: %v", seq, err)
+		}
+	}
+	stats := LogStats{FirstSeq: 1, LastSeq: 9, Messages: 5}
+	for _, tc := range []struct {
+		from, to uint64
+		want     LostRun
+	}{
+		{1, 9, LostRun{First: 2, Last: 9, Count: 4}},
+		{1, 8, LostRun{First: 2, Last: 6, Count: 3}},
+		{3, 5, LostRun{First: 3, Last: 3, Count: 1}},
+		{4, 5, LostRun{}},
+		{7, 20, LostRun{First: 9, Last: 9, Count: 1}},
+		{10, 20, LostRun{}},
+	} {
+		if got, err := log.LostIn(t.Context(), stats, tc.from, tc.to); err != nil || got != tc.want {
+			t.Errorf("from %d to %d the log lost %+v (%v), want %+v", tc.from, tc.to, got, err, tc.want)
+		}
+	}
+}
+
+// RECORDS WHOSE FILE WENT FROM UNDER THE LAST SEQUENCE are in the server's count and not in
+// its list, and one it lists twice or below the first it holds is one or none.
+//
+// Mutation: read the list alone.
+func TestATailCountedAndNotListedIsLost(t *testing.T) {
+	t.Parallel()
+	state := server.StreamState{FirstSeq: 3, LastSeq: 12, Msgs: 6, Deleted: []uint64{5, 2, 5}}
+	for _, tc := range []struct {
+		from, to uint64
+		want     LostRun
+	}{
+		{1, 12, LostRun{First: 5, Last: 12, Count: 4}},
+		{1, 11, LostRun{First: 5, Last: 11, Count: 3}},
+		{6, 9, LostRun{}},
+		{1, 9, LostRun{First: 5, Last: 5, Count: 1}},
+	} {
+		if got := lostAmong(state, tc.from, tc.to); got != tc.want {
+			t.Errorf("from %d to %d: %+v, want %+v", tc.from, tc.to, got, tc.want)
+		}
+	}
 }

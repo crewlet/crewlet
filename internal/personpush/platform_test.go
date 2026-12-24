@@ -108,7 +108,7 @@ func TestAPlatformNoticeIsKnownByWhatDoesNotChange(t *testing.T) {
 // opens an Inbox that says the item is gone.
 func TestEveryConditionAPressOpensIsOneTheInboxDraws(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(clientsource.Tree(t), "lib", "attention.ts"))
+	raw, err := os.ReadFile(filepath.Join(clientsource.Tree(t).Dir(), "lib", "attention.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

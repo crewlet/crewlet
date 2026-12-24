@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -46,9 +47,12 @@ type mailbox interface {
 	// out; held is the same, left in.
 	late() []mail
 	held() []mail
+	// again is, of what late would take out, the deliveries of the message at
+	// stream sequence seq.
+	again(seq uint64) []mail
 	// lend starts the attachment's reading: a late answer past what one take
 	// hands over goes to handBack. release ends it: everything does. end, for
-	// a stop, unsubscribes first and hands back what it held.
+	// a stop, tells the broker first that nobody reads on ([Queue.endPull]).
 	lend(handBack func(mail))
 	release(handBack func(mail))
 	end(handBack func(mail))
@@ -137,6 +141,7 @@ func (b standingMailbox) asked() uint64                  { return b.p.asked() }
 func (b standingMailbox) emptiedAfter(asked uint64) bool { return b.p.emptiedAfter(asked) }
 func (b standingMailbox) late() []mail                   { return b.mails(b.p.drained()) }
 func (b standingMailbox) held() []mail                   { return b.mails(b.p.held()) }
+func (b standingMailbox) again(seq uint64) []mail        { return b.mails(b.p.drainedOf(seq)) }
 
 func (b standingMailbox) lend(handBack func(mail)) {
 	b.p.mu.Lock()
@@ -147,8 +152,8 @@ func (b standingMailbox) lend(handBack func(mail)) {
 func (b standingMailbox) release(handBack func(mail)) { b.q.returnPull(b.p, b.asOwner(handBack)) }
 
 func (b standingMailbox) end(handBack func(mail)) {
-	held := b.p.closed()
-	for _, m := range b.mails(held) {
+	b.q.endPull(b.p)
+	for _, m := range b.mails(b.p.givenUp(b.asOwner(handBack))) {
 		handBack(m)
 	}
 }
@@ -197,14 +202,12 @@ func (q *Queue) mailboxFor(stream, consumer string) (mailbox, error) {
 // hands what it held and what still arrives to owner; a pull whose consumer was
 // deleted since it was made ends instead.
 func (q *Queue) returnPull(p *puller, owner func(*nats.Msg)) {
-	p.mu.Lock()
-	held := p.buffered
-	p.buffered, p.failure, p.owner, p.lent = nil, nil, owner, false
-	expires := p.lastSent.Add(q.ackWait())
-	p.mu.Unlock()
-	for _, msg := range held {
+	for _, msg := range p.givenUp(owner) {
 		owner(msg)
 	}
+	p.mu.Lock()
+	expires := p.lastSent.Add(q.ackWait())
+	p.mu.Unlock()
 	q.idlePulls.mu.Lock()
 	defer q.idlePulls.mu.Unlock()
 	if p.gen != q.idlePulls.deleted[p.key] {
@@ -311,12 +314,33 @@ func (a *attachment) lateMail() []delivery {
 	for _, box := range a.mailboxes() {
 		for _, m := range box.late() {
 			if d, ok := a.toDelivery(m); ok {
-				late = append(late, d)
+				late = inHand(late, d)
 			}
 		}
 	}
 	slices.SortStableFunc(late, func(x, y delivery) int { return cmp.Compare(x.seq, y.seq) })
 	return late
+}
+
+// newest is items as a handler's answer settles them: a message its broker
+// delivered again meanwhile, its ack window lapsed, by the delivery that waits
+// in a's mailboxes, taken out. The broker counts an answer to either for the
+// message (TestTheBrokerTakesAnAnswerToADeliveryItHasRepeated); the newer one's
+// spends the count the broker has, is what is set aside, and reaches no second
+// handler.
+func (a *attachment) newest(items []delivery) []delivery {
+	out := slices.Clone(items)
+	for i := range out {
+		if out[i].seq == 0 {
+			continue
+		}
+		for _, box := range a.mailboxes() {
+			for _, m := range box.again(out[i].seq) {
+				out[i].msg = m
+			}
+		}
+	}
+	return out
 }
 
 // setBackLate hands back what late answers left in a's mailboxes, for a loop
@@ -359,15 +383,34 @@ func (a *attachment) releaseMail() {
 	}
 }
 
-// endPulls ends every idle pull at q's stop, timers and all.
-func (q *Queue) endPulls() {
+// endPull ends p at q's stop with nothing it was handed lost. The broker is told
+// first, so nothing p's owner then hands back comes to p again; what was on its way
+// still reaches the owner, and [Queue.endPulls] waits for it.
+func (q *Queue) endPull(p *puller) {
+	q.ending.Begin()
+	ended := sync.OnceFunc(q.ending.End)
+	p.sub.SetClosedHandler(func(string) { ended() })
+	if err := p.sub.Drain(); err != nil {
+		ended()
+	}
+}
+
+// endPulls ends every idle pull at q's stop, timers and all, and waits until every
+// pull the stop ended has handed back what was on its way to it: for a request's
+// term at most, and not at all with the connection down, which carries nothing.
+func (q *Queue) endPulls(ctx context.Context) {
 	q.idlePulls.mu.Lock()
-	defer q.idlePulls.mu.Unlock()
 	for _, idle := range q.idlePulls.byKey {
 		for _, p := range idle {
 			p.idle.Stop()
-			p.closed()
+			q.endPull(p)
 		}
 	}
 	q.idlePulls.byKey = nil
+	q.idlePulls.mu.Unlock()
+	if q.ending.Count() == 0 || !q.nc.IsConnected() {
+		return
+	}
+	q.waitsFor(waitForPulls)
+	_, _ = q.ending.Wait(ctx, jsapi.RequestTerm)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -397,15 +398,17 @@ type Queue struct {
 	// right now ([attachment.retire]): what [Queue.Stop] waits for before
 	// it closes the connection under them.
 	keeping queue.Inflight
-	// keepsAwaited, when set, is called as a stop begins to wait for a keep
-	// in flight ([Queue.awaitKeeps]): this package's tests' witness.
-	keepsAwaited func()
 
-	// answered is the consumers this client answered, and answersAwaited,
-	// when set, is called once a stop has asked each whether it took the
-	// answers ([Queue.awaitAnswers]): this package's tests' witness.
-	answered       answeredConsumers
-	answersAwaited func()
+	// ending counts the pulls a stop has ended and what was on its way to them
+	// may not have been handed back yet ([Queue.endPull]).
+	ending queue.Inflight
+
+	// answered is the consumers this client answered ([Queue.awaitAnswers]).
+	answered answeredConsumers
+
+	// stopWaits, when set, is called as a stop begins to wait for something,
+	// with what: this package's tests' witness.
+	stopWaits func(stopWait)
 
 	// marks is the failure marks' stream as this client reads and purges
 	// it (failuremarks.go).
@@ -650,13 +653,18 @@ func (q *Queue) createStream(ctx context.Context, config jetstream.StreamConfig)
 }
 
 // provisioning is every duration this queue's provisioning calls wait on:
-// the production timing for its topology — see [jsprovision] — unless this
+// the production timing for its topology — see [jsprovision] — across the link
+// its connection crosses, where it crosses one ([jsapi.Across]), unless this
 // package's own tests set [Queue.timing].
 func (q *Queue) provisioning() jsprovision.Timing {
 	if q.timing != (jsprovision.Timing{}) {
 		return q.timing
 	}
-	return q.Clustered().Timing()
+	timing := q.Clustered().Timing()
+	if q.link.pace > 0 {
+		timing = jsapi.Across(timing)
+	}
+	return timing
 }
 
 // Clustered is whether this queue's broker has peers, which is the fact every
@@ -2102,7 +2110,8 @@ func (q *Queue) WaitForHandlers(ctx context.Context, timeout time.Duration) (int
 	return q.inFlight.Wait(ctx, timeout)
 }
 
-// stopGrace bounds how long Stop waits for one consume loop to exit.
+// stopGrace bounds how long Stop waits for the consume loops to exit once no
+// fetch holds them.
 //
 // Short on purpose: it covers a loop NOTICING its cancellation, not a
 // handler finishing (WaitForHandlers is that, and a graceful drain calls it
@@ -2110,21 +2119,38 @@ func (q *Queue) WaitForHandlers(ctx context.Context, timeout time.Duration) (int
 // longest turn. AN IDLE LOOP DOES NOT SPEND IT: Stop ends every
 // outstanding fetch ([attachment.stop]). What it bounds is a loop inside a
 // handler that ignores its context. NOR DOES A LOOP KEEPING A DEAD LETTER:
-// Stop waits for every keep once the loops have had their grace
-// ([Queue.awaitKeeps]).
+// Stop waits for every keep, and then for the loops again ([Queue.endLoops]).
 const stopGrace = 250 * time.Millisecond
+
+// stopWait is what a stop of the queue waits for ([Queue.stopWaits]).
+type stopWait string
+
+const (
+	waitForFetches stopWait = "the loops' last fetches to run out"
+	waitForLoops   stopWait = "the loops to return"
+	waitForKeeps   stopWait = "the dead letters being kept"
+	waitForPulls   stopWait = "what was on its way to the pulls it ended"
+	waitForAnswers stopWait = "the broker to have taken the last answers"
+)
+
+// waitsFor tells this package's tests what the stop is about to wait for.
+func (q *Queue) waitsFor(what stopWait) {
+	if q.stopWaits != nil {
+		q.stopWaits(what)
+	}
+}
 
 // Stop closes every attachment and the connection, and shuts down the
 // embedded server when this process is running one.
 //
-// THE CONNECTION CLOSES ONLY ONCE NO DEAD LETTER IS BEING KEPT
-// ([Queue.awaitKeeps]): a stop ends every consume loop, and a loop that meets
-// the end holding a delivery hands it back — the one that spends its budget is
-// kept as a dead letter, a write that crosses a link at its bytes' pace — so a
-// stop that closed the connection a [stopGrace] after ending the loops cut the
-// keep under it. Bounded by ctx, the stop's own allowance, and by each keep's
-// own write budget; a keep the close cuts all the same leaves its message
-// unterminated, for the next delivery to keep ([attachment.returnMsg]).
+// THE CONNECTION CLOSES ONLY ONCE NOTHING THIS CLIENT WAS HANDED IS LOST WITH IT,
+// or the message waits out its ack window: every loop has handed back what it
+// held, one that spends its budget kept as a dead letter first, a write that
+// crosses a link at its bytes' pace ([Queue.endLoops]); so has what was on its way
+// to a pull ([Queue.endPulls]); and the broker took it all ([Queue.awaitAnswers]).
+// Each wait is bounded by ctx, the stop's own allowance, and by its own; a keep the
+// close cuts all the same leaves its message unterminated, for the next delivery to
+// keep ([attachment.returnMsg]).
 func (q *Queue) Stop(ctx context.Context) error {
 	q.mu.Lock()
 	if q.closed {
@@ -2137,6 +2163,10 @@ func (q *Queue) Stop(ctx context.Context) error {
 	// Reported by Loops until each loop returns, as on a Detach: the wait
 	// below is bounded, and a loop inside a handler outlasts it.
 	q.retireLocked(atts)
+	// EVERY LOOP THAT HAS NOT RETURNED, one a Detach let go of too: a drain
+	// detaches its seats moments before, and what such a loop holds goes back as
+	// it ends.
+	loops := slices.Collect(maps.Keys(q.retired))
 	// Pause holds are process-local state about attachments that no longer
 	// exist. Carrying them past a stop would leave a restarted queue
 	// silently deaf on subjects nothing is holding any more.
@@ -2150,26 +2180,18 @@ func (q *Queue) Stop(ctx context.Context) error {
 		leasePath.stop()
 	}
 
-	// Stop attachments concurrently so one unresponsive consumer bounds
-	// this step instead of stranding every attachment behind it.
-	var wg sync.WaitGroup
-	for _, a := range atts {
-		wg.Go(func() {
-			a.stop()
-			a.wait(stopGrace)
-		})
-	}
-	wg.Wait()
+	q.endLoops(ctx, loops)
+	q.endPulls(ctx)
+	// Again, for one that a delivery on its way to an ended pull spent.
 	q.awaitKeeps(ctx)
 	// Before the connection the probe asks over closes under it.
 	if path != nil {
 		path.stop()
 	}
 
-	q.endPulls()
 	if q.nc != nil {
 		// LAST before the close: what a loop hands back as it ends is an
-		// answer too.
+		// answer too, and so is what goes back from an ended pull.
 		q.awaitAnswers(ctx)
 		q.nc.Close()
 	}
@@ -2180,11 +2202,13 @@ func (q *Queue) Stop(ctx context.Context) error {
 
 // awaitKeeps waits until no return of this client is keeping a dead letter
 // ([Queue.keeping]), or ctx ends — a keep begun while it waits, by a loop
-// still settling what it handed back, waited for too.
-func (q *Queue) awaitKeeps(ctx context.Context) {
-	if q.keepsAwaited != nil && q.keeping.Count() > 0 {
-		q.keepsAwaited()
+// still settling what it handed back, waited for too. It reports whether one was
+// being kept, and ended.
+func (q *Queue) awaitKeeps(ctx context.Context) bool {
+	if q.keeping.Count() == 0 {
+		return false
 	}
+	q.waitsFor(waitForKeeps)
 	for q.keeping.Count() > 0 {
 		if _, err := q.keeping.Wait(ctx, 0); err != nil {
 			q.log.WarnContext(ctx, "dead_letter_keep_cut", "keeping", q.keeping.Count(),
@@ -2192,9 +2216,10 @@ func (q *Queue) awaitKeeps(ctx context.Context) {
 				"detail", "the stop's allowance ended while a dead letter was being kept, so "+
 					"the connection closes under it: its message is left unterminated, and "+
 					"the broker's next delivery of it keeps the copy")
-			return
+			return false
 		}
 	}
+	return true
 }
 
 func (q *Queue) shutdownServer() {

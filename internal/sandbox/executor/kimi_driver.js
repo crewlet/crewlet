@@ -434,6 +434,7 @@ async function run() {
   if (asked) return 143
 
   await subscribe()
+  if (asked) return 143
   skipRecords()
   if (settings.turnCap > 0) setInterval(readRecords, recordPollMs).unref()
   const briefID = briefPrefix + randomUUID()
@@ -907,15 +908,21 @@ async function subscribe() {
           life.abort()
         }
       }
-      ws.onclose = () => {
+      // OVER ONCE, at whichever comes first: Node 22 says only `error` of a
+      // connection never made, where 24 and 26 say `close` after it (measured).
+      const over = () => {
         if (socket !== ws) return
         socket = null
         resolve(false)
         if (!life.signal.aborted && !ending && tries++ < 5) setTimeout(() => quietly(open()), backoffFirstMs * tries)
       }
-      ws.onerror = () => {}
+      ws.onclose = over
+      ws.onerror = over
     })
-  if (!(await open())) process.stderr.write("crewlet: the session's events could not be subscribed, so the live view stays empty\n")
+  // THE RUN'S WORK WAITS FOR THE LIVE VIEW NO LONGER THAN FOR ANY REQUEST, and
+  // an asked end not at all.
+  const opened = await Promise.race([open(), sleep(callBoundMs, life.signal).then(() => false)])
+  if (!opened && !asked) process.stderr.write("crewlet: the session's events could not be subscribed, so the live view stays empty\n")
 }
 
 // agentRecords is every agent's record of the session, the main agent's first.

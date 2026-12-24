@@ -878,6 +878,97 @@ func TestABlackholedAccountCarriesNothingUntilMended(t *testing.T) {
 	}
 }
 
+// A MEMBER THAT TELLS ITS LEAF A WAY AROUND THE LINK FAILS THE CASE, without a
+// redial and once however many connections cross: the leaf would dial that way
+// first the next time, and a case that held the link would hold nothing. One that
+// advertises the link, or no URL at all, leaves the link the only way.
+//
+// Mutant: the link reads no INFO, and the member advertising its own listener
+// fails nothing.
+func TestAMemberThatTellsItsLeafAWayAroundTheLinkFailsTheCase(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		tells func(link string) server.LeafNodeOpts
+		fails int
+	}{
+		{"its own listener", func(string) server.LeafNodeOpts { return server.LeafNodeOpts{} }, 1},
+		{"the link", func(link string) server.LeafNodeOpts { return server.LeafNodeOpts{Advertise: link} }, 0},
+		{"no URL", func(string) server.LeafNodeOpts { return server.LeafNodeOpts{NoAdvertise: true} }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			link := Slow(t, "", 1<<30)
+			var mu sync.Mutex
+			var said []string
+			// BEFORE THE LINK HAS A TARGET, so before it reads any INFO.
+			link.fail = func(format string, args ...any) {
+				mu.Lock()
+				defer mu.Unlock()
+				said = append(said, fmt.Sprintf(format, args...))
+			}
+			opts := tc.tells(link.Addr())
+			opts.Host, opts.Port = "127.0.0.1", -1
+			member := startServer(t, &server.Options{ServerName: "member", Host: "127.0.0.1", Port: -1,
+				NoLog: true, NoSigs: true, LeafNode: opts})
+			varz, err := member.Varz(nil)
+			if err != nil {
+				t.Fatalf("read the member's leaf port: %v", err)
+			}
+			listener := fmt.Sprintf("127.0.0.1:%d", varz.LeafNode.Port)
+			link.To(listener)
+			var remotes []*server.RemoteLeafOpts
+			for _, name := range accounts {
+				remotes = append(remotes, &server.RemoteLeafOpts{LocalAccount: name,
+					URLs: []*url.URL{{Scheme: "nats-leaf", Host: link.Addr()}}})
+			}
+			leaf := startServer(t, &server.Options{ServerName: "leaf", Host: "127.0.0.1", Port: -1,
+				NoLog: true, NoSigs: true, Accounts: []*server.Account{server.NewAccount(leases)},
+				LeafNode: server.LeafNodeOpts{Remotes: remotes}})
+			// LINKED IS PAST THE MEMBER'S INFO, which the link read before it
+			// carried it on.
+			eventually(t, "the leaf linked in both accounts", func() bool {
+				return leaf.NumLeafNodes() == len(accounts)
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if len(said) != tc.fails {
+				t.Fatalf("a member telling its leaf %s failed the case %d times, want %d: %q",
+					tc.name, len(said), tc.fails, said)
+			}
+			if tc.fails > 0 && !strings.Contains(said[0], listener) {
+				t.Errorf("the failure %q does not name the listener %s the leaf was told", said[0], listener)
+			}
+		})
+	}
+}
+
+// A MEMBER'S URLS ARE READ HOWEVER ITS INFO ARRIVES, in one read or a byte at a
+// time, and a broker that names none, or opens with no INFO, tells none.
+//
+// Mutant: read the first piece alone, and an INFO in pieces names nothing.
+func TestAMembersLeafURLsAreReadHoweverItsInfoArrives(t *testing.T) {
+	for line, want := range map[string][]string{
+		`INFO {"server_id":"m","leafnode_urls":["10.0.0.1:7422","10.0.0.2:7422"]} ` + "\r\n": {
+			"10.0.0.1:7422", "10.0.0.2:7422"},
+		`INFO {"server_id":"m","connect_urls":["10.0.0.1:4222"]}` + "\r\n": nil,
+		"-ERR 'no'\r\n": nil,
+	} {
+		for _, size := range []int{1, len(line)} {
+			f := &firstInfo{}
+			var got []string
+			decided := false
+			for piece := range slices.Chunk([]byte(line), size) {
+				if decided {
+					t.Fatalf("%q in pieces of %d was decided before its line ended", line, size)
+				}
+				got, decided = f.feed(piece)
+			}
+			if !decided || !slices.Equal(got, want) {
+				t.Errorf("%q in pieces of %d told %q (decided %t), want %q", line, size, got, decided, want)
+			}
+		}
+	}
+}
+
 // A LINK READS THE ACCOUNT A LEAF BINDS WHATEVER ITS COMPRESSION: a leaf that
 // negotiates s2 sends its CONNECT inside an s2 stream, at every level a remote
 // may name (s2_auto picking s2_uncompressed on a loopback's round trip), and

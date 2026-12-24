@@ -369,7 +369,8 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		SandboxID: existing.SandboxID, Placement: existing.Placement,
 		Harness: existing.Harness, Status: existing.Status,
 		LaunchNode: existing.LaunchNode, Since: existing.BoxSince,
-		Handed: r.handed.of(existing.LaunchID), Entry: existing.Launch.Entry,
+		Handed: r.handed.of(existing.LaunchID), HandedShort: r.handed.incompleteFor(existing.LaunchID),
+		Entry:    existing.Launch.Entry,
 		SignInID: existing.Launch.SignInID,
 		// What the box's copy carried, as the replaced record measured it
 		// ([PriorBox.Context]), and where it restarts last, with the release
@@ -378,7 +379,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		Restart: restartOf(existing.Launch.ResumedCount), Writer: existing.Launch.CountRelease,
 		// And the wakes that job was handed and never read, which this
 		// write removes ([openNotes]) for the launch to report.
-		Wakes: unreadWakes(existing.Steer.Notes),
+		Wakes: unreadWakes(existing.Steer.Notes, run),
 		// And its memory record, whose setup listing the box keeps
 		// ([PriorBox.MemoryLaunch]).
 		MemoryLaunch: existing.Launch.MemoryLaunch,
@@ -2395,8 +2396,9 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// WHAT THE JOB WAS HANDED, named for the job: what a capture of its
 			// box scrubs out, written beside the row once this write lands
 			// ([CoordStore.Handed]).
-			if box.Handed != "" {
-				job = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Sealed: box.Handed}
+			if box.Handed != "" || box.HandedShort != "" {
+				job = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Sealed: box.Handed,
+					Incomplete: box.HandedShort}
 			}
 			// The brief and what it and the fresh one omitted from the carried
 			// round ([LaunchRecord.Brief], [LaunchRecord.BriefOmitted]).
@@ -2824,6 +2826,36 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 		return false, nil
 	}
 	return true, nil
+}
+
+// JoinHanded grows job's sealed set by what a relaunch in its box writes. See the
+// contract on [PendingStore].
+func (s *CoordStore) JoinHanded(ctx context.Context, turnID, job string,
+	add func(sealed string) (next, incomplete string)) error {
+
+	_, _, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunHanded,
+		func(record coord.Record, found bool) ([]byte, error) {
+			var held handedSet
+			if found && json.Unmarshal(record.Value, &held) != nil {
+				held = handedSet{} // None the job's captures could read either.
+			}
+			if held.of(job) == "" {
+				return nil, nil
+			}
+			next, why := add(held.Sealed)
+			if next == held.Sealed {
+				return nil, nil
+			}
+			held.Sealed, held.Incomplete = next, ""
+			if next == "" {
+				held.Incomplete = why
+			}
+			return json.Marshal(held)
+		})
+	if err != nil {
+		return fmt.Errorf("sandbox: record what a relaunch of run %s hands its box: %w", turnID, err)
+	}
+	return nil
 }
 
 // MarkRoomWait stamps a launching run as waiting for room on its node.

@@ -137,6 +137,11 @@ type AgentRunRequest struct {
 	// among Notes.
 	Retold []string
 
+	// Wakes is the record's item of every meet's message no step read, by id
+	// ([HeldWake.Item]): EVERY BRIEF THE LAUNCH MAY HAND ITS RUN TELLS EACH, so the
+	// launch records each read by the job it opens.
+	Wakes []string
+
 	// Surface is what the run may call, bridged; see the package rule
 	// above.
 	Surface *tools.Surface
@@ -1002,6 +1007,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		RefusedFor: briefs.fresh.refusedUnder,
 		Notes:      fresh,
 		Retold:     r.retold(),
+		Wakes:      r.itemsTold(),
 		// A SEND-BACK'S READ, the collection's this segment made, whose round
 		// its opening carries the unread calls of into the new one; none on a
 		// turn's first launch.
@@ -1344,6 +1350,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		RefusedFor: briefs.fresh.refusedUnder,
 		Notes:      fresh,
 		Retold:     r.retold(),
+		Wakes:      r.itemsTold(),
 		Continue: &Continuation{
 			SessionID: inPlaceSession, Brief: continued,
 			SignInReplaced:    isRotated(carry),

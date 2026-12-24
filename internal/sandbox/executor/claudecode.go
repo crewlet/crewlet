@@ -237,6 +237,8 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeCheckoutsGate(paths))
 	// AND WHAT SAVES THE RUN'S NOTES AS IT WORKS, by the helper that gate readied.
 	b.WriteString(claudeMemorySavesGate(req, paths))
+	// AND THE HOOK THAT ASKS as its main agent rests, by the same helper.
+	b.WriteString(claudeHoldGate(req, paths))
 	// NO HOOK OF THE ENGINE'S STARTED SWITCHED OFF: refused, naming the file
 	// and key, where the box's settings would run none ([claudeHooksOffGate]).
 	// After every gate that starts one; the launch found nothing where the run
@@ -260,6 +262,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	}
 	b.WriteString(claudeSessionGate(session, paths, req.FreshWiring != nil && configPath != ""))
 	b.WriteString(claudeMemorySavesRoute(req, session, paths))
+	b.WriteString(claudeHoldRoute(req, session, paths))
 	// THE RECORD, before the harness starts, so a run killed before it reported
 	// anything still says which session it took up, and why it began again
 	// where it did. The release last, as the harness printed it
@@ -270,7 +273,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeStateLink(paths))
 	// THE RUN'S OWN SERVER CONNECTED AS IT STARTS, or the run ended saying
 	// what switched it off ([claudeGuard]).
-	watch, unwatch := overWatch(paths, claudeOver(paths), overInterrupt)
+	watch, unwatch := claudeEnds(paths, req.Hold != "")
 	if servers := crewletServers(req.MCPServers); len(servers) > 0 {
 		b.WriteString(claudeGuard(paths, servers, req.MCPServers))
 		watch += "\nclaudeguard"
@@ -295,6 +298,10 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(unwatched + "crthreads || crunread >> " + shellword.Quote(paths.ClaudeMarks()) + "\n" +
 		unwatch + claudeOverLine(paths))
 	b.WriteString(guardAfter)
+	// A HOOK OR A BEAT THE HARNESS LEFT, before what it writes is read.
+	if req.Hold != "" {
+		b.WriteString(holdStops(paths))
+	}
 	line(`lost`)
 	b.WriteString(claudeCapture(paths))
 	line(`chome; trap - EXIT TERM INT HUP`)
@@ -954,6 +961,9 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	if err = writeClaudeMemorySaves(ctx, box, req, session, paths); err != nil {
 		return "", err
 	}
+	if err = writeClaudeHold(ctx, box, req, session, paths); err != nil {
+		return "", err
+	}
 	guarded := len(crewletServers(req.MCPServers)) > 0
 	// The hooks a run is refused for ([claudeHooksOffGate]); the checkouts' is
 	// started or not on the files and keys alone ([claudeCheckoutsGate]).
@@ -1363,9 +1373,9 @@ func (ClaudeCode) ContinuesWriter(writer string) (bool, string) {
 // in config, on every run, since the bridge is every run's tools. A settings
 // file's `disableAllHooks` is the box's own, never overruled: a run starting a
 // hook it switches off is refused ([claudeHooksOff]). No --setting-sources (it
-// drops CLAUDE.md) and no --include-hook-events. Bare mode also switches memory
-// off, which a person does in a box with autoMemoryEnabled or
-// CLAUDE_CODE_DISABLE_AUTO_MEMORY, both of which reach the harness.
+// drops CLAUDE.md), and --include-hook-events only where [claudeHoldGate] says.
+// Bare mode also switches memory off, which a person does in a box with
+// autoMemoryEnabled or CLAUDE_CODE_DISABLE_AUTO_MEMORY, which the harness reads.
 var claudeSwitchesOff = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"}
 
 // claudeHostedOff is every variable that starts Claude Code in the mode of
@@ -1595,6 +1605,8 @@ type claudeResultWire struct {
 	APIErrorStatus  json.RawMessage `json:"api_error_status"`
 	Usage           json.RawMessage `json:"usage"`
 	SinceLastResult json.RawMessage `json:"model_usage_since_last_result"`
+	// Said is the script's own, on its [claudeOverEvent] line.
+	Said json.RawMessage `json:"said"`
 }
 
 // result is the result w holds, DECODED LOOSELY, as the whole decode it
@@ -1950,7 +1962,11 @@ func decodeClaudeResult(text []byte) (claudeResult, bool) {
 		return claudeResult{}, false
 	}
 	if looseString(w.Type) == claudeOverEvent {
-		return decodeClaudeResult(w.Result)
+		r, ok := decodeClaudeResult(w.Result)
+		if ok && r.Result == "" && r.TerminalReason == claudePreventedReason {
+			r.Result = looseString(w.Said)
+		}
+		return r, ok
 	}
 	return w.result(), true
 }
@@ -1995,12 +2011,13 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(),
 		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next",
 		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen(),
-		p.memorySavesURL(), p.memorySavesURLFresh()}
+		p.memorySavesURL(), p.memorySavesURLFresh(), p.ClaudeTakeConfig(), p.ClaudeTakeConfigFresh(),
+		p.ClaudeSaid()}
 }
 
 // artifactDirs is the directories a Claude Code run leaves in its box of its
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
 	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.claudeMemoryLooks(),
-		p.memorySaves(), p.claudeMemoryPlugin()}
+		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin()}
 }

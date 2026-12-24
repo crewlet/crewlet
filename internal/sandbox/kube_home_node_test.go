@@ -54,12 +54,12 @@ type hookedRecords struct {
 	node *KeptHomesNode
 }
 
-func (r hookedRecords) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+func (r hookedRecords) Take(ctx context.Context, kept KeptBox, by, handed string) (executorkeep.BoxLoss, error) {
 	if hook := r.node.BeforeTake; hook != nil {
 		r.node.BeforeTake = nil
 		hook()
 	}
-	return r.KeptBoxes.Take(ctx, box, turn, by)
+	return r.KeptBoxes.Take(ctx, kept, by, handed)
 }
 
 func (r hookedRecords) Keep(ctx context.Context, box KeptBox) error {
@@ -304,6 +304,7 @@ func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec S
 	req.Fence, req.Draining = n.Fence, n.Draining
 	req.holds = &launchHolds{of: &n.rig.coordinator.boxClaims}
 	defer req.holds.end()
+	req.handed = &launchHanded{c: n.rig.coordinator}
 	// AS ITS LAUNCH ASKS FIRST ([Coordinator.Launch]).
 	if err := n.rig.coordinator.lostAtLead(ctx, n.manager, req, opened); err != nil {
 		return false, "", err

@@ -792,17 +792,16 @@ func TestAMembersDeadLettersAreReadGivenTheHandlingOfTheLargestReply(t *testing.
 }
 
 // ONLY A CONNECTION TO THE NODE'S OWN MEMBER CROSSES NO LINK, AND ONLY A
-// LEAF'S CROSSES A LEAF'S: the facts the engine hands the object store as its
-// AcrossLink and the copy reads decide by, read off how the connection was
-// made. A member's own connection alone is given no pace, and its record read
-// the reply's handling and no crossing (its reply crosses at most a cluster
-// route). A leaf's and an external cluster's client are paced at the object
-// store's floor, the slowest a link may be, and carry their link's meter; only
-// the leaf's has a server on its side holding what crosses to its max_payload,
-// which no server holds a delivery to its own client to.
+// LEAF'S CROSSES A LEAF'S: the facts the object store's AcrossLink and the copy
+// reads decide by, read off how the connection was made. A member's own is given
+// no pace, and its record read the reply's handling and no crossing (it crosses
+// at most a cluster route). A leaf's and an external cluster's client are paced
+// at the object store's floor, the slowest a link may be, and carry their link's
+// meter; only the leaf's has a server on its side holding what crosses to its
+// max_payload, which no server holds a delivery to its own client to.
 //
-// Mutation: change any row's pace, leaf flag, meter or window, or give a
-// member's record read no handling or a crossing, and that row goes red.
+// Mutation: change any row's pace, leaf flag, meter or window, provision every
+// connection alike, or give a member's record read no handling, and it goes red.
 func TestOnlyAMembersOwnConnectionCrossesNoLink(t *testing.T) {
 	t.Parallel()
 	// THE METER IS THE LINK'S: a leaf's tunnel's, the external dial's own,
@@ -829,6 +828,15 @@ func TestOnlyAMembersOwnConnectionCrossesNoLink(t *testing.T) {
 		got.window = nil
 		if got != c.want {
 			t.Errorf("%s: its connection crosses %+v, want %+v", c.name, got, c.want)
+		}
+		// AND THE REPLY TO A CONSUMER'S CREATE CROSSES IT TOO, before another
+		// is asked for ([jsapi.Across]).
+		q, own := &Queue{cfg: Config{ClusterName: "fleet"}, link: got}, jsprovision.ReadTerm
+		if c.want.pace > 0 {
+			own = jsapi.RequestTerm
+		}
+		if term := q.provisioning().OwnTerm; term != own {
+			t.Errorf("%s: a consumer it alone reads is taken for lost after %v, want %v", c.name, term, own)
 		}
 	}
 

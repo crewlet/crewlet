@@ -259,6 +259,10 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 			named.Loss = r.Gone
 		}
 		return named
+	case r.newer():
+		return unsealed(executorkeep.BoxFailed, "a later build wrote the box's record")
+	case r.Handed != "":
+		return unsealed(executorkeep.BoxFailed, "the box was not scrubbed since a launch last took it")
 	}
 	keeper := keeperIn(m, r.Placement)
 	if why := c.sealOff(ctx, keeper); why != "" {

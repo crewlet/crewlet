@@ -1962,6 +1962,12 @@ type PendingRun struct {
 	// among the reads ([RunNote.LostTake]). Never persisted as itself.
 	BriefNotes []RunNote `json:"-"`
 
+	// BriefWakes is TRANSIENT: the items of meets' messages no step read that the
+	// brief tells ([WakeItem.Meet]), by ID, each with the read to record. The opening
+	// keeps each and records it read by the job, where it removes every other wake
+	// unread: a meet's message has no delivery left to run as a turn of its own.
+	BriefWakes []RunNote `json:"-"`
+
 	// RetoldNotes is TRANSIENT: notes the turn has read that the brief tells
 	// again, by ID, each with the read to record. They are ones the record marked
 	// unanswered as the brief was built, a take having recorded them read and its
@@ -2906,6 +2912,13 @@ type PendingStore interface {
 	// recorded token. Unfenced, like a code hold: what a box holds is true whoever holds
 	// the seat.
 	AddHanded(ctx context.Context, run PendingRun, add func(sealed string) (next, incomplete string)) (bool, error)
+
+	// JoinHanded grows the same set, that of job, the last to run in turnID's box, by what
+	// a relaunch that continues there is about to write into it, BEFORE it does: until the
+	// relaunch opens its own job the set is what a keep, a capture and the next relaunch
+	// read. A job with no set, or one marked, refuses all three already and is left so. An
+	// error is a set not grown: nothing may be written.
+	JoinHanded(ctx context.Context, turnID, job string, add func(sealed string) (next, incomplete string)) error
 
 	// Leads reads the turn's leads kept beside run's row as the row expects: every lead the
 	// part keeps, oldest first, and how many earlier ones it does not (its own cut plus
@@ -3918,6 +3931,10 @@ type BoxRef struct {
 	// command, the one write saying the job exists.
 	Handed string
 
+	// HandedShort is why Handed is "" where the box was handed more than a set may
+	// hold, for whoever is refused by it to say ([ErrHandedIncomplete]).
+	HandedShort string
+
 	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
 	// written with the command as Handed is: it is read with those secrets,
 	// right before the box is made.
@@ -4008,6 +4025,8 @@ type PriorBox struct {
 	// the box holds those values and the session it resumes their lines
 	// ([Coordinator.sealHanded]).
 	Handed string
+	// HandedShort is why that job's set names less than its box holds, Handed then "".
+	HandedShort string
 	// Context is what the session left in the box carried at its newest measured
 	// request, as that job's record held it ([LaunchRecord.Context]): a job
 	// continuing that copy carries it forward on its own record, saying where from, so
@@ -4032,9 +4051,10 @@ type PriorBox struct {
 	// ([LaunchRecord.CountRelease]): what the box's point is paired with where
 	// the copy is continued in place. "" where none was named.
 	Writer string
-	// Wakes are the wake items of the job that used the box that no step read, which
-	// the reset removed ([openNotes]): that job is over, so the launch reports each
-	// ([CoordinatorOptions.WakesEnded]), and its delivery runs as a turn of its own.
+	// Wakes are the wake items of the job that used the box that no step read and the
+	// next brief does not tell, which the reset removed ([openNotes]): that job is
+	// over, so the launch reports each ([CoordinatorOptions.WakesEnded]), and its
+	// delivery runs as a turn of its own.
 	Wakes []RunNote
 
 	// MemoryLaunch is the digest of the box's record of what that job's

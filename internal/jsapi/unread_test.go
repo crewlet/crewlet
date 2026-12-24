@@ -24,7 +24,7 @@ func startedAgain(t *testing.T, fill func(jetstream.JetStream)) (dir string, js 
 	t.Helper()
 	dir = brokertest.TempDir(t)
 	client := func() (*server.Server, jetstream.JetStream) {
-		srv, nc := testBrokerIn(t, "jsapi-unread-test", dir)
+		srv, nc := testBrokerIn(t, "jsapi-unread-test", dir, "")
 		js, err := jetstream.New(nc)
 		if err != nil {
 			t.Fatal(err)
@@ -379,7 +379,7 @@ func answering(t *testing.T, answer func(context.Context) error) (over func()) {
 // Mutation: ask for the first page, and every name comes with it.
 func TestTheIndexsAnswerNamesNothing(t *testing.T) {
 	t.Parallel()
-	_, nc := testBrokerIn(t, "jsapi-names-test", brokertest.TempDir(t))
+	_, nc := testBroker(t, "jsapi-names-test")
 	js, err := jetstream.New(nc)
 	if err != nil {
 		t.Fatal(err)

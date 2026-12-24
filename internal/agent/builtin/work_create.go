@@ -37,122 +37,74 @@ func (t *createWorkItem) Name() string { return CreateWorkItemTool }
 // nothing beside it.
 func (t *createWorkItem) Description() string { return t.DescriptionAmong(nil) }
 
-// projectReadsSentence is where a reader offered the tools named in offered
-// reads a project's custom fields, and, after labels, what describe_project
-// also tells it; "" where it is offered neither read (ADR-0214).
-func projectReadsSentence(offered []string, labels string) string {
-	reads := offeredOf(offered, worklet.DescribeProjectTool, worklet.GetWorkCatalogueTool)
-	if len(reads) == 0 {
-		return ""
-	}
-	return "Read a project's custom fields with " + words.Or(reads) +
-		ifOffered(offered, worklet.DescribeProjectTool, labels+worklet.DescribeProjectTool) + ". "
-}
-
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the search before filing, where a handle is found and where a project's
-// fields, labels and default assignee are read, each named where the reader
-// holds that tool, which a person's assistant does not for lookup_colleague
-// (ADR-0214).
+// the search before filing, named where the reader holds that tool (ADR-0214).
 func (t *createWorkItem) DescriptionAmong(offered []string) string {
-	read := projectReadsSentence(offered, ", and its labels and default assignee with ")
-	return "File a new work item. " + ifOffered(offered, ListWorkItemsTool, "Search with "+ListWorkItemsTool+
-		" first — a duplicate costs somebody a triage turn. ") + "Name an assignee and it " +
-		"goes straight to their queue; leave it empty and it goes to the " +
-		"project's default assignee, or lands in triage — where the " +
-		"team's lead is told about it — when the project names none. The " +
-		"answer's `assignee` says which. " + ifOffered(offered, LookupColleagueTool, "An `assignee` or an `ask` "+
-		"is a seat's handle, from "+LookupColleagueTool+". ") + read + "Work you file for yourself wakes " +
-		"nobody, your lead included. Name " +
-		"`ask` to file the item AS a question to that person — the title " +
-		"is the question — with `decision` when they have to choose; do so " +
-		"whenever the work waits on somebody's decision, your lead's too."
+	return "File a work item" + ifOffered(offered, ListWorkItemsTool, "; look with "+ListWorkItemsTool+
+		" first") + ". With no `assignee` it goes to the project's default, else to its lead to route. " +
+		"With `ask` the item is itself a question to that person, its title the question: use it when " +
+		"work waits on their decision. An item you file for yourself wakes nobody."
 }
 
 func (t *createWorkItem) Parameters() map[string]any {
 	return t.deps.ops.param(scheduleInto(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"title": map[string]any{
-				"type":        "string",
-				"description": "One line saying what the work is.",
-			},
+			"title": map[string]any{"type": "string"},
 			"body": map[string]any{
-				"type": "string",
-				"description": "The full description in markdown: what is " +
-					"wanted, why, and how anyone would know it is done.",
+				"type":        "string",
+				"description": "Markdown: what is wanted, why, and how anyone knows it is done.",
 			},
 			"type": map[string]any{
-				"type": "string",
-				"description": "A task type from your workspace's own " +
-					"catalogue. `task` if you are unsure.",
+				"type":        "string",
+				"description": "A type the company declares; `task` if unsure.",
 			},
 			"project": map[string]any{
-				"type": "string",
-				"description": "The project key. Defaults to the parent's " +
-					"for a subtask, and to your team's otherwise.",
+				"type":        "string",
+				"description": "A key. Defaults to the parent's, else your team's.",
 			},
 			"assignee": map[string]any{
-				"type": "string",
-				"description": "A seat's handle. Omit and the project's default " +
-					"assignee takes it, else it waits in triage for the lead to route.",
+				"type":        "string",
+				"description": "A handle.",
 			},
 			"priority": map[string]any{
-				"type":        "string",
-				"description": "One of " + words.Or(worklet.Priorities) + ". Default none.",
+				"type": "string", "enum": spelled(worklet.Priorities),
+				"description": "`none` by default.",
 			},
 			"status": map[string]any{
-				"type": "string",
-				"description": "Where it starts: one of " + words.Or(worklet.Statuses) +
-					". Default todo — name another only when the work is " +
-					"already under way or already done as it is filed.",
+				"type": "string", "enum": spelled(worklet.Statuses),
+				"description": "`todo` by default.",
 			},
 			"parent": map[string]any{
-				"type": "string",
-				"description": "The item this belongs under — a subtask " +
-					"lives in its parent's project. " + itemRef,
+				"type":        "string",
+				"description": "The item this is a subtask of. " + itemRef,
 			},
 			"fields": map[string]any{
-				"type": "object",
-				"description": "Custom fields, keyed by SLUG. A project may " +
-					"REQUIRE some for this type, and the create is refused " +
-					"naming any that are missing.",
+				"type":        "object",
+				"description": "Custom fields by slug; its project may require some.",
 			},
 			"unit": map[string]any{
-				"type": "string",
-				"description": "The team this work belongs to, by its id or " +
-					"its name. Defaults to the team that owns `project`, " +
-					"which is almost always right — name another only when " +
-					"the work belongs to a different team than the project " +
-					"it sits in.",
+				"type":        "string",
+				"description": "The team it belongs to, by id or name. Defaults to the project's.",
 			},
 			"waiting_on": map[string]any{
-				"type": "array",
-				"description": "Items this one is blocked BY. " + itemRefs +
-					" A plain list here: a new item has no dependencies to replace.",
-				"items": map[string]any{"type": "string"},
+				"type":        "array",
+				"description": "What blocks it. " + itemRefs,
+				"items":       map[string]any{"type": "string"},
 			},
 			"labels": map[string]any{
-				"type": "array",
-				"description": "Tags this project declares. A label the project has " +
-					"not declared is refused, because a typo would otherwise become a " +
-					"grouping nobody can filter on twice.",
-				"items": map[string]any{"type": "string"},
+				"type":        "array",
+				"description": "The project must declare each.",
+				"items":       map[string]any{"type": "string"},
 			},
 			"labels_create_missing": map[string]any{
-				"type": "boolean",
-				"description": "Declare any label in `labels` this project " +
-					"does not have, then file. Say true only when you MEANT " +
-					"to add a grouping — the answer lists what it created.",
+				"type":        "boolean",
+				"description": "Declare the labels its project lacks.",
 			},
 			"ask": map[string]any{
 				"type": "string",
-				"description": "A colleague's handle: the item IS a question " +
-					"they owe an answer to, and its title is the question. " +
-					"They are woken asking for one and follow the item, and " +
-					"their answer wakes you. Filed in one record with the " +
-					"item, so the question cannot be lost between two writes. " +
-					"An agent always asks a person with a `decision`.",
+				"description": "The handle of whoever owes the answer. An agent asking a person " +
+					"gives a `decision` too.",
 			},
 			"decision": decisionSchema(),
 		},

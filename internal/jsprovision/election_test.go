@@ -19,7 +19,8 @@ func noLeader() error {
 
 // loops is every way this package asks a request, each asking one until it
 // returns nil: a read ([ReadWith], and so [Lookup] and [SettleWith]), a write
-// ([Timing.Ask], and so [Timing.Write]) and a create ([Timing.Place]).
+// ([Timing.Ask], and so [Timing.Write]), a create ([Timing.Place]) and a
+// consumer its maker alone reads ([MakeOwn]).
 var loops = map[string]func(ctx context.Context, one func(context.Context) error) error{
 	"a read": func(ctx context.Context, one func(context.Context) error) error {
 		_, err := ReadWith(ctx, fast, func(ctx context.Context) (struct{}, error) {
@@ -29,6 +30,14 @@ var loops = map[string]func(ctx context.Context, one func(context.Context) error
 	},
 	"a write":  func(ctx context.Context, one func(context.Context) error) error { return fast.Ask(ctx, one, nil) },
 	"a create": func(ctx context.Context, one func(context.Context) error) error { return fast.Place(ctx, one, nil) },
+	"a consumer its maker alone reads": func(ctx context.Context, one func(context.Context) error) error {
+		tm := fast
+		tm.AskTerm = time.Second // all the time it is given, not one ask's
+		_, err := MakeOwn(ctx, tm, func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, one(ctx)
+		}, func(struct{}) {})
+		return err
+	},
 }
 
 // A LEADERLESS ANSWER IS AN ELECTION, WAITED OUT: a member that knows the group

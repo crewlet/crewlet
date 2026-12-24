@@ -362,6 +362,14 @@ func (conversingKeep) OpenHanded(turnID, sealed string) ([]byte, error) {
 	return []byte(body), nil
 }
 
+func (k conversingKeep) SealBoxHanded(box string, handed []byte) (string, error) {
+	return k.SealHanded("box/"+box, handed)
+}
+
+func (k conversingKeep) OpenBoxHanded(box, sealed string) ([]byte, error) {
+	return k.OpenHanded("box/"+box, sealed)
+}
+
 func (conversingKeep) MintedAt(context.Context, string, string, time.Time) (time.Time, error) {
 	return time.Date(2026, 8, 23, 11, 0, 0, 0, time.UTC), nil
 }

@@ -300,6 +300,10 @@ type SnapshotDeps struct {
 	// Interval is how stale the newest local snapshot may be.
 	Interval time.Duration
 
+	// Asked reports whether a peer needs more than the newest local snapshot covers
+	// ([DonorDeps.Short]), which is then too old whatever its age. Nil is never.
+	Asked func(newest Manifest) bool
+
 	// Logger is where this writes. Nil is the package's own component
 	// logger, never silence (see loggerOr).
 	Logger *slog.Logger
@@ -620,7 +624,8 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 	// ran a domain fewer, no joiner can use the artefact, and the interval
 	// would keep it the node's only one.
 	if found && s.now().Sub(newest.TakenAt) < s.deps.Interval {
-		if s.current(newest) {
+		asked := s.deps.Asked != nil && s.deps.Asked(newest)
+		if s.current(newest) && !asked {
 			return &ErrSkipped{Reason: SkipRecent, Detail: fmt.Sprintf(
 				"the newest local snapshot is %s old, inside the %s interval, and "+
 					"names every domain at the generation this node stands at",
@@ -628,12 +633,13 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 		}
 		covers := slices.Sorted(maps.Keys(newest.Domains))
 		s.log.Info("statelog_snapshot_recent_but_short",
-			"taken_at", newest.TakenAt, "covers", covers,
+			"taken_at", newest.TakenAt, "covers", covers, "asked_for", asked,
 			"missing", missingFrom(covers, s.domainNames()),
 			"detail", "taking a complete one now rather than waiting out the "+
 				"interval: an artefact that names no position for a domain this "+
 				"node runs, or names one at a generation it has since left, is "+
-				"refused by every joiner")
+				"refused by every joiner, and one a peer asked for a newer than is "+
+				"refused by that peer")
 	}
 
 	room, err := s.space()

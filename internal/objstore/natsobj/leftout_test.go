@@ -995,9 +995,7 @@ func TestAListingWaitsForANameNoLongerThanItsStall(t *testing.T) {
 	if names := listed(t, b); !slices.Equal(names, want) {
 		t.Errorf("a listing whose newest name never came named %q, want %q", names, want)
 	}
-	if left := consumers(t, client); left != 0 {
-		t.Fatalf("the listing left %d consumers behind", left)
-	}
+	leavesNoConsumer(t, client, "the listing")
 }
 
 // A LISTING'S STALL COUNTS ITS WAIT FOR A NAME, never its visitor, which

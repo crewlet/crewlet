@@ -925,10 +925,11 @@ func TestAToolsRepositoryStartsAtGrepAndChangesItsSearchModeAlone(t *testing.T) 
 
 // A MIRROR IS ONE SETTINGS CHANGE, SET WHOLE OR REMOVED: code_update_repo's
 // `mirror_from` and `mirror_to` send a settings change naming that mirror
-// alone, set whole, or `{}` (no url) as its removal — how a person's dashboard
-// and assistant set a tools repository's mirrors (U49 a; an agent's is
-// refused, TestAnAgentCannotSetAMirror). A field no mirror has, or a mirror
-// beside another kind of change, is refused invalid, nothing sent.
+// alone, set whole, or `{}` (no url) as its removal: how a person's dashboard
+// and assistant set a tools repository's mirrors, on the one surface that
+// offers them (U49 a; TestTheCodeToolsAreOneList, and an agent's is refused,
+// TestAnAgentCannotSetAMirror). A field no mirror has, or a mirror beside
+// another kind of change, is refused invalid, nothing sent.
 //
 // Mutations: read no `mirror_to` → the removal asks nothing and is refused,
 // red; decode a mirror allowing unknown fields → the misspelled token is
@@ -936,11 +937,16 @@ func TestAToolsRepositoryStartsAtGrepAndChangesItsSearchModeAlone(t *testing.T) 
 func TestAMirrorIsOneSettingsChangeSetWholeOrRemoved(t *testing.T) {
 	t.Parallel()
 	writer := &codeWrites{}
-	reg := codeRegistry(t, writeDeps(newGitletHost(), writer))
-	turn := writerTurn(t)
+	deps := writeDeps(newGitletHost(), writer)
+	deps.Actor = builtin.PrincipalActor
+	tool := operatorToolOver(t, builtin.OperatorDeps{Code: deps,
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}, builtin.CodeUpdateRepoTool)
 	call := func(args map[string]any) (tools.Result, []gitlet.LifecycleRequest) {
 		_, before := writer.asked()
-		got := callWrite(everyGrant(), t, reg, turn, builtin.CodeUpdateRepoTool, args)
+		got, err := tool.CallForTurn(asBoundPerson(), nil, args)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
 		_, after := writer.asked()
 		return got, after[len(before):]
 	}
