@@ -316,7 +316,12 @@ func (m memorySaver) fire(ctx context.Context, event string, main bool) (string,
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = lock.Close() }()
+	defer func() {
+		// UNLOCKED, NOT ONLY CLOSED: a child forked meanwhile holds a copy of the
+		// descriptor until it execs, and the lock would stay with it.
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		_ = lock.Close()
+	}()
 	if !lockMemory(lock, event == claudeFinishEvent, m.wait/2) {
 		return "", nil // another agent's firing is saving, and it or the next takes what this saw
 	}

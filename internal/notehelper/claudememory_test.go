@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -705,6 +706,52 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 	r.note(memoryIndexName, "- [A](a.md)\n- [E](e.md)\n")
 	last("one half has room", "e.md", "f.md", "g.md")
 	last("the next save", memoryIndexMore, memoryIndexName)
+}
+
+// A SAVE LETS GO OF ITS LOCK AS IT ENDS, though a copy of the lock's descriptor lives on, as
+// a child forked meanwhile holds one until it execs: the next batch saves what it saw.
+//
+// Mutation: close the lock without unlocking it and the second note is never sent.
+func TestASaveLetsGoOfItsLockAsItEnds(t *testing.T) {
+	t.Parallel()
+	r := newMemoryRig(t)
+	r.begin()
+	copied := -1
+	r.answer = func(memorySave) memorySaved {
+		if copied < 0 {
+			var err error
+			if copied, err = copyOf(filepath.Join(r.m.c.State, "lock")); err != nil {
+				t.Errorf("a copy of the lock's descriptor: %v", err)
+			}
+		}
+		return memorySaved{}
+	}
+	t.Cleanup(func() { _ = syscall.Close(copied) })
+	r.note("a.md", "a")
+	r.batch()
+	r.note("b.md", "b")
+	r.batch()
+	if saves := r.asked(); len(saves) != 2 || !slices.Equal(paths(saves[1]), []string{"b.md"}) {
+		t.Errorf("%d saves of two notes, the last of %v", len(saves), paths(saves[len(saves)-1]))
+	}
+}
+
+// copyOf copies this process's descriptor of the file open at p, as a fork does.
+func copyOf(p string) (int, error) {
+	var want, at syscall.Stat_t
+	if err := syscall.Stat(p, &want); err != nil {
+		return -1, err
+	}
+	for fd := 3; fd < 1<<16; fd++ {
+		if syscall.Fstat(fd, &at) == nil && at.Dev == want.Dev && at.Ino == want.Ino {
+			copied, err := syscall.Dup(fd)
+			if err == nil {
+				syscall.CloseOnExec(copied)
+			}
+			return copied, err
+		}
+	}
+	return -1, errors.New("nothing here has it open")
 }
 
 // WHAT A NOTE HOLDS SINCE A SAVE THAT ANOTHER NOTE WAITED AT IS NAMED ONCE NONE DOES, though

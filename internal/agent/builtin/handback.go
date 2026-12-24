@@ -54,13 +54,9 @@ func (t *HandBack) Name() string { return HandBackTool }
 
 // Description is what the run is told the tool is for and when to use it.
 func (t *HandBack) Description() string {
-	return "Hand a message you were given while you work back to its writer, by the id stated under " +
-		"its heading. A turn of its own then answers it, which may start only once this run leaves the seat, or " +
-		"another of your runs whose work it is part of does, so this run owes it nothing: use it for a message " +
-		"that asks for work your requester's ask does not cover. There is no undo. Only a message filed for the " +
-		"job running now can be handed back: one given before this run last started or stopped for an answer, or " +
-		"a note, which states no id, cannot be, so answer it, or escalate it. Nor can one with no turn of its " +
-		"own left to run: answer it yourself. Nor can a meet's message: answer it in the meet, or leave the meet."
+	return "Hand a message you were given while you work back to its writer, so that a turn of its own answers it " +
+		"once this run leaves the seat. Use it for a message that asks for work your requester's ask does not " +
+		"cover. There is no undo."
 }
 
 // Parameters is the hand-back's schema.
@@ -73,7 +69,7 @@ func (t *HandBack) Parameters() map[string]any {
 				"items":       map[string]any{"type": "string"},
 				"minItems":    1,
 				"maxItems":    MaxHandBack,
-				"description": "The ids of the messages to hand back, each as stated under its heading.",
+				"description": "Their ids, each as stated under its message's heading.",
 			},
 		},
 		"required": []any{"messages"},
