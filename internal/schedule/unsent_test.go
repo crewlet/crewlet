@@ -153,8 +153,12 @@ func TestAFiresRowOutlivesItsTickAndNeverUndoesIt(t *testing.T) {
 			q := &lossyQueue{fakeQueue: newQueue(), sent: end}
 			h := build(t, roleOrg(), func(o *Options) { o.Ledger, o.Publisher = claimer, q })
 			h.seed(tickAt(8, 59, 30))
-			if got := h.s.Tick(ctx, tickAt(9, 0, 10)); got != 1 || h.waiting() != 0 {
-				t.Fatalf("Tick = %d with %d waiting, want the fire sent and done", got, h.waiting())
+			owed := map[bool]int{true: 1}[broken] // the row, for a later tick to write
+			if got := h.s.Tick(ctx, tickAt(9, 0, 10)); got != 1 || h.waiting() != owed {
+				t.Fatalf("Tick = %d with %d waiting, want the fire sent and %d", got, h.waiting(), owed)
+			}
+			if got := h.tick(tickAt(9, 0, 20)); got != 0 || len(q.inboxTasks()) != 1 {
+				t.Fatalf("the next tick sent %d, %d in all, want the one", got, len(q.inboxTasks()))
 			}
 			if got := len(history.Rows()); got != 1 && !broken {
 				t.Fatalf("the history holds %d rows, want the fire's", got)
@@ -185,8 +189,9 @@ func TestAHistoryThatHangsDoesNotHoldTheScheduler(t *testing.T) {
 			t.Fatalf("the tick sent %d fires in %v, want some within %v", first, took, claimBudget+recordBudget)
 		}
 		h.tick(tickAt(9, 0, 20))
-		if got := len(h.q.inboxTasks()); got != 5 || h.waiting() != 0 {
-			t.Fatalf("%d fires sent and %d waiting after two ticks, want all five sent once", got, h.waiting())
+		h.tick(tickAt(9, 0, 30))
+		if got := len(h.q.inboxTasks()); got != 5 {
+			t.Fatalf("%d fires sent after three ticks, want all five sent once", got)
 		}
 	})
 }

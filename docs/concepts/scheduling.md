@@ -340,11 +340,11 @@ says any more whether it ran. The same goes for a mark that cannot be read, whic
 node says (`scheduler_mark_unreadable`).
 
 **A long outage takes ticks to record**: what is due now is sent first, then the
-misses are recorded oldest first, about a thousand a tick, and the mark moves with
-them. A weekend of 20 schedules due every five minutes is some 11,000 misses, under
-two minutes of ticks; a week of 400 such schedules is 800,000, about two hours, in
-which the usage history of those days is written again and again. Each tick that
-leaves some says so (`schedule_misses_wait`).
+misses are recorded oldest first, several hundred to a thousand a tick, and the mark
+moves with them. A weekend of 20 schedules due every five minutes is some 11,000
+misses, under two minutes of ticks; a week of 400 such schedules is 800,000, about
+two hours, in which the usage history of those days is written again and again. Each
+tick that leaves some says so (`schedule_misses_wait`).
 
 **The clock is the duty holder's.** It decides what is due and is what the mark is
 written in. A holder whose clock is behind the mark judges nothing until it passes
@@ -518,8 +518,19 @@ between:
   the history finds the turn if there was one.
 - **A skip** is recorded as the skip it was, and never sent.
 
+Nobody comes back to the claim of a fire that an
+[edit](#missed-tick-catchup) took from its schedule.
+
+**A row the node's history does not take** (`scheduled_run_not_recorded`) is written
+again on later ticks, for up to `catchup_max_seconds`. The claim stays unfinished
+meanwhile, so if the duty moves, the next node writes the row. After that the claim is
+finished without it, and that fire is in no history. A fire's turn does not wait for
+its row.
+
 A node that dies between writing the history and finishing the claim leaves a fire
-the next one settles again: one turn, but two rows with one trace. A run a person
+the next one settles again: one turn, but two rows with one trace. A node that stands
+still in the middle of a tick, for so long that another records its fire as missed,
+can still send it: one turn, and a row for each. A run a person
 [asked for](#running-a-schedule-now) and a seat's follow-up are never taken over
 this way: the person was answered, and the follow-up stays due in its own record.
 

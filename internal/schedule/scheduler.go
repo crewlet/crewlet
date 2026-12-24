@@ -60,9 +60,10 @@
 // # A claim is open until its fire is settled
 //
 // A claim says what it was made for ([Run.Open]) until its fire is sent, or
-// skipped, and in the history; a second write then ends it ([Claimer.Finish]).
-// The mark never passes one, so whoever judges from the mark meets every fire a
-// lost process had claimed and not finished, and TAKES IT OVER
+// skipped, and in the history ([Scheduler.end]); a second write then ends it
+// ([Claimer.Finish]). The mark passes one only where an edit took its fire from the
+// schedules ("The mark" below), so whoever judges from the mark meets every other
+// fire a lost process had claimed and not finished, and TAKES IT OVER
 // ([dueFire.takeOver]): under the claim's own id and trace, whatever became of the
 // first send.
 //
@@ -463,6 +464,9 @@ type Scheduler struct {
 
 	// confirmed is each seat's mailbox as this tick was told of it.
 	confirmed map[uuid.UUID]error
+
+	// stuck is a settled fire this tick tried to end and could not ([Scheduler.end]).
+	stuck bool
 }
 
 // Errors from [New]. Each names a wiring mistake that would otherwise present
@@ -620,6 +624,7 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 	}
 
 	clear(s.confirmed)
+	s.stuck = false
 	maps.DeleteFunc(s.behind, func(_ string, since time.Time) bool { return at.Sub(since) > s.lateMax })
 
 	// THE COMPANY, THEN WHEN IT WAS ACTIVATED: an apply between the two dates it
@@ -677,8 +682,10 @@ type dueFire struct {
 	tried bool
 	// decided is the skip a claim taken over was made for.
 	decided Outcome
-	// done is what became of it where only its claim is still to be ended.
-	done *Run
+	// done is what became of it where only its row or its claim's end is still to be
+	// written, and ending the tick that first tried again ([Scheduler.end]).
+	done   *Run
+	ending time.Time
 	// trace is what every send of it runs under, minted for the first: the one
 	// that landed is not known to be the last, and the history finds the turn
 	// by it.
@@ -700,11 +707,18 @@ func (f *dueFire) takeOver(open Run) {
 }
 
 // unfinished reports whether held is a claim to take over: open, and for
-// something this build does.
-func unfinished(held Run) bool {
+// something this build does. One for anything else is said, since the mark goes
+// past it here.
+func unfinished(ctx context.Context, held Run) bool {
 	switch held.Outcome {
 	case OutcomeFired, OutcomeSkippedCatchup, OutcomeSkippedPaused, OutcomeSkippedHeld:
 		return held.Open
+	}
+	if held.Open {
+		log.WarnContext(ctx, "schedule_claim_not_known", "schedule", held.ScheduleName, "scope_id", held.ScopeID,
+			"handle", held.TargetHandle, "fire_label", held.FireLabel, "outcome", string(held.Outcome),
+			"detail", "a newer build claimed this fire for something this one does not do and did not finish it, "+
+				"so it is left as it is")
 	}
 	return false
 }
@@ -732,6 +746,14 @@ func (m *missed) next(at time.Time) bool {
 
 // pending reports whether f is still to be dealt with, not only its claim to end.
 func (f dueFire) pending() bool { return f.done == nil }
+
+// rank puts what is still to be sent before what is only to be ended.
+func (f dueFire) rank() int {
+	if f.pending() {
+		return 0
+	}
+	return 1
+}
 
 // dropPendingMisses leaves of what was missed only the skips this node recorded and
 // whose claim is still to be ended. Every other lies past the mark, for whoever
@@ -795,10 +817,12 @@ func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
 // ([FirePartition]).
 //
 // WHAT IS SENT COMES FIRST: a week's gap of a schedule due every minute is ten
-// thousand rows to record, and no seat waits behind them ([Scheduler.settleMissed]).
-// holds is whether this node holds the duty.
+// thousand rows to record, and no seat waits behind them ([Scheduler.settleMissed]),
+// nor behind a fire that is only to be ended.
 func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization, at time.Time) int {
-	slices.SortStableFunc(s.waiting, func(a, b dueFire) int { return s.order(a.handle, b.handle) })
+	slices.SortStableFunc(s.waiting, func(a, b dueFire) int {
+		return cmp.Or(a.rank()-b.rank(), s.order(a.handle, b.handle))
+	})
 	fired := 0
 	var kept []dueFire
 	unsettled := map[FireMinute]bool{}
@@ -808,11 +832,6 @@ func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization
 			break
 		}
 		minute := f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute
-		if f.handle == "" && unsettled[minute] {
-			// Who missed it is known once a runner's own fire of it is settled.
-			kept = append(kept, f)
-			continue
-		}
 		out := s.note(f.handle, at, s.settle(ctx, company, &f, at))
 		if out == fireSent {
 			fired++
@@ -835,14 +854,15 @@ func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization
 }
 
 // settleMissed records the fires that were missed, the oldest of every schedule's
-// first, so the mark moves with them, as many as ctx leaves time for. unsettled is
-// the minutes a runner's own fire still waits on: who missed one of those is known
-// once that fire is settled, so its schedule waits too.
+// first, so the mark moves with them, as many as ctx leaves time for and none once a
+// settled one could not be ended. unsettled is the minutes a runner's own fire still
+// waits on: who missed one of those is known once that fire is settled, so its
+// schedule waits too.
 func (s *Scheduler) settleMissed(ctx context.Context, company *org.Organization, at time.Time,
 	unsettled map[FireMinute]bool) {
 
 	var waits []missed
-	for len(s.missed) > 0 && ctx.Err() == nil {
+	for len(s.missed) > 0 && ctx.Err() == nil && !s.stuck {
 		oldest := 0
 		for i := range s.missed {
 			if s.missed[i].head.at.Before(s.missed[oldest].head.at) {
@@ -859,7 +879,7 @@ func (s *Scheduler) settleMissed(ctx context.Context, company *org.Organization,
 		case !f.at.After(forgotten):
 			more = m.next(forgotten)
 		case unsettled[f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute],
-			s.recordMissed(ctx, company, f) == fireWaits:
+			s.recordMissed(ctx, company, f, at) == fireWaits:
 			waits = append(waits, *m)
 		default:
 			more = m.next(f.at)
@@ -873,7 +893,7 @@ func (s *Scheduler) settleMissed(ctx context.Context, company *org.Organization,
 		log.InfoContext(ctx, "schedule_misses_wait", "schedules", len(s.missed),
 			"oldest", slices.MinFunc(s.missed, func(a, b missed) int { return a.head.at.Compare(b.head.at) }).head.at,
 			"detail", "fires these schedules missed are not in the history yet: there were more than one tick "+
-				"records, or the coordination store did not answer; the next tick goes on with the oldest")
+				"records, or the coordination store or this node's history did not take one; the next tick goes on with the oldest")
 	}
 }
 
@@ -924,14 +944,34 @@ func (s *Scheduler) settle(ctx context.Context, company *org.Organization, f *du
 		f.done = nil
 		return fireNotSent
 	case f.done != nil:
-		if finish(ctx, s.ledger, *f.done) {
-			f.done = nil
-		}
+		s.end(ctx, f, at)
 		return fireNotSent
 	case late > s.lateMax:
 		return s.skip(ctx, f, OutcomeSkippedCatchup)
 	}
 	return s.fire(ctx, company, f)
+}
+
+// end writes what is left of a fire that is dealt with, its row and then its claim's
+// end, and clears f.done once nothing is.
+//
+// A ROW THE HISTORY DOES NOT TAKE IS WRITTEN AGAIN for as long as a fire may run
+// late, and the claim stays open and the mark before it meanwhile, so the duty's next
+// holder can write it: for a missed fire that row is all there is. After that the
+// claim is ended without it, or a node whose disk stays broken would hold every later
+// miss back. ONE A TICK, while it fails: a broken history fails for each.
+func (s *Scheduler) end(ctx context.Context, f *dueFire, at time.Time) {
+	if f.ending.IsZero() {
+		f.ending = at
+	}
+	again := at.Sub(f.ending) < s.lateMax
+	switch {
+	case again && s.stuck:
+	case record(ctx, s.ledger, *f.done, again):
+		f.done = nil
+	default:
+		s.stuck = true
+	}
 }
 
 // evaluate adds every fire that came due since each schedule was last judged to
@@ -1141,7 +1181,9 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, f *dueF
 // A FIRE THAT WAITED MAY BE MISSED BY NOW: the duty can leave and come back between
 // two ticks, and the skip a peer claimed meanwhile names no runner, so it refuses
 // no runner's claim. The minute is asked first, and where the peer did not finish
-// that skip the fire is judged as missed, which does ([Scheduler.recordMissed]).
+// that skip the fire is judged as missed, which does ([Scheduler.recordMissed]). A
+// node that stands still within one tick, between finding a fire and claiming it, is
+// not caught by this: its fire can be in the history both as missed and as sent.
 func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fireOutcome, bool) {
 	if f.claimed {
 		return fireNotSent, true
@@ -1161,7 +1203,7 @@ func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fir
 			if h.TargetHandle != "" {
 				continue
 			}
-			if unfinished(h) {
+			if unfinished(ctx, h) {
 				s.missed = append(s.missed, missed{until: f.at,
 					head: dueFire{entry: f.entry, at: f.at, loc: f.loc, claim: uuid.New()}})
 			}
@@ -1181,7 +1223,7 @@ func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fir
 		return unknown(err)
 	}
 	for _, h := range held {
-		if h.TargetHandle == f.handle && unfinished(h) {
+		if h.TargetHandle == f.handle && unfinished(ctx, h) {
 			f.takeOver(h)
 			return fireNotSent, true
 		}
@@ -1304,7 +1346,7 @@ type dispatched struct {
 	status  dispatchStatus
 	traceID string
 	runID   string
-	// unfinished is a run sent whose claim is still to be ended.
+	// unfinished is a run sent whose row or claim's end is still to be written.
 	unfinished *Run
 }
 
@@ -1341,16 +1383,23 @@ func (d dispatcher) run(f dispatch) Run {
 
 // record writes what became of a claimed fire to this node's history and ends its
 // claim, reporting whether that is done: once it is so, and whatever has ended the
-// tick since, within [recordBudget]. A row that cannot be written costs the history
-// that row and the fire nothing.
-func record(ctx context.Context, ledger Claimer, run Run) bool {
+// tick since, within [recordBudget]. A row that cannot be written leaves an open claim
+// open where again says somebody comes back to it, and costs the fire nothing.
+func record(ctx context.Context, ledger Claimer, run Run, again bool) bool {
 	writing, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
 	defer cancel()
 	if err := ledger.Record(writing, run); err != nil {
+		again = again && run.Open
+		detail := "the fire is settled; only this node's history lacks its row"
+		if again {
+			detail = "the fire is settled; a later tick writes its row again"
+		}
 		log.WarnContext(ctx, "scheduled_run_not_recorded", "schedule", run.ScheduleName,
 			"scope_id", run.ScopeID, "handle", run.TargetHandle, "fire_label", run.FireLabel,
-			"outcome", string(run.Outcome), "error", err,
-			"detail", "the fire is settled; only this node's history lacks its row")
+			"outcome", string(run.Outcome), "error", err, "detail", detail)
+		if again {
+			return false
+		}
 	}
 	return finish(writing, ledger, run)
 }
@@ -1409,7 +1458,7 @@ func (d dispatcher) send(ctx context.Context, f dispatch) dispatched {
 		out.status = dispatchPublishFailed
 		return out
 	}
-	if !record(ctx, d.ledger, run) {
+	if !record(ctx, d.ledger, run, true) {
 		out.unfinished = &run
 	}
 
@@ -1460,7 +1509,7 @@ func FirePartition(e Entry) string {
 // whether the minute ran. So the fleet is asked first ([missedBy]).
 //
 // AN UNREADABLE STORE RECORDS NOTHING: a skip on a guess may never have happened.
-func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization, f *dueFire) fireOutcome {
+func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization, f *dueFire, at time.Time) fireOutcome {
 	e := f.entry
 	if f.unhandled == nil {
 		minute := e.fireKey(FireLabel(f.at, f.loc), "").FireMinute
@@ -1472,19 +1521,20 @@ func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization,
 					"the next tick asks again")
 			return fireWaits
 		}
-		f.unhandled = f.missedBy(e.Runners(company), held)
+		f.unhandled = f.missedBy(ctx, e.Runners(company), held)
 	}
 	for len(f.unhandled) > 0 {
 		one := &f.unhandled[0]
 		switch {
 		case one.done != nil:
-			if !finish(ctx, s.ledger, *one.done) {
+			if s.end(ctx, one, at); one.done != nil {
 				return fireWaits
 			}
 		case s.skip(ctx, one, OutcomeSkippedCatchup) == fireWaits:
 			f.unhandled = nil // a runner's own claim may take the minute until the next tick
 			return fireWaits
-		case one.done != nil: // skipped just now, its claim still to be ended
+		case one.done != nil: // skipped just now, its row or its claim's end to be written
+			s.stuck = true
 			return fireWaits
 		}
 		f.unhandled = f.unhandled[1:]
@@ -1501,7 +1551,7 @@ func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization,
 // THE EMPTY RUNNER keeps that skip from colliding with a fire of the same minute,
 // each of which names its own: under one, it would spend the claim a later tick of
 // a corrected company needs.
-func (f *dueFire) missedBy(runners []string, held []Run) []dueFire {
+func (f *dueFire) missedBy(ctx context.Context, runners []string, held []Run) []dueFire {
 	skip := func(handle string) dueFire {
 		return dueFire{entry: f.entry, handle: handle, at: f.at, loc: f.loc,
 			claim: uuid.NewSHA1(f.claim, []byte(handle))}
@@ -1512,7 +1562,7 @@ func (f *dueFire) missedBy(runners []string, held []Run) []dueFire {
 	out, holds := []dueFire{}, map[string]bool{}
 	for _, h := range held {
 		holds[h.TargetHandle] = true
-		if unfinished(h) {
+		if unfinished(ctx, h) {
 			out = append(out, skip(h.TargetHandle))
 		}
 	}
@@ -1576,7 +1626,7 @@ func (s *Scheduler) skip(ctx context.Context, f *dueFire, outcome Outcome) fireO
 		return out
 	}
 	run := s.run(f, cmp.Or(f.decided, outcome))
-	if !record(ctx, s.ledger, run) {
+	if !record(ctx, s.ledger, run, true) {
 		f.done = &run
 	}
 	said := skipLines[run.Outcome]

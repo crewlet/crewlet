@@ -305,6 +305,179 @@ func TestAClaimThatCouldNotBeEndedIsEndedLater(t *testing.T) {
 	}
 }
 
+// brokenHistory is a node's history that takes no row while it is broken.
+type brokenHistory struct {
+	*MemoryLedger
+	broken bool
+	// asked is the minute of each row it was handed.
+	asked []string
+}
+
+func (b *brokenHistory) Record(ctx context.Context, run Run) error {
+	b.asked = append(b.asked, run.FireLabel[9:])
+	if b.broken {
+		return errors.New("the disk is full")
+	}
+	return b.MemoryLedger.Record(ctx, run)
+}
+
+// onBrokenHistory is a harness over fleet whose own history takes no row yet.
+func onBrokenHistory(t *testing.T, fleet *silentFleet, o *org.Organization, apply ...func(*Options)) (*harness, *brokenHistory) {
+	t.Helper()
+	history := &brokenHistory{MemoryLedger: NewMemoryLedger(), broken: true}
+	claimer, err := NewSharedClaimer(fleet, history)
+	if err != nil {
+		t.Fatalf("NewSharedClaimer: %v", err)
+	}
+	h, _ := onFleet(t, fleet, o, append([]func(*Options){func(o *Options) { o.Ledger = claimer }}, apply...)...)
+	return h, history
+}
+
+// A ROW THE HISTORY DID NOT TAKE IS WRITTEN LATER, by this node or, once the duty has
+// left it, by the next holder too: for a missed fire that row is all there is.
+// Mutation: end the claim all the same, and the fire is in no history.
+func TestARowTheHistoryDidNotTakeIsWrittenLater(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		at     time.Time
+		paused bool
+		sent   int
+		open   string
+		want   string
+	}{
+		"sent":   {at: tickAt(9, 0, 10), sent: 1, open: "qa fired", want: "0900 fired"},
+		"paused": {at: tickAt(9, 0, 10), paused: true, open: "qa skipped_paused", want: "0900 skipped_paused"},
+		"missed": {at: tickAt(17, 0, 0), open: " skipped_catchup", want: "0900 missed"},
+	} {
+		for _, moved := range []bool{false, true} {
+			holds := true
+			fleet := &silentFleet{Fleet: memory.NewFleet()}
+			h, history := onBrokenHistory(t, fleet, roleOrg(), func(o *Options) {
+				o.Duty = func(context.Context) (bool, error) { return holds, nil }
+				o.Paused = func(uuid.UUID) (bool, error) { return c.paused, nil }
+			})
+			h.downSince(tickAt(8, 59, 30))
+			if got := h.tick(c.at); got != c.sent || len(history.Rows()) != 0 {
+				t.Fatalf("%s: sent %d fires with %v in the history, want %d and none", name, got, history.Rows(), c.sent)
+			}
+			if open := openOn(t, fleet, at0900(h.org)); open != c.open || !fleet.marks.through().Before(tickAt(9, 0, 0)) { //fixedwait:stated instants the case names
+				t.Errorf("%s: %q is open with the mark at %v, want %q and the mark before the fire", name, open,
+					fleet.marks.through(), c.open)
+			}
+			if moved {
+				holds = false
+				peer, rows := onFleet(t, fleet, roleOrg())
+				peer.tick(c.at.Add(10 * time.Second))
+				peer.ledger.inner = rows
+				if got := peer.history(); got != c.want {
+					t.Errorf("%s: the next holder's history holds %q, want %q", name, got, c.want)
+				}
+			}
+			history.broken = false
+			if got := h.tick(c.at.Add(20 * time.Second)); got != 0 || h.waiting() != 0 {
+				t.Errorf("%s, the duty moved %v: sent %d fires with %d waiting, want the row written and nothing else",
+					name, moved, got, h.waiting())
+			}
+			h.ledger.inner = history.MemoryLedger
+			if got, open := h.history(), openOn(t, fleet, at0900(h.org)); got != c.want || open != "" {
+				t.Errorf("%s, the duty moved %v: the history holds %q with %q open, want %q and none", name, moved, got, open, c.want)
+			}
+		}
+	}
+}
+
+// A HISTORY THAT STAYS BROKEN HOLDS NO FIRE BACK, AND THE MARK FOR A WHILE ONLY: what
+// comes due is sent on time, one row a tick is tried again, and past the bound on a
+// late fire a claim is ended without its row. Mutation: try every row on each tick,
+// or before what is to be sent, or keep the claim for good.
+func TestAHistoryThatStaysBrokenHoldsNoFireBack(t *testing.T) {
+	t.Parallel()
+	fleet := &silentFleet{Fleet: memory.NewFleet()}
+	h, history := onBrokenHistory(t, fleet, roleOrg(org.Schedule{Name: "often", Cron: "* 9 * * *", Task: "x"}))
+	h.downSince(tickAt(8, 59, 30))
+	for m := range 5 {
+		if got := h.tick(tickAt(9, m, 10)); got != 1 {
+			t.Fatalf("the fire of 09:0%d: sent %d, want it on time", m, got)
+		}
+	}
+	history.asked = nil
+	if h.tick(tickAt(9, 4, 20)); len(history.asked) != 1 || len(h.s.waiting) != 5 {
+		t.Errorf("a tick tried the rows of %v with %d waiting, want one of the five", history.asked, len(h.s.waiting))
+	}
+	history.asked = nil
+	if h.tick(tickAt(9, 5, 10)); len(history.asked) != 2 || history.asked[0] != "0905" {
+		t.Errorf("a tick with a fire to send tried the rows of %v, want its own first and one more", history.asked)
+	}
+	for m := 6; m < 60; m++ {
+		h.tick(tickAt(9, m, 10))
+	}
+	h.tick(tickAt(9, 59, 20)) // the last one's first try again
+	past := tickAt(9, 59, 20).Add(h.s.lateMax)
+	h.tick(past.Add(-h.s.lateMax / 2))
+	if len(h.s.waiting) != 60 {
+		t.Fatalf("%d claims wait for their rows within the bound, want all 60", len(h.s.waiting))
+	}
+	h.tick(past.Add(time.Minute))
+	if open := openOn(t, fleet, at0900(h.org)); open != "" || h.waiting() != 0 || len(history.Rows()) != 0 {
+		t.Errorf("past the bound %d claims wait, the first %q, with %v in the history; want none", h.waiting(), open, history.Rows())
+	}
+	if got := fleet.marks.through(); !got.Equal(past.Add(time.Minute)) {
+		t.Errorf("the mark stands at %v, held back by rows nobody writes any more", got)
+	}
+}
+
+// A HISTORY THAT TAKES NO ROW IS NOT ASKED FOR EVERY MISS: each would claim a fire
+// this node cannot record, and say so on every tick. Mutation: go on with the next.
+func TestAHistoryThatStaysBrokenIsAskedForOneMissATick(t *testing.T) {
+	t.Parallel()
+	fleet := &silentFleet{Fleet: memory.NewFleet()}
+	h, history := onBrokenHistory(t, fleet, roleOrg(org.Schedule{Name: "a", Cron: "0 9 * * *", Task: "x"},
+		org.Schedule{Name: "b", Cron: "0 10 * * *", Task: "x"}))
+	h.downSince(tickAt(8, 59, 30))
+	for s := range 2 {
+		history.asked = nil
+		if h.tick(tickAt(17, 0, 10*s)); !slices.Equal(history.asked, []string{"0900"}) {
+			t.Errorf("tick %d tried the rows of %v, want the oldest miss's alone", s, history.asked)
+		}
+	}
+	history.broken = false
+	h.tick(tickAt(17, 0, 20))
+	h.ledger.inner = history.MemoryLedger
+	if got := h.history(); got != "0900 missed, 1000 missed" {
+		t.Errorf("the history holds %q once it takes rows, want both misses", got)
+	}
+}
+
+// A CLAIM SAYS WHAT ITS MAKER DOES NOW: made for a skip, unanswered, and asked for
+// again once the seat was resumed, it is one of a fire to send. So the next holder
+// finds the fire under its trace, not a skip of what the seat ran. Mutation: leave
+// the claim as it was first written.
+func TestAClaimAskedAgainForAFireSaysSo(t *testing.T) {
+	t.Parallel()
+	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: true}
+	paused := true
+	lost, _ := onFleet(t, fleet, roleOrg(), func(o *Options) {
+		o.Paused = func(uuid.UUID) (bool, error) { return paused, nil }
+	})
+	lost.downSince(tickAt(8, 59, 30))
+	lost.tick(tickAt(9, 0, 10))
+	if open := openOn(t, fleet, at0900(lost.org)); open != "qa skipped_paused" {
+		t.Fatalf("%q is open, want the paused skip", open)
+	}
+	paused, fleet.silent, fleet.unfinished = false, false, true
+	if got := lost.tick(tickAt(9, 0, 20)); got != 1 {
+		t.Fatalf("sent %d fires once the seat was resumed, want one", got)
+	}
+	fleet.unfinished = false
+	next, history := onFleet(t, fleet, roleOrg())
+	next.tick(tickAt(17, 0, 0))
+	next.ledger.inner = history
+	rows, sent := history.Rows(), lost.q.inboxTasks()
+	if got := next.history(); got != "0900 missed by qa" || rows[0].TraceID != sent[0].ev.TraceID {
+		t.Errorf("the next holder's history holds %q as %+v, want the fire under trace %s", got, rows, sent[0].ev.TraceID)
+	}
+}
+
 // NOTHING WAITS FOR A CLAIM THE STORE HAS FORGOTTEN: there is none left to end.
 // Mutation: keep it, and the mark stands before its fire for good.
 func TestAForgottenClaimIsNotEnded(t *testing.T) {
