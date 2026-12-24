@@ -101,7 +101,6 @@ crewlet secrets keygen -key-id 2026-01    # prints the export line below
 export CREWLET_SECRET_KEY_2026_01="<the base64 key it printed>"
 export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 export ANTHROPIC_API_KEY="sk-ant-..."     # Claude Code's key — or sign it in on your Claude plan
-export OPENAI_API_KEY="sk-..."            # embeddings
 
 crewlet llm doctor     # the model end to end: the harness, its sign-in, a real tool call
 crewlet run            # reads ./crewlet.yaml (Tier A) and ./company.yaml (Tier B)
