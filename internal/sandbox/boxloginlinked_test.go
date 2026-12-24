@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -967,8 +968,12 @@ func TestAPlaceLeavesTheRecordCleanOrTheBoxIsNotKept(t *testing.T) {
 					writeFile(t, b.shared, theShared)
 				}
 				stepped := strings.Contains(relaunch, "with steps")
+				writeHome(t, b, GitAccessFile, "the run's")
 				if launch != nil {
 					held, err := launch(b)
+					if holds != theShared && !inHome(b, GitAccessFile) { // which a login replaced takes along
+						t.Error("the run's Gitlet credential went with a copy of its login")
+					}
 					if refused := holds == atOld && !stepped; (err != nil) != refused || held.keptOut != "" {
 						t.Fatalf("the relaunch: %+v, %v, want it refused: %v", held, err, refused)
 					}
@@ -1022,6 +1027,8 @@ func TestABoxMarkedForAFileItsStepsLeftIsNotKept(t *testing.T) {
 		"a directory":                         {"dot.json", `rm dot.json; mkdir dot.json`},
 		"the login's own that cannot be read": {loginRel, `chmod 000 ` + loginRel},
 		"a pipe in the login's place":         {loginRel, `rm ` + loginRel + `; mkfifo ` + loginRel},
+		"a pipe the path alone leads to":      {"new.json", `rm dot.json; mkfifo new.json; ln -sf ../new.json ` + loginRel},
+		"a pipe both lead to":                 {"new.json", `rm dot.json; mkfifo new.json; ln -s new.json dot.json; ln -sf ../new.json ` + loginRel},
 	} {
 		at, step := file.at, file.step
 		for way, tc := range map[string]struct {
@@ -1035,7 +1042,7 @@ func TestABoxMarkedForAFileItsStepsLeftIsNotKept(t *testing.T) {
 		} {
 			reads := strings.Contains(step, "written-at")
 			if strings.Contains(step, "chmod") && os.Geteuid() == 0 || way != "put in anew" && reads ||
-				at == loginRel && way != "kept out over that" {
+				at != "dot.json" && way != "kept out over that" {
 				continue // root reads it, and a login there is the box's where its path has none
 			}
 			t.Run(name+", the login "+way, func(t *testing.T) {
@@ -1058,7 +1065,7 @@ func TestABoxMarkedForAFileItsStepsLeftIsNotKept(t *testing.T) {
 				if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); (err == nil) != reads || reads && (len(found) != 1 || string(found[0]) != atOld) {
 					t.Errorf("a session is scrubbed of %q (%v), want what %s holds, or an error where that does not read", found, err, at)
 				}
-				for _, change := range []string{`true`, `rm -rf ` + at + `; echo "{}" > ` + at, `rm ` + at} {
+				for _, change := range []string{`true`, `rm -rf ` + at + `; : > ` + at, `rm -rf ` + at + `; echo "{}" > ` + at, `rm ` + at} {
 					b.inHomeOf(t, "", change)
 					if change != "true" {
 						if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err == nil {
@@ -1124,8 +1131,166 @@ func TestALoginAtItsOldPlaceIsNamedWhereItsPathIsShut(t *testing.T) {
 	if err := os.Symlink("two\nlines", filepath.Join(b.Home(), ".claude")); err != nil { // which the engine does not follow
 		t.Fatal(err)
 	}
-	if found, err := b.restarted(t).Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != atOld {
+	b = b.restarted(t)
+	if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != atOld {
 		t.Errorf("a session is scrubbed of %q (%v), want what the old place holds", found, err)
+	}
+	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+		t.Error("the box is kept, and its path may lead to a login")
+	}
+}
+
+// AN OLD PLACE STAYS ON RECORD WHILE ITS PATH HAS NONE, also of a file nobody signed in
+// to: what may be a login there later refuses the box.
+//
+// Mutation: record that the file lies nowhere.
+func TestAnOldPlaceStaysOnRecordWhileItsPathHasNone(t *testing.T) {
+	t.Parallel()
+	const second = ".second/auth.json"
+	b := newLoginBox(t, newDirect(t), false)
+	if err := writeRecord(b.layout, setupRecord, []byte("setup")); err != nil {
+		t.Fatal(err)
+	}
+	b.files[second] = filepath.Join(filepath.Dir(b.shared), "auth.json") // which nobody signed in
+	if held, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), b.files, testRules(b.files), wholeFiles(loginRel, second), false); err != nil || held.keptOut != "" {
+		t.Fatalf("HoldLogin: %+v, %v", held, err)
+	}
+	for _, step := range []string{"true", `mkdir -p .second && ln -s ../old.json ` + second, `rm -r .second && ln -s /srv/none .second`} {
+		b.inHomeOf(t, "", step)
+		if held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), b.files, testRules(b.files), wholeFiles(loginRel, second)); err != nil || held.keptOut != "" {
+			t.Fatalf("HoldSeeded after %s: %+v, %v", step, held, err)
+		}
+	}
+	writeHome(t, b, "old.json", atOld)
+	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+		t.Error("the box is kept with what may be a login where its path led")
+	}
+}
+
+// A BOX WHOSE LOGINS CANNOT BE KNOWN OR TAKEN OUT IS REFUSED, to a keep, to an agent that
+// signs in itself and to another sign-in's launch, its record left: a mark or a path that
+// does not read, a record that does not go, a login that cannot be taken out of its file.
+// So is one to go on in whose login's place cannot be recorded, or is a copy of a shared
+// login nobody can read.
+//
+// Mutations, each red: pass over any one of these errors.
+func TestABoxWhoseLoginsCannotBeKnownIsRefused(t *testing.T) {
+	t.Parallel()
+	const link = `mv ` + loginRel + ` dot.json && ln -s ../dot.json ` + loginRel
+	shut := func(t *testing.T, dir string) {
+		if err := setDirMode(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = setDirMode(dir, 0o700) })
+	}
+	for name, tc := range map[string]struct {
+		rooted bool // root is refused nothing there
+		goesOn bool // asked of a launch that goes on with its login
+		box    func(*testing.T) loginBox
+	}{
+		"a mark that does not read": {box: func(t *testing.T) loginBox {
+			b := movedBox(t, "true")
+			if err := writeRecord(b.layout, leftLoginsRecord, []byte(`{"torn`)); err != nil {
+				t.Fatal(err)
+			}
+			if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err == nil {
+				t.Errorf("a session is scrubbed of %q, and the mark does not read", found)
+			}
+			return b
+		}},
+		"a pipe at the path, a login at the old place": {box: func(t *testing.T) loginBox {
+			b := movedBox(t, link)
+			b.inHomeOf(t, "", `rm `+loginRel+` && mkfifo `+loginRel)
+			writeHome(t, b, "dot.json", rotatedLogin)
+			return b
+		}},
+		"records that take no change": {rooted: true, box: func(t *testing.T) loginBox {
+			b := movedBox(t, "true")
+			shut(t, b.layout.records())
+			return b
+		}},
+		"a file with settings that takes none": {rooted: true, box: func(t *testing.T) loginBox {
+			b := newLoginBox(t, newDirect(t), false)
+			if err := writeRecord(b.layout, setupRecord, []byte("setup")); err != nil {
+				t.Fatal(err)
+			}
+			rules := map[string]harnessprofile.FileRule{loginRel: {LoginKeys: []string{"token"}, RefreshKeys: []string{"token"}}}
+			if held, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), b.files, rules, rules, false); err != nil || held.keptOut != "" {
+				t.Fatalf("HoldLogin: %+v, %v", held, err)
+			}
+			writeHome(t, b, loginRel, `{"theme":"dark","token":"first"}`)
+			shut(t, filepath.Dir(b.boxs))
+			return b
+		}},
+		"its new place, not to be recorded": {rooted: true, goesOn: true, box: func(t *testing.T) loginBox {
+			b := newLoginBox(t, newDirect(t), true)
+			b.inHomeOf(t, "", link)
+			shut(t, b.layout.records())
+			return b
+		}},
+		"a shared login nobody can read": {goesOn: true, box: func(t *testing.T) loginBox {
+			b := replacedLink(t, atOld)
+			dir := filepath.Dir(b.shared)
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, dir, "in the way")
+			return b
+		}},
+		"a shared login nobody can lock": {goesOn: true, box: func(t *testing.T) loginBox {
+			b := replacedLink(t, atOld)
+			lock := hostbox.CredentialLock(filepath.Dir(b.shared))
+			if err := errors.Join(os.RemoveAll(lock), os.Mkdir(lock, 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}},
+	} {
+		if tc.rooted && os.Geteuid() == 0 {
+			continue
+		}
+		ways := loginWays
+		if tc.goesOn {
+			ways = map[string]func(*testing.T, loginBox) error{"gone on in": func(t *testing.T, b loginBox) error {
+				_, err := b.hold(t, b.files, false)
+				return err
+			}}
+		}
+		for way, next := range ways {
+			if way == ended || way == stepsRan {
+				continue
+			}
+			t.Run(name+", "+way, func(t *testing.T) {
+				t.Parallel()
+				b := tc.box(t)
+				if err := next(t, b); err == nil {
+					t.Error("the box is not refused")
+				}
+				if record, err := seededLogins(b.layout); err != nil || len(record) == 0 {
+					t.Errorf("the box's record of its logins is %v (%v), want it left", record, err)
+				}
+			})
+		}
+	}
+}
+
+// A LOGIN MOVED ON BETWEEN TWO LOOKS IS NOT ONE THAT IS GONE: nothing lies where its path
+// led, and the path leads on, so the drop fails and the record stays.
+//
+// Mutation: take what is not there for a login gone.
+func TestALoginMovedOnAsItIsTakenOutIsNotGone(t *testing.T) {
+	t.Parallel()
+	b := movedBox(t, `mv .claude dot && ln -s dot .claude`)
+	layout, done := b.layout, false
+	layout.loginStep = func(step string) {
+		if step == loginPlaced && !done {
+			done = true
+			b.inHomeOf(t, "", `mv dot new && rm .claude && ln -s new .claude`)
+		}
+	}
+	_, err := dropLogin(t.Context(), layout, nil, false)
+	if record, _ := seededLogins(b.layout); err == nil || len(record) == 0 {
+		t.Errorf("the drop answers %v, its record then %v; want it failed and the record left", err, record)
 	}
 }
 
@@ -1342,14 +1507,14 @@ func TestABoxIsSeededWithNoLoginItsRecordDoesNotName(t *testing.T) {
 }
 
 // THE SESSION OF A RUN IN A MARKED BOX IS KEPT, scrubbed of what the file holds, and the
-// turn's next launch goes in a fresh box. Where the place held the seed that launch goes on
-// in the box, and its session is scrubbed of the copy that went, now in no file.
+// turn's next launch goes in a fresh box. Where the place held a copy of the path's own that
+// launch goes on in the box, and its session is scrubbed of the copy that went, now in no file.
 //
 // Mutations, each red: refuse the session over a mark that reads; seal no value of a copy
 // that went; go on in the marked box.
 func TestTheSessionOfAMarkedBoxIsKept(t *testing.T) {
 	t.Parallel()
-	for name, marked := range map[string]bool{"another login": true, "the seed": false} {
+	for name, marked := range map[string]bool{"another login": true, "the path's own": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
@@ -1373,7 +1538,7 @@ func TestTheSessionOfAMarkedBoxIsKept(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Connect: %v", err)
 				}
-				want := "first"
+				want := "rotated"
 				if marked {
 					want = "written-at-the-old-place"
 					writeFile(t, filepath.Join(home, "dot.json"), atOld)
@@ -1382,11 +1547,12 @@ func TestTheSessionOfAMarkedBoxIsKept(t *testing.T) {
 						t.Fatalf("HoldSeeded: %v", err)
 					}
 				} else {
+					writeFile(t, filepath.Join(home, "dot.json"), rotatedLogin)
 					l.relaunch(t, rig, nil)
 					if run = rig.get("t1"); inHome(loginBox{Sandbox: box}, "dot.json") {
-						t.Error("the seed lies where the login lay before")
+						t.Error("the copy lies where the login lay before")
 					}
-					writeFile(t, l.shared, otherLogin) // so nothing but the seal names it
+					writeFile(t, filepath.Join(home, loginRel), otherLogin) // so nothing but the seal names it
 				}
 				if scrub, err := rig.coordinator.scrubValues(t.Context(), run, box); err != nil || !slices.Contains(scrub, want) {
 					t.Errorf("the session is scrubbed of %q (%v), want %q among them", scrub, err, want)
@@ -1492,7 +1658,8 @@ func TestAnOldPlaceThatLeadsToAnotherFileIsThatOnes(t *testing.T) {
 // written back as it ends. What a session is scrubbed of holds either.
 //
 // Mutations, each red: read the login at its path alone; refuse no box for what lies
-// there; name for the scrub what the path holds alone, or only for a run handed a login.
+// there; name for the scrub what the path holds alone, or only for a run handed a login; pass
+// over an old place that does not read.
 func TestARelaunchFindsTheLoginAtItsOldPlace(t *testing.T) {
 	t.Parallel()
 	const atOld = `{"token":"written-at-the-old-place"}`
@@ -1528,6 +1695,17 @@ func TestARelaunchFindsTheLoginAtItsOldPlace(t *testing.T) {
 			if scrub, err := rig.coordinator.scrubValues(t.Context(), rig.get("t1"), box); err != nil || !slices.Contains(scrub, "written-at-the-old-place") {
 				t.Errorf("a session of a run handed no login is scrubbed of %q (%v), want what the old place holds among them", scrub, err)
 			}
+			old := filepath.Join(home, l.at)
+			if err := errors.Join(os.Remove(old), os.Mkdir(old, 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			if scrub, err := rig.coordinator.scrubValues(t.Context(), run, box); !errors.Is(err, ErrHandedUnknown) {
+				t.Errorf("a session is scrubbed of %q (%v), and the old place does not read", scrub, err)
+			}
+			if err := os.Remove(old); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, old, atOld)
 			others := anotherLogin(t)
 			before, now := l.relaunched(t, rig, func(req *LaunchRequest) {
 				req.Spec.CredentialFiles = others
@@ -1757,30 +1935,37 @@ func TestALoginPlaceChangedSinceIsKeptOut(t *testing.T) {
 	}
 }
 
-// A LOGIN MADE A LINK AS THE BOX IS LOOKED AT IS SAID TO BE, not that it reads as none.
+// A LOGIN MADE A LINK AS THE BOX IS LOOKED AT, or as the launch's is put in, IS SAID TO BE,
+// not that it reads as none, nor that none can be put there.
 //
-// Mutation: answer the open's own error.
+// Mutations, each red: answer the open's own error; answer the write's.
 func TestALoginMadeALinkAsItIsReadIsSaidSo(t *testing.T) {
-	logs, local, dropped := captureLogs(t), newDirect(t), false
-	b := newLoginBox(t, local, true)
-	local.loginStep = func(step string) {
-		if step == loginRecordRemoved {
-			dropped = true
-		} else if dropped && step == loginPlaced {
-			dropped = false
-			if err := os.Symlink("/srv/of-the-box", b.boxs); err != nil {
-				t.Error(err)
+	for after, whole := range map[string]bool{loginRecordRemoved: false, loginRecorded: true} {
+		logs, local, now := captureLogs(t), newDirect(t), false
+		b := newLoginBox(t, local, true)
+		local.loginStep = func(step string) {
+			if step == after {
+				now = true
+			} else if now && step == loginPlaced {
+				now = false
+				at := b.boxs
+				if whole {
+					at = filepath.Dir(b.boxs)
+				}
+				if err := errors.Join(os.RemoveAll(at), os.Symlink("/srv/of-the-box", at)); err != nil {
+					t.Error(err)
+				}
 			}
 		}
-	}
-	box, err := local.Connect(t.Context(), b.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	others := anotherLogin(t)
-	held, err := box.(loginHolder).HoldSeeded(t.Context(), others, testRules(others), wholeFiles(loginRel))
-	if err != nil || held.keptOut != loginRel || !strings.Contains(logs.String(), "was made a link while the engine was at it") {
-		t.Errorf("HoldSeeded: %+v, %v, and the log says %q; want the login kept out for that reason", held, err, logs)
+		box, err := local.Connect(t.Context(), b.ID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		others := anotherLogin(t)
+		held, err := box.(loginHolder).HoldSeeded(t.Context(), others, testRules(others), wholeFiles(loginRel))
+		if err != nil || held.keptOut != loginRel || !strings.Contains(logs.String(), "was made a link while the engine was at it") {
+			t.Errorf("HoldSeeded, changed after %s: %+v, %v, and the log says %q; want the login kept out for that reason", after, held, err, logs)
+		}
 	}
 }
 
