@@ -2723,8 +2723,8 @@ var table = []rule{
 		kind:     KindCodeCopyDamaged,
 		explains: []string{"code_pack_checksum_mismatch"},
 		title:    "A server's copy of a repository is damaged",
-		person: "A server's copy of a repository is damaged, and repairing it has not worked. " +
-			"Git may fail there until it is repaired.",
+		person: "A server's copy of a repository is damaged, so git may fail there. " +
+			"Fix the cause in its details, then repair it in Gitlet's settings.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("%d repository copy(ies) on this node are damaged and not repaired: %s",
 					r.CodeCopiesDamaged, r.CodeCopiesDamagedSaid),
