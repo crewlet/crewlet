@@ -1733,46 +1733,48 @@ func TestALoginMadeALinkAsItIsReadIsSaidSo(t *testing.T) {
 	}
 }
 
-// A FILE OF SETTINGS MADE A LINK AS ITS LOGIN IS TAKEN OUT, between its read and its
-// rewrite, IS LEFT: nothing is written where the link leads. Where setup steps just ran
-// the launch goes on; a drop that is to leave no login in the home fails.
+// A FILE OF SETTINGS MADE A LINK AS ITS LOGIN IS TAKEN OUT, before its read or between
+// that and its rewrite, IS LEFT: nothing is written where the link leads. Where setup
+// steps just ran the launch goes on; a drop that is to leave no login in the home fails.
 //
 // Mutations, each red: take the refusal for the home's failure; pass over it always.
 func TestAFileOfSettingsMadeALinkAsItsLoginIsTakenOut(t *testing.T) {
 	t.Parallel()
 	rules := map[string]harnessprofile.FileRule{loginRel: {LoginKeys: []string{"token"}}}
 	for name, whole := range map[string]bool{"the directory": true, "the file": false} {
-		for _, stepped := range []bool{true, false} {
-			t.Run(name+", setup steps just ran "+strconv.FormatBool(stepped), func(t *testing.T) {
-				t.Parallel()
-				b, outside, reached := newLoginBox(t, newDirect(t), false), t.TempDir(), 0
-				writeHome(t, b, loginRel, `{"theme":"dark","token":"first"}`)
-				theirs := filepath.Join(outside, filepath.Base(loginRel))
-				writeFile(t, theirs, otherLogin)
-				layout := b.layout
-				layout.loginStep = func(step string) {
-					if step != loginLessened {
-						return
+		for _, when := range []string{loginWrittenBack, loginLessened} {
+			for _, stepped := range []bool{true, false} {
+				t.Run(name+" once "+when+", setup steps just ran "+strconv.FormatBool(stepped), func(t *testing.T) {
+					t.Parallel()
+					b, outside, reached := newLoginBox(t, newDirect(t), false), t.TempDir(), 0
+					writeHome(t, b, loginRel, `{"theme":"dark","token":"first"}`)
+					theirs := filepath.Join(outside, filepath.Base(loginRel))
+					writeFile(t, theirs, otherLogin)
+					layout := b.layout
+					layout.loginStep = func(step string) {
+						if step != when {
+							return
+						}
+						reached++
+						at, to := b.boxs, theirs
+						if whole {
+							at, to = filepath.Dir(b.boxs), outside
+						}
+						if err := errors.Join(os.RemoveAll(at), os.Symlink(to, at)); err != nil {
+							t.Error(err)
+						}
 					}
-					reached++
-					at, to := b.boxs, theirs
-					if whole {
-						at, to = filepath.Dir(b.boxs), outside
+					if _, err := dropLogin(t.Context(), layout, rules, stepped); (err == nil) != stepped {
+						t.Errorf("the drop answers %v, want an error: %v", err, !stepped)
 					}
-					if err := errors.Join(os.RemoveAll(at), os.Symlink(to, at)); err != nil {
-						t.Error(err)
+					if reached != 1 {
+						t.Fatalf("the premise: the drop came to this step %d times, want once", reached)
 					}
-				}
-				if _, err := dropLogin(t.Context(), layout, rules, stepped); (err == nil) != stepped {
-					t.Errorf("the drop answers %v, want an error: %v", err, !stepped)
-				}
-				if reached != 1 {
-					t.Fatalf("the premise: the file's settings were worked out %d times, want once", reached)
-				}
-				if names, err := os.ReadDir(outside); err != nil || len(names) != 1 || readOr(t, theirs) != otherLogin {
-					t.Errorf("the directory beside the box holds %v (%v), want its login as it was", names, err)
-				}
-			})
+					if names, err := os.ReadDir(outside); err != nil || len(names) != 1 || readOr(t, theirs) != otherLogin {
+						t.Errorf("the directory beside the box holds %v (%v), want its login as it was", names, err)
+					}
+				})
+			}
 		}
 	}
 }
