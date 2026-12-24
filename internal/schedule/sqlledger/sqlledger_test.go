@@ -100,8 +100,8 @@ func TestALedgerWithNoDatabaseSaysSo(t *testing.T) {
 			if _, err := tc.l.Purge(ctx, time.Now()); !errors.Is(err, sqlledger.ErrNoDB) {
 				t.Errorf("Purge = %v, want ErrNoDB", err)
 			}
-			if _, err := tc.l.MinuteRunners(ctx, schedule.FireMinute{}); !errors.Is(err, sqlledger.ErrNoDB) {
-				t.Errorf("MinuteRunners = %v, want ErrNoDB", err)
+			if _, err := tc.l.MinuteClaims(ctx, schedule.FireMinute{}); !errors.Is(err, sqlledger.ErrNoDB) {
+				t.Errorf("MinuteClaims = %v, want ErrNoDB", err)
 			}
 		})
 	}
@@ -141,12 +141,12 @@ func TestAClaimAgainstNoTableIsUnknownNotARefusal(t *testing.T) {
 	}
 	// The read's own wrong answer is the other false: "nobody holds this
 	// minute" has the catchup pass record a skip it cannot know is due.
-	held, err := ledger.MinuteRunners(t.Context(), minute)
+	held, err := ledger.MinuteClaims(t.Context(), minute)
 	if err == nil {
-		t.Fatal("MinuteRunners against a schemaless database succeeded, want an error")
+		t.Fatal("MinuteClaims against a schemaless database succeeded, want an error")
 	}
 	if len(held) > 0 {
-		t.Fatal("MinuteRunners reported a minute held that it could not have read")
+		t.Fatal("MinuteClaims reported a minute held that it could not have read")
 	}
 }
 

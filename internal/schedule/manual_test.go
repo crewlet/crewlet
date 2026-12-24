@@ -142,10 +142,10 @@ func TestAnAskNeitherTakesNorIsRefusedByTheTicksClaim(t *testing.T) {
 		t.Fatalf("ask after the tick = %+v, %v, want fired", runs, err)
 	}
 	e, _ := Find(r.h.org, types.ScheduleScopeRole, "qa", "smoke")
-	held, err := r.h.ledger.MinuteRunners(t.Context(), FireMinute{Scope: e.Scope, ScopeID: e.ScopeID,
+	held, err := r.h.ledger.MinuteClaims(t.Context(), FireMinute{Scope: e.Scope, ScopeID: e.ScopeID,
 		ScheduleName: "smoke", FireLabel: FireLabel(tickAt(10, 0, 0), mustZone(t, "UTC"))})
 	if err != nil || len(held) > 0 {
-		t.Fatalf("MinuteRunners(10:00) = %q, %v: an ask must not hold a minute it never stood for", held, err)
+		t.Fatalf("MinuteClaims(10:00) = %v, %v: an ask must not hold a minute it never stood for", held, err)
 	}
 }
 

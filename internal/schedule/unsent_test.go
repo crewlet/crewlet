@@ -53,11 +53,6 @@ func TestAFireWhosePublishFailedIsSentAgainUnderOneEventID(t *testing.T) {
 			t.Fatalf("Tick = %d with %v in the history, want none of a fire that may be nowhere", got, history.Rows())
 		}
 	}
-	peer, _ := onFleet(t, fleet, roleOrg())
-	peer.seed(tickAt(8, 59, 30))
-	if got := peer.tick(tickAt(9, 0, 35)); got != 0 {
-		t.Fatalf("a peer sent %d fires this node had claimed", got)
-	}
 	// ITS CLAIM IS ITS OWN ALREADY, so a claim store gone meanwhile holds up nothing.
 	q.lost, fleet.silent = false, true
 	if got := h.tick(tickAt(9, 0, 40)); got != 1 {

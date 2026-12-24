@@ -468,7 +468,7 @@ func (h *fleetHarness) claimFire(minute, runner string, at time.Time) bool {
 
 func (h *fleetHarness) claimFireAs(claim uuid.UUID, minute, runner string, at time.Time) bool {
 	h.t.Helper()
-	won, err := h.f.ClaimFire(h.ctx, minute, runner, claim, at)
+	won, err := h.f.ClaimFire(h.ctx, minute, coord.FireClaim{Runner: runner, ID: claim, At: at})
 	if err != nil {
 		h.t.Fatalf("ClaimFire(%s, %q): %v", minute, runner, err)
 	}
@@ -483,11 +483,20 @@ func (h *fleetHarness) fireMinuteClaimed(minute string) bool {
 // fireMinuteRunners is who holds the minute, sorted.
 func (h *fleetHarness) fireMinuteRunners(minute string) []string {
 	h.t.Helper()
-	held, err := h.f.FireMinuteRunners(h.ctx, minute)
-	if err != nil {
-		h.t.Fatalf("FireMinuteRunners(%s): %v", minute, err)
+	held := []string{}
+	for _, claim := range h.fireMinuteClaims(minute) {
+		held = append(held, claim.Runner)
 	}
 	return slices.Sorted(slices.Values(held))
+}
+
+func (h *fleetHarness) fireMinuteClaims(minute string) []coord.FireClaim {
+	h.t.Helper()
+	held, err := h.f.FireMinuteClaims(h.ctx, minute)
+	if err != nil {
+		h.t.Fatalf("FireMinuteClaims(%s): %v", minute, err)
+	}
+	return held
 }
 
 func (h *fleetHarness) fireMark(node coord.Fleet) coord.FireMark {
@@ -626,7 +635,70 @@ var fireCases = []fleetCase{{
 		}
 		h.claimFire("unit|platform|standup|20260314T0901", "eng-4", h.now())
 		if got := h.fireMinuteRunners(minute); !slices.Equal(got, want) {
-			h.t.Errorf("FireMinuteRunners = %q, want %q", got, want)
+			h.t.Errorf("FireMinuteClaims names %q, want %q", got, want)
+		}
+	},
+}, {
+	// What the duty's next holder goes by: an open claim says what is still to be
+	// done and under which id and trace, and says nothing more once its fire is
+	// dealt with. Only the claim itself is finished: not another's, and not a
+	// skip's beside it.
+	name: "a claim is open until its own id finishes it",
+	fn: func(h *fleetHarness) {
+		nodes := h.nodes(2)
+		minute := "unit|platform|standup|20260314T0900"
+		open := coord.OpenFire{Outcome: "fired", TraceID: "0af7651916cd43dd8448eb211c80319c", SpanID: "b7ad6b7169203331"}
+		ids := map[string]uuid.UUID{"eng-1": uuid.New(), "eng-2": uuid.New(), "": uuid.New()}
+		for runner, id := range ids {
+			if won, err := nodes[0].ClaimFire(h.ctx, minute, coord.FireClaim{Runner: runner, ID: id, At: h.now(),
+				Open: &open}); err != nil || !won {
+				h.t.Fatalf("claim for %q = %v, %v", runner, won, err)
+			}
+		}
+		if !h.claimFire(minute, "eng-3", h.now()) {
+			h.t.Fatal("a claim that is not open lost")
+		}
+		stillOpen := func() []string {
+			out := []string{}
+			for _, claim := range h.fireMinuteClaims(minute) {
+				if claim.Open == nil {
+					continue
+				}
+				if out = append(out, claim.Runner); claim.ID != ids[claim.Runner] || *claim.Open != open {
+					h.t.Errorf("the open claim of %q reads %s, %+v; want its maker's %s, %+v", claim.Runner,
+						claim.ID, *claim.Open, ids[claim.Runner], open)
+				}
+			}
+			return slices.Sorted(slices.Values(out))
+		}
+		finish := func(runner string, id uuid.UUID, want ...string) {
+			h.t.Helper()
+			if err := nodes[1].FinishFire(h.ctx, minute, runner, id); err != nil {
+				h.t.Fatalf("FinishFire(%q): %v", runner, err)
+			}
+			if got := stillOpen(); !slices.Equal(got, want) {
+				h.t.Errorf("open after finishing %q: %q, want %q", runner, got, want)
+			}
+		}
+		finish("eng-1", uuid.New(), "", "eng-1", "eng-2")
+		finish("eng-1", ids["eng-1"], "", "eng-2")
+		finish("eng-1", ids["eng-1"], "", "eng-2")
+		finish("nobody", uuid.New(), "", "eng-2")
+		finish("", ids[""], "eng-2")
+		if h.claimFire(minute, "eng-1", h.now()) {
+			h.t.Error("a finished fire was claimed again, so it is sent twice")
+		}
+		if !h.claimFireAs(ids["eng-1"], minute, "eng-1", h.now()) {
+			h.t.Error("a claim nobody was to finish does not know its own id")
+		}
+		// ASKED AGAIN AFTER A LOST ANSWER, an open claim is its maker's until
+		// somebody has dealt with its fire.
+		for runner, want := range map[string]bool{"eng-1": false, "eng-2": true} {
+			won, err := nodes[0].ClaimFire(h.ctx, minute, coord.FireClaim{Runner: runner, ID: ids[runner], At: h.now(),
+				Open: &open})
+			if err != nil || won != want {
+				h.t.Errorf("the open claim of %q asked for again = %v, %v; want %v", runner, won, err, want)
+			}
 		}
 	},
 }, {
@@ -657,22 +729,25 @@ var fireCases = []fleetCase{{
 	// matters as much: answered "unclaimed", it writes a skip.
 	name: "an unnamed minute is an error, not a lost race or an empty answer",
 	fn: func(h *fleetHarness) {
-		if won, err := h.f.ClaimFire(h.ctx, "role|cto|standup|20260314T0900", "cto", uuid.Nil, h.now()); err == nil || won {
+		if won, err := h.f.ClaimFire(h.ctx, "role|cto|standup|20260314T0900", coord.FireClaim{Runner: "cto"}); err == nil || won {
 			h.t.Errorf("a claim with no id = %v, %v; want an error, since every such claim is the same one", won, err)
 		}
-		won, err := h.f.ClaimFire(h.ctx, "", "cto", uuid.New(), h.now())
+		won, err := h.f.ClaimFire(h.ctx, "", coord.FireClaim{Runner: "cto", ID: uuid.New()})
 		if err == nil {
 			h.t.Error("ClaimFire accepted an empty minute")
 		}
 		if won {
 			h.t.Error("ClaimFire granted an empty minute")
 		}
-		held, err := h.f.FireMinuteRunners(h.ctx, "")
+		held, err := h.f.FireMinuteClaims(h.ctx, "")
 		if err == nil {
-			h.t.Error("FireMinuteRunners answered for an empty minute")
+			h.t.Error("FireMinuteClaims answered for an empty minute")
 		}
 		if len(held) > 0 {
-			h.t.Errorf("FireMinuteRunners said %q hold an empty minute", held)
+			h.t.Errorf("FireMinuteClaims said %v hold an empty minute", held)
+		}
+		if err := h.f.FinishFire(h.ctx, "", "cto", uuid.New()); err == nil {
+			h.t.Error("FinishFire finished a fire of no minute")
 		}
 	},
 }, {

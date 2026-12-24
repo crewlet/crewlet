@@ -43,7 +43,7 @@
 //   - Purge twice in succession, the second finding nothing;
 //   - Claim of an identity a Purge has just dropped, which must be granted:
 //     the case that catches a sweep that drops the record and keeps the key;
-//   - MinuteRunners of an empty ledger, of a minute held by a fire, a paused
+//   - MinuteClaims of an empty ledger, of a minute held by a fire, a paused
 //     record or a skip alone, of a minute whose neighbours are held, and of
 //     a minute a Purge has just emptied;
 //   - the rows after a Purge, which must not include what was swept;
@@ -53,7 +53,7 @@
 // # What the suite reads
 //
 // The contract's one read is a yes or no about a minute
-// ([schedule.Claimer.MinuteRunners]); nothing in the engine lists a ledger,
+// ([schedule.Claimer.MinuteClaims]); nothing in the engine lists a ledger,
 // and the usage domain derives the schedules' history from the SQL backend's
 // table directly. So each backend's test hands the suite a [Backend] whose
 // Rows reads what the ledger holds, and every case asserts on that rather
@@ -290,11 +290,18 @@ func (h *harness) minuteClaimed(minute schedule.FireMinute) bool {
 // minuteRunners is who holds the minute, sorted.
 func (h *harness) minuteRunners(minute schedule.FireMinute) []string {
 	h.t.Helper()
-	held, err := h.l.MinuteRunners(h.ctx, minute)
+	held, err := h.l.MinuteClaims(h.ctx, minute)
 	if err != nil {
-		h.t.Fatalf("MinuteRunners(%v): unexpected error: %v", minute, err)
+		h.t.Fatalf("MinuteClaims(%v): unexpected error: %v", minute, err)
 	}
-	return slices.Sorted(slices.Values(held))
+	runners := make([]string, 0, len(held))
+	for _, run := range held {
+		if run.FireMinute != minute || run.Open {
+			h.t.Fatalf("MinuteClaims(%v) answers %+v, want a finished claim on that minute", minute, run)
+		}
+		runners = append(runners, run.TargetHandle)
+	}
+	return slices.Sorted(slices.Values(runners))
 }
 
 func (h *harness) purge(before time.Time) int {
@@ -634,7 +641,7 @@ var minuteCases = []testCase{
 			h.claimed(run)
 		}
 		if got := h.minuteRunners(aKey().FireMinute); !slices.Equal(got, want) {
-			h.t.Fatalf("MinuteRunners = %q, want %q", got, want)
+			h.t.Fatalf("MinuteClaims names %q, want %q", got, want)
 		}
 	}},
 

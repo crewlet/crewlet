@@ -60,8 +60,8 @@ const (
 // FireMinute is one schedule's fire at one local minute, whoever it was
 // addressed to: a [FireKey] without its runner.
 //
-// It is what a tick asks about before it records a
-// missed fire ([Claimer.MinuteRunners]), because a minute is missed only when
+// It is what a tick asks about before it records a missed fire
+// ([Claimer.MinuteClaims]), because a minute is missed only when
 // NOBODY holds it. One a runner was fired for, or recorded paused, or that an
 // earlier catchup pass already recorded, was not missed, and a skip written
 // for it puts the same tick in the schedule's history twice: once as what
@@ -116,6 +116,12 @@ type Run struct {
 	// ([Claimer.Claim]). It is the fleet's alone; no history row keeps it.
 	ClaimID uuid.UUID
 
+	// Open is a claim made for something still to be done, which a node that
+	// finds it so takes over ([Claimer.Finish]). False for a fire no tick comes
+	// back to: a person's ask, and a follow-up, whose own row stays due. The
+	// fleet's alone, as SpanID is.
+	Open bool
+
 	// ScheduledAt is the UTC instant the fire was due — for a catchup run,
 	// the tick being made up rather than the moment it ran.
 	ScheduledAt time.Time
@@ -142,6 +148,10 @@ type Run struct {
 	// that turn's calls, and find a fire its seat did not run. A skip has one
 	// only where a publish of the fire got no answer, so it may have run.
 	TraceID string
+
+	// SpanID is the span under TraceID every send of the fire hangs from, which
+	// a node that takes its claim over sends it under too.
+	SpanID string
 }
 
 // Claimer is the ledger surface the [Scheduler] itself needs: the claim made
@@ -171,19 +181,25 @@ type Claimer interface {
 	// has already stays as it is.
 	Record(ctx context.Context, run Run) error
 
-	// MinuteRunners answers the runners that hold an identity of this minute, in
-	// no order: a fire or a paused record each, and one empty for a catchup skip.
+	// Finish ends a claim made [Run.Open], once its fire is recorded. In that
+	// order: a node that dies between the two leaves a fire recorded twice under
+	// one trace, and in the other one it would be in no history. A [Ledger],
+	// whose claim is its record, has nothing to end.
+	Finish(ctx context.Context, run Run) error
+
+	// MinuteClaims answers every claim on this minute, in no order: a fire or a
+	// paused record each, and one of no runner for a catchup skip. An open one
+	// says what it was made for; of the others only the [FireKey] is stated.
 	//
 	// The skip's own identity names no runner, so that it never collides
-	// with a runner's fire for the same minute ([Scheduler.recordSkip]).
-	// That is exactly why claiming the skip cannot also answer whether the
-	// minute ran: a claim on it succeeds beside a fire row, so only a read
+	// with a runner's fire for the same minute ([Scheduler.recordMissed]).
+	// So claiming the skip cannot say whether the minute ran: only a read
 	// across every runner tells a missed minute from one that was handled.
 	//
 	// An error is UNKNOWN, and the caller records nothing: a skip row
 	// missing for a minute that really was missed is a gap in the history,
 	// while one written on a guess is a miss that never happened.
-	MinuteRunners(ctx context.Context, minute FireMinute) ([]string, error)
+	MinuteClaims(ctx context.Context, minute FireMinute) ([]Run, error)
 }
 
 // Ledger is the full contract a scheduled-run store must satisfy, and the one
@@ -211,7 +227,7 @@ type Ledger interface {
 	//
 	// Dropping a row MUST drop its claim key with it, or the purge keeps
 	// silently refusing a fire the store has no evidence of. Likewise a minute
-	// whose every row went reads unclaimed in [Claimer.MinuteRunners].
+	// whose every row went reads unclaimed in [Claimer.MinuteClaims].
 	Purge(ctx context.Context, before time.Time) (int, error)
 }
 

@@ -36,6 +36,8 @@ type fakeQueue struct {
 	mu        sync.Mutex
 	published []published
 	refuse    map[string]error
+	// deaf loses the answer of every publish, each of which lands.
+	deaf bool
 }
 
 type published struct {
@@ -52,6 +54,9 @@ func (q *fakeQueue) Publish(_ context.Context, topic string, ev *events.Event) e
 		return err
 	}
 	q.published = append(q.published, published{topic: topic, ev: ev})
+	if q.deaf {
+		return errSilent
+	}
 	return nil
 }
 
@@ -115,7 +120,9 @@ func (c *countingLedger) Claim(ctx context.Context, run Run) (bool, error) {
 
 func (c *countingLedger) Record(ctx context.Context, run Run) error { return c.inner.Record(ctx, run) }
 
-func (c *countingLedger) MinuteRunners(ctx context.Context, minute FireMinute) ([]string, error) {
+func (c *countingLedger) Finish(ctx context.Context, run Run) error { return c.inner.Finish(ctx, run) }
+
+func (c *countingLedger) MinuteClaims(ctx context.Context, minute FireMinute) ([]Run, error) {
 	c.mu.Lock()
 	c.reads++
 	err := c.readErr
@@ -123,7 +130,7 @@ func (c *countingLedger) MinuteRunners(ctx context.Context, minute FireMinute) (
 	if err != nil {
 		return nil, err
 	}
-	return c.inner.MinuteRunners(ctx, minute)
+	return c.inner.MinuteClaims(ctx, minute)
 }
 
 func (c *countingLedger) count() int {

@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // The at-most-once guard, on the fleet.
@@ -27,7 +28,7 @@ import (
 // coord.Fires.
 //
 // Declared here rather than imported as coord's own interface for the reason
-// every consumer interface in this tree is: this package needs these two
+// every consumer interface in this tree is: this package needs these three
 // methods, and a scheduler that could reach the whole coordination store is a
 // scheduler whose blast radius nobody can see from its type.
 type FireClaims interface {
@@ -35,11 +36,14 @@ type FireClaims interface {
 	// claim holds it: written by this call, or by an earlier one of the same
 	// claim that went unanswered. The runner is empty for a catchup skip. An
 	// error is UNKNOWN and the caller fails closed.
-	ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error)
+	ClaimFire(ctx context.Context, minute string, claim coord.FireClaim) (bool, error)
 
-	// FireMinuteRunners answers the runners that hold a claim on the minute,
-	// one empty for a skip. An error is UNKNOWN.
-	FireMinuteRunners(ctx context.Context, minute string) ([]string, error)
+	// FinishFire says the fire of the runner's claim is dealt with.
+	FinishFire(ctx context.Context, minute, runner string, claim uuid.UUID) error
+
+	// FireMinuteClaims answers every claim on the minute, one of no runner for a
+	// skip. An error is UNKNOWN.
+	FireMinuteClaims(ctx context.Context, minute string) ([]coord.FireClaim, error)
 }
 
 // ErrNoFireClaims is a SharedClaimer built without the shared half.
@@ -80,7 +84,11 @@ func (c *SharedClaimer) Claim(ctx context.Context, run Run) (bool, error) {
 		at = run.FiredAt.Shown()
 	}
 	minute := FireMinuteKey(run.FireMinute)
-	won, err := c.fires.ClaimFire(ctx, minute, run.TargetHandle, run.ClaimID, at)
+	claim := coord.FireClaim{Runner: run.TargetHandle, ID: run.ClaimID, At: at}
+	if run.Open {
+		claim.Open = &coord.OpenFire{Outcome: string(run.Outcome), TraceID: run.TraceID, SpanID: run.SpanID}
+	}
+	won, err := c.fires.ClaimFire(ctx, minute, claim)
 	if err != nil {
 		return false, fmt.Errorf("schedule: claim %s for runner %q on the fleet: %w",
 			minute, run.TargetHandle, err)
@@ -96,8 +104,17 @@ func (c *SharedClaimer) Record(ctx context.Context, run Run) error {
 	return c.history.Record(ctx, run)
 }
 
-// MinuteRunners asks the FLEET which runners hold the minute, and never
-// this node's ledger.
+// Finish says on the fleet that the fire of run's claim is dealt with.
+func (c *SharedClaimer) Finish(ctx context.Context, run Run) error {
+	minute := FireMinuteKey(run.FireMinute)
+	if err := c.fires.FinishFire(ctx, minute, run.TargetHandle, run.ClaimID); err != nil {
+		return fmt.Errorf("schedule: finish %s for runner %q on the fleet: %w", minute, run.TargetHandle, err)
+	}
+	return nil
+}
+
+// MinuteClaims asks the FLEET who holds the minute, and never this node's
+// ledger.
 //
 // The scheduler is a singleton duty, so it MOVES: a lease lapse, a drain, a
 // rolling upgrade. The node holding it after a move has none of its
@@ -105,11 +122,20 @@ func (c *SharedClaimer) Record(ctx context.Context, run Run) error {
 // the last holder fired a missed one, so the first tick would record a skip
 // beside the fire. The fleet holds every claim the scheduler made, whichever
 // node made it, which is why it answers [Claimer.Claim] too.
-func (c *SharedClaimer) MinuteRunners(ctx context.Context, minute FireMinute) ([]string, error) {
+func (c *SharedClaimer) MinuteClaims(ctx context.Context, minute FireMinute) ([]Run, error) {
 	key := FireMinuteKey(minute)
-	held, err := c.fires.FireMinuteRunners(ctx, key)
+	claims, err := c.fires.FireMinuteClaims(ctx, key)
 	if err != nil {
 		return nil, fmt.Errorf("schedule: read %s on the fleet: %w", key, err)
+	}
+	held := make([]Run, 0, len(claims))
+	for _, claim := range claims {
+		run := Run{FireKey: FireKey{FireMinute: minute, TargetHandle: claim.Runner}}
+		if claim.Open != nil {
+			run.ClaimID, run.Open, run.Outcome = claim.ID, true, Outcome(claim.Open.Outcome)
+			run.TraceID, run.SpanID = claim.Open.TraceID, claim.Open.SpanID
+		}
+		held = append(held, run)
 	}
 	return held, nil
 }
@@ -124,7 +150,7 @@ func (c *SharedClaimer) MinuteRunners(ctx context.Context, minute FireMinute) ([
 // internal/coord/kv's resource-name escaping).
 //
 // THE RUNNER IS NOT PART OF IT. The store keeps a minute's claims together, one
-// per runner, so [FireClaims.FireMinuteRunners] is one question about one
+// per runner, so [FireClaims.FireMinuteClaims] is one question about one
 // minute, not a scan of every claim.
 func FireMinuteKey(m FireMinute) string {
 	return strings.Join([]string{

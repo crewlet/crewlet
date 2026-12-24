@@ -160,7 +160,7 @@ func (s *Scheduler) open(ctx context.Context, schedules []judged, activated, at 
 				"detail", "what the coordination store holds of how far the schedules are settled cannot be read, "+
 					"so the schedules start now: a fire missed before this is neither sent nor in the history")
 		}
-		s.keepAsked()
+		s.dropPendingMisses()
 		s.mark, s.standings = mark, s.taken(mark, schedules, changed, activated, at)
 	}
 	// ONLY WHAT IS DECLARED NOW keeps its place: a schedule switched off and on

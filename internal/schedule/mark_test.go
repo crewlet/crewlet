@@ -259,9 +259,9 @@ type cutShort struct {
 	asked func()
 }
 
-func (c cutShort) MinuteRunners(ctx context.Context, minute FireMinute) ([]string, error) {
+func (c cutShort) MinuteClaims(ctx context.Context, minute FireMinute) ([]Run, error) {
 	c.asked()
-	return c.countingLedger.MinuteRunners(ctx, minute)
+	return c.countingLedger.MinuteClaims(ctx, minute)
 }
 
 // A HOLDER WHOSE CLOCK IS BEHIND THE MARK judges nothing and says why, whether it
@@ -595,8 +595,8 @@ func TestAHolderThatKnowsNoMarkLeavesNothingToRepeat(t *testing.T) {
 	for _, hour := range []int{10, 11, 12} {
 		at := tickAt(hour, 0, 0)
 		key := e.fireKey(FireLabel(at, time.UTC), "qa")
-		if won, err := fleet.Fleet.ClaimFire(t.Context(), FireMinuteKey(key.FireMinute), key.TargetHandle,
-			uuid.New(), at); err != nil || !won {
+		if won, err := fleet.Fleet.ClaimFire(t.Context(), FireMinuteKey(key.FireMinute),
+			coord.FireClaim{Runner: key.TargetHandle, ID: uuid.New(), At: at}); err != nil || !won {
 			t.Fatalf("the older build's claim of %s: %v, %v", key.FireLabel, won, err)
 		}
 	}

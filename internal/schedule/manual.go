@@ -22,7 +22,7 @@ import (
 // is not the scheduler duty's. Any publishing node can make it, so the node a
 // person reaches fires it. A tick is claimed on the schedule's local minute
 // ([FireLabel]); an ask on [ManualFireLabel], a label no minute renders to, so
-// neither takes nor refuses the other's claim and [Claimer.MinuteRunners] never
+// neither takes nor refuses the other's claim and [Claimer.MinuteClaims] never
 // answers for an ask. The same ask made again is the same fire. Past the
 // decision to fire it shares the [dispatcher] path and is recorded as
 // [OutcomeFiredManually]. A disabled schedule is refused
