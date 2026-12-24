@@ -442,7 +442,7 @@ func TestASaveKeepsTheLineOfANoteThatStands(t *testing.T) {
 			}
 			applyTurn(t, w, turnOf(newTurnID(), memory("a.md", nil, some("a")), memory("b.md", nil, some("b")),
 				change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, some(a+b))))
-			turn := newTurnID()
+			turn, launched := newTurnID(), readAt(t, n)
 			applyTurn(t, w, savedBy("l1", turn, true, memory("c.md", nil, some("c")), index(a+b+c)))
 			applyTurn(t, w, savedBy("l1", turn, true, index(a)))
 			if again := applyTurn(t, w, savedBy("l1", turn, true, index(a))); again.Version != 0 {
@@ -450,7 +450,7 @@ func TestASaveKeepsTheLineOfANoteThatStands(t *testing.T) {
 			}
 			holds("after two saves without two lines", a+b+c)
 			last := savedBy("l1", turn, false, append(tc.notes, index(a))...)
-			last.Job.Cut = tc.cut
+			last.SetAt, last.Job.Cut = launched, tc.cut
 			applyTurn(t, w, last)
 			holds("after the final take", tc.want)
 		})
@@ -478,6 +478,115 @@ func TestANoteAnotherRunWritesAgainKeepsItsLine(t *testing.T) {
 	applyTurn(t, w, savedBy("l1", turn, false, index(a+b, a)))
 	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Digest != executorkeep.FileDigest(a+b) {
 		t.Errorf("the index lost the line of a note another run wrote again: %+v", f)
+	}
+}
+
+// THE LINE OF A NOTE THE RUN NEVER HAD IS NOT ITS TO TAKE, though its own index had one of
+// that name: its own text was held back for a person's delete, and once told it took its
+// copy and the line away, while another run wrote the note anew. Of a note it was given,
+// its end takes the line.
+//
+// Mutations, each red: call a note another's by a saved copy alone; call each one that.
+func TestARunsEndLeavesTheLineOfANoteItNeverHad(t *testing.T) {
+	t.Parallel()
+	const a, d, index, note = "- [A](a.md)\n", "- [D](d.md)\n", "memory/MEMORY.md", "memory/d.md"
+	entry := func(base, captured string) executorkeep.FileChange {
+		return change(index, executorkeep.ClaudeMemoryIndex, some(base), some(captured))
+	}
+	for _, given := range []bool{false, true} {
+		t.Run(fmt.Sprintf("given %t", given), func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			launch, want, turn := a, a+d, newTurnID()
+			applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("a")),
+				change(index, executorkeep.ClaudeMemoryIndex, nil, some(a))))
+			theirs := turnOf(newTurnID(), memory(note, nil, some("theirs")), entry(a, a+d))
+			if given {
+				launch, want = a+d, a
+				applyTurn(t, w, theirs)
+			}
+			launched := readAt(t, n)
+			save := func(running bool, files ...executorkeep.FileChange) executordomain.HarnessResult {
+				ht := savedBy("l1", turn, running, files...)
+				ht.SetAt = launched
+				if !given {
+					ht.Open = []string{note} // an earlier run's text of it, the note itself gone
+				}
+				return applyTurn(t, w, ht)
+			}
+			if !given {
+				applyTurn(t, w, turnOf(newTurnID(), memory(note, nil, some("a third's")), entry(a, a+d)))
+				deletes(t, w, note)
+				if res := save(true, memory(note, nil, some("ours")), entry(a, a+d)); len(res.Standing) != 1 ||
+					res.Standing[0].Deleted == 0 {
+					t.Fatalf("the premise: its text is held back, answered %+v", res.Standing)
+				}
+				applyTurn(t, w, theirs)
+			}
+			save(true, entry(launch, a))
+			save(false, entry(a+d, a))
+			if f, _ := fileIn(harnessSet(t, n), index); f.Digest != executorkeep.FileDigest(want) {
+				t.Errorf("after the run's end the index is not %q", want)
+			}
+		})
+	}
+}
+
+// A NOTE WRITTEN OVER ANOTHER RUN'S BRINGS ITS LINE, where that one had none: the job's
+// index, saved with its refused text, has named it since. Refused still, the line waits
+// with it; and one a person took out since the launch stays out.
+//
+// Mutations, each red: ask of the note's version alone; let the line back over a person's
+// delete of it.
+func TestAMergedNoteBringsItsLine(t *testing.T) {
+	t.Parallel()
+	const a, b, index, note = "- [A](a.md)\n", "- [B](b.md)\n", "memory/MEMORY.md", "memory/b.md"
+	for name, tc := range map[string]struct {
+		handed, entry bool
+		want          string
+	}{
+		"merged": {handed: true, want: a + b}, "refused again": {want: a},
+		"its line deleted since": {handed: true, entry: true, want: a},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			line := func(base, captured string) executorkeep.FileChange {
+				return change(index, executorkeep.ClaudeMemoryIndex, some(base), some(captured))
+			}
+			given := a
+			if tc.entry {
+				given = a + b
+			}
+			applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("a")),
+				change(index, executorkeep.ClaudeMemoryIndex, nil, &given)))
+			launched, turn := readAt(t, n), newTurnID()
+			applyTurn(t, w, turnOf(newTurnID(), memory(note, nil, some("theirs"))))
+			if tc.entry {
+				if _, err := w.RemoveHarnessEntry(t.Context(), personDelete(index, "b.md"), "ana", "claude-code", index,
+					"b.md"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save := func(says string, handed bool) {
+				ht := savedBy("l1", turn, true, memory(note, nil, &says), line(given, a+b))
+				ht.SetAt = launched
+				if handed {
+					ht.Job.Handed = map[string]executordomain.HandedText{note: {Digest: executorkeep.FileDigest("theirs"),
+						Merged: true}}
+				}
+				applyTurn(t, w, ht)
+			}
+			save("ours", false)
+			save("ours and theirs", tc.handed)
+			if f, _ := fileIn(harnessSet(t, n), index); f.Digest != executorkeep.FileDigest(tc.want) {
+				t.Errorf("the index holds %q, want %q", f.Content, tc.want)
+			}
+		})
 	}
 }
 

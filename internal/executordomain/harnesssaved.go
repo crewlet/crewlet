@@ -314,8 +314,8 @@ func whoseText(f *HarnessFile) string {
 
 // withoutLostLines is the base of f less each line f lost of a note that stands, so
 // the merge leaves the line as stored: a cut job's ([HarnessJob.Cut]), a running one's,
-// which may be about to write the line again, and any job's of a note it has none
-// stored of, which is another's. linesKept is each of them.
+// which may be about to write the line again, and any job's of a note that is another's:
+// it has none stored of it, or never had it. linesKept is each of them.
 func (p *harnessPlanner) withoutLostLines(t HarnessTurn, f executorkeep.FileChange) *executorkeep.FileBase {
 	index, ok := p.format(f.Format).(executorkeep.Index)
 	if !ok || f.Base == nil {
@@ -336,6 +336,12 @@ func (p *harnessPlanner) withoutLostLines(t HarnessTurn, f executorkeep.FileChan
 		}
 		row, saved := p.snap.saved[note]
 		others := saved && row.Base == nil
+		if !saved {
+			// WRITTEN SINCE THE LAUNCH READ THE SET, and the capture says of no copy it gave.
+			others = p.version(note) > t.SetAt && !slices.ContainsFunc(t.Files, func(o executorkeep.FileChange) bool {
+				return o.Path == note && o.Base != nil
+			})
+		}
 		removed := !others && slices.ContainsFunc(t.Files, func(o executorkeep.FileChange) bool {
 			return o.Path == note && o.Removed() && (saved || o.Base != nil)
 		})
@@ -348,10 +354,22 @@ func (p *harnessPlanner) withoutLostLines(t HarnessTurn, f executorkeep.FileChan
 	return &base
 }
 
+// version is the position the stored file at path was written at, 0 for none.
+func (p *harnessPlanner) version(path string) int64 {
+	for _, v := range p.snap.basis.versions {
+		if v.path == path {
+			return v.version
+		}
+	}
+	return 0
+}
+
 // linesAgain is each line of f, an index, that its job's copy had before and the set
-// has lost, though the note it names is there by this job's hand: one the turn writes
-// where nothing is stored, or that the job saved after its index and after a person
-// last took an entry out of it. The note went with its line, and is back.
+// has not, though the note it names is there by this job's hand: one the turn writes,
+// or that the job saved after its index and after a person last took an entry out of it.
+// The note went with its line, and is back, or another run's had none. Where a note
+// stands that the turn writes over, a person who took an entry out since the job knew of
+// one is minded: nobody deleted the note.
 func (p *harnessPlanner) linesAgain(t HarnessTurn, f executorkeep.FileChange) (map[string]bool, error) {
 	index, ok := p.format(f.Format).(executorkeep.Index)
 	if !ok || f.Base == nil || f.Removed() {
@@ -360,13 +378,14 @@ func (p *harnessPlanner) linesAgain(t HarnessTurn, f executorkeep.FileChange) (m
 	deleted := p.snap.basis.deletes[f.Path]
 	after := max(p.snap.saved[f.Path].version, deleted.file, deleted.entry)
 	back := func(note string) bool {
-		if p.stored(note) == nil {
-			return !p.lostHere(note) && p.deletes[note] == 0 && slices.ContainsFunc(t.Files,
-				func(o executorkeep.FileChange) bool { return o.Path == note && !o.Removed() })
+		stands := p.stored(note) != nil
+		if writes := !p.lostHere(note) && p.deletes[note] == 0 && slices.ContainsFunc(t.Files,
+			func(o executorkeep.FileChange) bool { return o.Path == note && !o.Removed() }); !stands ||
+			writes && max(deleted.file, deleted.entry) <= p.known[f.Path] {
+			return writes
 		}
 		at := p.snap.saved[note].version
-		return at > after && slices.ContainsFunc(p.snap.basis.versions,
-			func(v harnessFileVersion) bool { return v.path == note && v.version == at })
+		return at > after && p.version(note) == at
 	}
 	out := map[string]bool{}
 	for _, e := range f.Base.Entries {
