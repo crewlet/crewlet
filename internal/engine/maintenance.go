@@ -87,7 +87,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// closed one are decisions under the singleton duty. The engine, not
 		// the store, closes one, because its close is the engine's word to
 		// every seat in it (meetclose.go).
-		jobs = append(jobs, maintenance.MeetJobs(meetSweep{e: e})...)
+		jobs = append(jobs, maintenance.MeetJobs(&meetSweep{e: e})...)
 		// AND THE COORDINATION STORE'S OWN REMOVAL MARKERS: their buckets
 		// have no age, so a marker stays unless a decision removes it, and
 		// every listing that meets one pays a leader read. See

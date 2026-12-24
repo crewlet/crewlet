@@ -183,20 +183,8 @@ func (e *Engine) joinMeetSeat(ctx context.Context, id uuid.UUID, handle string, 
 // leaveMeetSeat records handle gone from meet id for why: a started seat whose
 // turn could not be admitted. A record that cannot be written is said here.
 func (e *Engine) leaveMeetSeat(ctx context.Context, id uuid.UUID, handle string, why meet.Reason) {
-	var row types.MeetLeft
-	m, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
-		var err error
-		m, row, err = m.Leave(handle, why, time.Now().UTC())
-		return m, err
-	})
-	switch {
-	case errors.Is(err, meet.ErrNoChange):
-	case err != nil:
-		log.WarnContext(ctx, "meet_leave_unrecorded", "meet", id.String(), "seat", handle,
-			"reason", string(why), "error", err.Error())
-	default:
-		e.publishMeetRow(ctx, meetWriter{Seat: handle}, &row)
-		e.tellMeet(ctx, m, meetLeftWord(handle, why))
+	if !e.leaveMeet(ctx, id, handle, why) {
+		log.WarnContext(ctx, "meet_leave_unrecorded", "meet", id.String(), "seat", handle, "reason", string(why))
 	}
 }
 

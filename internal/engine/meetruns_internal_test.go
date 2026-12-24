@@ -119,7 +119,7 @@ func TestAMessageToAKeyReachesOnlyTheRunItNames(t *testing.T) {
 	if key != "lead/lead-two" {
 		t.Fatalf("lead-two speaks as %q, want lead/lead-two", key)
 	}
-	sent, err := r.e.sendMeet(t.Context(), meetWriterAs(two, key), cur,
+	sent, err := r.e.sendMeet(t.Context(), meetWriterOf(two), cur,
 		cur.Message(0, key, two.TurnID, nil, "the canary is green", false, false))
 	if err != nil {
 		t.Fatalf("sendMeet: %v", err)
@@ -161,7 +161,7 @@ func TestARunAskedByItsKeyOwesTheAnswerInTheMeet(t *testing.T) {
 			t.Fatal(err)
 		}
 		lead := r.row(t, "lead-turn")
-		sent, err := r.e.sendMeet(t.Context(), meetWriterAs(lead, meetSpeaker(cur, lead)), cur,
+		sent, err := r.e.sendMeet(t.Context(), meetWriterOf(lead), cur,
 			cur.Message(0, "lead", lead.TurnID, []string{"lead/lead-two"}, "is the canary green?", tc.asks, false))
 		if err != nil {
 			t.Fatalf("sendMeet: %v", err)

@@ -474,6 +474,12 @@ func (e *Engine) meetOf(ctx context.Context, handle string, ev *events.Event, ms
 
 	m, err := e.meets.Get(ctx, msg.MeetID)
 	switch {
+	case err == nil && msg.From != "":
+		// A WORD STILL OWED IS SENT AHEAD OF A MEMBER'S MESSAGE. Not for the
+		// engine's own, whose sender is most likely still at it.
+		if unsent := e.sendOwed(ctx, m, wordSaid{}); unsent != nil {
+			log.DebugContext(ctx, "meet_word_unsent", "meet", msg.MeetID.String(), "error", unsent.Error())
+		}
 	case errors.Is(err, meet.ErrNoMeet):
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 	case err != nil:
@@ -693,41 +699,22 @@ func (e *Engine) leaveMeet(ctx context.Context, id uuid.UUID, key string, why me
 // leaveMeetIf is [Engine.leaveMeet] where key's place in the meet passes mine
 // (nil passes every place): a run's ending leaves only the place its own run
 // holds. A leave that leaves fewer than two participants in the meet closes
-// it, everyone_left, in the same write: the engine's word to whoever is left
-// says both, so its run hears the close.
+// it, everyone_left, in the same write ([meet.Meet.LeaveSaid]): the engine's word
+// to whoever is left says both, so its run hears the close.
 func (e *Engine) leaveMeetIf(ctx context.Context, id uuid.UUID, key string, why meet.Reason,
 	mine func(meet.Participant) bool) bool {
 
-	var (
-		row    types.MeetLeft
-		closed types.MeetClosed
-	)
 	at := e.runSteers.now().UTC()
-	m, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
+	m, err := e.changeMeet(ctx, id, func(m meet.Meet) (meet.Meet, error) {
 		if p, ok := m.Participant(key); ok && mine != nil && !mine(p) {
 			return m, meet.ErrNoChange
 		}
-		next, left, err := m.Leave(key, why, at)
-		row = left
-		if err != nil || next.Seated() >= 2 {
-			return next, err
-		}
-		next, closed, err = closeWithWord(next, "", meet.CloseEveryoneLeft, at)
-		return next, err
-	})
+		return m.LeaveSaid(key, why, at)
+	}, changedAt(key, meet.StateLeft, at))
+	e.sayOwed(ctx, m, wordSaid{})
 	switch {
-	case err == nil && !m.Open():
-		e.publishMeetRow(ctx, meetWriter{}, &row)
-		if unsent := e.sayClosed(ctx, meetWriter{}, m, closed); unsent != nil {
-			log.WarnContext(ctx, "meet_word_unsent", "meet", m.ID.String(), "error", unsent.Error())
-		}
-		return true
-	case err == nil:
-		e.publishMeetRow(ctx, meetWriter{}, &row)
-		e.tellMeet(ctx, m, meetLeftWord(key, why))
-		return true
-	case errors.Is(err, meet.ErrNoChange), errors.Is(err, meet.ErrClosed), errors.Is(err, meet.ErrNotParticipant),
-		errors.Is(err, meet.ErrNoMeet):
+	case err == nil, errors.Is(err, meet.ErrNoChange), errors.Is(err, meet.ErrClosed),
+		errors.Is(err, meet.ErrNotParticipant), errors.Is(err, meet.ErrNoMeet):
 		return true
 	}
 	log.DebugContext(ctx, "meet_leave_unrecorded", "seat", key, "meet", id.String(), "error", err.Error())
@@ -743,15 +730,6 @@ func meetLeftWord(key string, why meet.Reason) string {
 
 func meetDeclinedWord(key string, why meet.Reason) string {
 	return key + " cannot join: " + builtin.ReasonSaid(why) + "."
-}
-
-// tellMeet sends the engine's word to everyone joined in m. A word the record
-// would not take (the meet closed meanwhile) is said in the log.
-func (e *Engine) tellMeet(ctx context.Context, m meet.Meet, word string) {
-	if _, err := e.sendMeet(ctx, meetWriter{}, m, types.MeetMessage{Text: word}); err != nil &&
-		!errors.Is(err, meet.ErrClosed) {
-		log.WarnContext(ctx, "meet_word_unsent", "meet", m.ID.String(), "error", err.Error())
-	}
 }
 
 // meetTurn is the turn a meet's delivery no run took is recorded worked
@@ -804,14 +782,12 @@ type meetAbsent struct {
 // sendMeet numbers msg in m's record, publishes its row as by, and delivers it
 // to every joined participant it addresses by key (an empty To is everyone in
 // it but its writer). A seat's message that spends the budget is followed, in the same
-// write, by the engine's closing word and the close: both delivered after it.
+// write, by the engine's closing word and the close, sent after it whatever became
+// of it.
 func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg types.MeetMessage) (meetSent, error) {
-	var (
-		seq    int
-		closed types.MeetClosed
-	)
+	var seq int
 	at := e.runSteers.now().UTC()
-	final, err := e.meets.Update(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
+	final, err := e.changeMeet(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
 		seq = 0
 		next, n, err := cur.Send(msg.From, msg.To, msg.AsksAnswer, msg.Closing, at)
 		if err != nil {
@@ -821,9 +797,16 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 		if msg.From == "" || next.Used < next.Budget {
 			return next, nil
 		}
-		next, closed, err = closeWithWord(next, "", meet.CloseBudget, at)
-		return next, err
+		return next.CloseSaid("", meet.CloseBudget, at)
+	}, func(cur meet.Meet) bool {
+		if p, in := cur.Participant(msg.From); in {
+			seq = p.Spoke
+		} else {
+			seq = cur.Seq
+		}
+		return cur.LastAt.Equal(at)
 	})
+	defer func() { e.sayOwed(ctx, final, wordSaid{}) }()
 	if err != nil {
 		return meetSent{}, err
 	}
@@ -832,13 +815,7 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 	said := final.Message(seq, msg.From, msg.FromTurn, msg.To, msg.Text, msg.AsksAnswer, msg.Closing)
 	sent := meetSent{Seq: seq, Closed: !final.Open()}
 	sent.To, sent.Absent = meetAddressees(final, msg.From, msg.To)
-	err = e.deliverMeet(ctx, final, said, by, sent.To)
-	if sent.Closed {
-		// SAID WHATEVER BECAME OF THE MESSAGE: the meet is closed on its record, and a
-		// run parked in it is carried on by this word alone.
-		err = errors.Join(err, e.sayClosed(ctx, meetWriter{}, final, closed))
-	}
-	return sent, err
+	return sent, e.deliverMeet(ctx, final, said, by, sent.To)
 }
 
 // meetBudgetWord is the engine's closing word on a meet whose messages are
