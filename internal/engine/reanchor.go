@@ -431,7 +431,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		}
 	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
-	if err := passedAt(ctx, &in, rows, domain, openers, running.log); err != nil {
+	if err = passedAt(ctx, &in, rows, domain, openers, running.log); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "the last record of %s, which bounds what a peer "+
 			"with no position row can hold, couldn't be read. Check the broker and re-run", stream)
 	}

@@ -327,25 +327,24 @@ type openedGeneration struct {
 	stored  time.Time
 }
 
-// generationAt reads the record opening generation gen of domain d, and reports false
-// for a domain that keeps none.
+// generationAt reads the record opening generation gen of domain d, with no payload where the
+// log holds none or d keeps none: which rows went through gen is then unknown.
 func generationAt(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
-	log GenerationLog, gen uint32) (openedGeneration, bool, error) {
+	log GenerationLog, gen uint32) (openedGeneration, error) {
 
 	subject, keeps := enc.GenerationSubject(gen)
 	if !keeps {
-		return openedGeneration{}, false, nil
+		return openedGeneration{}, nil
 	}
 	seq, held, err := log.LastSeq(ctx, wireSubject(spec.SubjectPrefix, subject))
 	if err != nil {
-		return openedGeneration{}, true, fmt.Errorf("statelog: read %s's generation %d subject: %w",
+		return openedGeneration{}, fmt.Errorf("statelog: read %s's generation %d subject: %w",
 			spec.Name, gen, err)
 	}
 	if !held {
-		return openedGeneration{}, true, nil
+		return openedGeneration{}, nil
 	}
-	rec, err := openedAt(ctx, d, spec, log, seq)
-	return rec, true, err
+	return openedAt(ctx, d, spec, log, seq)
 }
 
 // openedAt is the generation record at seq, with no payload where the log no longer holds it.
@@ -505,7 +504,7 @@ func WentThrough(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, 
 	}
 	through := []uint32{0}
 	for gen := upTo; gen > 0; {
-		rec, _, err := generationAt(ctx, d, spec, enc, log, gen)
+		rec, err := generationAt(ctx, d, spec, enc, log, gen)
 		if err != nil {
 			return nil, err
 		}
@@ -541,7 +540,7 @@ func WentThrough(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, 
 func SaidThrough(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
 	gen, at uint32) (uint32, error) {
 
-	rec, _, err := generationAt(ctx, d, spec, enc, log, gen)
+	rec, err := generationAt(ctx, d, spec, enc, log, gen)
 	if err != nil || rec.payload == nil {
 		return 0, err
 	}
@@ -571,7 +570,7 @@ func SaidThrough(ctx context.Context, d Domain, spec StreamSpec, enc GenerationE
 func OwnGeneration(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
 	log GenerationLog, gen uint32, nodeID string) (uint64, bool, error) {
 
-	rec, _, err := generationAt(ctx, d, spec, enc, log, gen)
+	rec, err := generationAt(ctx, d, spec, enc, log, gen)
 	if err != nil || rec.payload == nil {
 		return 0, false, err
 	}
