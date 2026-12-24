@@ -1250,12 +1250,15 @@ const (
 	// sealed, naming no record of its setup that its harness's shared memory
 	// could be brought back to.
 	NextBoxSetupUnknown NextBox = "setup_unknown"
+	// NextBoxUnstartable is a new box, the one the last turn left given up after the
+	// launches that tried to go on in it failed.
+	NextBoxUnstartable NextBox = "unstartable"
 )
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
 	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxMismatch, NextBoxUnreachable,
-	NextBoxSetupUnknown}
+	NextBoxSetupUnknown, NextBoxUnstartable}
 
 // Valid reports whether b is one this build tells.
 func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
@@ -1338,6 +1341,9 @@ func BuildNextTurn(m NextTurn) string {
 			w.WriteString("The box your last " + said.turn + " left could not be brought back to its setup: " +
 				"what its setup put in your harness's memory beside yours could no longer be told, so it was " +
 				"not used. ")
+		case NextBoxUnstartable:
+			w.WriteString("The box your last " + said.turn + " left was kept, but no job could be started in it: " +
+				"it was given up after several tries. ")
 		}
 		w.WriteString("You are in a new box")
 		if m.Checkout == "" {

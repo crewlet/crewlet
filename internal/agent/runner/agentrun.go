@@ -416,9 +416,10 @@ type SessionContinuation struct {
 	// its seal unread, Unsealed; the restores busy past the wait, Unrestored;
 	// no longer fitting, Mismatch; its storage mounted by no node in time,
 	// Unreachable; naming no setup record to bring its shared memory back to,
-	// SetupUnknown; kept by another node, Elsewhere ([BaseBasis.KeptOn]).
+	// SetupUnknown; given up after its launches failed, Unstartable; kept by
+	// another node, Elsewhere ([BaseBasis.KeptOn]).
 	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored, Mismatch,
-	Unreachable, SetupUnknown string
+	Unreachable, SetupUnknown, Unstartable string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing

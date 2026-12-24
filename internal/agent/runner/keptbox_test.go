@@ -113,6 +113,8 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Unreachable }},
 		"its setup unknown": {d: runner.SessionDecision{Moved: executorkeep.BoxSetupUnknown, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.SetupUnknown }},
+		"given up after failed launches": {d: runner.SessionDecision{Moved: executorkeep.BoxUnstartable, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Unstartable }},
 		"any other": {d: runner.SessionDecision{NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Replaced }},
 	} {

@@ -198,7 +198,7 @@ type boxLayout struct {
 	// nil in production, a test's writer growing the file there.
 	statTaken func(f *os.File)
 	// handing is the launch's [Spec.Handing], nil where none makes or takes the box.
-	handing func(ctx context.Context, values []string) error
+	handing func(ctx context.Context, values []string, unread error) error
 }
 
 // home is the box's own side: its HOME, and its mount in container mode.
@@ -559,17 +559,18 @@ func (l boxLayout) handed(ctx context.Context, seed loginSeed) error {
 	for _, rel := range slices.Sorted(maps.Keys(seed.content)) {
 		values = append(values, loginValues(seed.content[rel])...)
 	}
-	return l.names(ctx, values)
+	return l.names(ctx, values, nil)
 }
 
 // names tells the launch of values: those a login about to be in the box holds, and those
 // of one about to be taken out, which the box may have refreshed itself, so that nothing
-// but its file names them. An error leaves the box as it is.
-func (l boxLayout) names(ctx context.Context, values []string) error {
+// but its file names them; unread is why one of those could not be read. An error leaves
+// the box as it is.
+func (l boxLayout) names(ctx context.Context, values []string, unread error) error {
 	if l.handing == nil {
 		return nil
 	}
-	return l.handing(ctx, values)
+	return l.handing(ctx, values, unread)
 }
 
 // readLoginSeed reads login whole, writing nothing.

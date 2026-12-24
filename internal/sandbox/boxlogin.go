@@ -21,9 +21,10 @@ import (
 // continued in. What the last job refreshed is written back before any login is
 // taken out, and where that fails nothing is.
 type loginHolder interface {
-	// TellLogins has the box tell handing of each login it is about to be given
-	// ([Spec.Handing]), as the box a launch makes or takes does from the start.
-	TellLogins(handing func(ctx context.Context, values []string) error)
+	// TellLogins has the box tell handing of each login it is about to be given, or to
+	// have taken out ([Spec.Handing]), as the box a launch makes or takes does from the
+	// start.
+	TellLogins(handing func(ctx context.Context, values []string, unread error) error)
 
 	// DropLogin takes out every login the box was seeded with, and every one at a
 	// path of kept, a harness's login paths, each by its rule.
@@ -263,7 +264,7 @@ func (l boxLayout) loginStepped(step string) {
 
 // dropLogin takes out of the box at layout every login it was seeded with, and
 // every one at a path of kept, by its record's rule or kept's. In this order: its
-// logins' values read, what was refreshed written back, the files taken out, each place
+// logins' values read and told ([Spec.Handing]), what was refreshed written back, the files taken out, each place
 // they lay at looked at ([boxLayout.leave]), and then their record removed. A box ended
 // between any two writes back what its record says and nothing else: no login is put in
 // it while the record names the last one.
@@ -304,7 +305,7 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 		return droppedLogin{}, err
 	}
 	dropped := readLogins(home, seeded, by, places, left)
-	if err = layout.names(ctx, dropped.values); err != nil {
+	if err = layout.names(ctx, dropped.values, dropped.unread); err != nil {
 		return droppedLogin{}, err
 	}
 	if err = errors.Join(collectCopies(ctx, layout, seeded, held)...); err != nil {
@@ -551,8 +552,9 @@ func takeOutCopy(ctx context.Context, layout boxLayout, home *os.Root, rel, at s
 	seeded map[string]seededCredential, stepped bool) (values, lessened []string, err error) {
 
 	place, rules := map[string]string{rel: at}, map[string]harnessprofile.FileRule{rel: seeded[rel].Rule}
-	values = readLogins(home, seeded, rules, place).values
-	if err = layout.names(ctx, values); err != nil {
+	read := readLogins(home, seeded, rules, place)
+	values = read.values
+	if err = layout.names(ctx, values, read.unread); err != nil {
 		return nil, nil, err
 	}
 	whole, lessened, err := takeOutMixed(ctx, layout, home, place, seeded, rules, stepped)
@@ -759,7 +761,7 @@ func (b *containerBox) DropLogin(ctx context.Context, kept map[string]harnesspro
 }
 
 // TellLogins implements [loginHolder].
-func (b *directBox) TellLogins(handing func(context.Context, []string) error) {
+func (b *directBox) TellLogins(handing func(context.Context, []string, error) error) {
 	b.layout.handing = handing
 }
 
@@ -784,7 +786,7 @@ func (b *directBox) HoldLogin(ctx context.Context, files map[string]string,
 }
 
 // TellLogins implements [loginHolder].
-func (b *containerBox) TellLogins(handing func(context.Context, []string) error) {
+func (b *containerBox) TellLogins(handing func(context.Context, []string, error) error) {
 	b.layout.handing = handing
 }
 

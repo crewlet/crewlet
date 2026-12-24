@@ -68,12 +68,13 @@ func TestAKeptBoxsRecordIsReadBackWhole(t *testing.T) {
 		first := keptRecord("box-1", "turn-1", at)
 		first.TakenBy, first.Gone, first.MemoryLaunch = "turn-2", executorkeep.BoxUnkept, "sha256:launch-1"
 		first.Past, first.Handed, first.Version = []string{"turn-0"}, "sealed-1", keptRecordVersion
+		first.Cut, first.MemoryNext = 1, "sha256:next-1"
 		again := KeptBox{Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
 			Placement: Kubernetes, ImageID: "sha256:img-2", SetupKey: "key-2", Bytes: 2 << 30,
 			KeptAt: at.Add(time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at.Add(-2 * time.Hour)),
 			Removed: []string{".config/other/token"}, RemovedMore: 5, TakenBy: "turn-3",
 			Gone: executorkeep.BoxTaken, MemoryLaunch: "sha256:launch-2", Past: []string{"turn-0", "turn-1"},
-			Handed: "sealed-2", Version: keptRecordVersion}
+			Handed: "sealed-2", Version: keptRecordVersion, Cut: 2, MemoryNext: "sha256:next-2"}
 		if unset := keptFieldsUnset(first); len(unset) != 0 {
 			t.Fatalf("the first keep leaves %v unset, so its round trip proves nothing", unset)
 		}
@@ -193,11 +194,11 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 			if err != nil {
 				t.Fatalf("List: %v", err)
 			}
-			if i := slices.IndexFunc(records, func(r KeptBox) bool { return r.Box == box }); i < 0 ||
-				records[i].TakenBy != wins[0] {
+			i := slices.IndexFunc(records, func(r KeptBox) bool { return r.Box == box })
+			if i < 0 || records[i].TakenBy != wins[0] {
 				t.Fatalf("records = %+v; want %s taken by %s", records, box, wins[0])
 			}
-			if lost, err := reopen().Take(t.Context(), KeptBox{Box: box, Turn: "turn-1"}, wins[0], ""); err != nil || lost != "" {
+			if lost, err := reopen().Take(t.Context(), records[i], wins[0], ""); err != nil || lost != "" {
 				t.Fatalf("the winner's take made again = %q, %v; want it", lost, err)
 			}
 		}

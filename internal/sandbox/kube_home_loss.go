@@ -108,7 +108,7 @@ func (s *kubeClaims) noteLossOver(ctx context.Context, within time.Duration, tri
 
 	err := s.writeLoss(ctx, within, tries, turn, loss, func(held executorkeep.BoxLoss) bool {
 		switch held {
-		case executorkeep.BoxClaimUnreachable, executorkeep.BoxSetupUnknown:
+		case executorkeep.BoxClaimUnreachable, executorkeep.BoxSetupUnknown, executorkeep.BoxUnstartable:
 			return false
 		case executorkeep.BoxTaken:
 			return byTaker

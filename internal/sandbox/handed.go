@@ -123,6 +123,8 @@ const (
 	// handedOverflowed: a token, or what a relaunch hands, took the set past its
 	// bound with every lapsed value dropped.
 	handedOverflowed = "what the box was handed is past the bound a run keeps for its scrub"
+	// handedUnread: a login in the box could not be read before it was taken out.
+	handedUnread = "a login the box held could not be read"
 	// handedUnsealable: the grown set could not be sealed again.
 	handedUnsealable = "the set could not be sealed again on the node that renewed a token in the box"
 )

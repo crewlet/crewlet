@@ -22,6 +22,13 @@
   - `internal/sandbox.TestARecordsWriteThatLandedIsNeverSaidToFail`
   - `internal/sandbox.TestALaunchCutAfterItsTakeTakesItsBoxBack`
   - `internal/sandbox.TestATakenBoxItsTakerLeftIsReleasedByTheWatch`
+  - `internal/sandbox.TestAFailedLaunchGivesItsConversationsBoxBack`
+  - `internal/sandbox.TestABoxIsGivenUpAfterThreeFailedLaunches`
+  - `internal/sandbox.TestABoxNotClearedWaitsWithWhatItWasHanded`
+  - `internal/sandbox.TestABoxLeftInALaunchIsGivenBackByTheNodesPass`
+  - `internal/sandbox.TestALaunchWaitsForItsBoxToBeGivenBack`
+  - `internal/sandbox.TestAHomeASetupBeganInIsGivenBackCleared`
+  - `internal/sandbox.TestAHomeNoJobStartedInWaitsAgainHoweverItsPodEnds`
   - `internal/sandbox.TestABoxIsReclaimedOnlyWithNoRecordNamingItKept`
   - `internal/sandbox.TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken`
   - `internal/sandbox.TestNoSweepReclaimsABoxItsEndingMayStillKeep`
@@ -236,15 +243,12 @@ wait) says nothing of the home, and a new box would need what failed, so the
 launch ends with that error and gives the home back, for a later turn to take:
 its trigger, delivered again, runs under a new turn id. The look for the home
 waits once for the whole start, in the one cell the run would land in; a
-person's stop, a seat that moved or a drain ends it. **Only until the setup
-begins**: from its first step on, the home may hold a credential the setup
-wrote, so a launch ended there has it deleted, whatever ended it. So does one
-whose turn had taken the home in an earlier launch, whose setup may have begun.
+person's stop, a seat that moved or a drain ends it. Until the setup begins the
+home goes back as it was; from its first step on, cleared (below).
 The claim is nobody's before the pod goes, or the collector deletes it with the
 pod, and only a claim still this take's is written. A give-back that fails
-deletes nothing and is logged. The home stays its taker's: that turn launched
-again has it, and it goes as a claim left behind, or with a pod that still owns
-it.
+deletes nothing and is logged. The home stays its taker's until that turn is
+launched again, its pod ends or the claims' sweep finds it.
 
 **The take reads the box's state, never what its keep left.** A reboot or a
 daemon restart between turns leaves the box stopped, and a runtime may lose or
@@ -265,6 +269,23 @@ turn ended (the first keep writes when beside them), the whole volume replaced;
 record naming the turns before its own; `not_kept` otherwise. Nothing a turn left running survives a
 keep, which always stops the box, and every lead says so.
 
+**A launch that starts no job in the box it took gives the box back.** Its
+message comes back as a new turn (ADR-0017), and the uncommitted work in the box
+is that turn's: deleting the box for a failed launch would lose it for a fault
+that is seldom the box's. So the box waits again, cleared as a turn's end clears
+one it keeps, and the watch does the same for a box whose taker's engine died in
+the launch. A home on a claim waits again as its pod ends, whichever node ends
+it, since the claim would go with the pod. A box that could not be cleared waits
+with what its record says it was handed. Two launches of one turn may be at a box
+from two nodes, so each take seals a text of its own, and a launch writes or gives
+back the record only as it last knew it. **The bound is three failed launches in
+a row** (`KeptBox.Cut`): one more in each take's own write, since an engine that
+dies in the launch writes nothing after it; taken off where nothing in the box
+failed the launch, and gone once a job starts. At three the box is deleted and the next turn
+told (`unstartable`): a box no job starts in would hold its conversation for
+seven days. A relaunch in the box its own turn worked in is not this: that box
+holds a half-made setup over the turn's own job, and goes.
+
 **The record lies beside the boxes, never in the node's database.** Only the
 host whose disk holds a box has to agree that it is kept, and the record must
 live exactly as long as the box does. A node without `data` discards its
@@ -277,12 +298,8 @@ sweep rather than answer "none kept".
 
 **A record and what became of its box never part.** A write that landed is
 never answered as failed, and an ending that cannot write one removes what it
-may have left before it reclaims the box. A launch cut after its take leaves
-the box to nobody: its message comes back as a new turn (ADR-0017), which starts
-from the pushed branch, and the watch deletes a taken box whose taker's row is
-gone or names another. A home on a claim given back before its setup began is the
-exception (above). A box a turn has taken is sealed for no asker, that turn's own
-later launches included. An ending that keeps its box, or lets one go it might
+may have left before it reclaims the box. A box a turn has taken is sealed for no
+asker, that turn's own later launches included. An ending that keeps its box, or lets one go it might
 have kept, marks the turn's row before the turn's end is recorded, without which
 no next turn takes the box. So an ending run again never touches a box a later
 turn took or kept, nor keeps one the end names nobody as keeping, and one whose

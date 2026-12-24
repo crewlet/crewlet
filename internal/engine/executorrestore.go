@@ -580,7 +580,7 @@ func (l *agentLauncher) boxesLeft(coordinator *sandbox.Coordinator, manager *san
 		}
 	}
 	return seatBoxesLeft{coordinator, sandbox.HomeReader{Cells: append(ready, sitting...),
-		Fence: l.fence, Draining: l.draining()}}
+		Fence: l.fence, Draining: l.draining(), Held: l.held}}
 }
 
 // keptBoxBasis is basis with the box its conversation's last turn left, where
@@ -678,7 +678,8 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 		return &sandbox.SessionContinuation{Base: true, Brief: s.Brief, Replaced: s.Replaced, Taken: s.Taken,
 			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed, Unrestored: s.Unrestored,
 			Mismatch: s.Mismatch, Unreachable: s.Unreachable, SetupUnknown: s.SetupUnknown,
-			Recreated: s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,
+			Unstartable: s.Unstartable,
+			Recreated:   s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,
 			Sealed: s.Basis.Base.Sealed, Unmoved: s.Basis.Base.Unmoved, HomeUnread: s.Basis.Base.HomeUnread}
 	case !s.Basis.Continues():
 		return nil

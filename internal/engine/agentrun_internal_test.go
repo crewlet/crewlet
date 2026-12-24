@@ -200,6 +200,9 @@ func TestEverySeatGetsALauncherOverItsPinnedCompanyAndNoneGetsATypedNil(t *testi
 	if launcher.fence == nil {
 		t.Error("the launcher waits for a silent cluster asking no fence")
 	}
+	if launcher.held == nil {
+		t.Error("the turn's opening and its launch each wait for a held box as long again")
+	}
 	for name, company := range map[string]*Company{
 		"no models": {Org: c.Org, Config: c.Config},
 	} {

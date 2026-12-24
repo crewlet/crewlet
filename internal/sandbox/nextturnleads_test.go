@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"testing"
@@ -37,6 +38,7 @@ var leadWords = map[string]string{
 	"Mismatch":     "your last turn's box no longer fits, then the fresh brief",
 	"Unreachable":  "your last turn's box was on storage no node reached, then the fresh brief",
 	"SetupUnknown": "your last turn's box named no setup to bring back, then the fresh brief",
+	"Unstartable":  "your last turn's box was given up after its launches failed, then the fresh brief",
 	"Replaced":     "a new turn of this conversation begins here, then the fresh brief",
 }
 
@@ -56,7 +58,7 @@ func runnerWrote(t *testing.T, rig *coordRig, read *ConversationBase, turn strin
 	if err != nil {
 		t.Fatalf("reading the box kept of %s: %v", read.Session.Turn, err)
 	}
-	_, own := rig.coordinator.keeperOf(r.Placement).(selfRecording)
+	_, own := rig.coordinator.keeperOf(r.Placement).(SelfRecording)
 	if found && !own && read.Session.KeptOn == "" && rig.coordinator.keptOnRead(ctx) {
 		read.Session.KeptOn = rig.coordinator.node
 	}
@@ -153,6 +155,11 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
 				if lost, err := rig.coordinator.hostRecords().Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t9", ""); err != nil || lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
+				}
+				taken, _, err := recordOf(t.Context(), rig.coordinator.hostRecords(), "t2")
+				if err = errors.Join(err, rig.coordinator.hostRecords().Change(t.Context(), taken,
+					func(r *KeptBox) { r.Cut = 0 })); err != nil { // ITS JOB RUNS
+					t.Fatal(err)
 				}
 				return nil, ""
 			},

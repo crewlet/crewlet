@@ -67,7 +67,8 @@ func nextTurn(t *testing.T, rig *coordRig, logbook *conversationLog, turn string
 // names that set until the scrub is over, then this launch's alone, before the take writes
 // anything into it. Whichever cell it is: one on a node's disk, one that keeps the home.
 //
-// Mutations, each red: skip the scrub; record this launch's set before it; join the two.
+// Mutations, each red: skip the scrub; record this launch's set before it; join the two;
+// let any launch of the turn write.
 func TestABoxTakenAgainIsScrubbedOfItsUnfinishedLaunchFirst(t *testing.T) {
 	t.Parallel()
 	for name, homeOnly := range map[string]bool{"on a node's disk": false, "a cell that keeps the home": true} {
@@ -85,13 +86,19 @@ func TestABoxTakenAgainIsScrubbedOfItsUnfinishedLaunchFirst(t *testing.T) {
 					store = own
 				}
 				kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+				req := nextTurn(t, rig, logbook, "t3", base) // ITS LEAD READ before the other launch's take
 				takenBefore(t, rig, store, kept, "t3", deadLaunchs)
 				var atScrub []string
+				overtaken, _ := store.record(kept.Box)
 				provider.onScrub = func() {
 					r, _ := store.record(kept.Box)
 					atScrub = heldOnRecord(t, rig, r)
+					// THE UNFINISHED LAUNCH, on another node, may still be at it.
+					if err := store.Change(t.Context(), overtaken, handing("late")); !errors.Is(err, errNotTaken) {
+						t.Errorf("a launch overtaken by its turn's next wrote over that one's record: %v", err)
+					}
 				}
-				if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err != nil {
+				if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 					t.Fatalf("Launch: %v", err)
 				}
 				if got := rig.get("t3").SandboxID; got != kept.Box {
@@ -109,6 +116,30 @@ func TestABoxTakenAgainIsScrubbedOfItsUnfinishedLaunchFirst(t *testing.T) {
 	}
 }
 
+// EVERY TAKE SEALS A TEXT OF ITS OWN, over a set an earlier launch left too, so that a
+// record says which launch of a turn wrote it.
+//
+// Mutation: take the box by the text already there.
+func TestARetakeSealsItsOwnText(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		req := nextTurn(t, rig, logbook, "t3", base) // ITS LEAD READ before the other launch's take
+		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+		before, scrubbed := recordedNow(t, store, kept.Box), false
+		provider.onScrub = func() {
+			scrubbed = true
+			if r := recordedNow(t, store, kept.Box); r.Handed == before.Handed || r.Cut != before.Cut+1 {
+				t.Errorf("the retake wrote %+v over %+v, want a text of its own and its launch counted", r, before)
+			}
+		}
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil || !scrubbed {
+			t.Fatalf("Launch = %v, scrubbed %v", err, scrubbed)
+		}
+	})
+}
+
 // A HOME THAT COULD NOT BE SCRUBBED IS NOT CONTINUED IN, nor handed anything.
 //
 // Mutation: go on where the scrub fails.
@@ -117,11 +148,12 @@ func TestABoxThatCannotBeScrubbedIsNotContinuedIn(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		req := nextTurn(t, rig, logbook, "t3", base) // ITS LEAD READ before the other launch's take
 		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
 		provider.scrubErr = errors.New("a file would not open")
 		var written bool
 		store.onHand = func(string) error { written = true; return nil }
-		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err != nil {
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
 		if got := rig.get("t3").SandboxID; got == kept.Box || written {
@@ -351,7 +383,7 @@ func TestATurnsKeepScrubsWhatItsBoxsRecordHolds(t *testing.T) {
 				if !opens {
 					of = "box-other"
 				}
-				if err := store.Hand(t.Context(), kept.Box, "t3", boxSealed(t, rig, of, deadLaunchs)); err != nil {
+				if err := store.Change(t.Context(), recordedNow(t, store, kept.Box), handing(boxSealed(t, rig, of, deadLaunchs))); err != nil {
 					t.Fatal(err)
 				}
 				if got := rig.coordinator.keepBox(t.Context(), settled(rig, "t3")); got != opens {
@@ -425,9 +457,9 @@ func TestASetPastItsBoundIsRefusedWhole(t *testing.T) {
 			t.Errorf("a set past the bound took the box: %+v", r)
 		}
 		takenBefore(t, rig, store, kept, "t4", thisLaunchs)
-		h := &launchHanded{c: rig.coordinator, store: store, box: kept.Box, by: "t4",
+		h := &launchHanded{c: rig.coordinator, store: store, read: recordedNow(t, store, kept.Box), by: "t4",
 			set: HandedSecrets{Values: []string{thisLaunchs}}}
-		if err := h.login(t.Context(), []string{strings.Repeat("k", MaxHandedBytes)}); err == nil {
+		if err := h.login(t.Context(), []string{strings.Repeat("k", MaxHandedBytes)}, nil); err == nil {
 			t.Error("a value past the bound was let into the box")
 		}
 		if r, _ := store.record(kept.Box); !slices.Equal(h.set.Values, []string{thisLaunchs}) ||
@@ -450,7 +482,7 @@ func TestTheNodesRecordsHoldWhatATakenBoxWasHanded(t *testing.T) {
 		if err := store.Keep(t.Context(), kept); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.Hand(t.Context(), "box-1", "t2", "early"); !errors.Is(err, errNotTaken) {
+		if err := store.Change(t.Context(), kept, handing("early")); !errors.Is(err, errNotTaken) {
 			t.Errorf("a box nobody took was handed something: %v", err)
 		}
 		if lost, err := store.Take(t.Context(), kept, "t2", "first"); err != nil || lost != "" {
@@ -459,11 +491,13 @@ func TestTheNodesRecordsHoldWhatATakenBoxWasHanded(t *testing.T) {
 		if lost, err := store.Take(t.Context(), kept, "t2", "again"); err != nil || lost == "" {
 			t.Errorf("a take by the listing of before the last take = %q, %v; want it lost", lost, err)
 		}
-		if err := store.Hand(t.Context(), "box-1", "t9", "theirs"); !errors.Is(err, errNotTaken) {
+		theirs := recordedNow(t, store, "box-1")
+		theirs.TakenBy = "t9"
+		if err := store.Change(t.Context(), theirs, handing("theirs")); !errors.Is(err, errNotTaken) {
 			t.Errorf("another turn wrote what the box was handed: %v", err)
 		}
-		if err := store.Hand(t.Context(), "box-1", "t2", "second"); err != nil {
-			t.Fatalf("Hand: %v", err)
+		if err := store.Change(t.Context(), recordedNow(t, store, "box-1"), handing("second")); err != nil {
+			t.Fatalf("Change: %v", err)
 		}
 		records, err := reopen().List(t.Context())
 		if err != nil || len(records) != 1 || records[0].Handed != "second" || records[0].TakenBy != "t2" {
@@ -823,6 +857,74 @@ func holdsText(typ reflect.Type, seen map[reflect.Type]bool) bool {
 	return false
 }
 
+// THE JOB'S SET STANDS FROM THE WRITE THAT NAMES ITS BOX, before its process starts: an
+// engine gone right then leaves a box its next reader can scrub of all it was handed, for
+// a turn's first launch and for one its resumed frame makes in the turn's own box.
+//
+// Mutation, red for either: write the set only once the job has a command.
+func TestAJobsSetStandsBeforeItsProcessStarts(t *testing.T) {
+	t.Parallel()
+	for name, relaunch := range map[string]bool{"a first launch": false, "a relaunch in its box": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLinkedLaunch(t, Direct, linkedLogins["no link"])
+			inBubble(t, func(t *testing.T) {
+				at := l.ranIn(t, relaunch)
+				rig, turn := at.rig, at.turn
+				var req LaunchRequest
+				if relaunch {
+					req = l.again(t, at)
+					rig.coordinator.frameBegins(turn)
+				} else {
+					settledKept(t, rig, at.store)
+					turn = "t3"
+					req = l.spec(nextTurn(t, rig, at.log, turn, at.log.endedTurn(t, "t2", "s-t2", "t2's")))
+				}
+				given, _ := req.Given(t.Context())
+				given.Secrets = []string{thisLaunchs}
+				req.Given = gives(given)
+				looked := false
+				rig.runner.Begun = func(ctx context.Context) {
+					looked = true
+					run := rig.getIn(ctx, turn)
+					sealed, err := rig.pending.Handed(ctx, run)
+					if err != nil || run.SandboxID != at.box || run.CommandID != "" {
+						t.Fatalf("as its process is about to start the row names box %q, command %q, and its set reads %v; "+
+							"want %q, none and no error", run.SandboxID, run.CommandID, err, at.box)
+					}
+					raw, err := rig.coordinator.keep.OpenHanded(turn, sealed)
+					if err != nil {
+						t.Fatalf("its set does not open: %v", err)
+					}
+					set, err := decodeHanded(raw)
+					if err != nil || !slices.Contains(set.Values, thisLaunchs) || !slices.Contains(set.Values, "first") {
+						t.Errorf("its set names %q (%v), want this launch's value and its login's", set.Values, err)
+					}
+				}
+				if _, err := rig.coordinator.Launch(t.Context(), at.m, req); err != nil || !looked {
+					t.Fatalf("Launch = %v, looked %v", err, looked)
+				}
+			})
+		})
+	}
+}
+
+// recordedNow is store's record of box as it stands.
+func recordedNow(t *testing.T, store KeptBoxes, box string) KeptBox {
+	t.Helper()
+	records, err := store.List(t.Context())
+	i := slices.IndexFunc(records, func(r KeptBox) bool { return r.Box == box })
+	if err != nil || i < 0 {
+		t.Fatalf("the records %+v, %v hold none of %s", records, err, box)
+	}
+	return records[i]
+}
+
+// handing has a record hold handed as what its box was handed.
+func handing(handed string) func(*KeptBox) {
+	return func(r *KeptBox) { r.Handed = handed }
+}
+
 // joinsNth has at decide each addition to a run's set by its number, counted from one: an
 // error refuses it.
 type joinsNth struct {
@@ -1002,7 +1104,7 @@ func TestACopyAtALoginsOldPlaceIsNamedBeforeItGoes(t *testing.T) {
 			t.Parallel()
 			b := replacedLink(t, firstLogin)
 			named := false
-			b.Sandbox.(loginHolder).TellLogins(func(_ context.Context, values []string) error {
+			b.Sandbox.(loginHolder).TellLogins(func(_ context.Context, values []string, _ error) error {
 				if slices.Contains(values, "first") {
 					named = true
 					if !inHome(b, "dot.json") {
@@ -1045,7 +1147,7 @@ func TestALaterBuildsRecordIsLeftAsItIs(t *testing.T) {
 			t.Errorf("a take of a later build's record = %q, %v; want it lost", lost, err)
 		}
 		rewritten("t2")
-		if err := store.Hand(t.Context(), "box-1", "t2", "set"); !errors.Is(err, errLaterBuild) {
+		if err := store.Change(t.Context(), recordedNow(t, store, "box-1"), handing("set")); !errors.Is(err, errLaterBuild) {
 			t.Errorf("a set written over a later build's record: %v", err)
 		}
 		if records, err := reopen().List(t.Context()); err != nil || !records[0].newer() || records[0].Handed != "" {
@@ -1139,7 +1241,7 @@ func TestATurnsNewBoxIsKeptBesideOneItCouldNotTake(t *testing.T) {
 // A NEW BOX'S SEED IS RECORDED FOR NO OTHER BOX: where the turn's last one is gone, what the
 // new one is seeded with is not its record's to hold, nor its last job's.
 //
-// Mutation: let the old box's record and job go once the new box is made.
+// Mutations, each red: let the old box's record go once the new box is made, or its job.
 func TestANewBoxsSeedIsNotRecordedForTheLastOne(t *testing.T) {
 	t.Parallel()
 	l := newLinkedLaunch(t, Direct, linkedLogins["no link"])
@@ -1151,7 +1253,9 @@ func TestANewBoxsSeedIsNotRecordedForTheLastOne(t *testing.T) {
 			if n > 1 {
 				return errRefusedCall
 			}
-			// RECORDED FOR THE LAST BOX, which then goes, the login moving on.
+			// RECORDED FOR THE LAST BOX, which then goes, the login moving on: nothing more is
+			// written on its record or beside its job.
+			at.store.onHand = func(string) error { return errRefusedCall }
 			writeFile(t, l.shared, `{"token":"refreshed-since"}`)
 			return at.m.providers[Direct].Kill(t.Context(), at.box)
 		}}
@@ -1160,6 +1264,178 @@ func TestANewBoxsSeedIsNotRecordedForTheLastOne(t *testing.T) {
 		}
 		if got := at.rig.get(at.turn).SandboxID; got == at.box {
 			t.Errorf("the turn runs in %s, which is gone", got)
+		}
+	})
+}
+
+// A TURN GOES ON IN ITS OWN BOX, and writes nothing on the record of the one it could not take,
+// though that record names it as the taker and opens.
+//
+// Mutation: have a relaunch rejoin any record of its turn.
+func TestARelaunchWritesNoOtherBoxsRecord(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, _, m := keepingNode(t, 32<<30)
+		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		first := nextTurn(t, rig, logbook, "t3", base)
+		if lost, err := store.Take(t.Context(), kept, "t3", boxSealed(t, rig, "box-other", deadLaunchs)); err != nil || lost != "" {
+			t.Fatalf("Take = %q, %v", lost, err)
+		}
+		if _, err := rig.coordinator.Launch(t.Context(), m, first); err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		ran := rig.get("t3")
+		if err := store.Change(t.Context(), recordedNow(t, store, kept.Box), handing(boxSealed(t, rig, kept.Box, deadLaunchs))); err != nil {
+			t.Fatal(err)
+		}
+		before := recordedNow(t, store, kept.Box)
+		rig.suspend("t3")
+		if _, won, err := rig.pending.ClaimForResume(t.Context(), "t3", CompletionTail(ran.LaunchID), rigLease); err != nil || !won {
+			t.Fatalf("ClaimForResume = %v, %v", won, err)
+		}
+		rig.coordinator.frameBegins("t3")
+		defer rig.coordinator.frameEnds("t3")
+		again := launchReq("t3")
+		again.Spec, again.Given = first.Spec, gives(Given{Secrets: []string{thisLaunchs, "sk-of-the-relaunch"}})
+		again.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox}
+		if _, err := rig.coordinator.Launch(t.Context(), m, again); err != nil {
+			t.Fatalf("the relaunch: %v", err)
+		}
+		if got := rig.get("t3").SandboxID; ran.SandboxID == kept.Box || got != ran.SandboxID {
+			t.Errorf("the relaunch runs in %s, want the turn's own box %s", got, ran.SandboxID)
+		}
+		if r := recordedNow(t, store, kept.Box); !reflect.DeepEqual(r, before) {
+			t.Errorf("the other box's record is %+v, want it as it was, %+v", r, before)
+		}
+	})
+}
+
+// A BOX WHOSE LOGIN IS OUT TAKES NO FURTHER JOB where the next one cannot be recorded: the
+// launch ends, and the turn goes on in a new box, since nothing in this one says any more
+// which login its last job signed in by.
+//
+// Mutation: answer the login taken out as no change.
+func TestABoxWhoseNextLoginIsRefusedIsNotContinuedIn(t *testing.T) {
+	t.Parallel()
+	for name, taken := range map[string]bool{"a box the turn made": false, "a box it took": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLinkedLaunch(t, Direct, linkedLogins["no link"])
+			source := filepath.Join(t.TempDir(), "other.json")
+			writeFile(t, source, `{"token":"of-the-other-entry"}`)
+			inBubble(t, func(t *testing.T) {
+				at := l.ranIn(t, taken)
+				req, files := l.again(t, at), map[string]string{loginRel: source}
+				at.rig.coordinator.frameBegins(at.turn)
+				req.Spec.CredentialFiles, req.Spec.CredentialRules = files, testRules(files)
+				given, _ := req.Given(t.Context())
+				given.SignInID = "another-sign-in"
+				req.Given = gives(given)
+				joins := &joinsNth{PendingStore: at.rig.pending, at: func(n int32) error {
+					switch n {
+					case 2: // THE OLD LOGIN, named as it goes: the new one changes on the host meanwhile
+						writeFile(t, source, `{"token":"moved-on-since"}`)
+					case 3:
+						return errRefusedCall
+					}
+					return nil
+				}}
+				at.rig.coordinator.pending = joins
+				if _, err := at.rig.coordinator.Launch(t.Context(), at.m, req); !errors.Is(err, errUnrecorded) || joins.calls.Load() != 3 {
+					t.Fatalf("Launch = %v after %d writes, want it ended by the third", err, joins.calls.Load())
+				}
+				if _, err := os.Stat(at.home); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the box is still there (%v), its login out and none in", err)
+				}
+			})
+		})
+	}
+}
+
+// A LOGIN THAT CANNOT BE READ HAS THE SET MARKED BEFORE IT IS TAKEN OUT, since nothing names
+// what it held: refused, it stays.
+//
+// Mutation: tell the launch of the values alone.
+func TestALoginThatCannotBeReadIsToldBeforeItGoes(t *testing.T) {
+	t.Parallel()
+	const other = "other.json"
+	for name, refused := range map[string]error{"recorded": nil, "not recorded": errUnrecorded} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := movedBox(t, "true")
+			writeHome(t, b, other, strings.Repeat("x", 2<<20)) // PAST WHAT A LOGIN'S READ TAKES
+			told := false
+			b.Sandbox.(loginHolder).TellLogins(func(_ context.Context, _ []string, unread error) error {
+				if told = told || unread != nil; told && !inHome(b, other) {
+					t.Error("the login is out before it is told")
+				}
+				return refused
+			})
+			_, err := b.Sandbox.(loginHolder).DropLogin(t.Context(), wholeFiles(other))
+			if !errors.Is(err, refused) || !told || inHome(b, other) != (refused != nil) {
+				t.Errorf("DropLogin = %v, told %v, the file there still %v", err, told, inHome(b, other))
+			}
+		})
+	}
+}
+
+// A SET SHORT OF A LOGIN NOBODY COULD READ IS MARKED WHEREVER IT IS KEPT: no capture is
+// scrubbed by it, and the box is not kept.
+//
+// Mutation: mark the run's alone, or the record's.
+func TestASetShortOfAnUnreadLoginIsMarked(t *testing.T) {
+	t.Parallel()
+	l := newLinkedLaunch(t, Direct, linkedLogins["no link"])
+	inBubble(t, func(t *testing.T) {
+		at := l.ranIn(t, true)
+		run, h := at.rig.get(at.turn), &launchHanded{c: at.rig.coordinator}
+		if err := h.rejoins(t.Context(), at.m, at.turn, PriorBox{SandboxID: at.box, Placement: string(Direct), Job: run.LaunchID}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.login(t.Context(), nil, errors.New("too large")); err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		if _, err := at.rig.pending.Handed(t.Context(), run); !errors.Is(err, ErrHandedIncomplete) {
+			t.Errorf("the run's set = %v, want it marked", err)
+		}
+		if r, _ := at.store.record(at.box); r.Handed != unheld {
+			t.Errorf("the box's record holds %q, want it marked", r.Handed)
+		}
+		if at.rig.coordinator.keepBox(t.Context(), settled(at.rig, at.turn)) {
+			t.Error("the box was kept")
+		}
+	})
+}
+
+// WHAT A TURN'S END READS IN ITS BOX IS ON RECORD BEFORE THE LOGIN GOES, so that a keep begun
+// again after an engine's end finds it.
+//
+// Mutation: hold what was read in memory alone.
+func TestAKeepRecordsWhatItReadBeforeItTakesTheLoginOut(t *testing.T) {
+	t.Parallel()
+	l := newLinkedLaunch(t, Direct, linkedLogins["no link"])
+	inBubble(t, func(t *testing.T) {
+		at := l.ranIn(t, false)
+		refreshed, there := `{"token":"`+inBoxRefresh+`"}`, ""
+		writeFile(t, filepath.Join(at.home, loginRel), refreshed)
+		at.rig.coordinator.pending = &joinsNth{PendingStore: at.rig.pending, at: func(int32) error {
+			there = readOr(t, filepath.Join(at.home, loginRel))
+			return nil
+		}}
+		run := settled(at.rig, at.turn)
+		if !at.rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept")
+		}
+		sealed, err := at.rig.pending.Handed(t.Context(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := at.rig.coordinator.keep.OpenHanded(at.turn, sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set, err := decodeHanded(raw); err != nil || !slices.Contains(set.Values, inBoxRefresh) || there != refreshed {
+			t.Errorf("the run's set %q (%v) was grown with the login %q in the box", set.Values, err, there)
 		}
 	})
 }

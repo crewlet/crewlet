@@ -312,22 +312,22 @@ var _ takenScrubber = (*Local)(nil)
 // handed it, secrets, before the next take writes anything of its own: by the keep's own
 // steps ([Local.KeepBox]), which end whatever that launch left running first. A container
 // is run again for them, since where it landed credentials beyond its home only it sees.
-func (l *Local) ScrubTaken(ctx context.Context, kept KeptBox, secrets []string) error {
+func (l *Local) ScrubTaken(ctx context.Context, kept KeptBox, secrets []string) ([]string, error) {
 	layout, err := l.layout(kept.Box)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !l.HoldsBox(kept.Box) {
-		return boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
+		return nil, boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
 	}
 	if l.opts.Placement == Container {
 		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box)}
 		if _, err = l.restart(ctx, box, cmp.Or(kept.ImageID, l.opts.Image)); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	_, err = l.KeepBox(ctx, kept.Box, secrets)
-	return err
+	facts, err := l.KeepBox(ctx, kept.Box, secrets)
+	return facts.Removed, err
 }
 
 // restart runs a kept box's container again, by the state its runtime lists it
