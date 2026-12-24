@@ -83,6 +83,10 @@ func TestAConsumerIsNotLeftToAShortCopy(t *testing.T) {
 	}
 }
 
+// ackWait is how long a reader has for a letter of a mailbox: a batch of a hundred takes it
+// a second or two on a busy machine.
+const ackWait = time.Minute
+
 // mailboxOf is a stream of three copies that drops a letter once every reader has
 // acknowledged it, with letters of 64 KiB: a few blocks of 8 MiB, the first read last.
 func mailboxOf(t *testing.T, api jetstream.JetStream, name string, readers []string, letters int) {
@@ -93,7 +97,7 @@ func mailboxOf(t *testing.T, api jetstream.JetStream, name string, readers []str
 	}
 	for _, reader := range readers {
 		if _, err := api.CreateConsumer(t.Context(), name, jetstream.ConsumerConfig{Durable: reader,
-			AckPolicy: jetstream.AckExplicitPolicy, AckWait: time.Minute, MaxAckPending: 10000}); err != nil {
+			AckPolicy: jetstream.AckExplicitPolicy, AckWait: ackWait, MaxAckPending: 10000}); err != nil {
 			t.Fatalf("make reader %s: %v", reader, err)
 		}
 	}
@@ -105,16 +109,23 @@ func mailboxOf(t *testing.T, api jetstream.JetStream, name string, readers []str
 	}
 }
 
-// lettersFor takes letters for reader, whose acknowledged ones are in had, until it has had
-// want of them or none comes any more. One that comes again after its acknowledgement was
-// confirmed fails the test.
+// lettersFor takes letters for reader until it was handed want of them or none comes any more.
+// had holds each letter it was handed, true once the acknowledgement was confirmed: one that
+// comes again after that fails the test. The consumer may move at any moment, which whole
+// copies' counts can cause too: with nobody leading it a fetch fails at once, a letter lost on
+// its way to the reader comes again only after ackWait, and one whose acknowledgement was
+// taken and the confirmation lost never does.
 func lettersFor(t *testing.T, api jetstream.JetStream, mailbox, reader string, had map[uint64]bool, want int) {
 	t.Helper()
 	consumer, err := api.Consumer(t.Context(), mailbox, reader)
 	if err != nil {
 		t.Fatalf("open reader %s: %v", reader, err)
 	}
-	for empty := 0; len(had) < want && empty < 3; empty++ {
+	pace := time.NewTicker(50 * time.Millisecond) //fixedwait:liveness
+	defer pace.Stop()
+	quiet := time.NewTimer(ackWait + 15*time.Second) //fixedwait:liveness
+	defer quiet.Stop()
+	for more := true; more && len(had) < want; {
 		batch, err := consumer.Fetch(min(100, want-len(had)), jetstream.FetchMaxWait(5*time.Second))
 		if err != nil {
 			t.Fatalf("take letters for %s: %v", reader, err)
@@ -127,11 +138,17 @@ func lettersFor(t *testing.T, api jetstream.JetStream, mailbox, reader string, h
 			if had[at.Sequence.Stream] {
 				t.Errorf("reader %s was handed letter %d again after its acknowledgement", reader, at.Sequence.Stream)
 			}
-			if err := m.DoubleAck(t.Context()); err != nil {
+			err = m.DoubleAck(t.Context())
+			if err != nil {
 				t.Logf("acknowledge letter %d: %v", at.Sequence.Stream, err)
-				continue
 			}
-			had[at.Sequence.Stream], empty = true, -1
+			had[at.Sequence.Stream] = err == nil
+			quiet.Reset(ackWait + 15*time.Second)
+		}
+		select {
+		case <-pace.C:
+		case <-quiet.C:
+			more = false
 		}
 	}
 	if len(had) != want {
