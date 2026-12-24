@@ -217,25 +217,26 @@ func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
 	lead()
 	restartShort(t, c, api, short, stream)
 	lead()
-	// Last, so that nothing is written after it, and again until its server has no file of the
-	// log open: a stop compacts the log now and then, and one that is empty begins a file as
-	// its server starts.
-	for tries := 1; ; tries++ {
-		if _, err := kv.Put(t.Context(), "busy0", []byte("an entry")); err != nil {
-			t.Fatalf("write to the bucket: %v", err)
-		}
-		c.StopMember(closed)
-		stopped := brokertest.LogFiles(t, c.Configs[closed].StoreDir)
-		c.restartServer(t, closed)
-		await("the member restarted last doesn't follow the stream's leader", follows(t, c, api, closed, stream))
-		if maps.Equal(brokertest.LogFiles(t, c.Configs[closed].StoreDir), stopped) {
-			break
-		}
-		if tries == 20 {
-			t.Fatalf("%d starts of the member, and its server has a file of the log open after every one", tries)
-		}
+	// Last, so that nothing is written after it. Its log is left with one entry after its last
+	// snapshot, which is what keeps its server from opening a file as it starts: with none it
+	// begins one at once, and then never notices that the log can't be opened.
+	dir := c.Configs[closed].StoreDir
+	stopEmptied(t, c, api, closed, stream)
+	c.restartServer(t, closed)
+	if _, err := kv.Put(t.Context(), "busy0", []byte("an entry")); err != nil {
+		t.Fatalf("write to the bucket: %v", err)
 	}
-	mend := brokertest.UnopenableLog(t, c.Configs[closed].StoreDir)
+	settle(t, c, api, closed, stream)
+	mendSnapshots := brokertest.UnopenableSnapshots(t, dir)
+	c.StopMember(closed)
+	mendSnapshots()
+	stopped := brokertest.LogFiles(t, dir)
+	c.restartServer(t, closed)
+	settle(t, c, api, closed, stream)
+	if started := brokertest.LogFiles(t, dir); !maps.Equal(started, stopped) {
+		t.Fatalf("the member's log was %v while it was stopped and is %v now, so its server has a file of it open", stopped, started)
+	}
+	mend := brokertest.UnopenableLog(t, dir)
 	var queues []*js.Queue
 	for i := range c.Servers {
 		q := c.Client(t, i)

@@ -188,22 +188,33 @@ func bucketOfClaims(t *testing.T, api jetstream.JetStream, bucket string, claims
 
 // restartShort restarts a member whose copies of the streams lose their first block file.
 //
-// ONLY A STOP THAT EMPTIED THEIR RAFT LOGS WILL DO, and the member is started and stopped
-// again until one did: one in ten here doesn't, where a log closes before its stream's last
-// snapshot. A server that starts with entries after a snapshot cuts the copy back to it and
-// fills it from the log (nats-server, prepareStreamRecovery), so one last snapshotted as its
-// stream was made comes back whole. And a member with no snapshot takes one as it is elected,
-// after which a whole member that was away is given the short one's state. Another stream's
-// log says nothing: that of an empty one can keep an entry through every stop.
+// ONLY A STOP THAT EMPTIED THEIR RAFT LOGS WILL DO. A server that starts with entries after a
+// snapshot cuts the copy back to it and fills it from the log (nats-server,
+// prepareStreamRecovery), so one last snapshotted as its stream was made comes back whole. And
+// a member with no snapshot takes one as it is elected, after which a whole member that was
+// away is given the short one's state.
 func restartShort(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
 	t.Helper()
-	settled := func() {
-		t.Helper()
-		for _, stream := range streams {
-			eventually(t, time.Minute, fmt.Sprintf("member %d to follow the leader of %s", member, stream), follows(t, c, api, member, stream))
+	dir := c.Configs[member].StoreDir
+	stopEmptied(t, c, api, member, streams...)
+	for _, stream := range streams {
+		brokertest.LoseBlock(t, dir, stream, 1)
+	}
+	c.restartServer(t, member)
+	settle(t, c, api, member, streams...)
+	for _, stream := range streams {
+		if brokertest.HasBlock(t, dir, stream, 1) {
+			t.Fatalf("member %d has the first block of %s again, so its copy was refilled as it started", member, stream)
 		}
 	}
-	dir := c.Configs[member].StoreDir
+}
+
+// stopEmptied stops a member with nothing in the raft logs of the streams but their last
+// snapshot. It starts it and stops it again until they are empty: one stop in ten here leaves
+// entries, where a log closes before its stream's last snapshot. Another stream's log says
+// nothing: that of an empty one can keep an entry through every stop.
+func stopEmptied(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
+	t.Helper()
 	groups := make([]string, len(streams))
 	for i, stream := range streams {
 		s, err := api.Stream(t.Context(), stream)
@@ -212,26 +223,26 @@ func restartShort(t *testing.T, c *Cluster, api jetstream.JetStream, member int,
 		}
 		groups[i] = s.CachedInfo().Cluster.RaftGroup
 	}
-	holdsEntries := func(group string) bool { return !brokertest.LogEmptied(t, dir, group) }
-	settled()
+	holdsEntries := func(group string) bool {
+		return !brokertest.LogEmptied(t, c.Configs[member].StoreDir, group)
+	}
+	settle(t, c, api, member, streams...)
 	c.StopMember(member)
 	for tries := 1; slices.ContainsFunc(groups, holdsEntries); tries++ {
 		if tries == 20 {
 			t.Fatalf("%d stops of member %d, and a raft log of %q holds entries after every one", tries, member, streams)
 		}
 		c.restartServer(t, member)
-		settled()
+		settle(t, c, api, member, streams...)
 		c.StopMember(member)
 	}
+}
+
+// settle waits until a member [follows] the leader of each stream.
+func settle(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
+	t.Helper()
 	for _, stream := range streams {
-		brokertest.LoseBlock(t, dir, stream, 1)
-	}
-	c.restartServer(t, member)
-	settled()
-	for _, stream := range streams {
-		if brokertest.HasBlock(t, dir, stream, 1) {
-			t.Fatalf("member %d has the first block of %s again, so its copy was refilled as it started", member, stream)
-		}
+		eventually(t, time.Minute, fmt.Sprintf("member %d to follow the leader of %s", member, stream), follows(t, c, api, member, stream))
 	}
 }
 

@@ -32,10 +32,19 @@ func UnopenableLog(t testing.TB, storeDir string) (mend func()) {
 	return loop(t, logDir(t, storeDir))
 }
 
+// UnopenableSnapshots is [Unopenable] for the snapshots of that log. A broker stopped
+// meanwhile takes none, so its log keeps every entry since the last one, as after a kill.
+func UnopenableSnapshots(t testing.TB, storeDir string) (mend func()) {
+	t.Helper()
+	return loop(t, filepath.Join(filepath.Dir(logDir(t, storeDir)), "snapshots"))
+}
+
 // LogFiles is the files of that log and how long each is. A broker that starts opens none of
-// them to write before the first entry, unless it finds the log empty: then it begins a new
-// file at once, and has that open. So where they are the same after a start as while the
-// broker was stopped, it has none open. Measured in 40 starts, 21 of them with one open.
+// them to write before the first entry, unless the log holds nothing after its last snapshot:
+// then it begins a new file at once, and has that open (nats-server, setupLastSnapshot and
+// purgeLocked). A stop takes a snapshot of all that was applied, so the log it leaves is empty
+// wherever the member had applied the last entry. Where the files are the same after a start
+// as while the broker was stopped, it has none open.
 func LogFiles(t testing.TB, storeDir string) map[string]int64 {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(logDir(t, storeDir), "*.blk"))
