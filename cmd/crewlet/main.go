@@ -59,7 +59,6 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/speech"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tracing"
 	"github.com/crewlet/crewlet/internal/version"
@@ -443,10 +442,10 @@ type tierBSeed struct {
 
 // loadForRun reads Tier A, and Tier B as the seed `run` will reconcile,
 // reporting every problem it can rather than the first, as [configFlags.load]
-// does.
-func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPath string) (
-	*config.Bootstrap, tierBSeed, error,
-) {
+// does. stored is what this node's store holds of its company.
+func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPath string,
+	stored storedReader,
+) (*config.Bootstrap, tierBSeed, error) {
 	// See [configFlags.load] for why Tier A resolves environment-only.
 	boot, bootErr := config.LoadBootstrap(*c.bootstrap, config.EnvOnly())
 	bootErr = nameTheNeighbour(*c.bootstrap, bootErr)
@@ -466,7 +465,6 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// the stored form: a newer peer may have written it.
 	var prior config.PriorRevision
 	if bootErr == nil && !boot.Store.Scratch {
-		stored := storeAt(*c.bootstrap)
 		prior = func() (*config.Company, error) {
 			state, held, err := stored(ctx)
 			// The claim goes back at once: the engine's boot decision is the
@@ -1001,12 +999,19 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	}
 	flags := start.flags
 	flags.logAsFlagged(log)
+	if *flags.check {
+		var ctx context.Context
+		ctx, start.signals = interruptContext(parent.Stopped())
+		defer start.signals.end()
+		return checkStart(ctx, flags, log)
+	}
+	stored := storeAt(*flags.cfg.bootstrap)
 
 	// A background context: the run's own, cancelled by a signal, is made
 	// below once the log file this load names is open. The load reads only
 	// this node's files, bounded by the store's busy timeout, and a keyring
 	// kept in Vault, each call bounded by its own timeout.
-	boot, seed, loadErr := flags.cfg.loadForRun(context.Background(), flags.set, *flags.importCompany)
+	boot, seed, loadErr := flags.cfg.loadForRun(context.Background(), flags.set, *flags.importCompany, stored)
 	if boot == nil {
 		// Tier A itself failed: no document names a log file; stderr is the record.
 		return loadErr
@@ -1031,34 +1036,17 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	if loadErr != nil {
 		return loadErr
 	}
-	if err = flags.fold(boot); err != nil {
-		return err
-	}
-	// After the overrides, because the loopback refusal reads `api.host`:
-	// built before, it would judge the file's bind on a run that moved it,
-	// permitting the flag where -api-host opened the node to the network.
-	// And before anything starts, so a run that cannot have what it asked
-	// for fails here.
-	dev, err := auth.NewDevPrincipal(*flags.devPrincipal, boot)
+	planned, err := flags.plan(boot)
 	if err != nil {
 		return err
 	}
+	nodeID, nodeMode, dev := planned.nodeID, planned.mode, planned.dev
 	if dev != nil {
 		// Loud, every boot: the whole surface is open to this machine.
 		log.Warn("api_dev_principal_enabled",
 			"login", *flags.devPrincipal, "bind", boot.API.Host,
 			"hint", "every request without a token acts as this login. "+
 				"This only works on a development build bound to loopback")
-	}
-	// The mode is a flag, never a config field: it is a property of this run
-	// (every node restarts into and out of it over one capacity change), and
-	// a file carrying it would leave a node refusing to publish after an
-	// unrelated restart.
-	nodeMode := statelog.MaintenanceMode(strings.TrimSpace(*flags.mode))
-	if !nodeMode.Valid() {
-		return fmt.Errorf("-mode %q is not one of %s: the two maintenance modes "+
-			"start no publisher, so a typo here would be a node that boots, "+
-			"reports healthy and runs nothing", *flags.mode, words.Or(statelog.MaintenanceModes))
 	}
 	// ONE PROCESS IS THIS NODE. Before anything of the node's is touched: a second copy
 	// started by mistake would move the first one's crash output aside below.
@@ -1100,10 +1088,6 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	defer signals.end()
 	start.signals = signals
 
-	nodeID, err := config.ResolveNodeID(boot, nil)
-	if err != nil {
-		return err
-	}
 	// Listeners bind before the first boot step that can take time (from
 	// [decideSeed] on), so a taken port fails at once, not after a long
 	// recovery. Until handed the node's surface they answer [api.Boot]:
@@ -1155,7 +1139,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// it opens the store. It holds the store until the engine has opened it,
 	// so no offline command can replace what the engine is about to boot on;
 	// the claim goes back on every way out ([bootEngine]).
-	e, plan, err := bootEngine(ctx, boot, seed, storeAt(*flags.cfg.bootstrap),
+	e, plan, err := bootEngine(ctx, boot, seed, stored,
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
 			opts.HasParent = parent.Beside()
