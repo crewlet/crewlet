@@ -103,6 +103,11 @@ type Hit struct {
 	PageID  string
 	Snippet string
 
+	// Matched is what of the title and the page's text the query matched, as
+	// they write it ([textindex.Shown]): what a screen marks in them. Never
+	// shown to a model, which reads the snippet.
+	Matched []string
+
 	// Backend names the backend that answered — [Searcher.Backend]'s value,
 	// stamped by the searcher on every hit. ON THE HIT rather than asked of
 	// the searcher afterwards, because a caller holding a searcher resolved

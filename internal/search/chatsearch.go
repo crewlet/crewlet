@@ -60,9 +60,12 @@ type ChatHit struct {
 
 	// Snippet is what the message says, cut from the transcript row when
 	// the hit was read, its whitespace collapsed: the whole message when it
-	// fits [ChatSnippetBytes], otherwise the window around the first query
-	// term it carries, marked where it was cut.
+	// fits [ChatSnippetBytes], otherwise the window that shows the most of the
+	// query ([textindex.Show]), marked where it was cut.
 	Snippet string
+
+	// Matched is what of the message the query matched, as it is written.
+	Matched []string
 
 	// CreatedAt is when the message was posted — the broker's stored
 	// instant, in UTC, decoded here at the edge where the row is read.
@@ -197,7 +200,7 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 	if len(scores) == 0 {
 		return nil, nil
 	}
-	return x.hydrateChat(ctx, scores, textindex.Terms(q.Text), limit)
+	return x.hydrateChat(ctx, scores, terms, limit)
 }
 
 // roomsCorpus sums the searched rooms' statistics.
@@ -334,7 +337,7 @@ func chatHydrateStatement(n int) string {
 // raised: that is the ordinary window before the index follows a prune, erase
 // or tombstone, and failing there would turn seconds of catch-up into an outage.
 func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64,
-	terms []string, limit int) ([]ChatHit, error) {
+	query []textindex.QueryTerm, limit int) ([]ChatHit, error) {
 
 	top := topN(scores, limit)
 	chunk := max(1, x.estate.Caps().MaxVariables)
@@ -342,7 +345,7 @@ func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64
 	err := x.estate.Read(ctx, func(tx *sql.Tx) error {
 		clear(found)
 		for part := range slices.Chunk(top, chunk) {
-			if err := hydrateChunk(ctx, tx, part, terms, found); err != nil {
+			if err := hydrateChunk(ctx, tx, part, query, found); err != nil {
 				return err
 			}
 		}
@@ -363,7 +366,7 @@ func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64
 
 // hydrateChunk reads one chunk of hits into found, leaving out every message
 // tombstoned since it was indexed.
-func hydrateChunk(ctx context.Context, tx *sql.Tx, ids, terms []string,
+func hydrateChunk(ctx context.Context, tx *sql.Tx, ids []string, query []textindex.QueryTerm,
 	found map[string]ChatHit) error {
 
 	rows, err := tx.QueryContext(ctx, chatHydrateStatement(len(ids)), anys(ids)...)
@@ -384,7 +387,8 @@ func hydrateChunk(ctx context.Context, tx *sql.Tx, ids, terms []string,
 			continue
 		}
 		hit.CreatedAt = store.DecodeTime(createdAt)
-		hit.Snippet = textindex.Snippet(body, terms, ChatSnippetBytes)
+		shown := textindex.Show("", body, query, ChatSnippetBytes)
+		hit.Snippet, hit.Matched = shown.Snippet, shown.Matched
 		found[hit.MessageID] = hit
 	}
 	return rows.Err()

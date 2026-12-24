@@ -82,7 +82,8 @@ type Hit struct {
     URL       string   // shareable human link; "" when unbuildable
     Container string   // Confluence space key
     PageID    string
-    Snippet   string   // plain text, <= 200 chars; may be ""
+    Snippet   string   // the page's text around the query's words, about 200 bytes; may be ""
+    Matched   []string // what of the title and the page the query matched, as they write it
     Ancestors []string // ancestor page titles, outermost first
 }
 

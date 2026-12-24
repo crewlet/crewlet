@@ -177,26 +177,21 @@ func (s *Searcher) Answer(ctx context.Context, q knowledge.Query) (knowledge.Res
 	if err != nil {
 		return knowledge.Result{}, err
 	}
-	hits, err := s.index.Hydrate(ctx, answer.Keys, q.Text)
+	hits, err := s.index.Hydrate(ctx, answer.Keys, q.Text, q.Hits(), s.isExcluded)
 	if err != nil {
 		return knowledge.Result{}, fmt.Errorf("doclet: read back the search's candidates: %w", err)
 	}
-	out := knowledge.Result{Hits: make([]knowledge.Hit, 0, min(q.Hits(), len(hits))), Coverage: answer.Coverage()}
+	out := knowledge.Result{Hits: make([]knowledge.Hit, 0, len(hits)), Coverage: answer.Coverage()}
 	for _, hit := range hits {
-		if s.isExcluded(hit.Container) {
-			continue
-		}
 		out.Hits = append(out.Hits, knowledge.Hit{
 			Title:      hit.Title,
 			Container:  hit.Container,
 			PageID:     hit.ID,
 			Snippet:    hit.Snippet,
+			Matched:    hit.Matched,
 			Backend:    Backend,
 			Provenance: HitLabel(),
 		})
-		if len(out.Hits) == q.Hits() {
-			break
-		}
 	}
 	return out, nil
 }
@@ -204,9 +199,9 @@ func (s *Searcher) Answer(ctx context.Context, q knowledge.Query) (knowledge.Res
 // HitLabel is what a native hit's title and snippet are, as a model reads them
 // (ADR-0040): a page's body, at a COLLEAGUE'S trust with nobody named.
 //
-// NOBODY NAMED, because the index keeps the page's title and body opening, not
-// its writers: naming them would read every hit's revisions for a bullet the
-// seat opens in full anyway, where `get_page` names them.
+// NOBODY NAMED, because a search reads the page's title and body, not its
+// writers: naming them would read every hit's revisions for a bullet the seat
+// opens in full anyway, where `get_page` names them.
 //
 // A COLLEAGUE'S TRUST ALL THE SAME, by the rule for a hosted surface
 // ([provenance.LabelForHosted]) that the page's wake and get_page follow too:

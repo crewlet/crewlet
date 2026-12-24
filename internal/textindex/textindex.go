@@ -1,6 +1,7 @@
 // Package textindex is the engine's own keyword search: an analyzer that turns
 // a document into terms, a BM25 ranker over the inverted list those terms are
-// stored in, and [Reading.Find], which asks the same of one text no index holds
+// stored in, [Show], which reads a document found for what its hit shows, and
+// [Reading.Find], which asks the same of one text no index holds
 // — whether it holds a query's every term, and where the first is — read as it
 // is written or through a JSON text's escapes ([Reading]), and [Reading.FindIn]
 // of one handed over in pieces, which [Reading.MayHold] says of a text whether
@@ -216,10 +217,10 @@ type Entry struct {
 //     kept beside it (package doc, "A term and its forms").
 func Analyze(text string) (entries []Entry, length int) {
 	counts := map[string]int{}
-	eachTerm(text, func(word []byte) {
+	eachTerm(text, func(word []byte, _ int) {
 		counts[string(word)]++
 		length++
-	}, func(name []byte) { counts[string(name)]++ })
+	}, func(name []byte, _, _ int) { counts[string(name)]++ })
 	if len(counts) == 0 {
 		return nil, 0
 	}
@@ -304,7 +305,7 @@ func QueryTerms(query string) []QueryTerm {
 			out[i].Forms = append(out[i].Forms, typed)
 		}
 	}
-	eachTerm(query, hear, hear)
+	eachTerm(query, func(word []byte, _ int) { hear(word) }, func(name []byte, _, _ int) { hear(name) })
 	return out
 }
 
@@ -880,91 +881,4 @@ func (p Profile) Score(idf float64, posting Posting, c Corpus) float64 {
 	tf := float64(posting.Typed) + otherFormWeight*float64(posting.Freq-posting.Typed)
 	norm := k1 * (1 - b + b*length/avg)
 	return idf * (tf*(k1+1)/(tf+norm) + presence)
-}
-
-// Snippet is the best window of body text for a hit, cut to limit bytes.
-//
-// It centres on the first query term the body contains: the opening shows the
-// preamble. A WHOLE WORD, as [Reading.Find] finds one (how a search decided the
-// hit): a piece of a longer word ("redeployment" for "deploy") could centre away
-// from the real sentence. A body that holds none, a page found by its title
-// alone, keeps its opening.
-//
-// Cut on a RUNE boundary and, where near, a word boundary. The limit is in
-// bytes, a budget against a prompt billed in bytes on the wire.
-func Snippet(body string, terms []string, limit int) string {
-	return SnippetFrom(body, limit, func(folded string) int {
-		at, _ := Plain.Find(folded, terms)
-		return at
-	})
-}
-
-// SnippetFrom is [Snippet] centred on the word first finds: first is handed
-// body as the snippet is cut from it, its whitespace folded to single spaces,
-// and answers the byte offset of the word to centre on in that, or -1 for
-// none, which keeps the body's opening, as does an offset past the folded
-// body's end: a caller that mistook which text it was handed loses the
-// centring, never the answer.
-//
-// FOR A CALLER THAT DECIDED ITS HIT ON LESS THAN EVERY WORD OF THE BODY (the
-// words a redaction leaves between its markers, [Reading.FindIn]), so the
-// snippet shows the word the hit was found by: [Reading.Find] could centre on
-// the same letters in a marker (`token` in `[REDACTED:github-token]`) and
-// leave the word itself out.
-func SnippetFrom(body string, limit int, first func(folded string) int) string {
-	body = strings.Join(strings.Fields(body), " ")
-	if body == "" || limit <= 0 {
-		return ""
-	}
-	if len(body) <= limit {
-		return body
-	}
-	start := 0
-	if at := first(body); at > 0 && at < len(body) {
-		// A third of the window before the match, so the term lands with
-		// its own lead-in rather than at the very start of the snippet.
-		start = at - limit/3
-		if start < 0 {
-			start = 0
-		}
-		for start > 0 && !utf8.RuneStart(body[start]) {
-			start--
-		}
-	}
-	end := start + limit
-	if end >= len(body) {
-		return trimToWord(body[start:], start > 0, false)
-	}
-	for end > start && !utf8.RuneStart(body[end]) {
-		end--
-	}
-	return trimToWord(body[start:end], start > 0, true)
-}
-
-// trimToWord drops a partial word at each cut end and marks the elision.
-//
-// The ellipsis is added only where text was actually removed, so a snippet
-// that happens to start at the document's start does not claim otherwise.
-func trimToWord(s string, elideLeft, elideRight bool) string {
-	if elideLeft {
-		if at := strings.IndexByte(s, ' '); at >= 0 && at < len(s)-1 {
-			s = s[at+1:]
-		}
-	}
-	if elideRight {
-		if at := strings.LastIndexByte(s, ' '); at > 0 {
-			s = s[:at]
-		}
-	}
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	if elideLeft {
-		s = "…" + s
-	}
-	if elideRight {
-		s += "…"
-	}
-	return s
 }

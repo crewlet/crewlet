@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -919,7 +920,7 @@ func TestAFrequentTermContributesItsNewestPostings(t *testing.T) {
 // A message may be tens of kilobytes, and twenty of them whole is most of a
 // megabyte handed to a seat as one tool result. A message that fits is the
 // whole message; one that does not is the window around the word that made it
-// a hit.
+// a hit. And it says which word that is, in the form the message writes.
 func TestAHitCarriesASnippetOfTheMessage(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -930,22 +931,25 @@ func TestAHitCarriesASnippetOfTheMessage(t *testing.T) {
 	writeChatRows(t, db,
 		chatRow{id: "m-long", room: "c1", author: "founder", body: long,
 			createdAt: 1000, version: 100},
-		chatRow{id: "m-short", room: "c1", author: "founder", body: "a short needle",
+		chatRow{id: "m-short", room: "c1", author: "founder", body: "two short Needles",
 			createdAt: 1001, version: 101},
 	)
 	sweepAll(ctx, t, indexer)
 
-	snippets := map[string]string{}
+	found := map[string]search.ChatHit{}
 	for _, hit := range searchChat(ctx, t, indexer, "needle", "c1") {
-		snippets[hit.MessageID] = hit.Snippet
+		found[hit.MessageID] = hit
 	}
-	if got := snippets["m-short"]; got != "a short needle" {
-		t.Errorf("a message that fits came back as %q, want the whole of it", got)
+	if short := found["m-short"]; short.Snippet != "two short Needles" ||
+		!slices.Equal(short.Matched, []string{"Needles"}) {
+		t.Errorf("a message that fits came back as %q matching %q, want the whole of it and the word it writes",
+			short.Snippet, short.Matched)
 	}
-	got := snippets["m-long"]
-	if len(got) > search.ChatSnippetBytes+2*len("…") || !strings.Contains(got, "needle") {
-		t.Errorf("a %d-byte message came back as a %d-byte snippet %q; want at "+
-			"most %d bytes around the word that matched", len(long), len(got), got,
+	got := found["m-long"]
+	if len(got.Snippet) > search.ChatSnippetBytes+2*len("…") || !strings.Contains(got.Snippet, "needle") ||
+		!slices.Equal(got.Matched, []string{"needle"}) {
+		t.Errorf("a %d-byte message came back as a %d-byte snippet %q matching %q; want at "+
+			"most %d bytes around the word that matched", len(long), len(got.Snippet), got.Snippet, got.Matched,
 			search.ChatSnippetBytes)
 	}
 }

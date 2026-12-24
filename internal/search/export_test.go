@@ -17,7 +17,6 @@ const (
 // The lexical index's statement builders, on the same terms.
 var (
 	LexicalPostingScanStatement = lexicalPostingScanStatement
-	LexicalHydrateStatement     = lexicalHydrateStatement
 	LexicalHeldStatement        = lexicalHeldStatement
 )
 

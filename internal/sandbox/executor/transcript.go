@@ -818,7 +818,7 @@ func entryOpening(text string, bound int) (string, bool, int) {
 
 // windowAround is the window of shown (an entry's whole redaction) around the
 // byte offset at: at most bound bytes, a third of it before at as
-// textindex.Snippet places one, marked where shown runs on; where it begins;
+// textindex.Show places one, marked where shown runs on; where it begins;
 // and whether it is less than all of shown.
 //
 // Cut from the whole redaction, neither end cuts a credential, and NEVER A

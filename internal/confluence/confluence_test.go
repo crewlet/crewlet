@@ -232,6 +232,35 @@ func TestASiteThatRefusesTheCredentialMarksTheVendorsRefusal(t *testing.T) {
 	}
 }
 
+// A SITE'S HIT SHOWS WHERE ITS PAGE HOLDS THE QUERY, however far down, and says what matched there as the page writes
+// it: the site answers which pages it found and not by which words.
+//
+// Mutation: show the page's opening, and this goes red.
+func TestASitesHitShowsWhereItsPageHoldsTheQuery(t *testing.T) {
+	t.Parallel()
+	inst := newInstance(t, func(string) (int, string) {
+		return 200, `{"results":[{"id":"1","title":"Night shift","space":{"key":"ENG"},"body":{"storage":{"value":"<p>` +
+			strings.Repeat("Read the whole of this page first. ", 60) +
+			`</p><p>Deployments are undone from the release page.</p>"}}}]}`
+	})
+	searcher := confluence.NewSearcher(confluence.SearcherOptions{
+		Org:     client(t, inst),
+		ForSeat: func(*org.Role) (*confluence.Client, bool) { return client(t, inst), true },
+	})
+	o := &org.Organization{Name: "nimbus"}
+	o.Normalize()
+	hits := searcher.Search(t.Context(), knowledge.Query{
+		Text: "undo a deploy", Org: o, Seat: &org.Role{Name: "SWE", DeclaredHandle: "swe"},
+	}).Hits
+	if len(hits) != 1 {
+		t.Fatalf("hits = %+v, want the one page", hits)
+	}
+	if !strings.Contains(hits[0].Snippet, "Deployments are undone from the release page.") ||
+		!slices.Contains(hits[0].Matched, "Deployments") {
+		t.Errorf("the hit shows %q and matched %q, want the sentence that answers", hits[0].Snippet, hits[0].Matched)
+	}
+}
+
 // A SEAT WITH ITS OWN CREDENTIAL SEARCHES UNSCOPED, because Confluence's own
 // ACLs bound what comes back.
 func TestASeatWithItsOwnCredentialSearchesUnscoped(t *testing.T) {

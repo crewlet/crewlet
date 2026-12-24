@@ -351,6 +351,8 @@ func (s Sources) knowledgeSearch(ctx context.Context, p Params) (any, error) {
 			"url":       hit.URL,
 			"container": hit.Container,
 			"snippet":   hit.Snippet,
+			// AN EMPTY LIST, never null, of what a screen marks.
+			"matched": append([]string{}, hit.Matched...),
 			// The seam carries no modified time, and a made-up one would be
 			// worse than none: a reader deciding whether a page is current
 			// would be deciding on a fiction.

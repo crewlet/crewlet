@@ -1,27 +1,14 @@
 package search
 
 import (
-	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/textindex"
 )
 
-// A STORED EXCERPT SAYS WHERE IT WAS CUT, so a snippet whose window reaches
-// its end does not end as though the document did.
-func TestAStoredExcerptIsMarkedWhereItWasCut(t *testing.T) {
-	t.Parallel()
-	long := strings.Repeat("word ", 400)
-	got := excerptOf("", long)
-	if len(got) > excerptLimit || !strings.HasSuffix(got, "…") {
-		t.Fatalf("a cut excerpt is %d bytes ending %q", len(got), got[max(0, len(got)-6):])
-	}
-	if short := excerptOf("", "a short page"); short != "a short page" {
-		t.Errorf("a short body was altered: %q", short)
-	}
-}
-
-// AN EXCERPT READS AS TEXT. A mark only means what it means at the start of a
+// A SNIPPET READS AS TEXT. A mark only means what it means at the start of a
 // line, so one that survives the flattening is drawn as words by every reader.
-func TestAnExcerptReadsAsTextNotAsMarkup(t *testing.T) {
+func TestASnippetIsCutFromTextNotFromMarkup(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ name, title, body, want string }{
 		{
@@ -49,7 +36,7 @@ func TestAnExcerptReadsAsTextNotAsMarkup(t *testing.T) {
 			want:  "a #hash and 1. not a list, *still* marked",
 		},
 	} {
-		if got := excerptOf(c.title, c.body); got != c.want {
+		if got := textindex.Show(c.title, readingText(c.title, c.body), nil, 200).Snippet; got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}

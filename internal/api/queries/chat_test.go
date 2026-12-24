@@ -1195,9 +1195,10 @@ func TestASearchRendersWhatTheServingNodeRanked(t *testing.T) {
 			MessageID: "m-9", ChannelID: cEng, ThreadRoot: "m-1", Author: "bo",
 			AuthorKind: string(chatlet.AuthorSystem),
 			Snippet:    "…the acquisition closes Friday…",
+			Matched:    []string{"acquisition"},
 			CreatedAt:  time.Date(2031, 5, 6, 7, 9, 0, 0, time.UTC),
 			Score:      3.5,
-		}},
+		}, {MessageID: "m-8", ChannelID: cEng}},
 		Rooms: map[string]chatlet.ReadableRoom{
 			cEng: {ID: cEng, Kind: chatlet.KindPublic, Name: "engineering"},
 		},
@@ -1218,12 +1219,20 @@ func TestASearchRendersWhatTheServingNodeRanked(t *testing.T) {
 		t.Errorf("note = %v, want the building index said in words", got["note"])
 	}
 	hits, _ := got["hits"].([]any)
-	if len(hits) != 1 {
-		t.Fatalf("hits = %v, want the one the index ranked", got["hits"])
+	if len(hits) != 2 {
+		t.Fatalf("hits = %v, want the two the index ranked", got["hits"])
 	}
 	hit, _ := hits[0].(map[string]any)
 	if hit["snippet"] != "…the acquisition closes Friday…" {
 		t.Errorf("snippet = %v, want the index's own, bounded where it was cut", hit["snippet"])
+	}
+	// WHAT THE QUERY MATCHED, for a screen to mark: a list on every hit, never null.
+	if matched, _ := hit["matched"].([]any); len(matched) != 1 || matched[0] != "acquisition" {
+		t.Errorf("matched = %v, want the word the index matched", hit["matched"])
+	}
+	other, _ := hits[1].(map[string]any)
+	if matched, listed := other["matched"].([]any); !listed || len(matched) != 0 {
+		t.Errorf("a hit that names nothing it matched answers %v, want an empty list", other["matched"])
 	}
 	if hit["at"] != "2031-05-06T07:09:00Z" {
 		t.Errorf("at = %v, want the instant the message was posted", hit["at"])
