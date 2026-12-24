@@ -24,15 +24,18 @@ import (
 
 // AdvisorDuty is the Advisor's duty over this node's sources, writing to log,
 // holding claim (nil on a node with no fleet); its deep run and its looks
-// ask the engine's questions through ask (ADR-0166).
-func (s Sources) AdvisorDuty(log duty.Log, claim func(context.Context) (bool, error), ask AskQuestion) *duty.Duty {
+// ask the engine's questions through ask (ADR-0166), and its looks do by
+// themselves what acts holds, nil on a node that can do nothing so (ADR-3361).
+func (s Sources) AdvisorDuty(log duty.Log, claim func(context.Context) (bool, error), ask AskQuestion,
+	acts modelpass.Acts) *duty.Duty {
+
 	d := &duty.Duty{Log: log, Read: advisorObserver{s: s, ask: ask}, Claim: claim, NewID: uuid.NewString,
 		Now: s.reading, Zone: s.zone, Fleet: s.FleetTime}
 	if s.AdvisorModel != nil {
 		d.Model = &modelpass.Service{Models: s.AdvisorModel, Read: s.advisorModelData}
 		d.Deep = &modelpass.DeepService{Models: s.AdvisorModel, Read: s.advisorDeepData(ask),
 			Bounds: advisorDeepBounds}
-		d.Look = &modelpass.LookService{Models: s.AdvisorModel, Read: s.advisorLookData(ask),
+		d.Look = &modelpass.LookService{Models: s.AdvisorModel, Read: s.advisorLookData(ask, acts),
 			Bounds: advisorLookBounds}
 	}
 	return d

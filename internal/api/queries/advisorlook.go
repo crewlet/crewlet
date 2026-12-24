@@ -69,9 +69,10 @@ var lookStates = []struct {
 	{func(f advisor.Lookable) bool { return f.Subject.Kind == advisor.SubjectModel }, "llm_entries"},
 }
 
-// advisorLookData is what one look reads: the company it is charged to, the allowlisted
-// reads, the first of them, and the engine's documentation and source.
-func (s Sources) advisorLookData(ask AskQuestion) func(ctx context.Context, now time.Time,
+// advisorLookData is what one look is given: the company it is charged to, the allowlisted
+// reads, the first of them, the engine's documentation and source, and, where the company
+// lets it, what it may do by itself.
+func (s Sources) advisorLookData(ask AskQuestion, acts modelpass.Acts) func(ctx context.Context, now time.Time,
 	findings []advisor.Lookable) (modelpass.LookData, error) {
 
 	return func(ctx context.Context, _ time.Time, findings []advisor.Lookable) (modelpass.LookData, error) {
@@ -82,9 +83,13 @@ func (s Sources) advisorLookData(ask AskQuestion) func(ctx context.Context, now 
 		if company == nil {
 			return modelpass.LookData{}, errNoCompanyYet
 		}
-		return modelpass.LookData{Company: company, Servers: s.lookServers(ctx, findings), Findings: findings,
+		d := modelpass.LookData{Company: company, Servers: s.lookServers(ctx, findings), Findings: findings,
 			Docs: s.EngineDocs, Source: s.EngineSource, Reads: advisorAsks{ask: ask, may: lookReads},
-			First: firstLookReads(findings)}, nil
+			First: firstLookReads(findings)}
+		if company.Advisor.MayActAlone() {
+			d.Acts = acts
+		}
+		return d, nil
 	}
 }
 
@@ -134,6 +139,8 @@ func advisorLookBounds(c *config.Company) modelpass.DeepBounds {
 // THE MODEL'S, over records that can quote anybody: what they may say was checked before they
 // were kept ([advisor.Shown.Check]).
 type AdvisorLook struct {
+	// Run is the look's own id, which each thing it did by itself names ([AdvisorAct.Run]).
+	Run     string              `json:"run"`
 	At      time.Time           `json:"at"`
 	Outcome advisor.LookOutcome `json:"outcome"`
 	// Cause is what causes the finding and Advice what to do about it, each "" where the
@@ -149,8 +156,8 @@ func lookOf(row advisordomain.FindingRow) *AdvisorLook {
 	if row.Look == nil {
 		return nil
 	}
-	return &AdvisorLook{At: row.LookedAt, Outcome: advisor.LookOutcome(row.Look.Outcome), Cause: row.Look.Cause,
-		Advice: row.Look.Advice, Read: nonNil(row.Look.Read)}
+	return &AdvisorLook{Run: row.Look.Run, At: row.LookedAt, Outcome: advisor.LookOutcome(row.Look.Outcome),
+		Cause: row.Look.Cause, Advice: row.Look.Advice, Read: nonNil(row.Look.Read)}
 }
 
 // startFromLook is what a question about a finding says once a look found something. It names

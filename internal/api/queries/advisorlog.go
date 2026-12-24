@@ -91,10 +91,12 @@ type AdvisorImpact struct {
 	TokensPerWeek *int64   `json:"tokens_per_week"`
 }
 
-// AdvisorIneffective is a fix that was applied and did not clear the finding.
+// AdvisorIneffective is the fix last applied to an open finding, which it did not clear. Alone
+// is whether it was the Advisor's own doing.
 type AdvisorIneffective struct {
 	FixDigest string    `json:"fix_digest"`
 	AppliedAt time.Time `json:"applied_at"`
+	Alone     bool      `json:"alone"`
 }
 
 // Whether a run has confirmed a live finding lately.
@@ -132,12 +134,15 @@ type AdvisorFinding struct {
 	LastConfirmedAt time.Time            `json:"last_confirmed_at"`
 	ClosedAt        *time.Time           `json:"closed_at"`
 	EffectDueAt     *time.Time           `json:"effect_due_at"`
-	Confirmed       string               `json:"confirmed"`
-	Revision        int                  `json:"revision"`
-	SeenBefore      int                  `json:"seen_before"`
-	Impact          *AdvisorImpact       `json:"impact"`
-	Evidence        AdvisorEvidence      `json:"evidence"`
-	Fix             advisor.Fix          `json:"fix"`
+	// Alone is whether what it is applied with, or was fixed by, is the Advisor's own doing,
+	// with nobody asked (ADR-3361): false for a person's change, and for a finding with none.
+	Alone      bool            `json:"alone"`
+	Confirmed  string          `json:"confirmed"`
+	Revision   int             `json:"revision"`
+	SeenBefore int             `json:"seen_before"`
+	Impact     *AdvisorImpact  `json:"impact"`
+	Evidence   AdvisorEvidence `json:"evidence"`
+	Fix        advisor.Fix     `json:"fix"`
 	// Look is what the Advisor's model found when it last looked into it, null where it
 	// has not.
 	Look *AdvisorLook `json:"look"`
@@ -233,7 +238,8 @@ func (v findingView) finding(row advisordomain.FindingRow) (AdvisorFinding, erro
 	}
 	// AN OPEN FINDING'S ALONE: applying a newer fix moves the time this reads.
 	if row.IneffectiveFix != "" && row.State == advisordomain.StateOpen {
-		out.Ineffective = &AdvisorIneffective{FixDigest: row.IneffectiveFix, AppliedAt: row.AppliedAt}
+		out.Ineffective = &AdvisorIneffective{FixDigest: row.IneffectiveFix, AppliedAt: row.AppliedAt,
+			Alone: row.IneffectiveFix == advisordomain.FixByLook}
 	}
 	out.SnoozedUntil = after(row.SnoozedUntil, v.now)
 	out.EffectDueAt = instant(row.EffectDueAt.Shown())
@@ -242,7 +248,14 @@ func (v findingView) finding(row advisordomain.FindingRow) (AdvisorFinding, erro
 		reason := advisor.CloseReason(row.CloseReason)
 		out.CloseReason, out.ClosedAt, out.Confirmed = &reason, instant(row.ClosedAt), ConfirmedFresh
 	}
+	out.Alone = endedAlone(row)
 	return out, nil
+}
+
+// endedAlone is whether what row is applied with, or was fixed by, is the Advisor's own doing.
+func endedAlone(row advisordomain.FindingRow) bool {
+	return row.AppliedFix == advisordomain.FixByLook &&
+		(row.State == advisordomain.StateApplied || row.CloseReason == advisordomain.ReasonFixedByThis)
 }
 
 // confirmed is when a run last confirmed a live finding, and whether that is
@@ -431,6 +444,56 @@ type AdvisorHistoryEntry struct {
 	Event string          `json:"event"`
 	By    AdvisorActor    `json:"by"`
 	Moved []advisor.Moved `json:"moved"`
+	// Act is what the Advisor did by itself, on the line that says so and null on every other.
+	Act *AdvisorAct `json:"act"`
+}
+
+// AdvisorAct is one request the Advisor sent by itself for a finding (ADR-3361): what it
+// does, in the engine's words, and what became of it.
+type AdvisorAct struct {
+	// Run is the look that sent it ([AdvisorLook.Run]).
+	Run    string           `json:"run"`
+	Did    string           `json:"did"`
+	Method string           `json:"method"`
+	Path   string           `json:"path"`
+	Result AdvisorActResult `json:"result"`
+	// Refusal is the error's own name where it was refused, null for any other result.
+	Refusal *string `json:"refusal"`
+}
+
+// AdvisorActResult is what became of a request the Advisor sent by itself.
+type AdvisorActResult string
+
+// The results.
+const (
+	// AdvisorActSent has no answer yet, and its look is under way.
+	AdvisorActSent AdvisorActResult = "sent"
+	// AdvisorActTaken is one the route did as it was asked, whatever that ended.
+	AdvisorActTaken   AdvisorActResult = "taken"
+	AdvisorActRefused AdvisorActResult = "refused"
+	// AdvisorActUnanswered is one nothing answered: whether it was done is not known.
+	AdvisorActUnanswered AdvisorActResult = "unanswered"
+	// AdvisorActNotSent is one that never was, since a finding it was for could not be told.
+	AdvisorActNotSent AdvisorActResult = "not_sent"
+)
+
+// actOf is a as the finding says it, while a look into it is under way or once none is.
+func actOf(a advisordomain.Act, looking bool) *AdvisorAct {
+	out := &AdvisorAct{Run: a.Run, Did: a.Did, Method: a.Method, Path: a.Path, Result: AdvisorActUnanswered}
+	switch act := (advisor.Act{Status: a.Status, Code: a.Code}); {
+	case act.Taken():
+		out.Result = AdvisorActTaken
+	case act.Status != 0:
+		out.Result = AdvisorActRefused
+		if a.Code != "" {
+			out.Refusal = &a.Code
+		}
+	case a.Code == advisor.ActNotSent:
+		out.Result = AdvisorActNotSent
+	case !act.Answered() && looking:
+		out.Result = AdvisorActSent
+	}
+	return out
 }
 
 // AdvisorActor is who moved a finding: the engine, or a person by handle and
@@ -448,6 +511,8 @@ type AdvisorEpisode struct {
 	OpenedAt    time.Time           `json:"opened_at"`
 	ClosedAt    *time.Time          `json:"closed_at"`
 	CloseReason advisor.CloseReason `json:"close_reason"`
+	// Alone is whether what fixed it was the Advisor's own doing ([AdvisorFinding.Alone]).
+	Alone bool `json:"alone"`
 }
 
 // AdvisorFindingDetail is one finding with its history and earlier episodes.
@@ -499,6 +564,9 @@ func (s Sources) advisorFinding(ctx context.Context, p Params) (any, error) {
 		if h.ByKind == iam.ActorHuman {
 			entry.By = AdvisorActor{Kind: "person", Handle: h.ByName, Name: personName(organization, h.ByName)}
 		}
+		if h.Act != nil {
+			entry.Act = actOf(*h.Act, out.Looking)
+		}
 		if len(h.Moved) > 0 {
 			if err = json.Unmarshal(h.Moved, &entry.Moved); err != nil {
 				return nil, fmt.Errorf("queries: finding %s's history does not decode: %w", id, err)
@@ -513,7 +581,7 @@ func (s Sources) advisorFinding(ctx context.Context, p Params) (any, error) {
 	for _, e := range episodes {
 		if e.ID != row.ID {
 			out.Episodes = append(out.Episodes, AdvisorEpisode{ID: e.ID, OpenedAt: e.OpenedAt,
-				ClosedAt: instant(e.ClosedAt), CloseReason: advisor.CloseReason(e.CloseReason)})
+				ClosedAt: instant(e.ClosedAt), CloseReason: advisor.CloseReason(e.CloseReason), Alone: endedAlone(e)})
 		}
 	}
 	return out, nil

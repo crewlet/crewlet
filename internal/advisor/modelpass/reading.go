@@ -204,6 +204,14 @@ func (r *reading) hand(as string, answer any) (toolloop.ToolResult, error) {
 	return r.shown(as, whole, len(raw))
 }
 
+// again lets every read be asked again: what was read before something was done, or before a
+// wait, says nothing of after it.
+func (r *reading) again() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	clear(r.asked)
+}
+
 // has reports whether an answer is kept as as.
 func (r *reading) has(as string) bool {
 	r.servedMu.Lock()

@@ -2,7 +2,7 @@
 // findings an administrator can act on: what is wrong, why it matters, and the
 // change that fixes it, which the administrator previews and sends themselves.
 //
-// # The engine never applies a fix
+// # The engine never applies a change
 //
 // A grant, a model, a schedule or a charter policy is the company's decision,
 // so nothing here writes the company document. A finding carries its fix as
@@ -87,8 +87,16 @@
 // engine logged and in what changed before it. Where the company assigns the Advisor a
 // model, the duty has it look into such a finding soon after it opens ([PlanLooks]) and
 // keeps what it came to ([Looked]), each word of it checked against what it was shown
-// ([Shown.Check]). A look sends nothing: Ask Crewlet still drafts the change, and a person
-// sends it.
+// ([Shown.Check]). Ask Crewlet still drafts the change, and a person sends it.
+//
+// # What a look does by itself (ADR-3361)
+//
+// While it looks, that model may send a few requests with nobody asked: those the authority
+// table marks for the engine (authz.AloneOf), tests and retries that change no setting and stop
+// nothing that serves. WHETHER ONE IS WORTH SENDING IS THE MODEL'S TO REASON from what it read:
+// nothing in the tree pairs a problem with a fix. Each is on its finding before it is sent
+// ([Act]). A look that says it ended a finding ([LookFixed]) has applied a fix of its own, which
+// is checked as a person's is, and believed [MaxFixes] times in a row at the most.
 //
 // # What the atlas shows needs a person
 //

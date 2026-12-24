@@ -243,8 +243,13 @@ func (g generic) one(pattern string) (string, error) {
 		return "", fmt.Errorf("%w: %q is not a route you can use; call describe_api with "+
 			"a domain or a query to find one", ErrInvalidArguments, pattern)
 	}
+	return documented(route, g.facts(route)), nil
+}
+
+// documented is all the reference says of route, under what facts says of using it.
+func documented(route Route, facts string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n%s\n", route.Pattern, g.facts(route))
+	fmt.Fprintf(&b, "%s\n%s\n", route.Pattern, facts)
 	if params := queryParams(route.Pattern); len(params) > 0 {
 		fmt.Fprintf(&b, "Query parameters: %s\n", strings.Join(params, ", "))
 	}
@@ -256,7 +261,7 @@ func (g generic) one(pattern string) (string, error) {
 		fmt.Fprintf(&b, "\n## %s\n\n%s\n", doc.Heading, doc.Section)
 	}
 	return cut(b.String(), docsBytes, "The documentation goes on in "+
-		"docs/reference/api-endpoints.md."), nil
+		"docs/reference/api-endpoints.md.")
 }
 
 // list is the routes the person may use in domain, or matching words, reads
