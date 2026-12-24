@@ -68,6 +68,11 @@ func (r Reader) ScheduleRuns(ctx context.Context, q ScheduleRunsQuery) ([]Schedu
 	return ScheduleRuns(ctx, r.Estate, q)
 }
 
+// ScheduleSkips is [CountScheduleSkips] over r's estate.
+func (r Reader) ScheduleSkips(ctx context.Context, q ScheduleSkipsQuery) ([]ScheduleSkips, error) {
+	return CountScheduleSkips(ctx, r.Estate, q)
+}
+
 // ScheduleHistory is [ScheduleHistory] over r's estate.
 func (r Reader) ScheduleHistory(ctx context.Context, q ScheduleHistoryQuery) ([]ScheduleHistoryRow, bool, error) {
 	return ScheduleHistory(ctx, r.Estate, q)

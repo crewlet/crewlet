@@ -218,9 +218,9 @@ type BacklinkReader interface {
 // A READ THAT GROWS WITH ITS WINDOW IS ASKED A PAGE AT A TIME, resuming after
 // the group the previous page ended on and cut by [usage.Fill] at a budget
 // ([Backend.pageBytes]): a ninety-day window is tens of megabytes of rows, and
-// a reply is one message. The schedule runs and their history are pages the caller sizes, the
-// elided counts are numbers, and [opUsageServerToolCalls] does not grow with
-// the window.
+// a reply is one message. The schedule runs and their history are pages the
+// caller sizes, the elided counts are numbers, and [opUsageServerToolCalls] and
+// [opUsageScheduleSkips] do not grow with the window.
 type UsageReader interface {
 	SpendPage(ctx context.Context, q usage.SpendQuery, after usage.Group, budget int) (usage.Page[usage.SpendRow], error)
 	SeatTurnsPage(ctx context.Context, q usage.SpendQuery, after usage.Group, budget int) (usage.Page[usage.TurnsRow], error)
@@ -229,6 +229,7 @@ type UsageReader interface {
 	PageReadsPage(ctx context.Context, q usage.PageReadsQuery, after usage.Group, budget int) (usage.Page[usage.PageRead], error)
 	ScheduleRuns(ctx context.Context, q usage.ScheduleRunsQuery) ([]usage.ScheduleRun, bool, error)
 	ScheduleHistory(ctx context.Context, q usage.ScheduleHistoryQuery) ([]usage.ScheduleHistoryRow, bool, error)
+	ScheduleSkips(ctx context.Context, q usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error)
 	ReadsElided(ctx context.Context, from, to string) (int64, error)
 	ServerToolCalls(ctx context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error)
 	ToolsElided(ctx context.Context, from, to string) (int64, error)
