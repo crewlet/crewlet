@@ -14,7 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 1001351'
+          - 'suite ./internal/engine -run TestARowOfTheDeletedLog|TestAGateLogIsAdvised'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000700'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000700-1001500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e09cd2418400f573e0b5b5e2186355580b402f3f
+          ref: 9704063a785c5eb8448d9db1ec155193dcd0cfe6
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
