@@ -704,7 +704,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 		t.Errorf("a second, key-signed run without notes was written %+v", second)
 	}
 	quiet, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+second.Profile+".md")
-	if err != nil || strings.Contains(string(quiet), "Notes from a person") {
+	if err != nil || strings.Contains(string(quiet), steerInstructionHead) {
 		t.Errorf("a run wired to no notes is told of them (%v)", err)
 	}
 }

@@ -15,9 +15,8 @@ import (
 // CopilotSteerInstruction is the standing instruction about notes a Copilot run
 // is given; where a note lands is copilot_steer.js's, measured on 1.0.129.
 const CopilotSteerInstruction = steerInstructionHead +
-	"Copilot adds it to the conversation as a message from the user: after the " +
-	"result of the tool that was running when it came, or, when it came as you " +
-	"finished, as a new message you answer before the run ends. " + steerInstructionTail
+	"Copilot adds each as a message from the user, after a tool's result or once you finish. " +
+	steerInstructionTail
 
 // copilotNotesExtension is the extension that hands a Copilot run its notes,
 // holds it to its turn cap and guards the bridge's names (copilot_steer.js). Embedded, so it matches this

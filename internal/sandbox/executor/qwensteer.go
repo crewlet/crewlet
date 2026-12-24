@@ -18,9 +18,8 @@ import (
 // run is given, saying where its harness puts one: a message from the user
 // after a step's tool results (measured under ACP on 0.28.4).
 const QwenCodeSteerInstruction = steerInstructionHead +
-	"Qwen Code adds it to the conversation as a message from the user once the " +
-	"tool calls of a step have returned, after the words \"" + qwenNoteFraming + "\". " +
-	steerInstructionTail
+	"Qwen Code adds each as a message from the user after a step's tool calls, behind the words \"" +
+	qwenNoteFraming + "\". " + steerInstructionTail
 
 // qwenNoteFraming is what Qwen Code puts before a drained message on its line,
 // in the request and in its record (measured on 0.28.4; the
