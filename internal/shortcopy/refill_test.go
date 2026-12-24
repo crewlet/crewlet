@@ -750,6 +750,8 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			c: func(question int) (bool, bool) { return question > 1, false }},
 		"a member's streams were just switched off": {want: "not refilled: member c's broker switched its streams off: restart that member",
 			c: func(question int) (bool, bool) { return true, question == 2 }},
+		"this node's own streams were just switched off": {want: "not refilled: this node's own copy can't be read",
+			atLook: func(_ int, own *ownCopy, _ acts) { own.streamCopy = switchedOff }},
 		"this node is stopping": {want: "not refilled: this node is stopping",
 			atLook: func(look int, _ *ownCopy, does acts) {
 				if look == 2 {

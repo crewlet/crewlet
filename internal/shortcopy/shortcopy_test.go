@@ -473,6 +473,25 @@ func TestTheOnlyWholeCopyIsStillNamedWhenItsMemberIsAway(t *testing.T) {
 	whole(later, "b", "c")
 }
 
+// A MEMBER THAT HOLDS NO MORE THAN THIS SHORT ONE NOW IS NOT CALLED WHOLE any longer, though the
+// one that holds the most is away and there is nothing else to hold it against.
+func TestACopyThatShrankWhileTheFullestIsAwayIsNotCalledWhole(t *testing.T) {
+	t.Parallel()
+	r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), leader(held("c", 266, 1, 266)), noon)
+	r.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	for _, c := range []struct {
+		now  time.Time
+		copy streamCopy
+		want []string
+	}{{noon, r.said[idOf("c")].copies["S"], []string{"b", "c"}}, {noon.Add(time.Hour), with(held("c", 197, 70, 266), func(c *streamCopy) { c.copies = 3 }), []string{"b"}}} {
+		r.said[idOf("c")] = report{at: c.now, copies: map[string]streamCopy{"S": c.copy}, since: noon}
+		weighAll(r, own, c.now)
+		if got := r.short(c.now); len(got) != 1 || !slices.Equal(got[0].Whole, c.want) {
+			t.Errorf("c holds %d messages: reported %+v, want %q named as whole", c.copy.msgs, got, c.want)
+		}
+	}
+}
+
 // A server's report is read into copies of the engine's own account alone, and a stream
 // with no raft group is no copy of anything.
 func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
@@ -484,9 +503,11 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 			State:   server.StreamState{Msgs: 5, FirstSeq: 2, LastSeq: 9, FirstTime: noon}}
 	}
 	info := &server.JSInfo{ID: "started once", Now: noon.Add(time.Second), AccountDetails: []*server.AccountDetail{
-		{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{stream("S", "S-1"), stream("ONE", "")}},
+		{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{stream("S", "S-1"), stream("ONE", ""), stream("NOBODY", "S-3")}},
 		{Id: "OTHER", Streams: []server.StreamDetail{stream("T", "S-2")}},
 	}}
+	// A member that is listed without its id: nobody can tell who is in that group.
+	info.AccountDetails[0].Streams[2].Cluster.Replicas = []*server.PeerInfo{peers("b")[0], {Name: "c"}}
 	got, _ := copiesIn(info, "a")
 	if len(got) != 1 {
 		t.Fatalf("read %d copies, want S alone: %+v", len(got), got)

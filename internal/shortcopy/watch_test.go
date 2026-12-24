@@ -12,14 +12,17 @@ import (
 // nameOf is the name of one of the tests' members, none for no member.
 func nameOf(member peerID) string { return recordOf("a").names[member] }
 
-// ownCopy is the server of member a, as one that counts this copy of stream S, or none.
+// ownCopy is the server of member a, as one that counts this copy of stream S, or none, or that
+// has its streams [switchedOff].
 type ownCopy struct{ *streamCopy }
+
+var switchedOff = &streamCopy{}
 
 func (ownCopy) Name() string { return "a" }
 
 func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
-	info := &server.JSInfo{Now: time.Now()}
-	if c.streamCopy == nil {
+	info := &server.JSInfo{Now: time.Now(), Disabled: c.streamCopy == switchedOff}
+	if c.streamCopy == nil || info.Disabled {
 		return info, nil
 	}
 	s := server.StreamDetail{Name: "S", RaftGroup: c.group, Cluster: &server.ClusterInfo{Leader: nameOf(c.leader)},
@@ -81,7 +84,7 @@ func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 // counts on.
 func TestAMemberWithItsOwnStreamsOffKeepsWhatItKnows(t *testing.T) {
 	t.Parallel()
-	w := &Watch{ns: brokenServer{}, storeDir: t.TempDir(), record: recordOf("a")}
+	w := &Watch{ns: brokenServer{}, storeDir: t.TempDir(), record: newRecord("a")}
 	w.record.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
 	w.remember()
 	body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: "c"}, Data: &server.JSInfo{}})
@@ -91,7 +94,7 @@ func TestAMemberWithItsOwnStreamsOffKeepsWhatItKnows(t *testing.T) {
 	w.answered(&nats.Msg{Data: body})
 	w.remember()
 	noted, err := readKnown(w.storeDir)
-	if got := w.record.short(noon); len(got) != 1 || len(noted) != 1 || err != nil || w.record.said[idOf("c")].at.IsZero() {
+	if got := w.record.short(noon); len(got) != 1 || len(noted) != 1 || err != nil || w.record.said[idOf("c")].at.IsZero() || w.record.names.of(idOf("c")) != "c" {
 		t.Errorf("reported %+v, noted %+v (%v), c's answer taken: %t", got, noted, err, !w.record.said[idOf("c")].at.IsZero())
 	}
 }

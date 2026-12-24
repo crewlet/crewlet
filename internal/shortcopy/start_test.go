@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -215,7 +216,7 @@ func TestAnAnswerWithoutStreamsIsNotSilence(t *testing.T) {
 	}
 	_, b := got.copies[idOf("b")]
 	_, c := got.copies[idOf("c")]
-	if b || !c || len(got.copies) != 1 || !got.off[idOf("b")] || got.off[idOf("c")] || len(got.off) != 2 {
+	if b || !c || len(got.copies) != 1 || !got.off[idOf("b")] || got.off[idOf("c")] || len(got.off) != 2 || got.names.member(idOf("b")) != "member b" {
 		t.Errorf("took %+v", got)
 	}
 }
@@ -258,7 +259,7 @@ func TestAnEmptiedCopyIsKeptWithItsLog(t *testing.T) {
 	r := newRecord("a") // Whose names are the note's.
 	r.recall(left, kept)
 	got := r.short(noon)
-	if len(got) != 1 || got[0].Missing != 69 || got[0].Member != "b" || !got[0].Since.Equal(noon.Add(-time.Hour)) || !strings.HasPrefix(got[0].Refill, "being refilled since ") {
+	if len(got) != 1 || got[0].Missing != 69 || got[0].Member != "b" || !slices.Equal(got[0].Whole, []string{"b"}) || !got[0].Since.Equal(noon.Add(-time.Hour)) || !strings.HasPrefix(got[0].Refill, "being refilled since ") {
 		t.Errorf("the alarm says %+v while the copy is filled", got)
 	}
 }
@@ -436,7 +437,7 @@ func TestTheLogOfACopyLetGoIsTakenAway(t *testing.T) {
 func TestARefillOnlyBegunGivesWay(t *testing.T) {
 	t.Parallel()
 	storeDir, _, _ := stoppedCopyOf(t)
-	begun, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Members: groupIs(nil)}, noon.Add(-time.Minute))
+	begun, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Members: groupIs(nil), Held: &counts{Messages: 197}}, noon.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +445,11 @@ func TestARefillOnlyBegunGivesWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	left := fill(storeDir, idOf("a"), map[string]known{"S": kept[0].known()}, kept, map[string]found{"S": {may: true}}, noon)
+	k := kept[0].known()
+	if k.Held == nil || k.Held.Messages != 197 {
+		t.Errorf("the start is told %+v of a copy of 197 messages", k)
+	}
+	left := fill(storeDir, idOf("a"), map[string]known{"S": k}, kept, map[string]found{"S": {may: true}}, noon)
 	now, err := setAsideIn(storeDir, never, noon)
 	if len(left) > 0 || err != nil || len(now) != 1 || now[0].dir == begun.dir || !there(filepath.Join(now[0].dir, blocksDir, "1.blk")) {
 		t.Errorf("left short: %+v; set aside: %+v (%v)", left, now, err)

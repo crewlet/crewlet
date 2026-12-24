@@ -39,6 +39,27 @@ func peers(members ...string) (out []*server.PeerInfo) {
 	return out
 }
 
+// A LOOK THAT CAN'T TELL LEAVES A COPY AS FULL AS IT WAS TAKEN FOR, and a mailbox that holds less
+// is not said to have lost anything: an acknowledgement may be on its way.
+func TestHowFullACopyIsGoesByTheLastLookThatCouldTell(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		is        verdict
+		was, want fullness
+	}{
+		"not compared":            {verdict{}, copyLacking, copyLacking},
+		"open":                    {verdict{compared: true, open: true}, copyLacking, copyLacking},
+		"open, never seen":        {verdict{compared: true, open: true}, copyUnseen, copyUnseen},
+		"nothing missing":         {verdict{compared: true}, copyLacking, copyWhole},
+		"some missing":            {verdict{compared: true, missing: 1}, copyWhole, copyLacking},
+		"some of a mailbox's not": {verdict{compared: true, missing: 1, settles: true}, copyWhole, copyUnseen},
+	} {
+		if got := fullnessOf(c.is, c.was); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // A MEMBER'S STORE IS COPIED FIRST UNLESS SOMETHING RULES OUT THAT IT IS THE ONLY WHOLE ONE: it
 // was seen to lack messages, or another whole one holds all that it does.
 func TestAStoreIsCopiedFirstUnlessItIsKnownNotToBeTheOnlyWholeOne(t *testing.T) {
