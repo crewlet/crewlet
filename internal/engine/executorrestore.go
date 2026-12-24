@@ -550,6 +550,9 @@ func (e *Engine) relaunchCompany(turn string) *Company {
 type boxesLeft interface {
 	KeptBoxOf(ctx context.Context, turn, keptOn string) (sandbox.KeptBox, bool, error)
 	SealedBoxOf(ctx context.Context, handle, turn string) (executorkeep.BoxArchiveRow, bool, error)
+	// WhileAsking runs ask of another node until the launch is over, which the error says;
+	// ask is handed how long the launch's turn has waited for held boxes.
+	WhileAsking(ctx context.Context, ask func(context.Context, *sandbox.HeldWait)) error
 }
 
 // seatBoxesLeft is the coordinator's boxes left as one seat's launch reads them.
@@ -560,6 +563,10 @@ type seatBoxesLeft struct {
 
 func (s seatBoxesLeft) KeptBoxOf(ctx context.Context, turn, keptOn string) (sandbox.KeptBox, bool, error) {
 	return s.Coordinator.KeptBoxOf(ctx, turn, keptOn, s.by)
+}
+
+func (s seatBoxesLeft) WhileAsking(ctx context.Context, ask func(context.Context, *sandbox.HeldWait)) error {
+	return s.Coordinator.WhileAsking(ctx, s.by, ask)
 }
 
 // boxesLeft is coordinator's boxes left as this launch reads them, over the
@@ -620,7 +627,15 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 			break
 		}
 		if !named {
-			moved := mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn, asker: asker})
+			var moved movedBox
+			over := coordinator.WhileAsking(ctx, func(ctx context.Context, held *sandbox.HeldWait) {
+				moved = mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn, asker: asker, held: held})
+			})
+			if over != nil && moved.object == "" {
+				base.BoxLost = true
+				errors.As(over, &base.HomeUnread)
+				break
+			}
 			if moved == (movedBox{}) {
 				break
 			}

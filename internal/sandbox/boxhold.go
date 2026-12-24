@@ -24,16 +24,16 @@ const heldSaid = time.Minute
 // would give up a box that a poll holds for a second. Nil is a wait of its own.
 type HeldWait struct{ spent atomic.Int64 }
 
-// left is what the turn may wait yet.
-func (w *HeldWait) left() time.Duration {
+// Left is what the turn may wait yet.
+func (w *HeldWait) Left() time.Duration {
 	if w == nil {
 		return heldBound
 	}
 	return heldBound - time.Duration(w.spent.Load())
 }
 
-// waited adds a wait that began at since.
-func (w *HeldWait) waited(since time.Time) {
+// Waited adds a wait that began at since.
+func (w *HeldWait) Waited(since time.Time) {
 	if w != nil {
 		w.spent.Add(int64(time.Since(since)))
 	}
@@ -69,8 +69,8 @@ func (b *boxClaims) try(box, by string) (release func(), ok bool) {
 
 // wait holds box for by once nothing else does, within ctx and what turn may wait yet.
 func (b *boxClaims) wait(ctx context.Context, box, by string, turn *HeldWait) (release func(), err error) {
-	defer turn.waited(time.Now())
-	limit, long := time.NewTimer(turn.left()), time.NewTimer(heldSaid)
+	defer turn.Waited(time.Now())
+	limit, long := time.NewTimer(turn.Left()), time.NewTimer(heldSaid)
 	defer limit.Stop()
 	defer long.Stop()
 	for {

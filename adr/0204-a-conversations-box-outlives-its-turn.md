@@ -27,6 +27,8 @@
   - `internal/sandbox.TestABoxNotClearedWaitsWithWhatItWasHanded`
   - `internal/sandbox.TestABoxLeftInALaunchIsGivenBackByTheNodesPass`
   - `internal/sandbox.TestALaunchWaitsForItsBoxToBeGivenBack`
+  - `internal/sandbox.TestAnEndingFinishedAfterTheGiveBackLeavesTheBox`
+  - `internal/sandbox.TestAHomeThatCannotBeClearedIsGivenUp`
   - `internal/sandbox.TestAHomeASetupBeganInIsGivenBackCleared`
   - `internal/sandbox.TestAHomeNoJobStartedInWaitsAgainHoweverItsPodEnds`
   - `internal/sandbox.TestABoxIsReclaimedOnlyWithNoRecordNamingItKept`
@@ -77,6 +79,7 @@
   - `internal/sandbox.TestAnAskWhoseWaitRunsOutWhileItsBoxIsSealedNamesNothing`
   - `internal/sandbox.TestAKeeperWithdrawingAnswersItsWaitingAsksWithdrawn`
   - `internal/sandbox.TestAnAskSealsOnlyUnderItsLicence`
+  - `internal/sandbox.TestABoxAFailedLaunchTookIsGivenBackForATurnElsewhere`
   - `internal/engine.TestAnArchiveAskReplayedAfterTheNodeRestartsSealsNothing`
   - `internal/engine.TestAnArchiveAskThisBuildCannotReadIsRefusedAtOnce`
   - `internal/engine.TestAnArchiveAskIsCarriedOutOnlyForTheSeatsHolder`
@@ -201,8 +204,8 @@ fleet-signed channel on the keeper's own subject, naming the keeper's boot so
 a replay after a restart seals nothing. The licence has three parts, each read
 before the seal and the last again before the name: the base turn's row names
 a session of the asked conversation and the keeper as its box's keeper; the
-keeper's own record holds the box waiting for that seat; and the asking
-process holds the seat's lease. The asking turn's run row cannot serve: at a
+keeper's own record holds the box waiting for that seat, given back first where
+a failed launch took it; and the asking process holds the seat's lease. The asking turn's run row cannot serve: at a
 first launch it is written after the probe that asks. The keeper answers once
 the log names the box, with the object the
 asker restores only if the row names it. Asked seals share the node's one seal
@@ -281,7 +284,7 @@ from two nodes, so each take seals a text of its own, and a launch writes or giv
 back the record only as it last knew it. **The bound is three failed launches in
 a row** (`KeptBox.Cut`): one more in each take's own write, since an engine that
 dies in the launch writes nothing after it; taken off where nothing in the box
-failed the launch, and gone once a job starts. At three the box is deleted and the next turn
+failed the launch, which a home that answers that it cannot be cleared did, and gone once a job starts. At three the box is deleted and the next turn
 told (`unstartable`): a box no job starts in would hold its conversation for
 seven days. A relaunch in the box its own turn worked in is not this: that box
 holds a half-made setup over the turn's own job, and goes.
@@ -298,8 +301,8 @@ sweep rather than answer "none kept".
 
 **A record and what became of its box never part.** A write that landed is
 never answered as failed, and an ending that cannot write one removes what it
-may have left before it reclaims the box. A box a turn has taken is sealed for no
-asker, that turn's own later launches included. An ending that keeps its box, or lets one go it might
+may have left before it reclaims the box. A box a turn's job has run in is sealed
+for no asker, that turn's own later launches included. An ending that keeps its box, or lets one go it might
 have kept, marks the turn's row before the turn's end is recorded, without which
 no next turn takes the box. So an ending run again never touches a box a later
 turn took or kept, nor keeps one the end names nobody as keeping, and one whose

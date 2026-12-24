@@ -49,35 +49,40 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 	}
 	read := records[i]
 	r = read.runningAs(box)
+	drop := func(why executorkeep.BoxLoss) {
+		if c.dropKept(ctx, m, r, why) {
+			c.boxGone(box)
+		}
+	}
 	if counted && r.Cut >= maxKeptCuts {
-		c.dropKept(ctx, m, r, executorkeep.BoxUnstartable)
+		drop(executorkeep.BoxUnstartable)
 		return
 	}
 	set, err := c.openBoxHanded(r)
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_not_given_back", "turn_id", r.TakenBy, "sandbox_id", box,
 			"error", err.Error(), "detail", "what the box was handed cannot be read back, so no turn could take it")
-		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
+		drop(executorkeep.BoxFailed)
 		return
 	}
 	facts, from, err := c.clearTaken(bounded, m, keeper, r, set)
 	switch {
 	case errors.Is(err, ErrSetupUnknown):
-		c.dropKept(ctx, m, r, executorkeep.BoxSetupUnknown) // AS A TAKE WOULD
+		drop(executorkeep.BoxSetupUnknown) // AS A TAKE WOULD
 		return
 	case errors.Is(err, errMarkedBox):
 		log.WarnContext(ctx, "sandbox_kept_not_given_back", "turn_id", r.TakenBy, "sandbox_id", box,
 			"error", err.Error(), "detail", "no launch may go on in the box, so it is deleted")
-		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
+		drop(executorkeep.BoxFailed)
 		return
 	case ctx.Err() != nil:
 		log.InfoContext(ctx, "sandbox_kept_not_given_back", "turn_id", r.TakenBy, "sandbox_id", box,
 			"error", context.Cause(ctx).Error(), "detail", "the node stops; its next pass goes on")
 		return
-	case bounded.Err() != nil && onDisk(keeper) != nil:
+	case err != nil && bounded.Err() != nil && onDisk(keeper) != nil:
 		log.WarnContext(ctx, "sandbox_kept_not_given_back", "turn_id", r.TakenBy, "sandbox_id", box,
 			"error", bounded.Err().Error(), "detail", "clearing the box outlasted its bound, so the box is deleted")
-		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
+		drop(executorkeep.BoxFailed)
 		return
 	}
 	if own, ok := keeper.(SelfRecording); ok && err != nil {
@@ -101,8 +106,10 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 		}
 	}
 	said := err
+	writing, written := context.WithTimeout(ctx, discardGrace) // ITS OWN, past a clear that used up its bound
+	defer written()
 	for range keptTries {
-		if err = store.Return(bounded, read, r); err == nil || errors.Is(err, errNotTaken) || bounded.Err() != nil {
+		if err = store.Return(writing, read, r); err == nil || errors.Is(err, errNotTaken) || writing.Err() != nil {
 			break
 		}
 	}
@@ -114,7 +121,7 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 	c.boxBudget.Release(box)
 	log.InfoContext(ctx, "sandbox_kept_given_back", "turn_id", taker, "sandbox_id", box, "kept_turn", r.Turn,
 		"cleared", said == nil, "error", errText(said), "failed_launches", r.Cut,
-		"detail", "the launch that took the box started no job in it, so it waits for the conversation's next turn")
+		"detail", "no job of the launch that took the box is on record as started, so it waits for the conversation's next turn")
 	c.meterKept(ctx)
 }
 
@@ -260,6 +267,87 @@ func (c *Coordinator) settleDead(ctx context.Context, r KeptBox, waited *HeldWai
 	return true, c.letGo(ctx, r.Box, r.Turn, waited)
 }
 
+// unsettled reports whether k is still to be given back before a next turn on another node
+// may have it: taken by a launch that started no job in it, or waiting uncleared.
+func (k KeptBox) unsettled() bool {
+	return k.unstarted() || k.waiting() && k.Handed != "" && !k.newer()
+}
+
+// settleAsked has r's box, kept on this node, given back for turn, which asks for it from
+// the node its seat moved to: as [Coordinator.settleReturn] and [Coordinator.settleDead] do
+// for a turn of this node, and once more for one that waits uncleared, which nobody here
+// would take. The error is ctx's end, or [errStillHeld].
+func (c *Coordinator) settleAsked(ctx context.Context, m *Manager, store KeptBoxes, r KeptBox, turn string) error {
+	by := "turn " + turn + ", asking from another node"
+	release, err := c.boxClaims.wait(ctx, r.Box, by, nil)
+	if err != nil {
+		return err
+	}
+	r, found, err := recordOf(ctx, store, r.Turn)
+	counted := true
+	switch {
+	case err != nil || !found || r.newer() || !r.unsettled():
+		release()
+		return ctx.Err()
+	case r.unstarted() && r.TakenBy != turn && !c.takerLeft(ctx, store, r):
+		// STILL ITS TAKER'S. The asking turn holds its seat, so a launch of its own that
+		// holds the box no more is over.
+		release()
+		return ctx.Err()
+	case r.waiting() && r.Cut >= maxKeptCuts:
+		c.dropKept(ctx, m, r, executorkeep.BoxUnstartable)
+		release()
+		return ctx.Err()
+	case r.waiting():
+		if r, err = c.takeAgain(ctx, store, r, turn); err != nil {
+			release()
+			log.WarnContext(ctx, "sandbox_kept_not_given_back", "turn_id", turn, "sandbox_id", r.Box,
+				"error", err.Error(), "detail", "the box waits uncleared, so it is not sealed for the turn that asks")
+			return ctx.Err()
+		}
+		counted = false // CLEARED NOW, the launch it was counted for is all that counts
+	}
+	c.returnLater(ctx, m, r, r.runs(), counted, release)
+	if release, err = c.boxClaims.wait(ctx, r.Box, by, nil); err != nil {
+		return err
+	}
+	release()
+	return ctx.Err()
+}
+
+// WhileAsking runs ask, which asks another node for the box by's conversation left, until
+// the launch is over: then the error is a [HomeUnread] saying so, and the box waits.
+func (c *Coordinator) WhileAsking(ctx context.Context, by HomeReader, ask func(context.Context, *HeldWait)) error {
+	waiting, end := c.whileWaiting(ctx, by.launch())
+	defer end()
+	ask(waiting, by.Held)
+	if waiting.Err() == nil {
+		return nil
+	}
+	return notLetGo(waiting, waiting.Err())
+}
+
+// takeAgain takes the box of r, which waits uncleared, for turn with the set it waits by,
+// so that it is cleared as a taken box is ([Coordinator.returnTaken]).
+func (c *Coordinator) takeAgain(ctx context.Context, store KeptBoxes, r KeptBox, turn string) (KeptBox, error) {
+	set, err := c.openBoxHanded(r)
+	if err != nil {
+		return r, err
+	}
+	handed, err := c.sealBoxHanded(r.Box, set)
+	if err != nil {
+		return r, err
+	}
+	switch lost, err := store.Take(ctx, r, turn, handed); {
+	case err != nil:
+		return r, err
+	case lost != "":
+		return r, fmt.Errorf("%w: box %s: %s", errNotTaken, r.Box, lost)
+	}
+	r.TakenBy, r.Handed, r.Cut = turn, handed, r.Cut+1
+	return r, nil
+}
+
 // recordStarted has the record of the box run took say a job started in it, as its row
 // does, where that write failed as the job did ([launchHanded.started]): the record alone
 // tells whoever ends a kubernetes box whether its home is this turn's.
@@ -269,9 +357,8 @@ func (c *Coordinator) recordStarted(ctx context.Context, run PendingRun) {
 		return
 	}
 	records, err := own.KeptRecords().List(ctx)
-	i := slices.IndexFunc(records, func(r KeptBox) bool { return r.TakenBy == run.TurnID && r.unstarted() })
-	if err == nil && i >= 0 {
-		err = own.KeptRecords().Change(ctx, records[i], func(r *KeptBox) { r.Cut = 0 })
+	if r, took := tookBox(records, run.TurnID, run.SandboxID); err == nil && took && r.unstarted() {
+		err = own.KeptRecords().Change(ctx, r, func(r *KeptBox) { r.Cut = 0 })
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", run.SandboxID, "turn_id", run.TurnID,
@@ -284,11 +371,11 @@ func (c *Coordinator) recordStarted(ctx context.Context, run PendingRun) {
 // launch left its row naming the box. A launch of the turn still at work here holds the
 // box, and gives it back itself.
 func (c *Coordinator) returnsUnstarted(ctx context.Context, run PendingRun) bool {
-	if run.SandboxID == "" || run.Launch.Started || run.Base == nil || !c.hosts(run) {
+	if run.SandboxID == "" || run.Base == nil || !c.hosts(run) {
 		return false
 	}
 	m := c.mgr()
-	_, store := keeperAndRecordsIn(m, Placement(run.Placement))
+	keeper, store := keeperAndRecordsIn(m, Placement(run.Placement))
 	if store == nil {
 		return false
 	}
@@ -298,15 +385,22 @@ func (c *Coordinator) returnsUnstarted(ctx context.Context, run PendingRun) bool
 			err.Error(), "detail", "whether the box is its conversation's is not known; its host's sweep asks again")
 		return true
 	}
-	i := slices.IndexFunc(records, func(r KeptBox) bool { return r.TakenBy == run.TurnID && r.unstarted() })
-	if i < 0 {
+	// GIVEN BACK ALREADY, so a later turn's, whatever run's row says of it: by the box,
+	// since its record names run no more. A home given back is not in the pod run names.
+	if onDisk(keeper) != nil && slices.ContainsFunc(records, func(r KeptBox) bool {
+		return r.Box == run.SandboxID && r.Gone == "" && r.Turn != run.TurnID && r.TakenBy != run.TurnID
+	}) {
+		return true
+	}
+	r, took := tookBox(records, run.TurnID, run.SandboxID)
+	if run.Launch.Started || !took || !r.unstarted() {
 		return false
 	}
 	// A STOP SAYS WHY the launch ended, so it is not counted. One whose row another node
 	// closed while this one was down is, on purpose: the stop went with the row, and the
 	// box's record is no second place that says why.
-	if release, free := c.boxClaims.try(records[i].Box, ""); free {
-		c.returnLater(ctx, m, records[i], run.SandboxID, run.Stop == nil, release)
+	if release, free := c.boxClaims.try(r.Box, ""); free {
+		c.returnLater(ctx, m, r, run.SandboxID, run.Stop == nil, release)
 	}
 	return true
 }

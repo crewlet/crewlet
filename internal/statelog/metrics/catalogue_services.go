@@ -494,7 +494,8 @@ func serviceInstruments() []Instrument {
 				"waited for the node keeping its last turn's box to seal it to " +
 				"move here, by `answer`: `sealed` (restored next), `unsealed` (no " +
 				"box to move, its reason counted on `crewlet.executor.next_turn.box`), " +
-				"`busy`, `refused`, `withdrawn` (the keeper draining or restarting), " +
+				"`busy`, `returning` (a failed launch was still giving the box back as " +
+				"the turn's wait ran out), `refused`, `withdrawn` (the keeper draining or restarting), " +
 				"`none` (no answer within the six minutes a launch waits), " +
 				"`unserved` (no process of that node serves the ask: gone, or an " +
 				"older build) or `unsent`. Near six minutes is a keeper sealing at " +

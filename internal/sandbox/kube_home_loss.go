@@ -82,7 +82,7 @@ const (
 // said it was taken goes with the pod. The taker's own reason, once written,
 // stays.
 func (k *KubeBoxes) noteTook(ctx context.Context, pod *corev1.Pod, loss executorkeep.BoxLoss) {
-	if turn := pod.Annotations[kubeAnnotateTook]; turn != "" {
+	if turn := pod.Annotations[kubeAnnotateTook]; turn != "" && loss != "" {
 		(&kubeClaims{boxes: k}).noteEnd(ctx, turn, loss)
 	}
 }

@@ -117,6 +117,8 @@ func (k *KubeBoxes) givingHome(ctx context.Context, pod *corev1.Pod, end func(ex
 		if back = err == nil; err != nil && !errors.Is(err, errClaimMoved) {
 			return kubeRefusal(ctx, "keep the home from its pod's end", err)
 		}
+	case home.waiting() && home.Turn == pod.Annotations[kubeAnnotateTook]:
+		loss = "" // GIVEN BACK BEFORE, so this end says nothing of it
 	}
 	err = end(loss)
 	if back {

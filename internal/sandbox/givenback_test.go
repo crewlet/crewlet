@@ -1,0 +1,284 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// awayFor is a store whose decided endings, or collected stops, fail while away is set.
+type awayFor struct {
+	PendingStore
+	endings, stops atomic.Bool
+}
+
+func (s *awayFor) DecideEnding(ctx context.Context, id string, d Decision) (PendingRun, bool, error) {
+	if s.endings.Load() {
+		return PendingRun{}, false, errRefusedCall
+	}
+	return s.PendingStore.DecideEnding(ctx, id, d)
+}
+
+func (s *awayFor) CollectStop(ctx context.Context, id string, c StopCollection) (PendingRun, bool, error) {
+	if s.stops.Load() {
+		return PendingRun{}, false, errRefusedCall
+	}
+	return s.PendingStore.CollectStop(ctx, id, c)
+}
+
+// AN ENDING FINISHED AFTER ITS BOX WAS GIVEN BACK LEAVES THE BOX: the row still names it,
+// and it is the conversation's next turn's by then, which goes on in it.
+//
+// Mutation: look for the box's record by the turn that took it alone.
+func TestAnEndingFinishedAfterTheGiveBackLeavesTheBox(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before func(t *testing.T, rig *coordRig, away *awayFor)
+		finish func(t *testing.T, rig *coordRig, m *Manager, away *awayFor)
+	}{
+		"a person's stop, its collection failing once": {
+			before: func(t *testing.T, rig *coordRig, away *awayFor) {
+				away.stops.Store(true)
+				rig.runner.Begun = func(context.Context) {
+					if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+						t.Logf("the stop is kept for its retry: %v", err)
+					}
+				}
+			},
+			finish: func(_ *testing.T, rig *coordRig, _ *Manager, away *awayFor) {
+				away.stops.Store(false)
+				rig.fireRetries()
+			},
+		},
+		"the store away as it failed, then an engine restart": {
+			before: func(_ *testing.T, _ *coordRig, away *awayFor) { away.endings.Store(true) },
+			finish: func(t *testing.T, rig *coordRig, m *Manager, away *awayFor) {
+				away.endings.Store(false)
+				old, next := rig.coordinator, rig.peer(t)
+				next.SetManager(m)
+				next.node, next.keep, next.kept.heads, next.kept.meter = old.node, old.keep, old.kept.heads, old.kept.meter
+				old.Stop()
+				rig.coordinator = next
+				if err := rig.recoverSeat(t.Context(), "node-a:2", rigLease.Epoch+1); err != nil {
+					t.Fatalf("the seat's recovery: %v", err)
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+				kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+				away := &awayFor{PendingStore: rig.coordinator.pending}
+				rig.coordinator.pending = away
+				tc.before(t, rig, away)
+				rig.runner.ProcessErr = errJobNotStarted
+				if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
+					t.Fatal("the launch did not fail")
+				}
+				returned(t, provider, store, kept)
+				if _, left, _ := rig.pending.Get(t.Context(), "t3"); !left {
+					t.Fatal("the premise: the ending was finished before the box was given back")
+				}
+				tc.finish(t, rig, m, away)
+				returned(t, provider, store, kept)
+				rig.runner.ProcessErr, rig.runner.Begun = nil, nil
+				if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t4", base)); err != nil {
+					t.Fatalf("the next turn's launch: %v", err)
+				}
+				if got := rig.get("t4").SandboxID; got != kept.Box {
+					t.Errorf("the next turn runs in %s, want its box %s", got, kept.Box)
+				}
+			})
+		})
+	}
+}
+
+// AN ENDING GIVES BACK THE BOX ITS ROW NAMES: a turn whose take came to nothing runs in
+// another box, which its failed launch does not leave to anybody, while the box it took
+// waits for its own clearing.
+//
+// Mutation: take any record the turn took for the box its row names.
+func TestAnEndingGivesBackOnlyTheBoxItsRowNames(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+		kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+		other, err := provider.Create(t.Context(), Spec{TurnID: "t3", Placement: Direct})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gave := rig.coordinator.returnsUnstarted(t.Context(), PendingRun{TurnID: "t3", Base: &ConversationBase{},
+			SandboxID: other.ID(), Placement: string(Direct), LaunchNode: "node-a"})
+		synctest.Wait()
+		if r, _ := store.record(kept.Box); gave || r.TakenBy != "t3" || r.Handed == "" {
+			t.Errorf("the ending leaves box %s alone: %v, and %s is recorded as %+v; want it reclaimed, and the "+
+				"other as it was", other.ID(), gave, kept.Box, r)
+		}
+	})
+}
+
+// A HOME THAT ANSWERS THAT IT CANNOT BE CLEARED IS NOT TRIED FOR EVER: each such launch
+// counts, and at the bound the home goes and the turn starts in a new box. One whose cell
+// did not answer counts nothing.
+//
+// Mutations: count no launch that failed to clear the home; count one that heard nothing.
+func TestAHomeThatCannotBeClearedIsGivenUp(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		scrub error
+		cuts  []int
+	}{
+		"the scan fails":           {scrub: errors.New("exit 1: a file would not open"), cuts: []int{2}},
+		"the cell does not answer": {scrub: Because(WhyProviderUnavailable, errRefusedCall), cuts: []int{1, 1, 1, 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				own := newKeptStore()
+				rig, logbook, provider, _, meter, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+					return &homeOnlyCell{&selfRecordingProvider{keepingProvider: p, own: own}}
+				})
+				kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+				waitsUncleared(t, rig, own, kept)
+				provider.scrubErr = tc.scrub
+				turns := []string{"t4", "t5", "t6", "t7"}
+				for i, cut := range tc.cuts {
+					if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, turns[i], base)); err == nil {
+						t.Fatalf("launch %d went on in a home that was not cleared", i+1)
+					}
+					if r := returned(t, provider, own, kept); r.Cut != cut || r.Handed == "" {
+						t.Errorf("after launch %d the home waits with %d counted, its set there: %v; want %d", i+1, r.Cut,
+							r.Handed != "", cut)
+					}
+				}
+				if len(tc.cuts) == 1 {
+					startsAnew(t, rig, m, nextTurn(t, rig, logbook, turns[1], base), kept, meter, executorkeep.BoxUnstartable)
+				}
+			})
+		})
+	}
+}
+
+// waitsUncleared has kept's box wait with the set a dead launch handed it, one counted, as
+// a give-back that could not clear it leaves it.
+func waitsUncleared(t *testing.T, rig *coordRig, store *keptStore, kept KeptBox) {
+	t.Helper()
+	takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+	r, _ := store.record(kept.Box)
+	back := r
+	back.TakenBy = ""
+	if err := store.Return(t.Context(), r, back); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A TURN WHOSE SEAT MOVED HAS ITS BOX ALL THE SAME: the node that keeps it clears it as it
+// would for a turn of its own, then seals it for the turn that asks, whoever took it
+// before, and whether that launch died, waits uncleared or still gives it back.
+//
+// Mutation: answer that a turn took the box, or that it was not cleared.
+func TestABoxAFailedLaunchTookIsGivenBackForATurnElsewhere(t *testing.T) {
+	t.Parallel()
+	for name, left := range map[string]func(t *testing.T, rig *coordRig, store *keptStore, kept KeptBox, asker string){
+		"its launch died": func(t *testing.T, rig *coordRig, store *keptStore, kept KeptBox, _ string) {
+			takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+		},
+		"an earlier launch of the asking turn died": func(t *testing.T, rig *coordRig, store *keptStore, kept KeptBox, asker string) {
+			takenBefore(t, rig, store, kept, asker, deadLaunchs)
+			if _, err := rig.pending.BeginLaunch(t.Context(), PendingRun{TurnID: asker, AgentHandle: "swe",
+				LaunchNode: "node-b"}, rigLease); err != nil {
+				t.Fatalf("the asking turn's launch: %v", err)
+			}
+		},
+		"it waits uncleared": func(t *testing.T, rig *coordRig, store *keptStore, kept KeptBox, _ string) {
+			waitsUncleared(t, rig, store, kept)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m, _ := sealingNode(t, 32<<30)
+				kept := askedBox(t, rig, m, logbook, "t2", "b1")
+				ask := askOf(kept, nil)
+				left(t, rig, store, kept, ask.Request.Turn)
+				replied := asking(t.Context(), t, rig.coordinator, ask)
+				if got, _ := provider.keptOf(kept.Box); !slices.Contains(got, deadLaunchs) {
+					t.Fatalf("the box was cleared of %q, want what the dead launch handed it", got)
+				}
+				sealNext(t, rig.coordinator, kept.Box)
+				if reply := <-replied; reply.Code != BoxArchiveSealed {
+					t.Errorf("the ask was answered %+v, want the box sealed", reply)
+				}
+			})
+		})
+	}
+}
+
+// A BOX STILL BEING GIVEN BACK AS AN ASK'S WAIT RUNS OUT IS SAID TO BE, so that the turn
+// asks again; asked once it is, it is sealed.
+//
+// Mutation: answer busy, which the asker does not ask again after.
+func TestAnAskThatOutlastsAGiveBackIsToldToAskAgain(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m, _ := sealingNode(t, 32<<30)
+		kept := askedBox(t, rig, m, logbook, "t2", "b1")
+		cleared := make(chan struct{})
+		provider.onKeep = func() error { <-cleared; return nil }
+		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+		if reply := <-asking(t.Context(), t, rig.coordinator, askOf(kept, nil)); reply.Code != BoxArchiveReturning {
+			t.Fatalf("the ask was answered %+v, want the box said to be given back", reply)
+		}
+		close(cleared)
+		returned(t, provider.keepingProvider, store, kept)
+		again := asking(t.Context(), t, rig.coordinator, askOf(kept, nil))
+		sealNext(t, rig.coordinator, kept.Box)
+		if reply := <-again; reply.Code != BoxArchiveSealed {
+			t.Errorf("asked again it was answered %+v, want the box sealed", reply)
+		}
+	})
+}
+
+// A BOX CLEARED IN THE LAST MOMENT WAITS: past the give-back's bound only one that is not
+// cleared by then goes, and a box that goes gives the node its room back.
+//
+// Mutation: ask the bound alone.
+func TestABoxClearedPastItsBoundWaits(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		gone executorkeep.BoxLoss
+	}{"cleared": {}, "not cleared": {err: errors.New("a file would not open"), gone: executorkeep.BoxFailed}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+				provider.onKeep = func() error {
+					time.Sleep(returnBound + time.Second) //fixedwait:simulated the bubble's clock, a slow scan
+					return tc.err
+				}
+				takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+				r, _ := store.record(kept.Box)
+				rig.coordinator.leftUnfit(kept.Box)
+				rig.coordinator.returnTaken(t.Context(), m, r, kept.Box, true)
+				r, _ = store.record(kept.Box)
+				if r.Gone != tc.gone || r.TakenBy == "" != (tc.gone == "") {
+					t.Errorf("the box is recorded as %+v, want gone %q", r, tc.gone)
+				}
+				if tc.gone != "" && rig.coordinator.unfitBox(kept.Box) {
+					t.Error("the node still holds what it knew of a box that is gone")
+				}
+			})
+		})
+	}
+}

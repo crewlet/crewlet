@@ -1291,11 +1291,13 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	var box Sandbox
 	var outcome executorkeep.BoxOutcome
-	if err = c.scrubTaken(ctx, keeper, found, nil, req.handed); err == nil {
+	uncleared := c.scrubTaken(ctx, keeper, found, nil, req.handed)
+	if err = uncleared; err == nil {
 		box, outcome, err = keeper.TakeBox(ctx, r, req.Spec)
 	}
 	if err == nil {
-		err = c.scrubTaken(ctx, keeper, found, box, req.handed)
+		uncleared = c.scrubTaken(ctx, keeper, found, box, req.handed)
+		err = uncleared
 	}
 	if own != nil && errors.Is(err, ErrBoxGone) && homeWaits(ctx, store, r) {
 		return homeOutlived(ctx, r, err)
@@ -1317,6 +1319,17 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		made := ""
 		if box != nil {
 			made = box.ID()
+		}
+		if uncleared != nil && !unasked(ctx, err) && !errors.Is(err, errUnrecorded) {
+			// THE HOME ANSWERED, and would the next launch as well: counted, up to the bound.
+			if r.Cut >= maxKeptCuts {
+				log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+					"error", err.Error(), "detail", "the home could not be cleared for as many launches as it is tried, "+
+						"so it is deleted and the launch starts in a new box")
+				c.dropKept(ctx, m, r.runningAs(cmp.Or(made, r.runs())), executorkeep.BoxUnstartable)
+				return keptTake{reason: executorkeep.BoxUnstartable}
+			}
+			found.Cut = r.Cut
 		}
 		return giveBack(ctx, own, req.handed.read, found, made, err)
 	}
