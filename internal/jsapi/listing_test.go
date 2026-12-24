@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -724,6 +725,65 @@ func TestAConsumerListingSaysWhatEveryConsumerIs(t *testing.T) {
 			t.Fatalf("a stream the leader does not hold = %v, want jsapi.ErrNoStream", err)
 		}
 	})
+}
+
+// A LISTING OF THE STREAMS SAYS HOW EACH ONE'S COPIES STAND, AND WHICH COULD NOT SAY.
+//
+// Whoever asks may be deciding whether a server can go, so a stream whose leader
+// did not answer in time is named as one that did not, rather than left out, and one
+// every copy of which is offline keeps the metadata leader's own record of it.
+//
+// Mutation: drop the missing names, or let a missing name stand over its info.
+func TestAStreamListingNamesTheStreamsThatCouldNotSayTheirCopies(t *testing.T) {
+	t.Parallel()
+	names := []string{"A", "B", "C", "D"}
+	f := fakeBroker(t, server.JSApiStreamList, func(_ int, req []byte) any {
+		offset := offsetOf(req)
+		page := server.JSApiStreamListResponse{
+			ApiResponse: server.ApiResponse{Type: server.JSApiStreamListResponseType},
+			ApiPaged:    server.ApiPaged{Total: len(names), Offset: offset, Limit: 3},
+			Missing:     []string{"B", "C"},
+		}
+		for _, name := range names[min(offset, len(names)):min(offset+3, len(names))] {
+			switch name {
+			case "B":
+			case "D":
+				page.Streams = append(page.Streams, &server.StreamInfo{
+					Config: server.StreamConfig{Name: name, Replicas: 1, Storage: server.FileStorage}})
+			default:
+				page.Streams = append(page.Streams, &server.StreamInfo{
+					Config: server.StreamConfig{Name: name, Replicas: 3, Storage: server.FileStorage},
+					Cluster: &server.ClusterInfo{Leader: "node-a", Replicas: []*server.PeerInfo{
+						{Name: "node-b", Peer: "peer-b", Current: true},
+						{Name: "node-c", Peer: "peer-c", Offline: name == "C"}}}})
+			}
+		}
+		return page
+	})
+	meta, err := jsapi.NewMeta(f.js)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []jsapi.Stream
+	if err := meta.Streams(t.Context(), func(s jsapi.Stream) error {
+		got = append(got, s)
+		return nil
+	}); err != nil {
+		t.Fatalf("Streams: %v", err)
+	}
+	copies := func(offline bool) []jsapi.StreamPeer {
+		return []jsapi.StreamPeer{{Node: "node-b", ID: "peer-b", Current: true},
+			{Node: "node-c", ID: "peer-c", Offline: offline}}
+	}
+	want := []jsapi.Stream{
+		{Name: "A", Replicas: 3, Leader: "node-a", Peers: copies(false)},
+		{Name: "B", Unanswered: true},
+		{Name: "C", Replicas: 3, Leader: "node-a", Peers: copies(true)},
+		{Name: "D", Replicas: 1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("listed\n%+v\nwant\n%+v", got, want)
+	}
 }
 
 // A READ WHOSE ANSWER IS A WHOLE PIECE IS GIVEN ITS CROSSING.

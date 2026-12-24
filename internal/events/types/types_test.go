@@ -87,6 +87,8 @@ func catalogue() []events.Payload {
 		OperatorActed{}, OwnRecordMarked{}, BackupRequested{}, ModelActed{},
 		// coderepair.go
 		CodeRepairRequested{},
+		// nodeordered.go
+		NodeOrdered{},
 		// backup.go
 		ScheduledBackupEnded{}, BackupTested{},
 		// nodechanged.go
@@ -132,6 +134,7 @@ var wireTypes = []string{
 	"auxiliary_spend",
 	"backup_requested",
 	"code_repair_requested",
+	"node_ordered",
 	"backup_tested",
 	"node_changed",
 	"model_acted",
@@ -392,9 +395,11 @@ var wireTags = map[string][]string{
 	"own_record_marked":         {"actor", "actor_kind", "assistant", "conversation_id", "count", "failed", "limits", "operator_id", "outcome", "position", "refusal", "remote", "repo", "request_id", "tool", "transport"},
 	"backup_requested":          {"actor", "actor_kind", "dir", "failed", "operator_id", "outcome", "remote", "streams"},
 	"code_repair_requested":     {"actor", "actor_kind", "copies", "failed", "operator_id", "outcome", "refusal"},
-	"scheduled_backup_ended":    {"dir", "error", "failed", "outcome", "streams"},
-	"backup_tested":             {"dir", "error", "error_kind", "failed", "outcome"},
-	"node_changed":              {"after", "before", "more", "name", "run_in", "what"},
+	"node_ordered": {"action", "actor", "actor_kind", "failed", "force", "mode", "now", "operator_id", "ordered_node",
+		"outcome", "refusal", "remote"},
+	"scheduled_backup_ended": {"dir", "error", "failed", "outcome", "streams"},
+	"backup_tested":          {"dir", "error", "error_kind", "failed", "outcome"},
+	"node_changed":           {"after", "before", "more", "name", "run_in", "what"},
 	"model_acted": {"action", "actor", "actor_kind", "dry_run", "failed", "names",
 		"operator_id", "outcome", "provider_key", "refusal", "revision_id", "status"},
 	"mcp_server_acted": {"accepted", "action", "actor", "actor_kind", "address", "answer", "approval", "blocked", "changes", "draft",

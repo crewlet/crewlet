@@ -52,6 +52,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -282,12 +283,12 @@ type Node struct {
 	// for a queue without one.
 	acksLost <-chan struct{}
 
-	// cut is closed by a drain cut short because the turns'
-	// acknowledgements can no longer land, and ends every turn running then
-	// or started after. See [Node.Drain]. Never closed otherwise — a drain
-	// that can wait, waits. A channel rather than a context held here,
-	// because what it carries is one node-lifetime fact and not a request's
-	// scope: each turn's own context stays the delivery's, threaded in.
+	// cut is closed by a drain that stops waiting for the turns, and ends
+	// every turn running then or started after. See [Node.Drain]. Never
+	// closed otherwise — a drain that can wait, waits. A channel rather than
+	// a context held here, because what it carries is one node-lifetime fact
+	// and not a request's scope: each turn's own context stays the
+	// delivery's, threaded in.
 	cut     chan struct{}
 	cutOnce sync.Once
 
@@ -479,10 +480,10 @@ const drainLogInterval = 10 * time.Second
 //     (mailbox intact, lease given back); then wait for each cut seat's
 //     give-back ([seat.Host.AwaitCut]), which no release reaches.
 //
-// Step 3 waits INDEFINITELY, bounded only by ctx: a turn parked mid-LLM-round
-// makes progress a timer cannot see; the hard deadline is the supervisor's.
-// NOTHING REVERSES A DRAIN: [Node.ResumeClaiming] has no production caller and
-// the engine's Drain is a shutdown.
+// Step 3 waits INDEFINITELY, bounded only by ctx: a turn parked mid-LLM-round makes
+// progress a timer cannot see. One it stops waiting for is CUT: left running, it would
+// work beside the next holder of its seat, which runs it again. NOTHING REVERSES A
+// DRAIN: [Node.ResumeClaiming] has no production caller.
 func (n *Node) Drain(ctx context.Context) {
 	// THE STOP THIS DRAIN IS PART OF, free of ctx's cancellation. A caller's
 	// deadline bounds the WAIT ALONE: presence and seat give-backs run on the
@@ -550,15 +551,21 @@ func (n *Node) Drain(ctx context.Context) {
 			}
 			break
 		}
-		if err != nil {
-			n.log.Warn("drain_wait_failed", "error", err)
+		if err == nil && remaining == 0 {
 			break
 		}
-		if remaining == 0 {
-			break
-		}
-		if ctx.Err() != nil {
-			n.log.Warn("drain_abandoned", "in_flight", remaining, "error", ctx.Err())
+		if err != nil || ctx.Err() != nil {
+			n.log.Warn("drain_abandoned", "in_flight", remaining,
+				"error", cmp.Or(context.Cause(ctx), err),
+				"detail", "the turns still running are cancelled, and whichever node "+
+					"takes each seat runs its turn again")
+			n.cutOnce.Do(func() { close(n.cut) })
+			// THEIR ACKS STILL LAND, so each cut turn is given one interval to end
+			// and hand its delivery back: unsettled, it reaches the seat's next
+			// holder only once its ack window has run out.
+			if left, _ := n.waitInFlight(stop); left > 0 {
+				n.log.Warn("drain_cut_turns_unsettled", "in_flight", left)
+			}
 			break
 		}
 		n.log.Info("drain_in_progress", "in_flight", remaining)
@@ -578,6 +585,12 @@ func (n *Node) Drain(ctx context.Context) {
 				"returns, before this node's seat host stops")
 	}
 	n.log.Info("drain_complete", "still_held", len(n.host.Held())+giving)
+}
+
+// Unfinished is how much work this node has running: whichever is more of the two
+// counts a drain waits for ([Node.waitInFlight]), since most turns are on both.
+func (n *Node) Unfinished() int {
+	return max(n.cfg.Queue.InFlightCount(), n.turns.inFlight())
 }
 
 // waitInFlight waits up to one [drainLogInterval] for this node's work to end,

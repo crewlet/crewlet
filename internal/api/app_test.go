@@ -531,6 +531,9 @@ func withRequired(opts api.Options) api.Options {
 	if opts.FleetBroker == nil {
 		opts.FleetBroker = &fakeFleetBroker{}
 	}
+	if opts.FleetNodes == nil {
+		opts.FleetNodes = &fakeFleetNodes{}
+	}
 	if opts.DeadLetters == nil {
 		// FEEDS HOLDING NO DEAD LETTER: a listing of empty feeds, and every
 		// discard answered as an id nothing holds.
@@ -597,7 +600,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
 		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.AppFlow", "Inbound.CloudIDs",
-		"Config", "Secrets", "Setup", "Models", "Retention", "Capacity", "FleetBroker", "Backup",
+		"Config", "Secrets", "Setup", "Models", "Retention", "Capacity", "FleetBroker", "FleetNodes", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {

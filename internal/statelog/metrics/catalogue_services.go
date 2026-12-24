@@ -778,7 +778,7 @@ func serviceInstruments() []Instrument {
 			Shows: "Ids of signed requests this node holds to refuse a replay, by " +
 				"`channel` (`estate`, `code.search`, `code.repair`, `mcp.check`, `live.relay`, " +
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
-				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
+				"`assistant.replay`, `assistant.stop`, `fleet.broker`, `fleet.node`, " +
 				"`browser.view`, `browser.input`, `sandbox.box_read`, " +
 				"`sandbox.box_archive`, `meet.claim`). Each costs " +
 				"about 20 bytes until its window ends, and there is no cap, so " +
