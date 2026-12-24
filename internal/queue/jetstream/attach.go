@@ -316,9 +316,14 @@ func (a *attachment) settled(seq uint64) (mark uint64) {
 func (a *attachment) setQuiesced(v bool) { a.quiesced.Store(v) }
 func (a *attachment) setPaused(v bool)   { a.paused.Store(v) }
 
-// blocked reports whether this consumer may take new work.
+// blocked reports whether this consumer may take no new work.
+//
+// THE HOLDS FIRST. A detach and a stop drop the pair's holds, and shut this gate
+// under the same lock before they do ([Queue.shutLocked]): read ahead of the
+// holds, detached can be false and the hold gone a moment later, and a held inbox
+// starts a turn (#2874).
 func (a *attachment) blocked() bool {
-	return a.detached.Load() || a.quiesced.Load() || a.paused.Load() || a.q.held(a.key)
+	return a.q.held(a.key) || a.detached.Load() || a.quiesced.Load() || a.paused.Load()
 }
 
 // readGate is [attachment.blocked] read at a loop top, after the case's
@@ -439,9 +444,6 @@ func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, er
 // A LOOP KEEPING A DEAD LETTER is waited for as long as the keep takes, and then
 // again: the rest of what it holds goes back behind it.
 func (q *Queue) endLoops(ctx context.Context, loops []*attachment) {
-	for _, a := range loops {
-		a.close()
-	}
 	if q.cfg.Clustered() {
 		q.awaitLoops(ctx, loops, waitForFetches, q.fetchWait()+lateEnd)
 	}
@@ -796,12 +798,18 @@ func (a *attachment) run(ctx context.Context, loop func(context.Context, *attach
 	loop(ctx, a)
 }
 
-// retireLocked keeps the attachments this client has just let go of in
-// [Queue.Loops] until their loops return, each forgetting itself as it does
-// ([Queue.loopEnded]). A loop that has ended already is not kept: nothing
-// would forget it.
-func (q *Queue) retireLocked(atts []*attachment) {
+// shutLocked lets go of atts: each stops taking new work here, UNDER q.mu AND
+// BEFORE THE CALLER DROPS THEIR PAUSE HOLDS ([attachment.blocked]). Shut after
+// it, a held inbox had an open gate until then, and could start a turn on a
+// client no longer settling one (#2874). close takes no lock, and no loop holds
+// one of an attachment's or a pull's as it reads its gate, so q.mu nests nothing.
+//
+// [Queue.Loops] reports each until its loop returns and forgets itself
+// ([Queue.loopEnded]). One that has ended already is not kept: nothing would
+// forget it.
+func (q *Queue) shutLocked(atts []*attachment) {
 	for _, a := range atts {
+		a.close()
 		if !a.ended {
 			q.retired[a] = struct{}{}
 		}
@@ -1606,16 +1614,10 @@ func (q *Queue) Detach(_ context.Context, topic, group string) (bool, error) {
 	}
 	atts := q.attachments[key]
 	delete(q.attachments, key)
+	q.shutLocked(atts)
 	delete(q.holds, key)
 	delete(q.current, key)
-	// Let go of, and still reported by Loops until each loop returns:
-	// Detach does not join a running handler, so a loop may outlive it.
-	q.retireLocked(atts)
 	q.mu.Unlock()
-
-	for _, a := range atts {
-		a.close()
-	}
 	return len(atts) > 0, nil
 }
 

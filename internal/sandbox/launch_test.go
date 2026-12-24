@@ -371,7 +371,7 @@ func TestARunIsToldWhatEachServerInItsBoxIsFor(t *testing.T) {
 	}
 	system := started[0].System
 	lines := strings.Split(system, "\n")
-	named := slices.Index(lines, "You also have these MCP tool servers connected: crewlet, handbook, jira, linear.")
+	named := slices.Index(lines, "MCP servers connected: crewlet, handbook, jira, linear.")
 	said := slices.Index(lines, "`jira`: Tracks the team's issues and sprints")
 	switch {
 	case named < 0:
@@ -523,9 +523,9 @@ func TestARunIsToldHowToAskAPersonForTheToolsItIsListed(t *testing.T) {
 // listed, or leave the harness's limit out of either, and this goes red.
 func TestARunIsToldOfTheWorkItLeavesRunningOnlyWhereItIsListedTheChoice(t *testing.T) {
 	t.Parallel()
-	const section = "\n\n## Work still running when you finish\nBefore you end your turn with sub-agents or " +
-		"shells still running, say what becomes of them with `finish_run`: end the run, which stops them, " +
-		"or keep it open for them. Say nothing, and sub-agents are waited for and shells are stopped."
+	const section = "\n\n## Work still running when you finish\nWhere sub-agents or shells still run as you end " +
+		"your turn, say with `finish_run` whether they are stopped or waited for. Unsaid, sub-agents are waited " +
+		"for and shells are stopped."
 	const ask = "## When you need a person's answer\nAsk in a message."
 	const limit = "This harness stops a shell after 10 minutes."
 	for name, tc := range map[string]struct {

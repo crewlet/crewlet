@@ -32,7 +32,7 @@ const wakeNameMax = steer.MaxNameRunes
 // conversation this turn works in, or another it names), whether it asks for
 // an answer, how many characters of it are not shown (w.Cut), the earlier runs
 // that read it and never answered (w.Earlier), that the run's own seat gave it the
-// message ([wakeGiven]) and its id, or
+// message ([wakeGiven]) or another run of it did ([wakeHandedOver]) and its id, or
 // that the run handed it back ([wakeHandle]); then the writer's words inside
 // their fence (w.Label). STATEMENTS, as [SteerMessage]'s
 // are, decided by the engine from identity, and never a note's: it neither
@@ -45,11 +45,15 @@ func WakeMessage(w steer.Wake, b provenance.Boundary, conversation string) strin
 	if w.InAMeet() {
 		return meetMessage(w, b, writer)
 	}
-	line := writer + " wrote this in the conversation this turn works in, while the work was under way."
+	line := writer + " wrote this in the conversation this turn works in"
 	if w.Conversation == "" || w.Conversation != conversation {
-		line = writer + " wrote this in another conversation, " + wakeName(b, w.Conversation, "unnamed") +
-			", while the work was under way."
+		line = writer + " wrote this in another conversation, " + wakeName(b, w.Conversation, "unnamed")
 	}
+	// ONE HANDED OVER MAY BE OLDER THAN THIS TURN: another run was working on it.
+	if !w.HandedOver {
+		line += ", while the work was under way"
+	}
+	line += "."
 	if w.OwesAnswer {
 		line += " It asks for an answer."
 	} else {
@@ -59,11 +63,7 @@ func WakeMessage(w steer.Wake, b provenance.Boundary, conversation string) strin
 		line += " It runs " + strconv.Itoa(w.Cut) + " characters past what is shown here, and the rest is " +
 			"where it was written."
 	}
-	for _, r := range w.Earlier {
-		line += " " + earlierRead(EarlierRun{Turn: r.Turn, Outcome: r.Outcome, StoppedBy: r.StoppedBy},
-			"this message", b)
-	}
-	line += wakePlace(w, b) + wakeGiven(w) + " " + wakeHandle(w)
+	line += wakeEarlier(w, b) + wakePlace(w, b) + wakeGiven(w) + " " + wakeHandle(w)
 	fenced := provenance.Fence(b, w.Label.Source, w.Label.Trust, w.Label.Authors, w.Text)
 	return carried(WakeHeadOpen + writer + WakeHeadClose + "\n" + wakeWho(w, b, writer) + "\n" + line +
 		"\n\n" + fenced)
@@ -115,30 +115,74 @@ func wakeGiven(w steer.Wake) string {
 		"run is doing. Where it is not, hand it back with `" + toolname.HandBack + "`, and it runs on its own."
 }
 
+// wakeEarlier is the engine's statements on the runs that read w before this one, ""
+// for none: but the last where it gave w to this run, which [wakeHandedOver] says.
+func wakeEarlier(w steer.Wake, b provenance.Boundary) string {
+	runs := w.Earlier
+	if w.HandedOver && len(runs) > 0 {
+		runs = runs[:len(runs)-1]
+	}
+	said := ""
+	for _, r := range runs {
+		said += " " + earlierRead(EarlierRun{Turn: r.Turn, Outcome: r.Outcome, StoppedBy: r.StoppedBy,
+			GaveTo: r.GaveTo}, "this message", b)
+	}
+	return said
+}
+
+// wakeHandedOver is what the run is to make of a wake another run of its seat gave
+// it ([steer.Wake.HandedOver]): that it was that run's and is this one's now, which
+// owes what it asks. It says no more of one this run handed back ([wakeHandle]).
+func wakeHandedOver(w steer.Wake) string {
+	giver := "Another run of this seat"
+	if n := len(w.Earlier); n > 0 {
+		giver = "Your run `" + w.Earlier[n-1].Turn + "`"
+	}
+	said := giver + " was working on this and gave it to this run. It may already have acted on it."
+	if w.HandedBack {
+		return said
+	}
+	said += " This run now owes what it asks for, beside its own task"
+	if w.Happened == nil {
+		said += ": answer it, where it asks, where it was written"
+	}
+	return said + ". Where this run is not to do it, hand it back with `" + toolname.HandBack + "`, and it runs " +
+		"on its own."
+}
+
 // eventMessage is w, an event about the run's work ([steer.Wake.Happened]), as
 // [WakeMessage] hands it over: the engine's sentence on what happened, what it
-// names a line each and quoted, who did it, and the words it carries, if any,
-// inside their fence. NOBODY IS SAID TO HAVE WRITTEN IT: whoever closed an issue
-// need not have written the description it carries, whose fence names its writer.
+// names a line each and quoted, who did it, what the engine asks with it
+// ([steer.Wake.Brief]), and the words it carries, if any, inside their fence.
+// NOBODY IS SAID TO HAVE WRITTEN IT: whoever closed an issue need not have written
+// the description it carries, whose fence names its writer.
 func eventMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 	said := eventLines(*w.Happened, b, "left out here: read them where it happened")
 	line := ""
 	if somebodyDid(w) {
 		line = "Done by " + wakeActor(w, b) + ". "
 	}
-	line += "Read it as a record of this work's state and weigh it against the task."
-	if w.OwesAnswer {
-		// AN ANSWER OR AN ACT: an assignment is answered by working its item.
-		line += " It asks for an answer or an act where it happened: give it there, or hand this back."
+	if w.HandedOver {
+		line += wakeHandedOver(w)
+	} else {
+		line += "Read it as a record of this work's state and weigh it against the task."
+	}
+	// AN ANSWER OR AN ACT: an assignment is answered by working its item. What the
+	// engine asks with it says how itself.
+	if w.OwesAnswer && w.Brief == "" {
+		line += " It asks for an answer or an act where it happened: give it there"
+		if !w.HandedOver {
+			line += ", or hand this back"
+		}
+		line += "."
 	}
 	if holds := runsFor(w.RunsFor, b); holds != "" {
 		line += " " + holds
 	}
-	for _, r := range w.Earlier {
-		line += " " + earlierRead(EarlierRun{Turn: r.Turn, Outcome: r.Outcome, StoppedBy: r.StoppedBy},
-			"this message", b)
+	said = append(said, line+wakeEarlier(w, b)+wakeGiven(w)+" "+wakeHandle(w))
+	if w.Brief != "" {
+		said = append(said, "", provenance.Neutralise(b, w.Brief))
 	}
-	said = append(said, line+wakeGiven(w)+" "+wakeHandle(w))
 	if w.Text != "" {
 		said = append(said, "", eventText(w, b))
 	}
@@ -191,12 +235,15 @@ func wakeHandle(w steer.Wake) string {
 // also be a request, which the run weighs against its task and whom it works
 // for; the seat's own record and the engine's are this work's state. A seat
 // writing for the requester under this run's pin is stamped the requester's,
-// yet is not them, and is said to write for them.
+// yet is not them, and is said to write for them. One another run gave this one is
+// its own to answer, whoever wrote it ([wakeHandedOver]).
 func wakeWho(w steer.Wake, b provenance.Boundary, writer string) string {
 	said := wakeStanding(w, b, writer)
-	switch w.Relation {
-	case steer.RelationRequester:
-	case steer.RelationSelf, steer.RelationEngine:
+	switch {
+	case w.HandedOver:
+		said = append(said, wakeHandedOver(w))
+	case w.Relation == steer.RelationRequester:
+	case w.Relation == steer.RelationSelf, w.Relation == steer.RelationEngine:
 		said = append(said, "Read it as a record of this work's state and weigh it against the task, and "+
 			"answer it, where it asks, where it was written.")
 	default:

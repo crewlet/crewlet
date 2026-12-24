@@ -99,9 +99,13 @@ type TurnEnding struct {
 	EndedAt time.Time
 
 	// Outcome is the engine's word for how it ended, and Decision its
-	// reviewer's last decision ("" where no review ran).
+	// reviewer's last decision ("" where no review ran). Skipped says it ended
+	// itself, taking what it was sent as asking nothing of it, and HandedTo is
+	// the seat's run it gave what it was asked to, "" for none.
 	Outcome  string
 	Decision string
+	Skipped  bool
+	HandedTo string
 
 	// Delivered says its reply reached every party waiting, on DeliveredTo, the
 	// surface it was owed on (set whether or not it went; empty where nobody
@@ -297,7 +301,8 @@ func endingAccounts(seat string, t TurnEnding) []account {
 	return out
 }
 
-// endingOutcome is how the turn ended, and its reviewer's last decision.
+// endingOutcome is how the turn ended: its reviewer's last decision, or what it
+// ended itself on without one.
 func endingOutcome(b provenance.Boundary, t TurnEnding) string {
 	var line string
 	switch t.Outcome {
@@ -315,14 +320,21 @@ func endingOutcome(b provenance.Boundary, t TurnEnding) string {
 	default:
 		line = "It ended `" + provenance.Neutralise(b, t.Outcome) + "`."
 	}
-	if t.Decision != "" {
+	switch {
+	case t.HandedTo != "":
+		line += " It gave what it was asked to your run `" + provenance.Neutralise(b, t.HandedTo) +
+			"`, which owed the answer from there."
+	case t.Skipped:
+		line += " It took what it was sent as asking nothing of it, and did nothing."
+	case t.Decision != "":
 		line += " Its reviewer's last decision was `" + provenance.Neutralise(b, t.Decision) + "`."
 	}
 	return line
 }
 
 // endingDelivery is whether the turn's reply reached the parties waiting, every
-// surface it owed named, "" for a turn nobody waited on.
+// surface it owed named, "" for a turn nobody waited on and for one that gave
+// what it was asked away unanswered, whose taker owed the reply.
 func endingDelivery(b provenance.Boundary, t TurnEnding) string {
 	var surfaces []words.Said
 	for _, s := range append([]string{t.DeliveredTo}, t.DeliveredAlso...) {
@@ -343,6 +355,8 @@ func endingDelivery(b provenance.Boundary, t TurnEnding) string {
 			" calls is incomplete, and the calls it kept show none that did."
 	case t.Delivered:
 		return "Its reply reached " + party + " waiting" + on + "."
+	case t.HandedTo != "":
+		return ""
 	case len(surfaces) > 1:
 		return "Its reply did not reach each party waiting" + on + "."
 	case len(surfaces) > 0:

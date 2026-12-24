@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1021,9 +1022,50 @@ func tallyBytes(ids []ElidedCall) int {
 	return n
 }
 
-// entryBytes is what one identity weighs in the log.
+// entryBytes is what one identity weighs in the log: the length of its
+// encoding, COUNTED rather than encoded, since a fold weighs the whole tally for
+// every call the log drops. What an identity this build wrote never holds is
+// weighed by encoding it: a key it does not know, an instant JSON refuses or one
+// outside UTC. TestAnIdentityWeighsWhatItsEncodingDoes holds the two together.
 func entryBytes(e ElidedCall) int {
-	raw, err := json.Marshal(e)
+	if year := e.Written.Year(); len(e.Extra) > 0 || e.Written.Location() != time.UTC || year < 0 || year > 9999 {
+		return encodedBytes(e)
+	}
+	var buf [len(time.RFC3339Nano)]byte
+	digits := func(n int) int { return len(strconv.AppendInt(buf[:0], int64(n), 10)) }
+	n := len(`{"calls":}`) + digits(e.Calls)
+	if e.Name != "" {
+		n += len(`"name":,`) + quotedBytes(e.Name)
+	}
+	if e.Digest != "" {
+		n += len(`"digest":,`) + quotedBytes(e.Digest)
+	}
+	if e.Failed != 0 {
+		n += len(`"failed":,`) + digits(e.Failed)
+	}
+	if !e.Written.IsZero() {
+		n += len(`"written":"",`) + len(e.Written.AppendFormat(buf[:0], time.RFC3339Nano))
+	}
+	if e.WrittenClock != "" {
+		n += len(`"written_clock":,`) + quotedBytes(e.WrittenClock)
+	}
+	return n
+}
+
+// quotedBytes is what text weighs as a JSON string: its bytes and two quotes,
+// or its encoding where it holds a byte JSON may write as more than one.
+func quotedBytes(text string) int {
+	for i := range len(text) {
+		if c := text[i]; c < ' ' || c > '~' || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return encodedBytes(text)
+		}
+	}
+	return len(text) + 2
+}
+
+// encodedBytes is the length of v's encoding, none where it has none.
+func encodedBytes(v any) int {
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return 0
 	}

@@ -46,7 +46,7 @@ function refusalWords(refusal: ConfigRefusal, name: string): string {
     case "conflict":
       return "The company's configuration changed in a way this save cannot follow, so nothing was stored.";
     case "draining":
-      return `This node is shutting down and stored nothing${refusal.detail ? `: ${sentence(refusal.detail)}` : "."} Save again once another node answers.`;
+      return `This node is draining and stored nothing${refusal.detail ? `: ${sentence(refusal.detail)}` : "."} Save again once another node answers.`;
     case "starting":
       return "This node is still starting and stored nothing. Save again in a moment.";
     case "unavailable":

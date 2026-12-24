@@ -1163,11 +1163,10 @@ session, what that session lacks. The seat's prompt opens with the constant
 telling a model to act only through the `crewlet` server's tools (in a box the
 shell and editor are the point):
 
-> You are running inside a command-line coding tool as one seat of a Crewlet
-> company, and Crewlet — not a person at a terminal — reads what you report.
-> The tool's own instructions describe the program you run in, not your role:
-> who you are and what you do are the instructions that follow, and they win
-> wherever the two disagree.
+> You run inside a command-line coding tool as one seat of a Crewlet company:
+> Crewlet, not a person at a terminal, reads what you report. The tool's own
+> instructions describe the program. The ones that follow are your role, and win
+> where the two disagree.
 
 The run's other standing instructions — what the box provides, how to ask a
 person, and the report it writes before it stops — follow on the same channel.
@@ -1428,16 +1427,15 @@ Where the harness's own prompt stays in force (the append channel, or no channel
 where the text rides the transcript under the vendor's prompt), the engine opens
 its system prompt with one constant note:
 
-> You are running inside a command-line coding tool as one seat of a Crewlet
-> company, and Crewlet — not a person at a terminal — reads everything you
-> write. The tool's own instructions describe the program you run in, not your
-> role: who you are and what you do are the instructions that follow, and they
-> win wherever the two disagree.
+> You run inside a command-line coding tool as one seat of a Crewlet company:
+> Crewlet, not a person at a terminal, reads everything you write. The tool's own
+> instructions describe the program. The ones that follow are your role, and win
+> where the two disagree.
 
 and, on a call that offers tools, one sentence more:
 
-> Act through Crewlet's tools, the `crewlet` MCP server's — never through the
-> coding tool's own file, shell or task tools.
+> Act only through the `crewlet` MCP server's tools, never the coding tool's own
+> file, shell or task tools.
 
 followed by the profile's `mcp.prompt_line` where it has one: Antigravity
 CLI's tells its model where a tool's schema is read.

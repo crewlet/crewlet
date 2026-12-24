@@ -23,9 +23,8 @@ import (
 // MuseSteerInstruction is the standing instruction about notes a Muse Code run
 // is given, saying where its harness puts one (measured on 1.4.25).
 const MuseSteerInstruction = steerInstructionHead +
-	"Muse Code adds it to the conversation as context of its own: a developer " +
-	"message after the results of a step's tool calls, and, as you are about to " +
-	"finish, a developer instruction. " + steerInstructionTail
+	"Muse Code adds each as a developer message after a step's tool results, or a developer instruction as " +
+	"you are about to finish. " + steerInstructionTail
 
 // NoteInstruction is a Muse Code run's instruction about notes ([noteReader]).
 func (Muse) NoteInstruction() string { return MuseSteerInstruction }

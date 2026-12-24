@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -3153,6 +3154,58 @@ func TestTheFleetViewShowsANodeWithoutDatasAlarms(t *testing.T) {
 	marks, _ := row["alarms"].([]any)
 	if len(marks) != 1 || marks[0].(map[string]any)["kind"] != string(statelog.KindObjectiveBurn) {
 		t.Errorf("a seat-only node's row carries alarms %#v (row %v), want objective_burn", row["alarms"], row)
+	}
+}
+
+// awayNodes is the nodes that take no work, or why nobody can say which.
+type awayNodes struct {
+	nodes []engine.AwayNode
+	err   error
+}
+
+func (a awayNodes) Away(context.Context) ([]engine.AwayNode, error) { return a.nodes, a.err }
+
+// THE FLEET SAYS WHICH NODES ARE AWAY, each as the dashboard declares it, and that nobody
+// is, which is a list with nothing in it: a node that restarts holds no lease for a while,
+// so without this it is one that vanished. FAILING TO READ THEM FAILS THE ANSWER, or
+// a node on its way back reads as gone.
+//
+// Mutation: drop `away` where it is empty; answer a record nobody could read as an empty
+// one; rename a field on one side.
+func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
+	t.Parallel()
+	ask := func(away awayNodes) (any, error) {
+		r := queries.NewRegistry()
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(),
+			NodeID: "node-a", Company: companySource(t, company(t)), FleetNodes: away})
+		return r.Answer(everyGrant(t), "fleet", nil)
+	}
+
+	restarting := engine.AwayNode{Node: "node-b", Peer: "NrtCLpuY", Reason: coord.AwayRestart, State: coord.AwayWaiting,
+		Mode: "seal", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
+		Waits: "node-c isn't running"}
+	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
+		Since: pinned, InFlight: 3}
+	for _, nodes := range [][]engine.AwayNode{{}, {restarting, stopped}} {
+		said, err := ask(awayNodes{nodes: nodes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := rowsOf(t, asMap(t, said)["away"])
+		if len(rows) != len(nodes) {
+			t.Fatalf("the fleet says %v are away, want %d nodes", rows, len(nodes))
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		holdShape(t, "AwayNode", rows, false)
+		if rows[0]["node"] != "node-b" || rows[0]["waits"] != "node-c isn't running" || rows[1]["in_flight"] != 3.0 {
+			t.Errorf("the fleet says %v are away, want them as the engine says them, in its order", rows)
+		}
+	}
+
+	if said, err := ask(awayNodes{err: errors.New("the store is down")}); err == nil {
+		t.Errorf("a record nobody could read answered %v", said)
 	}
 }
 

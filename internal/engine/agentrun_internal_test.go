@@ -802,6 +802,12 @@ func (c *movingCell) Create(ctx context.Context, spec sandbox.Spec) (sandbox.San
 	return c.FakeProvider.Create(ctx, spec)
 }
 
+// justPastTheFloor is a day's ceiling 5000 tokens past the launch floor's
+// default: 10000 of it spent leaves a launch 5000 short of the floor.
+func justPastTheFloor() org.TokenCeilings {
+	return org.TokenCeilings{period.Day: new(config.TurnEngine).ExecutorFloor() + 5000}
+}
+
 // THE BUDGET FLOOR IS ASKED AT THE LAUNCH, and below it the launch is a BUDGET
 // refusal — what the dispatcher parks the seat on rather than redelivering into
 // the same refusal — with nothing opened: no row, no session, no box. An
@@ -812,7 +818,7 @@ func (c *movingCell) Create(ctx context.Context, spec sandbox.Spec) (sandbox.San
 func TestALaunchBelowTheExecutorFloorIsABudgetRefusal(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	seat.TokenBudget = org.TokenCeilings{period.Day: 70000}
+	seat.TokenBudget = justPastTheFloor()
 	fleet := coordmemory.NewFleet()
 	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
@@ -827,7 +833,7 @@ func TestALaunchBelowTheExecutorFloorIsABudgetRefusal(t *testing.T) {
 	_, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil))
 	if !errors.Is(err, toolloop.ErrBudgetExhausted) ||
 		!strings.Contains(err.Error(), "executor_min_budget_tokens") {
-		t.Fatalf("a launch with 60000 tokens left under a 65000 floor = %v, want a budget "+
+		t.Fatalf("a launch with 5000 tokens fewer left than the floor = %v, want a budget "+
 			"refusal naming the floor", err)
 	}
 	refusedCleanly(t, e, "t1", jobs)
@@ -848,7 +854,7 @@ func TestALaunchTheFloorRefusesAnnouncesNoHandOff(t *testing.T) {
 		chainMember{key: "plan", agent: "claude-code", model: "opus", spent: true},
 		chainMember{key: "spare", agent: "claude-code", model: "haiku"},
 	)
-	seat.TokenBudget = org.TokenCeilings{period.Day: 70000}
+	seat.TokenBudget = justPastTheFloor()
 	fleet := coordmemory.NewFleet()
 	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
@@ -863,7 +869,7 @@ func TestALaunchTheFloorRefusesAnnouncesNoHandOff(t *testing.T) {
 	var handoffs []chain.Fallback
 	if _, err := l.LaunchExecutor(t.Context(), launchRequest(l, &handoffs)); !errors.Is(err,
 		toolloop.ErrBudgetExhausted) {
-		t.Fatalf("a launch with 60000 tokens left under a 65000 floor = %v, want a budget refusal", err)
+		t.Fatalf("a launch with 5000 tokens fewer left than the floor = %v, want a budget refusal", err)
 	}
 	if len(handoffs) != 0 {
 		t.Errorf("a launch the floor refused announced hand-offs %+v, want none", handoffs)
@@ -1008,10 +1014,9 @@ func TestAStoppedSeatLaunchesNothing(t *testing.T) {
 // A LAUNCHED RUN IS TOLD HOW TO GET A PERSON'S ANSWER. The run's surface
 // carries `ask_and_wait` and the collection parks on what it records, and the
 // run's system text is the only place that says when to use it: without it a
-// run guessed rather than parked. Both ways are said (the tools for a question
-// the run can go on without, `ask_and_wait` with its options for one it
-// cannot) with the names the chart gives the seat; this run, offered no comment
-// tool, asks in a message and is told of no such tool.
+// run guessed rather than parked. Both ways are said: a message for a question
+// the run can go on without, `ask_and_wait` for one it cannot. This run, offered
+// no comment tool, is told of no such tool.
 func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
@@ -1026,8 +1031,8 @@ func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 	if len(started) != 1 {
 		t.Fatalf("%d jobs started, want 1", len(started))
 	}
-	for _, said := range []string{"`" + builtin.AskAndWaitTool + "` with", "`options`",
-		"send whoever owes the answer a message. Then"} {
+	for _, said := range []string{"ask whoever owes it with a message, and finish as usual",
+		"park this run with `" + builtin.AskAndWaitTool + "`"} {
 		if !strings.Contains(started[0].System, said) {
 			t.Errorf("the run's system text does not say %q:\n%s", said, started[0].System)
 		}

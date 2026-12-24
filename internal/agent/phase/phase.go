@@ -57,6 +57,9 @@ const (
 	Failed Decision = "failed"
 	// Skipped — nobody was asking this seat to do anything.
 	Skipped Decision = "skipped"
+	// HandedOver — the turn gave what it was asked to another run of its
+	// seat, which owes the answer from there.
+	HandedOver Decision = "handed_over"
 )
 
 func (d Decision) String() string { return string(d) }
@@ -64,9 +67,9 @@ func (d Decision) String() string { return string(d) }
 // ReviewDecisions are the decisions a REVIEWER may submit, which is not every
 // decision this package defines.
 //
-// [Skipped] is absent: a skip is the engine's own reading of a round nobody
-// was waiting on, taken before the reviewer is called, so a reviewer reaching
-// it would mean the turn ran after deciding not to.
+// [Skipped] and [HandedOver] are absent: each is the engine's own reading of
+// the executor's submission, taken before the reviewer is called, so a reviewer
+// reaching one would mean the turn ran after it had ended.
 //
 // One list serves the submission schema's `enum` and the decoder's validation:
 // two spellings could disagree unnoticed, and a schema offering a value the
@@ -78,10 +81,10 @@ func ReviewDecisions() []Decision {
 	return []Decision{Done, SelfIterate, Failed}
 }
 
-// Decisions are the four this package defines: every word a turn may end on.
+// Decisions are the five this package defines: every word a turn may end on.
 func Decisions() []Decision {
 	// Returned fresh, as [ReviewDecisions] is.
-	return []Decision{Done, SelfIterate, Failed, Skipped}
+	return []Decision{Done, SelfIterate, Failed, Skipped, HandedOver}
 }
 
 // Valid reports whether d is one of [Decisions].

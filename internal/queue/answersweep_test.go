@@ -44,6 +44,8 @@ var answerDecls = map[string]answerDecl{
 		"holds (internal/agent/steer's Reply), under 4 KiB"},
 	"internal/engine|fleetBrokerSubject(e.id)": {small: "the broker's meta group, a row a cluster member " +
 		"(jetstream.MetaGroup), a few hundred bytes a member"},
+	"internal/engine|nodeOrderSubject(e.id)": {small: "what became of one order (nodeReply): a code, a sentence " +
+		"held to nodeDetailMax, and the nodes away, no more than coord.MaxNodesAway, under 16 KiB"},
 	"internal/engine|topics.HeldRelaunch": {small: "a target a session asked about (relaunchTargetReply, " +
 		"a few short fields), no more rows than the request named"},
 	"internal/engine|topics.ObserveMCPInstances": {small: "a row an MCP instance the node runs " +

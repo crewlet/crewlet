@@ -1,0 +1,217 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// ANY NODE PASSES AN ORDER TO THE ONE IT IS FOR, which answers what it does from then
+// on. It is reached while it drains as well, when it has given its presence up: that is
+// when somebody tells it not to wait.
+//
+// Mutation: find a node by its presence alone; carry the order out where it was asked.
+func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
+		for _, order := range []NodeOrder{drain,
+			{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada},
+			{Op: NodeRestart, Mode: statelog.ModeSeal, Now: true, By: ada}} {
+			entry, err := b.FleetNodes().Order(t.Context(), "node-a", order)
+			if err != nil {
+				t.Fatalf("%+v: %v", order, err)
+			}
+			synctest.Wait()
+			on, _ := f.says(t, "node-a")
+			if entry.Node != "node-a" || entry.By != "ada" || entry.Mode != string(order.Mode) ||
+				entry.Reason != on.Reason || entry.Overdue {
+				t.Errorf("%+v was answered %+v, and the record says %+v", order, entry, on)
+			}
+		}
+		if !a.orders.restart.is() || !a.orders.hurry.is() || b.ShuttingDown() || b.orders.restart.is() {
+			t.Errorf("node-a is to restart: %v, without waiting: %v; and node-b goes: %v",
+				a.orders.restart.is(), a.orders.hurry.is(), b.ShuttingDown() || b.orders.restart.is())
+		}
+	})
+}
+
+// A NODE NO PROCESS ANSWERS FOR IS SAID TO BE THAT, rather than asked and waited for:
+// one nobody has, and one that is gone and hasn't come back.
+//
+// Mutation: ask whatever process the record names.
+func TestANodeNothingRunsIsNotAsked(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		b := f.started(t, "node-b", nil)
+		gone := ordered("node-a", "1", coord.AwayRestart)
+		gone.State, gone.Until = coord.AwayGone, clockHere().DeadlineIn(returnWithin)
+		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone}}); err != nil || !landed {
+			t.Fatal(landed, err)
+		}
+		for _, node := range []string{"node-a", "node-z"} {
+			if _, err := b.FleetNodes().Order(t.Context(), node, restart); !errors.Is(err, ErrNodeNotRunning) {
+				t.Errorf("%s: %v, want it said not to run", node, err)
+			}
+		}
+	})
+}
+
+// EVERY REFUSAL REACHES THE ONE WHO ASKED AS IT WAS MADE, whichever node made it: a
+// surface tells a node to wait for from one to force by what the error is.
+//
+// Mutation: drop a code from the table, or a refusal's facts from the reply.
+func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
+	t.Parallel()
+	crossed := func(err error) error {
+		reply := nodeReplyFor(err)
+		reply.Node = "node-a"
+		raw, encErr := json.Marshal(reply)
+		if encErr != nil {
+			t.Fatal(encErr)
+		}
+		var read nodeReply
+		if decErr := json.Unmarshal(raw, &read); decErr != nil {
+			t.Fatal(decErr)
+		}
+		_, out := read.result()
+		return out
+	}
+	for _, refusal := range []error{ErrInvalidNodeOrder, ErrNodeStarting, ErrNodeRestarting, ErrNodeStopping,
+		ErrNodeUndecided, ErrNodeRestarted, ErrNodeNotAsked} {
+		if got := crossed(fmt.Errorf("%w: and why", refusal)); !errors.Is(got, refusal) {
+			t.Errorf("%v crossed as %v", refusal, got)
+		}
+	}
+	away := ordered("node-b", "1", coord.AwayRestart)
+	if got, is := errors.AsType[*OthersAway](crossed(&OthersAway{Nodes: []coord.NodeAway{away}})); !is ||
+		got.Nodes[0].Node != "node-b" || got.Why() != "node-b is restarting" {
+		t.Errorf("the nodes away crossed as %v", got)
+	}
+	needs := &BrokerNeedsNode{Node: "node-a", Down: []string{"node-c"}, Behind: []string{"node-b"}, Streams: 2, Unanswered: 1}
+	if got, is := errors.AsType[*BrokerNeedsNode](crossed(needs)); !is || got.Error() != needs.Error() {
+		t.Errorf("what the broker needs crossed as %v, want %v", got, needs)
+	}
+	if got := crossed(errStoreDown); got == nil || errors.Is(got, ErrNodeNotAsked) {
+		t.Errorf("a failure with no code of its own crossed as %v", got)
+	}
+}
+
+// AN ORDER HEARD AGAIN AFTER THE RESTART IT ASKED FOR DOES NOTHING: it names the process
+// that took it, or a replay would restart the node once more.
+//
+// Mutation: address the node rather than its process.
+func TestAnOrderReplayedAfterTheNodeRestartedDoesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
+		sent := &capturingQueue{EventQueue: b.backends.Queue}
+		b.backends.Queue = sent
+		if _, err := b.FleetNodes().Order(t.Context(), "node-a", restart); err != nil {
+			t.Fatal(err)
+		}
+		a.Drain(t.Context())
+		a.stopServingNodeOrders(t.Context())
+		a.node.Stop(t.Context())
+		a.leaveAway(t.Context())
+
+		again := f.node(t, "node-a", "2", nil)
+		again.takeOrders(t.Context())
+		reply := rawNodeReply(t, b.backends.Queue, "node-a", sent.payloads()[0])
+		if reply.Code != nodeCodeAnotherProcess || again.orders.restart.is() || again.ShuttingDown() {
+			t.Errorf("the replay was answered %+v and the node goes: %v", reply, again.orders.restart.is())
+		}
+	})
+}
+
+// rawNodeReply sends sent to node's subject as it stands and reads the reply the node
+// signed, bound to nothing, as no asker reads one ([rawBrokerReply]).
+func rawNodeReply(t *testing.T, q queue.EventQueue, node string, sent []byte) nodeReply {
+	t.Helper()
+	replies, err := q.Ask(t.Context(), nodeOrderSubject(node), sent, 1)
+	if err != nil || len(replies) != 1 {
+		t.Fatalf("ask %s = (%d replies, %v), want the node to answer", node, len(replies), err)
+	}
+	wire, err := newNodeOrderWire(orderRing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, domain := wire.Domains()
+	verifier, err := recordseal.NewVerifier(domain, orderRing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, verdict := verifier.Open(replies[0])
+	if verdict != recordseal.Verified {
+		t.Fatalf("the node's reply did not verify: %s", verdict)
+	}
+	var reply nodeReply
+	if err := json.Unmarshal(body, &reply); err != nil {
+		t.Fatal(err)
+	}
+	return reply
+}
+
+// NOBODY BUT THE FLEET TELLS A NODE ANYTHING: whoever reaches the broker can put a
+// message on the subject, and only the fleet's key signs an order.
+//
+// Mutation: open the order before its seal is checked.
+func TestAnOrderTheFleetDidNotSignDoesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
+		wire, err := newNodeOrderWire(recordseal.OneKey("k1", "somebody else's key material, as long as ours"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.nodeWire = wire
+		if _, err := b.FleetNodes().Order(t.Context(), "node-a", restart); err == nil {
+			t.Error("an order under another key was taken")
+		}
+		if a.orders.restart.is() || a.ShuttingDown() {
+			t.Error("the node goes")
+		}
+	})
+}
+
+// AN ORDER NOBODY ANSWERS IS NOT ONE THAT WASN'T TAKEN: the node may have, and whoever
+// asked is told to look rather than that nothing happened.
+//
+// Mutation: read silence as a refusal.
+func TestAnUnansweredOrderIsNotSaidToBeRefused(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
+		a.stopServingNodeOrders(t.Context())
+		stop, err := a.backends.Queue.Serve(t.Context(), nodeOrderSubject("node-a"), queue.ConcurrentAnswers,
+			func(ctx context.Context, _ []byte) ([]byte, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+		before := time.Now()
+		if _, err := b.FleetNodes().Order(t.Context(), "node-a", restart); !errors.Is(err, ErrNodeUnanswered) {
+			t.Errorf("answered %v, want an outcome nobody knows", err)
+		}
+		if waited := time.Since(before); waited > NodeOrderWait() {
+			t.Errorf("the order was waited on for %v, want at most %v", waited, NodeOrderWait())
+		}
+	})
+}

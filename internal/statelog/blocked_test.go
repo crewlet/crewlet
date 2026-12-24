@@ -97,7 +97,7 @@ func TestAnAbandonedWindowSaysWhatClosesItBySeal(t *testing.T) {
 		"before any node restarted for the seal": {coord.PhaseSealing, nil, nil,
 			[]string{"no longer trying to reach 8.0 GiB",
 				`once "node-1" and "node-2" have restarted with ` +
-					"`crewlet run -mode seal` and " + setCapacity + " runs again."},
+					"`-mode seal` and " + setCapacity + " runs again."},
 			nil},
 		// Abandoned from `sealed` (out of attempts), back at `sealing`, with the
 		// seal acknowledgements the fleet already wrote.
@@ -148,7 +148,7 @@ func TestAWindowOutOfAttemptsNamesTheWaysOutThatWork(t *testing.T) {
 		"To close the window at 4.0 GiB, abandon it with `crewlet retention " +
 			"maintenance abandon -stream CREWLET_TRACKER_LOG -confirm op-1`, then run " +
 			"`crewlet retention set-capacity CREWLET_TRACKER_LOG 8589934592 -confirm " +
-			"8589934592` from a node started with `crewlet run -mode seal`.",
+			"8589934592` from a node running with `-mode seal`.",
 		"open a new window for it"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("a window out of attempts says %q, want it to say %q", said, want)

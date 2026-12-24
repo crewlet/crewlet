@@ -83,7 +83,7 @@ func TestAnInvalidSubmissionGoesBackToTheModel(t *testing.T) {
 	if !res.Failed {
 		t.Fatal("an invalid outcome was accepted")
 	}
-	if !strings.Contains(res.Output, "delivered, no_action or blocked") {
+	if !strings.Contains(res.Output, "delivered, no_action, blocked or handed_over") {
 		t.Errorf("the failure does not say what is allowed: %s", res.Output)
 	}
 	if _, called := tool.Value(); called {

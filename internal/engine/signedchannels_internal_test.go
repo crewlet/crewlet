@@ -37,14 +37,14 @@ import (
 // repository copies, an MCP server's test, a parked run's answer, a run's kept
 // leads, a note on a run record, its seat anchor, a wake on it, a dropped
 // delivery's copy beside it, a watch of a seat's browser, a person's hand-back of
-// it and a meet's call to a seat's holder) and the sealed ones that are no
-// instruction (presence, who is using the dashboard, the live relay, the
-// assistant's frames, a seat's screen). The domain is in the derived key and the
-// MAC, so two channels sharing one verify each other's frames, and nothing else
+// it, a meet's call to a seat's holder and an order to a node) and the sealed ones
+// that are no instruction (presence, who is using the dashboard, the live relay,
+// the assistant's frames, a seat's screen). The domain is in the derived key and
+// the MAC, so two channels sharing one verify each other's frames, and nothing else
 // compares the names: TestEverySignedChannelTheTreeBuildsIsClaimed holds the list.
 func TestEveryInstructionChannelSignsInDomainsOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+42 {
+	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+44 {
 		t.Fatalf("%d domains claimed: %v", len(owner), owner)
 	}
 }
@@ -106,6 +106,10 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	nodeOrders, err := newNodeOrderWire(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
 	presenceWire, err := newPresenceWire(ring)
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +165,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		"a repair of the damaged copies":       pair(repairWire.Domains()),
 		"an MCP server's test":                 pair(checks.wire.Domains()),
 		"a meet's call to a seat's holder":     pair(meetCalls.wire.Domains()),
+		"an order to a node":                   pair(nodeOrders.Domains()),
 		"a watch of a seat's browser":          pair(screens.ViewDomains()),
 		"a person's input to a seat's browser": pair(inputs.InputDomains()),
 	} {

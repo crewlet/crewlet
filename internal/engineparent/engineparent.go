@@ -31,9 +31,9 @@
 //     ([Parent.Stopped]). A parent that dies closes it as well, so no engine is left
 //     running with nobody beside it.
 //   - THE REPORTS run back, one JSON object a line. Today an engine says one thing:
-//     start me again once I have ended ([Parent.Again]). What a parent doesn't know it
-//     passes over, because the two can be of different releases: a restart runs the
-//     program installed by then.
+//     start me again once I have ended, with this command line ([Parent.Again]). What a
+//     parent doesn't know it passes over, because the two can be of different releases:
+//     a restart runs the program installed by then.
 //
 // A STOP IS THE PIPE'S STATE, NOT A MESSAGE, because the engine often hears of one
 // twice. systemd signals every process of a unit, and a terminal every process in
@@ -84,6 +84,9 @@ const pipesVar = "CREWLET_ENGINE_PARENT"
 type report struct {
 	// Again asks for the engine to be started again once this one has ended.
 	Again bool `json:"again,omitempty"`
+	// Args are what the next engine is started with, and every one after it. None:
+	// what this one was.
+	Args []string `json:"args,omitempty"`
 }
 
 // Parent is the engine's side of what ties it to its parent. The zero value is an
@@ -125,13 +128,15 @@ func (p Parent) Beside() bool { return p.reports != nil }
 func (p Parent) Stopped() <-chan struct{} { return p.stopped }
 
 // Again asks for the engine to be started again once this process has ended,
-// however it ends. An engine on its own has nobody to ask: what it runs under starts
-// it again whenever it ends (`crewlet engine`).
-func (p Parent) Again() error {
+// however it ends, with args, or as this one was with none. THE ENGINE NAMES THEM: it
+// alone knows which of its flags were meant for one start, and what a person asked for
+// once would be done again at every restart. An engine on its own has nobody to ask:
+// what it runs under starts it again whenever it ends (`crewlet engine`).
+func (p Parent) Again(args ...string) error {
 	if !p.Beside() {
 		return nil
 	}
-	line, err := json.Marshal(report{Again: true})
+	line, err := json.Marshal(report{Again: true, Args: args})
 	if err != nil {
 		return err
 	}

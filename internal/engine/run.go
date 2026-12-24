@@ -84,6 +84,7 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
+	"github.com/crewlet/crewlet/internal/startmode"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -846,6 +847,20 @@ type Engine struct {
 	// reply it answers, and verifies both; built in [New] on EVERY node, since
 	// any node asks ([newBrokerWire]).
 	brokerWire *brokerWire
+
+	// orders is what this node was told to do with itself (nodeorder.go), nodeWire the
+	// envelopes such orders cross the fleet in, and stopNodeOrders withdraws the
+	// subject it takes them on.
+	orders         *nodeOrders
+	nodeWire       *nodeOrderWire
+	stopNodeOrders queue.Unsubscribe
+
+	// away keeps this node's entry among the nodes away (away.go), nil on a boot that
+	// failed before New reached it.
+	away *awayKept
+
+	// startMode is where the mode of this node's next start is kept.
+	startMode startmode.File
 
 	// brokerTwins is the last pair of boots logged answering as each member
 	// at once ([FleetBroker.twinBoots]).
@@ -1634,6 +1649,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
+	nodeWire, err := newNodeOrderWire(records)
+	if err != nil {
+		return nil, err
+	}
 	// A note waiting on an executor's record, which any node files and reads:
 	// sealed in domains of its own, like the scatter's (runsteer.go).
 	steerSeals, err := newSteerSeals(records)
@@ -1924,6 +1943,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		mode:                mode,
 		incarnation:         process,
 		id:                  nodeID,
+		orders:              newNodeOrders(),
+		nodeWire:            nodeWire,
+		startMode:           startmode.Beside(opts.Bootstrap.Store.Path),
 		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
@@ -1953,6 +1975,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	steers.runs = e.runSteers
 	// A wake a run reads takes its message's queued line down (queued.go).
 	e.runSteers.telling(e.tookOver)
+	e.runSteers.giving(e.gaveOver)
 	e.runSteers.weighedIn(&e.intakes)
 	// The settles those records take off the path that took end with the node:
 	// each asks its store until it answers, no longer than this node's
@@ -2204,6 +2227,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The lease TTL in force, before anything claims a lease on the seat
 	// heartbeat (presence, seats, the mailbox retirement).
 	e.leaseTTL = effectiveLeaseTTL(opts.Bootstrap, backends.Coord)
+	// And this node's entry among the nodes away, before anything of the boot that
+	// takes long: from here this process answers for the return the one before it owed,
+	// and takes orders of its own, in every mode.
+	//nolint:govet // shadow: scoped to this block; see .golangci.yml
+	if err := e.answerForNode(ctx); err != nil {
+		return nil, err
+	}
 	// And the object store, over the opened backend: every node reads and
 	// writes files through it from boot, in any mode.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
@@ -2916,6 +2946,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	// And what of this node is not what its last start found, for whoever reads why
 	// something broke (nodechanges.go).
 	e.sayWhatChanged(ctx)
+	e.takeOrders(ctx)
 	return nil
 }
 
@@ -2975,20 +3006,25 @@ func lifecycleContext(ctx context.Context) (context.Context, context.CancelFunc)
 // Split from Stop for the HTTP surface, which comes down between the halves:
 // /health and /ready are what an orchestrator reads while turns finish, and
 // both read the broker and coordination store the teardown closes. Once: later
-// calls wait for the first. Bounded by ctx ([node.Node.Drain]) and past it by
+// calls wait for the first. Bounded by ctx ([node.Node.Drain]), whichever call's
+// ends first, and by a word not to wait ([NodeOrder.Now]), and past them by
 // [lifecyclePublishBudget] for the stop's announcement ([lifecycleContext]).
-// After its seats are given back it waits for the tool calls their executor
-// runs still had running ([mcpbridge.Bridge.AwaitCalls]), which release does
-// not wait for and which write through what the teardown closes.
+// Its seats given back, it waits for the tool calls their executor runs still had
+// running ([mcpbridge.Bridge.AwaitCalls]), which write through what the teardown closes.
 func (e *Engine) Drain(ctx context.Context) {
 	// One allowance for every lease the stop gives back, from its first
 	// ([Engine.stopping]).
 	ctx = seat.WithStopBudget(ctx, e.stopping())
+	// A DRAIN THAT WAS ORDERED has no bound of its own: whoever stops the node while
+	// it runs waits for it here, for as long as they let it.
+	defer context.AfterFunc(ctx, e.orders.hurry.say)()
 	e.drainOnce.Do(func() {
 		// Before anything that can block, so every surface refuses new work from
 		// the moment the drain was decided, not whenever the seat host reaches it
 		// (the announcement below is a broker round trip).
 		e.shuttingDown.Store(true)
+		// On the fleet's record for as long as it takes no work, beside the drain.
+		e.away.drains(e.now().UTC())
 		// First of what does block. The drain and teardown reap MCP trees, join
 		// goroutines and wait on turns indefinitely, which an armed watchdog
 		// would take for the wedge it exists to end; exiting mid-drain abandons
@@ -3032,7 +3068,8 @@ func (e *Engine) Drain(ctx context.Context) {
 		// container, unit or host, its relaunch continues its newest save, and the
 		// wait for turns is time already spent. Joined before the drain returns,
 		// so the teardown closes nothing a save writes through; bounded by its own
-		// wait (the sandbox package doc's "A save as its node drains").
+		// wait (the sandbox package doc's "A save as its node drains"), which a word
+		// not to wait leaves it: a turn cut short goes on from what is saved here.
 		saved := make(chan struct{})
 		go func() {
 			defer close(saved)
@@ -3040,13 +3077,16 @@ func (e *Engine) Drain(ctx context.Context) {
 				rt.coordinator.SaveHosted(ctx)
 			}
 		}()
-		e.node.Drain(ctx)
+		wait, waited := e.UntilHurried(ctx)
+		defer waited()
+		e.node.Drain(wait)
 		// The calls its seats' runs still had running, once every seat is given
 		// back: each to its record before the teardown closes what it records
 		// through.
-		e.bridge.AwaitCalls(ctx)
+		e.bridge.AwaitCalls(wait)
 		announced.Wait()
 		awaitDrainSaves(ctx, saved)
+		e.away.at(coord.AwayDrained, "")
 	})
 }
 
@@ -3444,6 +3484,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// backends.Close, which closes the broker its nudge listens on.
 	e.stopSkillSync(ctx)
 	e.stopServingFleetBroker(ctx)
+	e.stopServingNodeOrders(ctx)
 	// Before backends.Close, with more at stake: the apply loops and the indexer
 	// write, and an apply landing after the close would fail its transaction
 	// mid-batch and leave the cursor ahead of the rows it describes. The native
@@ -3516,10 +3557,11 @@ func (e *Engine) teardown(ctx context.Context) {
 	// counts either since the presence went, and a removal running out of it
 	// leaves them to the sweep and the bucket's age ([Engine.removeMCPListings],
 	// [Engine.removeStatusRecord]). Together, so the time they overlap is charged
-	// once.
+	// once, and with them its last word among the nodes away, now it runs nothing.
 	var removals sync.WaitGroup
 	removals.Go(func() { e.removeMCPListings(ctx) })
 	removals.Go(func() { e.removeStatusRecord(ctx) })
+	removals.Go(func() { e.leaveAway(ctx) })
 	removals.Wait()
 	// After the seats are released, so a per-role child is normally already gone.
 	// The backstop for the rest: a stdio server is a process TREE holding a seat's
@@ -3895,6 +3937,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Reply:   reply,
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
+		HandOver:     e.takeOverCheck(req.Handle, req.RunID),
 		TaskLeft: e.taskLeftFor(req.Handle, req.RunID, tel.workItem,
 			cmp.Or(tel.workSince, tel.startedAt), tel.wakeIDs),
 		// Bounded at render: newest endings whole while they fit, the rest
@@ -3992,6 +4035,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 			res.Suspended, err, stoppedAtPark = false, parkErr, true
 		} else {
 			working = stillWorking(parked, parkErr)
+			if working {
+				e.keepRunStart(ctx, req)
+			}
 		}
 	}
 	// The turn's end, where it ended here (a parked turn's is the frame that ends

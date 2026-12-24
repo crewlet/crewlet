@@ -147,7 +147,8 @@ func worstEnding() executorkeep.Ending {
 		Outcome: slices.MaxFunc(executorkeep.Outcomes, func(a, b executorkeep.Outcome) int {
 			return len(a) - len(b)
 		}),
-		Decision: word, DeliveryUnknown: true, Delivered: true, DeliveredTo: word,
+		Decision: word, HandedTo: worst(executorkeep.TurnIDMaxBytes),
+		DeliveryUnknown: true, Delivered: true, DeliveredTo: word,
 		DeliveredAlso: slices.Repeat([]string{word}, executorkeep.DeliveredMaxSurfaces-1),
 		CompletedWork: worst(executorkeep.CompletedWorkMaxBytes), BlockedOn: worst(executorkeep.BlockedOnMaxBytes),
 		StoppedBy: worst(executorkeep.ActorMaxBytes), StopReason: worst(executorkeep.StopReasonMaxBytes),

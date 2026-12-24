@@ -11,9 +11,8 @@ import (
 // opens a turn of its own after the result of the tool that was running, and a
 // request it arrives during is cut short and asked again with it.
 const KimiSteerInstruction = steerInstructionHead +
-	"Kimi Code adds it to the conversation as a message from the user: after the " +
-	"result of the tool that was running when it came, or, when it came as you " +
-	"finished, as a new message you answer before the run ends. " + steerInstructionTail
+	"Kimi Code adds each as a message from the user, after a tool's result or once you finish. " +
+	steerInstructionTail
 
 // kimiDriverSource is the run's driver (kimi_driver.js), embedded so it matches
 // this build's bridge, decoder and confirm reader.

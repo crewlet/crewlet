@@ -101,7 +101,8 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	registry := queries.NewRegistry()
 	queries.Register(registry, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: plane, NodeStatuses: plane, SeatUses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
-		Now: func() time.Time { return at },
+		FleetNodes: &fakeFleetNodes{away: []engine.AwayNode{wholeAwayNode(at)}},
+		Now:        func() time.Time { return at },
 	})
 	// ASKED AS A CREDENTIAL HOLDING ADMIN, which the fleet view takes: this
 	// case is about the answer's shape rather than about who may read it.
@@ -152,6 +153,15 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	holdEveryField(t, "a seat's last runs", firstEntry(t, documented, "seats")["last_runs"],
 		firstEntry(t, rendered, "seats")["last_runs"])
 	holdEveryField(t, "the boxes on Kubernetes", documented["box_pods"], rendered["box_pods"])
+	holdEveryField(t, "a node away", documented["away"], rendered["away"])
+}
+
+// wholeAwayNode is a node away with everything there is to say of one, none of it zero,
+// as [wholeReading] is of a machine.
+func wholeAwayNode(at time.Time) engine.AwayNode {
+	return engine.AwayNode{Node: "core-2", Peer: "k1Xq0RD8", Reason: coord.AwayRestart, State: coord.AwayWaiting,
+		Mode: "maintenance", By: "jane-founder", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: at,
+		InFlight: 1, Waits: "core-3 is still catching up on 2 streams", Overdue: true}
 }
 
 // wholeBoxPods is a reading of the boxes on Kubernetes with every figure there is, none
@@ -184,13 +194,14 @@ func wholeReading(at time.Time) *machine.Reading {
 		System: machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at}}
 }
 
-// EVERY FIGURE THERE IS TO GIVE IS IN [wholeReading] AND [wholeBoxPods], so the
-// reference is held to all of them: a field added to [machine.Reading] or
-// [coord.BoxPods] is one the example has to name too.
+// EVERYTHING THERE IS TO GIVE IS IN [wholeReading], [wholeBoxPods] AND [wholeAwayNode],
+// so the reference is held to all of it: a field added to [machine.Reading],
+// [coord.BoxPods] or [engine.AwayNode] is one the example has to name too.
 func TestTheReferencesReadingsHaveEveryFigure(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
-	for name, whole := range map[string]any{"wholeReading": *wholeReading(now), "wholeBoxPods": *wholeBoxPods(now)} {
+	for name, whole := range map[string]any{"wholeReading": *wholeReading(now), "wholeBoxPods": *wholeBoxPods(now),
+		"wholeAwayNode": wholeAwayNode(now)} {
 		for path, v := range leaves(reflect.ValueOf(whole)) {
 			if v.IsZero() {
 				t.Errorf("%s leaves %s out, so the reference's example is never held to it", name, path)

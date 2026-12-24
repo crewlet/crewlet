@@ -500,7 +500,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 			withRefusalDetail(payload.Error, payload.refusalWords)
 	case status == http.StatusServiceUnavailable:
 		// TWO DIFFERENT FACTS on this surface: a node built without the
-		// backend a route needs, and a node DRAINING for a shutdown. The
+		// backend a route needs, and one that is DRAINING. The
 		// code says which, and the detail and hint beside it are what say
 		// where to go instead — "draining" on its own names what happened
 		// and not what to do about it. (A gate's 503 is neither, and its

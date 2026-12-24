@@ -526,14 +526,18 @@ type TurnCompleted struct {
 	// the turn's final answer.
 	PlanSummary string `json:"plan_summary"`
 	// ReviewOutcome is the turn's decision: `done`, `failed`,
-	// `self_iterate`, or `skipped` for a turn that decided nobody was
-	// asking this seat to do anything.
+	// `self_iterate`, `skipped` for a turn that decided nobody was asking
+	// this seat to do anything, or `handed_over` for one that gave what it
+	// was asked to another run of its seat (HandedTo).
 	ReviewOutcome string `json:"review_outcome"`
 	Iterations    int    `json:"iterations"`
 	// Outcome is the executor's own last word on the turn — `delivered`,
-	// `no_action`, `blocked`, or the engine-written `incomplete`. Empty on
-	// a turn that never reached an executor at all.
+	// `no_action`, `blocked`, `handed_over`, or the engine-written
+	// `incomplete`. Empty on a turn that never reached an executor at all.
 	Outcome string `json:"outcome,omitempty"`
+	// HandedTo is the turn id of the seat's run that took over what the turn
+	// was asked, and owes the answer; empty on any other turn.
+	HandedTo string `json:"handed_to,omitempty"`
 	// PickupAnswer is how a work pickup's turn left the item it was handed,
 	// as the delivery checks last read it (ADR-0122); empty on any other turn.
 	PickupAnswer PickupAnswer `json:"pickup_answer,omitempty"`
@@ -713,6 +717,8 @@ func (e TurnCompleted) SummaryFor(actor string) string {
 		return lead(actor, "finished a turn and goes again")
 	case "skipped":
 		return lead(actor, "skipped a turn that asked nothing of it")
+	case "handed_over":
+		return lead(actor, "gave a turn's work to another of its runs")
 	default:
 		return lead(actor, "finished a turn")
 	}
