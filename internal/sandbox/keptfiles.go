@@ -139,7 +139,8 @@ func (k *KeptFiles) Keep(ctx context.Context, box KeptBox) error {
 // lock, so of any number of takers one wins. Where it takes nothing the record
 // says why: its own reason, else another turn's take, or not kept where a
 // release removed it. A take by's own earlier launch made is taken back.
-func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+func (k *KeptFiles) Take(ctx context.Context, kept KeptBox, by, handed string) (executorkeep.BoxLoss, error) {
+	box := kept.Box
 	if err := checkBoxID(box); err != nil {
 		return "", err
 	}
@@ -152,11 +153,11 @@ func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkee
 			return nil
 		case err != nil:
 			return err
-		case r.Turn != turn || !r.WaitsFor(by):
+		case r.Turn != kept.Turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed:
 			lost = cmp.Or(r.Gone, executorkeep.BoxTaken)
 			return nil
 		}
-		r.TakenBy = by
+		r.TakenBy, r.Handed = by, handed
 		return k.write(ctx, dir, r)
 	})
 	switch {
@@ -166,6 +167,27 @@ func (k *KeptFiles) Take(ctx context.Context, box, turn, by string) (executorkee
 		return "", fmt.Errorf("sandbox: taking kept box %s under %s: %w", box, k.dir, err)
 	}
 	return lost, nil
+}
+
+// Hand implements [KeptBoxes].
+func (k *KeptFiles) Hand(ctx context.Context, box, by, handed string) error {
+	if err := checkBoxID(box); err != nil {
+		return err
+	}
+	return k.locked(ctx, func(dir *os.Root) error {
+		r, err := readKept(dir, box)
+		if err != nil {
+			return err
+		}
+		if r.TakenBy != by || r.Gone != "" {
+			return fmt.Errorf("%w: box %s", errNotTaken, box)
+		}
+		if r.newer() {
+			return fmt.Errorf("%w: box %s", errLaterBuild, box)
+		}
+		r.Handed = handed
+		return k.write(ctx, dir, r)
+	})
 }
 
 // List implements [KeptBoxes]. A record that cannot be read fails it, since its
@@ -376,6 +398,7 @@ func readKept(dir *os.Root, id string) (KeptBox, error) {
 // write writes r's record whole, over any of the same box, and makes it durable
 // ([KeptFiles.settle]).
 func (k *KeptFiles) write(ctx context.Context, dir *os.Root, r KeptBox) error {
+	r.Version = keptRecordVersion
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err

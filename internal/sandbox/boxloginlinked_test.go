@@ -158,7 +158,7 @@ func newLinkedLaunch(t *testing.T, cell Placement, link linkedLogin) *linkedLaun
 		req.Model, req.Spec.Placement, req.Spec.CredentialFiles = "stub/model", cell, files
 		req.Spec.CredentialRules, req.Spec.LoginPaths = testRules(files), wholeFiles(loginRel)
 		req.Given = gives(Given{SignInID: linkedSignIn, Setup: []SetupStep{{Name: "step", EveryBox: true,
-			Commands: []string{seen + " OUT=" + shellword.Quote(l.outside) + `; cd "$HOME" && ` + link.step}}}})
+			Commands: []string{seen + " OUT=" + shellword.Quote(l.outside) + `; cd "$HOME" && ` + l.link.step}}}})
 		return req
 	}
 	return l
@@ -256,14 +256,7 @@ func (l *linkedLaunch) relaunch(t *testing.T, rig *coordRig, change func(*Launch
 func (l *linkedLaunch) relaunched(t *testing.T, rig *coordRig, change func(*LaunchRequest)) (before, now string) {
 	t.Helper()
 	ran := rig.get("t1")
-	rig.suspend("t1")
-	if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(ran.LaunchID), rigLease); err != nil || !won {
-		t.Fatalf("ClaimForResume = %v, %v", won, err)
-	}
-	req := l.spec(launchReq("t1"))
-	req.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox, Told: toldBySavePoint,
-		Summarized: summarizedSameBox, SummarizedTold: toldAsSummary,
-		Count: &ResumedCount{Tokens: 100000}, CountAnchor: "stub"}
+	req := l.again(t, ranIn{rig: rig, turn: "t1"})
 	if change != nil {
 		change(&req)
 	}
