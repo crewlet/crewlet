@@ -129,7 +129,9 @@
 //     every leader read, stream info and consumer create that a member
 //     answers 503, err_code 10008 (its group, or the metadata group, knows it
 //     has no leader) is asked again until an election ends it
-//     ([jsprovision.ThroughElection]). A read whose deadline ends first fails
+//     ([jsprovision.ThroughElection]), and so is a stream info, a listing's
+//     page among them, it answers from its own copy then
+//     ([jsapi.LeaderlessInfo]). A read whose deadline ends first fails
 //     saying the stream had no leader. A read's consumer create a member
 //     drops without a word is asked again, as every create is
 //     ([jsprovision.Timing.Ask]).
@@ -888,10 +890,11 @@ func (b *Backend) Seal(ctx context.Context) error {
 // THROUGH A HANDLE OF EACH REQUEST'S OWN, never [Backend]'s stream: the
 // client caches an info reply on the handle with no lock, the hedge can have
 // two requests out, and the bucket's handle serves every get and listing. A
-// leaderless answer is waited out ([leaderReads]).
+// leaderless answer is waited out ([leaderReads]), a member's own copy among
+// them ([jsapi.LeaderlessInfo]): its bytes and its clock are not the leader's.
 func (b *Backend) info(ctx context.Context) (*jetstream.StreamInfo, error) {
 	return jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		return jsprovision.ReadBounded(ctx, b.js.Options().DefaultTimeout,
+		info, err := jsprovision.ReadBounded(ctx, b.js.Options().DefaultTimeout,
 			func(ctx context.Context) (*jetstream.StreamInfo, error) {
 				stream, err := b.js.Stream(ctx, Stream)
 				if err != nil {
@@ -899,6 +902,10 @@ func (b *Backend) info(ctx context.Context) (*jetstream.StreamInfo, error) {
 				}
 				return stream.CachedInfo(), nil
 			}, nil)
+		if err == nil && info != nil && info.Cluster != nil && info.Cluster.Leader == "" {
+			return nil, fmt.Errorf("natsobj: read the %s stream's info: %w", Stream, jsapi.LeaderlessInfo())
+		}
+		return info, err
 	})
 }
 
@@ -2092,7 +2099,7 @@ func (b *Backend) sameLead(ctx context.Context, from *jetstream.StreamInfo) erro
 // that moved and came back is another.
 func leadOf(info *jetstream.StreamInfo) string {
 	switch c := info.Cluster; {
-	case c == nil || c.Leader == "":
+	case c == nil:
 		return "nobody"
 	case c.LeaderSince == nil:
 		return c.Leader
