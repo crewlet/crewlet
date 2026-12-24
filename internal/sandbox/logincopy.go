@@ -184,7 +184,7 @@ func (l boxLayout) copiesToDrop(ctx context.Context, home *os.Root, places map[s
 		case c.moved:
 			left[rel] = c.at
 		case b == nil:
-		case l.known(ctx, *b, rec, c):
+		case l.known(ctx, home, *b, rec, c):
 			left[rel] = b.at
 		case !stepped:
 			return nil, nil, l.keeps(rel, *b)
@@ -196,9 +196,11 @@ func (l boxLayout) copiesToDrop(ctx context.Context, home *os.Root, places map[s
 
 // known reports whether f, where a login lay before by its record rec, is a copy whose
 // going loses nothing: of what the box was given, of c, the box's copy at the path, or of
-// the shared login as it is now, for which one that cannot be read counts as none.
-func (l boxLayout) known(ctx context.Context, f loginFile, rec seededCredential, c boxCopy) bool {
-	if f.err != nil {
+// the shared login as it is now, for which one that cannot be read counts as none. THE
+// PATH'S OWN FILE BY ANOTHER NAME IS NO COPY: a hard link, or another spelling where the
+// file system ignores case, by which the login in use would go.
+func (l boxLayout) known(ctx context.Context, home *os.Root, f loginFile, rec seededCredential, c boxCopy) bool {
+	if f.err != nil || oneFile(home, f.at, c.at) {
 		return false
 	}
 	digest := seedDigest(rec.Rule, f.content)
@@ -219,13 +221,20 @@ func (l boxLayout) known(ctx context.Context, f loginFile, rec seededCredential,
 	return err == nil && present && digest == seedDigest(rec.Rule, content)
 }
 
+// oneFile reports whether a and b, places in a box's home, are names of one file.
+func oneFile(home *os.Root, a, b string) bool {
+	one, err := home.Lstat(a)
+	other, otherErr := home.Lstat(b)
+	return err == nil && otherErr == nil && os.SameFile(one, other)
+}
+
 // keeps is the error of a box that would be kept, or continued in, with f, where its
 // login rel lay before.
 func (l boxLayout) keeps(rel string, f loginFile) error {
 	if f.err != nil {
 		return fmt.Errorf("sandbox: box %s keeps a file where its login lay before: %w", l.id, f.unread(rel))
 	}
-	return fmt.Errorf("sandbox: box %s keeps a login at %s, where its %s lay before, that is not the one it was given", l.id, f.at, rel)
+	return fmt.Errorf("sandbox: box %s keeps a login at %s, where its %s lay before, that is no copy it can take out", l.id, f.at, rel)
 }
 
 // leave settles was, where rel's login lay by its entry rec, before the box's record names

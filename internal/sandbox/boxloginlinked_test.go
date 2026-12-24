@@ -1078,6 +1078,40 @@ func TestABoxMarkedForAFileItsStepsLeftIsNotKept(t *testing.T) {
 	}
 }
 
+// THE LOGIN IN USE IS NEVER TAKEN FOR A COPY OF ITSELF: where the last place is another name
+// of the path's own file, a hard link or, on a file system that ignores case, another
+// spelling, it stays, and the box is refused, or marked after setup steps.
+//
+// Mutation: take the path's own file by another name for a known copy.
+func TestALoginByAnotherNameIsNoCopyOfItself(t *testing.T) {
+	const respelled = `[ -e DOT.json ] || ln dot.json DOT.json; ln -sf ../DOT.json ` + loginRel
+	for way, launch := range map[string]func(loginBox) error{
+		"kept":           func(b loginBox) error { _, err := b.local.KeepBox(t.Context(), b.ID(), nil); return err },
+		"launched again": func(b loginBox) error { _, err := b.hold(t, b.files, false); return err },
+		"after setup steps": func(b loginBox) error {
+			held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), b.files, testRules(b.files), wholeFiles(loginRel))
+			if err == nil && (held.keptOut != "" || held.changed()) {
+				t.Errorf("the launch goes on with %+v, want its login as it was", held)
+			}
+			return err
+		},
+	} {
+		t.Run(way, func(t *testing.T) {
+			b := movedBox(t, `mv `+loginRel+` dot.json && ln -s ../dot.json `+loginRel)
+			b.inHomeOf(t, "", respelled)
+			if err, steps := launch(b), way == "after setup steps"; (err == nil) != steps {
+				t.Fatalf("the box is refused: %v, want %v", err, !steps)
+			}
+			if got := readOr(t, filepath.Join(b.Home(), loginRel)); got != firstLogin {
+				t.Errorf("the box's login = %q, want the one in use left in", got)
+			}
+			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+				t.Error("the box is kept with its login under another name")
+			}
+		})
+	}
+}
+
 // A LOGIN NOBODY HAD SIGNED IN TO COUNTS AS SOON AS ONE LIES WHERE IT GOES: the harness
 // signs in there itself, and once its path leads elsewhere that file is judged as any.
 //

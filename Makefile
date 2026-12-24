@@ -614,8 +614,9 @@ CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeaves
 # WHAT A DIRECT JOB DETACHED, on macOS, where it rests on a call Apple does not
 # document (internal/procgroup's tree_darwin.go): these are what says a later
 # macOS still answers it. And what a command left holding its output, which its
-# timeout and its box's count do not wait for.
-SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|TestWhatASetupStepLeftEndsWithItsBox|TestPauseStopsWhatAJobDetached|TestAKillDoesNotRestOnTheSupervisorItAsked|TestARunCannotNameAnotherBoxsMark|TestADirectCellThat.*|TestAStartFromABinaryThatDispatchesNoSupervisorFails|TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox|TestADirectBoxEndsOnlyAProcessOfItsJob|TestACommandEndsAtItsTimeoutWhoeverHoldsItsOutput|TestAHeldOutputBlindsNoReading)$$
+# timeout and its box's count do not wait for. And a login's file in another
+# spelling, which only a file system that ignores case takes for the same.
+SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|TestWhatASetupStepLeftEndsWithItsBox|TestPauseStopsWhatAJobDetached|TestAKillDoesNotRestOnTheSupervisorItAsked|TestARunCannotNameAnotherBoxsMark|TestADirectCellThat.*|TestAStartFromABinaryThatDispatchesNoSupervisorFails|TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox|TestADirectBoxEndsOnlyAProcessOfItsJob|TestACommandEndsAtItsTimeoutWhoeverHoldsItsOutput|TestAHeldOutputBlindsNoReading|TestALoginByAnotherNameIsNoCopyOfItself)$$
 
 # A SESSION STORE'S REBUILD ON MACOS (internal/sandbox/executor's
 # storerebuildlimit_darwin.go), which holds no process to a data limit and

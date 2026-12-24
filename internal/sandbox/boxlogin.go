@@ -513,7 +513,7 @@ func (l boxLayout) stillAt(ctx context.Context, seeded map[string]seededCredenti
 			continue
 		}
 		c := l.copyOf(home, rel, places[rel], rec, taken)
-		if old := c.elsewhere(); old != nil && l.known(ctx, *old, rec, c) {
+		if old := c.elsewhere(); old != nil && l.known(ctx, home, *old, rec, c) {
 			values, lessened, takeErr := takeOutCopy(ctx, l, home, rel, old.at, seeded, stepped)
 			if takeErr != nil {
 				return gone, takeErr
