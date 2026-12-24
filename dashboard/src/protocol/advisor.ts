@@ -98,6 +98,8 @@ export interface AdvisorSubject {
     | "integration"
     | "repository"
     | "alarm"
+    | "model"
+    | "tool_server"
     | "atlas"
     | (string & {});
   seat?: string;

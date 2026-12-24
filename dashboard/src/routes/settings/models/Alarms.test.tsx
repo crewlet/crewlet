@@ -23,6 +23,7 @@ import {
   runs,
   signIn,
 } from "~/routes/settings/models/fixtures.ts";
+import { TestClient } from "~/test/client.tsx";
 import { Alarms } from "./Alarms.tsx";
 import type { ModelsData } from "./data.ts";
 import { NEW_CREDENTIAL, WIZARD_STEPS } from "./parts.tsx";
@@ -118,9 +119,15 @@ const ALARMS: ModelAlarm[] = [
   },
 ];
 
-function mount(data: ModelsData = company()) {
+function mount(data: ModelsData = company(), findings: unknown[] = []) {
   const onFlow = vi.fn();
-  render(<Alarms data={data} onFlow={onFlow} />, { wrapper: LayerHost });
+  render(
+    <TestClient answers={{ advisor_findings: { findings } }}>
+      <LayerHost>
+        <Alarms data={data} onFlow={onFlow} />
+      </LayerHost>
+    </TestClient>,
+  );
   return onFlow;
 }
 
@@ -157,6 +164,42 @@ test("models that read one secret are one alarm, titled by its cause, the vendor
   expect(refused?.lead).not.toContain("401");
   fireEvent.click(screen.getAllByRole("button", { name: "Details" })[0]!);
   expect(screen.getAllByText(new RegExp(VENDOR)).length).toBeGreaterThan(0);
+});
+
+// AN ALARM LINKS THE ADVISOR'S FINDING OF EACH OF ITS MODELS, and says whose where it is
+// about several: one credential is one alarm here, and one cause each there. One of another
+// alarm of the same model is not its.
+//
+// Mutations, each red: link the first finding of the kind for every model; link by the model
+// alone; promise a cause nobody found.
+test("an alarm links what the Advisor makes of each of its models", async () => {
+  const finding = (id: string, alarm: string, name: string, cause: string) => ({
+    id,
+    alarm,
+    subject: { kind: "model", id: name },
+    look: cause ? { outcome: "by_hand", cause } : null,
+  });
+  mount(company(), [
+    finding("f1", "llm_sign_in_refused", "sonnet", "The key was revoked."),
+    finding("f2", "llm_sign_in_refused", "sonnet-batch", ""),
+    finding("f3", "llm_limit_waiting", "codex-review", ""),
+    finding("f4", "llm_limit_waiting", "aux", ""),
+  ]);
+  await screen.findByRole("link", { name: "See what causes it for sonnet" });
+  const links = (title: string) =>
+    [
+      ...callouts()
+        .find((c) => c.title.includes(title))!
+        .el.querySelectorAll("a"),
+    ].map((a) => [a.textContent, a.getAttribute("href")]);
+  expect(links("API key")).toEqual([
+    ["See what causes it for sonnet", "#/advisor/findings/f1"],
+    ["Open the Advisor's finding for sonnet-batch", "#/advisor/findings/f2"],
+  ]);
+  expect(links("session limit")).toEqual([
+    ["Open the Advisor's finding for aux", "#/advisor/findings/f4"],
+  ]);
+  expect(links("codex-review")).toEqual([]);
 });
 
 test("models sharing one plan pause together as one alarm, naming who waits", () => {

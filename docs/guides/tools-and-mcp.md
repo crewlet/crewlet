@@ -1169,10 +1169,12 @@ the engine's.
   server's Connection tab, which links its integration's Agents tab),
   **Change its prefix** (the tool prefix, in the edit wizard, for names no agent
   is offered) or **Answer it** (the calls the server's tools hold for
-  approval). Four figures follow (servers, running, MCP tools, and for an
-  administrator the calls and changed tools waiting on them), then a row per
-  server: how it connects, its state, tool count, the agents the engine grants
-  it, and what last went wrong.
+  approval). A server that stays down also links [the Advisor's finding of
+  it](advisor.md#what-it-lists), with the cause once its model has looked. Four
+  figures follow (servers, running, MCP tools, and for an administrator the
+  calls and changed tools waiting on them), then a row per server: how it
+  connects, its state, tool count, the agents the engine grants it, and what
+  last went wrong.
 - **Agent access**, an administrator's: every agent by every server, with the
   tools it may call on each, its total, and the agents over the tool budget
   ([Each agent's tools, and the budget](#each-agents-tools-and-the-budget)).

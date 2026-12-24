@@ -21,8 +21,10 @@ import type {
 } from "~/protocol/advisorFindings.ts";
 import type { ChangesAnswer } from "~/contract/changes.ts";
 import type { EngineErrorsAnswer } from "~/contract/engineErrors.ts";
+import type { McpServersStatusAnswer } from "~/contract/mcp.ts";
 import type { FleetAnswer } from "~/protocol/index.ts";
 import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
+import type { ModelEntriesAnswer } from "~/protocol/models.ts";
 
 // AN AGE THE PAGE SAYS IS GIVEN WITH A HALF: it counts whole minutes on a clock that may be
 // a second behind this file's (`lib/clock.ts`), so exactly 20 minutes back can read 19.
@@ -47,6 +49,7 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
       unit: "",
       schedule: "",
     },
+    alarm: null,
     title: "Agent runs share the engine's server.",
     why: "Runs share the server, so a runaway run slows every seat.",
     item: "",
@@ -99,6 +102,8 @@ let engine: {
   reports?: IssueReportsAnswer;
   errors?: EngineErrorsAnswer;
   fleet?: FleetAnswer;
+  servers?: McpServersStatusAnswer;
+  models?: ModelEntriesAnswer;
   changes?: ChangesAnswer;
   refuses?: string;
 };
@@ -139,9 +144,13 @@ function mount(
               ? engine.errors
               : name === "fleet"
                 ? engine.fleet
-                : name === "changes"
-                  ? engine.changes
-                  : {},
+                : name === "mcp_servers_status"
+                  ? engine.servers
+                  : name === "llm_entries"
+                    ? engine.models
+                    : name === "changes"
+                      ? engine.changes
+                      : {},
     );
   };
   const control: AssistantControl = {
@@ -866,6 +875,7 @@ function mountAlarm(
       class: "engine.alarm",
       title: "A server's disk is nearly full.",
       subject: { kind: "alarm", id: "volume_low", name: "", seat: "", unit: "", schedule: "" },
+      alarm: "volume_low",
       ...over,
     }),
   );
@@ -928,6 +938,72 @@ test("an alarm that cleared says so, and when its finding closes", async () => {
   cleanup();
   mountAlarm({ "data-0": [] }, [], { state: "resolved", closed_at: ago(5) });
   expect(await screen.findByText("No node has this alarm now.")).toBeDefined();
+});
+
+/** The page of the finding of `alarm` about one tool server or model, over what the engine says of each. */
+function mountEntryAlarm(kind: "tool_server" | "model", name: string, alarm: string): void {
+  mount(
+    detail({
+      class: "engine.alarm",
+      title: "Something is down.",
+      item: name,
+      subject: { kind, id: name, name, seat: "", unit: "", schedule: "" },
+      alarm,
+    }),
+  );
+  engine.errors = { errors: [], silent: [] };
+  const said = (key: string, detail: string, minutes: number) => ({
+    key,
+    detail,
+    since: ago(minutes),
+  });
+  engine.servers = {
+    reading: "admin",
+    alarms: [
+      { kind: "mcp_server_partial", entries: [said("linear", "one of two is down", 90.5)] },
+      {
+        kind: "mcp_server_failing",
+        entries: [said("github", "exit status 1", 70.5), said("linear", "no such host", 40.5)],
+      },
+    ],
+  } as unknown as McpServersStatusAnswer;
+  engine.models = {
+    reading: "admin",
+    alarms: [{ kind: "llm_sign_in_refused", entries: [said("claude", "401 revoked", 20.5)] }],
+  } as unknown as ModelEntriesAnswer;
+}
+
+// AN ALARM OF ONE TOOL SERVER OR MODEL SHOWS WHAT THE ENGINE LAST HEARD OF THAT ONE, and the
+// way to its page: which nodes have the alarm says nothing of it, since every node judges
+// every model and server alike.
+//
+// Mutations, each red: show the kind's first server; show another alarm of the server's; ask
+// for the models of a tool server; list nodes.
+test("an alarm of one tool server or model shows what was last heard of it", async () => {
+  mountEntryAlarm("tool_server", "linear", "mcp_server_failing");
+  const where = () => screen.findByRole("region", { name: "Where it stands" });
+  const rows = async () =>
+    (await within(await where()).findAllByRole("listitem")).map((r) => r.textContent);
+  expect(await rows()).toEqual(["linearbegan 40 minutes agono such host"]);
+  expect(
+    within(await where())
+      .getByRole("link", { name: "linear" })
+      .getAttribute("href"),
+  ).toBe("#/settings/mcp-tools/servers/linear");
+  expect(asked).toContain("mcp_servers_status");
+  expect(asked).not.toContain("llm_entries");
+  expect(asked).not.toContain("fleet");
+  cleanup();
+  mountEntryAlarm("model", "claude", "llm_sign_in_refused");
+  expect(await rows()).toEqual(["claudebegan 20 minutes ago401 revoked"]);
+  expect(
+    within(await where())
+      .getByRole("link", { name: "claude" })
+      .getAttribute("href"),
+  ).toBe("#/settings/models/claude");
+  cleanup();
+  mountEntryAlarm("model", "gpt", "llm_sign_in_refused");
+  expect(await screen.findByText(/This alarm has cleared\. The finding closes/)).toBeDefined();
 });
 
 // ONE THAT STOPPED SAYS SO until the Advisor's next check closes it, and a server that

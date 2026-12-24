@@ -125,10 +125,11 @@ function writeControls(): string[] {
   return found;
 }
 
-function mountAt(address: { hash: string; server?: string }) {
+function mountAt(address: { hash: string; server?: string }, findings: unknown[] = []) {
   location.hash = address.hash;
+  const asked: string[] = [];
   render(
-    <TestClient>
+    <TestClient answers={{ advisor_findings: { findings } }} asked={asked}>
       <ViewerProvider>
         <LayerHost>
           <Router>
@@ -138,6 +139,7 @@ function mountAt(address: { hash: string; server?: string }) {
       </ViewerProvider>
     </TestClient>,
   );
+  return asked;
 }
 
 beforeEach(() => {
@@ -280,6 +282,35 @@ test("each alarm's row carries the fix the engine names for it", () => {
   expect(edit.getAttribute("href")).toBe(
     "#/settings/mcp-tools/servers/search?flow=edit&step=connection",
   );
+});
+
+// A SERVER'S ALARM LINKS WHAT THE ADVISOR MAKES OF IT, and says so where a cause was found. An
+// alarm it found nothing of and another server's finding have no link, and a member's page,
+// which draws no alarm, never asks: the Advisor answers an administrator alone.
+//
+// Mutations, each red: link by the alarm's kind alone; by the server alone; ask for a member.
+test("a server's alarm links the Advisor's finding of it", async () => {
+  const finding = (id: string, alarm: string, name: string) => ({
+    id,
+    alarm,
+    subject: { kind: "tool_server", id: name },
+    look: { outcome: "by_hand", cause: "The key was revoked." },
+  });
+  const findings = [
+    finding("f1", "mcp_server_failing", "linear"),
+    finding("f2", "mcp_server_partial", "search"),
+    finding("f3", "mcp_server_partial", "linear"),
+  ];
+  current = mcpData("admin");
+  expect(mountAt({ hash: "#/settings/mcp-tools" }, findings)).toContain("advisor_findings");
+  const link = await screen.findByRole("link", { name: "See what causes it" });
+  expect(link.getAttribute("href")).toBe("#/advisor/findings/f3");
+  expect(link.closest("li")?.textContent).toContain("Linear is not running on node-b");
+  cleanup();
+  current = mcpData("member");
+  const asked = mountAt({ hash: "#/settings/mcp-tools" }, findings);
+  await afterMicrotasks();
+  expect(asked).not.toContain("advisor_findings");
 });
 
 // A SIGN-IN ALARM'S FIX IS THE SIGN-IN, opened in place rather than a link to
