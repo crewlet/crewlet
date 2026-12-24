@@ -22,30 +22,32 @@ func Unopenable(t testing.TB, storeDir, stream string) (mend func()) {
 }
 
 // UnopenableLog is [Unopenable] for the raft log of the one replicated stream that broker
-// keeps. Where the log held entries as the broker started ([LogHolds]) and got none since,
-// it has no file of it open, and closes the log at the next entry.
+// keeps, for a broker that has no file of it open ([LogFiles]): it closes the log at the next
+// entry. One that has a file open goes on writing to it, and never notices.
 func UnopenableLog(t testing.TB, storeDir string) (mend func()) {
 	t.Helper()
 	return loop(t, logDir(t, storeDir))
 }
 
-// LogHolds is whether that log has an entry on the disk.
-func LogHolds(t testing.TB, storeDir string) bool {
+// LogFiles is the files of that log and how long each is. A broker that starts opens none of
+// them to write before the first entry, unless it finds the log empty: then it begins a new
+// file at once, and has that open. So where they are the same after a start as while the
+// broker was stopped, it has none open. Measured in 40 starts, 21 of them with one open.
+func LogFiles(t testing.TB, storeDir string) map[string]int64 {
 	t.Helper()
-	files, err := os.ReadDir(logDir(t, storeDir))
-	if err != nil {
-		t.Fatalf("brokertest: read the stream's log: %v", err)
+	files, err := filepath.Glob(filepath.Join(logDir(t, storeDir), "*.blk"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("brokertest: the stream's log is in %q (%v), want one file at least", files, err)
 	}
+	sizes := make(map[string]int64, len(files))
 	for _, file := range files {
-		info, err := file.Info()
+		info, err := os.Stat(file)
 		if err != nil {
 			t.Fatalf("brokertest: read the stream's log: %v", err)
 		}
-		if filepath.Ext(file.Name()) == ".blk" && info.Size() > 0 {
-			return true
-		}
+		sizes[filepath.Base(file)] = info.Size()
 	}
-	return false
+	return sizes
 }
 
 // logDir is where the broker with its store under storeDir keeps the raft log of its one

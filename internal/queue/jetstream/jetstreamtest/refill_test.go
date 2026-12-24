@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -223,12 +224,14 @@ func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
 	c.restartServer(t, short)
 	lead()
 	// Last, so that nothing is written after it, and again until its server has no file of the
-	// log open: a stop may compact the log, and an empty one begins a file as it starts.
+	// log open: a stop compacts the log now and then, and one that is empty begins a file as
+	// its server starts.
 	for tries := 1; ; tries++ {
 		if _, err := kv.Put(t.Context(), "busy0", []byte("an entry")); err != nil {
 			t.Fatalf("write to the bucket: %v", err)
 		}
 		c.StopMember(closed)
+		stopped := brokertest.LogFiles(t, c.Configs[closed].StoreDir)
 		c.restartServer(t, closed)
 		quiet := time.Duration(0)
 		await("the member restarted last doesn't follow the stream's leader", func() bool {
@@ -242,11 +245,11 @@ func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
 				return heard && p.Current
 			})
 		})
-		if brokertest.LogHolds(t, c.Configs[closed].StoreDir) {
+		if maps.Equal(brokertest.LogFiles(t, c.Configs[closed].StoreDir), stopped) {
 			break
 		}
 		if tries == 20 {
-			t.Fatalf("%d stops of the member compacted its log, every one", tries)
+			t.Fatalf("%d starts of the member, and its server has a file of the log open after every one", tries)
 		}
 	}
 	mend := brokertest.UnopenableLog(t, c.Configs[closed].StoreDir)
