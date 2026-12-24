@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
@@ -565,6 +566,33 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 	m.tried["S"] = now.Add(-againAfter)
 	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "member c is stopped or can't be reached: start it" {
 		t.Errorf("a member away: %q", why)
+	}
+}
+
+// A REFUSAL AT THE LAST LOOKS IS NO FAILED TRY: the old blocks had their second names by then,
+// and nobody was asked for anything. The alarm says why, those names go, and the next look
+// tries again.
+func TestARefusalBeforeAnythingIsAskedIsNoTry(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	r, own := threeCopies(held("a", 197, 70, 266), leader(held("b", 266, 1, 266)), held("c", 266, 1, 266), now)
+	storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one"})
+	w := (&groupOfThree{asked: func(int, bool, *nats.Msg) { t.Error("the group is asked to let the copy go") }}).watch(t)
+	w.record, w.storeDir = r, storeDir
+	w.stopped = func() ([]stoppedwrites.Stop, error) { return nil, nil }
+	m := newMender(w)
+	m.ends = before(250)
+	r.differs[pair{"S", "b"}] = difference{since: now.Add(-lookEvery), last: now, missing: 69}
+	// The server of the test holds no copy itself, so the last looks find the group changed.
+	m.takeNext(t.Context(), own, nil, nil, now)
+	if got := w.Short(); len(got) != 1 || got[0].Refill != "not refilled: a member is leaving or joining the stream's group" {
+		t.Errorf("reported %+v, want the reason alone", got)
+	}
+	if _, tried := m.tried["S"]; tried {
+		t.Error("it counts as a try, and the next one waits for ten minutes")
+	}
+	if kept, err := setAsideIn(storeDir, never, now); err != nil || len(kept) > 0 {
+		t.Errorf("%d kept (%v), want none", len(kept), err)
 	}
 }
 

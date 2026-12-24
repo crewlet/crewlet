@@ -518,10 +518,17 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 	if err == nil {
 		// The alarm stands from here on, whatever becomes of either copy.
 		m.w.fills(a)
-		err = m.refill(ctx, a)
+		if why, err = m.refill(ctx, a); why != "" {
+			err = a.discard(m.w.storeDir)
+		}
 	}
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
+	if why != "" && err == nil {
+		// Nothing was asked of the group, so it was no try.
+		delete(m.w.record.filling, s.Stream)
+		return why
+	}
 	if err != nil && (a == nil || !a.left(m.w.storeDir)) {
 		delete(m.w.record.filling, s.Stream)
 		m.tried[s.Stream] = now
@@ -571,28 +578,37 @@ func (m *mender) spareNow(stream string, own map[string]streamCopy, now time.Tim
 	return m.w.record.spare(stream, own, m.ends, now)
 }
 
-// refill gives the copy a holds the blocks of away, where the others still can do without.
-func (m *mender) refill(ctx context.Context, a *aside) error {
+// refill gives the copy a holds the blocks of away, where the others still can do without,
+// and answers why they can't.
+//
+// A MEMBER THAT CAN'T WRITE ITS LOG ANY MORE MAY SHOW ONLY AFTERWARDS, on a stream nobody
+// writes: this one's leaving is the next entry, and the stream halts ([record.haltedBy]).
+// Nothing asks for an entry before. The one that would change nothing is a purge up to
+// message 1, and the same request short of its fields empties the stream.
+func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 	w, stream := m.w, a.Stream
 	// Judged by two new looks: setting many blocks aside can take minutes.
-	why, others := "", map[string]streamCopy(nil)
+	var others map[string]streamCopy
 	for range 2 {
 		others = w.others(ctx, stream)
 		own, _ := w.ownCopies()
 		m.ends.next()
 		_, why = m.spareNow(stream, own, time.Now())
 	}
-	if why != "" || ctx.Err() != nil {
-		return errors.New(cmp.Or(why, "this node is stopping"))
+	if ctx.Err() != nil {
+		why = cmp.Or(why, "this node is stopping")
+	}
+	if why != "" {
+		return why, nil
 	}
 	if err := w.giveAway(ctx, a); err != nil {
-		return err
+		return "", err
 	}
 	if also := letGo(others, w.others(ctx, stream)); len(also) > 0 {
 		logging.Get("shortcopy").Warn("stream_copies_let_go", "stream", stream, "members", also,
 			"detail", "the stream's group let these members' whole copies go too. They are filled again from the leader's, the only whole one until then")
 	}
-	return nil
+	return "", nil
 }
 
 // giveAway has the group let this member go with the copy a holds the blocks of, and
