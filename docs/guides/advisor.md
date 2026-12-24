@@ -337,17 +337,18 @@ Some findings have no change the engine can build: an alarm that stays, an error
 
 ### What it does by itself
 
-While it looks into a finding, the model may send these five requests with nobody asked. None changes a setting or stops anything that works:
+While it looks into a finding, the model may send these six requests with nobody asked. None changes a setting or stops anything that works:
 
 - [test a model](../reference/api-endpoints.md#post-llmproviderskeycheck);
 - [ask a harness whether it is signed in](../reference/api-endpoints.md#post-llmproviderskeyhost-logincheck);
 - [ask a model's vendor again](../reference/api-endpoints.md#post-llmproviderskeyretry), which puts the model back to work only if it answers;
 - [test a tool server](../reference/api-endpoints.md#post-mcp-serversnamecheck), calling none of its tools;
-- [try again what is down of a tool server](../reference/api-endpoints.md#post-mcp-serversnameretry), leaving alone what serves.
+- [try again what is down of a tool server](../reference/api-endpoints.md#post-mcp-serversnameretry), leaving alone what serves;
+- [repair the damaged copies of repositories](../reference/api-endpoints.md#post-gitletrepair) that Gitlet's servers keep, from the packs in the object store.
 
 **The model decides, from what it read**, whether one of them would end the finding or show its cause. The engine has no list of problems and their fixes. A look sends ten at most, then reads again how things stand.
 
-**What it read cannot make it do more.** The five are marked in the engine's [authority table](../concepts/identity-and-access.md#what-the-engine-does-by-itself), and any other write the Advisor sends is refused there, whatever the model was told. So a stranger who words an error to mislead it can at most have something tested or tried again for nothing.
+**What it read cannot make it do more.** The six are marked in the engine's [authority table](../concepts/identity-and-access.md#what-the-engine-does-by-itself), and any other write the Advisor sends is refused there, whatever the model was told. So a stranger who words an error to mislead it can at most have something tested, tried again or repaired for nothing.
 
 **Each is written on its finding before it is sent**, then with what became of it: done, refused, or no answer. One that cannot be written is not sent. The finding's page lists them, and the audit log says that the Advisor (`engine:advisor`) did it.
 
@@ -371,7 +372,7 @@ Every run also says what it concluded about each class (`classes` in `GET /advis
 
 ## What never happens on its own
 
-The engine does not grant access, change a setting or a model, move or remove a schedule, edit a policy, restart what works or close anything because of a finding: a person sends every such change (ADR-0115). What the Advisor may do with nobody asked is [five harmless requests](#what-it-does-by-itself).
+The engine does not grant access, change a setting or a model, move or remove a schedule, edit a policy, restart what works or close anything because of a finding: a person sends every such change (ADR-0115). What the Advisor may do with nobody asked is [six harmless requests](#what-it-does-by-itself).
 
 ## Reading it
 
