@@ -346,7 +346,7 @@ func grantSteps(want seataccess.Desired, have seataccess.Observed, opts seatacce
 //nolint:gochecknoglobals // immutable words, not state
 var grantTerms = seataccess.GrantTerms{
 	Refusal:    "403 `PERMISSION_DENIED`, naming the permission",
-	Permission: "a role holding the permission refused, such as `roles/pubsub.editor`",
-	Scope:      "project IDs; none is your own projects",
+	Permission: "a role, such as `roles/pubsub.editor`",
+	Scope:      "project IDs, else your own projects",
 	Whole:      "the agent's own projects",
 }

@@ -81,6 +81,15 @@ provisioning deadline: **two minutes** on a member with peers, thirty seconds
 on a solo node (the two creates differ underneath). See
 [Deployment](deployment.md#a-clustered-node-is-given-longer-to-create-them).
 
+**A member restarts beside a lost one.** Making the fleet's streams takes every
+member their copies go to; once they stand, a start needs a majority. A member
+that finds one waits five more seconds for the others, then starts without them
+and says which it reached (`jetstream_member_unreached`). It waits for each
+stream it holds to have a leader too, since its own restart may have taken their
+majority away and they elect one again within ten seconds. What waits for the
+lost member, or for one in its place, is a start that has a stream to add, as an
+upgrade may.
+
 **Credentials go through a node that is running.** The
 [secret store](../concepts/secret-store.md#which-store-the-cli-writes) is on
 the KV and nowhere else, so `crewlet

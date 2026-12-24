@@ -26,6 +26,8 @@ type keptStore struct {
 	// record landed, and the keep's error.
 	failKeep func() (landed bool, err error)
 	listErr  error
+	// onHand, where set, answers each write of what a taken box is handed before it lands.
+	onHand func(sealed string) error
 }
 
 // wipe forgets every record and that there ever was one.
@@ -61,19 +63,39 @@ func (s *keptStore) Keep(_ context.Context, box KeptBox) error {
 	return nil
 }
 
-func (s *keptStore) Take(_ context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+func (s *keptStore) Take(_ context.Context, kept KeptBox, by, handed string) (executorkeep.BoxLoss, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch r, ok := s.boxes[box]; {
+	switch r, ok := s.boxes[kept.Box]; {
 	case !ok:
 		return executorkeep.BoxUnkept, nil
-	case r.Turn != turn || !r.WaitsFor(by):
+	case r.Turn != kept.Turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed:
 		return cmp.Or(r.Gone, executorkeep.BoxTaken), nil
 	default:
-		r.TakenBy = by
-		s.boxes[box] = r
+		r.TakenBy, r.Handed = by, handed
+		s.boxes[kept.Box] = r
 		return "", nil
 	}
+}
+
+func (s *keptStore) Hand(_ context.Context, box, by, handed string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.boxes[box]
+	if !ok || r.TakenBy != by {
+		return errNotTaken
+	}
+	if r.newer() {
+		return errLaterBuild
+	}
+	if s.onHand != nil {
+		if err := s.onHand(handed); err != nil {
+			return err
+		}
+	}
+	r.Handed = handed
+	s.boxes[box] = r
+	return nil
 }
 
 func (s *keptStore) List(context.Context) ([]KeptBox, error) {
@@ -173,6 +195,12 @@ type keepingProvider struct {
 	secrets  map[string][]string
 	found    executorkeep.BoxOutcome
 	gone     map[string]bool
+
+	// scrubbed is what each taken box was scrubbed of, in order, onScrub runs as one
+	// is, and scrubErr fails it.
+	scrubbed []string
+	onScrub  func()
+	scrubErr error
 }
 
 func newKeepingProvider(p *FakeProvider) *keepingProvider {
@@ -209,6 +237,16 @@ func (p *keepingProvider) TakeBox(_ context.Context, kept KeptBox, spec Spec) (S
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return box, p.found, nil
+}
+
+func (p *keepingProvider) ScrubTaken(_ context.Context, _ KeptBox, secrets []string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.onScrub != nil {
+		p.onScrub()
+	}
+	p.scrubbed = append(p.scrubbed, secrets...)
+	return p.scrubErr
 }
 
 func (p *keepingProvider) SetupKey(context.Context, Spec, []SetupStep) (string, int, error) {

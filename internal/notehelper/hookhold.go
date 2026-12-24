@@ -220,7 +220,8 @@ func (a stopAsk) ask(ctx context.Context, f flags, cfg takeConfig, stderr io.Wri
 		return none, 0
 	}
 	said := readSaid(f.say)
-	h, err := a.holder(holdConfig{route: readHoldRoute(f.holdFile), tries: f.tries, said: said, name: name}, stderr)
+	h, err := a.holder(holdConfig{route: readHoldRoute(f.holdFile), tries: f.tries, said: said, tells: f.tells,
+		name: name}, stderr)
 	if err != nil {
 		logger.Printf("%s: nothing was asked: %v", name, err)
 		return none, said
@@ -244,6 +245,8 @@ func (a stopAsk) ask(ctx context.Context, f flags, cfg takeConfig, stderr io.Wri
 	switch {
 	case note.answer != "" && h.outlived() == nil:
 		return holdWord{Do: doNote, note: note}, said
+	case errors.Is(err, errHookLets) && h.outlived() == nil:
+		return holdWord{Do: doLet}, said
 	case errors.Is(err, context.DeadlineExceeded):
 		logger.Printf("%s: no answer within the hook's limit (%v); the finish goes on unasked", name,
 			time.Duration(f.hookSeconds)*time.Second)
@@ -372,7 +375,8 @@ func (a stopAsk) given(ctx context.Context, f flags, said int, stderr io.Writer)
 
 // watchHook says what look reads to src, looking every waitFirst rising to
 // waitMost while it reads, and backing off while it cannot: the last report
-// stands meanwhile. One that never read in [hookFirstLook] ends src.
+// stands meanwhile. One that never read in [hookFirstLook] ends src, and so does
+// one that says the hook is to let its harness go on ([errHookLets]).
 func watchHook(ctx context.Context, look hookLook, said int, src *holdSource, pace pacing) {
 	var wait, failed time.Duration
 	start, read := time.Now(), false
@@ -381,6 +385,9 @@ func watchHook(ctx context.Context, look hookLook, said int, src *holdSource, pa
 		var pause time.Duration
 		switch {
 		case ctx.Err() != nil:
+			return
+		case errors.Is(err, errHookLets):
+			src.fail(err)
 			return
 		case err != nil && !read && time.Since(start) >= hookFirstLook:
 			src.fail(fmt.Errorf("%w: %w", errHookUnread, err))

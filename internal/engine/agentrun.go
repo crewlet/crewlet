@@ -513,7 +513,10 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		BriefNotes: brief,
 		// AND THE NOTES ITS BRIEF TELLS AGAIN, whose reads the record marked
 		// unanswered: recorded read by the job, at their takes' own places.
-		RetoldNotes: retoldNotes(req.Round, req.Retold),
+		RetoldNotes: readAtBrief(req.Round, req.Retold),
+		// AND THE MEETS' MESSAGES NO STEP READ, which it tells: recorded read
+		// by the job, where every other wake unread is removed.
+		BriefWakes:  readAtBrief(req.Round, req.Wakes),
 		HandedNotes: handed,
 		CodeHolds:   holds.ids,
 		CodeFloor:   grants.CodeFloor,
@@ -606,6 +609,9 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	}
 	if result.Read != nil {
 		e.keepBoxReading(ctx, company, handle, cell, *result.Read)
+	}
+	if l.notes != nil {
+		e.runSteers.briefedWakes(ctx, l.notes.run, result.LaunchID, req.Round, req.Wakes)
 	}
 	return runner.Launched{LaunchID: result.LaunchID, BridgeFrom: bridgeFrom}, nil
 }
@@ -1052,7 +1058,7 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
 	s.Hold = nil
 	if job.AsksHold {
-		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, sessionFence(s.Surface))
+		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, job.ShellLimit, sessionFence(s.Surface))
 	}
 	s.Memory = nil
 	if job.SavedMemoryDir != "" {
@@ -1133,7 +1139,7 @@ func (e *Engine) callRunner() string {
 // where its browser's relay posts where it has a screen — under THE SAME
 // NAMES THE BRIDGE SERVES, so the box and the bridge cannot disagree.
 func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait time.Duration) sandbox.Opening {
-	opening := sandbox.Opening{Servers: bridgeServers(endpoint, s, wait)}
+	opening := sandbox.Opening{Servers: bridgeServers(endpoint, s, wait), Token: mcpbridge.TokenOf(endpoint)}
 	if steered {
 		opening.Steer = sandbox.SteerWiring{Server: config.ToolServerName,
 			Tool: mcpbridge.SteerTool, URL: mcpbridge.SteerURL(endpoint)}

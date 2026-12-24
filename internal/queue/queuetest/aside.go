@@ -289,7 +289,8 @@ func (s *suite) runAside(t *testing.T) {
 		// every unacknowledged slot of its mailbox. The room each handler is
 		// told falls by one per aside, and the one set aside past it comes back.
 		//
-		// Mutation: keep every aside, and the last never comes back.
+		// Mutations: keep every aside, and the last never comes back; hand back
+		// one within the bound, and fewer are readmitted.
 		q := s.start(ctx, t)
 		j := newAsideJournal()
 		var (
@@ -311,24 +312,43 @@ func (s *suite) runAside(t *testing.T) {
 			label := "e" + strconv.Itoa(i)
 			publish(ctx, t, q, "aside.t", newConvEvent(label, label))
 		}
-		j.await(t, "every event once, and the one past the bound again", func(batches [][]string) bool {
-			return len(batches) == queue.MaxAside+2
+		// NOT AN EXACT COUNT: a runner that stalls past the harness's ack
+		// window has the broker deliver an aside again, which is no hand-back.
+		j.await(t, "every event, and the one past the bound again", func([][]string) bool {
+			mu.Lock()
+			label := past
+			mu.Unlock()
+			j.mu.Lock()
+			defer j.mu.Unlock()
+			return len(j.seen) == queue.MaxAside+1 && j.seen[label] > 1
 		})
-		j.mu.Lock()
-		rooms := append([]int(nil), j.rooms...)
-		j.mu.Unlock()
-		for i := range queue.MaxAside + 1 {
-			if rooms[i] != queue.MaxAside-i {
-				t.Fatalf("the rooms handlers were told = %v, want %d down to 0", rooms, queue.MaxAside)
-			}
+		if err := settleStarted(ctx, t); err != nil {
+			t.Fatalf("the aside mail did not settle: %v", err)
 		}
+		j.mu.Lock()
+		rooms, again := append([]int(nil), j.rooms...), 0
+		for _, n := range j.seen {
+			again += n - 1
+		}
+		j.mu.Unlock()
 		mu.Lock()
 		label := past
 		mu.Unlock()
-		if left := j.leftOf(label); len(left) != 2 || left[1] != left[0]-1 {
+		if left := j.leftOf(label); left[1] != left[0]-1 {
 			t.Fatalf("%s, set aside past the bound, had %v left, want one fewer the second time", label, left)
 		}
-		j.staysAt(ctx, t, queue.MaxAside+2, "an aside within the bound came back")
+		// The rooms as handlers were told them, until a message came again.
+		if again == 1 {
+			for i := range queue.MaxAside + 1 {
+				if rooms[i] != queue.MaxAside-i {
+					t.Fatalf("the rooms handlers were told = %v, want %d down to 0", rooms, queue.MaxAside)
+				}
+			}
+		}
+		// EACH OF THE REST ONCE, however often it was delivered.
+		if n, err := q.Readmit(ctx, "aside.t", "g", "k"); err != nil || n != queue.MaxAside {
+			t.Fatalf("Readmit = %d, %v, want each of the %d within the bound once and no error", n, err, queue.MaxAside)
+		}
 	})
 
 	t.Run("waiting_counts_aside_mail_and_its_holders_backlog_skips_it", func(t *testing.T) {

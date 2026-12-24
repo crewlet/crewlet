@@ -37,8 +37,9 @@
 // A consumer's CREATION is held the same way ([ConsumerCreate]): the broker
 // answers it only once it has found where the consumer begins, which for a
 // listing of every subject's newest message means reading the stream's blocks.
-// And so are a consumer's PULLS ([ConsumerNext]), which a cluster drops for a
-// consumer just made as it drops a leader read.
+// And so are a consumer's REMOVAL ([ConsumerDelete]) and its PULLS
+// ([ConsumerNext]), which a cluster drops for a consumer just made as it drops
+// a leader read.
 //
 // It intercepts the ACCOUNT's own API (`$JS.API.>`) of a server with no
 // JetStream domain. A domain's API reaches JetStream through mappings of its
@@ -92,6 +93,13 @@ func ConsumerCreate(stream string) string {
 	return fmt.Sprintf(server.JSApiConsumerCreateT, stream) + "." + fullWildcard
 }
 
+// ConsumerDelete is the account API subjects a consumer of stream is removed
+// on, whatever its name: a proposal only the metadata leader takes, which one
+// that is leaving drops.
+func ConsumerDelete(stream string) string {
+	return fmt.Sprintf(server.JSApiConsumerDeleteT, stream, fullWildcard)
+}
+
 // ConsumerNext is the account API subjects every consumer of stream is pulled
 // on, whatever its name: the request for its next messages, answered by the
 // consumer's own server with deliveries to the request's reply subject.
@@ -100,7 +108,7 @@ func ConsumerNext(stream string) string {
 }
 
 // fullWildcard is the last token of a subject that stands for every subject
-// with the tokens before it ([ConsumerCreate], [ConsumerNext]).
+// with the tokens before it ([ConsumerCreate], [ConsumerDelete], [ConsumerNext]).
 const fullWildcard = ">"
 
 // heldSeq makes every interception's subject its own, so two in one process
@@ -140,6 +148,10 @@ func (r *Read) Answer() error {
 	return r.h.nc.PublishMsg(&nats.Msg{Subject: r.asked, Reply: r.msg.Reply,
 		Header: r.msg.Header, Data: r.msg.Data})
 }
+
+// Subject is what the read was asked on, which for a consumer's create or
+// removal names the consumer.
+func (r *Read) Subject() string { return r.asked }
 
 // Request is what the read asked for, as the reader encoded it.
 func (r *Read) Request() []byte { return r.msg.Data }

@@ -249,24 +249,26 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	if err := writeClaudeMemorySaves(t.Context(), box, req, Session{ID: "s"}, p); err != nil {
 		t.Fatal(err)
 	}
-	fire := func(stdin, what string) string {
+	// said is all the helper says on its error stream, its line that marks the
+	// hook's answer as the run's own where it tells the agent something.
+	fire := func(stdin, what, said string) string {
 		t.Helper()
 		cmd := exec.Command("sh", "-c", "chmod 700 "+p.ClaudeNoteHelper()+" && "+claudeMemoryHelper(p)+" "+what) //nolint:gosec // the hook's own command
 		var errs strings.Builder
 		cmd.Stdin, cmd.Stderr = strings.NewReader(stdin), &errs
 		out, err := cmd.Output()
-		if err != nil || errs.Len() > 0 {
-			t.Fatalf("the helper: %v\n%s", err, errs.String())
+		if err != nil || errs.String() != said {
+			t.Fatalf("the helper: %v, saying %q, want %q", err, errs.String(), said)
 		}
 		return string(out)
 	}
-	fire("", "-left")
+	fire("", "-left", "")
 	put(t, dir, "deploy.md", "ours, longer\n")
 	put(t, dir, "alone.md", "alone\n")
 	put(t, dir, "again.md", "at first\n")
 	put(t, dir, "person.md", "at first\n")
 	put(t, dir, "unread.md", "at first\n")
-	told := fire(`{}`, "-event "+claudeEventFinish)
+	told := fire(`{}`, "-event "+claudeEventFinish, "notehelper: the agent was told of its notes\n")
 	if len(saves) != 1 || !strings.Contains(saves[0], "ours, longer") {
 		t.Fatalf("the notes were saved as %q", saves)
 	}
@@ -294,7 +296,7 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	remove(t, path.Join(p.memoryMerge(), "deploy.abcdef01.md"))
 	put(t, dir, "again.md", "again, somebody asked\n")
 	put(t, dir, "person.md", "again, somebody asked\n")
-	fire(`{}`, "-event "+claudeEventToolBatch) // within the pause: it saves nothing, and sees the note written
+	fire(`{}`, "-event "+claudeEventToolBatch, "") // within the pause: it saves nothing, and sees the note written
 	put(t, dir, "unread.md", "written since, unseen\n")
 	if len(saves) != 1 {
 		t.Fatalf("the notes were saved %d times", len(saves))

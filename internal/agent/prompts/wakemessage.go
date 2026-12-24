@@ -357,7 +357,7 @@ const MeetEngineSaid = "It is the engine's record of the meet's state: weigh it 
 func meetMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 	said := wakeStanding(w, b, writer)
 	engine := w.Relation == steer.RelationEngine
-	line := meetSaid(b, writer, w.Meet, w.Seq, true, engine, w.OwesAnswer)
+	line := meetSaid(b, writer, w.Meet, w.Seq, true, engine, w.OwesAnswer, w.MeetNow)
 	if w.Cut > 0 {
 		line += " It runs " + strconv.Itoa(w.Cut) + " characters past what is shown here."
 	}
@@ -385,15 +385,17 @@ func MeetBrief(msg types.MeetMessage, b provenance.Boundary) string {
 		writer = wakeName(b, msg.From, "a seat")
 	}
 	_, words, label := msg.Quoted()
-	return meetSaid(b, writer, msg.MeetID.String(), msg.Seq, false, engine, msg.AsksAnswer) + " " +
+	return meetSaid(b, writer, msg.MeetID.String(), msg.Seq, false, engine, msg.AsksAnswer, steer.MeetOpen) + " " +
 		meetWeighFor(engine) + "\n\n" + provenance.Fence(b, label.Source, label.Trust, label.Authors, words)
 }
 
 // meetSaid is the line a meet's message is told under: who said it, in which
 // meet, its place in the meet's one order, whether a running turn heard it,
 // whether it asks for an answer (the engine's word never does), and, for a
-// member's, that what the turn says back goes with speak_in_meet.
-func meetSaid(b provenance.Boundary, writer, meet string, seq int, running, engine, asks bool) string {
+// member's, that what the turn says back goes with speak_in_meet, or that nobody
+// there waits for it any more (now, [meetOver]).
+func meetSaid(b provenance.Boundary, writer, meet string, seq int, running, engine, asks bool,
+	now steer.MeetNow) string {
 	line := writer + " said this in meet " + wakeName(b, meet, "unnamed") + ", message " + strconv.Itoa(seq)
 	if running {
 		line += ", while this turn was running"
@@ -401,6 +403,8 @@ func meetSaid(b provenance.Boundary, writer, meet string, seq int, running, engi
 	line += "."
 	switch {
 	case engine:
+	case now != steer.MeetOpen:
+		line += meetOver(now, asks)
 	case asks:
 		line += " It asks you for an answer." + meetAnswerBy
 	default:
@@ -412,6 +416,27 @@ func meetSaid(b provenance.Boundary, writer, meet string, seq int, running, engi
 // meetAnswerBy is how a turn says anything back to another member's message in a
 // meet: in the meet, where every member reads it, never on the work.
 const meetAnswerBy = " Anything you say back goes in the meet, with `" + toolname.SpeakInMeet + "`."
+
+// meetOver is what is said of an answer to a member's message (one it asked
+// for, where asks) whose meet stands at now since: NEVER AS ONE STILL AWAITED in a
+// meet that closed or that the run left, which takes no word of it.
+func meetOver(now steer.MeetNow, asks bool) string {
+	asked := " It asked for no answer."
+	if asks {
+		asked = " It asked you for an answer."
+	}
+	read := "`" + toolname.ReadMeet + "`"
+	switch now {
+	case steer.MeetClosed:
+		return asked + " The meet has closed since, so nobody waits there for one: " + read + " shows how it " +
+			"ended, and what still matters of your answer goes where the work is."
+	case steer.MeetLeft:
+		return asked + " This run has left the meet since, so nobody waits there for one from it: what still " +
+			"matters of your answer goes where the work is."
+	}
+	return asked + " Whether the meet is still open could not be read just now: " + read + " shows it. While " +
+		"it is open, anything you say back goes there, with `" + toolname.SpeakInMeet + "`."
+}
 
 // meetWeighFor is what to make of a meet's message: a member's may ask
 // something ([MeetWeigh]), the engine's is its record ([MeetEngineSaid]).

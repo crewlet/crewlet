@@ -64,6 +64,19 @@
 // so the entry a bridged call's run writes before it runs keeps no digest of a
 // call that may be held.
 //
+// # What a tool's own words say
+//
+// Every definition a surface offers is in every request its reader makes, so a
+// tool's words are paid for on each call it takes no part in, and are bounded
+// (ADR-3412; [toolschematest.Wordy], held over every builtin). A description
+// says what the tool does and what its caller can't see: when to reach for it
+// rather than its neighbour, whom it wakes, what it can't undo. An argument's
+// says the shape or the limit its schema doesn't. Left out are what an enum
+// lists (declare the enum), what a refusal says when it comes, what one
+// company's integrations call a thing (a seat's own prompt says that of the
+// ones it holds), the reason for a rule, and an argument the reader is always
+// refused, which its schema doesn't offer.
+//
 // # A tool names another only to a reader offered it
 //
 // A model told to call a tool it lacks calls it anyway, so a description, a

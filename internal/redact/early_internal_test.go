@@ -435,24 +435,13 @@ func refusingLayouts(r *rand.Rand) []refusingLayout {
 // stage differing from the whole text's. Over random texts at a low hold, a
 // shape of every hold at 256 KiB (exactly those named refuse), and at the
 // stream's own hold, where a key with a Google token whose dots run past the
-// hold still writes Secrets, and each layout the package doc names refuses
-// beside neighbours that do not. Mutation: step no claims stage at a marker
-// ([ruleStage.markerToStepAt]); check an end set late ([keyStage.ended]); read
-// a late end in an early window as no change; or write a span moved before its
-// start ([keyStage.readArmours]).
+// hold still writes Secrets. The layouts the package doc names, and their
+// neighbours, are the two tests below. Mutation: step no claims stage at a marker
+// ([ruleStage.markerToStepAt]); drop the late-word check ([keyStage.handed]);
+// or write a span moved before its start ([keyStage.readArmours]).
 func TestAStreamThatDecidesEarlySaysSo(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1170, 41))
-	// Each reading is its own subtest, run beside the others: a layout's
-	// run past the lag is read and redacted whole, which one goroutine
-	// would do twelve times over in turn.
-	type earlyCase struct {
-		name  string
-		text  func() string
-		hold  int
-		cut   []int
-		check func(t *testing.T, text string, got reading)
-	}
 	var cases []earlyCase
 	var refused atomic.Int32
 	for i := range 3 {
@@ -492,9 +481,40 @@ func TestAStreamThatDecidesEarlySaysSo(t *testing.T) {
 			checkReading(t, s.name+" at the stream's own hold", text, got)
 		}})
 	}
-	// The layouts a key's BEGIN or a gutter makes, each with a run past
-	// the lag after it, and their neighbours that read the run in time.
-	for _, c := range refusingLayouts(r) {
+	// Logged once every reading ends, as a cleanup: a sequential group around the
+	// readings would take a parallel slot again after them, behind every test queued.
+	t.Cleanup(func() {
+		t.Logf("%d of 3 random texts refused", refused.Load())
+	})
+	readEarly(t, cases)
+}
+
+// EACH LAYOUT THE PACKAGE DOC NAMES REFUSES: a key's BEGIN or a gutter, with a
+// run past the lag after it, is decided early and Close says so. A test apart
+// from its neighbours' below, as each reads megabytes and CI's shards deal
+// whole tests. Mutation: step no claims stage at a marker, or drop the
+// late-word check.
+func TestALayoutThatDecidesEarlyRefuses(t *testing.T) {
+	t.Parallel()
+	readLayouts(t, true)
+}
+
+// THE NEIGHBOURS OF THOSE LAYOUTS DO NOT REFUSE: each reads the run after it
+// in time, and writes [Secrets] of its text. Mutation: refuse at every BEGIN.
+func TestALayoutsNeighbourIsReadInTime(t *testing.T) {
+	t.Parallel()
+	readLayouts(t, false)
+}
+
+// readLayouts reads the layouts of [refusingLayouts] that refuse, or those
+// that do not, at the stream's own hold.
+func readLayouts(t *testing.T, refuses bool) {
+	t.Helper()
+	var cases []earlyCase
+	for _, c := range refusingLayouts(rand.New(rand.NewPCG(1170, 41))) {
+		if c.refuses != refuses {
+			continue
+		}
 		cases = append(cases, earlyCase{name: c.name, text: func() string { return c.text }, hold: holdBytes(), check: func(t *testing.T, text string, got reading) {
 			if (got.err != nil) != c.refuses {
 				t.Errorf("%s, a run past the lag after it: Close answered %v, %d windows decided early", c.name, got.err, got.early)
@@ -502,11 +522,27 @@ func TestAStreamThatDecidesEarlySaysSo(t *testing.T) {
 			checkReading(t, c.name, text, got)
 		}})
 	}
-	// Logged once every reading ends, as a cleanup: a sequential group around the
-	// readings would take a parallel slot again after them, behind every test queued.
-	t.Cleanup(func() {
-		t.Logf("%d of 3 random texts refused", refused.Load())
-	})
+	if len(cases) == 0 {
+		t.Fatalf("no layout has refuses %v, so nothing was read", refuses)
+	}
+	readEarly(t, cases)
+}
+
+// earlyCase is a text read at a hold in pieces cut at cut, 64 KiB each where
+// cut is nil, and what its reading must be.
+type earlyCase struct {
+	name  string
+	text  func() string
+	hold  int
+	cut   []int
+	check func(t *testing.T, text string, got reading)
+}
+
+// readEarly reads each case in a subtest of its own, beside the others: a run
+// past the lag is read and redacted whole, which one goroutine would do a case
+// at a time.
+func readEarly(t *testing.T, cases []earlyCase) {
+	t.Helper()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -583,8 +619,8 @@ func TestAnEarlyWindowsFootprintHoldsEveryClaimItsAnswersRead(t *testing.T) {
 // naming the key. Each is named from the earliest window still waiting; a
 // window with all claims known stops waiting ([keyStage.settle]); past
 // [earlyWindows] waiting, the two oldest merge ([keyStage.wait]). Mutation:
-// check an end from where its claim begins or a byte off ([keyStage.ended]);
-// drop the late-word check ([keyStage.handed]); name a miss from where found
+// check no end set late, or one from where its claim begins or a byte off
+// ([keyStage.ended]); drop the late-word check ([keyStage.handed]); name a miss from where found
 // alone ([keyStage.miss]); never settle a window; merge other than the oldest.
 func TestALateChangeToWhatAnEarlyWindowReadIsAMiss(t *testing.T) {
 	t.Parallel()

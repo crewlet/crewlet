@@ -21,6 +21,10 @@ import (
 // continued in. What the last job refreshed is written back before any login is
 // taken out, and where that fails nothing is.
 type loginHolder interface {
+	// TellLogins has the box tell handing of each login it is about to be given
+	// ([Spec.Handing]), as the box a launch makes or takes does from the start.
+	TellLogins(handing func(ctx context.Context, values []string) error)
+
 	// DropLogin takes out every login the box was seeded with, and every one at a
 	// path of kept, a harness's login paths, each by its rule.
 	DropLogin(ctx context.Context, kept map[string]harnessprofile.FileRule) (droppedLogin, error)
@@ -157,9 +161,11 @@ func (d droppedLogin) changed() bool {
 // anew is another, and two entries on one login are the same.
 func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior PriorBox, box Sandbox) (droppedLogin, error) {
 	holder, holds := Inner(box).(loginHolder)
-	switch {
-	case !holds:
+	if !holds {
 		return droppedLogin{}, nil
+	}
+	holder.TellLogins(req.Spec.Handing)
+	switch {
 	case req.given.NoLogin && prior.SignInID == NoSignIn:
 		return holder.DropLogin(ctx, nil)
 	case req.given.NoLogin:
@@ -308,6 +314,9 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 		return droppedLogin{}, err
 	}
 	dropped := readLogins(home, seeded, by, places, left)
+	if err = layout.names(ctx, dropped.values); err != nil {
+		return droppedLogin{}, err
+	}
 	if err = errors.Join(collectCopies(ctx, layout, seeded, held)...); err != nil {
 		return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, err)
 	}
@@ -566,6 +575,9 @@ func takeOutCopy(ctx context.Context, layout boxLayout, home *os.Root, rel, at s
 
 	place, rules := map[string]string{rel: at}, map[string]harnessprofile.FileRule{rel: seeded[rel].Rule}
 	values = readLogins(home, seeded, rules, place).values
+	if err = layout.names(ctx, values); err != nil {
+		return nil, nil, err
+	}
 	shut := map[string]error{} // which the caller marks the box for ([boxLayout.leave])
 	whole, lessened, err := takeOutMixed(ctx, layout, home, place, seeded, rules, stepped, shut)
 	if err == nil {
@@ -701,6 +713,9 @@ func seedLoginless(ctx context.Context, layout boxLayout, files map[string]strin
 		return nil, "", fmt.Errorf("sandbox: looking where box %s's login goes: %w", layout.id, err)
 	}
 	for _, seed := range seeds {
+		if err = layout.handed(ctx, seed); err != nil {
+			return nil, "", err
+		}
 		nowAt(seed.record, places)
 		maps.Copy(seeded, seed.record)
 	}
@@ -779,6 +794,11 @@ func (b *containerBox) DropLogin(ctx context.Context, kept map[string]harnesspro
 	return dropped, err
 }
 
+// TellLogins implements [loginHolder].
+func (b *directBox) TellLogins(handing func(context.Context, []string) error) {
+	b.layout.handing = handing
+}
+
 // HoldSeeded implements [loginHolder].
 func (b *directBox) HoldSeeded(ctx context.Context, files map[string]string,
 	rules, kept map[string]harnessprofile.FileRule) (dropped droppedLogin, err error) {
@@ -797,6 +817,11 @@ func (b *directBox) HoldLogin(ctx context.Context, files map[string]string,
 	rules, kept map[string]harnessprofile.FileRule, another bool) (dropped droppedLogin, err error) {
 	b.credentials, dropped, err = holdLogin(ctx, b.layout, files, rules, kept, another, false)
 	return dropped, err
+}
+
+// TellLogins implements [loginHolder].
+func (b *containerBox) TellLogins(handing func(context.Context, []string) error) {
+	b.layout.handing = handing
 }
 
 // HoldSeeded implements [loginHolder].

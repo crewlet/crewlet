@@ -490,8 +490,76 @@ func TestTheWakesALostRelaunchTookOffAreReportedOnce(t *testing.T) {
 				}
 				if run, found, err := rig.pending.Get(t.Context(), "t1"); err != nil {
 					t.Fatal(err)
-				} else if kept := found && len(unreadWakes(run.Steer.Notes)) == 1; kept != (c.want == nil) {
+				} else if kept := found && len(unreadWakes(run.Steer.Notes, PendingRun{})) == 1; kept != (c.want == nil) {
 					t.Errorf("on the row still: %v, want so only where no job was opened", kept)
+				}
+			})
+		})
+	}
+}
+
+// A MEET'S MESSAGE THE BRIEF TELLS IS READ BY THE JOB THAT OPENS, AND WAITS WHERE NONE
+// DOES: an outage the opening is asked through records it read once, by that job; one that
+// ends the launch before the write leaves it unread, for the next launch's brief. It is
+// never reported as a wake that job took off.
+//
+// Mutation: remove it with the rest as the job opens, or report it with them, and this
+// goes red.
+func TestAMeetsMessageTheBriefTellsIsReadByTheJobThatOpens(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lands  bool
+		lasts  time.Duration
+		opened bool
+	}{
+		"the job starts":                     {opened: true},
+		"after an outage that took it":       {lands: true, lasts: 4 * time.Second, opened: true},
+		"after an outage that took it not":   {lasts: 4 * time.Second, opened: true},
+		"its node drained, it never written": {lasts: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var ended []string
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) {
+					o.WakesEnded = func(_ context.Context, _ PendingRun, wakes []RunNote) {
+						ended = append(ended, idsOf(wakes)...)
+					}
+				})
+				unreadWake(t, rig, claimedRun(t, rig, true).LaunchID)
+				if _, _, err := rig.pending.mutateAny(t.Context(), "t1", func(run *PendingRun) bool {
+					run.Steer.Notes[0].Wake = &WakeItem{Meet: true}
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+				runs := &outageRuns{fleetRuns: rig.pending.runs, lands: c.lands, lasts: c.lasts}
+				rig.pending.runs = runs
+				req := relaunchReq()
+				req.BriefWakes = []RunNote{{ID: "w-1", Read: &NoteRead{Phase: "execute", Iteration: 2, Round: 1,
+					Boundary: string(types.SteerBoundaryBrief)}}}
+				if c.lasts > 0 {
+					rig.runner.Prepare = runs.opens
+				}
+				if !c.opened {
+					req.Draining = overFrom(time.Now().Add(openAskBudget), errors.New("the node drains"))
+				}
+				_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+				if (err == nil) != c.opened {
+					t.Fatalf("the launch answered %v, want it opened %v", err, c.opened)
+				}
+				time.Sleep(c.lasts)
+				synctest.Wait()
+				run, found, err := rig.pending.Get(t.Context(), "t1")
+				if err != nil || !found || len(run.Steer.Notes) != 1 {
+					t.Fatalf("the run's record: found %v, %v, %d notes", found, err, len(run.Steer.Notes))
+				}
+				read := run.Steer.Notes[0].Read
+				if (read != nil) != c.opened || (read != nil && (read.Launch != run.LaunchID || read.Iteration != 2 || read.Order != 1)) {
+					t.Errorf("the message is read %+v on job %s, want so %v, at its brief", read, run.LaunchID, c.opened)
+				}
+				if len(ended) != 0 {
+					t.Errorf("reported as taken off unread: %v", ended)
 				}
 			})
 		})

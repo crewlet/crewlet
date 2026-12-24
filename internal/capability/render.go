@@ -120,27 +120,30 @@ func integrationLine(in Integration, requestAccess bool) string {
 	return head + ": " + strings.Join(parts, " ")
 }
 
-// grantSentence is where a lane's level, permissions and scope are decided:
-// the seat's Crewlet grant, and the screen an administrator changes it on.
+// grantSentence is where a lane's level, permissions and scope are decided (the
+// seat's Crewlet grant, and the screen an administrator changes it on) and, on
+// a lane that takes grants, how the seat asks for the one permission it was
+// refused. What the vendor calls a permission and a scope is said here and not
+// by request_access, whose text every seat reads whatever it is connected to.
 func grantSentence(lane seataccess.Lane, requestAccess bool) string {
 	out := "Your Crewlet grant sets this; an administrator changes it under " +
 		seataccess.GrantPlace(lane) + "."
-	if slices.Contains(seataccess.GrantLanes(), lane) {
-		// THE WAY TO MORE, on the lane an agent meets a refusal on: a person
-		// editing the token at the vendor is drift the next sync undoes.
-		refusal := ""
-		if w := seataccess.GrantTermsOf(lane).Refusal; w != "" {
-			refusal = " (" + w + ")"
-		}
-		ask := "ask for that one permission with " + toolname.RequestAccess
-		if !requestAccess {
-			ask = "ask an administrator for that one permission " + askedWith(false)
-		}
-		out += " When " + seataccess.LaneName(lane) + " refuses a call for a permission you lack" + refusal +
-			", " + ask + "; never ask a person to change your credential at " + seataccess.LaneName(lane) +
-			" by hand."
+	if !slices.Contains(seataccess.GrantLanes(), lane) {
+		return out
 	}
-	return out
+	name, terms := seataccess.LaneName(lane), seataccess.GrantTermsOf(lane)
+	out += " When " + name + " refuses a call for a permission you lack (" + terms.Refusal + "), "
+	if !requestAccess {
+		// A person editing the token at the vendor is drift the next sync
+		// undoes, which request_access says for a seat offered it.
+		return out + "ask an administrator for that one permission " + askedWith(false) +
+			"; never ask a person to change your credential at " + name + " by hand."
+	}
+	out += "ask for that one permission with " + toolname.RequestAccess + ": `permission` is " + terms.Permission
+	if terms.Scope != "" {
+		out += ", and `scope` " + terms.Scope
+	}
+	return out + "."
 }
 
 // commandsSentence is one SSH host's read commands, as the seat types them.

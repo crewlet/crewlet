@@ -481,10 +481,9 @@ var _ tools.SeatCallable = (*codeReviewChange)(nil)
 func (t *codeReviewChange) Name() string { return CodeReviewChangeTool }
 
 func (t *codeReviewChange) Description() string {
-	return "Review a change's revision — its latest unless `revision` names one — in ONE record: a `verdict`, a " +
-		"`summary`, `findings` on lines the revision changes, and `carries`, your own standing findings that still " +
-		"stand; reviewing a later revision supersedes every other one of yours. A blocker holds the change until " +
-		"dismissed or not carried."
+	return "Review a change's revision, its latest by default, in one record. It supersedes your findings on " +
+		"earlier revisions, but for those `carries` names. A blocker holds the change until it is dismissed or " +
+		"not carried."
 }
 
 func (t *codeReviewChange) Parameters() map[string]any {
@@ -498,7 +497,8 @@ func (t *codeReviewChange) Parameters() map[string]any {
 			"verdict":  enum(spelled(gitlet.Verdicts())),
 			"summary":  map[string]any{"type": "string"},
 			"findings": map[string]any{
-				"type": "array",
+				"type":        "array",
+				"description": "On lines the revision changes.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -516,7 +516,8 @@ func (t *codeReviewChange) Parameters() map[string]any {
 					"required": []string{"path", "line_start", "severity", "category", "title"},
 				},
 			},
-			"carries": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"carries": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+				"description": "Ids of your own earlier findings that still stand."},
 		},
 		"required": []string{"change", "verdict"},
 	})
@@ -525,7 +526,7 @@ func (t *codeReviewChange) Parameters() map[string]any {
 // sideParam is a side argument as the conversation writes describe it.
 func sideParam() map[string]any {
 	return map[string]any{"type": "string", "enum": spelled(gitlet.Sides()),
-		"description": "new (the revision's head, the default) or old (its base)."}
+		"description": "new by default: the revision's head. old is its base."}
 }
 
 func (t *codeReviewChange) Call(ctx context.Context, args map[string]any) (tools.Result, error) {
@@ -668,9 +669,9 @@ var _ tools.SeatCallable = (*codeCommentOnChange)(nil)
 func (t *codeCommentOnChange) Name() string { return CodeCommentOnChangeTool }
 
 func (t *codeCommentOnChange) Description() string {
-	return "Comment on a change: a thread of its own — on a line, with `anchor` — or a reply to a `thread` or a " +
-		"`finding`. With `thread`, `resolve` marks the thread resolved (true) or open again (false), after the " +
-		"reply where there is one. `edit` makes `body` the words of a comment of your own."
+	return "Comment on a change: a new thread, on a line with `anchor`, or a reply to a `thread` or a `finding`. " +
+		"With `thread`, `resolve` marks it resolved, or open again where false. `edit` puts `body` in place of a " +
+		"comment of your own."
 }
 
 func (t *codeCommentOnChange) Parameters() map[string]any {

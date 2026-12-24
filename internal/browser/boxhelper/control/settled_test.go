@@ -676,8 +676,9 @@ func TestAKeyAsksOnlyWhereTheFocusMayHaveGone(t *testing.T) {
 // picker's indicator among their stops, reach the page's own fields at once,
 // after one click on the page; with a Tab gone into the frame, text is refused
 // no_answer once control.event_ms passed, and past a click back into a field
-// too, since the frame would take the focus as it goes on; and once it went on,
-// text is typed. On each pin, on the probe's clock.
+// too, since the frame would take the focus as it goes on; and once it went on
+// and the Tab came there, a click on the page's field and text are typed. On
+// each pin, on the probe's clock.
 //
 // Mutations, each red: ask every frame each time; let a Tab owe no answer; read
 // no focus on an indicator the browser draws.
@@ -693,6 +694,7 @@ func TestAPageBesideAFrameThatHangsStillTakesTyping(t *testing.T) {
 <script>for (const f of [first, second]) f.addEventListener('input', () => fetch('/beacon/' + f.id + '-' + f.value))</script>`)
 		g.page.Serve("/hung-frame", `<!doctype html><input id=p type=password><script>
 p.addEventListener('input', () => fetch('/beacon/leaked'))
+p.addEventListener('focus', () => fetch('/beacon/tab-came'))
 fetch('/held/stop').then(() => {
 	const wait = new XMLHttpRequest()
 	wait.open('GET', '/held/frame', false)
@@ -721,6 +723,7 @@ fetch('/beacon/hung-ready')
 		g.unanswered(t, c, f, "text with a Tab in the frame that hangs", frame, typed("d"))
 		g.unanswered(t, c, f, "text past a click back into a field", frame, clickAt(100, 20), typed("d"))
 		g.page.Release("frame")
+		awaitBeacon(t, g.page, "tab-came")
 		ok(t, "a click into the page's field once the frame went on", c.apply(t, f, clickAt(100, 70)), 1)
 		ok(t, "text after it", c.apply(t, f, typed("e")), 1)
 		awaitBeacon(t, g.page, "second-ce")

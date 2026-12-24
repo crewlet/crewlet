@@ -160,17 +160,22 @@ func BenchmarkALinksTransfers(b *testing.B) {
 // at rate zero.
 func benchLeaf(b *testing.B, rate int64, rtt time.Duration) (*natsobj.Backend, *natsobj.Backend) {
 	b.Helper()
+	var link *linktest.Link
+	var advertise string
+	if rate > 0 {
+		link = linktest.Distant(b, "", rate)
+		advertise = link.Addr()
+	}
 	member, err := js.StartServer(b.Context(), js.Config{ServerName: "member", SyncAlways: true,
-		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, StoreDir: brokertest.TempDir(b),
+		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, LeafAdvertise: advertise, StoreDir: brokertest.TempDir(b),
 		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: linkFleetAuth()})
 	if err != nil {
 		b.Fatalf("start the member: %v", err)
 	}
 	b.Cleanup(member.Shutdown)
 	port := member.LeafPort()
-	var link *linktest.Link
-	if rate > 0 {
-		link = linktest.Distant(b, fmt.Sprintf("127.0.0.1:%d", port), rate)
+	if link != nil {
+		link.To(fmt.Sprintf("127.0.0.1:%d", port))
 		var p int
 		if _, err := fmt.Sscanf(link.Addr(), "127.0.0.1:%d", &p); err != nil {
 			b.Fatal(err)

@@ -35,6 +35,7 @@ var fast = Timing{
 	ReAsk:          200 * time.Millisecond,
 	ReadBack:       600 * time.Millisecond,
 	ReadTerm:       40 * time.Millisecond,
+	OwnTerm:        40 * time.Millisecond,
 	PlacementRetry: 5 * time.Millisecond,
 }
 
@@ -90,6 +91,11 @@ func relationsBroken(tm Timing) []string {
 	// provisioning budget and multiplies a failing boot's time to say so.
 	check(tm.ReadBack < tm.Budget,
 		"a read-back gets %v against a create's %v", tm.ReadBack, tm.Budget)
+	// A CONSUMER ITS MAKER ALONE READS IS TAKEN FOR LOST WITHIN THE TIME IT IS
+	// GIVEN, or its term says nothing.
+	check(tm.OwnTerm <= tm.AskTerm,
+		"a consumer its maker alone reads is taken for lost after %v of the %v it is given",
+		tm.OwnTerm, tm.AskTerm)
 	return broken
 }
 
@@ -135,6 +141,7 @@ func TestEachTopologysTimingCarriesTheNumbersThisPackageNames(t *testing.T) {
 			ReAsk:          ReAsk,
 			ReadBack:       ReadBack,
 			ReadTerm:       ReadTerm,
+			OwnTerm:        OwnTerm(clustered),
 			PlacementRetry: PlacementRetry,
 		}
 		if got := Clustered(clustered).Timing(); got != want {
@@ -178,6 +185,12 @@ func TestATimingWithAnyFieldUnsetIsRefused(t *testing.T) {
 		"Ask":        func(tm Timing) error { return tm.Ask(t.Context(), ask, nil) },
 		"ReadWith":   func(tm Timing) error { return read(t.Context(), tm, ask) },
 		"Place":      func(tm Timing) error { return tm.Place(t.Context(), ask, nil) },
+		"MakeOwn": func(tm Timing) error {
+			_, err := MakeOwn(t.Context(), tm, func(ctx context.Context) (struct{}, error) {
+				return struct{}{}, ask(ctx)
+			}, func(struct{}) {})
+			return err
+		},
 	}
 	unset := map[string]func(*Timing){
 		"Budget":         func(tm *Timing) { tm.Budget = 0 },
@@ -187,6 +200,7 @@ func TestATimingWithAnyFieldUnsetIsRefused(t *testing.T) {
 		"ReAsk":          func(tm *Timing) { tm.ReAsk = 0 },
 		"ReadBack":       func(tm *Timing) { tm.ReadBack = 0 },
 		"ReadTerm":       func(tm *Timing) { tm.ReadTerm = 0 },
+		"OwnTerm":        func(tm *Timing) { tm.OwnTerm = 0 },
 		"PlacementRetry": func(tm *Timing) { tm.PlacementRetry = -time.Second },
 		// A LINK FOLLOWED WITH NOTHING BEYOND IT: a ceiling held while the
 		// link moves and capped at nothing past its span.

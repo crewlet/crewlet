@@ -219,8 +219,8 @@ func TestAHoldHeardOfGoesOn(t *testing.T) {
 }
 
 // A RUN TOLD TO END HAS ITS LAST TURN, however long: a note that crossed the end
-// gives its agent one, whose reports are answered the end again and never timed, so
-// neither the box's silence nor a check gone by ends the job under it.
+// gives its agent one, in which its box may report nothing for hours, and neither
+// that silence nor a check gone by ends the job under it.
 //
 // Mutation: a box told to end timed as any other.
 func TestARunToldToEndIsLeftItsLastTurn(t *testing.T) {
@@ -231,7 +231,7 @@ func TestARunToldToEndIsLeftItsLastTurn(t *testing.T) {
 	state := JobRunning
 	rig.polls(&state)
 	rig.runner.HoldAsks = true
-	rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Last: new(time.Minute)}, nil }
+	rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Last: new(3 * time.Hour)}, nil }
 	if _, live, err := rig.pending.StepHold(t.Context(), "t1", rig.get("t1").LaunchID,
 		func(h RunHold, now coord.StoreNow[coord.InRuns]) RunHold { return h.Choose(HoldEnd, nil, 0, now) }); err != nil || !live {
 		t.Fatalf("choosing the end = %v, %v", live, err)
@@ -240,9 +240,9 @@ func TestARunToldToEndIsLeftItsLastTurn(t *testing.T) {
 	if why := rig.get("t1").JobHold().Ended; why != WhyChosen {
 		t.Fatalf("the premise: the run is told to end for %q, want %q", why, WhyChosen)
 	}
+	rig.reports("t1", HoldReport{Working: true})
 	for waited := time.Duration(0); waited < 3*time.Hour; waited += HoldBeat {
-		rig.now = rig.now.Add(HoldBeat)
-		rig.reports("t1", HoldReport{Working: true})
+		rig.now = rig.now.Add(HoldBeat - time.Second)
 		if fired := rig.tick(); fired != 0 {
 			t.Fatalf("its last turn was ended %s in, recorded %q", waited, rig.get("t1").Launch.EndedHeld)
 		}

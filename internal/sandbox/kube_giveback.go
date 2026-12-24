@@ -48,7 +48,7 @@ func (h *KubeHomes) GiveBack(ctx context.Context, kept KeptBox, box string) erro
 				records.noteBack(ctx, kept.Turn)
 				noted = true
 			}
-			r.TakenBy = ""
+			r.TakenBy, r.Handed = "", kept.Handed // as the take found it: nothing was handed since
 			c.Labels[kubeLabelKeptBox] = r.Box
 			return setClaimRecord(c, r)
 		})

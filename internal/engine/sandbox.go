@@ -1451,7 +1451,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	e.runSteers.openHeard(in.Run.TurnID, in.Asked, input.Resume.Asked)
 	// AND EVERY WAKE A CONTINUATION OF THE RUN'S SESSION MAY HOLD, off the same
 	// record: each one read, and each its job was served and never read.
-	input.Resume.Wakes = e.runSteers.carriedWakes(in.Run)
+	// A meet's message is told with how its meet stands by now.
+	input.Resume.Wakes = e.meetsNow(ctx, in.Run, e.runSteers.carriedWakes(in.Run))
 	r, err := company.RunnerFor(ctx, in.Turn.Handle(), e.seatRegistry(company, in.Turn.Handle()), input)
 	if err != nil {
 		return err

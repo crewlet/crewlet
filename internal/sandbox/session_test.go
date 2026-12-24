@@ -226,6 +226,14 @@ func (k *sessionKeep) OpenHanded(turnID, sealed string) ([]byte, error) {
 	return []byte(body), nil
 }
 
+func (k *sessionKeep) SealBoxHanded(box string, handed []byte) (string, error) {
+	return k.SealHanded("box/"+box, handed)
+}
+
+func (k *sessionKeep) OpenBoxHanded(box, sealed string) ([]byte, error) {
+	return k.OpenHanded("box/"+box, sealed)
+}
+
 func (k *sessionKeep) MintedAt(ctx context.Context, _, _ string, _ time.Time) (time.Time, error) {
 	k.mu.Lock()
 	gate := k.mintGate

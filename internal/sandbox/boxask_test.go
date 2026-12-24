@@ -387,7 +387,7 @@ func TestATakenBoxIsSealedForNobody(t *testing.T) {
 				rig, logbook, provider, store, _, m, sealed := sealingNode(t, 32<<30)
 				kept := askedBox(t, rig, m, logbook, "t2", "b1")
 				ask := askOf(kept, nil)
-				if lost, err := store.Take(t.Context(), kept.Box, "t2", cmp.Or(taker, ask.Request.Turn)); err != nil ||
+				if lost, err := store.Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, cmp.Or(taker, ask.Request.Turn), ""); err != nil ||
 					lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
 				}

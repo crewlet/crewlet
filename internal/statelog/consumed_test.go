@@ -92,6 +92,35 @@ func TestASnapshotIsAdoptedOnlyWhereItHoldsThisNodesNewestRecord(t *testing.T) {
 	}
 }
 
+// NOR ONE THAT STOPS BEFORE A RECORD THE LOG LOST SINCE THESE ROWS APPLIED IT: they may be
+// its last copy. The join says which log, and which donor's artefact stopped short, whose
+// next may not.
+//
+// Mutations: refuse nothing for it; or refuse it as below a floor.
+func TestAJoinerTakesNoCopyThatStopsBeforeARecordTheLogLost(t *testing.T) {
+	t.Parallel()
+	h := newJoinHarness(t)
+	h.lost = map[string]uint64{"probe": 1 << 40}
+	_, err := h.adopter(t).Join(t.Context())
+	var none *statelog.NoOffer
+	if !errors.As(err, &none) {
+		t.Fatalf("Join = %v, want no offer", err)
+	}
+	if !slices.Equal(none.NotHeld, []string{"probe"}) || !slices.Equal(none.Short, []string{"donor"}) ||
+		len(none.Unready) != 0 || none.Unfit {
+		t.Errorf("no offer: %+v, want the probe's record not held and the donor short", none)
+	}
+	if h.holdAsks.Load() != 0 || h.closes.Load() != 0 {
+		t.Error("a transfer began for a snapshot that would lose a record")
+	}
+
+	covered := newJoinHarness(t)
+	covered.lost = map[string]uint64{"probe": 4_000}
+	if _, err := covered.adopter(t).Join(t.Context()); err != nil {
+		t.Errorf("Join = %v, want a copy past the lost record adopted", err)
+	}
+}
+
 // EVERY RECORD CONSUMED IS NAMED, WHATEVER IT DID, in the transaction that consumed it:
 // one a gate dropped or this build can't read is still one a peer may lack. A read barrier
 // writes nothing and is none, or a quiet log's tail would keep a node waiting for good.
