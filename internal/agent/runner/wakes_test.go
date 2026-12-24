@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,5 +76,58 @@ func TestAContinuationIsToldEveryWakeItsSessionMayLack(t *testing.T) {
 	if strings.Contains(again.Brief, served.Text) || strings.Contains(again.Brief, wakesAgainHeader) {
 		t.Errorf("the fresh brief tells the served wake, or tells wakes as ones it may already show:\n%s",
 			again.Brief)
+	}
+}
+
+// A MEET'S MESSAGE NO STEP READ IS TOLD BY EVERY BRIEF OF THE NEXT LAUNCH, once in each,
+// and its item named for the launch to record read: one nothing handed the job plainly,
+// one its harness was served as a message the session may already show.
+//
+// Mutation: leave either out of a brief, tell the first under the header, or name no item,
+// and this goes red.
+func TestEveryBriefTellsAMeetsMessageNoStepRead(t *testing.T) {
+	t.Parallel()
+	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
+	launched, req := launch(t, entries, buildOpts{}, 1, "", nil)
+	parked, _ := launched.Suspended()
+	parked.State.ActiveTools = req.Surface.Active()
+	wake := func(id, text, item string, unserved bool) runner.HeldWake {
+		return runner.HeldWake{Wake: steer.Wake{ID: id, Name: "ops", Meet: "6f1c1a52", Seq: 1,
+			Relation: steer.RelationColleague, Label: provenance.Label{Source: provenance.SourceMeetMessage}, Text: text},
+			Item: item, Unserved: unserved}
+	}
+	unread := wake("unread", "a message nothing handed the job", "item-1", true)
+	beside := wake("beside", "another of the same item", "item-1", true)
+	served := wake("served", "a message its harness was served", "item-2", false)
+	relauncher := &probingLauncher{basis: keptBasis}
+	collector, _ := buildWith(t, entries, buildOpts{calls: turnctx.NewCallLog(), launcher: relauncher, steer: steer.New(),
+		resume: &runner.Resume{State: parked.State, Wakes: []runner.HeldWake{unread, beside, served},
+			Asked: &runner.Asked{Question: "which branch?", Answer: "use main", By: "founder", SessionID: "s-1",
+				BoxKept: true}}})
+	if _, _, err := collector.Resume(t.Context(), nil); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	again := relauncher.last(t)
+	if again.Session == nil || again.Continue == nil {
+		t.Fatal("the relaunch continues no session")
+	}
+	if want := []string{"item-1", "item-2"}; !slices.Equal(again.Wakes, want) {
+		t.Errorf("the launch is to record %v read, want %v", again.Wakes, want)
+	}
+	for name, brief := range map[string]string{"fresh": again.Brief, "kept": again.Session.Brief,
+		"in place": again.Continue.Brief} {
+		for _, w := range []runner.HeldWake{unread, beside, served} {
+			if strings.Count(brief, w.Text) != 1 {
+				t.Errorf("the %s brief tells %q %d times, want once", name, w.ID, strings.Count(brief, w.Text))
+			}
+		}
+		if name == "fresh" {
+			continue
+		}
+		header := strings.Index(brief, wakesAgainHeader)
+		if header < 0 || !strings.Contains(brief[header:], "the message below") ||
+			strings.Index(brief, unread.Text) < strings.Index(brief, served.Text) {
+			t.Errorf("the %s brief does not tell the served message alone as one it may show:\n%s", name, brief)
+		}
 	}
 }

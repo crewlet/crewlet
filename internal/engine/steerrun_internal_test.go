@@ -2446,7 +2446,7 @@ func TestAMarkedNoteIsDeliveredWhereALaterLaunchToldItAgain(t *testing.T) {
 					if !slices.Equal(brief.Unanswered, []string{"n-1"}) {
 						t.Fatalf("the relaunch's brief says %v unanswered, want n-1", brief.Unanswered)
 					}
-					relaunch.RetoldNotes = retoldNotes(2, brief.Unanswered)
+					relaunch.RetoldNotes = readAtBrief(2, brief.Unanswered)
 				}
 				opened, err := store.BeginLaunch(ctx, relaunch, fence)
 				if err != nil {

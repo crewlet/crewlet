@@ -1962,6 +1962,12 @@ type PendingRun struct {
 	// among the reads ([RunNote.LostTake]). Never persisted as itself.
 	BriefNotes []RunNote `json:"-"`
 
+	// BriefWakes is TRANSIENT: the items of meets' messages no step read that the
+	// brief tells ([WakeItem.Meet]), by ID, each with the read to record. The opening
+	// keeps each and records it read by the job, where it removes every other wake
+	// unread: a meet's message has no delivery left to run as a turn of its own.
+	BriefWakes []RunNote `json:"-"`
+
 	// RetoldNotes is TRANSIENT: notes the turn has read that the brief tells
 	// again, by ID, each with the read to record. They are ones the record marked
 	// unanswered as the brief was built, a take having recorded them read and its
@@ -4032,8 +4038,8 @@ type PriorBox struct {
 	// ([LaunchRecord.CountRelease]): what the box's point is paired with where
 	// the copy is continued in place. "" where none was named.
 	Writer string
-	// Wakes are the wake items of the job that used the box that no step read, which
-	// the reset removed ([openNotes]): that job is over, so the launch reports each
+	// Wakes are the wake items of the job that used the box that no step read and the
+	// next brief tells not, which the reset removed ([openNotes]): that job is over, so the launch reports each
 	// ([CoordinatorOptions.WakesEnded]), and its delivery runs as a turn of its own.
 	Wakes []RunNote
 

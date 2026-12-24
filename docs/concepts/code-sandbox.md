@@ -3843,7 +3843,8 @@ message of its thread that the run's record had no room for still runs. A wake
 served and never confirmed, or never
 served, is not recorded worked: its delivery runs as a turn of its own once the
 run is over, and its job's end reports it `unconfirmed` or `unread`. A relaunch
-removes the job's unread wakes; a read one is the turn's, kept for every later
+removes the job's unread wakes, but for a [meet's message](meets.md#inside-a-meet),
+which its brief tells and which is recorded read there; a read one is the turn's, kept for every later
 launch, told to a fresh session and, as a message it may already show, to a
 continued session that may lack it, as is one its job was served and never
 confirmed. The review reads no wake.

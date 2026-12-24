@@ -857,7 +857,8 @@ agent_turn_browser_held    # a person's hold of this turn's browser, once it
 agent_turn_joined          # what became of a wake the engine handed this
                            # turn's running executor as a message about its
                            # work: `delivered` where a step of the run read
-                           # it (its delivery is then recorded worked and
+                           # it, or its next job's brief told it (a meet's
+                           # message) (its delivery is then recorded worked and
                            # starts no turn of its own), `unconfirmed` where
                            # its harness was handed it and never confirmed
                            # it, `unread` where nothing handed it over before

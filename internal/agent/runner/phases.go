@@ -503,9 +503,10 @@ type Resume struct {
 
 	// Wakes are the wakes on the run's record a session continued from it may
 	// hold (sandbox.RunNote.Wake), in the order filed: each a step read, the
-	// turn's worked, and each its job was served and never shown reading. A
-	// continuation that may lack one tells it again ([Runner.toldWakes]), and a
-	// fresh run is told every one read ([Runner.wakesRead]).
+	// turn's worked, and each its job was served and never shown reading; and each
+	// meet's message no step read ([HeldWake.Item]). A continuation that may lack one
+	// tells it again ([Runner.toldWakes]), and a fresh run is told every one that
+	// starts no turn of its own ([Runner.wakesRead]).
 	Wakes []HeldWake
 }
 
@@ -520,6 +521,13 @@ type HeldWake struct {
 	Read      bool
 	Restarted bool
 	Hook      bool
+
+	// Item is the record's item of a meet's message no step read, "" for any other
+	// wake: its delivery is spent, so every brief of the next launch tells it, and
+	// the launch records the item read there ([AgentRunRequest.Wakes]). Unserved is
+	// whether nothing handed it to the job either, so no session may show it.
+	Item     string
+	Unserved bool
 }
 
 // ResumeLead is one lead of the turn's, as the resume opened it.
@@ -959,8 +967,8 @@ func (r *Runner) executorBrief(notes string, history []ledger.Iteration,
 		// from the turn as corrected, then the notes this brief is first to read: the
 		// run is a fresh session, so its brief carries them ([Runner.steered]). IN
 		// THE ORDER THE RECORD READ THEM, including a lost take's note and a hook's
-		// served one ([Runner.inReadOrder]). Then every wake a step of the turn's
-		// run read, which the turn worked ([Runner.wakesRead]).
+		// served one ([Runner.inReadOrder]). Then every wake that starts no turn of
+		// its own ([Runner.wakesRead]).
 		Steered: append(r.readFirst(fresh), r.wakesRead()...),
 	})
 }

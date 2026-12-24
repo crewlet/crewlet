@@ -408,7 +408,8 @@
 // Wakes between two steps join one unserved item, a meet's in room apart
 // ([MaxMeetWakes]); a hook serves an item once.
 // A read item is the turn's and outlives its job; an unread one goes with it,
-// its delivery left to a turn of its own.
+// its delivery left to a turn of its own, but for a meet's, whose delivery is
+// spent: the next job's brief reads it ([PendingRun.BriefWakes]).
 //
 // # Stopping a seat's running work
 //

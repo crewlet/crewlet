@@ -378,7 +378,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		Restart: restartOf(existing.Launch.ResumedCount), Writer: existing.Launch.CountRelease,
 		// And the wakes that job was handed and never read, which this
 		// write removes ([openNotes]) for the launch to report.
-		Wakes: unreadWakes(existing.Steer.Notes),
+		Wakes: unreadWakes(existing.Steer.Notes, run),
 		// And its memory record, whose setup listing the box keeps
 		// ([PriorBox.MemoryLaunch]).
 		MemoryLaunch: existing.Launch.MemoryLaunch,

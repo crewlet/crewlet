@@ -391,20 +391,19 @@ type LaunchRequest struct {
 	// on through a drain.
 	Draining func() error
 
-	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
-	// person's authority to send the turn a note is decided on
-	// ([RunSteer.Seat]) — and BriefNotes the notes the job's brief carries,
-	// each sealed, which the write that opens the job records read by it
-	// ([PendingRun.BriefNotes]). RetoldNotes are the notes the turn has read
-	// whose read the record marked unanswered, which the brief tells again,
-	// by ID: the same write records each read by the job, told again, where
-	// the record still marks it ([PendingRun.RetoldNotes]). HandedNotes are
-	// the notes the turn's first segment's box still held unread as the
-	// launch began, each sealed, which the same write files WAITING after them
-	// ([PendingRun.HandedNotes]). All written onto the record the launch
-	// opens, never anywhere else. Empty writes no anchor and files nothing.
+	// SteerSeat is the turn's seat, sealed by the engine, the anchor a person's
+	// authority to send the turn a note is decided on ([RunSteer.Seat]). The rest
+	// are what the write that opens the job does with the turn's notes: BriefNotes,
+	// sealed, are the notes its brief carries, read by it ([PendingRun.BriefNotes]);
+	// BriefWakes the unread meets' messages it tells, by ID, read by it too
+	// ([PendingRun.BriefWakes]); RetoldNotes the notes whose read the record marked
+	// unanswered, by ID, told again ([PendingRun.RetoldNotes]); HandedNotes, sealed,
+	// those the first segment's box still held unread, filed WAITING after them
+	// ([PendingRun.HandedNotes]). All written onto the record the launch opens,
+	// never anywhere else. Empty writes no anchor and files nothing.
 	SteerSeat   []byte
 	BriefNotes  []RunNote
+	BriefWakes  []RunNote
 	RetoldNotes []RunNote
 	HandedNotes []RunNote
 
@@ -1125,6 +1124,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// waiting after them. See [PendingStore.BeginLaunch].
 		Steer:       RunSteer{Seat: req.SteerSeat},
 		BriefNotes:  req.BriefNotes,
+		BriefWakes:  req.BriefWakes,
 		RetoldNotes: req.RetoldNotes,
 		HandedNotes: req.HandedNotes,
 		// WHAT THE TURN HOLDS FROM GITLET'S EXPIRY, on the row before

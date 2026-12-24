@@ -538,6 +538,10 @@ type Wake struct {
 	Meet string
 	Seq  int
 
+	// MeetNow is how that meet stands for the run as a brief tells w, read then and
+	// never sealed: zero for a message a step is handed, whose meet is open.
+	MeetNow MeetNow
+
 	// Happened is what happened, where the wake is an event rather than a
 	// message somebody wrote ([types.ExternalNotification.Happened]), nil for a
 	// message. Text is then what the event carries of somebody's words, a
@@ -594,6 +598,26 @@ type Principal struct {
 	Kind types.ActsAsKind `json:"kind"`
 	ID   string           `json:"id"`
 	Name string           `json:"name"`
+}
+
+// MeetNow is how a meet stands for a run told one of its messages later
+// ([Wake.MeetNow]).
+type MeetNow string
+
+const (
+	// MeetOpen is a meet still open, the run in it.
+	MeetOpen MeetNow = ""
+	// MeetClosed is a meet closed since, or gone after its retention.
+	MeetClosed MeetNow = "closed"
+	// MeetLeft is an open meet the run is no longer in.
+	MeetLeft MeetNow = "left"
+	// MeetUnknown is a meet whose record could not be read.
+	MeetUnknown MeetNow = "unknown"
+)
+
+// Valid reports whether n is a standing this build names.
+func (n MeetNow) Valid() bool {
+	return n == MeetOpen || n == MeetClosed || n == MeetLeft || n == MeetUnknown
 }
 
 // InAMeet reports whether w was said in a meet ([Wake.Meet]).
