@@ -134,6 +134,10 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 	if err != nil {
 		return KeptFacts{}, err
 	}
+	// WHAT WENT UNREAD held values nobody knows, so the home cannot be scrubbed of them.
+	if dropped.unread != nil {
+		return KeptFacts{}, fmt.Errorf("sandbox: box %s cannot be kept: %w", id, dropped.unread)
+	}
 	// secrets HOLD WHAT THE LOGINS DID as they were read before the keep; what one held
 	// as it went is newer.
 	secrets = slices.Concat(secrets, dropped.values)

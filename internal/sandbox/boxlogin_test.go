@@ -289,6 +289,33 @@ func TestADroppedLoginAnswersWhatItHeld(t *testing.T) {
 	}
 }
 
+// A HOME WHOSE LOGIN WENT UNREAD IS NOT KEPT: what it held is not known, so the home cannot
+// be scrubbed of it.
+//
+// Mutation: keep it, scrubbed of what was read alone.
+func TestAHomeWhoseLoginWentUnreadIsNotKept(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		content string
+		kept    bool
+	}{
+		"one that reads":        {rotatedLogin, true},
+		"one past what is read": {strings.Repeat("x", hostbox.MaxCredentialBytes+1), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, nobodys := movedBox(t, "true"), map[string]string{loginRel: filepath.Join(t.TempDir(), "credentials.json")}
+			if held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), nobodys, testRules(nobodys), wholeFiles(loginRel)); err != nil || held.keptOut != "" {
+				t.Fatalf("the premise: HoldSeeded: %+v, %v", held, err)
+			}
+			writeHome(t, b, loginRel, tc.content)
+			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); (err == nil) != tc.kept {
+				t.Errorf("KeepBox: %v, want it kept: %v", err, tc.kept)
+			}
+		})
+	}
+}
+
 // A BOX THAT HOLDS NO LOGIN IS SEEDED, and its end writes a refresh of it back, also
 // once the box was reattached, as after an engine's restart; in both cells that keep
 // one.
