@@ -14,8 +14,9 @@ const (
 	raceFence   = "=================="
 )
 
-// deaths are how the runtime begins its last words. The testing package's own
-// lines are framed or indented, so none of a test's begins with one.
+// deaths are how the runtime begins its last words. A test can print such a
+// line itself, a child's stderr passed through, so one is taken for the
+// runtime's only in a binary that did not end by itself ([runtimeReports]).
 var deaths = []string{"panic: ", "fatal error: ", "unexpected fault address ",
 	"runtime: goroutine stack exceeds ", "SIGQUIT: quit"}
 
@@ -40,6 +41,12 @@ type runtimeReports struct {
 	death   []string
 	from    map[string]int
 	dropped bool
+
+	// ended is whether the binary's tests ran to their end: package testing
+	// then prints a bare PASS or FAIL, which no test is named for. A panic, a
+	// fatal error, the timeout's own panic and an os.Exit under a test all
+	// come before it, and what a TestMain says after it is the package's.
+	ended bool
 }
 
 // framing is whether line is the testing package's own, saying which test
@@ -54,6 +61,10 @@ func framing(line string) bool {
 // ends is written to out at once, so it stands above every test failed for it.
 // What another test said in the middle of one stays in it.
 func (p *runtimeReports) output(out io.Writer, pkg, key, line string, buffered map[string][]string) (raced, ended bool) {
+	own := strings.HasSuffix(key, "\x00")
+	if verdict := strings.TrimSpace(line); own && (verdict == "PASS" || verdict == "FAIL") {
+		p.ended = true
+	}
 	switch {
 	case framing(line):
 		return false, false
@@ -72,7 +83,7 @@ func (p *runtimeReports) output(out io.Writer, pkg, key, line string, buffered m
 		return true, false
 	}
 	p.last = key
-	if strings.HasSuffix(key, "\x00") {
+	if own {
 		return false, false // the package's own line, printed as it came
 	}
 	if p.death == nil && !slices.ContainsFunc(deaths, func(d string) bool { return strings.HasPrefix(line, d) }) {
@@ -103,15 +114,16 @@ func (p *runtimeReports) quiet(key string) {
 }
 
 // end writes what is left once the package failed or its stream stopped: a
-// race report cut short, which it reports, and the runtime's last words where
-// a dropped buffer held some of them, whole and once, so they are taken out of
-// the buffers still held. Where every buffer is still held, they print there.
+// race report cut short, which it reports, and, of a binary that did not end by
+// itself, the runtime's last words where a dropped buffer held some of them,
+// whole and once, so they are taken out of the buffers still held. Where every
+// buffer is still held, they print there.
 func (p *runtimeReports) end(out io.Writer, pkg string, buffered map[string][]string) (raced bool) {
 	if p.race != nil {
 		p.writeRace(out, pkg)
 		raced = true
 	}
-	if p.dropped {
+	if p.dropped && !p.ended {
 		fmt.Fprintf(out, "=== DIED in %s (what its tests said from the runtime's last words on, whichever "+
 			"test each line was filed under)\n%s", short(pkg), strings.Join(p.death, ""))
 		for key, from := range p.from {

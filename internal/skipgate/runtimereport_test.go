@@ -162,12 +162,13 @@ func TestARaceReportCutShortIsPrinted(t *testing.T) {
 }
 
 // THE RUNTIME'S LAST WORDS ARE PRINTED WHOLE AND ONCE, where some of them were
-// filed under a test that had passed; and a passing package whose test only
-// printed such words says nothing of them.
+// filed under a test that had passed. A binary that ended by itself, passed or
+// failed, had none: a test of it only printed such words.
 //
 // Mutation: drop a passing test's buffer whatever it holds, and the panic is
 // gone while the stack below it stands under a test that has nothing to do
-// with it.
+// with it. Take the words for the runtime's in a binary that ended by itself,
+// and an unrelated failure prints them as a death.
 func TestTheRuntimesLastWordsAreNotDroppedWithAPassingTest(t *testing.T) {
 	t.Parallel()
 	for _, death := range []string{"panic: send on closed channel", "fatal error: concurrent map writes"} {
@@ -196,10 +197,17 @@ func TestTheRuntimesLastWordsAreNotDroppedWithAPassingTest(t *testing.T) {
 				t.Errorf("orphaned = %d, want the one test the binary died under", r.orphaned)
 			}
 
-			_, out = rendered(t, append(stream, said{action: "pass", test: "TestRuns"}, said{action: "pass"})...)
+			_, out = rendered(t, append(stream, said{action: "pass", test: "TestRuns"}, said{line: "PASS"}, said{action: "pass"})...)
 			if strings.Contains(out, death) {
 				t.Errorf("a package that passed printed its test's words:\n%s", out)
 			}
+
+			_, out = rendered(t, append(stream, said{action: "fail", test: "TestRuns"}, said{line: "FAIL"},
+				said{line: "FAIL\tinternal/x\t0.1s"}, said{action: "fail"})...)
+			if strings.Contains(out, "=== DIED") || strings.Contains(out, death) {
+				t.Errorf("a binary that ended by itself is said to have died of what a passing test printed:\n%s", out)
+			}
+			once(t, out, "=== CONT  TestRuns\ngoroutine 41 [running]:\n\t/src/box.go:12 +0x44\n")
 		})
 	}
 }
