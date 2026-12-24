@@ -378,21 +378,12 @@ func TestTheReaperTriesABoxItCannotDeleteOnceAGrace(t *testing.T) {
 	box := mustCreate(t, local, Spec{})
 	layout := layoutOf(t, box)
 	release := holdBoxes(t, local)
-	said := func(event string) int {
-		n := 0
-		for line := range strings.Lines(logs.String()) {
-			if strings.Contains(line, event) && strings.Contains(line, layout.id) {
-				n++
-			}
-		}
-		return n
-	}
 	for grace := 1; grace <= 2; grace++ {
 		ageBox(t, box, 2*time.Hour)
 		for range 3 {
 			local.reapOrphans(t.Context(), time.Minute)
 		}
-		tried, reaped := said("local_sandbox_not_removed"), said("local_sandbox_orphan_reaped")
+		tried, reaped := said(logs, "local_sandbox_not_removed", layout), said(logs, "local_sandbox_orphan_reaped", layout)
 		if tried != grace || reaped != 0 {
 			t.Fatalf("after %d graces of three launches the box was tried %d times and said reaped %d; want %d and 0",
 				grace, tried, reaped, grace)
@@ -401,9 +392,9 @@ func TestTheReaperTriesABoxItCannotDeleteOnceAGrace(t *testing.T) {
 	release()
 	ageBox(t, box, 2*time.Hour)
 	local.reapOrphans(t.Context(), time.Minute)
-	if _, err := os.Stat(layout.root); !errors.Is(err, fs.ErrNotExist) || said("local_sandbox_orphan_reaped") != 1 {
+	if _, err := os.Stat(layout.root); !errors.Is(err, fs.ErrNotExist) || said(logs, "local_sandbox_orphan_reaped", layout) != 1 {
 		t.Errorf("once it may be deleted the box is %v, said reaped %d times; want it gone, said once", err,
-			said("local_sandbox_orphan_reaped"))
+			said(logs, "local_sandbox_orphan_reaped", layout))
 	}
 }
 

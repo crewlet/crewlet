@@ -196,6 +196,9 @@ type boxLayout struct {
 	// opening observes each directory the box's removal is about to open
 	// ([openDirs]), its backend's ([Local.opening]): nil in production.
 	opening func(dir string)
+	// stampEvery is how often [keepStamped] stamps the box, its backend's
+	// ([Local.stampEvery]): zero, for [provisionRefresh], in production.
+	stampEvery time.Duration
 	// statTaken observes each read's open once the one stat that sizes it
 	// and that its change check compares with is taken ([boxLayout.opened]):
 	// nil in production, a test's writer growing the file there.
@@ -1410,6 +1413,10 @@ type Local struct {
 	// opening observes each directory a removal of a box of this backend opens
 	// ([openDirs]): nil in production, a test's link swapped in there.
 	opening func(dir string)
+	// stampEvery is how often a box of this backend is stamped while it is built
+	// or filled ([keepStamped]): zero, for [provisionRefresh], in production, and
+	// shorter in a test that waits for a stamp.
+	stampEvery time.Duration
 	// groups is where this machine counts what each container box uses.
 	groups boxGroups
 }
@@ -1472,7 +1479,8 @@ func (l *Local) layout(id string) (boxLayout, error) {
 // layoutOf is [Local.layout] of an id known to be a box's.
 func (l *Local) layoutOf(id string) boxLayout {
 	layout := boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
-		credentialSteps: l.credentialSteps, loginStep: l.loginStep, opening: l.opening}
+		credentialSteps: l.credentialSteps, loginStep: l.loginStep, opening: l.opening,
+		stampEvery: l.stampEvery}
 	if l.opts.Placement == Container {
 		layout.seenHome = DefaultHome
 	}
@@ -1557,8 +1565,8 @@ type createOptions struct {
 	// login. The box is kept stamped while it runs, which may be a build of
 	// minutes.
 	fill func(layout boxLayout) error
-	// build makes a cached home's build box: no run record, which names a
-	// turn or a check, so the orphan sweep takes one a crash left.
+	// build makes a cached home's build box, recorded as one ([boxRun]) for the
+	// orphan reaper to take where a crash left it.
 	build bool
 }
 
@@ -1619,17 +1627,22 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 		discardBox(layout)
 		return nil, localErrorf("could not seed local sandbox %s with its login: %v", id, err)
 	}
-	if !opts.build {
-		if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement,
-			Seat: spec.Seat}); err != nil {
-
-			// NO BOX WITHOUT IT: until its job starts nothing else says whose the
-			// box is, so one left by a crash would stand unclaimed.
-			discardBox(layout)
-			return nil, localErrorf("could not record what local sandbox %s is made for: %v", id, err)
-		}
+	made := boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement, Seat: spec.Seat}
+	if opts.build {
+		made = boxRun{Build: l.cli.holder(), Placement: l.opts.Placement}
+	}
+	if err = recordRun(layout, made); err != nil {
+		// NO BOX WITHOUT IT: until its job starts nothing else says whose the
+		// box is, so one left by a crash would stand unclaimed.
+		discardBox(layout)
+		return nil, localErrorf("could not record what local sandbox %s is made for: %v", id, err)
 	}
 	touchAlive(layout)
+	if opts.build {
+		// Its start too, which may pull the image: its stamp alone says that a
+		// build is at work ([Local.reapOrphans]).
+		defer keepStamped(layout)()
+	}
 
 	if l.opts.Placement == Direct {
 		localLog.Info("local_sandbox_created", "sandbox_id", id, "placement", string(Direct), "home", layout.home())
@@ -1884,13 +1897,16 @@ const exitPollInterval = 20 * time.Millisecond
 // the boxes on this host, and whose they are
 // ---------------------------------------------------------------------
 
-// boxRun is a box's record of what it was made for — a run's turn, or a
-// check's attempt ([Spec.Check]), never both — and the cell it is in: which of
-// this host's two backends reaches it, since both keep their boxes under one
-// root.
+// boxRun is a box's record of the one thing it was made for — a run's turn, a
+// check's attempt ([Spec.Check]), or the build of a cached home — and the cell
+// it is in: which of this host's two backends reaches it, since both keep their
+// boxes under one root.
 type boxRun struct {
-	TurnID    string    `json:"turn_id,omitempty"`
-	Check     string    `json:"check,omitempty"`
+	TurnID string `json:"turn_id,omitempty"`
+	Check  string `json:"check,omitempty"`
+	// Build names the runtime that holds a build box's container
+	// ([containerCLI.holder]): no other can remove it, or say that it is gone.
+	Build     string    `json:"build,omitempty"`
 	Placement Placement `json:"placement"`
 
 	// Seat is the agent id of the run's seat ([Spec.Seat]), for what the box uses to
@@ -1901,9 +1917,9 @@ type boxRun struct {
 }
 
 // recordRun writes the box's record of what it was made for. A box made for
-// neither a turn nor a check records nothing.
+// none of the three records nothing.
 func recordRun(l boxLayout, run boxRun) error {
-	if run.TurnID == "" && run.Check == "" {
+	if run.purposes() == 0 {
 		return nil
 	}
 	blob, err := json.Marshal(run)
@@ -1916,9 +1932,21 @@ func recordRun(l boxLayout, run boxRun) error {
 	return nil
 }
 
+// purposes is how many of the things a box is made for run names: one, in any
+// record [recordRun] writes.
+func (run boxRun) purposes() int {
+	n := 0
+	for _, purpose := range []string{run.TurnID, run.Check, run.Build} {
+		if purpose != "" {
+			n++
+		}
+	}
+	return n
+}
+
 // recordedRun is what a box records it was made for ([recordRun]), and false
 // where it records nothing it can use: no record, or one unreadable or naming
-// not exactly one of a turn and a check in a known cell, which the error says.
+// not exactly one purpose in a known cell, which the error says.
 // THE ONE READING, so the boxes its host's sweep reclaims ([Local.RunBoxes]),
 // those its node's check runner reclaims ([Local.CheckBoxes]) and those the
 // orphan reaper judges ([Local.reapOrphans]) part the host's boxes.
@@ -1931,8 +1959,9 @@ func recordedRun(l boxLayout) (boxRun, bool, error) {
 	if err == nil {
 		err = json.Unmarshal(blob, &run)
 	}
-	if err == nil && ((run.TurnID == "") == (run.Check == "") || !run.Placement.Valid()) {
-		err = fmt.Errorf("the record names turn %q and check %q in cell %q", run.TurnID, run.Check, run.Placement)
+	if err == nil && (run.purposes() != 1 || !run.Placement.Valid()) {
+		err = fmt.Errorf("the record names turn %q, check %q and build %q in cell %q", run.TurnID, run.Check,
+			run.Build, run.Placement)
 	}
 	if err != nil {
 		return boxRun{}, false, err
@@ -2037,18 +2066,17 @@ func (l *Local) recordedBoxes(unusable func(boxLayout, error)) ([]recordedBox, e
 // orphan reaping
 // ---------------------------------------------------------------------
 
-// reapOrphans removes the box directories left behind that record neither a
-// run nor a check ([recordedRun]), bounded by the host grace
-// ([LocalOptions.HostGrace]). A recorded box is its host's sweep's
-// ([Waiter.sweep]) or its node's check runner's ([CheckBox]), each asking a
-// row: a PARKED run's box has an exited job and an untouched stamp, and is
-// kept to its pause TTL, past a grace that would have reaped it.
+// reapOrphans removes the boxes left behind that record neither a run nor a
+// check ([recordedRun]) and that nothing stamped ([lastSeen]) for a whole host
+// grace ([LocalOptions.HostGrace]). Those two are for [Waiter.sweep] and the
+// check runner ([CheckBox]), which ask a row: a PARKED run's box has an exited
+// job and an untouched stamp, and is kept to its pause TTL, past the grace.
 //
-// Any other box is reaped only when it fails BOTH questions. IN USE? A live
-// process group still the box's own job (direct) or an existing container,
-// asked of the OS. ABANDONED? Its stamp ([boxLayout.aliveFile]) untouched for a
-// whole grace. Age alone is not orphanhood: the root's mtime is its birth
-// ([lastSeen]); reaping on it would delete a long run's checkout under its job.
+// A BUILD BOX goes on its stamp alone, kept fresh to the build's end
+// ([keepStamped]): its container runs until removed, a crash or not. Any other
+// must also have NOTHING RUNNING IN IT, asked of the OS: its own job's live
+// process group (direct), or an existing container. Age alone is no sign: the
+// root's mtime is its birth, and a long run would lose its checkout.
 func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 	boxes := filepath.Join(l.root, "boxes")
 	entries, err := os.ReadDir(boxes)
@@ -2056,7 +2084,7 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		return
 	}
 	cutoff := time.Now().Add(-max(minReapAge, olderThan))
-	var candidates []boxLayout
+	var builds, candidates []boxLayout
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -2065,12 +2093,33 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if !lastSeen(layout).Before(cutoff) {
 			continue
 		}
-		if _, recorded, _ := recordedRun(layout); recorded {
-			// Its host's sweep's or its check runner's, whatever its job and
-			// stamp say.
+		switch run, recorded, _ := recordedRun(layout); {
+		case !recorded:
+			candidates = append(candidates, layout)
+		case run.Build != "" && run.Build == l.cli.holder():
+			builds = append(builds, layout)
+		}
+		// Any other is its host's sweep's or its check runner's, whatever its
+		// job and stamp say, or a build in a container this cell can't reach.
+	}
+	for _, layout := range builds {
+		if ctx.Err() != nil {
+			return
+		}
+		if !lastSeen(layout).Before(cutoff) {
+			continue // Another launch took it while this one removed those before.
+		}
+		// STAMPED WHILE IT GOES, which the runtime may take longer over than a
+		// grace: no launch beside this one removes it too, and what stays is
+		// tried again a grace later.
+		stop := keepStamped(layout)
+		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(layout.id)}
+		removed := box.discard(ctx)
+		stop()
+		if !removed {
 			continue
 		}
-		candidates = append(candidates, layout)
+		localLog.Info("local_sandbox_orphan_reaped", "sandbox_id", layout.id)
 	}
 	if len(candidates) == 0 {
 		// The common case, and the reason age is tested first: this runs on
@@ -2096,10 +2145,7 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 			sweepPlaced(layout)
 		}
 		if !discardBox(layout) {
-			// A GRACE LATER AGAIN, not at every create from now on: its age
-			// is its directory's own ([lastSeen]), its stamp gone with its records.
-			now := time.Now()
-			_ = os.Chtimes(layout.root, now, now)
+			markSeen(layout) // A grace later again, not at every create from now on.
 			continue
 		}
 		localLog.Info("local_sandbox_orphan_reaped", "sandbox_id", layout.id)
@@ -2132,6 +2178,21 @@ func lastSeen(l boxLayout) time.Time {
 	// Vanished mid-scan. Report it as brand new so this pass leaves it alone
 	// rather than racing whatever is deleting it.
 	return time.Now()
+}
+
+// markSeen makes now when the box was last known to be in use, where [lastSeen]
+// reads it: its stamp, or its directory where it has none. It makes nothing, so
+// a box deleted meanwhile stays deleted.
+func markSeen(l boxLayout) {
+	now := time.Now()
+	if records, err := l.openRecords(); err == nil {
+		err = records.Chtimes(aliveRecord, now, now)
+		_ = records.Close()
+		if err == nil {
+			return
+		}
+	}
+	_ = os.Chtimes(l.root, now, now)
 }
 
 // boxIsAlive reports whether this box still has something running in it.
