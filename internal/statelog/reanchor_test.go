@@ -739,6 +739,8 @@ type reanchorLog struct {
 	// landed as before any expectation is checked. The solo broker — the
 	// default here — checks the expectation first and refuses instead.
 	dedupeFirst bool
+	// late is how long after its usual instant the broker stores what lands from now on.
+	late time.Duration
 	// landed runs once after the next append that lands — a caller giving
 	// up the moment the record is on the log.
 	landed func()
@@ -748,6 +750,7 @@ type reanchorLog struct {
 type reanchorRecord struct {
 	subject string
 	body    []byte
+	late    time.Duration
 }
 
 func newReanchorLog(order *[]string, created ...time.Time) *reanchorLog {
@@ -800,7 +803,7 @@ func (l *reanchorLog) Append(_ context.Context, subject, msgID string, expect *u
 // landLocked stores one record. The caller holds mu.
 func (l *reanchorLog) landLocked(subject, msgID string, body []byte) uint64 {
 	l.seq++
-	l.bySeq[l.seq] = reanchorRecord{subject: subject, body: body}
+	l.bySeq[l.seq] = reanchorRecord{subject: subject, body: body, late: l.late}
 	l.last[subject] = l.seq
 	l.ids[msgID] = l.seq
 	return l.seq
@@ -859,7 +862,7 @@ func (l *reanchorLog) At(_ context.Context, seq uint64) (string, []byte, time.Ti
 	if !held {
 		return "", nil, time.Time{}, false, nil
 	}
-	return rec.subject, rec.body, reanchorCreated.Add(time.Duration(seq) * time.Second), true, nil
+	return rec.subject, rec.body, reanchorCreated.Add(time.Duration(seq)*time.Second + rec.late), true, nil
 }
 
 func (l *reanchorLog) CreatedAt(context.Context) (time.Time, error) {

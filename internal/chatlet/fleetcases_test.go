@@ -570,6 +570,36 @@ func TestNodesLeftBehindAnswerEachOthersGates(t *testing.T) {
 	w.agrees()
 }
 
+// AN OPERATION ASKED TWICE IS TOLD OF A GATE THE PEER DOESN'T APPLY: the one that came between is
+// by a node the peer evicted, and counts for whoever is left behind.
+//
+// Mutation: go by the peer's word alone.
+func TestAReadmissionAskedAgainIsToldOfAnEvictionThePeerDoesntApply(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	b.goesOn(false)
+	w.say("  b is gone for good")
+	b.takes("a", false)
+	b.takes("c", false)
+	c.takes("b", false)
+	op := w.op()
+	if res, err := c.gates("b", true, op); err != nil {
+		w.fails("c's readmission of b is %v (%v), want it taken", res, err)
+	}
+	a.takes("b", false)
+	w.log.forget()
+	var refused *statelog.Unavailable
+	if _, err := c.gates("b", true, op); !errors.As(err, &refused) || refused.Reason != statelog.ReasonSuperseded {
+		w.fails("c's readmission of b asked again is %v, want it superseded by a's eviction", err)
+	}
+	a.goesOn(false)
+	c.adoptsFrom("a")
+	w.agrees()
+}
+
 // A GATE COUNTS WHERE IT LANDED: an eviction of its writer that comes after it takes nothing back,
 // though it's on the log by the time the writer asks what became of its record.
 func TestAGateLandedBeforeItsWriterWasEvictedIsTaken(t *testing.T) {

@@ -52,7 +52,7 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 //
 // The retention report shows it on the new log until then, to the node it left behind.
 //
-// Mutations: name the peers with a row alone; judge its row by the stream these rows are of.
+// Mutation: name the peers with a row alone.
 func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 	t.Parallel()
 	for name, published := range map[string]bool{"its row is there": true, "it has no row": false} {
@@ -92,6 +92,43 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 			}
 			mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
 		})
+	}
+}
+
+// EACH NODE IS JUDGED BY THE LOG AS IT IS NOW where it was built again under this node while it
+// ran, which holds the old one's instant until it re-anchors: a node on the new log is ahead,
+// and one that never left the old one is left behind beside this one.
+//
+// Mutation: judge a node's row by the stream these rows are of.
+func TestTheReportJudgesNodesByTheLogBuiltAgainUnderThisOne(t *testing.T) {
+	t.Parallel()
+	b, cfg := bootstrapOfB(t)
+	e, back := bootNode(t, &b, cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	mustEvict(t, e, "a write before the log is rebuilt", "op-before", "node-before")
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	old := running.runner.StreamCreatedAt()
+	rebuildLog(t, jetStreamOn(t, back), running.spec)
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the tracker's log: %v", err)
+	}
+	for node, at := range map[string]coord.DomainPosition{
+		"node-x": {Generation: 1, Seq: 1, AppliedThrough: 1, StreamCreatedAt: stats.CreatedAt},
+		"node-y": {Seq: 1, AppliedThrough: 1, StreamCreatedAt: old},
+	} {
+		if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: node, At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{running.domain.Name(): at}}); err != nil {
+			t.Fatalf("publish %s's row: %v", node, err)
+		}
+	}
+	report, up := e.RetentionReport(t.Context())
+	got := map[string]statelog.GenerationState{}
+	for _, n := range report.Nodes {
+		got[n.NodeID] = n.Domains[running.domain.Name()].GenerationState
+	}
+	if !up || got["node-x"] != statelog.GenerationAhead || got["node-y"] != statelog.GenerationLeft {
+		t.Errorf("the retention report says %v (%v), want node-x ahead on the new log and node-y left on the old", got, up)
 	}
 }
 
@@ -180,8 +217,8 @@ func saysItReads(t *testing.T, e *Engine, running *runningLog, nodes ...string) 
 	}
 }
 
-// leftOnARebuiltLog is a stopped node with a row of the tracker's, whose log was deleted since.
-func leftOnARebuiltLog(t *testing.T) (config.Bootstrap, *config.Company) {
+// bootstrapOfB is node-b's bootstrap over an empty store, and the company it runs.
+func bootstrapOfB(t *testing.T) (config.Bootstrap, *config.Company) {
 	t.Helper()
 	base := brokertest.TempDir(t)
 	b := testBootstrap(t)
@@ -193,6 +230,13 @@ func leftOnARebuiltLog(t *testing.T) (config.Bootstrap, *config.Company) {
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
+	return b, cfg
+}
+
+// leftOnARebuiltLog is a stopped node with a row of the tracker's, whose log was deleted since.
+func leftOnARebuiltLog(t *testing.T) (config.Bootstrap, *config.Company) {
+	t.Helper()
+	b, cfg := bootstrapOfB(t)
 	e, back := bootNode(t, &b, cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	mustEvict(t, e, "a write before the log is rebuilt", "op-before", "node-before")

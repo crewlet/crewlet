@@ -183,6 +183,44 @@ func TestAnEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 	}
 }
 
+// A RESTORE GIVES THE SEQUENCES READ BEFORE IT TO OTHER RECORDS, so what was read of the log
+// says nothing of them: the peer wrote below where the last question ended.
+//
+// Mutations: go on from there though the log ends before it; though another record is in its
+// place.
+func TestAPeerIsLookedForAgainOnceTheLogIsRestored(t *testing.T) {
+	t.Parallel()
+	stood := statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 4, Seq: 1, StoredAt: reanchorCreated.Add(time.Second)}
+	other := gateLine{writer: "node-c", gen: 4, plain: true}
+	for name, since := range map[string][]string{
+		"it ends before the last record read": {"node-b"},
+		"another is in that one's place":      {"node-b", "node-c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			log := gateLog(gateLine{writer: "node-a", gen: 3, node: "node-b", evicts: true, stands: &stood}, other, other)
+			register := statelog.Register{Walks: &statelog.GoneWalks{},
+				Stands: func(context.Context, string) (statelog.PeerStands, error) { return stood, nil }}
+			rows := rowsAt(t, 0, reanchorCreated, 0).Reader()
+			asked := func(want bool) {
+				t.Helper()
+				if gone, err := standingsOn(t, listingProbe{}, log, rows).Gone(t.Context(), "node-b", register, 0); err != nil || gone != want {
+					t.Errorf("node-b is gone: %v (%v), want %v", gone, err, want)
+				}
+			}
+			asked(true)
+			log.forget(2, 3)
+			log.mu.Lock()
+			log.seq, log.late = 1, time.Hour
+			log.mu.Unlock()
+			for i, writer := range since {
+				log.put(probePrefix+".row."+writer, fmt.Sprintf("since-%d", i), []byte(fmt.Sprintf(`{"gen":4,"writer":%q}`, writer)))
+			}
+			asked(false)
+		})
+	}
+}
+
 // WHAT A REANCHOR TOOK OVER UNREAD IS NAMED BY THE ROWS, record by record, so that no clock
 // decides it: these stand past an eviction the broker stored after everything they read. The
 // list is part of the rows, so a node that takes them answers the same.
