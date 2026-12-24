@@ -1419,6 +1419,8 @@ So the line stops growing once the push history reaches its horizon (it grew by 
 
 **Chat is forecast separately, and it is the reason the horizon exists.** At the declared census of 20 000 messages a day, a year is 7.3 M message rows: roughly **7 GB per data node, per year** at this schema's row-and-index width, comparable to everything else the reference company writes in its first year. Under the default 365-day horizon that is a STEADY STATE, not a slope: the prune removes about as much as the company writes, on every data node, in every snapshot and in every join transfer. With `message_retention_days: 0` it is a slope, and the snapshot volume should be sized for it. It is DERIVED over a declared census and changes proportionally with it.
 
+**Chat's search index takes more than its rows.** Each data node builds its own, in its node file, so no snapshot or join copies it: about 1.7 KB for a message of a dozen words, measured, some **12 GB a year** at the same census, held to the same horizon.
+
 The mutation log itself, on a healthily-trimming fleet, holds **about 84 MB** — the `min_age` window's worth of records, not a year's: seven days, `min_age`'s default, of the 12.0 MB a day the reference company writes to it. `min_age` binds on a fleet that trims, because the trim removes only what all six terms permit and every other one sits nearer the log's head: the backup floor at the newest verified backup, at most a day old (`backup_max_age`) or the trim would be blocked, the snapshot floor within a day, and the rest where the nodes and the wake feed already are. The day is 9.9 MB of records and 2.1 MB of read barriers:
 
 | In a day | Each | Of the log |

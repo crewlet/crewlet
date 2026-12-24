@@ -145,6 +145,82 @@ func TestThePruneIsFollowedByTheTranscriptsFloor(t *testing.T) {
 	assertStatisticsCounted(ctx, t, db)
 }
 
+// A PRUNE IS FOLLOWED A BATCH AT A TIME, however much it took at once: a horizon made
+// shorter takes months of messages in one record, and dropped in one transaction they
+// would hold this node's only writer. The very next sweep goes on with the same rooms,
+// though the company has more than one sweep visits.
+//
+// Mutation: read a pruned room's documents with no limit, or move the rotation on from
+// a step that took a whole batch.
+func TestAPruneIsFollowedABatchAtATime(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	ctx := t.Context()
+	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
+	const each, quiet = search.ChatIndexBatch - 50, search.ChatPruneFollowChannels
+	for i := range 2 {
+		writeMessages(t, db, 1_000*i, each, "c"+itoa(i), "the standup")
+	}
+	for i := range quiet {
+		writeMessages(t, db, 5_000+i, 1, "quiet"+itoa(i), "the standup")
+	}
+	sweepAll(ctx, t, indexer)
+	assertIndexed(ctx, t, indexer, 2*each+quiet)
+
+	execReplicated(t, db, `DELETE FROM chat_messages WHERE channel_id IN ('c0', 'c1')`)
+	// A NODE THAT STARTS AGAIN goes through its rooms from the first.
+	indexer = search.NewChatIndexer(db, db.Replicated().Reader())
+	for _, left := range []int{2*each + quiet - search.ChatIndexBatch, quiet} {
+		if _, err := indexer.Sweep(ctx, time.Now()); err != nil {
+			t.Fatalf("Sweep: %v", err)
+		}
+		assertIndexed(ctx, t, indexer, left)
+		assertStatisticsCounted(ctx, t, db)
+	}
+}
+
+// THE LONGEST MESSAGE THERE CAN BE IS INDEXED WHOLE. A message's postings are one range
+// of the table's key, so it has room for more words than any message can hold, and one
+// past them, which would be filed as the next message's, fails its batch, naming the
+// message, and writes nothing.
+//
+// Mutation: shift a message's number by 13 bits, or drop the words past the slots.
+func TestEveryWordOfTheLongestMessageIsKept(t *testing.T) {
+	t.Parallel()
+	// A RUN OF LETTERS TAKES TWO BYTES with what parts it from the next, and a name
+	// is one more word for the runs it joins.
+	if most := chatlet.MaxBody; most > search.ChatDocTermSlots {
+		t.Fatalf("a message of %d bytes may hold as many words, past the %d slots it has", most, search.ChatDocTermSlots)
+	}
+	db := openStore(t)
+	ctx := t.Context()
+	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
+	body := distinctWords(0, chatlet.MaxBody/4, 3)
+	if len(body) > chatlet.MaxBody {
+		t.Fatalf("the longest message is %d bytes, past the %d one may be", len(body), chatlet.MaxBody)
+	}
+	writeChatRows(t, db,
+		chatRow{id: "longest", room: "c1", author: "ada", body: body, createdAt: 1_000, version: 100},
+		chatRow{id: "next", room: "c1", author: "ada", body: "the next one", createdAt: 1_001, version: 101})
+	sweepAll(ctx, t, indexer)
+	assertStatisticsCounted(ctx, t, db)
+	all := strings.Fields(body)
+	for _, word := range []string{all[0], all[len(all)/2], all[len(all)-1]} {
+		if hits := searchChat(ctx, t, indexer, word, "c1"); len(hits) != 1 || hits[0].MessageID != "longest" {
+			t.Errorf("%q of the longest message finds %+v", word, hits)
+		}
+	}
+
+	// PAST THE SLOTS, by a row no post makes.
+	writeChatRows(t, db, chatRow{id: "overlong", room: "c1", author: "ada", createdAt: 1_002, version: 102,
+		body: distinctWords(0, search.ChatDocTermSlots+1, 4)})
+	if _, err := indexer.Sweep(ctx, time.Now()); err == nil || !strings.Contains(err.Error(), "overlong") {
+		t.Fatalf("a message of %d words swept with %v, want its batch failed naming it", search.ChatDocTermSlots+1, err)
+	}
+	assertIndexed(ctx, t, indexer, 2)
+	assertStatisticsCounted(ctx, t, db)
+}
+
 // THE PRUNE FOLLOWER REACHES EVERY ROOM THE INDEX HOLDS, however many there are.
 //
 // It follows a ROTATION of [search.ChatPruneFollowChannels] rooms a sweep, so a
@@ -448,12 +524,12 @@ func TestAChatSearchNarrowedToASpeakerAnswersOnlyTheirs(t *testing.T) {
 	)
 	sweepAll(ctx, t, indexer)
 
-	hits, err := indexer.SearchMessages(ctx, search.ChatQuery{Text: "release",
+	found, err := indexer.SearchMessages(ctx, search.ChatQuery{Text: "release",
 		Channels: []string{"c1"}, Author: "ada"})
 	if err != nil {
 		t.Fatalf("SearchMessages: %v", err)
 	}
-	if len(hits) != 1 || hits[0].MessageID != "m-ada" || hits[0].Author != "ada" {
+	if hits := found.Hits; len(hits) != 1 || hits[0].MessageID != "m-ada" || hits[0].Author != "ada" {
 		t.Fatalf("a search narrowed to ada answered %+v; want her one message", hits)
 	}
 	if all := searchChat(ctx, t, indexer, "release", "c1"); len(all) != 2 {
@@ -513,15 +589,26 @@ func TestTheMaintainedStatisticsAreTheCountedOnes(t *testing.T) {
 		"five six seven eight nine", 7000, "m0")
 	execReplicated(t, db, `UPDATE chat_messages SET body = ?, version = ? WHERE id = ?`,
 		"two", 7001, "m11")
+	execReplicated(t, db, `UPDATE chat_messages SET body = ?, version = ? WHERE id = ?`,
+		"one two three late", 7002, "m3")
 	sweepAll(ctx, t, indexer)
 	assertStatisticsCounted(ctx, t, db)
 
-	// m0's words are its own since the edit, so its tombstone takes each of
-	// them to nothing — the counts that must be DELETED rather than kept at
-	// zero.
+	// A WORD GOES FROM ONE MESSAGE TO A LATER ONE IN ONE BATCH, so its count stays
+	// and its list ends further on; and an old message takes up a word that only a
+	// later one had said, so that word's list begins further back.
+	execReplicated(t, db, `UPDATE chat_messages SET body = ?, version = ? WHERE id = ?`,
+		"six seven eight nine late", 7003, "m0")
+	execReplicated(t, db, `UPDATE chat_messages SET body = ?, version = ? WHERE id = ?`,
+		"one two three five", 7004, "m4")
+	sweepAll(ctx, t, indexer)
+	assertStatisticsCounted(ctx, t, db)
+
+	// SIX TO NINE ARE m0's ALONE, so its tombstone takes each of them to
+	// nothing — the counts that must be DELETED rather than kept at zero.
 	execReplicated(t, db,
 		`UPDATE chat_messages SET body = '', deleted_at = 1, version = ? WHERE id = ?`,
-		7002, "m0")
+		7005, "m0")
 	eraseMessages(t, db, 9000, "m2")
 	execReplicated(t, db, `DELETE FROM chat_messages WHERE channel_id = ? AND created_at < ?`,
 		"c2", 1013)
@@ -879,42 +966,6 @@ func TestAStretchOfTombstonesIsWalkedWithoutAPause(t *testing.T) {
 	}
 }
 
-// A FREQUENT TERM CONTRIBUTES ITS NEWEST POSTINGS.
-//
-// A term in more messages than the scan budget contributes only that many,
-// and which ones is the order of the scan: walking the list forward by message
-// id — a UUIDv7, so forward is oldest first — a word the company says every
-// day was searched only in its oldest messages, and a person looking for last
-// week's discussion of it found the first month's.
-func TestAFrequentTermContributesItsNewestPostings(t *testing.T) {
-	t.Parallel()
-	db := openStore(t)
-	ctx := t.Context()
-	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
-	const extra = 100
-	total := search.MaxChatPostings + extra
-	rows := make([]chatRow, 0, total)
-	for i := range total {
-		rows = append(rows, chatRow{id: fmt.Sprintf("m%05d", i), room: "c1",
-			author: "founder", body: "deploy now", createdAt: int64(1000 + i),
-			version: int64(100 + i)})
-	}
-	writeChatRows(t, db, rows...)
-	sweepAll(ctx, t, indexer)
-
-	hits := searchChat(ctx, t, indexer, "deploy", "c1")
-	if len(hits) == 0 {
-		t.Fatal("a term in every message matched none")
-	}
-	for _, hit := range hits {
-		if hit.MessageID < fmt.Sprintf("m%05d", extra) {
-			t.Fatalf("%s is among the %d oldest messages carrying the term — the "+
-				"scan kept its oldest %d postings rather than its newest",
-				hit.MessageID, extra, search.MaxChatPostings)
-		}
-	}
-}
-
 // A HIT CARRIES A SNIPPET OF THE MESSAGE, never the whole of a pasted block.
 //
 // A message may be tens of kilobytes, and twenty of them whole is most of a
@@ -951,31 +1002,6 @@ func TestAHitCarriesASnippetOfTheMessage(t *testing.T) {
 		t.Errorf("a %d-byte message came back as a %d-byte snippet %q matching %q; want at "+
 			"most %d bytes around the word that matched", len(long), len(got.Snippet), got.Snippet, got.Matched,
 			search.ChatSnippetBytes)
-	}
-}
-
-// A DOCUMENT IS FILED IN THE BUCKET ITS MESSAGE IS, which is
-// [search.ChatShardOf] on both sides: the applier stamps the replicated row with
-// it, and an index that stamped another would have a fan-out read the message
-// in one bucket and look for it in another.
-func TestADocumentIsFiledInItsMessagesBucket(t *testing.T) {
-	t.Parallel()
-	db := openStore(t)
-	ctx := t.Context()
-	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
-	writeMessages(t, db, 0, 8, "c1", "bucket me")
-	sweepAll(ctx, t, indexer)
-
-	for i := range 8 {
-		id := "m" + itoa(i)
-		var stored int
-		if err := db.SQL().QueryRowContext(ctx,
-			`SELECT search_shard FROM chat_docs WHERE id = ?`, id).Scan(&stored); err != nil {
-			t.Fatalf("read the bucket of %s: %v", id, err)
-		}
-		if want := search.ChatShardOf(id); stored != want {
-			t.Errorf("%s was indexed in bucket %d and its message is in %d", id, stored, want)
-		}
 	}
 }
 
@@ -1031,13 +1057,13 @@ func TestASearchAskedForMoreHitsThanExistAnswersThem(t *testing.T) {
 	writeMessages(t, db, 0, 3, "c1", "the quarterly numbers")
 	sweepAll(ctx, t, indexer)
 
-	hits, err := indexer.SearchMessages(ctx, search.ChatQuery{Text: "quarterly",
+	found, err := indexer.SearchMessages(ctx, search.ChatQuery{Text: "quarterly",
 		Channels: []string{"c1"}, Limit: math.MaxInt})
 	if err != nil {
 		t.Fatalf("SearchMessages: %v", err)
 	}
-	if len(hits) != 3 {
-		t.Fatalf("a search for every hit answered %d of the three", len(hits))
+	if len(found.Hits) != 3 {
+		t.Fatalf("a search for every hit answered %d of the three", len(found.Hits))
 	}
 }
 
@@ -1068,14 +1094,14 @@ func TestAChatSearchIsHeldToTheMostOneAnswerCarries(t *testing.T) {
 		{"none", 0, search.ChatSearchLimit},
 		{"under the ceiling", 7, 7},
 	} {
-		hits, err := indexer.SearchMessages(ctx, search.ChatQuery{Text: "quarterly",
+		found, err := indexer.SearchMessages(ctx, search.ChatQuery{Text: "quarterly",
 			Channels: []string{"c1"}, Limit: tc.limit})
 		if err != nil {
 			t.Fatalf("%s: SearchMessages: %v", tc.name, err)
 		}
-		if len(hits) != tc.want {
+		if len(found.Hits) != tc.want {
 			t.Errorf("%s: a search for %d hits answered %d, want %d", tc.name,
-				tc.limit, len(hits), tc.want)
+				tc.limit, len(found.Hits), tc.want)
 		}
 	}
 }
@@ -1174,7 +1200,8 @@ func assertIndexed(ctx context.Context, t *testing.T, indexer *search.ChatIndexe
 
 // assertStatisticsCounted fails the case unless every room's maintained
 // statistics and every term count equal what the documents and postings the
-// index holds count to — and no count was kept at zero.
+// index holds count to — and no count was kept at zero — and no term's list
+// ends nearer than its postings do.
 func assertStatisticsCounted(ctx context.Context, t *testing.T, db *store.DB) {
 	t.Helper()
 	counted := func(query string) map[string][2]int64 {
@@ -1198,19 +1225,40 @@ func assertStatisticsCounted(ctx context.Context, t *testing.T, db *store.DB) {
 		return out
 	}
 	held := counted(`SELECT channel_id, docs, tokens FROM chat_index_rooms`)
-	want := counted(`SELECT channel_id, COUNT(*), SUM(length) FROM chat_docs GROUP BY channel_id`)
+	want := counted(`
+		SELECT r.channel_id, COUNT(*), SUM(d.length)
+		  FROM chat_docs d JOIN chat_index_rooms r ON r.room = d.room GROUP BY r.channel_id`)
 	if !maps.Equal(held, want) {
 		t.Errorf("the maintained room statistics are %v and the documents count "+
 			"to %v", held, want)
 	}
-	held = counted(`SELECT term || '@' || channel_id, docs, 0 FROM chat_index_terms`)
+	held = counted(`SELECT s.handle || '@' || w.room, w.docs, 0
+		  FROM chat_index_speakers s LEFT JOIN chat_index_writers w ON w.speaker = s.speaker`)
 	want = counted(`
-		SELECT p.term || '@' || d.channel_id, COUNT(*), 0
-		  FROM chat_postings p JOIN chat_docs d ON d.id = p.doc_id
-		 GROUP BY p.term, d.channel_id`)
+		SELECT s.handle || '@' || d.room, COUNT(*), 0
+		  FROM chat_docs d JOIN chat_index_speakers s ON s.speaker = d.speaker GROUP BY s.handle, d.room`)
+	if !maps.Equal(held, want) {
+		t.Errorf("the maintained speaker counts are %v and the documents count to %v", held, want)
+	}
+	held = counted(`SELECT term || '@' || room, docs, 0 FROM chat_index_terms`)
+	want = counted(`SELECT term || '@' || room, COUNT(*), 0 FROM chat_postings GROUP BY term, room`)
 	if !maps.Equal(held, want) {
 		t.Errorf("the maintained term counts are %v and the postings count to %v",
 			held, want)
+	}
+	for what, ends := range map[string][2]string{
+		"said": {`SELECT term || '@' || room, first, last FROM chat_index_terms`,
+			`SELECT term || '@' || room, MIN(doc), MAX(doc) FROM chat_postings GROUP BY term, room`},
+		"written": {`SELECT speaker || '@' || room, first, last FROM chat_index_writers`,
+			`SELECT speaker || '@' || room, MIN(doc), MAX(doc) FROM chat_docs GROUP BY speaker, room`},
+	} {
+		held := counted(ends[0])
+		for key, in := range counted(ends[1]) {
+			if held[key][0] > in[0] || held[key][1] < in[1] {
+				t.Errorf("%s is %s in documents %d to %d and kept as in %d to %d", key, what, in[0], in[1],
+					held[key][0], held[key][1])
+			}
+		}
 	}
 }
 
@@ -1273,11 +1321,11 @@ func searchChat(ctx context.Context, t *testing.T, indexer *search.ChatIndexer,
 	text string, channels ...string) []search.ChatHit {
 
 	t.Helper()
-	hits, err := indexer.SearchMessages(ctx, search.ChatQuery{Text: text, Channels: channels})
+	found, err := indexer.SearchMessages(ctx, search.ChatQuery{Text: text, Channels: channels})
 	if err != nil {
 		t.Fatalf("SearchMessages(%q): %v", text, err)
 	}
-	return hits
+	return found.Hits
 }
 
 func itoa(n int) string { return fmt.Sprint(n) }

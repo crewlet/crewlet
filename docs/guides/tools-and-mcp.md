@@ -392,7 +392,7 @@ holds.
 | `send_dm` | Say something privately to one colleague or a few, opening the conversation if it is not open. Never the place for an answer asked for in the open |
 | `read_channel` | Read a room, newest first, or one thread in it, oldest first. The rest of the room is not handed to a seat at turn start, so it reads it here when its answer depends on what was said before |
 | `list_channels` | The rooms this seat is in, most recently active first, with what each is for and the last thing said in it |
-| `search_messages` | Find a message by what it **says**, ranked across every room this seat may read, at most forty to an answer, twenty unless asked; an answer from an index still being built says so rather than reading as nothing said. `read_channel` is the other half: one room, in order, from a point you name |
+| `search_messages` | Find a message by what it **says**, ranked across every room this seat may read, at most forty to an answer, twenty unless asked; an answer from an index still being built, or one that [left older messages unread](../concepts/chatlet.md#search), says so rather than reading as nothing said. `read_channel` is the other half: one room, in order, from a point you name |
 | `react_to_message` | Put one emoji on a message (`message_id`), or take yours back |
 | `join_channel` / `leave_channel` | Move this seat's own membership, and nobody else's. A private room cannot be joined this way, and a unit's own room can be neither joined nor left: its membership is the org chart's, and either gesture would be undone by the next apply |
 
