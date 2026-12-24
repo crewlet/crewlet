@@ -1,9 +1,12 @@
 package jetstream
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -19,6 +22,7 @@ type lossyPull struct {
 	*puller
 	sent  chan sentPull
 	asked int
+	said  bytes.Buffer
 }
 
 type sentPull struct {
@@ -30,6 +34,7 @@ func newLossyPull(t *testing.T, lost func(ctx context.Context, question int) boo
 	t.Helper()
 	p, _ := scriptedPuller()
 	l := &lossyPull{puller: p, sent: make(chan sentPull, 64)}
+	p.log = slog.New(slog.NewTextHandler(&l.said, nil))
 	p.send = func(_, reply string, body []byte) error {
 		var request server.JSApiConsumerGetNextRequest
 		if err := json.Unmarshal(body, &request); err != nil {
@@ -38,10 +43,13 @@ func newLossyPull(t *testing.T, lost func(ctx context.Context, question int) boo
 		l.sent <- sentPull{reply, request.Batch}
 		return nil
 	}
-	p.loss = func() func(context.Context) bool {
-		return func(ctx context.Context) bool {
+	p.loss = func() lossOf {
+		return func(ctx context.Context) string {
 			l.asked++
-			return lost(ctx, l.asked)
+			if lost(ctx, l.asked) {
+				return "the case says so"
+			}
+			return ""
 		}
 	}
 	return l
@@ -71,7 +79,8 @@ func stillReading(t *testing.T, done <-chan readResult, why string) {
 // so seats whose leads move together cost the broker one info each.
 //
 // Mutation: never send again, and the read stands to its bound; send the whole batch
-// again, and it asks for three; leave the lost one counted, and the read never ends.
+// again, and it asks for three; leave the lost one counted, and the read never ends; say
+// nothing of it, and no log shows it.
 func TestAPullTheBrokerLostIsSentAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -96,6 +105,9 @@ func TestAPullTheBrokerLostIsSentAgain(t *testing.T) {
 		}
 		if p.asked != 1 {
 			t.Errorf("one lost pull took %d questions, want 1", p.asked)
+		}
+		if said := p.said.String(); strings.Count(said, "pull_sent_again") != 1 || !strings.Contains(said, "after=1s") {
+			t.Errorf("the log says %q, want the one pull sent again after a second", said)
 		}
 	})
 }
@@ -199,8 +211,8 @@ func TestAQuestionStillOutHoldsNoReadUp(t *testing.T) {
 					t.Errorf("the read ended answered %v, %v", r.answered, r.err)
 				}
 				synctest.Wait()
-				if len(p.sent) != 0 {
-					t.Error("a read that had ended sent its pull again")
+				if len(p.sent) != 0 || p.said.Len() != 0 {
+					t.Errorf("a read that had ended sent its pull again, or said so: %q", p.said.String())
 				}
 			})
 		})
@@ -284,8 +296,8 @@ func TestAPullIsLostOnlyOnWhatTheBrokerSays(t *testing.T) {
 			if c.ctx != nil {
 				ctx = c.ctx(ctx)
 			}
-			if got := lost(ctx); got != c.want {
-				t.Errorf("the pull is held lost %v, want %v", got, c.want)
+			if why := lost(ctx); (why != "") != c.want {
+				t.Errorf("the pull is held lost %q, want it lost %v", why, c.want)
 			}
 		})
 	}

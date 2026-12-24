@@ -21,25 +21,28 @@ const (
 	mostLostCheck  = 10 * time.Second
 )
 
+// lossOf answers why the broker lost one pull, and nothing for one it may still hold.
+type lossOf func(context.Context) (why string)
+
 // lostPullCheck is a read's standing question whether the broker lost its pull. A nil
 // one, for a pull that names no way to find out, is never due and finds nothing.
 type lostPullCheck struct {
 	ctx    context.Context //nolint:containedctx // the read's own, which ends its questions with it
 	cancel context.CancelFunc
-	lost   func(context.Context) bool
+	lost   lossOf
 	timer  *time.Timer
 	wait   time.Duration
-	found  chan bool
+	found  chan string
 }
 
 // checkForLoss starts the check of the pull lost judges. It ends with
 // [lostPullCheck.end].
-func checkForLoss(ctx context.Context, lost func(context.Context) bool) *lostPullCheck {
+func checkForLoss(ctx context.Context, lost lossOf) *lostPullCheck {
 	if lost == nil {
 		return nil
 	}
 	c := &lostPullCheck{lost: lost, wait: firstLostCheck, timer: time.NewTimer(firstLostCheck),
-		found: make(chan bool, 1)}
+		found: make(chan string, 1)}
 	c.ctx, c.cancel = context.WithCancel(ctx)
 	return c
 }
@@ -51,7 +54,7 @@ func (c *lostPullCheck) due() <-chan time.Time {
 	return c.timer.C
 }
 
-func (c *lostPullCheck) answers() <-chan bool {
+func (c *lostPullCheck) answers() <-chan string {
 	if c == nil {
 		return nil
 	}
@@ -60,11 +63,11 @@ func (c *lostPullCheck) answers() <-chan bool {
 
 // ask asks beside the read, so an answer to the pull, or a stop, ends it meanwhile.
 func (c *lostPullCheck) ask() {
-	go func(lost func(context.Context) bool) { c.found <- lost(c.ctx) }(c.lost)
+	go func(lost lossOf) { c.found <- lost(c.ctx) }(c.lost)
 }
 
 // again has the next question asked a doubled wait from now, of the pull lost judges.
-func (c *lostPullCheck) again(lost func(context.Context) bool) {
+func (c *lostPullCheck) again(lost lossOf) {
 	c.lost = lost
 	c.wait = min(2*c.wait, mostLostCheck)
 	c.timer.Reset(c.wait)
@@ -91,27 +94,22 @@ func (c *lostPullCheck) end() {
 // told `404` while the first one's message waits for its group, and a drain would run past
 // that mail. Not seen, and left to the read's bound: a pull lost between two brokers whose
 // lead stays, and one to a consumer of a single copy whose broker restarts.
-func (q *Queue) pullLoss(key pullKey) func() func(context.Context) bool {
-	return func() func(context.Context) bool {
+func (q *Queue) pullLoss(key pullKey) func() lossOf {
+	return func() lossOf {
 		sent, renewed := time.Now(), q.nc.Stats().Reconnects
 		var lead pullLead
-		return func(ctx context.Context) bool {
-			why := "the connection to the broker was renewed after it was sent"
-			if q.nc.Stats().Reconnects == renewed {
-				info, err := q.consumerInfo(ctx, key.stream, key.consumer)
-				switch {
-				case errors.Is(err, jetstream.ErrConsumerNotFound):
-					why = "the consumer is gone, which the next one is told"
-				case err != nil || !lead.movedSince(info, time.Since(sent)):
-					return false
-				default:
-					why = "the consumer's lead moved after it was sent"
-				}
+		return func(ctx context.Context) string {
+			if q.nc.Stats().Reconnects != renewed {
+				return "the connection to the broker was renewed after it was sent"
 			}
-			q.log.InfoContext(ctx, "pull_sent_again", "stream", key.stream, "consumer", key.consumer,
-				"after", time.Since(sent).String(), "detail", "the broker lost a read of what the "+
-					"mailbox holds: "+why)
-			return true
+			info, err := q.consumerInfo(ctx, key.stream, key.consumer)
+			switch {
+			case errors.Is(err, jetstream.ErrConsumerNotFound):
+				return "the consumer is gone, which the next one is told"
+			case err == nil && lead.movedSince(info, time.Since(sent)):
+				return "the consumer's lead moved after it was sent"
+			}
+			return ""
 		}
 	}
 }
@@ -124,10 +122,12 @@ type pullLead struct{ name string }
 // copy has no election to tell of.
 //
 // THE ORDER OF THE TWO, NO MARGIN: a pull sent after the election and before the leader
-// listens is refused (`503`), never dropped, and both of the leader's instants are its own
-// clock's. The earlier question is for a leader cut off from its group, which takes pulls
-// until it finds out, ten to twenty seconds and an election later; one that finds out
-// before the first question leaves its pull to the read's bound.
+// listens is refused (`503`), never dropped. Age counts the answer's way back too, so one
+// sent within that of the election goes out twice: it costs a drain that passes a message,
+// where the other error costs ten minutes. The earlier question is for a leader cut off
+// from its group, which takes pulls until it finds out, ten to twenty seconds and an
+// election later; one that finds out before the first question leaves its pull to the
+// read's bound.
 func (l *pullLead) movedSince(info *jetstream.ConsumerInfo, age time.Duration) bool {
 	if info.Cluster == nil || info.Cluster.LeaderSince == nil {
 		return false
