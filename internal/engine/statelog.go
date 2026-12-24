@@ -2352,7 +2352,9 @@ func (n joinNeed) donates(node string) bool {
 	// Empty is a node that has not concluded since its reanchor
 	// ([stateLog.forgetSkip]).
 	switch statelog.SkipReason(n.rows[i].SnapshotSkip) {
-	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging:
+	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging,
+		// Of a later reanchor, which this node is about to learn of: it adopts too.
+		statelog.SkipGenerationPassed:
 		return true
 	}
 	// It waits for somebody (another of its logs ends below its rows, or holds
