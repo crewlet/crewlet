@@ -63,7 +63,7 @@ func run(until clock, grace time.Duration) error {
 		return fmt.Errorf("this process was not started as `crewlet %s`, so it has no engine to start as `crewlet %s`",
 			parentCommand, Command)
 	}
-	installed := program(os.Args[0])
+	installed := Installed()
 	n := &node{program: installed, own: own(installed), args: os.Args[2:], until: until, grace: grace,
 		asked: make(chan os.Signal, 4)}
 	// CAUGHT BEFORE THE FIRST START, so what is asked in between is acted on. An
@@ -140,7 +140,7 @@ func (n *node) engine() (syscall.WaitStatus, report, error) {
 	alive, letGo := context.WithCancel(context.Background())
 	defer letGo()
 	cmd := exec.CommandContext(alive, n.program, append([]string{Command}, n.args...)...) //nolint:gosec // this program
-	cmd.Stdin = os.Stdin
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	c, err := start(cmd)
 	if err != nil {
 		return 0, report{}, fmt.Errorf("starting the engine: %w", err)
@@ -179,7 +179,8 @@ func (n *node) standIn(due context.Context, letGo func(), w Waiting) error {
 		return err
 	}
 	cmd := exec.CommandContext(due, n.own, append([]string{Caretaker}, n.args...)...) //nolint:gosec // this program
-	cmd.Args[0], cmd.Stdin, cmd.WaitDelay = n.program, bytes.NewReader(told), n.grace
+	cmd.Args[0], cmd.WaitDelay = n.program, n.grace
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(told), os.Stdout, os.Stderr
 	c, err := start(cmd)
 	if err == nil {
 		n.beside(c, letGo)
@@ -206,7 +207,6 @@ func start(cmd *exec.Cmd) (*child, error) {
 		_, _ = theirs.Close(), lifeline.Close()
 		return nil, fmt.Errorf("a pipe from it: %w", err)
 	}
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.Cancel = lifeline.Close
 	err = childpipe.Give(cmd, pipesVar, theirs, say)
 	if err == nil {

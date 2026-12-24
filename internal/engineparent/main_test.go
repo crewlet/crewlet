@@ -29,6 +29,9 @@ func TestMain(m *testing.M) {
 		case "run":
 			playParent()
 		case engineparent.Command:
+			if len(os.Args) > 3 && os.Args[2] == "-"+engineparent.CheckFlag {
+				playCheck(os.Args[3:])
+			}
 			playEngine(os.Args[2:])
 		case engineparent.Caretaker:
 			playCaretaker(os.Args[2:])
@@ -100,6 +103,35 @@ func (e *engine) goOn() {
 	if _, err := e.in.ReadString('\n'); err != nil {
 		os.Exit(abandoned)
 	}
+}
+
+// playCheck answers whether it would start as args have it. It never returns.
+func playCheck(args []string) {
+	parent, err := engineparent.Of()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(noEngine)
+	}
+	time.AfterFunc(2*within, func() { os.Exit(abandoned) }) //fixedwait:liveness
+	switch args[0] {
+	case "starts":
+		os.Exit(0)
+	case "fails":
+		os.Exit((&engine{parent: parent}).failed(engineparent.Failure{Error: strings.Join(args, " "), Version: "v2"}))
+	case "breaks":
+		fmt.Fprintln(os.Stderr, "\nno such library"+strings.Repeat("\ngoroutine", 1<<14))
+		os.Exit(failing)
+	case "killed":
+		_ = syscall.Kill(syscall.Getpid(), syscall.SIGKILL)
+	case "leaves", "stays":
+		if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+			os.Exit(noPart)
+		}
+		if <-parent.Stopped(); args[0] == "leaves" {
+			os.Exit(failing)
+		}
+	}
+	select {}
 }
 
 // playEngine plays the part args name. It never returns.

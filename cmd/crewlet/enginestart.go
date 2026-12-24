@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"log/slog"
@@ -22,7 +23,8 @@ type failureTold interface {
 type engineStart struct {
 	parent failureTold
 	// flags is nil until the command line was read, and node nobody's until Tier A
-	// named its store.
+	// named its store, and for as long as it is asked only whether it would start
+	// ([checkStart]).
 	flags *nodeFlags
 	node  nodestart.Files
 	// kept reports that this process has taken the node, imported that the company it
@@ -56,6 +58,35 @@ func (s *engineStart) over(err error, log *slog.Logger) {
 			"detail", "the process that starts the engine again couldn't be told why this one failed, so "+
 				"this node stops and doesn't come back by itself")
 	}
+}
+
+// errStoreLeftAlone is a check's answer to what only the node's store knows.
+var errStoreLeftAlone = errors.New("a check opens no store")
+
+// checkStart is a start asked only whether it would be one: nil where the node's files, its
+// flags and its keyring let it start. IT TOUCHES NOTHING A RUNNING NODE HOLDS, since that is
+// who asks ([engineparent.Check]): it takes no claim, binds no port, writes to no log file,
+// and opens no store, which another release would migrate. NOR IS IT THE NODE: what it fails
+// at is told whoever runs, and no engine is started after it.
+func checkStart(ctx context.Context, flags *nodeFlags, log *slog.Logger) error {
+	boot, _, err := flags.cfg.loadForRun(ctx, flags.set, *flags.importCompany,
+		func(context.Context) (storedState, heldStore, error) {
+			return storedState{}, heldStore{}, errStoreLeftAlone
+		})
+	// THE ONE THING IT PASSES OVER: what a masked credential stands for is in the store.
+	masked := errors.Is(err, errStoreLeftAlone)
+	if err != nil && !masked {
+		return err
+	}
+	planned, err := flags.plan(boot)
+	if err != nil {
+		return err
+	}
+	log.InfoContext(ctx, "start_checked", "node", planned.nodeID, "mode", planned.mode, "company_masked", masked,
+		"detail", "the node's files, its flags and its keyring let it start; what its store, its log file "+
+			"and its ports would keep it from is the start's to find, and so are the rules of a "+
+			"company file whose credentials are masked")
+	return nil
 }
 
 // anothers reports whether another process is this node: a second copy that was started by

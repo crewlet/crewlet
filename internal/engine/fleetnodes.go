@@ -48,7 +48,8 @@ const (
 	// well answers at once. At worst the copies are compared for four seconds
 	// ([jetstream.Queue.OthersLack]), then a stream that can't answer is read three
 	// times, each up to four seconds (jsapi's wait for the streams' leaders), two pauses
-	// of one second between them, and what is left writes the record.
+	// of one second between them, and what is left writes the record. The node's next
+	// start is checked meanwhile ([startsAgainWait]).
 	nodeJudgeWait = 20 * time.Second
 
 	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.
@@ -117,9 +118,10 @@ type nodeReply struct {
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
 
-	// Others and Needs are who and what a refusal names.
+	// Others, Needs and Fails are who and what a refusal names.
 	Others []coord.NodeAway `json:"others,omitempty"`
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
+	Fails  *WouldNotStart   `json:"fails,omitempty"`
 }
 
 // Answers is the id of the request this reply answers ([signedask.Reply]).
@@ -129,14 +131,15 @@ func (r nodeReply) Answers() string { return r.Request }
 type nodeOrderCode string
 
 const (
-	nodeCodeInvalid    nodeOrderCode = "invalid"
-	nodeCodeStarting   nodeOrderCode = "starting"
-	nodeCodeRestarting nodeOrderCode = "restarting"
-	nodeCodeStopping   nodeOrderCode = "stopping"
-	nodeCodeOthersAway nodeOrderCode = "others_away"
-	nodeCodeNeeded     nodeOrderCode = "needed"
-	nodeCodeUndecided  nodeOrderCode = "undecided"
-	nodeCodeFailed     nodeOrderCode = "failed"
+	nodeCodeInvalid       nodeOrderCode = "invalid"
+	nodeCodeStarting      nodeOrderCode = "starting"
+	nodeCodeRestarting    nodeOrderCode = "restarting"
+	nodeCodeStopping      nodeOrderCode = "stopping"
+	nodeCodeOthersAway    nodeOrderCode = "others_away"
+	nodeCodeNeeded        nodeOrderCode = "needed"
+	nodeCodeWouldNotStart nodeOrderCode = "would_not_start"
+	nodeCodeUndecided     nodeOrderCode = "undecided"
+	nodeCodeFailed        nodeOrderCode = "failed"
 
 	// nodeCodeAnotherProcess is an ask for a process that has gone since: the node
 	// restarted.
@@ -179,11 +182,14 @@ func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
+	var fails *WouldNotStart
 	switch {
 	case errors.As(err, &away):
 		reply.Code, reply.Others = nodeCodeOthersAway, away.Nodes
 	case errors.As(err, &needs):
 		reply.Code, reply.Needs = nodeCodeNeeded, needs
+	case errors.As(err, &fails):
+		reply.Code, reply.Fails = nodeCodeWouldNotStart, fails
 	default:
 		for code, refusal := range nodeOrderRefusals {
 			if errors.Is(err, refusal) {
@@ -205,6 +211,8 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 		return coord.NodeAway{}, &OthersAway{Nodes: r.Others}
 	case r.Code == nodeCodeNeeded && r.Needs != nil:
 		return coord.NodeAway{}, r.Needs
+	case r.Code == nodeCodeWouldNotStart && r.Fails != nil:
+		return coord.NodeAway{}, r.Fails
 	case known:
 		return coord.NodeAway{}, fmt.Errorf("%w (%s: %s)", refusal, r.Node, r.Detail)
 	}
