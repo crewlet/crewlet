@@ -25,9 +25,9 @@ func (Domain) Name() string { return "chat" }
 
 // ChatLogMaxBytes is the ceiling this domain declares for its log. A node sizes
 // the real stream from Tier A (`stream.chat_log_max_bytes`); unset asks for
-// THIS, capped by the volume (`config.DerivedChatLogDivisor`), scaled with the
-// other ceilings. A full log REFUSES an append rather than dropping the oldest
-// record; the last sixteenth is the gate reserve ([statelog.Reservation]).
+// THIS, scaled with the other ceilings. A full log REFUSES an append rather than
+// dropping the oldest record; the last sixteenth is the gate reserve
+// ([statelog.Reservation]).
 //
 // EIGHT GIBIBYTES, an EXCURSION BUDGET, not a ratio to the tracker's: about
 // 32 MB a day at the census ([ChatMessagesPerDay], [LinearizableReadsPerSeatDay])
@@ -94,9 +94,6 @@ func arbitratedKinds() []string {
 	return out
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -107,7 +104,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 		return statelog.Envelope{}, err
 	}
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Kind),
 		Subject: statelog.Subject{Kind: string(env.Subject.Kind), ID: env.Subject.ID},
 		Op:      string(env.Op),
@@ -118,8 +115,8 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 	}, nil
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier
-// rather than be filed for later.
+// InstallsGate reports a record that must STOP the applier where this build
+// cannot read it, rather than be filed for later.
 //
 // Answered from the envelope alone, all a node has when it cannot decode the
 // payload. An eviction is a gate by its KIND; an erase and a prune by their OP,

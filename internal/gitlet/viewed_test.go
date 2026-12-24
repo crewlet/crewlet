@@ -159,7 +159,7 @@ func TestAViewedMarkIsThePersonsOwn(t *testing.T) {
 
 // THE FIRST VIEWED MARK OF A REPOSITORY RECORDS ITS KEY: founder's first mark lands a viewed_key
 // record on the repository's subject, decided by the node as the system under the gesture's step op
-// id and stamped ViewedVersion, then the viewed record on founder's; bea's next lands one record.
+// id and naming its op, then the viewed record on founder's; bea's next lands one record.
 // Two persons' concurrent first marks on another repository land one key, both digesting under it.
 //
 // Mutations: skip the key step, and the first mark errs, red; drop the key publish's arbitration,
@@ -184,10 +184,10 @@ func TestTheFirstViewedMarkOfARepositoryRecordsItsKey(t *testing.T) {
 	case err != nil || !ok:
 		t.Fatalf("the first record carries %T (%v), want a viewed key", payload, err)
 	case rec.Op != gitlet.OpViewedKey || rec.Subject != gitlet.RepoSubject(web[0].repo) ||
-		!slices.Equal([]string(rec.Scope), []string{gitlet.RepoPath(web[0].repo)}) || rec.V != gitlet.ViewedVersion ||
+		!slices.Equal([]string(rec.Scope), []string{gitlet.RepoPath(web[0].repo)}) || !slices.Equal(rec.Needs, []string{"RecordEnvelope.Op viewed_key"}) ||
 		rec.Actor != n.id || rec.ActorKind != gitlet.ActorSystem || rec.OpID != statelog.StepOpID(w.OpID, "viewed-key"):
-		t.Fatalf("the key's record is %+v, want viewed_key on the repository at its path, stamped %d, by the "+
-			"node as the system under the gesture's step id", rec.RecordEnvelope, gitlet.ViewedVersion)
+		t.Fatalf("the key's record is %+v, want viewed_key on the repository at its path, needing its op, by "+
+			"the node as the system under the gesture's step id", rec.RecordEnvelope)
 	case !keyed.Key.Valid() || keyed.Key != viewedKeyOf(t, n, web[0].repo):
 		t.Fatal("the key record's key is not the valid key the repository holds")
 	}
@@ -233,12 +233,12 @@ func TestTheFirstViewedMarkOfARepositoryRecordsItsKey(t *testing.T) {
 }
 
 // A VIEWED MARK IS DECIDED ON THE PERSON'S RECORD: one viewed record on founder's subject, under
-// their viewed path alone, by founder through ada's credential, stamped ViewedVersion, holding each
+// their viewed path alone, by founder through ada's credential, needing its op, holding each
 // file's digests under the repository's key and never its path, object id, mode, key or bare hash;
 // the read answers both marks in digest order at the record's instant; the same gesture again lands
-// nothing and answers where it was marked; and an inbox mark still lands as marks, stamped the base.
+// nothing and answers where it was marked; and an inbox mark still lands as marks, needing nothing.
 //
-// Mutations: drop a versioned row (stamped 1, red); scope it under PersonPath (red); carry the path,
+// Mutations: drop a versioned row (nothing named, red); scope it under PersonPath (red); carry the path,
 // the id or the mode beside the digests (red).
 func TestAViewedMarkIsDecidedOnThePersonsRecord(t *testing.T) {
 	t.Parallel()
@@ -250,9 +250,10 @@ func TestAViewedMarkIsDecidedOnThePersonsRecord(t *testing.T) {
 	rec := n.recordAt(first.Position)
 	if rec.Op != gitlet.OpViewed || rec.Subject != gitlet.PersonSubject("founder") ||
 		!slices.Equal([]string(rec.Scope), []string{gitlet.ViewedPath("founder")}) || rec.Actor != "founder" ||
-		rec.ActorKind != gitlet.ActorOperator || rec.OperatorID != "pat:ada" || rec.V != gitlet.ViewedVersion {
+		rec.ActorKind != gitlet.ActorOperator || rec.OperatorID != "pat:ada" ||
+		!slices.Equal(rec.Needs, []string{"RecordEnvelope.Op viewed"}) {
 		t.Fatalf("the mark's record is %+v, want viewed on person.founder under its viewed path, by founder "+
-			"through pat:ada, stamped %d", rec.RecordEnvelope, gitlet.ViewedVersion)
+			"through pat:ada, needing its op", rec.RecordEnvelope)
 	}
 	key := viewedKeyOf(t, n, web.repo)
 	body, stored := bodyAt(t, n, first.Position)
@@ -289,9 +290,9 @@ func TestAViewedMarkIsDecidedOnThePersonsRecord(t *testing.T) {
 	}
 	through := first.Position
 	inbox := mark(t, m, marking(gitlet.MarkGesture{ReadThrough: &through}))
-	if r := n.recordAt(inbox.Position); r.Op != gitlet.OpMarks || r.V != 1 ||
+	if r := n.recordAt(inbox.Position); r.Op != gitlet.OpMarks || len(r.Needs) != 0 ||
 		!slices.Equal([]string(r.Scope), []string{gitlet.PersonPath("founder")}) {
-		t.Fatalf("an inbox mark landed %+v, want marks under the person's path, stamped the base", r.RecordEnvelope)
+		t.Fatalf("an inbox mark landed %+v, want marks under the person's path, needing nothing", r.RecordEnvelope)
 	}
 }
 
@@ -355,8 +356,8 @@ func TestAViewedMarkIsDecidedWhereTheRepositoryIsCurrent(t *testing.T) {
 	api := viewedRepo(t, n, "api", featureRef)[0]
 	m := markerOn(t, n, n.pub)
 	hold := func(repo string) {
-		n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id, version, payload,
-			stored_at) VALUES (999999, ?, 'repo', ?, 9, x'7b7d', 0)`, "crewlet.code.log.repo."+repo, repo)
+		n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id, payload,
+			stored_at) VALUES (999999, ?, 'repo', ?, x'7b7d', 0)`, "crewlet.code.log.repo."+repo, repo)
 		n.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (999999, ?)`, gitlet.RepoPath(repo))
 	}
 	release := func() {

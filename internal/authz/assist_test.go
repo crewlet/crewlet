@@ -287,10 +287,11 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		// a credential or a secret in clear
 		authz.ActionSecretReveal, authz.ActionSecretWrite, authz.ActionSetupConnect,
 		authz.ActionArtifactTicket, authz.ActionSSHAuditRead, authz.ActionBrowserWatch,
-		// the assistant's own decisions
+		// Crewlet's own AI deciding about itself: the assistant's own verbs, and
+		// what the Advisor may do with nobody asked
 		authz.ActionAssistantConverse, authz.ActionAssistantConversationRead,
 		authz.ActionAssistantApprove, authz.ActionAssistantDecline,
-		authz.ActionAssistantAuditRead,
+		authz.ActionAssistantAuditRead, authz.ActionAdvisorAlone,
 		// an effect a grant would falsify or hide: a render only an open frame
 		// reports, a check result only the CI that ran the check reports, and
 		// a hold of an agent's browser in a person's own hands

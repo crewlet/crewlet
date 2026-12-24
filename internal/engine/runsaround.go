@@ -487,10 +487,13 @@ func (d *runsDesk) takesMessages(run sandbox.PendingRun) bool {
 		rt.coordinator.ReadsNotes(run.Harness)
 }
 
-// itemOf is the work item run is charged to as a line names it: its key where
-// the tracker gives one, else its reference; "" for none.
-func itemOf(run sandbox.PendingRun) string {
-	switch item := run.WorkItem; {
+// itemOf is the work item run is charged to as a line names it ([itemName]).
+func itemOf(run sandbox.PendingRun) string { return itemName(run.WorkItem) }
+
+// itemName is item as a line names it: its key where the tracker gives one, else
+// its reference; "" for none.
+func itemName(item *types.WorkItem) string {
+	switch {
 	case item == nil:
 		return ""
 	case item.Key != "":

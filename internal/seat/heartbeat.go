@@ -199,9 +199,7 @@ func (h *Host) Heartbeat(ctx context.Context) []string {
 			log.ErrorContext(ctx, "seat_dropped_unrenewable", "seat", t.handle,
 				"seconds_since_renew", age.Seconds(), "ttl_seconds", h.ttl.Seconds(),
 				"error", err,
-				"hint", "the lease store has been unreachable for longer than the TTL, so this "+
-					"lease has lapsed whether or not we can see it; dropping the seat rather "+
-					"than risk running an agent a peer now owns")
+				"hint", h.unrenewableHint())
 			alive = false
 		}
 
@@ -458,4 +456,20 @@ func (h *Host) dropLostSeat(ctx context.Context, t heartbeatTarget) bool {
 				"still be consuming a seat a peer now owns")
 	}
 	return true
+}
+
+// unrenewableHint says why a lease could not be renewed for its whole TTL: a broker out
+// of reach, or one that answers and doesn't take the write, which waiting doesn't end.
+func (h *Host) unrenewableHint() string {
+	const dropped = "; the lease has lapsed whether or not this node can see it, so the seat is dropped " +
+		"rather than run beside a peer that may own it now"
+	if h.brokerLink == nil {
+		return "no renewal was confirmed for longer than the TTL" + dropped
+	}
+	if err := h.brokerLink(); err != nil {
+		return "the lease store has been out of reach for longer than the TTL (" + err.Error() + ")" + dropped
+	}
+	return "the broker answers this node but confirmed no renewal for longer than the TTL: look for the " +
+		"stream_writes_stopped alarm on the nodes that run the broker, and on an external one at its servers' " +
+		"/healthz" + dropped
 }

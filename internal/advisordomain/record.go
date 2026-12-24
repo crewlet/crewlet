@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/iam"
@@ -12,51 +11,41 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// RecordVersion is the record shape THIS BUILD can decode, never the version
-// it stamps: [Encode] stamps the lowest that reads the record, from
-// [versionedFields], and a record above this is retained. Its rows say what each
-// version added: 2 to 4 the deep run (ADR-0166), 5 the spans judged on the log's
-// clock (ADR-0210), 6 what the machines did, and 7 a look into a finding.
-const RecordVersion = 7
-
-// baseRecordVersion is version 1, the base format.
-const baseRecordVersion = 1
-
-// GateRecordVersion is the version every gate-installing record carries for
-// ever: a node's eviction.
-const GateRecordVersion = 1
-
 // versionedFields is every field or kind an advisor record has gained since
-// the base format, with the version a reader needs to apply it: a new op is a
-// row at `op`, a new payload field a row at its path.
+// the base format, which is every one this build reads: a new op is a row at
+// `op`, a new payload field a row at its path.
 //
 // A KIND NO TAG HAS SHIPPED STILL GETS ITS ROW: two builds of a rolling upgrade
 // disagree about it all the same, and a build without the row would fault on
 // the record rather than retain it.
 var versionedFields = statelog.RecordFields{
-	{Name: "Run.RunKind", Since: 2, Path: []string{"mutation", "run_kind"}},
-	{Name: "Op progress", Since: 2, Path: []string{"op"}, Equals: string(OpProgress)},
-	{Name: "RunProgress.Checkpoint", Since: 3, Path: []string{"mutation", "checkpoint"}},
-	{Name: "RunStatus interrupted", Since: 4, Op: string(OpRecord), Path: []string{"mutation", "status"},
+	{Name: "Run.RunKind", Path: []string{"mutation", "run_kind"}},
+	{Name: "Op progress", Path: []string{"op"}, Equals: string(OpProgress)},
+	{Name: "RunProgress.Checkpoint", Path: []string{"mutation", "checkpoint"}},
+	{Name: "RunStatus interrupted", Op: string(OpRecord), Path: []string{"mutation", "status"},
 		Equals: string(RunInterrupted)},
-	{Name: "RunProgress.Step", Since: 4, Path: []string{"mutation", "step"}},
-	{Name: "RunProgress.Failed", Since: 4, Path: []string{"mutation", "failed"}},
-	{Name: "RunProgress.Detail", Since: 4, Path: []string{"mutation", "detail"}},
-	{Name: "RunProgress.Why", Since: 4, Path: []string{"mutation", "why"}},
-	{Name: "Hold.For", Since: 5, Path: []string{"mutation", "hold", "for"}},
-	{Name: "Hold.ForGood", Since: 5, Path: []string{"mutation", "hold", "for_good"}},
-	{Name: "Expiry.ClosedFor", Since: 5, Path: []string{"mutation", "closed_for"}},
-	{Name: "Expiry.RunsFor", Since: 5, Path: []string{"mutation", "runs_for"}},
-	{Name: "Expiry.ReportsFor", Since: 5, Path: []string{"mutation", "reports_for"}},
-	{Name: "Expiry.AlarmsFor", Since: 5, Path: []string{"mutation", "alarms_for"}},
-	{Name: "AlarmClear.StoodFor", Since: 5, Path: []string{"mutation", "stood_for"}},
-	{Name: "RunProgress.Started", Since: 5, Path: []string{"mutation", "started"}},
-	{Name: "Op measure", Since: 6, Path: []string{"op"}, Equals: string(OpMeasure)},
-	{Name: "Expiry.MachinesFor", Since: 6, Path: []string{"mutation", "machines_for"}},
-	{Name: "Op look", Since: 7, Path: []string{"op"}, Equals: string(OpLook)},
-	{Name: "Op begin", Since: 7, Path: []string{"op"}, Equals: string(OpBegin)},
-	{Name: "RunKind look", Since: 7, Op: string(OpRecord), Path: []string{"mutation", "run_kind"},
+	{Name: "RunProgress.Step", Path: []string{"mutation", "step"}},
+	{Name: "RunProgress.Failed", Path: []string{"mutation", "failed"}},
+	{Name: "RunProgress.Detail", Path: []string{"mutation", "detail"}},
+	{Name: "RunProgress.Why", Path: []string{"mutation", "why"}},
+	{Name: "Hold.For", Path: []string{"mutation", "hold", "for"}},
+	{Name: "Hold.ForGood", Path: []string{"mutation", "hold", "for_good"}},
+	{Name: "Expiry.ClosedFor", Path: []string{"mutation", "closed_for"}},
+	{Name: "Expiry.RunsFor", Path: []string{"mutation", "runs_for"}},
+	{Name: "Expiry.ReportsFor", Path: []string{"mutation", "reports_for"}},
+	{Name: "Expiry.AlarmsFor", Path: []string{"mutation", "alarms_for"}},
+	{Name: "AlarmClear.StoodFor", Path: []string{"mutation", "stood_for"}},
+	{Name: "RunProgress.Started", Path: []string{"mutation", "started"}},
+	{Name: "Op measure", Path: []string{"op"}, Equals: string(OpMeasure)},
+	{Name: "Expiry.MachinesFor", Path: []string{"mutation", "machines_for"}},
+	{Name: "Op look", Path: []string{"op"}, Equals: string(OpLook)},
+	{Name: "Op begin", Path: []string{"op"}, Equals: string(OpBegin)},
+	{Name: "RunKind look", Op: string(OpRecord), Path: []string{"mutation", "run_kind"},
 		Equals: string(RunKindLook)},
+	{Name: "Op act", Path: []string{"op"}, Equals: string(OpAct)},
+	{Name: "Look.FixDigest", Op: string(OpLook), Path: []string{"mutation", "fix_digest"}},
+	{Name: "Look.EffectDueAt", Op: string(OpLook), Path: []string{"mutation", "effect_due_at"}},
+	{Name: "Look.Fixes", Op: string(OpLook), Path: []string{"mutation", "fixes"}},
 }
 
 // OpKind is what a record does.
@@ -124,23 +113,28 @@ const (
 
 	// OpBegin is the begin of a run that looks into findings ([RunBegun]).
 	OpBegin OpKind = "begin"
+
+	// OpAct is a request the Advisor sends by itself for an episode, before it is sent and
+	// again once it was answered ([Act]).
+	OpAct OpKind = "act"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpOpen, OpRevise, OpRefresh, OpMove, OpExplain, OpRelease, OpRequest, OpRecord, OpWrite,
 	OpRaise, OpClear, OpExpire, OpEviction, OpGeneration, OpBarrier, OpTrimmed, OpProgress,
-	OpMeasure, OpLook, OpBegin,
+	OpMeasure, OpLook, OpBegin, OpAct,
 }
 
 // Valid reports whether an op off the wire is one this build knows.
 func (o OpKind) Valid() bool { return slices.Contains(OpKinds, o) }
 
-// RecordEnvelope decodes at every version, before V is consulted. Its eight
-// keys are every strict domain's eight and are reserved for the format's life.
+// RecordEnvelope decodes whatever the record needs, before that is asked. Its
+// eight keys are every strict domain's eight and are reserved for the format's life.
 type RecordEnvelope struct {
-	// V is the record version.
-	V int `json:"v"`
+	// Needs names the versioned fields the record carries, stated by the
+	// encoder; none for the base format.
+	Needs []string `json:"needs,omitempty"`
 
 	// OpID is the idempotency key, the broker's message id and the ledger's key.
 	OpID string `json:"op_id,omitempty"`
@@ -181,7 +175,7 @@ type MutationRecord struct {
 	RecordEnvelope
 
 	// Mutation is the typed payload for (Subject.Kind, Op), left as opaque
-	// bytes when the version is above this build's.
+	// bytes when the record needs a field this build does not read.
 	Mutation json.RawMessage `json:"mutation,omitempty"`
 
 	// The actor, as iam.ActorFor records a principal.
@@ -194,29 +188,11 @@ type MutationRecord struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// ErrFutureVersion reports a record a newer build wrote, naming its subject
-// for the deferral arm that files it.
-type ErrFutureVersion struct {
-	Got     int
-	Want    int
-	Subject Subject
-}
-
-func (e *ErrFutureVersion) Error() string {
-	return fmt.Sprintf("advisordomain: the record on %s is version %d and this build reads %d: "+
-		"it is retained at its position and reprocessed by a build that knows the shape",
-		e.Subject, e.Got, e.Want)
-}
-
-// DecodeEnvelope is the first pass, and it never fails on version.
+// DecodeEnvelope is the first pass, and it never fails on what a record needs.
 func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	var env RecordEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return RecordEnvelope{}, fmt.Errorf("advisordomain: decode the record envelope: %w", err)
-	}
-	if env.V <= 0 {
-		return RecordEnvelope{}, fmt.Errorf("advisordomain: a record carries version %d: every "+
-			"record states its version", env.V)
 	}
 	if err := env.Subject.Validate(); err != nil {
 		return RecordEnvelope{}, err
@@ -224,16 +200,17 @@ func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	return env, nil
 }
 
-// Decode is the second pass, and it may refuse on version. It returns the
-// envelope beside the error whenever the envelope decoded, for the deferral.
+// Decode is the second pass, and it refuses a record needing a field this build
+// does not read ([statelog.UnreadError]). It returns the envelope beside the
+// error whenever the envelope decoded, for the deferral.
 func Decode(payload []byte) (MutationRecord, error) {
 	env, err := DecodeEnvelope(payload)
 	if err != nil {
 		return MutationRecord{}, err
 	}
-	if env.V > RecordVersion {
-		return MutationRecord{RecordEnvelope: env}, &ErrFutureVersion{
-			Got: env.V, Want: RecordVersion, Subject: env.Subject,
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return MutationRecord{RecordEnvelope: env}, &statelog.UnreadError{
+			Domain: "advisordomain", Subject: env.Subject.String(), Fields: unread,
 		}
 	}
 	var rec MutationRecord
@@ -246,40 +223,25 @@ func Decode(payload []byte) (MutationRecord, error) {
 	return rec, nil
 }
 
-// Encode renders a record, carrying back whatever a newer build wrote. A zero
-// version is stamped with the lowest that reads the record; a set one is kept,
-// and refused below what the record carries.
-func Encode(rec MutationRecord) ([]byte, error) { return encodeWith(rec, versionedFields) }
-
-// encodeWith is [Encode] under a named field table.
-func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error) {
-	stamp := rec.V == 0
-	if stamp {
-		rec.V = baseRecordVersion
-	}
+// Encode renders a record, carrying back whatever a newer build wrote, and
+// states the versioned fields it needs ([statelog.RecordFields.Stamp]). A
+// writer leaves Needs unset; one already stated is kept, as a relay keeps its
+// writer's.
+func Encode(rec MutationRecord) ([]byte, error) {
 	data, err := jsoncarry.Encode(rec, rec.Extra)
 	if err != nil {
 		return nil, fmt.Errorf("advisordomain: encode the record on %s: %w", rec.Subject, err)
 	}
-	minimum, err := fields.Minimum(string(rec.Op), data)
+	needs, err := versionedFields.Stamp(string(rec.Op), data, rec.Needs, rec.readByEveryBuild())
 	if err != nil {
 		return nil, fmt.Errorf("advisordomain: stamp the record on %s: %w", rec.Subject, err)
 	}
-	switch {
-	case rec.readByEveryBuild() && minimum > baseRecordVersion:
-		return nil, fmt.Errorf("advisordomain: the %s record on %s must be readable by every "+
-			"build and it carries %s", rec.Op, rec.Subject,
-			strings.Join(fields.Carried(string(rec.Op), data), ", "))
-	case rec.V >= minimum:
-	case stamp:
-		rec.V = minimum
-		if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
-			return nil, fmt.Errorf("advisordomain: encode the record on %s: %w", rec.Subject, err)
-		}
-	default:
-		return nil, fmt.Errorf("advisordomain: the %s record on %s is stamped version %d and "+
-			"carries %s; leave the version unset and the encoder stamps the lowest that reads it",
-			rec.Op, rec.Subject, rec.V, strings.Join(fields.Carried(string(rec.Op), data), ", "))
+	if slices.Equal(needs, rec.Needs) {
+		return data, nil
+	}
+	rec.Needs = needs
+	if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
+		return nil, fmt.Errorf("advisordomain: encode the record on %s: %w", rec.Subject, err)
 	}
 	return data, nil
 }

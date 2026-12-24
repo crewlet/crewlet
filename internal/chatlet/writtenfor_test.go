@@ -6,6 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
@@ -15,13 +16,17 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
+// workingForField is the versioned field a record names where it carries whom it
+// was written for.
+const workingForField = "MutationRecord.WorkingFor"
+
 // AN AGENT'S MESSAGE THAT WAKES SOMEBODY CARRIES WHOM IT WAS WRITTEN FOR, AND
 // NOTHING ELSE DOES (ADR-0109). An ask to a colleague, said in a turn ada woke,
-// records ada at the version that carries it (an older build retains it rather
-// than waking the colleague for the agent), and the parsed wake names the
+// records ada and names the field that carries it (an older build retains it
+// rather than waking the colleague for the agent), and the parsed wake names the
 // agent's seat as writer, carrying ada, so the partition keys it as `seat:`.
-// The room the same agent makes wakes nobody and carries nobody, at the base
-// version; the same ask in a turn nobody woke carries nobody either.
+// The room the same agent makes wakes nobody, carries nobody and needs nothing;
+// the same ask in a turn nobody woke carries nobody either.
 // The type refuses the actor that forgot: an agent stating nobody it writes for
 // says nothing, and a person handed a carrier says nothing either.
 //
@@ -35,9 +40,9 @@ func TestAnAgentsMessageThatWakesSomebodyCarriesWhomItWasWrittenFor(t *testing.T
 	forAda.WrittenFor = types.ForTurn(ada)
 
 	room := r.room(forAda, "launch", "pm", "eng", "jane")
-	if got := r.lastRecord(); got.WorkingFor != nil || got.V != 1 {
-		t.Errorf("the room ada's turn made is recorded written for %+v at version %d, want "+
-			"nobody at 1: a room wakes nobody", got.WorkingFor, got.V)
+	if got := r.lastRecord(); got.WorkingFor != nil || len(got.Needs) != 0 {
+		t.Errorf("the room ada's turn made is recorded written for %+v needing %q, want "+
+			"nobody and nothing: a room wakes nobody", got.WorkingFor, got.Needs)
 	}
 
 	ask := chatlet.NewMessage{Body: "@eng is the deploy done?", Mentions: []string{"eng"}, Asks: true}
@@ -47,9 +52,9 @@ func TestAnAgentsMessageThatWakesSomebodyCarriesWhomItWasWrittenFor(t *testing.T
 	}
 	r.drain()
 	rec := r.lastRecord()
-	if !reflect.DeepEqual(rec.WorkingFor, ada) || rec.V != 3 || rec.Notify == nil {
-		t.Fatalf("pm's ask for ada is recorded written for %+v at version %d waking %v, want ada "+
-			"at 3", rec.WorkingFor, rec.V, rec.Notify)
+	if !reflect.DeepEqual(rec.WorkingFor, ada) || !slices.Contains(rec.Needs, workingForField) || rec.Notify == nil {
+		t.Fatalf("pm's ask for ada is recorded written for %+v needing %q waking %v, want ada "+
+			"needing %s", rec.WorkingFor, rec.Needs, rec.Notify, workingForField)
 	}
 	routed := wakes(t, rec, company(t, []string{"pm", "eng", "jane"}, "jane"))
 	want := types.NotificationWriter{Kind: iam.ActorAgent, Seat: "pm", WorkingFor: ada}
@@ -62,10 +67,11 @@ func TestAnAgentsMessageThatWakesSomebodyCarriesWhomItWasWrittenFor(t *testing.T
 		t.Fatalf("pm asks in a turn nobody woke: %v", err)
 	}
 	r.drain()
-	// VERSION 2, THE ASK'S OWN (MessagePost.Asks), and never the carrier's.
-	if got := r.lastRecord(); got.WorkingFor != nil || got.V != 2 {
-		t.Errorf("the ask of a turn nobody woke is recorded written for %+v at version %d, want "+
-			"nobody at 2", got.WorkingFor, got.V)
+	// IT NAMES THE ASK'S OWN FIELD, and never the carrier's.
+	if got := r.lastRecord(); got.WorkingFor != nil || !slices.Contains(got.Needs, "MessagePost.Asks") ||
+		slices.Contains(got.Needs, workingForField) {
+		t.Errorf("the ask of a turn nobody woke is recorded written for %+v needing %q, want "+
+			"nobody, needing the ask alone", got.WorkingFor, got.Needs)
 	}
 
 	unstated := seat("pm", "run-3")
@@ -207,8 +213,8 @@ func TestAPostKeepsWhomAnAgentsMessageWasWrittenFor(t *testing.T) {
 // NOWHERE ELSE (ADR-0109): the records a later turn reads to learn whom it
 // works for are the ones it wakes, and which seats it wakes is its record's
 // recipients, never whether the message was silent. A silent message naming a
-// colleague holds them back and wakes nobody, so it carries nothing and stays
-// at the version every older build reads; a silent reply answering a colleague's
+// colleague holds them back and wakes nobody, so it carries nothing and
+// needs no carrier of a reader; a silent reply answering a colleague's
 // open ask wakes the asker, so it carries; an edit adding a mention to a silent
 // message wakes nobody.
 //
@@ -228,9 +234,10 @@ func TestAMessageCarriesWhomItWasWrittenForWhereItRoutesToSomebody(t *testing.T)
 		t.Fatalf("pm says something silent for ada: %v", err)
 	}
 	r.drain()
-	if rec := r.lastRecord(); rec.WorkingFor != nil || rec.V > 2 || rec.Notify == nil || len(rec.Notify.Held) == 0 {
-		t.Errorf("pm's silent message is recorded written for %+v at version %d, holding %v, want nobody "+
-			"at 2 or below, holding eng", rec.WorkingFor, rec.V, rec.Notify)
+	if rec := r.lastRecord(); rec.WorkingFor != nil || slices.Contains(rec.Needs, workingForField) ||
+		rec.Notify == nil || len(rec.Notify.Held) == 0 {
+		t.Errorf("pm's silent message is recorded written for %+v needing %q, holding %v, want nobody "+
+			"and no carrier needed, holding eng", rec.WorkingFor, rec.Needs, rec.Notify)
 	}
 
 	plain, err := r.store.Post(ctx, keyed(forAda, requested("k-plain")), room.Channel.ID,
@@ -244,9 +251,9 @@ func TestAMessageCarriesWhomItWasWrittenForWhereItRoutesToSomebody(t *testing.T)
 		t.Fatalf("pm edits a mention into its silent message: %v", err)
 	}
 	r.drain()
-	if rec := r.lastRecord(); rec.WorkingFor != nil || rec.V > 2 {
-		t.Errorf("pm's edit naming eng, which wakes nobody, is recorded written for %+v at version %d, "+
-			"want nobody at 2 or below", rec.WorkingFor, rec.V)
+	if rec := r.lastRecord(); rec.WorkingFor != nil || slices.Contains(rec.Needs, workingForField) {
+		t.Errorf("pm's edit naming eng, which wakes nobody, is recorded written for %+v needing %q, "+
+			"want nobody and no carrier needed", rec.WorkingFor, rec.Needs)
 	}
 
 	ask, err := r.store.Post(ctx, keyed(seat("eng", "run-e"), requested("k-ask")), room.Channel.ID,
@@ -260,9 +267,10 @@ func TestAMessageCarriesWhomItWasWrittenForWhereItRoutesToSomebody(t *testing.T)
 		t.Fatalf("pm answers eng for ada: %v", err)
 	}
 	r.drain()
-	if rec := r.lastRecord(); !reflect.DeepEqual(rec.WorkingFor, ada) || rec.V != 3 {
-		t.Errorf("pm's silent answer to eng's ask is recorded written for %+v at version %d, want ada at 3",
-			rec.WorkingFor, rec.V)
+	if rec := r.lastRecord(); !reflect.DeepEqual(rec.WorkingFor, ada) ||
+		!slices.Contains(rec.Needs, workingForField) {
+		t.Errorf("pm's silent answer to eng's ask is recorded written for %+v needing %q, want ada, "+
+			"needing %s", rec.WorkingFor, rec.Needs, workingForField)
 	}
 }
 
@@ -280,7 +288,7 @@ func TestWhomAMessageWasWrittenForStaysOffItsReads(t *testing.T) {
 	h := newReadHarness(t)
 	h.apply(readCreateRoom("room-1", "eng", chatlet.KindPublic, "ada", "dev"))
 	post := readPost("room-1", "msg-1", "dev", "for the record")
-	post.V, post.ActorKind, post.WorkingFor = chatlet.WorkingForVersion, chatlet.AuthorAgent, ada
+	post.ActorKind, post.WorkingFor = chatlet.AuthorAgent, ada
 	at := h.apply(post)
 
 	got, err := h.reader().Messages(t.Context(), "ada", chatlet.TranscriptQuery{ChannelID: "room-1"},

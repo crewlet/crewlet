@@ -12,9 +12,8 @@ import (
 
 // writesNoRow reports whether rec's transaction is only the checkpoint, so rows
 // are current past it once decoded ([Runner.Reached]). Each term excludes a row:
-//   - a record not verified, or above [BarrierVersion], is RETAINED in the
-//     deferral index ([Runner.applyRun]); a barrier at another version is not
-//     this framework's;
+//   - a record not verified, or needing any field, may be RETAINED in the
+//     deferral index ([Runner.applyRun]); the framework's barrier needs none;
 //   - a kind other than barrier: the trimmed record removes anchors (ADR-0080);
 //   - a scope other than [FrameworkScope] claims an object stale, and an
 //     arbitrated subject advances an anchor; the framework's barriers carry
@@ -23,7 +22,7 @@ import (
 // Whether the node retains anything is [Runner.reach]'s term: a barrier's scope
 // meets a retained barrier's, and a record on stale rows is retained too.
 func writesNoRow(rec Record, arbitrated []string) bool {
-	return rec.Kind == BarrierKind && rec.verdict == recordseal.Verified && rec.V == BarrierVersion &&
+	return rec.Kind == BarrierKind && rec.verdict == recordseal.Verified && len(rec.Needs) == 0 &&
 		slices.Equal(rec.Scope.Paths, []string{FrameworkScope}) &&
 		!arbitrates(arbitrated, rec.Subject.Kind)
 }

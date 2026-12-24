@@ -28,7 +28,7 @@ Every record is read, applied or not, so whatever a restore's applier drops the
 set carried is never short of what it names; and a record this build cannot
 read that may write a declared table refuses the backup, since it may name an
 object nobody can tell. Whether it may is answered from what every build reads
-of the record — a newer version or a kind this build has never heard of is
+of the record — a field or a kind this build has never heard of is
 judged by what its writer stated it may touch — never from what this build's
 applier does with its kind, which says nothing about a newer build's.
 

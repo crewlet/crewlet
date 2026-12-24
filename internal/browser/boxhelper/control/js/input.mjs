@@ -13,7 +13,7 @@
 // the argument.
 
 import { describe } from "./common.mjs"
-import { PICKER, drop, lands, popup, unpaste } from "./hit.mjs"
+import { PICKER, drop, landing, lands, popup, unpaste } from "./hit.mjs"
 import { LINE_CONTROLS } from "./state.mjs"
 
 // KINDS is every kind of event this build reads, each with the members it
@@ -74,7 +74,7 @@ const PRESSABLE = /^[\x20-\x7e]$/
 export const REASONS = Object.freeze([
   ...["dialog_open", "tab_changed", "frame_unknown", "out_of_view", "sensitive_field", "unknown_field"],
   ...["keys_only", "no_selection", "picker_hidden", "no_dialog", "no_select", "option_unknown", "no_tab"],
-  ...["nav_failed", "page_crashed", "boot_changed", "not_held", "page_unresponsive", "undeclared"],
+  ...["nav_failed", "page_crashed", "boot_changed", "not_held", "no_answer", "page_unresponsive", "undeclared"],
 ])
 
 // NAVIGATE is the page's method each navigation calls.
@@ -149,14 +149,18 @@ export class Input {
     this.applying = undefined
     this.playing = undefined
     this.releasing = undefined
-    // held is what the box pressed on held.record's page, in order:
-    // {key} or {button, clicks}; offered the page whose left press opened a
-    // select's offer instead, whose release the page never sees either; and
-    // back a left press held back until its release (pressBack): {record, e,
-    // x, y, held, frameId}.
+    // at is where the mouse is on each page, {x, y}. held is what the box
+    // pressed on held.record's page, in order: {key} or {button, clicks};
+    // offered the page whose left press opened a select's offer instead, whose
+    // release the page never sees either; and back a left press held back until
+    // its release (pressBack): {record, e, x, y, on, held, frameId}.
+    this.at = new WeakMap()
     this.held = undefined
     this.offered = undefined
     this.back = undefined
+    // tabs is the last Tab sent each page under this hold, as the guard took it
+    // (tabbed).
+    this.tabs = new Map()
   }
 
   // batch is a batch record from the relay of job, taken, or answered with
@@ -525,6 +529,9 @@ export class Input {
       this.offered = undefined
       return undefined
     }
+    const button = e.kind === "mouse" && e.action !== "move" ? e.button : undefined
+    if (button !== undefined && this.guard.moving(record)) await this.guard.resting(record)
+    let read
     if (left && e.action === "up" && this.back?.record === record) {
       const back = this.back
       this.back = undefined
@@ -535,33 +542,41 @@ export class Input {
       this.offered = undefined
       this.back = undefined
       const reading = popup(record, x, y, this.bounds, this.log)
-      const read = await this.within(reading)
+      read = await this.within(reading)
       if (read === LATE || !this.holds()) {
         // Nothing is offered of a read past its bound or its hold: what it
         // holds is let go once it comes.
-        void reading.then(drop)
-        return read === LATE ? "page_unresponsive" : "not_held"
+        void reading.then(({ opens }) => drop(opens))
+        return read === LATE ? "no_answer" : "not_held"
       }
-      if (read.value === PICKER) return "picker_hidden"
-      if (read.value?.held !== undefined) {
+      const { on, opens } = read.value
+      if (opens === PICKER) return "picker_hidden"
+      if (opens?.held !== undefined) {
         if (e.action === "down") {
-          this.back = { record, e, x, y, ...read.value }
+          this.back = { record, e, x, y, on, ...opens }
           return undefined
         }
-      } else if (read.value !== undefined) {
+      } else if (opens !== undefined) {
+        // The select has the focus by now, as the press would give it.
+        this.guard.pressed(record, on)
         if (e.action === "down") this.offered = record
-        return void this.prompts.offer(record, read.value)
+        return void this.prompts.offer(record, opens)
       }
     }
-    if (e.kind === "mouse" && e.button === "middle" && press) {
-      const armed = await this.within(unpaste(record, x, y, this.log))
-      if (armed === LATE || !this.holds()) return armed === LATE ? "page_unresponsive" : "not_held"
+    if (button === "middle" && press) {
+      read = await this.within(unpaste(record, x, y, this.log))
+      if (read === LATE || !this.holds()) return read === LATE ? "no_answer" : "not_held"
     }
     let why = await this.modifiers(record, e.modifiers ?? [])
+    this.at.set(record, { x, y })
     why ??= await this.call(record, () => page.mouse.move(x, y))
     if (why !== undefined || e.action === "move") return why
     if (e.kind === "wheel") return this.call(record, () => page.mouse.wheel(e.dx, e.dy))
-    const button = e.button
+    read ??= await this.within(landing(record, x, y, this.log))
+    if (!this.holds()) return "not_held"
+    if (read === LATE && press) return "no_answer"
+    if (press) this.guard.pressed(record, read.value?.on)
+    else this.guard.released(record, read.value?.on)
     if (e.action === "down") {
       const clicks = e.clicks ?? 1
       return this.call(record, () => page.mouse.down({ button, clickCount: clicks }), { press: { button, clicks } })
@@ -585,13 +600,15 @@ export class Input {
   // unsent where its point holds another node now, the release clicking
   // nothing, as a press on a node gone would.
   async pressBack(record, back, x, y) {
-    const landing = await this.within(lands(record, back, { x, y }, this.log))
-    if (landing === LATE || !this.holds()) return landing === LATE ? "page_unresponsive" : "not_held"
-    if (landing.value === "picker") return "picker_hidden"
-    if (landing.value === "moved") return undefined
+    const lifted = await this.within(lands(record, back, { x, y }, this.log))
+    if (lifted === LATE || !this.holds()) return lifted === LATE ? "no_answer" : "not_held"
+    if (lifted.value === "picker") return "picker_hidden"
+    if (lifted.value === "moved") return undefined
     const clicks = back.e.clicks ?? 1
     let why = await this.modifiers(record, back.e.modifiers ?? [])
+    this.at.set(record, { x: back.x, y: back.y })
     why ??= await this.call(record, () => record.page.mouse.move(back.x, back.y))
+    this.guard.pressed(record, back.on)
     why ??= await this.call(record, () => record.page.mouse.down({ button: "left", clickCount: clicks }), {
       press: { button: "left", clicks },
     })
@@ -619,6 +636,7 @@ export class Input {
     const keyboard = record.page.keyboard
     const why = await this.modifiers(record, e.modifiers ?? [], key)
     if (why !== undefined) return why
+    if (key === "Tab") this.tabs.set(record, this.guard.tabbed(record))
     if (e.action === "down") return this.call(record, () => keyboard.down(key), { press: { key } })
     if (e.action === "up") return this.call(record, () => keyboard.up(key), { lift: { key } })
     return this.call(record, () => keyboard.press(key))
@@ -691,13 +709,21 @@ export class Input {
   // control.event_ms or the hold.
   async finding(turn, record) {
     if (turn.found !== undefined && turn.on === record) return undefined
-    const read = await this.within(this.guard.check(record))
-    if (read === LATE || read.error !== undefined) return "page_unresponsive"
+    const read = await this.checked(record)
+    if (read === LATE || read.error !== undefined) return "no_answer"
     if (!this.holds()) return "not_held"
     turn.found = read.value
     turn.on = record
     turn.fresh = true
     return undefined
+  }
+
+  // checked is the guard's finding on record's page, as within answers, the guard
+  // told where none waits for it any longer.
+  async checked(record, how) {
+    const read = await this.within(this.guard.check(record, how))
+    if (read === LATE) this.guard.left(record)
+    return read
   }
 
   // asked is unknown_field naming id, an unknown field's or a document's,
@@ -718,8 +744,8 @@ export class Input {
     if (record === undefined || record.closed) return "no_tab"
     if (record.crashed) return "page_crashed"
     if (this.prompts.dialogOn(record.page)) return "dialog_open"
-    const read = await this.within(this.guard.check(record, { copy: this.bounds.text_chars }))
-    if (read === LATE || read.error !== undefined) return "page_unresponsive"
+    const read = await this.checked(record, { copy: this.bounds.text_chars })
+    if (read === LATE || read.error !== undefined) return "no_answer"
     if (!this.holds()) return "not_held"
     turn.found = read.value
     turn.on = record
@@ -811,23 +837,35 @@ export class Input {
     return lifting
   }
 
-  // lift lets go of what held pressed on its page, the last first.
+  // lift lets go of what held pressed on its page, the last first, telling the
+  // guard where a button's release lands, read as it is sent, both within one
+  // bound.
   async lift(held) {
     if (held === undefined) return undefined
-    const { page } = held.record
-    for (const { key, button } of held.pressed.reverse()) {
-      const up = key === undefined ? () => page.mouse.up({ button }) : () => page.keyboard.up(key)
+    const { record, pressed } = held
+    const { mouse, keyboard } = record.page
+    const { x, y } = this.at.get(record) ?? {}
+    for (const { key, button } of pressed.reverse()) {
+      const on = button === undefined ? undefined : this.within(landing(record, x, y, this.log))
+      const up = button === undefined ? () => keyboard.up(key) : () => mouse.up({ button })
       const done = await this.within(Promise.resolve().then(up))
       if (done === LATE || done.error !== undefined) this.log("release_failed", { late: done === LATE })
+      if (on !== undefined) this.guard.released(record, (await on).value?.on)
     }
     return undefined
   }
 
   // ended is an end of the hold, as the control tells it: what is pressed let
   // go, answered once that is done and the batch being applied has stopped,
-  // which it does at its next call (holds).
-  ended() {
-    return Promise.allSettled([this.release(), this.applying])
+  // which it does at its next call (holds). Then the guard looks where each Tab
+  // came to, before the model's next call may move the focus, waited for by
+  // nothing: a page that closed by then has no answer.
+  async ended() {
+    this.guard.ended()
+    const tabs = [...this.tabs]
+    this.tabs.clear()
+    await Promise.allSettled([this.release(), this.applying])
+    for (const [record, tab] of tabs) this.guard.over(record, tab).catch(() => {})
   }
 
   // launched is a browser launched in place of another: what was pressed in
@@ -837,6 +875,7 @@ export class Input {
     this.offered = undefined
     this.back = undefined
     this.releasing = undefined
+    this.tabs.clear()
   }
 
   // tab puts the tab e names in view, what is pressed let go first: the
@@ -863,6 +902,7 @@ export class Input {
     if (record === undefined || record.closed) return "no_tab"
     if (record.crashed) return "page_crashed"
     this.prompts.touched(record.page)
+    await this.guard.leaving(record, this.tabs.get(record))
     const navigate = () => record.page[NAVIGATE[e.action]]({ waitUntil: "commit" })
     return this.call(record, navigate, { late: "nav_failed", threw: "nav_failed" })
   }

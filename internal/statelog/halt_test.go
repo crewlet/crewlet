@@ -34,12 +34,12 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 	}{
 		{statelog.StopNewerBuild, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, gatingDomain{})
-			h.fetch.offer(1, env(1, "eviction", "node-b", "op-1", 9))
+			h.fetch.offer(1, env(1, "eviction", "node-b", "op-1", needsLater))
 			return halted(t, h, statelog.ErrStopped)
 		}, "Upgrade this node"},
 		{statelog.StopUnknownKey, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, gatingDomain{})
-			h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "eviction", "node-b", "op-1", 1)))
+			h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "eviction", "node-b", "op-1", nil)))
 			return halted(t, h, statelog.ErrStopped)
 		}, "`secrets.keys`"},
 		{statelog.StopForged, func(t *testing.T) *applyHarness {
@@ -54,7 +54,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		}, "Check first what else writes the broker's stream "},
 		{statelog.StopUnreadable, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
-			scopeless := env(1, "edit", "a", "op-1", 1)
+			scopeless := env(1, "edit", "a", "op-1", nil)
 			scopeless.Scope = statelog.ScopeSet{}
 			h.fetch.offer(1, scopeless)
 			return halted(t, h, statelog.ErrStopped)
@@ -126,6 +126,13 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotUnasked()
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "`statelog_rejoin_deferred`"},
+		// ITS PEER IS ALIVE, so the line says to look there and wait, never to evict it.
+		{statelog.StopNotOffered, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotComing()
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "nothing is lost by waiting"},
 		{statelog.StopUndecided, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -148,7 +155,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
 			h := tc.stop(t)
-			halt, stands := h.runner.Halted(afterGrace())
+			halt, stands := h.runner.Halted(afterGrace().Add(statelog.SnapshotAwaited))
 			if !stands || halt.Cause != tc.cause || halt.At.Stream != probeStream {
 				t.Fatalf("Halted = %+v (%v), want %s on %s", halt, stands, tc.cause, probeStream)
 			}
@@ -187,7 +194,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			explained := statelog.RefuseStalled
 			switch tc.cause {
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
-				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked,
+				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked, statelog.StopNotOffered,
 				statelog.StopUndecided, statelog.StopUndecidedRebuilt:
 				explained = statelog.RefuseWrongStream
 			}
@@ -229,7 +236,7 @@ func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
 	if kind, named := h.runner.NamedBy(statelog.Health{}, statelog.RefuseStalled); !named {
 		t.Errorf("a read refused meanwhile is named by %q (%v)", kind, named)
 	}
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	until(t, "the record past the stop", func() bool { return h.runner.Committed().Seq == 2 })
 	if halt, stands := h.runner.Halted(time.Now()); stands {
 		t.Errorf("Halted = %+v once the checkpoint moved past the stop, want none", halt)
@@ -249,7 +256,7 @@ func TestAHaltOutlivesTheCommitBesideIt(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	ended := h.stopping(t)
 	until(t, "the write before the hold", func() bool { return h.fetch.ackCount(1) >= 1 })
 	hold.Arm()
@@ -280,8 +287,8 @@ func TestAHaltOutlivesTheCommitBesideIt(t *testing.T) {
 func TestAStartPastItsOwnStopAnswersIt(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil)))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -506,11 +513,38 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		}
 	})
 
+	// A PEER THAT SAYS A SNAPSHOT IS COMING IS BELIEVED FOR AN HOUR, however often it says
+	// so: one whose copy never ends answers like one that has just begun, and no other
+	// alarm speaks of the log. An offer ends the hour, and its transfer takes what it takes.
+	//
+	// Mutation: believe it for good, start the hour again on every answer, or let an offer
+	// leave it running, and this fails.
+	t.Run("a log a peer re-anchored, whose snapshot never comes", func(t *testing.T) {
+		t.Parallel()
+		h := appliedThrough(t, 1)
+		passByPeer(t, h)
+		before := time.Now()
+		h.runner.SnapshotComing()
+		first := time.Now()
+		h.runner.SnapshotComing()
+		if halt, stands := h.runner.Halted(before.Add(statelog.SnapshotAwaited)); stands {
+			t.Errorf("Halted = %+v inside the hour, want none", halt)
+		}
+		if halt, stands := h.runner.Halted(first.Add(statelog.SnapshotAwaited + 1)); !stands ||
+			halt.Cause != statelog.StopNotOffered {
+			t.Errorf("Halted = %+v (%v) once the hour is over, want %s", halt, stands, statelog.StopNotOffered)
+		}
+		h.runner.SnapshotFound()
+		if halt, stands := h.runner.Halted(first.Add(24 * statelog.SnapshotAwaited)); stands {
+			t.Errorf("Halted = %+v as an offered snapshot transfers, want none", halt)
+		}
+	})
+
 	t.Run("a recreation nobody confirmed", func(t *testing.T) {
 		t.Parallel()
 		h := newApplyHarness(t, probeDomain{})
 		h.rebuild(probeDomain{}, born)
-		h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 		if err := h.run(1); err != nil {
 			t.Fatalf("run: %v", err)
 		}
@@ -602,8 +636,8 @@ func passedByRecord(t *testing.T, writer string) *applyHarness {
 		t.Fatalf("NewRunner: %v", err)
 	}
 	h.runner = runner
-	h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
-	opened := env(2, "edit", "b", "op-b", 1)
+	h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
+	opened := env(2, "edit", "b", "op-b", nil)
 	opened.Gen, opened.Writer = 2, writer
 	h.fetch.offer(2, opened)
 	return halted(t, h, statelog.ErrGenerationPassed)

@@ -245,7 +245,7 @@ func TestARefreshTheHostHoldsAlreadyIsNoSupersededOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := writeBackLogin(t.Context(), b.layout, loginsOf(b.files)[0], seeded,
+	got, err := writeBackLogin(t.Context(), b.layout, loginsOf(b.files)[0], seeded, heldIn(t, b.layout, seeded),
 		func(string, []string, map[string][]byte) error { t.Error("a login was written"); return nil })
 	if err != nil || got[loginRel] != writeBackHeld {
 		t.Errorf("the write-back = %v, %v, want %q", got, err, writeBackHeld)
@@ -345,8 +345,8 @@ func TestAnAddressInTheBoxsFileIsNotTheEntrysKeys(t *testing.T) {
 
 // A LOGIN FILE KEPT AS A LINK HAS THE ADDRESS COMMENTED OUT WHERE THE LINK LEADS, out
 // of the home too, and stays a link: the file may be a person's own, so its line is
-// there to restore. One that cannot be put right ends the launch, naming
-// the file and the setting, only where the entry brings a key it may name an address of.
+// there to restore. One that cannot be put right ends the launch, naming the file, the
+// setting and what to change, only where the entry brings a key it may name an address of.
 //
 // Mutations, each red: write a file in the link's place; go on with the address
 // there; look at the file of an entry that brings no such key.
@@ -397,11 +397,17 @@ func TestAnAddressIsTakenOutThroughAFilesLink(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(box.Home(), envRel), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := settle(t, box, "OPENAI_API_KEY"); err == nil || !strings.Contains(err.Error(), envRel) ||
-			!strings.Contains(err.Error(), "OPENAI_BASE_URL") {
-			t.Errorf("the launch goes on, or ends with %v: want the file and the setting named", err)
+		err := settle(t, box, "OPENAI_API_KEY")
+		if err == nil {
+			t.Fatal("the launch goes on")
 		}
-		if err := settle(t, box, "HTTPS_PROXY"); err != nil {
+		for _, part := range []string{envRel, "OPENAI_BASE_URL", "something in the box, such as a setup step",
+			"leave it a file that user can read and write, or a link to one, or remove it", "at the entry (providers.llm"} {
+			if !strings.Contains(err.Error(), part) {
+				t.Errorf("the launch ends with %q, want %q said", err, part)
+			}
+		}
+		if err = settle(t, box, "HTTPS_PROXY"); err != nil {
 			t.Errorf("a file that names no address of the entry's ended the launch: %v", err)
 		}
 	})

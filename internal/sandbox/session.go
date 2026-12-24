@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -281,14 +282,14 @@ type SessionPolicy struct {
 
 	// PlainRead says every node applying the executor log reads a capture
 	// stating the plaintext its archive expands to
-	// (executordomain.PlainCaptureVersion), read in MediaApart's pass, so a
+	// (executordomain.PlainCaptureNeeds), read in MediaApart's pass, so a
 	// take counts it ([SessionTake.CountPlain]); while one does not, or the
 	// nodes cannot be read, a capture states none and its launch is weighed
 	// as one whose size is unknown, never deferred on an older applier.
 	PlainRead bool
 
 	// KeptOnRead says every node applying the executor log reads an end naming
-	// the node that kept its turn's box (executordomain.KeptOnEndVersion), read
+	// the node that kept its turn's box (executordomain.KeptOnEndNeeds), read
 	// in the same pass: until then an end names none ([Coordinator.keptOn]),
 	// and a next turn finding no record of its box cannot tell one kept on
 	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
@@ -297,19 +298,19 @@ type SessionPolicy struct {
 
 	// WorkedForRead says every node applying the executor log reads an end
 	// naming its turn's work item and whom it worked for
-	// (executordomain.WorkedForEndVersion), read in the same pass: until then
+	// (executordomain.WorkedForEndNeeds), read in the same pass: until then
 	// an end names neither, and a run carried on is told that whom such a turn
 	// worked for is not recorded.
 	WorkedForRead bool
 
 	// BoxArchiveRead says every node applying the executor log reads a sealed
-	// box's records (executordomain.BoxArchiveVersion), read in the same pass:
+	// box's records (executordomain.BoxArchiveNeeds), read in the same pass:
 	// until then no box is sealed ([executorkeep.BoxArchiveOff]), since a
 	// node below would defer the record naming it and could not restore it.
 	BoxArchiveRead bool
 
 	// ShedRead says every node applying the executor log reads a capture
-	// naming the plan files its pack shed (executordomain.ShedCaptureVersion),
+	// naming the plan files its pack shed (executordomain.ShedCaptureNeeds),
 	// read in the same pass, so a take names them ([SessionTake.ShedRead]);
 	// until then a shed pack is kept naming none and its take's node logs
 	// them, since a node below would defer a capture naming them, and the
@@ -1420,13 +1421,14 @@ const keepReadRoom = sessionRecordBudget
 
 // MediaReadersRoom is the room the read of the policy and who reads a capture
 // naming media is held to ([SessionPolicy.MediaApart]): the activation pointer,
-// four listings of small values (the live nodes' presences, the position
-// register's rows, the nodes' capture stamp records and the retired node ids)
-// and the executor log's evictions, this node's own rows. MEASURED, 26 s for
-// a fleet at its widest (coord.MaxMaintenanceParticipants nodes, each record at
-// its widest, each reply at the floor pace, a read term a read; internal/engine's
-// TestTheMediaGatesReadsFitItsRoomAtTheFloor), so a record's budget
-// ([sessionRecordBudget]) holds them. Past it the take keeps its media inline,
+// the live nodes' presences, what the positions register holds of each node (its
+// row, its capture stamp record and its retirement, one listing), each counted
+// node's record of what it reads on the executor log, by key, and that log's
+// evictions, this node's own rows. COMPUTED, 27 s for a fleet at its widest
+// (coord.MaxMaintenanceParticipants nodes, each record at its widest, each reply
+// at the floor pace, a read term a round trip; internal/engine's
+// TestTheMediaGatesReadsFitItsRoomAtTheFloor, which keeps a second spare), so a
+// record's budget ([sessionRecordBudget]) holds them. Past it the take keeps its media inline,
 // logged with why. Read before the take's budget begins
 // ([Coordinator.placingPolicy]), so [BoxReadBudget] counts it beside the take.
 const MediaReadersRoom = sessionRecordBudget
@@ -3339,6 +3341,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 // already taken whole ([keptWhole]) is read again only for its receipts: beside
 // a take still being kept, the read stands by for it.
 func (c *Coordinator) capturesLoss(run PendingRun) bool {
+	if run.lost() && run.Ending.Reason == types.ExecutorFailureRelaunchFailed {
+		return false // its job never started, and the job before was collected
+	}
 	receipts := run.asksReceipts()
 	if (!c.capturing() && !receipts && !c.owesMemory(run)) || run.SandboxID == "" || !run.lost() ||
 		(keptWhole(run) && !receipts) {
@@ -3464,6 +3469,16 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 				"this host: %w", ErrHandedUnknown, err)
 		default:
 			values = append(values, loginValuesOf(onHost)...)
+		}
+	}
+	if holder, holds := Inner(box).(loginHolder); holds {
+		elsewhere, err := holder.LoginsElsewhere()
+		if err != nil {
+			return nil, fmt.Errorf("%w: a login the box holds away from its path could not be read: %w",
+				ErrHandedUnknown, err)
+		}
+		for _, login := range elsewhere {
+			values = append(values, loginValuesOf(login)...)
 		}
 	}
 	values = dedupe(values)

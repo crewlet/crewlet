@@ -13,7 +13,6 @@ import (
 func everyLogPrefix() []string {
 	return []string{
 		topics.TrackerLogPrefix,
-		topics.TrackerVectorsPrefix,
 		topics.PagesLogPrefix,
 		topics.IamLogPrefix,
 		topics.UsageLogPrefix,
@@ -89,10 +88,8 @@ func TestEveryLogPrefixIsEveryStateLog(t *testing.T) {
 //
 // The builder is what a publisher writes and the parser is what the wake filter
 // and the applier's dispatch read a kind out of. The second half matters as
-// much as the first, and is the one a shared head makes easy to break: the
-// tracker's mutation log and its vectors share `crewlet.tracker.`, so a parser
-// that matched on a looser prefix would dispatch one domain's record as the
-// other's.
+// much as the first: a parser that matched on a looser prefix would dispatch
+// one domain's record as another's.
 func TestALogSubjectRoundTripsOnItsOwnLogAndOnNoOther(t *testing.T) {
 	t.Parallel()
 	prefixes := everyLogPrefix()
@@ -213,8 +210,8 @@ func TestALogSubjectRefusesWhatItsInverseCouldNotRecover(t *testing.T) {
 		prefix,
 		prefix + ".",
 		prefix + ".task.",
-		// The vectors share the tracker's head and are another log.
-		topics.TrackerVectorsPrefix + ".task.x",
+		// A prefix that shares the tracker's head is another log's.
+		"crewlet.tracker.logs.task.x",
 		topics.PagesLogPrefix + ".task.x",
 		topics.CodeLogPrefix + ".task.x",
 	} {
@@ -245,8 +242,6 @@ func TestEachStateLogIsNamedAsItAlwaysHasBeen(t *testing.T) {
 	}{
 		{"tracker", topics.TrackerLogStream, topics.TrackerLogPrefix, topics.TrackerLogWildcard,
 			"CREWLET_TRACKER_LOG", "crewlet.tracker.log"},
-		{"vectors", topics.TrackerVectorsStream, topics.TrackerVectorsPrefix, topics.TrackerVectorsWildcard,
-			"CREWLET_TRACKER_VECTORS", "crewlet.tracker.vectors"},
 		{"pages", topics.PagesLogStream, topics.PagesLogPrefix, topics.PagesLogWildcard,
 			"CREWLET_PAGES_LOG", "crewlet.pages.log"},
 		{"iam", topics.IamLogStream, topics.IamLogPrefix, topics.IamLogWildcard,

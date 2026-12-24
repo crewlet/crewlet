@@ -25,7 +25,8 @@ func Key(f Finding) string {
 
 // SubjectKey names a subject as a key does: `seat:<handle>`,
 // `schedule:<seat or unit>/<name>`, `integration:<name>`, `repository:<name>`,
-// `atlas` or `company`. A kind this build does not name keys by its name.
+// `model:<key>`, `tool_server:<name>`, `atlas` or `company`. A kind this build
+// does not name keys by its name.
 func SubjectKey(s Subject) string {
 	switch s.Kind {
 	case SubjectCompany, SubjectAtlas:

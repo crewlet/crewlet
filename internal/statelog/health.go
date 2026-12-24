@@ -270,11 +270,6 @@ type Health struct {
 	// so a refusal names the finding its flag is about.
 	Identity error
 
-	// Coverage is COMPACTED domains only: the fraction of rows present
-	// against rows expected. A gap here is the compaction policy working
-	// rather than a fault, which is why it is a number and not a bool.
-	Coverage float64
-
 	// Err is the stuck sequence and its error, when this domain is
 	// stalled or has stopped.
 	Err string

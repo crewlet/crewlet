@@ -231,11 +231,12 @@ type ExecutorCollected struct {
 	// on, secret-redacted.
 	Response string `json:"response"`
 	// ActivityTranscript is the launch's own account of what it did — what
-	// it said, its tool calls and what they ran, or its stderr where the harness
-	// streams nothing better. Secret-redacted, and held to the record's
-	// bound: a long one keeps its first 64 KiB and its last 191 KiB in whole
-	// lines, with a note line where its middle was, all within 256 KiB. It is the whole
-	// observability surface of an agent that emits no telemetry of its own.
+	// it said, its tool calls and what they ran, what others said to it in a meet,
+	// or its stderr where the harness streams nothing better. Secret-redacted, and
+	// held to the record's bound: a long one keeps its first 64 KiB and its last
+	// 191 KiB in whole lines, with a note line where its middle was, all within
+	// 256 KiB. It is the whole observability surface of an agent that emits no
+	// telemetry of its own.
 	ActivityTranscript string `json:"activity_transcript,omitempty"`
 	// ActivityTranscriptElidedLines and ActivityTranscriptElidedBytes count
 	// what that bound left out of the transcript's middle — whole lines, and
@@ -674,6 +675,13 @@ const (
 	// that was finished or removed since: the question is moot, so the run is
 	// ended and a person's reply on it goes back to the seat.
 	ExecutorFailureItemFinished = "item_finished"
+
+	// ExecutorFailureRelaunchFailed is a run whose next job was opened on its
+	// record and never started: the store did not answer in time, or the
+	// harness did not start. What the record held for that job, a person's
+	// answer or a finished round, went with the opening, so the detail says
+	// what has to be given again.
+	ExecutorFailureRelaunchFailed = "relaunch_failed"
 )
 
 // EventType is the "executor_failed" wire type.

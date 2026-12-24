@@ -18,11 +18,9 @@ import (
 
 // The chat corpus's own keyword index, and why it is not the knowledge base's.
 //
-// Chat is in NEITHER half of the knowledge corpus (ADR-0071). Like [TaskSource],
-// which skips a work item's comment thread, a conversation ABOUT a thing would
-// let one busy item outrank concise ones. It has no semantic half by
-// arithmetic: a year of chat at the declared census needs several times the
-// whole supported vector corpus, against one shared embedding budget.
+// Chat is NOT IN THE KNOWLEDGE CORPUS (ADR-0071). Like [TaskSource], which skips
+// a work item's comment thread, a conversation ABOUT a thing would let one busy
+// item outrank concise ones.
 //
 // [Indexer] LAPS its sources by id: wrong for millions of mostly-immutable
 // documents. This walks FORWARD ONLY over `chat_messages.version`, the packed
@@ -529,14 +527,10 @@ func (x *ChatIndexer) changedSince(ctx context.Context, through int64) ([]chatDo
 func (x *ChatIndexer) writeDoc(ctx context.Context, tx *sql.Tx, doc chatDoc,
 	delta *chatDelta, maxVariables int) error {
 
-	counts := textindex.Analyze(doc.body)
-	postings := make([]posting, 0, len(counts))
-	terms := make([]string, 0, len(counts))
-	length := 0
-	for term, n := range counts {
-		postings = append(postings, posting{term: term, freq: n})
-		terms = append(terms, term)
-		length += n
+	entries, length := textindex.Analyze(doc.body)
+	terms := make([]string, len(entries))
+	for i, e := range entries {
+		terms[i] = e.Term
 	}
 
 	held, had, err := x.heldDoc(ctx, tx, doc.id)
@@ -559,15 +553,15 @@ func (x *ChatIndexer) writeDoc(ctx context.Context, tx *sql.Tx, doc chatDoc,
 		return fmt.Errorf("search: index chat message %s: %w", doc.id, err)
 	}
 	// NO CONFLICT CLAUSE: the delete above cleared this document's list, and
-	// (term, doc_id) is unique within it because `counts` is keyed on the
+	// (term, doc_id) is unique within it because a document has one entry a
 	// term — a duplicate would be the index contradicting itself.
 	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO chat_postings (term, doc_id, freq) VALUES`, `(?, ?, ?)`, "",
-		len(postings), func(i int) []any {
-			return []any{postings[i].term, doc.id, postings[i].freq}
+		`INSERT INTO chat_postings (term, doc_id, freq, forms) VALUES`, `(?, ?, ?, ?)`, "",
+		len(entries), func(i int) []any {
+			return []any{entries[i].Term, doc.id, entries[i].Freq, entries[i].Forms}
 		}); err != nil {
 		return fmt.Errorf("search: write %d postings for chat message %s: %w",
-			len(postings), doc.id, err)
+			len(entries), doc.id, err)
 	}
 	delta.add(doc.channelID, length, terms)
 	return nil

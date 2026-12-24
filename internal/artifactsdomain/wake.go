@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/routing"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The metadata keys a comment wake carries: the parser writes them and
@@ -228,8 +229,8 @@ func placeOf(meta map[string]string) string {
 }
 
 // recordFromBody recovers the record the feed relayed, through the domain's
-// own decoder. A record at a version a newer build writes is DEFERRED to a
-// peer on that build ([notify.Defer]), never refused.
+// own decoder. A record needing a field this build does not read is DEFERRED to
+// a peer that reads it ([notify.Defer]), never refused.
 func recordFromBody(body map[string]any) (MutationRecord, error) {
 	if len(body) == 0 {
 		return MutationRecord{}, errors.New("artifactsdomain: the delivery carries no record")
@@ -239,8 +240,8 @@ func recordFromBody(body map[string]any) (MutationRecord, error) {
 		return MutationRecord{}, fmt.Errorf("artifactsdomain: read the delivery: %w", err)
 	}
 	record, err := Decode(data)
-	var future *ErrFutureVersion
-	if errors.As(err, &future) {
+	var unread *statelog.UnreadError
+	if errors.As(err, &unread) {
 		return MutationRecord{}, notify.Defer(notify.DeferNewerRecord, err)
 	}
 	return record, err

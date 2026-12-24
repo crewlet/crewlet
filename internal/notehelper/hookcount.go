@@ -104,12 +104,13 @@ func (a *agyStreamCount) line(raw []byte) {
 // judge every line alike and the hook reports what the cap will be held to.
 const engineLineBytes = 32 << 20
 
-// long counts the request of a line past the bound, off its ends.
+// long counts the request of a line past the bound, off its ends; a piece of a
+// response still being written is none.
 func (a *agyStreamCount) long(head, tail []byte) {
 	names := func(step string) bool {
 		return bytes.Contains(head, []byte(step)) || bytes.Contains(tail, []byte(step))
 	}
-	if names(`"step_type":"agent_response"`) {
+	if names(`"step_type":"agent_response"`) && !names(`"state":"ACTIVE"`) {
 		a.responses++
 	}
 }

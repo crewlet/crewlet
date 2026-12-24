@@ -60,8 +60,9 @@
  * a verb that changes no tracker or wiki record at all — a backup — left
  * nothing anywhere. The runtime audit is that record (`operator_acted`, and
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
- * `backup_requested`, `model_acted`, `mcp_server_acted`, the Dashboard Assistant's `assistant_turn_completed`
- * and `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
+ * `backup_requested`, `code_repair_requested`, `model_acted`, `mcp_server_acted`,
+ * the Dashboard Assistant's `assistant_turn_completed` and
+ * `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
  * `executor_browser_controlled` for a take of one and its end, a hand-back among them, and
  * `repo_config_trust_acted` for a seat's trust in a repository's harness config and its
  * revoke, each with the envelope source `operator`), and it is read
@@ -151,7 +152,7 @@ import { isLogRefusal, rest, RestError } from "~/protocol/index.ts";
 import { EngineLine } from "~/components/InlineToken.tsx";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { authorityWords } from "~/lib/refusal.ts";
-import { throughOf } from "~/lib/attribution.ts";
+import { calledAuthor, throughOf } from "~/lib/attribution.ts";
 import { Credential } from "~/components/Credential.tsx";
 import { eventHistorySpan, sentence } from "~/lib/format.ts";
 import { andList, withoutActor } from "~/lib/words.ts";
@@ -273,6 +274,8 @@ export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
   switch (row.type) {
     case "backup_requested":
       return "backups";
+    case "code_repair_requested":
+      return "gitlet";
     case "model_acted":
       return "models";
     case "mcp_server_acted":
@@ -354,6 +357,14 @@ const RUNTIME_ROW: Record<
     subject: row.tags?.dir ?? "",
     path: ["settings", "backups"],
     noSubject: "No directory recorded",
+  }),
+  // A REPAIR OF THE DAMAGED COPIES NAMES NO REPOSITORY, since every damaged
+  // copy is asked for at once; how many were being repaired is its detail.
+  code_repair_requested: () => ({
+    kind: "repository repair",
+    subject: "",
+    path: ["settings", "gitlet"],
+    noSubject: "Every damaged copy",
   }),
   // A MODEL GESTURE NAMES ITS ENTRY AND WHAT WAS DONE TO IT (a check, a
   // retry, a credential, a sign-in), and the secret NAMES a credential call
@@ -695,7 +706,7 @@ export function writerOf(row: Pick<AuditEntry, "actor" | "actorKind">, seatOf: S
       // THE ENGINE, NAMED: a config revision the engine wrote carries the
       // node that seeded it or the loop that made it, and neither is a seat
       // to link to or a person to draw.
-      return { as: "system", name: row.actor };
+      return { as: "system", name: calledAuthor(row.actor) };
   }
   const seat = seatOf(row.actor);
   if (!seat && row.actorKind === "person") return { as: "login", name: row.actor };

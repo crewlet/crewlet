@@ -134,13 +134,6 @@ providers:
         mode: api-key                   # your Anthropic API key, read from ANTHROPIC_API_KEY.
                                         #   On a Claude Pro / Max plan instead, drop this block
                                         #   and sign in once — see "LLM options" below
-  embeddings:
-    type: openai
-    model: text-embedding-3-large       # the model decides the vector width
-                                        # (3072 here), so there is no
-                                        # `dimensions` to set
-    api_key: "${OPENAI_API_KEY}"        # what knowledge and work searches
-                                        # rank by meaning with
   sandbox:                              # where every seat's executor runs: its harness's
                                         # own run, in a box on this machine
     local:
@@ -287,7 +280,7 @@ crewlet llm login plan -capture-token   # or mint a headless token into the secr
 
 An entry on a **key** needs only the key, exported or stored with `crewlet secrets set ANTHROPIC_API_KEY`. Before the node's first start, or with it stopped, a captured token and a stored key both go straight into the fleet's [secret store](../concepts/secret-store.md), sealed under the keyring [step 3](#3-run-it) exports: the command starts the node's own broker on `stream.store_dir`, listening on nothing, writes, and stops it; the engine adopts that store at start. While the command holds the store, `crewlet run` on the node is refused, naming its pid (two brokers on one directory would corrupt it). Once the node runs, the same commands go through its API instead, with a Tier A token in `CREWLET_API_TOKEN`. Either way, `crewlet llm doctor` checks every entry end to end (the binary, its version, how it is signed in, and a real tool call) before a seat depends on it. Each seat gets its own isolated harness home, so agents never inherit one another's sessions or memory; that, every sign-in route and the other harnesses are in [LLM Backends](../concepts/llm-backends.md).
 
-Useful knobs: different roles can use different entries (executives on a frontier model, junior agents on a cheaper one), and a role's `llm` also accepts a **list**: `llm: [plan, default]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. Point a role's `llm_intake` (what a busy seat takes on, where `sandbox.concurrency` is `auto`) at a fast, cheap entry: each call pays a harness launch under a fixed deadline; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency). There is no temperature, effort or output cap to set: each harness configures its own model. Embeddings (`providers.embeddings`) power semantic search over the knowledge base and the tracker and are the one model call the engine makes itself, to any OpenAI-compatible endpoint via `base_url`.
+Useful knobs: different roles can use different entries (executives on a frontier model, junior agents on a cheaper one), and a role's `llm` also accepts a **list**: `llm: [plan, default]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. Point a role's `llm_intake` (what a busy seat takes on, where `sandbox.concurrency` is `auto`) at a fast, cheap entry: each call pays a harness launch under a fixed deadline; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency). There is no temperature, effort or output cap to set: each harness configures its own model.
 
 ### Token budgets (optional)
 
@@ -328,7 +321,6 @@ crewlet secrets keygen -key-id 2026-01   # prints the export line below
 export CREWLET_SECRET_KEY_2026_01="<the base64 key it printed>"
 export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 export ANTHROPIC_API_KEY="sk-ant-..."   # the `default` entry's key (auth.mode api-key)
-export OPENAI_API_KEY="sk-..."          # embeddings
 export SLACK_FOUNDER_USER_ID="U0FOUNDER" # your Slack member ID (the human seat)
 ```
 
@@ -720,8 +712,8 @@ or assign in Worklet, a page in Doclet and a post in a Chatlet room each wake
 the seats they reach. External surfaces put the company to work where your
 people already are, and add what those three do not: a code host for its
 code (Gitlet, the engine's own git host, can also be one:
-[Hosting Code on Gitlet](../guides/gitlet.md)) and a chat that reaches you when
-you are not looking. Pick yours in
+[Hosting Code on Gitlet](../guides/gitlet.md)) and a chat with an app for your
+phone. Pick yours in
 **[Choosing your stack](choosing-your-stack.md)** (LLM, tracker + knowledge
 base, code host, chat, sandbox, with the hosted vs self-hosted options for
 each), then wire them in:
@@ -748,11 +740,13 @@ each), then wire them in:
   the units you gave a `channel` above have rooms in the dashboard right now,
   with their seats in them, and you are in them as your own seat once signed in
   (above): post in one and its team's agents wake to answer.
-  It does not reach you when you are not looking: the engine
-  sends no email, no push and no SMS, so a mention becomes an unread count
-  and a mention feed. See [Chatlet](../concepts/chatlet.md).
+  When you are not looking, a mention becomes an unread count, and reaches
+  you on a laptop or a phone once you [turn notifications
+  on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) there, which
+  needs the engine at an https address. See
+  [Chatlet](../concepts/chatlet.md).
 - Connect a **vendor** chat instead, [Slack](../integrations/slack.md), if
-  your people already live there or if being notified while away matters:
+  your people already live there or want an app on their phone:
   the agents land where the conversations already happen, under the
   workspace admin and compliance setup you already have. It is exclusive
   with the engine's own (one live chat home, or a person answers in the

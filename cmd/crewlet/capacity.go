@@ -801,12 +801,11 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 			force = fs.Bool("force", false,
 				"re-anchor although this node may not be the most caught-up "+
 					"on the stream its rows came from, the positions "+
-					"register cannot be read, or the vectors' or usage log no "+
-					"longer holds records these rows lack. It never overrides a peer that "+
-					"has already re-anchored the stream, or another one: that "+
-					"peer's rows are the fleet's history in the new generation, "+
-					"and this node "+
-					"adopts its snapshot instead")
+					"register cannot be read, or the usage log no longer "+
+					"holds records these rows lack. It never overrides a "+
+					"peer that has already re-anchored the stream, or another "+
+					"one: that peer's rows are the fleet's history in the new "+
+					"generation, and this node adopts its snapshot instead")
 			discard = fs.Bool("discard", false,
 				"re-anchor a RESTORED log although it holds records this "+
 					"node's rows do not (written after the restore, by a node "+
@@ -877,7 +876,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		if status.Splitting != "" {
 			// NOR ONE NO FLAG LETS THROUGH.
 			fmt.Fprintf(stdout, "%s\n", status.Splitting)
-			return errors.New("another node already re-anchored a log")
+			return errors.New("another node's rows come first")
 		}
 		reanchorStandings(ctx, client, stdout)
 		flags := ""

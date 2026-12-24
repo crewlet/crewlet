@@ -320,6 +320,17 @@ func ClaimedKeyID(framed []byte) string {
 	return id
 }
 
+// ClaimedBody is the record a frame carries, or nil when the bytes are not a
+// frame. It authenticates nothing, as [ClaimedKeyID] does not: for what a
+// refusal reports, never for what is applied.
+func ClaimedBody(framed []byte) []byte {
+	_, _, body, ok := splitFrame(framed)
+	if !ok {
+		return nil
+	}
+	return body
+}
+
 // splitFrame parses a frame without trusting any length it declares.
 func splitFrame(framed []byte) (id string, mac, body []byte, ok bool) {
 	const head = len(frameMagic) + 2

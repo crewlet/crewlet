@@ -491,7 +491,7 @@ func TestATakeNeverLandsOverAnAnswer(t *testing.T) {
 func peerTake(t *testing.T, room, message string, as chatlet.Taken) chatlet.MutationRecord {
 	t.Helper()
 	return chatlet.MutationRecord{
-		RecordEnvelope: chatlet.RecordEnvelope{V: chatlet.RecordVersion, OpID: uuid.Must(uuid.NewV7()).String(),
+		RecordEnvelope: chatlet.RecordEnvelope{OpID: uuid.Must(uuid.NewV7()).String(),
 			Op: chatlet.OpTake, Subject: chatlet.MessageSubject(room), Scope: chatlet.ScopeSet{Subject: true},
 			CreatedAt: time.Now().UTC(), Writer: "node-b"},
 		Mutation: mustJSON(t, chatlet.ReceiptTake{V: chatlet.DocumentVersion, MessageID: message,

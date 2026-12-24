@@ -1,0 +1,214 @@
+assistantdomain.AuditReadRecorded.reason_sealed
+assistantdomain.CardRecorded.apps
+assistantdomain.CardRecorded.body_sealed
+assistantdomain.CardRecorded.card
+assistantdomain.CardRecorded.message
+assistantdomain.CardRecorded.type
+assistantdomain.ConversationCreated.owner
+assistantdomain.ConversationCreated.title_sealed
+assistantdomain.ConversationPlanned.plans_sealed
+assistantdomain.ConversationPurged.inactive_before
+assistantdomain.ConversationPurged.reason
+assistantdomain.ConversationSummarized.summary_sealed
+assistantdomain.ConversationSummarized.through
+assistantdomain.ConversationTitled.by
+assistantdomain.ConversationTitled.title_sealed
+assistantdomain.Eviction.evicted_at
+assistantdomain.Eviction.evicted_by
+assistantdomain.Eviction.node_id
+assistantdomain.Eviction.readmitted
+assistantdomain.FileRecorded.content_key
+assistantdomain.FileRecorded.file
+assistantdomain.FileRecorded.hash
+assistantdomain.FileRecorded.media_type
+assistantdomain.FileRecorded.name_sealed
+assistantdomain.FileRecorded.object
+assistantdomain.FileRecorded.object_size
+assistantdomain.FileRecorded.origin
+assistantdomain.FileRecorded.owner
+assistantdomain.FileRecorded.size
+assistantdomain.FileRecorded.turn
+assistantdomain.Generation.by
+assistantdomain.Generation.from
+assistantdomain.Generation.generation
+assistantdomain.Generation.given_up
+assistantdomain.Generation.prev_highest
+assistantdomain.Generation.stream_created_at
+assistantdomain.MessageRecorded.apps
+assistantdomain.MessageRecorded.attachments_sealed
+assistantdomain.MessageRecorded.message
+assistantdomain.MessageRecorded.page_screen
+assistantdomain.MessageRecorded.page_title_sealed
+assistantdomain.MessageRecorded.role
+assistantdomain.MessageRecorded.text_sealed
+assistantdomain.MutationRecord.actor
+assistantdomain.MutationRecord.actor_kind
+assistantdomain.MutationRecord.mutation
+assistantdomain.MutationRecord.operator_id
+assistantdomain.OwnerErased.owner
+assistantdomain.ProposalCreated.act
+assistantdomain.ProposalCreated.body_sealed
+assistantdomain.ProposalCreated.card_sealed
+assistantdomain.ProposalCreated.digest
+assistantdomain.ProposalCreated.expires_at
+assistantdomain.ProposalCreated.method
+assistantdomain.ProposalCreated.op_key
+assistantdomain.ProposalCreated.owner
+assistantdomain.ProposalCreated.path
+assistantdomain.ProposalCreated.query_sealed
+assistantdomain.ProposalCreated.request_digest
+assistantdomain.ProposalCreated.scope
+assistantdomain.ProposalCreated.source_revision
+assistantdomain.ProposalCreated.step_up
+assistantdomain.ProposalCreated.tool
+assistantdomain.ProposalCreated.turn
+assistantdomain.ProposalMoved.from
+assistantdomain.ProposalMoved.outcome
+assistantdomain.ProposalMoved.position
+assistantdomain.ProposalMoved.receipt_sealed
+assistantdomain.ProposalMoved.refusal_code
+assistantdomain.ProposalMoved.to
+assistantdomain.PurgeReason cleared
+assistantdomain.PurgeReason erased
+assistantdomain.PurgeReason retention
+assistantdomain.RecordEnvelope.created_at
+assistantdomain.RecordEnvelope.gen
+assistantdomain.RecordEnvelope.needs
+assistantdomain.RecordEnvelope.op
+assistantdomain.RecordEnvelope.op_id
+assistantdomain.RecordEnvelope.scope
+assistantdomain.RecordEnvelope.subject
+assistantdomain.RecordEnvelope.writer
+assistantdomain.ScopeSet.Subject
+assistantdomain.ScopeSet.Terms
+assistantdomain.ScopeTerm.c
+assistantdomain.ScopeTerm.i
+assistantdomain.ScopeTerm.k
+assistantdomain.StepRecorded.body_sealed
+assistantdomain.StepRecorded.index
+assistantdomain.StepRecorded.refusal_code
+assistantdomain.StepRecorded.state
+assistantdomain.StepRecorded.step
+assistantdomain.StepRecorded.tool
+assistantdomain.Subject.i
+assistantdomain.Subject.k
+assistantdomain.TermKind conversation
+assistantdomain.TermKind domain
+assistantdomain.TermKind proposal
+assistantdomain.TermKind turn
+assistantdomain.TurnClosed.cache_read
+assistantdomain.TurnClosed.error_code
+assistantdomain.TurnClosed.input_tokens
+assistantdomain.TurnClosed.output_tokens
+assistantdomain.TurnClosed.state
+assistantdomain.TurnClosed.steps
+assistantdomain.TurnOpened.model
+assistantdomain.TurnOpened.node
+assistantdomain.TurnOpened.owner
+assistantdomain.TurnOpened.page_screen
+assistantdomain.TurnOpened.page_title_sealed
+assistantdomain.TurnOpened.prompt_version
+assistantdomain.TurnOpened.provider_key
+assistantdomain.TurnOpened.seq
+assistantdomain.TurnOpened.trace_id
+assistantdomain.TurnOpened.turn
+assistantdomain.TurnParked.messages_sealed
+assistantdomain.TurnParked.steps
+assistantdomain.TurnResumed.node
+iam.ActorKind agent
+iam.ActorKind human
+iam.ActorKind operator
+iam.ActorKind system
+kind barrier
+kind conversation
+kind eviction
+kind generation
+kind owner
+kind proposal
+kind trimmed
+kind turn
+op barrier
+op card_recorded
+op conversation_audit_read
+op conversation_created
+op conversation_purged
+op conversation_titled
+op eviction
+op file_stored
+op generation
+op message_recorded
+op owner_erased
+op proposal_applying
+op proposal_approved
+op proposal_created
+op proposal_declined
+op proposal_executing
+op proposal_expired
+op proposal_retried
+op proposal_settled
+op proposal_stale
+op proposal_unknown
+op step_recorded
+op trimmed
+op turn_closed
+op turn_opened
+op turn_parked
+op turn_resumed
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at
+wire.CardKind brief
+wire.CardKind entity
+wire.CardKind error
+wire.CardKind notice
+wire.CardKind open_in_app
+wire.CardKind open_outside
+wire.CardKind oversize
+wire.CardKind plan
+wire.CardKind proposal
+wire.CardKind table
+wire.FileOrigin attached
+wire.MessageRole assistant
+wire.MessageRole user
+wire.PlanAct ask
+wire.PlanAct browser
+wire.PlanAct fill
+wire.PlanAct missing
+wire.PlanAct prepare
+wire.PlanAct save_key
+wire.PlanAct unconfirmed
+wire.ProposalScope page
+wire.ProposalScope server
+wire.ProposalState applied
+wire.ProposalState applying
+wire.ProposalState approved
+wire.ProposalState declined
+wire.ProposalState executing
+wire.ProposalState expired
+wire.ProposalState failed
+wire.ProposalState proposed
+wire.ProposalState stale
+wire.ProposalState unknown
+wire.StepState done
+wire.StepState failed
+wire.StepState refused
+wire.StepState running
+wire.StepState stopped
+wire.StepState waiting
+wire.TitleSource model
+wire.TitleSource person
+wire.TurnAsked.act
+wire.TurnAsked.plan_id
+wire.TurnAsked.step
+wire.TurnBrowser.plan_id
+wire.TurnBrowser.step
+wire.TurnState budget_exhausted
+wire.TurnState completed
+wire.TurnState expired
+wire.TurnState failed
+wire.TurnState interrupted
+wire.TurnState running
+wire.TurnState stopped
+wire.TurnState superseded
+wire.TurnState waiting_for_approval

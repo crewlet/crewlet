@@ -105,7 +105,7 @@ func TestAnEndAbsorbsExactlyWhatItsFirstReadHandedOut(t *testing.T) {
 		e.end(ending("ana", "chat:room", run, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}))
 	}
 	// A LIVE TURN WHOSE BEGIN WROTE ITS ROW, read nothing it holds.
-	e.begin(Begin{V: 1, Handle: "ana", Turn: begun, ConversationKey: "chat:room",
+	e.begin(Begin{Handle: "ana", Turn: begun, ConversationKey: "chat:room",
 		ReadThrough: e.at().Packed()})
 	read := capturing("ana", "chat:room", current, 1, 1, 100, budget)
 	read.ReadThrough = e.at().Packed()
@@ -458,13 +458,13 @@ func TestARetentionDeleteSparesATurnCapturedSinceItsCutoff(t *testing.T) {
 	captured, _ := e.capture(capturing("ana", "chat:room", run, 1, 1, 100, budget))
 	early := stamped(captured.Seq).Add(-time.Second)
 	e.apply(ConversationSubject("ana", "chat:room", run), OpDelete, ScopeSet{Subject: true},
-		Delete{V: 1, Handle: "ana", Turn: run, ConversationKey: "chat:room", Cutoff: early})
+		Delete{Handle: "ana", Turn: run, ConversationKey: "chat:room", Cutoff: early})
 	if _, found := e.session("ana", run); !found {
 		t.Fatal("a delete whose cutoff is before the row's last capture removed it")
 	}
 	ended, _ := e.end(ending("ana", "chat:room", run, "", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}))
 	e.apply(ConversationSubject("ana", "chat:room", run), OpDelete, ScopeSet{Subject: true},
-		Delete{V: 1, Handle: "ana", Turn: run, ConversationKey: "chat:room",
+		Delete{Handle: "ana", Turn: run, ConversationKey: "chat:room",
 			Cutoff: stamped(ended.Seq)})
 	if _, found := e.session("ana", run); found {
 		t.Error("a delete whose cutoff is at the row's end left it")
@@ -486,7 +486,7 @@ func TestARetentionDeleteTakesATurnThatNeverEnded(t *testing.T) {
 	run := newTurn()
 	captured, _ := e.capture(capturing("ana", "chat:room", run, 1, 1, 100, budget))
 	e.apply(ConversationSubject("ana", "chat:room", run), OpDelete, ScopeSet{Subject: true},
-		Delete{V: 1, Handle: "ana", Turn: run, ConversationKey: "chat:room",
+		Delete{Handle: "ana", Turn: run, ConversationKey: "chat:room",
 			Cutoff: stamped(captured.Seq)})
 	if _, found := e.session("ana", run); found {
 		t.Error("a turn that never ended outlived the retention")
@@ -542,11 +542,11 @@ func TestARemovedSeatStaysRemoved(t *testing.T) {
 	// A BEGIN IS HELD TO THE REMOVAL AS A CAPTURE IS: the live turn's by its
 	// tombstone, though it carries the removal, and a turn with no row,
 	// decided before the removal, by the removal's position.
-	if _, n := e.begin(Begin{V: 1, Handle: "ana", Turn: live, ConversationKey: "chat:b",
+	if _, n := e.begin(Begin{Handle: "ana", Turn: live, ConversationKey: "chat:b",
 		ReadThrough: removed.Packed(), SeenRemoval: removed.Packed()}); n != 0 {
 		t.Errorf("a begin of the live turn landing after the removal wrote %d rows", n)
 	}
-	if _, n := e.begin(Begin{V: 1, Handle: "ana", Turn: unbegun, ConversationKey: "chat:c",
+	if _, n := e.begin(Begin{Handle: "ana", Turn: unbegun, ConversationKey: "chat:c",
 		ReadThrough: read.Packed()}); n != 0 {
 		t.Errorf("the begin of a turn with no row, decided before the removal, wrote %d rows", n)
 	}
@@ -561,7 +561,7 @@ func TestARemovedSeatStaysRemoved(t *testing.T) {
 	if _, n := e.capture(next); n == 0 {
 		t.Error("a capture decided after the removal, carrying it, wrote nothing")
 	}
-	if _, n := e.begin(Begin{V: 1, Handle: "ana", Turn: newTurn(), ConversationKey: "chat:c",
+	if _, n := e.begin(Begin{Handle: "ana", Turn: newTurn(), ConversationKey: "chat:c",
 		ReadThrough: removed.Packed(), SeenRemoval: removed.Packed()}); n == 0 {
 		t.Error("a begin decided after the removal, carrying it, wrote nothing")
 	}
@@ -580,7 +580,7 @@ func TestARemovedSeatStaysRemoved(t *testing.T) {
 	// and at it.
 	forget := func(cutoff time.Time) int {
 		_, n := e.apply(SeatSubject("ana"), OpDelete, ScopeSet{Subject: true},
-			Delete{V: 1, Handle: "ana", Cutoff: cutoff})
+			Delete{Handle: "ana", Cutoff: cutoff})
 		return n
 	}
 	if n := forget(stamped(removed.Seq).Add(-time.Second)); n != 0 {

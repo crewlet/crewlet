@@ -16,44 +16,22 @@ import (
 //
 // Each answer is a TRIPWIRE: a pin bump that lands a feature turns a skipping
 // test into a passing one, and one that loses it fails the build
-// (capability_test.go). A REFUSAL IS NOT AN ABSENCE: Turso refuses three of
-// these at an experimental FLAG, so Gated is the second, flagged answer.
+// (capability_test.go). A REFUSAL IS NOT AN ABSENCE: Turso refuses both
+// features below at an experimental FLAG, so Gated is the second, flagged answer.
 //
 // A probe never fails Open: a regression reads as a vanished capability, not
 // an engine that will not start.
 type Capabilities struct {
-	// VectorFunctions is vector32() and vector_distance_cos(): similarity
-	// computed by the database. It is what internal/search's semantic half
-	// is written against — the distance arithmetic runs in the database and
-	// only the rows that survive the limit cross the driver boundary.
-	//
-	// TRUE on the pinned driver, and a requirement: a false means this
-	// build's semantic search returns nothing, not that it takes another path.
-	VectorFunctions bool
-
-	// VectorIndex is an approximate-nearest-neighbour index over a vector
-	// column. FALSE on the pinned driver, so internal/search keeps its own
-	// (ivf.go): the arithmetic is the database's, the candidate set the
-	// search's. A true here would open a decision about replacing that index
-	// with the database's, not fix anything.
-	//
-	// ABSENT RATHER THAN GATED: `USING vector` and `USING diskann` both
-	// answer `unknown module name` on a connection that opted into
-	// `index_method`, so there is nothing behind the gate to opt into. See
-	// Gated.
-	VectorIndex bool
-
 	// FullTextSearch is a queryable full-text index — Turso's own `USING
 	// fts` index method, or an fts5 virtual table. FALSE on the pinned
 	// driver, and ABSENT rather than gated: fts5 is not a registered
 	// module, and `USING fts` answers `unknown module name 'fts'` on a
 	// connection that opted into `index_method` (measured — see Gated).
 	//
-	// Nothing depends on it: the engine's lexical search is its OWN (the
-	// analyzer in internal/textindex and the inverted list internal/search
-	// maintains). A true here would open a decision about replacing that
-	// index with the database's, not fix anything, which is why it is
-	// measured.
+	// Nothing depends on it: the engine's search is its OWN (the analyzer in
+	// internal/textindex and the inverted list internal/search maintains). A
+	// true here would open a decision about replacing that index with the
+	// database's, not fix anything, which is why it is measured.
 	FullTextSearch bool
 
 	// WithoutRowid is whether a `WITHOUT ROWID` table is reachable on the
@@ -61,8 +39,8 @@ type Capabilities struct {
 	//
 	// FALSE on the pinned driver while `Gated` carries "without_rowid": the
 	// engine implements it only for `?experimental=without_rowid`, and this
-	// pool opts into nothing. `kb_vectors_bin` and
-	// `tracker_log_deferred_scope` pay for a rowid they never use.
+	// pool opts into nothing. `kb_postings` holds every posting twice for want
+	// of it: in the index a search reads, and in the table under it.
 	//
 	// A gated true is NOT a licence to write one: opting the DSN in enables
 	// an experimental feature for every statement, and adopting it is a new
@@ -116,15 +94,11 @@ type Capabilities struct {
 // return says whether a conservative answer was a real one, which only
 // [driverMeasurement] needs. An ended context needs no check: [answered]
 // admits only the parser's refusal, and the context's own error is not one.
-// The gated three are assigned after the literal because each needs the value
-// it fills in.
+// The gated two are assigned after the literal because each needs the value it
+// fills in.
 func probeDriver(ctx context.Context, db *sql.DB) (Capabilities, error) {
 	p := &prober{ctx: ctx, db: db}
-	caps := Capabilities{
-		VectorFunctions: p.vectorFunctions(),
-		MaxVariables:    p.maxVariables(),
-	}
-	caps.VectorIndex = p.vectorIndex(&caps)
+	caps := Capabilities{MaxVariables: p.maxVariables()}
 	caps.FullTextSearch = p.fullText(&caps)
 	caps.WithoutRowid = p.withoutRowid(&caps)
 	return caps, p.unanswered
@@ -236,10 +210,10 @@ func (c Capabilities) clone() Capabilities {
 // experimental feature that would unlock it.
 //
 // TWO NAMES BECAUSE THEY ARE TWO THINGS, and one gate covers more than one
-// capability: `index_method` is the flag in front of the full-text index AND
-// the ANN index alike, so a reading that named the flag could not say which of
-// them had landed. What is published is therefore the capability — the same
-// name as the field it explains — and the flag stays an argument to the probe.
+// capability: `index_method` is the flag in front of every index method, so a
+// reading that named the flag could not say which of them had landed. What is
+// published is therefore the capability — the same name as the field it
+// explains — and the flag stays an argument to the probe.
 type gatedCapability struct {
 	// Name is as Gated reports it, matching the Capabilities field.
 	Name string
@@ -258,7 +232,6 @@ type gatedCapability struct {
 
 var (
 	capFullText     = gatedCapability{Name: "full_text_search", Feature: "index_method"}
-	capVectorIndex  = gatedCapability{Name: "vector_index", Feature: "index_method"}
 	capWithoutRowid = gatedCapability{Name: "without_rowid", Feature: "without_rowid"}
 )
 
@@ -268,19 +241,8 @@ var (
 const gateMarker = "experimental feature"
 
 // gateOutcome is what one gated probe found.
-//
-// A VALUE RATHER THAN A MUTATION, because a capability with ALTERNATIVE
-// spellings asks more than once and only the whole loop knows the answer: a
-// probe that recorded "gated" as it went marked the capability the moment its
-// first spelling turned out to be gated, and a second spelling that then
-// worked on the live pool left the reading claiming the capability was usable
-// AND unreachable at the same time. The caller decides once, at the end.
 type gateOutcome int
 
-// THE ORDER IS LOAD-BEARING: [probeVectorIndex] takes the max across a
-// capability's alternative spellings, so worst to best is what makes the best
-// answer win whichever spelling produced it. Insert a new outcome at its rank,
-// never at the end.
 const (
 	// gateAbsent — the engine does not implement it, flag or no flag.
 	gateAbsent gateOutcome = iota
@@ -332,10 +294,11 @@ func (p *prober) gated(capability gatedCapability, stmts []string) gateOutcome {
 
 // record turns one capability's outcome into its boolean and, where the
 // feature exists but this engine cannot reach it, its entry in
-// [Capabilities.Gated].
+// [Capabilities.Gated], kept sorted so a log line and a test can compare it.
 func record(caps *Capabilities, capability gatedCapability, got gateOutcome) bool {
 	if got == gateBehind {
-		markGated(caps, capability.Name)
+		caps.Gated = append(caps.Gated, capability.Name)
+		slices.Sort(caps.Gated)
 	}
 	return got == gateUsable
 }
@@ -363,18 +326,6 @@ func (p *prober) behindGate(feature string, stmts []string) (bool, error) {
 		}
 	}
 	return true, nil
-}
-
-// markGated records a capability as implemented-but-gated, keeping the list
-// sorted and free of repeats so a log line and a test can compare against it.
-//
-// A REPEAT IS ORDINARY rather than a bug: the ANN probe asks twice, once per
-// index method, and both arms answer for the same capability.
-func markGated(caps *Capabilities, name string) {
-	if !slices.Contains(caps.Gated, name) {
-		caps.Gated = append(caps.Gated, name)
-		slices.Sort(caps.Gated)
-	}
 }
 
 // conservativeMaxVariables is the answer when the probe cannot establish one.
@@ -492,49 +443,8 @@ func pageCacheKiB(raw, pageSize int) int {
 	return raw * pageSize / 1024
 }
 
-// vectorFunctions asks for a distance between two literal vectors. It needs
-// no table, so a bare query is the whole probe.
-func (p *prober) vectorFunctions() bool {
-	var d float64
-	err := p.db.QueryRowContext(p.ctx,
-		`SELECT vector_distance_cos(vector32('[1,0,0,0]'), vector32('[0,1,0,0]'))`,
-	).Scan(&d)
-	return p.heard(err) == nil
-}
-
-// vectorIndex tries to build an ANN index: the index METHOD is the part
-// Turso's parser rejects, and the column type and distance functions prove
-// nothing about it.
-//
-// TURSO'S GRAMMAR, not libSQL's: `libsql_vector_idx(e)` is a parse error here
-// whatever the driver ships, a tripwire that cannot fire. Both spellings Turso
-// could plausibly land are tried.
-//
-// THROUGH [prober.gated], because `USING <method>` is refused at the gate
-// before the method name is looked at. Behind it both answer `unknown module
-// name`: genuinely absent.
-func (p *prober) vectorIndex(caps *Capabilities) bool {
-	// THE BEST OUTCOME ACROSS THE SPELLINGS, decided after both have
-	// answered. One method being gated says nothing about the capability
-	// while another may still be usable on the pool, so the marking
-	// happens once, here, on what the whole loop found.
-	best := gateAbsent
-	for _, method := range []string{"vector", "diskann"} {
-		got := p.gated(capVectorIndex, []string{
-			`CREATE TABLE crewlet_probe_vec (id TEXT PRIMARY KEY, e F32_BLOB(4))`,
-			`CREATE INDEX crewlet_probe_vec_idx ON crewlet_probe_vec USING ` +
-				method + ` (e)`,
-		})
-		if got == gateUsable {
-			return record(caps, capVectorIndex, gateUsable)
-		}
-		best = max(best, got)
-	}
-	return record(caps, capVectorIndex, best)
-}
-
-// withoutRowid asks for the narrower table shape two of this engine's own
-// tables would take.
+// withoutRowid asks for the narrower table shape some of this engine's own
+// tables would take ([Capabilities.WithoutRowid]).
 //
 // CREATED AND ROLLED BACK, because the refusal is a PARSE error rather than a
 // capability flag: there is no pragma to read, and the only honest question is

@@ -29,9 +29,10 @@ import (
 // build on a 2-core build VM), rounded up.
 const keptFreeFloor int64 = 5 << 30
 
-// KeptWatchEvery is how often a node's watch reads its kept boxes' rows, beside
-// a pass at each launch: a session released by the log costs its box's disk
-// until the next pass, and five minutes is a pass per launch's worth of reads.
+// KeptWatchEvery is how often a node's watch looks at its kept boxes' rows, beside
+// a pass at each launch: a session released by the log costs its box's disk until
+// the next pass. The looks cost the log nothing ([Coordinator.sessionReleased]), so
+// neither the boxes a node keeps nor the passes it makes fill it.
 const KeptWatchEvery = 5 * time.Minute
 
 // MaxKeptRemoved is how many paths a kept box's record names of what its scan
@@ -1073,6 +1074,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case keyErr != nil:
 		log.WarnContext(ctx, "sandbox_kept_unkeyed", "turn_id", req.Turn.TurnID, "error", keyErr.Error())
 		return keptTake{reason: executorkeep.BoxFailed}
+	case c.unfitBox(r.Box): // An earlier launch of this turn took it.
+		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
+		return keptTake{reason: executorkeep.BoxFailed}
 	case r.Harness != req.Spec.Harness || r.Placement != req.Spec.Placement || r.SetupKey != key:
 		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}
@@ -1421,7 +1425,8 @@ func (c *Coordinator) WatchKept(ctx context.Context) {
 }
 
 // takerLeft reports whether the turn that took r's box is done with it: its row
-// is gone, or names another box with no launch under way. A launch cut after
+// is gone, or names another box with no launch under way. One that names none
+// took r's for a launch given back, whose next takes it again. A launch cut after
 // its take leaves such a record, which would hold its box, and the box's bytes
 // in the budget, for good.
 func (c *Coordinator) takerLeft(ctx context.Context, m *Manager, r KeptBox) bool {
@@ -1430,7 +1435,7 @@ func (c *Coordinator) takerLeft(ctx context.Context, m *Manager, r KeptBox) bool
 	case err != nil:
 		log.DebugContext(ctx, "sandbox_kept_taker_unread", "turn_id", r.TakenBy, "error", err.Error())
 		return false
-	case found && (run.Status == StatusLaunching || run.SandboxID == r.Box):
+	case found && (run.launching() || run.SandboxID == r.Box || run.SandboxID == ""):
 		return false
 	}
 	// THE RECORD AGAIN, after the row: the taker's own keep writes over the take
@@ -1488,23 +1493,35 @@ func (c *Coordinator) watchKept(ctx context.Context, m *Manager, r KeptBox, now 
 		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
 		return
 	}
-	if c.restore == nil {
-		return
-	}
-	row, err := c.restore.Session(ctx, r.Handle, r.Turn)
 	switch {
-	case errors.Is(err, ErrTurnRowNotFound):
-	case err != nil:
-		log.DebugContext(ctx, "sandbox_kept_row_unread", "turn_id", r.Turn, "error", err.Error())
-		return
-	case row.HasObject():
-		return
-	}
-	if r.Gone != "" {
+	case c.restore == nil || !c.sessionReleased(ctx, r):
+	case r.Gone != "":
 		c.forgetKept(ctx, m, r)
-		return
+	default:
+		c.dropKept(ctx, m, r, "")
 	}
-	c.dropKept(ctx, m, r, "")
+}
+
+// sessionReleased reports whether the executor log no longer names the session r's
+// turn left, so no next turn continues in r's box. A COPY OF THE LOG ANSWERS FOR A
+// SESSION STILL NAMED: asked of the log itself, every kept box would write it a
+// record at every pass of its node's watch, for as long as it is kept, and fill it.
+// A copy may lack what the log took last, a box's own capture included, so the log
+// is asked before a box goes for it. One that cannot answer releases nothing.
+func (c *Coordinator) sessionReleased(ctx context.Context, r KeptBox) bool {
+	for _, read := range []func(context.Context, string, string) (executorkeep.TurnRow, error){
+		c.restore.CopiedSession, c.restore.Session} {
+		row, err := read(ctx, r.Handle, r.Turn)
+		switch {
+		case errors.Is(err, ErrTurnRowNotFound):
+		case err != nil:
+			log.DebugContext(ctx, "sandbox_kept_row_unread", "turn_id", r.Turn, "error", err.Error())
+			return false
+		case row.HasObject():
+			return false
+		}
+	}
+	return true
 }
 
 // archiveOff reports whether this node seals boxes and the fleet seals none

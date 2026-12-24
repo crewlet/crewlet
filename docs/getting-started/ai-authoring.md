@@ -81,7 +81,6 @@ crewlet secrets keygen -key-id 2026-01   # the id crewlet.yaml's secrets: names;
 export CREWLET_SECRET_KEY_2026_01="<the base64 key it printed>"
 export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 export ANTHROPIC_API_KEY="sk-ant-..."             # a Claude Code entry on auth.mode api-key
-export OPENAI_API_KEY="sk-..."                    # embeddings
 export SLACK_FOUNDER_USER_ID="U0FOUNDER"          # your Slack member ID
 ```
 

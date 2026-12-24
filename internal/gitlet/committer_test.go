@@ -1597,7 +1597,7 @@ func TestTheLogRefusingThisNodeIsNotServing(t *testing.T) {
 		}},
 		"holding a record it cannot decode": {statelog.ReasonDeferred, func(t *testing.T, a, _ *node, repo string) {
 			a.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id,
-				version, payload, stored_at) VALUES (999999, ?, 'repo', ?, 9, x'7b7d', 0)`,
+				payload, stored_at) VALUES (999999, ?, 'repo', ?, x'7b7d', 0)`,
 				"crewlet.code.log.repo."+repo, repo)
 			a.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (999999, ?)`,
 				gitlet.RepoPath(repo))

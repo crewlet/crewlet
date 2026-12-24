@@ -195,12 +195,9 @@ type StatusPayload struct {
 
 // Eviction is a node's eviction from this log, or its readmission.
 //
-// PINNED AT [GateRecordVersion] FOR EVER — see the constant — and A GATE, so
-// its record stays at the base version for every build there will ever be
-// ([RecordEnvelope.readByEveryBuild]): its shape may only ever grow by
-// addition.
+// A GATE, so it may carry no versioned field and its shape only grows by
+// addition ([RecordEnvelope.readByEveryBuild]).
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -216,7 +213,6 @@ type Eviction struct {
 // Generation is a reanchor's record: this log was recreated, and every
 // position below this number is comparable and safely stale.
 type Generation struct {
-	V          int    `json:"v"`
 	Generation uint32 `json:"generation"`
 
 	By string `json:"by,omitempty"`
@@ -294,8 +290,8 @@ func decodePayload[T any](rec MutationRecord) (T, error) {
 // EncodeBarrier renders the read index's payload-free append.
 //
 // The read index owns when a barrier goes out and what its acknowledgement
-// proves (a quorum-committed position); the domain owns its envelope, version
-// gate, subject grammar and the scope alphabet of its deferrals. This is where
+// proves (a quorum-committed position); the domain owns its envelope, needs,
+// subject grammar and the scope alphabet of its deferrals. This is where
 // they meet.
 //
 // AN OP ID IS REFUSED: it becomes the Nats-Msg-Id, and a repeat inside the
@@ -312,8 +308,8 @@ func EncodeBarrier(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// NO VERSION: the encoder stamps the base one, and refuses
-			// a barrier carrying a versioned field
+			// NEEDS NOTHING: the encoder refuses a barrier carrying a
+			// versioned field
 			// ([RecordEnvelope.readByEveryBuild]).
 			Subject: BarrierSubject(),
 			Op:      OpBarrier,
@@ -350,8 +346,7 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// PINNED, for the barrier's reason: see [baseRecordVersion].
-			V:       baseRecordVersion,
+			// NEEDS NOTHING, as a barrier does.
 			Subject: TrimmedSubject(floor),
 			Op:      OpTrimmed,
 			Scope:   ScopeSet{Subject: true},

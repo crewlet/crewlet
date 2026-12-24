@@ -101,14 +101,22 @@ func hermesOnDemand(paths Paths, session, staged, dest string) string {
 		fmt.Sprintf("[ -n \"$packed\" ] || exit %d\n", packFailed)
 }
 
+// hermesUnknownTables says which tables of Hermes's store hold rows the packed
+// session leaves behind without the carry script knowing what they are for (its
+// LEFT_OUT), as [hermesPackAt] has the dump's answer, hd: a release that added one.
+const hermesUnknownTables = `[ -z "$packed" ] || case "$hd" in "crewlet-carry ok "*) echo "crewlet: Hermes Agent keeps rows in tables this runner does not know (${hd#crewlet-carry ok }), which a session continued in another box goes without" >&2;; esac
+`
+
 // hermesFinish defines the script's `finish`, run once Hermes and its gateway
 // have stopped, on the run's own end and a teardown's alike: the session
 // packed over [Paths.SessionCapture] ([hermesPack]), trimmed by the box's
 // release, n ([trimRelVar]). Nothing to pack is said nowhere; a failed pack is
-// said on the error stream, and the run's status is never the pack's.
+// said on the error stream, and the run's status is never the pack's. The store's
+// tables the carry script does not know are said here alone, once a run: a save
+// packs the same store again and again.
 func hermesFinish(paths Paths) string {
 	return "finish() {\npacked= " + trimRelVar + "=$n\n" +
-		hermesPack(paths, paths.SessionStaging(), paths.SessionCapture(), ":") + "}\n"
+		hermesPack(paths, paths.SessionStaging(), paths.SessionCapture(), ":") + hermesUnknownTables + "}\n"
 }
 
 // hermesPack is ONE PACK, the run's script's, a pack on demand and a save
@@ -136,7 +144,7 @@ func hermesPackAt(paths Paths, staged, dest, nothing string, at trimPoints) stri
 	line(`if [ "$pe" = 0 ]; then`)
 	line(`  if command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
 	line(`    rm -rf %[1]s; mkdir -p %[2]s || pe=1`, q(staged), q(staged+"/in"))
-	line(`    [ "$pe" != 0 ] || case "$(hcarry dump %[1]s "$sid" %[2]s"$sid" %[3]s/%[4]s)" in "crewlet-carry ok") ;; "crewlet-carry none") pe=3;; *) pe=1; cp %[5]s %[6]s 2> /dev/null;; esac`,
+	line(`    [ "$pe" != 0 ] || { hd=$(hcarry dump %[1]s "$sid" %[2]s"$sid" %[3]s/%[4]s); case "$hd" in "crewlet-carry ok"|"crewlet-carry ok "*) ;; "crewlet-carry none") pe=3;; *) pe=1; cp %[5]s %[6]s 2> /dev/null;; esac; }`,
 		q(paths.HermesStateDB()), q(paths.HermesPolicy("")), q(staged+"/in"), hermesArchiveMember,
 		q(paths.HermesCarryErrors()), q(staged+"/error"))
 	line(`    if [ "$pe" = 0 ]; then if %[1]s && %[2]s && %[3]s && %[4]s && %[5]s && mv -f %[6]s %[7]s; then packed=1; %[8]s; else pe=1; fi; fi`,

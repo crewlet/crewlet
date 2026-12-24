@@ -430,7 +430,7 @@ func TestAPinnedReleaseRunConfirmsItsHookTakes(t *testing.T) {
 }
 
 // A READ ASKED MORE TAKES THAN A HOOK RECORD NAMES ANSWERS, AND COUNTS: past
-// the 64 a record's masks hold, every take is undecided with why, and the
+// what a record's masks hold, every take is undecided with why, and the
 // count is read as the count alone reads it, never a panic that answers
 // nothing on every retry.
 //
@@ -516,8 +516,8 @@ func TestAbsenceIsProvenOnlyByAThreadThatMeetsEveryCondition(t *testing.T) {
 // may ask more takes than a hook record's masks hold, and the read answers
 // none of them, saying why, rather than any it could still tell apart.
 //
-// Mutation: ask the first 64 of an over-wide ask, and the two pairs read as
-// held; ignore the refusal, and the why names no refused ask.
+// Mutation: ask as many of an over-wide ask as the masks hold, and the two pairs
+// read as held; ignore the refusal, and the why names no refused ask.
 func TestAnAskPastTheMasksDecidesNoTake(t *testing.T) {
 	t.Parallel()
 	takes := []sandbox.AskedTake{rhAskBatch, rhAskStop}

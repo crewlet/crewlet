@@ -883,7 +883,7 @@ func (d *codeRetentionDuty) decidesFrom() []string { return []string{gitlet.Doma
 //
 // The pack sweeps decline with it, deciding from the same copy.
 func (d *codeRetentionDuty) declined(ctx context.Context) bool {
-	reason, _ := copyDeclineReason(ctx, codeRetentionDecline, d.copies, d.decidesFrom())
+	reason := copyDeclineReason(ctx, codeRetentionDecline, d.copies, d.decidesFrom())
 	if reason.key == "" {
 		reason = revisionDeclineReason(ctx, codeRetentionDecline, d.served)
 	}

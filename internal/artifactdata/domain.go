@@ -26,10 +26,8 @@ func (Domain) Name() string { return "artifactdata" }
 //
 // A NODE DOES NOT CREATE THE STREAM AT IT: the engine sizes every log together
 // from Tier A (`stream.artifact_data_log_max_bytes`, unset deriving a quarter
-// of the tracker log's). FOUR GIBIBYTES is that quarter of the tracker's own
-// declared default, the artifacts log's figure: the state logs share one pool,
-// and a larger derived share would create the vector changelog below the
-// corpus a model change republishes.
+// of the tracker log's, config.DerivedArtifactDataLogDivisor). FOUR GIBIBYTES is
+// that quarter of the tracker's own declared default, the artifacts log's figure.
 const ArtifactDataLogMaxBytes = 4 << 30
 
 // ArtifactDataMaxRecordBytes is the largest record this domain publishes.
@@ -70,9 +68,6 @@ func arbitratedKinds() []string {
 	return out
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -88,7 +83,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 // frameworkEnvelope is the domain's envelope in the framework's terms.
 func frameworkEnvelope(env RecordEnvelope) statelog.Envelope {
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Kind),
 		Subject: env.Subject.framework(),
 		Op:      string(env.Op),
@@ -99,8 +94,8 @@ func frameworkEnvelope(env RecordEnvelope) statelog.Envelope {
 	}
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier: an
-// eviction by its kind and a purge by its op.
+// InstallsGate reports a record that must STOP the applier where this build
+// cannot read it: an eviction by its kind and a purge by its op.
 func (Domain) InstallsGate(env statelog.Envelope) bool {
 	return ObjectKind(env.Kind).InstallsGate() || OpKind(env.Op) == OpPurge
 }

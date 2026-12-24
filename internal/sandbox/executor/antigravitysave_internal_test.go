@@ -106,7 +106,7 @@ func TestAnAntigravitySaveIsTheStoreAtItsLastCommitInTheExitPacksLayout(t *testi
 	db := filepath.Join(p.AgyConversations(), agySaveSession+".db")
 	live, liveWAL := codexFile(t, db), codexFile(t, db+"-wal")
 	staged, dest := p.SessionSaveStaging("t", "1"), p.SessionSave("t", "1")
-	script, err := AntigravityCLI{}.PackSave(p, sessionRecord{id: agySaveSession, release: agySupported()}, staged, dest)
+	script, err := AntigravityCLI{}.PackSave(p, sessionRecord{id: agySaveSession, release: agyFloor()}, staged, dest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,14 +153,14 @@ func TestAnAntigravitySaveIsTheStoreAtItsLastCommitInTheExitPacksLayout(t *testi
 // a box with no note helper, or a store whose log the fold refuses, exits
 // packFailed saying why, with nothing at the save's place and the exit pack's
 // untouched; a box holding no store of it has nothing to save. A record
-// naming no conversation, or another release than the fold was measured on,
+// naming no conversation, or a release older than the runner's floor,
 // is refused before any script.
 //
 // Mutations, each red: drop the helper's check; pack the store unfolded where
-// the fold refuses; save a record of another release.
+// the fold refuses; save a record of an older release.
 func TestAnAntigravitySaveThatCannotFoldTheStoreSavesNothing(t *testing.T) {
 	t.Parallel()
-	rec := sessionRecord{id: agySaveSession, release: agySupported()}
+	rec := sessionRecord{id: agySaveSession, release: agyFloor()}
 	cases := map[string]struct {
 		box  func(t *testing.T) Paths
 		code int
@@ -205,8 +205,8 @@ func TestAnAntigravitySaveThatCannotFoldTheStoreSavesNothing(t *testing.T) {
 			}
 		})
 	}
-	for name, rec := range map[string]sessionRecord{"no conversation": {release: agySupported()},
-		"another release": {id: agySaveSession, release: "1.5.29"}} {
+	for name, rec := range map[string]sessionRecord{"no conversation": {release: agyFloor()},
+		"an older release": {id: agySaveSession, release: "1.5.29"}} {
 		if script, err := (AntigravityCLI{}).PackSave(Paths{Home: "/h"}, rec, "s", "d"); err == nil {
 			t.Errorf("%s: a save was scripted: %s", name, script)
 		}

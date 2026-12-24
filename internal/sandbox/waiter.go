@@ -720,13 +720,14 @@ func (w *Waiter) acquireSlot(walkCtx context.Context) bool {
 	return true
 }
 
-// polls reports whether run's job is one this waiter asks after: running, in a box
-// its node launched, its ending undecided, its resume not held, and no passes of
-// its harness left to collect, which [Waiter.pollsPasses] takes: a job read with
-// its passes whose resume failed is announced again here.
+// polls reports whether run's job is one this waiter asks after: running in a box
+// its node launched, or read back and that box reclaimed since; its ending
+// undecided, its resume not held, and no passes of its harness left to collect,
+// which [Waiter.pollsPasses] takes: a job read with its passes whose resume failed
+// is announced again here.
 func (w *Waiter) polls(run PendingRun) bool {
-	return w.drivesRun(run) && run.Ending == nil && run.Status == StatusRunning && run.SandboxID != "" &&
-		!run.Held(w.fleet()) && !run.passesRunning()
+	return w.drivesRun(run) && run.Ending == nil && run.Status == StatusRunning &&
+		(run.HasBox() || run.Launch.Collected) && !run.Held(w.fleet()) && !run.passesRunning()
 }
 
 // order is the runs needing a task, the one whose last task ended longest ago
@@ -1095,6 +1096,11 @@ func lossOf(state pollState) LossCause {
 // offers a job still running, within its turn's cap, for a save while the
 // waiter lives ([WaiterOptions.Save]).
 func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) pollState {
+	if !run.HasBox() {
+		// READ BACK, and its box reclaimed for a relaunch that was given back
+		// ([PendingStore.WithdrawLaunch]): what was read is kept beside the row.
+		return pollCollected
+	}
 	provider, err := manager.Provider(Placement(run.Placement))
 	if err != nil {
 		// A row naming a cell this build or this company does not have can

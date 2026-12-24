@@ -97,6 +97,7 @@ import {
 import { UNKNOWN_TITLE, useAct, type Act } from "~/lib/useAct.ts";
 import { RefusalNote, WriteButton } from "~/components/WriteButton.tsx";
 import { useQuery, withFloor } from "~/lib/useQuery.ts";
+import { noTaskWords } from "~/lib/search.ts";
 import { useSearchQuery } from "~/lib/useSearchQuery.ts";
 import { useNavigator } from "~/app/router.tsx";
 import { projectOptions } from "~/lib/startingProject.ts";
@@ -929,7 +930,7 @@ function MergeDialog({
   const [moveSubtasks, setMoveSubtasks] = useState(true);
   const search = useSearchQuery(
     "work_search",
-    { q: q.trim(), mode: "hybrid", limit: MERGE_HITS },
+    { q: q.trim(), limit: MERGE_HITS },
     { enabled: q.trim().length >= 2 },
   );
   // NOT THIS TASK, matched by id; and nothing from a refused search, whose
@@ -998,11 +999,7 @@ function MergeDialog({
           }}
           commitOn="click"
           emptyMessage={
-            q.trim().length < 2
-              ? "Type two characters to search."
-              : search.loading
-                ? "Searching…"
-                : (search.tooLong ?? search.withheld ?? search.detail ?? "No task matches.")
+            q.trim().length < 2 ? "Type two characters to search." : noTaskWords(search)
           }
         />
         <ConsequenceList

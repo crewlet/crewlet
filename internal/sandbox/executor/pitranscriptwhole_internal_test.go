@@ -122,7 +122,7 @@ func (b *transcriptBuilder) piLineWhole(line []byte) error {
 			return b.add(TranscriptEntry{Kind: EntryToolResult, At: at, Tool: tool, Failed: m.IsError}, text)
 		}
 	case "custom_message":
-		if e.CustomType != piNoteType {
+		if e.CustomType != piNoteType && e.CustomType != piHoldType {
 			return nil
 		}
 		var text string

@@ -28,10 +28,11 @@ func TestTheAdvisorDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  advisordomain.Domain{},
 			Applier: advisordomain.NewApplier(),
+			Record:  advisordomain.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: the tables ship in the replicated estate's own
 			// migration (0193).
-			Encode: encodeSuiteRecord,
-			// THE RUN'S KIND, at 2: a request carrying it ([carryingSuiteField]).
+			Encode:        encodeSuiteRecord,
 			Carrying:      carryingSuiteField,
 			Kinds:         kindNames(),
 			Rows:          advisordomain.NewRows,
@@ -121,9 +122,9 @@ func openingOf(id string) advisordomain.Opening {
 		VerdictDigest: suiteDigest, FixDigest: suiteDigest, Body: json.RawMessage(`{"title":"suite"}`)}
 }
 
-// encodeSuiteRecord builds one valid record of each kind about id at any
-// version. The first three kinds are a real sequence ([advisordomain.ObjectKinds]).
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+// encodeSuiteRecord builds one valid record of each kind about id, stating
+// needs. The first three kinds are a real sequence ([advisordomain.ObjectKinds]).
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	subject, op, scope, payload := suitePayload(advisordomain.ObjectKind(kind), id)
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -134,7 +135,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	return advisordomain.Encode(advisordomain.MutationRecord{
 		RecordEnvelope: advisordomain.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op,
+			Needs: needs, OpID: opID, Subject: subject, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: "suite-node", Scope: scope,
 		},
 		Mutation: body, Actor: "suite", ActorKind: iam.ActorSystem,
@@ -170,7 +171,7 @@ func suitePayload(kind advisordomain.ObjectKind, id string) (
 		return advisordomain.EvictionSubject(id), advisordomain.OpEviction, sentinel(), evictionOf(id, false)
 	case advisordomain.KindGeneration:
 		return advisordomain.GenerationSubject(2), advisordomain.OpGeneration, sentinel(),
-			advisordomain.Generation{V: 1, Generation: 2, By: "suite", StreamAt: suiteStamped}
+			advisordomain.Generation{Generation: 2, By: "suite", StreamAt: suiteStamped}
 	case advisordomain.KindTrimmed:
 		floor := statelog.Position{Stream: advisordomain.Domain{}.Stream().Name, Generation: 1, Seq: 5}
 		return advisordomain.TrimmedSubject(floor), advisordomain.OpTrimmed, sentinel(), nil
@@ -190,7 +191,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 
 // evictionOf is node's eviction, or its readmission.
 func evictionOf(node string, readmit bool) advisordomain.Eviction {
-	return advisordomain.Eviction{V: advisordomain.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+	return advisordomain.Eviction{NodeID: node, EvictedBy: "suite",
 		EvictedAt: suiteStamped, Readmitted: readmit}
 }
 
@@ -242,8 +243,8 @@ func (unreadLog) Clock(context.Context) (time.Time, error) {
 	return time.Time{}, errors.New("the suite's log clock is not read")
 }
 
-// carryingSuiteField is a valid record carrying the named versioned field
-// alone, its version left to the encoder: a Run deep request for the run's kind.
+// carryingSuiteField is a valid record carrying the named versioned field and
+// only the rows it cannot be carried without, what it needs left to the encoder.
 func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 	run := uuid.NewSHA1(uuid.NameSpaceOID, []byte("run/"+field.Name)).String()
 	switch field.Name {
@@ -292,6 +293,22 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		return rawRecord(findingOn(run), "suite-node", "op-look", advisordomain.OpLook, sentinel(),
 			advisordomain.Look{Episode: run, Run: run, Severity: advisordomain.SeverityCosts, VerdictDigest: suiteDigest,
 				Outcome: advisordomain.LookUnclear})
+	case "Op act":
+		return rawRecord(findingOn(run), "suite-node", "op-act", advisordomain.OpAct, sentinel(),
+			advisordomain.Act{Episode: run, Run: run, N: 1, Did: "Tried the model again", Method: "POST",
+				Path: "/llm/providers/sonnet/retry"})
+	case "Look.FixDigest", "Look.EffectDueAt", "Look.Fixes":
+		look := advisordomain.Look{Episode: run, Run: run, Severity: advisordomain.SeverityCosts, VerdictDigest: suiteDigest,
+			Outcome: advisordomain.LookFixed}
+		switch field.Name {
+		case "Look.FixDigest":
+			look.FixDigest = advisordomain.FixByLook
+		case "Look.EffectDueAt":
+			look.EffectDueAt = fleettime.StoredDeadline(suiteStamped)
+		default:
+			look.Fixes = 1
+		}
+		return rawRecord(findingOn(run), "suite-node", "op-"+field.Name, advisordomain.OpLook, sentinel(), look)
 	case "Op begin":
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-begin", advisordomain.OpBegin, sentinel(),
 			advisordomain.RunBegun{Run: run, Trigger: advisordomain.TriggerEvent, RunKind: advisordomain.RunKindLook,
@@ -328,4 +345,15 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 				EndedAt: fleettime.StoredStarted(suiteStamped), Status: advisordomain.RunInterrupted, Classes: []byte(`[]`)})
 	}
 	return nil, fmt.Errorf("no suite record carries %s", field.Name)
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return advisordomain.DecodeMutation(advisordomain.MutationRecord{
+		RecordEnvelope: advisordomain.RecordEnvelope{
+			Subject: advisordomain.Subject{Kind: advisordomain.ObjectKind(kind)}, Op: advisordomain.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

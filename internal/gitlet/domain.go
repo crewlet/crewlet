@@ -14,7 +14,7 @@ import (
 // declaration, not a behaviour. Each method answers a question the framework
 // asks before it applies anything, and a wrong answer fails silently — what a
 // donated snapshot scrubs, what an identity claim compares, where an anchor is
-// written, whether an unknown version stops the applier or is filed for later.
+// written, whether a record it cannot read stops the applier or is filed for later.
 type Domain struct{}
 
 // Name is the register key, the manifest key and the operator's own column —
@@ -50,9 +50,6 @@ func arbitratedKinds() []string {
 	return out
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -63,7 +60,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 		return statelog.Envelope{}, err
 	}
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Kind),
 		Subject: env.Subject.statelog(),
 		Op:      string(env.Op),
@@ -74,7 +71,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 	}, nil
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier
+// InstallsGate reports a record that, needing a field this build does not read, must STOP the applier
 // rather than be filed for later — an eviction and the activation fence by
 // their kind, a purge by its op ([RecordEnvelope.InstallsGate]) — from the
 // envelope alone, all a node that cannot decode the payload has.

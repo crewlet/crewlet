@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -367,39 +368,30 @@ func TestARestartedNodeNeverPublishesItsMetersBelowTheFleets(t *testing.T) {
 	}
 }
 
-// A METERS RECORD IS ONE AN OLDER BUILD RETAINS: stamped version 10, with an
-// identity below its node and day, while a seat's day stays below it.
+// A METERS RECORD IS ONE A BUILD WITHOUT THE KIND RETAINS: it names its kind,
+// with an identity below its node and day, while a seat's day names neither.
 // Mutation: give the meters subject no segment below the day.
-func TestAMetersRecordIsOneAnOlderBuildRetains(t *testing.T) {
+func TestAMetersRecordIsOneABuildWithoutTheKindRetains(t *testing.T) {
 	t.Parallel()
-	body, err := metersRecord("node-a", "2026-09-23", usage.Meters{AgentRuns: 1}).Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, err := usage.DecodeEnvelope(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if env.V != 10 || usage.RecordVersion != 12 {
-		t.Errorf("a meters record is stamped %d and this build reads %d, want 10 and 12", env.V,
-			usage.RecordVersion)
+	counted := metersRecord("node-a", "2026-09-23", usage.Meters{AgentRuns: 1})
+	if got, want := needsOf(t, counted), []string{"Record.Meters", "Subject.Kind meters"}; !slices.Equal(got, want) {
+		t.Errorf("a meters record names %q, want %q", got, want)
 	}
 	worked := metersRecord("node-a", "2026-09-23", usage.Meters{AgentRuns: 1,
 		Agents: map[string]int64{agentOne: 1_000}})
-	if body, err := worked.Encode(); err != nil {
+	if got, want := needsOf(t, worked), []string{"Meters.Agents", "Record.Meters",
+		"Subject.Kind meters"}; !slices.Equal(got, want) {
+		t.Errorf("a meters record naming its agents' working time names %q, want %q", got, want)
+	}
+	env, err := usage.DecodeEnvelope(mustEncode(t, counted))
+	if err != nil {
 		t.Fatal(err)
-	} else if env, err := usage.DecodeEnvelope(body); err != nil || env.V != 11 {
-		t.Errorf("a meters record naming its agents' working time is stamped %d (%v), want 11", env.V, err)
 	}
 	prefix := coord.DocumentKey("node-a", "2026-09-23") + coord.KeySeparator
 	if !strings.HasPrefix(env.SubjectID, prefix) || len(env.SubjectID) == len(prefix) {
 		t.Errorf("a meters record states identity %q, want one below %q", env.SubjectID, prefix)
 	}
-	seat, err := seatRecord("node-a", "2026-09-23", "seat-1", "m").Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if env, err := usage.DecodeEnvelope(seat); err != nil || env.V >= 10 {
-		t.Errorf("a seat's day is stamped %d (%v), want it below the meters' version", env.V, err)
+	if got := needsOf(t, seatRecord("node-a", "2026-09-23", "seat-1", "m")); len(got) != 0 {
+		t.Errorf("a seat's day names %q, want nothing", got)
 	}
 }

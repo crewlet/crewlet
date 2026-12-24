@@ -12,15 +12,12 @@ import (
 
 // Domain is the usage domain as the state-log framework sees it.
 //
-// THE FRAMEWORK'S FIFTH DOMAIN, AND ITS SECOND COMPACTED ONE. It answers every
-// question the vector domain answers, the same way and for the same reasons —
-// a keyed table rather than a log, no arbitration, no operation ledger, no
-// identity claim, no seat gating, no generation record ([GenerationRecord]) —
-// and differs from it in the one respect that matters to a reader: there is no
-// singleton duty behind it. EVERY DATA NODE is a writer, of its own days only,
-// which is what the node in the subject buys — and a node without `data` is no
-// writer at all, since its spend is counted in its custody keeper's day (see
-// the package doc).
+// THE FRAMEWORK'S ONE COMPACTED DOMAIN: a keyed table rather than a log, so no
+// arbitration, no operation ledger, no identity claim, no seat gating and no
+// generation record ([GenerationRecord]). EVERY DATA NODE is a writer, of its
+// own days only, which is what the node in the subject buys — and a node
+// without `data` is no writer at all, since its spend is counted in its custody
+// keeper's day (see the package doc).
 type Domain struct{}
 
 // Name is the register key, the manifest key and the operator's own column.
@@ -118,10 +115,9 @@ const (
 	// LogMaxRecordBytes is the largest record this domain publishes
 	// ([statelog.StreamSpec.MaxRecordBytes]).
 	//
-	// THE LARGEST THE TRANSPORT CARRIES ([statelog.MaxTransportRecordBytes]),
-	// as for the vector domain: this log claims no identity and keeps no gate
-	// reserve, so the declaration only says where the publisher and the broker
-	// refuse. Records are bounded far below it by their own caps
+	// THE LARGEST THE TRANSPORT CARRIES ([statelog.MaxTransportRecordBytes]):
+	// this log claims no identity and keeps no gate reserve, so the declaration
+	// only says where the publisher and the broker refuse. Records are bounded far below it by their own caps
 	// ([ReadsPerSeatDay]; a schedule-day's 1 440 fires of about 150 bytes, one
 	// per cron minute; [ReadersPerRepoDay], under 2 MiB), so a record that does
 	// meet the refusal is one no retry places, and the publisher says so once
@@ -130,10 +126,10 @@ const (
 
 	// LogDuplicates is the window the broker collapses a repeated op id in.
 	//
-	// An optimisation, as it is for the vectors: nothing here relies on it,
-	// because the apply is idempotent under its position guard. Two
-	// minutes, the window every state log uses — long enough to outlast a
-	// publisher's retry budget and no longer.
+	// An optimisation: nothing here relies on it, because the apply is
+	// idempotent under its position guard. Two minutes, the window every state
+	// log uses — long enough to outlast a publisher's retry budget and no
+	// longer.
 	LogDuplicates = 2 * time.Minute
 )
 
@@ -159,9 +155,6 @@ func (Domain) Stream() statelog.StreamSpec {
 	}
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -172,8 +165,8 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 		return statelog.Envelope{}, err
 	}
 	return statelog.Envelope{
-		V:    env.V,
-		Kind: string(env.Subject.Kind),
+		Needs: env.Needs,
+		Kind:  string(env.Subject.Kind),
 		// THE WRITER'S IDENTITY for a kind this build does not know — the
 		// key a deferred record supersedes on. See [RecordEnvelope.Wire].
 		Subject: env.Wire(),
@@ -184,7 +177,8 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 	}, nil
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier.
+// InstallsGate reports a record that must STOP the applier where it needs a
+// field this build does not read.
 //
 // FALSE, ALWAYS: a usage record never licenses dropping any other record. A
 // node that defers one serves a day that is a flush behind, which is what a
@@ -199,10 +193,10 @@ func (Domain) NodeGate(statelog.Envelope) bool { return false }
 
 // Tables is every durable table this domain writes, with its class.
 //
-// NOTHING IS `Replicated`, for the vectors' reason: every row table is written
-// only by applying a committed record and travels inside a snapshot, but two
-// nodes legitimately hold different days — one joined last month — so none of
-// them is in the identity claim.
+// NOTHING IS `Replicated`: every row table is written only by applying a
+// committed record and travels inside a snapshot, but two nodes legitimately
+// hold different days — one joined last month — so none of them is in the
+// identity claim.
 func (Domain) Tables() map[string]statelog.TableClass {
 	return map[string]statelog.TableClass{
 		"usage_turns":               statelog.Divergent,
@@ -251,9 +245,8 @@ func (Domain) ClaimsIdentity() bool { return false }
 // A node's day is news to nobody — every turn it counts already woke whoever
 // it was going to on its own log — so there is no consumer here for the trim
 // to wait on, and its `feed_ack_floor` term reports absent rather than zero.
-// Stated rather than inferred from the compaction, as the vectors state it,
-// because "is compacted" and "notifies nobody" are two facts that merely
-// coincide here.
+// Stated rather than inferred from the compaction, because "is compacted" and
+// "notifies nobody" are two facts that merely coincide here.
 func (Domain) FeedGroup() string { return "" }
 
 // NewRows builds the publisher's read seam for this domain.

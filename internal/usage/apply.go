@@ -19,17 +19,16 @@ import (
 //
 // An apply REPLACES: a record is its object's whole current value, so it deletes
 // the object's rows and writes the record's (inserting would count a day's
-// morning again). The guard is the POSITION, as for the vector domain, so a
-// replay is a no-op: a seat's head row in `usage_turns`, a unit repository's day
-// row in `usage_repo_read_days`, a node-day's in `usage_meter_days`, else the
-// newest version among a schedule's or person's rows. Rows older than the
-// record's day minus [History] go too, a pure function of the record, so no
-// local sweep writes this estate; a node-day's meters never go ([MeterTotals]).
+// morning again). The guard is the POSITION, so a replay is a no-op: a seat's
+// head row in `usage_turns`, a unit repository's day row in
+// `usage_repo_read_days`, a node-day's in `usage_meter_days`, else the newest
+// version among a schedule's or person's rows. Rows older than the record's day
+// minus [History] go too, a pure function of the record, so no local sweep writes
+// this estate; a node-day's meters never go ([MeterTotals]).
 type Applier struct{}
 
-// NewApplier builds the usage applier. It takes nothing, for the vector
-// applier's reason: an applier that needed a node id would write rows that
-// depend on which node ran it.
+// NewApplier builds the usage applier. It takes nothing: an applier that needed
+// a node id would write rows that depend on which node ran it.
 func NewApplier() Applier { return Applier{} }
 
 // The statements the apply reads an object's guard and clears its rows with,
@@ -96,8 +95,8 @@ var HorizonDays = int(History / (24 * time.Hour))
 func (a Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opts statelog.ApplyOptions) (int, error) {
 	r, err := Decode(rec.Payload)
 	if err != nil {
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			return 0, err
 		}
 		return 0, fmt.Errorf("usage: apply at %s: %w", rec.Position, err)
@@ -293,7 +292,7 @@ func (a Applier) seat(ctx context.Context, tx *sql.Tx, r Record, at statelog.Pos
 		`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ``, len(r.Ledger),
 		func(i int) []any {
 			l := r.Ledger[i]
-			return []any{s.Day, s.Node, s.Seat, l.Wake, l.Disposition, l.Outcome, l.Turns, l.Input,
+			return []any{s.Day, s.Node, s.Seat, l.Wake, string(l.Disposition), l.Outcome, l.Turns, l.Input,
 				l.Output, l.CacheRead, l.CacheWrite, l.Gapped}
 		})
 	if err != nil {

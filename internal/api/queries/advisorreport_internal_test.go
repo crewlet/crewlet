@@ -58,7 +58,7 @@ func TestAWeeksReportIsReadAsItWasWritten(t *testing.T) {
 		return advisordomain.ReportRow{Week: week, From: to.AddDate(0, 0, -7), To: to, WrittenAt: to.Add(6 * time.Hour), Body: body}
 	}
 	l := reportLog{reports: []advisordomain.ReportRow{
-		row("2030-W02", monday, advisor.Report{Tally: advisor.Tally{Opened: 4, Resolved: 2, Applied: 1, Dismissed: 1},
+		row("2030-W02", monday, advisor.Report{Tally: advisor.Tally{Opened: 4, Resolved: 2, EndedAlone: 1, Applied: 1, Dismissed: 1},
 			Metrics: []advisor.Metric{{Key: "turns_nothing", Label: "Turns that committed nothing", Value: 40,
 				Unit: advisor.UnitTurns, Was: &was}, {Key: "tokens", Label: "Tokens", Value: 9, Unit: advisor.UnitTokens}},
 			Top: []advisor.ReportFinding{{ID: "f-1", Class: advisor.ClassRoundCap, Severity: advisor.SeverityCosts}}}),
@@ -70,7 +70,7 @@ func TestAWeeksReportIsReadAsItWasWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := got.(AdvisorReportList)
-	if len(page.Reports) != 1 || page.Reports[0].Week != "2030-W02" || page.Reports[0].Opened != 4 ||
+	if len(page.Reports) != 1 || page.Reports[0].Week != "2030-W02" || page.Reports[0].Opened != 4 || page.Reports[0].EndedAlone != 1 ||
 		page.NextCursor == nil || *page.NextCursor != "2030-W02" {
 		t.Fatalf("the first page is %+v", page)
 	}
@@ -90,7 +90,7 @@ func TestAWeeksReportIsReadAsItWasWritten(t *testing.T) {
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"week", "period", "written_at", "opened", "resolved", "applied", "dismissed",
+	for _, field := range []string{"week", "period", "written_at", "opened", "resolved", "ended_alone", "applied", "dismissed",
 		"metrics", "unread", "top", "summary"} {
 		if _, sent := wire[field]; !sent {
 			t.Errorf("the report does not send %q: %s", field, raw)

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -13,51 +12,24 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// RecordVersion is the record shape THIS BUILD can decode, never the version it
-// stamps: a writer stamps the LOWEST version that reads the record ([Encode],
-// from [versionedFields]). A record above it is RETAINED, not skipped (the
-// framework's deferral contract), so a rolling upgrade reduces coverage rather
-// than causing an outage. It moves ONLY with that table, to its highest version.
-//
-// # What each version added
-//
-//   - 1: every shape; 2: conversation_summarized; 3: conversation_planned.
-//   - 4: proposal_created of a browser call (ADR-0186), a scope older builds skip.
-//   - 5: turn_opened's browser plan step; 6: message_recorded's outside text
-//     and turn_opened's plan question; 7: a turn's process ([IncarnationVersion]).
-const RecordVersion = IncarnationVersion
-
-// IncarnationVersion is the version that reads the process a turn runs in
-// ([TurnOpened.Incarnation], [TurnResumed.Incarnation]).
-const IncarnationVersion = 7
-
-// baseRecordVersion is version 1, the base format. A reanchor's generation and
-// every gate are pinned at it for ever: an older node retains what it cannot
-// read, and a retained gate licenses every record above it.
-const baseRecordVersion = 1
-
-// GateRecordVersion is the version every gate-installing record carries, FOR
-// EVER. A field such a record needs that it cannot have belongs somewhere else.
-const GateRecordVersion = 1
-
 // versionedFields is every field an assistant record has gained since the base
-// format, and the version a reader must be at to apply a record carrying it.
-// Adding one is a row here, [RecordVersion] moved to its version, and a
-// conformance candidate that carries it.
+// format, which is every one this build reads. Adding one is a row here and a
+// conformance candidate that carries it. A NEW OP OR SCOPE IS A VALUE of a key
+// records carried already, so its row names the key AND the value.
 var versionedFields = statelog.RecordFields{
-	{Name: "RecordEnvelope.Op conversation_summarized", Since: 2, Path: []string{"op"},
+	{Name: "RecordEnvelope.Op conversation_summarized", Path: []string{"op"},
 		Equals: string(OpConversationSummarized)},
-	{Name: "RecordEnvelope.Op conversation_planned", Since: 3, Path: []string{"op"},
+	{Name: "RecordEnvelope.Op conversation_planned", Path: []string{"op"},
 		Equals: string(OpConversationPlanned)},
-	{Name: "ProposalCreated.Scope browser", Since: 4, Path: []string{"mutation", "scope"},
+	{Name: "ProposalCreated.Scope browser", Path: []string{"mutation", "scope"},
 		Equals: string(wire.ScopeBrowser)},
-	{Name: "TurnOpened.Browser", Since: 5, Op: string(OpTurnOpened), Path: []string{"mutation", "browser"}},
-	{Name: "MessageRecorded.Outside", Since: 6, Op: string(OpMessageRecorded),
+	{Name: "TurnOpened.Browser", Op: string(OpTurnOpened), Path: []string{"mutation", "browser"}},
+	{Name: "MessageRecorded.Outside", Op: string(OpMessageRecorded),
 		Path: []string{"mutation", "outside"}},
-	{Name: "TurnOpened.Asked", Since: 6, Op: string(OpTurnOpened), Path: []string{"mutation", "asked"}},
-	{Name: "TurnOpened.Incarnation", Since: IncarnationVersion, Op: string(OpTurnOpened),
+	{Name: "TurnOpened.Asked", Op: string(OpTurnOpened), Path: []string{"mutation", "asked"}},
+	{Name: "TurnOpened.Incarnation", Op: string(OpTurnOpened),
 		Path: []string{"mutation", "incarnation"}},
-	{Name: "TurnResumed.Incarnation", Since: IncarnationVersion, Op: string(OpTurnResumed),
+	{Name: "TurnResumed.Incarnation", Op: string(OpTurnResumed),
 		Path: []string{"mutation", "incarnation"}},
 }
 
@@ -168,14 +140,15 @@ func (o OpKind) Valid() bool { return slices.Contains(OpKinds, o) }
 // installsGate reports an op that installs a gate on an ordinary subject.
 func (o OpKind) installsGate() bool { return o == OpConversationPurged || o == OpOwnerErased }
 
-// RecordEnvelope decodes at EVERY version, BEFORE V is consulted.
+// RecordEnvelope decodes WHATEVER THE RECORD NEEDS, before that is asked.
 //
-// Its EIGHT top-level keys are reserved for the format's life: a later version
+// Its EIGHT top-level keys are reserved for the format's life: a later build
 // may add fields beside them, never repurpose one. They are internal/doclet's
 // and internal/artifactsdomain's eight, so an operator reads one shape.
 type RecordEnvelope struct {
-	// V is the record version.
-	V int `json:"v"`
+	// Needs names the versioned fields the record carries, stated by
+	// [Encode]; none for the base format.
+	Needs []string `json:"needs,omitempty"`
 
 	// OpID is an operation id in the state log's grammar: the idempotency
 	// key, the broker's message id and the ledger's key.
@@ -224,7 +197,7 @@ type MutationRecord struct {
 	RecordEnvelope
 
 	// Mutation is the typed payload for (Subject.Kind, Op), left as OPAQUE
-	// BYTES when the version is above this build's.
+	// BYTES when the record needs a field this build does not read.
 	Mutation json.RawMessage `json:"mutation,omitempty"`
 
 	// The actor, as iam.ActorFor records a principal: the name BARE (the
@@ -239,31 +212,12 @@ type MutationRecord struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// ErrFutureVersion reports a record a newer build wrote. It carries the
-// SUBJECT because the caller is the deferral arm, which files it under one.
-type ErrFutureVersion struct {
-	Got     int
-	Want    int
-	Subject Subject
-}
-
-func (e *ErrFutureVersion) Error() string {
-	return fmt.Sprintf("assistantdomain: the record on %s is version %d and this "+
-		"build reads %d: it is RETAINED at its position rather than skipped, and "+
-		"reprocessed by a build that knows the shape", e.Subject, e.Got, e.Want)
-}
-
-// DecodeEnvelope is the FIRST pass, and it never fails on version.
+// DecodeEnvelope is the FIRST pass, and it never fails on what a record needs.
 func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	var env RecordEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return RecordEnvelope{}, fmt.Errorf("assistantdomain: decode the record "+
 			"envelope: %w", err)
-	}
-	if env.V <= 0 {
-		return RecordEnvelope{}, fmt.Errorf("assistantdomain: a record carries "+
-			"version %d: every record states its version, and one that does not "+
-			"cannot be told apart from a newer build's", env.V)
 	}
 	if err := env.Subject.Validate(); err != nil {
 		return RecordEnvelope{}, err
@@ -271,17 +225,17 @@ func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	return env, nil
 }
 
-// Decode is the SECOND pass, and it may refuse on version. It returns the
-// envelope with the error whenever the envelope decoded: the applier retains
-// that record.
+// Decode is the SECOND pass, and it refuses a record needing a field this build
+// does not read ([statelog.UnreadError]). It returns the envelope with the error
+// whenever the envelope decoded: the applier retains that record.
 func Decode(payload []byte) (MutationRecord, error) {
 	env, err := DecodeEnvelope(payload)
 	if err != nil {
 		return MutationRecord{}, err
 	}
-	if env.V > RecordVersion {
-		return MutationRecord{RecordEnvelope: env}, &ErrFutureVersion{
-			Got: env.V, Want: RecordVersion, Subject: env.Subject,
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return MutationRecord{RecordEnvelope: env}, &statelog.UnreadError{
+			Domain: "assistantdomain", Subject: env.Subject.String(), Fields: unread,
 		}
 	}
 	var rec MutationRecord
@@ -295,51 +249,24 @@ func Decode(payload []byte) (MutationRecord, error) {
 }
 
 // Encode renders a record, carrying back whatever a newer build wrote, and
-// stamps it with the lowest version that reads it.
-//
-// A ZERO VERSION IS "STAMP IT": every writer leaves V unset. A set version is
-// kept (a relay keeps its writer's) and refused when it is below what the
-// record carries. A record every build must read is refused whenever it
-// carries a versioned field at all.
-func Encode(rec MutationRecord) ([]byte, error) { return encodeWith(rec, versionedFields) }
-
-// encodeWith is [Encode] under a named field table: the seam the stamping rule
-// is tested through.
-func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error) {
-	stamp := rec.V == 0
-	if stamp {
-		rec.V = baseRecordVersion
-	}
+// states the versioned fields it needs ([statelog.RecordFields.Stamp]). A writer
+// leaves Needs unset; one already stated is kept, as a relay keeps its writer's.
+// A record every build must read may carry no versioned field.
+func Encode(rec MutationRecord) ([]byte, error) {
 	data, err := jsoncarry.Encode(rec, rec.Extra)
 	if err != nil {
-		return nil, fmt.Errorf("assistantdomain: encode the record on %s: %w",
-			rec.Subject, err)
+		return nil, fmt.Errorf("assistantdomain: encode the record on %s: %w", rec.Subject, err)
 	}
-	minimum, err := fields.Minimum(string(rec.Op), data)
+	needs, err := versionedFields.Stamp(string(rec.Op), data, rec.Needs, rec.readByEveryBuild())
 	if err != nil {
-		return nil, fmt.Errorf("assistantdomain: stamp the record on %s: %w",
-			rec.Subject, err)
+		return nil, fmt.Errorf("assistantdomain: stamp the record on %s: %w", rec.Subject, err)
 	}
-	switch {
-	case rec.readByEveryBuild() && minimum > baseRecordVersion:
-		return nil, fmt.Errorf("assistantdomain: the %s record on %s must be "+
-			"readable by every build for ever, and it carries %s, so a field it "+
-			"needs belongs somewhere else", rec.Op, rec.Subject,
-			strings.Join(fields.Carried(string(rec.Op), data), ", "))
-	case rec.V >= minimum:
-	case stamp:
-		rec.V = minimum
-		if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
-			return nil, fmt.Errorf("assistantdomain: encode the record on %s: %w",
-				rec.Subject, err)
-		}
-	default:
-		return nil, fmt.Errorf("assistantdomain: the %s record on %s is stamped "+
-			"version %d and carries %s: a build reading %d would decode it, drop "+
-			"what it has no field for and apply the rest; leave the version unset "+
-			"and the encoder stamps the lowest one that reads it", rec.Op,
-			rec.Subject, rec.V, strings.Join(fields.Carried(string(rec.Op), data), ", "),
-			rec.V)
+	if slices.Equal(needs, rec.Needs) {
+		return data, nil
+	}
+	rec.Needs = needs
+	if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
+		return nil, fmt.Errorf("assistantdomain: encode the record on %s: %w", rec.Subject, err)
 	}
 	return data, nil
 }

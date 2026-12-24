@@ -389,7 +389,7 @@ func TestTheRetentionNominatesRowsTombstonesAndRemovals(t *testing.T) {
 	// AND THE ROW-LESS TOMBSTONE GOES BY ITS OWN INSTANT, which is all an
 	// absorbed turn has left.
 	e.apply(ConversationSubject("ana", "chat:room", absorbed), OpDelete, ScopeSet{Subject: true},
-		Delete{V: 1, Handle: "ana", Turn: absorbed, ConversationKey: "chat:room", Cutoff: cutoff})
+		Delete{Handle: "ana", Turn: absorbed, ConversationKey: "chat:room", Cutoff: cutoff})
 	if _, tombed := e.tombed("ana", absorbed); tombed {
 		t.Error("the retention of an absorbed turn left its tombstone")
 	}

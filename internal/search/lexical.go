@@ -3,7 +3,10 @@ package search
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,7 +16,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/textindex"
 )
 
@@ -52,6 +54,10 @@ type Doc struct {
 // string and the index is one table over both. It is deterministic so an
 // upsert finds the existing row rather than accumulating one per re-index.
 func docKey(source, id string) string { return source + ":" + id }
+
+// sourceKeys is the first key a document of a source may have and the first past
+// them all: ';' is the byte after ':'.
+func sourceKeys(source string) (from, to string) { return docKey(source, ""), source + ";" }
 
 // IndexBatch is how many documents one index transaction carries.
 //
@@ -135,15 +141,16 @@ type Indexer struct {
 // IndexDerivation is what the indexer derives from a document's text, as a
 // number a row records beside the source version it was built from.
 //
-// BUMPED WHEN THE DERIVATION CHANGES and the text did not. A node's index is
-// its own and survives the upgrade that changes the derivation, and a row it
-// indexed under the one before still matches its source's version — so the
-// version walk alone would never look at it again, and nothing the new
-// derivation adds would ever reach a document that did not move. A row below
-// this is stale exactly as a moved source is, and the next ordinary lap
-// re-derives it: that is the whole backfill. Derivation 1 is the backlinks,
-// 2 the excerpt read as text.
-const IndexDerivation = 2
+// BUMPED WHEN THE DERIVATION CHANGES and the text did not. A row this node
+// indexed under the one before still matches its source's version, so the
+// version walk alone would never look at it again. A row below this is stale
+// as a moved source is, and the next ordinary lap derives it again: the whole
+// backfill. 1 is the backlinks, 2 the excerpt read as text, 3 a word under the
+// term its forms share, 4 a name under itself, 5 a posting that repeats its
+// document's bucket, length and container. A change to what the analyzer reads is
+// one, and owes chat's index, and the changes' where a word is read otherwise, a
+// node migration that empties it, as 0094 did: they walk only what moved.
+const IndexDerivation = 5
 
 // WithLinks has this index derive the backlinks from every body it indexes,
 // through the grammar given (`doclet.Links`). Called once, at construction,
@@ -185,26 +192,30 @@ func (x *Indexer) Upsert(ctx context.Context, docs []Doc) error {
 		return nil
 	}
 	now := store.EncodeTime(time.Now().UTC())
-	// THE PARAMETER LIMIT IS READ ONCE PER BATCH, not once per posting: it
-	// is a property of the estate this indexer writes to, established when
-	// the store opened, and the posting write below is the hottest loop in
-	// the tree. Threading it in also keeps [Indexer.upsertOne] free of the
-	// handle, so what it writes depends only on its arguments.
+	// THE PARAMETER LIMIT is a property of the estate this indexer writes to.
+	// Threading it in keeps [Indexer.upsertOne] free of the handle, so what it
+	// writes depends only on its arguments.
 	maxVariables := x.db.Caps().MaxVariables
 	return x.db.Tx(ctx, func(tx *sql.Tx) error {
+		// FRESH PER ATTEMPT: the store runs this again for a write that lost
+		// a race.
+		var moved corpusMove
 		for _, doc := range docs {
-			if err := x.upsertOne(ctx, tx, doc, now, maxVariables); err != nil {
+			if err := x.upsertOne(ctx, tx, doc, now, maxVariables, &moved); err != nil {
 				return err
 			}
 		}
-		return nil
+		return moved.record(ctx, tx, maxVariables)
 	})
 }
 
 func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
-	maxVariables int) error {
+	maxVariables int, moved *corpusMove) error {
 
 	id := docKey(doc.Source, doc.ID)
+	if err := moved.takeOut(ctx, tx, id); err != nil {
+		return err
+	}
 
 	// THE TITLE IS INDEXED WITH THE BODY, and weighted by repetition rather
 	// than by a field boost: a separate title field would need its own
@@ -214,28 +225,11 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	// the effect a boost was reaching for, expressed in the arithmetic that
 	// is already there.
 	text := doc.Title + "\n" + doc.Title + "\n" + doc.Title + "\n" + doc.Body
-	terms := textindex.Analyze(text)
-
-	// THE POSTINGS ARE COLLECTED INTO A SLICE rather than written straight
-	// out of the map, because the multi-row insert below binds them by
-	// index and a map has no indexes. The ORDER within that slice is
-	// whatever the map yielded and is deliberately not sorted: the rows are
-	// a set, the key is (term, doc_id) and the terms of one document are
-	// unique by construction, so no two rows of one statement can collide
-	// and there is no conflict clause whose last-write-wins would make the
-	// order observable. See the insert for what that would cost if a
-	// conflict clause were ever added.
-	postings := make([]posting, 0, len(terms))
-	length := 0
-	for term, n := range terms {
-		postings = append(postings, posting{term: term, freq: n})
-		length += n
-	}
+	entries, length := textindex.Analyze(text)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO kb_docs (id, source, source_id, search_shard, container,
-		                     title, excerpt, length, source_rev, derivation,
-		                     indexed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                     length, source_rev, derivation, indexed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		-- THE SHARD IS NOT RE-STAMPED, and that is the invariant rather
 		-- than an omission: the id column is derived from the same two
 		-- source columns the bucket is, so a row's bucket cannot change
@@ -248,46 +242,32 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 		-- one, it is a corpus nobody can reason about.
 		ON CONFLICT (id) DO UPDATE SET
 			container  = excluded.container,
-			title      = excluded.title,
-			excerpt    = excluded.excerpt,
 			length     = excluded.length,
 			source_rev = excluded.source_rev,
 			derivation = excluded.derivation,
 			indexed_at = excluded.indexed_at`,
 		id, doc.Source, doc.ID, ShardOf(doc.Source, doc.ID), doc.Container,
-		doc.Title, excerptOf(doc.Title, doc.Body), length, int64(doc.Version),
-		IndexDerivation, now); err != nil {
+		length, int64(doc.Version), IndexDerivation, now); err != nil {
 		return fmt.Errorf("search: index %s: %w", id, err)
 	}
+	moved.docs++
+	moved.tokens += int64(length)
 	if err := x.writeLinks(ctx, tx, doc, id, maxVariables); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, lexicalClearPostingsStatement, id); err != nil {
-		return fmt.Errorf("search: clear postings for %s: %w", id, err)
+	// ONE STATEMENT, not one a term: a 600-word page is several hundred
+	// terms, each a round trip and a plan inside the index transaction.
+	list := make([][3]any, len(entries))
+	for i, e := range entries {
+		list[i] = [3]any{e.Term, e.Freq, e.Forms}
+		moved.term(e.Term, 1)
 	}
-	// ONE STATEMENT PER CHUNK, not one per term. This was the hottest
-	// per-row loop in the tree: the inverted list takes a row per UNIQUE
-	// TERM per document, so a 600-word page was several hundred round trips
-	// and several hundred plans inside the index transaction, which is the
-	// shape BenchmarkLogApplyDrain names "unprepared" and measures as the
-	// slowest of the three.
-	//
-	// NO CONFLICT CLAUSE, exactly as before: the DELETE above cleared this
-	// document's list, and (term, doc_id) is unique within it because
-	// `terms` is keyed on the term. A duplicate here would be the index
-	// contradicting itself rather than something to absorb, and the primary
-	// key says so.
-	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO kb_postings (term, doc_id, freq) VALUES`, `(?, ?, ?)`, "",
-		len(postings), func(i int) []any {
-			return []any{postings[i].term, id, postings[i].freq}
-		}); err != nil {
-		// THE DOCUMENT RATHER THAN THE TERM. A chunk carries hundreds of
-		// terms and the engine names the offending one in its own error,
-		// which %w carries; naming the first term of the chunk here would
-		// be a guess that reads as a fact.
-		return fmt.Errorf("search: write %d postings for %s: %w",
-			len(postings), id, err)
+	postings, err := json.Marshal(list)
+	if err != nil {
+		return fmt.Errorf("search: encode %d postings for %s: %w", len(entries), id, err)
+	}
+	if _, err := tx.ExecContext(ctx, lexicalWritePostingsStatement, string(postings), id); err != nil {
+		return fmt.Errorf("search: write %d postings for %s: %w", len(entries), id, err)
 	}
 	return nil
 }
@@ -323,12 +303,113 @@ func (x *Indexer) writeLinks(ctx context.Context, tx *sql.Tx, doc Doc, id string
 	return nil
 }
 
-// The index's own maintenance statements over kb_docs and kb_postings, named
-// for the plan gate's reason ([lexicalCorpusStatement]).
+// corpusMove is what one write moves the index's statistics by, kept beside the
+// documents ([readCorpus], [readLists]): they are too many to count at every
+// search.
+type corpusMove struct {
+	docs, tokens int64
+	terms        map[string]int
+}
+
+// term moves how many documents hold a term.
+func (m *corpusMove) term(term string, by int) {
+	if m.terms == nil {
+		m.terms = map[string]int{}
+	}
+	m.terms[term] += by
+}
+
+// takeOut takes a document's postings off the index, and the document as it was
+// indexed out of the statistics; one that is not indexed moves nothing.
+func (m *corpusMove) takeOut(ctx context.Context, tx *sql.Tx, id string) error {
+	var length int64
+	err := tx.QueryRowContext(ctx, lexicalLengthStatement, id).Scan(&length)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("search: read how long %s is: %w", id, err)
+	}
+	m.docs--
+	m.tokens -= length
+	rows, err := tx.QueryContext(ctx, lexicalClearPostingsStatement, id)
+	if err != nil {
+		return fmt.Errorf("search: clear postings for %s: %w", id, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var term string
+		if err := rows.Scan(&term); err != nil {
+			return fmt.Errorf("search: clear postings for %s: %w", id, err)
+		}
+		m.term(term, -1)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("search: clear postings for %s: %w", id, err)
+	}
+	return nil
+}
+
+// record writes the move, in the transaction that made it.
+func (m *corpusMove) record(ctx context.Context, tx *sql.Tx, maxVariables int) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE kb_corpus SET docs = docs + ?, tokens = tokens + ?`, m.docs, m.tokens); err != nil {
+		return fmt.Errorf("search: record the index's size: %w", err)
+	}
+	var moved [][2]any
+	var fewer []string
+	for _, term := range slices.Sorted(maps.Keys(m.terms)) {
+		if by := m.terms[term]; by != 0 {
+			moved = append(moved, [2]any{term, by})
+			if by < 0 {
+				fewer = append(fewer, term)
+			}
+		}
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+	list, err := json.Marshal(moved)
+	if err != nil {
+		return fmt.Errorf("search: encode the counts of %d terms: %w", len(moved), err)
+	}
+	if _, err := tx.ExecContext(ctx, lexicalMoveTermsStatement, string(list)); err != nil {
+		return fmt.Errorf("search: record how many documents hold %d terms: %w", len(moved), err)
+	}
+	for some := range slices.Chunk(fewer, max(1, maxVariables)) {
+		if _, err := tx.ExecContext(ctx, lexicalForgetTermsStatement(len(some)), anys(some)...); err != nil {
+			return fmt.Errorf("search: forget the terms no document holds: %w", err)
+		}
+	}
+	return nil
+}
+
+// The index's own maintenance statements, named for the plan gate's reason
+// ([lexicalTermDocsStatement]).
 const (
-	// lexicalClearPostingsStatement clears one document's list before it is
-	// written again.
-	lexicalClearPostingsStatement = `DELETE FROM kb_postings WHERE doc_id = ?`
+	// lexicalLengthStatement is how long one document is, as indexed.
+	lexicalLengthStatement = `SELECT length FROM kb_docs WHERE id = ?`
+
+	// lexicalClearPostingsStatement clears one document's postings, and says
+	// which terms it held.
+	lexicalClearPostingsStatement = `DELETE FROM kb_postings WHERE doc_id = ? RETURNING term`
+
+	// lexicalMoveTermsStatement moves how many documents hold each term of a JSON
+	// list of [term, difference].
+	lexicalMoveTermsStatement = `
+		INSERT INTO kb_terms (term, docs)
+		SELECT j.value ->> 0, j.value ->> 1 FROM json_each(?) AS j WHERE true
+		ON CONFLICT (term) DO UPDATE SET docs = kb_terms.docs + excluded.docs`
+
+	// lexicalWritePostingsStatement writes one document's postings, a JSON list
+	// of [term, count, forms]. Its bucket, its length and its container are read
+	// off its own row, so what a posting repeats of its document is what the
+	// document says. The delete before it leaves none, and a document has one
+	// entry a term.
+	lexicalWritePostingsStatement = `
+		INSERT INTO kb_postings (term, search_shard, doc_id, freq, length, forms, container)
+		SELECT j.value ->> 0, d.search_shard, d.id, j.value ->> 1, d.length, j.value ->> 2, d.container
+		  FROM json_each(?) AS j CROSS JOIN kb_docs AS d WHERE d.id = ?`
 
 	// lexicalRemoveDocStatement drops one document; its postings cascade.
 	lexicalRemoveDocStatement = `DELETE FROM kb_docs WHERE source = ? AND source_id = ?`
@@ -343,41 +424,17 @@ const (
 	lexicalIndexedCountStatement = `SELECT COUNT(*) FROM kb_docs WHERE source = ?`
 )
 
+// lexicalForgetTermsStatement forgets those of n terms that no document holds any
+// more. Each is named: a list read with json_each walks the whole vocabulary.
+func lexicalForgetTermsStatement(n int) string {
+	return `DELETE FROM kb_terms WHERE term IN (` + binds(n) + `) AND docs <= 0`
+}
+
 // lexicalHeldStatement reads what the index holds for n documents by their
 // keys: the version and the derivation each was indexed at.
 func lexicalHeldStatement(n int) string {
 	return `SELECT source_id, source_rev, derivation FROM kb_docs WHERE id IN (` +
 		binds(n) + `)`
-}
-
-// posting is one row of the inverted list, held while a document's terms are
-// turned from a map into something a multi-row insert can index into.
-type posting struct {
-	term string
-	freq int
-}
-
-// excerptLimit bounds the stored excerpt, in bytes.
-//
-// Six hundred: enough for a snippet window wherever the query terms fall in
-// the opening, and small enough that the index does not become a second copy
-// of every body. A hit whose terms are deeper in the document gets its
-// snippet cut from the excerpt, which is why this is not [knowledge.SnippetLimit].
-const excerptLimit = 600
-
-// excerptOf keeps the opening of a body for snippet rendering.
-//
-// Whitespace is collapsed first, so a markdown body's blank lines do not
-// spend the budget, and the cut goes through [textcut.Within] — a plain slice
-// splits a multi-byte rune, and the invalid UTF-8 that produces is
-// substituted by the JSON encoder and read by a model as a replacement
-// character.
-//
-// MARKED WHERE IT WAS CUT, inside the budget: a snippet marks only the end IT
-// cut, so a window reaching the end of an unmarked excerpt would end as though
-// the document did. The marker is part of the snippet's input.
-func excerptOf(title, body string) string {
-	return textcut.Within(strings.Join(strings.Fields(readingText(title, body)), " "), excerptLimit)
 }
 
 var (
@@ -386,30 +443,35 @@ var (
 		return regexp.MustCompile(`^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)`)
 	})
 	// markdownRule is a line of marks alone: a thematic break or a table's rule.
+	// One `^` before both: with one in each, Go tries them at every byte of a line.
 	markdownRule = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$|^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$`)
+		return regexp.MustCompile(`^\s*(?:(?:[-*_]\s*){3,}|\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?)$`)
 	})
 )
 
 // readingText is a Markdown body's block marks taken off, line by line.
 //
 // LINE BY LINE, BEFORE ANYTHING COLLAPSES THE WHITESPACE. A mark means what it
-// means only at the start of a line, so a flattened excerpt showed "## Why this
-// matters" as words, and no reader downstream can tell it from text somebody
-// wrote. A first line that only repeats the title goes too: every surface draws
-// the excerpt under the title. Inline marks stay, for a reader that renders them.
+// means only at the start of a line, so a snippet cut from the body as it stands
+// showed "## Why this matters" as words, and no reader downstream can tell it
+// from text somebody wrote. A first line that only repeats the title goes too:
+// every surface draws the snippet under the title. Inline marks stay, for a
+// reader that renders them.
 func readingText(title, body string) string {
 	var out strings.Builder
+	out.Grow(len(body) + 1)
 	first := true
 	for line := range strings.SplitSeq(body, "\n") {
 		if markdownRule().MatchString(line) || isCodeFence(line) {
 			continue
 		}
-		line = markdownBlockMark().ReplaceAllString(line, "")
-		if strings.HasPrefix(strings.TrimSpace(line), "|") {
-			line = strings.ReplaceAll(line, "|", " ")
+		if mark := markdownBlockMark().FindStringIndex(line); mark != nil {
+			line = line[mark[1]:]
 		}
 		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "|") {
+			text = strings.TrimSpace(strings.ReplaceAll(text, "|", " "))
+		}
 		if text == "" {
 			continue
 		}
@@ -432,14 +494,19 @@ func isCodeFence(line string) bool {
 // Remove drops a document from the index.
 func (x *Indexer) Remove(ctx context.Context, source, id string) error {
 	return x.db.Tx(ctx, func(tx *sql.Tx) error {
-		// The postings cascade on kb_docs, so one delete is the whole
-		// removal. kb_docs has no foreign key back to the source tables,
+		// kb_docs has no foreign key back to the source tables,
 		// and could not: it is in this node's own estate and the sources
 		// are in the replicated one, which no statement joins across. The
 		// applier deletes a source row, and the indexer's orphan pass
 		// removes the index row after it.
-		_, err := tx.ExecContext(ctx, lexicalRemoveDocStatement, source, id)
-		return err
+		var moved corpusMove
+		if err := moved.takeOut(ctx, tx, docKey(source, id)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, lexicalRemoveDocStatement, source, id); err != nil {
+			return err
+		}
+		return moved.record(ctx, tx, x.db.Caps().MaxVariables)
 	})
 }
 
@@ -777,8 +844,8 @@ func (x *Indexer) Ready() bool { return x.ReadyFor() }
 // one of them must not be held back by the other's lap. A name this index does
 // not cover is ignored rather than refused: the source filter crosses the
 // broker, and a peer running a build that knows a corpus this one does not
-// must narrow to what it can answer — the reasoning [sourcesOf] states for the
-// same value.
+// must narrow to what it can answer, or a rolling upgrade would turn a fleet's
+// every answer partial.
 func (x *Indexer) ReadyFor(sources ...string) bool {
 	if x == nil {
 		return false

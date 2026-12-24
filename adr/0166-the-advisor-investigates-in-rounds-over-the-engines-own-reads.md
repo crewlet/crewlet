@@ -17,7 +17,7 @@
   - `internal/advisor/duty.TestAHolderThatLosesTheLeaseStopsItsDeepRun`
   - `internal/advisor/duty.TestADeepRunIsDueNightlyAndEarlyOnMonday`
   - `internal/advisordomain.TestARunSaysWhatItDoes`
-  - `internal/api/queries.TestTheDeepRunReadsOnlyItsAllowlist`
+  - `internal/api/queries.TestTheAdvisorReadsOnlyItsAllowlists`
   - `internal/api/queries.TestTheDeepRunAsksAsTheAdvisor`
   - `internal/api/queries.TestADeepRunsSummarySaysWhatItDid`
   - `internal/advisor.TestAPremiseIsGroundedAndMustHoldWhenSubmitted`
@@ -80,7 +80,7 @@
 
 **One press, one run.** A person presses Run and never chooses a kind of run: the checks run at once and their findings are recorded as they are found, then the run goes on into the investigation under the same id and progress line, recorded once with both parts. The investigation is kept, not run again, where one concluded within six hours (the nightly one serves the working morning, and a company pressing all day pays for at most four beside it, each within its bound), and cannot run where no model is assigned; the run records which, and why. What the model proposes reaches the page: a fix the engine cannot build leaves the finding listed with a plain line instead, and words the wording rule refuses are sent back in the same run with the rule's reasons, then said by the engine from the finding's facts. Only a number, a record or a premise that does not hold drops a finding, and the run counts what it mended beside what it dropped.
 
-The engine still never sends a fix (ADR-0115), and ADR-0164's rules for keeping, re-deriving and re-checking findings stand.
+The engine still never sends a change to the company (ADR-0115), and ADR-0164's rules for keeping, re-deriving and re-checking findings stand.
 
 ## Why the obvious alternatives are wrong
 

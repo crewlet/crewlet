@@ -2771,10 +2771,10 @@ func TestOnlyAPeerAtALaterGenerationHasReanchoredTheStream(t *testing.T) {
 			"tracker": {Generation: 4, AppliedThrough: 0},
 		}},
 		{NodeID: "runs-another-domain", Domains: map[string]coord.DomainPosition{
-			"vectors": {Generation: 9, AppliedThrough: 900},
+			"usage": {Generation: 9, AppliedThrough: 900},
 		}},
 	}
-	got := reanchoredPeers(rows, "tracker", pastRows{own: 3}, nil, "self", nil)
+	got, _ := reanchoredPeers(rows, "tracker", pastRows{own: 3}, nil, "self", nil)
 	want := []string{"already-reanchored", "reanchored-onto-an-empty-log"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("re-anchored peers = %v, want exactly %v: this node is not its own "+
@@ -2807,18 +2807,80 @@ func TestOnALogBuiltAgainAnyOfItsNumbersIsPastTheRows(t *testing.T) {
 	if past.after() != 0 {
 		t.Errorf("its openers are read after %d, want all of them", past.after())
 	}
-	got := reanchoredPeers(rows, "tracker", past, openers, "self", map[string]bool{"evicted": true})
-	if want := []string{"above-on-the-old", "on-the-new", "opened-alone"}; !slices.Equal(got, want) {
+	got, further := reanchoredPeers(rows, "tracker", past, openers, "self", map[string]bool{"evicted": true})
+	if want := []string{"on-the-new", "opened-alone"}; !slices.Equal(got, want) {
 		t.Errorf("over a rebuilt log the peers past these rows are %v, want %v", got, want)
+	}
+	if want := []statelog.FurtherPeer{{Node: "above-on-the-old"}}; !slices.Equal(further, want) {
+		t.Errorf("further on the deleted log are %v, want %v", further, want)
 	}
 	if same := pastOf(3, old, old); same.after() != 3 || same.passed(rows[1].Domains["tracker"]) {
 		t.Errorf("over the stream the rows came from a peer at 1 is past rows at 3, or its openers read after %d", same.after())
 	}
 	// FROM ROWS ON THE NEW STREAM a higher number of the deleted one is past nothing.
 	// Mutation: compare the numbers whatever the stream.
-	got = reanchoredPeers(append(rows, row("later-on-the-new", 2, anew)), "tracker", pastOf(1, anew, anew), nil, "self", nil)
-	if want := []string{"later-on-the-new"}; !slices.Equal(got, want) {
+	got, further = reanchoredPeers(append(rows, row("later-on-the-new", 2, anew)), "tracker", pastOf(1, anew, anew), nil, "self", nil)
+	if want := []string{"later-on-the-new"}; !slices.Equal(got, want) || len(further) != 0 {
 		t.Errorf("past rows at 1 of the new stream are %v, want %v", got, want)
+	}
+}
+
+// OF TWO DELETED STREAMS THE LATER ONE'S ROWS ARE FURTHER, whatever their numbers, which
+// start again on each; and whichever of two nodes asks, both name the same one, or each
+// would send an operator to the other. At 0 a node re-anchored nothing. The furthest is
+// named first, and one whose next number is none above the rows' own says so.
+//
+// Mutations: compare the numbers across the streams; let 0 on the later stream be further;
+// name them in node order; leave the level out.
+func TestOfTwoDeletedLogsTheRowsOfTheLaterAreFurther(t *testing.T) {
+	t.Parallel()
+	first := time.Date(2031, 4, 1, 0, 0, 0, 0, time.UTC)
+	second, third, live := first.Add(24*time.Hour), first.Add(48*time.Hour), first.Add(72*time.Hour)
+	type rows struct {
+		gen uint32
+		of  time.Time
+	}
+	row := func(node string, r rows) coord.NodePositions {
+		return coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{
+			"tracker": {Generation: r.gen, StreamCreatedAt: r.of}}}
+	}
+	ask := func(self string, own rows, all ...coord.NodePositions) []statelog.FurtherPeer {
+		passed, further := reanchoredPeers(all, "tracker", pastOf(own.gen, own.of, live), nil, self, nil)
+		if len(passed) != 0 {
+			t.Errorf("asked on %s, %v re-anchored the live log, want nobody", self, passed)
+		}
+		return further
+	}
+	for name, tc := range map[string]struct {
+		a, b  rows
+		level bool // of whichever is further, as the other reads it
+		none  bool
+	}{
+		"b higher on the earlier": {a: rows{1, second}, b: rows{3, first}, level: true},
+		"b level on the earlier":  {a: rows{3, second}, b: rows{3, first}},
+		"b lower on the same":     {a: rows{2, first}, b: rows{1, first}},
+		"b at 0 of the later":     {a: rows{1, first}, b: rows{0, second}},
+		"b at 0 of the earlier":   {a: rows{1, second}, b: rows{0, first}},
+		"b states no stream":      {a: rows{2, first}, b: rows{1, time.Time{}}},
+		"both at 0":               {a: rows{0, second}, b: rows{0, first}, none: true},
+	} {
+		both := []coord.NodePositions{row("a", tc.a), row("b", tc.b)}
+		if got := ask("a", tc.a, both...); len(got) != 0 {
+			t.Errorf("%s: a is sent to %v, want a's rows to go on", name, got)
+		}
+		want := []statelog.FurtherPeer{{Node: "a", Level: tc.level}}
+		if tc.none {
+			want = nil
+		}
+		if got := ask("b", tc.b, both...); !slices.Equal(got, want) {
+			t.Errorf("%s: b is sent to %v, want %v", name, got, want)
+		}
+	}
+	got := ask("self", rows{2, first}, row("a", rows{5, first}), row("b", rows{1, third}), row("c", rows{4, second}),
+		row("d", rows{2, third}))
+	want := []statelog.FurtherPeer{{Node: "d"}, {Node: "b", Level: true}, {Node: "c"}, {Node: "a"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("of four further peers it names %v, want the furthest first: %v", got, want)
 	}
 }
 

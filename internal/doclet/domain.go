@@ -14,12 +14,12 @@ import (
 // framework asks before applying anything, and a wrong answer fails silently.
 // Which tables exist decides what a donated snapshot scrubs and an identity
 // claim compares; which kinds arbitrate decides where an anchor row is
-// written; whether a record installs a gate decides whether an unknown version
-// stops the applier or is filed for later.
+// written; whether a record installs a gate decides whether one this build
+// cannot read stops the applier or is filed for later.
 //
-// THE FRAMEWORK'S THIRD DOMAIN, its second strictly-ordered: two STRICT
-// domains on one node make the checkpoint, readiness input and identity claim
-// per-domain values, which one strict domain cannot distinguish.
+// STRICTLY ORDERED, as the tracker's is: two strict domains on one node make
+// the checkpoint, readiness input and identity claim per-domain values, which
+// one strict domain cannot distinguish.
 type Domain struct{}
 
 // Name is the register key, the manifest key and the operator's own column.
@@ -92,9 +92,6 @@ func arbitratedKinds() []string {
 	return out
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -105,7 +102,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 		return statelog.Envelope{}, err
 	}
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Kind),
 		Subject: statelog.Subject{Kind: string(env.Subject.Kind), ID: env.Subject.ID},
 		Op:      string(env.Op),
@@ -116,8 +113,8 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 	}, nil
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier
-// rather than be filed for later.
+// InstallsGate reports a record that must STOP the applier where this build
+// cannot read it, rather than be filed for later.
 //
 // Answered from the envelope alone, because that is all a node has when it
 // cannot decode the payload. An eviction is a gate by its kind and a purge is

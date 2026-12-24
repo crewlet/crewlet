@@ -1,9 +1,7 @@
 package engine
 
 import (
-	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,40 +16,57 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// restoredOwnLogs is a fleet whose vectors' and usage logs came back from an older
-// copy, every other log untouched: the two each node follows from its own rows.
-type restoredOwnLogs struct {
+// restoredUsage is a fleet whose usage log came back from an older copy, every other log
+// untouched: the one log each node follows from its own rows.
+type restoredUsage struct {
 	// a holds the tail the copy missed, b was the copy's age and wrote the restored
-	// logs since, and c is a node with no rows yet. One broker directory.
+	// log since, and c is a node with no rows yet. One broker directory.
 	a, b, c config.Bootstrap
 	cfg     *config.Company
 
-	// checkpoint is where a's rows stood on each log when it stopped, and since the
+	// checkpoint is where a's rows stood on the log when it stopped, and since the
 	// first sequence b was given on it after the restore.
-	checkpoint, since map[string]uint64
+	checkpoint, since uint64
 
-	// untouched is the text of the vector the copy held and no node lost.
-	untouched string
+	// untouched is the turns of the day the copy held and no node lost.
+	untouched int
 
 	// offered puts the snapshot a took of the tail on offer to a node that boots.
 	offered func(*Backends)
 }
 
-// stageRestoredOwnLogs stages it for real: a writes, the broker is copied, a writes the
-// tail, the two logs' own directories are brought back from the copy (not where
-// restored is false), and b writes them since, times over so that the logs end above
-// a's checkpoint where past is set. With replaced they do, and hold nothing at a's
-// checkpoint any more: a later record of the same subject took its place, as on any log
-// that keeps one record a subject, and the vectors start at the first one since. The
-// tracker then loses its start, so a node with no rows has to adopt.
-func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredOwnLogs {
+// The turns a restored log's days hold, by what wrote them.
+const (
+	turnsOfCopy = iota + 1
+	turnsOfTail
+	turnsSince
+	turnsAgain
+)
+
+// restoredDay is the day every record of these cases is of: each names a node of its own,
+// none of them in the fleet, whose days no node publishes again.
+const restoredDay = "2026-01-01"
+
+// putDay publishes node's day at turns on e's usage log, and answers its sequence.
+func putDay(t *testing.T, e *Engine, node string, turns int) uint64 {
+	t.Helper()
+	return publishTurns(t, e.core.Load().log.Domain(usageName), node, restoredDay, turns).Position.Seq
+}
+
+// stageRestoredUsage stages it for real: a writes, the broker is copied, a writes the
+// tail, the usage log's own directory is brought back from the copy (not where restored
+// is false), and b writes it since, times over so that the log ends above a's checkpoint
+// where past is set. With replaced it does, and holds nothing at a's checkpoint any more:
+// a later record of the same subject took its place, as on any log that keeps one record
+// a subject, and the log starts at the first one since. The tracker then loses its start,
+// so a node with no rows has to adopt.
+func stageRestoredUsage(t *testing.T, restored, past, replaced bool) restoredUsage {
 	t.Helper()
 	base := brokertest.TempDir(t)
 	// ONE KEYRING, as a fleet has: each node opens the records the others signed.
@@ -62,8 +77,7 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 		b.Store.Path = filepath.Join(base, id, "crewlet.db")
 		return b
 	}
-	d := restoredOwnLogs{a: node("node-a"), b: node("node-b"), c: node("node-c"),
-		checkpoint: map[string]uint64{}, since: map[string]uint64{}, untouched: "copy"}
+	d := restoredUsage{a: node("node-a"), b: node("node-b"), c: node("node-c"), untouched: turnsOfCopy}
 	brokertest.StoreIn(&d.a.Stream, filepath.Join(base, "stream"))
 	d.b.Stream, d.c.Stream = d.a.Stream, d.a.Stream
 	SeedStore(t, &d.a)
@@ -73,7 +87,6 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 		t.Fatalf("parse the company: %v", err)
 	}
 	d.cfg = cfg
-	own := []string{search.Domain{}.Name(), usage.Domain{}.Name()}
 	stop := func(e *Engine, back *Backends) {
 		e.Stop(context.Background())
 		back.Close(context.Background())
@@ -82,8 +95,8 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 	// WHAT THE COPY HOLDS.
 	e, back := bootNode(t, &d.a, cfg)
 	waitUntil(t, 20*time.Second, "node A to admit seats", hydrated(t, e))
-	putVector(t, e, "untouched", "copy", 1)
-	putVector(t, e, "both-sides", "copy", 1)
+	putDay(t, e, "untouched", turnsOfCopy)
+	putDay(t, e, "both-sides", turnsOfCopy)
 	stop(e, back)
 	copyDir := filepath.Join(base, "copy")
 	copyStoppedBroker(t, copyDir, d.a.Stream.StoreDir)
@@ -91,68 +104,57 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 		t.Fatalf("copy node A's store as node B's: %v", err)
 	}
 
-	// THE TAIL, and the snapshot A takes of it.
+	// THE TAIL, and the snapshot A takes of it. Its last record is "tail-last"'s, which a
+	// later one of the same day replaces.
 	e, back = bootNode(t, &d.a, cfg)
 	waitUntil(t, 20*time.Second, "node A to admit seats again", hydrated(t, e))
-	putVector(t, e, "both-sides", "tail", 2)
+	putDay(t, e, "both-sides", turnsOfTail)
 	const tail = 6
 	for i := range tail {
-		putVector(t, e, fmt.Sprintf("tail-%d", i), "tail", 1)
+		putDay(t, e, fmt.Sprintf("tail-%d", i), turnsOfTail)
 	}
-	usageLog := e.core.Load().log.Domain(usage.Domain{}.Name())
-	for i := range tail {
-		publishTurns(t, usageLog, d.a.Node.ID, "2026-01-01", i+1)
-	}
-	// ITS LAST RECORD OF THE LOG IS ANOTHER NODE'S DAY, which that node replaces.
-	publishTurns(t, usageLog, "node-z", "2026-01-01", 1)
+	putDay(t, e, d.a.Node.ID, turnsOfTail)
+	putDay(t, e, "tail-last", turnsOfTail)
 	d.offered = snapshotOf(t, e, d.a.Node.ID)
 	stop(e, back)
 	// READ OFF THE STOPPED FILE: the node's own publisher writes until then.
-	for _, name := range own {
-		d.checkpoint[name] = stoppedCheckpoint(t, &d.a, streamNamed(t, name)).Seq
-	}
+	d.checkpoint = stoppedCheckpoint(t, &d.a, streamNamed(t, usageName)).Seq
 
 	// THE RESTORE, into a directory of its own ([restoreBroker]).
 	from := d.a.Stream.StoreDir
 	now := filepath.Join(base, "now")
 	copyStoppedBroker(t, now, from)
 	if restored {
-		for _, name := range own {
-			bringBack(t, now, copyDir, streamNamed(t, name))
-		}
+		bringBack(t, now, copyDir, streamNamed(t, usageName))
 	}
 	restoreBroker(t, now, &d.a, &d.b, &d.c)
 
 	// WRITTEN SINCE, by a node whose rows are the copy's age.
 	e, back = bootNode(t, &d.b, cfg)
 	b := e.core.Load().log
+	days := b.Domain(usageName)
 	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, e))
-	d.since[own[0]] = putVector(t, e, "both-sides", "since", 3)
-	putVector(t, e, "since-only", "since", 1)
-	d.since[own[1]] = publishTurns(t, b.Domain(own[1]), d.b.Node.ID, "2026-01-01", 9).Position.Seq
+	d.since = putDay(t, e, "both-sides", turnsSince)
+	putDay(t, e, "since-only", turnsSince)
+	putDay(t, e, d.b.Node.ID, turnsSince)
 	if past {
 		for i := range 3 * tail {
-			putVector(t, e, fmt.Sprintf("since-%d", i), "since", 1)
+			putDay(t, e, fmt.Sprintf("since-%d", i), turnsSince)
 		}
 	}
 	if replaced {
-		// EVERY VECTOR OF THE COPY TOO, so that log starts at the first record since.
-		d.untouched = "again"
-		putVector(t, e, "untouched", d.untouched, 2)
-		for i, seq := 0, uint64(0); seq <= d.checkpoint[own[0]]; i++ {
-			seq = putVector(t, e, fmt.Sprintf("tail-%d", tail-1), fmt.Sprintf("again-%d", i), uint64(i+2))
+		// THE DAY THE COPY HELD TOO, so the log starts at the first record since.
+		d.untouched = turnsAgain
+		putDay(t, e, "untouched", d.untouched)
+		for turns, seq := turnsAgain, uint64(0); seq <= d.checkpoint; turns++ {
+			seq = putDay(t, e, "tail-last", turns)
 		}
-		for i, seq := 0, uint64(0); seq <= d.checkpoint[own[1]]; i++ {
-			seq = publishTurns(t, b.Domain(own[1]), "node-z", "2026-01-01", 10+i).Position.Seq
+		if _, _, _, held, err := days.log.At(t.Context(), d.checkpoint); err != nil || held {
+			t.Fatalf("the log still holds a record at node A's checkpoint %d (%v), %v, so nothing is staged",
+				d.checkpoint, held, err)
 		}
-		for _, name := range own {
-			if _, _, _, held, err := b.Domain(name).log.At(t.Context(), d.checkpoint[name]); err != nil || held {
-				t.Fatalf("%s still holds a record at node A's checkpoint %d (%v), %v, so nothing is staged",
-					name, d.checkpoint[name], held, err)
-			}
-		}
-		if first, _, err := b.Domain(own[0]).log.Bounds(t.Context()); restored && (err != nil || first != d.since[own[0]] || first <= 1) {
-			t.Fatalf("the vectors start at %d (%v), want the first record since at %d, past 1", first, err, d.since[own[0]])
+		if first, _, err := days.log.Bounds(t.Context()); restored && (err != nil || first != d.since || first <= 1) {
+			t.Fatalf("the log starts at %d (%v), want the first record since at %d, past 1", first, err, d.since)
 		}
 	}
 	if restored {
@@ -160,20 +162,18 @@ func stageRestoredOwnLogs(t *testing.T, restored, past, replaced bool) restoredO
 		quietRetention(t, e)
 		// THE FLOOR OF THE TAIL OUTLIVES IT: a tick publishes where the log starts,
 		// which rises with every replaced record, and lowers it only past the log's end.
-		for _, name := range own {
-			row, _, err := b.fleet.Floor(t.Context(), name)
-			if err != nil {
-				t.Fatalf("read %s's floor: %v", name, err)
-			}
-			stats, err := b.Domain(name).log.Stats(t.Context())
-			if err != nil {
-				t.Fatalf("read %s: %v", name, err)
-			}
-			row.Domain, row.Floor, row.At = name, max(row.Floor, d.since[name]+1), time.Now().UTC()
-			row.RemovedFrom = stats.CreatedAt.UTC()
-			if err := b.fleet.PutFloor(t.Context(), row); err != nil {
-				t.Fatalf("leave the tail's floor on %s: %v", name, err)
-			}
+		row, _, err := b.fleet.Floor(t.Context(), usageName)
+		if err != nil {
+			t.Fatalf("read the usage log's floor: %v", err)
+		}
+		stats, err := days.log.Stats(t.Context())
+		if err != nil {
+			t.Fatalf("read the usage log: %v", err)
+		}
+		row.Domain, row.Floor, row.At = usageName, max(row.Floor, d.since+1), time.Now().UTC()
+		row.RemovedFrom = stats.CreatedAt.UTC()
+		if err := b.fleet.PutFloor(t.Context(), row); err != nil {
+			t.Fatalf("leave the tail's floor on the usage log: %v", err)
 		}
 	}
 	// THE TRACKER LOSES ITS START, which A's snapshot covers.
@@ -233,71 +233,23 @@ func stoppedCheckpoint(t *testing.T, b *config.Bootstrap, stream string) statelo
 	return cursors[stream].Position
 }
 
-// vectorOf is one page's vector as the embedding duty records it.
-func vectorOf(e *Engine, page, text string, rev uint64) search.VectorRecord {
-	const dim = 8
-	subject := search.Subject{Source: search.SourcePage, ID: page}
-	return search.VectorRecord{
-		RecordEnvelope: search.RecordEnvelope{
-			V: search.Domain{}.RecordVersion(), OpID: fmt.Sprintf("op-%s-%s", page, text),
-			Subject: subject, Op: search.OpEmbed, CreatedAt: time.Now().UTC(),
-			Writer: e.core.Load().nodeID,
-			Scope:  statelog.ScopeSet{Paths: []string{search.ScopePath("ENG", subject)}},
-		},
-		Container: "ENG", Model: "suite-embed", Dim: dim, SourceRev: rev, TextSHA: text,
-		Embedding: bytes.Repeat([]byte{0, 0, 128, 63}, dim),
-	}
-}
-
-// putVector publishes one page's vector as the embedding duty does, and answers its
-// sequence.
-func putVector(t *testing.T, e *Engine, page, text string, rev uint64) uint64 {
-	t.Helper()
-	rec := vectorOf(e, page, text, rev)
-	body, err := rec.Encode()
-	if err != nil {
-		t.Fatalf("encode %s's vector: %v", page, err)
-	}
-	env, err := search.Domain{}.Envelope(body)
-	if err != nil {
-		t.Fatalf("read %s's envelope: %v", page, err)
-	}
-	running := e.core.Load().log.Domain(search.Domain{}.Name())
-	res, err := running.publisher.Publish(t.Context(), statelog.Request{
-		Subject: env.Subject, Scope: env.Scope, OpID: rec.OpID, Pattern: statelog.PatternAdditive,
-		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
-			stamped := rec
-			stamped.Gen, stamped.Writer = stamp.Gen, stamp.Writer
-			payload, err := stamped.Encode()
-			return statelog.Decision{Payload: payload}, err
-		},
-	})
-	return requireApplied(t, running, fmt.Sprintf("publish %s's vector", page), res, err).Position.Seq
-}
-
 // holdsSince waits for e to hold what was written since the restore beside its own rows
 // of what nobody touched, and says what it holds when it does not.
-func (d *restoredOwnLogs) holdsSince(t *testing.T, e *Engine) {
+func (d *restoredUsage) holdsSince(t *testing.T, e *Engine) {
 	t.Helper()
-	text := func(page, want string) bool {
-		return countRows(t, e, `SELECT COUNT(*) FROM kb_vectors WHERE source_id = ? AND text_sha = ?`,
-			page, want) == 1
+	for node, turns := range map[string]int{"both-sides": turnsSince, "since-only": turnsSince,
+		"untouched": d.untouched, "tail-0": turnsOfTail} {
+		waitUntil(t, 10*time.Second, fmt.Sprintf("%s's day to be at %d turn(s)", node, turns), func() bool {
+			return countRows(t, e, `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = ? AND turns = ?`,
+				restoredDay, node, turns) == 1
+		})
 	}
-	for page, want := range map[string]string{
-		"both-sides": "since", "since-only": "since", "untouched": d.untouched, "tail-0": "tail"} {
-		waitUntil(t, 10*time.Second, fmt.Sprintf("%s's vector to be the one of the %s", page, want),
-			func() bool { return text(page, want) })
-	}
-	waitUntil(t, 10*time.Second, "the day another node published since the restore", func() bool {
-		return countRows(t, e, `SELECT COUNT(*) FROM usage_turns WHERE day = '2026-01-01' AND node = ? AND turns = 9`,
-			d.b.Node.ID) == 1
-	})
 }
 
 // A NODE READS ITS OWN COPY OF A RESTORED LOG FROM THE FIRST RECORD WRITTEN SINCE, by
 // whichever way it comes to it: re-anchoring its rows, or adopting a snapshot taken
-// before the restore. Followed from the end, a page embedded since keeps no vector here
-// or the one the log lost, and a day another node published since stays missing.
+// before the restore. Followed from the end, a day another node published since stays
+// missing here, or as the log lost it.
 //
 // Mutations: the end in place of the first record since, in the reanchor and in the
 // copy, and both cases lose what was written since; the copy left at its own
@@ -305,18 +257,15 @@ func (d *restoredOwnLogs) holdsSince(t *testing.T, e *Engine) {
 // the floor the tail left, and no snapshot is usable.
 func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 	t.Parallel()
-	own := []string{search.Domain{}.Name(), usage.Domain{}.Name()}
 	for name, past := range map[string]bool{"the log ends below its rows": false, "the log was written past them": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			d := stageRestoredOwnLogs(t, true, past, false)
+			d := stageRestoredUsage(t, true, past, false)
 
 			// ADOPTED, by a node that has no rows.
 			c, back := bootNodeWith(t, &d.c, d.cfg, d.offered)
-			for _, name := range own {
-				if at := c.core.Load().log.Domain(name).runner.Committed(); at.Generation != 1 {
-					t.Errorf("the copy's %s stands at %s, want the generation after its own", name, at)
-				}
+			if at := c.core.Load().log.Domain(usageName).runner.Committed(); at.Generation != 1 {
+				t.Errorf("the copy stands at %s, want the generation after its own", at)
 			}
 			d.holdsSince(t, c)
 			c.Stop(context.Background())
@@ -324,15 +273,15 @@ func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 
 			// RE-ANCHORED, by the node whose rows hold the tail.
 			a, _ := bootNode(t, &d.a, d.cfg)
-			running := a.core.Load().log.Domain(own[0])
-			waitUntil(t, 10*time.Second, "node A to find its vectors on another history", func() bool {
+			running := a.core.Load().log.Domain(usageName)
+			waitUntil(t, 10*time.Second, "node A to find its usage days on another history", func() bool {
 				a.core.Load().log.publishPositions(t.Context())
 				return running.runner.StreamIdentity() != nil
 			})
 			view, err := a.ReanchorStatus(t.Context(), running.spec.Name)
-			if err != nil || view.Case != statelog.ReanchorRestored || view.Cursor != d.since[own[0]]-1 {
+			if err != nil || view.Case != statelog.ReanchorRestored || view.Cursor != d.since-1 {
 				t.Fatalf("ReanchorStatus = %+v, %v, want the restored case at %d, below the first record since",
-					view, err, d.since[own[0]]-1)
+					view, err, d.since-1)
 			}
 			reanchorWhatItIsAheadOn(t, a)
 			d.holdsSince(t, a)
@@ -347,14 +296,11 @@ func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 // adoption, each of which publishes every usage day of the fleet once more.
 func TestACopyOfALogNobodyRestoredKeepsItsCheckpoint(t *testing.T) {
 	t.Parallel()
-	d := stageRestoredOwnLogs(t, false, false, false)
+	d := stageRestoredUsage(t, false, false, false)
 	c, _ := bootNodeWith(t, &d.c, d.cfg, d.offered)
 	d.holdsSince(t, c)
-	for _, name := range []string{search.Domain{}.Name(), usage.Domain{}.Name()} {
-		at := c.core.Load().log.Domain(name).runner.Committed()
-		if at.Generation != 0 || at.Seq < d.checkpoint[name] {
-			t.Errorf("the copy's %s stands at %s, want generation 0 from %d", name, at, d.checkpoint[name])
-		}
+	if at := c.core.Load().log.Domain(usageName).runner.Committed(); at.Generation != 0 || at.Seq < d.checkpoint {
+		t.Errorf("the copy stands at %s, want generation 0 from %d", at, d.checkpoint)
 	}
 }
 
@@ -368,35 +314,30 @@ func TestACopyOfALogNobodyRestoredKeepsItsCheckpoint(t *testing.T) {
 // generation on every restart.
 func TestANodeThatWasAwayFindsARestoredLogWithNothingAtItsCheckpoint(t *testing.T) {
 	t.Parallel()
-	own := []string{search.Domain{}.Name(), usage.Domain{}.Name()}
 	t.Run("restored", func(t *testing.T) {
 		t.Parallel()
-		d := stageRestoredOwnLogs(t, true, false, true)
+		d := stageRestoredUsage(t, true, false, true)
 		a, _ := bootNode(t, &d.a, d.cfg)
-		for _, name := range own {
-			running := a.core.Load().log.Domain(name)
-			waitUntil(t, 10*time.Second, "node A to find "+name+" on another history", func() bool {
-				a.core.Load().log.publishPositions(t.Context())
-				return running.runner.StreamIdentity() != nil
-			})
-		}
+		running := a.core.Load().log.Domain(usageName)
+		waitUntil(t, 10*time.Second, "node A to find its usage days on another history", func() bool {
+			a.core.Load().log.publishPositions(t.Context())
+			return running.runner.StreamIdentity() != nil
+		})
 		reanchorWhatItIsAheadOn(t, a)
 		d.holdsSince(t, a)
 	})
 	t.Run("never restored", func(t *testing.T) {
 		t.Parallel()
-		d := stageRestoredOwnLogs(t, false, false, true)
+		d := stageRestoredUsage(t, false, false, true)
 		a, _ := bootNode(t, &d.a, d.cfg)
 		d.holdsSince(t, a)
-		for _, name := range own {
-			running := a.core.Load().log.Domain(name)
-			if _, err := running.runner.VerifyCheckpoint(t.Context()); err != nil {
-				t.Fatalf("verify %s's checkpoint: %v", name, err)
-			}
-			if at := running.runner.Committed(); at.Generation != 0 || running.runner.StreamIdentity() != nil {
-				t.Errorf("%s stands at %s, identity %v, on a log nobody restored", name, at,
-					running.runner.StreamIdentity())
-			}
+		running := a.core.Load().log.Domain(usageName)
+		if _, err := running.runner.VerifyCheckpoint(t.Context()); err != nil {
+			t.Fatalf("verify the checkpoint: %v", err)
+		}
+		if at := running.runner.Committed(); at.Generation != 0 || running.runner.StreamIdentity() != nil {
+			t.Errorf("the rows stand at %s, identity %v, on a log nobody restored", at,
+				running.runner.StreamIdentity())
 		}
 	})
 }
@@ -459,11 +400,10 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 // is refused over records that were only replaced.
 func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	t.Parallel()
-	vectors := search.Domain{}.Name()
-	d := stageRestoredOwnLogs(t, true, true, false)
+	d := stageRestoredUsage(t, true, true, false)
 	a, back := bootNode(t, &d.a, d.cfg)
 	s := a.core.Load().log
-	running := s.Domain(vectors)
+	running := s.Domain(usageName)
 	asked := make(chan struct{}, 1)
 	s.rejoinMu.Lock()
 	s.rejoin = func(context.Context) error {
@@ -478,7 +418,7 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 		s.publishPositions(t.Context())
 		return running.lacksSince.Load()
 	}
-	waitUntil(t, 10*time.Second, "node A to find its vectors on another history", func() bool {
+	waitUntil(t, 10*time.Second, "node A to find its usage days on another history", func() bool {
 		beat()
 		return running.runner.StreamIdentity() != nil
 	})
@@ -489,7 +429,7 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	// THE TRIM, its row before its purge, past the first two records since.
 	// NOT BESIDE THE NODE'S OWN DUTY, whose tick would put back the row it had read.
 	quietRetention(t, a)
-	trimBelow(t, back, running, d.since[vectors]+2)
+	trimBelow(t, back, running, d.since+2)
 	waitUntil(t, 10*time.Second, "node A to say what its rows lack", beat)
 	select {
 	case <-asked:
@@ -497,8 +437,8 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 		t.Fatal("node A lacks records only a peer holds, and asked for no snapshot")
 	}
 	need, err := s.replayable(t.Context(), s.openLogs())
-	if err != nil || !slices.Contains(need.behind, vectors) {
-		t.Fatalf("the join it asks for finds %v behind (%v), want %s among them", need.behind, err, vectors)
+	if err != nil || !slices.Contains(need.behind, usageName) {
+		t.Fatalf("the join it asks for finds %v behind (%v), want %s among them", need.behind, err, usageName)
 	}
 	quietHeartbeat(s)
 	reanchorForced(t, a, running)
@@ -513,14 +453,13 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 // the records; the copy is not held to it, and a new node adopts the same hole.
 func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 	t.Parallel()
-	vectors := search.Domain{}.Name()
 	for name, restored := range map[string]bool{"restored": true, "never restored": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			d := stageRestoredOwnLogs(t, restored, true, false)
+			d := stageRestoredUsage(t, restored, true, false)
 			b, back := bootNode(t, &d.b, d.cfg)
 			quietRetention(t, b)
-			trimBelow(t, back, b.core.Load().log.Domain(vectors), d.checkpoint[vectors]+1)
+			trimBelow(t, back, b.core.Load().log.Domain(usageName), d.checkpoint+1)
 			b.Stop(context.Background())
 			back.Close(context.Background())
 
@@ -528,11 +467,11 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 			quietRetention(t, a)
 			s := a.core.Load().log
 			quietHeartbeat(s)
-			running := s.Domain(vectors)
+			running := s.Domain(usageName)
 			stats, err := running.log.Stats(t.Context())
-			if err != nil || stats.FirstSeq != d.checkpoint[vectors]+1 {
-				t.Fatalf("the premise: the vectors start at %d (%v), want one past node A's checkpoint at %d",
-					stats.FirstSeq, err, d.checkpoint[vectors])
+			if err != nil || stats.FirstSeq != d.checkpoint+1 {
+				t.Fatalf("the premise: the log starts at %d (%v), want one past node A's checkpoint at %d",
+					stats.FirstSeq, err, d.checkpoint)
 			}
 			copied := statelog.Manifest{Domains: map[string]statelog.DomainPosition{}}
 			for _, l := range s.running() {
@@ -547,9 +486,9 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 				if _, err := running.runner.VerifyCheckpoint(t.Context()); err != nil || running.runner.StreamIdentity() != nil {
 					t.Fatalf("on a log nobody restored its rows are %v (%v)", running.runner.StreamIdentity(), err)
 				}
-				waitUntil(t, 10*time.Second, "node A to follow the vectors to their end", func() bool {
+				waitUntil(t, 10*time.Second, "node A to follow the log to its end", func() bool {
 					at := running.runner.Committed()
-					return at.Generation == 0 && at.Seq == stats.LastSeq
+					return at.Generation == 0 && at.Seq >= stats.LastSeq
 				})
 				if _, refused, unread := s.weighCopy(t.Context(), s.openLogs(), copied); refused != nil || unread != nil {
 					t.Fatalf("a copy of its rows is refused: %v, %v", refused, unread)
@@ -560,12 +499,12 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 				s.publishPositions(t.Context())
 				return running.runner.StreamIdentity() != nil && running.lacksSince.Load()
 			})
-			if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || !slices.Contains(need.behind, vectors) {
-				t.Fatalf("a join finds %v behind (%v), want %s among them", need.behind, err, vectors)
+			if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || !slices.Contains(need.behind, usageName) {
+				t.Fatalf("a join finds %v behind (%v), want %s among them", need.behind, err, usageName)
 			}
 			if _, refused, unread := s.weighCopy(t.Context(), s.openLogs(), copied); unread != nil ||
-				!errors.Is(refused, statelog.ErrCopyUnusable) || !strings.HasPrefix(refused.Error(), vectors) {
-				t.Fatalf("a copy of its rows is weighed as %v (%v), want it refused by its vectors", refused, unread)
+				!errors.Is(refused, statelog.ErrCopyUnusable) || !strings.HasPrefix(refused.Error(), usageName) {
+				t.Fatalf("a copy of its rows is weighed as %v (%v), want it refused by its usage days", refused, unread)
 			}
 
 			// THE OPERATOR'S WORD HOLDS: what it went on without is not found missing again.
@@ -578,9 +517,9 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 			if err != nil || cp.At.Generation != 1 || gone.Newer(cp.NewestAt) {
 				t.Fatalf("re-anchored, the rows stand at %+v (%v), want them past a record of %s", cp, err, gone.NewestAt)
 			}
-			waitUntil(t, 10*time.Second, "node A to follow the vectors to their end", func() bool {
+			waitUntil(t, 10*time.Second, "node A to follow the log to its end", func() bool {
 				at := running.runner.Committed()
-				return running.runner.StreamIdentity() == nil && at.Generation == 1 && at.Seq == stats.LastSeq
+				return running.runner.StreamIdentity() == nil && at.Generation == 1 && at.Seq >= stats.LastSeq
 			})
 		})
 	}

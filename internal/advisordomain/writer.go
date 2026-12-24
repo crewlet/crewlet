@@ -407,6 +407,19 @@ func (w *Writer) Look(ctx context.Context, c Call, key string, l Look) (statelog
 	})
 }
 
+// Act writes one request the Advisor sends by itself for an episode of key, before it is sent
+// or once it was answered. One closed since takes it too: what was done is told whatever
+// became of what it was for.
+func (w *Writer) Act(ctx context.Context, c Call, key string, a Act) (statelog.Result, error) {
+	if err := a.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	return w.finding(ctx, c, key, OpAct, a, NoIfMatch, func(tx *sql.Tx, k keyState) error {
+		_, err := keptEpisode(ctx, tx, key, k, a.Episode)
+		return err
+	})
+}
+
 // Release lifts the key's hold: a person's reopen. A key with no hold answers
 // [ErrIllegalMove].
 func (w *Writer) Release(ctx context.Context, c Call, key string, ifMatch uint64) (statelog.Result, error) {
@@ -948,6 +961,11 @@ func (l Look) validate() error {
 		return invalid("a look names at most %d reads (read)", MaxLookReads)
 	case l.For < 0:
 		return invalid("a look stands for %s, and a span is never negative (for)", l.For)
+	case l.Outcome == LookFixed && (!isDigest(l.FixDigest) || l.EffectDueAt.IsZero() || l.Fixes < 1):
+		return invalid("a look that ended the finding names the fix it applied by its digest (fix_digest), " +
+			"when its effect is checked (effect_due_at) and how many in a row said so (fixes)")
+	case l.Outcome != LookFixed && (l.FixDigest != "" || !l.EffectDueAt.IsZero() || l.Fixes != 0):
+		return invalid("only a look that ended the finding applies a fix, and this one is %s", l.Outcome)
 	}
 	for _, f := range []struct{ name, value string }{{"cause", l.Cause}, {"advice", l.Advice}} {
 		if f.value == "" {
@@ -963,6 +981,31 @@ func (l Look) validate() error {
 		}
 	}
 	return episode(l.Episode)
+}
+
+// validate refuses an act the log cannot keep.
+func (a Act) validate() error {
+	switch {
+	case !IsUUID(a.Run):
+		return invalid("run is a uuid in its canonical lowercase form, and %q is not", a.Run)
+	case a.N < 1 || a.N > MaxActs:
+		return invalid("n is which of its look's requests this is, from 1 to %d, and %d is not", MaxActs, a.N)
+	case a.Status != 0 && (a.Status < 100 || a.Status > 599):
+		return invalid("status %d is no answer's", a.Status)
+	}
+	for _, f := range []struct {
+		name, value string
+		max         int
+	}{{"did", a.Did, MaxActBytes}, {"method", a.Method, MaxWordBytes}, {"path", a.Path, MaxActBytes},
+		{"code", a.Code, MaxWordBytes}} {
+		if f.name == "code" && f.value == "" {
+			continue
+		}
+		if err := printable(f.name, f.value, f.max); err != nil {
+			return err
+		}
+	}
+	return episode(a.Episode)
 }
 
 // validate refuses a run request the log cannot keep.

@@ -26,11 +26,10 @@ import (
 // are, which dispatch reads before them ([Dispatcher.dropWorked]); the
 // message's receipt says it waits for its own turn; agent_turn_joined records
 // it handed_back. Only a wake of the job now running: a park lets the seat's
-// inbox go, and dispatch drops the delivery a read claimed. Never one whose
-// delivery is gone already ([runSteers.deliveryGone]), nor a meet's
-// message, whose delivery its meet settled as the run took it, so no turn of
-// its own would run it ([sandbox.HandBackInAMeet]). The ledger is written
-// before the record ([runSteers.handBack]).
+// inbox go, and dispatch drops the delivery a read claimed. Never a meet's
+// message ([sandbox.HandBackInAMeet]), nor one whose delivery is gone already
+// ([runSteers.deliveryGone]). The ledger is written before the record
+// ([runSteers.handBack]).
 
 // runHandBacks is where `hand_back_message` records a run's hand-back: the engine's
 // run steers, read per call as [runAsks] reads its store.
@@ -53,9 +52,9 @@ func (d runHandBacks) HandBack(ctx context.Context, turnID, launch string, ids [
 
 // handBack hands back the wakes ids of turnID's job launch: THE LEDGER FIRST,
 // then the record. It refuses as the record's write would
-// ([sandbox.PendingRun.HandBackRefused]), refuses a meet's message and one
-// whose delivery is gone ([runSteers.deliveryGone]), and fails on a wake this
-// node cannot open. Then it records [handedBackKey] by each delivery, marks the
+// ([sandbox.PendingRun.HandBackRefused]), refuses one whose delivery is gone
+// ([runSteers.deliveryGone]), and fails on a wake this node cannot open. Then
+// it records [handedBackKey] by each delivery, marks the
 // wakes on the record ([sandbox.PendingStore.HandBackWakes]) and receipts, and
 // publishes them handed_back. In that order a write lost between the two runs a
 // message twice at worst, never drops it: dispatch keeps a delivery the ledger
@@ -74,23 +73,13 @@ func (s *runSteers) handBack(ctx context.Context, turnID, launch string, ids []s
 		return err
 	}
 	ident := identityOfRun(run)
-	var (
-		handed []steer.Wake
-		inMeet = map[string]sandbox.HandBackWhy{}
-	)
+	var handed []steer.Wake
 	for _, n := range run.Steer.Notes {
 		for _, w := range s.openWakes(turnID, n) {
-			switch {
-			case !slices.Contains(ids, w.ID):
-			case w.InAMeet():
-				inMeet[w.ID] = sandbox.HandBackInAMeet
-			default:
+			if slices.Contains(ids, w.ID) {
 				handed = append(handed, w)
 			}
 		}
-	}
-	if len(inMeet) > 0 {
-		return &sandbox.WakeRefused{Wakes: inMeet}
 	}
 	if len(handed) < len(ids) {
 		return fmt.Errorf("engine: a hand-back on run %s names %d wakes and this node opens %d of them, so "+

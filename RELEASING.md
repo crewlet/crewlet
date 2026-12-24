@@ -681,8 +681,8 @@ the one after it:
 
 - **N runs beside N-1** in one fleet: the forward mechanisms in
   [CONTRIBUTING.md](CONTRIBUTING.md#nothing-is-released-until-a-tag-ships-it)
-  (additive events, state-log records stamped with the lowest version that reads
-  them, the coordination protocol version) are what make N-1 a good older peer,
+  (additive events, state-log records that name the versioned fields they carry,
+  the coordination protocol version) are what make N-1 a good older peer,
   and a release that adds a field to a routed request goes to the data nodes
   first.
 - **N reads everything N-1 wrote**: its store, logs and objects, and the

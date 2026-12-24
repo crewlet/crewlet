@@ -191,12 +191,6 @@ type NodePosition struct {
 	SnapshotSeq uint64
 	HasSnapshot bool
 
-	// RecordVersion is the highest record version the node's build reads on
-	// this log, zero for a node counted from its presence before its first
-	// report. The trim ignores it; a writer publishing a kind older builds
-	// cannot defer reads it across the same counted set ([Readers]).
-	RecordVersion int
-
 	// SnapshotGeneration is the generation the snapshot's sequences belong
 	// to, SEPARATE from Generation: a node reports its position every
 	// [PositionHeartbeat] but snapshots daily, so an artefact from before a

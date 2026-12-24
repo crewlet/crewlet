@@ -470,7 +470,7 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 			// Same posture: the company runs without its knowledge base.
 			log.ErrorContext(ctx, "confluence_unavailable", "error", err.Error(),
 				"detail", "the company is running without its knowledge base, "+
-					"so every turn gets an empty knowledge block")
+					"so no seat can search it")
 		}
 		if parts.parser != nil {
 			e.notify.mu.Lock()

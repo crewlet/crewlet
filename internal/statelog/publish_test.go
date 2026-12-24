@@ -545,7 +545,7 @@ func TestADeferredScopeRefusesBeforeAnyExpectation(t *testing.T) {
 		s.Deferred = true
 		s.Deferral = statelog.Deferral{
 			Position: statelog.Position{Stream: probeStream, Generation: 1, Seq: 42},
-			Version:  9,
+			Unread:   needsLater,
 			// The deferred record's SUBJECT is b and the write is to a, so a's own
 			// subject has nothing to probe: hence the probe over the scope.
 			Scope: statelog.ScopeSet{Paths: []string{"object.b", "object.a"}},
@@ -560,9 +560,9 @@ func TestADeferredScopeRefusesBeforeAnyExpectation(t *testing.T) {
 	if refusal.Reason != statelog.ReasonDeferred {
 		t.Fatalf("reason = %q, want %q", refusal.Reason, statelog.ReasonDeferred)
 	}
-	if !strings.Contains(refusal.Detail, "9") {
-		t.Errorf("the refusal does not name the record version an operator has "+
-			"to run a build for: %q", refusal.Detail)
+	if !strings.Contains(refusal.Detail, needsLater[0]) {
+		t.Errorf("the refusal does not name the field an operator has to run a "+
+			"build that reads: %q", refusal.Detail)
 	}
 	if got := h.appends.appends.Load(); got != 0 {
 		t.Fatalf("appended %d time(s) with a deferred scope covering the object", got)
@@ -921,6 +921,40 @@ func TestADecisionWithNothingToSayPublishesNothing(t *testing.T) {
 	}
 	if got := h.appends.appends.Load(); got != 0 {
 		t.Fatalf("a no-op appended %d record(s)", got)
+	}
+}
+
+// ROWS READ BEFORE A PEER'S RECORD ON THE SUBJECT DO NOT COVER IT, and the answer that they
+// do not comes once this node has applied it, so a write that would publish nothing plans
+// again over it. A subject nothing was written to, and one the rows hold, are covered; a
+// log that does not answer says neither.
+//
+// Mutations, each red: call every read covering; answer before this node is there; take a
+// log that does not answer for an empty subject.
+func TestRowsCoverASubjectOnceThisNodeHoldsItsNewestRecord(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	covers := func(want bool, when string) {
+		t.Helper()
+		at := h.pub.Reached()
+		if got, err := h.pub.Covers(t.Context(), probeSubject("a"), "op-1", at); err != nil || got != want {
+			t.Fatalf("%s, the rows at %s cover the subject: %t, %v; want %t", when, at, got, err, want)
+		}
+	}
+	covers(true, "with nothing written")
+	peer, _, err := h.log.Append(t.Context(), probePrefix+".object.a", "peer-op", nil,
+		signedByPeer(t, h, probeRecord(statelog.Stamp{Gen: h.gen.Load(), Writer: "node-b"}, probeSubject("a"), statelog.ScopeSet{Paths: []string{"object.a"}}, "peer-op", "peer")))
+	if err != nil {
+		t.Fatalf("the peer's write: %v", err)
+	}
+	covers(false, "behind a peer's record")
+	if at := h.pub.Reached(); at.Seq < peer {
+		t.Fatalf("answered at %s, before this node held the peer's record %d", at, peer)
+	}
+	covers(true, "with the peer's record applied")
+	h.pubUnreachable()
+	if got, err := h.pub.Covers(t.Context(), probeSubject("a"), "op-1", h.pub.Reached()); err == nil || got {
+		t.Errorf("with no log to ask it answered %t, %v; want an error", got, err)
 	}
 }
 

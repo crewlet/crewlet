@@ -82,8 +82,8 @@ func TestAHarnessCredentialWithNowhereToGoIsRefused(t *testing.T) {
 		},
 		{
 			// inherit-env would forward whatever the engine's process
-			// holds under OPENAI_API_KEY — the embeddings key, on most
-			// hosts — to Qwen Code's endpoint.
+			// holds under OPENAI_API_KEY, another vendor's key as likely
+			// as not, to Qwen Code's endpoint.
 			name:  "inherit-env on a harness whose key variable is shared",
 			lines: []string{"harness: qwen-code", "auth: {mode: inherit-env}"},
 			path:  "providers.llm.sub.auth.mode", kind: ErrConflict,

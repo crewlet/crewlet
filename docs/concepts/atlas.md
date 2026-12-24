@@ -74,7 +74,7 @@ The settings are read only through the same redacting copy the configuration sur
 | GitHub and GitLab | each repository the settings name, belonging to the account |
 | SSH | each declared server, with its address (marked internal where no public network routes to it), port and whether it runs containers |
 | `api.external_url` and `api.public.external_url` | the host name the deployment answers at, in its zone where the settings declare it |
-| `providers.llm` and `providers.embeddings` | each model entry, its vendor, harness, model, sign-in mode and place in the fallback chain |
+| `providers.llm` | each model entry, its vendor, harness, model, sign-in mode and place in the fallback chain |
 | `mcp_servers` | each enabled tool server, its transport, its address or the base name of its command (never its arguments) |
 | Gitlet | each repository the reader may read, with default branch, visibility, status and owner, the hosts it mirrors from and to, and each check its default branch runs with its latest result |
 

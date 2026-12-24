@@ -241,6 +241,9 @@ type SoloOptions struct {
 	// CacheMaxBytes is every Gitlet node's cache budget; 0 is the Gitlet node's
 	// default.
 	CacheMaxBytes int64
+	// Memory is the memory every Gitlet node declares (GitOptions.Memory); 0 is
+	// the Gitlet node's default.
+	Memory int64
 	// Logger is every host's; nil is the package's own.
 	Logger *slog.Logger
 	// SyncAlways has the broker fsync every write before acknowledging it,
@@ -371,7 +374,7 @@ func SoloNode(t testing.TB, o SoloOptions) *SoloFleet {
 			Compactions: compactions, Expunges: f.expunge, Maintainers: soloMaintainers{f: f, i: i},
 			Objects: func() objstore.Backend { return objects }, Limits: o.Limits, Timing: o.Timing,
 			Faults: o.Faults, Credentials: f.creds, Runs: f.runs, Audit: f.record, Fetched: f.recordFetched,
-			MaxTransfers: o.MaxTransfers, MaxProcesses: o.MaxProcesses, CacheMaxBytes: o.CacheMaxBytes,
+			MaxTransfers: o.MaxTransfers, MaxProcesses: o.MaxProcesses, CacheMaxBytes: o.CacheMaxBytes, Memory: o.Memory,
 			GitPath: o.GitPath, Logger: o.Logger, Roster: o.Roster, Current: o.Current, QueryPool: o.QueryPool,
 			ResyncClock: o.ResyncClock,
 		}))

@@ -1,6 +1,6 @@
 // Package gitlet is THE CODE DOMAIN of Gitlet, the engine's own git host: the
-// company's git repositories as records on one ordered log, CREWLET_CODE_LOG —
-// the state log's eleventh domain, strict and identity-claiming.
+// company's git repositories as records on one ordered log, CREWLET_CODE_LOG, a
+// state-log domain, strict and identity-claiming.
 //
 // # A repository is rows
 //
@@ -149,13 +149,13 @@
 // THE PUSH'S ROWS (BenchmarkPushHistoryBytes): code_pushes gets no index
 // beyond code_pushes_repo_idx: each other would cost every push 40–100 bytes
 // on every data node for 181 days. THE PUSH ON THE LOG (BenchmarkPushLogBytes):
-// a seat's coding box's push is the widest, so 1 667 bytes alone in its record
+// a seat's coding box's push is the widest, so 1 694 bytes alone in its record
 // (its signed frame, ADR-0031), at which internal/worklet's codeLogDay prices
 // the log. Compactions add 108 bytes where a merge takes the floor's sixteen,
 // and their sweeps 44 bytes a push where every merge's rows are swept apart.
-// The reference company's 3 000 pushes a day hold about 35 MB of it over the
+// The reference company's 3 000 pushes a day hold about 36 MB of it over the
 // default seven-day min_age, and the records that merge their packs and sweep
-// what those merges retired at most about 3.2 MB beside them — about 38 MB. A
+// what those merges retired at most about 3.2 MB beside them — about 39 MB. A
 // pack's bytes are never on the log: a record names its bundle.
 //
 // # The activation fence

@@ -768,7 +768,8 @@ def get_default_hermes_root(*, home=None):
 def get_hermes_home():
     return Path(os.environ["HERMES_HOME"])
 `,
-	"agent/stream_diag.py":       "",
+	"agent/stream_diag.py":       "def log_stream_retry():\n    pass\n",
+	"agent/turn_recovery.py":     "raise RuntimeError('read, never run')\ndef log_api_error_attempt():\n    pass\n",
 	"agent/conversation_loop.py": "raise RuntimeError('the agent loop is read, never run')\n",
 	"hermes_cli/gateway_client.py": `async def connect_gateway(endpoint=None, subject=None):
     raise OSError("no gateway")

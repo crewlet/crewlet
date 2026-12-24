@@ -156,11 +156,11 @@ type RunNote struct {
 	// alone. Filed by the store alone, never by a filer
 	// ([PendingStore.FileNote] refuses one with [ErrNoteKind]): a late-call
 	// item ([RunNote.LateCall]) or a wake item ([RunNote.Wake]). Wherever one
-	// is, it is counted apart ([MaxJobItems], [MaxJobWakes]), handed over only
-	// inside that job ([RunNote.IsFor]), passed over by every reader of a
-	// person's notes (the ending, the carry, the review, a launch's brief), and
-	// removed by the launch that opens the next job, but for a wake item read,
-	// which is the turn's ([openNotes]). Empty for a person's note.
+	// is, it is counted apart ([MaxJobItems], [MaxJobWakes], [MaxMeetWakes]),
+	// handed over only inside that job ([RunNote.IsFor]), passed over by every
+	// reader of a person's notes (the ending, the carry, the review, a launch's
+	// brief), and removed by the launch that opens the next job, but for a wake
+	// item read, which is the turn's ([openNotes]). Empty for a person's note.
 	For string `json:"for,omitempty"`
 
 	// LateCall is the call a LATE-CALL ITEM hands its job, always beside For:

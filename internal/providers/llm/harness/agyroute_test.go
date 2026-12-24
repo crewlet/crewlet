@@ -133,7 +133,13 @@ func (a *agyRecorder) asked(_ int, r fakeResponse, _ []string) {
 	response := map[string]any{"state": "DONE", "step_type": "agent_response", "usage": map[string]any{
 		"input_tokens": r.Usage.Input, "output_tokens": r.Usage.Output, "cache_read_tokens": r.Usage.CacheRead,
 		"thinking_tokens": 0, "total_tokens": r.Usage.Input + r.Usage.Output}}
-	if r.Text != "" {
+	// In pieces under the step's one index, broken inside a word (measured).
+	if n := len(r.Text) / 3; n > 0 {
+		for _, piece := range []string{r.Text[:n], r.Text[n : 2*n]} {
+			a.stepLine(a.step, map[string]any{"state": "ACTIVE", "step_type": "agent_response", "text_delta": piece})
+		}
+		response["text_delta"] = r.Text[2*n:]
+	} else if r.Text != "" {
 		response["text_delta"] = r.Text
 	}
 	a.stepLine(a.step, response)
@@ -174,9 +180,10 @@ func (a *agyRecorder) end(script fakeScript, total fakeUsage, last string) int {
 // fake reads it, and one it cannot read ends the run) and calls the tool
 // through call_mcp_tool, whose step names the server and the tool apart; each
 // request is charged its own step's counts as it is read, the calls of a
-// response made in turn (measured on 1.5.30).
+// response made in turn (measured on 1.5.30); and its text is every piece of
+// its step, joined as written.
 //
-// Mutation: drop the profile's call_mcp_tool rule, or its host_namespace, and
+// Mutation: read the step's last piece alone, or open a request a piece; drop the profile's call_mcp_tool rule, or its host_namespace, and
 // the search is not the host's call; serve no tool's schema, and the run fails.
 func TestAnAntigravityRunIsReadFromItsStream(t *testing.T) {
 	t.Parallel()
@@ -603,6 +610,23 @@ func TestAnAntigravityCallNamesTheAgentItSeeds(t *testing.T) {
 	_, def := agyAgent(t, profile)
 	if def.Tools == nil || def.Subagent == nil || *def.Subagent {
 		t.Errorf("the agent declares tools %v, subagent %v; want an empty list set and no subagent", def.Tools, def.Subagent)
+	}
+}
+
+// EVERY ANTIGRAVITY CALL HAS A PROCESS OF ITS OWN, never agy's shared server,
+// which a home's settings may turn on: its key, environment, directory and
+// tools are that call's. A text call and a phase with tools pass complete_args
+// alike.
+//
+// Mutation: drop --no-server from the args.
+func TestAnAntigravityCallHasAProcessOfItsOwn(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("antigravity-cli")
+	if !ok {
+		t.Fatal("no antigravity-cli profile")
+	}
+	if !slices.Contains(profile.CompleteArgs, "--no-server") {
+		t.Errorf("complete_args %q leave a call to agy's shared server where its home turned that on", profile.CompleteArgs)
 	}
 }
 

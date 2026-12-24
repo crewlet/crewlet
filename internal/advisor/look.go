@@ -4,10 +4,13 @@ import (
 	"cmp"
 	"slices"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // THE ADVISOR'S MODEL LOOKS INTO A FINDING THAT OFFERS NO CHANGE OF ITS OWN, by itself and
-// soon after it opened, so whoever opens it finds the cause there. A fault says itself in
+// soon after it opened, so whoever opens it finds the cause there, or finds that it ended it:
+// a few requests that stop nothing are its to send ([Act], ADR-3361). A fault says itself in
 // many findings over many hours, so what is looked into, and how often, is decided here off
 // the findings and the looks the log keeps, and never by how loud the fault is.
 
@@ -34,6 +37,10 @@ const (
 	// LookTries is how many such looks may have been paid for before their finding is said
 	// to be unclear instead.
 	LookTries = 3
+	// MaxFixes is how many looks in a row may say they ended one finding by themselves: a
+	// second may have found what the first missed, and one that came back twice is not ended
+	// by trying again, so a person is told what causes it instead.
+	MaxFixes = 2
 )
 
 // LookOutcome is what a look into a finding came to.
@@ -41,6 +48,10 @@ type LookOutcome string
 
 // The outcomes.
 const (
+	// LookFixed is something the Advisor did by itself during the look, which it says ended
+	// it (ADR-3361). THE ENGINE CHECKS THAT, as it checks what a person applied: the finding
+	// is applied until the check, and open again where it still stands.
+	LookFixed LookOutcome = "fixed"
 	// LookSetting is a setting that clears it, of the company's or of a node's own file.
 	LookSetting LookOutcome = "setting"
 	// LookByHand is something a person does that no setting does: a login, a disk,
@@ -56,7 +67,7 @@ const (
 
 // LookOutcomes is every outcome.
 func LookOutcomes() []LookOutcome {
-	return []LookOutcome{LookSetting, LookByHand, LookPassed, LookBug, LookUnclear}
+	return []LookOutcome{LookFixed, LookSetting, LookByHand, LookPassed, LookBug, LookUnclear}
 }
 
 // Valid reports whether o is one of the outcomes.
@@ -64,14 +75,20 @@ func (o LookOutcome) Valid() bool { return slices.Contains(LookOutcomes(), o) }
 
 // Lookable is a finding as the model that looks into it is handed it: what an explanation
 // may cite, what it is about, what the Advisor offers for it, and since when it stands.
-// Source is whose words it holds, for the engine alone.
+// Source is whose words it holds, and Before the last look into it, nil where there was none:
+// for the engine alone, since a look's words are a model's.
 type Lookable struct {
 	Explainable
 	Source  Source    `json:"-"`
+	Before  *PastLook `json:"-"`
 	Subject Subject   `json:"subject"`
 	Offered string    `json:"offered"`
 	Since   time.Time `json:"open_since"`
 }
+
+// MayBeFixed reports whether a look into f may say that it ended it: not once [MaxFixes] in a
+// row have, and it came back after each.
+func (f Lookable) MayBeFixed() bool { return f.Before == nil || f.Before.Fixes < MaxFixes }
 
 // Looked is what a look into one finding came to, as its record keeps it.
 type Looked struct {
@@ -85,7 +102,41 @@ type Looked struct {
 	Cause, Advice string
 	// Read is what the look read, in the engine's words.
 	Read []string
+	// Fixes is how many looks in a row said they ended it, this one the last: 0 for any
+	// outcome but [LookFixed], and EffectDueAt when the engine checks that it did, set where
+	// the look is kept.
+	Fixes       int
+	EffectDueAt fleettime.Deadline
 }
+
+// Act is one request the Advisor sends by itself for a finding, as the finding keeps it: written
+// before it is sent, so that nothing it did goes untold, and again once it was answered.
+type Act struct {
+	// Run is the look that sends it, and N which of that look's requests it is, from 1.
+	Run string
+	N   int
+	// Did is what it does, in the engine's words ("Tried again what is down of tool server
+	// linear"), and Method and Path the request.
+	Did, Method, Path string
+	// Status is what it was answered, 0 until then, and Code the error's own name where it was
+	// refused, or [ActUnanswered] or [ActNotSent] where nothing answered it.
+	Status int
+	Code   string
+}
+
+// The codes of an act nothing answered.
+const (
+	// ActUnanswered is one that was sent: whether it was done is not known.
+	ActUnanswered = "unanswered"
+	// ActNotSent is one that never was, since another finding it was for could not be told.
+	ActNotSent = "not_sent"
+)
+
+// Answered reports whether a says how it ended.
+func (a Act) Answered() bool { return a.Status != 0 || a.Code != "" }
+
+// Taken reports whether the route said yes to it.
+func (a Act) Taken() bool { return a.Status/100 == 2 }
 
 // Unclear is f looked into with no cause to give, by its own reading of read.
 func (f Lookable) Unclear(read []string) Looked {
@@ -98,6 +149,9 @@ type PastLook struct {
 	Severity Severity
 	Outcome  LookOutcome
 	Cause    string
+	Advice   string
+	// Fixes is how many in a row, this one the last, said they ended it.
+	Fixes int
 	// At is when the log took it.
 	At time.Time
 }
@@ -163,14 +217,16 @@ func PlanLooks(stored []Stored, looks []LookRun, at time.Time) LookPlan {
 }
 
 // lookDue reports whether s is to be looked into: open and left alone by nobody, the
-// owner's, offering no change, standing long enough, and not looked into yet or graver than
-// it was then.
+// owner's, offering no change, standing long enough, and not looked into yet, graver than
+// it was then, or back after a look said it had ended it. ONE A LOOK ENDED IS OPEN ONLY WHERE
+// IT CAME BACK: it was applied from that look on, and is open since the engine's own check
+// found it still standing, or as a new episode.
 func lookDue(s Stored, at time.Time) bool {
 	f := s.Observation.Finding
 	switch {
 	case s.State != StateOpen || s.SnoozedUntil.After(at) || f.Actor != ActorOwner || f.Fix.Kind != FixAskCrewlet:
 		return false
-	case s.Look != nil && f.Severity.rank() >= s.Look.Severity.rank():
+	case s.Look != nil && s.Look.Outcome != LookFixed && f.Severity.rank() >= s.Look.Severity.rank():
 		return false
 	}
 	return f.Severity == SeverityBlocks || at.Sub(s.OpenedAt) >= LookAfter
@@ -201,6 +257,12 @@ func gravest(a, b Stored) int {
 // lookable is s as the model is handed it.
 func lookable(s Stored) Lookable {
 	f := s.Observation.Finding
-	return Lookable{Explainable: explainable(s), Source: f.Source, Subject: f.Subject, Offered: f.Fix.Sentence,
-		Since: s.OpenedAt.UTC()}
+	return Lookable{Explainable: explainable(s), Source: f.Source, Before: s.Look, Subject: f.Subject,
+		Offered: f.Fix.Sentence, Since: s.OpenedAt.UTC()}
+}
+
+// EffectDueOn is when a look that says it ended f is checked, on fleet: as long after as any
+// other change to a finding of its class is.
+func (f Lookable) EffectDueOn(fleet fleettime.Clock) fleettime.Deadline {
+	return EffectDueOn(fleet, Finding{Class: f.Class, Source: f.Source})
 }

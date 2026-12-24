@@ -162,6 +162,9 @@ type Config struct {
 	// at all; see [seat.Config.Serviceable].
 	SeatsServiceable func(ctx context.Context) (bool, string)
 
+	// BrokerLink reports whether the broker answers this node: [seat.Config.BrokerLink].
+	BrokerLink func() error
+
 	// SeatAdmitted runs when a seat this node holds STARTS ADMITTING TURNS:
 	// once its acquisition is established (mailbox attached, [seat.Host.MayStart]
 	// yes), and again whenever a renew re-proves ownership after a stretch in
@@ -344,6 +347,7 @@ func New(cfg Config) (*Node, error) {
 		Ready:             cfg.SeatsAdmitted,
 		Serviceable:       cfg.SeatsServiceable,
 		AtWork:            n.atWork,
+		BrokerLink:        cfg.BrokerLink,
 		Profile:           cfg.Profile,
 		Loads:             cfg.Loads,
 		Room:              cfg.Room,

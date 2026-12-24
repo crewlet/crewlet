@@ -21,7 +21,7 @@ import (
 func TestTheApplierIsHandedTheBodyAndTheTableTheFrame(t *testing.T) {
 	t.Parallel()
 	body, err := json.Marshal(Envelope{
-		V: 1, Kind: "widget", Subject: Subject{Kind: "widget", ID: "w1"},
+		Kind: "widget", Subject: Subject{Kind: "widget", ID: "w1"},
 		OpID: "op-1", Gen: 1, Scope: ScopeSet{Paths: []string{"widget/w1"}},
 	})
 	if err != nil {
@@ -88,7 +88,6 @@ func (frameProbeDomain) Name() string { return "probe" }
 func (frameProbeDomain) Stream() StreamSpec {
 	return StreamSpec{Name: "CREWLET_PROBE_LOG", Replay: ReplayStrict}
 }
-func (frameProbeDomain) RecordVersion() int         { return 1 }
 func (frameProbeDomain) RecordFields() RecordFields { return nil }
 func (frameProbeDomain) Envelope(payload []byte) (Envelope, error) {
 	var env Envelope

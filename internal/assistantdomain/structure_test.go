@@ -56,7 +56,7 @@ func TestTheLargestRecordFitsItsDeclaration(t *testing.T) {
 	}{
 		"a proposal": {assistantdomain.ProposalSubject(conversation, record),
 			assistantdomain.OpProposalCreated, assistantdomain.ProposalCreated{
-				V: 1, Turn: uuid.NewString(), Owner: uuid.NewString(), Tool: long, Act: long,
+				Turn: uuid.NewString(), Owner: uuid.NewString(), Tool: long, Act: long,
 				Scope: wire.ScopeServer, Method: "PATCH",
 				Path:          "/" + strings.Repeat("p", assistantdomain.QueryMaxBytes-1),
 				QuerySealed:   seal(assistantdomain.QueryMaxBytes, assistantdomain.ColumnQuery),
@@ -68,11 +68,11 @@ func TestTheLargestRecordFitsItsDeclaration(t *testing.T) {
 			}},
 		"a parked turn": {assistantdomain.TurnSubject(conversation, record),
 			assistantdomain.OpTurnParked, assistantdomain.TurnParked{
-				V: 1, MessagesSealed: seal(assistantdomain.ParkedMaxBytes, assistantdomain.ColumnMessages),
+				MessagesSealed: seal(assistantdomain.ParkedMaxBytes, assistantdomain.ColumnMessages),
 			}},
 		"a card": {assistantdomain.TurnSubject(conversation, record),
 			assistantdomain.OpCardRecorded, assistantdomain.CardRecorded{
-				V: 1, Card: uuid.NewString(), Message: uuid.NewString(), Type: wire.CardTable,
+				Card: uuid.NewString(), Message: uuid.NewString(), Type: wire.CardTable,
 				Apps:       slices.Repeat([]string{long}, assistantdomain.MaxApps),
 				BodySealed: seal(assistantdomain.CardMaxBytes, assistantdomain.ColumnBody),
 			}},
@@ -155,7 +155,7 @@ func TestTheApplierNeverOpensASealedValue(t *testing.T) {
 	// AND IN BEHAVIOUR: values that are not envelopes at all, written through.
 	n := newHarness(t)
 	conversation := uuid.New()
-	body, err := json.Marshal(assistantdomain.ConversationCreated{V: 1, Owner: uuid.NewString(),
+	body, err := json.Marshal(assistantdomain.ConversationCreated{Owner: uuid.NewString(),
 		TitleSealed: "not an envelope, and nobody looks"})
 	if err != nil {
 		t.Fatal(err)

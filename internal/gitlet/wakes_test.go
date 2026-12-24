@@ -146,10 +146,10 @@ func TestAFailedCheckWakesItsAuthorsAndItsActor(t *testing.T) {
 // news about the push that made the head, so where a seat pushed it in a turn
 // worked for somebody, it is that somebody's errand. cto moves dev's change's
 // head to B2 in a turn founder woke: a failed check of B2 tells dev and cto
-// (its actor) through a routing carrying founder, at version 2, and both wakes,
-// cto's own included, are written by cto for founder. The same failure
-// reported by founder's CI is the person's own act: its routing carries
-// nobody, at version 1, whatever the head was pushed for.
+// (its actor) through a routing carrying founder, which its record names, and
+// both wakes, cto's own included, are written by cto for founder. The same
+// failure reported by founder's CI is the person's own act: its routing carries
+// nobody, its record needing nothing, whatever the head was pushed for.
 //
 // Mutation: revisionPusher reading no carrier — the routing carries nobody and
 // its wakes are written for nobody, red.
@@ -174,10 +174,10 @@ func TestAFailedCheckWakesForWhomItsHeadWasPushed(t *testing.T) {
 	if len(routings) != 1 || routings[0].Actor != "cto" || !routings[0].ChecksFailed {
 		t.Fatalf("the failed check's record carries %+v, want web!1's checks failed, its actor cto", routings)
 	}
-	if f, v := routings[0].WorkingFor, n.recordAt(failed).V; !reflect.DeepEqual(f, founder) ||
-		v != gitlet.WorkingForVersion {
-		t.Errorf("the failed check's routing carries %+v at version %d, want founder, for whom cto pushed the "+
-			"head, at %d", f, v, gitlet.WorkingForVersion)
+	if f, needs := routings[0].WorkingFor, n.recordAt(failed).Needs; !reflect.DeepEqual(f, founder) ||
+		!slices.Equal(needs, routingNeeds(founder)) {
+		t.Errorf("the failed check's routing carries %+v and its record needs %v, want founder, for whom cto "+
+			"pushed the head, and %v", f, needs, routingNeeds(founder))
 	}
 	_, relayed, routed := wakesOf(t, feedRecord(t, n, failed))
 	if got := woken(routed); !relayed || !slices.Equal(slices.Sorted(slices.Values(got)),
@@ -203,9 +203,10 @@ func TestAFailedCheckWakesForWhomItsHeadWasPushed(t *testing.T) {
 	case len(routings) != 1 || routings[0].Actor != "founder" || !routings[0].ChecksFailed:
 		t.Fatalf("the failure founder's CI reported carries %+v, want web!1's checks failed, its actor founder",
 			routings)
-	case routings[0].WorkingFor != nil || n.recordAt(reported.Position).V != 1:
-		t.Errorf("the failure founder's CI reported carries %+v at version %d, want nobody at 1: a person "+
-			"reports for nobody but themselves", routings[0].WorkingFor, n.recordAt(reported.Position).V)
+	case routings[0].WorkingFor != nil || len(n.recordAt(reported.Position).Needs) != 0:
+		t.Errorf("the failure founder's CI reported carries %+v and its record needs %v, want nobody and "+
+			"nothing: a person reports for nobody but themselves", routings[0].WorkingFor,
+			n.recordAt(reported.Position).Needs)
 	}
 }
 

@@ -92,7 +92,7 @@ func (w *Writer) OpenThread(ctx context.Context, c Call, in ThreadInput) (Commen
 					"threads, the most it may", ErrCommentLimit, threads)
 			}
 			return w.decision(stamp, c, subject, OpCommentOpen, scope, opID, CommentOpenPayload{
-				V: baseRecordVersion, Remark: remark.String(), Body: in.Body, Version: version,
+				Remark: remark.String(), Body: in.Body, Version: version,
 				Anchor: anchor, Quote: in.Quote, Crop: crop, CropType: cropType,
 				Mentions: mentions, MaxThreads: artifacts.MaxThreadsPerArtifact,
 				Notify: notifyOf(in.Notify),
@@ -161,7 +161,7 @@ func (w *Writer) Reply(ctx context.Context, c Call, in ReplyInput) (Commented, e
 				}
 			}
 			return w.decision(stamp, c, subject, OpCommentReply, scope, opID, CommentReplyPayload{
-				V: baseRecordVersion, Remark: remark.String(), Body: in.Body, ReplyTo: replyTo,
+				Remark: remark.String(), Body: in.Body, ReplyTo: replyTo,
 				Mentions: mentions, MaxRemarks: artifacts.MaxRemarksPerThread,
 				Notify: notifyOf(in.Notify),
 			}, at)
@@ -214,7 +214,7 @@ func (w *Writer) EditRemark(ctx context.Context, c Call, in RemarkEdit) (Written
 				return statelog.Decision{}, nil
 			}
 			return w.decision(stamp, c, subject, OpCommentEdit, scope, opID, CommentEditPayload{
-				V: baseRecordVersion, Remark: remark, Body: in.Body, Mentions: mentions,
+				Remark: remark, Body: in.Body, Mentions: mentions,
 			}, at)
 		}))
 	if err != nil {
@@ -257,7 +257,7 @@ func (w *Writer) RemoveRemark(ctx context.Context, c Call, in RemarkRemoval) (Wr
 				return statelog.Decision{}, fmt.Errorf("%w: this remark is %s's", ErrNotTheAuthor, r.author)
 			}
 			return w.decision(stamp, c, subject, OpCommentRemove, scope, opID,
-				CommentRemovePayload{V: baseRecordVersion, Remark: remark}, at)
+				CommentRemovePayload{Remark: remark}, at)
 		}))
 	if err != nil {
 		return Written{Result: res}, err
@@ -310,7 +310,7 @@ func (w *Writer) Resolve(ctx context.Context, c Call, in ResolveInput) (Written,
 					"not %d", ErrInvalid, t.version, head.HeadNumber, t.version, head.HeadNumber, version)
 			}
 			return w.decision(stamp, c, subject, OpCommentResolve, scope, opID, CommentStatusPayload{
-				V: baseRecordVersion, Version: version, Notify: notifyOf(in.Notify),
+				Version: version, Notify: notifyOf(in.Notify),
 			}, at)
 		}))
 	if err != nil {
@@ -351,7 +351,7 @@ func (w *Writer) Reopen(ctx context.Context, c Call, in ReopenInput) (Written, e
 				return statelog.Decision{}, nil
 			}
 			return w.decision(stamp, c, subject, OpCommentReopen, scope, opID, CommentStatusPayload{
-				V: baseRecordVersion, Notify: notifyOf(in.Notify),
+				Notify: notifyOf(in.Notify),
 			}, at)
 		}))
 	if err != nil {

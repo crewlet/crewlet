@@ -26,21 +26,21 @@ var followUpActor = iam.Actor{Name: schedule.DutyName, Kind: iam.ActorSystem}
 
 // followUpReaders is why a follow-up's record may not be written yet, "" once
 // every node the executor log counts reads it
-// ([executordomain.FollowUpRecordVersion]).
+// ([executordomain.FollowUpNeeds]).
 func (e *Engine) followUpReaders(ctx context.Context) string {
-	return e.executorRecordReaders(ctx, executordomain.FollowUpRecordVersion, "a follow-up")
+	return e.executorRecordReaders(ctx, executordomain.FollowUpNeeds(), "a follow-up")
 }
 
 // followUpAsRead is n as every node the executor log counts reads it, or why it
 // may not be set yet. While one of them does not read a follow-up's work item
-// ([executordomain.FollowUpItemRecordVersion]) n is set NAMING NONE, never
+// ([executordomain.FollowUpItemNeeds]) n is set NAMING NONE, never
 // refused: a rolling upgrade then costs its fires their charge, where a refusal
 // would cost the seat the follow-up.
 func (e *Engine) followUpAsRead(ctx context.Context, n executordomain.NewFollowUp) (executordomain.NewFollowUp,
 	string) {
 	if n.WorkItem != nil {
-		// THE HIGHER VERSION ANSWERS FOR BOTH, so an upgraded fleet is read once.
-		why := e.executorRecordReaders(ctx, executordomain.FollowUpItemRecordVersion, "a follow-up's work item")
+		// THE WIDER SET ANSWERS FOR BOTH, so an upgraded fleet is read once.
+		why := e.executorRecordReaders(ctx, executordomain.FollowUpItemNeeds(), "a follow-up's work item")
 		if why == "" {
 			return n, ""
 		}

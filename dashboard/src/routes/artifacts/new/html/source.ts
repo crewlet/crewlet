@@ -4,9 +4,9 @@
  * its title as the page names it, and the capabilities its script reaches for.
  *
  * PURE, so the create page draws from it and a test reads it without a DOM.
- * Nothing here parses markup: the dashboard reaches no markup sink (its policy
- * enforces Trusted Types with none allowed), so the title and the capabilities
- * are read off the text.
+ * Nothing here parses markup: the dashboard reaches no markup sink (it enforces
+ * Trusted Types with no policy that takes any), so the title and the
+ * capabilities are read off the text.
  */
 
 import { version as KIT_VERSION } from "@crewlethq/artifact-kit/package.json";

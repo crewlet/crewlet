@@ -120,6 +120,17 @@ const (
 	// checkpoint the end looks ordinary and the caught-up term is true.
 	SkipLogDiverged SkipReason = "log_diverged"
 
+	// SkipGenerationPassed — a peer re-anchored a log past this node's rows
+	// ([ErrGenerationPassed]). Nobody can adopt a copy of them, and it would take
+	// the room this node needs for that peer's snapshot. The caught-up terms say
+	// so only a stall grace later.
+	SkipGenerationPassed SkipReason = "generation_passed"
+
+	// SkipRecreated — a log was deleted and built again under this node's rows
+	// ([ErrStreamRecreated]), and its end can stand past their checkpoint, where
+	// [SkipAheadOfLog] does not see it.
+	SkipRecreated SkipReason = "recreated"
+
 	// SkipFailed — the attempt ran and errored, the one reason that is not
 	// a declined precondition. Without it a node whose copy fails every
 	// interval (a read-only disk, a scrub that cannot open the file) would
@@ -132,7 +143,7 @@ const (
 var SkipReasons = []SkipReason{
 	SkipLagging, SkipUnhydrated, SkipSoleNode,
 	SkipInsufficientSpace, SkipDeferred, SkipRecent, SkipAheadOfLog, SkipLogDiverged,
-	SkipFailed,
+	SkipGenerationPassed, SkipRecreated, SkipFailed,
 }
 
 // Valid reports whether a skip reason off the wire is one this build knows.
@@ -141,7 +152,7 @@ func (s SkipReason) Valid() bool { return slices.Contains(SkipReasons, s) }
 // ManifestVersion is the artefact format this build writes and the only one it
 // reads: a manifest of any other version is nobody's artefact here. Fields are
 // added within a version, so a later build reads what this one took.
-const ManifestVersion = 2
+const ManifestVersion = 3
 
 // DomainPosition is what a manifest says about one registered domain. Every
 // field is a refusal a recipient can make: an artefact is adopted wholesale,
@@ -171,13 +182,14 @@ type DomainPosition struct {
 	// where the file does not know ([Checkpoint.NewestAt]).
 	NewestStoredAt time.Time `json:"newest_stored_at,omitzero"`
 
-	// RecordVersion is the highest record version the rows were APPLIED
-	// from, as the copy's checkpoint row records it ([FileCursor]). A
-	// recipient whose build reads less refuses: its rows would sit past a
-	// record it could never apply, defer or reprocess once trimmed. Never
-	// the donor build's readable version, which would refuse every upgraded
-	// donor through a rolling upgrade over records that do not exist.
-	RecordVersion int `json:"record_version"`
+	// RecordFields names the versioned fields of the records the rows were
+	// APPLIED from, as the copy's checkpoint row records them ([FileCursor]).
+	// A recipient whose build does not read one refuses: its rows would sit
+	// past a record it could never apply, defer or reprocess once trimmed.
+	// Never what the donor's build reads, which would refuse every upgraded
+	// donor through a rolling upgrade over records that do not exist. EMPTY,
+	// never absent, where they need none ([Offer.Usable]).
+	RecordFields []string `json:"record_fields"`
 
 	// Replay is the protocol the donor's build declares. A recipient
 	// declaring another refuses: a compacted position adopted into a strict
@@ -499,7 +511,7 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 		h := reg.Health()
 		spec := reg.Spec
 		// Every checkpoint field comes out of the file, the identity and
-		// applied version included: an identity from the live registration
+		// applied fields included: an identity from the live registration
 		// would stamp old rows with a recreated stream's identity, and the
 		// artefact would pass every check a recipient can make.
 		at := cursors[spec.Name]
@@ -508,7 +520,7 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 			Generation:      at.Position.Generation,
 			StreamCreatedAt: at.StreamCreatedAt,
 			Seq:             at.Position.Seq,
-			RecordVersion:   at.AppliedVersion,
+			RecordFields:    append([]string{}, at.AppliedFields...),
 			Replay:          spec.Replay,
 
 			CheckpointStoredAt: at.StoredAt,
@@ -568,6 +580,19 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 					"continue — a copy would hand a recipient rows that disagree "+
 					"with the log at the position it resumes from",
 				name, h.Position.Seq)}
+		}
+		// And a log that went on without these rows, which stay drained and near
+		// its end until they have owed a record for [StallGrace].
+		if h.GenerationPassed {
+			return &ErrSkipped{Reason: SkipGenerationPassed, Detail: fmt.Sprintf(
+				"a peer re-anchored %s past this node's rows, so no recipient could "+
+					"adopt a copy of them, and this node needs the room for that "+
+					"peer's snapshot", name)}
+		}
+		if h.StreamRecreated {
+			return &ErrSkipped{Reason: SkipRecreated, Detail: fmt.Sprintf(
+				"%s was deleted and built again under this node's rows, so a copy "+
+					"would name a position on a log that is gone", name)}
 		}
 		// The history; the term below is the distance. Kept apart: a
 		// drained flag read from the instantaneous lag would fire at a lag

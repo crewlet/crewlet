@@ -158,13 +158,14 @@ func TestACaptureNamesEachMediaOnce(t *testing.T) {
 	e.capture(first)
 	later := naming(capturing("ana", "chat:room", turn, 1, 2, 100, budget), carry(a))
 	encoded := e.encode(ConversationSubject("ana", "chat:room", turn), OpCapture, seatScope("ana"), later)
-	if env, err := DecodeEnvelope(encoded); err != nil || env.V != MediaCaptureVersion {
-		t.Fatalf("a capture naming media is stamped %d (%v), want %d", env.V, err, MediaCaptureVersion)
+	want := MediaCaptureNeeds()
+	slices.Sort(want)
+	if got := statedNeeds(t, encoded); !slices.Equal(got, want) {
+		t.Fatalf("a capture naming media needs %q, want %q", got, want)
 	}
-	if env, err := DecodeEnvelope(e.encode(ConversationSubject("ana", "chat:room", turn), OpCapture,
-		seatScope("ana"), capturing("ana", "chat:room", turn, 1, 3, 100, budget))); err != nil || env.V >= mediaVersion {
-		t.Errorf("a capture naming no media is stamped %d (%v), want below %d: an older build reads it",
-			env.V, err, mediaVersion)
+	if got := statedNeeds(t, e.encode(ConversationSubject("ana", "chat:room", turn), OpCapture,
+		seatScope("ana"), capturing("ana", "chat:room", turn, 1, 3, 100, budget))); len(got) != 0 {
+		t.Errorf("a capture naming no media needs %q, want nothing: every build reads it", got)
 	}
 	e.applyEncoded(OpCapture, encoded)
 	refs, err := SessionMediaReferences.Records(encoded)
@@ -288,8 +289,8 @@ func TestACarryOfMediaNoRowHoldsIsRefused(t *testing.T) {
 // names it. One case per such record; after each, no media row's turn lacks an
 // object, and the turn the record reached names none.
 //
-// Mutation: drop dropMedia from any one path (the budget's release, a stale
-// end, a retirement, a dedupe, an absorption), turnMediaStatement from
+// Mutation: drop dropMedia from any one path (the budget's release, a
+// retirement, a dedupe, an absorption), turnMediaStatement from
 // removeTurn, seatMediaDeleteStatement from removeSeat, or the replacement in
 // nameMedia, and its case goes red.
 func TestNoMediaOutlivesItsSession(t *testing.T) {
@@ -343,7 +344,7 @@ func TestNoMediaOutlivesItsSession(t *testing.T) {
 			e.capture(naming(capturing("ana", "chat:room", turn, 1, 1, 10, budget), pdf))
 			ended, _ := e.end(ending("ana", "chat:room", turn, "", completed))
 			e.apply(ConversationSubject("ana", "chat:room", turn), OpDelete, ScopeSet{Subject: true},
-				Delete{V: 1, Handle: "ana", Turn: turn, ConversationKey: "chat:room", Cutoff: stamped(ended.Seq)})
+				Delete{Handle: "ana", Turn: turn, ConversationKey: "chat:room", Cutoff: stamped(ended.Seq)})
 			return turn, nil
 		}},
 		{"the seat is removed", func(e *estate) (string, []string) {

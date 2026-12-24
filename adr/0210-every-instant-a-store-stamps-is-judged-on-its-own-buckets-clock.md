@@ -26,7 +26,7 @@
   - `internal/iamdomain.TestTheLogsClockIsReadOncePerTick`
   - `internal/iamdomain.TestEachColumnIsCollectedAgainstItsOwnCarriedInstant`
   - `internal/iamdomain.TestAnUnreadLogClockBoundsNothingTheLogStamped`
-  - `internal/iamdomain.TestAnOlderBuildRetainsWhatTheLogsClockNowJudges`
+  - `internal/iamdomain.TestARecordTheLogsClockJudgesNamesTheFieldThatSaysSo`
   - `internal/iamdomain.TestTwoNodesStoreTheBrokersRevocationAndDeleteIdenticalRows`
   - `internal/sandbox.TestANodeADayOffJudgesABoxsAgeOnTheRunsBucketsClock`
   - `internal/sandbox.TestAReaderReadsAKeptBoxsAgeOnTheRunsBucketsClock`
@@ -91,7 +91,7 @@
   - `internal/objstore/natsobj.TestTheBucketsClockIsItsStreamsTime`
   - `internal/objstore/memobj.TestContract`, `internal/objstore/natsobj.TestContract` and `internal/objstore/s3obj.TestContract`, each running objstoretest's `the_clock_reads_no_earlier_than_what_it_dated`
   - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
-  - `internal/engine.TestARestartTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
+  - `internal/engine.TestARequestTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
   - `internal/coord.TestALogWindowPassesOnlyPastItsEdgesMicrosecond`
   - `internal/statelog.TestATombstoneIsAgedOnItsLogsClock`
   - `internal/statelog.TestAnUnreadLogClockUncountsNobody`
@@ -193,9 +193,9 @@ carries no horizon and no `Closed`, and those rows wait for one that can; no
 other clock stands in. The applier stores a revocation as the broker's instant
 of the record that made it, kept by every later record, and the document keeps
 its writer's only to order what a full set drops. Both change what an apply
-does, so they are the identity log's record version 4
-(`iamdomain.LogClockVersion`), which an older build retains rather than
-applies another way.
+does, so each is a versioned field of the identity log's records
+(`Sweep.Closed`, `Credential.RevokedAt`), and an older build retains a record
+carrying one rather than apply it another way.
 
 The assistant log's leader stamps a proposal's `CreatedAt` and `DecidedAt`,
 and the windows that age them are elapsed time on that log's clock
@@ -266,8 +266,9 @@ broker instant, and cuts every other row the same way: the expiry carries each
 retention as a span, and the applier deletes what it stamped longer ago than
 that span before the expiry's own stamp, never by an instant a writer's clock
 put in a record. A zero stamp (nothing stamped yet) or a zero span cuts
-nothing. A span changes what an apply does, so it is the advisor log's record
-version 5, which an older build retains.
+nothing. A span changes what an apply does, so each is a versioned field
+of the expiry (`Expiry.ClosedFor` and its like), and an older build retains the
+record.
 
 **The object store's backend is a store too.** It dates every object's
 `Written` and every unfinished upload's `Started` on its own clock, which it

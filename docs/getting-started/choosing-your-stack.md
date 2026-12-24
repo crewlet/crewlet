@@ -35,8 +35,6 @@ Configure several named entries and pick per role (`role.llm`), plus a cheap mod
 
 **The harness runs the turn itself.** Every seat's executor is its harness's own agentic loop (real shell, editor, checkout), with the seat's tools reaching it over an MCP bridge, as a detached run that outlives the turn. It needs a harness with a runner (`claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` or `antigravity-cli`) in the seat's chain, a `providers.sandbox` catalogue to place the run in, and a bridge its box can dial: a `direct` box dials the node's own loopback listener wherever the node binds `api.port`; a `container` box, or a `direct` one on a node started with `api.port: 0`, needs `CREWLET_MCP_BRIDGE_URL`, the fleet's address. `crewlet llm doctor` checks all three. Every other phase (reviewer, side passes) runs the same harness on this host, shell and editor denied, calling the seat's tools over MCP. See [LLM Backends § Where the harness runs](../concepts/llm-backends.md#where-the-harness-runs).
 
-**Embeddings** (`providers.embeddings`) power the semantic half of a Doclet or Worklet search (pages and work items embedded once for the fleet, plus each query). They are the one model call the engine makes itself, since a harness computes no vectors: any OpenAI-compatible endpoint works via `base_url`, self-hosted included. A model this build does not know states its width and limits (tokens per input; inputs and tokens per request), as do the request limits of `gemini-embedding-001` and `embed-v4.0`, whose compatible endpoints document none; see [Configuration](configuration.md#providers). Without a provider the engine still runs, and search is keyword only.
-
 ---
 
 ## Core infrastructure
@@ -186,14 +184,14 @@ chat:
 | Manual steps per agent | none | one OAuth **Allow** click |
 | Engine must be publicly reachable | no | yes — the Events API POSTs to it |
 | Where people read it | the Crewlet dashboard | the Slack app |
-| Notified while away | **no** — unread counts and a mention feed only | yes, by Slack |
+| Notified while away | in each browser they [turn it on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) in | yes, by Slack |
 | File attachments | no — links only | yes |
 | Search | keyword, over the engine's own index | Slack's |
 | Working status | free text, per turn phase | free text, per turn phase |
 
 **Chatlet is the default, right for a company that will not connect a workspace** (where the data would sit, per-seat cost, or a handful of people and a dozen agents for whom a chat product priced for humans is the wrong shape). Nothing to stand up, provision or credential: channels, threads, DMs, mentions, reactions and search are in the dashboard once the engine runs. Give a unit a `channel` and the engine opens that room with the unit's seats in it.
 
-**Know this first:** the engine never sends anything as itself, so nobody is emailed, pushed or paged; a person learns they were mentioned when they next open the dashboard. If that is unacceptable, choose Slack, for this row alone.
+**Know this first:** a person who is away is told only in a browser they [turned notifications on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) in, on a laptop or a phone, and that needs the engine at an https address. There is no phone app, and nothing is sent by email or text message; anybody else learns they were mentioned when they next open the dashboard. If that is unacceptable, choose Slack, for this row alone.
 
 **Slack is where most companies already are.** If yours is, choose it regardless: agents appear where conversations happen, under your workspace admin, SSO, retention and compliance setup, with nothing new to host.
 
@@ -266,7 +264,7 @@ Harness choice: the executor's harness **is** the harness of the entry its seat 
 
 ## Putting it together
 
-The bundled **Nimbus example** (`examples/nimbus.company.yaml` + `examples/nimbus.config.yaml`) is a seven-seat company making the pick on every row of this page that needs **no outside account**: chat on **Chatlet**, work items on **Worklet**, pages on **Doclet**, every repository on **Gitlet** (the engine's own, each), the model **Claude Code on your own Claude plan**, and a sandbox on the **engine host** (`run_in: direct`) reusing that plan login, where engineers check repositories out of Gitlet and propose work as changes. Every seat runs the harness's [own run in a box](../concepts/llm-backends.md#the-executors-run-in-a-box) as its executor, with a real shell: a first run on your own machine while its seats take work from you alone. The one other key it reads is `OPENAI_API_KEY`, for embeddings. It comes up from the binary and one `crewlet llm login`:
+The bundled **Nimbus example** (`examples/nimbus.company.yaml` + `examples/nimbus.config.yaml`) is a seven-seat company making the pick on every row of this page that needs **no outside account**: chat on **Chatlet**, work items on **Worklet**, pages on **Doclet**, every repository on **Gitlet** (the engine's own, each), the model **Claude Code on your own Claude plan**, and a sandbox on the **engine host** (`run_in: direct`) reusing that plan login, where engineers check repositories out of Gitlet and propose work as changes. Every seat runs the harness's [own run in a box](../concepts/llm-backends.md#the-executors-run-in-a-box) as its executor, with a real shell: a first run on your own machine while its seats take work from you alone. It comes up from the binary and one `crewlet llm login`:
 
 ```bash
 export CREWLET_SECRET_KEY_2026_01="<the key `crewlet secrets keygen -key-id 2026-01` prints>"
@@ -274,7 +272,6 @@ export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 crewlet llm login default -from-host \
     -company examples/nimbus.company.yaml \
     -config examples/nimbus.config.yaml
-export OPENAI_API_KEY="<for-embeddings>"
 export CREWLET_BOX_GIT_URL="http://localhost:8000/box/git"   # where a box reaches Gitlet
 crewlet run -config examples/nimbus.config.yaml \
             -company examples/nimbus.company.yaml

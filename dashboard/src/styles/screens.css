@@ -277,6 +277,17 @@
   gap: var(--spacing-1);
   min-width: 0;
 }
+/* A MEET'S MESSAGES (`Transcript` in Meets.tsx): each says its own place, so the
+   list draws no number, and no indent for one, which a phone has no room for. */
+.meet-words {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
 /* A marked step's command and its error are one unbroken token as often as not:
    a path, a URL, a digest. */
 .step-mark {
@@ -2595,10 +2606,10 @@ a.prof-row:hover {
 /* ---- Ranked search ------------------------------------------------------ */
 
 /* A hit's PLACE in the answer. A number rather than a bar, because that is
-   what the engine produces: the fusion arithmetic is finished before a
-   coordinator sees these, so there is no score left to draw a length from —
-   and a bar with nothing behind it is the same defect as a zeroed field,
-   wearing a chart's clothes. */
+   what the engine answers: a ranking's weights mean something only beside its
+   own others, so there is no score to draw a length from — and a bar with
+   nothing behind it is the same defect as a zeroed field, wearing a chart's
+   clothes. */
 .rank-place {
   display: inline-block;
   min-width: 1.75em;
@@ -2617,25 +2628,13 @@ a.prof-row:hover {
    navigation beside it. Every size here is a token; the widths a layout
    needs and no token states are rem, named where they are declared. */
 
-/* THE SEARCH IN THE PAGE BAR: the field, and the ranking mode beside it. */
+/* THE SEARCH IN THE PAGE BAR (`page-find`): on a phone it takes the line. */
 .knowledge-search {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  min-width: 0;
-}
-.knowledge-search > form {
-  min-width: 0;
   width: 14rem;
 }
 @container page (width < 640px) {
-  /* Room for a query beside the ranking menu. */
   .knowledge-search {
-    --page-find-floor: 13rem;
-  }
-  .knowledge-search > form {
-    flex: 1 1 auto;
-    width: auto;
+    width: 100%;
   }
 }
 
@@ -7908,15 +7907,14 @@ ul.md-tasks > li > input[type="checkbox"] {
   }
 }
 
-/* ---- Worklet › Search's form (`routes/worklet/WorkSearch.tsx`) --------------
-   THE PHRASE NEVER GIVES WAY. The field, the three modes and Search shared
-   one row that did not wrap, and at a phone's width the field shrank to 20px
-   — a magnifier with nowhere to read the phrase. The form wraps BY WHAT IT
-   HOLDS: the field's basis is the width a phrase is read at (18rem), so it
-   takes a line of its own exactly when the modes and the button cannot sit
-   beside it, and grows to fill whatever line it is on. The modes and the
-   button travel together, because the button submits the phrase in the mode
-   chosen beside it. */
+/* ---- A search screen's form (`routes/worklet/WorkSearch.tsx`, `routes/gitlet/Search.tsx`) ----
+   THE PHRASE NEVER GIVES WAY. On one row that did not wrap, the field shrank
+   to 20px at a phone's width — a magnifier with nowhere to read the phrase.
+   The form wraps BY WHAT IT HOLDS: the field's basis is the width a phrase is
+   read at (18rem), so it takes a line of its own exactly when what follows it
+   cannot sit beside it, and grows to fill whatever line it is on. A search
+   with modes (Gitlet's) keeps them and its button together, because the button
+   submits the phrase in the mode chosen beside it. */
 .work-search-form {
   display: flex;
   flex-wrap: wrap;

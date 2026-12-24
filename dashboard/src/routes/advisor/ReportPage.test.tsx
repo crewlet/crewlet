@@ -23,6 +23,7 @@ const REPORT: AdvisorReport = {
   written_at: "2026-11-23T06:00:00Z",
   opened: 3,
   resolved: 1,
+  ended_alone: 0,
   applied: 1,
   dismissed: 0,
   headline: [],
@@ -203,6 +204,28 @@ test("a finding about the company as a whole reads as the company's", async () =
   expect(screen.queryByText("company")).toBeNull();
 });
 
+// WHAT THE ADVISOR ENDED BY ITSELF is counted apart from what a person applied, and a week it
+// ended nothing in has no line about it. Mutation: draw the line at zero, or leave it out.
+test("a week says what the Advisor ended by itself, where it did", async () => {
+  const moved = async () =>
+    [
+      ...(await screen.findByRole("region", { name: "What the week moved" })).querySelectorAll(
+        "li",
+      ),
+    ].map((l) => l.textContent);
+  mount({ resolved: 3, ended_alone: 2 });
+  expect(await moved()).toEqual([
+    "3 Findings opened",
+    "3 Resolved",
+    "2 Fixed by the Advisor itself",
+    "1 Applied",
+    "0 Dismissed",
+  ]);
+  cleanup();
+  mount({});
+  expect(await moved()).toEqual(["3 Findings opened", "1 Resolved", "1 Applied", "0 Dismissed"]);
+});
+
 // THE WEEKS EITHER SIDE are a press away, from the list of weeks.
 test("a report links the weeks either side of it", async () => {
   const week = (n: number): AdvisorReportSummary => ({
@@ -211,6 +234,7 @@ test("a report links the weeks either side of it", async () => {
     written_at: "2026-11-23T06:00:00Z",
     opened: 0,
     resolved: 0,
+    ended_alone: 0,
     applied: 0,
     dismissed: 0,
     headline: [],

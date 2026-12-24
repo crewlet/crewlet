@@ -463,8 +463,8 @@ func (n *Notify) watcherAsked() bool {
 func (n *Notify) MentionsWake() bool { return n != nil && !n.agentReference() }
 
 // agentReference reports an agent's comment that states it asks nothing, whose
-// mentions of agents are references (ADR-0113). A record with no statement, a
-// person's or an older build's, routes as it always did.
+// mentions of agents are references (ADR-0113). A comment with no statement, a
+// person's, wakes whom it names.
 func (n *Notify) agentReference() bool {
 	asks := n.Snapshot.CommentAsks
 	return n.Kind.Conversation() && n.Snapshot.CommentAuthorKind == AuthorAgent &&
@@ -549,23 +549,16 @@ func Route(candidates []routing.Candidate[Reason], registry func(string) bool,
 	return routing.Route(candidates, registry, actor, Reason.WakesActor)
 }
 
-// noticeWakes is, for the handles a change's notice rows go to, which it woke
-// by the notifier's own rule, and whether it tells any of them without waking
-// them. Every handle reads employed: the runtime registry is not the record's,
-// so a seat it no longer holds can be marked woken where the parser falls back
-// to its lead instead.
-func noticeWakes(n *Notify, actor string) (map[string]bool, bool) {
-	candidates := Candidates(n)
+// noticeWakes is which of a change's candidates it woke, by the notifier's own
+// rule, for its notice rows to keep. Every handle reads employed: the runtime
+// registry is not the record's, so a seat it no longer holds can be marked woken
+// where the parser falls back to its lead instead.
+func noticeWakes(candidates []routing.Candidate[Reason], actor string) map[string]bool {
 	woken := map[string]bool{}
 	for _, c := range routing.Waking(Heard(candidates, nil, actor)) {
 		woken[c.Handle] = true
 	}
-	for _, c := range candidates {
-		if c.Hears(actor, Reason.WakesActor) && !woken[c.Handle] {
-			return woken, true
-		}
-	}
-	return woken, false
+	return woken
 }
 
 // mayWakeAnAgent reports whether a change actor made may wake an agent other
@@ -574,9 +567,9 @@ func noticeWakes(n *Notify, actor string) (map[string]bool, bool) {
 // whose notice starts a turn. The decide asks it of a Notify already stripped
 // of credentials, since a credential's inbox is no candidate.
 //
-// Not [noticeWakes], [tellsWithoutWaking] or [Heard] with a nil registry: with
-// none, a fallback is never reached while an ordinary candidate is heard, but
-// the parser routes with the live registry and wakes the lead when a seat is gone.
+// Not [noticeWakes] or [Heard] with a nil registry: with none, a fallback is
+// never reached while an ordinary candidate is heard, but the parser routes with
+// the live registry and wakes the lead when a seat is gone.
 func mayWakeAnAgent(n *Notify, actor string) bool {
 	for _, c := range Candidates(n) {
 		if !c.InboxOnly && c.Hears(actor, Reason.WakesActor) && c.Wakes {

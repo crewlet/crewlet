@@ -80,7 +80,7 @@ func TestACaptureNamesTheObjectItsRowNames(t *testing.T) {
 		}
 		return out
 	}
-	newer := func(doc map[string]any) { doc["v"] = RecordVersion + 1 }
+	newer := func(doc map[string]any) { doc["needs"] = []string{"suite.Unread"} }
 	for name, payload := range map[string][]byte{
 		"a capture a newer build wrote": rewritten(captured, newer),
 		"an end a newer build wrote":    rewritten(ended, newer),

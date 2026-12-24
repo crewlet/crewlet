@@ -1,21 +1,16 @@
 package doclet_test
 
 import (
-	"bytes"
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/search"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -70,9 +65,9 @@ func sweptIndex(t *testing.T, db *store.DB) *search.Indexer {
 }
 
 // A TOOL-SKILL PAGE COSTS THE ANSWER THAT PAGE AND NEVER A PLACE: a search walks
-// the fused order past the pages it never returns, so a company whose skills
-// lead every ranking still gets a full answer — where cutting first and
-// filtering after handed it the short list, or none.
+// the ranking past the pages it never returns, so a company whose skills lead
+// every ranking still gets a full answer — where cutting first and filtering
+// after handed it the short list, or none.
 func TestAToolSkillPageCostsTheAnswerNoPlace(t *testing.T) {
 	t.Parallel()
 	docs := map[string][2]string{}
@@ -96,55 +91,6 @@ func TestAToolSkillPageCostsTheAnswerNoPlace(t *testing.T) {
 	}
 }
 
-// A VECTOR WHOSE PAGE IS GONE ANSWERS NOTHING, and costs the page behind it no place:
-// a vectors' log restored from an older copy can bring one back after its withdrawal.
-//
-// Mutation: hand back a candidate the index could not read, and the answer is an empty hit.
-func TestAVectorOfAPageThatIsGoneAnswersNothing(t *testing.T) {
-	t.Parallel()
-	const model, dim = "suite-embed", 8
-	_, db := searchStore(t, map[string][2]string{"here": {"ENG", "Release notes"}})
-	t.Cleanup(func() { _ = db.Close() })
-	applier := search.NewApplier()
-	if err := db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
-		for i, id := range []string{"gone", "here"} {
-			subject := search.Subject{Source: search.SourcePage, ID: id}
-			payload, err := search.VectorRecord{
-				RecordEnvelope: search.RecordEnvelope{
-					Subject: subject, Op: search.OpEmbed, Gen: 1, CreatedAt: time.Now().UTC(),
-					Scope: statelog.ScopeSet{Paths: []string{search.ScopePath("ENG", subject)}},
-				},
-				Container: "ENG", Model: model, Dim: dim,
-				Embedding: bytes.Repeat([]byte{0, 0, 128, 63}, dim),
-			}.Encode()
-			if err != nil {
-				return err
-			}
-			if _, err := applier.Apply(t.Context(), tx, statelog.Record{
-				Position: statelog.Position{Stream: "S", Generation: 1, Seq: uint64(i) + 1}, Payload: payload,
-			}, statelog.ApplyOptions{}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("apply the vectors: %v", err)
-	}
-	s := doclet.NewSearcher(doclet.SearcherOptions{
-		Index: sweptIndex(t, db),
-		Vectors: search.NewQueryVectors(func() (embeddings.Embedder, string, bool) {
-			return embeddings.NewFake(dim), model, true
-		}),
-	})
-	answer := s.Search(t.Context(), knowledge.Query{Text: "what shipped", Mode: knowledge.ModeSemantic, Limit: 1})
-	if answer.Outcome.Degraded != knowledge.NotDegraded || answer.Outcome.Coverage.BucketsMissing != 0 {
-		t.Fatalf("the search by meaning did not run: %+v", answer.Outcome)
-	}
-	if len(answer.Hits) != 1 || answer.Hits[0].PageID != "here" {
-		t.Errorf("answered %+v, want the one page there is", answer.Hits)
-	}
-}
-
 // A NATIVE HIT IS A COLLEAGUE'S PAGE WITH NOBODY NAMED (ADR-0040): every write
 // to a page here is a company principal's, so the surface vouches for whoever
 // wrote it — never `own`, since the index does not say who — and every hit a
@@ -165,6 +111,21 @@ func TestANativeHitIsAColleaguesPageWithNobodyNamed(t *testing.T) {
 	}
 }
 
+// A HIT CARRIES WHAT ITS PAGE SHOWS OF THE QUERY: the page's text around the words, and those words as the title and the
+// text write them, whichever form was typed.
+func TestAHitCarriesWhatItsPageShowsOfTheQuery(t *testing.T) {
+	t.Parallel()
+	s := searchCorpus(t, map[string][2]string{"eng-00": {"ENG", "Rollback runbooks"}})
+	answer := s.Search(t.Context(), knowledge.Query{Text: "deploying runbook", Limit: 5})
+	if len(answer.Hits) != 1 {
+		t.Fatalf("answered %+v, want the one page", answer.Hits)
+	}
+	if hit := answer.Hits[0]; hit.Snippet != "how we deploy: Rollback runbooks" ||
+		!slices.Equal(hit.Matched, []string{"runbooks", "deploy"}) {
+		t.Errorf("the hit shows %q and matched %q, want the page's text and the words it writes", hit.Snippet, hit.Matched)
+	}
+}
+
 // A SEARCH THAT COULD NOT RUN IS AN ERROR TO WHOEVER ANSWERS FOR IT, and an
 // empty answer that says so to a turn.
 //
@@ -172,8 +133,8 @@ func TestANativeHitIsAColleaguesPageWithNobodyNamed(t *testing.T) {
 // its failure is what lets the asking node tell "the knowledge base could not
 // be searched" from "nothing matched": degraded to an empty answer here, the
 // router would carry an empty list back as if it were the company's. Search,
-// which a turn reads, stays best effort — no hits, nothing served, and this
-// node named as the participant that covered none of its range.
+// which a turn reads, stays best effort — no hits, and this node named as the
+// participant that covered none of its range.
 func TestASearchThatCouldNotRunIsAnErrorToItsRouter(t *testing.T) {
 	t.Parallel()
 	s, db := searchStore(t, map[string][2]string{"eng-00": {"ENG", "Deploy runbook"}})
@@ -189,10 +150,10 @@ func TestASearchThatCouldNotRunIsAnErrorToItsRouter(t *testing.T) {
 		t.Fatalf("a search over a closed store answered %+v, want its error", answer)
 	}
 	got := s.Search(t.Context(), q)
-	if len(got.Hits) != 0 || got.ServedMode != "" || got.Coverage.Complete ||
+	if len(got.Hits) != 0 || got.Coverage.Searched() || got.Coverage.Complete ||
 		got.Coverage.BucketsMissing != search.SearchShards {
-		t.Fatalf("a search that could not run answered %+v, want no hits, nothing served "+
-			"and every bucket missing", got.Outcome)
+		t.Fatalf("a search that could not run answered %+v, want no hits, nothing searched "+
+			"and every bucket missing", got)
 	}
 }
 

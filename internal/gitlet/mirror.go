@@ -27,7 +27,7 @@ import (
 // (an agent is refused not_permitted whatever its grant: U49 a, [lifecycleRefusal]), never on a scratch
 // repository, with a credential code.remote_credentials declares for that host ([remoteCredentialRefusal]).
 
-// BASE FORMAT ([RecordVersion]): every build that meets these mirror and import fields reads them.
+// BASE FORMAT: every build that meets these mirror and import fields reads them.
 
 // MirrorSource is the repository a PULL MIRROR follows ([RepoSettings.MirrorFrom]):
 // the one it is imported from when it becomes a mirror, and synced from after.

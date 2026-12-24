@@ -31,7 +31,7 @@ func ShareBeforeTheGrantRule(ctx context.Context, w *Writer, c Call, id artifact
 	res, err := w.publish(ctx, request(subject, scope, opID, statelog.PatternArbitrated,
 		func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decision(stamp, c, subject, OpShare, scope, opID,
-				SharePayload{V: baseRecordVersion, Share: grant}, at)
+				SharePayload{Share: grant}, at)
 		}))
 	return w.written(ctx, id, opID, res, err)
 }
@@ -62,7 +62,7 @@ func OpenThreadStamped(ctx context.Context, w *Writer, c Call, in ThreadInput, m
 	res, err := w.publish(ctx, request(subject, scope, opID, statelog.PatternCreate,
 		func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decision(stamp, c, subject, OpCommentOpen, scope, opID, CommentOpenPayload{
-				V: baseRecordVersion, Remark: remark.String(), Body: in.Body, Version: in.Version,
+				Remark: remark.String(), Body: in.Body, Version: in.Version,
 				Anchor: commentanchor.Whole(), MaxThreads: maxThreads,
 			}, at)
 		}))

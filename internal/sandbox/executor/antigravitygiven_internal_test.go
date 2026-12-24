@@ -33,7 +33,7 @@ func TestTheRootsAnAgyConversationWasGivenTravelWithIt(t *testing.T) {
 	live := agySaveBox(t, "grown-in-log", true)
 	planWrite(t, filepath.Join(live.AgyGiven(), agySaveSession), "/home/u/api\n")
 	staged, dest := live.SessionSaveStaging("t", "1"), live.SessionSave("t", "1")
-	script, err := AntigravityCLI{}.PackSave(live, sessionRecord{id: agySaveSession, release: agySupported()}, staged,
+	script, err := AntigravityCLI{}.PackSave(live, sessionRecord{id: agySaveSession, release: agyFloor()}, staged,
 		dest)
 	if err != nil {
 		t.Fatal(err)

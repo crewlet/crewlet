@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -344,6 +345,53 @@ func TestAChatSearchIsScopedToTheViewersChannels(t *testing.T) {
 			t.Fatalf("a search scoped to one room answered with a message in %s",
 				hit.ChannelID)
 		}
+	}
+}
+
+// A MESSAGE IS FOUND IN ANY FORM OF ITS WORDS, the one that writes a word as it was typed first; and one that
+// writes several forms of a word is one document of its room's count for it.
+//
+// Mutation: ask for words as they are typed, count every form alike, or count a document once a form, and this
+// goes red.
+func TestAMessageIsFoundInAnyFormOfItsWords(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	ctx := t.Context()
+	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
+	writeMessages(t, db, 0, 1, "c1", "we deployed it last night")
+	writeMessages(t, db, 1, 1, "c1", "is deploying it still blocked")
+	writeMessages(t, db, 2, 1, "c1", "it deploys, it deployed, and deployments follow")
+	writeMessages(t, db, 3, 1, "c1", "集群管理器重启了")
+	sweepAll(ctx, t, indexer)
+	assertStatisticsCounted(ctx, t, db)
+
+	for query, want := range map[string]struct {
+		first string
+		found int
+	}{"deploying": {"m1", 3}, "deployed": {"m2", 3}, "集群管理": {"m3", 1}, "employer": {"", 0}} {
+		hits := searchChat(ctx, t, indexer, query, "c1")
+		if len(hits) != want.found || want.found > 0 && hits[0].MessageID != want.first {
+			t.Errorf("%q finds %+v, want %d messages, %s first", query, hits, want.found, want.first)
+		}
+	}
+}
+
+// A NAME TYPED WHOLE FINDS THE MESSAGE THAT WRITES IT FIRST: a work item's key is a word and a number any message may
+// hold. Its room's statistics count it as they count a word.
+//
+// Mutation: rank a query by its words alone, and the shorter message comes first.
+func TestAWorkItemsKeyFindsTheMessageThatNamesIt(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	ctx := t.Context()
+	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
+	writeMessages(t, db, 0, 1, "c1", "did we pay the 123 dollars, or pay 123 of them twice")
+	writeMessages(t, db, 1, 1, "c1", "after the review of last night's run I would rather hold PAY-123 until the next release")
+	sweepAll(ctx, t, indexer)
+	assertStatisticsCounted(ctx, t, db)
+	hits := searchChat(ctx, t, indexer, "pay-123", "c1")
+	if len(hits) != 2 || hits[0].MessageID != "m1" {
+		t.Errorf("the key finds %+v, want both messages and the one that names it, m1, first", hits)
 	}
 }
 
@@ -844,7 +892,7 @@ func TestAFrequentTermContributesItsNewestPostings(t *testing.T) {
 	ctx := t.Context()
 	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
 	const extra = 100
-	total := search.MaxPostingScan + extra
+	total := search.MaxChatPostings + extra
 	rows := make([]chatRow, 0, total)
 	for i := range total {
 		rows = append(rows, chatRow{id: fmt.Sprintf("m%05d", i), room: "c1",
@@ -862,7 +910,7 @@ func TestAFrequentTermContributesItsNewestPostings(t *testing.T) {
 		if hit.MessageID < fmt.Sprintf("m%05d", extra) {
 			t.Fatalf("%s is among the %d oldest messages carrying the term — the "+
 				"scan kept its oldest %d postings rather than its newest",
-				hit.MessageID, extra, search.MaxPostingScan)
+				hit.MessageID, extra, search.MaxChatPostings)
 		}
 	}
 }
@@ -872,7 +920,7 @@ func TestAFrequentTermContributesItsNewestPostings(t *testing.T) {
 // A message may be tens of kilobytes, and twenty of them whole is most of a
 // megabyte handed to a seat as one tool result. A message that fits is the
 // whole message; one that does not is the window around the word that made it
-// a hit.
+// a hit. And it says which word that is, in the form the message writes.
 func TestAHitCarriesASnippetOfTheMessage(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -883,22 +931,25 @@ func TestAHitCarriesASnippetOfTheMessage(t *testing.T) {
 	writeChatRows(t, db,
 		chatRow{id: "m-long", room: "c1", author: "founder", body: long,
 			createdAt: 1000, version: 100},
-		chatRow{id: "m-short", room: "c1", author: "founder", body: "a short needle",
+		chatRow{id: "m-short", room: "c1", author: "founder", body: "two short Needles",
 			createdAt: 1001, version: 101},
 	)
 	sweepAll(ctx, t, indexer)
 
-	snippets := map[string]string{}
+	found := map[string]search.ChatHit{}
 	for _, hit := range searchChat(ctx, t, indexer, "needle", "c1") {
-		snippets[hit.MessageID] = hit.Snippet
+		found[hit.MessageID] = hit
 	}
-	if got := snippets["m-short"]; got != "a short needle" {
-		t.Errorf("a message that fits came back as %q, want the whole of it", got)
+	if short := found["m-short"]; short.Snippet != "two short Needles" ||
+		!slices.Equal(short.Matched, []string{"Needles"}) {
+		t.Errorf("a message that fits came back as %q matching %q, want the whole of it and the word it writes",
+			short.Snippet, short.Matched)
 	}
-	got := snippets["m-long"]
-	if len(got) > search.ChatSnippetBytes+2*len("…") || !strings.Contains(got, "needle") {
-		t.Errorf("a %d-byte message came back as a %d-byte snippet %q; want at "+
-			"most %d bytes around the word that matched", len(long), len(got), got,
+	got := found["m-long"]
+	if len(got.Snippet) > search.ChatSnippetBytes+2*len("…") || !strings.Contains(got.Snippet, "needle") ||
+		!slices.Equal(got.Matched, []string{"needle"}) {
+		t.Errorf("a %d-byte message came back as a %d-byte snippet %q matching %q; want at "+
+			"most %d bytes around the word that matched", len(long), len(got.Snippet), got.Snippet, got.Matched,
 			search.ChatSnippetBytes)
 	}
 }

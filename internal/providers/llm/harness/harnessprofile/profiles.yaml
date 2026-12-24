@@ -4226,8 +4226,9 @@ hermes:
   # harnessprofile/testdata/hermes/refresh.measured.txt). Which account: the
   # Nous login's user_id where it has one, and its access token's subject, a JWT.
   # .env is a MIXED FILE: it is every variable the harness
-  # starts with, base URLs and tool settings beside the keys, so a home is
-  # seeded with, and a refresh carries back, only the provider API keys: each
+  # starts with, base URLs and tool settings beside the keys, so a seat's
+  # home is seeded with only the provider API keys, each with the addresses its
+  # sign_in_routes name, and a refresh carries back only the keys. They are each
   # provider's api_key_env_vars in 0.23.3's PROVIDER_REGISTRY, enumerated with
   # its own interpreter, and OPENROUTER_API_KEY, which it reads apart. A key
   # names whose account it is and never refreshes, so the same keys are its
@@ -4905,6 +4906,9 @@ antigravity-cli:
   complete_args:
     - "--output-format"
     - "stream-json"
+    # A call needs a process of its own, never agy's shared server: its key,
+    # environment, directory and tools are that call's.
+    - "--no-server"
     - "--dangerously-skip-permissions"
     - "--disable-slash-commands"
     - "--agent"
@@ -5006,9 +5010,10 @@ antigravity-cli:
     failure_events:
       - match: [{path: ["event"], equals: "result"}, {path: ["result", "status"], equals: "ERROR"}]
         fields: [["result", "error"]]
-  # One agent_response step per model request, with its whole text and its
-  # own usage, BEFORE the calls it asked for (measured); result.usage sums
-  # the whole conversation, so it charges nothing here.
+  # One agent_response step per model request, BEFORE the calls it asked for:
+  # ACTIVE for each piece of its text, then DONE with the last piece and its
+  # own usage, all under one step_index (measured). result.usage sums the
+  # whole conversation, so it charges nothing here.
   requests:
     source: stdout
     host_namespace: "crewlet"
@@ -5020,9 +5025,17 @@ antigravity-cli:
       - match:
           - {path: ["event"], equals: "step_update"}
           - {path: ["step_update", "step_type"], equals: "agent_response"}
+          - {path: ["step_update", "state"], equals: "ACTIVE"}
+        opens: true
+        id: ["step_update", "step_index"]
+        delta: ["step_update", "text_delta"]
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "step_type"], equals: "agent_response"}
           - {path: ["step_update", "state"], equals: "DONE"}
         opens: true
-        text: ["step_update", "text_delta"]
+        id: ["step_update", "step_index"]
+        delta: ["step_update", "text_delta"]
         usage:
           input: [["step_update", "usage", "input_tokens"]]
           output: [["step_update", "usage", "output_tokens"]]

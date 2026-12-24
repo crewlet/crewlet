@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
@@ -253,23 +254,14 @@ const DefaultPhasePage = 30
 // seat's own turn. IT SEARCHES AS THE ORG, with no seat: a named seat would let
 // a dashboard reader read, through that seat's account, what their own may not.
 //
-// THE MODE IS THE ASKER'S, and the answer says what was served (`served_mode`,
-// `modes`, `degraded`, `coverage`: [knowledge.Outcome]). An unknown mode is
-// refused rather than run as the default, which would answer a different
-// question; so is a phrase past [knowledge.MaxQueryBytes] ([searchTextRefusal]).
+// THE ANSWER SAYS WHAT WAS SEARCHED (`coverage`: [knowledge.Coverage]), and a
+// phrase past [knowledge.MaxQueryBytes] is refused ([searchTextRefusal]).
 //
 // EVERYBODY MAY ASK, and only a holder of the knowledge base is searched for
 // (ADR-0033): the tracker's holder is answered `available: false` with
 // [KnowledgeNoAccess]; a caller holding neither app is refused naming both.
 func (s Sources) knowledgeSearch(ctx context.Context, p Params) (any, error) {
-	text := p.String("q")
-	if text == "" {
-		text = p.String("text")
-	}
-	mode, err := knowledge.ParseMode(p.String("mode"))
-	if err != nil {
-		return nil, badParams("mode", p.String("mode"), modeNames())
-	}
+	text := strings.TrimSpace(p.String("q"))
 	if err := searchTextRefusal(text); err != nil {
 		return nil, err
 	}
@@ -287,13 +279,12 @@ func (s Sources) knowledgeSearch(ctx context.Context, p Params) (any, error) {
 	out := map[string]any{
 		"backend":   "",
 		"query":     text,
-		"mode":      string(mode),
 		"hits":      []any{},
 		"available": true,
 		"reason":    string(KnowledgeRan),
 		"note":      "",
+		"coverage":  covered(knowledge.Coverage{}),
 	}
-	outcome(out, knowledge.Outcome{})
 	unavailable := func(reason KnowledgeReason, note string) (any, error) {
 		out["available"] = false
 		out["reason"] = string(reason)
@@ -340,22 +331,18 @@ func (s Sources) knowledgeSearch(ctx context.Context, p Params) (any, error) {
 			"this node is still indexing what it has projected, so a search "+
 				"here would answer empty for pages that exist")
 	}
-	// AN EMPTY PHRASE IS THE SEAM'S PROBE rather than an early return:
-	// nothing runs, but the answer carries the modes this backend serves as
-	// asked and why the asked one would degrade, so a screen offers the
-	// modes honestly before its reader types — see [knowledge.Searcher].
+	if text == "" {
+		// NO PHRASE IS THE QUESTION "COULD I SEARCH HERE", which the gates
+		// above have answered: a screen says why it cannot before its reader
+		// types.
+		return out, nil
+	}
 	result := searcher.Search(ctx, knowledge.Query{
 		Text:  text,
 		Org:   organization,
 		Limit: KnowledgeHitLimit,
-		Mode:  mode,
 	})
-	outcome(out, result.Outcome)
-	if text == "" {
-		// A PROBE HAS NO HITS, whatever a backend put in its result: a list
-		// under a phrase nobody typed would be an answer to no question.
-		return out, nil
-	}
+	out["coverage"] = covered(result.Coverage)
 	rows := make([]map[string]any, 0, len(result.Hits))
 	for _, hit := range result.Hits {
 		rows = append(rows, map[string]any{
@@ -364,6 +351,8 @@ func (s Sources) knowledgeSearch(ctx context.Context, p Params) (any, error) {
 			"url":       hit.URL,
 			"container": hit.Container,
 			"snippet":   hit.Snippet,
+			// AN EMPTY LIST, never null, of what a screen marks.
+			"matched": append([]string{}, hit.Matched...),
 			// The seam carries no modified time, and a made-up one would be
 			// worse than none: a reader deciding whether a page is current
 			// would be deciding on a fiction.
@@ -394,35 +383,14 @@ func searchTextRefusal(text string) error {
 		tooLong.Bytes, knowledge.MaxQueryBytes)
 }
 
-// outcome writes what a ranked search did onto its answer: the four fields
-// `knowledge` and `work_search` share, so one screen control reads both.
-//
-// NEVER NULL: an absent outcome — a search that did not run — is an empty
-// mode list, no served mode and a coverage of no nodes, not complete. A
-// screen that has to guard each field is a screen that renders `null` the
-// first time it forgets one.
-func outcome(out map[string]any, o knowledge.Outcome) {
-	modes := make([]string, 0, len(o.Modes))
-	for _, m := range o.Modes {
-		modes = append(modes, string(m))
+// covered is what a ranked search covered, as `knowledge` and `work_search` both
+// answer it. NEVER NULL: a search that did not run is a coverage of no nodes,
+// not complete, so no screen has to guard the field.
+func covered(c knowledge.Coverage) knowledge.Coverage {
+	if c.Nodes == nil {
+		c.Nodes = []knowledge.NodeCoverage{}
 	}
-	coverage := o.Coverage
-	if coverage.Nodes == nil {
-		coverage.Nodes = []knowledge.NodeCoverage{}
-	}
-	out["served_mode"] = string(o.ServedMode)
-	out["modes"] = modes
-	out["coverage"] = coverage
-	out["degraded"] = string(o.Degraded)
-}
-
-// modeNames is the search modes as a refusal names them.
-func modeNames() []string {
-	out := make([]string, 0, len(knowledge.Modes))
-	for _, m := range knowledge.Modes {
-		out = append(out, string(m))
-	}
-	return out
+	return c
 }
 
 // KnowledgeReason says WHY a knowledge search did not run, as a stable value
@@ -483,8 +451,8 @@ func (r KnowledgeReason) Valid() bool {
 	return false
 }
 
-// KnowledgeHitLimit bounds one search. It matches what a turn-start prefetch
-// asks for, so the screen and the agent see the same top slice.
+// KnowledgeHitLimit bounds one search: what a screen lists at once, since an
+// answer has no second page.
 const KnowledgeHitLimit = 10
 
 // organization resolves the running company's org, or nil.

@@ -399,6 +399,8 @@ type flags struct {
 	kept string
 	// agy-save's: the conversation's store, and the file its save is written to.
 	db, out string
+	// claude-memory's: the hook event it fires at, left its look before the run.
+	event string
 	// repo-config's: the harness whose config it digests, and a directory of
 	// the checkout.
 	harness, dir string

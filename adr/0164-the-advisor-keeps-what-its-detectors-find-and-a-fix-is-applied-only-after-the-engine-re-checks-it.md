@@ -43,7 +43,9 @@
 - **An applied fix is checked for its effect.** The condition clearing within the class's horizon resolves the finding as fixed by it; still holding at the horizon, the finding reopens as ineffective and that fix is never offered again for that key.
 - **Staffing is advised from the flow record.** Per group of identical seats, over a rolling window, the hours work wanted a seat and did not get it, the hours it was held and why, and each seat's busy and idle hours (read off the flow state `internal/worklet` records for every item in progress, never a second record) decide whether to add a seat like the busiest one, add a fallback model on another account, or remove one seat, each behind a minimum of evidence.
 
-The engine still never sends a fix (ADR-0115), and atlas findings name their entries only to a holder of the atlas app, now at read rather than when computed ([ADR-0141](0141-the-advisor-lists-what-the-atlas-shows-needs-a-person-and-names-entries-only-to-a-holder.md)). A platform notice is still read off its condition and never kept ([ADR-0116](0116-an-administrator-notice-is-read-off-its-condition.md)): a notice is not a finding.
+The engine still never sends a change to the company (ADR-0115), and atlas findings name their entries only to a holder of the atlas app, now at read rather than when computed ([ADR-0141](0141-the-advisor-lists-what-the-atlas-shows-needs-a-person-and-names-entries-only-to-a-holder.md)). A platform notice is still read off its condition and never kept ([ADR-0116](0116-an-administrator-notice-is-read-off-its-condition.md)): a notice is not a finding.
+
+**Amended by ADR-3361.** While it looks into a finding, the Advisor's model may end it by a few requests of its own that change nothing of the company's. Such a finding is applied from then on, and checked for its effect as one a person applied a change to is.
 
 ## Why the obvious alternatives are wrong
 

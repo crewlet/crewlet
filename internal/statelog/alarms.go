@@ -175,10 +175,6 @@ const (
 	// InteractiveSearchTarget is what an interactive search was promised.
 	InteractiveSearchTarget = time.Second
 
-	// SemanticCoverageFloor is the fraction of a corpus that must have
-	// current vectors for semantic recall to be what it claims.
-	SemanticCoverageFloor = 0.95
-
 	// CensusDriftFactor is how far an observed read rate may exceed the rate
 	// the log's sizing was derived from. Twice: the byte ceiling, trim cadence
 	// and join model are all functions of that number, so at 2× they describe
@@ -237,6 +233,15 @@ const (
 	// run on in its own box. Sooner, every call at Needs approval would raise
 	// it. Held to the TTL by a test (internal/engine).
 	MCPApprovalGrace = 10 * time.Minute
+
+	// ObjectsRaiseGrace is how long a data node may be unable to ask the broker
+	// for its bucket's raise before a person is told: ten minutes. What passes
+	// by itself is shorter: an election takes seconds, a restarted broker a
+	// minute or two, and the lease of a node that died raising lapses after
+	// twice a raise's budget, four minutes on a clustered broker (held under
+	// this by a test in internal/engine). Until then nothing is lost but room
+	// the bucket did not have before.
+	ObjectsRaiseGrace = 10 * time.Minute
 )
 
 // ReadModel is what one domain DECLARES about the linearizable reads its log
@@ -311,11 +316,8 @@ const (
 	KindDeferredOld         Kind = "deferred_old"
 	KindFloorUnknown        Kind = "floor_unknown"
 	KindSearchSlow          Kind = "search_slow"
-	KindSearchDegraded      Kind = "search_degraded"
 	KindSearchScoped        Kind = "search_scoped"
 	KindHistoryPartial      Kind = "history_partial"
-	KindRecallBelowFloor    Kind = "recall_below_floor"
-	KindIVFRecallBelowFloor Kind = "ivf_recall_below_floor"
 	KindRecordsGated        Kind = "records_gated"
 	KindFeedUnreadable      Kind = "feed_unreadable"
 	KindFeedDeadLettered    Kind = "feed_dead_lettered"
@@ -334,6 +336,7 @@ const (
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
 	KindStreamCopyShort           Kind = "stream_copy_short"
+	KindStreamWritesStopped       Kind = "stream_writes_stopped"
 
 	// The runs in boxes on the node's machine and the room it has for them
 	// (docs/guides/deployment.md, "The boxes' line"): a harness whose largest
@@ -360,6 +363,7 @@ const (
 	KindCodeChecksBacklog      Kind = "code_checks_backlog"
 	KindCodeMergeRateOver      Kind = "code_merge_rate_over_capacity"
 	KindCodeRefsNearLimit      Kind = "code_refs_near_limit"
+	KindCodeCopyDamaged        Kind = "code_copy_damaged"
 
 	// The model kinds, each about ONE model entry ([PerEntryKinds]).
 	KindLLMCredentialExpiring    Kind = "llm_credential_expiring"
@@ -464,8 +468,8 @@ type Reading struct {
 	// DeferredAge is how long this node has held the oldest record it could not
 	// apply on one log, from the position heartbeat's first sighting of it (the
 	// instant [Health.Fault] measures the grace from, via [DeferredSince.Age]),
-	// and DeferredRecord which record: its position and the record version it
-	// was written at against the one this build reads. Per DOMAIN, from
+	// and DeferredRecord which record: its position and the fields it needs that
+	// this build does not read ([Deferral.Told]). Per DOMAIN, from
 	// [DomainInputs], never the node's oldest: every log's copy is judged on its
 	// own (ADR-0079), and one alarm naming the oldest hid the others.
 	DeferredAge    time.Duration
@@ -484,10 +488,9 @@ type Reading struct {
 	// SearchP95 is the knowledge scans this node coordinated.
 	SearchP95 time.Duration
 
-	// SearchDegradedFraction and SearchScopedFraction are the fractions of
-	// searches answered without the semantic half and without the whole
-	// corpus.
-	SearchDegradedFraction, SearchScopedFraction float64
+	// SearchScopedFraction is the fraction of searches answered without the
+	// whole corpus.
+	SearchScopedFraction float64
 
 	// HistoryPartialFraction is the fraction of this node's fleet history reads
 	// answered without every live data node, and HistoryReadBudget the budget
@@ -496,24 +499,6 @@ type Reading struct {
 	// above this framework (ADR-0015).
 	HistoryPartialFraction float64
 	HistoryReadBudget      time.Duration
-
-	// SemanticCoverage is the fraction of the corpus with current vectors. A
-	// pointer, for HeadroomFraction's reason: with no embeddings configured
-	// nothing is measured, and zero coverage is the alarm, not the absence.
-	SemanticCoverage *float64
-
-	// IVFRecall is the recall the latest measurement of the semantic index found
-	// against the exact scan (ADR-0028), in the query shape nearest its floor,
-	// IVFShape; IVFRecallFloor is that shape's floor, IVFMeasuredOn how many
-	// sources the corpus held.
-	//
-	// The floor is supplied: the curve is internal/search's FloorAt, which
-	// imports this package. A pointer, for SemanticCoverage's reason: an index
-	// never trained, or retired for the corpus's size, measured nothing.
-	IVFRecall      *float64
-	IVFRecallFloor float64
-	IVFMeasuredOn  int
-	IVFShape       string
 
 	// RecordsGated and FeedUnreadable are counts over the last day. Any
 	// value above zero is an alarm: a gated record is recoverable by
@@ -648,9 +633,13 @@ type Reading struct {
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
-	// ObjectsBucketWhy why; zero where no raise was refused.
+	// ObjectsBucketWhy why; zero where no raise is owed. ...Unasked is a raise
+	// the node could not ask for rather than one the broker refused, still being
+	// asked for after ...UnaskedFor: what the bucket kept is not known then.
 	ObjectsBucketWanted, ObjectsBucketKept int64
 	ObjectsBucketWhy                       string
+	ObjectsBucketUnasked                   bool
+	ObjectsBucketUnaskedFor                time.Duration
 
 	// ObjectiveBurns is every service objective this node is spending the error
 	// budget of too fast, each over the fastest pair of windows that fires
@@ -685,6 +674,18 @@ type Reading struct {
 	ShortCopyMember  string
 	ShortCopyMissing uint64
 	ShortCopyFor     time.Duration
+
+	// StoppedWrites is how many things this node's embedded broker no longer
+	// writes, as internal/stoppedwrites read it, and the rest is the one that costs
+	// the most: StoppedWritesAll for a broker that switched every stream off, else its
+	// stream, "" for the broker's own list of streams, and the consumer, "" unless it is
+	// a consumer's position. StoppedWritesCopies is how many copies the stream has, zero
+	// where unread.
+	StoppedWrites         int
+	StoppedWritesAll      bool
+	StoppedWritesStream   string
+	StoppedWritesConsumer string
+	StoppedWritesCopies   int
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -835,13 +836,21 @@ type Reading struct {
 	CodeMirrorFailingRepo string
 	CodeMirrorFailingFor  time.Duration
 
+	// CodeCopiesDamaged is how many repository copies this Gitlet node holds
+	// damaged after a repair ended nothing, or a check left what it found
+	// (internal/gitlet/cache's DamagedCopies). ...Said names the first of them,
+	// each with why and whether it is being repaired now, and counts the rest.
+	// Judged by the cache at each repair (ADR-0015); raised by the node whose
+	// copies they are.
+	CodeCopiesDamaged     int
+	CodeCopiesDamagedSaid string
+
 	// ExecutorResumesBlocked is how many seats' runs, across the fleet, finished
 	// their executor's job and failed their last resume on a condition only an
 	// operator clears (internal/sandbox's Coordinator.ResumesBlocked).
 	// ...Seat is the run waiting longest, ...Node the node holding it, ...Kind
 	// the condition, ...For how long since the first such failure in a row. Read
-	// fleet-wide, as a satellite holding the seat evaluates no table (the package
-	// doc's "A run waiting for an operator is raised fleet-wide").
+	// fleet-wide, as a satellite holding the seat evaluates no table.
 	ExecutorResumesBlocked    int
 	ExecutorResumeBlockedSeat string
 	ExecutorResumeBlockedNode string
@@ -1186,6 +1195,11 @@ type rule struct {
 	// it: nothing the engine does will, so it is settled as it is raised.
 	halts bool
 
+	// known marks a condition the row itself says everything of: the one step that
+	// ends it, which only a person takes, or that nothing need be done. A notice
+	// says it, and the Advisor finds nothing to look into ([Known]).
+	known bool
+
 	// environment marks a state of the machine or of the fleet's shared parts (a
 	// volume, a pool, a clock, a feed, an applier): while it stands on a node, what
 	// fails there looks like the engine's own fault and is put down to it.
@@ -1281,8 +1295,8 @@ var table = []rule{
 			"if its own rows end within that log and `log_stopped` does not name that log " +
 			"there: stop the other node, " + MoveAside + " and start it " +
 			"again. Otherwise the command refuses there, and `-force` gives up what only " +
-			"the other node holds. Only the vectors and the usage days are re-anchored on " +
-			"each data node, as their lines say. To give up a node's newer rows, while " +
+			"the other node holds. Only the usage days are re-anchored on each data " +
+			"node, as their line says. To give up a node's newer rows, while " +
 			"another data node still serves the log, stop it, " + MoveAside +
 			" and start it again, or evict it with `crewlet retention evict`. Where none " +
 			"does, bring the rows and the broker back from one backup with `crewlet " +
@@ -1523,23 +1537,6 @@ var table = []rule{
 			"no range. See docs/guides/search.md.",
 	},
 	{
-		kind:  KindSearchDegraded,
-		title: "Search is missing meaning-based results",
-		person: "Some searches ran without meaning-based matching, so their results are less relevant. " +
-			"Check the embeddings provider.",
-		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("%.0f%% of searches were answered without their "+
-					"semantic half", r.SearchDegradedFraction*100),
-				r.SearchDegradedFraction > 0
-		},
-		remedy: "The embeddings provider or the vector domain is failing, or a " +
-			"node's copy of the vectors is out of service (its " +
-			"`estate_copy_not_served` line names the fault), which the asking " +
-			"node answers by giving that node's range (its own included) to " +
-			"the others for half a minute. Search still answers; it answers " +
-			"less well, and silently.",
-	},
-	{
 		kind:  KindSearchScoped,
 		title: "Search covered only part of the content",
 		person: "Some searches skipped part of the content because a server did not answer, " +
@@ -1589,52 +1586,6 @@ var table = []rule{
 			"it in the usage domain; a live node that keeps missing the budget is " +
 			"slow on its own store or its route, and its own `pool_starved` and " +
 			"`apply_lag` alarms say which.",
-	},
-	{
-		kind:  KindRecallBelowFloor,
-		title: "Search indexing is behind",
-		person: "Some content is not yet indexed for meaning-based search, so results can miss it. " +
-			"Check the embeddings provider if it does not catch up.",
-		fires: func(r Reading) (string, bool) {
-			if r.SemanticCoverage == nil {
-				return "", false
-			}
-			return fmt.Sprintf("%.0f%% of the corpus has current vectors, against a "+
-					"%.0f%% floor", *r.SemanticCoverage*100, SemanticCoverageFloor*100),
-				*r.SemanticCoverage < SemanticCoverageFloor
-		},
-		remedy: "The embed duty is behind. Semantic recall is answering from a " +
-			"corpus it does not cover.",
-	},
-	{
-		// The floor is the evaluation's, borrowed (ADR-0015): the recall curve
-		// `crewlet search eval` judges against, at the searched corpus's size.
-		// A training installs the smallest probe count that meets it, and a
-		// re-measurement finding none retrains in the same tick, so a recall
-		// below it was measured probing every list and says the codes fail this
-		// corpus, not that the index was trained badly.
-		kind:  KindIVFRecallBelowFloor,
-		title: "Search accuracy is below target",
-		person: "Meaning-based search misses more good matches than it should on this content. " +
-			"Report it, since only a product update can fix it.",
-		fires: func(r Reading) (string, bool) {
-			if r.IVFRecall == nil {
-				return "", false
-			}
-			return fmt.Sprintf("the semantic index's latest measurement found "+
-					"recall %.4f against the exact scan in the %s shape over %d "+
-					"sources, below its %.4f floor", *r.IVFRecall, r.IVFShape,
-					r.IVFMeasuredOn, r.IVFRecallFloor),
-				*r.IVFRecall < r.IVFRecallFloor
-		},
-		remedy: "The 1-bit first stage is failing this corpus, index or not: " +
-			"`crewlet search eval` against a backup's copy of the estate " +
-			"measures the full scan beside the index in every query shape and " +
-			"will say the same. The remedy is the evaluation's: raise " +
-			"BinaryOversample, then an int8 first stage, both code changes (see " +
-			"docs/guides/search.md). No index is installed meanwhile, so " +
-			"searches answer from the full scan at the recall the evaluation " +
-			"reports.",
 	},
 	{
 		kind:  KindRecordsGated,
@@ -1988,15 +1939,25 @@ var table = []rule{
 	{
 		kind:  KindObjectsBucketRaiseRefused,
 		title: "File storage could not grow",
-		person: "File storage could not grow to its configured size, so uploads are held to its old limit. " +
-			"Give the message broker more room.",
+		person: "Uploads are still held to the old storage limit. " +
+			"Give the message broker more room, or bring it back if it does not answer.",
 		fires: func(r Reading) (string, bool) {
+			if r.ObjectsBucketUnasked {
+				return fmt.Sprintf("store.objects.nats_max_bytes asks for %s, and for %s this node has "+
+						"not been able to ask the broker for it, so the nats object bucket keeps the "+
+						"reservation it has: %s. The node goes on asking by itself",
+						bytesHuman(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
+					r.ObjectsBucketUnaskedFor >= ObjectsRaiseGrace
+			}
 			return fmt.Sprintf("store.objects.nats_max_bytes asks for %s and the nats object "+
 					"bucket keeps its %s reservation: %s", bytesHuman(r.ObjectsBucketWanted),
 					bytesHuman(r.ObjectsBucketKept), r.ObjectsBucketWhy),
 				r.ObjectsBucketWanted > 0
 		},
-		remedy: "A data node raises the bucket at boot once the broker can grant the difference " +
+		remedy: "Where the detail says the node has not been able to ask, it goes on asking by " +
+			"itself and needs no restart: see why the broker or the coordination store does not " +
+			"answer it. Where the broker refused, a data node raises the bucket at its next " +
+			"boot once the broker can grant the difference " +
 			"and still keep 1 GiB for the coordination records. Give the broker more room " +
 			"(raise `stream.store_max_bytes`, or free the volume holding `stream.store_dir`), " +
 			"or lower `store.objects.nats_max_bytes` to what the detail says fits, and restart " +
@@ -2126,6 +2087,24 @@ var table = []rule{
 			"is up (stream_lead_handed_over); with that member down it can lead, and what it lacks then " +
 			"reads as never written. The alarm clears once this copy holds as much again. See " +
 			"docs/guides/deployment.md, A member whose copy is short.",
+	},
+	{
+		// Not local, as the row above. HALTS: the broker refuses the writes until it
+		// starts again, whatever becomes of the disk.
+		kind:        KindStreamWritesStopped,
+		halts:       true,
+		environment: true,
+		title:       "A server can no longer save company data",
+		person: "A server's disk failed it, and it stopped saving some of the company's shared data. " +
+			"Check the disk, then restart that server.",
+		fires: func(r Reading) (string, bool) { return r.stoppedWritesSaid(), r.StoppedWrites > 0 },
+		remedy: "Look at the volume under stream.store_dir: whether it is full, read-only or failing. The node's log " +
+			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
+			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
+			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
+			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
+			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
+			"everybody. See docs/guides/deployment.md, A stream that is no longer written.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses
@@ -2529,6 +2508,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMCredentialExpiring,
+		known: true,
 		title: "A model sign-in expires soon",
 		person: "A model's sign-in expires within a month, and agents using it then stop. " +
 			"Renew it before it expires.",
@@ -2543,6 +2523,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMCredentialExpiresSoon,
+		known: true,
 		title: "A model sign-in expires this week",
 		person: "A model's sign-in expires within days, and agents using it then stop. " +
 			"Renew it now.",
@@ -2586,6 +2567,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMLimit,
+		known: true,
 		title: "A model reached its usage limit",
 		person: "A model hit its plan's usage limit, so its agents use their fallback until it resets. " +
 			"No action is needed unless this is unexpected.",
@@ -2666,6 +2648,38 @@ var table = []rule{
 			"\"Mirrors and imports\".",
 	},
 	{
+		// A copy no repair made whole: the cache judged each at its repair, so the
+		// rule fires at any count (ADR-0015). The repository's own packs are in
+		// the object store and every other Gitlet node has a copy of its own, so
+		// this is the node's that holds the damaged one, and halts nothing. It
+		// explains code_pack_checksum_mismatch: a pack damaged in the object store
+		// too stops the repair, and each request the copy cannot serve logs it.
+		kind:     KindCodeCopyDamaged,
+		explains: []string{"code_pack_checksum_mismatch"},
+		title:    "A server's copy of a repository is damaged",
+		person: "A server's copy of a repository is damaged, so git may fail there. " +
+			"Fix the cause in its details, then repair it in Gitlet's settings.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d repository copy(ies) on this node are damaged and not repaired: %s",
+					r.CodeCopiesDamaged, r.CodeCopiesDamagedSaid),
+				r.CodeCopiesDamaged > 0
+		},
+		remedy: "Nothing pushed is lost: the packs are in the object store, and a copy is only " +
+			"what this node serves git from. What the copy cannot serve fails here, while " +
+			"the other Gitlet nodes serve the repository from copies of their own. End what " +
+			"stopped each repair first, which the line says: an object store this node could " +
+			"not read (its health, and this node's way to it); a pack the store no longer " +
+			"holds, or holds damaged, which no repair brings back, so restore it from a " +
+			"backup (docs/guides/backup.md); too little memory to check the copy, so give " +
+			"the node more. A copy that was built again and is still damaged points at this " +
+			"node's own disk: its `code_cache_rebuild_refused` line names the repository and " +
+			"what git met. Then press Repair damaged copies under Settings › Gitlet, or " +
+			"repair one with `crewlet gitlet verify -repo <name> -repair` on " +
+			"this node: left alone, a repair that failed is tried again only once git fails " +
+			"in the copy again, and up to a day later. The alarm clears once a check has " +
+			"seen the copy whole. See docs/guides/gitlet.md, \"Status and verify\".",
+	},
+	{
 		// A seat's run whose finished job cannot be resumed until an operator
 		// clears a condition: the give-up never ends it. The sandbox judged each
 		// failure, so the rule fires at any count (ADR-0015). Read fleet-wide off
@@ -2707,7 +2721,7 @@ var table = []rule{
 		kind:  KindMCPServerFailing,
 		title: "A tool server is down",
 		person: "A tool server is not running, so no agent can use its tools. " +
-			"Fix the error it reports, then restart it.",
+			"Fix the error it reports, then try it again.",
 		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started > 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
@@ -2718,8 +2732,8 @@ var table = []rule{
 		},
 		remedy: mcpRemedy("No agent is offered the server's tools until an instance serves. " +
 			"Fix what the failure names (its address, its command, or the credentials it " +
-			"reads); the engine keeps trying every five minutes, and Restart on the " +
-			"server's page (`POST /mcp-servers/<name>/retry`) tries every instance now."),
+			"reads); the engine keeps trying every five minutes, and Try again on the " +
+			"alarm (`POST /mcp-servers/<name>/retry`) tries every instance now."),
 	},
 	{
 		// Some instances serving and some not, past the same ceiling: a node's
@@ -2727,7 +2741,7 @@ var table = []rule{
 		kind:  KindMCPServerPartial,
 		title: "A tool server is down for some agents",
 		person: "A tool server is not running everywhere, so some agents cannot use its tools. " +
-			"Fix the error it reports, then restart it.",
+			"Fix the error it reports, then try it again.",
 		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started == 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
@@ -2742,9 +2756,9 @@ var table = []rule{
 		},
 		remedy: mcpRemedy("The agents and nodes whose instance serves are not affected. Fix " +
 			"what the failure names, usually one node's environment or one agent's " +
-			"credentials; Restart on the alarm (`POST /mcp-servers/<name>/retry`, with " +
-			"`seat` for one agent's instance) tries it now rather than on the five-minute " +
-			"schedule."),
+			"credentials; Try again on the alarm (`POST /mcp-servers/<name>/retry`) tries " +
+			"what is down now rather than on the five-minute schedule, and leaves the rest " +
+			"serving."),
 	},
 	{
 		// An instance held back past a provisioning pass for a credential that
@@ -2771,6 +2785,7 @@ var table = []rule{
 		// Raised as soon as a node lists the tool: a name is refused by a rule,
 		// so no wait would change it.
 		kind:  KindMCPToolsRefused,
+		known: true,
 		title: "Some tools cannot be offered",
 		person: "Some of a tool server's tools have names agents cannot use, so no agent sees them. " +
 			"Shorten or change the server's tool prefix.",
@@ -2790,6 +2805,7 @@ var table = []rule{
 		// its grant (in the vendor's words). Raised at once: it is a person's
 		// step and no wait ends it.
 		kind:  KindMCPOAuthNeedsSignIn,
+		known: true,
 		title: "A tool server needs a sign-in",
 		person: "A tool server's sign-in is missing or can no longer be renewed, " +
 			"so no agent can use its tools. " +
@@ -2817,6 +2833,7 @@ var table = []rule{
 		// A grant running out within [MCPSignInNotice], where its vendor said
 		// when: nothing renews the grant itself but a person signing in again.
 		kind:  KindMCPOAuthExpiring,
+		known: true,
 		title: "A tool server sign-in runs out soon",
 		person: "A tool server's sign-in is running out, and agents lose its tools when it does. " +
 			"Sign in to it again.",
@@ -2842,6 +2859,7 @@ var table = []rule{
 		// A call waiting on a person past the grace: its run is parked and its
 		// seat free, so nothing fails, but the work waits on somebody.
 		kind:  KindMCPApprovalWaiting,
+		known: true,
 		title: "A tool call waits for approval",
 		person: "An agent's work is paused until someone answers a tool call it asked to make. " +
 			"Allow or deny it.",
@@ -2866,6 +2884,7 @@ var table = []rule{
 		// person before every call, which nobody is told otherwise until a call is
 		// held. No span: a definition is changed or it is not.
 		kind:  KindMCPToolsChanged,
+		known: true,
 		title: "A tool changed and needs review",
 		person: "A tool server changed or added tools, which now ask a person before every call. " +
 			"Review the change, then accept or block it.",
@@ -3164,6 +3183,36 @@ func Evaluate(r Reading) []Alarm {
 	return out
 }
 
+// stoppedWritesSaid says what this node's broker no longer writes and what that means
+// for the rest of the fleet.
+func (r Reading) stoppedWritesSaid() string {
+	var said string
+	switch {
+	case r.StoppedWritesAll:
+		return "this node's broker switched all its streams off: it writes and reads none of them"
+	case r.StoppedWritesStream == "":
+		said = "this node's broker no longer writes its copy of the list of streams"
+	case r.StoppedWritesConsumer != "":
+		said = fmt.Sprintf("this node's broker no longer writes its copy of where consumer %s of stream %s stands",
+			r.StoppedWritesConsumer, r.StoppedWritesStream)
+	default:
+		switch r.StoppedWritesCopies {
+		case 0:
+			said = fmt.Sprintf("this node's broker no longer writes stream %s", r.StoppedWritesStream)
+		case 1:
+			said = fmt.Sprintf("this node's broker no longer writes stream %s, and no other member has a copy: "+
+				"every write to it is refused", r.StoppedWritesStream)
+		default:
+			said = fmt.Sprintf("this node's broker no longer writes its copy of stream %s, one of %d: the stream "+
+				"goes on while most copies are written", r.StoppedWritesStream, r.StoppedWritesCopies)
+		}
+	}
+	if r.StoppedWrites > 1 {
+		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
+	}
+	return said
+}
+
 // EvaluateLocal reports every [LocalKinds] alarm currently true, in the
 // table's own order: the table as a node running no state log evaluates it,
 // over a reading holding only what that node measures of itself.
@@ -3334,6 +3383,12 @@ func EnvironmentKinds() []Kind {
 // Halts reports whether work stands still under kind until a person ends it.
 func Halts(kind Kind) bool {
 	return slices.Contains(kindsWhere(func(r rule) bool { return r.halts }), kind)
+}
+
+// Known reports whether kind's own words say all there is to know of it: the one step
+// that ends it, a person's, or that nothing need be done.
+func Known(kind Kind) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool { return r.known }), kind)
 }
 
 // Explains reports whether the line at error named event is put down to kind while it

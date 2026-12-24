@@ -78,6 +78,32 @@ func TestAFindingLeadsWithItsHeadlineNumbersAndOnePrimaryAction(t *testing.T) {
 	}
 }
 
+// A FINDING OF AN ALARM SAYS WHICH ALARM, whatever it is about: its page reads what was last
+// heard of the thing by that, and the alarm's own row links it by that. No other class has one.
+//
+// Mutations, each red: say it of an alarm about the servers alone; say another class's focus.
+func TestAFindingOfAnAlarmSaysWhich(t *testing.T) {
+	t.Parallel()
+	for want, f := range map[string]advisor.Finding{
+		"volume_low": {Class: advisor.ClassEngineAlarm, Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "volume_low"}},
+		"mcp_server_failing": {Class: advisor.ClassEngineAlarm, Focus: "mcp_server_failing",
+			Subject: advisor.Subject{Kind: advisor.SubjectToolServer, Name: "linear"}},
+		"": {Class: advisor.ClassEngineError, Focus: "store_write_failed"},
+	} {
+		body, err := json.Marshal(advisor.Observation{Finding: f})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := findingView{}.finding(advisordomain.FindingRow{Class: string(f.Class), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (got.Alarm == nil) != (want == "") || got.Alarm != nil && *got.Alarm != want {
+			t.Errorf("a finding of %s about %+v is of the alarm %v, want %q", f.Class, f.Subject, got.Alarm, want)
+		}
+	}
+}
+
 // A PAGE FIX'S PRESS SAYS WHAT IT DOES, by the page it opens: "Take a
 // backup", "Open ENG-1", never "Open it", which names neither the act nor
 // its object. Mutation: label every page alike, and a row's one press tells

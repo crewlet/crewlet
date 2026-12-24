@@ -90,7 +90,7 @@ func applyBoxArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchi
 		}
 		return affected(res), nil
 	}
-	// AN ACT THIS BUILD DOES NOT NAME at a version it reads: a writer's
+	// AN ACT THIS BUILD DOES NOT NAME on a record it reads: a writer's
 	// mistake, which writes nothing on every node alike.
 	return 0, nil
 }

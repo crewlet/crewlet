@@ -34,8 +34,11 @@ type AdvisorReportSummary struct {
 	WrittenAt time.Time     `json:"written_at"`
 	Opened    int           `json:"opened"`
 	Resolved  int           `json:"resolved"`
-	Applied   int           `json:"applied"`
-	Dismissed int           `json:"dismissed"`
+	// EndedAlone is how many of the resolved the Advisor ended by itself, and Applied how
+	// many a person applied a change to.
+	EndedAlone int `json:"ended_alone"`
+	Applied    int `json:"applied"`
+	Dismissed  int `json:"dismissed"`
 	// Headline is the week's headline numbers ([advisor.Headline]), each
 	// beside the week before's where the report has it.
 	Headline []advisor.Metric `json:"headline"`
@@ -121,8 +124,8 @@ func reportOf(row advisordomain.ReportRow) (AdvisorReport, error) {
 	}
 	return AdvisorReport{
 		AdvisorReportSummary: AdvisorReportSummary{Week: row.Week, Period: AdvisorPeriod{From: row.From, To: row.To},
-			WrittenAt: row.WrittenAt, Opened: r.Opened, Resolved: r.Resolved, Applied: r.Applied, Dismissed: r.Dismissed,
-			Headline: advisor.Headline(r.Metrics)},
+			WrittenAt: row.WrittenAt, Opened: r.Opened, Resolved: r.Resolved, EndedAlone: r.EndedAlone,
+			Applied: r.Applied, Dismissed: r.Dismissed, Headline: advisor.Headline(r.Metrics)},
 		Metrics: nonNil(r.Metrics), Unread: nonNil(r.Unread), Top: nonNil(r.Top), Summary: r.Summary,
 		Days: nonNil(r.Days),
 	}, nil

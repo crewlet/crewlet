@@ -1510,6 +1510,70 @@ func (unservingStore) ServeNotes(context.Context, string, sandbox.NoteServe) ([]
 	return nil, context.DeadlineExceeded
 }
 
+// A POLL IS ANSWERED NO MORE THAN ITS POLLER READS ([mcpbridge.PollBytes]): what a
+// job is owed past it, as in a long meet, is the next poll's, whose cursor asks for
+// it, so everything is answered, once and in order.
+//
+// Mutation: answer all that is due at once, or pass over what the poll has no room for
+// and answer a shorter one after it, and this goes red.
+func TestAPollIsAnsweredNoMoreThanItsPollerReads(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
+	runs, _ := steersOver(t, steerRing, store)
+	launch := workingRunOn(t, store, runs, "run-1", executor.OpenCodeName)
+	widest := func(runes int) string { return strings.Repeat("\U0001F680", runes) }
+	for i := range steer.MaxPendingNotes - 1 {
+		fileSealed(t, runs, "run-1", steer.Note{ID: fmt.Sprintf("n-%d", i), By: "founder",
+			Text: widest(steer.MaxNoteRunes)})
+	}
+	for i := 0; ; i++ {
+		w := wakeAbout(fmt.Sprintf("m-%d", i), widest(steer.MaxWakeRunes))
+		w.Meet = "0b8f4a52-6f0e-4a0e-9a53-1f1c1f1f0a01"
+		err := runs.fileWake(ctx, "run-1", launch, w)
+		if errors.Is(err, sandbox.ErrWakesSpent) {
+			break
+		}
+		if err != nil || i > sandbox.MaxMeetWakes {
+			t.Fatalf("filing a meet's message %d: %v", i+1, err)
+		}
+	}
+	// A SHORT ONE LAST, which the room the first poll has left would still take: answered
+	// there, it moves the cursor past everything before it.
+	fileSealed(t, runs, "run-1", steer.Note{ID: "n-last", By: "founder", Text: "Go on."})
+	row, _, err := store.Get(ctx, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var owed, got []string
+	for _, n := range row.Steer.Notes {
+		owed = append(owed, n.ID)
+	}
+	inbox := boundInbox(t, runs, store, "run-1", launch)
+	viewHolds(t, inbox, len(owed))
+	polls := 0
+	for after := 0; len(got) < len(owed); polls++ {
+		notes, _ := inbox.Wait(ctx, after)
+		if len(notes) == 0 {
+			break
+		}
+		held := 0
+		for _, n := range notes {
+			got, held, after = append(got, n.ID), held+len(n.Message), n.Seq
+		}
+		if held > mcpbridge.PollBytes {
+			t.Errorf("poll %d is answered %d bytes of %d notes, past the %d a poller reads", polls+1, held, len(notes),
+				mcpbridge.PollBytes)
+		}
+	}
+	if polls < 2 {
+		t.Fatalf("the premise: %d notes and messages take one poll, want more than one's bytes", len(owed))
+	}
+	if !slices.Equal(got, owed) {
+		t.Errorf("the polls were answered %v, want everything owed once, in order: %v", got, owed)
+	}
+}
+
 // A POLLED NOTE IS SERVED ON ITS RECORD BEFORE IT IS ANSWERED. A harness that
 // polls for its notes (OpenCode's plugin) delivers what it is answered and
 // confirms it only once it has, so a note answered with nothing on the record

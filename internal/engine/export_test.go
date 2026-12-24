@@ -90,6 +90,14 @@ func CodeReadingForTest(ctx context.Context, e *Engine) statelog.Reading {
 	return r
 }
 
+// LiveForTest has e's node stand live among its fleet's, holding roles, as a
+// started one claims it does: for a case outside the package that never starts
+// e, and whose subject asks the live nodes.
+func LiveForTest(t testing.TB, e *Engine, roles ...string) {
+	t.Helper()
+	claimPresences(t, e.backends.Coord, map[string][]string{e.selfNode(): roles})
+}
+
 // PollHomeForTest runs one backstop pass of e's Gitlet home loop now, read at
 // a stale floor ([gitlethome.Loop.Poll]), for a case outside the package whose
 // subject is what a running node's home work raises — a mirror dialed, a
@@ -435,14 +443,4 @@ func (HandBack) Shown(t *testing.T, what string, s *screen.Stream,
 
 	t.Helper()
 	return nextRecord(t, what, s, func(r screen.Record) bool { return r.View != nil && holds(r.View) }).View
-}
-
-// EmbedderWidth is the width of the embedder e's current epoch embeds with, or
-// 0 with none.
-func EmbedderWidth(e *Engine) int {
-	held := e.embeddings.Load()
-	if held == nil || *held == nil {
-		return 0
-	}
-	return (*held).Width()
 }

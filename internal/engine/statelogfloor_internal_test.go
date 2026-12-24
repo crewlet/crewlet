@@ -36,7 +36,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -78,7 +77,7 @@ func TestTheFloorIsThePublishedFloorRatherThanTheTicksConclusion(t *testing.T) {
 		"a blocked trim keeps what it licensed":     {domain: doclet.Domain{}, gen: 3, want: 3_000},
 		"a conclusion the counted minimum dragged":  {domain: iamdomain.Domain{}, gen: 3, want: 3_000},
 		"a domain the trim never reached":           {domain: executordomain.Domain{}, gen: 3, want: 0},
-		"a domain the read never asked about":       {domain: search.Domain{}, gen: 3, err: true},
+		"a domain the read never asked about":       {domain: atlasdomain.Domain{}, gen: 3, err: true},
 		"a floor from a previous generation":        {domain: worklet.Domain{}, gen: 4, want: 0},
 		"a floor from a generation ahead":           {domain: gitlet.Domain{}, gen: 3, err: true},
 		"one of this log, ahead":                    {domain: chatlet.Domain{}, gen: 3, on: logMade, err: true},
@@ -385,7 +384,7 @@ func TestTheRecoveryPathDrawsItsLineAtTheNextRecord(t *testing.T) {
 		return s.rejoining || rejoins.Load() > 0
 	}
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind},
 		Gen:     running.runner.Committed().Generation,
 		Scope:   statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
@@ -598,9 +597,9 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	if gate == nil {
 		t.Fatal("the node runs no node gate")
 	}
-	vectors := s.Domain(search.Domain{}.Name())
-	if vectors == nil {
-		t.Fatal("the vector domain is not running")
+	days := s.Domain(usageName)
+	if days == nil {
+		t.Fatal("the usage domain is not running")
 	}
 	// EVERY IDENTITY-CLAIMING LOG, the tracker's first: the gesture judges
 	// and writes each.
@@ -630,8 +629,8 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		domains := map[string]coord.DomainPosition{
 			running.domain.Name(): {Generation: generation, Seq: trackerSeq,
 				AppliedThrough: trackerSeq, StreamCreatedAt: running.runner.KeyedTo()},
-			vectors.domain.Name(): {Generation: vectors.runner.Committed().Generation,
-				StreamCreatedAt: vectors.runner.KeyedTo()},
+			days.domain.Name(): {Generation: days.runner.Committed().Generation,
+				StreamCreatedAt: days.runner.KeyedTo()},
 		}
 		for _, r := range others {
 			domains[r.domain.Name()] = coord.DomainPosition{
@@ -691,12 +690,12 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		}
 	}
 
-	// THE PUBLISHED FLOOR HAS PASSED IT — and the vectors' floor is further
+	// THE PUBLISHED FLOOR HAS PASSED IT — and the usage log's is further
 	// still, which refuses nothing: a compacted domain forms no expectation
 	// of zero, so a node behind in it is a coverage figure.
 	report(1)
 	floor(running, at.Seq)
-	floor(vectors, 1_000_000)
+	floor(days, 1_000_000)
 	refusedIn(running.domain.Name(), 1, at.Seq, 1)
 
 	// THE STREAM HAS LOST WHAT IT NEEDS while the published floor says
@@ -855,13 +854,18 @@ func TestAFloorIsReadAcrossTheGenerationsOfOneStream(t *testing.T) {
 // AN ARTEFACT IS HELD AGAINST EVERY LOG BY THE RECORD AT ITS CHECKPOINT: past the end of
 // a log each node follows from its own rows it is placed below the first record written
 // since, and where another log holds another record there it is refused. Before the
-// transfer a log that does not answer refuses nothing; after it, it does.
+// transfer a log or a floor that does not answer refuses nothing; after it, it does. A floor
+// above the artefact's generation answered, and refuses before a byte is transferred.
+//
+// Mutation: file that floor under what could not be read.
 func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
 	quietHeartbeat(s)
-	putVector(t, e, "page", "text", 1)
+	// Its own trim publishes every log's floor at its start, over the one below.
+	quietRetention(t, e)
+	publishTurns(t, s.Domain(usageName), e.id, "2026-01-01", 1)
 	mustApply(t, e, "a record on the tracker's log", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(time.Now(), "evict"), "node-gone")
 	})
@@ -885,15 +889,14 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 		return m
 	}
 
-	vectors := search.Domain{}.Name()
-	stats, err := s.Domain(vectors).log.Stats(t.Context())
+	stats, err := s.Domain(usageName).log.Stats(t.Context())
 	if err != nil {
-		t.Fatalf("read the vectors' log: %v", err)
+		t.Fatalf("read the usage log: %v", err)
 	}
-	past := moved(vectors, func(at *statelog.DomainPosition) { at.Seq = stats.LastSeq + 1_000 })
+	past := moved(usageName, func(at *statelog.DomainPosition) { at.Seq = stats.LastSeq + 1_000 })
 	places, err := s.stillUsable(t.Context(), s.openLogs(), past)
-	if at := places[vectors].At; err != nil || at.Seq != stats.LastSeq || at.Generation != 1 {
-		t.Errorf("an artefact past the vectors' log, which ends at %d, is placed at %s, %v, want its end in "+
+	if at := places[usageName].At; err != nil || at.Seq != stats.LastSeq || at.Generation != 1 {
+		t.Errorf("an artefact past the usage log, which ends at %d, is placed at %s, %v, want its end in "+
 			"generation 1", stats.LastSeq, at, err)
 	}
 
@@ -918,6 +921,25 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 	}
 	if _, err := s.stillUsable(unanswered, s.openLogs(), artefact); err == nil {
 		t.Error("after the transfer, logs that do not answer let the artefact in")
+	}
+
+	at := artefact.Domains[tracker]
+	if err := s.fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: tracker, Generation: at.Generation + 1,
+		TrimTo: 1, Floor: 1, RemovedFrom: at.StreamCreatedAt, At: time.Now().UTC(), By: "node-gone"}); err != nil {
+		t.Fatalf("publish the floor an evicted peer left: %v", err)
+	}
+	unread := &stateLog{nodeID: s.nodeID, fleet: &oneFloorUnread{fleetRegister: s.fleet, domain: tracker}}
+	if _, err := unread.weighOffer(t.Context(), s.openLogs(), artefact); err != nil {
+		t.Errorf("before the transfer, a floor that does not answer refuses the offer: %v", err)
+	}
+	if _, err := unread.stillUsable(t.Context(), s.openLogs(), artefact); err == nil {
+		t.Error("after the transfer, a floor that does not answer lets the artefact in")
+	}
+	for name, weigh := range map[string]func(context.Context, map[string]*jetstream.DomainLog,
+		statelog.Manifest) (map[string]statelog.Placement, error){"before": s.weighOffer, "after": s.stillUsable} {
+		if _, err := weigh(t.Context(), s.openLogs(), artefact); err == nil || !strings.Contains(err.Error(), "re-anchor "+at.Stream) {
+			t.Errorf("%s the transfer, a floor above the artefact's generation answers %v, want a refusal", name, err)
+		}
 	}
 }
 

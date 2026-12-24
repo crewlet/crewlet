@@ -10,10 +10,10 @@ import (
 
 // A CREDENTIAL'S WRITE A LATER TURN READS CARRIES THE APPS IT USED HERE, AND NO
 // PERSON'S DOES (ADR-0109, ADR-0112). A token's create records its resolved
-// apps at [worklet.AppsKeptVersion] whether or not it wakes anybody: the work
-// pickup bounds the turn it starts by them (Writer.carries, asked by
-// Writer.recordedApps). A person's write carries none, even when handed some,
-// and stays at the base version: the turn reads the seat's holder instead.
+// apps whether or not it wakes anybody: the work pickup bounds the turn it
+// starts by them (Writer.carries, asked by Writer.recordedApps). A person's
+// write carries none, even when handed some, and names no field: the turn reads
+// the seat's holder instead.
 //
 // Mutation: leave the apps off the record — the token's task carries none; ask
 // them only of what a record wakes — the quiet task carries none; keep them
@@ -21,17 +21,17 @@ import (
 func TestACredentialsWriteCarriesTheAppsItUsedHere(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
-	worklets := []iam.Grant{iam.GrantWorklet}
+	worklets, appsNeeded := []iam.Grant{iam.GrantWorklet}, []string{"MutationRecord.ActorApps"}
 	for _, c := range []struct {
 		id, actor string
 		kind      worklet.AuthorKind
 		woken     bool
 		want      []iam.Grant
-		version   int
+		needs     []string
 	}{
-		{"t-by-token", "token:ci", worklet.AuthorOperator, true, worklets, worklet.AppsKeptVersion},
-		{"t-quiet-by-token", "token:ci", worklet.AuthorOperator, false, worklets, worklet.AppsKeptVersion},
-		{"t-by-person", "jane-founder", worklet.AuthorHuman, true, nil, 1},
+		{"t-by-token", "token:ci", worklet.AuthorOperator, true, worklets, appsNeeded},
+		{"t-quiet-by-token", "token:ci", worklet.AuthorOperator, false, worklets, appsNeeded},
+		{"t-by-person", "jane-founder", worklet.AuthorHuman, true, nil, nil},
 	} {
 		w := r.writer.As(c.actor, c.kind, worklet.Provenance{OperatorID: c.actor, Apps: worklets})
 		task := newTask(c.id)
@@ -48,27 +48,27 @@ func TestACredentialsWriteCarriesTheAppsItUsedHere(t *testing.T) {
 		if err != nil {
 			t.Fatalf("decode %s: %v", c.id, err)
 		}
-		if record.Actor != c.actor || !slices.Equal(record.ActorApps, c.want) || record.V != c.version ||
-			record.ActorAppsKept != (c.want != nil) {
-			t.Errorf("%s is recorded as %q carrying %v (kept %v) at version %d, want %v at %d",
-				c.id, record.Actor, record.ActorApps, record.ActorAppsKept, record.V, c.want, c.version)
+		if record.Actor != c.actor || !slices.Equal(record.ActorApps, c.want) ||
+			!slices.Equal(record.Needs, c.needs) {
+			t.Errorf("%s is recorded as %q carrying %v and needing %q, want %v and %q",
+				c.id, record.Actor, record.ActorApps, record.Needs, c.want, c.needs)
 		}
 	}
 }
 
 // A CREDENTIAL'S ASSIGNMENT CARRIES ITS APPS ONLY WHERE IT MOVES THE ASSIGNEE
 // (ADR-0109, ADR-0112): the work pickup reads only rows that moved an
-// assignee, so a move keeps them at [worklet.AppsKeptVersion], while a
-// reassertion to the current holder, written with the wake the tool builds
-// (naming nobody), carries none and stays at the base version.
+// assignee, so a move carries them, while a reassertion to the current holder,
+// written with the wake the tool builds (naming nobody), carries none and names
+// no field.
 //
 // Mutation: ask the apps of every record of kind assignee again
 // (Writer.recordedApps(carries || kind == ChangeAssignee)), and the reassertion
-// carries Worklet at the kept version.
+// carries Worklet.
 func TestACredentialsAssignmentCarriesItsAppsOnlyWhereItMovesTheAssignee(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
-	worklets := []iam.Grant{iam.GrantWorklet}
+	worklets, appsNeeded := []iam.Grant{iam.GrantWorklet}, []string{"MutationRecord.ActorApps"}
 	token := r.writer.As("token:ci", worklet.AuthorOperator,
 		worklet.Provenance{OperatorID: "token:ci", Apps: worklets})
 	task := newTask("t-handed")
@@ -78,12 +78,12 @@ func TestACredentialsAssignmentCarriesItsAppsOnlyWhereItMovesTheAssignee(t *test
 	}
 	r.drain()
 	for _, c := range []struct {
-		name    string
-		want    []iam.Grant
-		version int
+		name  string
+		want  []iam.Grant
+		needs []string
 	}{
-		{"a move of the assignee", worklets, worklet.AppsKeptVersion},
-		{"a reassertion to the holder", nil, 1},
+		{"a move of the assignee", worklets, appsNeeded},
+		{"a reassertion to the holder", nil, nil},
 	} {
 		after := task
 		after.Assignee = "ana"
@@ -98,10 +98,9 @@ func TestACredentialsAssignmentCarriesItsAppsOnlyWhereItMovesTheAssignee(t *test
 		if err != nil {
 			t.Fatalf("decode %s: %v", c.name, err)
 		}
-		if !slices.Equal(record.ActorApps, c.want) || record.V != c.version ||
-			record.ActorAppsKept != (c.want != nil) {
-			t.Errorf("%s is recorded carrying %v (kept %v) at version %d, want %v at %d",
-				c.name, record.ActorApps, record.ActorAppsKept, record.V, c.want, c.version)
+		if !slices.Equal(record.ActorApps, c.want) || !slices.Equal(record.Needs, c.needs) {
+			t.Errorf("%s is recorded carrying %v and needing %q, want %v and %q",
+				c.name, record.ActorApps, record.Needs, c.want, c.needs)
 		}
 		task = after
 	}

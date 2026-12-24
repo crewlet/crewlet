@@ -7,8 +7,9 @@ import (
 
 // holdClient is the hold client a run's own node script asks the engine
 // through (hold_client.mjs): one copy for every such script, OpenCode's plugin,
-// Kimi's driver and Qwen Code's helper, written beside the script that imports it under
-// [holdClientFile], since an import names a file beside its importer.
+// Kimi's driver, Qwen Code's helper and Pi's extension, written beside the script
+// that imports it under [holdClientFile], since an import names a file beside its
+// importer.
 //
 //go:embed hold_client.mjs
 var holdClient []byte

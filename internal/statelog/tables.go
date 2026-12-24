@@ -3,6 +3,7 @@ package statelog
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -30,6 +32,10 @@ type tables struct {
 	ops      string
 	deferred string
 	scope    string
+
+	// domain decodes a retained record's envelope, for what it needs
+	// ([tables.unreadIn]).
+	domain Domain
 
 	// derivation is the rule set this applier derives at ([Deriver]),
 	// stamped on a checkpoint row only when the row is FIRST written: this
@@ -93,6 +99,7 @@ func domainTables(d Domain) (tables, error) {
 		ops:      d.OpsTable(),
 		deferred: d.DeferredTable(),
 		scope:    d.ScopeIndex(),
+		domain:   d,
 	}
 	for field, name := range map[string]string{
 		"DeferredTable": t.deferred,
@@ -192,10 +199,10 @@ func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, er
 // storedAt is the broker's instant for the record this transaction consumed at
 // p, by which the checkpoint NAMES its record ([cursorRow.storedAt]), and newest
 // the newest of any it consumed, which only raises the row's own. applied is
-// the highest record version this transaction applied, zero for none, and
-// raises the row's own ([tables.raiseApplied]).
+// the fields the records this transaction applied needed, added to the row's
+// own ([tables.addApplied]).
 func (t tables) setCursor(ctx context.Context, tx *sql.Tx, p Position, created, storedAt,
-	newest, now time.Time, applied int) error {
+	newest, now time.Time, applied []string) error {
 
 	// THE DERIVATION IS WRITTEN ON INSERT ONLY: an existing row's moves
 	// only in [tables.setDerivation], beside the rows it re-derived, so a
@@ -204,49 +211,77 @@ func (t tables) setCursor(ctx context.Context, tx *sql.Tx, p Position, created, 
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
 			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
-			 updated_at, applied_version, derivation)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 updated_at, applied_fields, derivation)
+		VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?)
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
 			stream_created_at = excluded.stream_created_at,
 			stored_at         = excluded.stored_at,
 			newest_stored_at  = MAX(statelog_cursor.newest_stored_at, excluded.newest_stored_at),
-			updated_at        = excluded.updated_at,
-			applied_version   = `+raisedApplied("excluded.applied_version"),
+			updated_at        = excluded.updated_at`,
 		t.stream, int64(p.Generation), int64(p.Seq),
 		store.EncodeTime(created), encodeInstant(storedAt), encodeInstant(newest),
-		store.EncodeTime(now), int64(applied), t.derivation)
+		store.EncodeTime(now), t.derivation)
 	if err != nil {
 		return fmt.Errorf("statelog: write the cursor at %s: %w", p, err)
 	}
-	return nil
+	return t.addApplied(ctx, tx, applied)
 }
 
-// raiseApplied raises the highest record version this stream's rows were
-// applied from to at least v, in a transaction that applied a record without
-// moving the checkpoint: a build reprocessing what an earlier one retained.
+// addApplied adds to the fields this stream's rows were applied from, for every
+// transaction that applied a record: the live loop's beside the checkpoint, and
+// a build reprocessing what an earlier one retained, which moves none.
 //
-// A snapshot's manifest states it, and a joiner refuses rows holding a record
-// version its build cannot read, since arriving past that record it could never
-// apply, defer or reprocess it. Not the donor BUILD's version: that names
-// versions no record carries yet, so a rolling upgrade's older nodes would
-// refuse every upgraded donor.
-func (t tables) raiseApplied(ctx context.Context, tx *sql.Tx, v int) error {
-	_, err := tx.ExecContext(ctx, `
-		UPDATE statelog_cursor SET applied_version = `+raisedApplied("?")+`
-		WHERE stream = ?`, int64(v), t.stream)
+// A snapshot's manifest states them, and a joiner refuses rows holding a field
+// its build does not read, since arriving past that record it could never
+// apply, defer or reprocess it. Not what the donor BUILD reads: that names
+// fields no record carries yet, so a rolling upgrade's older nodes would
+// refuse every upgraded donor. Only ever added to.
+func (t tables) addApplied(ctx context.Context, tx *sql.Tx, needs []string) error {
+	if len(needs) == 0 {
+		return nil
+	}
+	held, err := t.applied(ctx, tx)
 	if err != nil {
-		return fmt.Errorf("statelog: raise the applied record version to %d: %w", v, err)
+		return err
+	}
+	all := slices.Concat(held, needs)
+	slices.Sort(all)
+	all = slices.Compact(all)
+	if len(all) == len(held) {
+		return nil
+	}
+	body, err := json.Marshal(all)
+	if err != nil {
+		return fmt.Errorf("statelog: encode the fields the rows were applied from: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE statelog_cursor SET applied_fields = ? WHERE stream = ?`,
+		string(body), t.stream); err != nil {
+		return fmt.Errorf("statelog: record the fields the rows were applied from: %w", err)
 	}
 	return nil
 }
 
-// raisedApplied is the one expression raising the row's applied record version
-// to at least by: only ever raised, since a lower-version record applied later
-// says nothing about the ones the rows already hold.
-func raisedApplied(by string) string {
-	return `MAX(statelog_cursor.applied_version, ` + by + `)`
+// applied is every versioned field the records this stream's rows were applied
+// from needed, as the checkpoint row keeps them.
+func (t tables) applied(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	var stored string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT applied_fields FROM statelog_cursor WHERE stream = ?`, t.stream).Scan(&stored); err != nil {
+		return nil, fmt.Errorf("statelog: read the fields the rows were applied from: %w", err)
+	}
+	return decodeFieldNames(stored)
+}
+
+// decodeFieldNames reads a checkpoint row's applied_fields.
+func decodeFieldNames(stored string) ([]string, error) {
+	var out []string
+	if err := json.Unmarshal([]byte(stored), &out); err != nil {
+		return nil, fmt.Errorf("statelog: a checkpoint's applied fields %q do not decode: %w", stored, err)
+	}
+	return out, nil
 }
 
 // readDerivation reads the rule set this stream's rows were derived by,
@@ -288,25 +323,24 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 	from, keeps uint32, staleAfter uint64, now time.Time) error {
 
 	p := cp.At
-	// A CREATED ROW STARTS AT APPLIED VERSION ZERO (no row means nothing
+	// A CREATED ROW STARTS WITH NO APPLIED FIELD (no row means nothing
 	// was ever applied on the stream); a replaced row keeps its own, since
 	// a reanchor keeps every row.
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
 			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
-			 updated_at, followed_from, applied_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+			 updated_at, applied_fields)
+		VALUES (?, ?, ?, ?, ?, ?, ?, '[]')
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
 			stream_created_at = excluded.stream_created_at,
 			stored_at         = excluded.stored_at,
 			newest_stored_at  = MAX(statelog_cursor.newest_stored_at, excluded.newest_stored_at),
-			updated_at        = excluded.updated_at,
-			followed_from     = excluded.followed_from`,
+			updated_at        = excluded.updated_at`,
 		t.stream, int64(p.Generation), int64(p.Seq),
 		store.EncodeTime(cp.KeyedTo), encodeInstant(cp.StoredAt), encodeInstant(later(cp.StoredAt, cp.NewestAt)),
-		store.EncodeTime(now), int64(p.Seq+1))
+		store.EncodeTime(now))
 	if err != nil {
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}
@@ -703,10 +737,10 @@ func (t tables) retain(ctx context.Context, tx *sql.Tx, rec Record, compacted bo
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO `+t.deferred+`
-			(position, subject, subject_kind, subject_id, version, payload, stored_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+			(position, subject, subject_kind, subject_id, payload, stored_at)
+		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (position) DO NOTHING`,
-		key, subject, rec.Subject.Kind, rec.Subject.ID, rec.V, rec.framed,
+		key, subject, rec.Subject.Kind, rec.Subject.ID, rec.framed,
 		store.EncodeTime(rec.StoredAt)); err != nil {
 		return fmt.Errorf("statelog: retain the record at %s: %w", rec.Position, err)
 	}
@@ -732,7 +766,6 @@ func (t tables) retain(ctx context.Context, tx *sql.Tx, rec Record, compacted bo
 // published, at the position they were published at.
 type retained struct {
 	position int64
-	version  int
 	payload  []byte
 	storedAt time.Time
 }
@@ -741,7 +774,7 @@ type retained struct {
 // first, so a long-stalled upgrade's backlog is paged rather than loaded whole.
 func (t tables) deferredAfter(ctx context.Context, tx *sql.Tx, after int64, limit int) ([]retained, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT position, version, payload, stored_at FROM `+t.deferred+`
+		`SELECT position, payload, stored_at FROM `+t.deferred+`
 		 WHERE position > ? ORDER BY position LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("statelog: read the retained records: %w", err)
@@ -750,11 +783,10 @@ func (t tables) deferredAfter(ctx context.Context, tx *sql.Tx, after int64, limi
 	var out []retained
 	for rows.Next() {
 		var r retained
-		var version, stored int64
-		if err := rows.Scan(&r.position, &version, &r.payload, &stored); err != nil {
+		var stored int64
+		if err := rows.Scan(&r.position, &r.payload, &stored); err != nil {
 			return nil, fmt.Errorf("statelog: scan a retained record: %w", err)
 		}
-		r.version = int(version)
 		r.storedAt = store.DecodeTime(stored)
 		out = append(out, r)
 	}
@@ -787,19 +819,43 @@ func (t tables) release(ctx context.Context, tx *sql.Tx, p Position) error {
 // inside what this operation rewrites). Without the second the probe is blind
 // to the neighbour a deferred record left stale: silent data loss.
 func (t tables) deferredIn(ctx context.Context, tx *sql.Tx, s ScopeSet) (Deferral, bool, error) {
-	return t.deferredBelow(ctx, tx, s, nil)
+	packed, covered, err := t.coveredBelow(ctx, tx, s, nil)
+	if err != nil || !covered {
+		return Deferral{}, false, err
+	}
+	var framed []byte
+	if err = tx.QueryRowContext(ctx,
+		`SELECT payload FROM `+t.deferred+` WHERE position = ?`, packed).Scan(&framed); err != nil {
+		return Deferral{}, false, fmt.Errorf("statelog: read the retained record a scope is behind: %w", err)
+	}
+	scope, err := t.scopeOf(ctx, tx, packed)
+	if err != nil {
+		return Deferral{}, false, err
+	}
+	return Deferral{
+		Position: Position{
+			Stream:     t.stream,
+			Generation: uint32(packed / GenerationStride),
+			Seq:        uint64(packed % GenerationStride),
+		},
+		Unread: t.unreadIn(framed), Scope: scope,
+	}, true, nil
 }
 
-// deferredBelow is [tables.deferredIn] over the retained records BELOW a
-// position only (nil: the whole table). The reprocess asks it whether a record
-// it can now read is still covered by one it cannot; only an EARLIER one can,
-// as the live loop retained it when the table held nothing above it, and a
+// coveredBelow is the first retained record BELOW a position (nil: of the whole
+// table) that covers s, by its packed position. The reprocess asks it whether a
+// record it can now read is still covered by one it cannot; only an EARLIER one
+// can, as the live loop retained it when the table held nothing above it, and a
 // whole-table probe would let a later record hold an earlier back for ever.
-func (t tables) deferredBelow(ctx context.Context, tx *sql.Tx, s ScopeSet, below *Position) (Deferral, bool, error) {
+//
+// THE POSITION ALONE: the apply loop asks it of every record while anything is
+// retained, and a payload beside it is a record's whole bytes read and sorted
+// for an answer nobody reports.
+func (t tables) coveredBelow(ctx context.Context, tx *sql.Tx, s ScopeSet, below *Position) (int64, bool, error) {
 	closure := s.Closure()
 	roots := s.Roots()
 	if len(closure) == 0 {
-		return Deferral{}, false, nil
+		return 0, false, nil
 	}
 
 	// THE ROOTS ARE A ROW SET, NEVER A CHAIN OF `OR`s: one root per object
@@ -818,7 +874,7 @@ func (t tables) deferredBelow(ctx context.Context, tx *sql.Tx, s ScopeSet, below
 	exact = append(exact, closure...)
 	exact = append(exact, roots...)
 	args := make([]any, 0, len(roots)+len(exact)+1)
-	q := `SELECT d.position, d.version FROM ` + t.scope + ` s
+	q := `SELECT d.position FROM ` + t.scope + ` s
 	      JOIN ` + t.deferred + ` d ON d.position = s.position
 	      WHERE (s.path IN (` + placeholders(len(exact)) + `)`
 	if len(roots) > 0 {
@@ -840,24 +896,13 @@ func (t tables) deferredBelow(ctx context.Context, tx *sql.Tx, s ScopeSet, below
 	q += ` ORDER BY d.position LIMIT 1`
 
 	var packed int64
-	var version int64
-	err := tx.QueryRowContext(ctx, q, args...).Scan(&packed, &version)
-	switch {
+	switch err := tx.QueryRowContext(ctx, q, args...).Scan(&packed); {
 	case errors.Is(err, sql.ErrNoRows):
-		return Deferral{}, false, nil
+		return 0, false, nil
 	case err != nil:
-		return Deferral{}, false, fmt.Errorf("statelog: probe the deferred scope: %w", err)
+		return 0, false, fmt.Errorf("statelog: probe the deferred scope: %w", err)
 	}
-	at := Position{
-		Stream:     t.stream,
-		Generation: uint32(packed / GenerationStride),
-		Seq:        uint64(packed % GenerationStride),
-	}
-	scope, err := t.scopeOf(ctx, tx, packed)
-	if err != nil {
-		return Deferral{}, false, err
-	}
-	return Deferral{Position: at, Version: int(version), Scope: scope}, true, nil
+	return packed, true, nil
 }
 
 // scopeOf reads a deferred record's declared scope, so a refusal can name what
@@ -903,10 +948,10 @@ func (t tables) holdsDeferred(ctx context.Context, tx *sql.Tx) (bool, error) {
 // "not about this object" for every object there is.
 func (t tables) oldestDeferred(ctx context.Context, tx *sql.Tx) (Deferral, bool, error) {
 	var packed int64
-	var version int64
+	var framed []byte
 	err := tx.QueryRowContext(ctx,
-		`SELECT position, version FROM `+t.deferred+` ORDER BY position LIMIT 1`).
-		Scan(&packed, &version)
+		`SELECT position, payload FROM `+t.deferred+` ORDER BY position LIMIT 1`).
+		Scan(&packed, &framed)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return Deferral{}, false, nil
@@ -923,9 +968,28 @@ func (t tables) oldestDeferred(ctx context.Context, tx *sql.Tx) (Deferral, bool,
 			Generation: uint32(packed / GenerationStride),
 			Seq:        uint64(packed % GenerationStride),
 		},
-		Version: int(version),
-		Scope:   scope,
+		Unread: t.unreadIn(framed),
+		Scope:  scope,
 	}, true, nil
+}
+
+// unreadIn is [UnreadIn] over this domain's own retained records.
+func (t tables) unreadIn(framed []byte) []string { return UnreadIn(t.domain, framed) }
+
+// UnreadIn names the fields a RETAINED record of d needs and this build does not
+// read, off the bytes as published. None for one retained for another reason:
+// signed under a key the node does not hold, or behind an earlier record it
+// cannot apply.
+//
+// READ AGAIN rather than kept in a column, so a build that has since learnt a
+// field never names it. It is what a refusal REPORTS and decides nothing, so
+// bytes that no longer decode name nothing and leave the refusal standing.
+func UnreadIn(d Domain, framed []byte) []string {
+	env, err := d.Envelope(recordseal.ClaimedBody(framed))
+	if err != nil {
+		return nil
+	}
+	return d.RecordFields().Unread(env.Needs)
 }
 
 // placeholders renders n bind markers.
@@ -941,7 +1005,7 @@ func arbitrates(kinds []string, kind string) bool {
 
 // unionOfPlaceholders is n bound values as a one-column row set: a COMPOUND
 // SELECT, whose depth does not grow with n as a chained `OR` or
-// `IN (SELECT …)` does ([tables.deferredBelow]).
+// `IN (SELECT …)` does ([tables.coveredBelow]).
 func unionOfPlaceholders(n int) string {
 	if n <= 0 {
 		return ""

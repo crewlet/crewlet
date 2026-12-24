@@ -11,8 +11,8 @@ import "slices"
 // THE ONE PREDICATE: the comment tools refuse such words before posting and
 // the advisor's `person.requests_without_ask` counts those already written,
 // so the two cannot disagree. Words that ask nothing (`asks: false`) name whom
-// they like; a person's words, and an older build's record with no statement,
-// are no agent's request.
+// they like; a person's words, and words with no statement, are no agent's
+// request.
 func RequestedWithoutAsk(agent bool, asks *bool, ask string, named []string,
 	person func(handle string) bool) []string {
 

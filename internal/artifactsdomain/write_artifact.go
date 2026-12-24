@@ -56,7 +56,7 @@ func (w *Writer) Create(ctx context.Context, c Call, in CreateInput) (Published,
 	}
 	first := in.First
 	payload := CreatePayload{
-		V: baseRecordVersion, Artifact: id.String(), Kind: in.Kind, Title: in.Title,
+		Artifact: id.String(), Kind: in.Kind, Title: in.Title,
 		Description: in.Description, Icon: in.Icon, Owner: in.Owner,
 		OwnerKind: in.OwnerKind, SourceKey: in.SourceKey, Folder: in.Folder,
 		Version: VersionPayload{
@@ -324,7 +324,7 @@ func (w *Writer) Publish(ctx context.Context, c Call, in PublishInput) (Publishe
 			}
 			number = v.Number
 			return w.decision(stamp, c, subject, op, scope, opID,
-				PublishPayload{V: baseRecordVersion, Version: v, Authority: c.Authority}, at)
+				PublishPayload{Version: v, Authority: c.Authority}, at)
 		}))
 	out := Published{Artifact: in.Artifact, Number: number, VersionID: versionID, Result: res}
 	if err != nil {
@@ -497,7 +497,7 @@ func labelsFull(count int) error {
 // patchFor is the record a patch publishes, carrying only what it changes, and
 // false when it changes nothing.
 func patchFor(ctx context.Context, tx *sql.Tx, head Head, p Patch) (PatchPayload, bool, error) {
-	out := PatchPayload{V: baseRecordVersion}
+	out := PatchPayload{}
 	changed := false
 	if p.Title != nil && *p.Title != head.Title {
 		out.Title, changed = p.Title, true
@@ -601,7 +601,7 @@ func (w *Writer) Share(ctx context.Context, c Call, id artifacts.ID, s artifacts
 				}
 			}
 			return w.decision(stamp, c, subject, OpShare, scope, opID,
-				SharePayload{V: baseRecordVersion, Share: grant}, at)
+				SharePayload{Share: grant}, at)
 		}))
 	return w.written(ctx, id, opID, res, err)
 }
@@ -631,7 +631,7 @@ func (w *Writer) Unshare(ctx context.Context, c Call, id artifacts.ID, a artifac
 				return statelog.Decision{}, err
 			}
 			return w.decision(stamp, c, subject, OpUnshare, scope, opID,
-				UnsharePayload{V: baseRecordVersion, Audience: a}, at)
+				UnsharePayload{Audience: a}, at)
 		}))
 	return w.written(ctx, id, opID, res, err)
 }
@@ -677,7 +677,7 @@ func (w *Writer) Transfer(ctx context.Context, c Call, id artifacts.ID, toSeat s
 					return statelog.Decision{}, nil
 				}
 				return w.decision(stamp, c, subject, OpTransfer, scope, opID,
-					TransferPayload{V: baseRecordVersion, To: toSeat, ToKind: kind}, at)
+					TransferPayload{To: toSeat, ToKind: kind}, at)
 			})
 	})
 	return w.written(ctx, id, opID, res, err)
@@ -729,7 +729,7 @@ func (w *Writer) LinkWorkItem(ctx context.Context, c Call, id artifacts.ID, item
 				return statelog.Decision{}, err
 			}
 			return w.decision(stamp, c, subject, OpLinkWorkItem, scope, opID,
-				LinkPayload{V: baseRecordVersion, Authority: authority}, at)
+				LinkPayload{Authority: authority}, at)
 		}))
 	return w.written(ctx, id, opID, res, err)
 }
@@ -784,7 +784,7 @@ func (w *Writer) status(ctx context.Context, c Call, id artifacts.ID, op OpKind)
 				return statelog.Decision{}, fmt.Errorf("%w: %s", ErrPurging, id)
 			}
 			return w.decision(stamp, c, subject, op, scope, opID,
-				StatusPayload{V: baseRecordVersion}, at)
+				StatusPayload{}, at)
 		}))
 	return w.written(ctx, id, opID, res, err)
 }
@@ -919,7 +919,7 @@ func (w *Writer) purge(ctx context.Context, c Call, id artifacts.ID, guard func(
 						"reached its last step with no purge begun on the artifact", id)
 				}
 				return w.decision(stamp, c, subject, OpPurge, scope, step,
-					StatusPayload{V: baseRecordVersion, Dependents: dependents}, at)
+					StatusPayload{Dependents: dependents}, at)
 			})
 	})
 	return Written{Result: res}, err
@@ -953,7 +953,7 @@ func (w *Writer) beginPurge(ctx context.Context, c Call, id artifacts.ID, opID s
 					return statelog.Decision{}, errNotPurgeable
 				}
 				return w.decision(stamp, c, subject, OpPurgeBegin, scope, opID,
-					StatusPayload{V: baseRecordVersion}, at)
+					StatusPayload{}, at)
 			})
 	})
 	if _, err := w.written(ctx, id, opID, res, err); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml

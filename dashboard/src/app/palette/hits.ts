@@ -581,8 +581,8 @@ export function artifactHits(items: readonly ArtifactListItem[], nav: Navigator)
 export function searchHits(term: string, nav: Navigator, runs: ServicesRun): Hit[] {
   if (!term) return [];
   return [
-    // THE COMPANY'S WORK FIRST, ranked as an agent ranks it: the full search
-    // with its modes, which the Tasks scope's own rows are the top of.
+    // THE COMPANY'S WORK FIRST, ranked as an agent ranks it: the full search,
+    // which the Tasks scope's own rows are the top of.
     ...(runs.tracker
       ? [
           {
@@ -607,7 +607,7 @@ export function searchHits(term: string, nav: Navigator, runs: ServicesRun): Hit
             id: "search-doclet",
             icon: "book-open",
             label: `Search Doclet for “${term}”`,
-            hint: "every mode, every container",
+            hint: "every space",
             go: () => nav.to(["doclet"], { q: term }),
           } satisfies Hit,
         ]

@@ -273,15 +273,22 @@ func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	if got := counts()["refused/wakes_spent"]; got <= refused {
 		t.Errorf("counted %d refusals after %d, want the event counted as the cap's", got, refused)
 	}
-	// NOR DOES A MEET'S MESSAGE TAKE THE KEPT ROOM, however many it sends.
+	// NOR DOES A MEET'S MESSAGE TAKE THE KEPT ROOM: it is filed in room of its own.
 	run := mustRow(t, r.store, "run-1")
 	spoken := steer.Wake{ID: "mw-1", By: "ceo", Relation: steer.RelationColleague, Text: "ready"}
 	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); !errors.Is(err, sandbox.ErrWakesSpent) {
 		t.Fatalf("a colleague's message past their room = %v, want ErrWakesSpent", err)
 	}
 	spoken.Meet = "meet-1"
-	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); !errors.Is(err, sandbox.ErrWakesSpent) {
-		t.Errorf("a meet's message past its room = %v, want ErrWakesSpent", err)
+	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); err != nil {
+		t.Fatalf("a meet's message where the others' room is full = %v, want it filed", err)
+	}
+	for _, n := range wakeItems(mustRow(t, r.store, "run-1").Steer.Notes) {
+		held := slices.ContainsFunc(n.Wake.Wakes, func(w sandbox.SealedWake) bool { return w.ID == spoken.ID })
+		if held != n.Wake.Meet {
+			t.Errorf("an item of %d wakes holds the meet's message %v and is a meet's %v, want the one it is in to be",
+				len(n.Wake.Wakes), held, n.Wake.Meet)
+		}
 	}
 }
 

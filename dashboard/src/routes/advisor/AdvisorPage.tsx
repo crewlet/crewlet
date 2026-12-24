@@ -56,7 +56,7 @@ export { pagedOn };
 import { Reports } from "./Reports.tsx";
 import { AtlasFix, listItems, snoozed, type OpenApply, type RowActions } from "./rows.tsx";
 import type { AdvisorKeptFinding } from "~/protocol/advisorFindings.ts";
-import { CLOSE_REASONS, SEVERITIES, STATE_WORDS, ranked } from "./words.ts";
+import { SEVERITIES, closeWords, ranked, stateWord } from "./words.ts";
 import type { RangeDays } from "./view.ts";
 
 /** The Advisor page's tabs, as its address names them. */
@@ -132,8 +132,11 @@ function Findings({ days }: { days: RangeDays }) {
   // that says until when.
   const shown = all.filter((f) => !snoozed(f, now));
   const asleep = all.filter((f) => snoozed(f, now));
-  const engine = shown.filter((f) => f.actor === "engine");
-  const change = shown.filter((f) => f.actor === "owner");
+  // WHAT THE ADVISOR ENDED BY ITSELF asks nobody for anything while it is checked.
+  const handled = (f: AdvisorKeptFinding) =>
+    f.actor === "engine" || (f.state === "applied" && f.alone);
+  const engine = shown.filter(handled);
+  const change = shown.filter((f) => f.actor === "owner" && !handled(f));
   const blocked = all.some((f) => f.actor === "owner" && f.severity === "blocks");
   const items = (list: readonly AdvisorKeptFinding[]) =>
     listItems(list, now, row.actions, row.open, row.applyFor);
@@ -293,7 +296,7 @@ function History() {
                   const at = Date.parse(f.closed_at ?? "");
                   const about = [
                     f.subject.name,
-                    f.close_reason ? CLOSE_REASONS[f.close_reason] : null,
+                    f.close_reason ? closeWords(f.close_reason, f.alone) : null,
                   ]
                     .filter(Boolean)
                     .join(" · ");
@@ -312,7 +315,7 @@ function History() {
                       }
                       trailing={
                         <Tag variant={OUTCOME_TONES[f.state]} size="sm">
-                          {STATE_WORDS[f.state]}
+                          {stateWord(f)}
                         </Tag>
                       }
                     >

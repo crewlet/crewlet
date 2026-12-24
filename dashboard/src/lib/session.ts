@@ -39,7 +39,8 @@
  * [page] — because the tab is about to be somebody else's. And the BROWSER is
  * too: the recents and stars kept per reader in its `localStorage` outlive
  * any tab, so a sign-out deletes every reader's, and a sign-in every one but
- * the signing-in person's own (`lib/recents.ts` says why).
+ * the signing-in person's own (`lib/recents.ts` says why). A sign-out also gives
+ * up the notifications this browser gets (`lib/push.ts`).
  *
  * # Nor does a session that ended some other way
  *
@@ -63,6 +64,7 @@
 import { useCallback } from "react";
 import { buildHash, parseHash, useNavigator } from "~/app/router.tsx";
 import { framelessOf } from "~/app/nav.ts";
+import { forgetPush, restatePush } from "~/lib/push.ts";
 import { adoptReader, currentReader, noteReader } from "~/lib/reader.ts";
 import { forgetOtherReaders as forgetOtherRecents } from "~/lib/recents.ts";
 import { forgetOtherReaders as forgetOtherStars } from "~/lib/starred.ts";
@@ -70,6 +72,7 @@ import {
   auth,
   sessionNeedsEnrolment,
   sessionRestored,
+  type SessionAnswer,
   type SessionStatus,
 } from "~/protocol/index.ts";
 
@@ -181,6 +184,7 @@ async function leaving(socket: Dialler, gesture: () => Promise<void>): Promise<v
     socket.release();
     throw err;
   }
+  await forgetPush();
   leave();
 }
 
@@ -252,11 +256,16 @@ function handOver(person: string, hash: string): void {
  * own, and their stars written under the last reader's key. It answers false
  * then, because a reload is under way, and nothing should dial or draw for
  * them in a tab that still holds somebody else's.
+ *
+ * A session taken is also one this browser's notifications are stated under
+ * (`lib/push.ts`): every way a tab comes by a new one passes here.
  */
-export function takeSession(person: string): boolean {
+export function takeSession(session: Pick<SessionAnswer, "person" | "lineage">): boolean {
+  const { person } = session;
   const reader = currentReader();
   if (person === "" || reader === null || reader === person) {
     adoptReader(person);
+    restatePush(session);
     return true;
   }
   handOver(person, safeNext(location.hash));
@@ -284,7 +293,7 @@ export function sessionMoved(): Promise<void> {
   moving ??= auth
     .session()
     .then(
-      (session) => void takeSession(session.person),
+      (session) => void takeSession(session),
       () => undefined,
     )
     .finally(() => {

@@ -91,7 +91,8 @@ func TestAMessageGoesToTheBrowsersPeopleHaveOn(t *testing.T) {
 //
 // Mutation: end a device on a refused token, and a node whose clock is hours
 // off removes every device in the company; rest a service on a 429, and one
-// noisy browser quiets everybody else's.
+// noisy browser quiets everybody else's; end one just added, and a browser its
+// push service does not know yet is off before it was ever told anything.
 func TestWhatAPushServiceAnswersDecidesWhatFollows(t *testing.T) {
 	t.Parallel()
 	const never = 0
@@ -99,14 +100,16 @@ func TestWhatAPushServiceAnswersDecidesWhatFollows(t *testing.T) {
 		status int
 		header http.Header
 		told   webpush.Outcome
-		// ended is a browser that is told nothing more; alone and everybody are
-		// how long it, and any other of its service, is left alone.
-		ended           bool
+		// added is a browser turned on only a moment ago; ended is one that is
+		// told nothing more; alone and everyone are how long it, and any other of
+		// its service, is left alone.
+		added, ended    bool
 		alone, everyone time.Duration
 	}{
 		"taken":                   {status: 201, told: webpush.Delivered},
 		"no such browser":         {status: 410, told: webpush.Gone, ended: true},
 		"never heard of it":       {status: 404, told: webpush.Gone, ended: true},
+		"not heard of it yet":     {status: 410, added: true, told: webpush.Retry, alone: time.Minute},
 		"a message it won't have": {status: 413, told: webpush.Refused},
 		"a request it can't read": {status: 400, told: webpush.Refused},
 		"a token it won't take":   {status: 401, told: webpush.Retry, alone: 10 * time.Minute},
@@ -123,6 +126,11 @@ func TestWhatAPushServiceAnswersDecidesWhatFollows(t *testing.T) {
 		elsewhere := webpushtest.NewBrowser(t, "https://push.example.org/c")
 		far := w.turnOn(caller(grey, another), elsewhere)
 		to := map[string]To{a: w.to(a), b: w.to(b), far: w.to(far)}
+		if age := knownWithin; c.added {
+			w.fleet.JumpStoreClock(age - time.Second)
+		} else {
+			w.fleet.JumpStoreClock(age)
+		}
 		tells := func(id string) (sent int, told webpush.Outcome) {
 			sent = w.attempts(func() { told = w.devices.Tell(t.Context(), to[id], message) })
 			return sent, told

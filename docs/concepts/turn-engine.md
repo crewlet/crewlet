@@ -324,7 +324,7 @@ roles:
 
 Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_intake`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
 
-`intake` is asked only on a seat set to `sandbox.concurrency: auto`: in one call it answers whether new work starts beside its running runs or waits, and whether the seat joins a [meet](meets.md) it is called to ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
+`intake` is asked only on a seat set to `sandbox.concurrency: auto`: in one call it answers whether new work starts beside its running runs, waits, or is part of what one of them is doing, and whether the seat joins a [meet](meets.md) it is called to, and in which run ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
 
 ---
 
@@ -1078,7 +1078,7 @@ Every figure below is measured by the process doing the work, at the frame that 
 | `agent_phase_started` | `work_item` | As on the record |
 | `executor_collected` | `started_at` / `duration_ms` | One launch of the executor's run, from its launch (dated by the store when it named the job) to its collection on the node that read the result, so the completion poll's interval is inside it. **Not a phase**: the round's work, published once per launch when collected ([each launch is published as its own record](code-sandbox.md#what-ends-a-run-each-launch-is-published-as-its-own-record)) |
 | | `iteration` / `launch_id` | The executor round that launched it and the job: a round can launch more than once, so a launch is `(turn_id, iteration, launch_id)` |
-| | `activity_transcript` | The launch's own account of what it did, redacted; a long one keeps its first 64 KiB and its last 191 KiB in whole lines, with a note line where its middle was, all within 256 KiB. `activity_transcript_elided_lines` and `activity_transcript_elided_bytes` count what that left out (absent on a transcript kept whole) |
+| | `activity_transcript` | The launch's own account of what it did, and heard in a meet, redacted; a long one keeps its first 64 KiB and its last 191 KiB in whole lines, with a note line where its middle was, all within 256 KiB. `activity_transcript_elided_lines` and `activity_transcript_elided_bytes` count what that left out (absent on a transcript kept whole) |
 | | `harness_turns` | The model turns the launch's harness reported its own loop took (its provider calls, which the engine neither made nor timed), and what every spend figure's `calls` counts the record as. Claude Code reports them; OpenCode's stream carries no trustworthy count, so its launches report none and count as one call. The executor's own record counts none |
 | | `cost_usd` | What the launch's harness said it billed, where it says so — the one figure that sees a subscription harness's spend, which never passes through the engine's token meter. The dashboard draws tokens and never money |
 | | `harness_session` / `harness_version` | The harness's own session the launch ran, and its release — each absent where the box named none of the shape a harness gives it |

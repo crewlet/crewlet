@@ -115,6 +115,8 @@ export const AUTHORITY_REMEDIES: Readonly<Record<string, RuleRemedy | null>> = {
   // own requests are its reader's and never meet either, so it offers nothing.
   assist_refused: { action: null, grantsCure: false },
   assist_scope: { action: null, grantsCure: false },
+  // The Advisor's own request, made with nobody asked: no screen meets it.
+  not_alone: { action: null, grantsCure: false },
 };
 
 /**

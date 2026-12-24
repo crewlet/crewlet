@@ -243,6 +243,53 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		t.Errorf("over rows keyed to no stream the refusal says %q, want the eviction", said)
 	}
 
+	// A PEER FURTHER ON THE DELETED LOG re-anchored nothing on this one: it has no snapshot
+	// to adopt yet, and evicting it over its own rows would be refused as well.
+	// Mutation: count it among those that re-anchored the log and this fails.
+	in = reanchorInputs()
+	one, two := []statelog.FurtherPeer{{Node: "node-2"}}, []statelog.FurtherPeer{{Node: "node-3"}, {Node: "node-2"}}
+	for want, peers := range map[string][]statelog.FurtherPeer{
+		`"node-2" holds rows from a later reanchor of ` + probeStream + " than this node's": one,
+		"Re-anchor " + probeStream + " on node-2 first. This node then adopts":              one,
+		`"node-3" and "node-2" hold rows from a later reanchor`:                             two,
+		"on node-3, the furthest of them, first. This node then adopts":                     two,
+		"Only if node-3 is gone for good, evict it":                                         two,
+	} {
+		in.FurtherOnDeleted = peers
+		_, err = statelog.PermitReanchor(in, confirmed())
+		said, _ = statelog.Tell(err)
+		if !strings.Contains(said, want) || !strings.Contains(said, string(statelog.StopUndecidedRebuilt)) ||
+			!strings.Contains(said, "put back what was moved aside") || strings.Contains(said, "evict it there") {
+			t.Errorf("over %v further on the deleted log the refusal says %q, want %q", peers, said, want)
+		}
+	}
+
+	// ONE WHOSE REANCHOR OPENS NO HIGHER A NUMBER is adopted from by nobody unasked.
+	// Mutation: say it adopts by itself and this fails.
+	in.FurtherOnDeleted = []statelog.FurtherPeer{{Node: "node-2", Level: true}}
+	_, err = statelog.PermitReanchor(in, confirmed())
+	if said, _ = statelog.Tell(err); strings.Contains(said, "by itself") ||
+		!strings.Contains(said, "Then stop this node, "+statelog.MoveAside+" and start it, and it adopts node-2's snapshot") {
+		t.Errorf("over a further peer at no higher a number the refusal says %q, want this node's rows moved aside", said)
+	}
+
+	// WHAT NO FLAG WAIVES IS SAID BEFORE ANYBODY CONFIRMS, in the transition's words and
+	// its order: who re-anchored this log comes before who is only further.
+	// Mutations: leave either out of the status, or name the further one first.
+	for says, peers := range map[string][]string{"node-2\" holds rows from a later": nil, "node-4\" has already re-anchored": {"node-4"}} {
+		in.ReanchoredPeers = peers
+		_, err = statelog.PermitReanchor(in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt),
+			Force: true, Discard: true})
+		status := in.Splitting()
+		if status == nil || err == nil || status.Error() != err.Error() {
+			t.Errorf("the status says %v and the refusal %v, want one sentence", status, err)
+			continue
+		}
+		if !strings.Contains(status.Error(), says) {
+			t.Errorf("the status says %q, want %q first", status, says)
+		}
+	}
+
 	// AND A LOG THAT STILL HOLDS WHAT THE ROWS ARE MISSING names them too:
 	// it is what a node a peer re-anchored past reads, stopped on the
 	// peer's generation, and the case is decided before the fleet is.
@@ -352,6 +399,25 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	if said := says(rebuilt); !strings.Contains(said, itself) || !strings.Contains(said, peerItself) || strings.Contains(said, peerHere) {
 		t.Errorf("and over a rebuilt log %q, want no eviction of the peer from here", said)
 	}
+	// WHERE THE PEER'S ROWS OF THAT LOG ARE OF A DELETED STREAM neither can be evicted over
+	// its own: the peer re-anchors first, or, each past the other, one of the two is emptied.
+	gone := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Deleted: true}
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{gone}
+	if said := says(rebuilt); !strings.Contains(said, "Re-anchor OTHER and every other log it names on node-2 first") ||
+		strings.Contains(said, "evict it there") {
+		t.Errorf("over a peer's rows of a deleted log the refusal says %q, want it to re-anchor first", said)
+	}
+	gone.Level = true
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{gone}
+	if said := says(rebuilt); strings.Contains(said, "by itself") || !strings.Contains(said, "it adopts node-2's snapshot") {
+		t.Errorf("where that reanchor opens no higher a number the refusal says %q, want this node's rows moved aside", said)
+	}
+	gone.Behind = true
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{gone}
+	if said := says(rebuilt); !strings.Contains(said, "one of the two has to give up what only its rows hold") ||
+		strings.Contains(said, " -force`") {
+		t.Errorf("where each is past the other on deleted logs the refusal says %q, want one emptied", said)
+	}
 	// EACH NODE'S OWN COPY splits nothing, and nor does a fleet where nobody did.
 	own := restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"})
 	own.ClaimsIdentity = false
@@ -365,7 +431,7 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 // A DOMAIN THAT CLAIMS NO IDENTITY IS NOT HELD TO THE FLEET GUARDS.
 //
 // Both guards protect the claim that two nodes at one checkpoint hold the same
-// rows, and the vectors make no such claim: every node re-anchoring its own
+// rows, and the usage log makes no such claim: every node re-anchoring its own
 // copy is the recovery, and refusing the second one would strand it on a
 // stream it can neither read nor write. The confirmation still binds — running
 // the verb on the wrong estate is a mistake whatever the domain claims.
@@ -879,8 +945,8 @@ func seedCursor(t *testing.T, db store.ReplicatedHandle, stream string, at state
 	if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, ?, ?, ?, ?, 0)
+				(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, ?, ?, ?, ?, '[]')
 			ON CONFLICT (stream) DO UPDATE SET
 				generation = excluded.generation, seq = excluded.seq,
 				stream_created_at = excluded.stream_created_at`,
@@ -1401,8 +1467,8 @@ func TestAnEvictedNodeCannotReanchor(t *testing.T) {
 	}
 }
 
-// A DOMAIN THAT KEEPS NO GENERATION RECORD STILL MOVES: the vectors declare
-// none, and a recreated vector log is recovered by the same checkpoint move.
+// A DOMAIN THAT KEEPS NO GENERATION RECORD STILL MOVES: the usage log declares
+// none, and is recovered by the same checkpoint move once recreated.
 func TestADomainKeepingNoGenerationRecordStillMoves(t *testing.T) {
 	t.Parallel()
 	f := newReanchorFixture(t)
@@ -1678,8 +1744,8 @@ func TestAReanchoredRunnerFollowsTheAdoptedStream(t *testing.T) {
 			t.Parallel()
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
-			h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-			h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+			h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+			h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 			if err := h.run(2); err != nil {
 				t.Fatalf("run: %v", err)
 			}
@@ -1749,8 +1815,8 @@ func reanchorTheRunner(t *testing.T, h *applyHarness, born, rebuilt time.Time) {
 	// THE LOOP RESUMES on the adopted stream, from its head, in the new
 	// generation — the same runner, with no rebuild.
 	// Its first record is the one the reanchor appended, by the instant that log gives it.
-	h.fetch.offerStored(1, reanchorCreated.Add(time.Second), env(1, "edit", "c", "op-3", 1))
-	h.fetch.offer(2, env(2, "edit", "d", "op-4", 1))
+	h.fetch.offerStored(1, reanchorCreated.Add(time.Second), env(1, "edit", "c", "op-3", nil))
+	h.fetch.offer(2, env(2, "edit", "d", "op-4", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("the re-anchored loop: %v", err)
 	}
@@ -1780,7 +1846,7 @@ func reanchorTheRunner(t *testing.T, h *applyHarness, born, rebuilt time.Time) {
 }
 
 // anonymousProbe is the probe domain claiming no identity, which is what the
-// vectors are: their nodes re-anchor their own copies one at a time.
+// usage log is: its nodes re-anchor their own copies one at a time.
 type anonymousProbe struct{ probeDomain }
 
 func (anonymousProbe) ClaimsIdentity() bool { return false }
@@ -1829,7 +1895,7 @@ func TestAPeerReanchoringPastThisNodeIsEstablishedFromTheFleet(t *testing.T) {
 	// broker's end never sees the reanchor's own record, and a record need
 	// not carry its writer's generation.
 	m := newApplyHarness(t, probeDomain{})
-	m.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+	m.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -1840,7 +1906,7 @@ func TestAPeerReanchoringPastThisNodeIsEstablishedFromTheFleet(t *testing.T) {
 	if !m.runner.ObserveFleetGeneration(m.runner.Committed().Generation + 1) {
 		t.Fatal("the fleet ahead of a running loop established nothing")
 	}
-	m.fetch.offer(2, env(2, "edit", "b", "op-b", 1))
+	m.fetch.offer(2, env(2, "edit", "b", "op-b", nil))
 	select {
 	case err := <-done:
 		if !errors.Is(err, statelog.ErrGenerationPassed) {
@@ -1877,12 +1943,12 @@ func TestAPeerReanchoringPastThisNodeIsEstablishedFromTheFleet(t *testing.T) {
 func TestARecordFromALaterGenerationStopsTheApplier(t *testing.T) {
 	t.Parallel()
 	later := func(seq uint64, id string) statelog.Envelope {
-		e := env(seq, "edit", id, "op-"+id, 1)
+		e := env(seq, "edit", id, "op-"+id, nil)
 		e.Gen = 2
 		return e
 	}
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1906,7 +1972,7 @@ func TestARecordFromALaterGenerationStopsTheApplier(t *testing.T) {
 	}
 
 	anon := newApplyHarness(t, anonymousProbe{})
-	anon.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+	anon.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
 	anon.fetch.offer(2, later(2, "b"))
 	if err := anon.run(2); err != nil {
 		t.Fatalf("a domain claiming no identity refused a record from a later "+
@@ -1942,8 +2008,8 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 			t.Fatalf("NewRunner: %v", err)
 		}
 		h.runner = runner
-		h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
-		opened := env(2, "edit", "b", "op-b", 1)
+		h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
+		opened := env(2, "edit", "b", "op-b", nil)
 		opened.Gen, opened.Writer = 2, writer
 		h.fetch.offer(2, opened)
 		if err := h.run(2); !errors.Is(err, statelog.ErrGenerationPassed) {
@@ -2026,7 +2092,7 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 	t.Run("the register's verdict follows its holders", func(t *testing.T) {
 		t.Parallel()
 		h := newApplyHarness(t, probeDomain{})
-		h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+		h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
 		if err := h.run(1); err != nil {
 			t.Fatalf("run: %v", err)
 		}
@@ -2083,7 +2149,7 @@ func TestARegisterVerdictNothingStatesAnyMoreGoes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) { d.NodeID = "node-a" })
-			h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+			h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
 			if err := h.run(1); err != nil {
 				t.Fatalf("run: %v", err)
 			}
@@ -2121,8 +2187,8 @@ func TestARegisterVerdictNothingStatesAnyMoreGoes(t *testing.T) {
 func TestAStopOverAGenerationTheLogNoLongerHoldsIsLifted(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
-	opened := env(2, "edit", "b", "op-b", 1)
+	h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
+	opened := env(2, "edit", "b", "op-b", nil)
 	opened.Gen, opened.Writer = 2, "node-gone"
 	h.fetch.offer(2, opened)
 	if err := h.run(2); !errors.Is(err, statelog.ErrGenerationPassed) {
@@ -2217,7 +2283,7 @@ func TestAJoinReKeysTheRunnerOnlyToTheFleetsHistory(t *testing.T) {
 		t.Helper()
 		h := newApplyHarness(t, probeDomain{})
 		h.rebuild(probeDomain{}, born)
-		h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 		if err := h.run(1); err != nil {
 			t.Fatalf("run: %v", err)
 		}
@@ -2264,7 +2330,7 @@ func TestAJoinReKeysTheRunnerOnlyToTheFleetsHistory(t *testing.T) {
 		t.Fatalf("the runner is keyed to %s, want the live %s", got, rebuilt)
 	}
 	h.fetch.offer(2, func() statelog.Envelope {
-		e := env(2, "edit", "b", "op-2", 1)
+		e := env(2, "edit", "b", "op-2", nil)
 		e.Gen = 2
 		return e
 	}())
@@ -2291,7 +2357,7 @@ func TestARerunJudgesItsVerdictsAgainstTheCheckpointItLoads(t *testing.T) {
 		t.Helper()
 		h := newApplyHarness(t, probeDomain{})
 		h.rebuild(probeDomain{}, born)
-		h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 		if err := h.run(1); err != nil {
 			t.Fatalf("run: %v", err)
 		}
@@ -2312,7 +2378,7 @@ func TestARerunJudgesItsVerdictsAgainstTheCheckpointItLoads(t *testing.T) {
 	}
 	seedCursor(t, h.estate, probeStream, adopted, born)
 	h.fetch.offer(2, func() statelog.Envelope {
-		e := env(2, "edit", "b", "op-2", 1)
+		e := env(2, "edit", "b", "op-2", nil)
 		e.Gen = 2
 		return e
 	}())
@@ -2336,7 +2402,7 @@ func TestARerunJudgesItsVerdictsAgainstTheCheckpointItLoads(t *testing.T) {
 			"rebuild", err)
 	}
 	seedCursor(t, h.estate, probeStream, own, rebuilt)
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := rerun(t, h, 2); err != nil {
 		t.Fatalf("a re-run over rows keyed to the live stream = %v", err)
 	}
@@ -2583,8 +2649,8 @@ func TestAnAbandonedGenerationsRecordsAreVoidWhereItsReanchorIsFollowed(t *testi
 	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, 3, 0, ?, ?, 0)`,
+				(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, 3, 0, ?, ?, '[]')`,
 			probeStream, store.EncodeTime(reanchorCreated), store.EncodeTime(reanchorCreated))
 		return err
 	}); err != nil {
@@ -2592,7 +2658,7 @@ func TestAnAbandonedGenerationsRecordsAreVoidWhereItsReanchorIsFollowed(t *testi
 	}
 	placeReanchor(t, h.estate, 3, 1, 0, statelog.Opener{})
 	stamped := func(seq uint64, id string, gen uint32) statelog.Envelope {
-		e := env(seq, "edit", id, "op-"+id, 1)
+		e := env(seq, "edit", id, "op-"+id, nil)
 		e.Gen = gen
 		return e
 	}
@@ -2782,7 +2848,7 @@ func TestTheGenerationsRowsWentThroughAreThoseWhoseOpenersTheyConsumed(t *testin
 // probeBody is the probe domain's record at seq, as the fake log holds it.
 func probeBody(t *testing.T, seq uint64, opID string) []byte {
 	t.Helper()
-	body, err := json.Marshal(env(seq, "edit", fmt.Sprint(seq), opID, 1))
+	body, err := json.Marshal(env(seq, "edit", fmt.Sprint(seq), opID, nil))
 	if err != nil {
 		t.Fatalf("encode the record at %d: %v", seq, err)
 	}
@@ -3021,8 +3087,8 @@ func TestARestoredReanchorsLowerGenerationsAfterItsRecordAreVoid(t *testing.T) {
 	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, 2, 10, ?, ?, 0)`,
+				(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, 2, 10, ?, ?, '[]')`,
 			probeStream, store.EncodeTime(reanchorCreated), store.EncodeTime(reanchorCreated))
 		return err
 	}); err != nil {
@@ -3030,7 +3096,7 @@ func TestARestoredReanchorsLowerGenerationsAfterItsRecordAreVoid(t *testing.T) {
 	}
 	placeReanchor(t, h.estate, 2, 1, 11, statelog.Opener{})
 	stamped := func(seq uint64, id string, gen uint32) statelog.Envelope {
-		e := env(seq, "edit", id, "op-"+id, 1)
+		e := env(seq, "edit", id, "op-"+id, nil)
 		e.Gen = gen
 		return e
 	}

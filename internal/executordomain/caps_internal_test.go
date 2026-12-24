@@ -22,6 +22,7 @@ import (
 // bound admits is built through the writer's own encoder, every text field at
 // its cap and of `<` (six bytes JSON-escaped), and the declaration is held
 // within four times it, or the gate reserve it sizes is room no append uses.
+// Each carries every field its op may state, whose names it states beside them.
 //
 // Mutation: raise CompletedWorkMaxBytes to 64 KiB, or MaxServed to 32, and the
 // worst end no longer fits; halve MaxRecordBytes and neither does it; raise
@@ -50,6 +51,10 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 			ObjectHash: strings.Repeat("f", 64), ObjectSize: 1 << 62,
 			ContentKey: worst(secrets.MaxStreamKeyIDBytes), Carried: true}
 	}
+	shed := make([]executorkeep.ShedPlan, executorkeep.ShedPlansMaxNamed)
+	for i := range shed {
+		shed[i] = executorkeep.ShedPlan{Path: strings.Repeat("p", executorkeep.ShedPathMaxBytes), Bytes: 1 << 62}
+	}
 	records := map[string]struct {
 		subject Subject
 		op      OpKind
@@ -57,14 +62,14 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 		payload any
 	}{
 		"an end": {ConversationSubject(handle, conversation, turn), OpEnd, seatScope(handle),
-			End{V: 1, Handle: handle, Turn: turn, ConversationKey: conversation,
+			End{Handle: handle, Turn: turn, ConversationKey: conversation,
 				WorkKey: worst(WorkKeyMaxBytes), AskExcerpt: worst(AskExcerptMaxBytes),
 				WorkItem: strings.Repeat("w", executorkeep.WorkItemMaxBytes),
 				WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForKind(strings.Repeat("k", executorkeep.WordMaxBytes)),
 					Name: worst(executorkeep.ActorMaxBytes)},
 				Ending: ending, Served: served, SeenRemoval: 1 << 62}},
 		"a capture": {ConversationSubject(handle, conversation, turn), OpCapture, seatScope(handle),
-			Capture{V: 1, Handle: handle, Turn: turn, ConversationKey: conversation,
+			Capture{Handle: handle, Turn: turn, ConversationKey: conversation,
 				WorkKey: worst(WorkKeyMaxBytes), Harness: worst(executorkeep.HarnessMaxBytes),
 				HarnessVersion: worst(executorkeep.HarnessVersionMaxBytes), SessionID: worst(executorkeep.SessionIDMaxBytes),
 				Entry:  worst(executorkeep.EntryMaxBytes),
@@ -73,21 +78,22 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 				ArchiveFormat: 1 << 30, Media: media, ArchiveBytes: executorkeep.ArchiveMaxBytes,
 				LaunchSeq: 1 << 62, CaptureSeq: 1 << 62,
 				Home: worst(executorkeep.PathMaxBytes), Workspace: worst(executorkeep.PathMaxBytes),
-				ContextTokens: 1 << 62, Interrupted: true,
+				ContextTokens: 1 << 62, Interrupted: true, Trimmed: true, PlainBytes: 1 << 62,
+				ShedPlans:   &executorkeep.ShedPlans{Files: shed, More: 1 << 62, MoreBytes: 1 << 62},
 				ReadThrough: 1 << 62, Absorbs: absorbs, SeenRemoval: 1 << 62,
 				SeatBudget: 1 << 62}},
 		"a begin": {ConversationSubject(handle, conversation, turn), OpBegin, ScopeSet{Subject: true},
-			Begin{V: 1, Handle: handle, Turn: turn, ConversationKey: conversation,
+			Begin{Handle: handle, Turn: turn, ConversationKey: conversation,
 				WorkKey: worst(WorkKeyMaxBytes), ReadThrough: 1 << 62, Absorbs: absorbs,
 				BaseTurn: absorbs[0], BaseObject: objstore.KeyAt(monday).String(),
 				BaseHash: strings.Repeat("f", 64), SeenRemoval: 1 << 62}},
 		"a delete": {ConversationSubject(handle, conversation, turn), OpDelete,
-			seatScope(handle), Delete{V: 1, Handle: handle, Turn: turn,
+			seatScope(handle), Delete{Handle: handle, Turn: turn,
 				ConversationKey: conversation, Cutoff: monday}},
 		"a seat's removal": {SeatSubject(handle), OpSeatDelete, ScopeSet{Subject: true},
-			SeatDelete{V: 1, Handle: handle}},
+			SeatDelete{Handle: handle}},
 		"a removal's retention": {SeatSubject(handle), OpDelete, ScopeSet{Subject: true},
-			Delete{V: 1, Handle: handle, Cutoff: monday}},
+			Delete{Handle: handle, Cutoff: monday}},
 	}
 	largest := 0
 	stamp := statelog.Stamp{Writer: strings.Repeat("n", 128), Gen: 1 << 22}
@@ -98,6 +104,15 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 			statelog.NewOpID(monday, "executor-capture"), r.payload, monday.Add(time.Hour+123456789))
 		if err != nil {
 			t.Fatalf("%s: encode: %v", name, err)
+		}
+		var stated RecordEnvelope
+		if err := json.Unmarshal(decided.Payload, &stated); err != nil {
+			t.Fatalf("%s: decode: %v", name, err)
+		}
+		for _, field := range versionedFields {
+			if field.Op == string(r.op) && !slices.Contains(stated.Needs, field.Name) {
+				t.Errorf("%s states no %s, so this measures less than one that carries it", name, field.Name)
+			}
 		}
 		size := len(decided.Payload)
 		t.Logf("%s at its caps encodes to %d bytes (%.1f KiB)", name, size, float64(size)/1024)

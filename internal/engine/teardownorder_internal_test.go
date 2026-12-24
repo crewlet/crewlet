@@ -71,18 +71,17 @@ func TestTheClaimGatesWatchStopsBeforeWhatItsGateReads(t *testing.T) {
 	}
 }
 
-// AND THE DUTIES COME DOWN IN THE ORDER THE DOCS STATE: the embedding writer
-// before the core's trim and identity duties, every duty before its lease is
-// given back, and all of that before the native half and the logs.
+// AND THE DUTIES COME DOWN IN THE ORDER THE DOCS STATE: the usage publisher and
+// the machines' history before the trim, every duty before its lease is given
+// back, and all of that before the native half and the logs.
 //
-// The embedding duty publishes into a log the trim is deciding how far to
-// purge; a duty ticking after [Engine.releaseDuties] runs beside the peer
-// that has just taken its lease; one stopped after the logs publishes into a
-// log nothing applies.
+// The two publish into logs the trim is deciding how far to purge; a duty
+// ticking after [Engine.releaseDuties] runs beside the peer that has just taken
+// its lease; one stopped after the logs publishes into a log nothing applies.
 //
-// Mutation: move stopRetention above stopEmbedding, any duty (the object
-// collector included) below releaseDuties, or any usage-row writer (Gitlet
-// included) below stopUsage.
+// Mutation: move stopRetention above stopUsage, any duty (the object collector
+// included) below releaseDuties, or any usage-row writer (Gitlet included)
+// below stopUsage.
 func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	t.Parallel()
 	order := callsIn(t, "teardown")
@@ -94,15 +93,8 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 		}
 		return i
 	}
-	for _, core := range []string{"stopRetention", "stopIdentityDuties"} {
-		if at("stopEmbedding") > at(core) {
-			t.Errorf("the teardown ends %s before the embedding duty, which "+
-				"publishes into a log the trim is deciding how far to purge", core)
-		}
-	}
 	// THE USAGE PUBLISHER is no duty and holds no lease, but it writes the
-	// usage log the trim purges, exactly as the embedding duty writes the
-	// vectors': down before the trim, and long before the logs.
+	// usage log the trim purges: down before the trim, and long before the logs.
 	if at("stopUsage") > at("stopRetention") {
 		t.Error("the teardown ends the trim before the usage publisher, which " +
 			"publishes into a log the trim is deciding how far to purge")
@@ -137,7 +129,7 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	// tracker's rows reference: still ticking past the release, it runs beside
 	// the peer that has just taken its lease; past the core, it judges an
 	// orphan against rows that are closing.
-	for _, duty := range []string{"stopEmbedding", "stopUsage", "stopMachineHistory", "stopRetention",
+	for _, duty := range []string{"stopUsage", "stopMachineHistory", "stopRetention",
 		"stopIdentityDuties", "stopObjectCollector"} {
 		for _, later := range []string{"releaseDuties", "stopNative", "stopCore"} {
 			if at(duty) > at(later) {

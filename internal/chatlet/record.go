@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -13,107 +12,45 @@ import (
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
-// RecordVersion is the record shape THIS BUILD can decode — never the version
-// it stamps on what it writes.
-//
-// A record above it is RETAINED, not skipped (the deferral contract in
-// [github.com/crewlet/crewlet/internal/statelog]); a writer stamps the LOWEST
-// version that reads it, from [versionedFields] ([Encode]). It moves ONLY with
-// the table, to its highest version: statelogtest refuses a build reading a
-// version no field introduced, which would drop a newer peer's field.
-//
-// Versions: 1 every shape; 2 an agent's ask, the seats held back and asked, and
-// the asks answered (ADR-0113); 3 [MutationRecord.WorkingFor] (ADR-0109); 4 [OpTake];
-// 5 a carrier's pinned grants; 6 and 7 a take of [TakenHandedBack], [TakenStopped].
-const RecordVersion = StoppedVersion
-
-// StoppedVersion is the version from which a take may be of [TakenStopped],
-// for [HandedBackVersion]'s reason.
-const StoppedVersion = 7
-
-// HandedBackVersion is the version from which a take may be of
-// [TakenHandedBack], which replaces a take of [TakenJoined]: an older build
-// would refuse it, or keep the joined take that came first.
-const HandedBackVersion = 6
-
-// CarrierGrantsVersion is the version from which a record's carrier pins the
-// grants its turn held for a seat ([types.WorkingFor.Grants], ADR-0109): an
-// older build would keep the carrier without them, and its message would differ.
-const CarrierGrantsVersion = 5
-
-// TakeVersion is the version from which a record may be an [OpTake].
-const TakeVersion = 4
-
-// WorkingForVersion is the version from which a record carries whom it was
-// written for ([MutationRecord.WorkingFor]), which the applier keeps on the
-// message a post writes ([Message.WorkingFor]).
-const WorkingForVersion = 3
-
-// baseRecordVersion is version 1, the base format: what every build there has
-// ever been reads, and what a record carrying no versioned field is stamped at.
-//
-// THE BARRIER AND A REANCHOR'S GENERATION ARE PINNED AT IT FOR EVER, as every
-// gate is ([GateRecordVersion]) — never at [RecordVersion], and never left to a
-// table that could one day raise them — because of what an older node does
-// with a record it cannot read: it retains it. A retained barrier is one more
-// deferral row on that node for every linearizable read anybody makes, and a
-// node holding a deferral declines to snapshot until it upgrades; a retained
-// generation is a transition that node never makes. Neither has anything a
-// later version could add to it, and [Encode] refuses either one carrying a
-// versioned field ([RecordEnvelope.readByEveryBuild]).
-const baseRecordVersion = 1
-
 // versionedFields is every field a chat record has gained since the base
-// format, and the version a reader must be at to apply a record carrying it.
+// format, which is every one this build reads: a record names the ones it
+// carries ([Encode]), and one naming a field missing here is RETAINED, not
+// skipped (the deferral contract in [statelog]).
 //
-// A new field on a record, payload or document is a row here, [RecordVersion]
-// moved to its version, and a statelogtest candidate record carrying it, on the
-// framework's terms ([statelog.VersionedField]). Unreleased is no exemption:
-// two builds of one rolling upgrade still disagree about the field.
+// A new field on a record, payload or document is a row here and a statelogtest
+// candidate carrying it ([statelog.VersionedField]). Unreleased is no
+// exemption: two builds of one rolling upgrade still disagree about the field.
 //
-// NONE MAY EVER RIDE AN ERASE OR A PRUNE. Both install a gate
-// ([RecordEnvelope.InstallsGate]), so every build reads them for ever and
-// [Encode] refuses either carrying a versioned field.
+// NONE MAY EVER RIDE A RECORD EVERY BUILD MUST READ, an erase and a prune
+// among them ([RecordEnvelope.readByEveryBuild]): [Encode] refuses it.
 var versionedFields = statelog.RecordFields{
-	{Name: "MessagePost.Asks", Since: 2, Op: string(OpPost), Path: []string{"mutation", "asks"}},
-	{Name: "Notify.Asks", Since: 2, Path: []string{"notify", "asks"}},
-	{Name: "Notify.Held", Since: 2, Path: []string{"notify", "held"}},
-	{Name: "Notify.Asked", Since: 2, Path: []string{"notify", "asked"}},
-	{Name: "Notify.Answering", Since: 2, Path: []string{"notify", "answering"}},
-	{Name: "MutationRecord.WorkingFor", Since: WorkingForVersion, Path: []string{"working_for"}},
-	{Name: "RecordEnvelope.Op take", Since: TakeVersion, Path: []string{"op"}, Equals: string(OpTake)},
-	{Name: "WorkingFor.Grants", Since: CarrierGrantsVersion, Path: []string{"working_for", "grants"}},
-	{Name: "ReceiptTake.As handed_back", Since: HandedBackVersion, Op: string(OpTake),
+	{Name: "MessagePost.Asks", Op: string(OpPost), Path: []string{"mutation", "asks"}},
+	{Name: "Notify.Asks", Path: []string{"notify", "asks"}},
+	{Name: "Notify.Held", Path: []string{"notify", "held"}},
+	{Name: "Notify.Asked", Path: []string{"notify", "asked"}},
+	{Name: "Notify.Answering", Path: []string{"notify", "answering"}},
+	{Name: "MutationRecord.WorkingFor", Path: []string{"working_for"}},
+	{Name: "RecordEnvelope.Op take", Path: []string{"op"}, Equals: string(OpTake)},
+	{Name: "WorkingFor.Grants", Path: []string{"working_for", "grants"}},
+	{Name: "ReceiptTake.As handed_back", Op: string(OpTake),
 		Path: []string{"mutation", "as"}, Equals: string(TakenHandedBack)},
-	{Name: "ReceiptTake.As stopped", Since: StoppedVersion, Op: string(OpTake),
+	{Name: "ReceiptTake.As stopped", Op: string(OpTake),
 		Path: []string{"mutation", "as"}, Equals: string(TakenStopped)},
 }
 
-// GateRecordVersion is the version every gate-installing record carries, FOR
-// EVER.
+// RecordEnvelope decodes WHATEVER THE RECORD NEEDS, before that is asked.
 //
-// An eviction whose version this build could not read would be deferred, and a
-// deferred gate leaves this node's own gate table empty while it goes on
-// applying every record the evicted node appends — with no inverse that
-// repairs it. So it is pinned at 1 and never evolves: a field it needs that it
-// cannot have is a field that belongs somewhere else. The erase and the prune
-// install gates too, by their op, and are held to the same pin by [Encode]
-// rather than by a version field of their own.
-const GateRecordVersion = 1
-
-// RecordEnvelope decodes at EVERY version, BEFORE V is consulted.
-//
-// Its EIGHT keys — `v`, `op_id`, `subject`, `op`, `created_at`, `gen`,
+// Its EIGHT keys — `needs`, `op_id`, `subject`, `op`, `created_at`, `gen`,
 // `writer`, `scope` — are RESERVED at the top level of the format for its
-// life: a later version may add fields beside them and may never repurpose
+// life: a later build may add fields beside them and may never repurpose
 // one. It is the same split the event envelope makes between a known header
 // and an opaque body, for the same reason — a rolling upgrade puts a record
 // this build cannot read on the wire, and dropping it would make every upgrade
 // an outage.
 type RecordEnvelope struct {
-	// V is the record version. Refused for the PAYLOAD when unknown,
-	// never for this struct.
-	V int `json:"v"`
+	// Needs names the versioned fields the record carries, stated by the
+	// encoder; none for the base format.
+	Needs []string `json:"needs,omitempty"`
 
 	// OpID is the operation, in the state log's grammar — a UUIDv7 whose
 	// leading bits are the instant it was minted, which is what the
@@ -168,8 +105,8 @@ type RecordEnvelope struct {
 // InstallsGate reports whether this record installs an apply gate.
 //
 // ANSWERED FROM THE ENVELOPE ALONE, because a node that cannot decode the
-// payload must answer it: it turns an unknown version into a STOP rather than
-// a deferral.
+// payload must answer it: it turns a record it cannot read into a STOP rather
+// than a deferral.
 //
 // An eviction is a gate by its KIND; an ERASE and a PRUNE by their OP, on an
 // ordinary channel subject. Both DELETE message rows, and a deferred deletion
@@ -183,20 +120,19 @@ func (e RecordEnvelope) InstallsGate() bool {
 // a gate ([RecordEnvelope.InstallsGate]), the read index's barrier, the trim's
 // trimmed record and a reanchor's generation.
 //
-// Each is pinned at [baseRecordVersion] because of what an older node does with
-// a record it cannot read. A deferred gate leaves its gate table empty while it
-// applies every record the gate governs, with no inverse that repairs it; a
-// retained barrier is one more deferral row for every linearizable read; a
-// retained trimmed record keeps every anchor it names; a retained generation is
-// a transition never made. So none may carry a versioned field, and [Encode]
-// refuses one that does.
+// None may carry a versioned field, and [Encode] refuses one that does, because
+// of what an older node does with a record it cannot read. A deferred gate
+// leaves its gate table empty while it applies every record the gate governs,
+// with no inverse that repairs it; a retained barrier is one more deferral row
+// for every linearizable read; a retained trimmed record keeps every anchor it
+// names; a retained generation is a transition never made.
 func (e RecordEnvelope) readByEveryBuild() bool {
 	return e.InstallsGate() || e.Op == OpBarrier || e.Op == OpTrimmed ||
 		e.Op == OpGeneration
 }
 
 // MutationRecord is one committed mutation: the envelope plus everything a
-// build at this version may read.
+// build may read of it.
 type MutationRecord struct {
 	RecordEnvelope
 
@@ -207,7 +143,7 @@ type MutationRecord struct {
 	Expect uint64 `json:"expect,omitempty"`
 
 	// Mutation is the typed payload for (Subject.Kind, Op), left as OPAQUE
-	// BYTES when the version is above this build's.
+	// BYTES when the record needs a field this build does not read.
 	Mutation json.RawMessage `json:"mutation,omitempty"`
 
 	Actor      string     `json:"actor,omitempty"`
@@ -223,7 +159,7 @@ type MutationRecord struct {
 	// or prune (no versioned field may ride those). The turn the record wakes
 	// works for them (notify.FirstPartyWriter), never for the writing seat,
 	// which holds every app. KEPT ON THE MESSAGE A POST WRITES
-	// ([Message.WorkingFor], [WorkingForVersion]); the turn-start thread read
+	// ([Message.WorkingFor]); the turn-start thread read
 	// takes it ([Reader.TurnThread]). An older build retains a record carrying
 	// it rather than waking a seat for the writing agent.
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
@@ -235,8 +171,8 @@ type MutationRecord struct {
 	// A quiet record is otherwise ordered and applied like a loud one.
 	//
 	// A SYSTEM NARRATION (somebody joined, a prune) IS WHY: a flag on the
-	// payload is read after a version-gated decode, by which point a newer
-	// build's record has already been filed as routable.
+	// payload is read only once the whole record decodes, by which point a
+	// newer build's record has already been filed as routable.
 	Notify *Notify `json:"notify,omitempty"`
 
 	// Extra carries fields a newer build wrote, so a record round-trips
@@ -564,28 +500,11 @@ func (n *Notify) Validate() error {
 	return nil
 }
 
-// ErrFutureVersion reports a record a newer build wrote.
-//
-// It carries the SUBJECT because the caller is the applier's deferral arm,
-// which has to file the record under something — and a version error with no
-// subject is a record that can only be dropped.
-type ErrFutureVersion struct {
-	Got     int
-	Want    int
-	Subject Subject
-}
-
-func (e *ErrFutureVersion) Error() string {
-	return fmt.Sprintf("chatlet: the record on %s is version %d and this build "+
-		"reads %d — it is RETAINED at its position rather than skipped, and "+
-		"reprocessed by a build that knows the shape", e.Subject, e.Got, e.Want)
-}
-
-// DecodeEnvelope is the FIRST pass, and it never fails on version.
+// DecodeEnvelope is the FIRST pass, and it never fails on what a record needs.
 //
 // Every branch that makes an un-decodable record survivable turns on something
 // here: the subject it is filed under, the scope a writer probes for, the kind
-// and op a gate reads, and the version that decides whether there is a second
+// and op a gate reads, and the needs that decide whether there is a second
 // pass at all. A record that failed to decode AT ALL yields no position, no
 // kind, no subject and no scope, so the only thing that could ever be done
 // with it is to drop it.
@@ -595,18 +514,14 @@ func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 		return RecordEnvelope{}, fmt.Errorf("chatlet: decode the record "+
 			"envelope: %w", err)
 	}
-	if env.V <= 0 {
-		return RecordEnvelope{}, fmt.Errorf("chatlet: a record carries version "+
-			"%d — every record states its version, and one that does not "+
-			"cannot be told apart from a newer build's", env.V)
-	}
 	if err := env.Subject.Validate(); err != nil {
 		return RecordEnvelope{}, err
 	}
 	return env, nil
 }
 
-// Decode is the SECOND pass, and it is the one that may refuse on version.
+// Decode is the SECOND pass, and it refuses a record needing a field this build
+// does not read ([statelog.UnreadError]).
 //
 // It returns the envelope alongside the error whenever the envelope itself
 // decoded, because that is precisely the case the applier retains: the caller
@@ -616,9 +531,9 @@ func Decode(payload []byte) (MutationRecord, error) {
 	if err != nil {
 		return MutationRecord{}, err
 	}
-	if env.V > RecordVersion {
-		return MutationRecord{RecordEnvelope: env}, &ErrFutureVersion{
-			Got: env.V, Want: RecordVersion, Subject: env.Subject,
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return MutationRecord{RecordEnvelope: env}, &statelog.UnreadError{
+			Domain: "chatlet", Subject: env.Subject.String(), Fields: unread,
 		}
 	}
 	var rec MutationRecord
@@ -632,56 +547,35 @@ func Decode(payload []byte) (MutationRecord, error) {
 }
 
 // Encode renders a record, carrying back whatever a newer build wrote, and
-// stamps it with the lowest version that reads it.
+// states the versioned fields it needs ([statelog.RecordFields.Stamp]).
 //
 // LOSSLESS IN BOTH DIRECTIONS: a republished record (the reanchor path) keeps
 // what this build could not read. It uses [jsoncarry.Encode], not a second
 // merge: a carried field LOSES to a known one, and two implementations of that
 // rule let a stale carried copy undo the write that set it.
 //
-// A ZERO VERSION IS "STAMP IT" at [versionedFields]' minimum over the bytes. A
-// set version is kept (a relay its writer's, a barrier and a generation their
-// pinned [baseRecordVersion]) and refused when below what the record carries; a
-// [RecordEnvelope.readByEveryBuild] record is refused with any versioned field.
+// A WRITER LEAVES Needs UNSET; one already stated is kept, as a relay keeps its
+// writer's. A [RecordEnvelope.readByEveryBuild] record is refused with any
+// versioned field.
 func Encode(rec MutationRecord) ([]byte, error) { return encodeWith(rec, versionedFields) }
 
 // encodeWith is [Encode] under a named field table — the seam the stamping
-// rule is tested through, since this domain's own table is empty and a
-// stand-in can name a field on any op.
+// rule is tested through, since a stand-in table can name a field on any op.
 func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error) {
-	stamp := rec.V == 0
-	if stamp {
-		rec.V = baseRecordVersion
-	}
 	data, err := jsoncarry.Encode(rec, rec.Extra)
 	if err != nil {
-		return nil, fmt.Errorf("chatlet: encode the record on %s: %w",
-			rec.Subject, err)
+		return nil, fmt.Errorf("chatlet: encode the record on %s: %w", rec.Subject, err)
 	}
-	minimum, err := fields.Minimum(string(rec.Op), data)
+	needs, err := fields.Stamp(string(rec.Op), data, rec.Needs, rec.readByEveryBuild())
 	if err != nil {
 		return nil, fmt.Errorf("chatlet: stamp the record on %s: %w", rec.Subject, err)
 	}
-	switch {
-	case rec.readByEveryBuild() && minimum > baseRecordVersion:
-		return nil, fmt.Errorf("chatlet: the %s record on %s must be readable by "+
-			"every build for ever — an older node defers a gate, and retains a "+
-			"barrier or a generation, that it cannot read — and it carries %s, "+
-			"so a field it needs belongs somewhere else", rec.Op, rec.Subject,
-			strings.Join(fields.Carried(string(rec.Op), data), ", "))
-	case rec.V >= minimum:
-	case stamp:
-		rec.V = minimum
-		if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
-			return nil, fmt.Errorf("chatlet: encode the record on %s: %w",
-				rec.Subject, err)
-		}
-	default:
-		return nil, fmt.Errorf("chatlet: the %s record on %s is stamped version %d "+
-			"and carries %s — a build reading %d would decode it, drop what it has "+
-			"no field for and apply the rest; leave the version unset and the "+
-			"encoder stamps the lowest one that reads it", rec.Op, rec.Subject,
-			rec.V, strings.Join(fields.Carried(string(rec.Op), data), ", "), rec.V)
+	if slices.Equal(needs, rec.Needs) {
+		return data, nil
+	}
+	rec.Needs = needs
+	if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
+		return nil, fmt.Errorf("chatlet: encode the record on %s: %w", rec.Subject, err)
 	}
 	return data, nil
 }

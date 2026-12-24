@@ -157,6 +157,9 @@ var refusals = map[string]authority{
 	// these words too.
 	"assist_refused": {said: "Ask Crewlet never does this, so it stays with you."},
 	"assist_scope":   {said: "Ask Crewlet can do this only as a change you approve."},
+	// THE ENGINE'S OWN REQUEST, made with nobody asked (authz.ReasonNotAlone):
+	// read by the Advisor's model and on the finding it acted for.
+	"not_alone": {said: "Crewlet does this only when a person asks for it."},
 }
 
 // unauthorizedMessage is `unauthorized`'s sentence for the refusal detail

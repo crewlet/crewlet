@@ -2,6 +2,7 @@ package executordomain
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,63 +10,50 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A RECORD SET BELOW THE VERSION THAT READS IT IS REFUSED, naming the field:
-// the applier reads what a record carries without asking its version, so an end
-// published at 4 with the conversations it served would have its rows written
-// here and not on a node that reads 4. A record every build must read is refused
-// with a versioned field at any version.
+// A RECORD ALWAYS STATES THE FIELDS IT CARRIES, whatever it states already: a
+// build that reads no such field retains only a record that names it, and would
+// apply this one short, so its rows would differ from this build's. A record
+// every build must read is refused with a versioned field, stated or not.
 //
-// Mutation: return the bytes in either refusing arm of [Encode] and its cases
-// encode, red.
-func TestARecordSetBelowWhatItCarriesIsRefused(t *testing.T) {
+// Mutation: keep what a record states as it came, or pass every record to
+// [statelog.RecordFields.Stamp] as one some build may retain, and a case is red.
+func TestARecordStatesEveryFieldItCarries(t *testing.T) {
 	t.Parallel()
-	record := func(v int, subject Subject, op OpKind, scope ScopeSet, mutation string) MutationRecord {
+	record := func(needs []string, subject Subject, op OpKind, mutation string) MutationRecord {
 		return MutationRecord{
-			RecordEnvelope: RecordEnvelope{V: v, OpID: statelog.NewOpID(monday, "stamp"), Subject: subject, Op: op,
-				CreatedAt: monday, Gen: 1, Writer: "node-a", Scope: scope},
+			RecordEnvelope: RecordEnvelope{Needs: needs, OpID: statelog.NewOpID(monday, "stamp"), Subject: subject,
+				Op: op, CreatedAt: monday, Gen: 1, Writer: "node-a", Scope: ScopeSet{Subject: true}},
 			Mutation: json.RawMessage(mutation), Actor: "executor", ActorKind: iam.ActorSystem,
 		}
 	}
+	const servedField, newer = "End.Served", "End.SomethingNewer"
 	end := ConversationSubject(servedSeat, servedChat, newTurn())
-	const served, novel = `{"v":1,"served":["ticket:42"]}`, `{"v":1,"put":[{"executable":true}]}`
-	for name, tc := range map[string]struct {
-		rec  MutationRecord
-		says []string
-	}{
-		"an end at 4 that names what it served": {
-			record(servedVersion-1, end, OpEnd, ScopeSet{Subject: true}, served),
-			[]string{"stamped version 4", "End.Served"}},
-		"a generation carrying a versioned field": {
-			record(baseRecordVersion, GenerationSubject(2), OpGeneration, ScopeSet{Subject: true}, novel),
-			[]string{"every build for ever", "HarnessFiles.Put.Executable"}},
-		"a generation at the version that reads the field": {
-			record(RecordVersion, GenerationSubject(2), OpGeneration, ScopeSet{Subject: true}, novel),
-			[]string{"every build for ever", "HarnessFiles.Put.Executable"}},
+	for name, tc := range map[string]struct{ states, want []string }{
+		"stating nothing":               {nil, []string{servedField}},
+		"stating it":                    {[]string{servedField}, []string{servedField}},
+		"stating a newer build's field": {[]string{newer}, []string{servedField, newer}},
 	} {
-		_, err := Encode(tc.rec)
-		if err == nil {
-			t.Errorf("%s encoded", name)
-			continue
-		}
-		for _, want := range tc.says {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s: %q does not say %q", name, err, want)
-			}
-		}
-	}
-
-	// THE CONTROL: the same end at the version that reads it, and unset.
-	for _, v := range []int{servedVersion, 0} {
-		body, err := Encode(record(v, end, OpEnd, ScopeSet{Subject: true}, served))
+		body, err := Encode(record(tc.states, end, OpEnd, `{"v":1,"served":["ticket:42"]}`))
 		if err != nil {
-			t.Fatalf("an end set at %d that names what it served: %v", v, err)
+			t.Fatalf("an end that names what it served, %s: %v", name, err)
 		}
 		env, err := DecodeEnvelope(body)
 		if err != nil {
 			t.Fatalf("decode the envelope: %v", err)
 		}
-		if env.V != servedVersion {
-			t.Errorf("an end set at %d went out at %d, want %d", v, env.V, servedVersion)
+		if !slices.Equal(env.Needs, tc.want) {
+			t.Errorf("an end that names what it served, %s, went out stating %q, want %q", name, env.Needs, tc.want)
+		}
+	}
+
+	for name, states := range map[string][]string{
+		"carrying a versioned field":                nil,
+		"carrying a versioned field and stating it": {fieldHarnessExecutable},
+	} {
+		_, err := Encode(record(states, GenerationSubject(2), OpGeneration, `{"v":1,"put":[{"executable":true}]}`))
+		if err == nil || !strings.Contains(err.Error(), "readable by every build") ||
+			!strings.Contains(err.Error(), fieldHarnessExecutable) {
+			t.Errorf("a generation %s encoded: %v", name, err)
 		}
 	}
 }

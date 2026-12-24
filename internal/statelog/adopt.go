@@ -734,7 +734,14 @@ func (a *Adopter) verifyPositions(ctx context.Context, path string, m Manifest) 
 		return fmt.Errorf("statelog: open the artefact: %w", err)
 	}
 	for name, want := range m.Domains {
+		// WHAT THE ROWS WERE APPLIED FROM decides whether this build may follow
+		// them ([Offer.Usable] judged the manifest's), so the file is held to it.
 		got, ok := cursors[want.Stream]
+		if !slices.Equal(got.AppliedFields, want.RecordFields) {
+			return fmt.Errorf("statelog: the artefact's manifest says %s's rows were applied from "+
+				"records needing %s and the file says %s — a metadata claim the file does not keep "+
+				"is a corrupt snapshot", name, fieldsSaid(want.RecordFields), fieldsSaid(got.AppliedFields))
+		}
 		if !ok {
 			// NO CHECKPOINT ROW IS THE ZERO POSITION: a domain nobody
 			// has written to applied nothing, and the donor stamps it
@@ -785,6 +792,14 @@ func (a *Adopter) verifyPositions(ctx context.Context, path string, m Manifest) 
 		}
 	}
 	return nil
+}
+
+// fieldsSaid names versioned fields in an error.
+func fieldsSaid(names []string) string {
+	if len(names) == 0 {
+		return "no versioned field"
+	}
+	return words.And(names)
 }
 
 // aheadOf is what the artefact has and this binary does not.

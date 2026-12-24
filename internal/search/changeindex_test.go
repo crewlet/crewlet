@@ -997,9 +997,10 @@ func TestTheFirstBuildBeginsBelowARetainedRecord(t *testing.T) {
 	}
 }
 
-// distinctWords is n words of width letters and digits, the from-th onwards, each its own term.
+// distinctWords is n words of width letters and digits, the from-th onwards, each its own term: those a case
+// asks for begin with a digit, where two of plain letters may share a stem.
 func distinctWords(from, n, width int) string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 	out := make([]string, n)
 	for k := range out {
 		word := make([]byte, width)
@@ -1100,16 +1101,16 @@ func (f *changeFixture) purge(repo string) {
 // settle moves the code log's checkpoint to position, as an applier's commit does.
 func (f *changeFixture) settle(position int64) {
 	f.t.Helper()
-	f.exec(`INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
-		VALUES (?, 0, ?, 0, 0, 0) ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
+	f.exec(`INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_fields)
+		VALUES (?, 0, ?, 0, 0, '[]') ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
 		gitlet.Domain{}.Stream().Name, position)
 }
 
 // retain files a record of repo's this node could not decode, at position.
 func (f *changeFixture) retain(position int64, repo string) {
 	f.t.Helper()
-	f.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id, version, payload, stored_at)
-		VALUES (?, ?, 'repo', ?, ?, x'00', 0)`, position, "repo."+repo, repo, gitlet.RecordVersion+1)
+	f.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id, payload, stored_at)
+		VALUES (?, ?, 'repo', ?, x'00', 0)`, position, "repo."+repo, repo)
 	f.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (?, ?)`, position, gitlet.RepoPath(repo))
 }
 
@@ -1143,8 +1144,15 @@ func (f *changeFixture) sweepAll() int {
 	return total
 }
 
+// holding is the index's answer to q, whose Terms are words as a case writes them: each is made a term here,
+// as the index's caller makes them.
 func (f *changeFixture) holding(q search.ChangeQuery) search.ChangeHeld {
 	f.t.Helper()
+	terms := make([]string, len(q.Terms))
+	for i, word := range q.Terms {
+		terms[i] = textindex.Terms(word)[0]
+	}
+	q.Terms = terms
 	held, err := f.x.Holding(f.ctx, q)
 	if err != nil {
 		f.t.Fatalf("Holding(%+v): %v", q, err)
@@ -1282,13 +1290,12 @@ func (f *changeFixture) assertDoc(id string, d indexedDoc, ok bool, row changeFi
 		f.t.Errorf("change %s has no document", id)
 		return
 	}
-	terms := map[string]int{}
-	maps.Copy(terms, textindex.Analyze(row.title))
-	maps.Copy(terms, textindex.Analyze(row.body))
+	terms := textindex.Terms(row.title + " " + row.body)
+	slices.Sort(terms)
 	if held := f.slotTerms(d.doc); d.repo != row.repo || d.owner != row.owner || d.state != row.state ||
-		!slices.Equal(held, slices.Sorted(maps.Keys(terms))) {
+		!slices.Equal(held, terms) {
 		f.t.Errorf("change %s's document is %+v holding %v, want %s/%s/%s %v", id, d, held, row.repo,
-			row.owner, row.state, slices.Sorted(maps.Keys(terms)))
+			row.owner, row.state, terms)
 	}
 }
 

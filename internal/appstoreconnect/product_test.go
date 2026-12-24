@@ -52,6 +52,8 @@ type store struct {
 	vendor string
 	// prices is each read of a subscription's price points, "ID territories cursor".
 	prices []string
+	// bodies is each request that carried a body, "METHOD path body".
+	bodies []string
 	// answers, where it holds a read's path, is what that read answers.
 	answers map[string]string
 	// refuse, where set, is the status Apple refuses a request with, 0 for none.
@@ -128,6 +130,9 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
 	s.kids = append(s.kids, r.Method+" "+r.URL.Path+" "+kidOf(r))
+	if len(body) > 0 {
+		s.bodies = append(s.bodies, r.Method+" "+r.URL.Path+" "+string(body))
+	}
 	if s.hang != nil && r.Method != "GET" {
 		<-s.hang
 		return
@@ -172,6 +177,9 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"data": [{"type": "users", "id": "U1", "attributes": {"roles": ["MARKETING"]}}]}`)
 	case r.Method == "GET" && r.URL.Path == "/v1/users/U1":
 		_, _ = io.WriteString(w, `{"data": {"type": "users", "id": "U1", "attributes": {"roles": ["MARKETING"]}}}`)
+	case r.Method == "DELETE" && strings.Contains(r.URL.Path, "/relationships/"):
+		s.writes = append(s.writes, "delete "+r.URL.Path)
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == "DELETE" && r.URL.Path == "/v1/users/U1":
 		s.writes = append(s.writes, "delete U1")
 		w.WriteHeader(http.StatusNoContent)

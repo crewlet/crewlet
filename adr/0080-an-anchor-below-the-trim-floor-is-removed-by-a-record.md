@@ -5,7 +5,6 @@
 - **Enforced-by:**
   - `internal/statelog/statelogtest.TrimmedAnchorsGoAndAZeroWriteIsFenced`, run by every domain's certification — `internal/worklet.TestTheTrackerIsACertifiedDomain`
   - `internal/doclet.TestThePagesDomainIsACertifiedDomain`
-  - `internal/search.TestTheVectorDomainIsACertifiedDomain`
   - `internal/usage.TestTheUsageDomainIsACertifiedDomain`
   - `internal/assistantdomain.TestTheAssistantDomainIsACertifiedDomain`
   - `internal/chatlet.TestTheChatDomainIsACertifiedDomain`
@@ -51,10 +50,11 @@ So a holder whose copy is behind appends nothing; a write or a read queued
 behind a sweep on the holder waits one record's apply; on a node that applies
 the records k times slower than the holder it waits at most about k − 1
 budgets, and never more than the cap's records; and a tick's sweeps together
-delay the holder's alarms by at most one interval. The record is version 1 for ever, declares the framework's
-scope sentinel, carries no operation id and names its writer, so an eviction
-gate drops an evicted node's. A log that arbitrates nothing — the compacted
-vectors and usage — writes no anchor and has no such record.
+delay the holder's alarms by at most one interval. The record names no versioned field, ever,
+so every build reads it; it declares the framework's scope sentinel, carries no
+operation id and names its writer, so an eviction gate drops an evicted node's.
+A log that arbitrates nothing — the compacted usage
+log — writes no anchor and has no such record.
 
 ## Why the obvious alternative is wrong
 
@@ -97,4 +97,4 @@ The trim's six terms and the published floor are unchanged; the record's floor
 is what the log no longer holds, never the published one. The broker's own
 per-subject state is not this record's to manage — a trimmed record's subject
 is removed by a later purge like any record's. And it says nothing about the
-compacted logs, whose per-subject retention is the broker's.
+compacted log, whose per-subject retention is the broker's.

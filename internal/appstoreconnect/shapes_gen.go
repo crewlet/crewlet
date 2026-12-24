@@ -499,3 +499,32 @@ var readShapes = sync.OnceValue(func() map[string]readShape {
 		"appPricePointsV3_equalizations_getToManyRelationship":                                                      {limit: true},
 	}
 })
+
+// removals is, per delete that takes a body, the type of the resources it lists
+// there to remove; a delete missing here takes no body.
+var removals = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"appCustomProductPageLocalizations_searchKeywords_deleteToManyRelationship":   "appKeywords",
+		"appStoreVersionLocalizations_searchKeywords_deleteToManyRelationship":        "appKeywords",
+		"apps_betaTesters_deleteToManyRelationship":                                   "betaTesters",
+		"betaGroups_betaTesters_deleteToManyRelationship":                             "betaTesters",
+		"betaGroups_builds_deleteToManyRelationship":                                  "builds",
+		"betaTesters_apps_deleteToManyRelationship":                                   "apps",
+		"betaTesters_betaGroups_deleteToManyRelationship":                             "betaGroups",
+		"betaTesters_builds_deleteToManyRelationship":                                 "builds",
+		"builds_betaGroups_deleteToManyRelationship":                                  "betaGroups",
+		"builds_individualTesters_deleteToManyRelationship":                           "betaTesters",
+		"gameCenterActivities_achievementsV2_deleteToManyRelationship":                "gameCenterAchievements",
+		"gameCenterActivities_achievements_deleteToManyRelationship":                  "gameCenterAchievements",
+		"gameCenterActivities_leaderboardsV2_deleteToManyRelationship":                "gameCenterLeaderboards",
+		"gameCenterActivities_leaderboards_deleteToManyRelationship":                  "gameCenterLeaderboards",
+		"gameCenterAppVersions_compatibilityVersions_deleteToManyRelationship":        "gameCenterAppVersions",
+		"gameCenterEnabledVersions_compatibleVersions_deleteToManyRelationship":       "gameCenterEnabledVersions",
+		"gameCenterLeaderboardSetsV2_gameCenterLeaderboards_deleteToManyRelationship": "gameCenterLeaderboards",
+		"gameCenterLeaderboardSets_gameCenterLeaderboards_deleteToManyRelationship":   "gameCenterLeaderboards",
+		"subscriptions_introductoryOffers_deleteToManyRelationship":                   "subscriptionIntroductoryOffers",
+		"subscriptions_prices_deleteToManyRelationship":                               "subscriptionPrices",
+		"subscriptions_retentionMessageOffers_deleteToManyRelationship":               "retentionOffers",
+		"users_visibleApps_deleteToManyRelationship":                                  "apps",
+	}
+})

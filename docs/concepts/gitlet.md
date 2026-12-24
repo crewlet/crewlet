@@ -13,8 +13,8 @@ Gitlet is not exclusive: the [GitHub](../integrations/github.md) and
 
 ## What it is
 
-A repository is **rows on the code log** (`CREWLET_CODE_LOG`), the state
-log's eleventh domain (see [Replication](../guides/replication.md)): every change is one record on that ordered log, arbitrated at the broker, and every data node applies it into its own identical copy. There is no primary repository: no node's disk holds "the" repository and no node's loss loses one.
+A repository is **rows on the code log** (`CREWLET_CODE_LOG`), one of the
+engine's state logs (see [Replication](../guides/replication.md)): every change is one record on that ordered log, arbitrated at the broker, and every data node applies it into its own identical copy. There is no primary repository: no node's disk holds "the" repository and no node's loss loses one.
 
 The **bytes are not rows.** Every push stores **one object**: its pack with the index and reverse index the receiving node's git wrote, back to back, named by a `code_packs` row. A node catching up reads one object a push and indexes nothing; backup, collector and audit treat a repository's packs like a project's files: a required reference, kept while a live row names it (see
 [One object per upload](object-store.md#one-object-per-upload)).
@@ -955,11 +955,11 @@ repositories and one repository's detail answer each one's counts and their card
 
 A listing of changes takes **words** (`text=`): it keeps the changes in whose
 title or description every word appears, one word in the title and another in
-the description included. A word is a run of two or more letters or digits, case
-folded and cut at 64 bytes, with no stemming and no prefix: `deploy` does not
-find `deploys`. A search takes 1 to 8 words and at most 400 bytes. Results keep
-the listing's own order and are never ranked; words alone name a listing, newest
-opened first.
+the description included, each [in any of its
+forms](../guides/search.md#how-words-match). A search takes 1 to 32 words, of
+which text written without spaces holds one for each two neighbouring
+characters, and at most 400 bytes. Results keep the listing's own order and are
+never ranked; words alone name a listing, newest opened first.
 
 With no reviewer, need, work item or readiness bucket, **each data node's own
 index of changes' words leads**. It reads the newest 5 000 changes of the
@@ -1368,7 +1368,7 @@ A check's records are written by the repository's **committing data node**, the 
 - **the home queues again only what its infrastructure ended** (runner lost, or box or setup failed), and only while that attempt is below the third: a dead runner's check runs at most three attempts (`attempts_exhausted` past it). An attempt that passed, failed, or ended any other way is never queued again by the home (`rerun_genuine`);
 - **an ending the row would not keep appends nothing**: an infrastructure ending after a measurement (a lost runner reported once its run had already failed) is answered from the row;
 - **a rerun is a person's, or a seat's of what its infrastructure ended**: `code_rerun_checks` names the attempt its caller read as the latest and asks for the one after it, which takes the definition that attempt ran under and names who asked, so two callers who read the same latest queue one attempt and the second is answered from it. A person reruns any ended attempt. A seat is refused `rerun_genuine` for an attempt that measured the commit (passed, or failed, a timed-out run included), so it cannot re-roll a flaky test until it passes; and `not_permitted` unless the writer's own chart grants it write on the repository, or it is an author of the change the attempt checks. In a turn a colleague seat woke it is held to that colleague too, the seat's own work excepted; in one a stranger, a person who may not act or a person without the Gitlet permission woke, it is refused before it is asked ([Writes made for somebody else](#writes-made-for-somebody-else)). A check a CI reports is refused `native_check`: its CI runs it again;
-- **a report is a person's CI's, onto the same rows**: `code_report_check` records `running` as the attempt's claim and how it ended as its ending, the row placed `external` and naming the person whose CI sent it. A report records no queue, which is how the writer tells a CI's check from the engine's: a name the engine queued at that commit is refused `native_check`, one check being one runner's or one CI's, never both. So the report says itself whether the branch's gate requires the check, as the writer read the gate (a queued attempt's queue says it with `required`, from record version 8). An ending sent again is answered from the row. A seat's report, a token bound to nobody's, and one through a credential without the Gitlet permission are refused before it is asked ([External CI](../guides/gitlet.md#external-ci)).
+- **a report is a person's CI's, onto the same rows**: `code_report_check` records `running` as the attempt's claim and how it ended as its ending, the row placed `external` and naming the person whose CI sent it. A report records no queue, which is how the writer tells a CI's check from the engine's: a name the engine queued at that commit is refused `native_check`, one check being one runner's or one CI's, never both. So the report says itself whether the branch's gate requires the check, as the writer read the gate (a queued attempt's queue says it with `required`). An ending sent again is answered from the row. A seat's report, a token bound to nobody's, and one through a credential without the Gitlet permission are refused before it is asked ([External CI](../guides/gitlet.md#external-ci)).
 
 Where two nodes both believe they decide for a repository (the committing node gone quiet, its runner-up asked), each may append and the [join](#what-the-log-records-of-a-check) converges them: the runner whose claim the row does not keep, reading the row back, makes no box. A request carries the floor its asker read at, so a node deciding it has applied what the asker saw first or says it is behind, and the asker asks the next node.
 
@@ -2417,6 +2417,25 @@ have the same way. A lost pack, or one the store holds damaged, fails the sync
 at once naming the pack, with nothing fetched again, and the collector's daily
 audit raises the [`objects_missing`](object-store.md#alarms) alarm for the same
 object.
+
+**A copy that stays damaged.** The node keeps why the last repair of a copy did
+not end its damage: the object store could not be read, it no longer holds a pack
+or holds it damaged, the copy was built again and is damaged still, the node has
+too little memory to check it, a check found damage it was not asked to repair,
+or the repair failed another way. While any copy stands so, the node raises the
+[`code_copy_damaged`](../reference/alarms.md#every-alarm) alarm, naming three of
+them with their reasons.
+
+What stopped a repair often ends (a store comes back, a disk is cleared) long
+before the wait above does. So one request, [`POST
+/gitlet/repair`](../reference/api-endpoints.md#post-gitletrepair), has every
+Gitlet node repair every copy it knows is damaged, whatever the wait. It names no
+repository, so it can name none wrong, and it touches no copy that is whole. Each
+node repairs its copies one after another, as an operator's repair of one does
+(below), since each may read and download a whole repository. The request is
+answered as soon as they are taken up, and the alarm says what became of them. A
+person sends it from Settings › Gitlet, and the Advisor may [send it by
+itself](../guides/advisor.md#what-it-does-by-itself).
 
 **Checking a copy.** An operator asks a Gitlet node to check its copy of a
 repository against the rows and, asked to, to repair what it finds ([`POST
@@ -4668,7 +4687,7 @@ Commits are read sixteen at a time, so what a rebase holds of their messages is 
 2. **Places its merge** against the target it was merged onto: a merge commit's first parent, a squash's one parent, and for a fast-forward, whose `merge_oid` is the change's own head, the base its head revision's facts recorded (that head's first parent is the change's previous commit). A fast-forward whose head revision's base is not recorded yet is refused `not_merged` until it is.
 3. **Undoes it in one merge**: one `git merge-tree --write-tree` with the `merge_oid` as base, the target's tip as ours and the target before the merge as theirs: git's `revert -m 1` for a merge commit, a plain revert for a squash, the whole range as ONE commit for a fast-forward. A conflict stops it with nothing stored, every conflicted path named; a merge already undone is `nothing_to_change`.
 4. **Commits it** on the target's tip, as the caller (`Revert "<title>"`, naming the change, its `merge_oid`, the method and the target restored).
-5. **Lands one push** creating the branch, through the [one landing](#how-a-write-is-built), whose record opens the change "Revert <repo>!<n>" from it into the same target (the push's own change, as a person's `-o change` opens one: [A change a push opens](#a-change-a-push-opens)); the write's answer names it. The push's record names the change it reverts (`code_changes.reverts`, record version 9), so the reverted change's read answers its latest revert as `reverted_by`, and a second revert, refused `exists` on the branch, names that change.
+5. **Lands one push** creating the branch, through the [one landing](#how-a-write-is-built), whose record opens the change "Revert <repo>!<n>" from it into the same target (the push's own change, as a person's `-o change` opens one: [A change a push opens](#a-change-a-push-opens)); the write's answer names it. The push's record names the change it reverts (`code_changes.reverts`), so the reverted change's read answers its latest revert as `reverted_by`, and a second revert, refused `exists` on the branch, names that change.
 
 A revert never moves its target: it is a change, held to the target's gate like any other. Asked to, the tool merges it as a second write of the same operation's step, from the commit the revert made.
 
@@ -4956,6 +4975,12 @@ revised is one click from the terminal that pushed it.
 | `code_git_unparsed` | `ERROR` | Under the component `gitlet.query`: a [history](#a-paths-history) or [blame](#who-changed-a-line) read got output that does not read as git writes it (a record past its fields, an id that is no id, a porcelain line out of place; `kind`, `error`). The read fails and none of that page is answered: a bug in the reader, or a git writing what this build does not read; never a message's doing, since every field ends in a byte no message holds. |
 | `code_git_reads_stop_unfinished` | `WARN` | Under the component `gitlet.query`: stopping Gitlet, the node cut its [server-side reads](#server-side-reads) in flight (each answered unready, so its asker went to the next Gitlet node) and some had not returned when the stop's wait ended. A read of a `visibility: unit` repository answering after this line is recorded after Gitlet's stop, so after the node's stop has flushed what [who read it](#who-read-it) is kept from. |
 | `code_status_answerer_not_withdrawn` | `WARN` | Stopping Gitlet, the node could not finish withdrawing its answers to the fleet's code-status question (`crewlet.code.status`), which it stops answering first so no peer is told of a cache that is going: the broker refused to drop its subscription, or in-flight answers outlasted the stop's wait (`error` says which). Either way no answer starts after this line, and Gitlet's stop proceeds. |
+| `code_repair_answerer_not_withdrawn` | `WARN` | The same of its answers to the fleet's asks to repair damaged copies (`crewlet.code.repair`). |
+| `code_answerers_not_withdrawn` | `WARN` | The same of its answers to code status and to code searches, given back at a start that could not register the one to repairs. |
+| `code_repair_refused` | `ERROR` | An ask to repair this node's damaged copies was not signed under the fleet's keyring, so nothing was repaired: something besides Crewlet publishes on the broker, or a node runs with other keys. |
+| `code_repair_reply_refused` | `WARN` | An answer to such an ask did not verify and was not read, so the node it came from counts as one that did not answer. |
+| `code_repair_not_asked` | `ERROR` | [`POST /gitlet/repair`](../reference/api-endpoints.md#post-gitletrepair) reached this node and it could not ask the Gitlet nodes (`error`): the caller was answered `503`. |
+| `code_copy_repair_refused` | `WARN` | A damaged copy (`repo`, and `why` it was) that the node had taken up to repair could not be checked, for `error`, so it stays damaged and the node goes on to the next. |
 | `code_verify_finished` | `INFO` | A check of this node's copy of a repository ended: `packs` checked, files the sync before it found damaged and `repaired_by_sync` in place, `problems` found, and how a repair fixed it: `repaired_in_place` (its own directory read whole in place) and `rebuilt` (a new copy); both means a rebuild of what the in-place read left. Its report is read at `GET /gitlet/repos/{name}/verify/{id}` for an hour after. |
 | `code_verify_failed` | `WARN` | A check could not end (a stop cut it short, a pack the object store lacks stopped its repair), with what the sync before it had `repaired_by_sync` and the `problems` found by then. |
 A Gitlet node's [cache](#the-cache-on-a-gitlet-node) logs under the component `gitlet.cache`. Every line at `INFO` and above is here; `DEBUG` lines (each sync, each background index written, a run stopped from outside) are left out.

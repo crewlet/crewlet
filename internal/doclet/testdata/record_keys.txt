@@ -1,0 +1,143 @@
+doclet.AuthorKind agent
+doclet.AuthorKind human
+doclet.AuthorKind operator
+doclet.ChangeKind comment
+doclet.ChangeKind comment_edited
+doclet.ChangeKind created
+doclet.ChangeKind labels
+doclet.ChangeKind moved
+doclet.ChangeKind removed
+doclet.ChangeKind renamed
+doclet.ChangeKind saved
+doclet.ChangeKind status
+doclet.ChangeKind watchers
+doclet.CommentPatch.author
+doclet.CommentPatch.author_kind
+doclet.CommentPatch.body
+doclet.CommentPatch.id
+doclet.CommentPatch.mentions
+doclet.CommentPatch.removed
+doclet.CommentPatch.reply_to
+doclet.ContainerPayload.chart_epoch
+doclet.ContainerPayload.key
+doclet.ContainerPayload.name
+doclet.ContainerPayload.purpose
+doclet.ContainerPayload.v
+doclet.CreatePayload.author
+doclet.CreatePayload.body
+doclet.CreatePayload.container
+doclet.CreatePayload.labels
+doclet.CreatePayload.page_id
+doclet.CreatePayload.parent_id
+doclet.CreatePayload.status
+doclet.CreatePayload.title
+doclet.CreatePayload.v
+doclet.CreatePayload.watchers
+doclet.Eviction.evicted_at
+doclet.Eviction.evicted_by
+doclet.Eviction.node_id
+doclet.Eviction.readmitted
+doclet.Generation.by
+doclet.Generation.from
+doclet.Generation.generation
+doclet.Generation.given_up
+doclet.Generation.prev_highest
+doclet.Generation.stream_created_at
+doclet.MutationRecord.actor
+doclet.MutationRecord.actor_kind
+doclet.MutationRecord.chain
+doclet.MutationRecord.expect
+doclet.MutationRecord.mutation
+doclet.MutationRecord.notify
+doclet.MutationRecord.operator_id
+doclet.MutationRecord.turn_id
+doclet.Notify.container
+doclet.Notify.excerpt
+doclet.Notify.kind
+doclet.Notify.mentions
+doclet.Notify.page_id
+doclet.Notify.recipients
+doclet.Notify.title
+doclet.Notify.version
+doclet.PagePatch.body
+doclet.PagePatch.comment
+doclet.PagePatch.labels
+doclet.PagePatch.message
+doclet.PagePatch.muted
+doclet.PagePatch.parent_id
+doclet.PagePatch.retired_revisions
+doclet.PagePatch.status
+doclet.PagePatch.v
+doclet.PagePatch.watchers
+doclet.RecordEnvelope.created_at
+doclet.RecordEnvelope.gen
+doclet.RecordEnvelope.needs
+doclet.RecordEnvelope.op
+doclet.RecordEnvelope.op_id
+doclet.RecordEnvelope.scope
+doclet.RecordEnvelope.subject
+doclet.RecordEnvelope.writer
+doclet.RenamePayload.container
+doclet.RenamePayload.former_container
+doclet.RenamePayload.former_title
+doclet.RenamePayload.page_id
+doclet.RenamePayload.title
+doclet.RenamePayload.v
+doclet.RetitlePayload.former_title
+doclet.RetitlePayload.page_id
+doclet.RetitlePayload.title
+doclet.RetitlePayload.v
+doclet.ScopeSet.Container
+doclet.ScopeSet.Subject
+doclet.ScopeSet.Terms
+doclet.ScopeTerm.c
+doclet.ScopeTerm.i
+doclet.ScopeTerm.k
+doclet.Status draft
+doclet.Status published
+doclet.Status trashed
+doclet.StatusPayload.reason
+doclet.StatusPayload.v
+doclet.Subject.i
+doclet.Subject.k
+doclet.TermKind container
+doclet.TermKind domain
+doclet.TermKind object
+doclet.TermKind title
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
+kind barrier
+kind container
+kind eviction
+kind generation
+kind page
+kind title
+kind trimmed
+op barrier
+op create
+op eviction
+op generation
+op patch
+op purge
+op rename
+op restore
+op retitle
+op tombstone
+op trimmed
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at
+types.WorkingFor.apps
+types.WorkingFor.kind
+types.WorkingFor.login
+types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger

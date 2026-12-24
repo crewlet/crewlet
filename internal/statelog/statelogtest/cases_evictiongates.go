@@ -316,7 +316,7 @@ func windowCoverage(t *testing.T, c EvictionGateCandidate, db store.ReplicatedHa
 			inside bool
 		}{{5, true}, {7, false}} {
 			opID := fmt.Sprintf("window-cover-%s-%d", kind, probe.seq)
-			body, err := c.Encode(kind, windowObj1, opID, c.Domain.RecordVersion())
+			body, err := c.Encode(kind, windowObj1, opID, nil)
 			if err != nil {
 				t.Fatalf("encode a %s record: %v", kind, err)
 			}

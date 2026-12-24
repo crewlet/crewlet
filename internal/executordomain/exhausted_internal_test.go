@@ -270,31 +270,25 @@ func TestARetiredRowSaysHowItsSessionWasSpent(t *testing.T) {
 	}
 }
 
-// AN END THAT SPENDS A SESSION IS STAMPED FOR THE BUILD THAT RETIRES IT: one
-// naming its spent sessions is stamped at spentSessionsVersion, so a build
-// reading less retains it rather than apply it and leave the session on its
-// rows alone; an end naming none is stamped below it.
+// AN END THAT SPENDS A SESSION NAMES IT AS NEEDED: one naming its spent sessions
+// needs that field, so a build that does not read it retains the end rather than
+// apply it and leave the session on its rows alone; an end naming none needs
+// nothing.
 //
 // Mutation: drop the spent sessions' versioned field row and it goes red.
-func TestAnEndsSpentSessionsAreStampedForTheBuildThatRetiresThem(t *testing.T) {
+func TestAnEndSpendingASessionNeedsTheFieldThatRetiresIt(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
 	turn := newTurn()
-	subject := ConversationSubject(servedSeat, servedChat, turn)
-	stampOf := func(end executorkeep.Ending) int {
-		env, err := DecodeEnvelope(e.encode(subject, OpEnd, seatScope(servedSeat),
-			ending(servedSeat, servedChat, turn, "", end)))
-		if err != nil {
-			t.Fatalf("decode the end: %v", err)
-		}
-		return env.V
+	needs := func(end executorkeep.Ending) []string {
+		return statedNeeds(t, e.encode(ConversationSubject(servedSeat, servedChat, turn), OpEnd,
+			seatScope(servedSeat), ending(servedSeat, servedChat, turn, "", end)))
 	}
-	if got := stampOf(exhausted("s-1")); got != spentSessionsVersion {
-		t.Errorf("an end naming a spent session is stamped %d, want %d", got, spentSessionsVersion)
+	if got := needs(exhausted("s-1")); !slices.Equal(got, []string{"End.Ending.SpentSessions"}) {
+		t.Errorf("an end naming a spent session needs %q, want End.Ending.SpentSessions alone", got)
 	}
-	if got := stampOf(completed); got >= spentSessionsVersion {
-		t.Errorf("an end naming none is stamped %d, which a build reading %d retains", got,
-			spentSessionsVersion-1)
+	if got := needs(completed); len(got) != 0 {
+		t.Errorf("an end naming none needs %q, want nothing", got)
 	}
 }
 

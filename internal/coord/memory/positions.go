@@ -485,13 +485,19 @@ func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
 	return out, nil
 }
 
-// CaptureStamps reads every node's capture stamp record, by node.
-func (f *Fleet) CaptureStamps(_ context.Context) ([]coord.CaptureStampRecord, error) {
+// NodeRecords reads every node's position row, capture stamp record and
+// retirement. See the KV backend.
+func (f *Fleet) NodeRecords(ctx context.Context) (out coord.NodeRecords, err error) {
+	if out.Positions, err = f.Positions(ctx); err != nil {
+		return out, err
+	}
+	if out.Retirements, err = f.NodeRetirements(ctx); err != nil {
+		return out, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := make([]coord.CaptureStampRecord, 0, len(f.stamps))
 	for _, id := range slices.Sorted(maps.Keys(f.stamps)) {
-		out = append(out, f.stamps[id])
+		out.CaptureStamps = append(out.CaptureStamps, f.stamps[id])
 	}
 	return out, nil
 }

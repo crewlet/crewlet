@@ -206,7 +206,7 @@ func (w *Writer) AdoptBrand(ctx context.Context, c Call, in BrandAdoptInput) (Wr
 				return statelog.Decision{}, err
 			}
 			payload := BrandAdoptPayload{
-				V: baseRecordVersion, Kit: kit, KitVersion: in.Version, BrandJSON: in.BrandJSON,
+				Kit: kit, KitVersion: in.Version, BrandJSON: in.BrandJSON,
 				CSSSha: string(in.Files[0].Object.Hash), Files: in.Files, Label: label,
 				Authority: c.Authority,
 			}
@@ -381,7 +381,7 @@ func (w *Writer) ClearBrand(ctx context.Context, c Call) (Written, error) {
 				return statelog.Decision{}, err
 			}
 			return w.decision(stamp, c, subject, OpClear, scope, opID,
-				BrandClearPayload{V: baseRecordVersion, Authority: c.Authority}, at)
+				BrandClearPayload{Authority: c.Authority}, at)
 		}))
 	return w.brandWritten(ctx, opID, res, err)
 }

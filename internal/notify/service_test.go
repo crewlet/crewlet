@@ -1041,7 +1041,7 @@ func TestAParseFailureIsRecordedAndNotRetried(t *testing.T) {
 // parse-failed skip for it, and the event log says it reached nobody.
 func TestARecordANewerBuildWroteIsPassedToAPeer(t *testing.T) {
 	h := newService(t, nil)
-	newer := errors.New("worklet: the record on task.t-1 is version 9 and this build reads 8")
+	newer := errors.New("worklet: the record on task.t-1 needs TaskPatch.Later, which this build does not read")
 	h.parser.err = fmt.Errorf("tracker: %w", notify.Defer(notify.DeferNewerRecord, newer))
 
 	got := h.svc.Handle(t.Context(), delivery("tracker"))

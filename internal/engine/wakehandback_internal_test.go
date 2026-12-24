@@ -1212,6 +1212,47 @@ func (r *routerRig) readOnSecondRun(t *testing.T, followUp *events.Event) string
 	return opened.LaunchID
 }
 
+// A MESSAGE ONE RUN HANDS BACK GOES TO THE OTHER IT IS ABOUT, by the runs' records, which
+// a restart does not forget: both wrote in its conversation, the older was handed it
+// first, and the seat's next read hands it to the second, never to the first again.
+//
+// Mutation: read a run that gave a message back as one that keeps it, or, with this
+// node's memory gone, file it there again, and the second is never handed it.
+func TestAMessageOneRunHandsBackGoesToTheOtherItIsAbout(t *testing.T) {
+	t.Parallel()
+	for name, restarts := range map[string]bool{"in one process": false, "after a restart": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r, coordinator := besideRigCapped(t, 3)
+			chartRigFor(t, r)
+			anotherRun(t, r, coordinator, "run-2", "lead", "chat:C2")
+			r.wroteIn(t, "run-1", "chat:C9")
+			r.wroteIn(t, "run-2", "chat:C9")
+			evs := []*events.Event{r.post(t, "ceo", "chat:C9", "and mind the EU region", 7)}
+			id := evs[0].ID.String()
+			if _, err := r.e.beside(ctx, "swe", evs); err != nil || r.heldBy(t, "run-1") != 1 || r.heldBy(t, "run-2") != 0 {
+				t.Fatalf("the runs hold %d and %d messages (%v), want it on the older alone", r.heldBy(t, "run-1"),
+					r.heldBy(t, "run-2"), err)
+			}
+			readBy(t, r, "run-1")
+			if err := r.runs.handBack(ctx, "run-1", r.job, []string{id}); err != nil {
+				t.Fatalf("handBack: %v", err)
+			}
+			if restarts {
+				r.e.wakeRouters.routes = nil
+			}
+			if _, err := r.e.beside(ctx, "swe", evs); err != nil {
+				t.Fatalf("beside: %v", err)
+			}
+			if _, holds := handed(t, r, "run-2"); !slices.Equal(holds, []string{id}) || r.heldBy(t, "run-1") != 1 {
+				t.Errorf("run-2 holds %v and run-1 %d messages, want what run-1 handed back on run-2 too", holds,
+					r.heldBy(t, "run-1"))
+			}
+		})
+	}
+}
+
 // A MESSAGE HANDED BACK BY ONE RUN MAY BE HANDED BACK BY ANOTHER, whichever
 // claimed it first: its delivery runs its own turn once, whatever run-2's end
 // says, and neither run owes its answer. Run-1's hand-back made again changes

@@ -173,11 +173,9 @@ const (
 	meetOtherMail meetHold = "other_mail"
 	// meetNothingYet is a hold that reached its bound with nothing heard.
 	meetNothingYet meetHold = "no_message_yet"
-	// meetHoldClosed is a hold whose meet's record says it closed before
-	// its closing word reached the hold, and meetHoldLeft one whose seat the
-	// record says is out of the meet: nothing more is said to it there.
-	meetHoldClosed meetHold = "closed"
-	meetHoldLeft   meetHold = "left"
+	// meetHoldLeft is a hold whose seat the meet's record says is out of the
+	// meet: nothing more is said to it there.
+	meetHoldLeft meetHold = "left"
 )
 
 // errHoldCut is a hold whose job moved on under it: the run's record ended,
@@ -186,14 +184,15 @@ var errHoldCut = errors.New("engine: the job holding the wait moved on")
 
 // holdInMeet holds job of turn's run, on handle's seat, waiting as key's
 // participant, in meet id for at most bound: until the meet's next messages are
-// handed to it ([meetListens]), or its job has other mail ([waitMail]), or the
-// meet's record, states (a [meet.Store.Watch]; nil watches none), says it closed
-// or the seat is out of it. Registered before the first view, so no message
-// falls between the two. A hold cut, its call's context ended or its job moved
-// on, files what it was handed as notes for the job, each once by its id, and
-// tells the writer of one the job's record has no room for that it was not
-// delivered ([Engine.tellNotDelivered]), so no message a delivery acknowledged
-// as heard is lost unsaid to a call nobody returned.
+// handed to it ([meetListens]), its job has other mail ([waitMail]), or the meet's
+// record, states (a [meet.Store.Watch]; nil watches none), says the seat is out of
+// it, or that it closed, heard as its closing word ([closingWord]): the record is
+// written before the word is sent. Registered before the first view, so no message
+// falls between the two. A hold cut, its call's context ended or its job moved on,
+// files what it was handed as notes for the job, each once by its id, and tells the
+// writer of one the job's record has no room for that it was not delivered
+// ([Engine.tellNotDelivered]), so no message a delivery acknowledged as heard is
+// lost unsaid to a call nobody returned.
 func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, id uuid.UUID,
 	bound time.Duration, states <-chan meet.Meet) ([]meetHeardMsg, meetHold, error) {
 
@@ -238,6 +237,18 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 		}
 		return nil, how, nil
 	}
+	// over is the hold ended by the record of m, closed: what it was handed, the
+	// closing word last, off the record unless it came itself. THE MEET LEAVES THE
+	// RUN'S ROW BEFORE THE HOLD STOPS LISTENING, so the word on its way is handed to
+	// it or finds the run out of the meet, and is never heard twice.
+	over := func(m meet.Meet) ([]meetHeardMsg, meetHold, error) {
+		e.dropMeet(ctx, sandbox.PendingRun{TurnID: turn}, id)
+		heard, _, _ := end(meetHeard)
+		if !slices.ContainsFunc(heard, func(h meetHeardMsg) bool { return h.msg.Closing }) {
+			heard = append(heard, meetHeardMsg{msg: closingWord(m, key)})
+		}
+		return heard, meetHeard, nil
+	}
 	views, err := e.runSteers.store.WatchNotes(watch, turn)
 	if err != nil {
 		return cut(err)
@@ -262,21 +273,20 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 				return end(meetOtherMail)
 			}
 		case m, ok := <-states:
-			how := meetHoldClosed
+			p, in := m.Participant(key)
 			switch {
 			case !ok:
 				// THE WATCH ENDED (its meet purged, or the call cut): the
 				// bound and the notes still end the hold.
 				states = nil
-				continue
-			case m.Open():
-				p, in := m.Participant(key)
-				if in && p.State == meet.StateJoined {
-					continue
-				}
-				how = meetHoldLeft
+			case ctx.Err() != nil:
+				// CUT AS THE RECORD CHANGED: nobody reads this call's answer.
+				return cut(ctx.Err())
+			case !in || p.State != meet.StateJoined:
+				return end(meetHoldLeft)
+			case !m.Open():
+				return over(m)
 			}
-			return end(how)
 		case <-timer.C:
 			return end(meetNothingYet)
 		case <-ctx.Done():

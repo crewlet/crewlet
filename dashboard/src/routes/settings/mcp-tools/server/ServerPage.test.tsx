@@ -139,6 +139,23 @@ test("the overview draws each instance and, for an administrator, the server's i
   expect(screen.getByText("linear-mcp 2.1.0")).toBeDefined();
 });
 
+// WHOSE TEST IT WAS, in words: the Advisor's own is recorded under a login nobody has seen.
+// Mutation: say the login as it is recorded.
+test("the last test says who ran it, the Advisor by its name", () => {
+  for (const [by, said] of [
+    ["engine:advisor", "Passed by the Advisor"],
+    ["jane.doe", "Passed by jane.doe"],
+  ] as const) {
+    detail = {
+      ...LINEAR_DETAIL,
+      last_check: { ok: true, at: LINEAR_DETAIL.last_success!, by },
+    } as never;
+    mountAt("", mcpData("admin"));
+    expect(screen.getByText("Last test").nextElementSibling!.textContent).toContain(said);
+    cleanup();
+  }
+});
+
 // THE CONNECTION: an administrator reads the address the engine answers (its
 // credentials withheld) and every header by name from the engine's `values`,
 // whether it is stored and a way to replace it, never a value; a key an

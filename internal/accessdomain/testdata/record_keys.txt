@@ -1,0 +1,237 @@
+accessdomain.Certificate.ca_sha256
+accessdomain.Certificate.handle
+accessdomain.Certificate.held_call
+accessdomain.Certificate.host_ids
+accessdomain.Certificate.key_id
+accessdomain.Certificate.node
+accessdomain.Certificate.principals
+accessdomain.Certificate.public_key_sha256
+accessdomain.Certificate.purpose
+accessdomain.Certificate.serial
+accessdomain.Certificate.turn
+accessdomain.Certificate.valid_after
+accessdomain.Certificate.valid_before
+accessdomain.CertificatePurpose box_read
+accessdomain.CertificatePurpose inventory
+accessdomain.CertificatePurpose operate
+accessdomain.CertificatePurpose read
+accessdomain.CertificatePurpose test
+accessdomain.Command.approver
+accessdomain.Command.certificate_serial
+accessdomain.Command.command_sealed
+accessdomain.Command.content_key
+accessdomain.Command.decision
+accessdomain.Command.duration_ms
+accessdomain.Command.exit_code
+accessdomain.Command.failure
+accessdomain.Command.handle
+accessdomain.Command.held_call
+accessdomain.Command.host
+accessdomain.Command.id
+accessdomain.Command.level
+accessdomain.Command.output_sha256
+accessdomain.Command.ran
+accessdomain.Command.stderr_bytes
+accessdomain.Command.stdin_bytes
+accessdomain.Command.stdin_sha256
+accessdomain.Command.stdout_bytes
+accessdomain.Command.truncated
+accessdomain.Command.turn
+accessdomain.Command.user
+accessdomain.CommandDecision approved
+accessdomain.CommandDecision denied
+accessdomain.CommandFailure authentication_refused
+accessdomain.CommandFailure engine_error
+accessdomain.CommandFailure host_key_refused
+accessdomain.CommandFailure session_failed
+accessdomain.CommandFailure timed_out
+accessdomain.CommandFailure unreachable
+accessdomain.CommandLevel operate
+accessdomain.CommandLevel read
+accessdomain.Eviction.evicted_at
+accessdomain.Eviction.evicted_by
+accessdomain.Eviction.node_id
+accessdomain.Eviction.readmitted
+accessdomain.Expire.through
+accessdomain.Forget.handle
+accessdomain.Generation.by
+accessdomain.Generation.from
+accessdomain.Generation.generation
+accessdomain.Generation.given_up
+accessdomain.Generation.prev_highest
+accessdomain.Generation.stream_created_at
+accessdomain.Growth.account
+accessdomain.Growth.answered_by
+accessdomain.Growth.answerer
+accessdomain.Growth.before
+accessdomain.Growth.call
+accessdomain.Growth.changes
+accessdomain.Growth.class
+accessdomain.Growth.connection
+accessdomain.Growth.failure
+accessdomain.Growth.handle
+accessdomain.Growth.held_call
+accessdomain.Growth.id
+accessdomain.Growth.money
+accessdomain.Growth.operation
+accessdomain.Growth.product
+accessdomain.Growth.signer
+accessdomain.Growth.step
+accessdomain.Growth.target
+accessdomain.Growth.tool
+accessdomain.Growth.turn
+accessdomain.Growth.via
+accessdomain.GrowthAnswerer engine
+accessdomain.GrowthAnswerer person
+accessdomain.GrowthChange.after
+accessdomain.GrowthChange.after_bytes
+accessdomain.GrowthChange.after_sha256
+accessdomain.GrowthChange.before
+accessdomain.GrowthChange.before_bytes
+accessdomain.GrowthChange.before_sha256
+accessdomain.GrowthChange.field
+accessdomain.GrowthChange.label
+accessdomain.GrowthChange.money
+accessdomain.GrowthChange.text
+accessdomain.GrowthMoney.currency
+accessdomain.GrowthMoney.daily_after_micros
+accessdomain.GrowthMoney.daily_cap_micros
+accessdomain.GrowthMoney.daily_micros
+accessdomain.GrowthMoney.delta_micros
+accessdomain.GrowthMoney.per_change_cap_micros
+accessdomain.MutationRecord.actor
+accessdomain.MutationRecord.actor_kind
+accessdomain.MutationRecord.mutation
+accessdomain.MutationRecord.operator_id
+accessdomain.RecordEnvelope.created_at
+accessdomain.RecordEnvelope.gen
+accessdomain.RecordEnvelope.needs
+accessdomain.RecordEnvelope.op
+accessdomain.RecordEnvelope.op_id
+accessdomain.RecordEnvelope.scope
+accessdomain.RecordEnvelope.subject
+accessdomain.RecordEnvelope.writer
+accessdomain.Resealed.command_sealed
+accessdomain.Resealed.content_key
+accessdomain.Resealed.handle
+accessdomain.Resealed.id
+accessdomain.ScopeSet.Subject
+accessdomain.ScopeSet.Terms
+accessdomain.ScopeTerm.k
+accessdomain.ScopeTerm.s
+accessdomain.Subject.i
+accessdomain.Subject.k
+accessdomain.TermKind domain
+accessdomain.TermKind seat
+accessdomain.Told.authors
+accessdomain.Told.baseline
+accessdomain.Told.changes
+accessdomain.Told.digest
+accessdomain.Told.handle
+accessdomain.Told.read_through
+accessdomain.Told.revision_from
+accessdomain.Told.revision_to
+accessdomain.Told.seen_removal
+accessdomain.Told.snapshot
+accessdomain.Told.turn
+accessdomain.Verdict.asked
+accessdomain.Verdict.by
+accessdomain.Verdict.by_kind
+accessdomain.Verdict.confidence
+accessdomain.Verdict.content_key
+accessdomain.Verdict.decision
+accessdomain.Verdict.digest
+accessdomain.Verdict.final
+accessdomain.Verdict.handle
+accessdomain.Verdict.host
+accessdomain.Verdict.id
+accessdomain.Verdict.item
+accessdomain.Verdict.kind
+accessdomain.Verdict.overruled
+accessdomain.Verdict.request
+accessdomain.Verdict.rule
+accessdomain.Verdict.sampled
+accessdomain.Verdict.stdin_bytes
+accessdomain.Verdict.stdin_sha256
+accessdomain.Verdict.subject_sealed
+accessdomain.Verdict.through
+accessdomain.Verdict.turn
+accessdomain.Verdict.user
+accessdomain.Verdict.verdict
+accessdomain.Verdict.words_sealed
+accessdomain.VerdictBy agent
+accessdomain.VerdictBy engine
+accessdomain.VerdictBy person
+accessdomain.VerdictResealed.content_key
+accessdomain.VerdictResealed.handle
+accessdomain.VerdictResealed.id
+accessdomain.VerdictResealed.subject_sealed
+accessdomain.VerdictResealed.words_sealed
+accessdomain.VerdictThrough decision
+accessdomain.VerdictThrough delegation
+delegated.Confidence high
+delegated.Confidence low
+delegated.Kind account_admin
+delegated.Kind ad_spend
+delegated.Kind deploy
+delegated.Kind other
+delegated.Kind pr_merge
+delegated.Kind public_post
+delegated.Kind ssh_operate
+delegated.Verdict allow
+delegated.Verdict deny
+delegated.Verdict escalate
+growth.Class admin
+growth.Class never
+growth.Class operate
+growth.Class public
+growth.Class read
+growth.Class spend
+growth.Failure access_lowered
+growth.Failure cap_exceeded
+growth.Failure engine_error
+growth.Failure rate_limited
+growth.Failure timed_out
+growth.Failure unauthorized
+growth.Failure unknown_outcome
+growth.Failure vendor_refused
+growth.Failure vendor_unavailable
+growth.Signer company
+growth.Signer own
+growth.Step allowed
+growth.Step applied
+growth.Step asked
+growth.Step denied
+growth.Step failed
+growth.Step lapsed
+growth.Step made
+growth.Step void
+iam.ActorKind agent
+iam.ActorKind human
+iam.ActorKind operator
+iam.ActorKind system
+kind barrier
+kind certificate
+kind command
+kind eviction
+kind expiry
+kind generation
+kind seat
+kind told
+kind trimmed
+op barrier
+op eviction
+op expire
+op forget
+op generation
+op growth
+op issued
+op ran
+op resealed
+op told
+op trimmed
+op verdict
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at

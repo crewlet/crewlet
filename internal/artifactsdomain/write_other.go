@@ -48,7 +48,7 @@ func (w *Writer) AddAsset(ctx context.Context, c Call, in AssetInput) (Asset, Wr
 	id := in.Artifact.String()
 	subject, scope := AssetSubject(in.Artifact, assetID.String()), ScopeSet{Subject: true}
 	payload := AssetPayload{
-		V: baseRecordVersion, Name: name, ContentType: served, Object: in.Object,
+		Name: name, ContentType: served, Object: in.Object,
 		Authority: c.Authority,
 	}
 	res, err := w.publish(ctx, request(subject, scope, opID, statelog.PatternCreate,
@@ -160,7 +160,7 @@ func (w *Writer) RemoveAsset(ctx context.Context, c Call, id artifacts.ID, asset
 					"asset %s", ErrNotFound, id, asset)
 			}
 			return w.decision(stamp, c, subject, OpRemove, scope, opID,
-				StatusPayload{V: baseRecordVersion}, at)
+				StatusPayload{}, at)
 		}))
 	return w.written(ctx, id, opID, res, err)
 }
@@ -210,7 +210,7 @@ func (w *Writer) Pin(ctx context.Context, c Call, id artifacts.ID, pinned bool) 
 				return statelog.Decision{}, nil
 			}
 			return w.decision(stamp, c, subject, op, scope, opID,
-				ReaderPayload{V: baseRecordVersion, Artifact: id.String()}, at)
+				ReaderPayload{Artifact: id.String()}, at)
 		}))
 	return Written{Result: res}, err
 }
@@ -266,7 +266,7 @@ func (w *Writer) readerMark(ctx context.Context, c Call, id artifacts.ID, record
 				return statelog.Decision{}, err
 			}
 			return w.decision(stamp, c, subject, op, scope, opID,
-				ReaderPayload{V: baseRecordVersion, Artifact: id.String(), Version: version}, at)
+				ReaderPayload{Artifact: id.String(), Version: version}, at)
 		}))
 	return Written{Result: res}, err
 }
@@ -315,7 +315,7 @@ func (w *Writer) gateNode(ctx context.Context, by iam.Actor, opID, node string,
 		},
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decision(stamp, c, subject, OpEviction, scope, opID, Eviction{
-				V: GateRecordVersion, NodeID: node, EvictedBy: by.Name, EvictedAt: at,
+				NodeID: node, EvictedBy: by.Name, EvictedAt: at,
 				Readmitted: readmit,
 			}, at)
 		},

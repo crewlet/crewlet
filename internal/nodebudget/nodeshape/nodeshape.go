@@ -48,7 +48,7 @@ import (
 // engine's register of domains is what opens it; a constant here because the
 // register is the engine's, held to its length by internal/engine's
 // TestTheStateLogsANodeIsSizedForAreTheRegisters.
-const StateLogs = 14
+const StateLogs = 13
 
 // BoxReadsHeld is how many reads of the boxes on a node's host it makes at
 // once for its peers: as many as its registration answered at once while the

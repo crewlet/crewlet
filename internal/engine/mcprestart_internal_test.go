@@ -105,8 +105,8 @@ func TestARestartRequestReachesTheSeatsHolderOnly(t *testing.T) {
 	ceoID, _ := company.Org.AgentIDFor(company.Org.AgentSeatByHandle("ceo"))
 	ctoSince := childOf(cto, "CTO").Since
 
-	asked := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Seat: ceoID, At: time.Now(), By: "jane.doe",
-		ByKind: iam.ActorHuman})
+	asked := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Seat: ceoID, Mode: coord.MCPRestartAll,
+		At: time.Now(), By: "jane.doe", ByKind: iam.ActorHuman})
 	holder.applyMCPRestart(t.Context(), asked)
 	peer.applyMCPRestart(t.Context(), asked)
 	pollUntil(t, 30*time.Second, "the CEO's child to be restarted", func() bool {
@@ -127,8 +127,8 @@ func TestARestartRequestReachesTheSeatsHolderOnly(t *testing.T) {
 		t.Errorf("the same request read twice restarted the child %d times, want once", h.Restarts)
 	}
 
-	every := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", At: time.Now(), By: "jane.doe",
-		ByKind: iam.ActorHuman})
+	every := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Mode: coord.MCPRestartAll, At: time.Now(),
+		By: "jane.doe", ByKind: iam.ActorHuman})
 	peer.applyMCPRestart(t.Context(), every)
 	pollUntil(t, 30*time.Second, "the CTO's child to be restarted by a request for every instance", func() bool {
 		h := childOf(cto, "CTO")
@@ -136,33 +136,69 @@ func TestARestartRequestReachesTheSeatsHolderOnly(t *testing.T) {
 	})
 }
 
-// A RESTART TRIES A SEAT'S CHILD WHOSE FIRST START FAILED NOW, AND STARTS ITS
-// SCHEDULE AGAIN, through a pass of the seat's runner. The schedule's base is
-// an hour, so a child that comes up within the test came up because it was
+// EITHER REQUEST TRIES A SEAT'S CHILD WHOSE FIRST START FAILED NOW, AND STARTS
+// ITS SCHEDULE AGAIN, through a pass of the seat's runner. The schedule's base
+// is an hour, so a child that comes up within the test came up because it was
 // asked, by an asker whose clock is an hour behind: the outage is dated against
 // the ask on this node's clock, never the asker's.
 //
 // Mutation: judge the outage's start against the record's At, and this fails.
-func TestARestartTriesAFailedSeatChildNowAndStartsItsScheduleAgain(t *testing.T) {
+func TestARequestTriesAFailedSeatChildNowAndStartsItsScheduleAgain(t *testing.T) {
 	t.Parallel()
-	ready := filepath.Join(t.TempDir(), "vendor-up")
-	company := twoSeatCompany(t, map[string]string{ToolServerReadyEnv: ready})
+	for _, mode := range []coord.MCPRestartMode{coord.MCPRestartAll, coord.MCPRestartDown} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			ready := filepath.Join(t.TempDir(), "vendor-up")
+			company := twoSeatCompany(t, map[string]string{ToolServerReadyEnv: ready})
+			fleet := coordmem.NewFleet()
+			e := &Engine{mcp: mcp.NewBridge(nil, mcp.Supervision{}), mcpRetryBase: time.Hour,
+				backends: &Backends{Fleet: fleet}}
+			e.epoch.current.Store(company)
+			ceo := heldSeatChildren(t, e, "ceo", func() bool { return true })
+			e.convergeSeat(t.Context(), ceo, false)
+			outcomes := seatOutcomes(e, "ceo")
+			if len(outcomes) != 1 || outcomes[0].err == nil || outcomes[0].since.IsZero() {
+				t.Fatalf("precondition: the first start failed and is dated: %+v", outcomes)
+			}
+			if err := os.WriteFile(ready, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ceoID, _ := company.Org.AgentIDFor(company.Org.AgentSeatByHandle("ceo"))
+			e.applyMCPRestart(t.Context(), putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Seat: ceoID,
+				Mode: mode, At: time.Now().Add(-time.Hour), By: "jane.doe", ByKind: iam.ActorHuman}))
+			pollUntil(t, 30*time.Second, "the child, tried now", func() bool { return childOf(ceo, "CEO").Serving })
+		})
+	}
+}
+
+// A RETRY ENDS NO SESSION: the shared server and a seat's child that serve are
+// left as they are, though both began before the ask, where a restart of the
+// same server ends them. Anyone may then ask for a retry without costing an
+// agent its tools.
+//
+// Mutation: start a retry's instances with RestartBefore, and this fails.
+func TestARetryLeavesEveryServingInstanceAlone(t *testing.T) {
+	t.Parallel()
 	fleet := coordmem.NewFleet()
-	e := &Engine{mcp: mcp.NewBridge(nil, mcp.Supervision{}), mcpRetryBase: time.Hour, backends: &Backends{Fleet: fleet}}
-	e.epoch.current.Store(company)
-	ceo := heldSeatChildren(t, e, "ceo", func() bool { return true })
-	e.convergeSeat(t.Context(), ceo, false)
-	outcomes := seatOutcomes(e, "ceo")
-	if len(outcomes) != 1 || outcomes[0].err == nil || outcomes[0].since.IsZero() {
-		t.Fatalf("precondition: the first start failed and is dated: %+v", outcomes)
+	shared := sharedTracker(t, fleet)
+	node, seat := seatTracker(t, fleet, twoSeatCompany(t, nil), "ceo", "CEO")
+	wasShared, wasSeat := trackerOf(shared), childOf(seat, "CEO")
+	ask := func(mode coord.MCPRestartMode) {
+		r := putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Mode: mode, At: time.Now(), By: "jane.doe",
+			ByKind: iam.ActorHuman})
+		shared.applyMCPRestart(t.Context(), r)
+		node.applyMCPRestart(t.Context(), r)
 	}
-	if err := os.WriteFile(ready, nil, 0o600); err != nil {
-		t.Fatal(err)
+	ask(coord.MCPRestartDown)
+	if !sameSession(wasShared, trackerOf(shared)) || !sameSession(wasSeat, childOf(seat, "CEO")) {
+		t.Errorf("a retry left the shared server %+v and the seat's child %+v, want %+v and %+v kept",
+			trackerOf(shared), childOf(seat, "CEO"), wasShared, wasSeat)
 	}
-	ceoID, _ := company.Org.AgentIDFor(company.Org.AgentSeatByHandle("ceo"))
-	e.applyMCPRestart(t.Context(), putRestart(t, fleet, coord.MCPRestart{Server: "tracker", Seat: ceoID,
-		At: time.Now().Add(-time.Hour), By: "jane.doe", ByKind: iam.ActorHuman}))
-	pollUntil(t, 30*time.Second, "the child, tried now", func() bool { return childOf(ceo, "CEO").Serving })
+	ask(coord.MCPRestartAll)
+	if sameSession(wasShared, trackerOf(shared)) || sameSession(wasSeat, childOf(seat, "CEO")) {
+		t.Errorf("a restart left the shared server %+v and the seat's child %+v, want both restarted",
+			trackerOf(shared), childOf(seat, "CEO"))
+	}
 }
 
 // A RESTART IS REFUSED FOR WHAT IT CANNOT RESTART, naming why (each
@@ -213,24 +249,27 @@ roles:
 		{"tracker", "nobody", ErrNoAgentSeat},
 		{"tracker", "cto", ErrMCPSeatNotGranted},
 	} {
-		if _, err := e.RestartMCPServer(t.Context(), tc.server, tc.seat, jane); !errors.Is(err, tc.want) {
-			t.Errorf("restart %s (seat %q) = %v, want %v", tc.server, tc.seat, err, tc.want)
+		for _, mode := range []coord.MCPRestartMode{coord.MCPRestartAll, coord.MCPRestartDown} {
+			if _, err := e.RestartMCPServer(t.Context(), tc.server, tc.seat, mode, jane); !errors.Is(err, tc.want) {
+				t.Errorf("restart %s of %s (seat %q) = %v, want %v", mode, tc.server, tc.seat, err, tc.want)
+			}
 		}
 	}
 	if all, _ := fleet.ListMCPRestarts(t.Context()); len(all) != 0 {
 		t.Fatalf("a refused request was recorded: %+v", all)
 	}
 
-	got, err := e.RestartMCPServer(t.Context(), "tracker", "ceo", jane)
+	got, err := e.RestartMCPServer(t.Context(), "tracker", "ceo", coord.MCPRestartDown, jane)
 	if err != nil || got.Server != "tracker" || got.Seat != "ceo" || !got.At.Equal(now) || got.Node != "node-a" {
 		t.Fatalf("restart = %+v, %v", got, err)
 	}
 	ceoID, _ := company.Org.AgentIDFor(company.Org.AgentSeatByHandle("ceo"))
-	stored, found, err := fleet.MCPRestart(t.Context(), coord.MCPRestartEntry("tracker", ceoID))
-	if err != nil || !found || stored.By != "jane.doe" || stored.OperatorID != "session:abc" || !stored.At.Equal(now) {
-		t.Errorf("recorded %+v (found %v, %v), want jane's request at its stamp", stored, found, err)
+	stored, found, err := fleet.MCPRestart(t.Context(), coord.MCPRestartEntry("tracker", ceoID, coord.MCPRestartDown))
+	if err != nil || !found || stored.By != "jane.doe" || stored.OperatorID != "session:abc" || !stored.At.Equal(now) ||
+		stored.Mode != coord.MCPRestartDown {
+		t.Errorf("recorded %+v (found %v, %v), want jane's request at its stamp, in its mode", stored, found, err)
 	}
-	if _, err := e.RestartMCPServer(t.Context(), "search", "", jane); err != nil {
+	if _, err := e.RestartMCPServer(t.Context(), "search", "", coord.MCPRestartAll, jane); err != nil {
 		t.Errorf("a restart of every instance of a shared server: %v", err)
 	}
 }
@@ -249,12 +288,12 @@ func TestARestartGoesWithTheServerOrSeatItNamed(t *testing.T) {
 		t.Fatalf("Activate: %v", err)
 	}
 	ghost := uuid.MustParse("00000000-0000-7000-8000-0000000000ff")
-	at := time.Now()
+	at, all, down := time.Now(), coord.MCPRestartAll, coord.MCPRestartDown
 	for _, r := range []coord.MCPRestart{
-		{Server: "tracker", At: at, Ask: uuid.New(), By: "jane.doe", ByKind: iam.ActorHuman},
-		{Server: "tracker", Seat: seatOf("ceo"), At: at, Ask: uuid.New(), By: "jane.doe", ByKind: iam.ActorHuman},
-		{Server: "tracker", Seat: ghost, At: at, Ask: uuid.New(), By: "jane.doe", ByKind: iam.ActorHuman},
-		{Server: "removed", At: at, Ask: uuid.New(), By: "jane.doe", ByKind: iam.ActorHuman},
+		{Server: "tracker", Mode: all, At: at, Ask: uuid.New(), By: "jane.doe", ByKind: iam.ActorHuman},
+		{Server: "tracker", Seat: seatOf("ceo"), Mode: all, At: at, Ask: uuid.New(), By: "jane.doe", ByKind: iam.ActorHuman},
+		{Server: "tracker", Seat: ghost, Mode: all, At: at, Ask: uuid.New(), By: "jane.doe", ByKind: iam.ActorHuman},
+		{Server: "removed", Mode: down, At: at, Ask: uuid.New(), By: "jane.doe", ByKind: iam.ActorHuman},
 	} {
 		if _, err := fleet.PutMCPRestart(t.Context(), r); err != nil {
 			t.Fatal(err)
@@ -271,20 +310,20 @@ roles:
     handle: ceo
 `)
 	e.clearRemovedMCPRestarts(t.Context(), next)
-	if all, _ := fleet.ListMCPRestarts(t.Context()); len(all) != 4 {
-		t.Fatalf("a company no activation named cleared restarts: %+v", all)
+	if left, _ := fleet.ListMCPRestarts(t.Context()); len(left) != 4 {
+		t.Fatalf("a company no activation named cleared restarts: %+v", left)
 	}
 	next.ActivatedAt = current.At
 	e.clearRemovedMCPRestarts(t.Context(), next)
-	all, err := fleet.ListMCPRestarts(t.Context())
+	left, err := fleet.ListMCPRestarts(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var kept []string
-	for _, r := range all {
+	for _, r := range left {
 		kept = append(kept, r.Entry())
 	}
-	want := []string{"tracker", coord.MCPRestartEntry("tracker", seatOf("ceo"))}
+	want := []string{"tracker", coord.MCPRestartEntry("tracker", seatOf("ceo"), all)}
 	if fmt.Sprint(kept) != fmt.Sprint(want) {
 		t.Errorf("restarts kept %v, want %v: the server's and the seat it still has", kept, want)
 	}

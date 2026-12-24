@@ -64,6 +64,11 @@ type domainCeiling struct {
 	// default gives way where the broker lacks room instead of being a
 	// reservation every fresh node must find in full.
 	ScalesTo int64
+
+	// Scales reports that an UNSET Field asks for more than
+	// [domainCeiling.scaleFloor], so sharing the broker can lower it. MEASURED
+	// of the ask by [tierACeiling], for FollowsVolume's reason.
+	Scales bool
 }
 
 // scaleFloor is where scaling stops for this ceiling: [domainCeiling.ScalesTo]
@@ -79,23 +84,18 @@ func (c domainCeiling) scaleFloor() int64 {
 // their ceilings may reserve between them, existing streams' ceilings included.
 // AT MOST TWO THIRDS: the mailboxes, coordination buckets and join snapshot on
 // the same broker reserve nothing, so what the logs leave must cover the `nats`
-// object bucket's quarter ([objectsBucketShare]), taken of the limit first. AT
-// LEAST 0.609: a re-embedding puts the whole corpus in the vector changelog's
-// window (8.46 GB at the reference company's fifth year), which must leave the
-// log clear of its alarm beside the other logs' asks and the `nats` bucket on a
-// 100 GiB volume (TestTheVectorChangelogIsCreatedToHoldAModelChange: a log that
-// asks for more moves it). Five eighths is the smallest eighth past it; under
-// the same bucket the same re-embedding fits from about 89 GiB free
-// (docs/guides/replication.md, "What the code log's reservation costs").
+// object bucket's quarter ([objectsBucketShare]), taken of the limit first.
+// FIVE EIGHTHS is the largest eighth inside that: a log's window under a blocked
+// trim is as long as its ceiling, so the logs take all the rest can spare.
 const StreamBudgetShare = 0.625
 
 // MinDomainCeiling is the floor a scaled-down ceiling never goes below, unless
 // its register entry declares a lower one ([domainCeiling.ScalesTo]).
 //
 // A gibibyte: Tier A's own floor on the CORPUS-SIZED logs' fields (the
-// tracker's, vectors', knowledge base's, code, artifacts, artifact datastore's
-// and chat's), below which such a log refuses appends within a week of a
-// company starting. It is where SCALING stops and nobody else's floor: other
+// tracker's, knowledge base's, code, artifacts, artifact datastore's and
+// chat's), below which such a log refuses appends within a week of a company
+// starting. It is where SCALING stops and nobody else's floor: other
 // fields go down to 64 MiB, scaling never raises a smaller ask, and the
 // capacity verb holds a target to the log's own field floor ([capacityBounds]).
 const MinDomainCeiling int64 = 1 << 30
@@ -108,10 +108,7 @@ const MinDomainCeiling int64 = 1 << 30
 // another): the mutation log a quarter of free space, clamped; of its ceiling,
 // set or derived, the knowledge base a quarter (same window, a quarter the
 // rate) and the code log two thirds (config.DerivedCodeLogNumerator; a push
-// names its pack, never carries it); the vector changelog the volume share
-// whatever the mutation log is set to, as a model change puts the whole corpus
-// in its window (config.Stream.VectorsMaxBytes); chat a fixed budget the volume
-// caps ([chatMaxBytes], [config.Stream.ChatLogMaxBytes]).
+// names its pack, never carries it); chat a fixed budget ([chatMaxBytes]).
 func tierACeiling(stream config.Stream, domain statelog.Domain, free int64) (domainCeiling, error) {
 	entry, found := registrationFor(domain.Name())
 	if !found || entry.Ceiling == nil {
@@ -121,6 +118,7 @@ func tierACeiling(stream config.Stream, domain statelog.Domain, free int64) (dom
 	}
 	ceiling := entry.Ceiling(stream, free)
 	ceiling.FollowsVolume = followsVolume(entry, stream)
+	ceiling.Scales = !ceiling.Explicit && ceiling.Bytes > ceiling.scaleFloor()
 	return ceiling, nil
 }
 
@@ -130,19 +128,13 @@ func tierACeiling(stream config.Stream, domain statelog.Domain, free int64) (dom
 // DECLARED BY THE DOMAIN ([chatlet.ChatLogMaxBytes], beside its census), which
 // internal/config cannot import, and a copy in config would be two spellings of
 // one number with nothing holding them together. An unset value is an EXCURSION
-// budget (a fully blocked trim), so the disk caps it and the node boots; one an
-// operator wrote is theirs. The cap is a QUARTER of the mutation log's share of
-// free space ([config.DerivedChatLogDivisor] has the figures): the fit scales
-// derived asks in proportion and this one is paid from the vector changelog's
-// room for a model change. Never below [config.ChatLogMaxBytesFloor], so a node
-// never derives a ceiling its own validation refuses.
-func chatMaxBytes(stream config.Stream, free int64) (int64, bool) {
+// budget (a fully blocked trim), the same on every volume: the fit scales it with
+// the other asks where the broker is short.
+func chatMaxBytes(stream config.Stream) (int64, bool) {
 	if stream.ChatLogMaxBytes > 0 {
 		return stream.ChatLogMaxBytes, false
 	}
-	capped := min(int64(chatlet.ChatLogMaxBytes),
-		config.DerivedLogMaxBytes(free)/config.DerivedChatLogDivisor)
-	return max(capped, config.ChatLogMaxBytesFloor), true
+	return chatlet.ChatLogMaxBytes, true
 }
 
 // followsVolume reports whether entry's ceiling, left unset, is derived from
@@ -541,7 +533,7 @@ func (s *stateLog) specOf(domain statelog.Domain) (statelog.StreamSpec, domainCe
 // The broker's `insufficient storage resources available` names nothing an
 // operator can change, so this names what the stream asked, what the broker had
 // and what sets that limit, and the Tier A field the ceiling came from, as SET,
-// DERIVED, SCALED ([domainCeiling.ScalesTo]) or FIXED, since each bounds a
+// DERIVED, SCALED ([domainCeiling.Scales]) or FIXED, since each bounds a
 // smaller ceiling differently, down to the FIELD's floor. Remedies are only
 // those this node can reach: `crewlet retention set-capacity` needs the state
 // logs up, which every mode starts, so it would fail too; "more room" quotes
@@ -564,7 +556,7 @@ func (s *stateLog) storageRefused(ctx context.Context, host domainHost,
 			"stream volume's free space and scaled into the state logs' share of "+
 			"the broker, and scaling takes it no lower than %d bytes",
 			ceiling.Field, ceiling.scaleFloor())
-	case ceiling.ScalesTo > 0:
+	case ceiling.Scales:
 		from = fmt.Sprintf("%s is unset, so the ceiling is the log's own default "+
 			"scaled into the state logs' share of the broker, and scaling takes it "+
 			"no lower than %d bytes", ceiling.Field, ceiling.scaleFloor())

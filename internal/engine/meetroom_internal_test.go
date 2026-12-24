@@ -57,14 +57,14 @@ func TestAMeetsSeatWithNoRoomForItsRunIsKeptOutForThat(t *testing.T) {
 		t.Fatalf("the premise: another run has room: %v", err)
 	}
 	none := declined("swe", meet.ReasonNoRoom)
-	if answer, settled := holder.standing(t.Context(), "swe"); !settled || answer != none {
+	if answer, settled := holder.standing(t.Context(), "swe", ""); !settled || answer != none {
 		t.Errorf("on a full node swe stands as %+v, settled %v; want %+v", answer, settled, none)
 	}
 	if answer := holder.claim(t.Context(), "swe"); answer != none {
 		t.Errorf("on a full node swe's claim is answered %+v, want %+v", answer, none)
 	}
 	busy.Release()
-	if answer, settled := holder.standing(t.Context(), "swe"); settled {
+	if answer, settled := holder.standing(t.Context(), "swe", ""); settled {
 		t.Errorf("once there is room swe stands as %+v, want it left to be asked", answer)
 	}
 	if answer := holder.claim(t.Context(), "swe"); answer.State != meet.StateCalled {

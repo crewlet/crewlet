@@ -12,6 +12,98 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
+// EACH MODEL'S AND EACH TOOL SERVER'S ALARM RUNS ON ITS OWN: one goes on standing, or has
+// only just cleared, whatever another of its kind does, and an alarm about the server it
+// stands on is none of theirs. A run is kept across a restart with its first raise, and says
+// nothing until the restarted node has looked.
+//
+// Mutations, each red: settle every entry with the first; go on with a run past the window,
+// or with one that never settled; drop one the evaluation could not judge; name an alarm
+// with no entry; answer for the last evaluation before the first of this process.
+func TestEachEntrysAlarmRunsOnItsOwn(t *testing.T) {
+	t.Parallel()
+	const down, short, low = statelog.KindMCPServerFailing, statelog.KindLLMLimitWaiting, statelog.KindVolumeLow
+	const settle, window = statelog.SettledAfter, statelog.RelapseWindow
+	t0 := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
+	up := func(kind statelog.Kind, names ...string) statelog.Alarm {
+		a := statelog.Alarm{Kind: kind, Detail: "up"}
+		for _, n := range names {
+			a.Entries = append(a.Entries, statelog.AlarmEntry{Key: n, Detail: n + " is"})
+		}
+		return a
+	}
+	run := func(kind statelog.Kind, name string, stands, settled bool) statelog.EntryRun {
+		return statelog.EntryRun{Kind: kind, Entry: name, Stands: stands, Settled: settled}
+	}
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	clock := t0
+	start := func() *statelog.Tracker {
+		tracker := statelog.NewTracker(nil, func() time.Time { return clock })
+		tracker.Remember(db)
+		return tracker
+	}
+	tracker := start()
+	for _, s := range []struct {
+		at       time.Duration
+		restart  bool
+		alarms   []statelog.Alarm
+		unjudged []statelog.AlarmRef
+		want     []statelog.EntryRun
+	}{
+		{at: 0, alarms: []statelog.Alarm{up(down, "linear"), up(low)}, want: []statelog.EntryRun{run(down, "linear", true, false)}},
+		{at: 5 * time.Minute, alarms: []statelog.Alarm{up(down, "linear", "github"), up(short, "claude")},
+			want: []statelog.EntryRun{run(short, "claude", true, false), run(down, "github", true, false),
+				run(down, "linear", true, false)}},
+		{at: settle, alarms: []statelog.Alarm{up(down, "linear", "github"), up(short, "claude")},
+			want: []statelog.EntryRun{run(short, "claude", true, false), run(down, "github", true, false),
+				run(down, "linear", true, true)}},
+		// claude's is over before it settled, and linear's only just.
+		{at: settle + time.Minute, alarms: []statelog.Alarm{up(down, "github")},
+			want: []statelog.EntryRun{run(down, "github", true, false), run(down, "linear", false, true)}},
+		{at: settle + 6*time.Minute, restart: true, alarms: []statelog.Alarm{up(down, "github")},
+			want: []statelog.EntryRun{run(down, "github", true, true), run(down, "linear", false, true)}},
+		{at: settle + 7*time.Minute, unjudged: []statelog.AlarmRef{{Kind: down, Entry: "github"}},
+			want: []statelog.EntryRun{run(down, "github", true, true), run(down, "linear", false, true)}},
+		{at: settle + time.Minute + window, alarms: []statelog.Alarm{up(down, "github")},
+			want: []statelog.EntryRun{run(down, "github", true, true)}},
+	} {
+		clock = t0.Add(s.at)
+		if s.restart {
+			tracker = start()
+		}
+		if s.at == 0 || s.restart {
+			if got, said := tracker.EntryRuns(); said || len(got) != 0 {
+				t.Errorf("%s in, before it has looked, the node says %+v (%t)", s.at, got, said)
+			}
+		}
+		tracker.Observe(t.Context(), s.alarms, s.unjudged...)
+		if got, said := tracker.EntryRuns(); !said || !slices.Equal(got, s.want) {
+			t.Errorf("%s in: %+v (%t), want %+v", s.at, got, said, s.want)
+		}
+	}
+}
+
+// AN ALARM IS KNOWN ONLY WHERE ITS OWN WORDS LEAVE NOTHING TO FIND OUT: a person's one step
+// ends it, or nothing need be done. Every other alarm is one whose cause somebody has to
+// look for, a new one included until its row says otherwise.
+//
+// Mutation: mark a tool server that is down, whose cause its row can not say.
+func TestAnAlarmIsKnownOnlyWhereNothingIsToBeFoundOut(t *testing.T) {
+	t.Parallel()
+	want := []statelog.Kind{statelog.KindLLMCredentialExpiresSoon, statelog.KindLLMCredentialExpiring,
+		statelog.KindLLMLimit, statelog.KindMCPApprovalWaiting, statelog.KindMCPOAuthExpiring,
+		statelog.KindMCPOAuthNeedsSignIn, statelog.KindMCPToolsChanged, statelog.KindMCPToolsRefused}
+	var got []statelog.Kind
+	for _, kind := range statelog.Kinds() {
+		if statelog.Known(kind) {
+			got = append(got, kind)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the table says all there is to know of %v, want %v", got, want)
+	}
+}
+
 // A RESTART DOES NOT RE-RAISE A STANDING ALARM. A tracker that remembers keeps,
 // in the node's own file, every instance whose raise was taken: the first
 // evaluation after a restart hands on nothing for an instance still up, one

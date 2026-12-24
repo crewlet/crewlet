@@ -77,8 +77,8 @@ func newGitletChecks(t *testing.T) *gitletChecks {
 				'box_failed', 'node-a', 'container', '', '', ?, ?, ?, 1000, NULL, 0, 1, 2, 4, ?, '', '', '',
 				'', '')`,
 			[]any{siteID, mainOID, ended, ended, ended, ended}},
-		{`INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, ?, ?, 1, 0, 0)`, []any{at.Stream, int64(at.Generation), int64(at.Seq)}},
+		{`INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, ?, ?, 1, 0, '[]')`, []any{at.Stream, int64(at.Generation), int64(at.Seq)}},
 	} {
 		if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(t.Context(), row.statement, row.args...)

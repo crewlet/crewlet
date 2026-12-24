@@ -268,7 +268,7 @@ test("a log's gate reserve is drawn beside its headroom, and only where it keeps
   expect(screen.getByText(/kept for evictions/)).toBeTruthy();
 
   cleanup();
-  render(<DomainSize domain={domain({ domain: "vectors", headroom_fraction: 0.5 })} />);
+  render(<DomainSize domain={domain({ domain: "usage", headroom_fraction: 0.5 })} />);
   expect(screen.getByText(/50% free/)).toBeTruthy();
   expect(screen.queryByText(/kept for evictions/)).toBeNull();
 });
@@ -657,12 +657,12 @@ test("a single log's measurement is said once, with the log beside it", () => {
   const detail = "3% of the log's byte ceiling for ordinary writes is left";
   const { container } = render(
     <AlarmItem
-      alarm={alarm({ kind: "log_headroom", detail, domains: [{ domains: ["vectors"], detail }] })}
+      alarm={alarm({ kind: "log_headroom", detail, domains: [{ domains: ["chat"], detail }] })}
       now={NOW}
     />,
   );
   expect(container.textContent?.match(/byte ceiling/g)).toHaveLength(1);
-  expect(screen.getByRole("link", { name: "vectors" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "chat" })).toBeTruthy();
 });
 
 // AN ALARM IS A ROW OF ITS CARD, NOT A CALLOUT IN IT: a bordered warning

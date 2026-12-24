@@ -23,10 +23,9 @@ type note struct {
 // token no longer resolves (401), or the run has no notes route (404).
 var errRefused = errors.New("the notes route refused the helper; its notes wait for the run's review")
 
-// maxAnswer bounds one poll's answer: a poll names at most the notes one job
-// can be owed (24, mcpbridge's steerReadIDs), each an item of at most 4,505
-// UTF-16 units (internal/engine's maxLateItemUnits), at most six bytes a unit
-// escaped: 649 KB, under 1 MiB with every field and bracket around them.
+// maxAnswer bounds one poll's answer: the route answers at most 128 KiB of notes
+// at once (mcpbridge's PollBytes), at most six bytes a byte escaped: 768 KiB, under
+// 1 MiB with every field and bracket around them.
 const maxAnswer = 1 << 20
 
 // poller asks the notes route for the notes past a cursor.

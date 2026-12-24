@@ -34,11 +34,9 @@ type FileCursor struct {
 	// zero for unknown ([Checkpoint.NewestAt]).
 	NewestAt time.Time
 
-	// AppliedVersion is the highest record version the copy's rows on the
-	// stream were applied from — zero where they were applied from none.
-	// Every writer of the row sets it, so a row holding none is refused
-	// rather than read as some version.
-	AppliedVersion int
+	// AppliedFields names every versioned field the records the copy's rows
+	// on the stream were applied from needed, sorted.
+	AppliedFields []string
 }
 
 // CursorsInFile reads every domain's committed checkpoint out of a COPY of the
@@ -74,17 +72,21 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
 			SELECT stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
-				applied_version
+				applied_fields
 			FROM statelog_cursor`)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
-			var stream string
-			var generation, seq, created, storedAt, newest, applied int64
+			var stream, applied string
+			var generation, seq, created, storedAt, newest int64
 			if err := rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
 				&applied); err != nil {
+				return err
+			}
+			fields, err := decodeFieldNames(applied)
+			if err != nil {
 				return err
 			}
 			out[stream] = FileCursor{
@@ -94,7 +96,7 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 				StreamCreatedAt: store.DecodeTime(created),
 				StoredAt:        decodeInstant(storedAt),
 				NewestAt:        decodeInstant(newest),
-				AppliedVersion:  int(applied),
+				AppliedFields:   fields,
 			}
 		}
 		return rows.Err()
@@ -158,12 +160,6 @@ type Checkpoint struct {
 	// newer was written after the log was restored from an older copy.
 	NewestAt time.Time
 
-	// FollowedFrom is the first sequence read after a reanchor, or an adoption, last
-	// placed the checkpoint, zero for unknown. Only the vectors' log reads it, and there
-	// these rows consumed or retained every record below it. On a log that claims an
-	// identity a reanchor may have discarded some of them.
-	FollowedFrom uint64
-
 	// Opener is the generation record the reanchor that placed this checkpoint
 	// appended, while the rows have not consumed it; zero for none.
 	Opener Opener
@@ -205,13 +201,13 @@ func (c Checkpoint) Judged() Checkpoint {
 // ([CheckpointDiverged]): a sequence from one read paired with the instant of
 // another's names no record this node ever consumed.
 func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint, bool, error) {
-	var generation, seq, created, storedAt, newest, followed int64
+	var generation, seq, created, storedAt, newest int64
 	var reanchors reanchorRows
 	err := db.Read(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `
-			SELECT generation, seq, stream_created_at, stored_at, newest_stored_at, followed_from
+			SELECT generation, seq, stream_created_at, stored_at, newest_stored_at
 			FROM statelog_cursor WHERE stream = ?`,
-			stream).Scan(&generation, &seq, &created, &storedAt, &newest, &followed)
+			stream).Scan(&generation, &seq, &created, &storedAt, &newest)
 		if err != nil {
 			return err
 		}
@@ -229,8 +225,6 @@ func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint
 		KeyedTo:  store.DecodeTime(created),
 		StoredAt: decodeInstant(storedAt),
 		NewestAt: decodeInstant(newest),
-
-		FollowedFrom: uint64(followed),
-		Opener:       reanchors.opener(uint64(seq)),
+		Opener:   reanchors.opener(uint64(seq)),
 	}, true, nil
 }

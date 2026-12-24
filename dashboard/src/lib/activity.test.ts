@@ -24,6 +24,7 @@ describe("parseActivityLine", () => {
       tag: "tool",
       seq: 2,
       tool: "Bash",
+      who: "",
       text: "python3 - <<'EOF'",
       more: 3,
       tookMs: null,
@@ -41,6 +42,14 @@ describe("parseActivityLine", () => {
       tool: "mcp__crewlet__get_work_item",
       text: "",
     });
+    expect(parseActivityLine("[heard 2 qa/turn-5ms] keep it")).toMatchObject({
+      tag: "heard",
+      seq: 2,
+      who: "qa/turn-5ms",
+      text: "keep it",
+      tookMs: null,
+    });
+    expect(parseActivityLine("[heard 3] ops left")).toMatchObject({ seq: 3, who: "" });
   });
 
   it("reads anything malformed as the agent's words, whole", () => {
@@ -53,6 +62,10 @@ describe("parseActivityLine", () => {
       "[ok 2 fastms]",
       "[note 2] a",
       "[ok 2",
+      "[heard] a",
+      "[heard lead] a",
+      "[heard 5ms] a",
+      "[heard 2 lead twice] a",
     ]) {
       expect(parseActivityLine(line)).toMatchObject({ tag: null, text: line });
     }
@@ -159,6 +172,51 @@ describe("activityEntries", () => {
         tone: "danger",
         text: "A call failed: exit status 1",
       },
+    ]);
+  });
+
+  // A MEET READS AS A SCRIPT: one row a message, whoever spoke named as the chart names
+  // them, apart from their words. Mutation: a row a line, the writer's key in place of a
+  // name, two messages of one writer run together, or a note's row, and a case fails.
+  it("reads what the run heard in a meet as who said what, a row a message", () => {
+    const names: Record<string, string> = { lead: "Lead Engineer", qa: "Quality" };
+    const entries = activityEntries(
+      [
+        '[tool 1] mcp__crewlet__wait_in_meet: {"meet_id":"m-1"}',
+        "[ok 1 237000ms]",
+        "[heard 1 lead] Keep the flag.",
+        "[heard 1 lead] ",
+        "[heard 1 lead] It goes next release.",
+        "[heard 2 lead] One more thing.",
+        "[heard 3 qa/turn-9] Agreed.",
+        "[heard 4] ops left the meet.",
+        "Then I'll keep it.",
+        "[heard 5 someone-gone] late",
+      ].join("\n"),
+      false,
+      0,
+      (handle) => names[handle] ?? handle,
+    );
+    expect(entries.slice(1).map(({ key: _, ...row }) => row)).toEqual([
+      { kind: "heard", from: "Lead Engineer", text: "Keep the flag.\n\nIt goes next release." },
+      { kind: "heard", from: "Lead Engineer", text: "One more thing." },
+      { kind: "heard", from: "Quality (another run)", text: "Agreed." },
+      { kind: "heard", from: "Crewlet", text: "ops left the meet." },
+      { kind: "say", text: "Then I'll keep it." },
+      { kind: "heard", from: "someone-gone", text: "late" },
+    ]);
+  });
+
+  // WHOSE NOTE OR MESSAGE REACHED THE RUN is its harness's own words: a colleague's
+  // message was called a person's note. Mutation: open every one with the same words.
+  it("says what reached the run at work in the words of what handed it over", () => {
+    const entries = activityEntries(
+      "[steer] a note from ada reached the run\n[steer] ## A message from Lead Engineer about this work, sent while this turn was running",
+      true,
+    );
+    expect(entries.map((e) => ("text" in e ? e.text : ""))).toEqual([
+      "A note from ada reached the run",
+      "A message from Lead Engineer about this work, sent while this turn was running",
     ]);
   });
 

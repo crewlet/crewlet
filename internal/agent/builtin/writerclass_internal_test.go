@@ -179,8 +179,6 @@ var domainErrors = map[string]map[string]classRow{
 
 		"CarriedObjectGone": {err: &artifactsdomain.CarriedObjectGone{}, means: objectState},
 		"AlreadyExists":     {err: &artifactsdomain.AlreadyExists{What: "a-1"}, means: taken},
-		"ErrFutureVersion": {err: &artifactsdomain.ErrFutureVersion{},
-			why: "a record a newer build wrote, which the framework defers rather than refuses"},
 		"ErrUnasked": {err: artifactsdomain.ErrUnasked,
 			why: "a rolling upgrade's condition, the state log's unavailability, which the upgrade clears"},
 		"QuotaExceeded": {err: &artifactsdomain.QuotaExceeded{}, means: companyQuota},
@@ -217,8 +215,6 @@ var domainErrors = map[string]map[string]classRow{
 		"ErrNotFound":          {err: artifactdata.ErrNotFound, means: absent},
 		"ErrNotUndoable":       {err: artifactdata.ErrNotUndoable, means: objectState},
 
-		"ErrFutureVersion": {err: &artifactdata.ErrFutureVersion{},
-			why: "a record a newer build wrote, which the framework defers rather than refuses"},
 		"RateLimited": {err: &artifactdata.RateLimited{}, means: nodeCondition},
 	},
 	worklet.Domain{}.Name(): {
@@ -259,8 +255,6 @@ var domainErrors = map[string]map[string]classRow{
 		"AlreadyAnsweredError": {err: &worklet.AlreadyAnsweredError{}, means: answered},
 		"ErrAmbiguous":         {err: &worklet.ErrAmbiguous{}, means: malformed},
 		"ErrAmbiguousAnswer":   {err: &worklet.ErrAmbiguousAnswer{}, means: malformed},
-		"ErrFutureVersion": {err: &worklet.ErrFutureVersion{},
-			why: "a record a newer build wrote, which the framework defers rather than refuses"},
 		"MoveStopped": {err: &worklet.MoveStopped{Err: errors.New("x")},
 			why: "a gesture that stopped part of the way, answered with what it did"},
 		"Refusal": {err: &worklet.Refusal{Mark: worklet.ErrInvalid, Err: errors.New("x")},
@@ -290,8 +284,6 @@ var domainErrors = map[string]map[string]classRow{
 		// lands, as with a cursor from another listing.
 		"ErrUnservedOrder": {err: doclet.ErrUnservedOrder, means: malformed},
 
-		"ErrFutureVersion": {err: &doclet.ErrFutureVersion{},
-			why: "a record a newer build wrote, which the framework defers rather than refuses"},
 		"ErrUnknownVersion": {err: doclet.ErrUnknownVersion{},
 			why: "a document version this build cannot read, a fault of the copy"},
 		"InvalidError": {err: &doclet.InvalidError{}, means: malformed},
@@ -315,8 +307,6 @@ var domainErrors = map[string]map[string]classRow{
 		"ErrUnknownKind":  {err: chatlet.ErrUnknownKind, means: nodeCondition},
 		"ErrNoActivation": {err: chatlet.ErrNoActivation, why: "a configuration apply's wiring, never a caller's request"},
 
-		"ErrFutureVersion": {err: &chatlet.ErrFutureVersion{},
-			why: "a record a newer build wrote, which the framework defers rather than refuses"},
 		"ErrUnknownVersion": {err: chatlet.ErrUnknownVersion{},
 			why: "a document version this build cannot read, a fault of the copy"},
 		"InvalidError": {err: &chatlet.InvalidError{}, means: malformed},
@@ -372,8 +362,6 @@ var domainErrors = map[string]map[string]classRow{
 		"ErrMisplaced": {err: gitlet.ErrMisplaced,
 			why: "a re-anchoring answer placing another set than its anchors, which no Gitlet node of this build " +
 				"gives: the asking node's own fault, never a caller's request"},
-		"ErrFutureVersion": {err: &gitlet.ErrFutureVersion{},
-			why: "a record a newer build wrote, which the framework defers rather than refuses"},
 	},
 	advisordomain.Domain{}.Name(): {
 		"ErrInvalid":      {err: advisordomain.ErrInvalid, means: malformed},
@@ -386,8 +374,6 @@ var domainErrors = map[string]map[string]classRow{
 		// hold lapses or the finding moves.
 		"ErrHeld":        {err: advisordomain.ErrHeld, means: objectState},
 		"ErrIllegalMove": {err: advisordomain.ErrIllegalMove, means: objectState},
-		"ErrFutureVersion": {err: &advisordomain.ErrFutureVersion{},
-			why: "a record a newer build wrote, which the framework defers rather than refuses"},
 	},
 	atlasdomain.Domain{}.Name(): {
 		"ErrInvalid":      {err: atlasdomain.ErrInvalid, means: malformed},
@@ -399,8 +385,6 @@ var domainErrors = map[string]map[string]classRow{
 		// AN HOUR WITH NOTHING PAST THE RETENTION is its state: the reaper's
 		// expiry, which its next pass decides again.
 		"ErrNotDue": {err: atlasdomain.ErrNotDue, means: objectState},
-		"ErrFutureVersion": {err: &atlasdomain.ErrFutureVersion{},
-			why: "a record a newer build wrote, which the framework defers rather than refuses"},
 	},
 }
 

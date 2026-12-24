@@ -79,7 +79,8 @@ func genericParams(write bool) map[string]any {
 	required := []string{"operation"}
 	if write {
 		props["body"] = map[string]any{"type": "object",
-			"description": "The JSON:API request document Apple's API takes for the operation: {\"data\": {...}}."}
+			"description": "The JSON:API request document Apple's API takes for the operation: {\"data\": {...}}, or for a " +
+				"delete under /relationships/ the list of what it removes: {\"data\": [{\"type\": \"...\", \"id\": \"...\"}]}."}
 		props["reason"] = map[string]any{"type": "string", "description": "Why, in one line the reviewer reads."}
 		required = append(required, "reason")
 	}

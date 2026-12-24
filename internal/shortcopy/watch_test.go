@@ -7,7 +7,7 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// A server that says it is there is asked at once when this member leads a stream whose copy
+// A server that says it is there is asked at once when this member holds a stream whose copy
 // there it hasn't compared since it last asked; the same words from any other server, every
 // ten seconds from each, ask nobody.
 func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {

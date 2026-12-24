@@ -74,35 +74,23 @@ func readersOf(t *testing.T, db *store.DB, repo, from, to string) []usage.RepoRe
 	return page.Rows
 }
 
-// A REPOSITORY'S READERS ARE VERSION 4, AND ONLY THEY ARE.
+// A REPOSITORY'S READERS NAME THEIR KIND, AND ONLY THEY DO.
 //
-// The kind is new, so a build below version 4 must retain its records rather
-// than fault at a kind it has no applier for — and nothing else the domain
-// writes may move with it, or the older half of a rolling upgrade would
-// retain every seat's day too. And what the kind cannot carry is refused at
-// the writer, before a node's applier could stop on it: a subject naming no
-// repository, a seat's subject naming one, a day of no reader, more than a day
-// holds, a reader this build cannot name, one named twice.
-func TestARepoReadRecordIsVersionFourAndCarriesOnlyItsReaders(t *testing.T) {
+// A build without the kind must retain its records rather than fault at a kind
+// it has no applier for — and nothing else the domain writes may name it, or
+// that build would retain every seat's day too. And what the kind cannot carry
+// is refused at the writer, before a node's applier could stop on it: a subject
+// naming no repository, a seat's subject naming one, a day of no reader, more
+// than a day holds, a reader this build cannot name, one named twice.
+func TestARepoReadRecordNamesItsKindAndCarriesOnlyItsReaders(t *testing.T) {
 	t.Parallel()
-	stamp := func(r usage.Record) (int, error) {
-		t.Helper()
-		body, err := r.Encode()
-		if err != nil {
-			return 0, err
-		}
-		env, err := usage.DecodeEnvelope(body)
-		if err != nil {
-			t.Fatalf("decode %s: %v", r.Subject, err)
-		}
-		return env.V, nil
+	want := []string{"Record.RepoName", "Record.RepoReads", "Subject.Kind repo_read", "Subject.Repo"}
+	if got := needsOf(t, repoReadRecord("node-a", "2026-09-23", "repo-1", reader("pat:7", "maya", 2))); !slices.Equal(
+		got, want) {
+		t.Errorf("a repository's readers name %q, want %q", got, want)
 	}
-	if v, err := stamp(repoReadRecord("node-a", "2026-09-23", "repo-1", reader("pat:7", "maya", 2))); err != nil ||
-		v != 4 {
-		t.Errorf("a repository's readers are stamped %d (%v), want 4", v, err)
-	}
-	if v, err := stamp(seatRecord("node-a", "2026-09-23", "seat-1", "m")); err != nil || v != 1 {
-		t.Errorf("a seat's day is stamped %d (%v), want the base format's 1", v, err)
+	if got := needsOf(t, seatRecord("node-a", "2026-09-23", "seat-1", "m")); len(got) != 0 {
+		t.Errorf("a seat's day names %q, want the base format", got)
 	}
 	for _, bad := range []usage.Subject{
 		{Kind: usage.KindRepoRead, Node: "node-a", Day: "2026-09-23"},
@@ -148,14 +136,13 @@ func TestARepoReadRecordIsVersionFourAndCarriesOnlyItsReaders(t *testing.T) {
 // AN OLDER BUILD RETAINS A REPOSITORY'S READERS, under the identity their
 // writer stated.
 //
-// A build at version 1 does not know the kind, so it files the record by the
+// A build without the kind files the record by the
 // identity the record states (usage.RecordEnvelope.SubjectID) — and on this
 // compacted domain a retained record supersedes whatever was retained under its
 // subject, so two repositories read on one node's day must state two
 // identities, each under that node and day, or the older build keeps the last
-// one only and applies one repository's day after its upgrade. The stamp is
-// what makes that build retain the record at all: it reads version 1, and the
-// record is above it.
+// one only and applies one repository's day after its upgrade. The kind the
+// record names is what makes that build retain it at all.
 func TestAnOlderBuildRetainsARepoReadRecord(t *testing.T) {
 	t.Parallel()
 	ids := map[string]bool{}
@@ -169,8 +156,8 @@ func TestAnOlderBuildRetainsARepoReadRecord(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if framework.ReadableBy(1) {
-			t.Errorf("a build reading version 1 would apply %s's readers, which it has no applier for", repo)
+		if !slices.Contains(framework.Needs, "Subject.Kind repo_read") {
+			t.Errorf("%s's readers name %q: a build without the kind would not retain them", repo, framework.Needs)
 		}
 		want := coord.DocumentKey("node-b", "2026-09-23", repo)
 		if env.SubjectID != want || framework.Subject.ID != want {

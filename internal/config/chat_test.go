@@ -276,9 +276,6 @@ func TestTheChatAxisRefusesInShortSentences(t *testing.T) {
 		{"Worklet beside jira", "name: Acme\ntracker: {backend: worklet}\n" + jira, "tracker.backend"},
 		{"Doclet beside confluence",
 			"name: Acme\nknowledge: {backend: doclet}\n" + confluence, "knowledge.backend"},
-		{"vectors with nothing to search",
-			"name: Acme\nknowledge: {backend: none, vectors: true}\ntracker: {backend: none}\n",
-			"knowledge.vectors"},
 	}
 	var said []struct{ name, message string }
 	for _, tc := range refusals {

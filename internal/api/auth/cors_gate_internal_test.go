@@ -142,6 +142,7 @@ var unexposedResponse = map[string]string{
 	"Cross-Origin-Resource-Policy": "the browser's to enforce",
 	"Origin-Agent-Cluster":         "the browser's to enforce",
 	"X-Robots-Tag":                 "a crawler's to obey, never a page's script's to read",
+	"Service-Worker-Allowed":       "the browser's to enforce",
 	"Vary":                         "a cache's key, never a client's next request",
 	"WWW-Authenticate": "git's own credential challenge on the git transport, " +
 		"which git answers with a person's token and no page's script reads",

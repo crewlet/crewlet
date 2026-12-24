@@ -12,7 +12,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -194,8 +193,8 @@ func TestAnInstalledArtefactsPinIsKeptUntilThisNodeIsCounted(t *testing.T) {
 		if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(t.Context(), `
 				INSERT INTO statelog_cursor
-					(stream, generation, seq, stream_created_at, updated_at, applied_version)
-				VALUES (?, 1, 10, 0, 0, 0)`, domain.Stream().Name)
+					(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+				VALUES (?, 1, 10, 0, 0, '[]')`, domain.Stream().Name)
 			return err
 		}); err != nil {
 			t.Fatalf("seed %s's checkpoint: %v", domain.Name(), err)
@@ -244,7 +243,7 @@ func TestAnInstalledArtefactsPinIsKeptUntilThisNodeIsCounted(t *testing.T) {
 	// which the trim reads as unknown and keeps everything for — COUNTS.
 	behind := rowAt(10, 1)
 	behind.Domains[worklet.Domain{}.Name()] = coord.DomainPosition{Generation: 1, Seq: 9}
-	behind.Domains[search.Domain{}.Name()] = coord.DomainPosition{Generation: 0, Seq: 99}
+	behind.Domains[usageName] = coord.DomainPosition{Generation: 0, Seq: 99}
 	s.releaseCountedTail(t.Context(), pin, behind)
 	if n := len(joinHolds(t, fleet, "node-join")); n != 0 || s.waitingTail() != nil {
 		t.Fatalf("a row that counts the tail left %d join pin(s) standing — the "+

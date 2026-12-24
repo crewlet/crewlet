@@ -356,7 +356,7 @@ func TestTheFileBoundIsDecidedAgainAtTheApply(t *testing.T) {
 	for i := range bound + 1 {
 		body, err := rawRecord(assistantdomain.KindConversation, conversation.String(), "node-a",
 			op("file"), assistantdomain.OpFileStored, assistantdomain.FileRecorded{
-				V: 1, File: uuid.NewString(), Owner: ada.Owner.String(),
+				File: uuid.NewString(), Owner: ada.Owner.String(),
 				Origin: wire.FileAttached, NameSealed: "sealed-name", MediaType: "image/png",
 				Size: 10, Object: objstore.KeyAt(monday).String(), Hash: hex64("a"),
 				ObjectSize: 40, ContentKey: "k1",

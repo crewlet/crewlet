@@ -52,7 +52,7 @@ counts the same park while it runs, and its record settles it; a park the
 store holds the record of counts by that record alone.
 
 **Per agent, kept past the sweep.** A seat-day's working time rides its
-record (`turns.working_ms`, record version 11) and every node-day's meters
+record (`turns.working_ms`) and every node-day's meters
 record names each agent's (`meters.agents`, by the seat's derived id,
 ADR-0013, a UUID; a seat under any other id names no agent), applied into
 `usage_meter_agent_days`, which the horizon never sweeps, as ADR-0190 keeps

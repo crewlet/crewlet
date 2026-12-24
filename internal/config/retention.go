@@ -19,9 +19,8 @@ const (
 	DefaultMinAge = 7 * 24 * time.Hour
 
 	// MinAgeFloor is the shortest floor that is still a floor. Below a day
-	// it cannot outlast a nightly backup cycle, it stops being the margin
-	// that keeps a quiet object writable, and it shortens the window a
-	// joining node's vector gap is refilled from.
+	// it cannot outlast a nightly backup cycle, and it stops being the margin
+	// that keeps a quiet object writable.
 	MinAgeFloor = 24 * time.Hour
 
 	// MinAgeCeiling is where the honest lever stops being this field and
@@ -67,18 +66,6 @@ const (
 	// mutation log's ceiling.
 	TrackerLogMaxBytesFloor   int64 = 1 << 30
 	TrackerLogMaxBytesCeiling int64 = 1 << 40
-
-	// TrackerVectorsMaxBytesFloor and TrackerVectorsMaxBytesCeiling bound the vector
-	// changelog's.
-	//
-	// THE CEILING IS TWO TEBIBYTES because the peak is a DESIGNED operation: a model
-	// change puts every source's message inside the window at once, 1.69 GB per 100
-	// seats per year of corpus (846 GB for 10 000 seats in their fifth year, 1.69 TB
-	// at twice that). Two tebibytes is the next power of two above it, a typo guard
-	// at that scale, and far above the most an unset value derives
-	// ([Stream.VectorsMaxBytes]).
-	TrackerVectorsMaxBytesFloor   int64 = 1 << 30
-	TrackerVectorsMaxBytesCeiling int64 = 2 << 40
 
 	// PagesLogMaxBytesFloor and PagesLogMaxBytesCeiling bound the
 	// knowledge base's log. The floor is the gibibyte every corpus-sized
@@ -208,7 +195,7 @@ const (
 	// ExecutorLogMaxBytesFloor is 64 MiB, by the per-log rule [IamLogMaxBytesFloor]
 	// records, and where scaling stops, for [AssistantLogMaxBytesFloor]'s reason: a
 	// fresh node reserves only the floor, so the smallest volumes crewlet-operator
-	// admits (12Gi with objects in S3, 16Gi on the nats bucket) still boot. IT IS
+	// admits (11Gi with objects in S3, 14Gi on the nats bucket) still boot. IT IS
 	// NOT THE REFERENCE COMPANY'S: at 32 MB a day the floor holds two days, short of
 	// the seven-day `min_age` window, so a company of more than about thirty seats
 	// (64 MiB over seven days of 0.32 MB a seat) fills it with every term of the
@@ -299,44 +286,43 @@ const (
 
 	// CodeLogMaxBytesCeiling is the mutation log's ceiling, because the two grow at the same
 	// order. What each takes a day at the reference company is its records plus the barriers its
-	// linearizable reads append (176 bytes each, gitlet.BarrierRecordBytes; every figure is of
-	// SIGNED records, ADR-0031): the mutation log about 12.1 MB a day: 9.9 MB of records
-	// (MEASURED, internal/worklet's "What a day costs the log, measured") and 2.2 MB of
-	// barriers, its seats' 12 500 reads and the object collector's 25; the code log 22.7–100.5
-	// MB a day: 3 000 pushes at 1 667 bytes (a seat's coding box's push alone, the most a push
-	// takes; internal/gitlet's BenchmarkPushLogBytes, its push=box arm beside a person's; 1 528
-	// where the engine builds the push for a tool), 5.0 MB; the compactions that merge those
+	// linearizable reads append (170 bytes each, gitlet.BarrierRecordBytes; every figure is of
+	// SIGNED records, ADR-0031): the mutation log about 12.0 MB a day: 9.9 MB of records
+	// (MEASURED, internal/worklet's "What a day costs the log, measured") and 2.1 MB of
+	// barriers, its seats' 12 500 reads and the object collector's 25; the code log 22.9–100.6
+	// MB a day: 3 000 pushes at 1 694 bytes (a seat's coding box's push alone, the most a push
+	// takes; internal/gitlet's BenchmarkPushLogBytes, its push=box arm beside a person's; 1 555
+	// where the engine builds the push for a tool), 5.1 MB; the compactions that merge those
 	// pushes' packs, 0.32 MB at 108 bytes a push, and the code-retention duty's sweeps of what
 	// they retired, 0.13 MB at 44 (internal/gitlet/compact's BenchmarkCompact steady arm, every
 	// merge swept a day later).
 	CodeLogMaxBytesCeiling int64 = 1 << 40
 
 	// The code log's day goes on: the publications of their layers, 0.18–3.51 MB; the barriers
-	// of its git clients, 2.4–5.0 MB — so a seat's push three times, 9 000 a day, beside thirty
+	// of its git clients, 2.3–4.8 MB — so a seat's push three times, 9 000 a day, beside thirty
 	// people fetching every three minutes of a working day (4 800) and, where one runs, a CI
 	// polling ten repositories a minute (14 400); and the records of its 300 changes a day,
-	// 14.7–86.6 MB (TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt in
-	// internal/gitlet). So the code log takes 1.87–8.27 of the mutation log's day — 0.41 on its
-	// push records alone (0.50 of the tracker's records) — and TWO THIRDS IS BELOW THAT RANGE:
-	// under a blocked trim a code log at two thirds of the mutation log's ceiling fills in 0.36
+	// 14.8–86.7 MB (TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt in
+	// internal/gitlet). So the code log takes 1.90–8.35 of the mutation log's day — 0.42 on its
+	// push records alone (0.51 of the tracker's records) — and TWO THIRDS IS BELOW THAT RANGE:
+	// under a blocked trim a code log at two thirds of the mutation log's ceiling fills in 0.35
 	// of the mutation log's time at the least and 0.08 at the most.
 
-	// Even a company whose seats only push takes 0.66–1.15 of the mutation log's day here; two
+	// Even a company whose seats only push takes 0.67–1.15 of the mutation log's day here; two
 	// thirds is at the least of that range: such a code log fills in 1.00 of the mutation log's
 	// time at the least and 0.58 at the most.
 
 	// DerivedCodeLogNumerator and DerivedCodeLogDenominator: an unset CodeLogMaxBytes is TWO THIRDS of
 	// the mutation log's ceiling, set or derived. THE SHARE IS A RESERVATION EVERY NODE MAKES, codeless companies included: a node sizes its
 	// logs on its first boot, before the company says whether it hosts code, so the share is
-	// weighed against what it costs the logs beside it. Below about 654 GiB free it is room the
+	// weighed against what it costs the logs beside it. Below about 472 GiB free it is room the
 	// other logs give up in the fit (docs/guides/replication.md; internal/engine's
 	// TestThePagesPrintTheCeilingsAFirstBootCreates computes it): two thirds makes a first boot's
-	// mutation log about a fifth shorter, and a year-five re-embedding still fits the vector
-	// changelog at 100 GiB free with 12 % of it to spare. At the code log's byte rate every
-	// company would pay far more (TestAShareAtTheCodeLogsByteRateCostsEveryCompanyFarMore): at
-	// twice the mutation log's ceiling a first boot on 100 GiB free creates the mutation log
-	// about 40 % shorter than without the code log, and at three times about 50 % shorter, and
-	// the vector changelog beside it too small for a year-five re-embedding.
+	// mutation log about a quarter shorter. A share at the code log's byte rate would cost every
+	// company at least twice as much, codeless ones included: at twice the mutation log's ceiling
+	// a first boot on 100 GiB free creates the mutation log about 48 % shorter than without the
+	// code log, and at three times about 58 % shorter
+	// (TestAShareAtTheCodeLogsByteRateCostsEveryCompanyFarMore).
 	DerivedCodeLogNumerator   = 2
 	DerivedCodeLogDenominator = 3
 
@@ -346,8 +332,8 @@ const (
 	// twice the mutation log's ceiling, that day's least — a company whose checks run and whose
 	// targets move writes up to about eight times it. A ceiling set comes off the logs' share
 	// whole, so the derived logs pay for it: at 100 GiB free a code log set at twice the
-	// mutation log beside it is 13.3 GiB, and the mutation log and the vector changelog are each
-	// created at 6.6 GiB, too small for a year-five re-embedding (docs/guides/replication.md).
+	// mutation log beside it is 16.2 GiB, and the mutation log is created at 8.1 GiB
+	// (docs/guides/replication.md).
 	// Once the streams exist, its own ratio is the two logs' crewlet.statelog.log.bytes_per_day,
 	// domain code against domain tracker, and `crewlet retention set-capacity` moves the code
 	// log to that share of the mutation log's ceiling, since a log keeps the ceiling it was
@@ -355,16 +341,16 @@ const (
 
 	// A HALF SUFFICES WHILE THE CODE LOG TAKES AT MOST HALF OF WHAT THE MUTATION LOG TAKES A DAY, so
 	// half the mutation log's ceiling fills no sooner under a blocked trim. That is only a company
-	// whose seats open no changes: at the reference company the changes' records alone, 14.7 MB a day
+	// whose seats open no changes: at the reference company the changes' records alone, 14.8 MB a day
 	// at their least, are more than the mutation log's whole day. HALF IS OF THE CEILING THE MUTATION
 	// LOG IS CREATED WITH, never of its ask: a ceiling set in stream.code_log_max_bytes comes off the
 	// logs' share whole and is never scaled, while the derived ones are scaled into what it leaves, so
-	// on a first boot below about 624 GiB free half the mutation log's ask is more than half of what
+	// on a first boot below about 442 GiB free half the mutation log's ask is more than half of what
 	// that log is created with beside it — at 100 GiB free, 12½ GiB beside a mutation log created at
-	// 6.9 GiB. Before the first boot the half is about 53 % of what the mutation log is created with
-	// beside a derived code log, and no more than 32 GiB, half its 64 GiB clamp: at 100 GiB free 4.7
-	// GiB, beside which the mutation log is created at 9.4 GiB rather than 9.0. Once the streams exist
-	// it is half the ceiling in crewlet.statelog.log.max_bytes.
+	// 9.9 GiB. Before the first boot the half is about 54 % of what the mutation log is created with
+	// beside a derived code log, and no more than 32 GiB, half its 64 GiB clamp: at 100 GiB free 6.4
+	// GiB, beside which the mutation log is created at 12.7 GiB rather than 12.0. Once the streams
+	// exist it is half the ceiling in crewlet.statelog.log.max_bytes.
 
 	// DerivedArtifactsLogDivisor is how much smaller an unset
 	// ArtifactsLogMaxBytes is than the mutation log's ceiling: FOUR, the
@@ -379,30 +365,15 @@ const (
 
 	// DerivedArtifactDataLogDivisor is how much smaller an unset
 	// ArtifactDataLogMaxBytes is than the mutation log's ceiling: FOUR, the
-	// knowledge base's and the artifacts log's ratio, and the largest share
-	// the state logs' one pool can give it on the volume most deployments
-	// have. Every unset ceiling is scaled down together when the asks exceed
-	// the pool, and at HALF the mutation log's on a 64 GiB volume the
-	// vector changelog would be created below the corpus a model change
-	// republishes. A company whose pages write heavily sets the field: the
-	// bound it accepts is twice the artifacts log's for that reason. Its
-	// barrier term is the artifacts log's: a seat's datastore tools read at
-	// `linearizable`, about 639 MB a year at the reference company.
+	// knowledge base's and the artifacts log's ratio. THE SHARE IS A
+	// RESERVATION EVERY NODE MAKES, for DerivedCodeLogNumerator's reason: how
+	// much a company's pages write is unknown at the first boot, and a larger
+	// default shortens every other log's window where no page writes at all. A
+	// company whose pages write heavily sets the field: the bound it accepts
+	// is twice the artifacts log's for that reason. Its barrier term is the
+	// artifacts log's: a seat's datastore tools read at `linearizable`, about
+	// 639 MB a year at the reference company.
 	DerivedArtifactDataLogDivisor = 4
-
-	// DerivedChatLogDivisor caps an unset ChatLogMaxBytes at this fraction of what an unset
-	// mutation log derives from the volume ([DerivedLogMaxBytes]); the whole 8 GiB ask
-	// (`chatlet.ChatLogMaxBytes`) binds no more from 128 GiB free.
-	//
-	// FOUR, MEASURED: every derived ask is scaled into one budget, so the chat log's ask comes out
-	// of the vector changelog's room for a model change. The reference company's fifth-year change
-	// puts 7.9 GiB in it and `log_headroom` fires below a tenth of headroom, so it needs 8.8 GiB:
-	// a first boot reaches that from about 100 GiB free with the quarter, and on 64 GiB nothing
-	// does, so that volume sets `stream.tracker_vectors_max_bytes` (docs/guides/retention.md).
-	//
-	// The cost: the chat log refuses writes after about 42 days of a blocked trim at the declared
-	// census (17 at 50 000 messages a day) rather than 77 (32).
-	DerivedChatLogDivisor = 4
 
 	// DerivedLogMaxBytesFraction is the share of a volume's free space an
 	// unset TrackerLogMaxBytes takes, and DerivedLogMaxBytesFloor /
@@ -417,14 +388,14 @@ const (
 
 	// StoreMaxBytesFloor is six gibibytes, a bound on what the field may say, not what a node
 	// needs: every node reserves every state-log domain's ceiling whatever it runs, and left unset
-	// the eleven come to 8.625 GiB at their smallest, beside the object store's nats bucket. So a
-	// value this floor admits can be short of what a configuration boots in, which is said where
+	// they come to 7.8 GiB at their smallest, beside the object store's nats bucket. So a value
+	// this floor admits can be short of what a configuration boots in, which is said where
 	// it can be acted on: engine.BrokerFloorFor computes the least a fresh node reserves, `crewlet
 	// validate` and every start's advisories warn below it, and a refused reservation quotes it.
 	StoreMaxBytesFloor int64 = 6 << 30
 
 	// StoreMaxBytesCeiling is a typo guard: 64 TiB is over an order of magnitude above the largest
-	// estate the domain ceilings can describe (about 5.45 TiB together), so anything past it is a
+	// estate the domain ceilings can describe (about 3.6 TiB together), so anything past it is a
 	// unit mistake. The object bucket's own bound is this one, and its reservation has to fit
 	// inside whatever limit is set: the nats bucket is reserved before any log is sized, a quarter
 	// of the limit unless store.objects.nats_max_bytes sets it.
@@ -504,10 +475,9 @@ func (r TrackerRetention) validate(path Path) error {
 	}
 
 	check("min_age", r.MinAgeRaw, MinAgeFloor, MinAgeCeiling,
-		"below a day the floor cannot outlast a nightly backup cycle, it stops "+
-			"being the margin that keeps a quiet object writable, and it shortens "+
-			"the window a joining node's vectors are refilled from; past a quarter "+
-			"of a year the honest lever is stream.tracker_log_max_bytes")
+		"below a day the floor cannot outlast a nightly backup cycle, and it "+
+			"stops being the margin that keeps a quiet object writable; past a "+
+			"quarter of a year the honest lever is stream.tracker_log_max_bytes")
 	check("backup_max_age", r.BackupMaxAgeRaw, BackupMaxAgeFloor, BackupMaxAgeCeiling,
 		"an hour is the shortest cadence a real backup keeps, and past a month "+
 			"this has stopped being a gate on anything")
@@ -633,7 +603,7 @@ func (s Stream) ArtifactDataMaxBytes(free int64) (int64, bool) {
 // A derived ceiling is scaled to fit whatever limit is in force, so only the
 // explicit ones can conflict with stream.store_max_bytes.
 func (s Stream) DeclaredLogCeilings() int64 {
-	return s.TrackerLogMaxBytes + s.TrackerVectorsMaxBytes + s.PagesLogMaxBytes +
+	return s.TrackerLogMaxBytes + s.PagesLogMaxBytes +
 		s.IamLogMaxBytes + s.UsageLogMaxBytes + s.ArtifactsLogMaxBytes +
 		s.ArtifactDataLogMaxBytes + s.AssistantLogMaxBytes + s.ChatLogMaxBytes +
 		s.ExecutorLogMaxBytes + s.CodeLogMaxBytes + s.AccessLogMaxBytes + s.AtlasLogMaxBytes +
@@ -656,25 +626,6 @@ func (s Stream) IamMaxBytes() (int64, bool) {
 		return s.IamLogMaxBytes, false
 	}
 	return DefaultIamLogMaxBytes, true
-}
-
-// VectorsMaxBytes is the vector changelog's ceiling, and whether it was derived.
-//
-// SIZED FOR THE PEAK, the whole corpus: a model change rewrites every source in hours, and for
-// the next week each one's current message is inside the window (8.46 GB at the reference
-// company's fifth year), 93x the steady state an unset value must not be sized from.
-//
-// FROM THE VOLUME, never the mutation log, whose ceiling bounds a trailing window while this
-// peak is everything written since the company began: half of it refused the reference
-// company's fifth-year change on 64 GiB. So an unset value takes the same quarter of free
-// space the mutation log derives ([DerivedLogMaxBytes]), twice a model change for about 400
-// seats in their fifth year at the 64 GiB clamp; a larger company sets the field at about 34
-// MB per agent seat-year. A number an operator WROTE is never lowered.
-func (s Stream) VectorsMaxBytes(free int64) (int64, bool) {
-	if s.TrackerVectorsMaxBytes > 0 {
-		return s.TrackerVectorsMaxBytes, false
-	}
-	return DerivedLogMaxBytes(free), true
 }
 
 // UsageMaxBytes is the usage log's ceiling, and whether it was derived.

@@ -45,12 +45,12 @@ func TestANewerBuildsDaysOfOneKindAreAllRetained(t *testing.T) {
 	signer := testSigner(t)
 	for _, team := range []string{"payments", "search"} {
 		// SEALED, as the newer build's own writer seals it: a record is
-		// retained for its version only once its frame verifies, and an
+		// retained for what it needs only once its frame verifies, and an
 		// unsigned one is refused as tampered rather than deferred.
-		payload := signer.Seal(newerKindFor(t, usage.RecordVersion+1, team))
+		payload := signer.Seal(newerKindFor(t, team, laterKindField))
 		// THE NEWER BUILD'S OWN SUBJECT, composed as it composes it — never
 		// this build's reading of the record.
-		subject := topics.LogSubject(spec.SubjectPrefix, "a_kind_from_a_later_build",
+		subject := topics.LogSubject(spec.SubjectPrefix, laterKind,
 			coord.DocumentKey("node-b", "2026-09-23", team))
 		seq, _, err := log.Append(t.Context(), subject, "op-"+team, nil, payload)
 		if err != nil {

@@ -27,8 +27,8 @@ import (
 // replaying from zero rebuilds its rows from nothing but the rows a strict
 // replay has already written.
 //
-// NO PAYLOAD CARRIES A VERSION FIELD: the RECORD's version gates decoding. The
-// eviction and the generation keep the framework's shape, version and all.
+// NO PAYLOAD CARRIES A VERSION: the record's envelope names what a reader must
+// know ([RecordEnvelope.Needs]).
 //
 // EVERY ENUM is a named string with typed constants, Valid, and a function
 // answering the closed set in order: the one list a validator and a schema read.
@@ -219,7 +219,7 @@ const (
 	// [GrantOf] grants it only that deletion ([Grant.RefRule]). Spelled as
 	// iam.ActorSystem, which its push row's actor_kind says.
 	//
-	// BASE FORMAT ([RecordVersion]): every build that meets a push record
+	// BASE FORMAT: every build that meets a push record
 	// reads it.
 	PrincipalSystem PrincipalKind = "system"
 )
@@ -271,7 +271,7 @@ const (
 	// listed, renamed, has its settings changed and is deleted as an active
 	// one is; the compactor, the publisher and the expunge pass it by.
 	//
-	// BASE FORMAT ([RecordVersion]): every build that meets a record making
+	// BASE FORMAT: every build that meets a record making
 	// one reads it.
 	RepoStatusImporting RepoStatus = "importing"
 	// RepoStatusActive takes pushes.
@@ -545,7 +545,7 @@ type RepoSettings struct {
 	// declaration's is always a project ([Declared.settingsAt]), and no
 	// record changes it.
 	//
-	// BASE FORMAT ([RecordVersion]): every build that meets settings reads it.
+	// BASE FORMAT: every build that meets settings reads it.
 	Kind  RepoKind `json:"kind"`
 	Owner Owner    `json:"owner"`
 	// DefaultBranch is a branch name, not a ref ("main").
@@ -775,7 +775,7 @@ type LifecycleRecord struct {
 // Rename claims To for a tool-managed repository, on To's name subject, and
 // leaves From redirecting to it for [RedirectWindow] ([Store.Lifecycle]).
 //
-// BASE FORMAT ([RecordVersion]), and no gate.
+// BASE FORMAT, and no gate.
 type Rename struct {
 	RepoID string `json:"repo_id"`
 	From   string `json:"from"`
@@ -855,7 +855,7 @@ type PushEntry struct {
 	// the engine itself — as its proposer stamped it ([Proposal.Via]), and
 	// what its push row's via column says.
 	//
-	// BASE FORMAT ([RecordVersion]): every build that meets a push record
+	// BASE FORMAT: every build that meets a push record
 	// reads it.
 	Via PushVia `json:"via"`
 	// Node is the node that received the push.
@@ -869,8 +869,7 @@ type PushEntry struct {
 	IntroducedCount int      `json:"introduced_count,omitempty"`
 	// Offered is how many commits an attempt's refused commands offered that
 	// the repository did not hold, counted by its receiver in the push's
-	// scratch; 0 where it offered none or the count was not made. VERSION 5
-	// ([OfferedVersion]): an entry carrying it stamps its record there.
+	// scratch; 0 where it offered none or the count was not made.
 	Offered    int       `json:"offered,omitempty"`
 	ReceivedAt time.Time `json:"received_at"`
 	// Day is the company day a SEAT'S entry was counted against by its
@@ -889,9 +888,6 @@ type PushEntry struct {
 	// (code_revisions.working_for), which later records read back
 	// ([revisionPusher], [landingPusher]); routings carry it too
 	// ([ChangeRouting.WorkingFor]).
-	//
-	// VERSION 2 ([versionedFields]): an entry carrying it stamps its record
-	// there.
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 	// Change is the change this push opens from its options
 	// ([ChangeOption], pushchange.go), STAMPED BY ITS DECIDE only where it
@@ -938,7 +934,7 @@ type Principal struct {
 	// IS "NO RUN", a value rather than a pointer, so the absence has one
 	// spelling and a principal stays comparable with ==.
 	//
-	// BASE FORMAT ([RecordVersion]): every build that meets a push record
+	// BASE FORMAT: every build that meets a push record
 	// reads it.
 	Run RunProvenance `json:"run,omitzero"`
 }
@@ -1079,7 +1075,7 @@ type RunProvenance struct {
 	// only on a push git received from a box ([Proposal.Validate]): an
 	// engine-built write's run is the calling turn, and a person has none.
 	//
-	// BASE FORMAT ([RecordVersion]): every build that meets a push record
+	// BASE FORMAT: every build that meets a push record
 	// reads them.
 	RunID   string `json:"run_id,omitempty"`
 	Harness string `json:"harness,omitempty"`
@@ -1255,7 +1251,7 @@ type Compaction struct {
 	// layer gathers, and every Add is one of the layer's packs — or both are
 	// empty, a record that publishes a layer over the packs as they stand.
 	//
-	// BASE FORMAT ([RecordVersion]): every build that meets a publication
+	// BASE FORMAT: every build that meets a publication
 	// reads its layer.
 	Layer *LayerRef `json:"layer,omitempty"`
 }
@@ -1608,17 +1604,16 @@ func (s MirrorSync) Current() bool { return len(s.Commands) == 0 && len(s.Packs)
 
 // Activated raises the activation fence to a configuration activation.
 //
-// PINNED AT [GateRecordVersion] FOR EVER, as every gate is: a node that
-// deferred it would apply what the fence refuses.
+// It carries no versioned field, as no gate may: a node that deferred it would
+// apply what the fence refuses.
 type Activated struct {
 	// ConfigEpoch is the activation (configplane.ActivationStamp).
 	ConfigEpoch int64 `json:"config_epoch"`
 }
 
-// Eviction is a node's eviction from this log, or its readmission. PINNED AT
-// [GateRecordVersion] FOR EVER.
+// Eviction is a node's eviction from this log, or its readmission. It
+// carries no versioned field, as no gate may.
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -1632,7 +1627,6 @@ type Eviction struct {
 // Generation is a reanchor's record: this log was recreated, and every
 // position below this number is comparable and safely stale.
 type Generation struct {
-	V          int    `json:"v"`
 	Generation uint32 `json:"generation"`
 
 	By string `json:"by,omitempty"`

@@ -60,26 +60,23 @@ func TestEverySettingIsReadFromTheKeyItNames(t *testing.T) {
 	t.Parallel()
 	rows := settingsOf(t, `name: Acme
 timezone: Europe/Berlin
-providers:
-  embeddings:
-    type: openai
-    model: text-embedding-3-small
+advisor:
+  acts_alone: false
 knowledge:
   root_space: ORG
   skills_container: SKL
   scope: [ENG, PROD]
-  vectors: false
 code:
   backend: gitlet
   identity_domain: commits.example.com
 `)
 	want := map[string]any{
 		"timezone":                   "Europe/Berlin",
+		"advisor.acts_alone":         false,
 		"code.identity_domain":       "commits.example.com",
 		"knowledge.root_space":       "ORG",
 		"knowledge.skills_container": "SKL",
 		"knowledge.scope":            []string{"ENG", "PROD"},
-		"knowledge.vectors":          false,
 	}
 	for key, value := range want {
 		row, ok := rows[key]
@@ -102,17 +99,11 @@ code:
 			t.Errorf("the answer names %q, which this case does not write: add it", key)
 		}
 	}
-	// THE DERIVED DEFAULT IS THIS COMPANY'S: it has an embeddings provider,
-	// so leaving vectors unwritten would search by meaning.
-	if got := rows["knowledge.vectors"].Default; got != true {
-		t.Errorf("vectors default = %v beside an embeddings provider, want true", got)
-	}
 }
 
 // A DOCUMENT THAT SAYS NOTHING IS HELD TO THE ENGINE'S DEFAULTS, said as the
-// values the engine applies (UTC, seats.invalid, HOME, TS, every space, no
-// semantic search without a provider) and never as an empty string a screen
-// would have to fill from a copy of its own.
+// values the engine applies (UTC, seats.invalid, HOME, TS, every space) and never
+// as an empty string a screen would have to fill from a copy of its own.
 //
 // Mutation: read a default from anywhere but the accessor the engine runs
 // on, or answer Set where nothing is written, and a row here disagrees.
@@ -121,11 +112,11 @@ func TestADocumentThatSaysNothingIsHeldToTheSettingsDefaults(t *testing.T) {
 	rows := settingsOf(t, hosted)
 	want := map[string]any{
 		"timezone":                   "UTC",
+		"advisor.acts_alone":         true,
 		"code.identity_domain":       config.DefaultCodeIdentityDomain,
 		"knowledge.root_space":       config.DefaultRootSpace,
 		"knowledge.skills_container": config.DefaultSkillsContainer,
 		"knowledge.scope":            []string{},
-		"knowledge.vectors":          false,
 	}
 	if len(rows) != len(want) {
 		t.Errorf("the answer has %d rows, want %d: %v", len(rows), len(want), rows)
@@ -214,10 +205,13 @@ func TestEverySettingsRefusalIsSaidInAPersonsWords(t *testing.T) {
 		"knowledge.root_space":       "knowledge:\n  root_space: \"1ORG\"\n",
 		"knowledge.skills_container": "knowledge:\n  skills_container: \"S-K\"\n",
 		"knowledge.scope":            "knowledge:\n  scope: [\"9X\"]\n",
-		"knowledge.vectors":          "knowledge:\n  vectors: true\n",
 	}
 	rows := settingsOf(t, hosted)
 	for key := range rows {
+		// NO RULE OF THE DOCUMENT REFUSES EITHER STATE of this switch.
+		if key == "advisor.acts_alone" {
+			continue
+		}
 		if _, ok := refused[key]; !ok {
 			t.Errorf("%s is answered and this case refuses no value of it: add one", key)
 		}

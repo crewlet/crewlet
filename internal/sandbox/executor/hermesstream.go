@@ -27,6 +27,8 @@ type hermesEvent struct {
 	Error     string          `json:"error"`
 	Line      json.RawMessage `json:"line"`
 	Rounds    int             `json:"rounds"`
+	Before    []int           `json:"before"`
+	After     []int           `json:"after"`
 }
 
 // hermesRequest is one line of the plugin's record of a response
@@ -104,6 +106,36 @@ type hermesRecord struct {
 	window   int64
 	turn     string
 	rounds   int
+	// unheard is the responses the session store booked and no hook was called
+	// for, unheardSpent what they spent, and behind says the store could not be
+	// held against the record.
+	unheard      int
+	unheardSpent runSpend
+	behind       bool
+}
+
+// hold books what the session store says the run spent and the plugin never
+// heard: before and after are what it held for the run's sessions as the
+// launch began and once its gateway had gone (hermes_carry.py's spent). ONLY
+// WHAT IS MISSING, since both count the same responses, and nothing where none
+// is, whatever tokens the store counts for them. A store that holds
+// fewer than were heard lost some of its own, as one whose gateway was killed
+// did: the record stands, and the figure is marked short.
+func (h *hermesRecord) hold(before, after []int) {
+	const kinds = 5
+	if len(before) != kinds || len(after) != kinds || after[0]-before[0] < h.requests {
+		h.behind = true
+		return
+	}
+	if h.unheard = after[0] - before[0] - h.requests; h.unheard == 0 {
+		return
+	}
+	h.requests += h.unheard
+	into := []*int{&h.unheardSpent.input, &h.unheardSpent.output, &h.unheardSpent.cacheRead, &h.unheardSpent.cacheWrite}
+	for i, kind := range []*int{&h.spend.input, &h.spend.output, &h.spend.cacheRead, &h.spend.cacheWrite} {
+		*into[i] = max(0, after[i+1]-before[i+1]-*kind)
+		*kind += *into[i]
+	}
 }
 
 // add counts r in h: an auxiliary call's spend and count alone, as it is no
@@ -207,7 +239,7 @@ func (d *hermesEvents) Line(line []byte) {
 		case ev.Name == hermesTerminal && !whole && strings.HasPrefix(ev.Output, "{"):
 			why := ""
 			if ev.IsError {
-				why = cutShort(hermesPrinted(ev.Output))
+				why = cutShort(hermesShown(ev.Output, "output"))
 			}
 			d.transcript.unfinished(call.seq, ev.CallID, why)
 		case ev.IsError || ev.Name == hermesTerminal && said.Code != 0:
@@ -218,6 +250,9 @@ func (d *hermesEvents) Line(line []byte) {
 			d.transcript.left(call.seq, said.Process)
 		default:
 			d.transcript.ok(call.seq, activityline.Took{})
+			if meetToolOf(ev.Name).hears {
+				d.transcript.answeredInMeet(hermesServerSaid(ev.Output))
+			}
 		}
 	case "result":
 		if strings.TrimSpace(ev.Text) != "" {
@@ -246,6 +281,10 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 		if r.AuxTask == "" && !hermesDelegated(r.TurnID) {
 			d.replied(r.Delegated)
+		}
+	case hermesSpentEvent:
+		if !d.following {
+			d.record.hold(ev.Before, ev.After)
 		}
 	case hermesCappedEvent:
 		d.capped = max(ev.Rounds, 1)
@@ -320,18 +359,31 @@ func hermesSays(answer string, said any) (whole bool) {
 	return json.NewDecoder(strings.NewReader(answer)).Decode(said) == nil
 }
 
-// hermesPrinted is what a command printed as far as its cut answer goes, which
-// opens on it: up to the last whole escape before the `...` Hermes ends on.
-func hermesPrinted(cut string) string {
-	printed, _ := strings.CutPrefix(strings.TrimSuffix(cut, "..."), `{"output": "`)
+// hermesShown is the text under key as far as a cut answer goes, which opens on
+// it, as on what a command printed: up to the last whole escape before the `...`
+// Hermes ends on.
+func hermesShown(cut, key string) string {
+	shown, _ := strings.CutPrefix(strings.TrimSuffix(cut, "..."), `{"`+key+`": "`)
 	for range len(`\u001b`) {
 		var said string
-		if json.Unmarshal([]byte(`"`+printed+`"`), &said) == nil {
+		if json.Unmarshal([]byte(`"`+shown+`"`), &said) == nil {
 			return said
 		}
-		printed = printed[:max(len(printed)-1, 0)]
+		shown = shown[:max(len(shown)-1, 0)]
 	}
 	return cut
+}
+
+// hermesServerSaid is what a tool server answered, which Hermes hands on as text
+// under `result` (tools/mcp/handlers.py on 1.1.0), as far as the stream shows it.
+func hermesServerSaid(answer string) string {
+	var said struct {
+		Result string `json:"result"`
+	}
+	if hermesSays(answer, &said) {
+		return said.Result
+	}
+	return hermesShown(answer, "result")
 }
 
 // hermesCommand is how a command ended, as the plugin records it: its exit code
@@ -427,16 +479,21 @@ func (d *hermesEvents) runSpend() (runSpend, bool) {
 	return d.record.spend, d.record.requests > 0
 }
 
+// unheardSpend implements [unheardSpender].
+func (d *hermesEvents) unheardSpend() (int, runSpend, bool) {
+	return d.record.unheard, d.record.unheardSpent, d.record.behind
+}
+
 // reportedWindow implements [windowReporter]: the least window Hermes held the
 // run's model to, as each response's record states it.
 func (d *hermesEvents) reportedWindow() int64 { return d.record.window }
 
 // roundCapped reports that the run ended on its round cap: Hermes said so as
 // it exited 1 ([hermesCappedEvent]) AND the last turn's record holds the cap's
-// tool rounds, each a response that called a tool. Either alone keeps the
-// run's own cause.
+// tool rounds, each a response that called a tool, one nobody heard counted as
+// one. Either alone keeps the run's own cause.
 func (d *hermesEvents) roundCapped() bool {
-	return d.capped > 0 && d.record.requests > 0 && d.record.rounds >= d.capped
+	return d.capped > 0 && d.record.requests > 0 && d.record.rounds+d.record.unheard >= d.capped
 }
 
 // Ended implements [Decoder]: the stream-json `result` event, which the client

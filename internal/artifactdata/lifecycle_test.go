@@ -359,7 +359,7 @@ func TestAPurgedStoreStaysPurged(t *testing.T) {
 	late, err := artifactdata.Encode(artifactdata.MutationRecord{
 		RecordEnvelope: artifactdata.RecordEnvelope{OpID: "late-write", Subject: artifactdata.StoreSubject(sheet),
 			Op: artifactdata.OpWrite, Scope: artifactdata.ScopeSet{Subject: true}},
-		Mutation: mustJSON(t, artifactdata.WritePayload{V: 1, Authority: jane.Authority,
+		Mutation: mustJSON(t, artifactdata.WritePayload{Authority: jane.Authority,
 			Write: artifacts.DataWrite{Ops: []artifacts.DataOp{set("tasks", "t", map[string]string{"x": `3`})}}}),
 		Actor: "jane", ActorKind: jane.Authority.Actor.Kind,
 	})

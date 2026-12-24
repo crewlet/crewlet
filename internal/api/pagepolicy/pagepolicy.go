@@ -95,11 +95,17 @@ const Dashboard = "default-src 'self'; script-src 'self'; style-src 'self'; " +
 	// form-action on a form submitted into a new tab too, so 'self' alone makes
 	// the button do nothing.
 	"base-uri 'none'; frame-ancestors 'none'; form-action 'self' https:; " +
-	// TRUSTED TYPES ARE ENFORCED WITH NO POLICY: every string handed to a markup
-	// or script sink throws, and no code can create a policy to bless one. The
-	// dashboard reaches no such sink, and dashboard/src/app/trustedTypes.test.ts
-	// holds the source to that, so injected script finds no markup sink.
-	"require-trusted-types-for 'script'; trusted-types 'none'"
+	// TRUSTED TYPES ARE ENFORCED, WITH ONE POLICY: every string handed to a markup
+	// or script sink throws. The one policy that may be made blesses the address
+	// of the dashboard's own service worker, whatever it is asked, and no other
+	// module reaches a sink: dashboard/src/app/trustedTypes.test.ts holds the
+	// source to both, so injected script finds no markup sink.
+	"require-trusted-types-for 'script'; trusted-types " + WorkerPolicy
+
+// WorkerPolicy names the one Trusted Types policy the dashboard may make
+// (dashboard/src/lib/workerAddress.ts): registering a service worker takes an
+// address no plain string is.
+const WorkerPolicy = "crewlet-worker"
 
 // API is the policy for every response that is not a page: JSON, plain text,
 // the redirect from `/`, a 404.

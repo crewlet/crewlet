@@ -35,7 +35,7 @@ func TestAChunkedRoomListAnswersWhatOneStatementDoes(t *testing.T) {
 			t.Errorf("close the store: %v", err)
 		}
 	})
-	const rooms, perRoom = 3, maxPostingScan / 2
+	const rooms, perRoom = 3, maxChatPostings / 2
 	if err := estate.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := store.InsertRows(ctx, tx, estate.Caps().MaxVariables, `
 			INSERT INTO chat_messages (id, channel_id, thread_root, author_handle,
@@ -78,11 +78,12 @@ func TestAChunkedRoomListAnswersWhatOneStatementDoes(t *testing.T) {
 			if out.corpus, err = x.roomsCorpus(ctx, tx, all, chunk); err != nil {
 				return err
 			}
-			for _, term := range []string{"deploy", "rare"} {
+			for _, asked := range textindex.QueryTerms("deploy rare") {
+				term := asked.Term
 				if out.docs[term], err = x.termDocs(ctx, tx, term, all, chunk); err != nil {
 					return err
 				}
-				if out.postings[term], err = x.chatPostings(ctx, tx, term, all, "", chunk); err != nil {
+				if out.postings[term], err = x.chatPostings(ctx, tx, asked, all, "", chunk); err != nil {
 					return err
 				}
 			}
@@ -117,10 +118,10 @@ func TestAChunkedRoomListAnswersWhatOneStatementDoes(t *testing.T) {
 		"one statement":      len(whole.postings["deploy"]),
 		"a statement a room": len(split.postings["deploy"]),
 	} {
-		if got != maxPostingScan {
+		if got != maxChatPostings {
 			t.Errorf("a term in %d postings read %d of them in %s, want the "+
 				"budget of %d — a budget per statement grows the scan with the "+
-				"room count", rooms*perRoom, got, name, maxPostingScan)
+				"room count", rooms*perRoom, got, name, maxChatPostings)
 		}
 	}
 }

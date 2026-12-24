@@ -19,8 +19,8 @@
 //
 // # Why the record decodes in two passes
 //
-// The envelope decodes at EVERY version, before the version is consulted; the
-// payload decodes only at a version this build knows. A record a node cannot
+// The envelope decodes WHATEVER THE RECORD NEEDS, before that is consulted; the
+// payload decodes only where this build reads every field named. A record a node cannot
 // read is therefore still a record it can file under its subject, probe for,
 // drop through an eviction gate and reprocess later — none of which is
 // possible for a record that failed to decode at all, because such a record
@@ -83,34 +83,32 @@
 // the same way); only a write that contended with the purge's own subject
 // could close it.
 //
-// # Every new field is version-gated, and every new derived column re-derived
+// # Every new field is named, and every new derived column re-derived
 //
-// The version a record carries is the LOWEST one that reads it — the highest
-// version among the fields in the versioned-field table it actually carries,
-// or 1 — and the encoder stamps it, so no writer states one. A field added to
-// a record, a payload or a document without a row in that table is decoded
-// AROUND by an older build: it finds the version readable, drops the field and
-// applies the rest, and its rows for that object differ from its peers' for
+// A record states the names of the versioned fields it carries, none for the
+// base format, and the encoder reads them off the record, so no writer states
+// one ([internal/statelog], "A record names the fields it needs"). A field added
+// to a record, a payload or a document without a row in [versionedFields] is
+// decoded AROUND by an older build: it reads every name stated, drops the field
+// and applies the rest, and its rows for that object differ from its peers' for
 // good. With the row, the older build retains the record instead, and only
 // that record and what its scope meets; everything carrying nothing new stays
-// readable by every build. [RecordVersion] moves with the table and only with
-// it (see its doc for the whole rule).
+// readable by every build.
 //
-// THREE KINDS OF RECORD ARE PINNED rather than stamped, because an older node
-// defers or retains what it cannot read and none of them survives that: an
-// apply gate at [GateRecordVersion], and the read index's barrier and a
-// reanchor's generation at the base version. The encoder refuses any of them
-// carrying a versioned field at all, save the one a gate's own changed apply
-// takes ([statelog.VersionedField.Gate]), at which an older node halts.
+// SOME RECORDS EVERY BUILD MUST READ, because an older node halts at, defers or
+// retains what it cannot and none of them survives that: an apply gate, the read
+// index's barrier, the trim's trimmed record and a reanchor's generation
+// ([RecordEnvelope.readByEveryBuild]). The encoder refuses any of them carrying a
+// versioned field at all, save the one a gate's own changed apply takes
+// ([statelog.VersionedField.Gate]), at which an older node halts.
 //
 // A change to how the applier treats a field it ALREADY copies is the same
-// hazard with no new field to carry it, and takes the same gate: a marker the
-// writer sets and a row that stamps it, with the new rule applied only to a
-// record at that version or above, so a record the build before the change
-// wrote is applied by that build's rule on every data node.
+// hazard with no new field to carry it, and is named the same way: a marker the
+// writer sets, with its row and the new rule in one change, so a build that
+// applies by the old rule retains the record rather than write other rows.
 //
 // A column the applier COMPUTES from the rows it holds, rather than copies out
-// of a record, is the other half: no record version can see it, because what
+// of a record, is the other half: no record can name it, because what
 // differs between builds is the rule. Such a column is maintained under
 // [statelog.Deriver] — the rule set is versioned on the checkpoint row, and
 // the first boot of a build whose rules differ re-derives the column from the
@@ -207,23 +205,23 @@
 //     and its notification's excerpt again up to [MaxExcerpt];
 //   - a comment: 3 037 bytes at 1 KiB, carried twice the same way, with the
 //     commenter's watch;
-//   - an edit: 1 181 bytes for a status change — the change itself is a few
+//   - an edit: 1 146 bytes for a status change — the change itself is a few
 //     bytes, and the rest the record's envelope, its frame and the routing
 //     snapshot every notification takes;
 //   - a turn charged to its task: 1 608 bytes with its summary at
 //     [MaxTurnSummary].
 //
-// So the day is 9.9 MB of records — 1.44 MB of tasks, 2.50 of comments, 1.18
+// So the day is 9.9 MB of records — 1.44 MB of tasks, 2.50 of comments, 1.15
 // of edits and 4.82 of turns: half of it is the turns, whose every field is
 // capped, so the text a company writes moves it less than its rate of turns
-// does (a 1 KiB description and a 512-byte comment make it 9.2 MB). Its keys
+// does (a 1 KiB description and a 512-byte comment make it 9.1 MB). Its keys
 // are a new project's, one or two digits, where a project of the reference
 // company's writes five by its fifth year: three bytes more wherever a key is
 // written, about 8 kB of the day. Beside the records the seats' 12 500
-// linearizable reads and the object collector's 25 append 2.2 MB of barriers,
-// at 176 bytes each from a log's second generation to its tenth (168 at its
-// first; TestABarrierCostsTheMutationLogWhatTheForecastPricesItAt) — 12.1 MB a
-// day in all, which the trim's seven-day min_age holds about 85 MB of on a
+// linearizable reads and the object collector's 25 append 2.1 MB of barriers,
+// at 170 bytes each from a log's second generation to its tenth (162 at its
+// first; TestABarrierCostsTheMutationLogWhatTheForecastPricesItAt) — 12.0 MB a
+// day in all, which the trim's seven-day min_age holds about 84 MB of on a
 // fleet that trims. [TrackerLogMaxBytes] is nearly five years of the records,
 // and nearly four years of the whole day, barriers included.
 //
@@ -353,7 +351,7 @@ const (
 
 	// KindEviction is a node's eviction or its readmission.
 	//
-	// It installs a gate, so its version is pinned at 1 for ever: a node that
+	// It installs a gate, so it carries no versioned field: a node that
 	// deferred an eviction would leave its gate table empty and keep applying
 	// the evicted node's records, with no inverse to repair it.
 	KindEviction ObjectKind = "eviction"
@@ -446,7 +444,7 @@ func (k ObjectKind) Arbitrated() bool {
 // InstallsGate reports whether a record on this kind installs an apply gate.
 //
 // Answered from the kind alone, so a node that cannot decode the payload
-// still turns an unknown version into a STOP rather than a deferral.
+// still turns a record it cannot read into a STOP rather than a deferral.
 func (k ObjectKind) InstallsGate() bool { return k == KindEviction }
 
 // CatalogueTypes and CatalogueFields are the two catalogue objects, named so

@@ -23,9 +23,9 @@ every agent seat whose role carries `health_tools` is notified once and pointed 
 what is firing now (see [Alarm wakes](../concepts/event-system.md#alarm-wakes)).
 Nothing has to be polled for any of them: every data node evaluates the whole
 table on its own position heartbeat, every 10s, and again the moment
-the measurements it takes every 15m (each log's daily intake, the vector
-coverage, the store's connection-pool waits) land, so an alarm whose
-threshold is 1m is raised within a beat of passing it.
+the measurements it takes every 15m (each log's daily intake, the store's
+connection-pool waits) land, so an alarm whose threshold is 1m is raised
+within a beat of passing it.
 
 A node without `data` (a satellite, or an operator's seat pod) runs no
 state log, so it evaluates the alarms it measures of itself alone, on a loop of
@@ -54,10 +54,12 @@ coming back reaches a person as one that never cleared.
 ## An alarm that stays
 
 An alarm that has stood for 10m, or that halts work, is a finding of the
-[Advisor's](../guides/advisor.md#what-it-lists): one for the whole fleet, with a
-fix Crewlet can prepare. The errors it explains are put down to it rather than
-found beside it, while it stands and for 1h 5m after it clears. The generated part
-of [Every alarm](#every-alarm) lists the alarms that halt work and those that
+[Advisor's](../guides/advisor.md#what-it-lists), with a fix Crewlet can prepare:
+one for the whole fleet, or one for each model or tool server it is about. One
+whose own words say all there is to know is told and not found. The errors an
+alarm explains are put down to it rather than found beside it, while it stands
+and for 1h 5m after it clears. The generated part of [Every alarm](#every-alarm)
+lists the alarms that halt work, those whose words say it all, and those that
 explain errors.
 
 ## Every alarm

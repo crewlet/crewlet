@@ -685,6 +685,17 @@ type Sources struct {
 	// evaluated: false mid-boot and on a node running no state log. Nil says false.
 	AlarmsEvaluated func() bool
 
+	// AlarmMarks is this node's alarms as its heartbeat gives them
+	// ([statelog.Tracker.Marks]), false before an evaluation: what the fleet's
+	// answers say of this node, never its own heartbeat ([Sources.alarmsOf]).
+	// Nil reads the heartbeat, as a peer's.
+	AlarmMarks func() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
+
+	// AlarmEntries is this node's alarms by model entry and MCP server
+	// ([statelog.Tracker.EntryRuns]), false before an evaluation: what the
+	// Advisor finds one by one ([Sources.standingAlarms]). Nil says none.
+	AlarmEntries func() ([]statelog.EntryRun, bool)
+
 	// AgentAccess reads what each agent may do and where it runs, the
 	// engine's; nil on a node with no engine.
 	AgentAccess AgentAccess

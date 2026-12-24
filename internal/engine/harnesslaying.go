@@ -94,13 +94,14 @@ func later(a, b time.Time) time.Time {
 func (l harnessLaying) memory(ctx context.Context, reads harnessLogReads, objects harnessObjects, handle,
 	harness string, work memoryWork) (*sandbox.HarnessMemory, error) {
 
-	set, err := readSet(ctx, reads, handle, harness)
+	read, err := readSet(ctx, reads, handle, harness)
 	if err != nil {
 		return nil, err
 	}
+	set, at := read.Set, read.Position
 	if len(l.captures)+len(l.passed) > 0 || l.unlisted != nil {
-		over := l.over(ctx, reads, objects, set)
-		set = over.set
+		over := l.over(ctx, reads, objects, read)
+		set, at = over.set, over.at
 		attrs := []any{"seat", handle, "harness", harness, "laid", over.laid, "files_left_out", over.leftOut}
 		if l.unlisted == nil {
 			attrs = append(attrs, "not_laid", len(l.captures)+len(l.passed)-over.laid)
@@ -111,13 +112,18 @@ func (l harnessLaying) memory(ctx context.Context, reads harnessLogReads, object
 			log.InfoContext(ctx, "harness_memory_laid", attrs...)
 		}
 	}
-	return openMemory(ctx, objects, set, work)
+	mem, err := openMemory(ctx, objects, set, work)
+	if mem != nil {
+		mem.At = at.Packed()
+	}
+	return mem, err
 }
 
-// laidOver is a set with captures laid over it: how many changed it, how many files
+// laidOver is a set with captures laid over it, read as of at: how many changed it, how many files
 // those left out or pushed out at its bounds, and why each other is not laid.
 type laidOver struct {
 	set           executordomain.HarnessSet
+	at            statelog.Position
 	laid, leftOut int
 	passed        []error
 }
@@ -126,9 +132,10 @@ type laidOver struct {
 // written meanwhile both reads are made once more, and the set answered is the newer.
 // NOTHING HERE COSTS THE RUN THE SET IT HAS: whatever fails, that one is answered.
 func (l harnessLaying) over(ctx context.Context, reads harnessLogReads, objects harnessObjects,
-	set executordomain.HarnessSet) laidOver {
+	read executordomain.HarnessRead) laidOver {
 
-	out := laidOver{set: set, passed: slices.Clone(l.passed)}
+	set := read.Set
+	out := laidOver{set: set, at: read.Position, passed: slices.Clone(l.passed)}
 	if len(l.captures) == 0 {
 		return out
 	}
@@ -140,10 +147,10 @@ func (l harnessLaying) over(ctx context.Context, reads harnessLogReads, objects 
 	defer cancel()
 	overlay, why := l.overlay(laying, reads, objects, set)
 	if errors.Is(why, executordomain.ErrHarnessMoved) {
-		var newer executordomain.HarnessSet
+		var newer executordomain.HarnessRead
 		if newer, why = readSet(laying, reads, set.Handle, set.Harness); why == nil {
-			out.set = newer
-			overlay, why = l.overlay(laying, reads, objects, newer)
+			out.set, out.at = newer.Set, newer.Position
+			overlay, why = l.overlay(laying, reads, objects, newer.Set)
 		}
 	}
 	if why != nil {

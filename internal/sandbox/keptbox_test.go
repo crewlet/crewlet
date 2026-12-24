@@ -687,6 +687,62 @@ func TestTheWatchReleasesAKeptBoxNoNextTurnCanTake(t *testing.T) {
 	}
 }
 
+// THE WATCH ASKS THE LOG OF A KEPT BOX ONLY BEFORE IT GOES. Each ask writes the log a
+// record, so a watch asking of every box it keeps, pass after pass, fills it. A copy
+// of the log answers for a session still named. One that names none may only be
+// behind, as of a box just kept, so the log is asked then, and a box goes on its word
+// alone: one it does not answer for stays.
+//
+// Mutation: ask the log of every box, let a box go on the copy's word, or on a read
+// that failed, and this goes red.
+func TestTheWatchAsksTheLogOfAKeptBoxOnlyBeforeItGoes(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		behind, unread, released bool
+		asks                     int
+	}{
+		"its session named":          {},
+		"its session not copied yet": {behind: true, asks: 2},
+		"the log not answering":      {behind: true, unread: true, asks: 2},
+		"its session released":       {released: true, asks: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := settled(rig, "t2")
+				if !rig.coordinator.keepBox(t.Context(), run) {
+					t.Fatal("the box was not kept")
+				}
+				logbook.endedTurn(t, "t2", "s-t2", "t2's")
+				logbook.mu.Lock()
+				if logbook.behind, logbook.unread = tc.behind, tc.unread; tc.released {
+					delete(logbook.rows, "t2")
+				}
+				logbook.asks = 0
+				logbook.mu.Unlock()
+				for range 2 {
+					rig.coordinator.WatchKept(t.Context())
+				}
+				logbook.mu.Lock()
+				asks := logbook.asks
+				logbook.mu.Unlock()
+				if asks != tc.asks {
+					t.Errorf("two passes asked the log %d times; want %d", asks, tc.asks)
+				}
+				r, kept := store.record(run.SandboxID)
+				if stays := kept && r.waiting(); stays == tc.released {
+					t.Errorf("after two passes the box waits for its next turn: %v (%+v); want %v", stays, r, !tc.released)
+				}
+				if gone := slices.Contains(provider.KilledIDs(), run.SandboxID); gone != tc.released {
+					t.Errorf("the watch reclaimed the box: %v; want %v", gone, tc.released)
+				}
+			})
+		})
+	}
+}
+
 // KEPT BOXES STAY WITHIN THE NODE'S BUDGET, the longest idle evicted first, and
 // a disk short of a new box's room evicts too. Mutation: evict the newest
 // first, or ignore the free space, and this goes red.
@@ -918,7 +974,7 @@ func TestANextTurnIsToldWhatTheTakeFoundOfItsBox(t *testing.T) {
 }
 
 // AN END NAMES THE NODE THAT KEPT ITS BOX ONLY ONCE EVERY LOG READER READS ONE
-// (executordomain.KeptOnEndVersion): before, an older applier would defer it.
+// (executordomain.KeptOnEndNeeds): before, an older applier would defer it.
 // Meanwhile a next turn that finds no record of its last turn's box here, and
 // no node named, cannot tell one kept elsewhere from none kept: it is handed
 // the plain new-box lead and counts `fresh/unknown_host`. Mutation: name the

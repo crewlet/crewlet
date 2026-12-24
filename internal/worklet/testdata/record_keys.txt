@@ -1,0 +1,661 @@
+decision.Decision.evidence
+decision.Decision.inform
+decision.Decision.options
+decision.Decision.question
+decision.Decision.rationale
+decision.Decision.recommended
+decision.Decision.role
+decision.Evidence.kind
+decision.Evidence.label
+decision.Evidence.ref
+decision.EvidenceKind artifact
+decision.EvidenceKind page
+decision.EvidenceKind run
+decision.EvidenceKind task
+decision.EvidenceKind turn
+decision.EvidenceKind url
+decision.Inform.channel
+decision.Inform.surface
+decision.InformSurface chat
+decision.InformSurface slack
+decision.Option.detail
+decision.Option.id
+decision.Option.label
+decision.Role approver
+decision.Role contributor
+delegated.Act.approve
+delegated.Act.digest
+delegated.Act.host
+delegated.Act.kind
+delegated.Kind account_admin
+delegated.Kind ad_spend
+delegated.Kind deploy
+delegated.Kind other
+delegated.Kind pr_merge
+delegated.Kind public_post
+delegated.Kind ssh_operate
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
+inbox.Entry.position
+inbox.Entry.record_id
+inbox.Entry.until
+inbox.Marks[github.com/crewlet/crewlet/internal/worklet.Reason].generation
+inbox.Marks[github.com/crewlet/crewlet/internal/worklet.Reason].primary_reasons
+inbox.Marks[github.com/crewlet/crewlet/internal/worklet.Reason].read
+inbox.Marks[github.com/crewlet/crewlet/internal/worklet.Reason].seen_through
+inbox.Marks[github.com/crewlet/crewlet/internal/worklet.Reason].snoozed
+inbox.Marks[github.com/crewlet/crewlet/internal/worklet.Reason].unread
+inbox.Position.generation
+inbox.Position.seq
+inbox.Position.stream
+kind alias
+kind barrier
+kind catalogue
+kind counter
+kind eviction
+kind file
+kind generation
+kind person
+kind project
+kind rankorder
+kind roster
+kind tags
+kind task
+kind trimmed
+kind turn
+kind view
+op barrier
+op create
+op eviction
+op flow
+op generation
+op patch
+op purge
+op restore
+op tombstone
+op trimmed
+op turn
+op watch
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at
+struct.reason
+types.WorkingFor.apps
+types.WorkingFor.kind
+types.WorkingFor.login
+types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger
+worklet.AnsweredDecision.choice
+worklet.AnsweredDecision.inform
+worklet.AnsweredDecision.question
+worklet.AuthorKind agent
+worklet.AuthorKind human
+worklet.AuthorKind operator
+worklet.AuthorKind system
+worklet.BodyRevision.at
+worklet.BodyRevision.author
+worklet.BodyRevision.author_kind
+worklet.BodyRevision.body
+worklet.BodyRevision.task
+worklet.BodyRevision.version
+worklet.ChangeKind archived
+worklet.ChangeKind assignee
+worklet.ChangeKind catalogue_updated
+worklet.ChangeKind change_settled
+worklet.ChangeKind checklist
+worklet.ChangeKind collaborators
+worklet.ChangeKind comment
+worklet.ChangeKind comment_edited
+worklet.ChangeKind comment_removed
+worklet.ChangeKind comment_resolved
+worklet.ChangeKind created
+worklet.ChangeKind dead_wait
+worklet.ChangeKind dead_wait_ended
+worklet.ChangeKind fields
+worklet.ChangeKind file_removed
+worklet.ChangeKind file_written
+worklet.ChangeKind flow
+worklet.ChangeKind moved
+worklet.ChangeKind person_updated
+worklet.ChangeKind policy_changed
+worklet.ChangeKind prioritised
+worklet.ChangeKind project_created
+worklet.ChangeKind project_updated
+worklet.ChangeKind purged
+worklet.ChangeKind relations
+worklet.ChangeKind removed
+worklet.ChangeKind reparented
+worklet.ChangeKind restored
+worklet.ChangeKind routed
+worklet.ChangeKind status
+worklet.ChangeKind tags
+worklet.ChangeKind view_deleted
+worklet.ChangeKind view_saved
+worklet.ChangeKind watchers
+worklet.ChangeSettlement.at
+worklet.ChangeSettlement.ref
+worklet.ChangeSettlement.source
+worklet.ChangeSettlement.state
+worklet.Checklist.id
+worklet.Checklist.items
+worklet.Checklist.name
+worklet.ChecklistItem.assignee
+worklet.ChecklistItem.done
+worklet.ChecklistItem.id
+worklet.ChecklistItem.name
+worklet.ChecklistItem.order
+worklet.ChecklistItem.parent
+worklet.Comment.answers
+worklet.Comment.ask
+worklet.Comment.author
+worklet.Comment.author_kind
+worklet.Comment.body
+worklet.Comment.choice
+worklet.Comment.created_at
+worklet.Comment.decision
+worklet.Comment.id
+worklet.Comment.mentions
+worklet.Comment.reply_to
+worklet.Comment.resolved
+worklet.Comment.resolved_at
+worklet.Comment.resolved_by
+worklet.Comment.task
+worklet.Comment.updated_at
+worklet.Container.id
+worklet.Container.kind
+worklet.Counter.last
+worklet.Counter.project
+worklet.Counter.v
+worklet.Counter.version
+worklet.DeadWait.at
+worklet.DeadWait.author
+worklet.DeadWait.draft
+worklet.DeadWait.head
+worklet.DeadWait.ref
+worklet.Deferral.reason
+worklet.Deferral.until
+worklet.Delta.added
+worklet.Delta.from
+worklet.Delta.removed
+worklet.Delta.to
+worklet.Eviction.evicted_at
+worklet.Eviction.evicted_by
+worklet.Eviction.node_id
+worklet.Eviction.readmitted
+worklet.Eviction.version
+worklet.Favorite.id
+worklet.Favorite.kind
+worklet.FieldCatalogue.fields
+worklet.FieldCatalogue.policy_version
+worklet.FieldCatalogue.updated_at
+worklet.FieldCatalogue.v
+worklet.FieldCatalogue.version
+worklet.FieldConfig.max
+worklet.FieldConfig.min
+worklet.FieldConfig.multi
+worklet.FieldConfig.options
+worklet.FieldConfig.precision
+worklet.FieldConfig.progress
+worklet.FieldConfig.rollup
+worklet.FieldConfig.time
+worklet.FieldConfig.tracking
+worklet.FieldConfig.unit
+worklet.FieldDef.applies_to
+worklet.FieldDef.archived
+worklet.FieldDef.config
+worklet.FieldDef.created_at
+worklet.FieldDef.created_by
+worklet.FieldDef.description
+worklet.FieldDef.hide_from_agents
+worklet.FieldDef.id
+worklet.FieldDef.name
+worklet.FieldDef.pinned
+worklet.FieldDef.required
+worklet.FieldDef.required_in_subtasks
+worklet.FieldDef.slug
+worklet.FieldDef.type
+worklet.FieldType checkbox
+worklet.FieldType date
+worklet.FieldType dropdown
+worklet.FieldType email
+worklet.FieldType labels
+worklet.FieldType number
+worklet.FieldType people
+worklet.FieldType progress
+worklet.FieldType relationship
+worklet.FieldType rollup
+worklet.FieldType text
+worklet.FieldType textarea
+worklet.FieldType url
+worklet.File.content_type
+worklet.File.created_at
+worklet.File.created_by
+worklet.File.hash
+worklet.File.object
+worklet.File.path
+worklet.File.project
+worklet.File.removed_at
+worklet.File.removed_by
+worklet.File.size
+worklet.File.updated_at
+worklet.File.updated_by
+worklet.File.v
+worklet.File.version
+worklet.FlowCause budget
+worklet.FlowCause departed
+worklet.FlowCause limit
+worklet.FlowCause nobody
+worklet.FlowCause parked
+worklet.FlowCause parked_elsewhere
+worklet.FlowCause paused
+worklet.FlowCause question
+worklet.FlowCause run
+worklet.FlowCause start
+worklet.FlowCause turn
+worklet.FlowCause unplaced
+worklet.FlowNotice.cause
+worklet.FlowNotice.id
+worklet.FlowNotice.role
+worklet.FlowNotice.since
+worklet.FlowNotice.state
+worklet.FlowNotice.told
+worklet.FlowNotice.until
+worklet.FlowPast.at
+worklet.FlowPast.seats
+worklet.FlowRecord.backfilled
+worklet.FlowRecord.cause
+worklet.FlowRecord.id
+worklet.FlowRecord.notice
+worklet.FlowRecord.seat
+worklet.FlowRecord.since
+worklet.FlowRecord.state
+worklet.FlowRecord.task
+worklet.FlowRecord.told
+worklet.FlowRecord.until
+worklet.FlowRole assignee
+worklet.FlowRole lead
+worklet.FlowState blocked
+worklet.FlowState due
+worklet.FlowState held
+worklet.FlowState moving
+worklet.FlowState stuck
+worklet.FlowState waiting
+worklet.FlowState working
+worklet.Generation.from
+worklet.Generation.gen
+worklet.Generation.given_up
+worklet.Generation.new_stream_created_at
+worklet.Generation.prev_last_seq_seen
+worklet.Generation.prev_stream_created_at
+worklet.Generation.reanchored_by
+worklet.Generation.reason
+worklet.KeyAlias.current
+worklet.KeyAlias.key
+worklet.KeyAlias.task_id
+worklet.KeyMint.n
+worklet.MutationRecord.actor
+worklet.MutationRecord.actor_kind
+worklet.MutationRecord.chain
+worklet.MutationRecord.expect
+worklet.MutationRecord.kind
+worklet.MutationRecord.mutation
+worklet.MutationRecord.notify
+worklet.MutationRecord.operator_id
+worklet.MutationRecord.turn_id
+worklet.Notify.answered
+worklet.Notify.comment_id
+worklet.Notify.excerpt
+worklet.Notify.fields
+worklet.Notify.fields_omitted
+worklet.Notify.kind
+worklet.Notify.late
+worklet.Notify.mentions
+worklet.Notify.snapshot
+worklet.Option.archived
+worklet.Option.color
+worklet.Option.id
+worklet.Option.name
+worklet.Option.order
+worklet.Option.slug
+worklet.Origin.conversation
+worklet.Origin.surface
+worklet.Person.favorites
+worklet.Person.handle
+worklet.Person.pinned_views
+worklet.Person.priorities
+worklet.Person.priorities_set_at
+worklet.Person.priorities_set_by
+worklet.Person.updated_at
+worklet.Person.v
+worklet.Person.version
+worklet.Placement.rank
+worklet.Placement.task
+worklet.Priority high
+worklet.Priority low
+worklet.Priority none
+worklet.Priority normal
+worklet.Priority urgent
+worklet.Project.archived
+worklet.Project.chart_epoch
+worklet.Project.created_at
+worklet.Project.default_assignee
+worklet.Project.fields
+worklet.Project.key
+worklet.Project.name
+worklet.Project.policy_version
+worklet.Project.purpose
+worklet.Project.scoped_through
+worklet.Project.target_date
+worklet.Project.unit
+worklet.Project.updated_at
+worklet.Project.v
+worklet.Project.version
+worklet.RankOrder.placements
+worklet.RankOrder.project
+worklet.RankOrder.scoped_through
+worklet.RankOrder.v
+worklet.RankOrder.version
+worklet.Reason answered
+worklet.Reason asked
+worklet.Reason assignee
+worklet.Reason blocking
+worklet.Reason checklist
+worklet.Reason collaborator
+worklet.Reason flow
+worklet.Reason lead_fallback
+worklet.Reason mention
+worklet.Reason parent_assignee
+worklet.Reason prioritised
+worklet.Reason purged
+worklet.Reason reporter
+worklet.Reason routed_to
+worklet.Reason thread
+worklet.Reason unassigned
+worklet.Reason unblocked
+worklet.Reason unwatched
+worklet.Reason watcher
+worklet.RecordEnvelope.created_at
+worklet.RecordEnvelope.gen
+worklet.RecordEnvelope.needs
+worklet.RecordEnvelope.op
+worklet.RecordEnvelope.op_id
+worklet.RecordEnvelope.scope
+worklet.RecordEnvelope.subject
+worklet.RecordEnvelope.writer
+worklet.Relation.created_at
+worklet.Relation.created_by
+worklet.Relation.kind
+worklet.Relation.note
+worklet.Relation.one_sided_final
+worklet.Relation.other
+worklet.RelationKind duplicates
+worklet.RelationKind linked
+worklet.RelationKind page
+worklet.RelationKind waiting_on
+worklet.Replacement.item
+worklet.Replacement.url
+worklet.Rollup.field
+worklet.Rollup.op
+worklet.Rollup.source
+worklet.Roster.chart_epoch
+worklet.Roster.scoped_through
+worklet.Roster.seats
+worklet.Roster.updated_at
+worklet.Roster.v
+worklet.Roster.version
+worklet.ScopeSet.Container
+worklet.ScopeSet.Subject
+worklet.ScopeSet.Terms
+worklet.ScopeTerm.c
+worklet.ScopeTerm.i
+worklet.ScopeTerm.k
+worklet.Snapshot.answered_author
+worklet.Snapshot.assignee
+worklet.Snapshot.checklist_assignees
+worklet.Snapshot.collaborators
+worklet.Snapshot.comment_ask
+worklet.Snapshot.comment_author_kind
+worklet.Snapshot.dependents
+worklet.Snapshot.key
+worklet.Snapshot.key_collision
+worklet.Snapshot.parent_assignee
+worklet.Snapshot.person
+worklet.Snapshot.position
+worklet.Snapshot.prev_assignee
+worklet.Snapshot.prev_status_group
+worklet.Snapshot.prioritised_by
+worklet.Snapshot.project
+worklet.Snapshot.project_lead
+worklet.Snapshot.removed_watchers
+worklet.Snapshot.reporter
+worklet.Snapshot.routed_to
+worklet.Snapshot.routing_unit_lead
+worklet.Snapshot.status
+worklet.Snapshot.status_group
+worklet.Snapshot.task
+worklet.Snapshot.thread_participants
+worklet.Snapshot.title
+worklet.Snapshot.unblocked
+worklet.Snapshot.watchers
+worklet.Spend.cache_read
+worklet.Spend.cache_write
+worklet.Spend.input
+worklet.Spend.output
+worklet.Spend.rounds
+worklet.Spend.sent_back
+worklet.Spend.tokens
+worklet.Spend.turns
+worklet.Spend.wall_ms
+worklet.Status cancelled
+worklet.Status closed
+worklet.Status done
+worklet.Status in_progress
+worklet.Status in_review
+worklet.Status todo
+worklet.StatusGroup active
+worklet.StatusGroup closed
+worklet.StatusGroup done
+worklet.StatusGroup not_started
+worklet.Subject.id
+worklet.Subject.kind
+worklet.Tag.archived
+worklet.Tag.color
+worklet.Tag.created_at
+worklet.Tag.created_by
+worklet.Tag.description
+worklet.Tag.label
+worklet.Tag.slug
+worklet.TagSet.project
+worklet.TagSet.tags
+worklet.TagSet.tags_version
+worklet.TagSet.updated_at
+worklet.TagSet.v
+worklet.TagSet.version
+worklet.Task.archived
+worklet.Task.archived_at
+worklet.Task.archived_by
+worklet.Task.assignee
+worklet.Task.body
+worklet.Task.body_at
+worklet.Task.body_author
+worklet.Task.body_version
+worklet.Task.change_seq
+worklet.Task.changes
+worklet.Task.checklists
+worklet.Task.closed_at
+worklet.Task.collaborators
+worklet.Task.created_at
+worklet.Task.dead_waits
+worklet.Task.dependents
+worklet.Task.depth
+worklet.Task.done_at
+worklet.Task.due_all_day
+worklet.Task.due_at
+worklet.Task.estimate_minutes
+worklet.Task.fields
+worklet.Task.filed_unit
+worklet.Task.former_keys
+worklet.Task.id
+worklet.Task.key
+worklet.Task.merge_reparent
+worklet.Task.merging
+worklet.Task.moving
+worklet.Task.muted
+worklet.Task.parent
+worklet.Task.points
+worklet.Task.policy_stamp
+worklet.Task.priority
+worklet.Task.project
+worklet.Task.rank
+worklet.Task.reassignments
+worklet.Task.relations
+worklet.Task.removed
+worklet.Task.reporter
+worklet.Task.routing_unit
+worklet.Task.scoped_through
+worklet.Task.spend
+worklet.Task.start_at
+worklet.Task.status
+worklet.Task.status_entered_at
+worklet.Task.status_group
+worklet.Task.tags
+worklet.Task.title
+worklet.Task.type
+worklet.Task.updated_at
+worklet.Task.v
+worklet.Task.version
+worklet.Task.watchers
+worklet.TaskCreate.comment
+worklet.TaskCreate.origin
+worklet.TaskParty.assignee
+worklet.TaskParty.key
+worklet.TaskParty.task
+worklet.TaskPatch.archived
+worklet.TaskPatch.assignee
+worklet.TaskPatch.body
+worklet.TaskPatch.body_revision
+worklet.TaskPatch.checklists
+worklet.TaskPatch.collaborators
+worklet.TaskPatch.comment
+worklet.TaskPatch.dependents
+worklet.TaskPatch.due_all_day
+worklet.TaskPatch.due_at
+worklet.TaskPatch.estimate_minutes
+worklet.TaskPatch.fields
+worklet.TaskPatch.former_keys
+worklet.TaskPatch.merge_reparent
+worklet.TaskPatch.merging
+worklet.TaskPatch.mint
+worklet.TaskPatch.moving
+worklet.TaskPatch.muted
+worklet.TaskPatch.parent
+worklet.TaskPatch.points
+worklet.TaskPatch.priority
+worklet.TaskPatch.project
+worklet.TaskPatch.reassignments
+worklet.TaskPatch.relations
+worklet.TaskPatch.removed
+worklet.TaskPatch.retires
+worklet.TaskPatch.routing_unit
+worklet.TaskPatch.start_at
+worklet.TaskPatch.status
+worklet.TaskPatch.tags
+worklet.TaskPatch.title
+worklet.TaskPatch.type
+worklet.TaskPatch.watchers
+worklet.TermKind container
+worklet.TermKind domain
+worklet.TermKind family
+worklet.TermKind key
+worklet.TermKind object
+worklet.Tombstone.at
+worklet.Tombstone.by
+worklet.Tombstone.kind
+worklet.Tombstone.removed_with
+worklet.TurnRecord.failed_in
+worklet.TurnRecord.outcome
+worklet.TurnRecord.phases
+worklet.TurnRecord.review
+worklet.TurnRecord.seat
+worklet.TurnRecord.spend
+worklet.TurnRecord.summary
+worklet.TurnRecord.task
+worklet.TurnRecord.tools
+worklet.TurnRecord.trigger
+worklet.TurnRecord.turn_id
+worklet.TurnSpend.cache_read
+worklet.TurnSpend.cache_write
+worklet.TurnSpend.input
+worklet.TurnSpend.output
+worklet.TurnSpend.rounds
+worklet.TurnSpend.sent_back
+worklet.TurnSpend.turns
+worklet.TurnSpend.wall_ms
+worklet.TurnTool.calls
+worklet.TurnTool.name
+worklet.Verification.at
+worklet.Verification.by
+worklet.Verification.evidence
+worklet.Verification.outcome
+worklet.VerifiedOutcome failed
+worklet.VerifiedOutcome passed
+worklet.VerifiedOutcome unknown
+worklet.View.container
+worklet.View.created_at
+worklet.View.created_by
+worklet.View.default
+worklet.View.deleted_by
+worklet.View.icon
+worklet.View.id
+worklet.View.name
+worklet.View.owner
+worklet.View.params
+worklet.View.protected
+worklet.View.rank
+worklet.View.type
+worklet.View.updated_at
+worklet.View.v
+worklet.View.version
+worklet.ViewType board
+worklet.ViewType calendar
+worklet.ViewType list
+worklet.ViewType table
+worklet.ViewType timeline
+worklet.WakeOn change
+worklet.WakeOn fail
+worklet.WakeOn pass
+worklet.WatchEnd expired
+worklet.WatchEnd left
+worklet.WatchEnd stopped
+worklet.WatchEnd woke
+worklet.WatchEvent changed
+worklet.WatchEvent ended
+worklet.WatchEvent registered
+worklet.WatchRecord.by
+worklet.WatchRecord.check
+worklet.WatchRecord.end
+worklet.WatchRecord.event
+worklet.WatchRecord.every_seconds
+worklet.WatchRecord.result
+worklet.WatchRecord.said
+worklet.WatchRecord.seat
+worklet.WatchRecord.task
+worklet.WatchRecord.until
+worklet.WatchRecord.wake_on
+worklet.WatchRecord.watch
+worklet.WatchResult.at
+worklet.WatchResult.digest
+worklet.WatchResult.observed
+worklet.WatchResult.outcome
+worklet.WatchResult.said
+worklet.Withdrawal.reason
+worklet.Withdrawal.replaced_by

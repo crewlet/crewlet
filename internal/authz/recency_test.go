@@ -276,13 +276,21 @@ func TestEveryAdminRowAsksForAProofOrSaysWhyNot(t *testing.T) {
 		authz.ActionModelsCheck: "a model's checks change no config and no " +
 			"credential: they spend a few tokens on a call the company already makes",
 		authz.ActionModelsRetry: "a retry changes no config and no credential: " +
-			"it clears a sit-out the vendor's next answer re-imposes if it still holds",
+			"it asks the vendor once, and clears a sit-out only on its answer",
+		authz.ActionModelsClear: "a clear changes no config and no credential: " +
+			"it ends a sit-out the vendor's next answer re-imposes if it still holds",
 		authz.ActionAdvisorRun: "the analyst's run and its answers change no config and no " +
 			"credential: they spend tokens under the company's own ceiling and keep a record",
-		authz.ActionToolsRetry: "a restart changes no config and no credential: " +
+		authz.ActionCodeRepair: "a repair changes no repository, no config and no credential: " +
+			"it builds this fleet's own damaged copies again from what was pushed",
+		authz.ActionToolsRetry: "a retry changes no config and no credential: " +
+			"it tries now what is down of an MCP server, as its schedule would",
+		authz.ActionToolsRestart: "a restart changes no config and no credential: " +
 			"it starts an MCP server again from the spec it already runs",
 		authz.ActionToolsCheck: "a test changes no config and no credential: it brings " +
 			"up a connection of its own to a server and closes it, calling no tool",
+		authz.ActionToolsDraft: "a draft's test is decided again as the write it stands for, " +
+			"config.write and secrets.write, whose own proof it asks",
 		authz.ActionChatAutoJoin: "asked from inside `update_channel`, a tool, " +
 			"which no step-up surface reaches; and it destroys nothing: it puts " +
 			"the seats the company takes on later in a public room, and turning " +

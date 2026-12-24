@@ -226,6 +226,15 @@
     "Advisor": {
       "additionalProperties": false,
       "properties": {
+        "acts_alone": {
+          "description": "Whether the Advisor's model may do by itself, while it looks into a finding, the few things that change no setting and stop nothing that works: check a model or a tool server, ask a model's vendor again, try again what is down of a tool server, and repair damaged copies of repositories. It proposes everything else, and a person decides. Absent: true. Only an administrator signed in as themselves can change it.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
         "deep": {
           "$ref": "#/$defs/AdvisorDeep",
           "description": "What one investigation by the Advisor's model may spend. It runs nightly, early on Monday before the weekly report, and when an administrator asks. A look into what causes a finding may spend a quarter of its tokens and half its minutes, up to 6 times a day."
@@ -1995,85 +2004,6 @@
         "null"
       ]
     },
-    "EmbeddingProvider": {
-      "additionalProperties": false,
-      "properties": {
-        "api_key": {
-          "description": "API key or ${VAR} reference.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "base_url": {
-          "description": "Endpoint for an openai-compatible embedding service.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "dimensions": {
-          "description": "Vector width; 0 takes the named model's own width. 64..4096 to override, and it must match what the model produces.",
-          "maximum": 4096,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_batch_inputs": {
-          "description": "Most inputs one request may carry; 0 takes the named model's documented limit. Required where none is documented; may only lower a documented one.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_batch_tokens": {
-          "description": "Most tokens one request may carry, summed over its inputs; 0 takes the named model's documented limit. Required where none is documented; may only lower a documented one.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_input_tokens": {
-          "description": "Most tokens one input may hold; 0 takes the named model's documented window. Required for a model this build does not know; may only lower a documented one.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "model": {
-          "description": "Embedding model id.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "type": {
-          "description": "openai (default) or openai-compatible.",
-          "enum": [
-            "openai",
-            "openai-compatible",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Expo": {
       "additionalProperties": false,
       "properties": {
@@ -3169,15 +3099,6 @@
             "boolean",
             "null"
           ]
-        },
-        "vectors": {
-          "description": "Fuse semantic recall into knowledge and work search; false also stops embedding the corpus. Unset derives from providers.embeddings.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
         }
       },
       "type": [
@@ -4219,10 +4140,6 @@
     "Providers": {
       "additionalProperties": false,
       "properties": {
-        "embeddings": {
-          "$ref": "#/$defs/EmbeddingProvider",
-          "description": "Embedding provider for semantic knowledge and work search."
-        },
         "llm": {
           "additionalProperties": {
             "$ref": "#/$defs/LLMProvider"
@@ -4493,7 +4410,7 @@
               "type": "array"
             }
           ],
-          "description": "Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs or waits for one to finish."
+          "description": "Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs, waits for one to finish, or is part of what one of them is doing."
         },
         "llm_review": {
           "anyOf": [
@@ -5760,7 +5677,7 @@
           ]
         },
         "concurrency": {
-          "description": "How this seat takes on work beside the runs it has, up to max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision.",
+          "description": "How this seat takes on work beside the runs it has, up to max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now, finish first, or give it to a run whose work it is part of, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision.",
           "enum": [
             "fixed",
             "auto",

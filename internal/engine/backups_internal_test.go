@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -313,8 +312,8 @@ func TestANodeIsSizedAsIfItsOwnBackupsWereFree(t *testing.T) {
 			t.Errorf("the broker is started with a limit of %d (%v)", cfg.StoreMaxBytes, err)
 		}
 		ceilings, err := ceilingsFor(ctx, sizingHost{unread: errors.New("no responders")}, b)
-		if got := ceilings[search.Domain{}.Name()].Bytes; err != nil || got != config.DerivedLogMaxBytesCeiling {
-			t.Errorf("the vector changelog is given %d bytes (%v), want the most a node derives, %d",
+		if got := ceilings[trackerName].Bytes; err != nil || got != config.DerivedLogMaxBytesCeiling {
+			t.Errorf("the mutation log is given %d bytes (%v), want the most a node derives, %d",
 				got, err, config.DerivedLogMaxBytesCeiling)
 		}
 		e := &Engine{boot: b}

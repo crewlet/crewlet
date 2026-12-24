@@ -78,7 +78,8 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	target := s.activation(ctx)
 	nodeRows := make([]map[string]any, 0, len(nodes))
 	profiles := make([]placement.NodeProfile, 0, len(nodes))
-	for _, lease := range nodes {
+	alarms := s.alarmsOf(nodes)
+	for i, lease := range nodes {
 		id := nameIn(coord.ClassNode, lease.Resource)
 		profile := placement.FromMeta(id, lease.Meta)
 		profiles = append(profiles, profile)
@@ -183,29 +184,28 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 			if live.AdminPosture != "" {
 				row["admin"] = live.AdminPosture
 			}
-			// WHAT IS WRONG ON THAT NODE, as its own alarm table found
-			// it at its last beat: each alarm firing there, the
-			// longest-standing first, with when it was raised. The one
-			// place a person reads every node's alarms at once — the
-			// health envelope names those of whichever node served it.
-			//
-			// AN EMPTY LIST IS A NODE THAT LOOKED AND FOUND NOTHING, and
-			// absent is a node with no table it has evaluated (one
-			// mid-boot, a node without `data` included): a blank drawn
-			// as "no alarms" would call a node healthy that cannot say.
-			if live.AlarmsEvaluated {
-				marks := make([]map[string]any, 0, len(live.Alarms))
-				for _, m := range live.Alarms {
-					mark := map[string]any{"kind": m.Kind, "since": isoOrEmpty(m.Since)}
-					// THIS BUILD'S WORDS for the kind, absent for one it does
-					// not raise: a newer node's, partway through a roll.
-					if title, person, ok := statelog.PersonWords(statelog.Kind(m.Kind)); ok {
-						mark["title"], mark["person"] = title, person
-					}
-					marks = append(marks, mark)
+		}
+		// WHAT IS WRONG ON THAT NODE, as its own alarm table found it, at its
+		// last beat for a peer: each alarm firing there, the longest-standing
+		// first, with when it was raised. The one place a person reads every
+		// node's alarms at once; the health envelope names those of whichever
+		// node served it.
+		//
+		// AN EMPTY LIST IS A NODE THAT LOOKED AND FOUND NOTHING, and absent is
+		// a node with no table it has evaluated (one mid-boot): a blank drawn
+		// as "no alarms" would call a node healthy that cannot say.
+		if alarms := alarms[i]; alarms.said {
+			marks := make([]map[string]any, 0, len(alarms.marks))
+			for _, m := range alarms.marks {
+				mark := map[string]any{"kind": m.Kind, "since": isoOrEmpty(m.Since)}
+				// THIS BUILD'S WORDS for the kind, absent for one it does not
+				// raise: a newer node's, partway through a roll.
+				if title, person, ok := statelog.PersonWords(statelog.Kind(m.Kind)); ok {
+					mark["title"], mark["person"] = title, person
 				}
-				row["alarms"] = marks
+				marks = append(marks, mark)
 			}
+			row["alarms"] = marks
 		}
 		// WHAT ITS MACHINE IS DOING, as the node itself last measured it.
 		// ABSENT from a node not saying (one mid-boot, a build older than the

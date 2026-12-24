@@ -86,8 +86,9 @@ func (k ObjectKind) Arbitrated() bool {
 	return k.Valid() && k != KindBarrier && k != KindTrimmed
 }
 
-// InstallsGate reports a kind whose unknown version must STOP the applier
-// rather than be filed for later: the eviction alone (see [Domain.InstallsGate]).
+// InstallsGate reports a kind this build must STOP the applier at where it
+// cannot read the record, rather than file it for later: the eviction alone (see
+// [Domain.InstallsGate]).
 func (k ObjectKind) InstallsGate() bool { return k == KindEviction }
 
 // Subject is the object a record arbitrates over.

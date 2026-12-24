@@ -322,8 +322,7 @@ func (s *Store) decide(stamp statelog.Stamp, actor Actor, subject Subject, op Op
 	}
 	record := MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// NO VERSION: the encoder stamps the lowest one that reads
-			// what this record carries — see [RecordVersion].
+			// Needs is the encoder's to state ([Encode]).
 			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: at, Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
@@ -458,8 +457,8 @@ type Actor struct {
 // own ([Actor.Apps]) on an [AuthorOperator] write that wakes somebody, and
 // nothing otherwise. Only a wake is read for them, and apps on a seat's or a
 // person's record, or on one that wakes nobody — a gate among them, which
-// every build there will ever be must read — would stamp it at a version
-// older builds retain for a field nothing reads.
+// every build there will ever be must read — would have older builds retain it
+// for a field nothing reads.
 func (a Actor) operatorApps(notify *Notify) []iam.Grant {
 	if a.Kind != AuthorOperator || notify == nil {
 		return nil
@@ -470,8 +469,8 @@ func (a Actor) operatorApps(notify *Notify) []iam.Grant {
 // recordedFor is whom a record was written for ([MutationRecord.WorkingFor]),
 // or why this actor may write none: an agent's carrier on a record its Notify
 // proves may wake another agent ([mayWakeAnAgent]), the only records a later
-// turn reads for whom it works, nobody on any other (staying at the version
-// every build reads), and a refusal for an agent that states nobody or any
+// turn reads for whom it works, nobody on any other (which every build then
+// reads), and a refusal for an agent that states nobody or any
 // other kind carrying somebody ([types.WrittenFor.For]).
 //
 // ASKED OF EVERY RECORD, in the one builder every write shares

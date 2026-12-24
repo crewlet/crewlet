@@ -49,7 +49,7 @@ func snapshot() *artifactsdomain.CommentNotify {
 func TestACommentWakesTheAgentsItsRecordNames(t *testing.T) {
 	t.Parallel()
 	rec, artifact := commentRecord(t, artifactsdomain.OpCommentReply, artifactsdomain.CommentReplyPayload{
-		V: 1, Remark: uuid.NewString(), Body: "Say by how much.", MaxRemarks: artifacts.MaxRemarksPerThread,
+		Remark: uuid.NewString(), Body: "Say by how much.", MaxRemarks: artifacts.MaxRemarksPerThread,
 		Notify: snapshot()})
 	tr := artifactsdomain.NewTranslator()
 	delivery, wakes, err := tr.Translate(t.Context(), rec)
@@ -92,9 +92,9 @@ func TestACommentWakesTheAgentsItsRecordNames(t *testing.T) {
 	people.Agents = nil
 	for name, rec := range map[string]changefeed.Record{
 		"people only": first(commentRecord(t, artifactsdomain.OpCommentReply, artifactsdomain.CommentReplyPayload{
-			V: 1, Remark: uuid.NewString(), Body: "x", MaxRemarks: 1, Notify: people})),
+			Remark: uuid.NewString(), Body: "x", MaxRemarks: 1, Notify: people})),
 		"an edit": first(commentRecord(t, artifactsdomain.OpCommentEdit, artifactsdomain.CommentEditPayload{
-			V: 1, Remark: uuid.NewString(), Body: "y"})),
+			Remark: uuid.NewString(), Body: "y"})),
 	} {
 		if _, wakes, err := tr.Translate(t.Context(), rec); wakes || err != nil {
 			t.Errorf("%s was relayed %v (%v)", name, wakes, err)
@@ -109,7 +109,7 @@ func first(rec changefeed.Record, _ string) changefeed.Record { return rec }
 func TestACommentsPromptSaysWhereItWasMadeAndHowToAnswer(t *testing.T) {
 	t.Parallel()
 	rec, artifact := commentRecord(t, artifactsdomain.OpCommentOpen, artifactsdomain.CommentOpenPayload{
-		V: 1, Remark: uuid.NewString(), Body: "Too dark.", Version: 3, Anchor: commentanchor.Whole(),
+		Remark: uuid.NewString(), Body: "Too dark.", Version: 3, Anchor: commentanchor.Whole(),
 		MaxThreads: artifacts.MaxThreadsPerArtifact, Notify: snapshot()})
 	delivery, _, err := artifactsdomain.NewTranslator().Translate(t.Context(), rec)
 	if err != nil {
@@ -156,10 +156,10 @@ func TestAThreadsEndIsStatedAndItsRemarksAreNot(t *testing.T) {
 		payload any
 		states  bool
 	}{
-		artifactsdomain.OpCommentResolve: {artifactsdomain.CommentStatusPayload{V: 1, Version: 4,
+		artifactsdomain.OpCommentResolve: {artifactsdomain.CommentStatusPayload{Version: 4,
 			Notify: snapshot()}, true},
-		artifactsdomain.OpCommentReopen: {artifactsdomain.CommentStatusPayload{V: 1, Notify: snapshot()}, true},
-		artifactsdomain.OpCommentReply: {artifactsdomain.CommentReplyPayload{V: 1, Remark: uuid.NewString(),
+		artifactsdomain.OpCommentReopen: {artifactsdomain.CommentStatusPayload{Notify: snapshot()}, true},
+		artifactsdomain.OpCommentReply: {artifactsdomain.CommentReplyPayload{Remark: uuid.NewString(),
 			Body: "Say by how much.", MaxRemarks: 1, Notify: snapshot()}, false},
 	} {
 		rec, artifact := commentRecord(t, op, c.payload)

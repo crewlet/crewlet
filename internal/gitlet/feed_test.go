@@ -205,7 +205,7 @@ func TestTheCodeFeedDerivesOnlyWakes(t *testing.T) {
 	if err := json.Unmarshal(future.Payload, &body); err != nil {
 		t.Fatal(err)
 	}
-	body["v"] = gitlet.RecordVersion + 1
+	body["needs"] = []string{unreadField}
 	if future.Payload, err = json.Marshal(body); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestTheCodeFeedDerivesOnlyWakes(t *testing.T) {
 func TestARelayedCodeRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 	t.Parallel()
 	future, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-1",
-		gitlet.RecordVersion+1)
+		[]string{unreadField})
 	if err != nil {
 		t.Fatalf("encode a newer build's record: %v", err)
 	}
@@ -254,12 +254,12 @@ func TestARelayedCodeRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 
 // A CODE WAKE IS WRITTEN FOR WHOM ITS AGENT WROTE IT (ADR-0109): it states the
 // seat as its writer and whom its routing says the seat wrote for — dev's
-// comment naming cto, made for founder (version 2), wakes cto written by dev
+// comment naming cto, made for founder, wakes cto written by dev
 // for founder. A person, and the engine on all but the merge queue's two
 // records about an enqueue
 // (TestAnEjectionAndAnUnmadeCloseWakeForWhomTheirEnqueueWasMade), write for
 // nobody: that comment with founder's actor or none, carrier forged, wakes cto
-// for nobody; a version-1 record made for nobody wakes cto by dev for nobody.
+// for nobody; a comment made for nobody wakes cto by dev for nobody.
 //
 // Mutations: writerOf handing the writer no carrier — dev's comment made for
 // founder wakes cto for nobody, red; writerOf handing the engine's carrier on
@@ -296,7 +296,7 @@ func TestACodeWakeIsWrittenForWhomItsAgentWroteIt(t *testing.T) {
 		if rec.Mutation, err = json.Marshal(comment); err != nil {
 			t.Fatal(err)
 		}
-		rec.V, rec.OpID = 0, "op-forged-"+actor
+		rec.Needs, rec.OpID = nil, "op-forged-"+actor
 		body, err := gitlet.Encode(rec)
 		if err != nil {
 			t.Fatalf("encode the forged record: %v", err)
@@ -326,11 +326,11 @@ func TestACodeWakeIsWrittenForWhomItsAgentWroteIt(t *testing.T) {
 			t.Errorf("%s wakes cto written by %+v, want %+v", tc.name, routed[0].Writer, tc.writer)
 		}
 	}
-	if v := n.recordAt(madeFor).V; v != gitlet.WorkingForVersion {
-		t.Errorf("dev's comment made for founder is stamped version %d, want %d", v, gitlet.WorkingForVersion)
+	if got, want := n.recordAt(madeFor).Needs, routingNeeds(founder); !slices.Equal(got, want) {
+		t.Errorf("dev's comment made for founder needs %v, want %v", got, want)
 	}
-	if v := n.recordAt(own).V; v != 1 {
-		t.Errorf("dev's comment made for nobody is stamped version %d, want 1", v)
+	if got := n.recordAt(own).Needs; len(got) != 0 {
+		t.Errorf("dev's comment made for nobody needs %v, want nothing", got)
 	}
 }
 
@@ -444,7 +444,7 @@ func TestACheckRecordNoRoutingRidesIsAcknowledgedUndecoded(t *testing.T) {
 	t.Parallel()
 	record := func(op gitlet.OpKind) changefeed.Record {
 		t.Helper()
-		body, err := json.Marshal(map[string]any{"v": gitlet.RecordVersion, "op_id": "op-" + string(op),
+		body, err := json.Marshal(map[string]any{"op_id": "op-" + string(op),
 			"subject": gitlet.ChecksSubject("repo-web"), "op": op, "mutation": "not a payload"})
 		if err != nil {
 			t.Fatal(err)
@@ -588,7 +588,7 @@ func TestAViewedKeyRecordWakesNobodyUnread(t *testing.T) {
 	t.Parallel()
 	record := func(op gitlet.OpKind) changefeed.Record {
 		t.Helper()
-		body, err := json.Marshal(map[string]any{"v": gitlet.RecordVersion, "op_id": "op-" + string(op),
+		body, err := json.Marshal(map[string]any{"op_id": "op-" + string(op),
 			"subject": gitlet.RepoSubject("repo-web"), "op": op, "mutation": "not a payload"})
 		if err != nil {
 			t.Fatal(err)

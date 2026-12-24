@@ -14,8 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -26,7 +26,7 @@ import (
 // every notification stops with no sign of a signature bug.
 func TestTheChangeFeedOpensTheFrameBeforeADomainDecodes(t *testing.T) {
 	t.Parallel()
-	body, err := json.Marshal(statelog.Envelope{V: 1, Kind: "task.create", OpID: "op-1", Gen: 3})
+	body, err := json.Marshal(statelog.Envelope{Kind: "task.create", OpID: "op-1", Gen: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,10 +188,10 @@ type pagesWithoutFeed struct{ doclet.Domain }
 
 func (pagesWithoutFeed) FeedGroup() string { return "" }
 
-// vectorsWithFeed is the vectors declaring a feed nothing runs.
-type vectorsWithFeed struct{ search.Domain }
+// usageWithFeed is the usage days declaring a feed nothing runs.
+type usageWithFeed struct{ usage.Domain }
 
-func (vectorsWithFeed) FeedGroup() string { return "crewlet-vectors-feed" }
+func (usageWithFeed) FeedGroup() string { return "crewlet-usage-feed" }
 
 // A DOMAIN THAT DISAGREES WITH ITS OWN FEED IS REFUSED BY NAME, which is what
 // says the case above can fail as well as pass. Each arm is a trim that goes
@@ -212,7 +212,7 @@ func TestAFeedThatDisagreesWithItsDeclarationIsRefused(t *testing.T) {
 			names:   "declares no wake feed",
 		},
 		"a declaration no feed runs": {
-			running: &runningLog{domain: vectorsWithFeed{}},
+			running: &runningLog{domain: usageWithFeed{}},
 			names:   "runs none",
 		},
 	} {

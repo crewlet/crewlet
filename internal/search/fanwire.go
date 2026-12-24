@@ -8,7 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
-	"github.com/crewlet/crewlet/internal/textindex"
 )
 
 // THE FAN-OUT'S WIRE, and why it is its own encoding rather than an event.
@@ -33,14 +32,6 @@ type slicePayload struct {
 	Text       string   `json:"text"`
 	Containers []string `json:"containers,omitempty"`
 	Sources    []string `json:"sources,omitempty"`
-	Vector     []byte   `json:"vector,omitempty"`
-	Model      string   `json:"model,omitempty"`
-	Dim        int      `json:"dim,omitempty"`
-
-	// Methods are the rankers the asker wants run — see
-	// [FanQuery.Methods]. A request naming none is refused as malformed
-	// ([ErrNoMethods]), which the asker counts as a missing assignment.
-	Methods []Method `json:"methods,omitempty"`
 
 	// Table is the whole assignment, so a node reads its OWN row and
 	// answers only for that. Sent whole rather than per node because a
@@ -57,10 +48,12 @@ type sliceReply struct {
 
 // sliceProtocol is the fan-out's payload version.
 //
-// ONE, and it moves only for a reshape. A new FIELD needs no bump: an older
-// peer ignores what it does not know and answers over the buckets it was
-// given, which is a slightly worse ranking rather than a missing slice.
-const sliceProtocol = 1
+// IT MOVES ONLY FOR A RESHAPE. A new FIELD needs no bump: an older peer
+// ignores what it does not know and answers over the buckets it was given,
+// which is a slightly worse ranking rather than a missing slice. 2 is a slice
+// of one ranked list: a build reading a list a method would find this one's
+// empty, and merge the range as scanned with nothing in it.
+const sliceProtocol = 2
 
 // SliceSubject is where a slice request is scattered.
 //
@@ -81,9 +74,7 @@ func (b Broker) Scatter(ctx context.Context, q FanQuery, table []Assigned) ([]Sl
 	request, err := json.Marshal(slicePayload{
 		Version: sliceProtocol,
 		Text:    q.Text, Containers: q.Containers, Sources: q.Sources,
-		Vector: q.Vector, Model: q.Model, Dim: q.Dim,
-		Methods: q.Methods,
-		Table:   table,
+		Table: table,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search: encode a slice request: %w", err)
@@ -118,10 +109,13 @@ func (b Broker) Scatter(ctx context.Context, q FanQuery, table []Assigned) ([]Sl
 // silent rather than volunteering a range somebody else also holds, because
 // two answers over one range would count those buckets twice and merge one
 // document's score against itself.
+//
+// corpus is how many documents this node's index holds ([Indexer.Corpus]), which
+// is what a slice weighs by.
 func ServeSlices(ctx context.Context, q queue.EventQueue, self string, scan Scanner,
-	answers *queue.AnswerBudget) (queue.Unsubscribe, error) {
-	if q == nil || scan == nil || answers == nil {
-		return nil, fmt.Errorf("search: serve slices with no queue, no scanner or no answer budget")
+	corpus func(context.Context) (int, error), answers *queue.AnswerBudget) (queue.Unsubscribe, error) {
+	if q == nil || scan == nil || corpus == nil || answers == nil {
+		return nil, fmt.Errorf("search: serve slices with no queue, no scanner, no corpus or no answer budget")
 	}
 	return q.Serve(ctx, SliceSubject, queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 		var req slicePayload
@@ -142,12 +136,16 @@ func ServeSlices(ctx context.Context, q queue.EventQueue, self string, scan Scan
 		if !named {
 			return nil, errNotMine
 		}
-		// THE ASKER'S OWN BOUND, held here too: the scan's weight is its terms'.
+		// THE ASKER'S OWN BOUND, held here too: a scan reads a list a term.
 		if err := knowledge.CheckQuery(req.Text); err != nil {
 			return nil, fmt.Errorf("search: a slice request: %w", err)
 		}
+		docs, err := corpus(ctx)
+		if err != nil {
+			return nil, err
+		}
 		wait, cancel := context.WithTimeout(ctx, SliceAnswerWait)
-		release, err := answers.Acquire(wait, queue.AnswerSlice, sliceWeight(req.Text))
+		release, err := answers.Acquire(wait, queue.AnswerSlice, sliceWeight(docs, mine))
 		cancel()
 		if err != nil {
 			return nil, fmt.Errorf("search: %w", err)
@@ -155,8 +153,6 @@ func ServeSlices(ctx context.Context, q queue.EventQueue, self string, scan Scan
 		defer release()
 		slice, err := scan.Scan(ctx, FanQuery{
 			Text: req.Text, Containers: req.Containers, Sources: req.Sources,
-			Vector: req.Vector, Model: req.Model, Dim: req.Dim,
-			Methods: req.Methods,
 		}, mine)
 		if err != nil {
 			return nil, err
@@ -166,36 +162,33 @@ func ServeSlices(ctx context.Context, q queue.EventQueue, self string, scan Scan
 	})
 }
 
-// sliceWeight is what a slice for query text holds of the node's answer budget
-// ([queue.AnswerBudget]) from its scan until its reply is written, from the
-// code: each of its terms reads at most [maxPostingScan] postings, held as a
-// row and as a score keyed by its document, [postingHeldBytes] a posting at
-// worst, and [sliceReplyBytes] for the reply. The semantic half ranks in the
-// store and hands back [FuseN] rows. At [knowledge.MaxQueryBytes], at most 134
-// terms of [textindex.MinTermLength]: 164 MiB; a query of a few words, a few MiB.
-func sliceWeight(text string) int64 {
-	return int64(len(textindex.Terms(text)))*maxPostingScan*postingHeldBytes + sliceReplyBytes
+// sliceWeight is what a slice of a corpus of docs documents holds of the node's
+// answer budget ([queue.AnswerBudget]) from its scan until its reply is written,
+// from the code: each document of its range once, however many of the query's
+// terms it holds, [matchHeldBytes] each at worst, and [sliceReplyBytes] for the
+// reply. A third of 100 000 documents is some 6 MiB. A slice past the whole
+// budget weighs all of it, and runs alone.
+func sliceWeight(docs int, shards Assignment) int64 {
+	held := int64(docs) * int64(shards.Width()) / SearchShards * matchHeldBytes
+	return min(held+sliceReplyBytes, queue.AnswerBudgetBytes)
 }
 
-// postingHeldBytes is what one posting a lexical scan read holds at worst,
-// from the code ([Indexer.Search]): its textindex.Posting in the term's slice,
-// 32 bytes at up to twice append's capacity with the array it grew from (96);
-// its document's key, "page:" or "task:" and a uuid, 41 bytes in the
-// allocator's 48-byte class (48); and the score map's slot for the key, 24
-// bytes at 7/8 load, up to twice that before the map grows (55): 199 bytes,
-// held at 256 for each allocation's own overhead.
-const postingHeldBytes = 256
+// matchHeldBytes is what one document a scan weighs holds at worst, from the
+// code ([tally]): its key, "page:" or "task:" and a uuid, 41 bytes in the
+// allocator's 48-byte class (48); the map's slot for it, 25 bytes at 7/8 load, up
+// to twice that before the map grows (57); and its [Scored], 24 bytes in a slice
+// that grows by a quarter beside the one it copies (54): 159 bytes, held at 192
+// for each allocation's own overhead and for the list being read or looked up.
+const matchHeldBytes = 192
 
-// sliceReplyBytes is the reply's bound: [FuseN] scored keys a half, each key
-// at most 128 bytes and its score, encoded with the slice's other fields: 64
-// KiB.
+// sliceReplyBytes is the reply's bound: [SliceDepth] scored keys, each key at
+// most 128 bytes and its score, encoded with the slice's other fields: 64 KiB.
 const sliceReplyBytes = 64 << 10
 
 // SliceAnswerWait is the longest a slice waits for its weight of the node's
-// answer budget: [SemanticScanBudget], what a coordinator waits for its peers'
-// slices by default ([FanOut.Budget]), so a slice admitted later is one nobody
-// merges.
-const SliceAnswerWait = SemanticScanBudget
+// answer budget: [ScanBudget], what a coordinator waits for its peers' slices
+// by default ([FanOut.Budget]), so a slice admitted later is one nobody merges.
+const SliceAnswerWait = ScanBudget
 
 // errNotMine is how a node declines a request that named somebody else.
 //

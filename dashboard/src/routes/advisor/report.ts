@@ -277,7 +277,11 @@ export function weekCards(rows: readonly AdvisorReportSummary[]): WeekCard[] {
           unit: "count",
           was: adjacent ? before.opened : null,
           better: null,
-          detail: `${fmtCount(r.resolved)} resolved · ${fmtCount(r.applied)} applied · ${fmtCount(r.dismissed)} dismissed`,
+          detail: [
+            `${fmtCount(r.resolved)} resolved${r.ended_alone > 0 ? ` (${fmtCount(r.ended_alone)} by the Advisor itself)` : ""}`,
+            `${fmtCount(r.applied)} applied`,
+            `${fmtCount(r.dismissed)} dismissed`,
+          ].join(" · "),
         },
       ],
     };

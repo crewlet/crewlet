@@ -243,7 +243,7 @@ func (w *Writer) CreateConversation(ctx context.Context, c Call, id uuid.UUID,
 				return statelog.Decision{}, fmt.Errorf("%w: %s", ErrErased, c.Owner)
 			}
 			return decision(stamp, c.By, subject, OpConversationCreated, scope, c.OpID,
-				ConversationCreated{V: baseRecordVersion, Owner: c.Owner.String(),
+				ConversationCreated{Owner: c.Owner.String(),
 					TitleSealed: sealed}, at)
 		}))
 }
@@ -279,7 +279,7 @@ func (w *Writer) TitleConversation(ctx context.Context, c Call, id uuid.UUID,
 				return statelog.Decision{}, err
 			}
 			return decision(stamp, c.By, subject, OpConversationTitled, scope, c.OpID,
-				ConversationTitled{V: baseRecordVersion, TitleSealed: sealed, By: by}, at)
+				ConversationTitled{TitleSealed: sealed, By: by}, at)
 		}))
 }
 
@@ -340,7 +340,7 @@ func (w *Writer) ClearConversation(ctx context.Context, c Call, id uuid.UUID) (s
 				return statelog.Decision{}, err
 			}
 			return decision(stamp, c.By, subject, OpConversationPurged, scope, c.OpID,
-				ConversationPurged{V: GateRecordVersion, Reason: PurgeCleared}, at)
+				ConversationPurged{Reason: PurgeCleared}, at)
 		}))
 }
 
@@ -368,7 +368,7 @@ func (w *Writer) PurgeInactive(ctx context.Context, by iam.Actor, opID string,
 				return statelog.Decision{}, fmt.Errorf("%w: %s", ErrNotDue, id)
 			}
 			return decision(stamp, by, subject, OpConversationPurged, scope, opID,
-				ConversationPurged{V: GateRecordVersion, Reason: PurgeRetention,
+				ConversationPurged{Reason: PurgeRetention,
 					InactiveBefore: cutoff.UTC()}, at)
 		}))
 	if err != nil {
@@ -417,7 +417,7 @@ func (w *Writer) EraseOwner(ctx context.Context, c Call) (statelog.Result, error
 				return statelog.Decision{}, err
 			}
 			return decision(stamp, c.By, subject, OpOwnerErased, scope, c.OpID,
-				OwnerErased{V: GateRecordVersion, Owner: c.Owner.String()}, at)
+				OwnerErased{Owner: c.Owner.String()}, at)
 		}))
 }
 
@@ -472,7 +472,7 @@ func (w *Writer) RecordAuditRead(ctx context.Context, c Call, conversation uuid.
 					ErrNotFound, conversation)
 			}
 			return decision(stamp, c.By, subject, OpConversationAuditRead, scope, c.OpID,
-				AuditReadRecorded{V: baseRecordVersion, ReasonSealed: sealed}, at)
+				AuditReadRecorded{ReasonSealed: sealed}, at)
 		}))
 	if err != nil {
 		return AuditReceipt{}, err

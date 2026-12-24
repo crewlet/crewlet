@@ -49,13 +49,26 @@ func (k FileKind) Valid() bool { return slices.Contains(FileKinds, k) }
 // file under it are one entry, kept and deleted whole ([SkillDir]).
 const SkillFile = "SKILL.md"
 
+// SkillsFolder is the name of the folder every harness keeps its skills in, each a
+// directory of it.
+const SkillsFolder = "skills"
+
+// IsSkillFile reports whether a file at p makes its directory a skill. A SKILL.md
+// straight in the outermost [SkillsFolder] does not: no skill is the folder all of
+// them stand in, or deleting that one would delete every skill the seat has.
+func IsSkillFile(p string) bool {
+	dir := path.Dir(p)
+	return path.Base(p) == SkillFile &&
+		(path.Base(dir) != SkillsFolder || strings.Contains("/"+path.Dir(dir)+"/", "/"+SkillsFolder+"/"))
+}
+
 // SkillDir is the skill directory a skill file at p belongs to: the nearest
 // ancestor directory d for which holds reports `d/SKILL.md` kept, so a skill
 // nested in a category (`skills/<cat>/<name>/SKILL.md`) is its own. ok is
 // false for a file under no such directory, which is its own entry.
 func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
-		if holds(d + "/" + SkillFile) {
+		if at := d + "/" + SkillFile; IsSkillFile(at) && holds(at) {
 			return d, true
 		}
 	}
@@ -171,7 +184,7 @@ const (
 	// field added to a file or an entry takes from it, and past it this bound gives,
 	// never the text's. ONE TAKE IS ONE RECORD and names fewer where paths are long:
 	// 280 new files at paths of 84 bytes, Codex's 260 at up to some 119. RAISED, it
-	// takes a record version of its own (internal/executordomain, harnessWideVersion).
+	// takes a field of its own on the record (internal/executordomain, HarnessFiles.Wide).
 	HarnessSetMaxFiles = 320
 
 	// HarnessSetMaxEntries bounds the entries a set's files hold in all, in
@@ -195,6 +208,11 @@ const (
 	// hundred and thirty notes of the 2 KB a memory note typically has.
 	HarnessUnmergedMax      = 32
 	HarnessUnmergedMaxBytes = 256 << 10
+
+	// HarnessUnmergedRuns is how many runs are shown such a text: a run that ends
+	// at its limit is no reason to give up on it, and one three runs left alone is
+	// for a person to judge, who finds it on the seat's page.
+	HarnessUnmergedRuns = 3
 
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
 	// (the file an index line points at, a digest of a line): a SHA-256 in
@@ -770,10 +788,11 @@ type LeftOut struct {
 	// Size is how big what was not kept is, by why: a store's own bytes in its
 	// box with its write-ahead log's ([LeftStoreRefused], [LeftStillRunning]);
 	// its stored copy's ([LeftNotRestored]); its rebuilt copy's for every other
-	// reason. Two size more than a store: [LeftChangedMeanwhile] a text file
-	// too, the turn's copy, or for a removal the copy that stands; and
-	// [LeftOtherKey] its directory, the space all in it takes on the box's
-	// disk. 0 is one not sized, or a file the run emptied.
+	// reason. Four size more than a store: [LeftChangedMeanwhile] a text file
+	// too, the turn's copy, or for a removal the copy that stands;
+	// [LeftChangedUnkept] the turn's copy; [LeftUnmergedEvicted] the text that
+	// went; and [LeftOtherKey] its directory, the space all in it takes on the
+	// box's disk. 0 is one not sized, or a file the run emptied.
 	Size int64 `json:"size,omitempty"`
 }
 

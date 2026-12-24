@@ -15,10 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// THE PAGES DOMAIN IS CERTIFIED BY THE FRAMEWORK'S OWN SUITE, and it is the
-// THIRD domain to run it — the second STRICT one.
+// THE PAGES DOMAIN IS CERTIFIED BY THE FRAMEWORK'S OWN SUITE.
 //
-// What the pair before it could not exercise is the case a single strict
+// What the tracker's alone could not exercise is the case a single strict
 // domain makes invisible: with one strict domain and one compacted, a
 // checkpoint, a readiness input and an identity claim are each one value, and
 // "per domain" and "per node" are indistinguishable. Two strict domains on one
@@ -34,13 +33,15 @@ func TestThePagesDomainIsACertifiedDomain(t *testing.T) {
 			// the identity claim must still hold. A suite run with a
 			// detector would prove the easy half.
 			Applier: doclet.NewApplier(nil, nil),
+			Record:  doclet.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: these tables ship in the replicated
 			// estate's own migration, so a fresh store already has
 			// them. A domain that created its tables from test code
 			// would be a schema the suite proved and the migration
 			// did not.
 			Encode: encodeSuiteRecord,
-			// THE VERSIONED-FIELD TABLE, each field carried by a record
+			// EVERY VERSIONED FIELD of the domain's table, carried by a record
 			// built through the production encoder ([carryingSuiteRecord]).
 			Carrying: carryingSuiteRecord,
 			Kinds:    suiteKinds(),
@@ -75,7 +76,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 	}
 	return doclet.Encode(doclet.MutationRecord{
 		RecordEnvelope: doclet.RecordEnvelope{
-			V: doclet.RecordVersion, OpID: opID,
+			OpID:    opID,
 			Subject: doclet.EvictionSubject(node), Op: op, Scope: scope,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Gen: 1,
 			Writer: "suite-peer",
@@ -105,12 +106,12 @@ func suiteKinds() []string {
 	return out
 }
 
-// encodeSuiteRecord builds one valid record of each kind at an arbitrary
-// version.
+// encodeSuiteRecord builds one valid record of each kind, stating it needs the
+// fields named beside those it carries.
 //
-// IT ENCODES AT ANY VERSION, including one above this build's, because that is
-// exactly what a newer peer publishes and what this build has to retain.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+// ONE THIS BUILD DOES NOT READ STILL ENCODES, because that is exactly what a
+// newer peer publishes and what this build has to retain.
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	// A TITLE'S ID IS COMPOSED — "<CONTAINER>.<normalised title>" — so the
 	// plain token the suite hands out is placed into the title position
 	// rather than used raw. The suite never asserts the id round-trips; it
@@ -121,7 +122,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	rec := doclet.MutationRecord{
 		RecordEnvelope: doclet.RecordEnvelope{
-			V:         version,
+			Needs:     needs,
 			OpID:      opID,
 			Subject:   subject,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(),
@@ -145,7 +146,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 }
 
 // carryingSuiteRecord is a record carrying one versioned field, through the
-// production encoder, which stamps it at the field's version.
+// production encoder, which names it.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	op, payload, scope := suitePayload(doclet.KindContainer, "carrying")
 	body, err := marshal(payload)
@@ -239,12 +240,12 @@ func suitePayload(kind doclet.ObjectKind, id string) (doclet.OpKind, any, doclet
 		}, doclet.ScopeSet{Subject: true, Container: suiteContainer}
 	case doclet.KindEviction:
 		return doclet.OpEviction, doclet.Eviction{
-			V: doclet.GateRecordVersion, NodeID: id, EvictedBy: "suite",
+			NodeID: id, EvictedBy: "suite",
 			EvictedAt: time.Unix(1_700_000_000, 0).UTC(),
 		}, doclet.ScopeSet{Subject: true}
 	case doclet.KindGeneration:
 		return doclet.OpGeneration, doclet.Generation{
-			V: doclet.GateRecordVersion, Generation: 2, By: "suite",
+			Generation: 2, By: "suite",
 			StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(),
 		}, doclet.ScopeSet{Subject: true}
 	case doclet.KindBarrier:
@@ -333,7 +334,7 @@ func gateSuiteRecord(subject doclet.Subject, op doclet.OpKind, writer, opID stri
 	}
 	return doclet.Encode(doclet.MutationRecord{
 		RecordEnvelope: doclet.RecordEnvelope{
-			V: doclet.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Gen: 1, Writer: writer,
 			Scope: scope,
 		},
@@ -344,7 +345,18 @@ func gateSuiteRecord(subject doclet.Subject, op doclet.OpKind, writer, opID stri
 // gateSuiteEviction is an eviction of node, or its readmission.
 func gateSuiteEviction(node string, readmitted bool) doclet.Eviction {
 	return doclet.Eviction{
-		V: doclet.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+		NodeID: node, EvictedBy: "suite",
 		EvictedAt: time.Unix(1_700_000_000, 0).UTC(), Readmitted: readmitted,
 	}
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return doclet.DecodeMutation(doclet.MutationRecord{
+		RecordEnvelope: doclet.RecordEnvelope{
+			Subject: doclet.Subject{Kind: doclet.ObjectKind(kind)}, Op: doclet.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

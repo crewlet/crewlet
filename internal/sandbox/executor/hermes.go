@@ -224,6 +224,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// ([Hermes.notesHeld]); none written where it cannot be read.
 	line(`rm -f %[1]s; rs=$(hcarry top %[2]s); case "$rs" in 'crewlet-carry ok '[0-9]*) printf '%%s %%s\n' "$sid" "${rs#crewlet-carry ok }" > %[1]s;; esac`,
 		q(paths.HermesRunStart()), q(paths.HermesStateDB()))
+	b.WriteString(hermesSpentBefore(paths))
 	line(`set -- -c "$sid"; [ "$k" = yes ] || set -- "$@" --create-if-missing`)
 	launch := hermesLaunch(req, paths)
 	b.WriteString(recordsDue())
@@ -328,15 +329,39 @@ func hermesStopGateway(paths Paths, gateway time.Duration) string {
 }
 
 // hermesRecordLines is the part of a run's script that adds to its stream the
-// responses the run's plugin recorded ([hermesRequestEvent]) and its
-// [lostRequestMark] lines as they are, or that the
-// record is there and cannot be read ([unreadRecordShell]); and [unansweredMark]
+// responses the run's plugin recorded ([hermesRequestEvent]) and, as they are,
+// its lines on lost requests ([lostRequestMark] and the two beside it, none of
+// them a response), or that the record is there and cannot be read ([unreadRecordShell]); and [unansweredMark]
 // where the plugin left one ([Paths.HermesOpenRequests]).
 func hermesRecordLines(paths Paths) string {
 	record, open := shellword.Quote(paths.HermesRecord()), shellword.Quote(paths.HermesOpenRequests())
-	return unreadRecordShell + `if crrecord ` + record + `; then sed -e '/^` + lostRequestMark + `$/b' -e 's/^/{"type":"` + hermesRequestEvent +
+	return unreadRecordShell + `if crrecord ` + record + `; then sed -e '/^` + lostRequestMark + `$/b' -e '/^` + lostHeardMark +
+		`$/b' -e '/^` + lostUnreadMark + `$/b' -e 's/^/{"type":"` + hermesRequestEvent +
 		`","line":/' -e 's/$/}/' ` + record + " || crunread; fi\n" +
-		`if crrecord ` + open + `; then grep -x -F -m 1 -e '` + unansweredMark + `' ` + open + "; fi\n" + recordsRead()
+		`if crrecord ` + open + `; then grep -x -F -m 1 -e '` + unansweredMark + `' ` + open + "; fi\n" + hermesSpentLine(paths) + recordsRead()
+}
+
+// hermesSpentEvent is the type of the line a run's script adds to its stream
+// after the plugin's record: what the session store had booked for the run's
+// sessions before its launch and what it holds now, each as hermes_carry.py's
+// spent answers it, and neither where either could not be read.
+const hermesSpentEvent = "crewlet.hermes_spent"
+
+// hermesSpentBefore reads the first of the two. A discard deletes the session
+// with what was booked for it, so its relaunch reads it anew.
+func hermesSpentBefore(paths Paths) string {
+	return `sb=$(hcarry spent ` + shellword.Quote(paths.HermesStateDB()) + ` "$sid")` + "\n"
+}
+
+// hermesSpentLine reads the second and adds the line. Only once the gateway
+// has gone: it writes what it booked last as it ends.
+func hermesSpentLine(paths Paths) string {
+	return `sa=$(hcarry spent ` + shellword.Quote(paths.HermesStateDB()) + ` "$sid")
+case "$sb/$sa" in
+'crewlet-carry ok '[0-9]*'/crewlet-carry ok '[0-9]*) printf '{"type":"` + hermesSpentEvent + `","before":[%s],"after":[%s]}\n' "${sb#crewlet-carry ok }" "${sa#crewlet-carry ok }" ;;
+*) printf '{"type":"` + hermesSpentEvent + `"}\n' ;;
+esac
+`
 }
 
 // hermesDiscard relaunches the client once where Hermes refused to run the
@@ -350,7 +375,7 @@ func hermesDiscard(paths Paths, launch string) string {
 st=$(sed -n "s/^$sid //p" %[2]s 2> /dev/null | head -n 1)
 if [ -n "$st" ] && hermes sessions discard "$st" --yes < /dev/null > /dev/null 2>&1; then
 endgw
-`, q(paths.Result()), q(paths.HermesSessions())) + launchHarness(launch, paths) + "fi\nfi\n"
+`, q(paths.Result()), q(paths.HermesSessions())) + hermesSpentBefore(paths) + launchHarness(launch, paths) + "fi\nfi\n"
 }
 
 // hermesIndex records the session the box now holds: its stored id against

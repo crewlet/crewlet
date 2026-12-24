@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -38,7 +40,7 @@ func TestAStoppedLogRaisesOneAlarmNamingIt(t *testing.T) {
 	subject := worklet.TaskSubject("t-purged-by-a-newer-build")
 	payload, err := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion + 1, OpID: "op-purge", Subject: subject, Op: worklet.OpPurge,
+			Needs: []string{"Task.FromANewerBuild"}, OpID: "op-purge", Subject: subject, Op: worklet.OpPurge,
 			Gen: running.runner.Committed().Generation, CreatedAt: time.Now().UTC(), Writer: "node-b",
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
 		},
@@ -173,6 +175,94 @@ func TestTheReportRaisesApplyLagOverAStuckLog(t *testing.T) {
 	}
 	if rep = r.Report(t.Context()); alarmed(rep, statelog.KindApplyLag) || alarmed(rep, statelog.KindLogStopped) {
 		t.Errorf("a log waiting for a peer's snapshot raised %+v", rep.Alarms)
+	}
+}
+
+// THE FLOOR A PEER'S REANCHOR PUBLISHED IS `log_stopped`'S TO JUDGE, raised or held
+// off: the fleet's trim publishes it at the new generation, which this node cannot use
+// until the peer's snapshot lands, and that needs nobody. A KEY THAT CANNOT BE READ is
+// another fault, and `floor_unknown` says it of that log too.
+//
+// Mutations, each red: raise `floor_unknown` over a passed log's later floor; leave every
+// floor of a passed log out; believe for good that a snapshot is coming; leave a passed
+// log's health unread over that floor.
+func TestTheFloorOfALogAPeerReanchoredIsLogStoppedsToJudge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	running := r.state.Domain(worklet.Domain{}.Name())
+	name, at := running.domain.Name(), running.runner.Committed()
+	// NO HEARTBEAT JUDGES THE VERDICT, which no register row stands behind.
+	r.state.publishing.Lock()
+	defer r.state.publishing.Unlock()
+	if err := r.fleet.PutFloor(ctx, coord.TrimFloor{Domain: name, Generation: at.Generation + 1,
+		RemovedFrom: running.runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-b"}); err != nil {
+		t.Fatalf("publish a floor at the peer's generation: %v", err)
+	}
+	now := time.Now().UTC()
+	r.now = func() time.Time { return now }
+	raised := func() (floor, stopped bool) {
+		t.Helper()
+		now = now.Add(statelog.FloorCacheStale + statelog.AlarmInterval)
+		r.beat(ctx)
+		rep := r.Report(ctx)
+		return alarmed(rep, statelog.KindFloorUnknown), alarmed(rep, statelog.KindLogStopped)
+	}
+	r.beat(ctx)
+	if floor, stopped := raised(); !floor || stopped {
+		t.Fatalf("before the node knows of the reanchor: floor_unknown %v, log_stopped %v; want the first alone",
+			floor, stopped)
+	}
+	if !running.runner.ObserveFleetGeneration(at.Generation + 1) {
+		t.Fatal("a peer's reanchor past these rows established nothing")
+	}
+	if floor, stopped := raised(); floor || stopped {
+		t.Errorf("while the peer's snapshot comes: floor_unknown %v, log_stopped %v; want neither", floor, stopped)
+	}
+	// ONLY THE ALARM GOES: the log's reads are still refused, by the code the alarm that
+	// holds off judges, or `read_refusals` is raised over the reanchor for a day. And this
+	// node's trim still publishes nothing over the peer's floor.
+	health, err := r.state.health(ctx, running, r.state.readFloors(ctx))
+	if err != nil {
+		t.Fatalf("the log's health under the peer's floor: %v", err)
+	}
+	said := health.NotReady(time.Now(), running.spec.Name)
+	if said == nil || said.Code != string(statelog.RefuseWrongStream) {
+		t.Fatalf("the log is refused as %+v, want %s", said, statelog.RefuseWrongStream)
+	}
+	if kind, named := running.runner.NamedBy(health, statelog.ReadRefusal(said.Code)); !named || kind != statelog.KindLogStopped {
+		t.Errorf("that refusal is named by %q (%v), want %s", kind, named, statelog.KindLogStopped)
+	}
+	ahead, _, err := r.fleet.Floor(ctx, name)
+	if err != nil {
+		t.Fatalf("read the floor back: %v", err)
+	}
+	if err := r.publish(ctx, running.domain, at.Generation, statelog.TrimDecision{}, statelog.LogEnds{},
+		running.runner.StreamCreatedAt(), time.Time{},
+		fleetInputs{at: now, previous: map[string]coord.TrimFloor{name: ahead}}); err == nil {
+		t.Error("the trim published over the floor of a generation this node has not reached")
+	}
+	running.runner.SnapshotAsked(statelog.StopNoDonor)
+	if floor, stopped := raised(); floor || !stopped {
+		t.Errorf("once no donor is left: floor_unknown %v, log_stopped %v; want the second alone", floor, stopped)
+	}
+	// NOR IS IT SILENT FOR GOOD where a peer goes on saying that one is coming.
+	running.runner.SnapshotComing()
+	if floor, stopped := raised(); floor || stopped {
+		t.Errorf("once a peer says one is coming: floor_unknown %v, log_stopped %v; want neither", floor, stopped)
+	}
+	now = now.Add(statelog.SnapshotAwaited)
+	if floor, stopped := raised(); floor || !stopped {
+		t.Errorf("once none came for an hour: floor_unknown %v, log_stopped %v; want the second alone", floor, stopped)
+	}
+	r.floors.floors = func(ctx context.Context, domains []string) publishedFloors {
+		read := readFloorsOf(ctx, r.fleet, domains)
+		read.domains[name] = domainFloor{err: errors.New("its row is no floor")}
+		return read
+	}
+	if floor, stopped := raised(); !floor || !stopped {
+		t.Errorf("with its floor's key unreadable too: floor_unknown %v, log_stopped %v; want both", floor, stopped)
 	}
 }
 

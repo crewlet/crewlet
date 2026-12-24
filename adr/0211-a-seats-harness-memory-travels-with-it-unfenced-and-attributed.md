@@ -88,6 +88,17 @@
   - `internal/sandbox/executor.TestAStoreATakeCannotKeepIsNamedWithItsSize`
   - `internal/sandbox/executor.TestAStoreNotRestoredWholeLeavesTheSeatsCopyStanding`
   - `internal/engine.TestATakesStoreIsSealedOrNamedWithItsSize`
+  - `internal/executordomain.TestAJobsLaterSaveIsJudgedAgainstItsLast`
+  - `internal/executordomain.TestATextTheAgentWasHandedGivesWayToItsOwn`
+  - `internal/sandbox/executor.TestASaveIsReadAsATakeIs`
+  - `internal/sandbox/executor.TestTheTakeReadsBackWhatTheAgentMerged`
+  - `internal/sandbox.TestAJobThatSavedIsTakenAgainstItsLastSave`
+  - `internal/api/mcpbridge.TestASaveIsRelayedToTheSeatsHolder`
+  - `internal/executordomain.TestASaveKeepsTheLineOfANoteThatStands`
+  - `internal/executordomain.TestATextRefusedOnceIsLeftBesideTheSetOnce`
+  - `internal/executordomain.TestWhoDeletedANoteDecidesWhatBecomesOfARunsText`
+  - `internal/executordomain.TestADeletedNoteComesBackByNoJobThatDidNotKnow`
+  - `internal/executordomain.TestNoHistoryOfSavesLosesAWord`
   - `internal/executordomain.TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored`
   - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
   - `internal/executordomain.TestATakesOperationIsWhatNamesIt`
@@ -495,11 +506,11 @@ what may be written for it, so the request says when it was filed to wait
   waits predates, and one past the 512 a set keeps, the oldest first. A file a
   late capture makes where nothing says when the last one went is as of its
   landing, for the same reason.
-- **What waits stays until an upgrade ends.** A late record has a version of its
-  own (`HarnessLateRecordVersion`), at least any other a take may write, and is
-  written once every node applying the log reads it. The two are the same while
-  either record may hold a set past the older bounds, since a take cannot know
-  before its plan: beside an older node every take waits.
+- **What waits stays until an upgrade ends.** A late record names a field no other
+  does, beside any other a take may write (`HarnessLateRecordNeeds`), and is written
+  once every node applying the log reads them all. A take cannot know before its plan
+  whether its set is past the older bounds, so it asks for that field always: beside
+  a node that does not read it every take waits.
 - **A file a newer index line names stands.** A late turn that removed a file
   whose line another turn wrote after the filing never saw that line, so the file
   stays with it and is named `changed_meanwhile`.
@@ -629,3 +640,55 @@ entry that names it.
 - **An object per capture with no record.** The order, the run and the bound
   would each need a listing of the object store, which the collector would
   empty a day later.
+
+## Amendment: a run's notes are saved as it writes them, and its agent merges
+
+A seat's runs overlap. Taken only at a run's end, what one learned reached none
+that started meanwhile, and where two changed one note the later text was named
+as left out and lost. So a harness that can call out as it works saves its notes
+then, and a text no run has merged is kept.
+
+**A save is judged against what its job saved last**, kept in the set's log by
+the job's launch, not against what the launch restored: another run's entries
+are merged in the set alone, so against the launch's copy a job would meet its
+own earlier text as another run's. The final take is judged the same way and
+ends the copies, so a job whose saves never landed loses nothing.
+
+**What was applied first stands, and the agent merges.** It wrote one of the two
+texts and can read the other, where the engine would only join lines. Its own
+text is kept beside the set until its note, written having seen the other, takes
+the place of exactly the text it was handed. What it leaves unmerged, the seat's
+next runs are handed, a few at most, and then a person's page alone.
+
+**Who deleted a note decides what becomes of a run's text of it.** A person's
+delete stands: the text is kept nowhere, or the next run would be handed what
+they deleted. Another run often deletes a note whose text it moved, so there the
+text is kept and handed over with the deletion said. The set keeps each person's
+delete by its position in the log, past another run's writing the file again and
+up to the removals' horizon. A run that had the note before that position, from its
+launch or a save of its own, is held back at the path until its agent, told of that
+very delete, writes there again; judged by what is stored there alone, a stale copy
+would come back as soon as anybody wrote a new note. One that never had it keeps its
+own note of that name: the person deleted another, and a run's own knowledge lost
+without a word is the worse mistake. Past the horizon a delete counts as
+a run's: a text too many costs less than one lost.
+
+**A text is refused once.** The job's copy keeps which, so a person's delete of
+it from beside the set is not undone by the job's next save.
+
+**Nothing goes before what may hold it.** A removal, the index, a run's own older
+text of a note, and the word that a text is merged wait for every changed note,
+since an agent moves text between notes and the log would else have it in none.
+
+**A line an index lost while its run works, or as it was cut off, stays while
+its note does**: a rewrite half done reads as a removal. The job's copy goes on
+naming the line, so the take of a run that ended by itself removes it.
+
+**Refused:**
+
+- **A lock on a note while a run has it.** A run lasts hours, and its harness
+  writes the file with no word to anybody.
+- **The engine merging texts.** Two paragraphs saying opposite things have no
+  merge but their reader's.
+- **Saving on a clock.** A hook after a batch of tool calls sees each write once
+  and costs a run that writes nothing no request.

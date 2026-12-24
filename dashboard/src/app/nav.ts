@@ -378,7 +378,7 @@ const ACCOUNT: WorkspaceRow = {
   label: "Account",
   icon: "user",
   path: ["account"],
-  hint: "Your profile, password, two-step verification, sessions and personal access tokens",
+  hint: "Your profile, password, two-step verification, notifications, sessions and personal access tokens",
   // WHAT A PERSON TYPES WHEN THEY LOOK FOR IT. Only "account" found it, so
   // a reader searching for their password or their second factor was told
   // nothing matched — while the hint under the row named both.
@@ -393,6 +393,8 @@ const ACCOUNT: WorkspaceRow = {
     "authenticator",
     "recovery codes",
     "security",
+    "notifications",
+    "push",
     "sessions",
     "sign out",
     "personal access token",
@@ -1236,6 +1238,18 @@ export const WORKSPACES: WorkspaceRow[] = [
         hint: "How Ask Crewlet writes: the company's instructions and your own",
         keywords: ["assistant", "instructions", "tone", "length", "tldr", "style", "answers"],
         group: "Company",
+      },
+      {
+        // AN ADMINISTRATOR'S, as the Advisor's own page is: what Crewlet's AI
+        // may do about the company with nobody asked.
+        key: "advisor",
+        label: "Advisor",
+        icon: "list-checks",
+        path: ["settings", "advisor"],
+        hint: "What the Advisor may do by itself, without asking anybody",
+        keywords: ["advisor", "by itself", "automatic", "autonomy", "fixes", "permission"],
+        group: "Company",
+        grants: ["admin"],
       },
       {
         key: "models",

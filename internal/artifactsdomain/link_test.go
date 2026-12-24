@@ -158,9 +158,9 @@ func TestALinkTheRowsRefusedListsTheArtifactUnderNothing(t *testing.T) {
 	authority.WorkItem = "ENG-12"
 	spec := artifactsdomain.Domain{}.Stream()
 	n.applyBody(spec, n.consumed+1, handRecord(t, subject, artifactsdomain.OpLinkWorkItem, "op-link",
-		scope, artifactsdomain.LinkPayload{V: 1, Authority: authority}), monday)
+		scope, artifactsdomain.LinkPayload{Authority: authority}), monday)
 	n.applyBody(spec, n.consumed+1, handRecord(t, subject, artifactsdomain.OpRestore, "op-restore",
-		scope, artifactsdomain.StatusPayload{V: 1}), monday)
+		scope, artifactsdomain.StatusPayload{}), monday)
 
 	rows := n.links(id)
 	if len(rows) != 1 || rows[0].Outcome != artifactsdomain.OutcomeRefused ||

@@ -240,8 +240,8 @@ const (
 	// THOUSAND pushes one seat may land in a company day, every repository
 	// together. A RUNAWAY bound, never a budget: the reference company's seats
 	// push about thirty a day, so no seat working as intended meets it, and it
-	// caps what a looping seat costs the code log: a push record is at most 1 667
-	// bytes (internal/gitlet's BenchmarkPushLogBytes, push=box; 1 528 where the
+	// caps what a looping seat costs the code log: a push record is at most 1 694
+	// bytes (internal/gitlet's BenchmarkPushLogBytes, push=box; 1 555 where the
 	// engine builds it for a tool), about 1.7 MB a day.
 	DefaultCodePushesPerSeatDay = 1_000
 

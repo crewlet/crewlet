@@ -295,6 +295,7 @@ const SCREEN_CHUNKS: Readonly<Record<FramedScreen["screen"], Chunk>> = {
   event: "live",
   general: "settings",
   "ask-crewlet": "settings",
+  "advisor-settings": "settings",
   models: "settings",
   "mcp-tools": "mcp-tools",
   secrets: "settings",

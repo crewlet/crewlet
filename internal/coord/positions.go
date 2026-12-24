@@ -20,8 +20,8 @@ type Position struct {
 // DomainPosition is what one node has done with one domain's log.
 //
 // Seq is the record it has CONSUMED (its checkpoint); AppliedThrough the
-// prefix it has APPLIED, lower whenever a record was retained (a version this
-// build cannot read). One number would make a node applying nothing look
+// prefix it has APPLIED, lower whenever a record was retained (one needing a
+// field this build does not read). One number would make a node applying nothing look
 // caught up; the trim reads Seq, a reader's coverage question AppliedThrough.
 type DomainPosition struct {
 	Seq            uint64 `json:"seq"`
@@ -68,16 +68,6 @@ type DomainPosition struct {
 	// applied. Zero on a healthy node, and the number an operator reads
 	// beside AppliedThrough to tell a lagging node from a stalled one.
 	Deferred int `json:"deferred,omitempty"`
-
-	// RecordVersion is the highest record version this node's build reads on
-	// the domain's log. Deferral, a rolling upgrade's contract for a record a
-	// peer cannot apply, rests on the peer reading the ENVELOPE; a kind the
-	// envelope refuses stops the applier. So a writer about to publish such a
-	// kind waits until every node the log counts advertises a build that
-	// reads it. ZERO IS "NOT ADVERTISED" (a node counted from its presence
-	// before its first report), weighed as a build that reads nothing newer,
-	// never as one that reads everything.
-	RecordVersion int `json:"record_version,omitempty"`
 
 	// LogDiverged reports that the log holds, at this node's checkpoint,
 	// another record than the one it consumed: a broker restored from an

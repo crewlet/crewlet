@@ -16,7 +16,7 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `schedule_followup` | Schedule a later turn of the agent's own: `task`, and `at` (an instant, a date or a relative word on the company's clock) or `after` (`45m`, `2h`, `3d`) for one turn, or a five-field `cron` (on the company's clock unless `timezone` names one) until `until`. It continues the conversation this turn is on and works for whoever this turn works for, never an argument; every fault is told at once, and nothing is written for a refused call. The way to come back to work later: a harness's own scheduling tools start no turn of the agent's ([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)). Registered on a node with the executor log |
 | `list_followups` | List the agent's own pending follow-ups, soonest first: each one's task (fenced as the model's words it is), next fire, recurrence, end and the conversation it continues. Registered beside `schedule_followup` |
 | `cancel_followup` | Take off one of the agent's own follow-ups by its id: the same tool a person cancels one with, and an agent's call is about its own seat alone. Registered beside `schedule_followup` |
-| `search_knowledge` | Search the company knowledge base on a query the agent writes; no turn starts with pages searched for it. `mode` is `hybrid` (default), `keyword` or `semantic` (see [Search](search.md#three-modes-and-what-an-answer-says-it-served)); an answer ranked other than asked says so: a `semantic` search with nothing to rank by meaning runs nothing, and says that tells the seat nothing about whether a page exists. Registered wherever the company has a knowledge backend |
+| `search_knowledge` | Search the company knowledge base by the words of a query the agent writes; no turn starts with pages searched for it (see [Search](search.md#how-words-match)). Registered wherever the company has a knowledge backend |
 | `load_tool_skill` | Load the full body of a [Tool Skill](../concepts/tool-skills.md) by key. An unpublished key is answered with near keys ("did you mean") and the keys that exist, at most 30 |
 
 ### Worklet and Doclet
@@ -42,7 +42,7 @@ twenty in full.
 | `merge_work_item` | Fold a duplicate into the item that survives — linked, its subtasks re-parented, and closed as `cancelled` |
 | `move_work_item` | Move a top-level item and its subtasks to another project, re-keyed there with the old keys still resolving — the project lead's, as a re-route is |
 | `watch_work_item` | Set an item you hold in progress aside while the engine reads an outside check for it (a vendor probe, or a page on one of the company's own hosts) every few minutes with no turn of yours, and be handed it back once when the result changes, passes or fails, or at `until`. `stop` ends a watch: the item's assignee, its project's lead or an administrator |
-| `search_work_items` | Find an item by what it says, ranked over titles and descriptions; a text that is exactly one task key answers that task first. `mode` picks the ranking as `search_knowledge`'s does — `hybrid` by default, `keyword` or `semantic` — and the answer names the mode it served, with a `degraded` sentence when that is not the one asked for |
+| `search_work_items` | Find an item by what it says, ranked over titles and descriptions; a text that is exactly one task key answers that task first |
 | `list_project_files` | A project's files — reports, specs, notes — in path order, a page at a time |
 | `read_project_file` | One file's text, a page at a time from an offset; bytes as base64 on request |
 | `write_project_file` | Put a file at a path, creating it or replacing it, with an optional `if_version`. Writing exactly what the file already holds, with the same type, stores nothing and answers `outcome: applied` with `unchanged: true` |
@@ -551,8 +551,9 @@ beside `ask_and_wait`, for a run to hand back a message it was given while it
 worked that asks for work beyond its task
 ([Code Sandbox](../concepts/code-sandbox.md#notes-to-a-running-run)). It takes
 `messages`, 1 to 32 ids, each as stated under the message's heading, and hands
-them back all or nothing: each runs as its writer's own turn once the run
-leaves the seat, and the run owes it no answer. A message filed for an earlier
+them back all or nothing: each runs as its writer's own turn, which may start only
+once the run leaves the seat, or is taken by another run of the seat whose work it
+is part of, and the run owes it no answer. A message filed for an earlier
 job of the run, one never served to it, one with no turn of its own left to
 run, a meet's message (answered in the meet, or left with `leave_meet`) and any
 once the run is ending are refused, each named; a note states no id.
@@ -1132,7 +1133,7 @@ days, today included (`usage` and `calls` on `GET /mcp-servers/{name}`, see the
 - **Counts per tool, fleet-wide, for 181 days.** Each turn counts its own calls
   (every phase's and its executor run's, as the bridge recorded them) and states them on the record that ends it. Each data node sums
   its turns' counts into the seat's day in the replicated
-  [`usage` domain](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day),
+  [`usage` domain](replication.md#the-compacted-domain-each-data-nodes-day),
   so the counts survive the node that made the calls. A call counts on the day
   its turn ended; a running or parked turn has counted nothing yet. Each tool's
   row carries the calls, the four outcomes, the time the calls that ran took
@@ -1165,14 +1166,18 @@ the engine's.
 
 - **Servers.** For an administrator, **Needs attention** lists each server an
   [alarm](#a-servers-alarms) stands on, with the one fix the engine names:
-  **Restart** (every instance, or the named agent's), **See its sign-in** (the
+  **Try again** (now, whatever of it is down), **See its sign-in** (the
   server's Connection tab, which links its integration's Agents tab),
   **Change its prefix** (the tool prefix, in the edit wizard, for names no agent
   is offered) or **Answer it** (the calls the server's tools hold for
-  approval). Four figures follow (servers, running, MCP tools, and for an
-  administrator the calls and changed tools waiting on them), then a row per
-  server: how it connects, its state, tool count, the agents the engine grants
-  it, and what last went wrong.
+  approval). A server that stays down also links [the Advisor's finding of
+  it](advisor.md#what-it-lists), with the cause once its model has looked, and
+  the model may [test it or try it again](advisor.md#what-it-does-by-itself) by
+  itself. Four
+  figures follow (servers, running, MCP tools, and for an administrator the
+  calls and changed tools waiting on them), then a row per server: how it
+  connects, its state, tool count, the agents the engine grants it, and what
+  last went wrong.
 - **Agent access**, an administrator's: every agent by every server, with the
   tools it may call on each, its total, and the agents over the tool budget
   ([Each agent's tools, and the budget](#each-agents-tools-and-the-budget)).
@@ -2196,8 +2201,8 @@ On the node's [status record](../concepts/coordination.md#its-status-record), an
 | `server_restart_requested` | info | A person's [restart](#restarting-a-server-now) ended its session, and a fresh one is starting at once |
 | `server_replacement_waiting` | info | A restart into a new spec is waiting for `calls_in_flight` to answer before it stops the old process |
 | `server_refiled` | info | A revision moved the server's tool levels, `tool_prefix` or `tool_annotations`: its tools were filed again and its process runs on |
-| `mcp_restart_applied` | info | A node restarted, or tried now, what a person's restart asked of it: `restarted` and `retried` instances, `by`, and `asked`, the request dated on this node's clock by its `age` in the coordination store |
-| `mcp_restart_age_unread` | warn | The coordination store's clock could not be read as a restart was heard, so this node restarted what began before it heard the request (`age_unread`), what began since the request included |
+| `mcp_restart_applied` | info | A node did what a [restart or a retry](#restarting-a-server-now) asked of it: its `mode` (`all`, or `down` for a retry), the `restarted` and `retried` instances, `by`, and `asked`, the request dated on this node's clock by its `age` in the coordination store |
+| `mcp_restart_age_unread` | warn | The coordination store's clock could not be read as a restart or a retry was heard, so this node acted on what began before it heard the request (`age_unread`), what began since the request included |
 
 A server that keeps logging `server_exited` soon after each `server_restarted` is crashing on something it is asked to do or on its own environment; its `stderr_tail` usually says which. A run of `server_restart_failed` is a server that cannot start at all, the same diagnosis as a failed first start (`server_stderr_tail` above).
 
@@ -2234,9 +2239,14 @@ A failure that fits none has no class; the engine never guesses one, since a wro
 
 ### Restarting a server now
 
-**Restart** on a server's page ([`POST /mcp-servers/{name}/retry`](../reference/api-endpoints.md#post-mcp-serversnameretry)) restarts every instance of the server on every node, or one agent's instance on the node holding that agent's seat. An administrator may restart a server without stepping up, since it changes no configuration and no credential; Ask Crewlet prepares one for your approval.
+Two gestures start a server again without waiting for its schedule:
 
-The request is an ask every node hears once: each restarts the instances whose state began before it, dated on the node's own clock by how long the coordination store has held the request, never by the asking node's clock. A serving instance's session ends and a fresh one starts at once; an instance that is down is tried now, its schedule started again rather than at its next attempt up to six minutes away; an agent's instance whose first start failed gets a pass now. A restart naming a seat is carried out only by the node that holds the seat and can prove it. Calls in flight when a session ends are refused as possibly having taken effect, as for any server that goes down. A restart is never logged as the server failing, and it is recorded in the runtime audit as `mcp_server_acted`, refused ones included.
+- **Try again**, on the server's alarm ([`POST /mcp-servers/{name}/retry`](../reference/api-endpoints.md#post-mcp-serversnameretry)), tries what is down now and leaves every serving instance alone. It ends nothing, so it is made as you press it.
+- **Restart**, in the server's menu ([`POST /mcp-servers/{name}/restart`](../reference/api-endpoints.md#post-mcp-serversnamerestart)), starts every instance again, those that serve included, and asks you first. It is for a server that serves and misbehaves.
+
+Both act on every node, and over the API on one agent's instance alone, with its `seat`. An administrator may ask for either without stepping up, since neither changes the configuration or a credential; Ask Crewlet prepares one for your approval.
+
+The request is an ask every node hears once: each acts on the instances whose state began before it, dated on the node's own clock by how long the coordination store has held the request, never by the asking node's clock. An instance that is down is tried now, its schedule started again rather than at its next attempt up to six minutes away; an agent's instance whose first start failed gets a pass now; and under a restart, a serving instance's session ends and a fresh one starts at once. A request naming a seat is carried out only by the node that holds the seat and can prove it. Calls in flight when a session ends are refused as possibly having taken effect, as for any server that goes down. Neither is ever logged as the server failing, and each is recorded in the runtime audit as `mcp_server_acted`, refused ones included.
 ### A server's alarms
 
 Each kind raises one [alarm](../reference/alarms.md) listing every server it stands on. Every data node judges them from every live node's status record, so they read the same on any node; a server turned off raises none.
@@ -2252,7 +2262,7 @@ Each kind raises one [alarm](../reference/alarms.md) listing every server it sta
 
 The outage is measured from the instance that went down first, across its retries, so a server whose last serving instance goes down moves from `mcp_server_partial` to `mcp_server_failing` at once; the wait is measured likewise across the passes that hold the instance back.
 
-Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), and the health count. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: a restart (of the whole server where nothing serves, of one agent's instance where the rest serve), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
+Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), and the health count. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: [another try](#restarting-a-server-now) of what is down (`retry`), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
 
 ### Testing a server
 
@@ -2454,7 +2464,7 @@ Inheritance: the unit's `mcp_env` is the base and a seat's own values override i
 | Lifetime | The config **epoch** — reconciled on every apply, stopped when a revision drops it | The seat's **lease** — spawned when this node claims the seat, reconciled in place on every apply while it holds it, killed when it releases it |
 | Use it for | A shared knowledge base, a read-only reference server | A tracker, a chat backend, a code host — anywhere the action must be attributable to *this* agent |
 
-**An `mcp_servers` edit takes effect on the next turn, not at the next restart**, and so does a seat's `mcp_env` and a credential a server resolves. Applying a revision reconciles every child this node runs (shared, and the per-role ones of every seat it holds) against the new spec, each `${VAR}` resolved through the secret snapshot that apply just re-read. A child whose resolved spec did not change is left alone; one added, removed, re-pointed, or whose credential was sealed or rotated since it started, starts, stops or restarts **only that child**. A seat mid-turn finishes on the tool surface it started with; its next turn renders the new one, the same next-turn promise [tool skills](../concepts/tool-skills.md), embeddings and the org chart make. Re-activating an unchanged revision is therefore how a rotated per-agent credential reaches the agent's own server, the same [rotation gesture](../concepts/control-plane.md#rotation) every other holder answers to.
+**An `mcp_servers` edit takes effect on the next turn, not at the next restart**, and so does a seat's `mcp_env` and a credential a server resolves. Applying a revision reconciles every child this node runs (shared, and the per-role ones of every seat it holds) against the new spec, each `${VAR}` resolved through the secret snapshot that apply just re-read. A child whose resolved spec did not change is left alone; one added, removed, re-pointed, or whose credential was sealed or rotated since it started, starts, stops or restarts **only that child**. A seat mid-turn finishes on the tool surface it started with; its next turn renders the new one, the same next-turn promise [tool skills](../concepts/tool-skills.md) and the org chart make. Re-activating an unchanged revision is therefore how a rotated per-agent credential reaches the agent's own server, the same [rotation gesture](../concepts/control-plane.md#rotation) every other holder answers to.
 
 A per-role child is reconciled just *after* the apply, by the node holding its seat, as the `seat_tools` step of [the convergence](../concepts/configuration.md#what-follows-a-published-company): a server the revision no longer declares for the seat is retired, a newly declared one started, one whose resolved spec moved restarted, all while the seat keeps its lease. A seat the revision removes has every child retired by the same step, before placement releases it, so its credentials stop acting at the vendor as soon as the company stops declaring the agent. The apply refiles each held seat's catalogue and returns; each seat then starts or restarts its children in the background and refiles its catalogue when done. A start can take up to twice `startup_timeout_seconds` (two minutes by default; once to connect, once to list tools), and an apply that waited would hold up everything after it, a newly added role among them, whose inbox drops mail until it exists. A restart stops the old child before starting the new one, so a turn starting in between still lists the old child's tools, and a call to one is refused, classed `unavailable`, as a server no longer running on this node; the next turn has the new child.
 
@@ -2635,8 +2645,6 @@ To the LLM, builtin and MCP tools are identical JSON-schema tool definitions, se
 | **Refuse** | a `secrets` value, a Slack app manifest name, a search query past 400 bytes, a purge reason too long for its one-line record, an executor's `ask_and_wait` question past 300 bytes, or its context past 16 KiB, refused to the executor before anything is recorded so it rewrites them; an executor's report or result line read back from its box past 32 MiB (its event and error streams are read as streams and from their end instead, and the refused piece is described by its size); in the dashboard, a title, a view's name, a question or a save note past the engine's cap, said under the field before the press | The value is *stored* or *sent on*, so half of it is a lasting half-fact. The caller can shorten and retry; the refusal names the field and the limit |
 | **Describe, don't quote** | a task's description and a long custom-field value on a history row (`N bytes`), free text past 600 bytes on a row, a set on a row (what joined and left rather than both sides), a vendor's refusal body (an HTML page's title rather than its markup) | A history row is a log line kept forever on every data node; it says what moved and by how much, and the change record beside it holds the text |
 | **Say it, in whole units** | a prior-work ledger payload past its budget (an argument value or a failed call's error, shown by its size and digest); a long chat thread's middle at turn start (left out, counted); an executor's report or failure past what its record carries (whole lines, the rest counted); a launch's transcript (whole lines from its start and its end, 64 KiB and 191 KiB, its middle counted), the end of its error stream's redaction (2 MiB, the start it leaves out said by size) and its delivered refs (16 KiB of whole refs, the rest counted); an MCP server's stderr tail and a control command's output (its first 256 KiB in whole lines, as far as their redaction settles, the rest counted); error text on an event (`events.Diagnostic`, redacted, then 64 KiB, head kept); a vendor refusal past 2 KiB (marked); a knowledge snippet or an inbox excerpt (a preview of something one click away, marked) | The full text cannot travel (an unbounded subprocess, or an event the queue would REFUSE, costing the whole record), or it is a preview of something the reader can open; so it carries a marker and, where the rest is available, says how |
-
-The embeddings input is the one bound on what a machine is given rather than what a reader sees. It is the embedding *model's* own limit, carried per model ([Configuration § Providers](../getting-started/configuration.md#providers)); the provider refuses an input past it before sending. What a longer text becomes is each caller's choice: the knowledge corpus embeds a document's opening, because that is what a search for the document is about, while a search's query is split between words into pieces whose vectors are pooled into one. Only the vector's input is bounded; stored and displayed text stays complete.
 
 Two rules run through the table. **Bound the render, never the record**: the stored row is usually the only copy. And **drop whole units where you must**: an entry, a line, a member, never the middle of a sentence. A cut with neither property is a bug, not a budget.
 

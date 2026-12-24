@@ -593,7 +593,7 @@ func reanchorRules(t *testing.T, generation, voidAfter, voidBefore uint32,
 	staleAfter uint64) *statelog.Runner {
 	t.Helper()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}

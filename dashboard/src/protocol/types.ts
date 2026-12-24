@@ -3235,15 +3235,18 @@ export interface KnowledgeHit {
   url: string;
   container: string;
   snippet: string;
+  /**
+   * What of the title and the page the query matched, as they write it: a word
+   * in the form written there, a name typed whole. What a screen marks in them.
+   */
+  matched: string[];
   updated_at: string;
 }
 
 /**
- * Why a knowledge search did not run. `""` means it ran — a `note` alongside
- * it describes a search that STARTED and degraded, which is a different fact
- * from one that never started. Widened to `string` because the engine may
- * learn a reason this build does not know, and an unknown one must render as
- * its prose `note` rather than crash the screen.
+ * Why a knowledge search did not run. `""` means it ran. Widened to `string`
+ * because the engine may learn a reason this build does not know, and an
+ * unknown one must render as its prose `note` rather than crash the screen.
  */
 export type KnowledgeReason =
   | ""
@@ -3264,44 +3267,16 @@ export type KnowledgeReason =
   | (string & {});
 
 /**
- * How a search ranks — ONE vocabulary for `knowledge` and `work_search`
- * (`knowledge.Mode` in the engine). The label for `semantic` is "Meaning"; the
- * wire value is never that word, and the engine refuses it.
+ * What a ranked search covered, on `knowledge` and `work_search` alike: the
+ * fleet it was divided across, and how many of the corpus's buckets no answer
+ * covered. A search that did not run, or whose backend did not answer, covers
+ * no node: `nodes` is empty and `complete` false.
  */
-export type SearchMode = "hybrid" | "keyword" | "semantic";
-
-/**
- * Why a ranked search served less than it was asked for; `""` when it served
- * what was asked. `no_embeddings` is configuration (no provider, or
- * `knowledge.vectors` off); `embedding_failed` is transient (the query's own
- * vector could not be computed this time); `semantic_partial` is part of the
- * fleet losing its meaning half; `unsupported` is a backend with no such
- * ranker (Confluence). Widened for a reason a newer engine adds.
- */
-export type SearchDegradation =
-  "" | "no_embeddings" | "embedding_failed" | "semantic_partial" | "unsupported" | (string & {});
-
-/**
- * What a ranked search actually did, carried whole on both `knowledge` and
- * `work_search` so one mode control reads either answer.
- */
-export interface SearchOutcome {
-  /** The mode asked for, resolved (an absent one is `hybrid`). */
-  mode: SearchMode;
-  /** The ranking the hits came from; `""` when nothing ran — a semantic
-   *  search with nothing to rank by meaning answers no hits rather than a
-   *  keyword ranking passed off as one. */
-  served_mode: SearchMode | "";
-  /** The modes this backend can serve AS ASKED right now. A mode missing
-   *  from it would be answered degraded. */
-  modes: SearchMode[];
-  degraded: SearchDegradation;
-  /** The fleet the search was divided across, plus how many of the corpus's
-   *  buckets no answer covered. Not complete before a search has run. */
-  coverage: Coverage & { buckets_missing: number };
+export interface SearchCoverage extends Coverage {
+  buckets_missing: number;
 }
 
-export interface KnowledgeAnswer extends SearchOutcome {
+export interface KnowledgeAnswer {
   backend: string;
   query: string;
   hits: KnowledgeHit[];
@@ -3313,8 +3288,9 @@ export interface KnowledgeAnswer extends SearchOutcome {
    * `backend`, which is empty for "no backend" and "no company" alike.
    */
   reason: KnowledgeReason;
-  /** Search is best effort: a failure is an empty result plus this note. */
+  /** Why the search did not run, for a person to read; empty when it ran. */
   note: string;
+  coverage: SearchCoverage;
 }
 
 // ---------------------------------------------------------------------------
@@ -3610,9 +3586,10 @@ export interface WorkIncomplete {
   /** What is affected. It does NOT say in which direction — that is what
    *  "cannot decode" means. */
   scope: string[];
-  /** The record version this node could not read, which is the one number an
-   *  operator needs to pick a build. */
-  version: number;
+  /** The record fields this node could not read: what an operator needs to
+   *  pick a build. Absent where the lowest record is held for another reason,
+   *  a key this node lacks or an earlier record it cannot apply. */
+  unread?: string[];
 }
 
 /** One aggregate over an answer's whole matched set. */
@@ -5265,6 +5242,9 @@ export interface ChatHit {
   /** What the message says around the words that matched, bounded by the
    *  index itself and marked where it was cut. */
   snippet?: string;
+  /** What of the message the query matched, as it is written: what a screen
+   *  marks in it. */
+  matched: string[];
   at: string;
   score: number;
 }
@@ -7218,10 +7198,8 @@ export interface WorkRanked {
   assignee?: string;
   /** The item's own priority, drawn as the Board draws it. */
   priority: string;
-  /** A PLACE, 1-based, and deliberately NOT a score. The arithmetic that
-   *  ordered these — score within a method, reciprocal rank fusion across
-   *  methods, per slice of the corpus — is finished before a coordinator sees
-   *  them, so a score field here could only ever have carried zero. */
+  /** A PLACE, 1-based, and not a score: a ranking's weights mean something
+   *  only beside its own others. */
   rank: number;
   /** The index's own excerpt, which is what makes a ranked answer readable
    *  without opening every hit. */
@@ -7235,11 +7213,12 @@ export interface WorkRanked {
  *  from here yet. It is reported rather than returned as an error because
  *  nothing is wrong, and a screen that drew "nothing matches" would have a
  *  reader file the duplicate. */
-export interface WorkSearchAnswer extends SearchOutcome {
+export interface WorkSearchAnswer {
   hits: WorkRanked[];
   available: boolean;
   reason?: string;
   note?: string;
+  coverage: SearchCoverage;
 }
 
 /** One person a change reached, and why.

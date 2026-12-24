@@ -368,7 +368,7 @@ func roomMessageWake(t *testing.T, author, woken string, carrier *types.WorkingF
 	t.Helper()
 	record := chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: "op-message-" + woken,
+			OpID:    "op-message-" + woken,
 			Subject: chatlet.MessageSubject("room-1"), Op: chatlet.OpPost, Writer: "node-a",
 		},
 		Actor: author, ActorKind: chatlet.AuthorAgent, WorkingFor: carrier,

@@ -38,7 +38,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	subject := GenerationSubject(f.Generation)
 	actor := generationActor(f)
 	body, err := json.Marshal(Generation{
-		V: GateRecordVersion, Generation: f.Generation, By: actor.Name,
+		Generation: f.Generation, By: actor.Name,
 		PrevHighest: f.Inputs.Highest, From: f.Inputs.Through, GivenUp: f.GivenUp, StreamAt: f.Inputs.StreamCreatedAt.UTC(),
 	})
 	if err != nil {

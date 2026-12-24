@@ -461,6 +461,7 @@ export type FramedScreen =
   | { screen: "new-artifact"; kind: MakeKind | null }
   | { screen: "general" }
   | { screen: "ask-crewlet" }
+  | { screen: "advisor-settings" }
   | { screen: "models"; id?: string }
   | { screen: "mcp-tools"; server?: string; tool?: string }
   | { screen: "secrets"; name?: string }
@@ -970,6 +971,7 @@ function settings(rest: string[], screen: Make, under: Under): Route {
   const bare: Partial<Record<string, FramedScreen>> = {
     general: { screen: "general" },
     "ask-crewlet": { screen: "ask-crewlet" },
+    advisor: { screen: "advisor-settings" },
     limits: { screen: "limits" },
     people: { screen: "people" },
     "service-accounts": { screen: "service-accounts" },

@@ -962,10 +962,9 @@ func (p *Publisher) refuseFromSnapshot(req Request, snap Snap) error {
 	if snap.Deferred {
 		return &Unavailable{
 			Reason: ReasonDeferred,
-			Detail: fmt.Sprintf("this node holds a record at version %d it cannot "+
-				"decode, at %s, whose scope covers %s, so its rows are stale here "+
-				"and another node can serve this write",
-				snap.Deferral.Version, snap.Deferral.Position, req.Subject),
+			Detail: fmt.Sprintf("this node holds %s, and its scope covers %s, so "+
+				"its rows are stale here and another node can serve this write",
+				snap.Deferral.Told(), req.Subject),
 			Position: snap.Deferral.Position,
 			OpID:     req.OpID,
 		}
@@ -1707,6 +1706,28 @@ func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) er
 		}
 	}
 	return nil
+}
+
+// Reached is how far this node's rows reach at least, for [Publisher.Covers].
+func (p *Publisher) Reached() Position { return p.waiter.Reached() }
+
+// Covers reports whether rows read once this node had reached at hold every record on
+// subject but one it deferred, which it passes unapplied and a read says so of; where they
+// may not, it returns once this node has reached the rest. FOR A
+// WRITE PLANNED OUTSIDE ITS DECISION THAT FINDS NOTHING TO PUBLISH: the broker arbitrates
+// none, so a node behind a peer's record would answer from rows the caller's own last
+// write is not in. The caller plans again on false.
+func (p *Publisher) Covers(ctx context.Context, subject Subject, opID string, at Position) (bool, error) {
+	seq, found, err := p.log.LastSeq(ctx, p.subjectOf(subject))
+	if err != nil {
+		return false, fmt.Errorf("statelog: read the last message on %s: %w", p.subjectOf(subject), err)
+	}
+	gen := p.generation()
+	if !found || at.Generation == gen && seq <= at.Seq {
+		return true, nil
+	}
+	return false, p.waitBehind(ctx, Request{Subject: subject, OpID: opID},
+		Position{Stream: p.stream, Generation: gen, Seq: seq})
 }
 
 // subjectOf renders a subject as the wire string: the domain's prefix plus

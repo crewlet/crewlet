@@ -20,7 +20,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -43,27 +42,19 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	for _, name := range s.held().order {
 		logs[name] = s.Domain(name).log
 	}
-	trackerName, vectorsName := worklet.Domain{}.Name(), search.Domain{}.Name()
 	running := s.Domain(trackerName)
 	own := running.runner.Committed()
-	// A VECTORS CHECKPOINT, which a node with no embeddings configured has
-	// never written: without one a node at generation 0 in a fleet past it is
-	// behind by the no-checkpoint rule, whatever this case is about.
-	vectors := s.Domain(vectorsName)
-	vstats, err := vectors.log.Stats(t.Context())
+	// A USAGE CHECKPOINT, written by a day of this node's: without one a node at
+	// generation 0 in a fleet past it is behind by the no-checkpoint rule,
+	// whatever this case is about.
+	days := s.Domain(usageName)
+	day := publishTurns(t, days, e.id, "2026-01-01", 1)
+	waitUntil(t, 10*time.Second, "the usage day to be applied", func() bool {
+		return days.runner.Committed().Seq >= day.Position.Seq
+	})
+	dstats, err := days.log.Stats(t.Context())
 	if err != nil {
-		t.Fatalf("read the vectors' log: %v", err)
-	}
-	if err := e.backends.Store.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `
-			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, 0, ?, ?, ?, 0)
-			ON CONFLICT (stream) DO NOTHING`,
-			vectors.spec.Name, int64(vstats.LastSeq),
-			store.EncodeTime(vstats.CreatedAt), store.EncodeTime(time.Now().UTC()))
-		return err
-	}); err != nil {
-		t.Fatalf("seed the vectors' checkpoint: %v", err)
+		t.Fatalf("read the usage log: %v", err)
 	}
 
 	// THE CONTROL: a fleet nobody re-anchored sends nobody to adopt.
@@ -78,13 +69,13 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	s.rejoin = func(context.Context) error { rejoins.Add(1); return nil }
 	s.rejoinMu.Unlock()
 
-	// A PEER RE-ANCHORED BOTH THE TRACKER'S LOG AND THE VECTORS'.
+	// A PEER RE-ANCHORED BOTH THE TRACKER'S LOG AND THE USAGE LOG.
 	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{
 		NodeID: "reanchored-peer", At: time.Now().UTC(),
 		Domains: map[string]coord.DomainPosition{
 			trackerName: {Generation: own.Generation + 1, Seq: 1, AppliedThrough: 1,
 				StreamCreatedAt: running.runner.StreamCreatedAt()},
-			vectorsName: {Generation: 1, Seq: 1, AppliedThrough: 1, StreamCreatedAt: vstats.CreatedAt},
+			usageName: {Generation: 1, Seq: 1, AppliedThrough: 1, StreamCreatedAt: dstats.CreatedAt},
 		},
 	}); err != nil {
 		t.Fatalf("publish the peer's row: %v", err)
@@ -97,15 +88,15 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	if !slices.Equal(passed, []string{trackerName}) || len(behind) != 0 {
 		t.Fatalf("replayable judged passed %v and behind %v, want the tracker passed "+
 			"and nothing behind — its rows are the history before the peer's "+
-			"reanchor, and the vectors re-anchor node by node", passed, behind)
+			"reanchor, and the usage log is re-anchored node by node", passed, behind)
 	}
 	if got := want.Generations[trackerName]; got != own.Generation+1 {
 		t.Fatalf("the join would ask for the tracker at generation %d, want the "+
 			"fleet's %d — every donor refuses an artefact from another generation",
 			got, own.Generation+1)
 	}
-	if got, asked := want.Generations[vectorsName]; asked {
-		t.Fatalf("the join would ask for the vectors at generation %d, want none named: each "+
+	if got, asked := want.Generations[usageName]; asked {
+		t.Fatalf("the join would ask for the usage log at generation %d, want none named: each "+
 			"node re-anchors its own copy, so a donor at another generation holds the same history", got)
 	}
 	stats, err := running.log.Stats(t.Context())
@@ -124,8 +115,8 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 		t.Fatalf("after the heartbeat the tracker's identity is %v, want the passed "+
 			"generation — it went on serving rows the fleet has left", err)
 	}
-	if err := s.Domain(vectorsName).runner.StreamIdentity(); err != nil {
-		t.Fatalf("the vectors refuse over a peer that re-anchored its own copy: %v", err)
+	if err := days.runner.StreamIdentity(); err != nil {
+		t.Fatalf("the usage log refuses over a peer that re-anchored its own copy: %v", err)
 	}
 	waitUntil(t, 5*time.Second, "the heartbeat to request a rejoin", func() bool {
 		return rejoins.Load() > 0

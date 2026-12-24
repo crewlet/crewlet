@@ -2272,9 +2272,12 @@ func (i *runInbox) Wait(ctx context.Context, after int) ([]mcpbridge.SteerNote, 
 	if !liveFor(view, launch) {
 		return nil, changed
 	}
-	var due []openedNote
-	var messages []string
-	var unserved []string
+	var (
+		due      []openedNote
+		messages []string
+		unserved []string
+		held     int
+	)
 	// THE JOB'S OWN ITEMS AND A PERSON'S NOTES ALONE: one for another job is
 	// never served to this one, so the cursor below would stop at it for good.
 	for _, o := range forJob(opened, launch) {
@@ -2283,8 +2286,11 @@ func (i *runInbox) Wait(ctx context.Context, after int) ([]mcpbridge.SteerNote, 
 		if o.held.Seq <= after || (o.held.Served != launch && o.held.PollServes >= o.held.MaxServes()) {
 			continue
 		}
-		due = append(due, o)
-		messages = append(messages, i.message(o))
+		message := i.message(o)
+		if held += len(message); held > mcpbridge.PollBytes && len(due) > 0 {
+			break // the next poll's, which its cursor asks for at once
+		}
+		due, messages = append(due, o), append(messages, message)
 		if o.held.Served != launch {
 			unserved = append(unserved, o.held.ID)
 		}

@@ -15,6 +15,7 @@ import {
   attribution,
   authorLabel,
   authorWords,
+  calledAuthor,
   credentialOf,
   credentialWords,
   throughOf,
@@ -322,4 +323,12 @@ describe("a credential, as a reader is told it", () => {
       "Jane Founder (through the API token founder)",
     );
   });
+});
+
+// WHAT THE ADVISOR DID BY ITSELF is recorded under a login no reader has seen, so each screen
+// that names an author says it in words; anybody else keeps their name.
+test("the Advisor is called the Advisor, and any other author by their name", () => {
+  expect(calledAuthor("engine:advisor")).toBe("the Advisor");
+  expect(calledAuthor("jane.doe")).toBe("jane.doe");
+  expect(calledAuthor("engine")).toBe("engine");
 });

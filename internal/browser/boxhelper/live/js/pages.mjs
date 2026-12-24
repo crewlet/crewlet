@@ -316,10 +316,11 @@ export class Pages {
   // tab, with its answer: the tab it lists current, at its index in the
   // connection's own order, becomes the server's and, unless pinned, comes
   // into view, once the count and the address agree; a disagreement leaves
-  // both where they were.
+  // both where they were, astray until a call agrees.
   told(job, action, answer) {
     const m = this.mirror
     if (m === undefined || m.job !== job) return
+    m.astray = true
     const listed = tabsListed(answer)
     if (listed === undefined || listed.count !== m.order.length) {
       return this.log("tabs_disagree", { action, listed: listed?.count ?? null, kept: m.order.length })
@@ -328,6 +329,7 @@ export class Pages {
     if (record !== undefined && !shows(listed.current.line, record)) {
       return this.log("tabs_disagree", { action, listed: listed.count, kept: m.order.length })
     }
+    m.astray = false
     m.current = record
     if (!this.pinned) this.see(record)
   }

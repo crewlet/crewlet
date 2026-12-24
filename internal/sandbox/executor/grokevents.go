@@ -45,6 +45,17 @@ type grokEvent struct {
 	} `json:"modelUsage"`
 }
 
+// text is the first of e's content that says anything: what a call answered, or why
+// it failed.
+func (e grokEvent) text() string {
+	for _, c := range e.Content {
+		if strings.TrimSpace(c.Content.Text) != "" {
+			return c.Content.Text
+		}
+	}
+	return ""
+}
+
 // grokUsage is the counts on a `usage` line: 2.0.15 prints one before each
 // response's calls, its counts zero, and one a turn carrying the turn's total,
 // a subagent's turns their own lines (measured), so their sum is the run's,
@@ -596,6 +607,18 @@ func grokSpawnEnd(status string, output json.RawMessage) grokSpawnCall {
 	return grokSpawnCall{}
 }
 
+// grokServerSaid is what a server's tool answered a call, off its final update, whose
+// `content` holds nothing of it (measured on 2.0.25).
+func grokServerSaid(output json.RawMessage) string {
+	var out struct {
+		Output struct {
+			Okay string `json:"OkayOutput"`
+		} `json:"output"`
+	}
+	_ = json.Unmarshal(output, &out) // no such answer is none
+	return out.Output.Okay
+}
+
 // updated adds a call's end: a final status's, `completed` or `failed`, its
 // text the reason of one that failed. An update with no status is the call
 // starting.
@@ -620,13 +643,12 @@ func (d *grokEvents) updated(e grokEvent) {
 		}
 		code, printed := grokExit(e.RawOutput)
 		d.transcript.exited(call.seq, code, printed, activityline.Took{})
+		if meetToolOf(call.tool).hears {
+			d.transcript.answeredInMeet(grokServerSaid(e.RawOutput))
+		}
 	case "failed":
 		d.calls.take(e.ToolCallID)
-		var why string
-		for _, c := range e.Content {
-			why = firstNonBlank(why, c.Content.Text)
-		}
-		d.transcript.failed(call.seq, firstNonBlank(why, "the call failed"), activityline.Took{})
+		d.transcript.failed(call.seq, firstNonBlank(e.text(), "the call failed"), activityline.Took{})
 	}
 }
 

@@ -368,6 +368,42 @@ func TestAWeeksReportIsWrittenOnce(t *testing.T) {
 	}
 }
 
+// THE WEEK COUNTS WHAT THE ADVISOR ENDED BY ITSELF ONCE IT IS GONE, and never among the
+// changes a person applied: while it only says so, and once it came back, it counts nowhere.
+// Mutations: count it as applied; count it before the engine found it gone; count every
+// finding that a change ended.
+func TestAWeeksTallyCountsWhatTheAdvisorEndedOnceItIsGone(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	from, due := time.Now().Add(-time.Minute), fleettime.StoredDeadline(writerClock.Add(time.Hour))
+	episodes := map[string]string{}
+	for _, key := range []string{idleKey, starvedKey, poolKey, "work.stuck:item:7"} {
+		o := opening(key, advisordomain.SeverityCosts, writerClock)
+		n.open(o)
+		episodes[key] = o.Episode
+		if key == "work.stuck:item:7" {
+			n.move(personCall("ada"), key, advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventApplied,
+				State: advisordomain.StateApplied, FixDigest: sha("fix 1"), EffectDueAt: due})
+			continue
+		}
+		if _, err := n.writer.Look(t.Context(), engineCall(), key, ended(o, due.Shown())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(key string) advisordomain.Move {
+		return advisordomain.Move{Episode: episodes[key], Event: advisordomain.EventClosed,
+			State: advisordomain.StateResolved, Reason: advisordomain.ReasonFixedByThis}
+	}
+	n.move(engineCall(), idleKey, gone(idleKey))
+	n.move(engineCall(), "work.stuck:item:7", gone("work.stuck:item:7"))
+	n.move(engineCall(), starvedKey, advisordomain.Move{Episode: episodes[starvedKey], Event: advisordomain.EventIneffective,
+		State: advisordomain.StateOpen, FixDigest: advisordomain.FixByLook})
+	got, err := n.reader().Tally(t.Context(), from, time.Now().Add(time.Minute), stale)
+	if want := (advisordomain.Tally{Opened: 4, Resolved: 2, EndedAlone: 1, Applied: 1}); err != nil || got != want {
+		t.Errorf("the week's tally is %+v (%v), want %+v", got, err, want)
+	}
+}
+
 // A WEEK'S TALLY COUNTS WHAT HAPPENED IN IT: the episodes it opened, resolved,
 // applied and dismissed, each by when that happened, so a period before them
 // counts none. Mutation: count by state alone, and the earlier period counts them.

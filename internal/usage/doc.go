@@ -1,7 +1,6 @@
 // Package usage is what each node's seats, schedules and people did each
 // company day — and who read the repositories a unit keeps to itself —
-// replicated to every data node: the state-log framework's FIFTH domain, and
-// its second COMPACTED one.
+// replicated to every data node: the state-log framework's one COMPACTED domain.
 //
 // # The question it answers, and who has to agree on it
 //
@@ -102,9 +101,7 @@
 // carried a pack, a code tool's answer, which that node records a reader's
 // reads of a flush at a time (types.CodeFetched, internal/gitlet/readaudit) —
 // with how often and how many bytes, capped at [ReadersPerRepoDay] with the
-// remainder counted
-// ([KindRepoRead], record version 4: the one kind a build below version 4
-// retains rather than applies). A record is always the cumulative value; an
+// remainder counted ([KindRepoRead]). A record is always the cumulative value; an
 // apply REPLACES under a monotone position guard, so a republished day is
 // harmless and a replayed older one a no-op.
 //
@@ -132,8 +129,8 @@
 // itself joined with the fleet's meters, and the apply replaces the node-day's
 // rows in `usage_meter_days` and `usage_meter_agent_days` under the head row's
 // version. The horizon never sweeps those tables, so [MeterTotals], their sum,
-// only grows. The record is version 10, 11 where it names agents: a build that
-// cannot read it retains it, so no copy's rows depend on which build swept a
+// only grows. The record names its kind and its fields: a build that does not
+// read one retains it, so no copy's rows depend on which build swept a
 // day. A day that counted nothing publishes none.
 //
 // # Busy time as it passes (ADR-0202)

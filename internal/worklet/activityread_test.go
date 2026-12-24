@@ -669,9 +669,9 @@ func (r *roundTrip) retainAt(position uint64) {
 	if err := r.db.Tx(r.t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(r.t.Context(), `
 			INSERT INTO tracker_log_deferred
-				(position, subject, subject_kind, subject_id, version, payload, stored_at)
-			VALUES (?, 'task.x', 'task', 'x', ?, x'00', 0)`,
-			int64(position), worklet.RecordVersion+1)
+				(position, subject, subject_kind, subject_id, payload, stored_at)
+			VALUES (?, 'task.x', 'task', 'x', x'00', 0)`,
+			int64(position))
 		return err
 	}); err != nil {
 		r.t.Fatalf("retain a record: %v", err)

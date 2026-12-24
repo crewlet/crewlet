@@ -14,15 +14,14 @@
  * Only `roles`, `units` and the company's name map onto nodes, because those
  * are what the builder draws. Everything else stays at document level:
  * the principles (`mission`, `vision`, `policies`) with a link to Company ›
- * Principles, the one place they are written, a model entry or the sandbox
- * default (`providers.llm.*`, `providers.sandbox.*`) with a link to Settings ›
- * Models, where an entry's cell is chosen (as is a seat's model for its
- * review, delegated work and routines, though that stays on its node), `integrations.*` with a link
- * to Company › Integrations (the Datadog
- * fallback and GitLab access levels are edited from seats, but a problem at
- * the company's integration block is fixed there), and any schedule problem,
- * mapped or not, with a link to the Schedules screen, because the builder
- * toggles schedules and authors none.
+ * Principles, the one place they are written, the models, their fleets and the
+ * sandbox default (`providers.*`) with a link to Settings › Models & Fleets,
+ * where they are chosen (as is a seat's model for its review, delegated work
+ * and routines, though that stays on its node), `integrations.*` with a link
+ * to Company › Integrations (the Datadog fallback and GitLab access levels are
+ * edited from seats, but a problem at the company's integration block is fixed
+ * there), and any schedule problem, mapped or not, with a link to the
+ * Schedules screen, because the builder toggles schedules and authors none.
  *
  * A problem with no segments but a seat handle is placed on the seat holding
  * that handle in the document that was sent — through the derivation that came
@@ -182,11 +181,9 @@ function linkFor(
   }
   if (segments[0] === "scheduling") return "schedules";
   if (segments[0] === "integrations") return "integrations";
-  // WHERE A MODEL ENTRY RUNS, and the default its entries take, are chosen
-  // on Settings › Models & Fleets (each entry's "Where executors run"), which the
-  // builder does not author.
-  if (segments[0] === "providers" && (segments[1] === "llm" || segments[1] === "sandbox"))
-    return "models";
+  // THE MODELS, THEIR FLEETS AND WHERE THEY RUN are chosen on Settings › Models
+  // & Fleets, which the builder does not author.
+  if (segments[0] === "providers") return "models";
   const head = segments[0];
   if (typeof head === "string" && (PRINCIPLES_FIELDS as readonly string[]).includes(head))
     return "principles";

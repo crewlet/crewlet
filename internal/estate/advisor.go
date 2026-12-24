@@ -67,6 +67,7 @@ type AdvisorWriter interface {
 	Explain(ctx context.Context, c advisordomain.Call, key string,
 		e advisordomain.Explanation) (statelog.Result, error)
 	Look(ctx context.Context, c advisordomain.Call, key string, l advisordomain.Look) (statelog.Result, error)
+	Act(ctx context.Context, c advisordomain.Call, key string, a advisordomain.Act) (statelog.Result, error)
 	Release(ctx context.Context, c advisordomain.Call, key string, ifMatch uint64) (statelog.Result, error)
 	RequestRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunRequest) (statelog.Result, error)
 	BeginRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunBegun) (statelog.Result, error)
@@ -456,6 +457,17 @@ var opAdvisorLook = advisorWrite("advisor.look",
 		return w.Look(ctx, a.Call, a.Key, a.Look)
 	})
 
+type advisorActArgs struct {
+	Call advisordomain.Call
+	Key  string
+	Act  advisordomain.Act
+}
+
+var opAdvisorAct = advisorWrite("advisor.act",
+	func(ctx context.Context, w AdvisorWriter, a advisorActArgs) (statelog.Result, error) {
+		return w.Act(ctx, a.Call, a.Key, a.Act)
+	})
+
 type advisorReleaseArgs struct {
 	Call    advisordomain.Call
 	Key     string
@@ -808,6 +820,13 @@ func (x AdvisorWrites) Explain(ctx context.Context, c advisordomain.Call, key st
 func (x AdvisorWrites) Look(ctx context.Context, c advisordomain.Call, key string,
 	l advisordomain.Look) (statelog.Result, error) {
 	return call(ctx, x.r, opAdvisorLook, nil, advisorLookArgs{Call: c, Key: key, Look: l})
+}
+
+// Act writes one request the Advisor sends by itself for an episode, before it is sent or once
+// it was answered.
+func (x AdvisorWrites) Act(ctx context.Context, c advisordomain.Call, key string,
+	a advisordomain.Act) (statelog.Result, error) {
+	return call(ctx, x.r, opAdvisorAct, nil, advisorActArgs{Call: c, Key: key, Act: a})
 }
 
 // Release lifts a key's hold.

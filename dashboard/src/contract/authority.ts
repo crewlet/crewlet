@@ -36,6 +36,10 @@
  * shows the engine's own words for a refusal it met — and their rows are kept,
  * like `not_shared`'s, because the keys are the engine's whole set.
  *
+ * THE ENGINE'S OWN REQUEST. `not_alone` is a request the Advisor made with
+ * nobody asked, on a verb it may not take alone; like the assistant's two, no
+ * screen meets it.
+ *
  * THE ROLE GRANT. `not_granted` is an agent on a verb its role's grant in the
  * org chart (`seat_grant`, an admission) does not give it, which the chart
  * decides: no access a person holds widens what a role is given.
@@ -78,4 +82,5 @@ export const REFUSAL_SENTENCES: Readonly<Record<string, string | null>> = {
   ceiling: "The person this agent is working for can’t do this, so the agent can’t either.",
   assist_refused: "Ask Crewlet never does this, so it stays with you.",
   assist_scope: "Ask Crewlet can do this only as a change you approve.",
+  not_alone: "Crewlet does this only when a person asks for it.",
 };

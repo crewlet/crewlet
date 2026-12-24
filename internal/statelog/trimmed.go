@@ -24,11 +24,6 @@ import (
 // arbitration anchors below what a log no longer holds.
 const TrimmedKind = "trimmed"
 
-// TrimmedVersion is 1 for ever, for [BarrierVersion]'s reason: a build that
-// cannot decode a trimmed record defers it, keeping its anchors, and the record
-// has no payload a later version could extend.
-const TrimmedVersion = 1
-
 // AnchorsPerTrimmedRecord bounds the anchors one trimmed record's apply
 // removes, because the apply runs on the store's one writer on every node and
 // [ApplyTxTimeBudget] is checked only between records: a record removing a
@@ -111,12 +106,12 @@ func TrimmedFloor(stream string, s Subject) (Position, error) {
 //
 // Unlike a barrier's it stamps the writer: it removes rows, so an eviction
 // gate must be able to drop an evicted node's. The generation is the floor's,
-// the one the trim read the log in. No operation id: it would become a message
+// the one the trim read the log in. It needs no field, for ever: a build that
+// cannot decode one defers it and keeps its anchors. No operation id: it would become a message
 // id and a ledger row nothing resolves, and identical trimmed records are each
 // meant to land, each removing the next [AnchorsPerTrimmedRecord].
 func TrimmedEnvelope(floor Position, writer string) Envelope {
 	return Envelope{
-		V:       TrimmedVersion,
 		Kind:    TrimmedKind,
 		Subject: TrimmedSubject(floor),
 		Gen:     floor.Generation,
@@ -170,10 +165,10 @@ func checkTrimmed(d Domain, spec StreamSpec, floor Position, writer string, body
 	case err != nil:
 		return fmt.Errorf("statelog: %s's trimmed record does not decode through "+
 			"its own envelope reader, so every applier would stop on it: %w", name, err)
-	case !env.ReadableBy(TrimmedVersion):
-		return fmt.Errorf("statelog: %s's trimmed record is at version %d — an "+
+	case len(env.Needs) > 0:
+		return fmt.Errorf("statelog: %s's trimmed record needs %s — an "+
 			"older build would defer it and every anchor it names would stay",
-			name, env.V)
+			name, words.And(env.Needs))
 	case env.Kind != TrimmedKind || env.Subject != TrimmedSubject(floor):
 		return fmt.Errorf("statelog: %s's trimmed record reads back as a %q record "+
 			"on %q, not as %q — the framework would not recognise it and would "+

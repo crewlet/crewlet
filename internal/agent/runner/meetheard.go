@@ -26,8 +26,8 @@ type MeetHeard struct {
 // message to a run ([prompts.WakeMessage]), and to carry on.
 func (a Asked) meetContinuation(b provenance.Boundary) string {
 	return "## " + a.meetHeading("You") + "\n\n" + a.meetAccount(b) + "\n\n" +
-		"Carry on with the task from where you stopped, with this in mind: answer in the meet where it " +
-		"asks you, wait in it again, or leave it, and finish the task as it asks."
+		"Carry on with the task from where you stopped, with this in mind: while the meet is open, answer in " +
+		"it where it asks you, wait in it again, or leave it, and finish the task as it asks."
 }
 
 // meetReseed is [Asked.meetContinuation] for a fresh run carrying the work on.

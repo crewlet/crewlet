@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -52,7 +53,7 @@ func (s *silentMeets) UpdateMeet(ctx context.Context, id uuid.UUID, apply func(c
 }
 
 // fullMeetRig is swe's run-1 joined in a meet ops called, its record filled to
-// the last wake it may hold where full, with the meets' own store.
+// the last message of a meet it may hold where full, with the meets' own store.
 func fullMeetRig(t *testing.T, full bool) (*routerRig, meet.Meet, *silentMeets) {
 	t.Helper()
 	ctx := t.Context()
@@ -80,17 +81,56 @@ func fullMeetRig(t *testing.T, full bool) (*routerRig, meet.Meet, *silentMeets) 
 		t.Fatal(err)
 	}
 	for i := 0; full; i++ {
-		_, err := r.store.FileWake(ctx, "run-1", sandbox.WakeFiling{Launch: r.job, Room: sandbox.RoomKept,
+		_, err := r.store.FileWake(ctx, "run-1", sandbox.WakeFiling{Launch: r.job, Room: sandbox.RoomMeet,
 			Wake: sandbox.SealedWake{ID: "full-" + strconv.Itoa(i), Sealed: []byte("sealed"),
 				Units: sandbox.MaxWakeItemUnits}})
 		if errors.Is(err, sandbox.ErrWakesSpent) {
 			break
 		}
-		if err != nil || i > sandbox.MaxTurnWakes {
+		if err != nil || i > sandbox.MaxMeetWakes {
 			t.Fatalf("filling the run's record: %v after %d", err, i)
 		}
 	}
 	return r, m, meets
+}
+
+// fillOthers fills run-1's record to the last wake it may hold of what is no meet's.
+func fillOthers(t *testing.T, r *routerRig) {
+	t.Helper()
+	for i := range sandbox.MaxJobWakes {
+		if _, err := r.store.FileWake(t.Context(), "run-1", sandbox.WakeFiling{Launch: r.job, Room: sandbox.RoomKept,
+			Wake: sandbox.SealedWake{ID: "busy-" + strconv.Itoa(i), Sealed: []byte("sealed"),
+				Units: sandbox.MaxWakeItemUnits}}); err != nil {
+			t.Fatalf("filling the run's record: %v after %d", err, i)
+		}
+	}
+}
+
+// A BUSY THREAD COSTS A MEET NO MESSAGE: a run whose record holds every other wake it
+// may, none of them read while its job works, is handed the meet's whole budget at
+// its widest, and no writer is told that a message did not reach it.
+//
+// Mutation: hold a meet's messages to the room of the others, or their seals to half
+// of theirs, and this goes red.
+func TestABusyThreadCostsAMeetNoMessage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, m, _ := fullMeetRig(t, false)
+	fillOthers(t, r)
+	// SIX BYTES A CHARACTER in its seal, which writes the words as JSON does.
+	widest := strings.Repeat("<", steer.MaxWakeRunes)
+	for seq := 1; seq <= meet.MessageBudget; seq++ {
+		ev := events.New(meetFor("swe", m.Message(seq, "ops", "ops-turn", nil, widest, true, false)),
+			events.TraceContext{})
+		got := r.decide(t, ev)
+		if filed := slices.Contains(r.idsOn(t, "run-1"), ev.ID.String()); got.Outcome != queue.OutcomeAck || !filed {
+			t.Fatalf("message %d of the meet came to %+v, on the run's record %v; want it there", seq, got, filed)
+		}
+	}
+	if cur, err := r.e.meets.Get(ctx, m.ID); err != nil || cur.Seq != m.Seq {
+		t.Errorf("the engine said %d words in the meet (%v), want none: every message reached the run",
+			cur.Seq-m.Seq, err)
+	}
 }
 
 // decide has swe's inbox decide msg, delivered to it as ev.
@@ -115,7 +155,7 @@ func TestTheEnginesWordInAMeetWaitsForAFullRun(t *testing.T) {
 	ctx := t.Context()
 	r, m, _ := fullMeetRig(t, true)
 	closed, err := r.e.meets.Update(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {
@@ -220,7 +260,7 @@ func TestACloseACutWaitWasHandedEndsTheMeetForItsRun(t *testing.T) {
 func closes(t *testing.T, r *routerRig, m meet.Meet) *events.Event {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {
@@ -228,6 +268,42 @@ func closes(t *testing.T, r *routerRig, m meet.Meet) *events.Event {
 	}
 	return events.New(meetFor("swe", closed.Message(closed.Seq, "", "", nil, "ops closed the meet", false, true)),
 		events.TraceContext{})
+}
+
+// leavingRuns is a run store told that a run leaves a meet before the row says so.
+type leavingRuns struct {
+	sandbox.PendingStore
+	leaving func()
+}
+
+func (s leavingRuns) LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
+	s.leaving()
+	return s.PendingStore.LeaveMeet(ctx, turnID, id)
+}
+
+// A CLOSE IS HEARD ONCE, THOUGH ITS WORD COMES AS A HELD WAIT READS IT OFF THE
+// RECORD: the wait listens until the run is out of the meet, so the word is handed
+// to it or finds nobody there, and is no note for the run to read again.
+//
+// Mutation: take the run out of the meet once the wait stopped listening, and this
+// goes red.
+func TestACloseThatComesAsAWaitReadsItOffTheRecordIsHeardOnce(t *testing.T) {
+	t.Parallel()
+	r, m, _ := fullMeetRig(t, false)
+	word := closes(t, r, m)
+	run := mustRow(t, r.store, "run-1")
+	r.runs.store = leavingRuns{PendingStore: r.store, leaving: sync.OnceFunc(func() { r.decide(t, word) })}
+	got, err := r.e.holdMeetWait(t.Context(), run, m.ID, "swe", time.Minute)
+	if err != nil || got.Ended != meetHeard || len(got.Heard) != 1 || !got.Heard[0].Closing {
+		t.Fatalf("the wait answered %+v, %v; want it to hear the close once", got, err)
+	}
+	if !r.e.meetSettled(t.Context(), "swe", word) || slices.Contains(r.idsOn(t, "run-1"), word.ID.String()) {
+		t.Errorf("the word is settled %v and on the run's record %v, want it settled and heard by the wait alone",
+			r.e.meetSettled(t.Context(), "swe", word), slices.Contains(r.idsOn(t, "run-1"), word.ID.String()))
+	}
+	if row := mustRow(t, r.store, "run-1"); len(row.Meets) != 0 {
+		t.Errorf("the run that heard the close is still in %v", row.Meets)
+	}
 }
 
 // A MEMBER'S LAST MESSAGE IS NEVER LOST TO THE CLOSE THAT FOLLOWS IT: decided once
@@ -379,7 +455,7 @@ func routesMeets(r *routerRig, d *Dispatcher) {
 func (r *routerRig) closes(t *testing.T, m meet.Meet) types.MeetMessage {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {
@@ -781,7 +857,8 @@ func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
 		t.Run("in a meet meanwhile "+strconv.FormatBool(meets), func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			r, m, _ := fullMeetRig(t, true)
+			r, m, _ := fullMeetRig(t, false)
+			fillOthers(t, r)
 			ran := subscribeBeside(t, r)
 			row := mustRow(t, r.store, "run-1")
 			ledger := newBridgeLedger(r.store)

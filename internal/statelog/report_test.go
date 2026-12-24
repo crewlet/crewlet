@@ -107,7 +107,7 @@ func TestATermADomainDoesNotHaveIsAbsentRatherThanUnknown(t *testing.T) {
 		NodeID:           "node-1",
 		At:               reportAt,
 		RegisterReadable: true,
-		Domains:          []statelog.DomainInputs{healthyDomain("vectors", false)},
+		Domains:          []statelog.DomainInputs{healthyDomain("usage", false)},
 	})
 	got := term(t, rep.Domains[0], statelog.TermFeedAckFloor)
 	if got.State != statelog.TermAbsent {
@@ -202,7 +202,7 @@ func TestAnUnreadableCeilingIsNotZeroHeadroom(t *testing.T) {
 // Two logs fill at different rates; "10% left" alone sends an operator to both.
 func TestTheHeadroomAlarmNamesItsDomain(t *testing.T) {
 	t.Parallel()
-	full := healthyDomain("vectors", false)
+	full := healthyDomain("usage", false)
 	full.Bytes, full.MaxBytes = 97, 100
 	rep := statelog.NewReport(statelog.ReportInputs{
 		NodeID:  "node-1",
@@ -218,7 +218,7 @@ func TestTheHeadroomAlarmNamesItsDomain(t *testing.T) {
 	if len(fired) != 1 {
 		t.Fatalf("one domain is at 3%% headroom and %d headroom alarm(s) fired", len(fired))
 	}
-	if d := fired[0].Domains; len(d) != 1 || !slices.Equal(d[0].Domains, []string{"vectors"}) {
+	if d := fired[0].Domains; len(d) != 1 || !slices.Equal(d[0].Domains, []string{"usage"}) {
 		t.Errorf("the headroom alarm names %+v, not the log that is filling", d)
 	}
 	if !strings.Contains(fired[0].Detail, "3%") {
@@ -426,7 +426,7 @@ func TestAReservedLogsHeadroomIsOfItsOrdinaryCeiling(t *testing.T) {
 	reserved := healthyDomain("tracker", true)
 	reserved.Bytes, reserved.MaxBytes = 1408<<20, 1600<<20
 	reserved.Reservation = statelog.Reservation{Kept: true, MaxAppend: 4 << 10}
-	plain := healthyDomain("vectors", false)
+	plain := healthyDomain("usage", false)
 	plain.Bytes, plain.MaxBytes = 1408<<20, 1600<<20
 	rep := statelog.NewReport(statelog.ReportInputs{
 		NodeID: "node-1", At: reportAt,
@@ -441,7 +441,7 @@ func TestAReservedLogsHeadroomIsOfItsOrdinaryCeiling(t *testing.T) {
 		reserve  uint64
 	}{
 		"tracker": {headroom: 92.0 / 1500, reserve: 100 << 20},
-		"vectors": {headroom: 192.0 / 1600, reserve: 0},
+		"usage":   {headroom: 192.0 / 1600, reserve: 0},
 	} {
 		d := byName[name]
 		if d.HeadroomFraction == nil || *d.HeadroomFraction != want.headroom {
@@ -596,14 +596,14 @@ func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 		{NodeID: "evicted", At: reportAt.Add(-time.Hour)},
 		{NodeID: "half", At: reportAt.Add(-time.Hour)},
 		{NodeID: "everywhere", At: reportAt.Add(-time.Hour)},
-		{NodeID: "vectors-only", At: reportAt.Add(-time.Hour)},
+		{NodeID: "usage-only", At: reportAt.Add(-time.Hour)},
 	}
 	tracker.Clock = coord.LogAt(reportAt)
 	pages := healthyDomain("pages", true)
 	pages.Tombstones = []statelog.Tombstone{{NodeID: "everywhere", At: reportAt.Add(-time.Hour)}}
 	pages.Clock = coord.LogAt(reportAt)
-	vectors := healthyDomain("vectors", true)
-	vectors.CarriesNone = true
+	usage := healthyDomain("usage", true)
+	usage.CarriesNone = true
 	row := func(node string, positions map[string]coord.DomainPosition) coord.NodePositions {
 		return coord.NodePositions{NodeID: node, At: reportAt, Domains: positions}
 	}
@@ -611,10 +611,10 @@ func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 		NodeID:           "node-1",
 		At:               reportAt,
 		RegisterReadable: true,
-		Domains:          []statelog.DomainInputs{tracker, pages, vectors},
+		Domains:          []statelog.DomainInputs{tracker, pages, usage},
 		Register: []coord.NodePositions{
-			row("everywhere", map[string]coord.DomainPosition{"tracker": {Seq: 2}, "vectors": {Seq: 2}}),
-			row("vectors-only", map[string]coord.DomainPosition{"vectors": {Seq: 2}}),
+			row("everywhere", map[string]coord.DomainPosition{"tracker": {Seq: 2}, "usage": {Seq: 2}}),
+			row("usage-only", map[string]coord.DomainPosition{"usage": {Seq: 2}}),
 			row("server", map[string]coord.DomainPosition{"tracker": {Seq: 9}, "pages": {Seq: 9}}),
 			row("evicted", map[string]coord.DomainPosition{"tracker": {Seq: 2}}),
 			row("half", map[string]coord.DomainPosition{"tracker": {Seq: 2}, "pages": {Seq: 2}}),
@@ -624,7 +624,7 @@ func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 	for _, n := range rep.Nodes {
 		marks[n.NodeID] = n.Counted
 	}
-	want := map[string]bool{"server": true, "evicted": false, "half": true, "everywhere": false, "vectors-only": true}
+	want := map[string]bool{"server": true, "evicted": false, "half": true, "everywhere": false, "usage-only": true}
 	if !maps.Equal(marks, want) {
 		t.Errorf("the node block marks counted %v, want %v", marks, want)
 	}
@@ -823,10 +823,10 @@ func TestAHeldRecordAndAnUnreadableFloorAreEachLogsOwnAlarm(t *testing.T) {
 	t.Parallel()
 	identity := healthyDomain("iam", true)
 	identity.DeferredAge = 2 * time.Hour
-	identity.DeferredRecord = "at CREWLET_IAM@1:88, written at record version 2 against the 1 this build reads"
+	identity.DeferredRecord = "at CREWLET_IAM@1:88, needing person.Phone"
 	work := healthyDomain("tracker", true)
 	work.DeferredAge = 40 * time.Minute
-	work.DeferredRecord = "at CREWLET_TRACKER@1:640, written at record version 3 against the 2 this build reads"
+	work.DeferredRecord = "at CREWLET_TRACKER@1:640, needing task.Asks"
 	// AND ONE LOG'S FLOOR UNREADABLE, the other's fine.
 	work.FloorUnknownFor = 3 * time.Minute
 	work.FloorUnknownCause = "the published floor for tracker is at generation 2 and this node is on 1"
@@ -1442,7 +1442,7 @@ func TestAPositionFromAnotherGenerationIsLabelledRatherThanCompared(t *testing.T
 					LogDiverged: true}}},
 			{NodeID: "node-3", At: reportAt, Domains: map[string]coord.DomainPosition{
 				"tracker": {Generation: 2, Seq: 5, AppliedThrough: 5},
-				"vectors": {Generation: 0, Seq: 9, AppliedThrough: 9}}},
+				"usage":   {Generation: 0, Seq: 9, AppliedThrough: 9}}},
 		},
 	})
 	nodes := map[string]statelog.NodeReport{}
@@ -1471,7 +1471,7 @@ func TestAPositionFromAnotherGenerationIsLabelledRatherThanCompared(t *testing.T
 		t.Errorf("a generation-2 position under a generation-1 log reads %+v, want "+
 			"ahead with no lag", ahead)
 	}
-	if got := nodes["node-3"].Domains["vectors"].GenerationState; got != statelog.GenerationUnknown {
+	if got := nodes["node-3"].Domains["usage"].GenerationState; got != statelog.GenerationUnknown {
 		t.Errorf("a domain this node does not run reads %q, want unknown", got)
 	}
 	for _, s := range statelog.GenerationStates() {

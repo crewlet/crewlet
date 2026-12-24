@@ -111,7 +111,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, OpenerSeq: math.MaxUint64, OpenerStoredAt: widestAt,
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
-			RecordVersion: math.MinInt64, LogDiverged: true}
+			LogDiverged: true}
 	}
 	add(PositionsWidest{Class: coord.PositionClass, Key: coord.PositionKey(node.NodeID),
 		Bound: coord.SmallValueBytes, Record: node,
@@ -485,8 +485,8 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
-	restart := coord.MCPRestart{Server: escaped(coord.MaxMCPServerNameBytes), Seat: seat, At: widestAt, Ask: seat,
-		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
+	restart := coord.MCPRestart{Server: escaped(coord.MaxMCPServerNameBytes), Seat: seat, Mode: coord.MCPRestartDown,
+		At: widestAt, Ask: seat, By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.MCPRestartClass, Key: coord.MCPRestartKey(restart.Entry()),
 		Bound: coord.SmallValueBytes, Record: restart,
 		Write: func(ctx context.Context, f coord.Fleet) error {

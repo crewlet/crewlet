@@ -20,9 +20,10 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 )
 
-// A RUNNING NODE HAS SAID WHAT ITS BUILD READS ON EVERY LOG, exactly: one
-// missing says nothing of the node, and one naming a field the build does not
-// read would let a record of that field past it.
+// A RUNNING NODE HAS SAID WHAT ITS BUILD READS ON EVERY LOG, exactly: a writer
+// about to publish a field an older build cannot read waits on these records
+// alone, so one missing holds every such writer in the fleet back, and one
+// naming a field the build does not read lets a record past it.
 //
 // Mutation: leave a log out of [stateLog.recordReads], or record another
 // log's fields, and this is red.
@@ -40,14 +41,12 @@ func TestARunningNodeHasSaidWhatItReadsOnEveryLog(t *testing.T) {
 }
 
 // A REGISTER THAT LOST ITS RECORDS UNDER A RUNNING NODE HAS THEM AGAIN ON THE
-// NEXT BEAT, with no restart; so does one saying something else, which an older
-// build started under this node's id would have left.
-//
-// The writes are refused while the records are gone, so this node's own
-// heartbeat cannot repair them before they are read missing.
-//
-// A beat whose own position row is refused still writes them: such a row can be
-// refused beat after beat, and the records would stay lost as long.
+// NEXT BEAT, with no restart: while one is missing every writer of a field an
+// older build cannot read waits, naming the node and the log, and the beat that
+// finds it missing opens the wait. So does one saying something else, as an
+// older build started under this node's id would leave. The writes are refused
+// while the records are gone, so no heartbeat repairs them before the wait is
+// read shut. A beat whose own position row is refused still writes them.
 //
 // Mutation: write the records at boot alone, skip a log that already has a
 // record whatever it says, or end the beat at a refused row, and this is red.
@@ -58,7 +57,12 @@ func TestALostRecordOfWhatANodeReadsIsWrittenAgainByTheNextBeat(t *testing.T) {
 		refused.stampedStore = b.Fleet
 		b.Fleet = refused
 	})
-	ctx, s, self := t.Context(), e.core.Load().log, e.selfNode()
+	ctx, s := t.Context(), e.core.Load().log
+	exec, self := executordomain.Domain{}.Name(), e.selfNode()
+	s.publishPositions(ctx)
+	if why := e.followUpReaders(ctx); why != "" {
+		t.Fatalf("with every record written the wait answers %q, want it open", why)
+	}
 
 	refused.down.Store(true)
 	register, err := js.KeyValue(ctx, "crewlet_statelog_positions")
@@ -71,22 +75,28 @@ func TestALostRecordOfWhatANodeReadsIsWrittenAgainByTheNextBeat(t *testing.T) {
 		}
 	}
 	s.publishPositions(ctx)
-	for _, domain := range registeredDomains() {
-		if got, said, err := e.backends.Fleet.RecordReadsOf(ctx, domain.Name(), self); err != nil || said {
-			t.Fatalf("with its writes refused %s's record reads %+v (%v, %v), want none",
-				domain.Name(), got, said, err)
-		}
+	if why := e.followUpReaders(ctx); !strings.Contains(why, "node "+self+" has not said") ||
+		!strings.Contains(why, "executor log") {
+		t.Fatalf("with this node's record gone the wait answers %q, want it shut naming "+
+			"the node and the log", why)
 	}
 
 	refused.down.Store(false)
 	s.publishPositions(ctx)
+	if why := e.followUpReaders(ctx); why != "" {
+		t.Errorf("a beat after its record was lost the wait answers %q, want it open "+
+			"with no restart", why)
+	}
 	saysThisBuilds(t, e, "a beat after its record was lost")
 
 	if err := refused.stampedStore.PutRecordReads(ctx, coord.RecordReads{
-		Log: executordomain.Domain{}.Name(), NodeID: self, Fields: []string{}}); err != nil {
+		Log: exec, NodeID: self, Fields: []string{}}); err != nil {
 		t.Fatalf("leave an older build's record: %v", err)
 	}
 	s.publishPositions(ctx)
+	if why := e.followUpReaders(ctx); why != "" {
+		t.Errorf("a beat after an older build's record stood the wait answers %q, want it open", why)
+	}
 	saysThisBuilds(t, e, "a beat after an older build's record stood")
 
 	refused.rows.Store(true)
@@ -97,6 +107,15 @@ func TestALostRecordOfWhatANodeReadsIsWrittenAgainByTheNextBeat(t *testing.T) {
 	}
 	s.publishPositions(ctx)
 	saysThisBuilds(t, e, "a beat whose position row was refused after its record was lost")
+
+	// A RECORD THAT COULD NOT BE READ IS NOT A NODE THAT HAS NOT SAID: both hold
+	// the writer back, and only the second is that node's to repair.
+	// Mutation: read a store that refuses as a node with no record.
+	refused.unread.Store(true)
+	if why := e.followUpReaders(ctx); !strings.Contains(why, "could not be read") ||
+		strings.Contains(why, "has not said") {
+		t.Errorf("with the records unreadable the wait answers %q, want it shut saying so", why)
+	}
 }
 
 // saysThisBuilds holds every log's record of this node to what its build reads.
@@ -112,8 +131,8 @@ func saysThisBuilds(t *testing.T, e *Engine, when string) {
 }
 
 // A NODE THAT CANNOT SAY WHAT IT READS DOES NOT START, and says so: started
-// anyway under a newer build's id, it would apply while its record still said the
-// newer's fields. It has published no position either, so
+// anyway under a newer build's id, it would apply while every writer still
+// counted it at the newer's fields. It has published no position either, so
 // nothing counts it, and made no log: the records come before the logs, and the
 // logs before their appliers.
 //
@@ -480,12 +499,19 @@ func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePositions, err
 }
 
 // refusedReads is a fleet store that refuses to record what a node reads while
-// it is down, counting the asks it refused, and a position row while rows is
-// set, and does everything else.
+// it is down, counting the asks it refused, a position row while rows is set, and
+// to read any node's record while unread is, and does everything else.
 type refusedReads struct {
 	stampedStore
-	down, rows atomic.Bool
-	asks       atomic.Int32
+	down, rows, unread atomic.Bool
+	asks               atomic.Int32
+}
+
+func (f *refusedReads) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
+	if f.unread.Load() {
+		return coord.RecordReads{}, false, errReadsRefused
+	}
+	return f.stampedStore.RecordReadsOf(ctx, log, node)
 }
 
 func (f *refusedReads) PutPositions(ctx context.Context, row coord.NodePositions) error {
