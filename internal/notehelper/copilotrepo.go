@@ -309,7 +309,7 @@ func runCopilotNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr 
 // copilotNestedListing is the checkouts handed as a Copilot firing lists them:
 // each one's skills ([skillsListing]), since Copilot lists no skill copied
 // after its launch (measured, row m8), then what the firing left out, within
-// one firing's bound ([listingBudget.listings], the left out first).
+// one firing's bound ([listingBudget.listings]).
 func copilotNestedListing(handed []handedCheckout, skipped []string) string {
 	skills, left := newListingBudget().listings(handed, skipped)
 	return strings.Join(appendNonEmpty(appendNonEmpty(nil, skills...), left), "\n\n")

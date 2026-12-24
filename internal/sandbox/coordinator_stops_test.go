@@ -1509,6 +1509,14 @@ func (s *refusingStore) Handed(ctx context.Context, run PendingRun) (string, err
 	return s.inner.Handed(ctx, run)
 }
 
+func (s *refusingStore) JoinHanded(ctx context.Context, turnID, job string,
+	add func(sealed string) (next, incomplete string)) error {
+	if s.called("JoinHanded") {
+		return errRefusedCall
+	}
+	return s.inner.JoinHanded(ctx, turnID, job, add)
+}
+
 func (s *refusingStore) AddHanded(ctx context.Context, run PendingRun,
 	add func(sealed string) (string, string)) (bool, error) {
 	if s.called("AddHanded") {

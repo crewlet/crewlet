@@ -106,7 +106,7 @@ roles:
 	if kept, err := coordinator.KeepsBox(t.Context(), manager, listed[0], sandbox.PendingRun{}); err != nil || !kept {
 		t.Fatalf("the restarted node's sweep is told the box is kept: %v, %v; want it kept", kept, err)
 	}
-	if lost, err := manager.KeptBoxes().Take(t.Context(), box.ID(), "turn-1", "turn-2"); err != nil || lost != "" {
+	if lost, err := manager.KeptBoxes().Take(t.Context(), sandbox.KeptBox{Box: box.ID(), Turn: "turn-1"}, "turn-2", ""); err != nil || lost != "" {
 		t.Fatalf("Take = %q, %v", lost, err)
 	}
 	if _, outcome, err := cell.TakeBox(t.Context(), record, sandbox.Spec{TurnID: "turn-2"}); err != nil ||

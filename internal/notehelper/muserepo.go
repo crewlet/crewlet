@@ -65,7 +65,7 @@ func runMuseNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr
 // first in order, every other named by its files; each one's skills listed
 // by name and path ([skillsListing]), as Muse lists no skill copied after it
 // started but reads one by either (measured, row mid); what the firing left
-// out ([skippedListing]), taken first, the skills cut where the bound falls;
+// out ([skippedListing]), cut for the skills ([listingBudget.listings]);
 // and a skip-log line for each checkout the cut drops whole, claimed for good.
 func museNestedAnswer(handed []handedCheckout, skipped []string) (string, []string) {
 	room := museAnswerBytes - len(museNestedEncode(""))
@@ -91,17 +91,18 @@ func museNestedAnswer(handed []handedCheckout, skipped []string) (string, []stri
 		}
 		whole = append(whole, "for `"+h.name+"` with root "+h.root+"\n\n"+strings.Join(files, "\n\n"))
 	}
-	// EVERY CHECKOUT NAMED FIRST, then what the firing left out held room
-	// for, then each made whole in order while the bound holds: one too big
-	// for it never keeps a later one from being named, nor a left-out line.
+	// EVERY CHECKOUT NAMED FIRST, then the skills copied and what the firing left
+	// out held room for, then each made whole in order while the bound holds: one
+	// too big for it never keeps a later one, a skill or a left-out line from being named.
 	apart := museEscapedBytes("\n\n")
 	used := apart * max(len(named)-1, 0)
 	for _, n := range named {
 		used += museEscapedBytes(n)
 	}
-	held := 0
-	if leftOut := skippedListing(skipped); leftOut != "" {
-		held = museEscapedBytes(leftOut) + apart
+	all := museListings(math.MaxInt)
+	held := all.cost(skippedListing(skipped))
+	for _, h := range handed {
+		held += all.cost(skillsListing(h))
 	}
 	blocks := append([]string(nil), named...)
 	for i := range whole {
@@ -109,37 +110,29 @@ func museNestedAnswer(handed []handedCheckout, skipped []string) (string, []stri
 			blocks[i], used = whole[i], used+grow
 		}
 	}
-	budget := &escapedBudget{left: room - used, started: len(named) > 0}
 	if used > room {
-		budget.left, budget.started, blocks = room, false, nil
+		budget := museListings(room + apart) // nothing stands before the first
+		used, blocks = room, nil
 		for i, n := range named {
 			b := budget.take(n)
 			if b != n {
 				dropped = append(dropped, fmt.Sprintf("the instructions of %s are left out of the hook's answer: "+
 					"the names of the checkouts cloned since the last call pass what one answer holds", roots[i]))
 			}
-			if b != "" {
-				blocks = append(blocks, b)
-			}
+			blocks = appendNonEmpty(blocks, b)
 		}
 	}
-	// WHAT WAS LEFT OUT IS TAKEN FIRST, shown last: a claimed checkout's file
-	// or skill not handed is the model's only by its line ([listingBudget.listings]).
-	left := budget.take(skippedListing(skipped))
-	for _, h := range handed {
-		listing := skillsListing(h)
-		b := budget.take(listing)
-		if b != listing {
+	if len(named) == 0 {
+		used -= apart // nor before the first listing
+	}
+	skills, left := museListings(room-used).listings(handed, skipped)
+	for i, h := range handed {
+		if skills[i] != skillsListing(h) {
 			dropped = append(dropped, fmt.Sprintf("the skills of %s are copied but not all listed in the hook's "+
 				"answer, which they pass", h.root))
 		}
-		if b != "" {
-			blocks = append(blocks, b)
-		}
 	}
-	if left != "" {
-		blocks = append(blocks, left)
-	}
+	blocks = appendNonEmpty(appendNonEmpty(blocks, skills...), left)
 	if len(blocks) == 0 {
 		return "", dropped
 	}
@@ -167,7 +160,7 @@ func museFiring() *firingBound {
 	room := museAnswerBytes - len(museNestedEncode(""))
 	apart := museEscapedBytes("\n\n")
 	return &firingBound{left: math.MaxInt, count: museEscapedBytes, unitBytes: 1, readCap: room,
-		nameCount: museEscapedBytes, names: room - museEscapedBytes(skippedListing([]string{""})) - apart,
+		nameCount: museEscapedBytes, names: museListings(room).namesWithin(),
 		nameCost: func(name, root string, parts []instructionPart) int {
 			return museEscapedBytes(museNamed(name, root, parts)) + apart
 		},
@@ -201,45 +194,9 @@ func museJSON(v any) string {
 // JSON escapes one character at a time, so pieces joined take their sum.
 func museEscapedBytes(s string) int { return len(museJSON(s)) - len(`""`+"\n") }
 
-// escapedBudget is what is left of an answer's bound in escaped bytes, to the
-// byte: Muse Code 1.4.25 delivers an answer of 16,384 bytes and nothing of
-// one of 16,385 (measured, rows hc1 and hc2); whether a block was taken
-// already, which the next is apart from, and whether one was cut.
-type escapedBudget struct {
-	left         int
-	started, cut bool
-}
-
-// take is block within what is left of b, apart from the one before, if any,
-// by a blank line: whole where it fits, else cut after its last line that does
-// with [museNestedListingCut], once; "" for an empty block and every block
-// after a cut.
-func (b *escapedBudget) take(block string) string {
-	if block == "" || b.cut {
-		return ""
-	}
-	apart := 0
-	if b.started {
-		apart = museEscapedBytes("\n\n")
-	}
-	if n := museEscapedBytes(block) + apart; n <= b.left {
-		b.left, b.started = b.left-n, true
-		return block
-	}
-	b.cut = true
-	room := b.left - apart - museEscapedBytes(museNestedListingCut)
-	if room < 0 {
-		return ""
-	}
-	var kept []string
-	for _, line := range strings.Split(block, "\n") {
-		n := museEscapedBytes(line + "\n")
-		if n > room {
-			break
-		}
-		room -= n
-		kept = append(kept, line)
-	}
-	b.started = true
-	return strings.Join(append(kept, museNestedListingCut), "\n")
+// museListings is a budget of bound escaped bytes for an answer's listings, to the
+// byte: Muse Code 1.4.25 delivers an answer of 16,384 bytes and nothing of one of
+// 16,385 (measured, rows hc1 and hc2).
+func museListings(bound int) *listingBudget {
+	return newListingBudgetOf(bound, museEscapedBytes, museNestedListingCut)
 }

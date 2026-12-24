@@ -62,7 +62,7 @@ func runHookNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr
 // claudeNestedContext is the checkouts handed as a Claude Code firing hands
 // them: each one's skills listed ([skillsListing]), then what the firing left
 // out ([skippedListing]), within one listing's bound
-// ([listingBudget.listings], the left out first).
+// ([listingBudget.listings]).
 func claudeNestedContext(handed []handedCheckout, skipped []string) string {
 	skills, left := newListingBudget().listings(handed, skipped)
 	return strings.Join(appendNonEmpty(appendNonEmpty(nil, skills...), left), "\n\n")

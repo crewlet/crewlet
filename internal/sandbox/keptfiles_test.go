@@ -67,17 +67,18 @@ func TestAKeptBoxsRecordIsReadBackWhole(t *testing.T) {
 		at := time.Date(2026, 12, 16, 20, 31, 5, 123456000, time.UTC)
 		first := keptRecord("box-1", "turn-1", at)
 		first.TakenBy, first.Gone, first.MemoryLaunch = "turn-2", executorkeep.BoxUnkept, "sha256:launch-1"
-		first.Past = []string{"turn-0"}
+		first.Past, first.Handed, first.Version = []string{"turn-0"}, "sealed-1", keptRecordVersion
 		again := KeptBox{Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
 			Placement: Kubernetes, ImageID: "sha256:img-2", SetupKey: "key-2", Bytes: 2 << 30,
 			KeptAt: at.Add(time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at.Add(-2 * time.Hour)),
 			Removed: []string{".config/other/token"}, RemovedMore: 5, TakenBy: "turn-3",
-			Gone: executorkeep.BoxTaken, MemoryLaunch: "sha256:launch-2", Past: []string{"turn-0", "turn-1"}}
+			Gone: executorkeep.BoxTaken, MemoryLaunch: "sha256:launch-2", Past: []string{"turn-0", "turn-1"},
+			Handed: "sealed-2", Version: keptRecordVersion}
 		if unset := keptFieldsUnset(first); len(unset) != 0 {
 			t.Fatalf("the first keep leaves %v unset, so its round trip proves nothing", unset)
 		}
-		if d := keptFieldsDiffering(first, again); len(d) != len(keptStoredFields())-1 {
-			t.Fatalf("the second keep changes %v; it must change every field but Box", d)
+		if d := keptFieldsDiffering(first, again); len(d) != len(keptStoredFields())-2 {
+			t.Fatalf("the second keep changes %v; it must change every field but Box and Version, this build's", d)
 		}
 		for _, want := range []KeptBox{first, again} {
 			if err := reopen().Keep(t.Context(), want); err != nil {
@@ -157,7 +158,7 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 			if err := reopen().Keep(t.Context(), keptRecord(box, "turn-1", at)); err != nil {
 				t.Fatalf("Keep: %v", err)
 			}
-			if lost, err := reopen().Take(t.Context(), box, "turn-0", "next-x"); err != nil ||
+			if lost, err := reopen().Take(t.Context(), KeptBox{Box: box, Turn: "turn-0"}, "next-x", ""); err != nil ||
 				lost != executorkeep.BoxTaken {
 				t.Fatalf("a take for a turn the record does not name = %q, %v; want taken", lost, err)
 			}
@@ -171,7 +172,7 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 				by, store := fmt.Sprintf("next-%d", i), reopen()
 				wg.Go(func() {
 					<-start
-					lost, err := store.Take(t.Context(), box, "turn-1", by)
+					lost, err := store.Take(t.Context(), KeptBox{Box: box, Turn: "turn-1"}, by, "")
 					if err != nil {
 						t.Errorf("Take(%s): %v", by, err)
 						return
@@ -196,7 +197,7 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 				records[i].TakenBy != wins[0] {
 				t.Fatalf("records = %+v; want %s taken by %s", records, box, wins[0])
 			}
-			if lost, err := reopen().Take(t.Context(), box, "turn-1", wins[0]); err != nil || lost != "" {
+			if lost, err := reopen().Take(t.Context(), KeptBox{Box: box, Turn: "turn-1"}, wins[0], ""); err != nil || lost != "" {
 				t.Fatalf("the winner's take made again = %q, %v; want it", lost, err)
 			}
 		}
@@ -206,7 +207,7 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 		if err := reopen().Keep(t.Context(), gone); err != nil {
 			t.Fatalf("Keep: %v", err)
 		}
-		if lost, err := reopen().Take(t.Context(), "box-gone", "turn-2", "next-e"); err != nil ||
+		if lost, err := reopen().Take(t.Context(), KeptBox{Box: "box-gone", Turn: "turn-2"}, "next-e", ""); err != nil ||
 			lost != executorkeep.BoxEvicted {
 			t.Fatalf("a take of an evicted box = %q, %v; want evicted", lost, err)
 		}
@@ -215,7 +216,7 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 				t.Fatalf("Forget, of a record there or gone: %v", err)
 			}
 		}
-		if lost, err := reopen().Take(t.Context(), "box-gone", "turn-2", "next-e"); err != nil ||
+		if lost, err := reopen().Take(t.Context(), KeptBox{Box: "box-gone", Turn: "turn-2"}, "next-e", ""); err != nil ||
 			lost != executorkeep.BoxUnkept {
 			t.Fatalf("a take of a box released since it was listed = %q, %v; want not_kept", lost, err)
 		}
@@ -233,7 +234,7 @@ func TestAHostThatNeverKeptABoxRecordsNone(t *testing.T) {
 	if err != nil || len(records) != 0 {
 		t.Errorf("List = %+v, %v; want none", records, err)
 	}
-	if lost, err := files.Take(t.Context(), "box-1", "t1", "t2"); err != nil || lost != executorkeep.BoxUnkept {
+	if lost, err := files.Take(t.Context(), KeptBox{Box: "box-1", Turn: "t1"}, "t2", ""); err != nil || lost != executorkeep.BoxUnkept {
 		t.Errorf("Take = %q, %v; want not_kept", lost, err)
 	}
 	if err := errors.Join(files.Forget(t.Context(), KeptBox{Box: "box-1"}), files.Tidy(t.Context())); err != nil {
@@ -250,7 +251,7 @@ func TestAnIDThatIsAPathNamesNoRecord(t *testing.T) {
 	t.Parallel()
 	files := filesAt(t, t.TempDir())
 	for _, id := range []string{"", "..", "../boxes/b", "a/b"} {
-		_, err := files.Take(t.Context(), id, "t1", "t2")
+		_, err := files.Take(t.Context(), KeptBox{Box: id, Turn: "t1"}, "t2", "")
 		if kept := files.Keep(t.Context(), KeptBox{Box: id, Turn: "t1"}); kept == nil || err == nil ||
 			files.Forget(t.Context(), KeptBox{Box: id}) == nil {
 			t.Errorf("box id %q was taken for one: keep %v, take %v", id, kept, err)
@@ -546,7 +547,7 @@ func TestALaunchNeverWaitsOnAStuckRecord(t *testing.T) {
 		defer held.Release()
 
 		began := time.Now()
-		if _, err := filesAt(t, h.root).Take(t.Context(), kept.Box, "t2", "t9"); !errors.Is(err, flock.ErrHeld) {
+		if _, err := filesAt(t, h.root).Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t9", ""); !errors.Is(err, flock.ErrHeld) {
 			t.Fatalf("a take under a held lock = %v, want the lock's holder named", err)
 		}
 		if waited := time.Since(began); waited != keptLockWait {
@@ -707,7 +708,7 @@ func TestARecordsWriteThatLandedIsNeverSaidToFail(t *testing.T) {
 	if err := files.Keep(t.Context(), keptRecord("box-1", "t2", time.Unix(0, 0))); err != nil {
 		t.Errorf("a keep whose record landed = %v, want it kept", err)
 	}
-	if lost, err := files.Take(t.Context(), "box-1", "t2", "t3"); err != nil || lost != "" {
+	if lost, err := files.Take(t.Context(), KeptBox{Box: "box-1", Turn: "t2"}, "t3", ""); err != nil || lost != "" {
 		t.Errorf("a take whose record landed = %q, %v; want it taken", lost, err)
 	}
 	if records, err := files.List(t.Context()); err != nil || len(records) != 1 || records[0].TakenBy != "t3" {
@@ -732,7 +733,7 @@ func TestALaunchCutAfterItsTakeTakesItsBoxBack(t *testing.T) {
 		inBubble(t, func(t *testing.T) {
 			first := h.boot(t, nil)
 			kept, ended, work := first.keep(t)
-			if lost, err := filesAt(t, h.root).Take(t.Context(), kept.Box, "t2", "t3"); err != nil || lost != "" {
+			if lost, err := filesAt(t, h.root).Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t3", ""); err != nil || lost != "" {
 				t.Fatalf("Take = %q, %v", lost, err)
 			}
 
