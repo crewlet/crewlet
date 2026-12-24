@@ -175,7 +175,7 @@ func notesBenchHarnesses() []notesBenchHarness {
 			},
 			before: `{"payload_type":"tool_batch.effect.terminal","payload":{"record":{"call_id":"c1",` +
 				`"kind":"terminal"}}}` + "\n" + `{"payload_type":"runtime.session","payload":{"event":{"effects":` +
-				`["context"],"event":"PostToolUse","hook_key":"` + museHookKey(museNoteHooks[0]) + `","kind":` +
+				`["context"],"event":"PostToolUse","hook_key":"` + museHookKey(museNotesPlugin, museNoteHooks[0]) + `","kind":` +
 				`"hook_run_terminal","origin":{"source_digest":"` + museHooksDigest + `"},"status":"completed",` +
 				`"stderr":"` + claudeTakeToken(notesBenchTake) + `\n"}}}` + "\n" + `{"payload_type":` +
 				`"runtime.session","payload":{"event":{"id":"hook:post_tool_use:c1:0","kind":` +

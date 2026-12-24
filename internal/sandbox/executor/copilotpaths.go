@@ -48,7 +48,7 @@ func (p Paths) CopilotHeldSettings() string { return p.WorkDir() + "/copilot-hom
 // link other boxes' runs share, so no box replaces or removes another's, and each
 // is idle in any run but its own ([copilotExtensionVar]).
 func (p Paths) CopilotExtension() string {
-	return p.CopilotExtensions() + "/" + copilotExtensionName + "-" + p.copilotTag()
+	return p.CopilotExtensions() + "/" + copilotExtensionName + "-" + p.boxTag()
 }
 
 // CopilotExtensions is the home's extensions, a directory each.
@@ -60,9 +60,9 @@ func (p Paths) CopilotExtensionLeased() string {
 	return p.WorkDir() + "/copilot-extension" + stagingRecord
 }
 
-// copilotTag is the box's own part of its extension's name: twelve hex digits of its
+// boxTag is the box's own part of a name among other boxes': twelve hex digits of its
 // id's SHA-256, whatever the id holds.
-func (p Paths) copilotTag() string {
+func (p Paths) boxTag() string {
 	sum := sha256.Sum256([]byte(p.Box))
 	return hex.EncodeToString(sum[:6])
 }

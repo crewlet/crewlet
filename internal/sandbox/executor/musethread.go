@@ -591,8 +591,13 @@ func museInstalledDigest(answer []byte) string {
 // museNoteHookOf reports whether key names one of the plugin's note hooks, and
 // whether it is the finish's.
 func museNoteHookOf(key string) (finish, ours bool) {
+	plugin, ok := strings.CutPrefix(key, "plugin:")
+	plugin, hook, _ := strings.Cut(plugin, ":")
+	if !ok || !museOwnID.MatchString(plugin) {
+		return false, false
+	}
 	for _, h := range museNoteHooks {
-		if key == museHookKey(h) {
+		if hook == h.id {
 			return h.event == "Stop", true
 		}
 	}

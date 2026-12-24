@@ -58,24 +58,25 @@ func (l leased) release() string {
 			`[ "$lsf" != "$lsr" ] || rm -f "$lsf"; done; fi; rm -rf RECORD )`)
 }
 
-// look is the shell removing every run's file in l.dir whose lease lapsed, now read
+// look is the shell running gone, given the path as $1, on every run's file in l.dir whose
+// lease lapsed, now read
 // where the first is met ([heldNow]); a time that cannot be read removes nothing. IT
-// LOOKS TWICE ([leaseSecondLookSeconds]) and removes what lapsed at both: where one
+// LOOKS TWICE ([leaseSecondLookSeconds]) and takes what lapsed at both: where one
 // machine's runs slept past the lease and wake together, a launch may look before the
 // live run's next touch. A run stopped alone past the lease (a paused container) loses
 // its file.
-func (l leased) look() string {
+func (l leased) look(gone string) string {
 	dir := shellword.Quote(l.dir)
 	return strings.NewReplacer("DIR", dir, "NAMES", l.names, "NOW", heldNow(dir+"/.crewlet-now.$$"),
 		"TIME", heldTime(`"$lsf"`), "AGE", heldAge, "LAPSE", strconv.Itoa(heldLapseSeconds),
-		"AGAIN", strconv.Itoa(leaseSecondLookSeconds)).Replace(
+		"AGAIN", strconv.Itoa(leaseSecondLookSeconds), "GONE", gone).Replace(
 		`( lapsed() { hrw=; for lsf in DIR/NAMES; do [ -e "$lsf" ] && [ ! -L "$lsf" ] || continue; ` +
 			`[ -n "$hrw" ] || { NOW; }; TIME; AGE; [ "$hrg" -lt "$1" ] || "$2" "$lsf"; done; }; ` +
-			`lsfound() { lsd=1; }; lsgone() { rm -rf "$1"; }; lsd=; lapsed LAPSE lsfound; ` +
+			`lsfound() { lsd=1; }; lsgone() { GONE; }; lsd=; lapsed LAPSE lsfound; ` +
 			`[ -z "$lsd" ] || ! sleep AGAIN || lapsed $((LAPSE + AGAIN)) lsgone; : )`)
 }
 
 // lookOver removes the dead runs' files from l.dir ([leased.look]).
 func (l leased) lookOver(ctx context.Context, box sandbox.Sandbox) error {
-	return execOK(ctx, box, l.look(), "looking over "+l.dir+" for what dead runs left")
+	return execOK(ctx, box, l.look(`rm -rf "$1"`), "looking over "+l.dir+" for what dead runs left")
 }

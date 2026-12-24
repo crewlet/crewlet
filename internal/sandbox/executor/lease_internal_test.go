@@ -126,7 +126,7 @@ func TestADeadRunsLeasedFileGoesByItsLease(t *testing.T) {
 				if said, err := exec.CommandContext(t.Context(), "touch", "-h", "-t", "202001010000", at+linked).CombinedOutput(); err != nil {
 					t.Fatalf("ageing the link itself: %v %s", err, said)
 				}
-				if code, _, said := saidUnder(t, argv, bin, kimiLeasedProfile(p).look()); code != 0 || said != "" {
+				if code, _, said := saidUnder(t, argv, bin, kimiLeasedProfile(p).look(`rm -rf "$1"`)); code != 0 || said != "" {
 					t.Fatalf("the look ended %d saying %q", code, said)
 				}
 				want := append(slices.Collect(maps.Keys(ages)), linked)

@@ -74,7 +74,7 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 	t.Run("muse", func(t *testing.T) {
 		t.Parallel()
 		ask := museAsks(sandbox.RunRequest{Hold: "https://engine.example.com/hold"}, paths)
-		raw, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), true, true,
+		raw, err := musePluginManifest(museNotesPlugin, nil, paths.MuseNoteHelper(), paths.MuseTakeConfig(), true, true,
 			museNestedCommand(paths), ask)
 		if err != nil {
 			t.Fatal(err)
