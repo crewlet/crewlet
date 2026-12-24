@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE THREE RETENTION GESTURES THAT WRITE, over HTTP for one reason: each
@@ -513,7 +514,8 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	}
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
-		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "gone", plan.Gone.String())
+		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "gone", plan.Gone.String(),
+		"given_up", words.And(givenUpNodes(plan.GivenUp)))
 	answer := map[string]any{
 		"stream": stream, "generation": plan.Generation, "case": plan.Case,
 		"cursor": plan.Cursor,
@@ -527,7 +529,21 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	if plan.Gone != nil {
 		answer["gone"] = plan.Gone
 	}
+	if len(plan.GivenUp) > 0 {
+		// WHOM IT WENT PAST, as it stood when the reanchor ran: one can have come after the
+		// refusal the operator read.
+		answer["given_up"] = plan.GivenUp
+	}
 	writeJSON(w, http.StatusOK, answer)
+}
+
+// givenUpNodes is whose rows a forced reanchor went past.
+func givenUpNodes(peers []statelog.GivenUp) []string {
+	out := make([]string, len(peers))
+	for i, peer := range peers {
+		out[i] = peer.Node
+	}
+	return out
 }
 
 // serveSetCapacity answers POST /worklet/retention/capacity.

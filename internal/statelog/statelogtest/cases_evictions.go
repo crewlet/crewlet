@@ -171,6 +171,21 @@ func CarriedEvictions(t *testing.T, new Factory) error {
 	if row := rows()[back]; row.Back || row.From != at(4) || row.By != "ops-2" || !row.At.Equal(evicted) {
 		return fmt.Errorf("%s lists the eviction a reanchor left as %+v", name, row)
 	}
+	// ONE LEFT AS BACK holds that node's older eviction off, and none that comes after.
+	if err = set(statelog.EvictionRow{NodeID: back, At: evicted, From: at(7) - 1, Readmitted: at(7), Back: true}); err != nil {
+		return err
+	}
+	apply(6, gate(back, false))
+	if row := rows()[back]; !row.Back || row.Readmitted != at(7) {
+		return fmt.Errorf("%s lists a node that a reanchor left as back as %+v, over an older eviction", name, row)
+	}
+	apply(8, gate(back, false))
+	if row := rows()[back]; row.Back || row.From != at(8) {
+		return fmt.Errorf("%s lists a node evicted since a reanchor left it as back as %+v", name, row)
+	}
+	if err = set(statelog.EvictionRow{NodeID: back, At: evicted, By: "ops-2", From: at(4)}); err != nil {
+		return err
+	}
 	// ONE THAT SAYS WHO STOOD EVICTED BEFORE IT adds nothing to the rows it set.
 	facts := suiteGeneration(statelog.DecidedGates{Since: 6, Evicted: []statelog.CarriedEviction{
 		{Node: away, By: "ops-1", At: evicted}, {Node: back, By: "ops-1", At: evicted, Lost: true, Older: true}}})

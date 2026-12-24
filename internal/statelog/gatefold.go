@@ -226,9 +226,9 @@ func (g gateReader) event(ctx context.Context, seq uint64, opens bool) (gateEven
 //     does nothing.
 //   - What it says of who is evicted applies there ([foldedGates.below]).
 //
-// A LOG THAT LOST ITS BEGINNING can't say whether the writer of an eviction stood evicted at
-// it, at whatever generation: that one's check and its record are two moments. So it releases
-// nobody (unplaced), unless rows say who stood before (seeded), or a generation record does.
+// A LOG THAT LOST ITS BEGINNING can't say whether an eviction's writer stood evicted at it. So
+// it releases nobody (unplaced), unless rows (seeded) or a generation record say who stood
+// before, nor stops its target, whose own generation record then says so ([DecidedGates.Back]).
 func (f foldedGates) replay(events []gateEvent, seeded bool) gateView {
 	g, placed := f.reader, f.whole || seeded
 	view, void := f.newView(nil), map[uint32]bool{}
@@ -240,6 +240,10 @@ func (f foldedGates) replay(events []gateEvent, seeded bool) gateView {
 		default:
 			passed := passedBy(e, events)
 			again, stood := f.below(e, events[:i], passed, seeded)
+			if e.decided.Gates.Back {
+				delete(again.standing, g.subject(e.writer))
+				delete(again.unplaced, e.writer)
+			}
 			if out := again.standing[g.subject(e.writer)]; out.evicts {
 				view.dropped[e.gen] = out
 				continue

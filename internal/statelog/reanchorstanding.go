@@ -37,12 +37,16 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		if self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {
 			return says, evictedOnLog(d.NodeID, spec.Name, self, "")
 		}
-		says.Evicted, err = d.carries(ctx, gates)
+		says.Back = !gates.whole
+		says.Evicted, err = d.carries(ctx, gates, guard.Force && in.goesOn())
 	} else {
 		says, err = d.stood(ctx, gates, in, plan)
 	}
 	if err != nil {
 		return says, err
+	}
+	if says.Back {
+		says.Evicted = slices.DeleteFunc(says.Evicted, func(c CarriedEviction) bool { return c.Node == d.NodeID })
 	}
 	events := gates.events
 	if !opens(events, plan.Generation, d.NodeID) {
@@ -83,14 +87,21 @@ func opening(node string, in ReanchorInputs, plan ReanchorPlan, says DecidedGate
 }
 
 // carries is the evictions brought onto a log built again: those of a log deleted before that
-// still stand on it, or the rows' own while nothing on it answers.
-func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates) ([]CarriedEviction, error) {
+// still stand on it, or the rows' own while no generation record does. FORCED OVER A LOG that
+// lost its beginning, a node its own rows hold evicted goes on too: it may be the only one.
+func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates, forced bool) ([]CarriedEviction, error) {
 	carried := gates.carried()
-	if gates.alone() {
+	if gates.opened > 0 {
 		return carried, nil
 	}
 	if err := d.rowsStand(ctx); err != nil {
-		return nil, err
+		var no *Unavailable
+		switch out := errors.As(err, &no) && no.Reason == ReasonEvicted; {
+		case !out || gates.whole:
+			return nil, err
+		case !forced:
+			return nil, fmt.Errorf("%w. If no node that counts is left to do that, re-run with the force flag", err)
+		}
 	}
 	rows, err := d.evictions(ctx)
 	if err != nil {

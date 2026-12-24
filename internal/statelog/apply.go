@@ -1367,9 +1367,9 @@ type GenerationHolders struct {
 	Evicted uint32
 
 	// Runs is whether a node runs, and Openers who wrote the records that opened
-	// generations past above, looked for as far as through ([GenerationOpeners]).
+	// generations past above ([GenerationOpeners]).
 	Runs    func(ctx context.Context, node string) (bool, error)
-	Openers func(ctx context.Context, above, through uint32) (map[uint32]string, error)
+	Openers func(ctx context.Context, above uint32) (map[uint32]string, error)
 }
 
 // RecheckPassed re-derives who holds the generation a passed verdict names, given who
@@ -1393,7 +1393,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 	next.holder, next.vanished, next.unread = passedByEvicted, false, failures{}
 	attempt := held.holder == passedByOwnAttempt
 	if attempt || now.Fleet < held.fleet && now.Evicted < held.fleet {
-		openers, err := now.Openers(ctx, own, held.fleet)
+		openers, err := now.Openers(ctx, own)
 		if err != nil {
 			return false, false, fmt.Errorf("statelog: read who opened the generations of %s past %d: %w",
 				r.spec.Name, own, err)

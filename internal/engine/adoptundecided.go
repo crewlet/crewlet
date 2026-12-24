@@ -205,7 +205,7 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 	if err != nil || out {
 		return nil, err
 	}
-	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest, fleet)
+	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest)
 	if err != nil {
 		return nil, err
 	}

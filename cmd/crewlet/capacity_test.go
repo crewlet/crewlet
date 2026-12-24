@@ -189,6 +189,9 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		case n.reanchorDiscard:
 			answer["discarded"] = discardedRecord()
 		}
+		if r.URL.Query().Get("force") == "true" {
+			answer["given_up"] = []map[string]any{{"node": "node-b", "generation": 2}, {"node": "node-c", "generation": 3}}
+		}
 		reply(w, answer)
 	})
 	n.server = httptest.NewServer(mux)
@@ -1160,6 +1163,20 @@ func TestAReanchorThatWouldDiscardSaysSoAndOffersTheFlag(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("the report never says %q:\n%s", want, stdout)
 		}
+	}
+}
+
+// WHOM THE FORCE FLAG WENT PAST IS NAMED IN THE ANSWER: one can have re-anchored after the
+// refusal the operator read, which named another.
+//
+// Mutation: answer without them.
+func TestAForcedReanchorSaysWhomItWentPast(t *testing.T) {
+	t.Parallel()
+	node := newFakeCapacityNode(t)
+	stdout, _, err := cli(t, "retention", "reanchor", bootstrapForURL(t, node.server.URL),
+		"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-force")
+	if err != nil || !strings.Contains(stdout, "It went past node-b at generation 2 and node-c at generation 3") {
+		t.Errorf("the reanchor answered %v:\n%s", err, stdout)
 	}
 }
 

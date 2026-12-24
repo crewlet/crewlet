@@ -111,16 +111,12 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 		return nil, err
 	}
 	past := pastOf(own.At.Generation, own.KeyedTo, created)
-	through := own.At.Generation
-	for _, row := range rows {
-		through = max(through, row.Domains[domain].Generation)
-	}
 	enc, err := generationEncoder(running.domain)
 	if err != nil {
 		return nil, err
 	}
 	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(),
-		past.after(), through)
+		past.after())
 	if err != nil {
 		return nil, err
 	}

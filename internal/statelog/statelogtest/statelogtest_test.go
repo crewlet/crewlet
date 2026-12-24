@@ -348,8 +348,10 @@ func (controlDomain) SetEvictions(ctx context.Context, tx *sql.Tx, _ string, evi
 	_, err := tx.ExecContext(ctx, `DELETE FROM control_evictions`)
 	for _, e := range evicted {
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `INSERT INTO control_evictions (node_id, at, by, from_position) VALUES (?, ?, ?, ?)`,
-				e.NodeID, store.EncodeTime(e.At), e.By, int64(e.From))
+			_, err = tx.ExecContext(ctx, `
+				INSERT INTO control_evictions (node_id, at, by, from_position, readmitted_position)
+				VALUES (?, ?, ?, ?, ?)`, e.NodeID, store.EncodeTime(e.At), e.By, int64(e.From),
+				sql.NullInt64{Int64: int64(e.Readmitted), Valid: e.Back})
 		}
 	}
 	return err

@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand"
@@ -42,10 +43,11 @@ func fleetSeeds(t *testing.T) (seeds []int) {
 // EVERY NODE READS THE SAME EVICTIONS OFF A LOG as the ones that applied it whole, a gate
 // answered as taken applies on each of them, and no two nodes may each re-anchor past the
 // other: over random histories of three nodes that go down and come back, on a log deleted
-// and built again, restored and trimmed under them.
+// and built again, restored and trimmed under them. Whichever one is left alone then goes on.
 //
 // Mutations: fold a gate its writer was evicted at; keep the gates of a generation the opener
-// left out; let the rows answer once a generation record stands; carry nothing.
+// left out; let the rows answer once a generation record stands; carry nothing; look at a
+// gone peer's record again after the append.
 func TestAFleetAgreesWhoIsEvicted(t *testing.T) {
 	t.Parallel()
 	for _, seed := range fleetSeeds(t) {
@@ -93,6 +95,9 @@ func fleetLives(t *testing.T, seed int64) {
 	w := newFleetWorld(t, "a", "b", "c")
 	w.log.idFirst = seed%2 == 1
 	skews, lost, races := seed%7 == 3, seed%5 == 4, seed%3 == 0
+	// TWO IN SEVEN LOSE A NODE BETWEEN ITS RECORD AND ITS CHECKPOINT, so a generation stands
+	// open that no rows are of.
+	dies := seed%7 == 1 || seed%7 == 6
 	// ONE IN SIX IS A LOG THAT IS RESTORED, over and over, and never built again: what an
 	// operator meets most.
 	restored := seed%6 == 0
@@ -191,7 +196,12 @@ func fleetLives(t *testing.T, seed int64) {
 			if n.stands().stopped || restored && n.stuck() {
 				force := r.Intn(4) == 0
 				var stays error
-				overtaken(n, nil, func() { stays = n.reanchors(force) })
+				stops := dies && r.Intn(3) == 0
+				overtaken(n, nil, func() { stays = n.reanchorsUntil(force, stops) })
+				if errors.Is(stays, errDied) && len(some) > 1 {
+					up[n.id] = false
+					w.say("  %s goes down", n.id)
+				}
 				if !races {
 					break
 				}
@@ -266,7 +276,29 @@ func fleetLives(t *testing.T, seed int64) {
 	for _, f := range final {
 		w.say("    ## %s", f)
 	}
-	if len(seen) > 0 || len(final) > 0 {
+	// THEN ALL BUT ONE ARE GONE FOR GOOD, in half the histories from the register too: the one
+	// left has a way on, and the others take its rows if they do come back.
+	left := w.nodes[seed%3]
+	w.say("ONLY %s IS LEFT", left.id)
+	if seed%2 == 0 {
+		for _, m := range w.nodes {
+			if m != left {
+				delete(w.register, m.id)
+			}
+		}
+	}
+	ends := left.alone()
+	for range 3 {
+		for _, m := range w.nodes {
+			m.beat(true, up)
+		}
+	}
+	w.say("    %s", w.line())
+	ends = append(ends, w.judge()...)
+	for _, f := range ends {
+		w.say("    ## %s", f)
+	}
+	if len(seen) > 0 || len(final) > 0 || len(ends) > 0 {
 		t.Errorf("seed %d: the nodes disagree\n%s", seed, strings.Join(w.said, "\n"))
 	}
 }

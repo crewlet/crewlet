@@ -1567,6 +1567,18 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 			t.Errorf("%s answered %d: %v, want the records that are gone", method, code, body)
 		}
 	}
+	if body["given_up"] != nil {
+		t.Errorf("a reanchor past nobody names %v as gone past", body["given_up"])
+	}
+
+	// WHOM THE FORCE FLAG WENT PAST is said too: it can be another than the refusal named.
+	node.plan.GivenUp = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}
+	_, body = call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+		"&confirm=2023-11-14T22:13:20Z&force=true")
+	past, _ := body["given_up"].([]any)
+	if len(past) != 1 || past[0].(map[string]any)["node"] != "node-c" {
+		t.Errorf("a forced reanchor answers %v, want node-c named as gone past", body)
+	}
 }
 
 // AN OPERATION ID THE ENGINE DID NOT MINT IS REFUSED BY THE NODE GATE, not

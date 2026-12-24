@@ -2096,7 +2096,7 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		// AND NO READING OF THE REGISTER makes this node's own record somebody
 		// else's while the log holds it. Mutation: judge it by the register alone.
 		now, openers := holds(5, everyNodeRuns), map[uint32]string{2: self}
-		now.Openers = func(context.Context, uint32, uint32) (map[uint32]string, error) { return openers, nil }
+		now.Openers = func(context.Context, uint32) (map[uint32]string, error) { return openers, nil }
 		if changed, _, err := h.runner.RecheckPassed(t.Context(), now); err != nil || changed {
 			t.Fatalf("RecheckPassed on this node's own attempt = (%v, %v), want nothing", changed, err)
 		}
@@ -2196,9 +2196,9 @@ func TestARegisterVerdictNothingStatesAnyMoreGoes(t *testing.T) {
 			}
 			_, lifted, err := h.runner.RecheckPassed(t.Context(), statelog.GenerationHolders{
 				Fleet: tc.fleet, Evicted: tc.evicted, Runs: everyNodeRuns,
-				Openers: func(_ context.Context, above, through uint32) (map[uint32]string, error) {
-					if tc.evicted >= 3 || above != 1 || through != 3 {
-						t.Errorf("asked who opened %d to %d", above+1, through)
+				Openers: func(_ context.Context, above uint32) (map[uint32]string, error) {
+					if tc.evicted >= 3 || above != 1 {
+						t.Errorf("asked who opened those past %d", above)
 					}
 					return tc.openers, tc.err
 				}})
@@ -2236,7 +2236,7 @@ func TestAStopOverAGenerationTheLogNoLongerHoldsIsLifted(t *testing.T) {
 		t.Fatal("a stop its verdict still stands over reads as lifted")
 	}
 	_, lifted, err := h.runner.RecheckPassed(t.Context(), statelog.GenerationHolders{Runs: everyNodeRuns,
-		Openers: func(context.Context, uint32, uint32) (map[uint32]string, error) { return nil, nil }})
+		Openers: func(context.Context, uint32) (map[uint32]string, error) { return nil, nil }})
 	if err != nil || !lifted || !h.runner.StopLifted() || h.runner.StreamIdentity() != nil {
 		t.Fatalf("RecheckPassed = lifted %v (%v), stop lifted %v, verdict %v: want both gone", lifted, err,
 			h.runner.StopLifted(), h.runner.StreamIdentity())
@@ -2246,20 +2246,21 @@ func TestAStopOverAGenerationTheLogNoLongerHoldsIsLifted(t *testing.T) {
 // ANOTHER NODE OPENS A LOWER NUMBER MEANWHILE. On a log built again both start from their
 // own rows' number, so neither's record refuses the other's: the one whose record stands
 // second says so and commits nothing, and an evicted node's, or one that landed after its
-// own, holds nobody back.
+// own, holds nobody back. One that is there before the append leaves none of its own.
 //
-// Mutations: look only before the append; at higher numbers alone; at a record above its
-// own; count an evicted node's.
+// Mutations: look only before the append, or only after it; at higher numbers alone; at a
+// record above its own; count an evicted node's.
 func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		before, after string
-		refused       bool
+		before, with, after string
+		refused             string
 	}{
-		"a peer's before its own":         {"node-b", "", true},
-		"a peer's after its own":          {"", "node-b", false},
-		"an evicted node's before":        {"node-x", "", false},
-		"this node's own, from a restore": {"node-a", "", false},
+		"a peer's before its own":         {before: "node-b", refused: "Nothing was committed"},
+		"a peer's with its own":           {with: "node-b", refused: "nothing else is committed"},
+		"a peer's after its own":          {after: "node-b"},
+		"an evicted node's before":        {before: "node-x"},
+		"this node's own, from a restore": {before: "node-a"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2275,11 +2276,17 @@ func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
 			if tc.after != "" {
 				deps.Stream = landsAfter{f.log, func() { openedBy(t, f, 1, tc.after) }}
 			}
+			if tc.with != "" {
+				deps.Stream = landsWith{f.log, func() { openedBy(t, f, 1, tc.with) }}
+			}
 			plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
-			if tc.refused {
-				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), tc.before) ||
-					!strings.Contains(err.Error(), "one of the two has to be evicted") {
+			if tc.refused != "" {
+				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "node-b opened generation 1") ||
+					!strings.Contains(err.Error(), tc.refused) || !strings.Contains(err.Error(), "retention evict node-b") {
 					t.Fatalf("over a peer's record landed since = %v, want a refusal naming it", err)
+				}
+				if own := f.log.records() - 1; own != 0 && tc.with == "" || own != 1 && tc.with != "" {
+					t.Fatalf("%d records of this node's are on the log", own)
 				}
 				if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 1 || len(f.consumer.after) != 0 {
 					t.Fatalf("a refused reanchor moved the checkpoint to %s and the consumer to %v", at, f.consumer.after)
@@ -2291,6 +2298,17 @@ func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
 			}
 		})
 	}
+}
+
+// landsWith is a log on which with happens right before each record lands.
+type landsWith struct {
+	*reanchorLog
+	with func()
+}
+
+func (l landsWith) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	l.with()
+	return l.reanchorLog.Append(ctx, subject, msgID, expect, body)
 }
 
 // A PEER THAT GAVE ITS ROWS UP THERE HOLDS NOBODY BACK: it evicted itself in the generation it
@@ -2950,7 +2968,10 @@ func (evictingProbe) Evicts(payload []byte) (string, bool, error) {
 // A reanchor appends its record before it commits and before it publishes its
 // position, so a node that died in between opened a generation no row names,
 // and a later reanchor deriving that number from the register alone would lose
-// to its record on every attempt.
+// to its record on every attempt. A trim takes the lowest numbers' records first, so a
+// number with none says nothing of those above it.
+//
+// Mutation: stop at the first number no record opened.
 func TestWhoOpenedEachGenerationIsReadOffTheLog(t *testing.T) {
 	t.Parallel()
 	log := newReanchorLog(nil)
@@ -2966,29 +2987,58 @@ func TestWhoOpenedEachGenerationIsReadOffTheLog(t *testing.T) {
 	open(2, "node-b")
 	open(3, "node-c")
 	open(5, "node-e")
-	read := func(above, through uint32) map[uint32]string {
+	read := func(above uint32) map[uint32]string {
 		t.Helper()
 		got, err := statelog.GenerationOpeners(t.Context(), probeDomain{}, specOf(probeDomain{}),
-			probeGeneration{keeps: true}, log, above, through)
+			probeGeneration{keeps: true}, log, above)
 		if err != nil {
 			t.Fatalf("GenerationOpeners: %v", err)
 		}
 		return got
 	}
-	if got, want := read(1, 1), map[uint32]string{2: "node-b", 3: "node-c"}; !maps.Equal(got, want) {
-		t.Fatalf("above 1 = %v, want %v — every generation opened on the log past "+
-			"what the register named, up to the first that holds nothing", got, want)
+	if got, want := read(1), map[uint32]string{2: "node-b", 3: "node-c", 5: "node-e"}; !maps.Equal(got, want) {
+		t.Fatalf("above 1 = %v, want %v, across the numbers whose records are gone", got, want)
 	}
-	if got, want := read(1, 5), map[uint32]string{2: "node-b", 3: "node-c", 5: "node-e"}; !maps.Equal(got, want) {
-		t.Fatalf("through 5 = %v, want %v — a generation the register names is read "+
-			"across a gap below it", got, want)
+	if got, want := read(2), map[uint32]string{3: "node-c", 5: "node-e"}; !maps.Equal(got, want) {
+		t.Fatalf("above 2 = %v, want %v", got, want)
 	}
-	if got := read(5, 5); len(got) != 0 {
+	if got := read(5); len(got) != 0 {
 		t.Fatalf("above 5 = %v, want nothing", got)
 	}
 	if got, err := statelog.GenerationOpeners(t.Context(), probeDomain{}, specOf(probeDomain{}),
-		probeGeneration{keeps: false}, log, 1, 5); err != nil || len(got) != 0 {
+		probeGeneration{keeps: false}, log, 1); err != nil || len(got) != 0 {
 		t.Fatalf("a domain keeping no generation record = %v, %v, want nothing", got, err)
+	}
+}
+
+// WHO DECIDED ABOUT A NODE'S ROWS IS FOUND PAST A NUMBER WITH NO RECORD: the reanchor that kept
+// them can be two numbers on, the one between gone from the log.
+//
+// Mutation: stop at the first number no record opened.
+func TestWhoDecidedAboutRowsIsFoundPastANumberWithNoRecord(t *testing.T) {
+	t.Parallel()
+	log := newReanchorLog(nil)
+	open := func(gen uint32, writer string, through ...uint32) {
+		rec, _, err := probeGeneration{keeps: true}.GenerationRecord(statelog.GenerationFacts{Generation: gen, Writer: writer,
+			Inputs: statelog.ReanchorInputs{Through: through}})
+		if err != nil {
+			t.Fatalf("encode generation %d: %v", gen, err)
+		}
+		log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
+	}
+	open(1, "node-b")
+	seq := log.put(probePrefix+".edit.a", "op-a", []byte("{}"))
+	open(3, "node-c", 1)
+	_, _, stored, _, err := log.At(t.Context(), seq)
+	if err != nil {
+		t.Fatalf("read the record the rows stand at: %v", err)
+	}
+	spec := specOf(probeDomain{})
+	writers, err := statelog.DecidedBy(t.Context(), probeDomain{}, spec, probeGeneration{keeps: true}, log, "node-d",
+		statelog.Checkpoint{At: statelog.Position{Stream: spec.Name, Generation: 1, Seq: seq}, StoredAt: stored},
+		statelog.ConsumedRecord{Generation: 1, Seq: seq, StoredAt: stored})
+	if err != nil || !slices.Equal(writers, []string{"node-c"}) {
+		t.Fatalf("DecidedBy = %v, %v, want node-c, whose reanchor went through generation 1", writers, err)
 	}
 }
 

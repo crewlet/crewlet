@@ -2545,7 +2545,8 @@ A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in
 no abandoned generation, is none of these:
 the verb prints that there is nothing to re-anchor. The answer names the case and the sequence the checkpoint went to, and,
-with `-discard`, the newest record it discarded.
+with `-discard`, the newest record it discarded, and with `-force`, every node
+whose rows it went past.
 
 `-discard` is separate from `-force`: `-force` says the
 fleet cannot be asked who is most caught up, which says nothing about what a

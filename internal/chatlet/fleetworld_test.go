@@ -588,9 +588,17 @@ func (r fleetStream) Span(ctx context.Context) (time.Time, uint64, uint64, error
 	return r.l.Span(ctx)
 }
 
-type fleetReset struct{}
+type fleetReset struct{ dies bool }
 
-func (fleetReset) Reset(context.Context, uint64) error { return nil }
+// errDied is a node that stops for good as its generation record has landed.
+var errDied = errors.New("the node is gone")
+
+func (r fleetReset) Reset(context.Context, uint64) error {
+	if r.dies {
+		return errDied
+	}
+	return nil
+}
 
 // fleetPast is internal/engine's pastRows.
 type fleetPast struct {
@@ -655,15 +663,13 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		in.Repeats = statelog.RepeatOf(cp, with, statelog.LogEnds{First: first, Last: last}, another)
 	}
 	past := fleetPast{in.Generation, in.KeyedTo, created, statelog.IdentityOf(in.KeyedTo, created, true) != statelog.StreamSame}
-	through := in.Generation
 	var candidates []string
 	for id, at := range w.register {
 		if id != n.id && (at.gen >= in.Generation || past.overtakenBy(at)) {
 			candidates = append(candidates, id)
-			through = max(through, at.gen)
 		}
 	}
-	openers, err := statelog.GenerationOpeners(ctx, d, spec, enc, w.standing(), past.after(), through)
+	openers, err := statelog.GenerationOpeners(ctx, d, spec, enc, w.standing(), past.after())
 	if err != nil {
 		return in, err
 	}
@@ -730,18 +736,28 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			in.FurtherOnDeleted = append(in.FurtherOnDeleted, statelog.FurtherPeer{Node: id, Level: w.register[id].gen < past.own})
 		}
 	}
+	unlisted := map[string]uint32{}
 	for gen, writer := range openers {
 		if evicted[writer] {
 			in.Abandon(gen)
 		} else if slices.Contains(in.ReanchoredPeers, writer) {
 			in.PassedAt = max(in.PassedAt, gen)
+			unlisted[writer] = max(unlisted[writer], gen)
 		}
 	}
 	for _, id := range in.ReanchoredPeers {
-		if at := w.register[id]; sameLog(at.created, created) {
+		if at, listed := w.register[id]; listed && sameLog(at.created, created) {
 			in.PassedAt = max(in.PassedAt, at.gen)
 			in.Passed = append(in.Passed, statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored})
+			delete(unlisted, id)
 		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(unlisted)) {
+		_, _, at, _, err := w.log.At(ctx, in.LastSeq)
+		if err != nil {
+			return in, err
+		}
+		in.Passed = append(in.Passed, statelog.GivenUp{Node: id, Generation: unlisted[id], Seq: in.LastSeq, StoredAt: at})
 	}
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, w.standing(), in.Generation); err != nil {
 		return in, err
@@ -816,11 +832,15 @@ func (n *fleetNode) reanchorDeps(stream statelog.ReanchorStream, consumer statel
 		DB:      n.estate, By: "ops", ByKind: iam.ActorHuman, OperatorID: "session:ops", NodeID: n.id}
 }
 
-func (n *fleetNode) reanchors(force bool) error {
+func (n *fleetNode) reanchors(force bool) error { return n.reanchorsUntil(force, false) }
+
+// reanchorsUntil is n's re-anchor, where dies stopped once its record is on the log and before
+// anything of it is committed.
+func (n *fleetNode) reanchorsUntil(force, dies bool) error {
 	w, ctx := n.w, n.w.t.Context()
 	in, err := n.inputs(ctx)
 	w.must(err)
-	plan, err := statelog.Reanchor(ctx, n.reanchorDeps(n.stream(), fleetReset{}), in, fleetGuard(in, force))
+	plan, err := statelog.Reanchor(ctx, n.reanchorDeps(n.stream(), fleetReset{dies}), in, fleetGuard(in, force))
 	if err != nil {
 		w.say("  %s re-anchors: refused: %.900s", n.id, err)
 		return err
@@ -880,6 +900,45 @@ func (n *fleetNode) adopts(from *fleetNode) {
 	}))
 	n.astray, n.shared = from.astray, from.shared
 	n.build()
+}
+
+// alone is what n's operator does once every other node is gone for good: each step a refusal
+// names, until n stands on the log and writes there. It answers what is left in n's way.
+//
+// ONE THE LOG HOLDS EVICTED has no way on of its own: only a node that counts readmits it.
+// Nor has one the trim passed: it lacks records only a snapshot brings.
+func (n *fleetNode) alone() (found []string) {
+	w := n.w
+	out, err := n.evictedOn(w.t.Context(), n.id)
+	if w.must(err); out[n.id] {
+		return nil
+	}
+	var last error
+	for range 3 {
+		n.sync()
+		if at := n.stands(); at.live && !at.stopped && !n.pastEnd() {
+			break
+		}
+		for _, m := range w.nodes {
+			if m != n {
+				_, _ = n.gates(m.id, false, w.op())
+			}
+		}
+		if last = n.reanchors(false); last != nil {
+			last = n.reanchors(true)
+		}
+	}
+	n.sync()
+	if at := n.stands(); at.live && !at.stopped && at.seq+1 < w.log.first {
+		return nil
+	}
+	if at := n.stands(); !at.live || at.stopped || n.pastEnd() {
+		return []string{fmt.Sprintf("DEAD END: %s is alone and nothing brings it on: %v", n.id, last)}
+	}
+	if res, err := n.gates("z-alone", false, w.op()); err != nil || res.Outcome != statelog.OutcomeApplied {
+		return []string{fmt.Sprintf("DEAD END: %s is alone and its write is %s (%v)", n.id, res.Outcome, err)}
+	}
+	return nil
 }
 
 // ---- what is compared -------------------------------------------------- //

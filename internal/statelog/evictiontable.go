@@ -99,17 +99,22 @@ func (t EvictionTable) Carry(ctx context.Context, tx *sql.Tx, p Position, gates 
 	return rows, nil
 }
 
-// Set leaves the table holding exactly evicted ([EvictionProbe.SetEvictions]).
+// Set leaves the table holding exactly evicted ([EvictionProbe.SetEvictions]). A gate below
+// where a row of it ends then changes nothing.
 func (t EvictionTable) Set(ctx context.Context, tx *sql.Tx, evicted []EvictionRow) error {
 	if _, err := t.exec(ctx, tx, "drop the evictions", `DELETE FROM `+t.Name); err != nil {
 		return err
 	}
 	for _, row := range evicted {
+		back, version := sql.NullInt64{Int64: int64(row.Readmitted), Valid: row.Back}, row.From
+		if row.Back {
+			version = row.Readmitted
+		}
 		if _, err := t.exec(ctx, tx, "set the eviction of node "+row.NodeID, `
 			INSERT INTO `+t.Name+`
 				(node_id, at, by, from_position, readmitted_position, version)
-			VALUES (?, ?, ?, ?, NULL, ?)`,
-			row.NodeID, t.instant(row.At), row.By, int64(row.From), int64(row.From)); err != nil {
+			VALUES (?, ?, ?, ?, ?, ?)`,
+			row.NodeID, t.instant(row.At), row.By, int64(row.From), back, int64(version)); err != nil {
 			return err
 		}
 	}

@@ -45,6 +45,47 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 	}
 }
 
+// A LOST PEER WHOSE RECORD A TRIM LEFT IS GONE PAST with the force flag, since the log takes no
+// eviction from the node it left behind. The record and the answer name it: with what its row
+// said, and where it has none with all it can hold, up to the log's end.
+//
+// Mutation: name the peers with a row alone.
+func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
+	t.Parallel()
+	for name, published := range map[string]bool{"its row is there": true, "it has no row": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, cfg := leftOnARebuiltLog(t)
+			e, _ := bootNode(t, &b, cfg)
+			appendEvictionAs(t, e.core.Load().log.Domain(worklet.Domain{}.Name()),
+				statelog.NewOpID(time.Now(), "evict-w"), "node-w", 0, "node-v")
+			running := opensAsALostPeer(t, e, published)
+			end := appendEvictionAs(t, running, statelog.NewOpID(time.Now(), "evict-u"), "node-u", 1, "node-x")
+			if err := running.log.Purge(t.Context(), 2); err != nil {
+				t.Fatalf("trim the tracker's log: %v", err)
+			}
+			view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
+			if err != nil || !strings.Contains(view.Splitting, `stop "node-x" and re-run here with the force flag`) {
+				t.Fatalf("the status says %q (%v), want the force flag offered", view.Splitting, err)
+			}
+			plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
+				Force: true, Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+			if err != nil || plan.Generation != 2 {
+				t.Fatalf("the forced reanchor = %+v, %v, want it into generation 2", plan, err)
+			}
+			upTo := end
+			if published {
+				upTo = 2
+			}
+			if len(plan.GivenUp) != 1 || plan.GivenUp[0].Node != "node-x" || plan.GivenUp[0].Generation != 1 ||
+				plan.GivenUp[0].Seq != upTo || plan.GivenUp[0].StoredAt.IsZero() != published {
+				t.Errorf("it went past %+v, want node-x at generation 1 up to %d", plan.GivenUp, upTo)
+			}
+			mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
+		})
+	}
+}
+
 // A NODE THE LOST PEER EVICTED FIRST CAN'T EVICT IT: no node on the new log applies what
 // that one writes. The refusal sends the gesture to a node that stands there, and one
 // started with an empty database under another id is enough.

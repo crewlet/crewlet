@@ -336,28 +336,25 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	// that cannot be read leaves that number to the log's own records.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
 	past := pastOf(in.Generation, in.KeyedTo, in.StreamCreatedAt)
-	through := in.Generation
 	var candidates []string
 	if readErr == nil {
 		for _, row := range rows {
 			if at, runs := row.Domains[domain]; runs && row.NodeID != self &&
 				(at.Generation >= in.Generation || past.overtakenBy(at)) {
 				candidates = append(candidates, row.NodeID)
-				through = max(through, at.Generation)
 			}
 		}
 	}
 	floorPast := floorErr == nil && published && past.passed(floorStands(floor))
 	if floorPast && floor.By != "" && floor.By != self {
 		candidates = append(candidates, floor.By)
-		through = max(through, floor.Generation)
 	}
 	enc, err := generationEncoder(running.domain)
 	if err != nil {
 		return statelog.ReanchorInputs{}, err
 	}
 	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc,
-		running.standing(), past.after(), through)
+		running.standing(), past.after())
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which generations of %s "+
 			"are already open couldn't be read off its log, so the one this "+
@@ -434,7 +431,10 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		}
 	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
-	passedAt(&in, rows, domain, openers)
+	if err := passedAt(ctx, &in, rows, domain, openers, running.log); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "the last record of %s, which bounds what a peer "+
+			"with no position row can hold, couldn't be read. Check the broker and re-run", stream)
+	}
 	if floorPast && evicted[floor.By] {
 		in.Abandon(floor.Generation)
 	}
@@ -457,10 +457,17 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 
 // passedAt fills in how far the peers that re-anchored the log stand, and with which rows
 // ([statelog.ReanchorInputs.PassedAt]).
-func passedAt(in *statelog.ReanchorInputs, rows []coord.NodePositions, domain string, openers map[uint32]string) {
+//
+// ONE WITH NO ROW THERE, gone from the register or lost before it published one, opened a
+// generation all the same. All it can hold in it is on this log, so its end bounds that.
+func passedAt(ctx context.Context, in *statelog.ReanchorInputs, rows []coord.NodePositions, domain string,
+	openers map[uint32]string, log statelog.LogReader) error {
+
+	unlisted := map[string]uint32{}
 	for gen, writer := range openers {
 		if slices.Contains(in.ReanchoredPeers, writer) {
 			in.PassedAt = max(in.PassedAt, gen)
+			unlisted[writer] = max(unlisted[writer], gen)
 		}
 	}
 	for _, row := range rows {
@@ -470,8 +477,21 @@ func passedAt(in *statelog.ReanchorInputs, rows []coord.NodePositions, domain st
 			in.PassedAt = max(in.PassedAt, at.Generation)
 			in.Passed = append(in.Passed, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq,
 				StoredAt: at.CheckpointStoredAt})
+			delete(unlisted, row.NodeID)
 		}
 	}
+	if len(unlisted) == 0 {
+		return nil
+	}
+	_, _, last, _, err := log.At(ctx, in.LastSeq)
+	if err != nil {
+		return err
+	}
+	for _, node := range slices.Sorted(maps.Keys(unlisted)) {
+		in.Passed = append(in.Passed, statelog.GivenUp{Node: node, Generation: unlisted[node], Seq: in.LastSeq,
+			StoredAt: last})
+	}
+	return nil
 }
 
 // restoredTail fills in what a RESTORED or a REPEATED reanchor of an identity-claiming
@@ -627,7 +647,7 @@ type ReanchorView struct {
 	// Splitting says why a reanchor here would split the fleet, in the
 	// transition's own words: a peer's rows go on, not this node's
 	// ([statelog.ReanchorInputs.Splitting]). Empty when none do, and nothing the
-	// operator passes waives it.
+	// operator passes waives it, but for the force flag where it says so.
 	Splitting string
 
 	// Lacking says that records of the log are gone which this node's rows never

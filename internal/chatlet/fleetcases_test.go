@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // fleetOf is nodes a, b, c and then more, which all applied one short history.
@@ -1028,4 +1029,314 @@ func TestAGateAfterAnEvictionNobodyCanPlaceIsUnknown(t *testing.T) {
 	}
 	a.reads("d")
 	w.agrees()
+}
+
+// wentPast fails the case unless the record that opened n's generation names exactly these
+// peers as gone past.
+func (n *fleetNode) wentPast(peers ...string) {
+	w := n.w
+	w.t.Helper()
+	subject, _ := chatlet.GenerationRecord{}.GenerationSubject(n.stands().gen)
+	_, payload, _, held, err := w.standing().At(w.t.Context(),
+		w.log.lastOn(chatlet.Domain{}.Stream().SubjectPrefix+"."+subject.String()))
+	if w.must(err); !held {
+		w.fails("the log holds no record of %s's generation", n.id)
+	}
+	says, err := chatlet.GenerationRecord{}.GenerationDecided(payload)
+	w.must(err)
+	var past []string
+	for _, g := range says.GivenUp {
+		past = append(past, g.Node)
+	}
+	if slices.Sort(past); !slices.Equal(past, peers) {
+		w.fails("%s's record says it went past %v, want %v", n.id, past, peers)
+	}
+}
+
+// trimmedTo is the trim, up to first.
+func (w *fleetWorld) trimmedTo(first uint64) {
+	w.log.first = first
+	w.say("  THE TRIM REMOVES 1 TO %d", first-1)
+}
+
+// A PEER GONE FOR GOOD KEEPS NOBODY OUT where a trim took what lies before its record and left
+// that one: the node left behind is told of the force flag, and goes on over it. Nothing is
+// written by the refusal, its own record names whom it went past, also one the register has no
+// row of, and that peer takes its rows once it's back.
+//
+// Mutations: weigh no peer's record after the append; look for openers by number, up to the
+// first one missing.
+func TestAGonePeersRecordATrimLeftKeepsNobodyOut(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ again, unlisted bool }{
+		"its first":                              {},
+		"its first, with no row left":            {unlisted: true},
+		"that of a second reanchor":              {again: true},
+		"that of a second one, with no row left": {again: true, unlisted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, _ := fleetOf(t, "d")
+			d, gone, past := w.nodes[3], a, []string{"a"}
+			w.deleted()
+			if tc.again {
+				a.goesOn(false)
+				b.takes("a", false)
+				b.goesOn(false)
+				gone, past = b, []string{"a", "b"}
+				w.trimmedTo(3)
+			} else {
+				b.takes("z1", false)
+				a.goesOn(false)
+				w.trimmedTo(2)
+			}
+			gone.takes("z2", false)
+			gone.sync()
+			if tc.unlisted {
+				// THE FIRST ONE'S RECORD IS GONE TOO, so nothing says it was ever there.
+				delete(w.register, "a")
+				delete(w.register, "b")
+				past = []string{gone.id}
+			}
+			landed := len(w.log.recs)
+			d.staysOut(false, "already re-anchored", "stop "+words.And(past)+" and re-run here with the force flag")
+			d.refusedGate(gone.id, statelog.ReasonWrongStream, "-force")
+			if len(w.log.recs) != landed {
+				w.fails("a refusal left %d records on the log", len(w.log.recs)-landed)
+			}
+			d.goesOn(true)
+			d.wentPast(past...)
+			d.takes("z3", false)
+			gone.sync()
+			if gone.runner.Stopped() == nil {
+				w.fails("%s follows the log past d's generation", gone.id)
+			}
+			gone.staysOut(false)
+			gone.adoptsFrom("d")
+			w.agrees()
+		})
+	}
+}
+
+// THE FORCE FLAG GOES PAST THE PEERS IT WEIGHED ALONE: a record of another that stood on the log
+// all along refuses the reanchor, before anything is written.
+//
+// Mutation: weigh every record up to the end the log was read at.
+func TestTheForceFlagGoesPastNobodyItDidntWeigh(t *testing.T) {
+	t.Parallel()
+	w, a, b, _ := fleetOf(t, "d")
+	d := w.nodes[3]
+	w.deleted()
+	b.takes("z1", false)
+	a.goesOn(false)
+	w.trimmedTo(2)
+	in, err := d.inputs(t.Context())
+	w.must(err)
+	in.ReanchoredPeers, in.Passed = nil, nil
+	landed := len(w.log.recs)
+	_, err = statelog.Reanchor(t.Context(), d.reanchorDeps(d.stream(), fleetReset{}), in, fleetGuard(in, true))
+	if !errors.Is(err, statelog.ErrReanchorRefused) || len(w.log.recs) != landed {
+		w.fails("d goes past a, whom it didn't weigh: %v", err)
+	}
+	d.says(err.Error(), "a opened generation 1", "Nothing was committed")
+}
+
+// WHOM THE FORCE FLAG GOES PAST IS WHO STANDS THERE WHEN IT RUNS, and the record names that
+// one, though the refusal the operator read named another.
+func TestTheForceFlagNamesThePeerThatCameAfterTheRefusal(t *testing.T) {
+	t.Parallel()
+	w, a, b, _ := fleetOf(t, "d")
+	d := w.nodes[3]
+	w.deleted()
+	b.takes("z1", false)
+	a.goesOn(false)
+	w.trimmedTo(2)
+	d.staysOut(false, "stop \"a\" and re-run here with the force flag")
+	b.goesOn(true)
+	b.wentPast("a")
+	d.goesOn(true)
+	d.wentPast("a", "b")
+	d.takes("z2", false)
+	b.sync()
+	b.adoptsFrom("d")
+	a.sync()
+	a.adoptsFrom("d")
+	w.agrees()
+}
+
+// NOBODY IS GONE PAST WHO RE-ANCHORED WHILE THIS NODE DID, the force flag or not: one that came
+// before its record leaves nothing of it on the log, and one that came with it is named, by a
+// peer the flag goes past too. Run again, it goes past that one as well.
+//
+// Mutations: weigh every record on the log; weigh every one of a named peer; look after the
+// append alone.
+func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ named, behind bool }{
+		"another's, before the record":      {},
+		"another's, with the record":        {behind: true},
+		"a named peer's, before the record": {named: true},
+		"a named peer's, with the record":   {named: true, behind: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			// D STANDS AT 3 of a log deleted since, and no row of it is left, so the others' next
+			// numbers are below the one it opens.
+			for range 3 {
+				w.deleted()
+				d.goesOn(false)
+			}
+			w.deleted()
+			delete(w.register, "d")
+			b.takes("z1", false)
+			a.goesOn(false)
+			w.trimmedTo(2)
+			other, meanwhile := c, func() { c.goesOn(true) }
+			if tc.named {
+				other, meanwhile = a, func() {
+					c.goesOn(true)
+					a.sync()
+					a.takes("c", false)
+					a.goesOn(false)
+				}
+			}
+			in, err := d.inputs(t.Context())
+			w.must(err)
+			opened := uint32(4)
+			if tc.behind {
+				w.log.before = meanwhile
+			} else {
+				meanwhile()
+			}
+			landed := len(w.log.recs)
+			_, err = statelog.Reanchor(t.Context(), d.reanchorDeps(d.stream(), fleetReset{}), in, fleetGuard(in, true))
+			if !errors.Is(err, statelog.ErrReanchorRefused) {
+				w.fails("d re-anchors past %s, which came meanwhile: %v", other.id, err)
+			}
+			if tc.behind {
+				d.says(err.Error(), "generation 4 is open at sequence")
+			} else {
+				d.says(err.Error(), "Nothing was committed")
+				if len(w.log.recs) != landed {
+					w.fails("d's record is on the log though what came before it was known")
+				}
+			}
+			d.says(err.Error(), other.id+" opened generation", "stop "+other.id+" and re-run with the force flag")
+			d.goesOn(true)
+			if at := d.stands(); at.gen != opened {
+				w.fails("d stands at %d, want %d", at.gen, opened)
+			}
+			d.takes("z2", false)
+			for _, n := range []*fleetNode{a, b, c} {
+				n.sync()
+				n.adoptsFrom("d")
+			}
+			w.agrees()
+		})
+	}
+}
+
+// A GENERATION OPENED BY A NODE THAT NEVER STOOD IN IT KEEPS NOBODY OUT, on a log built again
+// once more under rows of a later generation than its first: the refusal names that node and
+// its eviction, not a snapshot nobody has, and the others go on past it, one after the other.
+//
+// Mutations: look for openers by number, up to the first one missing; look above this node's
+// own number.
+func TestAGenerationNobodyStandsInKeepsNobodyOut(t *testing.T) {
+	t.Parallel()
+	for name, evicted := range map[string]bool{"its opener died": false, "its opener was evicted meanwhile": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			w.deleted()
+			a.goesOn(false)
+			b.adoptsFrom("a")
+			c.adoptsFrom("a")
+			w.deleted()
+			if evicted {
+				w.log.after = func() { a.takes("b", false) }
+				b.staysOut(false, "a evicted this node", "nothing else is committed")
+			} else {
+				if err := b.reanchorsUntil(false, true); !errors.Is(err, errDied) {
+					w.fails("b stops with %v", err)
+				}
+				a.staysOut(false, "\"b\" has already re-anchored", "retention evict <peer>")
+				a.takes("b", false)
+			}
+			a.goesOn(false)
+			if at := a.stands(); at.gen != 3 {
+				w.fails("a stands at %d, want 3: 2 is b's", at.gen)
+			}
+			a.takes("z1", false)
+			// A IS GONE TOO, and c, which stood where b did, goes on past both.
+			c.staysOut(false, "\"a\" has already re-anchored")
+			c.takes("a", false)
+			c.goesOn(false)
+			c.takes("z2", false)
+			a.sync()
+			a.adoptsFrom("c")
+			b.adoptsFrom("c")
+			c.reads("a", "b")
+			w.agrees()
+		})
+	}
+}
+
+// A NODE THAT GOES ON ALONE OVER A LOG THAT LOST ITS BEGINNING counts there, though an eviction
+// of it by a node left behind is still on it, or its own rows hold one: nobody is left to take
+// it back. It keeps every other eviction its rows brought, where the record of the peer that
+// had carried them is gone.
+//
+// Mutations: let the rows apply the eviction; carry nothing onto a log that lost its beginning;
+// carry this node's own.
+func TestANodeAloneOnATrimmedLogCountsItself(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		opened, own bool
+		first       uint64
+		force       bool
+	}{
+		"evicted there, which nobody re-anchored":        {first: 2},
+		"evicted there, a peer's record on it":           {opened: true, first: 2, force: true},
+		"the peer's record gone too":                     {opened: true, first: 4, force: true},
+		"by its own rows, and nobody re-anchored":        {own: true, first: 2, force: true},
+		"by its own rows, the peer's record on it":       {own: true, opened: true, first: 2, force: true},
+		"by its own rows, and the peer's record is gone": {own: true, opened: true, first: 4, force: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, _ := fleetOf(t, "d")
+			d := w.nodes[3]
+			a.takes("c", false)
+			if tc.own {
+				a.takes("d", false)
+			}
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			w.deleted()
+			b.takes("z1", false)
+			b.takes("d", false)
+			if tc.opened {
+				a.goesOn(false)
+				a.takes("z2", false)
+			}
+			w.trimmedTo(tc.first)
+			if tc.force {
+				d.staysOut(false, "force flag")
+			}
+			d.goesOn(tc.force)
+			d.takes("z3", false)
+			d.reads("c")
+			a.sync()
+			a.adoptsFrom("d")
+			b.adoptsFrom("d")
+			a.takes("z4", false)
+			d.sync()
+			b.sync()
+			w.agrees()
+		})
+	}
 }
