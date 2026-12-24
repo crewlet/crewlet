@@ -1,6 +1,7 @@
 // Package engineparent keeps a node's engine in a process of its own, below a
 // small one that stays beside it (ADR-3385). `crewlet run` is the parent ([Run]), and
-// what it starts is `crewlet engine` ([Command]).
+// what it starts is `crewlet engine` ([Command]), or, while that can't start,
+// `crewlet caretaker` ([Caretaker]).
 //
 // # Why there is a parent
 //
@@ -30,10 +31,11 @@
 //     the engine runs for as long as the parent holds it, and drains once it closes
 //     ([Parent.Stopped]). A parent that dies closes it as well, so no engine is left
 //     running with nobody beside it.
-//   - THE REPORTS run back, one JSON object a line. Today an engine says one thing:
-//     start me again once I have ended, with this command line ([Parent.Again]). What a
-//     parent doesn't know it passes over, because the two can be of different releases:
-//     a restart runs the program installed by then.
+//   - THE REPORTS run back, one JSON object a line. An engine says one of two things as
+//     it ends, each with the command line of the next: start me again ([Parent.Again]),
+//     or, I failed, and this is why ([Parent.Failed]). What a parent doesn't know it
+//     passes over, because the two can be of different releases: a restart runs the
+//     program installed by then.
 //
 // A STOP IS THE PIPE'S STATE, NOT A MESSAGE, because the engine often hears of one
 // twice. systemd signals every process of a unit, and a terminal every process in
@@ -55,10 +57,27 @@
 //   - SIGQUIT goes to the engine: whoever asks for a process's goroutines this way
 //     means the engine's.
 //
-// AN ENGINE THAT DIES ENDS THE NODE. The parent starts it again only when it was
-// asked to: what an engine leaves behind as it crashes (tool servers, harness runs)
-// goes only with its container or its unit, and who starts a node again after a
-// crash is whoever runs it.
+// AN ENGINE THAT DIES ENDS THE NODE. The parent starts another only when the engine said
+// so: what one leaves behind as it crashes (tool servers, harness runs) goes only with its
+// container or its unit, and who starts a node again after a crash is whoever runs it.
+//
+// # When the engine fails
+//
+// One that couldn't start, or lost what it can't run without, has taken down what it had
+// brought up. Nothing keeps the parent from starting another, and it goes on until one
+// runs or it is told to stop: after 10 seconds, then twice as long each time up to 5
+// minutes ([firstWait]). A broker that was away, or a file somebody was still editing, is
+// often back by then.
+//
+// ONLY FOR A NODE THAT HAS RUN BEFORE, which an engine knows from what the one before it
+// left (internal/nodestart), and the parent once an engine of its own has run. A new node
+// ends with its error: somebody is setting it up, and is to see that.
+//
+// MEANWHILE A CARETAKER STANDS IN, a process that answers at the node's addresses what is
+// wrong and when the engine is started again. It is another process, so that the parent
+// goes on needing nothing and holding little, and it holds nothing the engine or a command
+// that works offline would have to wait for. IT IS THE PARENT'S OWN PROGRAM, not the one
+// installed now, which may be the very one that doesn't start.
 package engineparent
 
 import (
@@ -66,12 +85,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/childpipe"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // Command is the engine's own command, which [Run] starts.
 const Command = "engine"
+
+// Caretaker is the command that stands in for an engine that failed.
+const Caretaker = "caretaker"
 
 // parentCommand is the command of a process that calls [Run].
 const parentCommand = "run"
@@ -84,9 +108,44 @@ const pipesVar = "CREWLET_ENGINE_PARENT"
 type report struct {
 	// Again asks for the engine to be started again once this one has ended.
 	Again bool `json:"again,omitempty"`
+	// Failed is what is wrong with this one.
+	Failed *Failure `json:"failed,omitempty"`
 	// Args are what the next engine is started with, and every one after it. None:
 	// what this one was.
 	Args []string `json:"args,omitempty"`
+}
+
+// Failure is an engine that couldn't start, or couldn't go on.
+type Failure struct {
+	// Error is what kept it from running, as it said it.
+	Error string `json:"error"`
+	// Version is its release, empty where the parent couldn't start a process at all.
+	Version string `json:"version,omitempty"`
+	// Started reports that this engine had started, and Ran that one of its node had, this
+	// one or another before it.
+	Started bool `json:"started,omitempty"`
+	Ran     bool `json:"ran,omitempty"`
+}
+
+// Waiting is what a caretaker is told of the engine it stands in for.
+type Waiting struct {
+	// Failure is the last engine's.
+	Failure
+	// Tries is how many engines have failed in a row, and Since when the first of them did.
+	Tries int       `json:"tries"`
+	Since time.Time `json:"since"`
+	// Next is when another is started.
+	Next time.Time `json:"next"`
+}
+
+// Told is what the parent told this caretaker, on its standard input: an argument would
+// show the error to whoever lists the machine's processes.
+func Told(in io.Reader) (Waiting, error) {
+	var w Waiting
+	if err := json.NewDecoder(in).Decode(&w); err != nil {
+		return Waiting{}, fmt.Errorf("what the parent process says of the engine: %w", err)
+	}
+	return w, nil
 }
 
 // Parent is the engine's side of what ties it to its parent. The zero value is an
@@ -133,15 +192,36 @@ func (p Parent) Stopped() <-chan struct{} { return p.stopped }
 // once would be done again at every restart. An engine on its own has nobody to ask:
 // what it runs under starts it again whenever it ends (`crewlet engine`).
 func (p Parent) Again(args ...string) error {
-	if !p.Beside() {
-		return nil
-	}
-	line, err := json.Marshal(report{Again: true, Args: args})
-	if err != nil {
-		return err
-	}
-	if _, err := p.reports.Write(append(line, '\n')); err != nil {
+	if err := p.say(report{Again: true, Args: args}); err != nil {
 		return fmt.Errorf("asking the parent process to start the engine again: %w", err)
 	}
 	return nil
+}
+
+// errorMost bounds the error an engine passes on. Its log has the whole of it.
+const errorMost = 8 << 10
+
+// Failed says that this engine is ending because it couldn't start or couldn't go on, and
+// what the next one is started with ([Parent.Again]). NOT WHERE ANOTHER PROCESS IS THE
+// NODE: that ends this one for good, or two parents would start an engine in turn for
+// ever.
+func (p Parent) Failed(f Failure, args ...string) error {
+	f.Error = textcut.Within(f.Error, errorMost)
+	if err := p.say(report{Failed: &f, Args: args}); err != nil {
+		return fmt.Errorf("telling the parent process that the engine failed: %w", err)
+	}
+	return nil
+}
+
+// say writes one report, which an engine on its own has nobody to read.
+func (p Parent) say(r report) error {
+	if !p.Beside() {
+		return nil
+	}
+	line, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = p.reports.Write(append(line, '\n'))
+	return err
 }

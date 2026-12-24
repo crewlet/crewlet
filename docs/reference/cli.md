@@ -87,6 +87,7 @@ subcommand below is served by it.
 | `crewlet gitlab provision <company.yaml>` | Reconcile GitLab's company-level half: group check, the provisioning token's expiry warning, the webhook with its signing secret. Each agent's account, role and token are per-agent access, applied by the engine. `-dry-run` reports without touching anything. |
 | `crewlet github provision <company.yaml>` | Report a [GitHub](../integrations/github.md) deployment against the config (which account each seat's credential authenticates as) and register the inbound webhooks with a minted secret: one on the organization where the credential may, else one per named repository. GitHub issues no credentials for a provisioner, so it reports more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
+| `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run; see [When the engine fails](#when-the-engine-fails) |
 | `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
 | `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
@@ -95,7 +96,7 @@ subcommand below is served by it.
 
 ---
 
-> **Every command except `crewlet run`, `crewlet engine`, `crewlet mcp-relay` and `crewlet job-supervisor` logs at `warn`**: they open a store, whose
+> **Every command except `crewlet run`, `crewlet engine`, `crewlet caretaker`, `crewlet mcp-relay` and `crewlet job-supervisor` logs at `warn`**: they open a store, whose
 > migration and open lines are noise on a one-shot command whose stdout is piped or diffed.
 > Export `CREWLET_LOG_LEVEL=debug` (or `info` / `error`) to turn it up and
 > `CREWLET_LOG_FORMAT=json` for a collector. `CREWLET_LOG_FILE` appends what the
@@ -380,13 +381,41 @@ shape and rotation caps.
 | Status | Why |
 |---|---|
 | `0` | A signal (`SIGINT`, `SIGTERM`) stopped it, after the drain and the teardown |
-| `1` | It could not start: a refused config, a store or broker it could not open (a database or `stream.store_dir` another process holds, named by its pid: another engine, or a `crewlet` command run while this node was stopped, such as an offline `config` or `migrate` or one reaching the fleet's store, which holds them only until it finishes), or a broker connection closed for good while it booted, whose last stderr line names the cause and what to change as the next case's does. **Or it stopped itself** because a broker connection it cannot run without was [closed for good](../concepts/seat-ownership.md#the-node-whose-broker-is-gone-and-why-it-leaves-too): the last stderr line, `crewlet: the node stopped itself: …`, names the cause and what to change, after the drain and teardown in a signal's order; the drain cancels running turns rather than waiting for them when the lost connection was the stream's own, since none can be acknowledged |
+| `1` | It could not start: a refused config, a store or broker it could not open (a database or `stream.store_dir` another process holds, named by its pid: another engine, or a `crewlet` command run while this node was stopped, such as an offline `config` or `migrate` or one reaching the fleet's store, which holds them only until it finishes), or a broker connection closed for good while it booted, whose last stderr line names the cause and what to change as the next case's does. **Or it stopped itself** because a broker connection it cannot run without was [closed for good](../concepts/seat-ownership.md#the-node-whose-broker-is-gone-and-why-it-leaves-too): the last stderr line, `crewlet: the node stopped itself: …`, names the cause and what to change, after the drain and teardown in a signal's order; the drain cancels running turns rather than waiting for them when the lost connection was the stream's own, since none can be acknowledged. **On a node that has run before, `crewlet run` [starts the engine again](#when-the-engine-fails)** after either, and ends with this status only when it is told to stop meanwhile |
 | `69` | This node's [embedded broker declared itself dead](../concepts/seat-ownership.md#a-broker-that-declares-itself-dead) after the boot; the watchdog's exit leaves with no drain, after an `embedded_broker_died` log line and with the broker's reason on stderr. A broker declaring itself dead *during* the boot fails the start with status `1` |
 | `75` | The [watchdog](../concepts/seat-ownership.md#the-wedged-node-and-why-it-leaves) ended a wedged process, with no shutdown at all |
 
 A signal that ends the engine ends `crewlet run` too, so a node the kernel killed for its memory shows `137` in a container, as any program does.
 
 Every non-zero status is a node that wants restarting, so run it under something that restarts a process that exits non-zero (`Restart=on-failure`, a container restart policy).
+
+### When the engine fails
+
+An engine that can't start, or that stops itself over a broker it has lost for
+good, is started again by itself: after 10 seconds, then twice as long each time
+up to 5 minutes, for as long as `crewlet run` runs. So a node whose broker was
+away, whose disk was full or whose file somebody was still editing comes back
+with nobody on its machine.
+
+Until the next try, its addresses say that the engine can't run, how often it
+failed and when it is tried again, and tell why to a token of the node's own that
+holds `admin` ([While a node's engine can't
+run](api-endpoints.md#while-a-nodes-engine-cant-run)). `ps` shows what answers
+there as `crewlet caretaker`. The log has each engine's error, and
+`engine_retry_scheduled` with the time of the next try.
+
+**The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
+which does, so watch the node's [`/health`](api-endpoints.md#the-health-envelope)
+and not the state of its unit or container.
+
+These end `crewlet run`, for whatever runs the node to decide:
+
+- **The first start of a node that has never run.** Somebody is setting it up, and
+  gets the error and status `1` at once. A node has run once an engine of it has
+  started, which leaves a file beside its store (`<store.path>.started`).
+- **An engine that dies**: killed, crashed, or ended with `69` or `75`. What it left
+  running goes only with the unit or the container.
+- **A second copy of a node that runs already.**
 
 ### Every start says what its Tier A is worth knowing
 
@@ -505,7 +534,8 @@ crewlet engine [<config.yaml>] [the flags of crewlet run]
 
 The engine by itself: what [`crewlet run`](#crewlet-run) starts and stays beside,
 and what `ps` shows below it. It takes the same flags, answers the same signals
-and ends with the same statuses.
+and ends with the same statuses. It never starts itself again: one that fails ends,
+whether the node has run before or not.
 
 **Run it yourself only where something else starts it again whenever it ends**,
 status `0` included: two processes that each decide when an engine runs would undo

@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -183,17 +182,16 @@ func TestARestartDoesNotImportTheCompanyAgain(t *testing.T) {
 	// A node takes orders once it has started, which it says a moment before.
 	var refused error
 	eventually(t, "the node to take the order", alive, func() bool {
-		_, _, refused = cli(t, "fleet", "restart", "cli-test", cfg, "-wait")
+		_, _, refused = cli(t, "fleet", "restart", "cli-test", cfg)
 		return refused == nil || !strings.Contains(refused.Error(), engine.ErrNodeStarting.Error())
 	})
 	if refused != nil {
 		t.Fatalf("the restart: %v", refused)
 	}
+	eventually(t, "the next engine to start", alive, func() bool { return said("engine_started") > 1 })
 	// An engine told to import the file again finds the company it is, and says so.
-	engines, imports, again := said("engine_started"), said("company_config_seeded"), said("company_import_unchanged")
-	if engines != 2 || imports != 1 || again != 0 {
-		t.Errorf("%d engines started, the file was imported %d times and then again %d times, want 2, 1 and none",
-			engines, imports, again)
+	if imports, again := said("company_config_seeded"), said("company_import_unchanged"); imports != 1 || again != 0 {
+		t.Errorf("the file was imported %d times and then again %d times, want once and never", imports, again)
 	}
 	stop()
 }
@@ -215,25 +213,24 @@ func lastingAddr(t *testing.T) string {
 }
 
 // THE NEXT ENGINE GETS WHAT THIS ONE WAS GIVEN, a flag that says nothing included, and
-// not what it was told to do once, nor a flag nobody gave.
+// not what it was told to do once and did, nor a flag nobody gave.
 //
-// Mutation: pass on every flag, or those alone that say something.
+// Mutation: pass on every flag, or those alone that say something; or leave out an import
+// that never came to be.
 func TestAnEngineIsStartedAgainAsItWasStarted(t *testing.T) {
 	t.Parallel()
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	addConfigFlags(fs)
-	fs.String("log-file", "", "")
-	fs.String("roles", "", "")
-	fs.Bool("debug", false, "")
-	fs.Int("api-port", -1, "")
-	fs.String(importCompanyFlag, "", "")
-	if err := fs.Parse([]string{"-config", "a.yaml", "-debug", "-api-port", "0", "-log-file", "",
-		"-import-company", "b.yaml"}); err != nil {
+	flags, err := parseNodeFlags(engineparent.Command, []string{"a.yaml", "-debug", "-api-port", "0", "-log-file", "",
+		"-import-company", "b.yaml"}, t.Output())
+	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"-config=a.yaml", "-api-port=0", "-debug=true", "-log-file="}
-	if got := startedAgain(fs, "a.yaml"); !slices.Equal(got, want) {
-		t.Errorf("the next engine is started with %q, want %q", got, want)
+	for imported, want := range map[bool][]string{
+		true:  {"-config=a.yaml", "-api-port=0", "-debug=true", "-log-file="},
+		false: {"-config=a.yaml", "-api-port=0", "-debug=true", "-import-company=b.yaml", "-log-file="},
+	} {
+		if got := flags.startedAgain(imported); !slices.Equal(got, want) {
+			t.Errorf("imported: %t, the next engine is started with %q, want %q", imported, got, want)
+		}
 	}
 }
 
