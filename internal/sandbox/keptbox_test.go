@@ -843,6 +843,42 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 	})
 }
 
+// A KILL REFUSED TAKES NO OTHER KEPT BOX WITH IT: the box it was for has left the budget, and
+// its bytes count as leaving the disk, so the next longest idle one waits on.
+//
+// Mutations: count its room only once it is deleted, in the budget or on the disk.
+func TestARefusedEvictionEvictsNoOtherBox(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ free, need int64 }{
+		"past the budget":      {free: 100 << 30, need: 2 << 30},
+		"a disk short of room": {free: keptFreeFloor - 1<<30},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, provider, store, _, m := keepingNode(t, 3<<30)
+				at := time.Date(2026, 8, 23, 9, 0, 0, 0, time.UTC)
+				for i, id := range []string{"box-1", "box-2"} {
+					if _, err := provider.Create(t.Context(), Spec{}); err != nil {
+						t.Fatalf("Create: %v", err)
+					}
+					_ = store.Keep(t.Context(), KeptBox{Box: id, Turn: "left-" + id, Bytes: 1 << 30,
+						KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at), Placement: Direct})
+				}
+				provider.free, provider.KillErr = tc.free, errRefusedCall
+				if !rig.coordinator.roomFor(t.Context(), m, rig.coordinator.diskKeeperOf(Direct), tc.need) {
+					t.Error("no room was made in the budget")
+				}
+				for box, want := range map[string]executorkeep.BoxLoss{"box-1": executorkeep.BoxEvicted, "box-2": ""} {
+					if r, _ := store.record(box); r.Gone != want {
+						t.Errorf("%s is recorded as %+v, want gone %q", box, r, want)
+					}
+				}
+			})
+		})
+	}
+}
+
 // A LAUNCH WITH NO LEAD FOR THE BOX KEPT HERE TAKES IT NOT: its caller read no
 // box kept on this node (the read failed), so it wrote no in-place lead; the
 // launch starts in a new box, handed the lead for any box, and leaves the

@@ -442,7 +442,7 @@ func TestNoBoxIsDeletedBeforeItsRecordSaysSo(t *testing.T) {
 					}
 					return nil
 				}
-				gone := rig.coordinator.dropKept(t.Context(), m, kept, tc.reason)
+				_, gone := rig.coordinator.dropKept(t.Context(), m, kept, tc.reason)
 				r, found := store.record(kept.Box)
 				if gone != tc.deleted || killed != tc.deleted || found != tc.stands || !tc.deleted && !reflect.DeepEqual(r, kept) {
 					t.Errorf("deleted %v (its kill made: %v), recorded %v as %+v; want deleted %v, recorded %v", gone, killed,

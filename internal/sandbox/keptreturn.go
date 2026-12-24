@@ -55,7 +55,7 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 		if onDisk(keeper) != nil {
 			r.TakenBy = "" // NOBODY'S: the watch forgets a taken record with its box, and why it went
 		}
-		if c.dropKept(ctx, m, r, why) {
+		if _, gone := c.dropKept(ctx, m, r, why); gone {
 			c.boxGone(box)
 		}
 	}

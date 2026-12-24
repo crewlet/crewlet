@@ -85,7 +85,7 @@ func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 		if r.TakenBy != "t3" {
 			t.Fatalf("the cell's record names taker %q, want t3", r.TakenBy)
 		}
-		if !rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), r, "") {
+		if _, gone := rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), r, ""); !gone {
 			t.Fatal("the kept box was not dropped")
 		}
 		if _, ok := own.record(box); ok {

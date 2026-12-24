@@ -822,6 +822,7 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 		}
 	}
 	sealing, leaving := c.sealing()
+	var owed int64 // what the boxes hold whose kill was refused, which the host's sweep deletes
 	total = parked
 	for _, r := range records {
 		if r.Gone == "" && !sealing[r.Box] {
@@ -837,11 +838,17 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 	slices.SortFunc(idle, func(a, b KeptBox) int { return a.KeptAt.Compare(b.KeptAt) })
 	for _, r := range idle {
 		free, ferr := keeper.FreeBytes()
-		short := ferr == nil && free+leaving < keptFreeFloor
+		short := ferr == nil && free+leaving+owed < keptFreeFloor
 		if total+need <= budget && !short {
 			break
 		}
-		if c.evictKept(ctx, m, keeper, r) {
+		// ONE KILL REFUSED TAKES NO OTHER BOX WITH IT: a runtime that is away
+		// would else cost every conversation of the node its box in one pass.
+		left, gone := c.evictKept(ctx, m, keeper, r)
+		if left && !gone {
+			owed += r.Bytes
+		}
+		if left {
 			total -= r.Bytes
 			if c.kept.archives != nil {
 				_, leaving = c.sealing()
@@ -946,11 +953,11 @@ func (c *Coordinator) parkRoom(ctx context.Context, run PendingRun) {
 //
 // THE RECORD FIRST, on this host: from then on no launch takes the box, none is
 // given it back and [Coordinator.KeepsBox] keeps it from no sweep, so one half
-// deleted is offered to nobody, a restart between the two included. False where
-// the box may still be there: its record not written, which leaves the box as it
-// was for the next pass, or its kill refused, which the host's sweep tries again
+// deleted is offered to nobody, a restart between the two included. closed says
+// so; not written, the box stays as it was for the next pass. gone says the box
+// is deleted too: a kill refused is the host's sweep's to try again
 // ([Waiter.sweep]). A cell's own record goes with its home, so after the box.
-func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reason executorkeep.BoxLoss) bool {
+func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reason executorkeep.BoxLoss) (closed, gone bool) {
 	killCtx, cancel := detached(ctx)
 	defer cancel()
 	keeper, store := keeperAndRecordsIn(m, r.Placement)
@@ -959,7 +966,7 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 		if err := closeKept(killCtx, store, r, reason); err != nil {
 			log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", r.runs(), "turn_id", r.Turn,
 				"error", err.Error(), "detail", "the box is not deleted before its record says so; a later pass tries again")
-			return false
+			return false, false
 		}
 	}
 	if provider, err := m.Provider(r.Placement); err == nil {
@@ -971,7 +978,7 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 		if err != nil {
 			log.WarnContext(ctx, "sandbox_kept_reclaim_failed", "sandbox_id", r.runs(), "turn_id", r.Turn,
 				"error", err.Error())
-			return false
+			return !own, false
 		}
 	}
 	if own {
@@ -982,7 +989,7 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 	}
 	log.InfoContext(ctx, "sandbox_kept_reclaimed", "sandbox_id", r.runs(), "turn_id", r.Turn,
 		"reason", string(reason), "kept_at", r.KeptAt)
-	return true
+	return true, true
 }
 
 // closeKept closes r's record in store: a tombstone saying reason, none for "".

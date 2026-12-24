@@ -166,7 +166,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Taken", counts: "fresh/taken", moved: executorkeep.BoxTaken},
 		"gone": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if !rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), kept, executorkeep.BoxGone) {
+				if _, gone := rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), kept, executorkeep.BoxGone); !gone {
 					t.Fatal("the box was not dropped")
 				}
 				return nil, ""
