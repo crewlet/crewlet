@@ -139,6 +139,27 @@ func TestAPersonsReadOfAMuseSessionIsItsWholeLineRead(t *testing.T) {
 // museHookKey is how the session's record names a run of the plugin's hook h.
 func museHookKey(h museHook) string { return "plugin:" + museNotesPlugin + ":" + h.id }
 
+// A RUN'S NOTE HOOKS ARE KNOWN UNDER ITS OWN PLUGIN'S ID, which carries its box's part
+// where the plugin store lies out of the home: its notes would else read as never
+// taken. A plugin a person named much the same is not one of ours.
+//
+// Mutation: know the shared id alone, or any id that begins with it: this goes red.
+func TestAMuseNoteHookIsKnownUnderItsRunsPluginsId(t *testing.T) {
+	t.Parallel()
+	for plugin, ours := range map[string]bool{museNotesPlugin: true, Paths{Box: "box-1"}.MuseOwnPlugin(): true,
+		museNotesPlugin + "-mine": false, "theirs": false} {
+		for _, h := range museNoteHooks {
+			finish, known := museNoteHookOf("plugin:" + plugin + ":" + h.id)
+			if known != ours || finish != (ours && h.event == "Stop") {
+				t.Errorf("hook %s of %s: a finish's %v, ours %v, want ours %v", h.id, plugin, finish, known, ours)
+			}
+		}
+		if _, known := museNoteHookOf("plugin:" + plugin + ":" + museNestedHookID); known {
+			t.Errorf("the nested hook of %s reads as a note's", plugin)
+		}
+	}
+}
+
 // museNoteRun is the lines of a hook's answer to a call a record holds:
 // the call's terminal effect, the run of the plugin's first note hook naming
 // token in its stderr, and the block the run awaits.
