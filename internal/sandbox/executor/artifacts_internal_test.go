@@ -81,7 +81,11 @@ func TestAReusedBoxKeepsNoneOfASplitRunnersArtifacts(t *testing.T) {
 	}
 	clear := ClearOf(t, box)
 	cleared, _ := ClearedPaths(clear)
-	removes := func(path string) bool { return slices.Contains(cleared, shellword.Quote(path)) }
+	// A DIRECTORY AMONG THE HOME'S OWN goes by a removal of its own, once it is known
+	// to lie in the box's home ([clearHomeDirs]).
+	removes := func(path string) bool {
+		return slices.Contains(cleared, shellword.Quote(path)) || strings.Contains(clear, "; then ("+clearLaunchFiles(p.WorkDir(), path)+"); fi")
+	}
 	for _, c := range []struct {
 		name  string
 		files []string
