@@ -321,8 +321,12 @@ type Server struct {
 	heads  *allowance
 	spools *spools
 
-	// verifies is every verification this node keeps (verify.go).
-	verifies verifications
+	// verifies is every verification this node keeps (verify.go), and repairs
+	// the damaged copies it has taken up (repairdamaged.go). repairAgain, when
+	// set, replaces the wait of one refused a maintenance place (export_test.go).
+	verifies    verifications
+	repairs     repairQueue
+	repairAgain func() (again <-chan time.Time, stop func())
 
 	// requestMemory is RequestMemoryBytes, a field so the suite can reach
 	// the spool without megabytes of fixtures (export_test.go).
@@ -497,18 +501,26 @@ func (s *Server) Stop(ctx context.Context) {
 	s.o.Cache.Stop(ctx)
 }
 
+// countWork counts one piece of work in what Stop waits for, whose end is the
+// caller's s.inflight.Done; false, counting nothing, once Stop has begun.
+func (s *Server) countWork() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return false
+	}
+	s.inflight.Add(1)
+	return true
+}
+
 // begin admits one request to a running host, or answers it 503. It returns
 // the request's work context (the client's, joined to the host's lifetime so
 // a Stop reaches it) and what ends it.
 func (s *Server) begin(parent context.Context, w http.ResponseWriter) (context.Context, func(), bool) {
-	s.mu.Lock()
-	if s.stopped {
-		s.mu.Unlock()
+	if !s.countWork() {
 		stopping(w)
 		return nil, nil, false
 	}
-	s.inflight.Add(1)
-	s.mu.Unlock()
 	ctx, cancel := context.WithCancel(parent)
 	//nolint:contextcheck // The host's lifetime ends the request's work too: Stop must reach every git process in flight.
 	stop := context.AfterFunc(s.life, cancel)

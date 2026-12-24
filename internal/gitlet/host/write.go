@@ -169,13 +169,9 @@ func (s *Server) writtenForOn(w gitlet.EngineWrite) error {
 // answers its context: the caller's, cut by the host's stop with cause
 // errWritesStopping, so a stop reaches every git process in flight.
 func (s *Server) enter(parent context.Context) (context.Context, func(), bool) {
-	s.mu.Lock()
-	if s.stopped {
-		s.mu.Unlock()
+	if !s.countWork() {
 		return nil, nil, false
 	}
-	s.inflight.Add(1)
-	s.mu.Unlock()
 	ctx, cancel := context.WithCancelCause(parent)
 	//nolint:contextcheck // The host's lifetime cuts the write's work too: Stop must reach every git process in flight.
 	stop := context.AfterFunc(s.life, func() { cancel(errWritesStopping) })

@@ -1276,6 +1276,9 @@ var swapFields = []swapField{
 	{name: "repairWrite", class: carried, why: "a repair written into a file next holds, the guard of a request " +
 		"that may have failed on what it replaced",
 		carry: func(s *swapping) { s.next.repairWrite = s.inc.repairWrite }},
+	{name: "unrepaired", class: carried, why: "damage no repair ended is in files next holds, or in what its rows " +
+		"and the object store say",
+		carry: func(s *swapping) { s.next.unrepaired = s.inc.unrepaired }},
 	{name: "forcedAt", class: carried, why: "a forced check's verdict on the same inodes",
 		carry: func(s *swapping) { s.next.forcedAt = s.inc.forcedAt }},
 	{name: "forcedEnded", class: carried, why: "the same, on the monotonic clock",
