@@ -47,8 +47,7 @@ const skippedOutcomesSQL = `('skipped_catchup', 'skipped_paused', 'skipped_held'
 //
 // FIRES SKIPPED IN A ROW ARE ONE ROW: ONE SCHEDULE's, to one runner under one
 // outcome, whatever other schedules' rows lie between them, until any other
-// outcome of the schedule. As rows of their own, a weekend's misses of a schedule
-// due every five minutes are the whole page.
+// outcome of the schedule. As rows of their own, a weekend's misses are the page.
 //
 // STEPPED FROM FOLD TO FOLD, never through one: the history is as many [line]s as
 // there are schedules, runners and outcomes, each in due order in the index, and
