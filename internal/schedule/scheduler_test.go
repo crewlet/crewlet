@@ -263,12 +263,7 @@ func (h *harness) downSince(t time.Time) {
 // settled writes the mark a holder that knew schedules left at through.
 func (h *harness) settled(through time.Time, schedules []judged) {
 	h.t.Helper()
-	ids := make([]string, 0, len(schedules))
-	for _, j := range schedules {
-		ids = append(ids, j.id)
-	}
-	slices.Sort(ids)
-	h.marks.put(coord.FireMark{Through: through, Schedules: []byte(strings.Join(ids, ""))})
+	h.marks.put(coord.FireMark{Through: through, Schedules: named(slices.Clone(schedules))})
 }
 
 // fakeMarks is the store the mark is kept in, which a case can have fail. Its
@@ -341,11 +336,11 @@ func (h *harness) history() string {
 	return strings.Join(out, ", ")
 }
 
-// waiting is how many fires were found due and are not settled.
+// waiting is how many fires to send, and stretches of missed ones, are not settled.
 func (h *harness) waiting() int {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
-	return len(h.s.waiting)
+	return len(h.s.waiting) + len(h.s.missed)
 }
 
 func (h *harness) tick(now time.Time) int {

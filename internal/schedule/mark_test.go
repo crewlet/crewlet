@@ -1,9 +1,13 @@
 package schedule
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -48,30 +53,135 @@ func TestADutyThatMovesLeavesNoFireUnaccountedFor(t *testing.T) {
 	}
 }
 
-// WITH NO MARK THERE IS NO PAST: the company starts now, or at its activation
-// where that is later, and what came due since the loop began is still sent.
-// Mutation: judge the most recent fire of a node that finds no mark, and a new
-// company opens with yesterday's standup recorded as missed.
+// WITH NO MARK THERE IS NO PAST but the time a duty takes to move, held to the
+// activation: a new company, and a fleet whose last holder wrote no mark. What that
+// one sent is refused. Mutation: judge the most recent fire of a node that finds no
+// mark, and a new company opens with yesterday's standup recorded as missed; start
+// at now, and the fire due while the duty moved is lost.
 func TestWithNoMarkNothingBeforeTheStartIsJudged(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		from, activated, at time.Time
-		want                string
+		activated, at time.Time
+		sent          bool
+		want          string
 	}{
-		"a first start":                          {at: tickAt(17, 0, 0)},
-		"a fire since the loop began":            {from: tickAt(8, 59, 55), at: tickAt(9, 0, 5), want: "0900 fired"},
-		"one since then, before the activation":  {from: tickAt(8, 59, 55), activated: tickAt(9, 0, 2), at: tickAt(9, 0, 5)},
-		"an activation of long ago":              {activated: tickAt(6, 0, 0), at: tickAt(17, 0, 0)},
-		"a loop that judged nothing for an hour": {from: tickAt(8, 30, 0), at: tickAt(9, 30, 0)},
+		"a first start":                              {at: tickAt(17, 0, 0)},
+		"due while the duty moved":                   {at: tickAt(9, 0, 5), want: "0900 fired"},
+		"due as long ago as a duty takes to move":    {at: tickAt(9, 0, 38), want: "0900 fired"},
+		"due before that":                            {at: tickAt(9, 0, 45)},
+		"sent by the last holder":                    {at: tickAt(9, 0, 25), sent: true, want: "0900 fired"},
+		"a first apply seconds before":               {activated: tickAt(8, 59, 58), at: tickAt(9, 0, 13), want: "0900 fired"},
+		"a first apply seconds after":                {activated: tickAt(9, 0, 2), at: tickAt(9, 0, 5)},
+		"an activation of long ago":                  {activated: tickAt(6, 0, 0), at: tickAt(17, 0, 0)},
+		"an activation of long ago, the duty moving": {activated: tickAt(6, 0, 0), at: tickAt(9, 0, 25), want: "0900 fired"},
 	} {
 		h := build(t, roleOrg(), func(o *Options) { o.Activated = func() time.Time { return c.activated } })
-		h.s.from = c.from
-		h.tick(c.at)
+		if c.sent {
+			run := Run{FireKey: Entries(h.org)[0].fireKey(FireLabel(tickAt(9, 0, 0), time.UTC), "qa"), ClaimID: uuid.New(),
+				ScheduledAt: tickAt(9, 0, 0), FiredAt: h.opts.Fleet.Started(), Outcome: OutcomeFired}
+			if won, err := h.ledger.inner.Claim(t.Context(), run); err != nil || !won {
+				t.Fatalf("the last holder's claim: %v, %v", won, err)
+			}
+		}
+		if got := h.tick(c.at); c.sent && got != 0 {
+			t.Errorf("%s: sent %d fires again", name, got)
+		}
 		if got := h.history(); got != c.want {
 			t.Errorf("%s: the history holds %q, want %q", name, got, c.want)
 		}
 		if got := h.marks.through(); !got.Equal(c.at) {
 			t.Errorf("%s: the mark stands at %v, want the tick's %v", name, got, c.at)
+		}
+	}
+}
+
+// NOBODY MISSES A FIRE THAT WOULD WAKE NOBODY, found in time or late. Mutation:
+// take a unit without members for one whose fire nobody claimed.
+func TestAUnitWithNobodyToWakeMissesNothing(t *testing.T) {
+	t.Parallel()
+	o := unitOrg(org.TargetEach)
+	o.Units[0].Roles = nil
+	for _, at := range []time.Time{tickAt(9, 0, 10), tickAt(17, 0, 0)} {
+		h := build(t, o)
+		h.downSince(tickAt(8, 59, 30))
+		h.tick(at)
+		if got := h.history(); got != "" || h.waiting() != 0 || h.ledger.readCount() != 0 {
+			t.Errorf("judged at %v: the history holds %q with %d waiting after %d minutes asked about, want none", at,
+				got, h.waiting(), h.ledger.readCount())
+		}
+	}
+
+	// THE LAST ONE LEFT while who missed it could not be read.
+	h := build(t, unitOrg(org.TargetEach))
+	h.downSince(tickAt(8, 59, 30))
+	h.ledger.readErr = errors.New("the store did not answer")
+	h.tick(tickAt(17, 0, 0))
+	h.ledger.readErr = nil
+	h.reload(o)
+	h.tick(tickAt(17, 0, 10))
+	if got := h.history(); got != "" || h.waiting() != 0 {
+		t.Errorf("the last member left: the history holds %q with %d waiting, want neither", got, h.waiting())
+	}
+}
+
+// A LONG OUTAGE IS HELD AS ONE STRETCH A SCHEDULE, however many fires it is, and
+// what is due now goes out of the first tick. Mutation: work out every fire at
+// once, and the first tick after a week holds each of them; or keep a stretch
+// beside the one the mark opens again, and every reading of it adds another.
+func TestALongOutageIsHeldAsOneStretchASchedule(t *testing.T) {
+	t.Parallel()
+	holds := true
+	h := build(t, roleOrg(hourlyFrom("a", "*/5 * * * *"), hourlyFrom("b", "*/5 * * * *")), func(o *Options) {
+		o.Duty = func(context.Context) (bool, error) { return holds, nil }
+	})
+	at := tickAt(9, 0, 5)
+	h.downSince(at.Add(-6 * 24 * time.Hour))
+	ctx, cancel := context.WithCancel(t.Context())
+	reads := 0
+	h.opts.Ledger = cutShort{h.ledger, func() {
+		if reads++; reads == 5 {
+			cancel()
+		}
+	}}
+	h.restart()
+	if got := h.s.Tick(ctx, at); got != 2 || len(h.s.waiting) != 0 || len(h.s.missed) != 2 {
+		t.Fatalf("the first tick sent %d and holds %d fires and %d stretches, want both newest sent and a stretch each",
+			got, len(h.s.waiting), len(h.s.missed))
+	}
+	oldest := earlier(h.s.missed[0].head.at, h.s.missed[1].head.at)
+	if got := h.marks.through(); !got.Equal(oldest.Add(-time.Second)) {
+		t.Fatalf("the mark stands at %v, want it just before the oldest miss, %v", got, oldest)
+	}
+	newest := later(h.s.missed[0].head.at, h.s.missed[1].head.at)
+	if apart := newest.Sub(oldest); apart > 5*time.Minute { //fixedwait:stated due times of the schedules
+		t.Fatalf("one schedule is recorded %v further than the other, so the mark waits for that one", apart)
+	}
+	at = at.Add(3 * time.Minute) // longer than a handover: the mark is read again
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	reads = 0
+	h.s.Tick(ctx, at)
+	if len(h.s.missed) != 2 {
+		t.Fatalf("%d stretches are held once the mark was read again, want one a schedule", len(h.s.missed))
+	}
+	holds = false
+	before := h.ledger.readCount()
+	h.tick(at.Add(10 * time.Second))
+	if got := h.ledger.readCount() - before; got != 0 || h.waiting() != 0 {
+		t.Fatalf("a node without the duty asked about %d minutes and keeps %d stretches, all the holder's by the mark",
+			got, h.waiting())
+	}
+	holds, h.opts.Ledger = true, h.ledger
+	h.restart() // the next holder goes on from the mark
+	h.tick(at.Add(20 * time.Second))
+	rows := map[string]int{}
+	for _, row := range h.ledger.rows(t) {
+		rows[row.ScheduleName+" "+string(row.Outcome)]++
+	}
+	for _, name := range []string{"a", "b"} {
+		if missed, fired := rows[name+" skipped_catchup"], rows[name+" fired"]; missed != 6*24*12-1 || fired != 1 {
+			t.Errorf("%s: %d fires recorded as missed and %d as sent, want %d of the six days' and the newest", name, missed,
+				fired, 6*24*12-1)
 		}
 	}
 }
@@ -154,41 +264,48 @@ func (c cutShort) MinuteRunners(ctx context.Context, minute FireMinute) ([]strin
 	return c.countingLedger.MinuteRunners(ctx, minute)
 }
 
-// A HOLDER WHOSE CLOCK IS BEHIND THE MARK neither judges nor moves it, so nothing
-// is sent twice and nothing settled comes open again. Mutation: judge from the
-// mark whatever this clock says, or write the mark back to it.
-func TestAClockBehindTheMarkJudgesNothing(t *testing.T) {
-	t.Parallel()
+// A HOLDER WHOSE CLOCK IS BEHIND THE MARK judges nothing and says why, whether it
+// takes the duty over like that or its clock steps back later: its schedules stand
+// still, and only the log tells an administrator that the node's clock is the
+// reason. Nothing settled is asked for again, and the mark stays. NOT PARALLEL: it
+// reads the process's log. Mutation: judge on, and nobody hears of the clock.
+func TestAClockBehindTheMarkJudgesNothingAndSaysSo(t *testing.T) {
+	var logged bytes.Buffer
+	logging.Configure(slog.LevelWarn, logging.FormatJSON, &logged)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	said := func() int {
+		defer logged.Reset()
+		return strings.Count(logged.String(), `"scheduler_clock_behind"`)
+	}
+	stands := func(name string, h *harness, reads int) {
+		t.Helper()
+		if got := h.marks.through(); !got.Equal(tickAt(9, 5, 0)) || h.ledger.count() != reads {
+			t.Errorf("%s: the mark stands at %v and %d fires were asked for, want it where it stood and none",
+				name, got, h.ledger.count()-reads)
+		}
+	}
+
 	h := build(t, roleOrg())
 	h.downSince(tickAt(9, 5, 0))
-	if got := h.tick(tickAt(9, 0, 10)); got != 0 || h.history() != "" {
-		t.Fatalf("a tick behind the mark sent %d and recorded %q", got, h.history())
+	h.tick(tickAt(9, 0, 10))
+	if got := said(); got != 1 {
+		t.Errorf("a holder that starts behind the mark said so %d times, want once", got)
 	}
-	if got := h.marks.through(); !got.Equal(tickAt(9, 5, 0)) {
-		t.Fatalf("the mark moved to %v, want it where it stood", got)
-	}
+	stands("behind from the start", h, 0)
 	h.tick(tickAt(9, 5, 10))
-	if got := h.history(); got != "" {
-		t.Fatalf("past the mark, the history holds %q, want nothing the last holder settled", got)
+	if got := said(); got != 0 || h.history() != "" {
+		t.Errorf("past the mark it said so %d times with %q in the history, want neither", got, h.history())
 	}
-}
 
-// A CLOCK THAT STEPS BACK MID-TENURE starts again from the mark. Mutation: keep
-// the window, and it is judged a second time.
-func TestAClockThatStepsBackReadsTheMarkAgain(t *testing.T) {
-	t.Parallel()
-	h := build(t, roleOrg())
-	h.seed(tickAt(8, 59, 55))
-	h.tick(tickAt(9, 0, 5))
+	h = build(t, roleOrg(hourlyFrom("s", "5 9 * * *")))
+	h.seed(tickAt(9, 4, 50))
+	h.tick(tickAt(9, 5, 0))
 	reads := h.ledger.count()
-	h.tick(tickAt(8, 59, 50))
-	h.tick(tickAt(9, 0, 0))
-	if got := h.ledger.count(); got != reads {
-		t.Fatalf("%d fires were asked for again after the clock stepped back", got-reads)
+	h.tick(tickAt(9, 4, 45))
+	if got := said(); got != 1 || reads != 1 {
+		t.Errorf("a holder whose clock stepped back said so %d times after %d fires, want once after one", got, reads)
 	}
-	if got := h.marks.through(); !got.Equal(tickAt(9, 0, 5)) {
-		t.Fatalf("the mark moved to %v, want it where it stood", got)
-	}
+	stands("stepped back", h, reads)
 }
 
 // A SCHEDULE IS MISSED ONLY AT TIMES IT HAD. Each of these changed while nobody
@@ -228,6 +345,155 @@ func TestAScheduleChangedMeanwhileIsNotMissedBefore(t *testing.T) {
 		}
 		if got := h.marks.through(); !got.Equal(at) {
 			t.Errorf("%s: the mark stands at %v, want the tick: nothing of a schedule that is gone stays open", name, got)
+		}
+	}
+}
+
+// AN APPLY LOSES NO FIRE THAT CAME DUE BEFORE IT: what the last tick judged is
+// judged up to the apply, for whoever the schedule wakes now, and what the apply
+// declares from there on. Nothing was down and the duty did not move. Mutation:
+// judge what is declared now alone, and any hire drops its unit's standup.
+func TestAnApplyLosesNoFireThatCameDueBeforeIt(t *testing.T) {
+	t.Parallel()
+	unit := func(cron string, members ...string) *org.Organization {
+		o := unitOrg(org.TargetEach)
+		o.Units[0].Schedules[0].Cron = cron
+		for _, m := range members {
+			o.Units[0].Roles = append(o.Units[0].Roles, &org.Role{Name: m, DeclaredHandle: m})
+		}
+		return o
+	}
+	text, off, zone := unit("0 9 * * *"), unit("0 9 * * *"), unit("0 9 * * *")
+	text.Units[0].Schedules[0].Task = "another"
+	off.Units[0].Schedules[0].Enabled = org.Off()
+	zone.Units[0].Schedules[0].Timezone = "Asia/Kolkata"
+	gone := unit("0 9 * * *")
+	gone.Units[0].Schedules = nil
+	left := unit("0 9 * * *")
+	left.Units[0].Roles = left.Units[0].Roles[:1]
+	type apply struct {
+		at  time.Time
+		now *org.Organization
+	}
+	after := tickAt(9, 0, 2)
+	for name, c := range map[string]struct {
+		applies []apply
+		want    string
+	}{
+		"nothing changed":           {nil, "0900 fired, 0900 fired"},
+		"its task alone":            {[]apply{{after, text}}, "0900 fired, 0900 fired"},
+		"a member joined":           {[]apply{{after, unit("0 9 * * *", "qa-new")}}, "0900 fired, 0900 fired, 0900 fired"},
+		"a member left":             {[]apply{{after, left}}, "0900 fired"},
+		"its times, the old kept":   {[]apply{{after, unit("0 9,17 * * *")}}, "0900 fired, 0900 fired"},
+		"its times, the old gone":   {[]apply{{after, unit("0 17 * * *")}}, "0900 fired, 0900 fired"},
+		"its zone":                  {[]apply{{after, zone}}, "0900 fired, 0900 fired"},
+		"removed":                   {[]apply{{after, gone}}, ""},
+		"switched off":              {[]apply{{after, off}}, ""},
+		"applied before it was due": {[]apply{{tickAt(8, 59, 58), unit("0 17 * * *")}}, ""},
+		// SEVERAL APPLIES BETWEEN TWO TICKS COUNT AS ONE, made when the last was: a
+		// time every company had is met once, one the last tick's had is, whatever
+		// the companies between said of it, and one only they had is not.
+		"two applies after it, a member each": {[]apply{{after, unit("0 9 * * *", "qa-new")},
+			{tickAt(9, 0, 4), unit("0 9 * * *", "qa-new", "qa-next")}}, "0900 fired, 0900 fired, 0900 fired, 0900 fired"},
+		"due between two applies that kept it": {[]apply{{tickAt(8, 59, 58), unit("0 9 * * *", "qa-new")},
+			{after, unit("0 9,17 * * *", "qa-new")}}, "0900 fired, 0900 fired, 0900 fired"},
+		"due between two applies, in the last tick's company alone": {[]apply{{tickAt(8, 59, 58), unit("0 10 * * *")},
+			{after, unit("0 11 * * *")}}, "0900 fired, 0900 fired"},
+	} {
+		activated := tickAt(6, 0, 0)
+		h := build(t, unit("0 9 * * *"), func(o *Options) { o.Activated = func() time.Time { return activated } })
+		h.seed(tickAt(8, 59, 45))
+		h.tick(tickAt(8, 59, 55))
+		for _, a := range c.applies {
+			activated = a.at
+			h.reload(a.now)
+		}
+		h.tick(tickAt(9, 0, 5))
+		h.tick(tickAt(9, 0, 15))
+		if got := h.history(); got != c.want {
+			t.Errorf("%s: the history holds %q, want %q", name, got, c.want)
+		}
+		if got := h.marks.through(); c.want != "" && !got.Equal(tickAt(9, 0, 5)) {
+			t.Errorf("%s: the mark stands at %v, want the tick that settled the fires", name, got)
+		}
+	}
+
+	activated := tickAt(6, 0, 0)
+	between := build(t, unit("0 10 * * *"), func(o *Options) { o.Activated = func() time.Time { return activated } })
+	between.seed(tickAt(8, 59, 45))
+	between.tick(tickAt(8, 59, 55))
+	activated = after
+	between.reload(unit("0 9 * * *")) // read by no tick
+	between.reload(unit("0 11 * * *"))
+	between.tick(tickAt(9, 0, 5))
+	if got := between.history(); got != "" {
+		t.Errorf("the history holds %q, a fire of a company no tick read", got)
+	}
+}
+
+// A NODE THAT READS THE MARK AGAIN STILL KNOWS WHAT IT JUDGED, so an apply that kept
+// it from ticking loses nothing either; where a peer has judged the changed schedule
+// since, its mark names the old one no longer, and it stays settled. Mutation: judge
+// the old one from the mark whoever moved it.
+func TestAnApplyThatHeldUpTheTicksLosesNoFire(t *testing.T) {
+	t.Parallel()
+	was, now := hourlyFrom("s", "0 * * * *"), hourlyFrom("s", "30 * * * *")
+	for name, c := range map[string]struct {
+		activated, till time.Time
+		peer            *org.Organization
+		through         time.Time
+		want            string
+	}{
+		"nobody judged meanwhile": {activated: tickAt(10, 5, 0), till: tickAt(10, 6, 0), want: "0900 missed, 1000 fired"},
+		"a peer did":              {activated: tickAt(8, 50, 0), till: tickAt(9, 25, 0), peer: roleOrg(now), through: tickAt(9, 0, 0)},
+		"a peer judged one between": {activated: tickAt(10, 5, 0), till: tickAt(10, 6, 0),
+			peer: roleOrg(hourlyFrom("s", "15 * * * *")), through: tickAt(8, 45, 0)},
+	} {
+		activated, admits := tickAt(6, 0, 0), true
+		h := build(t, roleOrg(was), func(o *Options) {
+			o.Jitter = 30 * time.Second
+			o.Activated = func() time.Time { return activated }
+			o.Admits = func() bool { return admits }
+		})
+		h.seed(tickAt(8, 40, 0))
+		h.tick(tickAt(8, 40, 10))
+		admits = false
+		h.tick(tickAt(8, 59, 0))
+		activated, admits = c.activated, true
+		h.reload(roleOrg(now))
+		if c.peer != nil {
+			h.settled(c.through, h.s.judge(t.Context(), c.peer, time.UTC, Entries(c.peer)))
+		}
+		h.tick(c.till)
+		if got := h.history(); got != c.want {
+			t.Errorf("%s: the history holds %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A MARK NOBODY CAN READ IS REPLACED, AND SAID TO BE: what it settled is known no
+// more, so the schedules start now. NOT PARALLEL: it reads the process's log.
+// Mutation: replace it in silence, and a morning's fires are gone with no word.
+func TestAMarkNobodyCanReadIsReplacedAndSaidToBe(t *testing.T) {
+	var logged bytes.Buffer
+	logging.Configure(slog.LevelWarn, logging.FormatJSON, &logged)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	for name, c := range map[string]struct {
+		stored bool
+		want   int
+	}{"none stored": {}, "one not readable": {stored: true, want: 1}} {
+		logged.Reset()
+		h := build(t, roleOrg(hourlyFrom("s", "0 * * * *")))
+		if c.stored {
+			h.marks.put(coord.FireMark{})
+		}
+		h.tick(tickAt(12, 10, 0))
+		h.tick(tickAt(12, 10, 10))
+		if got := strings.Count(logged.String(), `"scheduler_mark_unreadable"`); got != c.want || h.history() != "" {
+			t.Errorf("%s: said %d times with %q in the history, want %d and nothing", name, got, h.history(), c.want)
+		}
+		if got := h.marks.through(); !got.Equal(tickAt(12, 10, 0)) {
+			t.Errorf("%s: the mark stands at %v, want the tick's", name, got)
 		}
 	}
 }
@@ -315,6 +581,37 @@ func TestAFireSomeRunnersHandledIsMissedByTheOthers(t *testing.T) {
 	}
 }
 
+// A HOLDER THAT KNOWS NO MARK LEAVES NOTHING TO REPEAT. In a rolling upgrade an
+// older build holds the duty between two that move the mark: it claims what it
+// sends and leaves the mark where it was. What it claimed is neither sent again nor
+// missed, and what it passed over is missed. Mutation: take what lies past the mark
+// for unhandled without asking who claimed it.
+func TestAHolderThatKnowsNoMarkLeavesNothingToRepeat(t *testing.T) {
+	t.Parallel()
+	fleet := &silentFleet{Fleet: memory.NewFleet()}
+	h, history := onFleet(t, fleet, roleOrg(hourlyFrom("s", "0 * * * *")))
+	h.downSince(tickAt(8, 59, 30))
+	e := Entries(h.org)[0]
+	for _, hour := range []int{10, 11, 12} {
+		at := tickAt(hour, 0, 0)
+		key := e.fireKey(FireLabel(at, time.UTC), "qa")
+		if won, err := fleet.Fleet.ClaimFire(t.Context(), FireMinuteKey(key.FireMinute), key.TargetHandle,
+			uuid.New(), at); err != nil || !won {
+			t.Fatalf("the older build's claim of %s: %v, %v", key.FireLabel, won, err)
+		}
+	}
+	if got := h.tick(tickAt(12, 0, 30)); got != 0 {
+		t.Fatalf("sent %d fires the older build had sent, want none", got)
+	}
+	h.ledger.inner = history
+	if got := h.history(); got != "0900 missed" {
+		t.Fatalf("the history holds %q, want the one the older build passed over", got)
+	}
+	if got := fleet.marks.through(); !got.Equal(tickAt(12, 0, 30)) {
+		t.Fatalf("the mark stands at %v, want this tick's", got)
+	}
+}
+
 // WHO MISSED A FIRE WAITS FOR THE ONES THAT STILL MAY RUN IT. Mutation: record the
 // minute while a runner's own fire of it waits, and it reads as missed by all
 // beside the run.
@@ -370,14 +667,14 @@ func TestAMarkAnotherNodeMovedIsReadAgain(t *testing.T) {
 		t.Fatalf("the mark stands at %v, written over the other node's", got)
 	}
 	h.tick(tickAt(9, 0, 18))
-	h.tick(tickAt(10, 0, 5))
-	if got := h.marks.through(); !got.Equal(tickAt(10, 0, 5)) {
-		t.Fatalf("the mark stands at %v, want this node to have moved it on", got)
+	if got := h.marks.through(); !got.Equal(tickAt(9, 0, 18)) {
+		t.Fatalf("the mark stands at %v, want this node to have moved it on from the other's", got)
 	}
 }
 
 // A MARK THAT CANNOT BE READ JUDGES NOTHING, and the follow-ups go all the same.
-// Mutation: read it as no mark, and every fire since is lost.
+// Nor can a store that is gone be written, which would tell the tick of the mark
+// it did not read. Mutation: read it as no mark, and every fire since is lost.
 func TestAnUnreadableMarkJudgesNothing(t *testing.T) {
 	t.Parallel()
 	book := &followUpBook{}
@@ -385,10 +682,11 @@ func TestAnUnreadableMarkJudgesNothing(t *testing.T) {
 	h := build(t, roleOrg(), withBook(book))
 	h.downSince(tickAt(8, 59, 30))
 	h.marks.unread = errors.New("the store did not answer")
+	h.marks.stuck = h.marks.unread
 	if got := h.tick(tickAt(9, 0, 10)); got != 1 || h.marks.moves != 0 {
 		t.Fatalf("sent %d with the mark moved %d times, want the follow-up alone", got, h.marks.moves)
 	}
-	h.marks.unread = nil
+	h.marks.unread, h.marks.stuck = nil, nil
 	if got := h.tick(tickAt(9, 0, 20)); got != 1 {
 		t.Fatalf("sent %d once the mark could be read, want the 09:00 fire", got)
 	}

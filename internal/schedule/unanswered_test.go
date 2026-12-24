@@ -221,6 +221,73 @@ func TestAnUnansweredSkipIsRecordedLater(t *testing.T) {
 	}
 }
 
+// NOR DOES A SKIP GO WITH THE DUTY once its claim was asked for, which may have
+// landed: the next holder is refused it, and only this node can tell. Mutation:
+// drop it with the fires nobody asked for, and neither node's history has it.
+func TestAnUnansweredSkipOutlivesTheDuty(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		at    time.Time
+		apply func(*Options)
+		want  Outcome
+	}{
+		"a paused seat": {tickAt(9, 0, 10), func(o *Options) { o.Paused = func(uuid.UUID) (bool, error) { return true, nil } },
+			OutcomeSkippedPaused},
+		"a held company": {tickAt(9, 0, 10), func(o *Options) { o.Held = func() (bool, error) { return true, nil } },
+			OutcomeSkippedHeld},
+		"a missed fire": {tickAt(17, 0, 0), func(*Options) {}, OutcomeSkippedCatchup},
+	} {
+		for _, lands := range []bool{true, false} {
+			holds := true
+			fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: lands}
+			h, history := onFleet(t, fleet, roleOrg(), c.apply, func(o *Options) {
+				o.Duty = func(context.Context) (bool, error) { return holds, nil }
+			})
+			h.seed(tickAt(8, 59, 30))
+			h.tick(c.at)
+			fleet.silent, holds = false, false
+			h.tick(c.at.Add(10 * time.Second))
+			if rows := history.Rows(); len(rows) != 1 || rows[0].Outcome != c.want || h.waiting() != 0 {
+				t.Errorf("%s, its claim landed %v: the history holds %v with %d waiting, want one %s and none",
+					name, lands, rows, h.waiting(), c.want)
+			}
+		}
+	}
+}
+
+// ONE FIRE IS NOT BOTH MISSED AND SENT: the node the duty left asks whether its
+// holder recorded the minute as missed, a claim its own would not meet. Mutation:
+// ask for its own alone, and the history says the fire was missed and ran.
+func TestAFireTheNextHolderRecordedAsMissedIsNotSent(t *testing.T) {
+	t.Parallel()
+	off := org.Schedule{Name: "smoke", Cron: "0 9 * * *", Task: "x", Catchup: org.Off()}
+	for name, unread := range map[string]bool{"at once": false, "once the store can be read": true} {
+		holds := true
+		fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
+		h, history := onFleet(t, fleet, roleOrg(off), func(o *Options) {
+			o.Duty = func(context.Context) (bool, error) { return holds, nil }
+		})
+		h.seed(tickAt(8, 59, 30))
+		h.tick(tickAt(9, 0, 10))
+		fleet.silent, holds = false, false
+		peer, missed := onFleet(t, fleet, roleOrg(off))
+		peer.tick(tickAt(9, 5, 10))
+		if rows := missed.Rows(); len(rows) != 1 || rows[0].Outcome != OutcomeSkippedCatchup {
+			t.Fatalf("the next holder's history holds %v, want the fire as missed", rows)
+		}
+		if unread {
+			fleet.unread = true
+			if got := h.tick(tickAt(9, 5, 15)); got != 0 || h.waiting() != 1 {
+				t.Fatalf("sent %d with %d waiting while the minute could not be read, want it to wait", got, h.waiting())
+			}
+			fleet.unread = false
+		}
+		if got := h.tick(tickAt(9, 5, 20)); got != 0 || len(history.Rows()) != 0 || h.waiting() != 0 {
+			t.Errorf("%s: sent %d with %v in the history and %d waiting, want none", name, got, history.Rows(), h.waiting())
+		}
+	}
+}
+
 // A MISS IS RECORDED ONCE HOWEVER ITS ANSWERS ARE LOST. The first tick finds the
 // morning's fire too old to run; its minute cannot be read, then the skip lands
 // unanswered. Mutation: ask for the minute again after that, and the skip's own

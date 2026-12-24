@@ -80,9 +80,10 @@
 //
 //   - It stands before the oldest fire that waits, whatever held that up.
 //   - A schedule it does not name was added or changed since ([scheduleID]), and
-//     is judged from its activation: it was never due before. So a fire the old
-//     definition missed just before an edit is in no history.
-//   - No mark is no past. A company that switches its schedules off drops it.
+//     is judged from its activation: it was never due before. A node that judged
+//     the old definition judges that one up to there ([Scheduler.open]); to any
+//     other its fires of just before the edit are in no history.
+//   - No mark is no past but a handover's. A company that switches its schedules off drops it.
 //   - It is written in the holder's clock and never goes back. A holder behind it
 //     judges nothing, and the store holds one written ahead to its own time.
 //   - It is moved at the revision read, so of two nodes that both think they hold
@@ -413,8 +414,8 @@ type Scheduler struct {
 	mu sync.Mutex
 
 	// lastTick is the last tick that judged, zero before the first and once a
-	// peer held the duty, and from the same or when [Scheduler.Run] began.
-	lastTick, from time.Time
+	// peer held the duty.
+	lastTick time.Time
 
 	// seen is the activation the last judged tick read.
 	seen time.Time
@@ -423,12 +424,17 @@ type Scheduler struct {
 	// has to read the mark first; mark is the mark as this node last read or wrote
 	// it, and unmarked whether it settled a fire since.
 	standings map[string]standing
-	mark      coord.FireMark
-	unmarked  bool
+	// judged is the schedules the last judged tick read.
+	judged   []judged
+	mark     coord.FireMark
+	unmarked bool
 
 	// waiting is every fire a tick found due and could not settle, each
 	// runner's in the order they were found.
 	waiting []dueFire
+
+	// missed is every fire found too late to send and not recorded yet.
+	missed []missed
 
 	// behind is the runners whose last fire had to wait, by the tick it did,
 	// which each tick takes after the others ([Scheduler.note]).
@@ -528,9 +534,6 @@ func (s *Scheduler) Run(ctx context.Context) {
 		"company_timezone", s.companyZone().String(),
 		"jitter_seconds", s.jitter.Seconds(),
 		"fleet_singleton", s.duty != nil)
-	s.mu.Lock()
-	s.from = now()
-	s.mu.Unlock()
 	ticker := time.NewTicker(s.tick)
 	defer ticker.Stop()
 	for {
@@ -582,7 +585,8 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 		// may be refused, and nobody else sends.
 		s.lastTick, s.standings = time.Time{}, nil
 		s.waiting = slices.DeleteFunc(s.waiting, func(f dueFire) bool { return !f.asked && !f.claimed })
-		if len(s.waiting) == 0 {
+		s.keepAsked()
+		if len(s.waiting)+len(s.missed) == 0 {
 			log.DebugContext(ctx, "scheduler_tick_not_this_node")
 			return 0
 		}
@@ -615,11 +619,11 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 		schedules = s.judge(ctx, company, s.companyZone(), entries)
 		if judging = s.open(asking, schedules, activated, at); judging {
 			s.evaluate(ctx, company, schedules, at)
-			s.lastTick, s.from, s.seen = at, at, activated
+			s.lastTick, s.seen = at, activated
 		}
 	}
 
-	fired := s.settleWaiting(asking, company, at)
+	fired := s.settleWaiting(asking, company, at, held)
 	if judging {
 		s.moveMark(ctx, schedules, at)
 	}
@@ -635,8 +639,7 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 // that cannot be settled yet waits").
 type dueFire struct {
 	entry Entry
-	// handle is the runner, empty for a fire found too late to run
-	// ([Scheduler.recordMissed]).
+	// handle is the runner, empty for one to record as missed ([missed]).
 	handle string
 	at     time.Time
 	loc    *time.Location
@@ -654,6 +657,37 @@ type dueFire struct {
 	// one empty for all of them, nil until the minute is asked. Kept, since each
 	// record's own claim holds the minute once it lands.
 	unhandled []string
+}
+
+// missed is a stretch of one schedule's fires found too late to send, each still
+// to be recorded.
+//
+// HELD AS A STRETCH, its oldest fire alone worked out: a week's outage of a few
+// hundred busy schedules is most of a million fires, and holding each took a tick
+// most of its budget before it settled one.
+type missed struct {
+	// head is the oldest, naming no runner.
+	head dueFire
+	// expr finds the ones after it, up to until.
+	expr  cron.Expr
+	until time.Time
+}
+
+// next moves the head to the first fire after at, reporting whether there is one.
+func (m *missed) next(at time.Time) bool {
+	first, ok := m.expr.First(at, m.until, m.head.loc)
+	m.head = dueFire{entry: m.head.entry, at: first, loc: m.head.loc, claim: uuid.New()}
+	return ok
+}
+
+// keepAsked leaves of what was missed only the fires whose record was asked for
+// and not answered, which a node starting at the mark may be refused. Every other
+// lies past the mark, for whoever judges from there.
+func (s *Scheduler) keepAsked() {
+	s.missed = slices.DeleteFunc(s.missed, func(m missed) bool { return !m.head.asked })
+	for i := range s.missed {
+		s.missed[i].until = s.missed[i].head.at
+	}
 }
 
 // fireOutcome is what one runner's fire came to.
@@ -674,7 +708,7 @@ const (
 // as a tick reads every schedule: one that was removed or switched off, or that
 // the runner no longer runs, does not fire.
 func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
-	if len(s.waiting) == 0 {
+	if len(s.waiting)+len(s.missed) == 0 {
 		return
 	}
 	live := make(map[FireMinute]Entry, len(entries))
@@ -684,14 +718,21 @@ func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
 	kept := s.waiting[:0]
 	for _, f := range s.waiting {
 		e, declared := live[f.entry.fireKey("", "").FireMinute]
-		if !declared || !e.Schedule.IsEnabled() ||
-			f.handle != "" && !slices.Contains(e.Runners(company), f.handle) {
+		if !declared || !e.Schedule.IsEnabled() || !slices.Contains(e.Runners(company), f.handle) {
 			continue
 		}
 		f.entry = e
 		kept = append(kept, f)
 	}
 	s.waiting = kept
+	stretches := s.missed[:0]
+	for _, m := range s.missed {
+		if e, declared := live[m.head.entry.fireKey("", "").FireMinute]; declared && e.Schedule.IsEnabled() {
+			m.head.entry = e
+			stretches = append(stretches, m)
+		}
+	}
+	s.missed = stretches
 }
 
 // settleWaiting settles every waiting fire it can within ctx, returning
@@ -700,20 +741,10 @@ func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
 // ([FirePartition]).
 //
 // WHAT IS SENT COMES FIRST: a week's gap of a schedule due every minute is ten
-// thousand rows to record, and no seat waits behind them. They are recorded
-// oldest first, so the mark moves with them.
-func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization, at time.Time) int {
-	slices.SortStableFunc(s.waiting, func(a, b dueFire) int {
-		switch missed, other := a.handle == "", b.handle == ""; {
-		case missed && other:
-			return a.at.Compare(b.at)
-		case missed:
-			return 1
-		case other:
-			return -1
-		}
-		return s.order(a.handle, b.handle)
-	})
+// thousand rows to record, and no seat waits behind them ([Scheduler.settleMissed]).
+// holds is whether this node holds the duty.
+func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization, at time.Time, holds bool) int {
+	slices.SortStableFunc(s.waiting, func(a, b dueFire) int { return s.order(a.handle, b.handle) })
 	fired := 0
 	var kept []dueFire
 	unsettled := map[FireMinute]bool{}
@@ -722,17 +753,11 @@ func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization
 			kept = append(kept, s.waiting[i:]...)
 			break
 		}
-		minute := f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute
-		if f.handle == "" && unsettled[minute] {
-			// Who missed it is known once a runner's own fire of it is settled.
-			kept = append(kept, f)
-			continue
-		}
-		switch s.note(f.handle, at, s.settle(ctx, company, &f, at)) {
+		switch s.note(f.handle, at, s.settle(ctx, company, &f, at, holds)) {
 		case fireSent:
 			fired++
 		case fireWaits:
-			kept, unsettled[minute] = append(kept, f), true
+			kept, unsettled[f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute] = append(kept, f), true
 		case fireNotSent:
 		}
 	}
@@ -743,7 +768,51 @@ func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization
 				"seat's inbox did not answer, so these fires are in no history yet; the next tick tries "+
 				"them again")
 	}
+	s.settleMissed(ctx, company, at, unsettled)
 	return fired
+}
+
+// settleMissed records the fires that were missed, the oldest of every schedule's
+// first, so the mark moves with them, as many as ctx leaves time for. unsettled is
+// the minutes a runner's own fire still waits on: who missed one of those is known
+// once that fire is settled, so its schedule waits too.
+func (s *Scheduler) settleMissed(ctx context.Context, company *org.Organization, at time.Time,
+	unsettled map[FireMinute]bool) {
+
+	var waits []missed
+	for len(s.missed) > 0 && ctx.Err() == nil {
+		oldest := 0
+		for i := range s.missed {
+			if s.missed[i].head.at.Before(s.missed[oldest].head.at) {
+				oldest = i
+			}
+		}
+		m := &s.missed[oldest]
+		f := &m.head
+		// PAST WHAT THE LEDGER REMEMBERS a fire reads unclaimed whether it ran or
+		// not, so it is not judged.
+		forgotten := at.Add(-s.jitterFor(f.entry.ScopeID, f.entry.Schedule.Name) - s.claimRetention)
+		more := false
+		switch {
+		case !f.at.After(forgotten):
+			more = m.next(forgotten)
+		case unsettled[f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute],
+			s.recordMissed(ctx, company, f) == fireWaits:
+			waits = append(waits, *m)
+		default:
+			more = m.next(f.at)
+		}
+		if !more {
+			s.missed = slices.Delete(s.missed, oldest, oldest+1)
+		}
+	}
+	s.missed = append(waits, s.missed...)
+	if len(s.missed) > 0 {
+		log.InfoContext(ctx, "schedule_misses_wait", "schedules", len(s.missed),
+			"oldest", slices.MinFunc(s.missed, func(a, b missed) int { return a.head.at.Compare(b.head.at) }).head.at,
+			"detail", "fires these schedules missed are not in the history yet: there were more than one tick "+
+				"records, or the coordination store did not answer; the next tick goes on with the oldest")
+	}
 }
 
 // note marks a runner whose fire had to wait on the tick at at, which puts it
@@ -782,21 +851,30 @@ func (s *Scheduler) confirmMailbox(ctx context.Context, seat uuid.UUID, handle s
 	return answer
 }
 
-// settle sends one fire found due, or records it missed where it is older than a
+// settle sends one runner's fire, or records it missed where it is older than a
 // fire may run late: asked before its seat's mailbox, which recording needs none of.
-func (s *Scheduler) settle(ctx context.Context, company *org.Organization, f *dueFire, at time.Time) fireOutcome {
+func (s *Scheduler) settle(ctx context.Context, company *org.Organization, f *dueFire, at time.Time,
+	holds bool) fireOutcome {
+
 	// ON THE EFFECTIVE INSTANT, as [Scheduler.due]: a jitter is not lateness.
 	switch late := at.Sub(f.at) - s.jitterFor(f.entry.ScopeID, f.entry.Schedule.Name); {
 	case late >= s.claimRetention:
 		// PAST WHAT THE LEDGER REMEMBERS it reads unclaimed whether it ran or
 		// not, so it is neither run nor judged.
 		return fireNotSent
-	case f.handle == "":
-		return s.recordMissed(ctx, company, f)
 	case late > s.lateMax:
-		out := s.recordSkip(ctx, *f)
-		f.asked = f.asked || out == fireWaits
-		return out
+		return s.recordSkip(ctx, f)
+	}
+	if !holds && !f.claimed {
+		// THE HOLDER MAY HAVE RECORDED ITS MINUTE AS MISSED, under no runner, a
+		// claim this one's own would not meet.
+		held, err := s.ledger.MinuteRunners(ctx, f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute)
+		if err != nil {
+			return fireWaits
+		}
+		if slices.Contains(held, "") {
+			return fireNotSent
+		}
 	}
 	return s.fire(ctx, company, f)
 }
@@ -809,19 +887,20 @@ func (s *Scheduler) evaluate(ctx context.Context, company *org.Organization, sch
 	for _, f := range s.waiting {
 		waits[f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)] = true
 	}
-	was := len(s.waiting)
 	for _, j := range schedules {
-		for _, f := range s.due(ctx, company, j, at) {
+		sent, stretches := s.due(ctx, company, j, at)
+		s.missed = append(s.missed, stretches...)
+		for _, f := range sent {
 			if !waits[f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)] {
 				s.waiting = append(s.waiting, f)
 			}
 		}
 	}
-	s.unmarked = s.unmarked || was > 0 || len(s.waiting) > was
+	s.unmarked = s.unmarked || len(s.waiting)+len(s.missed) > 0
 }
 
 // due is the fires of one schedule that came due since it was last judged: one
-// for each runner of a fire to send, and one of no runner for a fire missed.
+// for each runner of a fire to send, and the stretches of those missed.
 //
 // SENT is a fire no later than a handover takes, which nobody missed, and the
 // newest one within the catchup window where the schedule catches up: a company
@@ -832,41 +911,78 @@ func (s *Scheduler) evaluate(ctx context.Context, company *org.Organization, sch
 // deterministic offset so a popular cron minute does not stampede. The
 // canonical, unshifted fire time is what forms the identity, so dedupe is
 // unaffected and two nodes with the same config compute the same offset.
-func (s *Scheduler) due(ctx context.Context, company *org.Organization, j judged, at time.Time) []dueFire {
-	standing := s.standings[j.id]
+func (s *Scheduler) due(ctx context.Context, company *org.Organization, j judged, at time.Time) (
+	[]dueFire, []missed) {
+
+	stands := s.standings[j.id]
 	until := at.Add(-j.jitter)
 	// PAST WHAT THE LEDGER REMEMBERS a fire is not judged: it reads unclaimed
 	// whether it ran or not, and recording it as missed wrote a skip beside a
 	// monthly report that went out a fortnight ago.
-	after := later(standing.through, until.Add(-s.claimRetention))
-	if !until.After(after) {
-		return nil
+	floor := until.Add(-s.claimRetention)
+	if !until.After(later(stands.through, floor)) {
+		return nil, nil
 	}
-	standing.through = until
-	s.standings[j.id] = standing
+	type stretch struct {
+		former
+		until time.Time
+	}
+	judging := []stretch{{former{j.expr, j.loc, stands.through}, until}}
+	if stands.was != nil {
+		judging = []stretch{{*stands.was, stands.through}, judging[0]}
+	}
+	stands.through, stands.was = until, nil
+	s.standings[j.id] = stands
 
+	// THE NEWEST ARE SENT, so none that is older than any may be is worked out.
 	sch := j.entry.Schedule
-	fires := j.expr.FireTimes(after, until, j.loc)
-	var found []dueFire
-	for i, ft := range fires {
-		late := until.Sub(ft)
-		if late > s.handover && !(i == len(fires)-1 && sch.CatchesUp() && late <= s.catchupWindow(j.expr, j.loc, until)) {
-			found = append(found, dueFire{entry: j.entry, at: ft, loc: j.loc, claim: uuid.New()})
-			continue
+	var fires []missed
+	for _, w := range judging {
+		for _, ft := range w.expr.FireTimes(later(later(w.through, floor), until.Add(-s.lateMax-time.Second)), w.until, w.loc) {
+			fires = append(fires, missed{expr: w.expr, head: dueFire{entry: j.entry, at: ft, loc: w.loc}})
 		}
-		runners := j.entry.Runners(company)
-		if len(runners) == 0 {
+	}
+	first := len(fires)
+	for first > 0 {
+		f := fires[first-1]
+		late := until.Sub(f.head.at)
+		if late > s.handover && (first < len(fires) || !sch.CatchesUp() ||
+			late > s.catchupWindow(f.expr, f.head.loc, until)) {
+			break
+		}
+		first--
+	}
+	missedTo := until
+	if first < len(fires) {
+		missedTo = fires[first].head.at.Add(-time.Second)
+	}
+	var stretches []missed
+	for _, w := range judging {
+		m := missed{expr: w.expr, until: earlier(w.until, missedTo), head: dueFire{entry: j.entry, loc: w.loc}}
+		if m.next(later(w.through, floor)) {
+			stretches = append(stretches, m)
+		}
+	}
+
+	runners := j.entry.Runners(company)
+	if len(runners) == 0 {
+		// NOBODY MISSES A FIRE THAT WOULD WAKE NOBODY, found in time or late.
+		if first < len(fires) || len(stretches) > 0 {
 			log.WarnContext(ctx, "schedule_no_runners", "schedule", sch.Name, "scope_type", j.entry.Scope,
 				"scope", j.entry.ScopeName, "scope_id", j.entry.ScopeID, "target", sch.Target)
 		}
+		return nil, nil
+	}
+	var found []dueFire
+	for _, f := range fires[first:] {
 		for _, handle := range runners {
 			// One member's failure never aborts the fan-out: each runner
 			// has its own identity in the ledger, so a slow or broken seat
 			// cannot suppress its colleagues' standups.
-			found = append(found, dueFire{entry: j.entry, handle: handle, at: ft, loc: j.loc, claim: uuid.New()})
+			found = append(found, dueFire{entry: j.entry, handle: handle, at: f.head.at, loc: f.head.loc, claim: uuid.New()})
 		}
 	}
-	return found
+	return found, stretches
 }
 
 // catchupWindow is half the schedule's own period, clamped.
@@ -935,11 +1051,11 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, f *dueF
 
 	label := FireLabel(f.at, f.loc)
 	if companyHeld(ctx, s.held, e.Schedule.Name, handle) {
-		return s.recordSkipped(ctx, *f, OutcomeSkippedHeld, "schedule_skipped_held",
+		return s.recordSkipped(ctx, f, OutcomeSkippedHeld, "schedule_skipped_held",
 			"whatever runs this company holds it, so the fire was recorded and not sent")
 	}
 	if s.pausedSeat(ctx, agentID, handle, e.Schedule.Name) {
-		return s.recordSkipped(ctx, *f, OutcomeSkippedPaused, "schedule_skipped_paused",
+		return s.recordSkipped(ctx, f, OutcomeSkippedPaused, "schedule_skipped_paused",
 			"a person has this seat paused, so the fire was recorded and not sent")
 	}
 	// THE MAILBOX BEFORE THE CLAIM: see [Options.Mailboxes].
@@ -1227,7 +1343,7 @@ func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization,
 		one := *f
 		one.handle = f.unhandled[0]
 		one.claim = uuid.NewSHA1(f.claim, []byte(one.handle))
-		if s.recordSkip(ctx, one) == fireWaits {
+		if s.recordSkip(ctx, &one) == fireWaits {
 			f.asked = true
 			return fireWaits
 		}
@@ -1239,6 +1355,8 @@ func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization,
 // missedBy is who a minute's skips name, where held is who holds it.
 func missedBy(runners, held []string) []string {
 	switch {
+	case len(runners) == 0:
+		return []string{}
 	case len(held) == 0:
 		return []string{""}
 	case slices.Contains(held, ""):
@@ -1258,7 +1376,7 @@ func missedBy(runners, held []string) []string {
 //
 // LOGGED ONLY WHEN THIS CALL RECORDED IT. A skip an earlier pass already
 // claimed is the same miss, and every restart used to announce it again.
-func (s *Scheduler) recordSkip(ctx context.Context, f dueFire) fireOutcome {
+func (s *Scheduler) recordSkip(ctx context.Context, f *dueFire) fireOutcome {
 	return s.recordSkipped(ctx, f, OutcomeSkippedCatchup, "schedule_catchup_skipped",
 		"the fire was missed by longer than one may run late, so it was recorded and not sent")
 }
@@ -1309,7 +1427,7 @@ func companyHeld(ctx context.Context, held func() (bool, error), schedule, handl
 //
 // A FIRE CLAIMED ALREADY MAY HAVE RUN: its publish got no answer, and the seat may
 // hold the wake. The row keeps the trace of it, by which the history finds the turn.
-func (s *Scheduler) recordSkipped(ctx context.Context, f dueFire, outcome Outcome,
+func (s *Scheduler) recordSkipped(ctx context.Context, f *dueFire, outcome Outcome,
 	event, detail string) fireOutcome {
 	key := f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)
 	run := Run{FireKey: key, ClaimID: f.claim, ScheduledAt: f.at, FiredAt: s.fleet.Started(), Outcome: outcome}
@@ -1321,6 +1439,7 @@ func (s *Scheduler) recordSkipped(ctx context.Context, f dueFire, outcome Outcom
 		if claimed, err = s.ledger.Claim(ctx, run); err != nil {
 			log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", key.ScheduleName,
 				"handle", key.TargetHandle, "fire_label", key.FireLabel, "error", err)
+			f.asked = true
 			return fireWaits
 		}
 	}

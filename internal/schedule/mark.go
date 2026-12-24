@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -56,6 +57,16 @@ type standing struct {
 	since time.Time
 	// through is the due time its fires are judged up to.
 	through time.Time
+	// was is the schedule as an apply since the last tick found it, whose fires
+	// from where it stood up to through are still to be judged.
+	was *former
+}
+
+// former is a schedule an apply changed, and the due time it was judged up to.
+type former struct {
+	expr    cron.Expr
+	loc     *time.Location
+	through time.Time
 }
 
 // scheduleID is a schedule as declared: whose it is, its cron, the zone it is
@@ -108,7 +119,22 @@ func (s *Scheduler) judge(ctx context.Context, company *org.Organization, clock 
 // open makes every schedule's window start where its judging stands, reading the
 // mark where this node does not hold it, and reports whether the tick may judge.
 // activated is when the company it judges was activated.
+//
+// A SCHEDULE AN APPLY CHANGED IS JUDGED AS IT WAS UP TO THAT APPLY, for whoever it
+// wakes now: any hire changes each schedule of its unit, and what came due since
+// the last tick would be judged by neither. Several applies between two ticks
+// count as one, made when the last was: no tick read the companies between.
 func (s *Scheduler) open(ctx context.Context, schedules []judged, activated, at time.Time) bool {
+	declared := make(map[string]bool, len(schedules))
+	for _, j := range schedules {
+		declared[j.id] = true
+	}
+	changed := make(map[FireMinute]judged)
+	for _, j := range s.judged {
+		if !declared[j.id] {
+			changed[j.entry.fireKey("", "").FireMinute] = j
+		}
+	}
 	if gap := at.Sub(s.lastTick); gap < 0 || gap > s.handover {
 		// THIS NODE'S OWN MEMORY IS NOT ENOUGH: it held the duty for no tick yet,
 		// or its clock stepped back, or it judged nothing for longer than a
@@ -129,7 +155,13 @@ func (s *Scheduler) open(ctx context.Context, schedules []judged, activated, at 
 					"judges none until its clock passes it; check the node's time synchronisation")
 			return false
 		}
-		s.mark, s.standings = mark, s.taken(mark, schedules, activated, at)
+		if mark.Through.IsZero() && mark.Revision != 0 {
+			log.WarnContext(ctx, "scheduler_mark_unreadable", "revision", mark.Revision,
+				"detail", "what the coordination store holds of how far the schedules are settled cannot be read, "+
+					"so the schedules start now: a fire missed before this is neither sent nor in the history")
+		}
+		s.keepAsked()
+		s.mark, s.standings = mark, s.taken(mark, schedules, changed, activated, at)
 	}
 	// ONLY WHAT IS DECLARED NOW keeps its place: a schedule switched off and on
 	// again was not due in between.
@@ -143,25 +175,30 @@ func (s *Scheduler) open(ctx context.Context, schedules []judged, activated, at 
 		if !known {
 			stands = startingAt(start, j)
 		}
+		if old, edited := changed[j.entry.fireKey("", "").FireMinute]; edited {
+			if stood, judged := s.standings[old.id]; judged {
+				stands.was = &former{expr: old.expr, loc: old.loc, through: stood.through}
+			}
+		}
 		now[j.id] = stands
 	}
-	s.standings = now
+	s.standings, s.judged = now, schedules
 	return true
 }
 
-// taken is where every schedule stands as this node takes them over.
-func (s *Scheduler) taken(mark coord.FireMark, schedules []judged, activated, at time.Time) map[string]standing {
+// taken is where every schedule stands as this node takes them over, and each of
+// the changed that the mark still names: nobody has judged that one since.
+func (s *Scheduler) taken(mark coord.FireMark, schedules []judged, changed map[FireMinute]judged,
+	activated, at time.Time) map[string]standing {
+
 	out := make(map[string]standing, len(schedules))
 	if mark.Through.IsZero() {
-		// NO MARK, NO PAST: a new company, or one whose mark was dropped or has
-		// aged out. From now, or from when this loop began where that is no longer
-		// ago than a handover, so the first tick still sends what came due since.
-		start := at
-		if gap := at.Sub(s.from); gap >= 0 && gap <= s.handover {
-			start = s.from
-		}
+		// NO MARK, NO PAST but a handover's: a new company, or one whose mark was
+		// dropped or has aged out, or the first holder that writes one. What came
+		// due while the duty moved nobody missed, and the claims refuse what the
+		// last holder sent of it.
 		for _, j := range schedules {
-			out[j.id] = startingAt(later(start, activated), j)
+			out[j.id] = startingAt(later(at.Add(-s.handover), activated), j)
 		}
 		return out
 	}
@@ -172,16 +209,24 @@ func (s *Scheduler) taken(mark coord.FireMark, schedules []judged, activated, at
 	if activated.IsZero() {
 		activated = at
 	}
+	marked := func(j judged) standing {
+		if s.armed.After(mark.Through) {
+			return startingAt(s.armed, j)
+		}
+		return standing{since: mark.Through, through: mark.Through}
+	}
 	for _, j := range schedules {
 		// ADDED OR EDITED SINCE, it is judged from the activation that made it so,
 		// never at times it never had.
-		switch {
-		case listed[j.id] && s.armed.After(mark.Through):
-			out[j.id] = startingAt(s.armed, j)
-		case listed[j.id]:
-			out[j.id] = standing{since: mark.Through, through: mark.Through}
-		default:
+		if listed[j.id] {
+			out[j.id] = marked(j)
+		} else {
 			out[j.id] = startingAt(later(mark.Through, activated), j)
+		}
+	}
+	for _, j := range changed {
+		if listed[j.id] {
+			out[j.id] = marked(j)
 		}
 	}
 	return out
@@ -196,10 +241,12 @@ func startingAt(at time.Time, j judged) standing {
 // up to the oldest fire that still waits, and never back.
 func (s *Scheduler) moveMark(ctx context.Context, schedules []judged, at time.Time) {
 	next := coord.FireMark{Through: at.Add(-s.jitter), Revision: s.mark.Revision}
+	stop := func(f dueFire) { next.Through = earlier(next.Through, f.at.Add(-time.Second)) }
 	for _, f := range s.waiting {
-		if before := f.at.Add(-time.Second); before.Before(next.Through) {
-			next.Through = before
-		}
+		stop(f)
+	}
+	for _, m := range s.missed {
+		stop(m.head)
 	}
 	next.Through = later(next.Through, s.mark.Through)
 	next.Schedules = s.listed(schedules, next.Through)
@@ -225,7 +272,7 @@ func (s *Scheduler) moveMark(ctx context.Context, schedules []judged, at time.Ti
 		s.standings = nil
 	default:
 		next.Revision = landed
-		s.mark, s.unmarked = next, len(s.waiting) > 0
+		s.mark, s.unmarked = next, len(s.waiting)+len(s.missed) > 0
 	}
 }
 
@@ -233,23 +280,35 @@ func (s *Scheduler) moveMark(ctx context.Context, schedules []judged, at time.Ti
 // that is left out, and so is one past the most a mark names: the next holder
 // judges both from an activation, never before it.
 func (s *Scheduler) listed(schedules []judged, through time.Time) []byte {
-	ids := make([]string, 0, len(schedules))
-	for _, j := range schedules {
-		if !s.standings[j.id].since.After(through) {
-			ids = append(ids, j.id)
-		}
-	}
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
+	return named(slices.DeleteFunc(slices.Clone(schedules), func(j judged) bool {
+		return s.standings[j.id].since.After(through)
+	}))
+}
+
+// named is the schedules as a mark names them, by whose they are and their names,
+// so one mark says the same on every node and the ones past the most it names are
+// the last of that order.
+func named(schedules []judged) []byte {
+	slices.SortStableFunc(schedules, func(a, b judged) int {
+		return cmp.Or(cmp.Compare(a.entry.Scope, b.entry.Scope), cmp.Compare(a.entry.ScopeID, b.entry.ScopeID),
+			cmp.Compare(a.entry.Schedule.Name, b.entry.Schedule.Name))
+	})
 	var out []byte
-	for _, id := range ids[:min(len(ids), coord.FireMarkSchedules)] {
-		out = append(out, id...)
+	for _, j := range schedules[:min(len(schedules), coord.FireMarkSchedules)] {
+		out = append(out, j.id...)
 	}
 	return out
 }
 
 func later(a, b time.Time) time.Time {
 	if a.Before(b) {
+		return b
+	}
+	return a
+}
+
+func earlier(a, b time.Time) time.Time {
+	if b.Before(a) {
 		return b
 	}
 	return a

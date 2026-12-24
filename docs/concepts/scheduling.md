@@ -310,14 +310,29 @@ to has none of its predecessor's rows.
 
 **A schedule is missed only at times it had.** The mark names the schedules it
 stands for. One added since, or whose times, zone or runners changed, is judged from
-the activation that changed it. A fire of the *old* definition that was missed just
-before an edit is therefore not in the history. Scheduling switched off, or left
-without a model, drops the mark: nothing of the time between is missed.
+the activation that changed it. Scheduling switched off, or left without a model,
+drops the mark: nothing of the time between is missed.
 
-**With no mark there is no past**: a new company's schedules start now, and so do
-those of a fleet that was down for longer than the `fires` slot remembers (a week).
-A fire older than that is neither run nor recorded, since nothing says any more
-whether it ran.
+**An edit loses no fire that came due just before it.** What the last tick judged is
+judged as it was up to the edit, for whoever the schedule wakes *now*, a member that
+edit hired included. Only a schedule the edit removed or switched off fires no more.
+Several edits between two ticks count as one, made when the last was: a time only a
+schedule in between had is neither sent nor missed. This takes a node that judged the
+old definition. If the node restarts or the duty moves before the edit is judged, or
+while a fire of the old definition still waits, that fire is not in the history.
+
+**With no mark there is no past** but the handover's 40 s: a new company's schedules
+start now, and so do those of a fleet that was down for longer than the `fires` slot
+remembers (a week). A fire older than that is neither run nor recorded, since nothing
+says any more whether it ran. The same goes for a mark that cannot be read, which the
+node says (`scheduler_mark_unreadable`).
+
+**A long outage takes ticks to record**: what is due now is sent first, then the
+misses are recorded oldest first, about a thousand a tick, and the mark moves with
+them. A weekend of 20 schedules due every five minutes is some 11,000 misses, under
+two minutes of ticks; a week of 400 such schedules is 800,000, about two hours, in
+which the usage history of those days is written again and again. Each tick that
+leaves some says so (`schedule_misses_wait`).
 
 **The clock is the duty holder's.** It decides what is due and is what the mark is
 written in. A holder whose clock is behind the mark judges nothing until it passes
@@ -788,7 +803,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 - **A seat's sessions.** Each fire's turn is a row of its runner seat's [Sessions](conversation-sessions.md#reading-it) (the Memory section of the seat's Activity tab, and `GET /agents/{id}/sessions`) under the schedule's conversation key, which the dashboard prints decoded (`schedule/unit/eng/weekly report`), as it does a follow-up's own (`followup/<seat>/<id>`); an ended fire's row says whether the next fire would continue it (`continued_by: next_fire`). The fire's turn telemetry carries the same key (`conversation_key`), so a schedule's turns on a seat can be queried by it. A fire that starts fresh where a session could continue logs `executor_session_not_continued`; one whose dispatch could not read the schedule's last session logs `executor_conversation_unread`.
 - **`ScheduledTaskFired`** event (`crewlet.events.scheduled_task_fired`) is emitted per dispatch with `scope_type`, `scope_id`, `scope_name`, `schedule_name`, `target_handle`, `scheduled_at`, and `requested_by` for a run a person asked for now; it surfaces in the dashboard and event store.
 - The coordination store's `fires` slot is the at-most-once claim; the node's `scheduled_runs` table records what it dispatched, kept a week, and its usage day derives from it.
-- Structured logs: `scheduler_armed`, `scheduler_disarmed`, `schedules_waiting_for_a_model`, `schedule_fired`, `schedule_catchup_skipped`, `schedule_no_runners`, `schedule_parse_failed`, `schedule_claim_failed`, `schedule_publish_failed` (a claimed fire whose publish failed: the next tick sends it again under the same event id, since the broker may already hold it; a run a person asked for is not sent again), `schedule_fires_wait` (how many fires a tick left to the next), and `scheduler_mark_unread`, `scheduler_mark_not_moved`, `scheduler_mark_not_dropped` and `scheduler_clock_behind` for [how far the schedules are settled](#missed-tick-catchup).
+- Structured logs: `scheduler_armed`, `scheduler_disarmed`, `schedules_waiting_for_a_model`, `schedule_fired`, `schedule_catchup_skipped`, `schedule_no_runners`, `schedule_parse_failed`, `schedule_misses_wait`, `scheduler_mark_unreadable`, `schedule_claim_failed`, `schedule_publish_failed` (a claimed fire whose publish failed: the next tick sends it again under the same event id, since the broker may already hold it; a run a person asked for is not sent again), `schedule_fires_wait` (how many fires a tick left to the next), and `scheduler_mark_unread`, `scheduler_mark_not_moved`, `scheduler_mark_not_dropped` and `scheduler_clock_behind` for [how far the schedules are settled](#missed-tick-catchup).
 
 ---
 
