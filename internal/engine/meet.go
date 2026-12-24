@@ -130,7 +130,7 @@ func (d *meetDesk) Call(ctx context.Context, t *turnctx.Turn, job string, call b
 		d.count(ctx, tool, meetCallNotStarted, t, "", nil)
 		return out, nil
 	}
-	out.Meet, out.Closed = called.Meet.ID, called.Closed
+	out.Meet, out.Closed, out.Unheard = called.Meet.ID, called.Closed, called.Unheard
 	outcome := meetCallStarted
 	if out.Closed {
 		outcome = meetCallNotStarted
@@ -205,35 +205,44 @@ func (d *meetDesk) Wait(ctx context.Context, t *turnctx.Turn, job string, id uui
 }
 
 // Leave takes t's run's participant out of meet id ([Engine.leaveMeetIf]), why
-// said first as its own message where it gave one, and the meet off its row.
-func (d *meetDesk) Leave(ctx context.Context, t *turnctx.Turn, job string, id uuid.UUID, why string) error {
+// said first as its own message where it gave one, and the meet off its row. A why
+// that reached not everybody holds up no leave: it answers who may not have it.
+func (d *meetDesk) Leave(ctx context.Context, t *turnctx.Turn, job string, id uuid.UUID, why string) (
+	[]string, error) {
+
 	const tool = builtin.LeaveMeetTool
 	run, err := d.runOf(ctx, tool, t, job, id.String())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m, err := d.placeOf(ctx, tool, t, run, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	key := meetSpeaker(m, run)
+	var unheard []string
 	if why != "" {
 		// THE REASON IS THE SEAT'S WORDS, so it is the seat's message, fenced
 		// as its own: the engine's word that it left carries none of them.
 		sent, err := d.engine.sendMeet(ctx, meetWriterOf(run), m,
 			m.Message(0, key, run.TurnID, nil, why, false, false))
-		if err != nil && sent.Seq == 0 {
-			return d.refused(ctx, tool, t, run, id, err)
+		switch {
+		case err != nil && sent.Seq == 0:
+			return nil, d.refused(ctx, tool, t, run, id, err)
+		case err != nil:
+			log.WarnContext(ctx, "meet_leaving_reason_undelivered", "meet", id.String(), "seq", sent.Seq,
+				"to", sent.Unheard, "error", err.Error(), "detail", "the leave goes on, and its answer names them")
 		}
+		unheard = sent.Unheard
 	}
 	if !d.engine.leaveMeetIf(ctx, id, key, meet.ReasonLeft, func(p meet.Participant) bool {
 		return p.TurnID == run.TurnID
 	}) {
-		return d.fail(ctx, tool, t, id.String(), fmt.Errorf("engine: meet %s's record could not be reached", id))
+		return nil, d.fail(ctx, tool, t, id.String(), fmt.Errorf("engine: meet %s's record could not be reached", id))
 	}
 	d.engine.dropMeet(ctx, run, id)
 	d.count(ctx, tool, meetCallLeft, t, id.String(), nil)
-	return nil
+	return unheard, nil
 }
 
 // Close closes meet id from t's run with outcome: Crewlet's closing word and

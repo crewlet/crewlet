@@ -247,7 +247,7 @@ func TestLeavingSaysTheReasonAsTheSeatsOwnMessage(t *testing.T) {
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
 	lead, job := r.deskTurn(t, "lead-turn")
-	if err := newMeetDesk(r.e).Leave(t.Context(), lead, job, m.ID, "the release moved"); err != nil {
+	if _, err := newMeetDesk(r.e).Leave(t.Context(), lead, job, m.ID, "the release moved"); err != nil {
 		t.Fatalf("Leave: %v", err)
 	}
 	got := r.meetOf(t, m.ID)

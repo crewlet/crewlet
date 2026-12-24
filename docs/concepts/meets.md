@@ -51,6 +51,8 @@ Every message is one durable wake on the recipient seat's inbox, stating who wro
 
 **Crewlet's own words are not lost.** That a member left or cannot join, goes on in a fresh session, or that the meet closed is owed to the others from the write that records it, and is sent again until each of them has it: when the next member's message in the meet is delivered, and at the latest by the next [maintenance sweep](seat-ownership.md#singleton-duties), 15 minutes. Each hears it once.
 
+**A member's own words that did not arrive are its to say again**, since the record holds none. `call_meet` names whoever may not have got its first message, and `leave_meet` whoever may not have got the reason. Where the call starts a turn, the message goes with the start, which is delivered again until the seat has it; should the queue give up first, Crewlet tells the caller in the meet.
+
 ---
 
 ## Ending a meet
@@ -75,10 +77,10 @@ Offered on an executor's run's own surface, beside `ask_and_wait`, on every laun
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `call_meet` | `colleagues` (of `handle`, `needed` default true) and `runs` (of `turn_id`, `needed` default true), 1 to 7 together, `summary` (one line, at most 200 characters), `message` (at most 1,000), `asks_answer` (default true) | the meet's id and every seat's answer; or, where a needed seat cannot join, a `not_ready` refusal naming every seat; a run already in eight meets may call no other until it leaves or closes one |
+| `call_meet` | `colleagues` (of `handle`, `needed` default true) and `runs` (of `turn_id`, `needed` default true), 1 to 7 together, `summary` (one line, at most 200 characters), `message` (at most 1,000), `asks_answer` (default true) | the meet's id, every seat's answer and who may not have got the message; or, where a needed seat cannot join, a `not_ready` refusal naming every seat; a run already in eight meets may call no other until it leaves or closes one |
 | `speak_in_meet` | `meet_id`, `text` (at most 1,000, never cut), `to` (members' keys; everyone when absent), `asks_answer`, `wait` | the message's number, whom it went to, who is out of the meet and why, and with `wait` what a wait answers |
 | `wait_in_meet` | `meet_id`, `park` | the messages heard; or that other mail came, that nothing came yet and who owes an answer, or that the run is parked |
-| `leave_meet` | `meet_id`, `why` (one line, optional) | that the seat left |
+| `leave_meet` | `meet_id`, `why` (one line, optional) | that the seat left, and who may not have got its reason |
 | `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far, each objection's reason, and who has not answered |
 | `answer_meet_outcome` | `meet_id`, `verdict` (`confirm` or `object`), `reason` (needed with `object`) | that the answer is recorded |
 | `read_meet` | `meet_id`, `after` (a message number) | the meet as its rows hold it, each member by its key, a run's `how` being `run`, and why some of it may be missing |
