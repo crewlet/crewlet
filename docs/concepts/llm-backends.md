@@ -66,10 +66,6 @@ harness's to follow; the engine's side is always a conversation in, an answer ou
 Decision and the cost of the old HTTP backends:
 [ADR-0045](https://github.com/crewlet/crewlet/blob/main/adr/0045-every-model-is-reached-through-its-vendors-cli.md).
 
-The one vendor client the engine keeps is OpenAI's SDK, for
-[`providers.embeddings`](../getting-started/configuration.md#providers): a
-harness computes no embeddings.
-
 ### What driving a harness takes
 
 Four problems must be solved before a harness can sit behind
@@ -707,7 +703,7 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-The turn-start blocks ask no model, and nothing after a turn asks one. `llm_intake` is asked only on a seat set to `sandbox.concurrency: auto`: whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
+The turn-start blocks ask no model, and nothing after a turn asks one. `llm_intake` is asked only on a seat set to `sandbox.concurrency: auto`: whether [new work starts beside its runs, waits, or is part of what one of them is doing](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to, and in which run. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
@@ -2545,14 +2541,13 @@ A key travels into a [coding box](code-sandbox.md) in either cell, as a
 headless token does.
 
 **A shared variable is never read in an entry's place.** Qwen Code reads its key
-from `OPENAI_API_KEY`, a name other keys (an OpenAI key kept for embeddings, or
-for OpenAI itself) are also kept under, and sends it to whatever endpoint
-`OPENAI_BASE_URL` names. Its profile declares the variable `api_key_env_shared`,
-so the fallback above does not apply: a `qwen-code` entry names its key as
-`auth.api_key`, a write that leaves it out is refused, and `doctor`'s remedy names
-`auth.api_key` rather than the variable. `inherit-env`, which would forward
-whatever the engine's process holds under that name, is refused on such a harness
-for the same reason.
+from `OPENAI_API_KEY`, a name an OpenAI key is also kept under, and sends it to
+whatever endpoint `OPENAI_BASE_URL` names. Its profile declares the variable
+`api_key_env_shared`, so the fallback above does not apply: a `qwen-code` entry
+names its key as `auth.api_key`, a write that leaves it out is refused, and
+`doctor`'s remedy names `auth.api_key` rather than the variable. `inherit-env`,
+which would forward whatever the engine's process holds under that name, is
+refused on such a harness for the same reason.
 
 The key-holding entry is otherwise ordinary: the same harness, isolation (in the
 seat's [key home](#isolation-the-part-that-actually-matters), which never holds

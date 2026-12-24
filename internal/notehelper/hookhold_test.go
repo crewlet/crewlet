@@ -56,6 +56,7 @@ func (r *stopRig) ask(e *bubbleEngine) stopAsk {
 			defer r.mu.Unlock()
 			r.stopped++
 		},
+		due: noteDue, take: take,
 	}
 }
 

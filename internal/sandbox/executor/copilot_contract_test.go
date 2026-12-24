@@ -61,12 +61,16 @@ func copilotReachesTheBridgesRoute(t *testing.T) {
 	}
 	dir := t.TempDir()
 	sdk := filepath.Join(dir, "node_modules", "@microsoft", "copilot-sdk")
-	for name, body := range map[string][]byte{
+	files := map[string][]byte{
 		filepath.Join(sdk, "package.json"): []byte(`{"name":"@microsoft/copilot-sdk","type":"module",` +
 			`"exports":{"./extension":"./extension.mjs"}}`),
 		filepath.Join(sdk, "extension.mjs"):        stub,
 		filepath.Join(dir, "ext", "extension.mjs"): extension,
-	} {
+	}
+	for _, name := range []string{"copilot_hold.mjs", "hold_client.mjs"} {
+		files[filepath.Join(dir, "ext", name)] = []byte(boxFile(t, box, p.CopilotExtension()+"/"+name))
+	}
+	for name, body := range files {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)
 		}

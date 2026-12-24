@@ -38,6 +38,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
@@ -162,7 +163,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	// WARNING is silenced. `run` sets its own level from its flag. The relay is
 	// excluded too: its stdout IS the MCP protocol stream (internal/mcprelay).
 	// So is a job's supervisor, whose environment is its box's.
-	if cmd != "run" && cmd != mcprelay.Command && cmd != jobsupervisor.Command {
+	if cmd != "run" && cmd != engineparent.Command && cmd != mcprelay.Command && cmd != jobsupervisor.Command {
 		// The level, not the destination: installing `stderr` as the
 		// process-wide sink races between parallel tests pointing the global at
 		// their own buffers. See [logging.Configure].
@@ -197,7 +198,16 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		usage(stdout)
 		return flag.ErrHelp
 	case "run":
-		return runEngine(rest, stderr, bindTCP)
+		return runBesideEngine()
+	case "engine":
+		// The literal is engineparent.Command, held to it by
+		// TestARunDrainsTheEngineBelowIt. ITS PARENT FIRST, before anything
+		// here can start a process that would hold the engine's pipes.
+		parent, err := engineparent.Of()
+		if err != nil {
+			return err
+		}
+		return runEngine(rest, stderr, bindTCP, parent)
 	case "validate":
 		return validateConfigs(rest, stdout, stderr)
 	case "schema":
@@ -240,8 +250,6 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runChatlet(environ, rest, stdout, stderr)
 	case "llm":
 		return runLLM(environ, rest, os.Stdin, stdout, stderr)
-	case "search":
-		return runSearch(rest, stdout, stderr)
 	case "assistant":
 		return runAssistant(environ, rest, stdout, stderr)
 	case "mcp-relay":
@@ -270,6 +278,9 @@ func usage(w io.Writer) {
 Usage:
   crewlet run [flags]         Run the engine (API, agents and workers by default)
                               -roles data|ingress|seats|workers narrows what this node does
+  crewlet engine [flags]      The engine that "crewlet run" starts and stays beside. Run
+                              it alone, with run's flags, only where something else
+                              starts it again whenever it ends, as Kubernetes does
   crewlet validate [flags]    Check both config tiers, or one document (a repository's
                               .crewlet/checks.yaml among them), without starting anything
   crewlet schema [tier]       Print a tier's JSON Schema (company by default),
@@ -321,8 +332,6 @@ Usage:
                               sessions and tokens
   crewlet llm <cmd>           Log in, verify and export the harnesses every model
                               runs through
-  crewlet search eval         Measure the semantic search against the exact scan,
-                              on the vectors a store file actually holds
   crewlet assistant eval      Run evaluation cases through Ask Crewlet,
                               on their own scripts or against a candidate model
   crewlet mcp-relay SOCKET    Not for people: the MCP server a seat's harness
@@ -943,12 +952,29 @@ func summaryLine(res validation) string {
 // errSilent asks the caller to exit non-zero without printing anything more.
 var errSilent = errors.New("")
 
-// runEngine is `crewlet run`. bind opens every listener before the boot
-// ([bindListeners]): [bindTCP], or a socket a test already holds ([bindFunc]).
-func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
+// runBesideEngine is `crewlet run`: it starts `crewlet engine` with the same
+// arguments, stays beside it, and ends as it ended ([engineparent.Run]).
+func runBesideEngine() error {
+	err := engineparent.Run()
+	if ended, ok := errors.AsType[*engineparent.Ended](err); ok {
+		// The engine has said why.
+		return &exitError{code: ended.Status, err: errSilent}
+	}
+	return err
+}
+
+// runEngine is `crewlet engine`, below parent where `crewlet run` started it. bind
+// opens every listener before the boot ([bindListeners]): [bindTCP], or a socket a
+// test already holds ([bindFunc]).
+func runEngine(args []string, stderr io.Writer, bind bindFunc, parent engineparent.Parent) (err error) {
 	file, args := splitSubject(args)
 
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	// Named as it was typed, for what this prints of its flags.
+	command := engineparent.Command
+	if parent.Beside() {
+		command = "run"
+	}
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfg := addConfigFlags(fs)
 	logLevel := fs.String("log-level", "info", "log level: debug, info, warn, error")
@@ -994,7 +1020,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 		// Every flag run registers bar -config (the positional, whose second
 		// naming is the error): the only synopsis an operator sees on wrong
 		// arguments, and a flag missing from it is one they do not reach for.
-		fmt.Fprintln(stderr, "usage: crewlet run [<config.yaml>] "+
+		fmt.Fprintln(stderr, "usage: crewlet", command, "[<config.yaml>] "+
 			"[-company <company.yaml> | -import-company <company.yaml>] "+
 			"[-log-level …] [-log-format …] [-log-file …] [-debug] "+
 			"[-roles …] [-mode …] [-api-host …] [-api-port …] "+
@@ -1119,7 +1145,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 	// The engine owns the process signals exclusively: a graceful drain is
 	// the difference between resuming cleanly and redelivering half-finished
 	// turns. Nothing else may install a handler.
-	ctx, signals := interruptContext()
+	ctx, signals := interruptContext(parent.Stopped())
 	defer signals.end()
 
 	nodeID, err := config.ResolveNodeID(boot, nil)
@@ -1180,6 +1206,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 	e, plan, err := bootEngine(ctx, boot, seed, storeAt(*cfg.bootstrap),
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
+			opts.HasParent = parent.Beside()
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
 			// Where a direct box dials the bridge and telemetry receiver:
@@ -1311,14 +1338,15 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 	var fatal error
 	select {
 	case <-ctx.Done():
-		// Signals were handed back before cancel ([interrupts]), so the
-		// second interrupt the drain line promises works.
+		// The second interrupt the drain line promises works: a signal handed
+		// both back before it cancelled ([interrupts]), and where the parent
+		// process was told, its next one ends the engine.
 	case <-e.Fatal():
 		fatal = e.FatalCause()
 		// No signal arrived, so the hold is still on its first tier: handed
 		// back here, the operator's first interrupt ends the drain rather
 		// than cancelling a context it is already detached from.
-		signals.handBack()
+		signals.stopItself()
 		log.ErrorContext(ctx, "engine_fatal", "error", fatal,
 			"detail", "this node cannot go on running: it stops the way a signal "+
 				"stops it and exits non-zero, for whatever supervises it to start "+

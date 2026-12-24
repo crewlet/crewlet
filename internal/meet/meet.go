@@ -37,7 +37,8 @@ type Meet struct {
 	// Depth is the call's delegation depth, charged once at the call.
 	Depth int
 	// Participants is every seat in the meet, the caller first, then each
-	// called seat and each called run of the caller's seat.
+	// called seat and each called run of the caller's seat. NO TRANSITION MOVES
+	// ONE: the stored record names a participant by its place ([coord.MeetWord]).
 	Participants []Participant
 
 	// Seq numbers every message, the engine's included, so one order holds for
@@ -54,6 +55,8 @@ type Meet struct {
 	// engine carried cites the meet ([Meet.PostOutcome]).
 	OutcomePosted *Ref
 	Confirmations []Confirmation
+	// Unsent is every word of the engine's still owed to somebody, oldest first.
+	Unsent []Word
 
 	OpenedAt time.Time
 	// LastAt is the instant of its latest message, what the idle close reads.

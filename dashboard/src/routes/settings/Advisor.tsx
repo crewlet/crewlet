@@ -41,7 +41,7 @@ export function AdvisorSettings() {
         <Card.Header
           icon={<ListChecksGlyph size="sm" />}
           count={1}
-          subtitle="It may test a model or a tool server, ask a model's vendor again, and try again what is down of a tool server. Each is written on the finding it was for. Everything else waits for an administrator."
+          subtitle="It may test a model or a tool server, ask a model's vendor again, try again what is down of a tool server, and repair damaged copies of repositories. Each is written on the finding it was for. Everything else waits for an administrator."
         >
           <Card.Title id="advisor-alone">Without asking</Card.Title>
         </Card.Header>

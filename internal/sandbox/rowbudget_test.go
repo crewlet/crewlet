@@ -79,9 +79,9 @@ func (s *crossingWrites) writes(write string) []handed {
 }
 
 func (s *crossingWrites) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry, steps *RoundSteps) (bool, error) {
+	begun ResumeBegun) (bool, error) {
 	s.note(ctx, "MarkResumeBegun")
-	return s.PendingStore.MarkResumeBegun(ctx, turnID, launch, fence, carry, steps)
+	return s.PendingStore.MarkResumeBegun(ctx, turnID, launch, fence, begun)
 }
 
 func (s *crossingWrites) StampCapture(ctx context.Context, turnID string, capture SessionCapture) (bool, error) {
@@ -282,8 +282,8 @@ func TestEveryWriteOfARunsRowIsGivenTheRowsCrossingBesideItsReason(t *testing.T)
 			name: "an abandoned launch's ending", write: "DecideEnding",
 			want: []time.Duration{discardGrace + crossing},
 			path: func(ctx context.Context, c *Coordinator, run PendingRun) {
-				c.abandon(ctx, c.mgr(), LaunchRequest{
-					Turn: TurnRef{TurnID: run.TurnID, AgentHandle: run.AgentHandle}}, fenceOf(run), "")
+				c.abandon(ctx, &launchOpening{c: c, m: c.mgr(), fence: fenceOf(run), req: LaunchRequest{
+					Turn: TurnRef{TurnID: run.TurnID, AgentHandle: run.AgentHandle}}})
 			},
 		},
 		{

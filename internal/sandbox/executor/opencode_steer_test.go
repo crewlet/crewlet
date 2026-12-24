@@ -786,6 +786,8 @@ func (i *routeInbox) Wait(_ context.Context, after int) ([]mcpbridge.SteerNote, 
 	return out, make(chan struct{})
 }
 
+func (i *routeInbox) Due(context.Context) (bool, <-chan struct{}) { return false, make(chan struct{}) }
+
 func (i *routeInbox) Read(_ context.Context, ids []string, _ map[string]time.Time) error {
 	i.reads <- ids
 	return nil

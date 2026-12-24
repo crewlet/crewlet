@@ -37,10 +37,10 @@ func engineItself() iam.Principal {
 // against the vendor's, are the two neighbours that stay a person's.
 //
 // Mutation: mark `tools.restart`, `models.clear` or `tools.draft` alone, or drop
-// one of the four, and this names it.
+// one of the five, and this names it.
 func TestTheVerbsTheAdvisorTakesAloneAreExactlyTheIntendedSet(t *testing.T) {
 	t.Parallel()
-	want := []authz.Action{authz.ActionModelsCheck, authz.ActionModelsRetry,
+	want := []authz.Action{authz.ActionCodeRepair, authz.ActionModelsCheck, authz.ActionModelsRetry,
 		authz.ActionToolsCheck, authz.ActionToolsRetry}
 	var got []authz.Action
 	for _, a := range authz.Actions() {
@@ -151,6 +151,8 @@ func TestTheEnginesOwnRequestSendsAWriteOnlyOnItsList(t *testing.T) {
 		{http.MethodGet, "http://x/mcp-servers/tracker", authz.Policy{Action: authz.ActionToolsRead}, true},
 		{http.MethodPost, "http://x/mcp-servers/tracker/retry", authz.Policy{Action: authz.ActionToolsRetry}, true},
 		{http.MethodPost, "http://x/llm/providers/fast/check", authz.Policy{Action: authz.ActionModelsCheck}, true},
+		{http.MethodPost, "http://x/gitlet/repair", authz.Policy{Action: authz.ActionCodeRepair}, true},
+		{http.MethodPost, "http://x/gitlet/repos/web/verify", authz.Policy{Action: authz.ActionFleetOperate}, false},
 		{http.MethodPost, "http://x/anything", authz.Policy{Action: authz.ActionToolsRead}, false},
 		{http.MethodPost, "http://x/mcp-servers/tracker/restart", authz.Policy{Action: authz.ActionToolsRestart}, false},
 		{http.MethodPut, "http://x/config?dry_run=true", authz.Policy{Action: authz.ActionConfigWrite}.Checked(), false},

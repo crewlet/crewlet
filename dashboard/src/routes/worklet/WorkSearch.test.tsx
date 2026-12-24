@@ -1,5 +1,7 @@
 /**
- * What a ranked hit says it IS.
+ * What a ranked hit says it IS, and what an address asks for: one search, the
+ * moment the reader is known, with an answer short of the whole company saying
+ * so and one that never ran saying why.
  *
  * The Item column drew `<TableTextCell icon="check">`: one hardcoded mark on every
  * row, whatever the item was — and that is wrong twice over. A bug, an epic and
@@ -21,7 +23,7 @@ import { WorkSearch } from "./WorkSearch.tsx";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
-import { LiveSocket, Store, type WorkRanked } from "~/protocol/index.ts";
+import { LiveSocket, Store, type WorkRanked, type WorkSearchAnswer } from "~/protocol/index.ts";
 import { BugGlyph } from "@crewlethq/icons/glyphs";
 import { SEARCH_QUERY_MAX } from "~/contract/wire.ts";
 
@@ -74,33 +76,37 @@ const hit = (over: Partial<WorkRanked>): WorkRanked => ({
   ...over,
 });
 
+/** THE READER HOLDS WORKLET, which the task search is asked under. */
+const JANE = { login: "jane", owner: "jane", grants: ["worklet"] };
+
+/** What a search answers beside its hits: `available` and all covered, unless it says otherwise. */
+type Outcome = Partial<Omit<WorkSearchAnswer, "hits">>;
+
+/** The screen over an engine answering every search with `hits`; an `outcome` that throws refuses it. */
 function mount(
   hits: WorkRanked[],
-  outcome: Record<string, unknown> = {},
+  outcome: Outcome | ((params: Record<string, unknown>) => Outcome) = {},
   asked: Record<string, unknown>[] = [],
+  viewer: Promise<unknown> = Promise.resolve(JANE),
 ) {
   const store = new Store();
   const socket = new LiveSocket(store);
   (
     socket as unknown as { query: (w: string, p: Record<string, unknown>) => Promise<unknown> }
-  ).query = (what, params) => {
-    // THE READER HOLDS TRACKER, which the task search is asked under.
-    if (what === "viewer") {
-      return Promise.resolve({ login: "jane", owner: "jane", grants: ["worklet"] });
-    }
+  ).query = async (what, params) => {
+    if (what === "viewer") return viewer;
     asked.push(params);
-    const mode = params.mode ?? "hybrid";
-    // THE WIRE SHAPE: every search answer carries its whole outcome.
-    return Promise.resolve({
+    const answer: WorkSearchAnswer = {
       hits,
       available: true,
-      mode,
-      served_mode: mode,
-      modes: ["hybrid", "keyword", "semantic"],
-      degraded: "",
-      coverage: { nodes: [], complete: true, buckets_missing: 0 },
-      ...outcome,
-    });
+      coverage: {
+        nodes: [{ id: "node-a", answered: true, error: "" }],
+        complete: true,
+        buckets_missing: 0,
+      },
+      ...(typeof outcome === "function" ? outcome(params) : outcome),
+    };
+    return answer;
   };
   return render(
     <ClientContext.Provider value={{ store, socket }}>
@@ -170,51 +176,110 @@ test("a phrase past the search bound is not asked, and the screen says why", asy
   expect(screen.queryByText("Authentication rework")).toBeNull();
 });
 
-// THE MODE REACHES THE WIRE. Hybrid, Keyword and Meaning are the engine's
-// three rankings (`hybrid`, `keyword`, `semantic`); the segment writes `mode=`
-// into the address and the question carries it — Meaning is the word on the
-// control and never on the wire.
-test("the mode a reader picks is the mode the engine is asked for", async () => {
+// AN ADDRESS IS ONE SEARCH, asked the moment the reader is known: the phrase
+// alone, whatever else the address carries.
+test("an address asks for its phrase once, and nothing before it", async () => {
+  location.hash = "#/worklet/search?q=auth&mode=semantic";
   const asked: Record<string, unknown>[] = [];
   mount([hit({})], {}, asked);
-  await waitFor(() => expect(asked.at(-1)).toMatchObject({ q: "auth", mode: "hybrid" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Meaning" }));
-  await waitFor(() => expect(asked.at(-1)?.mode).toBe("semantic"));
-  expect(location.hash).toContain("mode=semantic");
-});
-
-// WHAT WAS SERVED IS SAID when it is not what was asked: a company with no
-// embeddings provider that asked for Hybrid is answered Keyword, and a keyword
-// ranking passed off as a hybrid one is a claim nobody made.
-test("an answer served in another mode says so, and why", async () => {
-  location.hash = "#/worklet/search?q=auth&mode=hybrid";
-  mount([hit({})], { served_mode: "keyword", modes: ["keyword"], degraded: "no_embeddings" });
-  await waitFor(() => expect(screen.getByText(/Asked for Hybrid, served Keyword/)).toBeTruthy());
-  expect(screen.getByText(/no embeddings provider/)).toBeTruthy();
-});
-
-// AND ONE NOBODY ASKED FOR IS NOT SAID. A company with no embeddings provider opens
-// on what it can serve, with the other two held and saying why, as Doclet's control
-// does; it apologised on every query for a mode no reader had chosen.
-test("no embeddings provider opens on Keyword with the others held, and no apology", async () => {
-  const asked: Record<string, unknown>[] = [];
-  mount(
-    [hit({})],
-    { served_mode: "keyword", modes: ["keyword"], degraded: "no_embeddings" },
-    asked,
-  );
-  await waitFor(() => expect(asked.at(-1)).toMatchObject({ q: "auth", mode: "keyword" }));
-  expect(asked.some((p) => p.q === "auth" && p.mode === "hybrid")).toBe(false);
   await screen.findByText("Authentication rework");
-  expect(screen.queryByText(/Asked for/)).toBeNull();
-  expect(screen.getByRole("radio", { name: "Keyword" }).getAttribute("aria-checked")).toBe("true");
-  for (const name of ["Hybrid", "Meaning"]) {
-    const held = screen.getByRole("radio", { name });
-    expect(held.hasAttribute("disabled") || held.getAttribute("aria-disabled") === "true").toBe(
-      true,
-    );
-    expect(held.getAttribute("title")).toMatch(/no embeddings provider/);
-  }
+  expect(asked).toEqual([{ q: "auth" }]);
+  expect(screen.queryByRole("radiogroup")).toBeNull();
+});
+
+// A NEW SEARCH IS A NEW ADDRESS: the phrase and nothing the last one carried,
+// so a key no screen reads does not travel on, and the hit open from the
+// ranking it replaces is closed.
+test("a new search keeps nothing of the last address", async () => {
+  location.hash = "#/worklet/search?q=auth&mode=semantic&peek=item%3AENG-1";
+  const asked: Record<string, unknown>[] = [];
+  mount([hit({})], {}, asked);
+  await screen.findByText("Authentication rework");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: " billing " } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => expect(asked.at(-1)).toEqual({ q: "billing" }));
+  expect(location.hash).toBe("#/worklet/search?q=billing");
+});
+
+test("the phrase already on screen, pressed again, is no step Back has to undo", async () => {
+  mount([hit({})]);
+  await screen.findByText("Authentication rework");
+  const before = history.length;
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(history.length).toBe(before);
+  expect(location.hash).toBe("#/worklet/search?q=auth");
+});
+
+/** A search one node of the fleet did not answer. */
+const PARTIAL: Outcome = {
+  coverage: {
+    nodes: [
+      { id: "node-a", answered: true, error: "" },
+      { id: "node-b", answered: false, error: "no answer within 3s" },
+    ],
+    complete: false,
+    buckets_missing: 512,
+  },
+};
+
+// A LIST SHORT A NODE'S PART READS LIKE THE WHOLE ANSWER, so it says so, and
+// most of all where it is empty.
+test.each([
+  ["with hits", [hit({})]],
+  ["with none", []],
+])("a partial ranking %s says so, and names the node that did not answer", async (_, hits) => {
+  mount(hits, PARTIAL);
+  expect(await screen.findByText(/This search is partial: 512 of/)).toBeTruthy();
+  expect(screen.getByText("node-b").closest("li")?.textContent).toBe("node-b: no answer within 3s");
+  expect(screen.queryByText("node-a")).toBeNull();
+});
+
+test("a complete ranking says nothing about what it covered", async () => {
+  mount([hit({})]);
+  await screen.findByText("Authentication rework");
+  expect(screen.queryByText(/partial|did not complete/)).toBeNull();
+});
+
+// A SEARCH THAT DID NOT RUN SAYS WHY, ONCE. It covers no node, as a backend
+// that failed covers none, and it is not one: nothing went wrong.
+test("a node still indexing says so, never that the search was partial or nothing matched", async () => {
+  mount([], {
+    available: false,
+    reason: "building",
+    note: "",
+    coverage: { nodes: [], complete: false, buckets_missing: 0 },
+  });
+  expect(await screen.findByText("This node is still indexing")).toBeTruthy();
+  expect(screen.queryByText(/partial|did not complete/)).toBeNull();
+  expect(screen.queryByText("Nothing matched")).toBeNull();
+});
+
+// THE ANSWER ON HAND IS AN EARLIER SEARCH'S when this one fails, and so is
+// what it covered.
+test("a search that fails says so, and nothing of what the last one covered", async () => {
+  mount([hit({})], (params) => {
+    if (params.q === "billing") throw new Error("query_failed");
+    return PARTIAL;
+  });
+  await screen.findByText(/This search is partial/);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "billing" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => expect(screen.queryByText("Authentication rework")).toBeNull());
+  expect(screen.queryByText(/This search is partial/)).toBeNull();
+  expect(screen.queryByText("Nothing matched")).toBeNull();
+});
+
+// NOT ASKED YET IS NOT "NOTHING MATCHED": the search waits for the reader's
+// access, and a reader told the second files the duplicate.
+test("before the reader is known nothing is asked, and nothing is said to have matched", async () => {
+  const asked: Record<string, unknown>[] = [];
+  let known: (viewer: unknown) => void = () => {};
+  mount([], {}, asked, new Promise((resolve) => (known = resolve)));
+  await act(async () => {});
+  expect(asked).toEqual([]);
+  expect(screen.queryByText("Nothing matched")).toBeNull();
+  await act(async () => known(JANE));
+  expect(await screen.findByText("Nothing matched")).toBeTruthy();
 });
 
 test("the rank is a figure on the right, and the item keeps a floor", async () => {
@@ -223,15 +288,6 @@ test("the rank is a figure on the right, and the item keeps a floor", async () =
   const heads = screen.getAllByRole("columnheader");
   expect(heads[0]?.className).toContain("--right");
   expect(document.querySelector(".crewlet-data-grid")).toBeTruthy();
-});
-
-// AND A MODE THIS BUILD DOES NOT DRAW falls back to the default rather than
-// meeting a refusal over the whole screen because of one stale address key.
-test("an unknown mode off the address asks for the default", async () => {
-  location.hash = "#/worklet/search?q=auth&mode=vibes";
-  const asked: Record<string, unknown>[] = [];
-  mount([hit({})], {}, asked);
-  await waitFor(() => expect(asked.at(-1)).toMatchObject({ q: "auth", mode: "hybrid" }));
 });
 
 // A SNIPPET IS A CUT OF A MARKDOWN BODY, and it is read as the prose it

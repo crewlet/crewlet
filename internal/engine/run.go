@@ -72,7 +72,6 @@ import (
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/platformmail"
 	"github.com/crewlet/crewlet/internal/presence"
-	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -832,6 +831,8 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
+	// hasParent is [Options.HasParent].
+	hasParent bool
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -978,11 +979,6 @@ type Engine struct {
 	// integrations answer reads the passes' shared findings instead.
 	cloudIDs *atlassian.CloudIDs
 
-	// embeddings is the company's vector backend, swapped on apply. Atomic,
-	// not a mutex: read on the turn's prefetch hot path, written only by an
-	// apply, so a read must not queue behind anything.
-	embeddings atomic.Pointer[embeddings.Embedder]
-
 	// maintenance is the retention sweep for the short-horizon tables. On the
 	// engine like the sandbox machinery: a loop this process runs, which an
 	// apply would churn for nothing new to sweep.
@@ -1085,26 +1081,20 @@ type Engine struct {
 	// gates charge through it from the first apply.
 	refusals *refusalLatch
 
-	// embedding is the vector domain's one writer: the fleet singleton that
-	// turns sources whose text has moved into vector records. On the engine
-	// like the trim: a rebuild on an apply would leave two loops holding one
-	// provider budget. It reads the current epoch's embedder per tick, so a
-	// model change lands without a restart.
-	embedding *embedDuty
-
 	// trashReaper is the trash reaper's duty loop (trashreap.go). On the
-	// engine for the embedding duty's reason.
+	// engine like the trim: rebuilt on an apply, it would be two loops holding
+	// one duty.
 	trashReaper trashReaper
 
 	// usage is this node's usage publisher: the loop that republishes the days
-	// this node's own event log holds. On the engine for the embedding duty's
+	// this node's own event log holds. On the engine for the trash reaper's
 	// reason (a second loop would be two writers on this node's subjects); it
 	// reads the epoch's clock and chart per tick.
 	usage *usageLoop
 
 	// codeRetention is the code-retention duty's loop: the fleet singleton
 	// that purges repositories deleted past their retention. On the engine for
-	// the embedding duty's reason; armed only where the runtime hosts code and
+	// the trash reaper's reason; armed only where the runtime hosts code and
 	// the node publishes; reads the epoch's retention per pass.
 	codeRetention *codeRetentionDuty
 
@@ -1257,6 +1247,9 @@ type Engine struct {
 	// has no broker (codesearch.go).
 	codeSearchWire  *codesearch.Wire
 	codeSearchLocal atomic.Pointer[codesearch.Server]
+	// codeRepairWire is this node's envelopes of the ask that has the fleet's
+	// Gitlet nodes repair their damaged copies, both halves (coderepair.go).
+	codeRepairWire *codeRepairWireT
 
 	// presenceWire seals this node's presence frames and opens its peers', and
 	// presence is the hub holding its rooms; peopleWire and people are the same
@@ -1394,6 +1387,11 @@ type Options struct {
 	// read from Tier A: a file carrying it would leave a node that came back
 	// after an unrelated restart still refusing to publish. Empty is normal.
 	Mode statelog.MaintenanceMode
+
+	// HasParent is whether a parent process stays beside this engine, as under
+	// `crewlet run` (internal/engineparent): what it holds is the node's memory
+	// too.
+	HasParent bool
 
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
@@ -1648,6 +1646,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// The repair of the damaged repository copies, which every Gitlet node
+	// carries out on its own (coderepair.go).
+	codeRepairWire, err := newCodeRepairWire(records)
+	if err != nil {
+		return nil, err
+	}
 	// The presence channels, a room's and who is using the dashboard: no
 	// instruction, sealed all the same because a frame names people (presence.go).
 	presenceWire, err := newPresenceWire(records)
@@ -1873,6 +1877,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		screenPublisher:     screenPublisher,
 		inputWires:          inputWires,
 		codeSearchWire:      codeSearchWire,
+		codeRepairWire:      codeRepairWire,
 		presenceWire:        presenceWire,
 		peopleWire:          peopleWire,
 		relayWire:           relayWire,
@@ -1928,7 +1933,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.nextStart = opts.NextStart
+	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)
@@ -2604,10 +2609,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err := e.startBackupSchedule(ctx); err != nil {
 		return nil, fmt.Errorf("engine: backup schedule: %w", err)
 	}
-	// And the native half's (the vector domain's one writer) where native halves
-	// exist; an unconfigured node has none, and the apply bringing its first
-	// company arms it ([Engine.startNativeFor]). The live token meters are
-	// [Engine.Start]'s, after the host runs ([Engine.startBudgetReports]).
+	// And the native half's (the trash reaper, chat's horizon) where native
+	// halves exist; an unconfigured node has none, and the apply bringing its
+	// first company arms them ([Engine.startNativeFor]). The live token meters
+	// are [Engine.Start]'s, after the host runs ([Engine.startBudgetReports]).
 	e.startNativeDuties(ctx)
 	// And the object store's collector, behind the same gate: each pass pins the
 	// estate with a barrier, which a capacity window refuses.
@@ -3311,10 +3316,9 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopMaintenance()
 	e.stopHarnessTurns()
 	// The native half's duties before the core's, in the order the halves come
-	// down below: the vector domain's writer and the chat prune publish into
-	// logs the core's trim is deciding how far to purge, as does this node's
-	// usage publisher (not a duty, but it writes the usage log the trim counts).
-	e.stopEmbedding()
+	// down below: the chat prune publishes into a log the core's trim is
+	// deciding how far to purge, as does this node's usage publisher (not a
+	// duty, but it writes the usage log the trim counts).
 	e.stopChatRetention()
 	// Every writer of a row this node's usage day counts, before the usage
 	// publisher's last flush, or what they write after it waits for a next start
@@ -3417,9 +3421,9 @@ func (e *Engine) teardown(ctx context.Context) {
 	// says: the key means "this process may be publishing" and keeps a capacity
 	// coordinator from taking its exclusion while this node runs
 	// (statelog.AdmissionBlocks). Every loop above that appends to a log
-	// (embedding, usage, trim, identity duties, code retention, the code.repos
-	// reconcile, the collector's barriers, the trash reaper, Gitlet's syncs and
-	// proposals, the committer, routed writes) stops before it is withdrawn;
+	// (usage, trim, identity duties, code retention, the code.repos reconcile,
+	// the collector's barriers, the trash reaper, Gitlet's syncs and proposals,
+	// the committer, routed writes) stops before it is withdrawn;
 	// withdrawing while a seat finished a turn or a duty published would tell a
 	// coordinator the opposite of the truth.
 	if err := e.withdraw(ctx); err != nil {

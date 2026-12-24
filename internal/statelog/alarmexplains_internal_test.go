@@ -34,6 +34,7 @@ func TestWhatAnAlarmSaysOfTheFaultsBesideIt(t *testing.T) {
 		"artifacts_serve_content_damaged": KindObjectsMissing,
 		"code_compaction_invalid":         KindCodeCompactionBehind,
 		"code_compaction_rejected":        KindCodeCompactionBehind,
+		"code_pack_checksum_mismatch":     KindCodeCopyDamaged,
 		"harness_memory_unread":           KindHarnessMemoryHeldUp,
 		"sandbox_resume_failed":           KindExecutorResumeBlocked,
 	}

@@ -18,11 +18,9 @@ import (
 
 // The chat corpus's own keyword index, and why it is not the knowledge base's.
 //
-// Chat is in NEITHER half of the knowledge corpus (ADR-0071). Like [TaskSource],
-// which skips a work item's comment thread, a conversation ABOUT a thing would
-// let one busy item outrank concise ones. It has no semantic half by
-// arithmetic: a year of chat at the declared census needs several times the
-// whole supported vector corpus, against one shared embedding budget.
+// Chat is NOT IN THE KNOWLEDGE CORPUS (ADR-0071). Like [TaskSource], which skips
+// a work item's comment thread, a conversation ABOUT a thing would let one busy
+// item outrank concise ones.
 //
 // [Indexer] LAPS its sources by id: wrong for millions of mostly-immutable
 // documents. This walks FORWARD ONLY over `chat_messages.version`, the packed

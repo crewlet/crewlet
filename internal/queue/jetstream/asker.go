@@ -46,7 +46,7 @@ func prepareCopies(ctx context.Context, cfg Config, opts *server.Options, cluste
 // other members answer that account alone, and only over a route.
 //
 // ITS LISTENERS ARE LOOPBACK'S, on ports the OS picks: nats-server opens a route only once
-// both are open (server.go Start, v2.15.3). The members pass its address on to each other,
+// both are open (server.go Start, v2.15.4). The members pass its address on to each other,
 // so one that it has no route to yet may dial it once, in vain. It has no logger, since
 // every line would read as this member's own server's, which starts right after; what went
 // wrong is in the error, or in which member didn't answer.
@@ -97,7 +97,7 @@ func joinToAsk(ctx context.Context, cfg Config) (*nats.Conn, func(), error) {
 
 // byAddress is routes with an address in place of each peer's name, and without the peers whose
 // name gave none within nameWait. A server that stops waits for the look-ups and dials it has
-// begun (server.go Shutdown, v2.15.3): nothing bounds the first, and one second the second.
+// begun (server.go Shutdown, v2.15.4): nothing bounds the first, and one second the second.
 func byAddress(ctx context.Context, lookup func(context.Context, string) ([]string, error), routes []*url.URL) []*url.URL {
 	ctx, cancel := context.WithTimeout(ctx, nameWait)
 	defer cancel()

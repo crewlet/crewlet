@@ -17,8 +17,8 @@ import (
 // the replicated record of what its seats, its schedules and the people its
 // auxiliary calls spent for did each day.
 //
-// Every data node runs one, and only its own; unlike the embedding duty it is
-// no fleet singleton. A data node's event log holds only what ITS seats did and
+// Every data node runs one, and only its own; unlike the trim it is no fleet
+// singleton. A data node's event log holds only what ITS seats did and
 // what it keeps in custody for a node without `data` (internal/observe), so only
 // it can derive its day, and the node in every subject it writes keeps N writers
 // from meeting on one. A node without `data` runs none: its keeper derives and
@@ -80,8 +80,8 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 				"so fleet-wide history omits this node until it restarts")
 		return
 	}
-	// DETACHED, as the embedding duty is: a loop bound to a signal context
-	// stops at SIGTERM, before the appliers it publishes into.
+	// DETACHED, as the trim is: a loop bound to a signal context stops at
+	// SIGTERM, before the appliers it publishes into.
 	e.busy.arm()
 	loop, stop := context.WithCancel(context.WithoutCancel(ctx))
 	u := &usageLoop{stop: stop, done: make(chan struct{}), log: s}

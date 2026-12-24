@@ -56,6 +56,7 @@ import { QueryState } from "~/components/common.tsx";
 import { useAct } from "~/lib/useAct.ts";
 import { useDictation } from "~/lib/dictation/source.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { noTaskWords } from "~/lib/search.ts";
 import { useSearchQuery } from "~/lib/useSearchQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { useTaskKeyHint } from "~/lib/projectKeys.ts";
@@ -595,7 +596,7 @@ function LinkTaskDialog({
   // place says why (`useSearchQuery`).
   const search = useSearchQuery(
     "work_search",
-    { q: q.trim(), mode: "hybrid", limit: 8 },
+    { q: q.trim(), limit: 8 },
     { enabled: q.trim().length >= 2 },
   );
   // A REFUSED SEARCH LISTS NOTHING: `useQuery` keeps its last answer across a
@@ -672,13 +673,7 @@ function LinkTaskDialog({
               const hit = hits.find((h) => h.id === id);
               if (hit) setChosen(hit);
             }}
-            empty={
-              q.trim().length < 2
-                ? "Type two characters to search."
-                : search.loading
-                  ? "Searching…"
-                  : "No task matches."
-            }
+            empty={q.trim().length < 2 ? "Type two characters to search." : noTaskWords(search)}
           />
         )}
         {kind !== "linked" && (

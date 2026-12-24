@@ -163,7 +163,7 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 			scans = append(scans, name)
 			registered[name] = registration{
 				statement: search.ChatPostingScanStatement(n+1, narrowed),
-				args:      append(args, search.MaxPostingScan),
+				args:      append(args, search.MaxChatPostings),
 				reaches:   []string{postingsKey, docsKey}}
 		}
 	}

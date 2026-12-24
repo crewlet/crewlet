@@ -32,13 +32,15 @@ import (
 // of it, as it only goes on waiting or waits on what a box says ([makerKey]), and
 // whether what was read before it may have changed: a model was asked, which
 // takes long enough, or the seat's mail was held as it was read. An answer naming
-// no key starts a turn beside the seat's runs.
+// no key starts a turn beside the seat's runs, unless Given: the seat gave the
+// delivery to one of them, which the gates it passes again hand it to.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
 	Waits    bool
 	Again    bool
 	Asked    bool
+	Given    bool
 	// Finishing is the job whose harness still runs its own passes, which Run
 	// waits on and which keep the conversation busy; empty where none does.
 	// TurnOver says Run's turn is over too: else they hold up its relaunch.
@@ -173,6 +175,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		answered := true
 		route.mu.Lock()
 		route.memo.prune(listed)
+		route.memo.addGiven(work)
 		var asking []*events.Event
 		asks := boxAsks{}
 		for _, ev := range evs {
@@ -328,6 +331,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why = asideWaitLine
 	case at.Rule == ruleConversation:
 		why = asideLine
+	case at.Rule == ruleRun:
+		why = asideRunLine
 	case at.Rule == ruleRoom:
 		why, news = asideRoomLine, e.waitsTold.tell
 	case at.Rule == ruleQuota:
@@ -343,9 +348,13 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 	return nil
 }
 
-// asideLine is why a wake of a conversation another run works waits, as its
-// writer is told it beside the seat's name.
-const asideLine = "is working on this conversation in another run; this runs after it"
+// asideLine and asideRunLine are why a wake of a conversation another run works, or
+// about that run's work, waits, as its writer is told it beside the seat's name: THE
+// RUN IS HANDED IT as it works, and only what the run leaves runs after it.
+const (
+	asideLine    = "is working on this conversation in another run; that run takes this in, or this runs after it"
+	asideRunLine = "is working on this in another run; that run takes this in, or this runs after it"
+)
 
 // asideWaitLine is why a wake of a conversation whose run waits on another of
 // the seat's runs waits (ADR-0176), as its writer is told it.

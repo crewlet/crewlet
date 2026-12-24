@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"path/filepath"
 	"sync"
@@ -27,34 +28,15 @@ import (
 //   - this node's ADMISSION is gone, so the unwind was the whole teardown: an
 //     admission left behind tells a coordinator this process may be publishing.
 
-// bootCleanupCompany fails at the FIRST step after the native start: its
-// embeddings model is a `${VAR}` nothing sets, which validates (width and
-// limits are stated, so no model-table lookup) and resolves to "" when `equip`
-// builds the provider. A config failure rather than a broken broker verb, so
-// the runtime is fully up and healthy when the boot dies.
-const bootCleanupCompany = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-  embeddings:
-    type: openai
-    model: "${CREWLET_TEST_EMBEDDING_MODEL_NOBODY_SETS}"
-    dimensions: 768
-    max_input_tokens: 512
-    max_batch_inputs: 32
-    max_batch_tokens: 16384
-    api_key: "${K}"
-roles:
-  - name: CEO
-    handle: ceo
-    llm: zulu
-`
+// errRefusedAnswerer is what fails the boots here: [servedQueue] refuses the
+// first answerer a boot registers after the native start
+// ([Engine.armCodeHolds]). One registration rather than a broken broker, so the
+// runtime is fully up and healthy when the boot dies.
+var errRefusedAnswerer = errors.New("this case refuses the running turns' answerer")
 
-// servedQueue is the real broker, counting per subject the answerer
-// registrations it hands out and the withdrawals that follow.
+// servedQueue is the real broker, refusing [topics.CodeHolds] and counting per
+// subject the answerer registrations it hands out and the withdrawals that
+// follow.
 //
 // THE REGISTRATION IS THE OBSERVATION, better than a goroutine count: it is a
 // claim a peer relies on, and a search answerer left by a failed boot has a
@@ -74,6 +56,9 @@ type servedQueue struct {
 func (q *servedQueue) Serve(ctx context.Context, subject string, answers int,
 	fn queue.AnswerFunc) (queue.Unsubscribe, error) {
 
+	if subject == topics.CodeHolds {
+		return nil, errRefusedAnswerer
+	}
 	stop, err := q.Queue.Serve(ctx, subject, answers, fn)
 	if err != nil {
 		return nil, err
@@ -105,7 +90,7 @@ func TestAFailedBootStopsEverythingItAlreadyStarted(t *testing.T) {
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)
-	cfg, err := config.ParseCompany([]byte(bootCleanupCompany))
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
@@ -129,10 +114,9 @@ func TestAFailedBootStopsEverythingItAlreadyStarted(t *testing.T) {
 
 	if _, err := New(t.Context(), Options{
 		Bootstrap: &b, Company: cfg, Backends: &borrowed,
-	}); err == nil {
-		t.Fatal("a company whose embedding model resolves to nothing built an " +
-			"engine anyway — this case needs a boot that fails AFTER the " +
-			"native start, so move it to whatever step now does")
+	}); !errors.Is(err, errRefusedAnswerer) {
+		t.Fatalf("New = %v, want the refused answerer's error: this case needs a boot "+
+			"that fails AFTER the native start", err)
 	}
 
 	served, withdrawn := watched.tallies()
@@ -186,21 +170,22 @@ func TestAFailedBootStopsEverythingItAlreadyStarted(t *testing.T) {
 	}
 }
 
-// A FAILED BOOT WITHDRAWS GITLET'S STATUS ANSWERER TOO: it registers beside
-// Gitlet inside the native start (codestatus.go), so a boot dying after it
-// must not leave the node answering the fleet's code status for a host its
-// unwind stopped. The same company hosting code, on an every-role node.
+// A FAILED BOOT WITHDRAWS GITLET'S OWN ANSWERERS TOO, the fleet's code status
+// (codestatus.go) and its repairs (coderepair.go): they register beside Gitlet
+// inside the native start, so a boot dying after it must not leave the node
+// answering for a host its unwind stopped. The same company hosting code, on an
+// every-role node.
 //
-// Mutation: withdraw nothing in native.stopGitletHost, and the answerer is left
-// registered.
-func TestAFailedBootWithdrawsItsGitletStatus(t *testing.T) {
+// Mutation: withdraw either from nothing in native.stopGitletHost, and it is
+// left registered.
+func TestAFailedBootWithdrawsItsGitletAnswerers(t *testing.T) {
 	t.Parallel()
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	brokertest.GitletCacheIn(&b.Gitlet)
 	SeedStore(t, &b)
-	cfg, err := config.ParseCompany([]byte(bootCleanupCompany + "code:\n  backend: gitlet\n"))
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany + "code:\n  backend: gitlet\n"))
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
@@ -218,14 +203,16 @@ func TestAFailedBootWithdrawsItsGitletStatus(t *testing.T) {
 	borrowed := *back
 	borrowed.Queue = watched
 
-	if _, err := New(brokertest.GitletMemoryIn(t.Context()), Options{Bootstrap: &b, Company: cfg, Backends: &borrowed}); err == nil {
-		t.Fatal("a company whose embedding model resolves to nothing built an engine anyway — this case " +
-			"needs a boot that fails AFTER the native start built Gitlet")
+	if _, err := New(brokertest.GitletMemoryIn(t.Context()), Options{Bootstrap: &b, Company: cfg, Backends: &borrowed}); !errors.Is(err, errRefusedAnswerer) {
+		t.Fatalf("New = %v, want the refused answerer's error: this case needs a boot that fails "+
+			"AFTER the native start built Gitlet", err)
 	}
 	served, withdrawn := watched.tallies()
-	if served[topics.CodeStatus] != 1 || withdrawn[topics.CodeStatus] != 1 {
-		t.Fatalf("the boot failed after building Gitlet, and its status answerer was registered %d "+
-			"time(s) and withdrawn %d, want once each", served[topics.CodeStatus], withdrawn[topics.CodeStatus])
+	for _, topic := range []string{topics.CodeStatus, topics.CodeRepair} {
+		if served[topic] != 1 || withdrawn[topic] != 1 {
+			t.Errorf("the boot failed after building Gitlet, and its answerer of %s was registered %d "+
+				"time(s) and withdrawn %d, want once each", topic, served[topic], withdrawn[topic])
+		}
 	}
 }
 

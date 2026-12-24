@@ -245,6 +245,11 @@ type memoryStore struct {
 	// script to find the harness's memory by ([claudeMemorySelected]).
 	Announces string
 
+	// SavedAsItWorks is a harness whose hooks run a command after each batch of tool
+	// calls and as the run finishes, so the files of its announced scope are saved
+	// then ([sandbox.MemorySaver]); any other's are taken at the run's end alone.
+	SavedAsItWorks bool
+
 	// Installs, where set, is what the launch writes into a scope from its
 	// request, held as a home file is ([writeRunSkills]): each skill's file by
 	// stored path, with its content. A restore writes nothing in such a
@@ -614,7 +619,8 @@ var harnessMemory = map[string]memoryStore{
 		StatedScope: claudeAutoMemoryStored,
 		Move: &memoryMove{Name: claudeMemoryOverride, Value: claudeMovedMemory,
 			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
-		Announces: claudeAutoMemoryStored,
+		Announces:      claudeAutoMemoryStored,
+		SavedAsItWorks: true,
 		// What a write of Claude Code's own leaves where it was killed: the file it
 		// moves over a note, and the one it rebuilds an index in (2.1.357).
 		Never: []string{"**/*.md.tmp.*", "**/.*.backfill-*.tmp"},

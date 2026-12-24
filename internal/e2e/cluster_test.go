@@ -408,6 +408,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	// ITS HARNESS KEEPS ITS STATE ON THE MEMBER'S OWN DISK, beside its store, as
 	// each machine of a fleet keeps its own: a directory [memberBootstrap]
 	// made on the test's goroutine, since this one may not fail the test.
+	//nolint:contextcheck // its boxes are ended as the test ends, long past this attempt's context
 	model := newScriptedModelIn(t, filepath.Join(filepath.Dir(boot.Store.Path), "llm-harness"))
 	// THE MODEL SERVER IS THIS ATTEMPT'S, not the test's. Its own
 	// constructor registers a t.Cleanup as well, which is right for the
@@ -1192,7 +1193,6 @@ func claimTheFleetAnswersOneSearchBetweenItsMembers(t *testing.T, c *cluster) {
 		answers, err := search.Broker{Queue: n.engine.Backends().Queue}.Scatter(
 			deadline, search.FanQuery{
 				Text: "rollback drain node", Sources: []string{"page"},
-				Methods: []search.Method{search.MethodLexical},
 			}, peers)
 		cancel()
 		if err != nil {
@@ -1208,7 +1208,7 @@ func claimTheFleetAnswersOneSearchBetweenItsMembers(t *testing.T, c *cluster) {
 				t.Errorf("member %d answered its own scatter, so its range is "+
 					"scanned twice and its documents merged against themselves", i)
 			}
-			if len(slice.Lexical) == 0 {
+			if len(slice.Hits) == 0 {
 				t.Errorf("member %d's peer %s returned nothing for buckets "+
 					"[%d,%d), which hold %d of the %d pages written, all of "+
 					"which match", i, slice.Node, slice.Shards.From,
@@ -1222,7 +1222,7 @@ func claimTheFleetAnswersOneSearchBetweenItsMembers(t *testing.T, c *cluster) {
 		// is the same failure from the other side.
 		seen := map[string]int{}
 		for _, slice := range answers {
-			for _, hit := range slice.Lexical {
+			for _, hit := range slice.Hits {
 				seen[hit.Key]++
 			}
 		}
@@ -1399,8 +1399,8 @@ func claimAFleetAgreesAboutOneCompany(t *testing.T, c *cluster) {
 //
 // It covers every domain the engine registers ([engine.Engine.Domains], as
 // [replicatedDigest] reads it), not the ones a case wrote to: a member that had
-// not yet applied a record on an unwritten log (a usage day, an embedding)
-// would differ from its peers by timing, not divergence. The ends are read
+// not yet applied a record on a log no case wrote to (a usage day) would
+// differ from its peers by timing, not divergence. The ends are read
 // before and after, and the digests count only when nothing was appended in
 // between, so the comparison is a property of the rows.
 func (c *cluster) digestsAtOneEnd(t *testing.T) []map[string]string {
@@ -1568,8 +1568,7 @@ func TestAPartitionedMemberIsSilentRatherThanSlow(t *testing.T) {
 		t.Fatalf("a fleet of %d left %d peers to ask", fleetSize, len(peers))
 	}
 
-	query := search.FanQuery{Text: "rollback drain node", Sources: []string{"page"},
-		Methods: []search.Method{search.MethodLexical}}
+	query := search.FanQuery{Text: "rollback drain node", Sources: []string{"page"}}
 	scatter := func(budget time.Duration) ([]search.Slice, time.Duration) {
 		t.Helper()
 		started := time.Now()

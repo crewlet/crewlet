@@ -16,15 +16,15 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// floorDomains are the five domains a node registers, each with a floor row:
-// what a reader that names every domain at once ([readFloorsOf] in the engine)
-// asks about.
-var floorDomains = []string{"tracker", "pages", "code", "vectors", "usage"}
+// floorDomains are five of the domains a node registers, each with a floor row:
+// what a reader that names several at once ([readFloorsOf] in the engine) asks
+// about.
+var floorDomains = []string{"tracker", "pages", "code", "chat", "usage"}
 
 // BenchmarkAFloorRead measures one read of the published trim floors in three
 // shapes: key (ONE domain's floor, the write fence's read on every write at an
-// expectation of zero); five-keys (every registered domain's key at once, one
-// goroutine each, as the heartbeat, readiness verdict and trim read); listing
+// expectation of zero); five-keys (five domains' keys at once, one goroutine
+// each, as the heartbeat, readiness verdict and trim read); listing
 // (the floor class listed whole, through the register's walk).
 //
 // It runs on a member (client in the broker's process) and a leaf (across its

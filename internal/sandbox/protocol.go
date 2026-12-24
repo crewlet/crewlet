@@ -1667,12 +1667,25 @@ type RunRequest struct {
 	// endpoint, and a resumed turn's next launch is handed its own.
 	Steer SteerWiring
 
+	// Begin opens the job on its run's row, and refuses it where it cannot. A
+	// runner calls it ONCE, with everything the job needs in the box, RIGHT BEFORE
+	// it starts the job's process, and starts none where it fails: until it is
+	// called the run is still what it was, and from then on the job may have run.
+	// The launch refuses a job whose runner started it without ([Coordinator.Launch]).
+	// Nil for a run no row records.
+	Begin func(ctx context.Context) error
+
 	// Hold is where the run's box asks what to do once its main agent rests
 	// with work of its own still running ([HoldAsker]): the URL of the job's
 	// hold route, which holds the run's token, so a runner writes it to a file
 	// and never to a command line. Empty for a runner that asks nothing. NEVER
 	// PERSISTED, for the reason Steer is not.
 	Hold string
+
+	// MemorySaves is where the run's box sends the notes its harness writes while it
+	// works ([MemorySaver]): the URL of the job's memory route, kept as Hold is. Empty
+	// for a runner whose memory is taken at the end alone.
+	MemorySaves string
 
 	// ReportedRepos are the repositories on Gitlet this
 	// run may push to ([Pushable]), by the names it was given them under.
@@ -1880,6 +1893,8 @@ type Wiring struct {
 	Hold       string
 	SkillLoads SkillWiring
 	Browser    BrowserWiring
+
+	MemorySaves string
 }
 
 // DialledFrom is w as box dials it: each address in it a loopback one's of the engine
@@ -1888,7 +1903,7 @@ type Wiring struct {
 // wirings has its launch refused.
 func (w Wiring) DialledFrom(box Sandbox) Wiring {
 	w.MCPServers = EngineServers(box, w.MCPServers)
-	for _, at := range []*string{&w.Steer.URL, &w.Hold, &w.SkillLoads.URL, &w.Browser.URL} {
+	for _, at := range []*string{&w.Steer.URL, &w.Hold, &w.MemorySaves, &w.SkillLoads.URL, &w.Browser.URL} {
 		*at = EngineAddress(box, *at)
 	}
 	return w
@@ -1897,10 +1912,10 @@ func (w Wiring) DialledFrom(box Sandbox) Wiring {
 // DialledFrom is r with both its wirings as box dials them ([Wiring.DialledFrom]): the
 // one its session continues on, which r holds as fields of its own, and FreshWiring.
 func (r RunRequest) DialledFrom(box Sandbox) RunRequest {
-	own := Wiring{MCPServers: r.MCPServers, Steer: r.Steer, Hold: r.Hold, SkillLoads: r.SkillLoads,
-		Browser: r.Browser}.DialledFrom(box)
-	r.MCPServers, r.Steer, r.Hold, r.SkillLoads, r.Browser = own.MCPServers, own.Steer, own.Hold, own.SkillLoads,
-		own.Browser
+	own := Wiring{MCPServers: r.MCPServers, Steer: r.Steer, Hold: r.Hold, MemorySaves: r.MemorySaves,
+		SkillLoads: r.SkillLoads, Browser: r.Browser}.DialledFrom(box)
+	r.MCPServers, r.Steer, r.Hold, r.MemorySaves = own.MCPServers, own.Steer, own.Hold, own.MemorySaves
+	r.SkillLoads, r.Browser = own.SkillLoads, own.Browser
 	if r.FreshWiring != nil {
 		r.FreshWiring = new(r.FreshWiring.DialledFrom(box))
 	}

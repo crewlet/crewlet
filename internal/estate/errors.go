@@ -117,7 +117,6 @@ var sentinels = []sentinel{
 	{"doclet.ErrUnservedOrder", doclet.ErrUnservedOrder},
 
 	{"search.ErrIndexBuilding", search.ErrIndexBuilding},
-	{"search.ErrNoMethods", search.ErrNoMethods},
 	{"search.ErrNoViewer", search.ErrNoViewer},
 
 	// A cursor or range the asker formed: its mistake, answered by name

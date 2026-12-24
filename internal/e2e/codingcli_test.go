@@ -1,12 +1,17 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"testing"
 
 	"github.com/crewlet/crewlet/internal/e2e/standintest"
+	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -79,6 +84,65 @@ func codingSandbox(boxes, shim string) string {
         brief: The stand-in harness is installed.
 `, boxes, `mkdir -p "$HOME/.crewlet/bin" && cp `+shellword.Quote(shim)+
 		` "$HOME/.crewlet/bin/claude" && chmod +x "$HOME/.crewlet/bin/claude"`)
+}
+
+// endBoxes ends what the runs of a model's nodes left in its boxes, once those
+// nodes are stopped: a `direct` box's job outlives its engine by design
+// ([sandbox.Sandbox]'s StartBackground), so a case that ends mid-run would leave
+// it writing under the directory the case is about to remove.
+func endBoxes(t *testing.T, boxes string) {
+	t.Helper()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: boxes})
+	if err != nil {
+		t.Errorf("open the boxes under %s: %v", boxes, err)
+		return
+	}
+	ctx := context.WithoutCancel(t.Context())
+	left, err := local.RunBoxes(ctx)
+	if err != nil {
+		t.Errorf("list the boxes under %s: %v", boxes, err)
+	}
+	for _, box := range left {
+		// A container is its own case's to remove, through its runtime.
+		if box.Placement != sandbox.Direct {
+			continue
+		}
+		if err := local.Kill(ctx, box.SandboxID); err != nil {
+			t.Errorf("end the box %s: %v", box.SandboxID, err)
+		}
+	}
+}
+
+// A CASE THAT ENDS MID-RUN LEAVES NOTHING RUNNING IN ITS BOXES, so nothing
+// writes under its directory as it is removed.
+//
+// Mutation: drop endBoxes from the model's cleanup, and the job is still there
+// once its case has ended.
+func TestACaseThatEndsMidRunEndsItsBoxes(t *testing.T) {
+	t.Parallel()
+	var pid int
+	t.Run("mid-run", func(t *testing.T) {
+		m := newScriptedModel(t)
+		local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct,
+			StateDir: filepath.Join(m.stateDir, "boxes")})
+		if err != nil {
+			t.Fatalf("NewLocal: %v", err)
+		}
+		box, err := local.Create(t.Context(), sandbox.Spec{TurnID: "a-turn-cut-short"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		handle, err := box.StartBackground(t.Context(), "exec sleep 600", sandbox.ExecOptions{})
+		if err != nil {
+			t.Fatalf("StartBackground: %v", err)
+		}
+		if pid, err = strconv.Atoi(handle); err != nil {
+			t.Fatalf("the job's handle is no pid: %v", err)
+		}
+	})
+	if job, found, err := procgroup.Inspect(pid); err != nil || (found && !job.Zombie) {
+		t.Errorf("the job a case left in its box still runs once the case ended: %+v, %v", job, err)
+	}
 }
 
 // codingEntry is the providers.llm entry, under key, every agent seat's

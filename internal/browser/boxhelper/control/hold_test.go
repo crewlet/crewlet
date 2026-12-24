@@ -224,7 +224,9 @@ type holdSeen struct {
 		Tool string         `json:"tool"`
 		Args map[string]any `json:"args"`
 	} `json:"calls"`
-	Kept *struct {
+	Guarded []string `json:"guarded"`
+	After   string   `json:"after"`
+	Kept    *struct {
 		Opened int `json:"opened"`
 		Closed int `json:"closed"`
 	} `json:"kept"`

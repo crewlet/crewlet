@@ -84,6 +84,13 @@ func (MeetMessage) EventType() string { return MeetMessageType }
 // Actor is the seat that wrote the message, or the engine.
 func (e MeetMessage) Actor() string { return MeetSeatOf(e.From) }
 
+// FromRunOf reports whether a run of seat wrote it, in the seat's own place or
+// by its own key. Nobody is handed their own words, so to a reader of seat the
+// writer is ANOTHER RUN OF ITS SEAT, neither a colleague nor an outsider.
+func (e MeetMessage) FromRunOf(seat string) bool {
+	return e.From != "" && MeetSeatOf(e.From) == seat
+}
+
 // TriggerOrigin names the meet the message was said in.
 func (e MeetMessage) TriggerOrigin() TriggerOrigin {
 	return TriggerOrigin{Kind: OriginMeet, ID: e.MeetID.String()}

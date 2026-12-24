@@ -38,141 +38,177 @@ func repeatTo(n int, unit func(i int) string) string {
 var _ = holdsScrubTerm("payloads", "TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds")
 
 // A RUN'S COPY IS HELD WITHIN WHAT THE STREAM ITSELF HOLDS: a unit kept as
-// text whose run a stage reads as one match still being read (GitHub, Slack
-// and DigitalOcean tokens, `sk-` keys, an `sk-ant-` key, random base64url) is
-// cut where the shape pass had handed it once the copy would pass
-// [textCopyMaxBytes]: what was written stays, listed, the rest one
-// [undecidedMarker]. A run no stall cuts is kept whole, and a copy handed back
+// text whose run a stage reads as one match still being read is cut where the
+// shape pass had handed it once the copy would pass [textCopyMaxBytes]: what
+// was written stays, listed, the rest one [undecidedMarker]. A copy handed back
 // pins no chunk. Copies stay within their room at every write, and a class is
-// held in the room the JSON way held a string's in: one term, "payloads".
+// held in the room the JSON way held a string's in: one term, "payloads". The
+// two tests after it read more runs, which CI deals to shards apart.
 //
 // Mutation: keep no bound on the copy, cut a run past what the shape pass had
 // handed, list no part written, hold a class in a room of its own, or leave a
 // chunk handed back in its copy's array.
 func TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds(t *testing.T) {
 	t.Parallel()
-	room, figure := textCopyMaxBytes(), termFigure(t, "payloads", 0, 0)
-	n := int(room) + 4<<20
-	url := func(seed byte) string {
-		raw := make([]byte, n/4*3+3)
-		rand.NewChaCha8([32]byte{seed}).Read(raw)
-		return base64.RawURLEncoding.EncodeToString(raw)[:n]
-	}
-	tokens := func(head, tail string, length int) string {
-		return repeatTo(n, func(i int) string { return head + alnumRun(uint64(i), length) + tail })
-	}
-	head := `{"type":"user","cost":NaN,"data":"`
+	n := pastTheCopy()
 	cutWritten, drained := false, false
-	for _, tc := range []struct {
-		name  string
-		run   func() string
-		stall bool
-	}{
-		{"GitHub tokens", func() string { return tokens("gh"+"p_", "_", 1<<20) }, true},
-		{"Slack tokens", func() string { return tokens("xo"+"xb-", "_", 1<<20) }, true},
-		{"DigitalOcean tokens", func() string {
-			return repeatTo(n, func(int) string { return "do" + "p_v1_" + strings.Repeat("ab12", 1<<18) + "_" })
-		}, true},
-		{"sk- keys", func() string { return tokens("s"+"k-", "_", 1<<20) }, true},
+	for _, tc := range []copiedRun{
 		{"an sk-ant- key", func() string { return "s" + "k-ant-" + alnumRun(7, n-len("sk-ant-")) }, true},
 		{"words handed back, then a token to the run's end", func() string {
 			return alnumRun(8, 6<<20) + "-" + "gh" + "p_" + alnumRun(9, n+4<<20-6<<20-len("-ghp_"))
 		}, true},
-		{"random base64url", func() string { return url(110) }, true},
-		{"standard base64", func() string { return mediaPayload(111, n) }, false},
-		{"AWS key ids every 20 bytes", func() string {
-			return repeatTo(n, func(i int) string { return "AK" + "IA" + strings.ToUpper(alnumRun(uint64(i), 16)) })
-		}, false},
+		{"random base64url", func() string {
+			raw := make([]byte, n/4*3+3)
+			rand.NewChaCha8([32]byte{110}).Read(raw)
+			return base64.RawURLEncoding.EncodeToString(raw)[:n]
+		}, true},
 	} {
-		run := tc.run()
-		if !tc.stall && strings.Contains(run, "-") {
-			t.Fatalf("%s: the premise: a run no stage stalls on spells no `-`", tc.name)
-		}
-		line := []byte(head + run + "\"}\n")
-		plan := &mediaPlan{on: true, allowance: math.MaxInt64}
-		s := newScrubber(nil).finding(plan)
-		var str jsonStringWriter
-		var span payloadSpan
-		if err := str.begin(&rewriteOut{}, 0); err != nil {
-			t.Fatal(err)
-		}
-		str.finding(&span)
-		p := s.payloadText(&str, &span, &plan.room)
-		uri := []byte("data:image/png;base64," + mediaPayload(112, 2*mediaMinBytes))
-		for at := 0; at < len(uri); at += textWholeBytes {
-			if _, err := p.Write(uri[at:min(at+textWholeBytes, len(uri))]); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := p.Close(); err != nil || cap(plan.room) < textTokenHeldBytes {
-			t.Fatalf("the premise: the JSON way held a payload's class in the plan's room (%v, %d)", err,
-				cap(plan.room))
-		}
-		shared := &plan.room[:1][0]
-		var out bytes.Buffer
-		m := s.mediaText(&out)
-		most := int64(0)
-		var pins chunkPins
-		for at := 0; at < len(line); at += 32 << 10 {
-			if _, err := m.Write(line[at:min(at+32<<10, len(line))]); err != nil {
-				t.Fatalf("%s: %v", tc.name, err)
-			}
-			if pins.see(m.w.tokens); at%(1<<20) < 32<<10 {
-				pinned, collections := pins.handedBack(m.w.tokens)
-				if pinned > 0 {
-					t.Fatalf("%s: %d chunks of a copy handed back are still held after %d collections",
-						tc.name, pinned, collections)
-				}
-				if collections > 1 {
-					t.Logf("%s: a chunk handed back outlived %d collections before it went", tc.name,
-						collections-1)
-				}
-			}
-			copies := m.w.chunks * copyChunkBytes
-			most = max(most, copies)
-			if copies > room || int64(max(cap(plan.room), cap(m.held)))+copies > figure {
-				t.Fatalf("%s: the copies hold %d bytes beside %d of room, past their %d or the term's %d",
-					tc.name, copies, max(cap(plan.room), cap(m.held)), room, figure)
-			}
-			if len(m.held) > 0 && &m.held[:1][0] != shared {
-				t.Fatalf("%s: a token's class is held in room of its own, not the one both ways share", tc.name)
-			}
-		}
-		if err := m.Close(); err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		got := out.String()
-		if !tc.stall {
-			if got != string(line) || len(plan.found) != 1 || plan.found[0].n != int64(len(run)) {
-				t.Errorf("%s: a run no stage stalls on is not kept whole, listed once (%d listed)", tc.name,
-					len(plan.found))
-			}
-			continue
-		}
-		prefix, rest, cut := strings.Cut(strings.TrimPrefix(got, head), undecidedMarker)
-		switch {
-		case !cut || rest != "\"}\n" || strings.Contains(prefix, "[REDACTED:"):
-			t.Errorf("%s: the run is not what was written of it and one marker: %.120q", tc.name, got)
-		case prefix != run[:len(prefix)]:
-			t.Errorf("%s: what was written of the run is not the run as it came", tc.name)
-		case len(prefix) > len(run)-int(room)+3*copyChunkBytes:
-			t.Errorf("%s: %d bytes of the run were written, past the %d the shape pass can have handed: the "+
-				"marker stands for less than the copy's room", tc.name, len(prefix), len(run)-int(room)+3*copyChunkBytes)
-		case most < room-3*copyChunkBytes:
-			t.Errorf("%s: the copy held at most %d bytes, so it was cut short of its %d", tc.name, most, room)
-		case len(prefix) > 0 && (len(plan.found) != 1 || plan.texts[0].sum != sha256.Sum256([]byte(prefix))):
-			t.Errorf("%s: what was written of the run is not listed as its payload", tc.name)
-		case len(prefix) == 0 && len(plan.found) != 0:
-			t.Errorf("%s: a run of which nothing was written is listed", tc.name)
-		}
-		cutWritten = cutWritten || len(prefix) > 0
-		drained = drained || pins.dropped > 0
-		t.Logf("%s: %d bytes written of %d, copies at most %d KiB", tc.name, len(prefix), len(run), most>>10)
+		written, dropped := tc.heldInItsRoom(t)
+		cutWritten, drained = cutWritten || written > 0, drained || dropped > 0
 	}
 	if !cutWritten || !drained {
 		t.Error("no run was cut with part of it written, or no copy handed back a chunk while its run went " +
 			"on, so what lists that part, or lets go of that chunk, goes untested")
 	}
+}
+
+// TOKENS END TO END ARE ONE RUN'S COPY, HELD AS ONE
+// ([TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds]).
+func TestACopyOfTokensEndToEndIsHeldWithinWhatTheStreamItselfHolds(t *testing.T) {
+	t.Parallel()
+	n := pastTheCopy()
+	tokens := func(head string) func() string {
+		return func() string {
+			return repeatTo(n, func(i int) string { return head + alnumRun(uint64(i), 1<<20) + "_" })
+		}
+	}
+	for _, tc := range []copiedRun{
+		{"GitHub tokens", tokens("gh" + "p_"), true},
+		{"Slack tokens", tokens("xo" + "xb-"), true},
+		{"DigitalOcean tokens", func() string {
+			return repeatTo(n, func(int) string { return "do" + "p_v1_" + strings.Repeat("ab12", 1<<18) + "_" })
+		}, true},
+		{"sk- keys", tokens("s" + "k-"), true},
+	} {
+		tc.heldInItsRoom(t)
+	}
+}
+
+// A RUN NO STAGE STALLS ON IS KEPT WHOLE, HOWEVER LONG
+// ([TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds]).
+func TestARunNoStageStallsOnIsCopiedWhole(t *testing.T) {
+	t.Parallel()
+	n := pastTheCopy()
+	for _, tc := range []copiedRun{
+		{"standard base64", func() string { return mediaPayload(111, n) }, false},
+		{"AWS key ids every 20 bytes", func() string {
+			return repeatTo(n, func(i int) string { return "AK" + "IA" + strings.ToUpper(alnumRun(uint64(i), 16)) })
+		}, false},
+	} {
+		tc.heldInItsRoom(t)
+	}
+}
+
+// pastTheCopy is a run's length 4 MiB past the most a copy holds.
+func pastTheCopy() int { return int(textCopyMaxBytes()) + 4<<20 }
+
+// copiedRun is a run of a unit kept as text, and whether a stage stalls on it.
+type copiedRun struct {
+	name  string
+	run   func() string
+	stall bool
+}
+
+// heldInItsRoom scrubs a unit holding the run and holds its copy to its room
+// ([TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds]): how many bytes of a
+// run cut were written, and how many chunks its copy handed back.
+func (tc copiedRun) heldInItsRoom(t *testing.T) (written, dropped int) {
+	t.Helper()
+	const head = `{"type":"user","cost":NaN,"data":"`
+	room, figure := textCopyMaxBytes(), termFigure(t, "payloads", 0, 0)
+	run := tc.run()
+	if !tc.stall && strings.Contains(run, "-") {
+		t.Fatalf("%s: the premise: a run no stage stalls on spells no `-`", tc.name)
+	}
+	line := []byte(head + run + "\"}\n")
+	plan := &mediaPlan{on: true, allowance: math.MaxInt64}
+	s := newScrubber(nil).finding(plan)
+	var str jsonStringWriter
+	var span payloadSpan
+	if err := str.begin(&rewriteOut{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	str.finding(&span)
+	p := s.payloadText(&str, &span, &plan.room)
+	uri := []byte("data:image/png;base64," + mediaPayload(112, 2*mediaMinBytes))
+	for at := 0; at < len(uri); at += textWholeBytes {
+		if _, err := p.Write(uri[at:min(at+textWholeBytes, len(uri))]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Close(); err != nil || cap(plan.room) < textTokenHeldBytes {
+		t.Fatalf("the premise: the JSON way held a payload's class in the plan's room (%v, %d)", err,
+			cap(plan.room))
+	}
+	shared := &plan.room[:1][0]
+	var out bytes.Buffer
+	m := s.mediaText(&out)
+	most := int64(0)
+	var pins chunkPins
+	for at := 0; at < len(line); at += 32 << 10 {
+		if _, err := m.Write(line[at:min(at+32<<10, len(line))]); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if pins.see(m.w.tokens); at%(1<<20) < 32<<10 {
+			pinned, collections := pins.handedBack(m.w.tokens)
+			if pinned > 0 {
+				t.Fatalf("%s: %d chunks of a copy handed back are still held after %d collections",
+					tc.name, pinned, collections)
+			}
+			if collections > 1 {
+				t.Logf("%s: a chunk handed back outlived %d collections before it went", tc.name,
+					collections-1)
+			}
+		}
+		copies := m.w.chunks * copyChunkBytes
+		most = max(most, copies)
+		if copies > room || int64(max(cap(plan.room), cap(m.held)))+copies > figure {
+			t.Fatalf("%s: the copies hold %d bytes beside %d of room, past their %d or the term's %d",
+				tc.name, copies, max(cap(plan.room), cap(m.held)), room, figure)
+		}
+		if len(m.held) > 0 && &m.held[:1][0] != shared {
+			t.Fatalf("%s: a token's class is held in room of its own, not the one both ways share", tc.name)
+		}
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("%s: %v", tc.name, err)
+	}
+	got := out.String()
+	if !tc.stall {
+		if got != string(line) || len(plan.found) != 1 || plan.found[0].n != int64(len(run)) {
+			t.Errorf("%s: a run no stage stalls on is not kept whole, listed once (%d listed)", tc.name,
+				len(plan.found))
+		}
+		return 0, pins.dropped
+	}
+	prefix, rest, cut := strings.Cut(strings.TrimPrefix(got, head), undecidedMarker)
+	switch {
+	case !cut || rest != "\"}\n" || strings.Contains(prefix, "[REDACTED:"):
+		t.Errorf("%s: the run is not what was written of it and one marker: %.120q", tc.name, got)
+	case prefix != run[:len(prefix)]:
+		t.Errorf("%s: what was written of the run is not the run as it came", tc.name)
+	case len(prefix) > len(run)-int(room)+3*copyChunkBytes:
+		t.Errorf("%s: %d bytes of the run were written, past the %d the shape pass can have handed: the "+
+			"marker stands for less than the copy's room", tc.name, len(prefix), len(run)-int(room)+3*copyChunkBytes)
+	case most < room-3*copyChunkBytes:
+		t.Errorf("%s: the copy held at most %d bytes, so it was cut short of its %d", tc.name, most, room)
+	case len(prefix) > 0 && (len(plan.found) != 1 || plan.texts[0].sum != sha256.Sum256([]byte(prefix))):
+		t.Errorf("%s: what was written of the run is not listed as its payload", tc.name)
+	case len(prefix) == 0 && len(plan.found) != 0:
+		t.Errorf("%s: a run of which nothing was written is listed", tc.name)
+	}
+	t.Logf("%s: %d bytes written of %d, copies at most %d KiB", tc.name, len(prefix), len(run), most>>10)
+	return len(prefix), pins.dropped
 }
 
 // chunkPins follows, weakly, every chunk a run's copy has held, so a test can

@@ -49,9 +49,10 @@ func agyReachesTheBridgesRoute(t *testing.T) {
 		t.Fatalf("WriteConfig: %v", err)
 	}
 	raw, _ := box.ReadFile(t.Context(), p.AgyTakeConfig())
-	var take struct{ Endpoint, Tool string }
-	if err := json.Unmarshal(raw, &take); err != nil || take.Endpoint != endpoint || take.Tool != mcpbridge.SteerTool {
-		t.Fatalf("the take config %s (%v): want the run's endpoint and steer_take", raw, err)
+	var take struct{ Endpoint, Tool, Notes string }
+	if err := json.Unmarshal(raw, &take); err != nil || take.Endpoint != endpoint || take.Tool != mcpbridge.SteerTool ||
+		take.Notes != mcpbridge.SteerURL(endpoint) {
+		t.Fatalf("the take config %s (%v): want the run's endpoint, steer_take and the notes route", raw, err)
 	}
 	if !handedProgram(t, box, p.AgyNoteHelper()) {
 		t.Error("the run was written no note helper")

@@ -16,8 +16,8 @@ import (
 // turso refuses with "Locking error: File is locked by another process", wrapped
 // in a connect failure that names no holder, and only while the first process
 // has live connections. This lock is taken before any driver work, on every
-// path, and names the holder. `crewlet config`, `crewlet migrate` and
-// `crewlet search eval` open a node's database from a second process.
+// path, and names the holder. `crewlet config` and `crewlet migrate` open a
+// node's database from a second process.
 //
 // The lock is [flock.Try]'s, on a SIDECAR file: the driver opens and closes the
 // database on its own schedule, so a lock on its descriptor can't be reasoned about.

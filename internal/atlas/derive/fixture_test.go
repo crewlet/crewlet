@@ -60,7 +60,6 @@ func AcmeCompany() *config.Company {
 		"backup": {Harness: config.HarnessCodex, Model: "gpt-5"},
 	}
 	c.Providers.LLMOrder = []string{"main", "backup"}
-	c.Providers.Embeddings = &config.EmbeddingProvider{Type: config.EmbeddingOpenAI, Model: "text-embedding-3-small"}
 	c.Providers.Sandbox = &config.SandboxProvider{DefaultRunIn: config.PlacementContainer,
 		Local: &config.LocalSandbox{Image: "ghcr.io/acme/box:1"}}
 	c.MCPServers = []config.MCPServer{

@@ -14,10 +14,10 @@ import (
 type NodeMemory struct {
 	// Memory is what the node had.
 	Memory int64
-	// Runtime, Answers, PageCache, ReadLane, Boxes and Rebuild are the lines it
-	// keeps beside Gitlet's transfers, nodebudget.Lines' of the same names. Zero
-	// for one it does not keep.
-	Runtime, Answers, PageCache, ReadLane, Boxes, Rebuild int64
+	// Runtime, Answers, PageCache, ReadLane, Boxes, Rebuild and Parent are the
+	// lines it keeps beside Gitlet's transfers, nodebudget.Lines' of the same
+	// names. Zero for one it does not keep.
+	Runtime, Answers, PageCache, ReadLane, Boxes, Rebuild, Parent int64
 	// Transfers is how many git transfers it admits at once, each keeping
 	// PerTransfer.
 	Transfers   int
@@ -44,6 +44,7 @@ func (m NodeMemory) said() string {
 	keep(m.ReadLane, "its read lane")
 	keep(m.Boxes, "its boxes' runs")
 	keep(m.Rebuild, "its boxes' session rebuilds")
+	keep(m.Parent, "the engine's parent process")
 	if m.Transfers > 0 {
 		keep(m.PerTransfer, fmt.Sprintf("each of its %d transfers", m.Transfers))
 	}

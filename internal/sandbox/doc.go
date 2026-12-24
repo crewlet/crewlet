@@ -103,7 +103,7 @@
 // A save takes its place only while its job runs undecided ([licensesSave]),
 // in one read-decide-write; every final read writes its decision first, so a
 // final take never loses its place to a save. Place, save point and cursor come
-// from ONE read before the pack: the place order is the content order.
+// from ONE read before the pack.
 //
 // # A save taken as its job works
 //
@@ -121,8 +121,7 @@
 //
 // # A save is offered by the poll, from memory
 //
-// The poll reaches every running box; another trigger is a second way in.
-// The offer decides from memory, never blocking the keepalive;
+// The poll reaches every running box. The offer decides from memory, never blocking the keepalive;
 // [maxConcurrentSaves] slots bound packs and uploads.
 //
 // # A save as its node drains
@@ -166,8 +165,8 @@
 //
 // # Never a session that ran out of context
 //
-// Recorded on [PendingRun.SpentSessions] with how it was spent
-// ([sessionSpent]); every path refuses to take it up and says which.
+// Recorded on [PendingRun.SpentSessions] with how ([sessionSpent]); no path
+// takes it up.
 //
 // # Never a failed launch
 //
@@ -197,8 +196,8 @@
 //
 // # Recounting a seat
 //
-// From one listing, the store the arbiter; an unreadable store leaves the
-// counts alone. A recount during which this node moved the seat reads again.
+// From one listing; an unreadable store leaves the counts alone. A recount during
+// which this node moved the seat reads again.
 //
 // # Every write that moves a run between its seat's sets moves the count once
 //
@@ -226,15 +225,19 @@
 //
 // # Launching a run
 //
-// The row comes first and names the box right BEFORE its job starts; one a
-// crash leaves unnamed is its host's ([Waiter.sweep]). A launch failing once its
-// row may be written ends that job ([UnopenedLaunchError]): nothing claims it.
+// The row comes first and names the box in the last write before the job's process
+// starts ([RunRequest.Begin]); a box a crash leaves unnamed is its host's
+// ([Waiter.sweep]). A first launch failing once its row may be written ends that job
+// ([UnopenedLaunchError]): nothing claims it. A relaunch's row stays its CLAIM, the
+// new job reserved on it ([RunRelaunch]), so one whose job never ran gives it back,
+// by its launch or the seat's next holder ([Coordinator.reviveRound]). One whose job
+// was opened may have run: the run ends, saying what was lost ([launchOpening.lost]).
+// AN OLDER PEER gives a reserved claim back too, or ends it as a tail; it keeps
+// [LaunchRecord.TookAnswer] unread, and a prepared box it leaves named may read lost.
 //
 // # The seat is held from the row, not from the announcement
 //
-// Counted when the row's write is answered: counted off ExecutorLaunched, the
-// seat's next mail could outrun the count. A reset the row refuses is never a
-// launch that went ahead.
+// Off ExecutorLaunched, the seat's next mail could outrun the count.
 //
 // # Keys a later build adds
 //
@@ -294,16 +297,14 @@
 // # Lost jobs
 //
 // A job cut off by something outside it (its engine's restart, its box or node
-// gone) is no result: collected, its partial output would be judged as the
-// round's. So the waiter records the verdict on the row ([PendingRun.Lost]),
-// where no forged completion can restart a round, and the seat's holder
-// carries the round on ([Coordinator.carryOnLost]), at most [MaxRoundLosses]
-// times, since a job that keeps being lost takes its host down with it.
+// gone) is no result to judge. The waiter records the verdict on the row
+// ([PendingRun.Lost]), where no forged completion can restart a round, and the
+// seat's holder carries the round on ([Coordinator.carryOnLost]), at most
+// [MaxRoundLosses] times.
 //
 // # Parking a question
 //
-// Freed and opened as one move: between two writes the seat reads idle and the
-// answer runs as an unrelated turn.
+// Freed and opened as one move: between two, the answer runs as another turn.
 //
 // # A box left on its host
 //
@@ -331,7 +332,7 @@
 //
 // # Ending a claim
 //
-// Only while the run is still the claim this call took, decided before reclaim.
+// Only while the run is still this call's claim, decided before reclaim.
 //
 // # Finishing an ending
 //
@@ -353,9 +354,8 @@
 //
 // # Holding a refused resume
 //
-// A refusal of this node's models is held in memory, never on the row
-// (ADR-0064); a seat's budget holds on the row, by a fleet-time
-// deadline (ADR-0203).
+// A refusal of this node's models is held in memory (ADR-0064); a seat's budget
+// on the row, by a fleet-time deadline (ADR-0203).
 //
 // # Holding a run open
 //
@@ -377,9 +377,8 @@
 //
 // # Owed answers
 //
-// A reply handed back to the broker returns behind the person's next message,
-// which then takes the question. So the answer is recorded by compare-and-set
-// and its delivery acknowledged, and this package retries its resume
+// A reply handed back to the broker returns behind the person's next message.
+// So the answer is recorded, its delivery acknowledged, and its resume retried
 // ([answerRetryDelay], [MaxAnswerAttempts]) with the seat's inbox held.
 //
 // # A retry the seat's own conditions refuse

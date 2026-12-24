@@ -130,7 +130,7 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 		// WHAT IT WAS ASKED, which every relevance judgement is made against
 		// ([prefetch.Request.Ask], [turnAskFor]), others' words labelled as
 		// the trigger labelled them. The telemetry's own, read once, so the
-		// searches and the turn's record agree on what it was.
+		// blocks and the turn's record agree on what it was.
 		Ask: ask,
 		// OFF THE ASK, for a coalesced conversation the merged digest: the
 		// merge decides its senders, and re-deriving them from the

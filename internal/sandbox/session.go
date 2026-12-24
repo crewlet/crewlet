@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -3340,6 +3341,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 // already taken whole ([keptWhole]) is read again only for its receipts: beside
 // a take still being kept, the read stands by for it.
 func (c *Coordinator) capturesLoss(run PendingRun) bool {
+	if run.lost() && run.Ending.Reason == types.ExecutorFailureRelaunchFailed {
+		return false // its job never started, and the job before was collected
+	}
 	receipts := run.asksReceipts()
 	if (!c.capturing() && !receipts && !c.owesMemory(run)) || run.SandboxID == "" || !run.lost() ||
 		(keptWhole(run) && !receipts) {
@@ -3465,6 +3469,16 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 				"this host: %w", ErrHandedUnknown, err)
 		default:
 			values = append(values, loginValuesOf(onHost)...)
+		}
+	}
+	if holder, holds := Inner(box).(loginHolder); holds {
+		elsewhere, err := holder.LoginsElsewhere()
+		if err != nil {
+			return nil, fmt.Errorf("%w: a login the box holds away from its path could not be read: %w",
+				ErrHandedUnknown, err)
+		}
+		for _, login := range elsewhere {
+			values = append(values, loginValuesOf(login)...)
 		}
 	}
 	values = dedupe(values)

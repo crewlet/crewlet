@@ -535,92 +535,6 @@ crewlet llm doctor                          # every entry: binary, version, sign
 The harness itself must be installed on the engine host: see
 [Installation](installation.md#a-harness).
 
-### Embeddings
-
-```yaml
-providers:
-  embeddings:                           # optional: the semantic half of Doclet's
-                                        #   and Worklet's search (the company's pages and
-                                        #   work items, embedded once for the fleet).
-                                        #   Omit it and search is keyword only;
-                                        #   nothing else changes.
-    type: openai                        # openai | openai-compatible
-    model: text-embedding-3-large       # required, and it DECIDES THE WIDTH: this
-                                        #   one emits 3072, text-embedding-3-small
-                                        #   1536. A new company gets the large one,
-                                        #   because the width is what search quality
-                                        #   rests on and it is not a knob worth
-                                        #   guessing
-    api_key: "${OPENAI_API_KEY}"        # supports ${ENV_VAR} references; empty falls
-                                        #   back to OPENAI_API_KEY, the variable
-                                        #   OpenAI's own SDK documents. Embeddings are
-                                        #   the one model call the engine makes itself:
-                                        #   a harness computes no vectors
-    base_url: "..."                     # optional — custom endpoint. This is the only
-                                        #   difference between `openai` and
-                                        #   `openai-compatible`, so a local embedding
-                                        #   server needs nothing else
-  # dimensions: 1024                  # OPTIONAL OVERRIDE, 64..4096. Unset takes the
-                                        #   named model's OWN width, which is what
-                                        #   you want unless you are deliberately
-                                        #   shortening it: third-generation models
-                                        #   truncate on request, and a shorter vector
-                                        #   is a smaller index and a worse answer.
-                                        #   A model this build does not know is
-                                        #   REFUSED with `dimensions` unset rather
-                                        #   than given a guess — name a known model
-                                        #   or state the width yourself. embed-v4.0
-                                        #   takes no override: Cohere's endpoint
-                                        #   does not support the parameter
-  # max_input_tokens: 512               # THE MODEL'S LIMITS, in tokens, and unset
-  # max_batch_inputs: 32                #   takes the ones its vendor documents.
-  # max_batch_tokens: 16384             #   Required where none is documented — a
-                                        #   model this build does not know, and the
-                                        #   request limits of gemini-embedding-001
-                                        #   and embed-v4.0, whose OpenAI-compatible
-                                        #   endpoints document none. A stated value
-                                        #   may only LOWER a documented one (a
-                                        #   gateway that accepts less); raising one
-                                        #   is refused naming the field
-```
-
-**The width belongs to the model.** `text-embedding-3-large` emits 3072, `text-embedding-3-small` 1536, `gemini-embedding-001` 3072, `embed-v4.0` 1536; leaving `dimensions` unset takes the named model's. There is no global default (a number right for one model is silently wrong for the next), and a model this build does not know is refused, naming both fixes.
-
-Every request asks for the width in the OpenAI `dimensions` parameter where the endpoint takes it, and every answer is checked against it either way:
-
-| Model | `dimensions` at its endpoint | What the engine does |
-|---|---|---|
-| `text-embedding-3-large`, `text-embedding-3-small` | Supported: the vector is shortened ([OpenAI's reference](https://developers.openai.com/api/reference/resources/embeddings/methods/create)) | Sends it; a width below the model's own is stored |
-| `gemini-embedding-001` | Not mentioned by [Google's compatibility page](https://ai.google.dev/gemini-api/docs/openai) | Sends it; an endpoint that ignored it answers 3072, which the width check refuses at any other width |
-| `embed-v4.0` | Unsupported per [Cohere's Compatibility API](https://docs.cohere.com/docs/compatibility-api), so it answers at the default, 1536 ([the model page](https://docs.cohere.com/docs/cohere-embed)) | Never sends it; refuses any other `dimensions`, naming the field |
-| any other model | Unknown | Sends it |
-
-**Limits belong to the model too.** The engine carries what each vendor documents for the endpoint it calls:
-
-| Model | Tokens an input | Inputs a request | Tokens a request |
-|---|---|---|---|
-| `text-embedding-3-large`, `text-embedding-3-small` | 8 192 | 2 048 | 300 000 |
-| `gemini-embedding-001` | 2 048 | *state it* | *state it* |
-| `embed-v4.0` | 128 000 | *state it* | *state it* |
-
-Google's and Cohere's OpenAI-compatible endpoints document no per-request limit (Cohere's native API takes 96 texts a call, a different endpoint), so those two are refused until `max_batch_inputs` and `max_batch_tokens` are stated; a model this build does not know states all three, as it states its width. A stated limit may only *lower* a documented one (a gateway or proxy that accepts less); raising one is refused, naming the field, because the provider would refuse what the engine sends.
-
-**A company that needs a limit states it.** A stored company naming `gemini-embedding-001`, `embed-v4.0` or an unknown model without the limits it needs is refused at boot as well as at an apply, as is a model with no known width, and `embed-v4.0` at any `dimensions` but 1536. No node starts on that revision, so state the limits in the same edit that names the model.
-
-The engine counts **bytes** against token limits instead of shipping a tokenizer per vendor: every tokenizer these models use emits at most one token per byte, plus the few special tokens a server wraps an input in (none for OpenAI; sixteen set aside for every other model). So 8 192 bytes is always inside OpenAI's 8 192-token window in any language, at the price that ordinary prose (three to four bytes a token) is held to about a quarter of the window. An input past the bound is refused *before* anything is sent; a batch is sent as many requests as the limits need. A text too long for one input is each caller's choice: the knowledge corpus embeds a document's opening; a search's query is split between words into pieces that each fit, embedded in one call and pooled into one vector, so a long query is still searched by meaning.
-
-**A width or model is a space of its own.** Vectors of different widths, or of two models at one width (`text-embedding-3-small` and `embed-v4.0` both answer 1 536 floats), cannot be compared, so search stores each vector with its model and width and ranks only the query's space. Changing either is an ordinary apply: the knowledge corpus re-embeds itself into the new space ([where the vectors come from](../concepts/knowledge-system.md#where-the-vectors-come-from)). A vector at the wrong width is refused rather than stored, on every call, because a gateway or aggregator can move models mid-deployment.
-
-**Nothing in the provider retries, because a failure's cost depends on who asked.** For a search's query vector a timed-out or refused call is *no vector*: a hybrid search serves its keyword half; a retry would be spent inside a search somebody waits on. For the knowledge corpus a failure is a backlog, and the duty asks again on its next tick. Every caller gets *which* failure it was, in three classes:
-
-- **refused**: HTTP 400, 413 or 422, or an input past the bound. Resent unchanged it is refused again, so a caller can set that input aside rather than resend its whole batch for ever.
-- **transient**: 408, 409, 425, 429 and 5xx, a timeout or a network failure. Asking again later may succeed.
-- **configuration**: 401, 402, 403, 404 and the remaining 4xx, or a vector of the wrong width. Nothing succeeds until `providers.embeddings` is fixed.
-
-**Ceilings differ by caller.** What a person or a turn waits on, a search's query vector (a person's or a seat's `search_knowledge`), is held to two seconds. Past it a hybrid search serves its keyword half and a semantic one answers nothing, each saying why, so a slow embeddings server shows up as `embedding_failed` searches, not as slow searches.
-
-A batch request carries up to the model's request total (300 000 tokens on OpenAI) and is held to 60 seconds, a fifth of the five minutes a corpus tick may go without progress. Nothing has measured how long a server takes over a full request (OpenAI's, or a self-hosted one on CPU, the likeliest to need longer). If batches time out against a slow server, lower `max_batch_tokens`: a smaller request is a shorter one, and the ceiling a stuck call is held to does not move. Keep it at or above the model's per-input window (`max_input_tokens`, or the model's own): one input must fit one request, so a request total below the window is also the most one input may hold, and the knowledge corpus would embed a shorter opening of every long source, each under a new digest and so embedded again.
-
 ## Tier A
 
 Tier A (`crewlet.yaml`, restart-only) says where this node's stream, store and
@@ -898,30 +812,6 @@ stream:
                                     #   `store_max_bytes` wherever you set one,
                                     #   and Tier A refuses a limit smaller than
                                     #   the ceilings declared inside it
-  # tracker_vectors_max_bytes: 68719476736
-                                    #   the vector changelog's ceiling
-                                    #   (1 GiB..2 TiB). SIZED FOR THE PEAK: the
-                                    #   stream keeps one message per source, so
-                                    #   a week's minting is ~91 MB — but
-                                    #   changing the embedding model rewrites
-                                    #   EVERY source in a few hours, and for the
-                                    #   following week all of them are in the
-                                    #   window: the whole corpus, ~17 MB per
-                                    #   agent seat per YEAR OF HISTORY. UNSET
-                                    #   DERIVES what the mutation log derives
-                                    #   from the volume (a quarter of its free
-                                    #   space, 4..64 GiB), whatever
-                                    #   tracker_log_max_bytes is set to: that
-                                    #   field bounds a trailing window of
-                                    #   records, and this log's peak is the
-                                    #   company's whole history. At 64 GiB it
-                                    #   holds a model change twice over for
-                                    #   ~2 000 seat-years (400 seats in their
-                                    #   fifth year); past that, set ~34 MB per
-                                    #   agent seat per year of history. A
-                                    #   ceiling sized from the steady state
-                                    #   would refuse the one operation it exists
-                                    #   to survive
   # pages_log_max_bytes: 4294967296 #   the knowledge base's log, the ordered
                                     #   stream every Doclet page write goes
                                     #   through (1..256 GiB). UNSET DERIVES a
@@ -1017,45 +907,38 @@ stream:
                                     #   for gate records. How long a
                                     #   conversation is kept is fixed: thirty
                                     #   days after its last use
-  # chat_log_max_bytes: 8589934592  #   the chat log, the ordered stream every
-                                    #   Chatlet message, reaction and membership
-                                    #   change goes through (1..256 GiB). UNSET
-                                    #   ASKS FOR 8 GiB, capped at a sixteenth of
-                                    #   the volume's free space (a quarter of
-                                    #   what an unset mutation log derives, so
-                                    #   4 GiB on 64 GiB free and the whole 8 GiB
-                                    #   from 128): a larger ask on a small
-                                    #   volume comes out of the vector
-                                    #   changelog's room for a model change.
-                                    #   What is asked is scaled with the others,
-                                    #   so a 64 GiB first boot creates it at
-                                    #   about 1.3 GiB. It does NOT follow the
-                                    #   mutation log's ceiling as the knowledge
-                                    #   base's does: chat grows faster (~32 MB a
-                                    #   day against ~22), so following it would
-                                    #   make chat the largest ask in the one
-                                    #   budget, and a first boot would need
-                                    #   ~138 GiB free rather than ~100 before the
-                                    #   vector changelog holds a fifth-year
-                                    #   model change clear of the headroom
-                                    #   alarm. So if you size
-                                    #   tracker_log_max_bytes for a long blocked
-                                    #   trim, size this for the same horizon, or
-                                    #   chat refuses first. WHY 8 GiB: at the
-                                    #   declared census of 20 000 messages a day
-                                    #   and a mean record near 1.5 KiB, plus its
-                                    #   read barriers, the log grows ~32 MB a
-                                    #   day, so a healthy fleet holds ~225 MB —
-                                    #   one min_age window, not a year. This
-                                    #   ceiling is what a COMPLETELY BLOCKED
-                                    #   trim may spend first: ~8 months at that
-                                    #   census, ~3½ at the supported 50 000/day
-                                    #   (on 64 GiB free, capped and scaled:
-                                    #   ~6 weeks and ~2½). Crossing it refuses
-                                    #   the append, which for a transcript is
+  # chat_log_max_bytes: 8589934592  #   the chat log, the ordered stream
+                                    #   every Chatlet message, reaction and
+                                    #   membership change goes through
+                                    #   (1..256 GiB). UNSET ASKS FOR 8 GiB
+                                    #   on every volume, scaled with the
+                                    #   others, so a first boot on 64 GiB
+                                    #   free creates it at about 3.5 GiB. It
+                                    #   does NOT follow the mutation log's
+                                    #   ceiling as the knowledge base's
+                                    #   does: chat grows faster (~32 MB a
+                                    #   day against ~22), so following it
+                                    #   would make chat the largest ask in
+                                    #   the one budget. So if you size
+                                    #   tracker_log_max_bytes for a long
+                                    #   blocked trim, size this for the same
+                                    #   horizon, or chat refuses first. WHY
+                                    #   8 GiB: at the declared census of 20
+                                    #   000 messages a day and a mean record
+                                    #   near 1.5 KiB, plus its read
+                                    #   barriers, the log grows ~32 MB a
+                                    #   day, so a healthy fleet holds ~225
+                                    #   MB — one min_age window, not a year.
+                                    #   This ceiling is what a COMPLETELY
+                                    #   BLOCKED trim may spend first: ~8
+                                    #   months at that census, ~3½ at the
+                                    #   supported 50 000/day (on 64 GiB
+                                    #   free, scaled: ~3½ months and ~6
+                                    #   weeks). Crossing it refuses the
+                                    #   append, which for a transcript is
                                     #   the only acceptable direction — old
-                                    #   messages go by a prune RECORD all data
-                                    #   nodes apply
+                                    #   messages go by a prune RECORD all
+                                    #   data nodes apply
                                     #   (chat.chatlet.message_retention_days),
                                     #   never by a stream bound
   # executor_log_max_bytes: 536870912
@@ -1145,8 +1028,8 @@ stream:
                                     #   twice the mutation log's ceiling, its
                                     #   least, which comes out of the other
                                     #   logs' share whole (at 100 GiB free,
-                                    #   13.3 GiB beside a mutation log of
-                                    #   6.6 GiB). Once the streams exist, the
+                                    #   16.2 GiB beside a mutation log of
+                                    #   8.1 GiB). Once the streams exist, the
                                     #   ratio the two logs' bytes_per_day
                                     #   show in `crewlet retention status` is
                                     #   its own, and `crewlet retention
@@ -1287,11 +1170,11 @@ store:
                                     #   Explicit rather than derived from the
                                     #   roles because it is the one setting here
                                     #   that deletes something. The offline
-                                    #   `migrate`, `config` and `search eval`
-                                    #   commands refuse a scratch store: what
-                                    #   they wrote would be gone at the next
-                                    #   boot. `secrets`, `llm`, the
-                                    #   provisioners and every other command
+                                    #   `migrate` and `config` commands refuse
+                                    #   a scratch store: what they wrote would
+                                    #   be gone at the next boot. `secrets`,
+                                    #   `llm`, the provisioners and every
+                                    #   other command
                                     #   resolving the company's ${VAR}s refuse
                                     #   it unless -api names a running node
                                     #   that holds data: the company's secrets
@@ -1891,7 +1774,7 @@ units:
 | `integrations.slack` | dict | no | This seat's own Slack app: `enabled`, and for an app created by hand its `bot_token` and `signing_secret` as whole `${VAR}`s. With an app configuration token on the company block the engine creates the app and seals both under names derived from the handle, so a block of only `enabled: true` is the ordinary one; the seat speaks in its unit's `channel` |
 | `project` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Project` / `org.Role.Project`). The team's tracker project as identity: an item naming nobody in the org chart routes to the unit lead, it is the project the team files work under, and on Worklet it is what an item filed with no `unit` belongs to, whoever filed it (see [Worklet](../guides/worklet.md#which-team-an-item-belongs-to)). **Vendor-neutral**: names a Worklet or Jira project, whichever [`tracker.backend`](#tracker) the company runs, so switching backends does not rewrite the org chart. **Not** an MCP credential, and it does **not** scope knowledge reads. Keys are an upper-case letter plus 1–9 upper-case letters or digits (`ENG`, `PROD`), the shape every backend accepts |
 | `space` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Space` / `org.Role.Space`). The team's knowledge container as identity: a page change naming nobody routes to the unit lead, and it is where the team writes. Vendor-neutral and shaped like `project`. It does **not** scope reads (read scope is the org-wide `knowledge.scope` only). The reserved containers (`knowledge.skills_container`, default `TS`, and `knowledge.root_space`, default `HOME`) are refused here |
-| `sandbox` | dict | no | What this seat's [executor box](../concepts/code-sandbox.md#a-seats-own-box-settings--rolesandbox) reads beyond `providers.sandbox`. Every agent seat's executor is its harness's own run in a box, placed by the `run_in` of the `providers.llm` entry the launch picks (empty takes `providers.sandbox.default_run_in`), so the block places and gates nothing: **absent means the engine-wide settings alone**. Ten keys: `setup`, per-seat provisioning applied after `providers.sandbox.setup`; `env`, the environment injected into the run, where external-service tokens are declared (a `${VAR}` resolving to nothing is left out and the run still starts, logging `sandbox_env_unresolved` naming the key; see [credentials and the run environment](../concepts/code-sandbox.md#credentials-and-the-run-environment)); `optional_keys`, the keys of `env` whose absence is expected, left out without that line (a setup step declares its own `optional_keys`, over its `env` and the paths of its `files`); `mcp.servers`, which of the seat's MCP servers the harness gets beside its tool bridge; `pause_ttl_seconds`, how long a box blocked on a person's answer stays paused (unset inherits `providers.sandbox.default_pause_ttl_seconds`, `0` never holds a paused box, negative refused); `max_turns`, the agentic-round cap on one of the seat's runs (unset inherits `providers.sandbox.default_max_turns`, uncapped when that is unset too; `0` uncapped; negative refused; no ceiling of Crewlet's ([the round cap](../concepts/code-sandbox.md#engine-provider--providerssandbox))); `hold_check_seconds`, how often the seat's agent is asked again whether to keep a run open for work its finished turn left running (unset inherits `providers.sandbox.default_hold_check_seconds`, 7200 when that is unset too; below 60 refused; see [who decides when a run ends](../concepts/code-sandbox.md#who-decides-when-a-run-ends)); `max_concurrent_runs`, the most of the seat's runs that hold it at once, at most one per conversation (unset is 2, or no number where `concurrency` is `auto`; below 1 refused; see [how a coding task runs](../concepts/code-sandbox.md#how-a-coding-task-runs)); `concurrency`, how the seat takes on work beside its runs, up to that number: `fixed` (the default) starts another run whenever there is room, `auto` has the seat decide, while one of its runs works, whether to take new work on now or finish first, one `llm_intake` call a decision (see [a seat can decide what it takes on](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on)); and `browser`, a headless Chromium in the seat's box that its harness drives, refused unless every run of the seat lands in a `container` box off its host's network, on an entry that keeps the web, and withheld at a launch whose box runs on another kernel than the engine's or may reach the host's loopback, or whose harness would then hide the seat's own tools behind its search (see [a seat's browser](../concepts/code-sandbox.md#a-seats-browser)). Any other key is refused as unknown. A setup step's `files` entry (the seat's or an engine-wide one) that a box the seat runs in would refuse is refused on the write, naming the step, path and seat. A `direct` box writes a file only inside its own home (minted per box), so it takes a relative path and refuses every absolute one; a `container` box writes only under its home mount at `/home/user`; either refuses another account's home (`~name/…`), a backslash after a leading `~` (`~\…`), the home itself and a directory above it. Name such a file relative to the box's home (`.npmrc`, or `~/.npmrc`), which every cell writes under its home, or have a step command write it under `"$HOME"` ([setup steps](../concepts/code-sandbox.md#setup-steps--provisioning-the-box)) |
+| `sandbox` | dict | no | What this seat's [executor box](../concepts/code-sandbox.md#a-seats-own-box-settings--rolesandbox) reads beyond `providers.sandbox`. Every agent seat's executor is its harness's own run in a box, placed by the `run_in` of the `providers.llm` entry the launch picks (empty takes `providers.sandbox.default_run_in`), so the block places and gates nothing: **absent means the engine-wide settings alone**. Ten keys: `setup`, per-seat provisioning applied after `providers.sandbox.setup`; `env`, the environment injected into the run, where external-service tokens are declared (a `${VAR}` resolving to nothing is left out and the run still starts, logging `sandbox_env_unresolved` naming the key; see [credentials and the run environment](../concepts/code-sandbox.md#credentials-and-the-run-environment)); `optional_keys`, the keys of `env` whose absence is expected, left out without that line (a setup step declares its own `optional_keys`, over its `env` and the paths of its `files`); `mcp.servers`, which of the seat's MCP servers the harness gets beside its tool bridge; `pause_ttl_seconds`, how long a box blocked on a person's answer stays paused (unset inherits `providers.sandbox.default_pause_ttl_seconds`, `0` never holds a paused box, negative refused); `max_turns`, the agentic-round cap on one of the seat's runs (unset inherits `providers.sandbox.default_max_turns`, uncapped when that is unset too; `0` uncapped; negative refused; no ceiling of Crewlet's ([the round cap](../concepts/code-sandbox.md#engine-provider--providerssandbox))); `hold_check_seconds`, how often the seat's agent is asked again whether to keep a run open for work its finished turn left running (unset inherits `providers.sandbox.default_hold_check_seconds`, 7200 when that is unset too; below 60 refused; see [who decides when a run ends](../concepts/code-sandbox.md#who-decides-when-a-run-ends)); `max_concurrent_runs`, the most of the seat's runs that hold it at once, at most one per conversation (unset is 2, or no number where `concurrency` is `auto`; below 1 refused; see [how a coding task runs](../concepts/code-sandbox.md#how-a-coding-task-runs)); `concurrency`, how the seat takes on work beside its runs, up to that number: `fixed` (the default) starts another run whenever there is room, `auto` has the seat decide, while one of its runs works, whether to take new work on now, finish first, or give it to a run whose work it is part of, one `llm_intake` call a decision (see [a seat can decide what it takes on](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on)); and `browser`, a headless Chromium in the seat's box that its harness drives, refused unless every run of the seat lands in a `container` box off its host's network, on an entry that keeps the web, and withheld at a launch whose box runs on another kernel than the engine's or may reach the host's loopback, or whose harness would then hide the seat's own tools behind its search (see [a seat's browser](../concepts/code-sandbox.md#a-seats-browser)). Any other key is refused as unknown. A setup step's `files` entry (the seat's or an engine-wide one) that a box the seat runs in would refuse is refused on the write, naming the step, path and seat. A `direct` box writes a file only inside its own home (minted per box), so it takes a relative path and refuses every absolute one; a `container` box writes only under its home mount at `/home/user`; either refuses another account's home (`~name/…`), a backslash after a leading `~` (`~\…`), the home itself and a directory above it. Name such a file relative to the box's home (`.npmrc`, or `~/.npmrc`), which every cell writes under its home, or have a step command write it under `"$HOME"` ([setup steps](../concepts/code-sandbox.md#setup-steps--provisioning-the-box)) |
 | `placement` | dict | no | Which nodes may run this seat; absent means any node that runs seats (see [Placement](../guides/fleet.md#placement)). Agent seats only: a human seat carrying one is refused. `node` pins it to one node id and `labels` names pairs a node must **all** carry under [`node.labels`](../concepts/configuration.md#nodelabels); give both and both must hold. Compared exactly against what a node advertises, so each part takes the shape a node's own is held to. A **label key**: not empty, at most 63 bytes, no whitespace or unprintable character (`zone`, `topology.example.com/rack`). A **label value**: at most 64 bytes of printable characters; may hold inner spaces or be empty, but none around it (a node's values are trimmed). A selector names **at most 16 labels**, as many as a node can carry. **`node`** is a node id: starts with a letter or digit, holds only letters, digits, `.`, `_` or `-`, at most 64 characters, compared as written, so a `${VAR}` is not resolved here. A selector outside these shapes could never match a node, so it is refused at validation naming the field, not left for the fleet to report as `seats_unplaceable` |
 | `schedules` | list | no | Role-scoped recurring tasks, see [Schedules](#schedules) |
 
@@ -2022,7 +1905,6 @@ knowledge:
   scope: ["ENG", "HANDBOOK"]             # org-wide containers every agent can search (optional)
   skills_container: TS                   # tool-skill pages; excluded from routing and search
   root_space: HOME                       # the organisation's own pages
-  vectors: true                          # fuse semantic recall; unset derives from providers.embeddings
 ```
 
 `knowledge.backend` is **which knowledge base this company runs**; there is exactly one. Unset **derives**: `confluence` when an `integrations.confluence` block is declared, `doclet` otherwise. Naming `doclet` **beside** an `integrations.confluence` block is refused (pages would live in two places). `none` does not register `search_knowledge`.
@@ -2030,8 +1912,6 @@ knowledge:
 `knowledge.scope` is the org-wide read scope, materialised onto `org.Organization.KnowledgeScope` and read by whichever searcher is wired. **Empty means unscoped, which differs by backend:** on Doclet it is the whole company (every reader is a seat of one company). On Confluence it is whatever the asking seat's own account can read, so a credential-less seat searching unscoped there gets nothing (an unscoped query on the shared org token would let one seat read a page its own account never could). Set it only to **narrow** to a curated floor.
 
 `knowledge.skills_container` (default `TS`) holds [tool-skill](../concepts/tool-skills.md) pages; `knowledge.root_space` (default `HOME`) holds the organisation's own pages. Both are **reserved**: refused as a unit's own `space` and held back from agents' writes, but differently ([who may write where](../concepts/knowledge-system.md#who-may-write-where)). The skills container is machinery: excluded from knowledge search and routing, closed to every agent write, written by a person only with `admin`. The root is the company's canon: searched and routed like any container, closed only to an agent adding a new page. `skills_container` is three-valued: absent takes the default, a name takes that container, and an explicit `""` turns tool skills **off**.
-
-`knowledge.vectors` fuses semantic recall into the search. **Unset derives** from whether `providers.embeddings` is configured; an explicit `true` with no provider is refused.
 
 ---
 

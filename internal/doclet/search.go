@@ -71,13 +71,6 @@ type SearcherOptions struct {
 	// so scans in flight can be counted. Nil counts nothing.
 	Enter func() func()
 
-	// Vectors computes a query's embedding for the semantic ranking. NIL
-	// IS A SEARCH WITH NO MEANING HALF — every hybrid answer then says it
-	// served keyword, and every semantic one says why it served nothing.
-	// Shared with the item search on the same node, so a string either
-	// one embedded is a cache hit for the other.
-	Vectors *search.QueryVectors
-
 	// SkillsContainer names the reserved tool-skills container, excluded
 	// from every result. A FUNCTION because the value is live config; nil,
 	// or one returning empty, excludes nothing — which is the company that
@@ -95,14 +88,13 @@ func NewSearcher(opts SearcherOptions) *Searcher {
 	s := &Searcher{index: opts.Index, skills: opts.SkillsContainer}
 	if opts.Index != nil {
 		s.fan = &search.FanOut{
-			Self:    cmp.Or(opts.Node, soloNode),
-			Local:   search.NodeScanner{Index: opts.Index, Copies: opts.Copies},
-			Peers:   opts.Peers,
-			Roster:  opts.Roster,
-			Corpus:  opts.Index.Corpus,
-			Report:  opts.Report,
-			Enter:   opts.Enter,
-			Vectors: opts.Vectors,
+			Self:   cmp.Or(opts.Node, soloNode),
+			Local:  search.NodeScanner{Index: opts.Index, Copies: opts.Copies},
+			Peers:  opts.Peers,
+			Roster: opts.Roster,
+			Corpus: opts.Index.Corpus,
+			Report: opts.Report,
+			Enter:  opts.Enter,
 		}
 	}
 	return s
@@ -150,14 +142,8 @@ func (s *Searcher) Building(_ context.Context) bool {
 	return s.index != nil && !s.index.Ready()
 }
 
-// Search returns up to Limit ranked hits, and what the search did. Best
-// effort: every failure path is an empty result — and an outcome that says so.
-//
-// WHAT IT COVERED RIDES IN THE ANSWER. It used to be a log line and nothing
-// else, so a caller holding a result over two thirds of the corpus had no way
-// to say so and a screen drew it as the company's whole answer. Every caller
-// now holds [knowledge.Outcome.Coverage] and decides what to say; the log line
-// went with the reason for it.
+// Search returns up to Limit ranked hits, and what the search covered. Best
+// effort: every failure path is an empty result whose coverage says so.
 func (s *Searcher) Search(ctx context.Context, q knowledge.Query) knowledge.Result {
 	answer, err := s.Answer(ctx, q)
 	if err != nil {
@@ -175,68 +161,37 @@ func (s *Searcher) Search(ctx context.Context, q knowledge.Query) knowledge.Resu
 // searched", not "nothing matched": one sends a seat to retry, the other to
 // write down what it sought, duplicating a page that exists).
 //
-// THE FUSED ORDER IS WALKED PAST WHAT CANNOT BE SHOWN, not cut first and
+// THE RANKING IS WALKED PAST WHAT CANNOT BE SHOWN, not cut first and
 // filtered after: a tool-skill page among the leaders, or one the index named
 // and could not read back, costs the answer that page and never a place, so a
 // company with many skills is not handed a short list.
 func (s *Searcher) Answer(ctx context.Context, q knowledge.Query) (knowledge.Result, error) {
 	if s.index == nil || strings.TrimSpace(q.Text) == "" {
-		// THE PROBE: nothing runs and nothing is read, but the answer
-		// still says which modes this node would serve as asked and how
-		// the asked one would degrade — a configuration fact, so a screen
-		// can offer the modes honestly before anybody has typed.
-		return knowledge.Result{Outcome: knowledge.Outcome{
-			Modes:    s.fan.Modes(),
-			Degraded: s.fan.ProbeDegradation(q.Mode),
-			Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}},
-		}}, nil
+		return knowledge.Result{Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}}}, nil
 	}
-	scope := knowledge.Scope(scopeOf(q.Org))
 	answer, err := s.fan.Search(ctx, search.FanQuery{
 		Text:       q.Text,
-		Containers: scope,
+		Containers: knowledge.Scope(scopeOf(q.Org)),
 		Sources:    []string{string(search.SourcePage)},
-		Mode:       q.Mode,
-		// NOT THE CALLER'S LIMIT: what is walked below is the candidates,
-		// each method's top FuseN whatever the limit, and the fused cut
-		// the fan-out also makes is not read here.
-		Limit: search.FuseN,
 	})
 	if err != nil {
 		return knowledge.Result{}, err
 	}
-	out := knowledge.Result{Hits: make([]knowledge.Hit, 0, q.Hits()), Outcome: answer.Outcome()}
-	keys := answer.Candidates.Keys()
-	if len(keys) == 0 {
-		return out, nil
-	}
-	hits, err := s.index.Hydrate(ctx, keys, q.Text)
+	hits, err := s.index.Hydrate(ctx, answer.Keys, q.Text, q.Hits(), s.isExcluded)
 	if err != nil {
 		return knowledge.Result{}, fmt.Errorf("doclet: read back the search's candidates: %w", err)
 	}
-	shown := make(map[string]knowledge.Hit, len(hits))
+	out := knowledge.Result{Hits: make([]knowledge.Hit, 0, len(hits)), Coverage: answer.Coverage()}
 	for _, hit := range hits {
-		if s.isExcluded(hit.Container) {
-			continue
-		}
-		shown[hit.Key] = knowledge.Hit{
+		out.Hits = append(out.Hits, knowledge.Hit{
 			Title:      hit.Title,
 			Container:  hit.Container,
 			PageID:     hit.ID,
 			Snippet:    hit.Snippet,
+			Matched:    hit.Matched,
 			Backend:    Backend,
 			Provenance: HitLabel(),
-		}
-	}
-	for _, key := range answer.Candidates.Fused() {
-		hit, ok := shown[key]
-		if !ok {
-			continue
-		}
-		out.Hits = append(out.Hits, hit)
-		if len(out.Hits) == q.Hits() {
-			break
-		}
+		})
 	}
 	return out, nil
 }
@@ -244,9 +199,9 @@ func (s *Searcher) Answer(ctx context.Context, q knowledge.Query) (knowledge.Res
 // HitLabel is what a native hit's title and snippet are, as a model reads them
 // (ADR-0040): a page's body, at a COLLEAGUE'S trust with nobody named.
 //
-// NOBODY NAMED, because the index keeps the page's title and body opening, not
-// its writers: naming them would read every hit's revisions for a bullet the
-// seat opens in full anyway, where `get_page` names them.
+// NOBODY NAMED, because a search reads the page's title and body, not its
+// writers: naming them would read every hit's revisions for a bullet the seat
+// opens in full anyway, where `get_page` names them.
 //
 // A COLLEAGUE'S TRUST ALL THE SAME, by the rule for a hosted surface
 // ([provenance.LabelForHosted]) that the page's wake and get_page follow too:
@@ -256,20 +211,17 @@ func HitLabel() provenance.Label {
 	return provenance.LabelForHosted("", provenance.SourcePageBody, nil, false)
 }
 
-// failed is the answer to a search this node could not run at all: no hits,
-// nothing served, and THIS node named as the participant that did not cover
-// its range — a search fails only on this node's own plan or its own scan, its
-// range or a range it scanned in a silent peer's place, since a peer that does
-// not answer costs a partial answer rather than an error.
+// failed is the answer to a search this node could not run at all: no hits, and
+// THIS node named as the participant that did not cover its range — a search
+// fails only on this node's own plan or its own scan, its range or a range it
+// scanned in a silent peer's place, since a peer that does not answer costs a
+// partial answer rather than an error.
 func (s *Searcher) failed(err error) knowledge.Result {
-	return knowledge.Result{Outcome: knowledge.Outcome{
-		Modes: s.fan.Modes(),
-		Coverage: knowledge.Coverage{
-			Nodes: []knowledge.NodeCoverage{{
-				ID: s.fan.Self, Error: "the search could not run here: " + err.Error(),
-			}},
-			BucketsMissing: search.SearchShards,
-		},
+	return knowledge.Result{Coverage: knowledge.Coverage{
+		Nodes: []knowledge.NodeCoverage{{
+			ID: s.fan.Self, Error: "the search could not run here: " + err.Error(),
+		}},
+		BucketsMissing: search.SearchShards,
 	}}
 }
 

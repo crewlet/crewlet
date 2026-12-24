@@ -469,6 +469,9 @@ type incarnation struct {
 	// was, and counting them would answer a busy repository's damage "as it
 	// stands" and never repair it.
 	repairWrite time.Time
+	// unrepaired is why it stands damaged, once a repair ended nothing or a
+	// check left what it found ([Cache.DamagedCopies], standsDamaged).
+	unrepaired unrepaired
 	// forcedAt and forcedEnded are when its last FORCED check (the in-place
 	// repair of a request's or a round's pack or object damage, every index file
 	// held to its trailer) ended, on Options.Now's clock and as a time.Now()

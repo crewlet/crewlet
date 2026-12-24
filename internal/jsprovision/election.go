@@ -11,17 +11,18 @@ import (
 
 // Election is the longest a replicated group goes without a leader it can be
 // heard from once its old one is gone, at the pinned nats-server's raft
-// defaults (v2.15.3, server/raft.go): a follower campaigns when its election
+// defaults (v2.15.4, server/raft.go): a follower campaigns when its election
 // timer fires, at most maxElectionTimeoutDefault after the last heartbeat it
 // heard (9 s, raft.go:329), and the leader it elects is heard within one
-// hbIntervalDefault (1 s, raft.go:331). Package doc, "A group with no leader is
+// hbIntervalDefault (1 s, raft.go:332). Package doc, "A group with no leader is
 // waited out, not answered".
 const Election = 9*time.Second + time.Second
 
 // Leaderless reports a broker ANSWERING that the group a request needs has no
 // leader: 503, err_code 10008, as the client decodes it (*jetstream.APIError;
-// internal/jsapi's raw reads hand theirs over so, jsapi.ClientError), or a
-// publish nobody heard to a stream its caller found there ([Unheard]). Not
+// internal/jsapi's raw reads hand theirs over so, jsapi.ClientError, and an
+// info that names no leader, jsapi.LeaderlessInfo), or a publish nobody
+// heard to a stream its caller found there ([Unheard]). Not
 // silence ([Unanswered]), which says nothing about who leads, and never a
 // stream that is not there ([StreamAbsent]).
 func Leaderless(err error) bool {

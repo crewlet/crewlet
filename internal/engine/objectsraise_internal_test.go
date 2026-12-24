@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -98,16 +99,21 @@ func TestARaiseLeavesTheCoordinationFloor(t *testing.T) {
 			"no raise fits"},
 		{"a broker that states no limit", budgetOf{Limit: -1, Source: jetstream.BudgetUnstated}, 2 * gib,
 			"states no limit"},
-		{"a broker whose room cannot be read", unreadBudget{}, 2 * gib, "could not be read"},
 		{"a queue with no room to read", struct{}{}, 2 * gib, "no room it can read"},
 	} {
-		why := objectsRoom(t.Context(), c.broker, gib, c.want)
+		why, err := objectsRoom(t.Context(), c.broker, gib, c.want)
 		switch {
+		case err != nil:
+			t.Errorf("%s: could not ask (%v), want an answer", c.name, err)
 		case c.says == "" && why != "":
 			t.Errorf("%s: refused (%s), want it to fit", c.name, why)
 		case c.says != "" && !strings.Contains(why, c.says):
 			t.Errorf("%s: answered %q, want it to say %q", c.name, why, c.says)
 		}
+	}
+	// ROOM THAT CANNOT BE READ IS NO REFUSAL: nothing was asked yet.
+	if why, err := objectsRoom(t.Context(), unreadBudget{}, gib, 2*gib); err == nil || why != "" {
+		t.Errorf("a broker whose room cannot be read answered (%q, %v), want an error alone", why, err)
 	}
 }
 
@@ -134,7 +140,10 @@ func TestOnlyADataNodeRaisesAndOnlyWhereItFits(t *testing.T) {
 		b.Store.Objects.NatsMaxBytes = c.figure
 		bucket := &fleetBucket{held: c.held}
 		out := &Backends{Objects: bucket, Queue: roomyQueue{budgetOf: c.room}, Coord: coordmemory.New()}
-		refused := raiseObjects(t.Context(), &b, out, "node-a")
+		refused, err := raiseObjects(t.Context(), &b, out, "node-a")
+		if err != nil {
+			t.Errorf("%s: could not ask: %v", c.name, err)
+		}
 		if got := len(bucket.history) > 0; got != c.raised {
 			t.Errorf("%s: raised %v (history %v), want %v", c.name, got, bucket.history, c.raised)
 		}
@@ -166,7 +175,9 @@ func TestDataNodesWithDifferentFiguresEndAtTheLargest(t *testing.T) {
 			bucket, leases := &fleetBucket{held: gib}, coordmemory.New()
 			for i, figure := range order {
 				out := &Backends{Objects: bucket, Queue: room, Coord: leases}
-				raiseObjects(t.Context(), node(figure), out, []string{"node-a", "node-b"}[i])
+				if _, err := raiseObjects(t.Context(), node(figure), out, []string{"node-a", "node-b"}[i]); err != nil {
+					t.Error(err)
+				}
 			}
 			if bucket.held != 3*gib || !bucket.neverLowered() {
 				t.Errorf("figures %v in turn left %d (history %v), want the larger, never lowered",
@@ -178,14 +189,19 @@ func TestDataNodesWithDifferentFiguresEndAtTheLargest(t *testing.T) {
 		t.Parallel()
 		leases := &refusalsSeen{Backend: coordmemory.New(), refused: make(chan struct{})}
 		bucket := &fleetBucket{held: gib, entered: make(chan struct{}), gate: leases.refused}
-		first := make(chan *objectsRaise, 1)
-		go func() {
-			first <- raiseObjects(t.Context(), node(3*gib), &Backends{Objects: bucket, Queue: room, Coord: leases}, "node-a")
-		}()
+		raise := func(figure int64, owner string) error {
+			r, err := raiseObjects(t.Context(), node(figure), &Backends{Objects: bucket, Queue: room, Coord: leases}, owner)
+			if r != nil {
+				return fmt.Errorf("refused: %s", r.Why)
+			}
+			return err
+		}
+		first := make(chan error, 1)
+		go func() { first <- raise(3*gib, "node-a") }()
 		<-bucket.entered
-		second := raiseObjects(t.Context(), node(2*gib), &Backends{Objects: bucket, Queue: room, Coord: leases}, "node-b")
-		if r := <-first; r != nil || second != nil {
-			t.Fatalf("the raises were refused: %+v, %+v", r, second)
+		second := raise(2*gib, "node-b")
+		if err := <-first; err != nil || second != nil {
+			t.Fatalf("the raises were not made: %v, %v", err, second)
 		}
 		if bucket.overlapped || bucket.held != 3*gib || !bucket.neverLowered() {
 			t.Fatalf("two nodes raising at once left %d (history %v, overlapped %v), want the larger, "+

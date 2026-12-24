@@ -108,12 +108,16 @@ func screensHolds(t *testing.T) func(*routerRig, *Dispatcher) {
 // put off, and the work is put to the seat again and waits.
 func TestWorkASeatLetStartIsNotWeighedAgain(t *testing.T) {
 	t.Parallel()
-	for name, decided := range map[string]intakeDecision{
-		"let start by the seat":                         intakeNow,
-		"let start as the run it waited on had stopped": intakeFinishFirst,
+	for name, decisions := range map[string][]intakeDecision{
+		"let start by the seat":                         {intakeNow},
+		"let start as the run it waited on had stopped": {intakeFinishFirst, intakeNow},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			var answers []llmtest.Run
+			for _, decided := range decisions {
+				answers = append(answers, intakeRun(decided))
+			}
 			tries := 0
 			r, coordinator, ran := intakeRigWith(t, func(_ *routerRig, d *Dispatcher) {
 				start := d.Turn
@@ -124,13 +128,14 @@ func TestWorkASeatLetStartIsNotWeighedAgain(t *testing.T) {
 					}
 					return res, err
 				}
-			}, intakeRun(decided), intakeRun(intakeFinishFirst))
+			}, append(answers, intakeRun(intakeFinishFirst))...)
 			anotherRunCame := func() { anotherRun(t, r, coordinator, "run-2", "boss", "chat:C5") }
-			if decided == intakeNow {
+			waits := decisions[0] != intakeNow
+			if !waits {
 				anotherRunCame()
 			}
 			ev := r.post(t, "ceo", "chat:C2", "what is the build status", 7)
-			if decided != intakeNow {
+			if waits {
 				anotherRunCame()
 				runLeaves(t, r, coordinator)
 			}
@@ -138,8 +143,8 @@ func TestWorkASeatLetStartIsNotWeighedAgain(t *testing.T) {
 			if got := ran(); len(got) != 2 || !slices.Equal(got[0], want) || !slices.Equal(got[1], want) {
 				t.Fatalf("turns ran on %v, want the message again after its launch was refused", got)
 			}
-			if asked := len(r.model.Seen()); asked != 1 {
-				t.Errorf("the seat was asked %d times, want once", asked)
+			if asked := len(r.model.Seen()); asked != len(decisions) {
+				t.Errorf("the seat was asked %d times, want %d, none since it let the work start", asked, len(decisions))
 			}
 			if kept := len(r.e.intakes.seats["swe"].waits); kept != 0 {
 				t.Errorf("%d messages are still kept of a seat whose every message is gone", kept)
@@ -150,7 +155,7 @@ func TestWorkASeatLetStartIsNotWeighedAgain(t *testing.T) {
 
 // A MESSAGE A RUN HANDS BACK WAITS NO LONGER THAN THE RUNS IT CAME TO: beside those
 // the seat is asked about it again, and its writer told anew why it waits; with
-// none left it starts unasked, whatever began since. Weighed as new, it could be
+// none left it is not put off again, whatever began since. Weighed as new, it could be
 // put off, taken and handed back time after time, and wait for good.
 //
 // Mutation: forget a message as a run takes it, and the seat puts it off beside a
@@ -158,10 +163,18 @@ func TestWorkASeatLetStartIsNotWeighedAgain(t *testing.T) {
 // to finish first, unasked.
 func TestAMessageARunHandsBackWaitsNoLongerThanTheRunsItCameTo(t *testing.T) {
 	t.Parallel()
-	for _, stop := range [][]string{{"run-1"}, {"run-2", "run-1"}} {
+	for _, tc := range []struct {
+		stop    []string
+		decides intakeDecision
+		offered []string
+	}{
+		{[]string{"run-1"}, intakeNow, []string{"now", "run_1"}},
+		{[]string{"run-2", "run-1"}, intakeFinishFirst, []string{"now", "finish_first", "save_usage", "run_1"}},
+	} {
+		stop := tc.stop
 		t.Run(strings.Join(stop, " then "), func(t *testing.T) {
 			t.Parallel()
-			r, coordinator, ran := intakeRig(t, intakeRun(intakeFinishFirst), intakeRun(intakeFinishFirst))
+			r, coordinator, ran := intakeRig(t, intakeRun(intakeFinishFirst), intakeRun(tc.decides))
 			ev := r.post(t, "ceo", "chat:C2", "what is the build status", 7)
 			anotherRun(t, r, coordinator, "run-2", "boss", "chat:C5")
 			for _, as := range []chatlet.Taken{chatlet.TakenJoined, chatlet.TakenHandedBack} {
@@ -178,8 +191,9 @@ func TestAMessageARunHandsBackWaitsNoLongerThanTheRunsItCameTo(t *testing.T) {
 			if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{ev.ID.String()}) {
 				t.Errorf("turns ran on %v, want the message once run-1 has stopped", got)
 			}
-			if asked := len(r.model.Seen()); asked != len(stop) {
-				t.Errorf("the seat was asked %d times, want %d: as it came, and handed back beside run-1", asked, len(stop))
+			if offered := answersOffered(r); len(offered) != 2 || !slices.Equal(offered[1], tc.offered) {
+				t.Errorf("the seat was offered %q, want two decisions: as it came, and %q as it was handed back", offered,
+					tc.offered)
 			}
 		})
 	}

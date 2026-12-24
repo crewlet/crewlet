@@ -29,11 +29,10 @@
 //     admitted, after the call before it was admitted or refused, not when it
 //     returns ([tools.Surface.Admit]), so the repeat count an operation id carries
 //     does not depend on which tool finished first.
-//   - A CALL IS THE RUN'S, NOT THE REQUEST'S. It runs under the launch context
-//     stripped of cancellation, never the HTTP request's: a box that disconnects
-//     abandons only the answer, never a tool half-way through a write. A call its
-//     harness gave up on, or its opening answered still running, is recorded as one
-//     nobody waited for ([Call.Abandoned]).
+//   - A CALL IS THE RUN'S, NOT THE REQUEST'S: under the launch context stripped of
+//     cancellation, a box that disconnects abandons only the answer, never a tool
+//     half-way through a write. A call its harness gave up on, or its opening
+//     answered still running, is recorded as one nobody waited for ([Call.Abandoned]).
 //   - A PANIC IS CONTAINED: answered failed, the run's tools closed to it.
 //   - A RUN THAT IS OVER REFUSES: a call reaching a session after its run ended or
 //     a relaunch replaced it is answered, not run.
@@ -53,15 +52,14 @@
 //
 //   - THE steer_take TOOL ([SteerTool]), a hook's call. NEVER LISTED, so no model
 //     is offered it; answered by the server's receiving middleware, never reaching
-//     the surface or ledger. Its answer is ALWAYS text, empty for nothing, never an
-//     error: an error answer made Claude Code drop and re-initialise the whole
-//     bridge.
+//     the surface or ledger. Its answer is ALWAYS text, empty for nothing: an
+//     error made Claude Code drop and re-initialise the whole bridge.
 //   - THE NOTES ROUTE ([SteerPattern]) a plugin polls: GET `notes?after=<seq>` holds
 //     up to [pollHold] and answers the notes past the cursor, each recorded served
-//     before it is answered ([SteerInbox.Wait]); POST `read` records the notes the
-//     harness put before its model plain; POST `again` grants, by id alone, the second
-//     admission of notes a compaction folded ([SteerInbox.Again]); POST `folded` names
-//     the ones it gave up ([SteerInbox.Folded]).
+//     first ([SteerInbox.Wait]); GET `waiting`, held so, says whether a note waits
+//     for a hook, recording nothing ([SteerInbox.Due]); POST `read` records the notes
+//     put before the model; `again` grants a folded note's second admission
+//     ([SteerInbox.Again]); `folded` names those given up ([SteerInbox.Folded]).
 //
 // THE BRIDGE DECIDES NOTHING ABOUT NOTES: what waits, fits, is read and recorded is the
 // inbox's (internal/engine, runsteer.go). It routes a call to the session holding it
@@ -74,11 +72,11 @@
 // next try routed afresh. NEVER THE 404 of a session with none, on which the OpenCode
 // plugin and a box's relay stop asking for the run.
 //
-// A READ ([readNotes]) IS RECORDED OR TURNED AWAY TO ASK AGAIN, NEVER ANSWERED
-// DONE WITH NOTHING RECORDED: the plugin would never confirm those notes again and
-// the record would keep them served and unread. It is turned away when the run's
-// tools are closed (a seat leaving closes the fence first, its box going on with the
-// next holder) and when the inbox serves no job, which [ErrNoteUntaken] says. The inbox decides under its own lock.
+// A READ ([readNotes]) IS RECORDED OR TURNED AWAY TO ASK AGAIN: answered done with
+// nothing recorded, the plugin would never confirm those notes again and the record
+// would keep them served and unread. It is turned away when the run's tools are
+// closed (a seat leaving closes the fence first, its box going on with the next
+// holder) and when the inbox, under its own lock, finds no job ([ErrNoteUntaken]).
 //
 // # A run's own skills, and what loading one unlocks
 //
@@ -475,6 +473,10 @@ type Session struct {
 	// running (hold.go). Nil where its box never asks (sandbox.HoldAsker): the
 	// route answers 404 and finish_run is not listed.
 	Hold func(ctx context.Context, report sandbox.HoldReport) (HoldWord, error)
+
+	// Memory saves what the run's harness wrote in its own memory (memory.go). Nil
+	// where its box sends none (sandbox.MemorySaver): the route answers 404.
+	Memory func(ctx context.Context, save MemorySave) (MemorySaved, error)
 
 	// Started is told which session the job's box started, the first time a
 	// request of the job reaches an opening of its session, BEFORE that

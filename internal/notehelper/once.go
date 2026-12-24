@@ -36,6 +36,7 @@ var oneShots = map[string]oneShot{
 	"checkout-launch":   {run: runCheckoutLaunch, config: true},
 	"codex-nested":      {run: runCodexNested, config: true},
 	"claude-nested":     {run: runClaudeNested, config: true},
+	"claude-memory":     {run: runClaudeMemory, config: true},
 	"qwen-nested":       {run: runQwenNested, config: true},
 	"codex-bridge":      {run: runCodexBridge, config: true},
 	"grok-nested":       {run: runGrokNested, config: true},
@@ -131,6 +132,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.out, "out", "", "")
 	set.StringVar(&f.harness, "harness", "", "")
 	set.StringVar(&f.dir, "dir", "", "")
+	set.StringVar(&f.event, "event", "", "")
 	if set.Parse(args) != nil {
 		return 0, false
 	}
@@ -151,7 +153,8 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 }
 
 // takeConfig is what a one-shot run reads from the file -config names: the
-// bridge's MCP endpoint and headers, the tool a take calls, the skill route,
+// bridge's MCP endpoint and headers, the tool a take calls, the notes route a
+// held finish asks whether a note waits ([stopAsk.watchNotes]), the skill route,
 // and, for a harness whose skill load is a read of the skill's file (Grok
 // Build's), the directory the run's skills are written in. A file, since a
 // hook's environment may be scrubbed, and one never on a command line, which
@@ -160,6 +163,7 @@ type takeConfig struct {
 	Endpoint  string            `json:"endpoint,omitempty"`
 	Headers   map[string]string `json:"headers,omitempty"`
 	Tool      string            `json:"tool,omitempty"`
+	Notes     string            `json:"notes,omitempty"`
 	Skills    string            `json:"skills,omitempty"`
 	SkillsDir string            `json:"skillsDir,omitempty"`
 }

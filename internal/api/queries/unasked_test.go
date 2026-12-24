@@ -4,7 +4,7 @@ package queries_test
 
 import (
 	"errors"
-	"strings"
+	"reflect"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
@@ -102,76 +102,35 @@ func TestSearchDefaultsToTheScreensPageRatherThanTheTools(t *testing.T) {
 	}
 }
 
-// NO PHRASE IS THE PROBE, not a malformed search: it reaches the search with the
-// mode it asks about, whose outcome says which modes a screen's control may offer
-// before anybody has typed. Whitespace is no phrase either.
-func TestASearchWithNoPhraseIsTheProbe(t *testing.T) {
+// WORK_SEARCH SAYS WHAT IT COVERED, in the shape `knowledge` answers, since a
+// ranking over part of the company's work reads exactly like one over all of it.
+// A search that ran nothing (no phrase) covers nothing and says it in the same
+// fields, never null.
+func TestWorkSearchSaysWhatItCovered(t *testing.T) {
 	t.Parallel()
-	w := &stubWork{searchText: "untouched"}
-	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
-		"work_search", map[string]any{"q": "   ", "mode": "semantic"}); err != nil {
-		t.Fatalf("work_search with no phrase: %v, want the probe's answer", err)
+	partial := knowledge.Coverage{
+		Nodes: []knowledge.NodeCoverage{
+			{ID: "n1", Answered: true},
+			{ID: "n2", Error: "no answer arrived inside the search budget"},
+		},
+		BucketsMissing: 32,
 	}
-	if w.searchText != "" || w.searchMode != knowledge.ModeSemantic {
-		t.Errorf("the probe asked %q for %q, want semantic for nothing", w.searchMode, w.searchText)
-	}
-}
-
-// WORK_SEARCH HONOURS THE MODE IT IS ASKED FOR and says what it served.
-//
-// The three modes are the knowledge search's own vocabulary, and the four
-// outcome fields are what one screen control reads from both answers — a
-// served mode that differs from the asked one is the only way a reader learns
-// they are looking at the words alone.
-func TestWorkSearchHonoursTheModeAndSaysWhatItServed(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		asked string
-		want  knowledge.Mode
+	for name, tc := range map[string]struct {
+		q             string
+		covered, want knowledge.Coverage
 	}{
-		{"", knowledge.ModeHybrid},
-		{"hybrid", knowledge.ModeHybrid},
-		{"keyword", knowledge.ModeKeyword},
-		{"semantic", knowledge.ModeSemantic},
+		"part of the work": {"billing", partial, partial},
+		"no phrase":        {"   ", knowledge.Coverage{}, knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}}},
 	} {
-		w := &stubWork{searchOutcome: knowledge.Outcome{
-			ServedMode: knowledge.ModeKeyword,
-			Modes:      []knowledge.Mode{knowledge.ModeKeyword},
-			Degraded:   knowledge.DegradedNoEmbeddings,
-			Coverage: knowledge.Coverage{
-				Nodes: []knowledge.NodeCoverage{
-					{ID: "n1", Answered: true},
-					{ID: "n2", Error: "no answer arrived inside the search budget"},
-				},
-				BucketsMissing: 32,
-			},
-		}}
-		params := map[string]any{"q": "billing"}
-		if tc.asked != "" {
-			params["mode"] = tc.asked
-		}
-		got := answeredMap(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
-			"work_search", params)
-		if w.searchMode != tc.want {
-			t.Errorf("mode %q reached the searcher as %q, want %q",
-				tc.asked, w.searchMode, tc.want)
-		}
-		if got["served_mode"] != "keyword" || got["degraded"] != "no_embeddings" {
-			t.Errorf("served_mode=%v degraded=%v, want the searcher's own",
-				got["served_mode"], got["degraded"])
-		}
-		cov, ok := got["coverage"].(knowledge.Coverage)
-		if !ok || cov.Complete || cov.BucketsMissing != 32 || len(cov.Nodes) != 2 {
-			t.Errorf("coverage = %#v, want the partial answer the searcher reported", got["coverage"])
-		}
-		if modes, _ := got["modes"].([]string); len(modes) != 1 || modes[0] != "keyword" {
-			t.Errorf("modes = %#v", got["modes"])
-		}
-	}
-	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: &stubWork{}},
-		"work_search", map[string]any{"q": "billing", "mode": "meaning"})
-	if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), "semantic") {
-		t.Errorf("an unknown mode answered %v, want a refusal naming the modes", err)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := &stubWork{searched: tc.covered}
+			got := answeredMap(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{},
+				WorkSearch: w}, "work_search", map[string]any{"q": tc.q})
+			if got["available"] != true || !reflect.DeepEqual(got["coverage"], tc.want) {
+				t.Errorf("answered available=%v coverage=%#v, want %#v", got["available"], got["coverage"], tc.want)
+			}
+		})
 	}
 }
 

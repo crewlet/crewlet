@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -279,14 +280,59 @@ func TestQuickstartExportsEveryVariableItReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exported := map[string]bool{}
-	for _, m := range regexp.MustCompile(`export\s+([A-Za-z_][A-Za-z0-9_]*)=`).FindAllStringSubmatch(page, -1) {
-		exported[m[1]] = true
-	}
+	exported := exportsOf(page)
 	for _, ref := range References(cfg) {
-		if !exported[ref.Name] {
+		if !slices.Contains(exported, ref.Name) {
 			t.Fatalf("the quickstart config references ${%s} at %s but the page never "+
 				"exports it", ref.Name, ref.Path)
+		}
+	}
+}
+
+// exportsOf is every variable a page tells its reader to export, in page order.
+func exportsOf(page string) []string {
+	var names []string
+	for _, m := range regexp.MustCompile(`export\s+([A-Za-z_][A-Za-z0-9_]*)=`).FindAllStringSubmatch(page, -1) {
+		names = append(names, m[1])
+	}
+	return names
+}
+
+// THE README ASKS FOR NOTHING ITS COMPANY NEVER READS. Its Quickstart told a
+// reader to export a second vendor's key that no line of the company beside it
+// named: an account opened and a bill started for nothing. So each variable it
+// exports is one that company reads ([Company.VariablesRead]) or one the
+// quickstart's Tier A file does, which is the file the README points at.
+//
+// Mutation: export OPENAI_API_KEY on the page.
+func TestTheREADMEExportsOnlyWhatItsCompanyReads(t *testing.T) {
+	t.Parallel()
+	page := string(readRepoFile(t, "README.md"))
+	read := map[string]bool{}
+	for _, block := range yamlBlocksOf(page) {
+		cfg, err := ParseCompany(block.doc)
+		if err != nil {
+			t.Fatalf("README.md:%d: %v", block.line, err)
+		}
+		for _, ref := range cfg.VariablesRead() {
+			read[ref.Name] = true
+		}
+	}
+	// The first with a keyring is step 1's: every node's file has one.
+	pages := yamlBlocksOf(quickstartText(t))
+	tierA := slices.IndexFunc(pages, func(b pageYAMLBlock) bool { return strings.Contains(string(b.doc), "\nsecrets:") })
+	exported := exportsOf(page)
+	if tierA < 0 || len(exported) == 0 {
+		t.Fatalf("the quickstart shows a Tier A file: %v, and the README exports %d variables, so this "+
+			"case certifies nothing", tierA >= 0, len(exported))
+	}
+	for _, name := range envref.Names(string(pages[tierA].doc)) {
+		read[name] = true
+	}
+	for _, name := range exported {
+		if !read[name] {
+			t.Errorf("README.md exports %s, which neither its company nor the quickstart's Tier A "+
+				"file reads", name)
 		}
 	}
 }

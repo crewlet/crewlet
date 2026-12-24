@@ -172,16 +172,6 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// skill's next edit. The trigger audit reads the current epoch, so it
 	// runs once this one is ([Engine.installEpoch]).
 	e.refreshSkillVariables(c)
-
-	// THE EMBEDDER IS BUILT AT THE APPLY, so a provider that cannot be built
-	// fails where somebody is watching, not at the first search. None
-	// configured is nil, which every consumer reads as "no similarity
-	// search".
-	embedder, err := e.buildEmbedder(c)
-	if err != nil {
-		return err
-	}
-	e.embeddings.Store(&embedder)
 	return nil
 }
 

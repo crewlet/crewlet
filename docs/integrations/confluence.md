@@ -3,7 +3,7 @@
 Crewlet integrates with Confluence bidirectionally: agents read and write Confluence pages via MCP tools, and Confluence pushes content change events to agents via webhooks.
 
 > **Confluence is one of two knowledge backends, and it is not the default.**
-> The engine ships its own, Doclet (`knowledge.backend: doclet`, the default), with every page a record on the engine's pages log, applied on every data node, and searched by keyword over each data node's own BM25 index (and by meaning where `knowledge.vectors` is on, the default for a company with an embeddings provider). Set `knowledge.backend: confluence` (or declare this block, which derives it) to run Confluence instead. It buys one thing Doclet lacks: search runs **as the agent's own Atlassian user**, so Confluence's page permissions are the boundary rather than the engine. Exactly one backend per company: a config naming both is refused. See [Knowledge System](../concepts/knowledge-system.md).
+> The engine ships its own, Doclet (`knowledge.backend: doclet`, the default), with every page a record on the engine's pages log, applied on every data node, and searched by keyword over each data node's own BM25 index. Set `knowledge.backend: confluence` (or declare this block, which derives it) to run Confluence instead. It buys one thing Doclet lacks: search runs **as the agent's own Atlassian user**, so Confluence's page permissions are the boundary rather than the engine. Exactly one backend per company: a config naming both is refused. See [Knowledge System](../concepts/knowledge-system.md).
 
 > **Prerequisites — the Atlassian side is set up by hand.** Atlassian offers no API for provisioning users, so the operator creates the Atlassian site (Cloud or Data Center) and each agent's Atlassian account and API token manually, then wires the tokens into `mcp_env` as shown below. `crewlet confluence provision` registers the inbound hooks on either deployment; on Cloud the [Crewlet Forge app](https://github.com/crewlet/forge) is the supported alternative (see [Webhooks](#webhooks-confluence-pushes-to-agents)).
 
@@ -252,11 +252,11 @@ Admin, and any custom role or permission set that administers a space, is an adm
 
 ## Query-Time Confluence Search
 
-Crewlet keeps no local copy of Confluence content. Shared knowledge is searched **live at query time**: the seat writes a short text query with `search_knowledge` and the searcher runs it as CQL against `/rest/api/content/search`. There is no startup walk, no vector index and no webhook-driven re-index of page bodies.
+Crewlet keeps no local copy of Confluence content. Shared knowledge is searched **live at query time**: the seat writes a short text query with `search_knowledge` and the searcher runs it as CQL against `/rest/api/content/search`. There is no startup walk, no index and no webhook-driven re-index of page bodies.
 
 The query text is **capped and escaped** before it reaches the CQL literal: a pathologically long fragment is a slow query, and an unescaped quote would end the literal early.
 
-The search backs the `search_knowledge` builtin (see [Knowledge System](../concepts/knowledge-system.md#relevant-knowledge-prefetch)). Agents that want to search or read Confluence directly use the `confluence_search` and `confluence_get_page` MCP tools.
+The search backs the `search_knowledge` builtin (see [How a seat searches](../concepts/knowledge-system.md#how-a-seat-searches)). Agents that want to search or read Confluence directly use the `confluence_search` and `confluence_get_page` MCP tools.
 
 ### Authentication
 
@@ -303,7 +303,7 @@ A search that cannot run answers empty (logged, never an error): no `confluence`
 
 A cheap **no-I/O pre-gate** applies too: when a search is a guaranteed no-op (no scope AND no per-seat credential), `search_knowledge` says so without a round trip.
 
-The search needs a Confluence connection. It needs **no** database and **no** embeddings provider.
+The search needs a Confluence connection and no database.
 
 ---
 
@@ -449,7 +449,7 @@ roles:
 
 ### 2. Query-time Confluence search (engine side)
 
-The `search_knowledge` builtin runs a live Confluence search for the seat on a query the executor writes, as CQL against the Confluence REST API, optionally narrowed to the org-wide `knowledge.scope` (empty means unscoped, with the agent's own Confluence ACLs bounding results). See [Knowledge System § Relevant-knowledge prefetch](../concepts/knowledge-system.md#relevant-knowledge-prefetch). Agents that search or read pages themselves use the `confluence_search` and `confluence_get_page` MCP tools.
+The `search_knowledge` builtin runs a live Confluence search for the seat on a query the executor writes, as CQL against the Confluence REST API, optionally narrowed to the org-wide `knowledge.scope` (empty means unscoped, with the agent's own Confluence ACLs bounding results). See [How a seat searches](../concepts/knowledge-system.md#how-a-seat-searches). Agents that search or read pages themselves use the `confluence_search` and `confluence_get_page` MCP tools.
 
 ### Mentioning Other Agents in Confluence Comments
 

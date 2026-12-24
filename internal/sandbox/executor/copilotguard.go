@@ -85,8 +85,8 @@ type copilotGuarded struct {
 }
 
 // copilotGuard refuses req's run where something the run cannot undo switches
-// off its own servers ([crewletServers]) or, for a run with notes or a cap,
-// its notes extension. The box's Copilot is asked about a copy of the home's
+// off its own servers ([crewletServers]) or, for a run with notes, a cap or a
+// question of its end, its extension. The box's Copilot is asked about a copy of the home's
 // settings.json in a home of its own, so the verdict is on the settings the
 // run starts with. A box with no copilot is the script's to refuse; its policy
 // file is still read. A policy Copilot rejects whole refuses every run, one
@@ -94,7 +94,7 @@ type copilotGuarded struct {
 func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	policy copilotPolicy) (copilotGuarded, error) {
 	servers := crewletServers(req.MCPServers)
-	notes := req.Steer.Set() || req.Limits.MaxTurns > 0
+	notes := req.Steer.Set() || req.Limits.MaxTurns > 0 || copilotWiredToHold(req)
 	prologue, err := copilotAskPrologue(ctx, req, paths)
 	if err != nil {
 		return copilotGuarded{}, err

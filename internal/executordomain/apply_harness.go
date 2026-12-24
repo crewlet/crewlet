@@ -173,9 +173,17 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 	if removal > p.SeenRemoval {
 		return 0, nil
 	}
-	named, err := harnessTurnsStand(ctx, tx, p)
-	if err != nil || !named {
+	unknown, err := harnessUnknownTurn(ctx, tx, p)
+	if err != nil {
 		return 0, err
+	}
+	if unknown != "" {
+		// AS LOUD AS THE TWO ABOVE: the whole record goes with it, the run's other notes too.
+		log.WarnContext(ctx, "executor_harness_record_skipped",
+			"position", c.position.String(), "op", string(c.record.Op), "handle", p.Handle,
+			"harness", p.Harness, "turn", unknown, "detail", "the record names a turn the seat's files say nothing "+
+				"of and writes no rows; find the writer that recorded it at this position")
+		return 0, nil
 	}
 	w := harnessApply{ctx: ctx, tx: tx, c: c, p: p, unnamed: map[string]bool{}}
 	for _, path := range p.Remove {
@@ -192,8 +200,21 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 		if err = w.put(put); err != nil {
 			return w.written, err
 		}
+		if c.record.Op == OpHarnessRemoveEntry {
+			if err = w.deletedByPerson(put.Path, 0, c.packed); err != nil {
+				return w.written, err
+			}
+		}
+	}
+	if c.record.Op != OpHarnessApply {
+		if err = w.forgetDeletes(); err != nil {
+			return w.written, err
+		}
 	}
 	if err = w.unmerged(); err != nil {
+		return w.written, err
+	}
+	if err = w.saved(); err != nil {
 		return w.written, err
 	}
 	if p.Turn != nil {
@@ -308,11 +329,18 @@ func (w *harnessApply) clearEntries(path string) error {
 // file was last changed as of: a person may have deleted an entry of it after a
 // late record that empties it was filed.
 func (w *harnessApply) remove(path string) error {
+	if w.p.ByPerson {
+		// OF ONE GONE ALREADY TOO: a run may still have its text.
+		if err := w.deletedByPerson(path, w.c.packed, 0); err != nil {
+			return err
+		}
+	}
 	was, done, err := w.file(path)
 	if err != nil || done || was.version == 0 {
 		return err
 	}
-	if err = w.exec(putHarnessRemovalStatement, w.p.Handle, w.p.Harness, path, max(was.asOf, w.change())); err != nil {
+	if err = w.exec(putHarnessRemovalStatement, w.p.Handle, w.p.Harness, path,
+		max(was.asOf, w.change())); err != nil {
 		return err
 	}
 	if err = w.clearEntries(path); err != nil {
@@ -523,10 +551,10 @@ func sameJob(a, b string) bool {
 	return xOK && yOK && x.Equal(y)
 }
 
-// harnessTurnsStand reports whether every turn the record's entries and unmerged
-// texts name is its own or one the set keeps the provenance of, so none names a turn
-// nobody can read.
-func harnessTurnsStand(ctx context.Context, tx *sql.Tx, p HarnessFiles) (bool, error) {
+// harnessUnknownTurn is a turn the record's entries or unmerged texts name that is
+// neither its own nor one the set keeps the provenance of, "" for none: what it read
+// nobody could say.
+func harnessUnknownTurn(ctx context.Context, tx *sql.Tx, p HarnessFiles) (string, error) {
 	named := map[string]bool{}
 	for _, put := range p.Put {
 		for _, group := range put.Entries {
@@ -543,12 +571,12 @@ func harnessTurnsStand(ctx context.Context, tx *sql.Tx, p HarnessFiles) (bool, e
 		if _, err := scanHarnessTurn(tx.QueryRowContext(ctx, harnessTurnStatement, p.Handle, p.Harness,
 			turn)); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return false, nil
+				return turn, nil
 			}
-			return false, err
+			return "", err
 		}
 	}
-	return true, nil
+	return "", nil
 }
 
 // harnessRefused is why the apply writes nothing for a record, by rule 2 of the
@@ -571,6 +599,8 @@ func harnessWellFormed(op OpKind, p HarnessFiles) error {
 		return invalid("a turn's provenance rides an apply, and only an apply")
 	case op != OpHarnessApply && !p.AsOf.IsZero():
 		return invalid("only a late apply names the instant its change is of")
+	case p.ByPerson && (op == OpHarnessApply || len(p.Remove) == 0):
+		return invalid("only a person's delete of a file is by a person")
 	case op != OpHarnessApply && !p.LeftOut.Empty():
 		return invalid("only an apply names files it left out")
 	case !p.LeftOut.Within():
@@ -582,6 +612,9 @@ func harnessWellFormed(op OpKind, p HarnessFiles) error {
 		return invalid("the record writes and removes nothing")
 	}
 	if err := p.unmergedWellFormed(op); err != nil {
+		return err
+	}
+	if err := p.savedWellFormed(op); err != nil {
 		return err
 	}
 	if p.Turn != nil {

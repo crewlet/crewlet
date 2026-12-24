@@ -42,6 +42,7 @@ import { createElement, Fragment, type ReactNode } from "react";
 import {
   CodeBlock,
   Highlight,
+  highlightRanges,
   InlineCode,
   MARKDOWN_CALLOUT_NAMES,
   markdownCodeText,
@@ -335,10 +336,11 @@ export interface RenderOptions {
    */
   anchors?: boolean;
   /**
-   * The terms a search matched, marked where they start a word of the TEXT a
-   * reader reads (`Highlight`). Never inside a code span, a link's address or
-   * an image's source: those are not prose, and a mark there points at a
-   * match the search never made.
+   * What a search matched, marked in the TEXT a reader reads (`Highlight`), its
+   * code included: the engine finds a page by the names in its code as by its
+   * words. Each is a word as the page writes it, so it is marked whole and
+   * never as the start of a longer one. Never in a link's address or an image's
+   * source, which no reader sees.
    */
   highlight?: readonly string[];
   /**
@@ -483,7 +485,7 @@ export function renderInline(
           : createElement(
               InlineCode,
               { key, whole: code.length <= UnbrokenCode, open, close },
-              code,
+              markedCode(code, options.highlight),
             ),
       );
     } else if (g.src !== undefined) {
@@ -560,6 +562,16 @@ export function renderInline(
     out.push(breakLines(text.slice(at), `${keyPrefix}-t${n}`, hard, options));
   }
   return out;
+}
+
+/**
+ * Code with what a search matched marked in it. Code that holds none of it stays
+ * the plain text it is, which `InlineCode` breaks at a path's separators.
+ */
+function markedCode(code: string, terms: readonly string[] = []): ReactNode {
+  return highlightRanges(code, terms, true).length > 0
+    ? createElement(Highlight, { text: code, terms, whole: true })
+    : code;
 }
 
 /**
@@ -651,7 +663,9 @@ function tokenise(said: ReactNode, key: string, options: InlineOptions): ReactNo
     if (typeof piece !== "string") return piece;
     // A LABEL'S WORDS ARE WORDS ([asLabel]), marked where a search matched.
     if (options.label) {
-      return terms ? createElement(Highlight, { key: `${key}-${i}`, text: piece, terms }) : piece;
+      return terms
+        ? createElement(Highlight, { key: `${key}-${i}`, text: piece, terms, whole: true })
+        : piece;
     }
     return createElement(TokenRun, {
       key: `${key}-${i}`,
@@ -803,7 +817,7 @@ function renderBlock(
       return createElement(
         "pre",
         { key, className: "md-code", "data-lang": block.lang || undefined },
-        createElement("code", null, block.text),
+        createElement("code", null, markedCode(block.text, options.highlight)),
       );
     case "quote":
       return createElement(

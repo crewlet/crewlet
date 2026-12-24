@@ -9,7 +9,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/statelog"
-	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -17,9 +16,8 @@ import (
 //
 // The router's verdict holds an entry for every registered domain, read from
 // its own health, and carries separately the domain's declaration of whether a
-// seat depends on it: one declaration answering both would leave the vectors
-// and usage copies, which no seat depends on, unjudged and a wrong one served
-// forever.
+// seat depends on it: one declaration answering both would leave the copies no
+// seat depends on (the usage days') unjudged, and a wrong one served forever.
 func TestEveryDomainsCopyIsJudged(t *testing.T) {
 	t.Parallel()
 	e, _, _ := bootRejoinNode(t)
@@ -101,7 +99,7 @@ func wrongCopyOf(t *testing.T, e *Engine, name string) {
 	})
 }
 
-// ONE LOG'S SILENCE LEAVES NO OTHER DOMAIN UNREAD: the vectors stream's group
+// ONE LOG'S SILENCE LEAVES NO OTHER DOMAIN UNREAD: the usage stream's group
 // does not answer for the whole reading deadline (mid-election), yet every
 // other domain's health is read in that same reading, so a knowledge-base
 // fault is seen at once rather than carried over as its old verdict. The
@@ -130,7 +128,7 @@ func oneLogsSilenceLeavesNoOtherDomainUnread(t *testing.T) {
 	}
 	end := uint64(5)
 	observe := func(ctx context.Context, running *runningLog) (statelog.Health, error) {
-		if running.domain.Name() == vectorsName {
+		if running.domain.Name() == usageName {
 			<-ctx.Done()
 			return statelog.Health{}, ctx.Err()
 		}
@@ -167,22 +165,22 @@ func oneLogsSilenceLeavesNoOtherDomainUnread(t *testing.T) {
 		t.Fatalf("the reading took %s on the bubble's clock, want exactly its %s "+
 			"deadline: a reading that ends at its deadline takes no more", took, budget)
 	}
-	if !v.domains[vectorsName].unread {
-		t.Fatal("the premise: the silent vectors log was read")
+	if !v.domains[usageName].unread {
+		t.Fatal("the premise: the silent usage log was read")
 	}
-	for _, name := range []string{trackerName, usage.Domain{}.Name()} {
+	for _, name := range []string{trackerName, codeName} {
 		if d := v.domains[name]; d.unread || d.wrong || !d.answers {
-			t.Errorf("the vectors log's silence left %s %+v", name, d)
+			t.Errorf("the usage log's silence left %s %+v", name, d)
 		}
 	}
 	if d := v.domains[pagesName]; d.unread || !d.wrong || d.why != statelog.RefuseStalled {
-		t.Errorf("a knowledge-base fault read beside a silent vectors log came back %+v", d)
+		t.Errorf("a knowledge-base fault read beside a silent usage log came back %+v", d)
 	}
 }
 
 // A WRONG COPY OF ONE DOMAIN LEAVES THE OTHERS IN SERVICE, on a real node.
 //
-// With the vectors copy below its log (see wrongCopyOf), that copy goes out
+// With the usage copy below its log (see wrongCopyOf), that copy goes out
 // of service; the tracker's and the knowledge base's keep answering, the seat
 // copy stays this node's with its seats and claims, and a single node's own
 // tracker read is still answered from its own copy.
@@ -196,7 +194,7 @@ func TestAWrongCopyOfOneDomainLeavesTheOthersInService(t *testing.T) {
 	// started); the drained latch is set on the fetch AFTER
 	// the last commit, and a copy without it reads as not answering whenever
 	// a record (a linearizable read's barrier) is in flight as the verdict is
-	// judged afresh below, whatever the vectors copy does.
+	// judged afresh below, whatever the usage copy does.
 	s := e.core.Load().log
 	for _, name := range []string{trackerName, pagesName} {
 		running := s.Domain(name)
@@ -206,23 +204,23 @@ func TestAWrongCopyOfOneDomainLeavesTheOthersInService(t *testing.T) {
 		waitUntil(t, 20*time.Second, "the "+name+" applier to drain its log",
 			running.runner.Drained)
 	}
-	wrongCopyOf(t, e, vectorsName)
+	wrongCopyOf(t, e, usageName)
 	for _, name := range []string{trackerName, pagesName, estate.SeatCopy} {
 		b, serves := e.local.For(t.Context(), name)
 		if !serves {
-			t.Fatalf("a vectors copy below its log took the %q copy out of service", name)
+			t.Fatalf("a usage copy below its log took the %q copy out of service", name)
 		}
 		if name != estate.SeatCopy && (b.Answers == nil || !b.Answers(t.Context())) {
-			t.Fatalf("a vectors copy below its log stopped the %s copy answering", name)
+			t.Fatalf("a usage copy below its log stopped the %s copy answering", name)
 		}
 	}
 	if ok, reason := e.SeatsServiceable(t.Context()); !ok {
-		t.Fatalf("a vectors copy below its log shed the node's seats: %s", reason)
+		t.Fatalf("a usage copy below its log shed the node's seats: %s", reason)
 	}
 	if !e.StateLogHydrated(t.Context()) {
-		t.Fatal("a vectors copy below its log withheld the node's seat claims")
+		t.Fatal("a usage copy below its log withheld the node's seat claims")
 	}
 	if _, err := e.router.Work().Tasks(t.Context(), worklet.Query{Level: statelog.ReadLinearizable}, time.Now()); err != nil {
-		t.Fatalf("a single node whose vectors copy is wrong refused its own tracker read: %v", err)
+		t.Fatalf("a single node whose usage copy is wrong refused its own tracker read: %v", err)
 	}
 }

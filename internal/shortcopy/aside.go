@@ -216,7 +216,7 @@ func asideName(storeDir, stream string, now time.Time) string {
 // setAside gives the blocks of a short copy a second name each in a directory
 // of their own, while the server uses them. It appends to the last one, which is
 // copied; one it compacts or removes meanwhile keeps its content here, or is skipped
-// (nats-server 2.15.3, filestore.go). It cuts an older one in place only to replay
+// (nats-server 2.15.4, filestore.go). It cuts an older one in place only to replay
 // its log, as after a kill (prepareForWALReplay): what goes is newer than the log's
 // snapshot, and the group has it. The index beside them is left: a server makes it
 // anew. group is the stream's raft group, of members.

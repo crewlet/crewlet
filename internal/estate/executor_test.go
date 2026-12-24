@@ -584,6 +584,10 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
 		Together: []executorkeep.Together{{Path: "memory.sqlite", Digest: executorkeep.FileDigest(captured),
 			With: []string{"summaries"}, Again: []string{"summaries"}}},
+		SetAt: 7, Open: []string{"MEMORY.md"},
+		Job: &executordomain.HarnessJob{Launch: "l1", Running: true, Waits: true, Deleted: map[string]int64{"MEMORY.md": 6},
+			Handed: map[string]executordomain.HandedText{"MEMORY.md": {Digest: executorkeep.FileDigest(captured), Merged: true}},
+			Past:   []executordomain.HarnessUnmergedText{{Path: "MEMORY.md", Digest: "d1"}}},
 		Unless: "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}
 }
 
@@ -598,7 +602,7 @@ func (l *logbook) HarnessInstants(_ context.Context, _, _ string, fresh statelog
 	l.asked("harness_instants", fresh)
 	at := time.Unix(1_700_000_000, 0).UTC()
 	return executordomain.HarnessInstants{Version: "1.5", Files: map[string]time.Time{"MEMORY.md": at},
-		Turns: map[string]time.Time{endedTurn: at}, Lost: map[string]time.Time{"gone.md": at}, SeatRemovedAt: at, Complete: true}, nil
+		Turns: map[string]time.Time{endedTurn: at}, Lost: map[string]time.Time{"gone.md": at}, Deletes: map[string]int64{"gone.md": 5}, SeatRemovedAt: at, Complete: true}, nil
 }
 
 func (l *logbook) HarnessSets(_ context.Context, handle, after string,
@@ -616,6 +620,22 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 			handle, harness, path)
 	}
 	return harnessFileOf(handle, harness, path), nil
+}
+
+func (l *logbook) HarnessOpen(_ context.Context, _, harness string, fresh statelog.Freshness) (
+	executordomain.HarnessOpenTexts, error) {
+	l.asked("harness_open", fresh)
+	return executordomain.HarnessOpenTexts{Texts: []executordomain.HarnessUnmerged{{Path: harness + ".md",
+		Kind: executorkeep.FileMemory, Digest: "d1", Size: 4, Content: "text", Turn: "t1", KeptAt: time.Unix(1, 0).UTC(),
+		Provenance: &executorkeep.TurnProvenance{Turn: "t1"}, Shown: 1}}, Complete: true}, nil
+}
+
+func (l *logbook) HarnessSaved(_ context.Context, _, _, launch string, fresh statelog.Freshness) (
+	executordomain.HarnessSavedCopies, error) {
+	l.asked("harness_saved", fresh)
+	base := *harnessTurnOf("claude-code").Files[0].Base
+	return executordomain.HarnessSavedCopies{Files: map[string]executordomain.HarnessSavedFile{
+		launch + ".md": {Path: launch + ".md", Base: &base, Stored: "d1", Refused: "d2", Unkept: true, Given: true}}, Complete: true}, nil
 }
 
 func (l *logbook) HarnessUnmerged(_ context.Context, handle, harness, path, digest string,
@@ -639,7 +659,8 @@ func unmergedOf(path, digest string) executordomain.HarnessUnmerged {
 // apply left out.
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
 	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true,
-		RecordsKept: []string{"skills/.usage.json"}, Yielded: true}
+		RecordsKept: []string{"skills/.usage.json"}, Yielded: true, Standing: []executordomain.HarnessStanding{
+			{Path: "memory/a.md", Wrote: "d1", Stored: "d2", Content: "- [A](a.md)\n", Deleted: 9, NoRoom: true, Lines: true}}}
 }
 
 func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
@@ -867,6 +888,23 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.ErrNotFound) {
 		t.Errorf("a harness file the set does not hold crossed as %v", err)
 	}
+
+	open, err := reads.HarnessOpen(ctx, "swe", "claude-code", linearizable)
+	if err != nil || len(open.Texts) != 1 || open.Texts[0].Content != "text" {
+		t.Errorf("the texts a launch shows = (%+v, %v)", open, err)
+	}
+	whole(t, "the texts a launch shows", open)
+	hereOpen, err := here.HarnessOpen(ctx, "swe", "claude-code", linearizable)
+	sameHere(t, "the texts a launch shows", open, hereOpen, err)
+
+	saved, err := reads.HarnessSaved(ctx, "swe", "claude-code", "l1", linearizable)
+	if err != nil || saved.Files["l1.md"].Base == nil {
+		t.Errorf("a job's saved copies = (%+v, %v)", saved, err)
+	}
+	whole(t, "a job's saved copies", saved)
+	whole(t, "a saved copy", saved.Files["l1.md"])
+	hereSaved, err := here.HarnessSaved(ctx, "swe", "claude-code", "l1", linearizable)
+	sameHere(t, "a job's saved copies", saved, hereSaved, err)
 
 	unmerged, err := reads.HarnessUnmerged(ctx, "swe", "claude-code", "memory/a.md", "d1", linearizable)
 	if err != nil || !reflect.DeepEqual(unmerged, unmergedOf("memory/a.md", "d1")) {

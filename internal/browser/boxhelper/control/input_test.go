@@ -1180,12 +1180,12 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 // A KEY OR TEXT WAITS FOR THE GUARD, BOUNDED AS A PAGE'S CALL IS: on a page
 // showing a dialog it is dialog_open, the guard never asked; a read of the
 // field that outlasts control.event_ms is no_answer; and a hold that
-// ended while the guard read refuses it not_held. None is inserted. On the
-// probe's clock, its bound set here, over a stand-in page and guard, on each
-// Node.
+// ended while the guard read refuses it not_held. None is inserted. The guard
+// hears that a read past the bound is waited for no longer. On the probe's
+// clock, its bound set here, over a stand-in page and guard, on each Node.
 //
-// Mutations, each red: read the guard without bound; skip the hold's check
-// after the read; ask the guard before the dialog's check.
+// Mutations, each red: read the guard without bound; tell it of none past it;
+// skip the hold's check after the read; ask the guard before the dialog's check.
 func TestAKeyOrTextWaitsForTheGuardBoundedAsAPagesCallIs(t *testing.T) {
 	const eventMS = 3_000
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
@@ -1217,6 +1217,9 @@ func TestAKeyOrTextWaitsForTheGuardBoundedAsAPagesCallIs(t *testing.T) {
 		}
 		p.do("advance", 1)
 		refused("text the guard read past control.event_ms", 1, browser.RefusedNoAnswer, "check")
+		if want := []string{"left"}; !slices.Equal(p.last.Told, want) {
+			t.Errorf("past control.event_ms the guard was told %q, want %q", p.last.Told, want)
+		}
 
 		p.do("new", map[string]any{"event_ms": eventMS})
 		p.do("held", jobA, 1, browser.HoldHeld)

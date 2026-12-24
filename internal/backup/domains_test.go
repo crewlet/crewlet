@@ -22,7 +22,7 @@ import (
 // registerOfThree is a build's register in which only the tracker's log has
 // applied a record: the other two have no checkpoint row in the estate.
 var registerOfThree = []string{
-	trackerLogStream, topics.TrackerVectorsStream, topics.ArtifactDataLogStream,
+	trackerLogStream, topics.PagesLogStream, topics.ArtifactDataLogStream,
 }
 
 // A BACKUP NAMES EVERY LOG THE BUILD REGISTERS, a log its copy has applied
@@ -47,7 +47,7 @@ func TestABackupNamesEveryLogTheBuildRegisters(t *testing.T) {
 
 	want := map[string]statelog.Position{
 		trackerLogStream:             {Stream: trackerLogStream, Generation: 1, Seq: 41},
-		topics.TrackerVectorsStream:  {Stream: topics.TrackerVectorsStream},
+		topics.PagesLogStream:        {Stream: topics.PagesLogStream},
 		topics.ArtifactDataLogStream: {Stream: topics.ArtifactDataLogStream},
 	}
 	if len(manifest.Domains) != len(want) {
@@ -145,7 +145,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
 	// A LOG NO DECLARED TABLE IS WRITTEN BY, so the window reads none of it.
-	seedStream(t, nc, topics.TrackerVectorsStream, "crewlet.tracker.vectors.test.>", 5)
+	seedStream(t, nc, topics.PagesLogStream, topics.PagesLogPrefix+".test", 5)
 	db := openStore(t)
 	fleet := memory.NewFleet()
 	service := func() *backup.Service {
@@ -160,8 +160,8 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a log holding every record a restore replays refused the backup: %v", err)
 	}
-	if at := manifest.Domains[topics.TrackerVectorsStream]; !at.IsZero() ||
-		at.Stream != topics.TrackerVectorsStream {
+	if at := manifest.Domains[topics.PagesLogStream]; !at.IsZero() ||
+		at.Stream != topics.PagesLogStream {
 		t.Fatalf("the manifest names the unapplied log as %+v, want its zero position", at)
 	}
 
@@ -169,7 +169,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stream, err := js.Stream(t.Context(), topics.TrackerVectorsStream)
+	stream, err := js.Stream(t.Context(), topics.PagesLogStream)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "trimmed")
 	if _, err = service().Take(t.Context(), dir); !errors.Is(err, backup.ErrLogGap) ||
-		!strings.Contains(err.Error(), topics.TrackerVectorsStream) {
+		!strings.Contains(err.Error(), topics.PagesLogStream) {
 		t.Fatalf("a log trimmed past a copy that applied nothing on it was answered %v, "+
 			"want %v naming the log", err, backup.ErrLogGap)
 	}

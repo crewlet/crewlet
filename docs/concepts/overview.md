@@ -14,7 +14,7 @@ A founder designs a company structure, defines its mission, and deploys AI agent
 - **Communication**: channels, direct messages and external tools (Slack, the work-item tracker, the code host)
 - **Task management**: Worklet, the engine's own tracker, by default (items, threads, hand-offs, a board, an MCP surface), or an external PM tool it deliberately mirrors none of (Jira, GitHub/GitLab issues); see [The Tracker](task-engine.md)
 - **Code hosting**: agents read, review and track code via GitHub or GitLab MCP tools, and author code in their own checkout, as their executor's run in the [code sandbox](code-sandbox.md). A company can also host its repositories in Gitlet, the engine's own git host (`code.backend: gitlet`). Repositories are declared in configuration or made by a seat's tools, and kept as replicated rows with each push's bytes in the object store. Seats read them on the server and change them in their own names: a branch through an engine-built commit landed as a push, a repository or a change through one record on the code log and no push. A seat's coding box clones and pushes over git as one more git user, with its run's own credential, each push recorded under the run that made it; see [Gitlet](gitlet.md)
-- **Knowledge**: a shared knowledge base behind one seam, either Doclet, the engine's own pages (keyword over a BM25 index this node holds, semantic over embeddings the fleet derives once, or both fused by reciprocal rank fusion; `hybrid` is the default), or a live Confluence search
+- **Knowledge**: a shared knowledge base behind one seam, either Doclet, the engine's own pages, searched by keyword over a BM25 index this node holds, or a live Confluence search
 - **Decision-making**: structured DACI framework with clear authority
 
 ---
@@ -42,7 +42,7 @@ The hierarchy is informational and delegation-routing, with no special upward es
 
 - **Event-driven**: agents are reactive; events trigger agent work, which produces events
 - **Concurrent by default**: a seat's turn, its MCP children and the node's own duties run in parallel; every shared structure is checked under the race detector
-- **Provider-agnostic**: pluggable LLM, storage, tracker, knowledge and embedding backends, each behind a small contract; external tools via MCP. Only the LLM and a place for its runs are required: tracker, knowledge base and chat ship with the engine, and a [code sandbox](code-sandbox.md) cell of `local: {}` with `default_run_in: direct` is the engine host itself. So one signed-in Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI plus that cell runs a company, with nothing to sign up for ([Choosing Your Stack](../getting-started/choosing-your-stack.md#code-sandbox-where-every-executor-runs))
+- **Provider-agnostic**: pluggable LLM, storage, tracker and knowledge backends, each behind a small contract; external tools via MCP. Only the LLM and a place for its runs are required: tracker, knowledge base and chat ship with the engine, and a [code sandbox](code-sandbox.md) cell of `local: {}` with `default_run_in: direct` is the engine host itself. So one signed-in Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI plus that cell runs a company, with nothing to sign up for ([Choosing Your Stack](../getting-started/choosing-your-stack.md#code-sandbox-where-every-executor-runs))
 - **Config-driven**: a company is a YAML document, validated against a schema generated from the types the engine runs on
 - **Extension-oriented**: anything beyond running the company is built outside the process
 - **Observable**: structured logging, OpenTelemetry tracing and an event store the dashboard reads, from day one
@@ -54,19 +54,19 @@ The hierarchy is informational and delegation-routing, with no special upward es
 ```mermaid
 flowchart TB
     EXT["<b>External surfaces</b> (all optional)<br/>Slack · Jira · Confluence · GitHub · GitLab"]
-    SUPPLY["<b>What a turn consumes</b><br/>a harness per model — Claude Code · Codex · OpenCode · …<br/>embeddings · MCP servers · a code sandbox"]
+    SUPPLY["<b>What a turn consumes</b><br/>a harness per model — Claude Code · Codex · OpenCode · …<br/>MCP servers · a code sandbox"]
 
-    subgraph proc["<b>crewlet run</b> — one process by default; node.roles picks the groups"]
+    subgraph proc["<b>crewlet run</b> — one node by default; node.roles picks the groups"]
         direction TB
         API["<b>ingress — API + dashboard</b><br/>webhook routes · REST · /config · /secrets<br/>/ws/stream · OTLP ingest · /health · /ready"]
         SEAT["<b>seats — the agents</b><br/>Seat host: leases, mailboxes, MCP children<br/>Turn engine: executor → reviewer, one per running turn<br/>Tool registry: builtins · per-role MCP · meets<br/>Provider chain: fallback models, each a harness"]
-        DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep<br/>log trim · embeddings · identity sweep · object collector · storage count<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · machine history · delegated decisions sweep<br/>atlas collect · atlas wake"]
+        DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep<br/>log trim · identity sweep · object collector · storage count<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · machine history · delegated decisions sweep<br/>atlas collect · atlas wake"]
         CORE["<b>always on, whatever the roles</b><br/>notification service — parse, resolve, wake<br/>config reconciler · node presence · observability edge · chat hub<br/>usage publisher, on a data node"]
     end
 
     STREAM[("<b>Event stream</b><br/><i>embedded NATS JetStream by default</i><br/>crewlet.agent.SEAT-ID.inbox · .control<br/>crewlet.notifications.inbound · crewlet.events.*<br/>crewlet.config.* · dlq.*")]
     KV[("<b>Coordination KV</b><br/><i>on the stream's own broker</i><br/>seat · node · worker leases with a fencing epoch<br/>activation pointer · per-node status<br/>ledgers · counters · the company's secrets")]
-    DB[("<b>Store</b><br/><i>two local files, owned exclusively</i><br/>this node's: crewlet_events · scheduled_runs<br/>replicated: the tracker, the pages, the vectors,<br/>the identity directory, the usage history, the artifacts,<br/>their datastores, Ask Crewlet's conversations, chat,<br/>the seats' executor sessions, Gitlet's repositories")]
+    DB[("<b>Store</b><br/><i>two local files, owned exclusively</i><br/>this node's: crewlet_events · scheduled_runs<br/>replicated: the tracker, the pages,<br/>the identity directory, the usage history, the artifacts,<br/>their datastores, Ask Crewlet's conversations, chat,<br/>the seats' executor sessions, Gitlet's repositories")]
 
     EXT -->|"webhooks / websocket"| API
     API -->|"verify · claim once per fleet · publish"| STREAM
@@ -88,7 +88,7 @@ flowchart TB
 
 **Infrastructure**: none to operate. The stream is a NATS JetStream server the process embeds; the store is two local files it creates. Outgrowing one node moves only the stream: the embedded servers join one cluster, or every node dials one external NATS (see [Running a Fleet](../guides/fleet.md)). The client code is the same either way, and the store stays each node's own files. Tracing is OpenTelemetry.
 
-**One node type**: `crewlet run` is the node; `node.roles` picks what it does from `data` (hold the company's durable state), `gitlet` (serve the company's git repositories, where it hosts them), `ingress` (serve the HTTP API and webhooks), `seats` (run agents) and `workers` (the company-wide singleton duties). The default is all five: the whole stack in one process. API nodes of their own are the same command with `-roles data,ingress` (serves the API, claims no seats), so both topologies are one code path. An agent host can hold no data: `-roles seats` on a scratch store, joined as a leaf, small and disposable, its seats reading and writing through a node that holds the data ([ADR-0025](https://github.com/crewlet/crewlet/blob/main/adr/0025-a-node-without-data-reaches-the-estate-through-one-that-holds-it.md)).
+**One node type**: `crewlet run` is the node; `node.roles` picks what it does from `data` (hold the company's durable state), `gitlet` (serve the company's git repositories, where it hosts them), `ingress` (serve the HTTP API and webhooks), `seats` (run agents) and `workers` (the company-wide singleton duties). The default is all five: the whole stack in one engine. API nodes of their own are the same command with `-roles data,ingress` (serves the API, claims no seats), so both topologies are one code path. An agent host can hold no data: `-roles seats` on a scratch store, joined as a leaf, small and disposable, its seats reading and writing through a node that holds the data ([ADR-0025](https://github.com/crewlet/crewlet/blob/main/adr/0025-a-node-without-data-reaches-the-estate-through-one-that-holds-it.md)).
 
 **One node is enough, and more is supported.** Agents are stateful seats, not interchangeable workers, so a lease decides which node runs which seat ([Seat ownership](seat-ownership.md)). Scale up (a bigger host, a higher `node.max_concurrent`) before out; one node is the design's degenerate case, not a lesser path. Run a fleet when a node's failure is unacceptable downtime, when traffic must terminate apart from the agents, or when some seats must run somewhere specific ([Running a Fleet](../guides/fleet.md); the model is [Scaling Out](scaling.md)).
 
@@ -101,13 +101,12 @@ flowchart TB
 | Language | Go 1.27+ | One self-contained binary, real parallelism, a standard library covering most of this table |
 | Distribution | A single `CGO_ENABLED=0` binary | Nothing to install alongside. Linux and macOS on amd64 and arm64, bounded by the platforms the store driver embeds its database engine for. Linux binaries need glibc: that engine is loaded with `dlopen`, which no pure-Go build avoids |
 | Event stream | Embedded NATS JetStream | Persistent pub/sub inside the process, no broker to operate. An external NATS cluster takes the same slot for a fleet, on the same client code. A seat's mailbox is a durable consumer created with nothing attached: an ordinary API call (~1.7 ms) |
-| Store | Turso | Two local files this process owns exclusively (this node's own estate and the replicated one); pure Go, SQLite file format, and the vector functions recall is written against |
+| Store | Turso | Two local files this process owns exclusively (this node's own estate and the replicated one); pure Go, SQLite file format |
 | Event store | A table in that file | LLM-invocation observability and event dashboards, written inline by a publish listener |
 | Coordination | TTL leases with a fencing epoch | Seat ownership and the fleet's shared counters, in a KV on the stream's own NATS broker, never the store file. External broker: the queue's connection. Embedded: a second connection to the same server. Holds ride a lease connection of their own on both. Each is watched; any closing for good stops the node |
 | Config | YAML → typed structs → generated JSON Schema | One definition drives validation, the editors' schema and the docs |
 | Tracing | OpenTelemetry | W3C Trace Context, automatic propagation, OTLP export to Jaeger/Tempo |
 | LLM backends | Harnesses — Claude Code, Codex, OpenCode and the rest | Each vendor's own harness, driven as a process: request shape, thinking, caching and sign-in stay the vendor's to keep current, so the engine calls no model vendor's HTTP API |
-| Embeddings client | The official OpenAI SDK | Any OpenAI-compatible embeddings endpoint, through `base_url` |
 | Structured logging | `log/slog` | Standard library, machine-parsable, one component-bound logger per subsystem |
 | Testing | `testing` | Standard library, no assertion framework; one shared conformance suite per multi-backend contract |
 
@@ -144,15 +143,9 @@ A seat's entries can be different harnesses, so roles can use different vendors 
 
 `Completion.InputTokens` always reports the **full** prompt-token count whatever the cache state, so the token budget stays correct: the backend sums the harness's raw input tokens with the cache reads and writes it reports beside them (or, where the profile declares the harness's input count already holds them, `usage.input_includes_cache` as OpenAI's usage does, takes it as is) and adds the prompt a model-side tool built, which a harness may report apart from its input. `Completion.CacheRead` and `Completion.CacheWrite` break the total down for cost reporting only. A run with tools is charged request by request as the harness's record shows each, plus what it spent beyond that when it ends, on every outcome. Each harness run is an `llm.run` trace span, and its rounds' model and tokens are on the phase record. A harness reporting no usage is charged an estimate, four characters a token over everything the engine handed it, system prompt included, which `crewlet llm doctor` says of it ([token accounting](llm-backends.md#token-accounting)).
 
-### Embedding Provider
-
-`embeddings.Embedder` (`internal/providers/embeddings`) embeds one text (`Embed(ctx, text)`), reports its vectors' space (the configured `Width()` and the `Model()`) and the model's `Limits()`: bytes per input, and inputs and bytes per request, resolved from what the model's vendor documents (or what the operator states for an unknown model). `embeddings.BatchEmbedder` adds `EmbedBatch`, which sends a batch in as many requests as those limits need. An input past the bound is refused before sending; the caller decides what a longer text becomes (the knowledge corpus embeds its opening; a search's query is split into pieces whose vectors are pooled into one, `embeddings.EmbedWhole`). A failure is classified as refused (will be refused again unchanged), transient, or a configuration fault; nothing retries. For a search it means its keyword half alone, never a failed call, and the corpus duty asks again on its next tick.
-
-Uses: the [knowledge system](knowledge-system.md#semantic-search-two-stages-the-first-one-indexed-no-new-dependency) for the semantic half of a Doclet or Worklet search: the company's pages and work items are embedded once by a fleet-singleton duty and applied on every data node, so the bill is paid once however many nodes run. A Confluence knowledge base is searched live and embeds nothing. The built-in provider is **OpenAI**, through its official SDK (the one model-vendor client the engine keeps, since a harness computes no embeddings), working with any OpenAI-compatible endpoint via `base_url`. Configured under `providers.embeddings` in YAML.
-
 ### Database
 
-**Two** local files, each a Turso database over the SQLite file format, built from its own forward-only migration sequence: this node's own estate, opened at start (`store.OpenNode`), and the **replicated estate**, opened on that node's handle (`OpenReplicated`). Every node with the `data` role holds the whole replicated estate from boot, in its own file beside the node's (`crewlet-replicated.db`, or wherever `store.replicated_path` puts it); a node without `data` holds none. Two files because a snapshot copies ONE: a node too far behind to replay the log installs a peer's replicated file wholesale, which must not carry the donor's audit log. No transaction spans the two, no read joins across them and nothing attaches one to another, which a static walk enforces (see [Architecture § Where state lives](architecture.md#5-where-state-lives)). Mainline SQLite is not a driver: it has no vector functions, so recall silently degraded to nothing. **The engine owns every file exclusively**; a second process on the same path is corruption, which is why everything the company must agree on *now* lives in the coordination KV. The load-bearing tables of the node's own estate are the durable runtime tables a turn leaves behind (`crewlet_events`, `scheduled_runs`) and the config plane's `company_config` payloads. The full migration list is in `internal/store/schema/`.
+**Two** local files, each a Turso database over the SQLite file format, built from its own forward-only migration sequence: this node's own estate, opened at start (`store.OpenNode`), and the **replicated estate**, opened on that node's handle (`OpenReplicated`). Every node with the `data` role holds the whole replicated estate from boot, in its own file beside the node's (`crewlet-replicated.db`, or wherever `store.replicated_path` puts it); a node without `data` holds none. Two files because a snapshot copies ONE: a node too far behind to replay the log installs a peer's replicated file wholesale, which must not carry the donor's audit log. No transaction spans the two, no read joins across them and nothing attaches one to another, which a static walk enforces (see [Architecture § Where state lives](architecture.md#5-where-state-lives)). Turso is the only driver: every statement is held to what was measured on it, and there is no setting to run another. **The engine owns every file exclusively**; a second process on the same path is corruption, which is why everything the company must agree on *now* lives in the coordination KV. The load-bearing tables of the node's own estate are the durable runtime tables a turn leaves behind (`crewlet_events`, `scheduled_runs`) and the config plane's `company_config` payloads. The full migration list is in `internal/store/schema/`.
 
 Not here, deliberately: the completion ledger, delivery dedupe, notification valve, token counter, activation pointer, each node's apply status and the company's [secrets](secret-store.md). Each answers a question the whole **company** must agree on, so they live in the fleet's [coordination store](coordination.md), not any one node's file. Everything else is YAML config, in-memory state, or an external tool.
 
@@ -198,21 +191,21 @@ internal/
 │                         #   in the same transaction as the rows
 ├── worklet/              # Worklet, the engine's own work tracker, statelog's
 │                         #   first domain: records, subjects, ranks, custom fields
-├── doclet/               # Doclet, the engine's own knowledge base, statelog's
-│                         #   third domain: containers, pages, revisions, comments
-├── iamdomain/            # The identity estate — statelog's fourth domain:
+├── doclet/               # Doclet, the engine's own knowledge base, a statelog
+│                         #   domain: containers, pages, revisions, comments
+├── iamdomain/            # The identity estate, a statelog domain:
 │                         #   people, logins, credentials, invitations and
 │                         #   sessions, uniqueness arbitrated on one subject
-├── usage/                # Each data node's day, replicated — statelog's
-│                         #   fifth domain: spend, turns and reads that
+├── usage/                # Each data node's day, replicated, statelog's one
+│                         #   compacted domain: spend, turns and reads that
 │                         #   outlive the node that recorded them
-├── chatlet/              # Chatlet, the engine's own chat, statelog's ninth
+├── chatlet/              # Chatlet, the engine's own chat, a statelog
 │                         #   domain: rooms, threads, messages and reactions,
 │                         #   a message sequenced on its room's subject
-├── executordomain/       # Each seat's executor sessions, statelog's tenth
+├── executordomain/       # Each seat's executor sessions, a statelog
 │                         #   domain: a row per turn naming the sealed object
 │                         #   its harness's session is kept in
-├── gitlet/               # Gitlet — statelog's eleventh domain:
+├── gitlet/               # Gitlet, a statelog domain:
 │                         #   a repository's settings, refs and packs as rows,
 │                         #   one subject a repository, the committer that
 │                         #   group-commits its pushes, the activation fence
@@ -242,11 +235,9 @@ internal/
 ├── eventfan/             # The fleet's turn-level history, read from every
 │                         #   data node at query time, with coverage on every
 │                         #   answer
-├── search/               # Both halves of knowledge search — the BM25 index
-│                         #   and the two-stage semantic retrieval — plus the
-│                         #   embedding domain, the fleet's bucket fan-out,
-│                         #   chat's own keyword index and the index of
-│                         #   Gitlet changes' words
+├── search/               # Knowledge search: the BM25 index and the fleet's
+│                         #   bucket fan-out, plus chat's own keyword index
+│                         #   and the index of Gitlet changes' words
 ├── textindex/            # The analyzer and the BM25 arithmetic, as pure
 │                         #   functions: Turso has no fts5
 ├── changefeed/           # How a committed record becomes a WAKE, derived by
@@ -274,7 +265,7 @@ internal/
 ├── meet/                 # A meet's record: who is in it, its budget, its close
 ├── schedule/             # Role/unit cron-style recurring work
 ├── knowledge/            # The backend-neutral knowledge-search seam
-├── providers/            # llm/ (+ chain, and harness: the harnesses), embeddings/
+├── providers/            # llm/ (+ chain, and harness: the harnesses)
 ├── sandbox/              # Every agent seat's executor run, detached in a box
 ├── mcp/                  # MCP client and child-process supervision
 ├── tools/                # The registry, and the per-phase tool surfaces

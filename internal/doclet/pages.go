@@ -8,10 +8,8 @@
 // alternative, on exactly the terms [internal/worklet] is Worklet's: every
 // change is ONE RECORD on an ordered stream, arbitrated at the broker on the
 // subject of the object it changes and applied into N identical SQL copies
-// with the checkpoint in the same transaction as the rows. It is the state
-// log's THIRD domain, its second STRICT one (which tells a per-domain
-// checkpoint from a per-node one), and it is refused by the config beside an
-// `integrations.confluence` block — pages in two places with nothing keeping
+// with the checkpoint in the same transaction as the rows. It is refused by
+// the config beside an `integrations.confluence` block — pages in two places with nothing keeping
 // them in step is the cache-with-no-invalidation the whole design is against.
 //
 // That shape is ADR-0002 — the stream is the write-ahead log, these SQL tables

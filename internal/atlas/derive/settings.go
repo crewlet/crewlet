@@ -672,23 +672,6 @@ func models(b *builder, c *config.Company) {
 		b.says(where+".auth.mode", r, atlas.FactSignIn, signIns[p.ResolvedAuthMode()])
 		b.says(where, r, atlas.FactChainPosition, strconv.Itoa(i+1))
 	}
-	e := c.Providers.Embeddings
-	if e == nil {
-		return
-	}
-	const where = "providers.embeddings"
-	r, ok := b.ref(where, atlas.KindModel, atlas.ModelEmbeddings)
-	if !ok {
-		return
-	}
-	vendor := atlas.VendorOther
-	if e.Type == config.EmbeddingOpenAI || e.Type == "" {
-		vendor = atlas.VendorOpenAI
-	}
-	b.says(where, r, atlas.FactName, "Embeddings")
-	b.says(where, r, atlas.FactVendor, string(vendor))
-	b.says(where+".model", r, atlas.FactModel, e.Model)
-	b.says(where+".base_url", r, atlas.FactURL, e.BaseURL)
 }
 
 // toolServers claims every tool server the agents may use. A stdio server is

@@ -130,8 +130,12 @@ func (d *meetDesk) Call(ctx context.Context, t *turnctx.Turn, job string, call b
 		d.count(ctx, tool, meetCallNotStarted, t, "", nil)
 		return out, nil
 	}
-	out.Meet = called.Meet.ID
-	d.count(ctx, tool, meetCallStarted, t, out.Meet.String(), nil)
+	out.Meet, out.Closed, out.Unheard = called.Meet.ID, called.Closed, called.Unheard
+	outcome := meetCallStarted
+	if out.Closed {
+		outcome = meetCallNotStarted
+	}
+	d.count(ctx, tool, outcome, t, out.Meet.String(), nil)
 	return out, nil
 }
 
@@ -159,7 +163,7 @@ func (d *meetDesk) Speak(ctx context.Context, t *turnctx.Turn, job string, id uu
 					"everyone in it.")
 		}
 	}
-	sent, err := d.engine.sendMeet(ctx, meetWriterAs(run, key), m,
+	sent, err := d.engine.sendMeet(ctx, meetWriterOf(run), m,
 		m.Message(0, key, run.TurnID, said.To, said.Text, said.AsksAnswer, false))
 	switch {
 	case err != nil && sent.Seq == 0:
@@ -201,40 +205,51 @@ func (d *meetDesk) Wait(ctx context.Context, t *turnctx.Turn, job string, id uui
 }
 
 // Leave takes t's run's participant out of meet id ([Engine.leaveMeetIf]), why
-// said first as its own message where it gave one, and the meet off its row.
-func (d *meetDesk) Leave(ctx context.Context, t *turnctx.Turn, job string, id uuid.UUID, why string) error {
+// said first as its own message where it gave one, and the meet off its row. A why
+// that reached not everybody holds up no leave: it answers who may not have it.
+func (d *meetDesk) Leave(ctx context.Context, t *turnctx.Turn, job string, id uuid.UUID, why string) (
+	[]string, error) {
+
 	const tool = builtin.LeaveMeetTool
 	run, err := d.runOf(ctx, tool, t, job, id.String())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m, err := d.placeOf(ctx, tool, t, run, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	key := meetSpeaker(m, run)
+	var unheard []string
 	if why != "" {
 		// THE REASON IS THE SEAT'S WORDS, so it is the seat's message, fenced
 		// as its own: the engine's word that it left carries none of them.
-		sent, err := d.engine.sendMeet(ctx, meetWriterAs(run, key), m,
+		sent, err := d.engine.sendMeet(ctx, meetWriterOf(run), m,
 			m.Message(0, key, run.TurnID, nil, why, false, false))
-		if err != nil && sent.Seq == 0 {
-			return d.refused(ctx, tool, t, run, id, err)
+		switch {
+		case err != nil && sent.Seq == 0:
+			return nil, d.refused(ctx, tool, t, run, id, err)
+		case err != nil:
+			log.WarnContext(ctx, "meet_leaving_reason_undelivered", "meet", id.String(), "seq", sent.Seq,
+				"to", sent.Unheard, "error", err.Error(), "detail", "the leave goes on, and its answer names them")
 		}
+		unheard = sent.Unheard
 	}
 	if !d.engine.leaveMeetIf(ctx, id, key, meet.ReasonLeft, func(p meet.Participant) bool {
 		return p.TurnID == run.TurnID
 	}) {
-		return d.fail(ctx, tool, t, id.String(), fmt.Errorf("engine: meet %s's record could not be reached", id))
+		return nil, d.fail(ctx, tool, t, id.String(), fmt.Errorf("engine: meet %s's record could not be reached", id))
 	}
 	d.engine.dropMeet(ctx, run, id)
 	d.count(ctx, tool, meetCallLeft, t, id.String(), nil)
-	return nil
+	return unheard, nil
 }
 
 // Close closes meet id from t's run with outcome: Crewlet's closing word and
-// the close in one write ([closeWithWord]), the word to everyone else in it
-// and the close's row, with the outcome, as the closer's ([Engine.sayClosed]).
+// the close in one write ([meet.Meet.CloseSaid]), the word to everyone else in it
+// and the close's row, with the outcome, as the closer's ([Engine.sendOwed]). A
+// close of this seat's whose answer was lost, its row still waiting for the
+// outcome, is taken up where it stopped ([closedUnrecorded]).
 // It then waits up to bound for the others' answers ([awaitOutcome]), and
 // only then takes the meet off the closer's row.
 func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uuid.UUID, outcome string,
@@ -250,23 +265,22 @@ func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uu
 		return builtin.MeetAnswered{}, err
 	}
 	key := meetSpeaker(m, run)
-	var closed types.MeetClosed
 	at := d.engine.runSteers.now().UTC()
-	final, err := d.engine.meets.Update(ctx, id, func(cur meet.Meet) (meet.Meet, error) {
+	final, err := d.engine.changeMeet(ctx, id, func(cur meet.Meet) (meet.Meet, error) {
 		if p, in := cur.Participant(key); !in || p.State != meet.StateJoined {
 			return meet.Meet{}, errMeetLeft
 		}
-		next, row, werr := closeWithWord(cur, key, meet.CloseOutcome, at)
-		closed = row
-		return next, werr
-	})
-	if err != nil {
+		if closedUnrecorded(cur, key) {
+			return meet.Meet{}, errCloseUnrecorded
+		}
+		return cur.CloseSaid(key, meet.CloseOutcome, at)
+	}, closedAt(key, at))
+	if err != nil && !errors.Is(err, errCloseUnrecorded) {
+		d.engine.sayOwed(ctx, final, wordSaid{})
 		return builtin.MeetAnswered{}, d.refused(ctx, tool, t, run, id, err)
 	}
-	closed.Outcome = redact.Secrets(outcome)
-	if err = d.engine.sayClosed(ctx, meetWriterAs(run, key), final, closed); err != nil {
-		log.WarnContext(ctx, "meet_word_unsent", "meet", id.String(), "error", err.Error())
-	}
+	d.engine.sayOwed(ctx, final, wordSaid{at: final.ClosedAt, by: meetWriterOf(run),
+		outcome: redact.Secrets(outcome)})
 	answered, owed, err := awaitOutcome(ctx, d.outcomes, id, key, bound)
 	d.engine.dropMeet(ctx, run, id)
 	if err != nil {
@@ -539,6 +553,7 @@ func (d *meetDesk) placeOf(ctx context.Context, tool string, t *turnctx.Turn, ru
 		err = meet.ErrNotParticipant
 	case p.State == meet.StateDeclined || p.State == meet.StateLeft:
 		err = errMeetLeft
+	case tool == builtin.CloseMeetTool && closedUnrecorded(m, key):
 	case !m.Open():
 		err = meet.ErrClosed
 	case p.State != meet.StateJoined || !runInMeet(run, m, key):
@@ -549,6 +564,16 @@ func (d *meetDesk) placeOf(ctx context.Context, tool string, t *turnctx.Turn, ru
 	}
 	return m, nil
 }
+
+// closedUnrecorded reports that key closed m with an outcome its row does not have
+// yet: the close landed and its call never learnt it ([Engine.closeMayRecord]).
+func closedUnrecorded(m meet.Meet, key string) bool {
+	return m.CloseReason == meet.CloseOutcome && m.ClosedBy == key &&
+		slices.ContainsFunc(m.Unsent, func(w meet.Word) bool { return w.Kind == meet.WordClosing && !w.Recorded })
+}
+
+// errCloseUnrecorded leaves such a close as it stands.
+var errCloseUnrecorded = errors.New("engine: the meet is closed by this seat, its outcome not yet recorded")
 
 // refused is err as the tool is told it: a refusal of the meet's record or of
 // the wait ([meetRefusalOf]), a closed meet's with its closing word, which run

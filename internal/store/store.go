@@ -190,11 +190,10 @@
 // Turso (turso.tech/database/tursogo) is the database, and it is the only
 // driver. There was a second — modernc.org/sqlite, kept as a certified
 // fallback so that every statement here had to parse on both — and it is
-// gone. The short version: the fallback never ran anything but its own test
-// job, the two drivers are not substitutable for a database
-// with rows in it (only Turso has the vector functions the knowledge base's
-// semantic search needs), and writing in the intersection of two dialects
-// cost the engine every Turso-only feature it is on Turso for.
+// gone: it never ran anything but its own test job, and what this package and
+// its callers hold a statement to is measured on one driver — the plan a gate
+// reads, the parameters one statement takes ([Capabilities]), what a full
+// volume or a checkpoint answers. ADR-0007 is the decision.
 //
 // Every connection, from [OpenNode], [DB.OpenReplicated] and [Pending], goes
 // through one helper (turso.go): a second path skipped the native-library
@@ -216,12 +215,8 @@
 // migration's, which would build a schema in the stray file and none in the
 // real one.
 //
-// What that buys is spent immediately and deliberately: semantic search's
-// distance arithmetic runs in the database (see internal/search), because
-// vector_distance_cos is present on the one driver rather than probable on
-// two. [Capabilities] still measures what the pinned driver can do, and is
-// still the tripwire for the two features Turso announces and does not yet
-// reach Go — an ANN vector index and a full-text index.
+// [Capabilities] measures what the pinned driver can do, and is the tripwire
+// for a feature Turso announces and does not yet reach Go: a full-text index.
 package store
 
 import (
@@ -249,9 +244,7 @@ import (
 
 // driverName is what the Turso driver registers itself as with database/sql.
 //
-// Unexported, and nothing selects it: Turso is the one driver because the
-// knowledge base's semantic search reads through its vector distance
-// functions, which no other SQLite driver has. ADR-0007 is the decision.
+// Unexported, and nothing selects it: Turso is the one driver (ADR-0007).
 const driverName = "turso"
 
 // Defaults for Options.
@@ -776,8 +769,6 @@ func openEstate(ctx context.Context, estate Estate, path string, opts Options) (
 		"path", path,
 		"engine_version", engineVersion(ctx, db.sql),
 		"migrations_applied", len(applied),
-		"vector_functions", db.caps.VectorFunctions,
-		"vector_index", db.caps.VectorIndex,
 		"full_text_search", db.caps.FullTextSearch,
 		"without_rowid", db.caps.WithoutRowid,
 		// EMPTY IS THE HEALTHY READING. A name here is a capability the

@@ -17,9 +17,9 @@ import (
 // written; whether a record installs a gate decides whether one this build
 // cannot read stops the applier or is filed for later.
 //
-// THE FRAMEWORK'S THIRD DOMAIN, its second strictly-ordered: two STRICT
-// domains on one node make the checkpoint, readiness input and identity claim
-// per-domain values, which one strict domain cannot distinguish.
+// STRICTLY ORDERED, as the tracker's is: two strict domains on one node make
+// the checkpoint, readiness input and identity claim per-domain values, which
+// one strict domain cannot distinguish.
 type Domain struct{}
 
 // Name is the register key, the manifest key and the operator's own column.

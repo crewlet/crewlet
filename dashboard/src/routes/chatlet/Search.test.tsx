@@ -22,11 +22,12 @@ import { settled } from "~/test/settle.ts";
 import { mountView } from "./frameKit.tsx";
 import { FULL_PAGE, SCOPE_HELP, SearchView, TOO_SHORT, searchesMessages } from "./Search.tsx";
 
-const hit = (id: string, author: string, snippet: string) => ({
+const hit = (id: string, author: string, snippet: string, matched: string[] = []) => ({
   message_id: id,
   channel_id: "room-1",
   author,
   snippet,
+  matched,
   at: "2026-10-30T09:00:00Z",
   score: 1,
 });
@@ -81,6 +82,33 @@ describe("messages", () => {
     expect(screen.getByText(/Searched 3 rooms\./)).toBeTruthy();
     // A HIT IN A ROOM THE READER IS NOT IN IS NAMED from the rooms they may read.
     expect(screen.getByText(/#launch/)).toBeTruthy();
+  });
+
+  // THE MARKS ARE THE ENGINE'S: a search of "moving" finds "moved", which it
+  // begins no word of. Mutation: mark the words typed, and nothing is.
+  test("a hit marks what the engine matched in it, whatever form was typed", async () => {
+    mount("moving", async (what) =>
+      what === "chat_search"
+        ? ANSWER([hit("m-1", "bo", "the date moved to Thursday", ["moved"])])
+        : what === "chat_rooms"
+          ? ROOMS
+          : {},
+    );
+    expect((await screen.findByText("moved")).tagName).toBe("MARK");
+    expect(document.querySelectorAll(".chat-hit__body mark")).toHaveLength(1);
+  });
+
+  // Mutation: leave `whole` out, and the start of "Google" is marked as well.
+  test("a hit marks the word that matched, never the start of a longer one", async () => {
+    mount("go", async (what) =>
+      what === "chat_search"
+        ? ANSWER([hit("m-1", "bo", "Google says we go on Thursday", ["go"])])
+        : what === "chat_rooms"
+          ? ROOMS
+          : {},
+    );
+    expect((await screen.findByText("go")).tagName).toBe("MARK");
+    expect(document.querySelectorAll(".chat-hit__body mark")).toHaveLength(1);
   });
 
   test("From narrows the search at the engine, never by filtering a page here", async () => {

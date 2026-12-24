@@ -34,10 +34,10 @@
 //     on a shared engine credential is how one seat reads what its own
 //     account never could.
 //   - BEST EFFORT, NEVER SILENT. Search never fails the caller: every failure
-//     path answers no hits and serves no mode, which every reader renders as
-//     "could not be searched" rather than "nothing matched". A turn must not
-//     die because a wiki was slow, nor be told the company has written
-//     nothing down because one did not answer.
+//     path answers no hits and covers nothing ([Coverage.Searched]), which
+//     every reader renders as "could not be searched" rather than "nothing
+//     matched". A turn must not die because a wiki was slow, nor be told the
+//     company has written nothing down because one did not answer.
 //
 // # A hit carries its own label
 //
@@ -103,6 +103,11 @@ type Hit struct {
 	PageID  string
 	Snippet string
 
+	// Matched is what of the title and the page's text the query matched, as
+	// they write it ([textindex.Shown]): what a screen marks in them. Never
+	// shown to a model, which reads the snippet.
+	Matched []string
+
 	// Backend names the backend that answered — [Searcher.Backend]'s value,
 	// stamped by the searcher on every hit. ON THE HIT rather than asked of
 	// the searcher afterwards, because a caller holding a searcher resolved
@@ -162,11 +167,6 @@ type Query struct {
 
 	// Limit caps the hits; zero takes [DefaultLimit].
 	Limit int
-
-	// Mode is how to rank. The zero value is [ModeHybrid]. A backend that
-	// cannot serve it says so in the [Result]'s [Outcome] rather than
-	// quietly ranking another way.
-	Mode Mode
 }
 
 // Hits is the number of results to ask for.
@@ -175,6 +175,19 @@ func (q Query) Hits() int {
 		return DefaultLimit
 	}
 	return q.Limit
+}
+
+// Result is one knowledge search's answer.
+type Result struct {
+	Hits     []Hit
+	Coverage Coverage
+
+	// VendorStatus is a vendor's knowledge base refusing the searching
+	// credential (401 or 403): nothing was searched. Zero otherwise.
+	VendorStatus int `json:"-"`
+	// VendorSelf says the refused credential was the seat's own, not the
+	// company's connection the search falls back on.
+	VendorSelf bool `json:"-"`
 }
 
 // Searcher is query-time search over a seat's accessible scope.
@@ -192,18 +205,11 @@ type Searcher interface {
 	// of its own to answer would cost what it saves.
 	CanSearch(seat *org.Role, o *org.Organization) bool
 
-	// Search returns up to Limit ranked hits and what the search did ([Outcome]).
+	// Search returns up to Limit ranked hits and what the search covered.
 	//
-	// BEST EFFORT: it never reports an error. A failure answers no hits and,
-	// where nothing ran, no [Outcome.ServedMode], which renders as "could not
-	// be searched", not "nothing matched" (a seat acts on that by writing a
-	// duplicate page). It does not fail silently: a search that could not
-	// cover the corpus, or rank as asked, says so in the outcome.
-	//
-	// AN EMPTY TEXT IS A PROBE: no run, no I/O; it answers the outcome a search
-	// in that mode would START from ([Outcome.Modes] served as asked, the
-	// [Outcome.Degraded] its configuration decides), so a screen learns which
-	// modes to offer before anybody has typed.
+	// BEST EFFORT: it never reports an error. A failure answers no hits and
+	// covers nothing ([Coverage.Searched]), and a search that could not cover
+	// the whole corpus says so. An empty text runs nothing.
 	Search(ctx context.Context, q Query) Result
 }
 

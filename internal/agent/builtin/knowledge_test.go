@@ -21,9 +21,9 @@ type stubSearcher struct {
 	hits    []knowledge.Hit
 	queries []knowledge.Query
 
-	// outcome is what the search says it did; nil is a complete hybrid
-	// answer, which every case not about the outcome wants.
-	outcome *knowledge.Outcome
+	// coverage is what the search says it covered; nil is all of it, which
+	// every case not about the coverage wants.
+	coverage *knowledge.Coverage
 	// refused is the vendor's status refusing the searching credential, and
 	// self whether that credential was the seat's own.
 	refused int
@@ -37,18 +37,10 @@ func (s *stubSearcher) Search(_ context.Context, q knowledge.Query) knowledge.Re
 	if s.refused != 0 {
 		return knowledge.Result{VendorStatus: s.refused, VendorSelf: s.self}
 	}
-	if s.outcome != nil {
-		return knowledge.Result{Hits: s.hits, Outcome: *s.outcome}
+	if s.coverage != nil {
+		return knowledge.Result{Hits: s.hits, Coverage: *s.coverage}
 	}
-	return knowledge.Result{Hits: s.hits, Outcome: completeOutcome()}
-}
-
-// completeOutcome is a hybrid search that covered everything.
-func completeOutcome() knowledge.Outcome {
-	return knowledge.Outcome{
-		ServedMode: knowledge.ModeHybrid, Modes: knowledge.Modes,
-		Coverage: knowledge.Coverage{Complete: true},
-	}
+	return knowledge.Result{Hits: s.hits, Coverage: knowledge.Coverage{Complete: true}}
 }
 
 func searchTurn() *turnctx.Turn {
@@ -197,8 +189,8 @@ func TestSearchKnowledgeSaysWhenItCoveredPartOrNothing(t *testing.T) {
 	t.Parallel()
 	partial := &stubSearcher{can: true,
 		hits: []knowledge.Hit{{Title: "Staging runbook"}},
-		outcome: &knowledge.Outcome{ServedMode: knowledge.ModeHybrid,
-			Coverage: knowledge.Coverage{BucketsMissing: 22}},
+		coverage: &knowledge.Coverage{BucketsMissing: 22,
+			Nodes: []knowledge.NodeCoverage{{ID: "node-1", Answered: true}, {ID: "node-2"}}},
 	}
 	res, err := (&searchKnowledge{search: partial}).CallForTurn(context.Background(),
 		searchTurn(), map[string]any{"query": "staging"})
@@ -209,9 +201,7 @@ func TestSearchKnowledgeSaysWhenItCoveredPartOrNothing(t *testing.T) {
 		t.Errorf("a partial answer reached the seat as:\n%s", res.Output)
 	}
 
-	unrun := &stubSearcher{can: true, outcome: &knowledge.Outcome{
-		Coverage: knowledge.Coverage{BucketsMissing: 64},
-	}}
+	unrun := &stubSearcher{can: true, coverage: &knowledge.Coverage{BucketsMissing: 64}}
 	res, err = (&searchKnowledge{search: unrun}).CallForTurn(context.Background(),
 		searchTurn(), map[string]any{"query": "staging"})
 	if err != nil {

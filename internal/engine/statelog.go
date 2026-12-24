@@ -136,8 +136,9 @@ type runningLog struct {
 	signer   *recordseal.Signer
 
 	// reader is this domain's read authority. Nil for a domain with no
-	// barrier encoder, whose reads make no freshness claim: vectors are
-	// derived and compacted, so "as of a position" has no answer about them.
+	// barrier encoder, whose reads make no freshness claim: usage days are
+	// compacted, one writer each, so "as of a position" has no answer about
+	// them.
 	reader *statelog.Reader
 
 	// lagNanos is how far behind the log this applier is, sampled on the
@@ -1143,10 +1144,10 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 
 // publisherFor builds one domain's write authority. The fence and gates come
 // off the domain's register entry: the tracker's fence reads its eviction rows
-// and its gates a deletion marker, while the vector domain declares both open
-// (a derived value has no history to protect; the fleet singleton's lease
-// stops an evicted node writing). It also returns the domain's eviction
-// reader, so readiness asks the write path's question of the same row.
+// and its gates a deletion marker, while the usage domain declares both open
+// (each subject has one writer, and what an evicted node's seats did still
+// counts). It also returns the domain's eviction reader, so readiness asks the
+// write path's question of the same row.
 func (s *stateLog) publisherFor(domain statelog.Domain, spec statelog.StreamSpec,
 	appendTo *jetstream.DomainLog, runner *statelog.Runner,
 	reserve *statelog.Reserve) (*statelog.Publisher, func(context.Context) (bool, error), error) {
@@ -1253,7 +1254,7 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 // barrierEncoder is how a domain writes the framework's barrier as a record on
 // its own log, or nil for a domain that has none. A domain without one gets no
 // read index and so no `linearizable`, correct for reads that make no freshness
-// claim (the derived, compacted vectors). [checkRegister] refuses an entry that
+// claim (the compacted usage days). [checkRegister] refuses an entry that
 // states neither ([registration.Barrier]).
 func barrierEncoder(domain statelog.Domain) func(statelog.Envelope) ([]byte, error) {
 	entry, _ := registrationFor(domain.Name())
@@ -1262,7 +1263,7 @@ func barrierEncoder(domain statelog.Domain) func(statelog.Envelope) ([]byte, err
 
 // trimmedEncoder is how a domain writes the trim's trimmed record (ADR-0080) on
 // its own log, or nil for a domain whose log writes no anchor (the compacted
-// vectors and usage) ([registration.Trimmed]). [checkRegister] refuses an
+// usage) ([registration.Trimmed]). [checkRegister] refuses an
 // encoder that disagrees with [statelog.WritesAnchors], and
 // TestEveryLogThatWritesAnchorsHasATrimmedRecord holds every domain to it, so
 // anchors with no encoder fail rather than growing an anchor per subject.

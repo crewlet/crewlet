@@ -36,7 +36,11 @@ func NewHarnessOverlay(set HarnessSet, instants HarnessInstants, objects Harness
 	now time.Time) (*HarnessOverlay, error) {
 
 	snap := harnessSnap{set: set, removedAt: instants.SeatRemovedAt, basis: harnessBasis{
-		turns: encodedInstants(instants.Turns), lost: encodedInstants(instants.Lost)}}
+		turns: encodedInstants(instants.Turns), lost: encodedInstants(instants.Lost),
+		deletes: make(map[string]harnessDelete, len(instants.Deletes))}}
+	for path, at := range instants.Deletes {
+		snap.basis.deletes[path] = harnessDelete{file: at}
+	}
 	if set.Version != instants.Version {
 		return nil, ErrHarnessMoved
 	}
@@ -190,7 +194,7 @@ func (s harnessSnap) after(record HarnessFiles, contents map[string]string, by s
 		turns[record.Turn.Turn] = max(turns[record.Turn.Turn], change)
 	}
 	out := harnessSnap{set: s.set, removedAt: s.removedAt, basis: harnessBasis{removal: s.basis.removal, lost: lost,
-		turns: map[string]int64{}}}
+		deletes: s.basis.deletes, turns: map[string]int64{}}}
 	out.set.Files, out.set.Version = nil, "" // of no version the log holds
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		f := files[path]

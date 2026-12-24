@@ -1637,6 +1637,56 @@ func TestAPolledNoteIsServedOnItsRecordBeforeItIsAnswered(t *testing.T) {
 	}
 }
 
+// WHETHER A NOTE IS DUE IS WHAT A TAKE AT THE FINISH WOULD SERVE, AND RECORDS
+// NOTHING: a hook that holds its agent's rest asks it, then takes, so a due
+// note is still unserved on its record, one take serves it, and it is due no
+// more once the job holds it, or the hook would take again and again. An inbox
+// that serves no job has none due.
+//
+// Mutations: due serves the note; a note the job was served stays due.
+func TestWhetherANoteIsDueRecordsNothing(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
+	runs, _ := steersOver(t, steerRing, store)
+	launch := workingRun(t, store, runs, "run-1")
+	inbox := boundInbox(t, runs, store, "run-1", launch)
+	inbox.harness = executor.GrokName
+	if due, _ := inbox.Due(ctx); due {
+		t.Fatal("a note is due before one was filed")
+	}
+	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
+	viewHolds(t, inbox, 1)
+	if due, _ := inbox.Due(ctx); !due {
+		t.Fatal("a waiting note is not due")
+	}
+	row, _, err := store.Get(ctx, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := row.Steer.Notes[0]; n.Served != "" || len(n.Serves) != 0 || !n.Waiting() {
+		t.Errorf("asked about, the note is %+v on its record, want it unserved", n)
+	}
+	if answer := inbox.Take(ctx, mcpbridge.SteerEventFinish, nil); !strings.Contains(answer, "use staging") {
+		t.Fatalf("the take answered %q, want the note", answer)
+	}
+	for {
+		due, changed := inbox.Due(ctx)
+		if !due {
+			break
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.Fatal("the note the job was served stays due")
+		}
+	}
+	inbox.Close()
+	if due, _ := inbox.Due(ctx); due {
+		t.Error("a closed inbox has a note due")
+	}
+}
+
 // A CONFIRMATION WHOSE ANSWER WAS LOST REPORTS ITS NOTE, ONCE. OpenCode's plugin
 // confirms a note once OpenCode delivered it, and the confirmation's take
 // reports the note read: a take whose write landed and answer was lost
@@ -2090,6 +2140,8 @@ func (h *heldInbox) Cancelled(context.Context, sandbox.NoteCall) {}
 func (h *heldInbox) Wait(context.Context, int) ([]mcpbridge.SteerNote, <-chan struct{}) {
 	return nil, h.release
 }
+
+func (h *heldInbox) Due(context.Context) (bool, <-chan struct{}) { return false, h.release }
 
 func (h *heldInbox) Read(context.Context, []string, map[string]time.Time) error {
 	return mcpbridge.ErrNoteUntaken

@@ -90,22 +90,25 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string, work 
 			"detail", err.Error())
 		return nil
 	}
+	if executor.SavesMemory(harness) {
+		mem.Open = openTexts(ctx, e.router.ExecutorReads(), handle, harness, mem.Files)
+	}
 	return mem
 }
 
-// readSet reads handle's whole set for harness.
-func readSet(ctx context.Context, reads harnessLogReads, handle, harness string) (executordomain.HarnessSet, error) {
+// readSet reads handle's whole set for harness, and the position it is read as of.
+func readSet(ctx context.Context, reads harnessLogReads, handle, harness string) (executordomain.HarnessRead, error) {
 	// LINEARIZABLE: the seat's previous turn applied its take just before
 	// this launch, and a lagging copy would restore the memory without it,
 	// whose next take then merges against a base the store has moved past.
 	read, err := reads.HarnessSet(ctx, handle, harness, statelog.Freshness{Level: statelog.ReadLinearizable})
 	switch {
 	case err != nil:
-		return executordomain.HarnessSet{}, fmt.Errorf("reading the seat's harness set: %w", err)
+		return executordomain.HarnessRead{}, fmt.Errorf("reading the seat's harness set: %w", err)
 	case !read.Complete:
-		return executordomain.HarnessSet{}, errors.New("the seat's harness set may hold a record this build cannot read")
+		return executordomain.HarnessRead{}, errors.New("the seat's harness set may hold a record this build cannot read")
 	}
-	return read.Set, nil
+	return read, nil
 }
 
 // openMemory is set as a launch hands it to its box, each file's content opened, a
@@ -177,6 +180,7 @@ const harnessObjectRefBytes = 1 << 10
 // harnessMemoryWrites applies a take of a seat's memory ([sandbox.MemoryWrites]).
 type harnessMemoryWrites struct {
 	log     harnessLogWrites
+	saved   harnessSaveReads
 	objects func() (harnessObjects, error)
 
 	// readers is whether every node applying the executor log reads a
@@ -203,7 +207,8 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 	if e.router == nil {
 		return nil
 	}
-	writes := harnessMemoryWrites{log: e.router.ExecutorWrites(), rebases: e.rebases, now: time.Now,
+	writes := harnessMemoryWrites{log: e.router.ExecutorWrites(), saved: e.router.ExecutorReads(),
+		rebases: e.rebases, now: time.Now,
 		objects: func() (harnessObjects, error) {
 			store, err := e.ExecutorSessions()
 			if err != nil || store == nil {
@@ -369,7 +374,8 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 // is asked to apply it.
 func harnessTurnOf(c sandbox.MemoryCapture, changes []executorkeep.FileChange, filedAt time.Time) executordomain.HarnessTurn {
 	return executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt}
+		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt,
+		SetAt: c.SetAt, Open: c.Open, Job: harnessJobOf(c.Launch, c.Job)}
 }
 
 // sealStores is c with each store it changed sealed into its object. One that

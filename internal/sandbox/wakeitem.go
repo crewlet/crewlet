@@ -353,6 +353,16 @@ func (r PendingRun) HoldsWake(id string) bool {
 	return slices.ContainsFunc(r.Steer.Notes, func(n RunNote) bool { return n.holdsWake(id) })
 }
 
+// KeepsWake reports whether r's record holds the wake named id and r did not hand
+// it back ([SealedWake.HandedBack]).
+func (r PendingRun) KeepsWake(id string) bool {
+	return slices.ContainsFunc(r.Steer.Notes, func(n RunNote) bool {
+		return n.IsWake() && slices.ContainsFunc(n.Wake.Wakes, func(w SealedWake) bool {
+			return w.ID == id && w.HandedBack == nil
+		})
+	})
+}
+
 // joinable reports whether wake may join item, its job's newest wake item: one
 // waiting that nothing served, no hook and no poll, with room under
 // [MaxItemWakes], [MaxWakeItemBytes] and [MaxWakeItemUnits]: A READ CLAIMS EVERY

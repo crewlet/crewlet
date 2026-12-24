@@ -52,18 +52,14 @@ func TestMain(m *testing.M) {
 	// A DIRECT BOX'S JOB runs under this binary as its supervisor, and a node's
 	// readiness starts one to see that it can.
 	jobsupervisor.DispatchIfSupervisor()
-	// THE CASES THAT RE-EXECUTE THIS BINARY: as the node they stop, by a
-	// signal and by taking its broker connection away, as the process a
-	// second interrupt kills, as the engine holding a store's lock
-	// ([holdTheStore]), and as an operator's command run beside a node
-	// ([offlineCommand]). Before the sink below, which each node probe
+	// THE CASES THAT RE-EXECUTE THIS BINARY: as the node they stop by a
+	// signal, as the process a second interrupt kills, as the engine holding a
+	// store's lock ([holdTheStore]), and as an operator's command run beside a
+	// node ([offlineCommand]). Before the sink below, which the node probe
 	// installs for itself: its log is what the parent reads the order of
 	// the shutdown from.
 	if os.Getenv(drainProbeEnv) != "" {
 		runDrainProbe()
-	}
-	if os.Getenv(lostBrokerProbeEnv) != "" {
-		runLostBrokerProbe()
 	}
 	if os.Getenv(interruptProbeEnv) != "" {
 		runInterruptProbe()

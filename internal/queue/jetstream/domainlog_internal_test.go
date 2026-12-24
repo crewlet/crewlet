@@ -65,7 +65,7 @@ func TestALookupWaitsOutACreateThatHasNotPropagated(t *testing.T) {
 		js.notFound.Store(3)
 		q := &Queue{js: js, timing: shortReadBack()}
 
-		if _, err := q.openProvisioned(t.Context(), "CREWLET_TRACKER_VECTORS"); err != nil {
+		if _, err := q.openProvisioned(t.Context(), "CREWLET_USAGE_LOG"); err != nil {
 			t.Fatalf("a stream that appeared on the fourth look was reported as %v", err)
 		}
 		if got := js.calls.Load(); got != 4 {

@@ -17,7 +17,7 @@ import (
 )
 
 // longestElectionTimeout is the longest a follower of the pinned nats-server
-// waits before it campaigns (maxElectionTimeoutDefault, v2.15.3 server/raft.go:329):
+// waits before it campaigns (maxElectionTimeoutDefault, v2.15.4 server/raft.go:329):
 // the longest a log's group goes with no leader, short of the new leader's
 // first heartbeat.
 const longestElectionTimeout = 9 * time.Second

@@ -83,9 +83,9 @@ var alarmMeaning = map[Kind]string{
 		"a minute, as after a broker restored from an older copy. No rows were " +
 		"deleted. A node with such rows refuses the log's reads and writes, every " +
 		"other data node its writes, and each raises this, naming the node whose rows " +
-		"reach furthest, until somebody chooses which history to keep. On the vectors' " +
-		"and the usage days' logs, where each node keeps its own copy, only a node with " +
-		"such rows does. A node that also stopped " +
+		"reach furthest, until somebody chooses which history to keep. On the usage " +
+		"days' log, where each node keeps its own copy, only a node with such rows " +
+		"does. A node that also stopped " +
 		"applying the log raises `log_stopped` instead.",
 	KindReadRefusals: "Reads are being refused for something other than " +
 		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
@@ -136,22 +136,12 @@ var alarmMeaning = map[Kind]string{
 		"floor cannot be read at all.",
 	KindSearchSlow: "Interactive search is over its target. The corpus has " +
 		"outgrown what one node's share of it can scan in the budget.",
-	KindSearchDegraded: "Searches are being answered without their semantic " +
-		"half: the embeddings provider or the vector domain is failing, or a " +
-		"node's copy of the vectors is out of service.",
 	KindSearchScoped: "Searches are being answered over part of the corpus " +
 		"because a node did not answer its bucket range, or its copy of what it " +
 		"scans is out of service.",
 	KindHistoryPartial: "Fleet history reads (turns, traces, the event log) " +
 		"are being answered without every data node, because one did not " +
 		"answer inside the fleet read budget.",
-	KindRecallBelowFloor: "Less of the corpus has current vectors than " +
-		"semantic recall claims to cover.",
-	KindIVFRecallBelowFloor: "The latest measurement of the " +
-		"semantic index found recall against the exact scan below the floor, " +
-		"in a query shape a search is issued in, even probing every list, " +
-		"which is the full scan's own candidate pool, so the first stage is " +
-		"below the floor on this corpus with or without the index.",
 	KindRecordsGated: "An apply gate dropped a record. A gated record is " +
 		"recoverable by nothing.",
 	KindFeedUnreadable: "A change record no build on this node can read. It is " +
@@ -229,9 +219,11 @@ var alarmMeaning = map[Kind]string{
 		"node, which reads it every quarter of an hour: with no data node running, nothing " +
 		"raises it.",
 	KindObjectsBucketRaiseRefused: "This node's `store.objects.nats_max_bytes` is larger " +
-		"than the reservation the fleet's object bucket holds, and its boot did not raise " +
-		"the bucket to it, so uploads stay held to the smaller reservation. The decision " +
-		"is taken again at the node's next boot.",
+		"than the reservation the fleet's object bucket holds, and the node has not raised " +
+		"the bucket to it, so uploads stay held to the smaller reservation. Either the broker " +
+		"refused at the node's boot, which is decided again at its next one, or the node has " +
+		"not been able to ask for " + spoken(ObjectsRaiseGrace) + ". It goes on asking then, " +
+		"and the alarm clears once it has raised the bucket.",
 	KindObjectiveBurn: "A service objective this node measures (publishing, serving a " +
 		"document, a frame becoming ready in a viewer's browser, a datastore verdict, " +
 		"a committed change reaching the sockets watching it, a wake leaving the " +
@@ -381,6 +373,13 @@ var alarmMeaning = map[Kind]string{
 		"asks it for each mirror. A mirror whose attempt waits behind " +
 		"others for one of the node's two slots, or is still running, is " +
 		"not level either, and is counted all the same.",
+	KindCodeCopyDamaged: "This Gitlet node's copy of a repository is damaged and no " +
+		"repair has ended it: the rebuild that git's failure asked for failed or " +
+		"changed nothing, a damaged pack could not be downloaded again, or a check " +
+		"left what it found. The line names the first three copies, each with why " +
+		"and whether it is being repaired now. Damage that a repair ends raises " +
+		"nothing. Raised by the node that holds the copy, from its own memory: one " +
+		"that restarts says nothing of it until git fails in the copy again.",
 	KindExecutorResumeBlocked: "A seat's executor finished its job, but the " +
 		"resume of the turn it belongs to keeps failing on a condition only " +
 		"an operator clears: the disk of the node holding the seat full, " +

@@ -46,6 +46,24 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor:   "token:ops",
 		summary: "token:ops backup to /var/backups/two failed",
 	}, {
+		name: "damaged repository copies the Advisor had repaired",
+		payload: NewCodeRepairRequested(CodeRepairRequested{ActorName: "engine:advisor", ActorKind: "system",
+			OperatorID: "engine:advisor", Copies: 2, Outcome: AuditApplied}),
+		actor:   "engine:advisor",
+		summary: "engine:advisor had 2 damaged repository copies repaired",
+	}, {
+		name: "one damaged repository copy a person had repaired",
+		payload: NewCodeRepairRequested(CodeRepairRequested{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Copies: 1, Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder had 1 damaged repository copy repaired",
+	}, {
+		name: "a repair asked for where no server knows of a damaged copy",
+		payload: NewCodeRepairRequested(CodeRepairRequested{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Outcome: AuditRefused, Refusal: "nothing_damaged"}),
+		actor:   "jane-founder",
+		summary: "jane-founder asked for the damaged repository copies to be repaired: refused (nothing_damaged)",
+	}, {
 		name: "a credential set on a model, named and never valued",
 		payload: NewModelActed(ModelActed{ActorName: "jane-founder", ActorKind: "human",
 			OperatorID: "session:0f3c", Action: ModelCredential, ProviderKey: "sonnet",
@@ -207,6 +225,9 @@ func TestOnlyARefusedOrFailedCallIsMarkedFailed(t *testing.T) {
 		}
 		if got := NewBackupRequested(BackupRequested{Outcome: o}).Failed; got != want {
 			t.Errorf("a backup that was %s is failed=%v, want %v", o, got, want)
+		}
+		if got := NewCodeRepairRequested(CodeRepairRequested{Outcome: o}).Failed; got != want {
+			t.Errorf("a repair of the damaged copies that was %s is failed=%v, want %v", o, got, want)
 		}
 		if got := NewRepoConfigTrustActed(RepoConfigTrustActed{Outcome: o}).Failed; got != want {
 			t.Errorf("a repository config trust that was %s is failed=%v, want %v", o, got, want)

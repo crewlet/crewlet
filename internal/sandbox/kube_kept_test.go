@@ -1174,6 +1174,7 @@ func TestAFullClaimQuotaEvictsTheHomeKeptLongestAgo(t *testing.T) {
 	t.Parallel()
 	f := newKeptKube(t)
 	homes := f.homes(t, "f1eet/node-1")
+	f.cluster.Advance(0) // FROZEN BEFORE THE FIRST KEEP: a live clock can tick a second before the hour is added.
 	oldBox, old := keepOneSince(t, f, homes, f.cluster.Now().Add(2*time.Hour))
 	f.cluster.Advance(time.Hour)
 	newBox, kept := keepOne(t, f, homes)

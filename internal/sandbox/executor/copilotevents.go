@@ -454,7 +454,7 @@ func (d *copilotEvents) Line(line []byte) {
 			d.transcript.said(text)
 		}
 	case "user.message":
-		if strings.HasPrefix(data.ClientTurnID, copilotTurnPrefix) {
+		if strings.HasPrefix(data.ClientTurnID, copilotTurnPrefix) || strings.HasPrefix(data.ClientTurnID, copilotHoldPrefix) {
 			d.transcript.handed(data.Content)
 		}
 	case "tool.execution_start":
@@ -492,6 +492,15 @@ func (d *copilotEvents) Line(line []byte) {
 		d.transcript.add(activityline.Words(activityline.TagError, failure))
 	case "abort":
 		d.aborted = true
+	case copilotShellsEvent:
+		var ended struct {
+			Shells []struct{ ID, Command string }
+		}
+		if json.Unmarshal(line, &ended) == nil {
+			for _, sh := range ended.Shells {
+				d.shellStopped(sh.ID, sh.Command)
+			}
+		}
 	case copilotOverEvent:
 		d.over = true
 		d.shellsLeft()

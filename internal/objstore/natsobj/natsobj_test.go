@@ -2562,8 +2562,8 @@ func TestASealedBucketIsNeverRaised(t *testing.T) {
 	if err := b.Seal(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Raise(t.Context(), 2*testCeiling); err == nil {
-		t.Fatal("a sealed bucket's reservation was raised")
+	if _, err := b.Raise(t.Context(), 2*testCeiling); !errors.Is(err, natsobj.ErrSealed) {
+		t.Fatalf("a raise of a sealed bucket answered %v, want ErrSealed", err)
 	}
 	if got := bucketConfig(t, c).MaxBytes; got != testCeiling {
 		t.Fatalf("the sealed bucket holds %d, want the %d it was sealed at", got, testCeiling)

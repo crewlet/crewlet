@@ -152,12 +152,11 @@ export const GIVEN: ReadonlySet<string> = new Set([
  * it was in (its call, a join, a decline, a leave, a message, the close, a
  * verdict), stamped with that turn's id.
  *
- * `knowledge_read` is here for every one of its ways in, the two the ENGINE
- * chose (`prefetch`, `skill_injected`) as well as the three the model did. The
- * GIVEN band draws only the prefetch blocks and the prompt weights, so a row
- * filed there would go unrendered; here its summary names the pages and the
- * query, which is what a reader scanning a turn for "what did it look at" is
- * after.
+ * `knowledge_read` is here for every one of its ways in, the one the ENGINE
+ * chose (`skill_injected`) as well as the three the model did. The GIVEN band
+ * draws only the prefetch blocks and the prompt weights, so a row filed there
+ * would go unrendered; here its summary names the pages and the query, which is
+ * what a reader scanning a turn for "what did it look at" is after.
  */
 export const DID: ReadonlySet<string> = new Set([
   "executor_launched",

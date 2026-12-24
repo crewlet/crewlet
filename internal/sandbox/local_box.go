@@ -708,7 +708,7 @@ func (b *directBox) resume() {
 func (b *directBox) Close(ctx context.Context) error {
 	killJobGroup(ctx, b.layout)
 	endMarked(ctx, b.layout, JobStopGrace)
-	_ = collectCredentials(ctx, b.layout, b.credentials) // logged, and the box ends either way
+	collectCredentials(ctx, b.layout, b.credentials)
 	sweepPlaced(b.layout)
 	removeBox(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
@@ -1518,7 +1518,7 @@ func (b *containerBox) Close(ctx context.Context) error {
 	if err := b.remove(ctx); err != nil {
 		return err
 	}
-	_ = collectCredentials(ctx, b.layout, b.credentials) // logged, and the box ends either way
+	collectCredentials(ctx, b.layout, b.credentials)
 	removeBox(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
 	return nil

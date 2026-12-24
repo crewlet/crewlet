@@ -40,6 +40,7 @@ var replayAfterRestart = map[string]replayFate{
 	"assistant.replay":    {tolerated: "it hands back a turn's frames and changes nothing"},
 	"live.relay":          {tolerated: "it answers what the peer's appliers committed and changes nothing"},
 	"code.search":         {tolerated: "it reads the repositories it is assigned and changes nothing"},
+	"code.repair":         {tolerated: "it has the node repair the copies it knows are damaged then, which is what was asked and harms nothing"},
 	"mcp.check":           {tolerated: "it starts a server, lists its tools and stops it: a probe a person asked for, on a node it names"},
 	"assistant.frame":     {tolerated: "a one-way frame keeps no id: a copy says only what the original said, until it expires"},
 	"presence":            {tolerated: "a one-way frame keeps no id: a copy says only what the original said, until it expires"},

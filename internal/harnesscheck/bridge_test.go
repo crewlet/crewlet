@@ -221,6 +221,8 @@ func (i *noteInbox) Wait(_ context.Context, after int) ([]mcpbridge.SteerNote, <
 		{Seq: 2, ID: spokeID, Message: spokeText, Inbox: executor.InboxID(i.harness, checkLaunch, spokeID)}}, make(chan struct{})
 }
 
+func (i *noteInbox) Due(context.Context) (bool, <-chan struct{}) { return false, make(chan struct{}) }
+
 func (i *noteInbox) Read(_ context.Context, ids []string, _ map[string]time.Time) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()

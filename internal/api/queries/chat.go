@@ -553,6 +553,10 @@ type chatHit struct {
 	// where it was cut, so one screen's rows are not fifty times another's.
 	Snippet string `json:"snippet,omitempty"`
 
+	// Matched is what of the message the query matched, as it is written: what
+	// a screen marks. Empty, never null.
+	Matched []string `json:"matched"`
+
 	At    time.Time `json:"at"`
 	Score float64   `json:"score"`
 }
@@ -652,7 +656,7 @@ func (s Sources) chatSearch(ctx context.Context, p Params) (any, error) {
 			ChannelName: room.Name, ChannelKind: room.Kind,
 			ThreadRoot: hit.ThreadRoot, Author: hit.Author,
 			AuthorKind: chatlet.AuthorKind(hit.AuthorKind), Snippet: hit.Snippet,
-			At: hit.CreatedAt, Score: hit.Score,
+			Matched: append([]string{}, hit.Matched...), At: hit.CreatedAt, Score: hit.Score,
 		})
 	}
 	return out, nil

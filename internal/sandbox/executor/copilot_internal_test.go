@@ -1672,11 +1672,12 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 // earlier run wrote is the clear's to remove: the instructions, a fresh
 // session's copy, the scratch homes of the guard and of the question where it
 // compacts, the files saying memory is off and the settings held aside, the
-// mapping to a GitHub mirror and its mark, the run's own notes extension, and
-// nothing else of the home's.
+// mapping to a GitHub mirror and its mark, the run's own notes extension, what
+// a held run writes (the process holding it, and the shells that ended with it),
+// and nothing else of the home's.
 //
-// Mutation: clear the whole extensions directory, or write the extension for
-// every run, and the case fails.
+// Mutation: clear the whole extensions directory, write the extension for every
+// run, or leave a held run's file out of the clear, and the case fails.
 func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
@@ -1692,7 +1693,8 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
 		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotSettingsAside(), paths.CopilotEnding(),
-		paths.CopilotMapSeen(), paths.CopilotUnheld()}) ||
+		paths.CopilotMapSeen(), paths.CopilotUnheld(), paths.CopilotAsking(), paths.CopilotAsking() + ".next",
+		paths.CopilotStopped()}) ||
 		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotGuardDir(), paths.CopilotPoint(),
 			paths.CopilotMirror()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)

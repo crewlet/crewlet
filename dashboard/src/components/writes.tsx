@@ -46,6 +46,7 @@ import { useAct } from "~/lib/useAct.ts";
 import { projectEditHold } from "~/lib/useWriteAccess.ts";
 import { useSeatMessage } from "~/lib/seatMessage.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { noTaskWords } from "~/lib/search.ts";
 import { useSearchQuery } from "~/lib/useSearchQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -1055,7 +1056,7 @@ function AssignToSeatDialog({
   // the list says why rather than "No task matches" (`useSearchQuery`).
   const search = useSearchQuery(
     "work_search",
-    { q, mode: "hybrid", limit: ASSIGN_SEARCH },
+    { q, limit: ASSIGN_SEARCH },
     { enabled: q.length >= ASSIGN_MIN_TERM },
   );
   // THE VERSION THE HAND-OFF IS CONDITIONAL ON, read for the task chosen.
@@ -1161,22 +1162,16 @@ function AssignToSeatDialog({
                 onOpenChange={setListOpen}
                 options={options}
                 emptyMessage={
-                  search.tooLong ??
-                  search.withheld ??
-                  (search.error ? (
+                  search.error ? (
                     <QueryState
                       error={search.error}
                       refusal={search.refusal}
                       detail={search.detail}
                       loading={false}
                     />
-                  ) : search.loading ? (
-                    "Searching…"
-                  ) : search.data && !search.data.available ? (
-                    "Still indexing. Try again shortly."
                   ) : (
-                    "No task matches"
-                  ))
+                    noTaskWords(search)
+                  )
                 }
                 onCommit={(option) => {
                   const hit = hits.find((h) => h.id === option.value);

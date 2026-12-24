@@ -31,12 +31,13 @@ read the finding and pressed the button, agents went on without it. **While it l
 into a finding, the model may now send a few requests with nobody asked, on these
 terms:**
 
-- **What it may send is a column of the authority table** (`alone`), and four verbs
-  carry it: a model's check and retry, a tool server's check and retry. A verb may carry
-  it when no choice of when or on what makes it harmful: it writes no document and no
-  credential, stops nothing that serves, and only tests or tries again what the
-  company's own document sets up. Every other write of the engine's own principal is
-  refused `not_alone`, whatever permissions it holds.
+- **What it may send is a column of the authority table** (`alone`), and five verbs
+  carry it: a model's check and retry, a tool server's check and retry, and the repair of
+  the repository copies the Gitlet servers know are damaged. A verb may carry it when no
+  choice of when or on what makes it harmful: it writes no document and no credential,
+  stops nothing that serves, and only tests, tries again or repairs what the company
+  itself runs. Every other write of the engine's own principal is refused `not_alone`,
+  whatever permissions it holds.
 - **It is sent as anybody's is**, through the API's own handler in the engine's process:
   the route's guard, the audit and the drain meet it. No credential off the wire can
   present that principal.
@@ -58,10 +59,11 @@ terms:**
 
 A look reads what vendors and strangers wrote, and one of them may write to steer it.
 Its instructions say whose words those are, and nothing rests on it heeding them. The
-most any words can have it do is test or try again something the company itself runs, ten
-times in a look at the most, each on the record; the names it may give are those the
-company's document holds. The most a false "it ended" can do is keep a finding off the
-list of what to change until its check, twice, and it is shown as being checked.
+most any words can have it do is test, try again or repair something the company itself
+runs, ten times in a look at the most, each on the record; the names it may give are those
+the company's document holds, and a repair names nothing. The most a false "it ended" can
+do is keep a finding off the list of what to change until its check, twice, and it is
+shown as being checked.
 
 ## Why the obvious alternatives are wrong
 
@@ -80,6 +82,6 @@ list of what to change until its check, twice, and it is shown as being checked.
 
 ## What this does not decide
 
-Which verbs join the four later: each does in a reviewed change that says how it meets
+Which verbs join the five later: each does in a reviewed change that says how it meets
 the test above. Backups and their restore tests, which are duties of their own and ask no
 model.

@@ -22,8 +22,10 @@ import (
 // test harness installs.
 const mainProbeEnv = "CREWLET_MAIN_PROBE"
 
-// runMainProbe is the child: main(), and the exit main() did not take.
+// runMainProbe is the child: main(), and the exit main() did not take. One a case
+// started through [runProgram] ends with its case.
 func runMainProbe() {
+	endWithTheCase()
 	main()
 	os.Exit(0)
 }

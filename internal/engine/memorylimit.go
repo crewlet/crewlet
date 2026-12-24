@@ -45,13 +45,13 @@ type gitletMemory struct {
 func (m gitletMemory) figures() statelog.NodeMemory {
 	return statelog.NodeMemory{Memory: m.memory.Bytes, Runtime: m.lines.Runtime, Answers: m.lines.Answers,
 		PageCache: m.lines.PageCache, ReadLane: m.lines.ReadLane, Boxes: m.lines.Boxes, Rebuild: m.lines.Rebuild,
-		Transfers: m.transfers, PerTransfer: gitproc.TransferMemory, Floor: cache.MaintenanceFloor(),
+		Parent: m.lines.Parent, Transfers: m.transfers, PerTransfer: gitproc.TransferMemory, Floor: cache.MaintenanceFloor(),
 		Needed: m.needed}
 }
 
 // budgetNode is what this node's memory lines are computed from
-// ([nodeshape.Node]), with how its page cache is sized and the runs its
-// company makes on its host. Gitlet's reserve and the runtime's limit both
+// ([nodeshape.Node]), with how its page cache is sized, the runs its company
+// makes on its host and whether a parent process stays beside it. Gitlet's reserve and the runtime's limit both
 // read it.
 func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
 	var runs []config.HostRun
@@ -59,7 +59,7 @@ func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
 		runs = *held
 	}
 	n := nodeshape.Node(e.profile, boot, e.cores)
-	n.PageCacheSized, n.Runs = pageCacheSized(), runs
+	n.PageCacheSized, n.Runs, n.Parent = pageCacheSized(), runs, e.hasParent
 	return n
 }
 

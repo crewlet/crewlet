@@ -121,14 +121,6 @@ var allowed = []Allowance{
 	// -----------------------------------------------------------------
 	{
 		Package: "internal/store",
-		Test:    "TestCapabilityMatrix/VectorIndex",
-		When:    Always,
-		Why: "Turso has no reachable ANN vector index from Go; `USING vector`/`USING diskann` " +
-			"answer `unknown module name` even behind experimental=index_method. Recall is a " +
-			"scan behind the per-agent index, which internal/search is written against.",
-	},
-	{
-		Package: "internal/store",
 		Test:    "TestCapabilityMatrix/FullTextSearch",
 		When:    Always,
 		Why: "Turso has no fts5 and no `fts` index method, which is the whole reason " +
@@ -277,6 +269,22 @@ var allowed = []Allowance{
 		Why: "Needs a usable docker or podman. It is the only case whose container holds other bytes than " +
 			"its host at one path, so the only one that proves a script's own find follows a linked records " +
 			"directory in the container; the engine's reads are proven beside it on a stand-in runtime.",
+	},
+	{
+		Package: "internal/sandbox",
+		Test:    "TestARealContainersLinkedLoginIsRefreshedWhereItLeads",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case whose setup step and job follow an absolute " +
+			"link in a container of their own, where the home has another name than on the host; the table of " +
+			"links is proven beside it on a stand-in runtime.",
+	},
+	{
+		Package: "internal/sandbox",
+		Test:    "TestARealContainersVolumeHoldsNoLogin",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case that asks a real runtime for a container's " +
+			"mounts, an image's own VOLUME among them; what the launch does with the answer is proven beside it " +
+			"on a stand-in runtime.",
 	},
 	{
 		Package: "internal/imagetest",

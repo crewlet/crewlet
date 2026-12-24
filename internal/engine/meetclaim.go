@@ -45,7 +45,7 @@ const meetClaimWireVersion = 1
 // healthy node; five seconds is that at a store's slowest plus a garbage
 // collector's pause. Every holder is asked at once, so it is the whole wait for
 // the claims, well inside [sandbox.MeetClaimLife], which a claim outlives it by.
-// A seat asked whether it stays out is given [meetDecideBudget] in its place.
+// A seat asked what it says of the call is given [meetDecideBudget] in its place.
 const meetClaimAskBudget = 5 * time.Second
 
 // meetClaimClockAllowance is how far the caller's and a holder's clocks may
@@ -53,8 +53,8 @@ const meetClaimAskBudget = 5 * time.Second
 // every signed channel here allows.
 const meetClaimClockAllowance = 2 * objstore.AssumedClockSkew
 
-// meetClaimAsk is the caller's question to one holder: whether a seat it holds
-// stays out of the call, the call itself, or the claims to give back.
+// meetClaimAsk is the caller's question to one holder: what a seat it holds says of
+// the call, the call itself, or the claims to give back.
 type meetClaimAsk struct {
 	Version int `json:"v"`
 
@@ -77,7 +77,7 @@ type meetClaimAsk struct {
 	CallerTurn string   `json:"caller_turn,omitempty"`
 	Seats      []string `json:"seats,omitempty"`
 
-	// DecideSeconds, set, asks whether Seats, one by itself, stays out, deciding
+	// DecideSeconds, set, asks what Seats, one by itself, says of the call, deciding
 	// within that many seconds, and claims nothing (meetintake.go). It weighs
 	// Summary, the meet's title, and Needed, the seats the caller meets nobody
 	// without.
@@ -85,12 +85,12 @@ type meetClaimAsk struct {
 	Summary       string   `json:"summary,omitempty" untrusted:"name"`
 	Needed        []string `json:"needed,omitempty"`
 
-	// StaysOut is, on a claim, what stands of each seat that decides and stays out:
-	// its holder judges it as it claims ([meetHolder.keptOut]).
-	StaysOut []meetStaysOut `json:"stays_out,omitempty"`
+	// Said is, on a claim, what stands of each seat that decides and starts no run for
+	// the call: its holder judges it as it claims ([meetHolder.decide]).
+	Said []meetSaid `json:"said,omitempty"`
 }
 
-// decides is how long each of q's seats has to decide whether it stays out, zero
+// decides is how long each of q's seats has to decide what it says of the call, zero
 // where q does not ask that.
 func (q meetClaimAsk) decides() time.Duration { return time.Duration(q.DecideSeconds) * time.Second }
 
@@ -109,7 +109,7 @@ func (q meetClaimAsk) subject() string {
 // Binding is the request's id and deadline (internal/signedask).
 func (q meetClaimAsk) Binding() (string, time.Time) { return q.ID, q.Deadline }
 
-// meetClaimReply is one holder's answer: the seats that stay out, each seat of
+// meetClaimReply is one holder's answer: what the seats asked say, each seat of
 // the call, or how many claims it gave back. It names its owner because a
 // scatter's replies carry no sender.
 type meetClaimReply struct {
@@ -117,7 +117,7 @@ type meetClaimReply struct {
 	Request  string           `json:"request"`
 	Owner    string           `json:"owner"`
 	Seats    []meetSeatAnswer `json:"seats,omitempty"`
-	StaysOut []meetStaysOut   `json:"stays_out,omitempty"`
+	Said     []meetSaid       `json:"said,omitempty"`
 	Released int              `json:"released,omitempty"`
 }
 
@@ -213,15 +213,17 @@ func (e *Engine) meetHolder(ctx context.Context, id uuid.UUID, caller sandbox.Pe
 	return h
 }
 
-// decide answers each seat for the call: the seat's existing run on the work
-// joins; else a seat that may start a turn has a slot claimed for it, unless what
-// it said as it was asked keeps it out; else it is declined, and why.
-func (h meetHolder) decide(ctx context.Context, seats []string, said []meetStaysOut) []meetSeatAnswer {
+// decide answers each seat for the call: the seat's existing run on the work, or the
+// one it gave the call to, joins; else a seat that may start a turn has a slot claimed
+// for it, unless what it said as it was asked keeps it out; else it is declined, and
+// why.
+func (h meetHolder) decide(ctx context.Context, seats []string, said []meetSaid) []meetSeatAnswer {
 	out := make([]meetSeatAnswer, 0, len(seats))
 	for _, seat := range seats {
-		answer, settled := h.standing(ctx, seat)
+		word := h.saidBy(seat, said)
+		answer, settled := h.standing(ctx, seat, word.Run)
 		if !settled {
-			if why := h.keptOut(ctx, seat, said); why != "" {
+			if why := h.keptOut(ctx, word); why != "" {
 				answer = declined(seat, why)
 			} else {
 				answer = h.claim(ctx, seat)
@@ -232,10 +234,11 @@ func (h meetHolder) decide(ctx context.Context, seats []string, said []meetStays
 	return out
 }
 
-// standing is seat's answer as it stands, with nothing claimed; settled is false
-// where a turn of it may start. The pause, the company's hold and the posture
-// come first, which end any turn of the seat, a joined run's included.
-func (h meetHolder) standing(ctx context.Context, seat string) (answer meetSeatAnswer, settled bool) {
+// standing is seat's answer as it stands, with nothing claimed, given the turn of the
+// run it gave the call to, "" for none; settled is false where a turn of it may start.
+// The pause, the company's hold and the posture come first, which end any turn of the
+// seat, a joined run's included.
+func (h meetHolder) standing(ctx context.Context, seat, given string) (answer meetSeatAnswer, settled bool) {
 	c := h.e.conditionsFor(nil)(seat)
 	if h.rt == nil || !c.AdmitsTriggers {
 		return declined(seat, meet.ReasonUnavailable), true
@@ -243,7 +246,7 @@ func (h meetHolder) standing(ctx context.Context, seat string) (answer meetSeatA
 	if v, held := meetHeld(c); held {
 		return declined(seat, cmp.Or(v.why, meet.ReasonUnavailable)), true
 	}
-	if answer, found := h.joined(ctx, seat); found {
+	if answer, found := h.joined(ctx, seat, given); found {
 		return answer, true
 	}
 	if why := h.e.meetMayStart(ctx, h.conversation, seat); why != "" {
@@ -336,11 +339,12 @@ func sayRoomUnasked(ctx context.Context, seat string, err error) {
 		"detail", "whether there is room for the seat's run could not be read, so it is not in the meet")
 }
 
-// joined is seat's answer where one of its runs is on the caller's work: joined
-// in that run where it takes a message now, a run in the meet's conversation
-// first; busy on the work where none does, since a second run of the seat on
-// the same work would duplicate it. found is false where no run is on it.
-func (h meetHolder) joined(ctx context.Context, seat string) (answer meetSeatAnswer, found bool) {
+// joined is seat's answer where one of its runs is on the caller's work, by what the
+// engine finds or by the seat's own word, given the turn it named: joined in that run
+// where it takes a message now, a run in the meet's conversation first; busy on the
+// work where none does, since a second run of the seat on the same work would
+// duplicate it. found is false where no run is on it.
+func (h meetHolder) joined(ctx context.Context, seat, given string) (answer meetSeatAnswer, found bool) {
 	runs, err := h.rt.pending.ListActiveForSeat(ctx, seat)
 	if err != nil {
 		return declined(seat, meet.ReasonUnavailable), true
@@ -348,7 +352,7 @@ func (h meetHolder) joined(ctx context.Context, seat string) (answer meetSeatAns
 	desk := &runsDesk{engine: h.e}
 	var onWork, takes []sandbox.PendingRun
 	for _, run := range runs {
-		if !h.on.Finds(run) {
+		if !h.on.Finds(run) && run.TurnID != given {
 			continue
 		}
 		onWork = append(onWork, run)
@@ -420,13 +424,13 @@ func (e *Engine) decideMeetClaim(ctx context.Context, q meetClaimAsk) (meetClaim
 	return e.answerMeetCall(ctx, caller, q), nil
 }
 
-// answerMeetCall is this node's answer to q of the call caller's run makes: the
-// seats that stay out where q asks that, else each seat's answer, claimed.
+// answerMeetCall is this node's answer to q of the call caller's run makes: what the
+// seats say of it where q asks that, else each seat's answer, claimed.
 func (e *Engine) answerMeetCall(ctx context.Context, caller sandbox.PendingRun, q meetClaimAsk) meetClaimReply {
 	if q.decides() > 0 {
-		return meetClaimReply{StaysOut: e.whoStaysOut(ctx, caller, q)}
+		return meetClaimReply{Said: e.saidOfCall(ctx, caller, q)}
 	}
-	return meetClaimReply{Seats: e.meetHolder(ctx, q.Meet, caller).decide(ctx, q.Seats, q.StaysOut)}
+	return meetClaimReply{Seats: e.meetHolder(ctx, q.Meet, caller).decide(ctx, q.Seats, q.Said)}
 }
 
 // callerRun is the calling run's row, read from the fleet's store. One that is
@@ -467,7 +471,7 @@ func (e *Engine) releaseMeetClaims(ids []uuid.UUID) int {
 // EVERY NODE SERVES, and only the addressed incarnation answers. Armed after
 // the node, whose incarnation a seat's lease names.
 //
-// WHETHER A SEAT STAYS OUT IS A REGISTRATION OF ITS OWN: its answer waits up to
+// WHAT A SEAT SAYS OF A CALL IS A REGISTRATION OF ITS OWN: its answer waits up to
 // [meetDecideBudget] for a model, and a claim, whose caller waits
 // [meetClaimAskBudget], would wait behind it for a slot.
 func (e *Engine) armMeetClaims(ctx context.Context) error {
@@ -482,7 +486,7 @@ func (e *Engine) armMeetClaims(ctx context.Context) error {
 	c.stops = append(c.stops, stop)
 	stop, err = e.backends.Queue.Serve(ctx, topics.HeldIntake, queue.ConcurrentAnswers, c.answer)
 	if err != nil {
-		return fmt.Errorf("engine: answer whether a seat this node holds stays out of a meet: %w", err)
+		return fmt.Errorf("engine: answer what a seat this node holds says of a meet's call: %w", err)
 	}
 	c.stops = append(c.stops, stop)
 	return nil

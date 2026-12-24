@@ -30,7 +30,7 @@ func (e *Engine) refsNearLimit(ctx context.Context, now time.Time) (gitlet.RefsN
 }
 
 // measureRefs takes code_refs_near_limit's figure on the trim's tick and keeps
-// it for the tick's reports, as [retention.measureCoverage] does.
+// it for the tick's reports.
 //
 // ON THE TICK, NEVER ON A REPORT: the reading walks every repository's live
 // refs and tombstones (up to gitlet.MaxRefsPerRepo +

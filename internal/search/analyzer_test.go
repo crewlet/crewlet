@@ -12,15 +12,18 @@ import (
 )
 
 // analyzedAs is what the analyzer reads of analyzerSample, digested, at each derivation the keyword indexes were
-// built at.
-var analyzedAs = map[int]string{
-	3: "13634522ed29d5913f9e50e10beb99ebd19f5cf1462f726a1ee35cbcba6e8d97",
+// built at: what a page, an item and a message are ranked by, and the words alone a change is matched by.
+var analyzedAs = map[int]struct{ ranked, matched string }{
+	5: {
+		ranked:  "75c28cda938304bc66d81c5703be9fd94f7305dbdfe0b370b202459e63bb4278",
+		matched: "5a6872fc4832c8556081986f69c1ca4f16b1814ca398dee3ed98e06b647d8db2",
+	},
 }
 
 // A CHANGED ANALYZER REBUILDS ITS INDEXES. A row an older analyzer wrote is under words no query asks for, and
 // nothing else says so: the search answers as if nobody had written it. So what the analyzer reads of one sample is
 // recorded beside [search.IndexDerivation], which has the knowledge base's index derive every row again; and the
-// change that moves it owes chat's and the changes' index a node migration that empties them, as 0094 did.
+// change that moves it owes chat's index, and where it moves a word the changes', a node migration that empties it.
 //
 // Mutation: change any rule of internal/textindex's analyzer, and this goes red naming what to do.
 func TestAChangedAnalyzerRebuildsItsIndexes(t *testing.T) {
@@ -30,15 +33,22 @@ func TestAChangedAnalyzerRebuildsItsIndexes(t *testing.T) {
 	if len(entries) < 1_500 {
 		t.Fatalf("the sample holds %d terms, too few to try the rules", len(entries))
 	}
-	h := sha256.New()
-	fmt.Fprintln(h, length)
+	ranked, matched := sha256.New(), sha256.New()
+	fmt.Fprintln(ranked, length)
 	for _, e := range entries {
-		fmt.Fprintf(h, "%q %d %q\n", e.Term, e.Freq, e.Forms)
+		fmt.Fprintf(ranked, "%q %d %q\n", e.Term, e.Freq, e.Forms)
 	}
-	if got, want := hex.EncodeToString(h.Sum(nil)), analyzedAs[search.IndexDerivation]; got != want {
+	fmt.Fprintf(matched, "%q", textindex.Terms(sample))
+	built := analyzedAs[search.IndexDerivation]
+	if got := hex.EncodeToString(ranked.Sum(nil)); got != built.ranked {
 		t.Errorf("the analyzer reads the sample as %s, and the indexes of derivation %d hold what one that read it as "+
-			"%q wrote. Raise search.IndexDerivation, add a node migration that empties the chat and change indexes "+
-			"(0094 is one), and record the new digest under the new derivation", got, search.IndexDerivation, want)
+			"%q wrote. Raise search.IndexDerivation, add a node migration that empties the chat index (0096 is one), and "+
+			"record the new digest under the new derivation", got, search.IndexDerivation, built.ranked)
+	}
+	if got := hex.EncodeToString(matched.Sum(nil)); got != built.matched {
+		t.Errorf("the analyzer reads the words of the sample as %s, and the change index holds what one that read them "+
+			"as %q wrote. Add a node migration that empties it too (0094 is one), and record the new digest", got,
+			built.matched)
 	}
 }
 
@@ -63,7 +73,8 @@ func analyzerSample() string {
 			"lateral laterally informativeness operationally conditionally applicational added egging offing " +
 			"stubbed budding tagged trimmed planning stopped stirred submitted fixed boxing timetabled generalized " +
 			"roughly freshly weekly " +
-			"k8s v2 2026 x1 a b deploy-pipeline work_items don't e.g."
+			"k8s v2 2026 x1 a b deploy-pipeline work_items don't e.g. " +
+			"https://docs.example.com/guides:8080/v1.27.0 a--b c...d e::f __g__ h@i j#k l+m Café-Bar 看config.yaml文件"
 		scripts = "Café cafe\u0301 ÜBER naïve Søren Łukasz Straße Þór Æsir œuvre ħaż ŧ ıI İstanbul đ ð Ǿ ǽ " +
 			"ΑΘΗΝΑ Αθήνα ΟΔΟΣ οδός ﬁnd ＡＷＳ １２３ ² ½ № Мой ёлка їжак " +
 			"कि हिन्दी में বাংলা தமிழ் كَتَبَ كتب שָׁלוֹם שלום ქართული አማርኛ " +

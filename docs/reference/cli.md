@@ -10,6 +10,7 @@ subcommand below is served by it.
 | Command | Description |
 |---------|-------------|
 | `crewlet run [config.yaml]` | Read Tier A bootstrap (positional, or `-config`; default `./crewlet.yaml`), connect to DB, run engine; falls into unconfigured state if its store boots on no revision |
+| `crewlet engine [config.yaml]` | The engine by itself, which `crewlet run` starts and stays beside. Run it only where something else starts it again whenever it ends, as Kubernetes does; see [`crewlet engine`](#crewlet-engine) |
 | `crewlet validate [file.yaml]` | Validate a Tier A or Tier B YAML, or a repository's `.crewlet/checks.yaml`, and print a summary (`-json` for located, classified problems and warnings); with no positional it checks both tiers via `-config` and `-company` |
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
@@ -23,7 +24,7 @@ subcommand below is served by it.
 | `crewlet retention set-capacity <stream> <bytes> -confirm <bytes>` | Change a log's byte ceiling, up or down, in a fleet-wide maintenance window costing three restarts (a Tier A ceiling is only the value the stream is created with). A raise the broker has no room for is refused **before** the window opens; one refused at the apply is reported as a refusal, not an unknown outcome |
 | `crewlet retention maintenance status\|abandon\|exclude -stream NAME` | Where that window stands, who has not acknowledged, and the two gestures that act on it |
 | `crewlet retention maintenance retire -node ID -confirm ID` | Record that no process will run under a node id again, so no capacity window counts it, nor a session take keeping media apart, while it runs nothing and stores no row; refused while it runs (a live presence lease, or a broker the metadata group hears) |
-| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack is refused unless `-discard` accepts they are applied on no node. One of the vectors' or the usage log is refused where the log no longer holds records this node's rows lack, unless `-force` goes on without them |
+| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, unless `-force` goes on without them |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -69,7 +70,6 @@ subcommand below is served by it.
 | `crewlet secrets unset <NAME>` | Remove a stored secret. `admin` through a node |
 | `crewlet secrets get <NAME> -reveal` | Print one stored value to stdout: break-glass, audited, CLI-only. `admin` through a node and a person present; a machine token is refused whatever it carries, so the token read is a Tier A one |
 | `crewlet secrets rekey [-dry-run]` | Re-encrypt stored secrets under the active keyring key. `admin` through a node |
-| `crewlet search eval [-store PATH]` | Measure the two-stage semantic search against the exact scan on the vectors a store file holds. Ground truth is the exact scan's own top-K, so no judgement is authored; exits non-zero below the floor for that corpus size |
 | `crewlet assistant eval -suite DIR` | Run a directory of evaluation cases through Ask Crewlet's orchestrator and catalogue in process: each case's scripted rounds by default (deterministic, no model called), or a candidate `providers.llm` entry with `-model KEY` to measure a model before switching to it. Exits non-zero when any case fails |
 | `crewlet llm list` | Every `providers.llm` entry the company declares: harness, model, how signed in |
 | `crewlet llm doctor [KEY]` | Verify `providers.llm` entries end to end: CLI installed, something signs it in, a real run calls a tool over the seat's tool route, the CLI's own shell is refused and its web tool reaches the network (`-no-smoke` stops before every real completion); for an entry a seat's executor launches on, also whether its CLI has an in-box runner and which tool bridge its box dials. Exits non-zero when any entry has a problem |
@@ -93,7 +93,7 @@ subcommand below is served by it.
 
 ---
 
-> **Every command except `crewlet run`, `crewlet mcp-relay` and `crewlet job-supervisor` logs at `warn`**: they open a store, whose
+> **Every command except `crewlet run`, `crewlet engine`, `crewlet mcp-relay` and `crewlet job-supervisor` logs at `warn`**: they open a store, whose
 > migration and open lines are noise on a one-shot command whose stdout is piped or diffed.
 > Export `CREWLET_LOG_LEVEL=debug` (or `info` / `error`) to turn it up and
 > `CREWLET_LOG_FORMAT=json` for a collector. `CREWLET_LOG_FILE` appends what the
@@ -247,6 +247,13 @@ crewlet run [<config.yaml>] [-company PATH | -import-company PATH] [-debug]
 
 Reads Tier A bootstrap and starts the agent engine.
 
+**It runs as two processes.** The one you start is small: it starts the engine,
+[`crewlet engine`](#crewlet-engine), with the same flags and stays beside it for
+as long as the node runs. It reads no configuration, opens no port and logs
+nothing, so all a node says is its engine's, and the memory it holds is the
+node's [parent process](memory.md#every-line) line. It ends as its engine ended and
+starts none again that failed: whatever runs the node does.
+
 **Tier B is not read from a file at runtime.** A running node serves the
 revision the fleet's [activation pointer](../concepts/control-plane.md) names,
 so a Tier B file on this command line only gets a document *into* the store
@@ -374,6 +381,8 @@ shape and rotation caps.
 | `69` | This node's [embedded broker declared itself dead](../concepts/seat-ownership.md#a-broker-that-declares-itself-dead) after the boot; the watchdog's exit leaves with no drain, after an `embedded_broker_died` log line and with the broker's reason on stderr. A broker declaring itself dead *during* the boot fails the start with status `1` |
 | `75` | The [watchdog](../concepts/seat-ownership.md#the-wedged-node-and-why-it-leaves) ended a wedged process, with no shutdown at all |
 
+A signal that ends the engine ends `crewlet run` too, so a node the kernel killed for its memory shows `137` in a container, as any program does.
+
 Every non-zero status is a node that wants restarting, so run it under something that restarts a process that exits non-zero (`Restart=on-failure`, a container restart policy).
 
 ### Every start says what its Tier A is worth knowing
@@ -473,13 +482,44 @@ Publishing knowledge and tool skills is its own command, not a flag on `run`: an
 Press `Ctrl+C` for graceful shutdown; signals escalate in two tiers:
 
 1. **First `Ctrl+C`**: graceful. Pressed while the node is still starting, it ends the boot (once an embedded broker's store recovery in progress has finished, which cannot be cut short), the listener answering a drain's answers, as far as a [starting node](api-endpoints.md#while-a-node-is-starting) can, until the boot has unwound. Once the node serves, every held seat quiesces, running LLM turns finish their rounds (no internal timeout; `drain_in_progress` logs the in-flight count every 10 s), and turns queued behind the concurrency limit return to the broker for prompt redelivery. The HTTP surface stays up **for the whole drain** and closes only when it completes: `/health` stays `200`, `/ready` answers `503` naming the drain, and the dashboard and every read keep answering. From the first moment it stops taking work: every webhook, config, secret and setup write, operator write and backup answers `503` with `{"error": "draining"}` and a `Retry-After` (the drain waits on in-flight turns, and accepting deliveries would make more), and so does a new git fetch or push, in git's own `text/plain` form. A git request already running is finished: once the turns are done, the listener stays up until the node has served none for five seconds (`git_draining`, `git_drain_complete`).
-2. **Second `Ctrl+C`**: the process exits immediately. The first signal hands signal handling back to the operating system so this works: in-flight turns are killed with their triggers unacknowledged, and the broker redelivers them once its ack window elapses. A node started with SIGINT ignored, as a background job of a non-interactive shell is (`crewlet run &` in a script), has no default to hand back; its second SIGINT still exits at once, with status 130 rather than by the signal, which a shell reports the same way (see [Force stop](../concepts/agent-runtime.md#graceful-shutdown)). A node started with SIGHUP ignored (`nohup crewlet run`) keeps ignoring a hangup, but starts every child, a box's run script among them, with SIGHUP's default.
+2. **Second `Ctrl+C`**: the process exits immediately. The first signal hands signal handling back to the operating system so this works: in-flight turns are killed with their triggers unacknowledged, and the broker redelivers them once its ack window elapses. A node started with SIGINT ignored, as a background job of a non-interactive shell is (`crewlet run &` in a script), has no default to hand back; its second SIGINT still ends it, with status 130 rather than by the signal, which a shell reports the same way (see [Force stop](../concepts/agent-runtime.md#graceful-shutdown)). A node started with SIGHUP ignored (`nohup crewlet run`) keeps ignoring a hangup, but starts every child, a box's run script among them, with SIGHUP's default.
 
 There is no third tier: the second is an unconditional exit.
+
+Send a signal to `crewlet run`, not to the engine below it. One that reaches both, as `Ctrl+C` and a systemd unit's do, counts once.
 
 Under an orchestrator, SIGTERM follows the same tiers; the host's grace period (k8s `terminationGracePeriodSeconds`, systemd `TimeoutStopSec`, Docker `--stop-timeout` / Compose `stop_grace_period`) is the SIGKILL backstop. See [Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown).
 
 When piping output, prefer `tee -i`: Ctrl+C reaches the whole pipeline, and a plain `tee` dies on the first press, taking the drain logs with it (the shutdown itself is unaffected).
+
+---
+
+## `crewlet engine`
+
+```
+crewlet engine [<config.yaml>] [the flags of crewlet run]
+```
+
+The engine by itself: what [`crewlet run`](#crewlet-run) starts and stays beside,
+and what `ps` shows below it. It takes the same flags, answers the same signals
+and ends with the same statuses.
+
+**Run it yourself only where something else starts it again whenever it ends**,
+status `0` included: two processes that each decide when an engine runs would undo
+each other's decisions.
+
+- **On Kubernetes** that is the kubelet, so a pod runs this command
+  (`args: [engine]`). A startup probe covers a container's first start alone: an
+  engine started again inside its container would be ended by the liveness probe
+  while it [recovers](../guides/deployment.md#sizing-the-startup-probe).
+- **Under systemd** it takes `Restart=always`.
+- **Everywhere else**, run `crewlet run`.
+
+An engine whose `crewlet run` is gone, however it went, drains and stops, so none is
+left holding the store and the ports the next one needs. The two are tied by two
+pipes, which `CREWLET_ENGINE_PARENT` names to the engine by descriptor, device and
+inode (`3:<device>:<inode>,4:<device>:<inode>`): `crewlet run` sets it, and an engine
+told of pipes that aren't there doesn't start, and says so.
 
 ---
 
@@ -1050,8 +1090,8 @@ crewlet migrate -check                   # report pending work, apply nothing
 
 **A node without `data` has nothing to migrate.** Its store is `store.scratch`,
 created fresh at the binary's own schema every time `crewlet run` starts, so
-`migrate` refuses it. The offline `config` and `search eval` commands refuse a
-scratch store too, since what they wrote would be gone at the next boot.
+`migrate` refuses it. The offline `config` commands refuse a scratch store too,
+since what they wrote would be gone at the next boot.
 `secrets`, and every command that resolves the company's `${VAR}`s, refuses one
 for another reason: a node without `data` holds none of the fleet's store (on
 the embedded topology its broker is a leaf of the members'). Name a running
@@ -2108,22 +2148,20 @@ generation (`GEN`); a position from a generation the log has left prints
 checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
 lists every log this node finds has lost records some node's rows hold, as after a broker restored from
 an older copy, with how far each node's rows reach on it and which reach furthest; it is absent when
-there is none, and leaves out the vector changelog and the usage log, which each node re-anchors for itself. `RESERVE` is the top of the ceiling every
-identity-claiming log (tracker, knowledge base, identity estate, artifacts log, artifact datastore,
-Ask Crewlet, chat, executor log, code log)
-keeps for
-gate records ([the gate reserve](../guides/retention.md#the-gate-reserve)); `-`
-on the vector changelog and the usage log, which keep none. `HEADROOM` is what
-is left of the rest, the ceiling ordinary writes are refused at, so a log at
-`0%` still takes an eviction.
+there is none, and leaves out the usage log, which each node re-anchors for
+itself. `RESERVE` is the top of the ceiling every log but the usage log keeps
+for gate records ([the gate
+reserve](../guides/retention.md#the-gate-reserve)); `-` on the usage log.
+`HEADROOM` is what is left of the rest, the ceiling ordinary writes are
+refused at, so a log at `0%` still takes an eviction.
 
-A term that does not apply prints `n/a`, not `0`: the
-vector log, identity estate, artifacts log, artifact
-datastore, Ask Crewlet, executor log and usage log have no wake
-feed, and an absent term differs from one that permits nothing. Where a log has
-one, its `feed_ack_floor` is that log's own feed. `PER DAY` prints `-` where nothing was measured (a
-compacted log, a log in its first two days and two hours, a node whose trim has not ticked)
-and `0 B` only for a log that took in nothing; see
+A term that does not apply prints `n/a`, not `0`: the identity estate,
+artifacts log, artifact datastore, Ask Crewlet, executor log and usage log
+have no wake feed, and an absent term differs from one that permits nothing.
+Where a log has one, its `feed_ack_floor` is that log's own feed. `PER DAY`
+prints `-` where nothing was measured (a compacted log, a log in its first two
+days and two hours, a node whose trim has not ticked) and `0 B` only for a log
+that took in nothing; see
 [Retention](../guides/retention.md#the-one-rate-and-what-it-is-held-against).
 
 **It exits non-zero exactly when this node has an active alarm**, on the
@@ -2132,7 +2170,7 @@ capturing stdout still gets the reason. An alarm
 that stands on logs names them: one measurement in its headline with the logs
 it was taken on (`log_headroom on usage: 3% of the log's byte ceiling for
 ordinary writes is left`, or a fleet that never had a backup as `backup_age on
-tracker, vectors, pages, iam, usage, …: no verified backup has been
+tracker, pages, iam, usage, …: no verified backup has been
 recorded, …`, once, since every log measured it in the same words), several as
 a line each with the term holding the log's trim (`  tracker (backup_floor): the
 trim has not advanced for 46h 33m, and the log is keeping up to 1840 record(s)
@@ -2300,17 +2338,14 @@ crewlet: the node answered 409: readmission_refused
 ```
 
 The comparison is the node's own write fence's: its **last
-published position** in each identity-claiming log (tracker, knowledge base, identity estate, artifacts log, artifact
-datastore, Ask Crewlet, chat, executor log, code log) against the
-**higher of
-the published floor and the log's first
-surviving sequence**, and the node must have applied every record up to the
-one just before it. A node that never published a position is judged as
-holding nothing; one whose position is from a generation the log has since
-left is refused. The judgement is made once, for every log, before any write,
-and a refusal writes nothing. A readmission that reaches
-some logs and not others is finished with `-op-id`, as an eviction
-is.
+published position** in every log but the usage log against the
+**higher of the published floor and the log's first surviving sequence**, and
+the node must have applied every record up to the one just before it. A node
+that never published a position is judged as holding nothing; one whose
+position is from a generation the log has since left is refused. The judgement
+is made once, for every log, before any write, and a refusal writes nothing. A
+readmission that reaches some logs and not others is finished with `-op-id`,
+as an eviction is.
 
 Let the node catch up on its own: start it if it
 is not running, and it replays what the log still holds or adopts a peer's
@@ -2349,19 +2384,18 @@ crewlet retention set-capacity CREWLET_TRACKER_LOG 8589934592 -confirm 858993459
 ```
 
 Changes a log's byte ceiling, raising or lowering it. A log's Tier A ceiling
-(`stream.tracker_log_max_bytes`, `stream.tracker_vectors_max_bytes`,
-`stream.pages_log_max_bytes`, `stream.iam_log_max_bytes`,
-`stream.usage_log_max_bytes`, `stream.artifacts_log_max_bytes`,
-`stream.artifact_data_log_max_bytes`, `stream.assistant_log_max_bytes`,
-`stream.chat_log_max_bytes`, `stream.executor_log_max_bytes`,
-`stream.code_log_max_bytes`, `stream.access_log_max_bytes`,
-`stream.atlas_log_max_bytes`, `stream.advisor_log_max_bytes`) is not a live
-setting, only the value its stream is created with. A resize is decided
-against usage, which a
-publisher keeps moving, so this runs with the whole fleet in a
-maintenance mode and costs **three fleet-wide restarts**, two more per retry. The
-[procedure is documented once](../guides/retention.md#changing-a-logs-ceiling);
-this command's help prints the five steps.
+(`stream.tracker_log_max_bytes`, `stream.pages_log_max_bytes`,
+`stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`,
+`stream.artifacts_log_max_bytes`, `stream.artifact_data_log_max_bytes`,
+`stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes`,
+`stream.executor_log_max_bytes`, `stream.code_log_max_bytes`,
+`stream.access_log_max_bytes`, `stream.atlas_log_max_bytes`,
+`stream.advisor_log_max_bytes`) is not a live setting, only the value its stream
+is created with. A resize is decided against usage, which a publisher keeps
+moving, so this runs with the whole fleet in a maintenance mode and costs **three
+fleet-wide restarts**, two more per retry. The [procedure is documented
+once](../guides/retention.md#changing-a-logs-ceiling); this command's help prints
+the five steps.
 
 `-confirm` repeats the byte count; the target is then fixed for the operation, since a verify compares the observed ceiling against it.
 
@@ -2381,20 +2415,19 @@ connection to it, so the assertion is yours.
 A target the log's ceiling already is opens no window (the verb run again after its own window closed with its
 answer lost). A target whose ordinary ceiling is at or below
 what the log already holds is refused before the window opens, naming both numbers and the least target that
-would do, since it would refuse every ordinary append. On identity-claiming logs the ordinary ceiling is the target less
-its [gate reserve](../guides/retention.md#the-gate-reserve), the larger of a
-sixteenth of it and seven of the log's largest records with a mebibyte beside
-them; on the vector changelog and the usage log, which hold no gate, it is the
-whole target. A target under the floor Tier A holds the log's own field to is
-refused too, naming the field: a gibibyte on the tracker's, knowledge
-base's, code log's, vector changelog's, artifacts log's, artifact datastore's
-and chat's, 64 MiB on the identity estate's, usage log's,
-Ask Crewlet's and executor log's. A target under the
+would do, since it would refuse every ordinary append. On every log but the
+usage log the ordinary ceiling is the target less its [gate
+reserve](../guides/retention.md#the-gate-reserve), the larger of a sixteenth
+of it and seven of the log's largest records with a mebibyte beside them; on
+the usage log, which holds no gate, it is the whole target. A target under the
+floor Tier A holds the log's own field to is refused too, naming the field: a
+gibibyte on the tracker's, knowledge base's, code log's, artifacts log's,
+artifact datastore's and chat's, 64 MiB on every other. A target under the
 current ceiling and above the usage is accepted, and is how a log gives a
-reservation back. A raise the broker cannot
-reserve is refused before the window opens too, wherever the node can read that limit (a lone
-embedded node, or a NATS account's own limit); a clustered member cannot, and
-there the broker refuses it when the window applies it.
+reservation back. A raise the broker cannot reserve is refused before the
+window opens too, wherever the node can read that limit (a lone embedded node,
+or a NATS account's own limit); a clustered member cannot, and there the
+broker refuses it when the window applies it.
 
 A window names at most 16 participants (every live member and data node, and
 every node with a position row that isn't
@@ -2526,9 +2559,9 @@ The four cases are where the log is followed **from**:
   written past it since, so the rows already hold every record the copy kept
   and it is followed from its end (one below the generation record the verb
   appends, so a record written while it ran is not applied past it either);
-  none is applied again. The vectors' and the usage log, of which every data
-  node keeps its own copy, are followed from the first record written since the
-  restore instead, and nothing on them is discarded. Where a trim has removed
+  none is applied again. The usage log, of which every data
+  node keeps its own copy, is followed from the first record written since the
+  restore instead, and nothing on it is discarded. Where a trim has removed
   some of those already, the node adopts a peer's snapshot by itself, and the
   verb refuses unless `-force` goes on without them. If any other log
   also holds records the rows do **not** (written after the restore, by a node
@@ -2744,90 +2777,6 @@ with `-o`. With no page it lists the pages, one per line.
 The pages in the repository hold only the prose around it, and the documentation
 site fills in this command's output for each version. It reads the binary alone:
 no configuration, no store, no network.
-
----
-
-## `crewlet search eval`
-
-```
-crewlet search eval [-store PATH] [-config crewlet.yaml] [flags]
-```
-
-Measures the semantic half of knowledge search (the two-stage 1-bit retrieval in
-[Knowledge System](../concepts/knowledge-system.md)) against the exact scan it
-approximates, **on your own vectors**. The engine's own quality gate measures
-the arithmetic on a seeded fixture and claims nothing about recall on your
-documents; over embedding-shaped generators the same arithmetic spans 0.29 to
-0.98 recall.
-
-**Ground truth is the exact scan's own top-K**, so no judgement is authored. The
-queries are held-out documents from the corpus, spread deterministically so two
-runs are comparable.
-
-**It reads a file, not a running node.** The running engine exclusively owns the
-replicated estate, so pass the copy inside a [backup](../guides/backup.md)
-(needs nothing stopped, same rows) or the node's own file with the engine
-stopped. A file a running engine holds is refused, naming that way around it.
-With neither `-store` nor a reachable Tier A file it has nothing to open. A path
-holding no file is refused rather than created, since an empty estate would
-report a corpus of nothing.
-
-```console
-$ crewlet search eval -store /var/backups/crewlet/2026-09-01/store-replicated.db
-corpus       118432 sources, text-embedding-3-large at 3072 dimensions
-measured     25 queries at depth 150 from 1200 candidates
-first stage  the semantic index: 128 of 1024 lists probed (index 116786-1f2e3d4c5b6a)
-index        measured on 118432 sources: 0.9812 against a 0.9800 floor in its worst shape (container:task), 0 head miss(es)
-recall       0.9761  (floor 0.9312 for this corpus size)
-worst query  0.9467
-head misses  0  (documents dropped from the exact top ten)
-scan recall  0.9803 with 0 head miss(es), from the same search with the full scan as its first stage
-narrowed     source:page      recall 0.9950  floor 0.9800  head misses 0  (25 of 25 scanned)  (scan 0.9950, 0 head miss(es))
-narrowed     source:task      recall 0.9772  floor 0.9368  head misses 0  (scan 0.9810, 0 head miss(es))
-narrowed     container:task   recall 0.9967  floor 0.9800  head misses 0  (19 of 21 scanned)  (scan 0.9967, 0 head miss(es))
-narrowed     container:page   recall 1.0000  floor 0.9800  head misses 0  (4 of 4 scanned)  (scan 1.0000, 0 head miss(es))
-verdict      the two-stage search recovers the exact ranking at the shipped depth, in every shape
-window       8192 bytes a source (the corpus's opening): a semantic search sees each source's title and body up to it, a keyword search the whole body
-past window  task  2110 of 104208 sources (2.0%), 7.4 MiB of 196.0 MiB of text (3.8%)
-past window  page  9874 of 14224 sources (69.4%), 402.1 MiB of 518.6 MiB of text (77.5%)
-```
-
-The last three lines print on every run: per corpus, how many sources and how
-much text lie past the window each vector was computed from, which a search by
-meaning cannot see and a keyword search still reads
-([Knowledge System](../concepts/knowledge-system.md#what-the-quality-of-this-can-and-cannot-be-promised)).
-That part reads every source's whole body.
-
-| Flag | Default | What it does |
-|---|---|---|
-| `-store PATH` | from `-config` | The replicated database to measure. Overrides the Tier A file |
-| `-config PATH` | `./crewlet.yaml` | Tier A, read only for the replicated store's path |
-| `-queries N` | `25` | Held-out documents to measure over; each is a full exact scan, which bounds the run |
-| `-limit N` | `150` | The depth recall is measured at (the shipped returned depth) |
-| `-candidates N` | `1200` | The stage-1 candidate depth (the shipped pair) |
-| `-model NAME` | most populated | The embedding model to measure |
-| `-dimensions N` | the model's | The width to measure |
-| `-probes N` | the index's own | Lists of the semantic index to probe. `0` takes the count the index's own training measured; larger shows what probing more would recall |
-| `-window BYTES` | the smaller of 8 192 and the model's own per-input bound | Bytes of each source the vectors were computed from, for the past-window report. The store does not carry the company's configuration, so state it when `providers.embeddings.max_input_tokens` or `max_batch_tokens` lowers the bound below the model's own (the embedding duty embeds the smaller of 8 192 bytes and that bound) |
-| `-fit` | off | Also print the corpus's mean pairwise cosine, the parameter the seeded fixture is fitted from |
-| `-metrics` | off | Print one `key value` line per metric instead of a report, window report included, as `search_eval_window_bytes` and, labelled by `source`, `search_eval_window_sources`, `search_eval_window_beyond_sources`, `search_eval_window_text_bytes` and `search_eval_window_beyond_bytes` |
-
-**It exits non-zero** when recall is below the floor for that corpus size, or
-when any document was dropped from the exact top ten, in any shape, so it can go
-in a schedule. Both matter: an aggregate of 0.98 can hide losing exactly the
-documents that mattered, and a semantic-only document the first stage drops
-leaves the fused answer entirely.
-
-Run it **monthly, and after any change to `providers.embeddings.model` or
-`providers.embeddings.dimensions`**. A report naming more than one embedding
-space is a refill in progress: until it finishes, documents still on the old
-model are not in the candidate pool, because the scan filters on the
-model/width pair.
-
-Below the floor, the remedy, in order: raise the quantization over-fetch
-(free in latency: stage one is a full scan whose cost does not depend on how
-many candidates it keeps), then an 8-bit first stage, which ships in the same
-release that moves the model default.
 
 ---
 

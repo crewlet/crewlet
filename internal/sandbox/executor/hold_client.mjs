@@ -1,7 +1,7 @@
 // The hold client a run's own node script asks the engine through how the run
 // ends where its main agent leaves work running, one copy for each such script
-// (opencode_over.js, kimi_driver.js, qwen_helper.mjs), written beside it in the box
-// (holdclient.go). It runs the note helper's hold client (`-adapter
+// (opencode_over.js, kimi_driver.js, qwen_helper.mjs, pi_hold.mjs,
+// copilot_hold.mjs), written beside it in the box (holdclient.go). It runs the note helper's hold client (`-adapter
 // hold-stdio`, whose lines internal/notehelper's holdstdio.go gives) for as
 // long as the run goes on, and starts it again where it exits: a box that
 // never starts one reports nothing, and the engine ends it as silent.
@@ -28,6 +28,40 @@ export const boundedName = (name) => {
   if (name.length <= NAME_CHARS) return name
   const cut = name.slice(0, NAME_CHARS + 1)
   return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
+}
+
+// oneLine is text on one line, its words a space apart: a command line's
+// arguments, or a value as a shell splits it into some.
+const oneLine = (text) => text.replace(/[\0\s]+/g, " ").trim()
+
+// VALUE_CHARS is the shortest value commandName puts back: a shorter one is as
+// likely an ordinary word of the command as the variable.
+const VALUE_CHARS = 8
+
+// AS_IS names the variables commandName leaves filled in: paths, no secret
+// among them, which an agent mostly types out itself.
+const AS_IS = new Set(["HOME", "OLDPWD", "PWD", "SHELL", "_"])
+
+// commandName names a piece of work by line, the command line of its process as
+// /proc has it, WITH ITS VARIABLES AS TYPED: a shell has filled them in, and a
+// name leaves the box, for the run's record and its page. Each value of env,
+// the environment the harness starts its commands with, is its variable again,
+// all in one pass, the longest first: one that holds another goes whole, and a
+// variable's name put in is not read again. BOUNDED LAST: a value cut short is
+// no longer found.
+export function commandName(line, env = process.env) {
+  const names = new Map()
+  for (const [name, set] of Object.entries(env)) {
+    const value = oneLine(set)
+    if (value.length >= VALUE_CHARS && !AS_IS.has(name) && !names.has(value)) names.set(value, name)
+  }
+  let command = oneLine(line)
+  if (names.size > 0) {
+    const values = [...names.keys()].sort((a, b) => b.length - a.length)
+    const any = new RegExp(values.map((value) => value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|"), "g")
+    command = command.replace(any, (value) => "$" + names.get(value))
+  }
+  return boundedName(command)
 }
 
 // unheardClock calls lost once a note given to the session has gone unheardMs
@@ -63,8 +97,10 @@ export function unheardClock({ unheardMs, waiting, over, lost }) {
 // what to send, or null with nothing to ask; say hands a note to the session,
 // resolving false where it could not; end is told why once, and nothing is
 // asked after; gone, where given, says the run is over and no helper is to be
-// started again.
-export function holdThrough({ helper, url, tries, report, say, end, gone = () => false }) {
+// started again. tells is whether the harness itself tells its main agent of
+// the end of what it left running; where it does not, the engine does. stop ends
+// the asking from the run's side.
+export function holdThrough({ helper, url, tries, report, say, end, gone = () => false, tells = true }) {
   let child
   let sent
   let given = 0
@@ -91,7 +127,7 @@ export function holdThrough({ helper, url, tries, report, say, end, gone = () =>
     // A helper just started has nothing to ask, as a null report says, so it is
     // sent the report only once there is one.
     sent = "null"
-    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", HOLD_ENV, "-tries", tries, "-tells"], {
+    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", HOLD_ENV, "-tries", tries, ...(tells ? ["-tells"] : [])], {
       env: { ...process.env, [HOLD_ENV]: url },
       stdio: ["pipe", "pipe", "inherit"],
     })
@@ -143,5 +179,9 @@ export function holdThrough({ helper, url, tries, report, say, end, gone = () =>
     given = number
     if (child !== undefined) write(child, { delivered: number })
   }
-  return { changed, delivered }
+  const stop = () => {
+    over = true
+    child?.stdin.end()
+  }
+  return { changed, delivered, stop }
 }

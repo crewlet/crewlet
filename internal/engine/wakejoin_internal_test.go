@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // startRun puts a second run of swe's on the store, turn's, working conversation
@@ -460,6 +461,51 @@ func TestAnEventAboutARunsWorkWaitsOnItAndIsHandedOverWhereStated(t *testing.T) 
 	}
 	if got := r.filed(t); !slices.Equal(got, []string{stated.ID.String()}) {
 		t.Errorf("the run was handed %v, want the stated review", got)
+	}
+}
+
+// WHAT WAS ABOUT NO RUN AS THE ROUTER READ IT REACHES THE RUN IT COMES TO BELONG TO: a
+// message, or the notice that a task is over, is found to be about none of the seat's
+// runs; one of them then writes in its conversation or on its task, and the dispatcher
+// finds it that run's. It is filed there, not left waiting behind a run that never hears
+// of it.
+//
+// Mutation: skip a run for every wake once decided for its job, in place of those its
+// record answered for, and neither is ever filed.
+func TestWhatWasAboutNoRunReachesTheRunItComesToBelongTo(t *testing.T) {
+	t.Parallel()
+	item := worklet.ItemConversation("t-1")
+	for name, tc := range map[string]struct {
+		conversation string
+		comes        func(*testing.T, *routerRig) *events.Event
+	}{
+		"a message": {"chat:C9", func(t *testing.T, r *routerRig) *events.Event {
+			return r.post(t, "ceo", "chat:C9", "and mind the EU region", 7)
+		}},
+		"the end of a task": {item, func(t *testing.T, r *routerRig) *events.Event {
+			notice, tasks := endedItem(endings["cancelled"])
+			r.e.wakeTasks = tasks
+			return r.tracked(t, "op", "ceo", notice, 40)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r, _ := besideRig(t)
+			chartRigFor(t, r)
+			ev, route := tc.comes(t, r), r.e.seatRoute("swe")
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+			if filed := r.filed(t); len(filed) != 0 || !route.memo.done(r.job, ev.ID.String()) {
+				t.Fatalf("the router filed %v, and decided it for no run: %v", filed, route.memo.done(r.job, ev.ID.String()))
+			}
+			r.wroteIn(t, "run-1", tc.conversation)
+			if at, err := r.e.beside(ctx, "swe", []*events.Event{ev}); err != nil || at.Key == "" {
+				t.Errorf("it waits on %+v, %v, want the run that wrote there since", at, err)
+			}
+			if filed := r.filed(t); !slices.Equal(filed, []string{ev.ID.String()}) {
+				t.Errorf("the run was handed %v, want what it waits for", filed)
+			}
+		})
 	}
 }
 

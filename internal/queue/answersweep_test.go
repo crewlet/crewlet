@@ -51,14 +51,16 @@ var answerDecls = map[string]answerDecl{
 	"internal/engine|topics.MCPCheck": {kind: "AnswerMCPCheck", in: "internal/engine"},
 	"internal/engine|topics.CodeStatus": {small: "a node's cache status and its cache.HotRepos hottest " +
 		"repositories (host.CodeStatus)"},
+	"internal/engine|topics.CodeRepair": {small: "the copies a node is repairing (codeRepairReply): a count, " +
+		"and at most codeCopiesNamed of them, a name, a node and a reason each, under 16 KiB"},
 	"internal/engine|boxArchiveSubject(e.id)": {small: "one ask's verdict: a code, an object key, a " +
 		"size and a sentence held to boxArchiveDetailMax (sandbox.BoxArchiveReply), under 2 KiB"},
 	"internal/engine|topics.HeldPark": {small: "whether a park holds a seat's inbox (heldParkReply), " +
 		"under 1 KiB"},
 	"internal/engine|topics.HeldMeet": {small: "each asked seat's answer to a meet's claim (meetClaimReply): " +
 		"a state, a reason and ids, no more seats than meet.MaxColleagues"},
-	"internal/engine|topics.HeldIntake": {small: "whether an asked seat stays out of a meet (meetClaimReply): a " +
-		"reason and the turns of its working runs"},
+	"internal/engine|topics.HeldIntake": {small: "what an asked seat says of a meet's call (meetClaimReply): a " +
+		"reason, the run it gave the call to and the turns of its working runs"},
 	"internal/engine|topics.CodeHolds": {small: "which of the asked keys a running turn holds " +
 		"(codeHoldsAnswer), no more than the request named"},
 	"internal/presence|topics.PresenceAsk": {small: "the people of one room on this node, a name and a " +

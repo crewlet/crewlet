@@ -1,6 +1,7 @@
 // Package textindex is the engine's own keyword search: an analyzer that turns
 // a document into terms, a BM25 ranker over the inverted list those terms are
-// stored in, and [Reading.Find], which asks the same of one text no index holds
+// stored in, [Show], which reads a document found for what its hit shows, and
+// [Reading.Find], which asks the same of one text no index holds
 // — whether it holds a query's every term, and where the first is — read as it
 // is written or through a JSON text's escapes ([Reading]), and [Reading.FindIn]
 // of one handed over in pieces, which [Reading.MayHold] says of a text whether
@@ -67,6 +68,22 @@
 // neighbouring characters, so a query's pairs are found in any text that holds
 // it. A character is a term of its own only where it stands alone: kept beside
 // the pairs it would double the index, for queries of one character.
+//
+// # Names written whole
+//
+// A path, a metric, a setting or a work item's key is typed whole, and its
+// words alone rank a page that repeats one of them beside the page that writes
+// it. So a ranked search has one more kind of term: a NAME, two words or more
+// each joined to the next by one of `. _ - / :` ([nameReader]), as it is
+// written, beside the words it is made of.
+//
+// Measured over the docs of the same three projects, a name one to three of
+// their sections write as code searched for, and one of those wanted: its words
+// alone .776, .812 and .790, the name beside them .951, .912 and .911, and a
+// heading ranks no worse. It is a tenth more rows of index.
+//
+// NOT IN A SEARCH THAT WANTS EVERY WORD ([Terms]): the name would be one more
+// thing to hold, and "deploy pipeline" no answer to `deploy-pipeline`.
 //
 // # Where the SQL lives
 //
@@ -187,7 +204,8 @@ type Entry struct {
 }
 
 // Analyze turns a document into its terms, sorted, and its length: how many
-// words it holds.
+// words it holds. Its names are among the terms (package doc, "Names written
+// whole") and add nothing to its length.
 //
 // The index and the query side read words through one tokenizer ([wordReader]).
 //   - Case is folded, and an accent dropped.
@@ -199,12 +217,11 @@ type Entry struct {
 //     kept beside it (package doc, "A term and its forms").
 func Analyze(text string) (entries []Entry, length int) {
 	counts := map[string]int{}
-	Plain.tokenize(text, func(form []byte, _ int) bool {
-		counts[string(form)]++
+	eachTerm(text, func(word []byte, _ int) {
+		counts[string(word)]++
 		length++
-		return true
-	})
-	if length == 0 {
+	}, func(name []byte, _, _ int) { counts[string(name)]++ })
+	if len(counts) == 0 {
 		return nil, 0
 	}
 	type written struct{ term, form string }
@@ -266,16 +283,17 @@ func (t QueryTerm) Typed(freq int, forms string) int {
 	return min(typed, freq)
 }
 
-// QueryTerms is a query's terms, each once, in the order they were typed.
+// QueryTerms is a query's terms for a ranked search, its words' and its names',
+// each once, in the order they were typed.
 //
 // A repeated query word does NOT count twice: typing a word again must not
 // double its weight.
 //
-// THROUGH THE SAME TOKENIZER as [Analyze]: a second loop here would drift
+// THROUGH THE SAME READERS as [Analyze]: a second loop here would drift
 // silently, a query for a word plainly in the document returning nothing.
 func QueryTerms(query string) []QueryTerm {
 	var out []QueryTerm
-	Plain.tokenize(query, func(form []byte, _ int) bool {
+	hear := func(form []byte) {
 		typed := string(form)
 		term := termString(typed)
 		i := slices.IndexFunc(out, func(q QueryTerm) bool { return q.Term == term })
@@ -286,18 +304,25 @@ func QueryTerms(query string) []QueryTerm {
 		if !slices.Contains(out[i].Forms, typed) {
 			out[i].Forms = append(out[i].Forms, typed)
 		}
-		return true
-	})
+	}
+	eachTerm(query, func(word []byte, _ int) { hear(word) }, func(name []byte, _, _ int) { hear(name) })
 	return out
 }
 
-// Terms is [QueryTerms] without the forms typed, for a search that asks only
-// whether a text holds a term ([Reading.Find]), in whatever form.
-func Terms(query string) []string {
+// Terms is the terms of a text's words, each once, in the order they are
+// written: what a search asks for, and keeps of its documents, where a text has
+// to hold every word of the query, in whatever form ([Reading.Find]). It names
+// no names (package doc, "Names written whole").
+func Terms(text string) []string {
 	var out []string
-	for _, q := range QueryTerms(query) {
-		out = append(out, q.Term)
-	}
+	seen := map[string]bool{}
+	Plain.tokenize(text, func(form []byte, _ int) bool {
+		if term := termString(string(form)); !seen[term] {
+			seen[term] = true
+			out = append(out, term)
+		}
+		return true
+	})
 	return out
 }
 
@@ -417,7 +442,7 @@ func (r Reading) MayHold(text string, terms []string) bool {
 		return false
 	}
 	missing := needlesOf(terms)
-	r.runs(text, func(run []byte, _ int) bool {
+	r.runs(text, func(run []byte) bool {
 		missing = slices.DeleteFunc(missing, func(n []byte) bool { return bytes.Contains(run, n) })
 		return len(missing) > 0
 	})
@@ -858,112 +883,13 @@ func (p Profile) Score(idf float64, posting Posting, c Corpus) float64 {
 	return idf * (tf*(k1+1)/(tf+norm) + presence)
 }
 
-// Snippet is the best window of body text for a hit, cut to limit bytes.
-//
-// It centres on the first query term the body contains: the opening shows the
-// preamble. A WHOLE WORD FIRST, as [Reading.Find] finds one (how a lexical search
-// decided the hit): a piece of a longer word ("redeployment" for "deploy")
-// could centre away from the real sentence. THEN A WORD HOLDING ONE ([holding]):
-// a hybrid search snippets every candidate it fused, including those only the
-// semantic ranker found, and such a body often holds the query's words only
-// inside longer ones.
-//
-// Cut on a RUNE boundary and, where near, a word boundary. The limit is in
-// bytes, a budget against a prompt billed in bytes on the wire.
-func Snippet(body string, terms []string, limit int) string {
-	return SnippetFrom(body, limit, func(folded string) int {
-		if at, _ := Plain.Find(folded, terms); at >= 0 {
-			return at
-		}
-		return holding(folded, terms)
-	})
-}
-
-// holding is where the first run of text's word characters holding one of terms
-// begins, in whatever form and as a piece of a longer word ([needle]), or -1
-// where none does.
-func holding(text string, terms []string) int {
-	wanted := slices.DeleteFunc(needlesOf(terms), func(n []byte) bool { return len(n) == 0 })
-	at := -1
-	if len(wanted) == 0 {
-		return at
+// Most is the most one term can add to any document under this profile: a
+// frequency's part nears k1+1 however often a document repeats the term, and
+// never reaches it.
+func (p Profile) Most(idf float64) float64 {
+	k1, _, ok := p.params()
+	if !ok || idf <= 0 {
+		return 0
 	}
-	Plain.runs(text, func(run []byte, start int) bool {
-		if slices.ContainsFunc(wanted, func(n []byte) bool { return bytes.Contains(run, n) }) {
-			at = start
-			return false
-		}
-		return true
-	})
-	return at
-}
-
-// SnippetFrom is [Snippet] centred on the word first finds: first is handed
-// body as the snippet is cut from it, its whitespace folded to single spaces,
-// and answers the byte offset of the word to centre on in that, or -1 for
-// none, which keeps the body's opening, as does an offset past the folded
-// body's end: a caller that mistook which text it was handed loses the
-// centring, never the answer.
-//
-// FOR A CALLER THAT DECIDED ITS HIT ON LESS THAN EVERY WORD OF THE BODY (the
-// words a redaction leaves between its markers, [Reading.FindIn]), so the
-// snippet shows the word the hit was found by: [Reading.Find] could centre on
-// the same letters in a marker (`token` in `[REDACTED:github-token]`) and
-// leave the word itself out.
-func SnippetFrom(body string, limit int, first func(folded string) int) string {
-	body = strings.Join(strings.Fields(body), " ")
-	if body == "" || limit <= 0 {
-		return ""
-	}
-	if len(body) <= limit {
-		return body
-	}
-	start := 0
-	if at := first(body); at > 0 && at < len(body) {
-		// A third of the window before the match, so the term lands with
-		// its own lead-in rather than at the very start of the snippet.
-		start = at - limit/3
-		if start < 0 {
-			start = 0
-		}
-		for start > 0 && !utf8.RuneStart(body[start]) {
-			start--
-		}
-	}
-	end := start + limit
-	if end >= len(body) {
-		return trimToWord(body[start:], start > 0, false)
-	}
-	for end > start && !utf8.RuneStart(body[end]) {
-		end--
-	}
-	return trimToWord(body[start:end], start > 0, true)
-}
-
-// trimToWord drops a partial word at each cut end and marks the elision.
-//
-// The ellipsis is added only where text was actually removed, so a snippet
-// that happens to start at the document's start does not claim otherwise.
-func trimToWord(s string, elideLeft, elideRight bool) string {
-	if elideLeft {
-		if at := strings.IndexByte(s, ' '); at >= 0 && at < len(s)-1 {
-			s = s[at+1:]
-		}
-	}
-	if elideRight {
-		if at := strings.LastIndexByte(s, ' '); at > 0 {
-			s = s[:at]
-		}
-	}
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	if elideLeft {
-		s = "…" + s
-	}
-	if elideRight {
-		s += "…"
-	}
-	return s
+	return idf * (k1 + 1 + presence)
 }

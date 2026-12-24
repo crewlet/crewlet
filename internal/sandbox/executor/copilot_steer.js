@@ -1,14 +1,15 @@
 // crewlet-notes — the extension a Copilot run loads from its own
 // $COPILOT_HOME/extensions/crewlet-notes/extension.mjs: it hands the run a
-// person's notes between its steps, holds it to its seat's turn cap, and keeps
-// every other MCP server off the bridge's names.
+// person's notes between its steps, holds it to its seat's turn cap, keeps every
+// other MCP server off the bridge's names, and holds it open while the engine
+// is asked what becomes of work still running (copilot_hold.mjs, beside it).
 //
 // The engine embeds this file (copilotsteer.go) and writes it with the run's
 // own settings in place of the `config` placeholder below: the notes route, the
 // cap, and its state file and run (copilot.go, Copilot.WriteConfig). It imports
 // only the SDK the Copilot binary serves its extensions
-// (`@microsoft/copilot-sdk/extension`, as 1.0.129 serves it) and Node's fs, runs
-// under the Node the binary embeds, and writes its state file alone.
+// (`@microsoft/copilot-sdk/extension`, as 1.0.129 serves it), Node's fs and that
+// file, runs under the Node the binary embeds, and writes its state file alone.
 //
 // HOW A NOTE ARRIVES. Each note the route answers is sent to the session with
 // `mode: "immediate"` under a clientTurnId made of its inbox id (turnPrefix):
@@ -20,11 +21,12 @@
 // later usage record in the session's own record (copilottranscript.go), so it
 // never posts the route's /read.
 //
-// ONLY WHILE THE MAIN AGENT WORKS. The route is polled from the main agent's
-// `assistant.turn_start` until its `assistant.idle`; a subagent's events (their
-// envelope carries an agentId) open nothing. As the main agent stops (onAgentStop) the
-// route is asked once more, briefly (stopAskMs), so a note waiting then is
-// answered by this run rather than left for its review.
+// WHILE THE MAIN AGENT WORKS, OR THE RUN IS HELD OPEN. The route is polled from
+// the main agent's `assistant.turn_start` until its `assistant.idle`, or until
+// the hold ends, so a note wakes an agent at rest; a subagent's events (their
+// envelope carries an agentId) open nothing. As the main agent stops
+// (onAgentStop) the route is asked once more, briefly (stopAskMs), so a note
+// waiting then is answered by this run rather than left for its review.
 //
 // THE TURN CAP. Every main-agent `assistant.turn_start` is one model request.
 // Once the cap's last request is made, the run is aborted (`session.abort()`)
@@ -83,6 +85,10 @@
 // below), so one writer at a time. FAILING CLOSED: a note whose id cannot be
 // kept is not sent, and a capped run whose count cannot be kept, or whose file
 // cannot be read, is stopped (unkeptMessage); no restart counts from nothing.
+// ONLY BEFORE THE MAIN AGENT FIRST RESTS: called in a later turn,
+// extensions_reload never returns and the run hangs, whatever extension is
+// loaded, one that does nothing too (measured on 1.0.129 and 1.0.130-6), so it
+// is refused from then on (onPreToolUse).
 //
 // A CHECKOUT CLONED DURING THE RUN. After each of the main agent's tool calls
 // (a subagent's input carries an agentId) the note helper hands each checkout
@@ -123,6 +129,8 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { joinSession } from "@microsoft/copilot-sdk/extension"
+
+import { holding } from "./copilot_hold.mjs"
 
 // config is the run's: {url, cap, state, run}, written over the placeholder by
 // the runner. null in the file as embedded, where the extension does nothing.
@@ -189,6 +197,13 @@ const nestedMaxBuffer = 1 << 20
 const nestedFailedMessage =
   "crewlet: the note helper handing a checkout cloned during the run failed, so its skills are not listed: "
 
+// reloadTool is Copilot's tool that restarts its extensions, and reloadMessage
+// the reason a call of it is refused with once the main agent has rested.
+const reloadTool = "extensions_reload"
+const reloadMessage =
+  "crewlet: extensions_reload is refused from here on: once the main agent has rested, this Copilot never returns " +
+  "from it, and the run would hang. Extensions are loaded again as the next run starts"
+
 // blockedWarning is the warningType of Copilot's refusal of a launch, or of a
 // request, past its static budget (measured on 1.0.129).
 const blockedWarning = "compaction_static_context_blocked"
@@ -245,6 +260,7 @@ async function arm({
   graceMs: grace,
   record,
   unheld,
+  hold: holdConfig,
 }) {
   // kept is what an earlier process of this launch left (A RESTART RESUMES THE
   // RUN, above): the requests counted, the cursor, and the inbox ids sent; or
@@ -257,7 +273,8 @@ async function arm({
   const handing = typeof helper === "string" && helper !== "" && typeof nested === "string" && nested !== ""
   const guarded = Array.isArray(bridges) ? bridges.filter((b) => typeof b === "string" && b !== "") : []
   const continues = continued(record)
-  if (!polling && !capped && !handing && guarded.length === 0 && !continues) return
+  const holds = holdConfig !== null && typeof holdConfig === "object"
+  if (!polling && !capped && !handing && !holds && guarded.length === 0 && !continues) return
 
   // life is the extension's whole run; a refusal of the route ends its polling.
   const life = new AbortController()
@@ -298,6 +315,19 @@ async function arm({
     gate.abort()
     gate = null
   }
+
+  // hold holds the run open for the work its agent leaves running, null for a run
+  // that asks nothing; end aborts the run, through it where there is one.
+  const hold = holds
+    ? holding({
+        hold: holdConfig,
+        session: () => session,
+        stepsLeft: () => (capped ? Math.max(cap - turns, 0) : undefined),
+        warn: (line) => quietly(session.log(line, { level: "warning" })),
+        ending: close,
+      })
+    : null
+  const end = () => (hold === null ? session.abort() : hold.leave(true))
 
   // ask asks the route once for the notes past the cursor, bounded by ms, and
   // sends those it answers: true where it answered, false otherwise.
@@ -364,12 +394,15 @@ async function arm({
           }
           return false
         }
-        sending = session
-          .send({ prompt: note.message, mode: "immediate", clientTurnId: turnPrefix + note.inbox })
-          .then(
-            () => true,
-            () => false,
-          )
+        const id = turnPrefix + note.inbox
+        hold?.sending(id)
+        sending = session.send({ prompt: note.message, mode: "immediate", clientTurnId: id }).then(
+          () => true,
+          () => {
+            hold?.unsent(id)
+            return false
+          },
+        )
         admitted.set(note.inbox, sending)
       }
       if (!(await sending)) {
@@ -400,7 +433,7 @@ async function arm({
     close()
     const line = stopped ? null : unkept ? unkeptMessage : capMessage + cap + " model turns and was stopped"
     stopped = true
-    await stop(session, line)
+    await stop(session, line, end)
   }
 
   // capAfterTool stops the run within the cap-th turn, as its tools answer:
@@ -553,12 +586,13 @@ async function arm({
         { level: "error" },
       )
     } finally {
-      await session.abort()
+      await end()
     }
   }
 
   // JOINED LAST, every function it can call defined: the hook may fire as
   // soon as the session is joined.
+  let rested = false // the main agent has been idle
   const session = await joinSession({
     hooks: {
       onSessionStart: async (input) => {
@@ -582,6 +616,9 @@ async function arm({
         if (await holdsNothing()) return { decision: "block", reason: unheldMessage }
       },
       onPreToolUse: async (input) => {
+        if (rested && input?.toolName === reloadTool) {
+          return { permissionDecision: "deny", permissionDecisionReason: reloadMessage }
+        }
         if (mainAgent(input) !== false && stopped) {
           quietly(capNow())
           return { permissionDecision: "deny", permissionDecisionReason: spentMessage }
@@ -596,8 +633,9 @@ async function arm({
       },
       onPostToolUseFailure: async (input) => capAfterTool(input),
       onAgentStop: async (input) => {
-        if (!polling || mainAgent(input) === false || life.signal.aborted || spent()) return
-        await ask(life.signal, stopAskMs)
+        if (mainAgent(input) === false) return
+        if (polling && !life.signal.aborted && !spent()) await ask(life.signal, stopAskMs)
+        await hold?.stopping()
       },
     },
   })
@@ -620,9 +658,18 @@ async function arm({
       quietly(unbridged(event.agentId, event.data.serverName))
       return
     }
+    if (event.type === "system.notification") hold?.notified(event.data?.kind)
     if (mainAgent(event) === false) return
     switch (event.type) {
+      case "user.message":
+        hold?.seen(event.data?.clientTurnId)
+        return
+      case "abort":
+        // COPILOT ENDS THE RUN ITSELF, on a signal: it waits for what holds it.
+        if (hold?.held()) quietly(hold.leave())
+        return
       case "assistant.turn_start":
+        hold?.turn()
         turns++
         if (!save()) unkept = capped
         if (unkept || (capped && turns > cap)) {
@@ -632,10 +679,18 @@ async function arm({
         open()
         return
       case "tool.execution_start":
+        hold?.called(event.data?.toolCallId, event.data?.arguments)
         open()
         return
+      case "tool.execution_complete":
+        if (hold !== null) quietly(hold.answered(event.data?.toolCallId))
+        return
       case "assistant.idle":
-        close()
+        rested = true
+        hold?.idle()
+        // A SPENT RUN'S AGENT is woken by nothing (onUserPromptSubmitted), so a
+        // note stays with the engine, which serves it after the run.
+        if (!hold?.held() || spent()) close()
         return
     }
   })
@@ -658,13 +713,13 @@ async function arm({
 }
 
 // stop ends a run past its cap: the line that labels the ending, where there
-// is one, then the abort that makes it, which happens whether or not the line
-// was written.
-async function stop(session, line) {
+// is one, then the abort that makes it (end), which happens whether or not the
+// line was written.
+async function stop(session, line, end) {
   try {
     if (line !== null) await session.log(line, { level: "warning" })
   } finally {
-    await session.abort()
+    await end()
   }
 }
 

@@ -30,7 +30,7 @@ Pinning a seat moves the whole seat: an agent is a place where things run, not a
 | Moves to the satellite | Stays on the core |
 |---|---|
 | The agent instance, its state and its turns | The HTTP API, the dashboard, every integration's webhooks |
-| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the embeddings, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep), on whichever core node holds `workers` |
+| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep), on whichever core node holds `workers` |
 | Its LLM calls, its knowledge searches, its tool calls | Every other seat's agents and MCP servers |
 | Its executor runs' launches, and a `direct` or `container` box itself, on the satellite's own host | The company config, the leases and the ledgers — all shared, in the coordination slot |
 
@@ -46,12 +46,11 @@ where the agent is, and a Slack message routed to that agent works as before.
 
 Whether a satellite is also a **replica** is the `data` role's answer alone. A
 satellite that holds data applies every shared state log of the company
-(Worklet, Doclet, the search vectors, the identity directory, every data
-node's usage history, the artifacts, their datastores, Ask Crewlet's
-conversations, Chatlet, the seats' executor sessions and Gitlet) into its own
-database, as a core node does. A stateless one applies none and asks a data
-node instead. See [what a satellite holds](#what-a-satellite-holds) before
-choosing a host for either.
+(Worklet, Doclet, the identity directory, every data node's usage history, the
+artifacts, their datastores, Ask Crewlet's conversations, Chatlet, the seats'
+executor sessions and Gitlet) into its own database, as a core node does. A
+stateless one applies none and asks a data node instead. See [what a satellite
+holds](#what-a-satellite-holds) before choosing a host for either.
 
 ```mermaid
 flowchart LR
@@ -234,7 +233,7 @@ crewlet run                     # roles come from the file
 
 Its store is created fresh at the binary's own schema on every start, so
 there is nothing to migrate. `crewlet migrate` refuses a scratch store, as do
-the offline `config` and `search eval` commands, since anything they wrote
+the offline `config` commands, since anything they wrote
 would be gone at next boot. `crewlet secrets`, `crewlet llm`, the provisioners
 and every other command that resolves the company's `${VAR}`s refuse it too:
 the company's secrets live on the fleet's store, never in a node's own file,
@@ -346,7 +345,7 @@ Two failures to know by sight:
 
 ## What a satellite holds
 
-Worklet, Doclet, the search vectors, the identity directory, every data node's
+Worklet, Doclet, the identity directory, every data node's
 usage history, the artifacts, their datastores, Ask Crewlet's conversations,
 Chatlet, the seats' executor sessions and Gitlet are
 [replicated state machines](replication.md). Each is one ordered log the whole
@@ -399,7 +398,7 @@ HTTP; on a `roles: [data, seats]` satellite, which serves no API on its port,
 this is the one place to look:
 
 ```
-statelog_started  node=sat-eu-1 domains="[tracker vectors pages iam usage artifacts artifactdata assistant chat executor code access atlas advisor]"
+statelog_started  node=sat-eu-1 domains="[tracker pages iam usage artifacts artifactdata assistant chat executor code access atlas advisor]"
 ```
 
 ---

@@ -30,7 +30,7 @@ type Recorder struct {
 	// window is the rolling 24-hour view the alarms read, fed from the same
 	// write path as `series`, which is cumulative since start for an
 	// exporter to diff. An alarm on the cumulative series latches: one
-	// degraded search lights `search_degraded` for the life of the process.
+	// scoped search lights `search_scoped` for the life of the process.
 	window *Window
 }
 

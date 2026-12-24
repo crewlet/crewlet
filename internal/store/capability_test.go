@@ -2,10 +2,6 @@ package store_test
 
 import (
 	"context"
-	"encoding/binary"
-	"errors"
-	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,8 +12,8 @@ import (
 )
 
 // The capability matrix, re-measured against the driver version this build
-// pins: a tripwire on the one driver the engine ships (Turso's ANN and
-// full-text indexes are announced, not reachable from Go). Each entry:
+// pins: a tripwire on the one driver the engine ships (Turso's full-text index
+// is announced, not reachable from Go). Each entry:
 //   - present and expected     -> the test EXERCISES the feature.
 //   - absent and known-missing -> the test SKIPS, naming what would unlock it.
 //   - anything else            -> FAIL: a vanished capability is a regression,
@@ -28,20 +24,16 @@ import (
 // connection cannot tell a gated feature from a missing one
 // ([store.Capabilities.Gated] records what the probe found behind the gate).
 var capabilityMatrix = struct {
-	vectorFunctions bool
-	vectorIndex     bool
-	fullTextSearch  bool
-	withoutRowid    bool
-	copyStops       bool
-	gated           []string
+	fullTextSearch bool
+	withoutRowid   bool
+	copyStops      bool
+	gated          []string
 }{
-	// Measured at v0.8.0-pre.8, unchanged at the pinned v0.8.0-pre.14: vector
-	// functions ship unflagged; fts5 is no module and `USING fts`, `vector`
-	// and `diskann` answer `unknown module name` even behind
-	// `experimental=index_method`, so those indexes are ABSENT, not gated;
-	// WITHOUT ROWID is refused on the pool, accepted under
+	// Measured at v0.8.0-pre.8, unchanged at the pinned v0.8.0-pre.14: fts5 is
+	// no module and `USING fts` answers `unknown module name` even behind
+	// `experimental=index_method`, so the index is ABSENT, not gated; WITHOUT
+	// ROWID is refused on the pool, accepted under
 	// `experimental=without_rowid`.
-	vectorFunctions: true, vectorIndex: false,
 	fullTextSearch: false, withoutRowid: false,
 	// Measured at v0.8.4: a cancelled VACUUM INTO writes the whole copy, then
 	// answers the cancellation.
@@ -60,16 +52,6 @@ func TestCapabilityMatrix(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	caps := db.Caps()
 
-	t.Run("VectorFunctions", func(t *testing.T) {
-		gate(t, caps.VectorFunctions, want.vectorFunctions,
-			"vector32()/vector_distance_cos() reach the Go driver")
-		exerciseVectorFunctions(t, db)
-	})
-	t.Run("VectorIndex", func(t *testing.T) {
-		gate(t, caps.VectorIndex, want.vectorIndex,
-			"an ANN vector index reaches the Go driver")
-		exerciseVectorIndex(t, db)
-	})
 	t.Run("FullTextSearch", func(t *testing.T) {
 		gate(t, caps.FullTextSearch, want.fullTextSearch,
 			"a queryable full-text index reaches the Go driver")
@@ -102,33 +84,32 @@ func TestCapabilityMatrix(t *testing.T) {
 	})
 }
 
-// exerciseWithoutRowid does the thing the capability is for: the narrow
-// clustered table `kb_vectors_bin` would be if the driver allowed one.
+// exerciseWithoutRowid does the thing the capability is for: the clustered table
+// `kb_postings` would be if the driver allowed one.
 //
-// THE DAY THIS RUNS IS THE DAY THE DECISION IS REVISITED. The stage-1 scan
-// reaches a row only through its primary key, so the rowid it is forced to
-// carry is an extra b-tree and an extra indirection per candidate — on the one
-// table every semantic search reads end to end.
+// THE DAY THIS RUNS IS THE DAY THE DECISION IS REVISITED. A search reads a
+// posting whole from an index, so the table under that index is a second copy of
+// every posting, which no search reads.
 func exerciseWithoutRowid(t *testing.T, db *store.DB) {
 	t.Helper()
 	ctx := t.Context()
 	if _, err := db.SQL().ExecContext(ctx,
-		`CREATE TABLE cap_wr (source TEXT NOT NULL, source_id TEXT NOT NULL, `+
-			`bits BLOB NOT NULL, PRIMARY KEY (source, source_id)) WITHOUT ROWID`,
+		`CREATE TABLE cap_wr (term TEXT NOT NULL, doc_id TEXT NOT NULL, `+
+			`tf REAL NOT NULL, PRIMARY KEY (term, doc_id)) WITHOUT ROWID`,
 	); err != nil {
 		t.Fatalf("create WITHOUT ROWID: %v", err)
 	}
 	if _, err := db.SQL().ExecContext(ctx,
-		`INSERT INTO cap_wr (source, source_id, bits) VALUES ('page', 'p1', x'00')`,
+		`INSERT INTO cap_wr (term, doc_id, tf) VALUES ('deploy', 'page:p1', 1)`,
 	); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 	var got string
 	if err := db.SQL().QueryRowContext(ctx,
-		`SELECT source_id FROM cap_wr WHERE source = 'page'`).Scan(&got); err != nil {
+		`SELECT doc_id FROM cap_wr WHERE term = 'deploy'`).Scan(&got); err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if got != "p1" {
+	if got != "page:p1" {
 		t.Fatalf("read back %q", got)
 	}
 }
@@ -211,68 +192,6 @@ func gate(t *testing.T, have, want bool, unlocks string) {
 		t.Fatalf("capability REGRESSED: the matrix records it as present, "+
 			"but the probe says %s no longer holds", unlocks)
 	}
-}
-
-// exerciseVectorFunctions does the thing the capability is for: a cosine
-// distance computed by the database, over a value bound from Go in the same
-// packed little-endian float32 layout the schema's BLOB columns hold.
-func exerciseVectorFunctions(t *testing.T, db *store.DB) {
-	t.Helper()
-	ctx := t.Context()
-	if _, err := db.SQL().ExecContext(ctx,
-		`CREATE TABLE cap_vec (id TEXT PRIMARY KEY, e BLOB)`); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	// Written in the Go layout search packs, read back by the SQL function:
-	// if the two layouts ever disagree this is where it shows.
-	if _, err := db.SQL().ExecContext(ctx,
-		`INSERT INTO cap_vec (id, e) VALUES ('a', ?)`, packRaw([]float32{1, 0, 0, 0})); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
-	var same, orthogonal float64
-	if err := db.SQL().QueryRowContext(ctx, `
-		SELECT vector_distance_cos(e, vector32('[1,0,0,0]')),
-		       vector_distance_cos(e, vector32('[0,1,0,0]'))
-		FROM cap_vec WHERE id = 'a'`).Scan(&same, &orthogonal); err != nil {
-		t.Fatalf("distance: %v", err)
-	}
-	if same > 1e-6 {
-		t.Errorf("distance to itself = %v, want ~0 — the Go and SQL vector layouts disagree", same)
-	}
-	if orthogonal < 0.9 {
-		t.Errorf("distance to an orthogonal vector = %v, want ~1", orthogonal)
-	}
-}
-
-// exerciseVectorIndex builds the index the probe measured — in TURSO'S
-// grammar, which is the only one that can ever run here.
-//
-// It asked for `libsql_vector_idx(e)` until this was written: a function of
-// the C fork, a parse error on this driver whatever it ever ships, and
-// therefore an exercise that could only fail — on the one day it runs, which
-// is the day the capability lands. The probe had already been corrected to
-// Turso's spelling; this had not, so the two disagreed about what the
-// capability even is.
-func exerciseVectorIndex(t *testing.T, db *store.DB) {
-	t.Helper()
-	ctx := t.Context()
-	if _, err := db.SQL().ExecContext(ctx,
-		`CREATE TABLE cap_ann (id TEXT PRIMARY KEY, e F32_BLOB(4))`); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	// Both spellings, in the probe's own order: whichever method the
-	// driver landed is the one that answered true.
-	var errs []error
-	for _, method := range []string{"vector", "diskann"} {
-		_, err := db.SQL().ExecContext(ctx,
-			`CREATE INDEX cap_ann_idx ON cap_ann USING `+method+` (e)`)
-		if err == nil {
-			return
-		}
-		errs = append(errs, fmt.Errorf("USING %s: %w", method, err))
-	}
-	t.Fatalf("ANN index: the probe reports one, but neither method builds one: %v",
-		errors.Join(errs...))
 }
 
 // exerciseFullText searches through WHICHEVER mechanism the probe measured.
@@ -377,123 +296,6 @@ func TestPartialIndexConflictTarget(t *testing.T) {
 	); err != nil {
 		t.Fatalf("repeating the predicate should parse: %v", err)
 	}
-}
-
-// The three properties of vector_distance_cos that internal/search's semantic
-// half is WRITTEN AGAINST, pinned here because the search cannot pin them
-// itself.
-//
-// Each one is load-bearing and each one is invisible in the code that depends
-// on it — a pin bump that changed any of them would leave the whole suite
-// green while a search silently returned the wrong rows, or errored, or ranked
-// garbage first. They live in this file rather than in internal/search
-// because they are a claim about a pinned DRIVER, which is what this file is
-// for; the search tests then assert BEHAVIOUR and stay readable.
-func TestVectorDistanceSemanticsSearchDependsOn(t *testing.T) {
-	t.Parallel()
-	db, err := store.OpenNode(t.Context(),
-		filepath.Join(t.TempDir(), "sem.db"), store.Options{})
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer func() { _ = db.Close() }()
-	ctx := t.Context()
-
-	// (1) IT IS A DISTANCE, AND IT IS 1 - cosine.
-	//
-	// The search's exact rerank orders by it ascending and its corpus
-	// measure reads it back as a cosine (internal/search's eval.go), both of
-	// which hold only if this does. A function that answered a SIMILARITY
-	// instead would rank the least relevant document first.
-	var identical, orthogonal, opposite float64
-	if err := db.SQL().QueryRowContext(ctx, `SELECT
-		vector_distance_cos(vector32('[1,0]'), vector32('[1,0]')),
-		vector_distance_cos(vector32('[1,0]'), vector32('[0,1]')),
-		vector_distance_cos(vector32('[1,0]'), vector32('[-1,0]'))`,
-	).Scan(&identical, &orthogonal, &opposite); err != nil {
-		t.Fatalf("distance: %v", err)
-	}
-	for _, c := range []struct {
-		name string
-		got  float64
-		want float64
-	}{
-		{"identical", identical, 0},
-		{"orthogonal", orthogonal, 1},
-		{"opposite", opposite, 2},
-	} {
-		if diff := c.got - c.want; diff > 1e-6 || diff < -1e-6 {
-			t.Errorf("distance between %s vectors = %v, want %v — the search reads "+
-				"a distance as 1 - cosine, which this is what makes true",
-				c.name, c.got, c.want)
-		}
-	}
-
-	// (2) A NON-FINITE COMPONENT ANSWERS 0 — a PERFECT match, so it sorts
-	// FIRST.
-	//
-	// This is why the search refuses a non-finite vector before it is
-	// published (internal/search's embed.go): without that, one bad response
-	// from an embeddings provider puts a garbage row at the top of every
-	// search. If a pin bump ever made this NULL or an error instead, the guard
-	// becomes belt-and-braces rather than load-bearing — worth knowing, and
-	// worth failing here to say so.
-	nan := packRaw([]float32{float32(math.NaN()), 0})
-	var poisoned float64
-	if err := db.SQL().QueryRowContext(ctx,
-		`SELECT vector_distance_cos(?, vector32('[1,0]'))`, nan).Scan(&poisoned); err != nil {
-		t.Fatalf("distance to a NaN vector: %v", err)
-	}
-	if poisoned != 0 {
-		t.Errorf("distance to a NaN vector = %v, want 0 — if this is no longer "+
-			"a false perfect match, say so where the search explains why it "+
-			"guards against it", poisoned)
-	}
-
-	// (3) A WIDTH MISMATCH FAILS DURING ITERATION, not at the query.
-	//
-	// The statement succeeds and rows come back; the error arrives from
-	// rows.Err() partway through. That is what makes the search's
-	// `length(embedding) = ?` load-bearing rather than an optimisation: a
-	// company that changed embedding model would otherwise get an error
-	// from a search instead of the rows it can still compare.
-	if _, err := db.SQL().ExecContext(ctx,
-		`CREATE TABLE sem (id TEXT PRIMARY KEY, e BLOB)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.SQL().ExecContext(ctx,
-		`INSERT INTO sem (id, e) VALUES ('narrow', ?)`, packRaw([]float32{1, 0})); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := db.SQL().QueryContext(ctx,
-		`SELECT vector_distance_cos(e, vector32('[1,0,0,0]')) FROM sem`)
-	if err != nil {
-		t.Fatalf("a width mismatch now fails the QUERY rather than the "+
-			"iteration: %v — the search filters on length(embedding) because of "+
-			"this; re-read the comment there", err)
-	}
-	for rows.Next() {
-		var d float64
-		_ = rows.Scan(&d)
-	}
-	iterErr := rows.Err()
-	_ = rows.Close()
-	if iterErr == nil {
-		t.Error("a width mismatch no longer fails at all — the search's " +
-			"length(embedding) filter is now merely a narrowing, and the " +
-			"comment there says it is load-bearing")
-	}
-}
-
-// packRaw is the vector layout the schema holds, as internal/search's pack
-// writes it, with no width or finiteness check so this file can write the
-// vectors search refuses.
-func packRaw(v []float32) []byte {
-	out := make([]byte, 4*len(v))
-	for i, f := range v {
-		binary.LittleEndian.PutUint32(out[4*i:], math.Float32bits(f))
-	}
-	return out
 }
 
 // EVERY ESTATE REPORTS THE PROBED LIMIT, however it was opened.

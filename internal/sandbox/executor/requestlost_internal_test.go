@@ -70,8 +70,8 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 // measured, but where its stream states each by a field.
 //
 // Mutation: take the words of a stream or of a record on any release, gate a
-// field, drop what a stream states, or name another reason first where several
-// hold, and a row goes red.
+// field, drop what a stream states, ask Hermes Agent's release and not its run,
+// or name another reason first where several hold, and a row goes red.
 func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 	t.Parallel()
 	const lost, notRead, refused = types.SpendWhyRequestLost, types.SpendWhyLostUnread, types.SpendWhyRecordRefused
@@ -93,7 +93,11 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{CodexName, unread, refused, notRead},
 		{CopilotName, streamed, lost, lost},
 		{GrokName, recorded, lost, notRead},
-		{HermesName, recorded, lost, notRead},
+		{HermesName, recorded, lost, lost},
+		// Hermes Agent is asked in each run, so its release decides nothing.
+		{HermesName, lostSigns{heard: true}, "", ""},
+		{HermesName, lostSigns{}, notRead, notRead},
+		{HermesName, lostSigns{unread: true}, notRead, notRead},
 		{KimiName, recorded, lost, lost},
 		{MuseName, recorded, lost, lost},
 		{OpenCodeName, recorded, lost, lost},
@@ -177,6 +181,7 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 				continue
 			}
 			res := chargedOn(cmp.Or(c.release, lostReleases[harness][0]))
+			c.signs.heard = c.release == ""
 			if c.own != "" {
 				res.SpendGap, res.SpendGapWhy = types.SpendCut, c.own
 			}

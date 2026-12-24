@@ -237,6 +237,9 @@ type piEvents struct {
 	calls peakMap[string, int]
 	seq   int
 
+	// shells is what the agent left running, which ended with the run.
+	shells shellsSeen
+
 	transcript transcriptLines
 	following  bool
 }
@@ -300,6 +303,8 @@ func (d *piEvents) Line(line []byte) {
 		d.sessionID = firstNonBlank(ev.ID, d.sessionID)
 	case piExtensionMark:
 		d.marked = true
+	case piShellsEvent:
+		d.shells.line(line)
 	case "turn_start", "compaction_start":
 		d.asking = true
 	case "message_end":
@@ -385,7 +390,7 @@ func (d *piEvents) entry(e piEntry) {
 		if w := e.data().ContextWindow; w > 0 && (d.window == 0 || w < d.window) {
 			d.window = w
 		}
-	case e.Type == "custom_message" && e.CustomType == piNoteType:
+	case e.Type == "custom_message" && (e.CustomType == piNoteType || e.CustomType == piHoldType):
 		var text string
 		if json.Unmarshal(e.Content, &text) != nil {
 			text = piText(e.Content)
@@ -587,7 +592,7 @@ func (d *piEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	text := strings.TrimSpace(d.answer)
-	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
+	res := d.shells.on(sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests})
 	d.transcript.hand(&res)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)

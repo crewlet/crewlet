@@ -181,6 +181,9 @@ var categories = map[string]placement{
 	// beside every other audit record and NOT FED, see [unfed].
 	"own_record_marked": {"lifecycle", RateAuthenticated},
 	"backup_requested":  {"lifecycle", RateAuthenticated},
+	// The repair of every damaged repository copy, asked for by a person or by
+	// the Advisor.
+	"code_repair_requested": {"lifecycle", RateAuthenticated},
 	// A backup a node took by itself, or failed to, and its test restore of one:
 	// the ENGINE's, on its own schedule, and NOT FED: see [unfed].
 	"scheduled_backup_ended": {"lifecycle", RateEngine},

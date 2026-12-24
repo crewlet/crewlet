@@ -34,16 +34,16 @@ func TestTheQuerySideTokenizesLikeTheIndexSide(t *testing.T) {
 		"Kubernetes集群管理, サーバーを再起動する",
 	} {
 		indexed := counted(text)
-		queried := textindex.Terms(text)
+		queried := textindex.QueryTerms(text)
 		if len(indexed) != len(queried) {
 			t.Errorf("%q indexed %d terms and queried %d: %v vs %v",
 				text, len(indexed), len(queried), indexed, queried)
 			continue
 		}
-		for _, term := range queried {
-			if indexed[term] == 0 {
+		for _, asked := range queried {
+			if indexed[asked.Term] == 0 {
 				t.Errorf("%q: query term %q is not in the indexed set %v",
-					text, term, indexed)
+					text, asked.Term, indexed)
 			}
 		}
 	}
@@ -358,92 +358,6 @@ func TestScoringSurvivesAMissingCorpus(t *testing.T) {
 	}
 }
 
-// A SNIPPET THAT DOES NOT CONTAIN THE SEARCH TERM READS AS A WRONG RESULT,
-// even when the ranking is right. It centres on the match rather than showing
-// the document's preamble — the match a lexical search makes, a whole term,
-// never a longer word that merely holds the term's letters where the body
-// holds the term whole; and where it holds no term whole, as a hit only a
-// hybrid search's semantic ranker found often does, on the first word that
-// holds one, never on the preamble.
-//
-// Mutation: centre the snippet on the first place the term occurs as a
-// substring, and the window shows the longer word, not the word; or on the
-// opening where no term is whole, and the window shows the preamble.
-func TestASnippetCentresOnTheMatch(t *testing.T) {
-	t.Parallel()
-	body := strings.Repeat("preamble words that are not the answer. ", 20) +
-		"the rollback procedure is documented here. " +
-		strings.Repeat("trailing filler. ", 20)
-
-	got := textindex.Snippet(body, []string{"rollback"}, 120)
-	if !strings.Contains(got, "rollback") {
-		t.Fatalf("the snippet does not contain the term: %q", got)
-	}
-	if len(got) > 120+len("……") {
-		t.Errorf("snippet is %d bytes, past its budget: %q", len(got), got)
-	}
-	if !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "…") {
-		t.Errorf("an elided snippet must say so at both ends: %q", got)
-	}
-
-	// A body that fits is returned whole, with no ellipsis claiming
-	// something was cut.
-	short := "the rollback procedure"
-	if got := textindex.Snippet(short, []string{"rollback"}, 120); got != short {
-		t.Errorf("a short body was altered: %q", got)
-	}
-
-	// No match: the opening is the honest fallback, and it still cuts.
-	got = textindex.Snippet(body, []string{"nowhere"}, 60)
-	if strings.HasPrefix(got, "…") {
-		t.Errorf("the opening was marked as elided: %q", got)
-	}
-	if !utf8.ValidString(got) {
-		t.Errorf("the cut broke a rune: %q", got)
-	}
-
-	// A cut in the middle of a multi-byte rune is the failure that reaches
-	// a model as a replacement character.
-	wide := strings.Repeat("é ", 200)
-	if got := textindex.Snippet(wide, []string{"é"}, 61); !utf8.ValidString(got) {
-		t.Errorf("the snippet is not valid UTF-8: %q", got)
-	}
-
-	// THE WHOLE TERM, where a longer word holding its letters comes first
-	// and further off than the window reaches.
-	inWord := "the redeployment was planned. " + strings.Repeat("trailing filler. ", 20) +
-		"then the deploy failed."
-	if got := textindex.Snippet(inWord, []string{"deploy"}, 60); !strings.Contains(got, "the deploy failed") {
-		t.Errorf("the snippet centres on a longer word holding the term's letters: %q", got)
-	}
-
-	// A FORM OF THE TERM THAT WAS NOT TYPED, for a hit is found by any.
-	inflected := strings.Repeat("preamble words that are not the answer. ", 8) +
-		"Deployments are rolled back by the release train. " + strings.Repeat("trailing filler. ", 20)
-	if got := textindex.Snippet(inflected, textindex.Terms("deploying"), 120); !strings.Contains(got,
-		"Deployments are rolled back") || !strings.HasPrefix(got, "…") {
-		t.Errorf("a body holding the term in another form reads %q, want the window around it", got)
-	}
-
-	// A WORD HOLDING A TERM, where the body holds none whole: a page only
-	// the semantic ranker found, the query's words inside longer ones.
-	holding := strings.Replace(inflected, "Deployments", "Redeployments", 1)
-	if got := textindex.Snippet(holding, textindex.Terms("deploy rollback"), 120); !strings.Contains(got,
-		"Redeployments are rolled back") || !strings.HasPrefix(got, "…") {
-		t.Errorf("a body holding the terms only inside longer words reads %q, want the window around the "+
-			"first word holding one", got)
-	}
-
-	// Whitespace is collapsed, so a markdown body's blank lines do not
-	// spend the budget.
-	if got := textindex.Snippet("a\n\n\nb   c", nil, 100); got != "a b c" {
-		t.Errorf("whitespace was not collapsed: %q", got)
-	}
-	if got := textindex.Snippet("", []string{"x"}, 100); got != "" {
-		t.Errorf("an empty body produced %q", got)
-	}
-}
-
 // WHAT THE CHAT PROFILE BUYS, stated as the behaviour it exists for.
 //
 // The corpus is bimodal: a two-token acknowledgement beside a paragraph that
@@ -495,6 +409,29 @@ func TestTheProfilesDifferOnlyInLengthNormalisation(t *testing.T) {
 	if !(chat.B() < prose.B()) {
 		t.Errorf("chat normalises length by %v and prose by %v: the weaker "+
 			"penalty belongs to the bimodal corpus", chat.B(), prose.B())
+	}
+}
+
+// NO POSTING ADDS MORE THAN ITS TERM CAN. A search leaves lists unread by that
+// bound, so a posting past it would lose a document with nothing to say so.
+//
+// Mutation: leave out what a term adds by being there at all.
+func TestNoPostingAddsMoreThanItsTermCan(t *testing.T) {
+	t.Parallel()
+	c := textindex.Corpus{Docs: 1000, AvgLength: 200}
+	for _, p := range []textindex.Profile{textindex.ProseProfile, textindex.ChatProfile} {
+		for _, holding := range []int{1, 500, 1000} {
+			idf := textindex.IDF(c.Docs, holding)
+			for _, freq := range []int{1, 3, 100_000} {
+				for _, length := range []int{1, 200, 100_000} {
+					posting := textindex.Posting{DocID: "d", Freq: freq, Typed: freq, Length: length}
+					if got := p.Score(idf, posting, c); got >= p.Most(idf) {
+						t.Errorf("%s: a term in %d of 1000 documents adds %v to one that holds it %d times in "+
+							"%d words, and the bound is %v", p, holding, got, freq, length, p.Most(idf))
+					}
+				}
+			}
+		}
 	}
 }
 

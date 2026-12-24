@@ -328,13 +328,15 @@ export function doingLine(run: ExecutorRow): string {
     return "Its turn is over; the harness is wrapping up in its box.";
   }
   if (run.ending) return endingLine(run.ending);
+  // A LAUNCH WAITING FOR ROOM ON ITS NODE says so: other runs on the node hold
+  // it, and this one starts as they give it back. A resumed turn's next job
+  // waits with its run still "resumed", so the status alone would not say it.
+  if (run.room_wait_since && (run.status === "launching" || run.status === "resumed")) {
+    return `Waiting since ${fmtDateTime(run.room_wait_since)} for room on its node, which other runs hold.`;
+  }
   switch (run.status) {
     case "launching":
-      // A LAUNCH WAITING FOR ROOM ON ITS NODE says so: other runs on the node
-      // hold it, and this one starts as they give it back.
-      return run.room_wait_since
-        ? `Waiting since ${fmtDateTime(run.room_wait_since)} for room on its node, which other runs hold.`
-        : "Setting up the box.";
+      return "Setting up the box.";
     case "running":
       // HELD, NOT STUCK: the run waits on work its agent left running, which
       // the hold names ([HeldRunSummary]). Not "its agent has answered": a

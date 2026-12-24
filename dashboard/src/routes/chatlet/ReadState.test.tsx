@@ -95,6 +95,7 @@ const CASES: {
           channel_id: ROOM,
           author: "bo",
           snippet: "the date moved to Thursday",
+          matched: ["Thursday"],
           at: "2026-01-01T00:00:00Z",
           score: 1,
         },

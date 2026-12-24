@@ -180,8 +180,8 @@ func (Domain) OpsTable() string { return "iam_ops" }
 // GatesSeatAdmission reports that this domain's health does NOT gate seat
 // admission; its copy is still judged on its own and goes out of service for
 // its own operations (ADR-0079). The tracker and knowledge base say true (a
-// node behind on them serves wrong turns), the vector domain false (compacted:
-// a gap is coverage). This one says false because an agent seat never reads
+// node behind on them serves wrong turns), the usage domain false (compacted: a
+// gap is a report short of a day). This one says false because an agent seat never reads
 // it: its authority comes from the org chart through internal/authz, so a
 // stalled iam applier would stop the company's work for the wrong subsystem.
 //

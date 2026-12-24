@@ -6,16 +6,28 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // unansweredRuns is the fleet's run records with one write armed to go
 // unanswered and land nothing: the next opening of a run's log (log), or the
-// next read-decide-write of a run's record (row).
+// next read-decide-write of a run's record (row). Mute, every opening of a log
+// goes unanswered, counted by silent.
 type unansweredRuns struct {
 	fleetRuns
-	log, row atomic.Bool
+	log, row, mute atomic.Bool
+	silent         atomic.Int32
+}
+
+// draining is the word of a node that drains once a mute store left three openings
+// unanswered: what else ends a launch that asks for as long as it may go on.
+func (s *unansweredRuns) draining() error {
+	if s.silent.Load() < 3 {
+		return nil
+	}
+	return errors.New("the node drains")
 }
 
 // fleetRuns names the records unansweredRuns embeds: embedded as
@@ -24,7 +36,10 @@ type fleetRuns = coord.SandboxRuns
 
 func (s *unansweredRuns) MutateSandboxRunPart(ctx context.Context, turnID string, part coord.RunPart,
 	decide func(coord.Record, bool) ([]byte, error)) (coord.Record, bool, error) {
-	if part == coord.RunLog && s.log.CompareAndSwap(true, false) {
+	if part == coord.RunLog && (s.mute.Load() || s.log.CompareAndSwap(true, false)) {
+		if s.mute.Load() {
+			s.silent.Add(1)
+		}
 		return coord.Record{}, false, errUnanswered
 	}
 	return s.fleetRuns.MutateSandboxRunPart(ctx, turnID, part, decide)
@@ -36,6 +51,15 @@ func (s *unansweredRuns) MutateSandboxRun(ctx context.Context, turnID string,
 		return coord.Record{}, false, errUnanswered
 	}
 	return s.fleetRuns.MutateSandboxRun(ctx, turnID, decide)
+}
+
+// inNamedBubble runs test as a subtest on a clock of its own.
+func inNamedBubble(t *testing.T, name string, test func(*testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, test)
+	})
 }
 
 // unansweredRig is a coordinator rig, its options set by with, whose run
@@ -62,6 +86,7 @@ func sendBack(t *testing.T, arm func(*unansweredRuns) *atomic.Bool) (rig *coordR
 			arm(runs).Store(true)
 			req := launchReq(r.TurnID)
 			req.Recorded = func(launch string) { recorded = launch }
+			req.Draining = runs.draining
 			_, launchErr = rig.coordinator.Launch(ctx, rig.manager, req)
 		}}
 	})
@@ -84,9 +109,8 @@ func sendBack(t *testing.T, arm func(*unansweredRuns) *atomic.Bool) (rig *coordR
 // Mutation: return from Launch without ending the job, and the row stays.
 func TestALaunchThatWroteItsRowAndOpenedNoLogEndsItsRun(t *testing.T) {
 	t.Parallel()
-	t.Run("a send-back", func(t *testing.T) {
-		t.Parallel()
-		rig, before, recorded, launchErr := sendBack(t, func(r *unansweredRuns) *atomic.Bool { return &r.log })
+	inNamedBubble(t, "a send-back, its log unanswered for as long as it is asked", func(t *testing.T) {
+		rig, before, recorded, launchErr := sendBack(t, func(r *unansweredRuns) *atomic.Bool { return &r.mute })
 		unopened, ok := errors.AsType[*UnopenedLaunchError](launchErr)
 		if !ok {
 			t.Fatalf("the relaunch = %v, want it naming the job its row may hold", launchErr)
@@ -129,18 +153,18 @@ func TestALaunchThatWroteItsRowAndOpenedNoLogEndsItsRun(t *testing.T) {
 	})
 }
 
-// A LAUNCH WHOSE RESET NEVER LANDED LEAVES THE CLAIM TO ITS HAND-BACK. The
-// reset may have landed, so the launch names its job and ends it; but the row
-// still names the claimed job, which is the resumed turn's to hand back. Ended
-// instead, a collected job's turn was lost for a write that changed nothing.
+// A RELAUNCH WHOSE FIRST WRITE WENT UNANSWERED LEAVES THE CLAIM TO ITS
+// HAND-BACK: landed or not, that write only reserves a job on the claim, so the
+// launch ends nothing. Ended instead, a collected job's turn was lost for a
+// write that changed nothing.
 //
-// Mutation: end the run under every launch rather than the launch's own job,
-// and the claimed job's row is ended.
-func TestALaunchWhoseResetNeverLandedLeavesTheClaimToItsHandBack(t *testing.T) {
+// Mutation: end the claimed run where its reservation went unanswered, and the
+// claimed job's row is ended.
+func TestARelaunchWhoseReservationWentUnansweredLeavesTheClaim(t *testing.T) {
 	t.Parallel()
 	rig, before, recorded, launchErr := sendBack(t, func(r *unansweredRuns) *atomic.Bool { return &r.row })
-	if _, ok := errors.AsType[*UnopenedLaunchError](launchErr); !ok || !errors.Is(launchErr, errUnanswered) {
-		t.Fatalf("the relaunch = %v, want the store's error naming the job its row may hold", launchErr)
+	if _, named := errors.AsType[*UnopenedLaunchError](launchErr); named || !errors.Is(launchErr, errUnanswered) {
+		t.Fatalf("the relaunch = %v, want the store's error and no job its row may hold", launchErr)
 	}
 	got := rig.get("t1")
 	if got.Status != StatusRunning || got.LaunchID != before.LaunchID || got.Ending != nil {

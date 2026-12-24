@@ -258,11 +258,29 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Digest: executorkeep.FileDigest(id)}}
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.ByPerson":
+		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"), executordomain.OpHarnessRemove, seatScope(id)
+		payload = executordomain.HarnessFiles{Handle: id, Harness: "claude-code", ByPerson: true,
+			Remove: []string{"memory/" + id + ".md"}}
+	case "HarnessFiles.Saved":
+		h := harnessOf(id)
+		h.Saved = &executordomain.HarnessSaved{Launch: "launch-" + id, Files: []executordomain.HarnessSavedFile{
+			{Path: "memory/" + id + ".md", Base: &executorkeep.FileBase{Digest: executorkeep.FileDigest(id)},
+				Stored: executorkeep.FileDigest(id)}}}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.UnmergedGone":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"), executordomain.OpHarnessRemove, seatScope(id)
 		payload = executordomain.HarnessFiles{Handle: id, Harness: "claude-code",
 			UnmergedGone: []executordomain.HarnessUnmergedText{{Path: "memory/" + id + ".md",
 				Digest: executorkeep.FileDigest(id)}}}
+	case "HarnessFiles.UnmergedYielded":
+		h := harnessOf(id)
+		h.UnmergedGone = []executordomain.HarnessUnmergedText{{Path: "memory/" + id + ".md",
+			Digest: executorkeep.FileDigest(id)}}
+		h.UnmergedYielded = h.UnmergedGone
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.Wide":
 		// ONE FILE MORE than a build before it applies, each removed.
 		wide := executordomain.HarnessFiles{Handle: id, Harness: "claude-code", Wide: true}

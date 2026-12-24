@@ -190,14 +190,13 @@ func TestAStoreLimitBelowTheFloorIsAnAdvisory(t *testing.T) {
 }
 
 // THE ASSISTANT'S LOG RESERVES ONLY ITS FLOOR ON A FRESH NODE, so a deployment
-// sized for everything else boots with it. crewlet-operator states 12 GiB, three
-// quarters of its smallest data volume (16Gi), and a fresh node fits it only
-// with the assistant's unset 512 MiB scaled to its field's 64 MiB floor: counted
-// in full it overshoots by just under the executor log's 85.3 MiB. The scaling
-// also decides the floor itself: a broker stated at that floor boots a fresh
-// node with the log scaled and refuses one counting it in full. The least a
-// fresh node needs grows as the register does, and crewlet-operator's smallest
-// volume moves with it.
+// sized for everything else boots with it. crewlet-operator states 10.5 GiB,
+// three quarters of its smallest data volume (14Gi), and a fresh node fits it
+// only with the assistant's unset 512 MiB scaled to its field's 64 MiB floor:
+// counted in full it needs 512 MiB more than that. The scaling also decides the
+// floor itself: a broker stated at that floor boots a fresh node with the log
+// scaled and refuses one counting it in full. The least a fresh node needs moves
+// with the register, and crewlet-operator's smallest volume with it.
 func TestTheAssistantLogCountsOnlyItsFloorTowardAFreshNode(t *testing.T) {
 	t.Parallel()
 	boot := config.DefaultBootstrap()
@@ -213,11 +212,11 @@ func TestTheAssistantLogCountsOnlyItsFloorTowardAFreshNode(t *testing.T) {
 			assistant.Bytes, assistant.scaleFloor())
 	}
 	// crewlet-operator states three quarters of a company's data volume as
-	// stream.store_max_bytes, and admits no volume smaller than 16Gi.
+	// stream.store_max_bytes, and admits no volume smaller than 14Gi.
 	stated := config.DefaultBootstrap()
-	stated.Stream.StoreMaxBytes = (16 << 30) / embeddedShareDen * embeddedShareNum
+	stated.Stream.StoreMaxBytes = (14 << 30) / embeddedShareDen * embeddedShareNum
 	if got := BrokerFloorFor(&stated).Limit; got > stated.Stream.StoreMaxBytes {
-		t.Errorf("a fresh node reserves at least %d bytes, more than the %d a 16Gi volume states",
+		t.Errorf("a fresh node reserves at least %d bytes, more than the %d a 14Gi volume states",
 			got, stated.Stream.StoreMaxBytes)
 	}
 	// An explicit ceiling is reserved as written, never scaled.
@@ -227,18 +226,18 @@ func TestTheAssistantLogCountsOnlyItsFloorTowardAFreshNode(t *testing.T) {
 		t.Errorf("an explicit 512 MiB moved the logs' floor by %d, want %d", grew,
 			config.DefaultAssistantLogMaxBytes-config.AssistantLogMaxBytesFloor)
 	}
-	// Nor, beside the executor log, the 16Gi volume: counted in full the
+	// Nor, beside the executor log, the 14Gi volume: counted in full the
 	// assistant's log takes a fresh node past what that volume states, so
 	// the scaling is what boots crewlet-operator's smallest volume too.
 	inFull := explicit
 	inFull.Stream.StoreMaxBytes = stated.Stream.StoreMaxBytes
 	if got := BrokerFloorFor(&inFull).Limit; got <= inFull.Stream.StoreMaxBytes {
 		t.Errorf("counted at its 512 MiB the assistant's log leaves a fresh node at %d "+
-			"bytes, inside the %d a 16Gi volume states, so its scaling no longer decides "+
+			"bytes, inside the %d a 14Gi volume states, so its scaling no longer decides "+
 			"whether that volume boots", got, inFull.Stream.StoreMaxBytes)
 	} else {
 		t.Logf("counted at its 512 MiB the assistant's log takes a fresh node to %d bytes, "+
-			"%d past the %d a 16Gi volume states", got, got-inFull.Stream.StoreMaxBytes,
+			"%d past the %d a 14Gi volume states", got, got-inFull.Stream.StoreMaxBytes,
 			inFull.Stream.StoreMaxBytes)
 	}
 	// And reserved as written it does not fit a broker stated at the floor,
@@ -276,16 +275,16 @@ func TestTheTestBrokerSizeHoldsAFreshNode(t *testing.T) {
 }
 
 // THE EXECUTOR LOG FITS BESIDE THE OTHER LOGS AT THE OPERATOR'S SMALLEST
-// VOLUMES, fresh or with the other logs already there: 12Gi with objects in S3
-// and 16Gi on the nats bucket, three quarters stated as the broker's limit. A
+// VOLUMES, fresh or with the other logs already there: 11Gi with objects in S3
+// and 14Gi on the nats bucket, three quarters stated as the broker's limit. A
 // log the register gains is created at an existing node's next boot from what
-// the others leave (448 MiB on either), so it scales to its 64 MiB floor
+// the others leave (512 MiB and 128), so it scales to its 64 MiB floor
 // ([config.ExecutorLogMaxBytesFloor]); the 85.3 MiB it adds to a fresh node's
 // floor (the bucket's quarter included) crewlet-operator's own floors follow.
 // The others are read off the register, so a later log is held without an edit.
 //
 // Mutation: drop ScalesTo from the executor's register entry, or raise its
-// floor past 448 MiB, and the node whose other logs exist is refused it on
+// floor past 512 MiB, and the node whose other logs exist is refused it on
 // both volumes.
 func TestTheExecutorLogFitsBesideTheOtherLogsAtTheOperatorsSmallestVolumes(t *testing.T) {
 	t.Parallel()
@@ -305,8 +304,8 @@ func TestTheExecutorLogFitsBesideTheOtherLogsAtTheOperatorsSmallestVolumes(t *te
 		volume int64
 		nats   bool
 	}{
-		"12Gi with the objects in S3":              {volume: 12 << 30},
-		"16Gi with the objects on the nats bucket": {volume: 16 << 30, nats: true},
+		"11Gi with the objects in S3":              {volume: 11 << 30},
+		"14Gi with the objects on the nats bucket": {volume: 14 << 30, nats: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
