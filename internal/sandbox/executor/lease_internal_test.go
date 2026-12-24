@@ -188,3 +188,75 @@ func TestALeasedFilesRecordRemovesNothingElse(t *testing.T) {
 		}
 	}
 }
+
+// copilotLaunched writes what a launch in box does, a stand-in answering the guard's
+// asks, for a run with a cap, whose extension's name it answers.
+func copilotLaunched(t *testing.T, box sandbox.Sandbox) string {
+	t.Helper()
+	p := PathsFor(box)
+	writeHostProgram(t, p.BinDir()+"/copilot", []byte("#!/bin/sh\ncase \"$1\" in --version) echo 'GitHub Copilot CLI 1.0.129.';; "+
+		"*) echo '{}';; esac\n"), 0o700)
+	if _, err := (Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 3}}, Session{}, p); err != nil {
+		t.Fatal(err)
+	}
+	if named := readAt(p.CopilotExtensionLeased()); named != p.CopilotExtension() {
+		t.Errorf("the run keeps %q live, want its extension %q", named, p.CopilotExtension())
+	}
+	return filepath.Base(p.CopilotExtension())
+}
+
+// A COPILOT RUN'S EXTENSION IN A LINKED HOME OUTLIVES ANOTHER BOX'S LAUNCH: each box
+// removes its own as its run is cleared, a launch removes a dead run's of any box, and a
+// person's extensions stay throughout.
+//
+// Mutations, each red: one name for every box; no look at the launch; a look that takes
+// files alone.
+func TestACopilotRunsLinkedExtensionOutlivesAnotherBoxsLaunch(t *testing.T) {
+	t.Parallel()
+	first, second, shared := leasedBoxes(t, Paths.CopilotHome)
+	extensions := shared + "/extensions"
+	theirs := []string{"crewlet-notes-mine", "reviewer"}
+	for _, name := range theirs {
+		put(t, extensions, name+"/extension.mjs", "// a person's\n")
+		aged(t, extensions+"/"+name, time.Hour)
+	}
+	stand := func(when string, runs ...string) {
+		t.Helper()
+		entries, err := os.ReadDir(extensions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, len(entries))
+		for i, e := range entries {
+			got[i] = e.Name()
+		}
+		if want := slices.Sorted(slices.Values(append(runs, theirs...))); !slices.Equal(got, want) {
+			t.Errorf("%s the shared extensions are %q, want %q", when, got, want)
+		}
+	}
+	a, b := copilotLaunched(t, first), copilotLaunched(t, second)
+	stand("with both runs going", a, b)
+	if _, err := NewCopilot().ClearArtifacts(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	stand("with the second's going", b)
+	aged(t, extensions+"/"+b, time.Hour)
+	copilotLaunched(t, first)
+	stand("once the second's run is dead and the first launched again", a)
+}
+
+// A PERSON'S OFF FOR THE RUN'S EXTENSION HOLDS UNDER EITHER NAME: the one every box's
+// begins with and the box's own.
+//
+// Mutation, red: look for either alone.
+func TestACopilotExtensionSwitchedOffUnderEitherNameRefusesTheRun(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/box", Box: "box-1"}
+	for name, refused := range map[string]bool{"user:crewlet-notes": true, "user:" + filepath.Base(p.CopilotExtension()): true,
+		"user:" + filepath.Base(Paths{Home: "/box", Box: "box-2"}.CopilotExtension()): false} {
+		said := copilotGuardVerdict(copilotRead{disabledExtensions: []string{name}}, sandbox.RunRequest{}, p, "", nil, nil, true)
+		if (len(said) == 1 && strings.Contains(said[0], name+",")) != refused || !refused && len(said) != 0 {
+			t.Errorf("%s disabled: the guard says %q, want it refused: %v", name, said, refused)
+		}
+	}
+}

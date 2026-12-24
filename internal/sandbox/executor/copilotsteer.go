@@ -122,6 +122,24 @@ func copilotCapLine(turns int) string {
 // model ([copilotNotesHeld]).
 func CopilotClientTurnID(inbox string) string { return copilotTurnPrefix + inbox }
 
+// copilotExtensionName is what every box's extension is named by, its box's tag after
+// it ([Paths.CopilotExtension]); and copilotExtensionVar the variable a run's script
+// exports that name in, which Copilot hands every extension it starts, as it does on a
+// reload (measured on 1.0.129): one not named there is another box's, or loaded by a
+// person's own session, and does nothing (copilot_steer.js).
+const (
+	copilotExtensionName = "crewlet-notes"
+	copilotExtensionVar  = "CREWLET_COPILOT_EXTENSION"
+)
+
+// copilotLeasedExtension is the run's extension among the home's, which a dead run's
+// box may leave there and a later launch of any box removes. The clear removes its own
+// by its name ([Copilot.artifactDirs]).
+func copilotLeasedExtension(p Paths) leased {
+	return leased{record: p.CopilotExtensionLeased(), dir: p.CopilotExtensions(),
+		names: copilotExtensionName + "-" + strings.Repeat("[0-9a-f]", 12)}
+}
+
 // copilotExtensionSettings is what the extension is written with: the run's
 // notes route, "" for a run wired to none, and its turn cap, 0 for none; the
 // file it keeps its count, cursor and sent notes in across a restart
@@ -162,6 +180,9 @@ type copilotExtensionSettings struct {
 	// Hold is how the run asks the engine what becomes of the work its agent
 	// leaves running, nil for one that does not.
 	Hold *copilotHold `json:"hold,omitempty"`
+	// Name is the extension's own, which it does its work under alone
+	// ([copilotExtensionVar]).
+	Name string `json:"name,omitempty"`
 }
 
 // copilotMapWatch is how the extension tells that a release leaked the

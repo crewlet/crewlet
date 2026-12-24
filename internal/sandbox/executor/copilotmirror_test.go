@@ -33,13 +33,13 @@ s="$HOME/seen"; mkdir -p "$s"; id=; prev=; for a in "$@"; do [ "$prev" = --sessi
 printf '%s|%s\n' "$id" "${GIT_CONFIG_GLOBAL-unset}" >> "$s/launches"
 printf ' %s ' "$*" >> "$s/args"; cat > /dev/null
 : > "$HOME/.crewlet/copilot-armed"
-[ ! -f "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" ] ||
+[ ! -f "$COPILOT_HOME/extensions/$CREWLET_COPILOT_EXTENSION/extension.mjs" ] ||
   echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
 d="$COPILOT_HOME/session-state/$id"; src=new; [ ! -d "$d" ] || src=resume
 if [ -e "$HOME/leaky" ]; then
   rm -f "$s/in"; mkfifo "$s/in"; exec 3<> "$s/in"
   printf '{"op":"hook","name":"onSessionStart","input":{"source":"%s"}}\n' "$src" >&3
-  SESSION_ID=$id node "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" <&3 > "$s/extension" 2>&1 & c=$!
+  SESSION_ID=$id node "$COPILOT_HOME/extensions/$CREWLET_COPILOT_EXTENSION/extension.mjs" <&3 > "$s/extension" 2>&1 & c=$!
   trap 'kill -9 "$c"; exit 143' TERM
   until grep -q '"op":"hooked"' "$s/extension"; do kill -0 "$c" || exit 9; sleep 0.05; done
   kill -9 "$c"; exec 3>&-

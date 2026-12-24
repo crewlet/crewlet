@@ -25,20 +25,27 @@ import (
 // dead run's file waits them.
 const leaseSecondLookSeconds = 5
 
-// leased is such a file: record, the file of the work directory naming it, whose name
-// ends in [stagingRecord]; dir, the harness's directory it is in; and names, the glob
-// of every run's there, which no file of a person's matches.
+// leased is such a file, or a directory: record, the file of the work directory naming
+// it, whose name ends in [stagingRecord]; dir, the harness's directory it is in; and
+// names, the glob of every run's there, which no file of a person's matches.
 type leased struct{ record, dir, names string }
 
-// write records the file name in l.dir and then writes content there, so a launch
-// killed in between leaves nothing unnamed.
-func (l leased) write(ctx context.Context, box sandbox.Sandbox, name string, content []byte) error {
-	at := l.dir + "/" + name
-	if err := box.WriteFile(ctx, l.record, []byte(at)); err != nil {
-		return fmt.Errorf("executor: recording the run's %s: %w", at, err)
+// claim records name in l.dir as the run's, before the launch writes it, so one killed
+// in between leaves nothing unnamed.
+func (l leased) claim(ctx context.Context, box sandbox.Sandbox, name string) error {
+	if err := box.WriteFile(ctx, l.record, []byte(l.dir+"/"+name)); err != nil {
+		return fmt.Errorf("executor: recording the run's %s/%s: %w", l.dir, name, err)
 	}
-	if err := box.WriteFile(ctx, at, content); err != nil {
-		return fmt.Errorf("executor: writing the run's %s: %w", at, err)
+	return nil
+}
+
+// write claims the file name in l.dir and writes content there.
+func (l leased) write(ctx context.Context, box sandbox.Sandbox, name string, content []byte) error {
+	if err := l.claim(ctx, box, name); err != nil {
+		return err
+	}
+	if err := box.WriteFile(ctx, l.dir+"/"+name, content); err != nil {
+		return fmt.Errorf("executor: writing the run's %s/%s: %w", l.dir, name, err)
 	}
 	return nil
 }
@@ -62,9 +69,9 @@ func (l leased) look() string {
 	return strings.NewReplacer("DIR", dir, "NAMES", l.names, "NOW", heldNow(dir+"/.crewlet-now.$$"),
 		"TIME", heldTime(`"$lsf"`), "AGE", heldAge, "LAPSE", strconv.Itoa(heldLapseSeconds),
 		"AGAIN", strconv.Itoa(leaseSecondLookSeconds)).Replace(
-		`( lapsed() { hrw=; for lsf in DIR/NAMES; do [ -f "$lsf" ] && [ ! -L "$lsf" ] || continue; ` +
+		`( lapsed() { hrw=; for lsf in DIR/NAMES; do [ -e "$lsf" ] && [ ! -L "$lsf" ] || continue; ` +
 			`[ -n "$hrw" ] || { NOW; }; TIME; AGE; [ "$hrg" -lt "$1" ] || "$2" "$lsf"; done; }; ` +
-			`lsfound() { lsd=1; }; lsgone() { rm -f "$1"; }; lsd=; lapsed LAPSE lsfound; ` +
+			`lsfound() { lsd=1; }; lsgone() { rm -rf "$1"; }; lsd=; lapsed LAPSE lsfound; ` +
 			`[ -z "$lsd" ] || ! sleep AGAIN || lapsed $((LAPSE + AGAIN)) lsgone; : )`)
 }
 
