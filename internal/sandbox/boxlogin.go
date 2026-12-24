@@ -421,10 +421,7 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 		return nil, droppedLogin{}, fmt.Errorf("sandbox: reading which login box %s was seeded with: %w", layout.id, err)
 	}
 	if !another && loginCurrent(ctx, layout, seeded, files) {
-		if stepped {
-			err = layout.stillAt(seeded)
-		}
-		return seeded, droppedLogin{}, err
+		return seeded, droppedLogin{}, layout.stillAt(seeded)
 	}
 	var dropped droppedLogin
 	replaced := len(seeded) > 0
@@ -449,9 +446,10 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 	return seeded, dropped, err
 }
 
-// stillAt records where the files of seeded lie once setup steps ran, which may have
-// moved one behind a link: a harness that writes a file in the link's place leaves the
-// one it led to, which only the record then names ([boxCopy]).
+// stillAt records where the files of seeded lie as a launch goes on with them, since a
+// setup step or the last run may have moved one behind a link: a harness that writes a
+// file in the link's place leaves the one it led to, which only the record then names
+// ([boxCopy]).
 func (l boxLayout) stillAt(seeded map[string]seededCredential) error {
 	if len(seeded) == 0 {
 		return nil

@@ -671,6 +671,26 @@ func TestAFilesPlaceIsRecordedWhateverAnothers(t *testing.T) {
 	}
 }
 
+// A LOGIN THE LAST RUN MOVED IS RECORDED WHERE IT LIES as the box is continued in, with no
+// setup step run: a refresh there outlives the link to it.
+//
+// Mutation: record it once setup steps ran alone.
+func TestARelaunchRecordsWhereTheLastRunMovedALogin(t *testing.T) {
+	t.Parallel()
+	b := newLoginBox(t, newDirect(t), true)
+	b.inHomeOf(t, "", "mv .claude dot && ln -s dot .claude")
+	if held, err := b.hold(t, b.files, false); err != nil || held.changed() {
+		t.Fatalf("HoldLogin: %+v, %v", held, err)
+	}
+	b.inHomeOf(t, "", `printf %s '`+rotatedLogin+`' > dot/.credentials.json; rm .claude`)
+	if _, err := b.drop(t); err != nil {
+		t.Fatalf("DropLogin: %v", err)
+	}
+	if got := readOr(t, b.shared); got != rotatedLogin {
+		t.Errorf("the shared login = %q, want the run's refresh", got)
+	}
+}
+
 // heldIn is the box's copies of the files of seeded, as a write-back is handed them.
 func heldIn(t *testing.T, layout boxLayout, seeded map[string]seededCredential) map[string]boxCopy {
 	t.Helper()
