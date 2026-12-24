@@ -65,6 +65,11 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 	case errors.Is(err, ErrSetupUnknown):
 		c.dropKept(ctx, m, r, executorkeep.BoxSetupUnknown) // AS A TAKE WOULD
 		return
+	case errors.Is(err, errMarkedBox):
+		log.WarnContext(ctx, "sandbox_kept_not_given_back", "turn_id", r.TakenBy, "sandbox_id", box,
+			"error", err.Error(), "detail", "no launch may go on in the box, so it is deleted")
+		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
+		return
 	case ctx.Err() != nil:
 		log.InfoContext(ctx, "sandbox_kept_not_given_back", "turn_id", r.TakenBy, "sandbox_id", box,
 			"error", context.Cause(ctx).Error(), "detail", "the node stops; its next pass goes on")

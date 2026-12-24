@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -191,6 +192,30 @@ func TestABoxWhoseScrubGotNoAnswerWaitsAgain(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A BOX NO LAUNCH MAY GO ON IN IS NOT GIVEN BACK but deleted, and its conversation's next
+// turn is told it was lost: waiting, it would only be refused at that turn's take.
+//
+// Mutation: have it wait as a box cleared in part does.
+func TestAMarkedBoxIsDeletedNotGivenBack(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
+		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		req := nextTurn(t, rig, logbook, "t4", base)
+		provider.onKeep = func() error { return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box) }
+		rig.runner.StartErr = errJobNotStarted
+		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
+			t.Fatal("the launch did not fail")
+		}
+		synctest.Wait()
+		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxFailed || !slices.Contains(provider.KilledIDs(), kept.Box) {
+			t.Errorf("the box is recorded as %+v, killed %v; want it deleted as failed", r, provider.KilledIDs())
+		}
+		rig.runner.StartErr, provider.onKeep = nil, nil
+		startsAnew(t, rig, m, req, kept, meter, executorkeep.BoxFailed)
+	})
 }
 
 // A BOX WHOSE SET DOES NOT OPEN IS NOT GIVEN BACK but deleted, and its conversation's next

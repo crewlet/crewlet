@@ -306,14 +306,17 @@ func (l boxLayout) leftLogins() (leftLogins, error) {
 	return left, nil
 }
 
-// unmarked is an error where the box is marked.
+// errMarkedBox is a box marked not to be kept or continued in ([leftLogins]), for good.
+var errMarkedBox = errors.New("sandbox: the box is marked not to be kept or continued in")
+
+// unmarked is [errMarkedBox] where the box is marked.
 func (l boxLayout) unmarked() error {
 	left, err := l.leftLogins()
 	if err != nil {
 		return err
 	}
 	if len(left) > 0 {
-		return fmt.Errorf("sandbox: box %s is not kept or continued in, for what may be a login at %s, where its own lay before",
+		return fmt.Errorf("%w: box %s, for what may be a login at %s, where its own lay before", errMarkedBox,
 			l.id, strings.Join(slices.Sorted(maps.Keys(left)), ", "))
 	}
 	return nil
