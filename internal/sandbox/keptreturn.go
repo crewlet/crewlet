@@ -29,7 +29,9 @@ const returnRest = 5 * time.Minute
 // CLEARED ONLY IN PART, it waits with its set, which the next take scrubs first, and with
 // the launch counted, so that no fault is tried for ever. Where its record cannot be
 // written, or the engine stops, the record stays the taker's and the node's next pass goes
-// on from it ([Coordinator.watchKept]), with the launch counted: a false one of three.
+// on from it ([Coordinator.watchKept]), with the launch counted: a false one of three. So does
+// a home whose pod the cluster will not delete, cleared again first within [returnBound]; a
+// turn waits [heldBound] at most for all of it.
 func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, box string, counted bool) {
 	keeper, store := keeperAndRecordsIn(m, r.Placement)
 	if keeper == nil || store == nil {

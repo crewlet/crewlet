@@ -352,21 +352,13 @@ func TestABoxWhoseKillIsRefusedIsTheSweeps(t *testing.T) {
 					t.Fatalf("the box is recorded as %+v, cleared %d times; want it to go, cleared once", r, cleared.Load())
 				}
 				startsAnew(t, rig, m, nextTurn(t, rig, logbook, "t3", base), kept, meter, executorkeep.BoxFailed)
-				rig.suspend("t3")    // its launch over, its job in the new box
-				after := rig.peer(t) // AN ENGINE STARTED SINCE
-				after.SetManager(m)
-				waiter, err := NewWaiter(WaiterOptions{Fleet: fleetOf(nil), Queue: rig.queue, Pending: rig.pending,
-					Manager: func() *Manager { return m }, Kept: after,
-					Readings: nodeReadings(t, func() *Manager { return m })})
-				if err != nil {
-					t.Fatalf("NewWaiter: %v", err)
-				}
-				waiter.sweep(t.Context(), m, nil, "")
+				rig.suspend("t3") // its launch over, its job in the new box
+				sweepAfterRestart(t, rig, m)
 				if slices.Contains(provider.KilledIDs(), kept.Box) {
 					t.Fatal("the box went though its kill was refused")
 				}
 				provider.KillFunc = nil
-				waiter.sweep(t.Context(), m, nil, "")
+				sweepAfterRestart(t, rig, m)
 				if !slices.Contains(provider.KilledIDs(), kept.Box) {
 					t.Error("the sweep left a box that is to go")
 				}
@@ -375,16 +367,57 @@ func TestABoxWhoseKillIsRefusedIsTheSweeps(t *testing.T) {
 	}
 }
 
+// sweepAfterRestart runs one sweep of the node's boxes for an engine started since, which
+// knows of them what is on record alone.
+func sweepAfterRestart(t *testing.T, rig *coordRig, m *Manager) {
+	t.Helper()
+	after := rig.peer(t)
+	after.SetManager(m)
+	waiter, err := NewWaiter(WaiterOptions{Fleet: fleetOf(nil), Queue: rig.queue, Pending: rig.pending,
+		Manager: func() *Manager { return m }, Kept: after,
+		Readings: nodeReadings(t, func() *Manager { return m })})
+	if err != nil {
+		t.Fatalf("NewWaiter: %v", err)
+	}
+	waiter.sweep(t.Context(), m, nil, "")
+}
+
+// A BOX WHOSE RECORD WENT FOR WANT OF SPACE GOES TOO, its engine cut off before the kill: the
+// next one's sweep finds it by its run's record, as any box no row names.
+//
+// Mutation: keep from the sweep a box with no kept record.
+func TestABoxCutOffBetweenItsRecordAndItsKillIsTheSweeps(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+		kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		provider.hosts(kept.Box, "t2")
+		sweepAfterRestart(t, rig, m)
+		store.failKeep = func() (bool, error) { return false, syscall.ENOSPC }
+		provider.KillFunc = func(context.Context, string) error { return context.Canceled } // NEVER REACHED THE BOX
+		rig.coordinator.dropKept(t.Context(), m, kept, executorkeep.BoxEvicted)
+		if _, found := store.record(kept.Box); found || slices.Contains(provider.KilledIDs(), kept.Box) {
+			t.Fatalf("the premise: the box is recorded (%v) or gone, killed %v", found, provider.KilledIDs())
+		}
+		provider.KillFunc = nil
+		sweepAfterRestart(t, rig, m)
+		if !slices.Contains(provider.KilledIDs(), kept.Box) {
+			t.Error("the sweep left a box that nothing records as kept")
+		}
+	})
+}
+
 // NO BOX IS DELETED BEFORE ITS RECORD SAYS SO: a record that cannot be written leaves the box
 // whole for a later pass. A full disk takes no tombstone, and deleting is what makes room on
-// it, so there the record goes instead.
+// it, so there the record goes instead, and the box only where it went.
 //
-// Mutations: kill it whatever the write came to; keep a box on a full disk.
+// Mutations: kill it whatever the write came to, or the removal; keep a box on a full disk.
 func TestNoBoxIsDeletedBeforeItsRecordSaysSo(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		reason  executorkeep.BoxLoss
 		write   error
+		remove  error
 		deleted bool
 		stands  bool
 	}{
@@ -392,6 +425,7 @@ func TestNoBoxIsDeletedBeforeItsRecordSaysSo(t *testing.T) {
 		"forgotten":            {deleted: true},
 		"the write fails":      {reason: executorkeep.BoxAged, write: errRefusedCall, stands: true},
 		"a disk without space": {reason: executorkeep.BoxAged, write: fmt.Errorf("staging: %w", syscall.ENOSPC), deleted: true},
+		"nor a removal":        {reason: executorkeep.BoxAged, write: syscall.ENOSPC, remove: syscall.EROFS, stands: true},
 		"a quota spent":        {reason: executorkeep.BoxAged, write: fmt.Errorf("staging: %w", syscall.EDQUOT), deleted: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -399,7 +433,7 @@ func TestNoBoxIsDeletedBeforeItsRecordSaysSo(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
-				store.failKeep = func() (bool, error) { return false, tc.write }
+				store.failKeep, store.forgetErr = func() (bool, error) { return false, tc.write }, tc.remove
 				killed := false
 				provider.KillFunc = func(context.Context, string) error {
 					killed = true

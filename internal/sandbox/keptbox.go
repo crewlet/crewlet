@@ -988,7 +988,8 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 // closeKept closes r's record in store: a tombstone saying reason, none for "".
 // A FULL DISK takes no tombstone and still lets a file go, and deleting kept
 // boxes is what makes room on it: there the record goes, and the next turn is
-// told its box was not kept.
+// told its box was not kept. Cut off there, the box stands with no record, which
+// the sweep finds by its run's.
 func closeKept(ctx context.Context, store KeptBoxes, r KeptBox, reason executorkeep.BoxLoss) error {
 	if reason == "" {
 		return store.Forget(ctx, r)

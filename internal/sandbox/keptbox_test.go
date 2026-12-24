@@ -26,6 +26,8 @@ type keptStore struct {
 	// record landed, and the keep's error.
 	failKeep func() (landed bool, err error)
 	listErr  error
+	// forgetErr, where set, fails each forget, which removes nothing.
+	forgetErr error
 	// onHand, where set, answers each write of what a taken box is handed before it lands.
 	onHand func(sealed string) error
 }
@@ -130,6 +132,9 @@ func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 func (s *keptStore) Forget(_ context.Context, box KeptBox) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.forgetErr != nil {
+		return s.forgetErr
+	}
 	delete(s.boxes, box.Box)
 	return nil
 }
