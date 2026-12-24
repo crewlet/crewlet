@@ -271,7 +271,10 @@ type fleetWorld struct {
 	evicts []fleetEviction
 	opened map[uint32]int
 	passed map[uint32]fleetPassed
-	ops    int
+	// unasked is every node that a re-anchor without the force flag brought onto a log that holds
+	// it evicted, or did ([fleetWorld.evictedBefore]), and its operator was told of no such thing.
+	unasked []string
+	ops     int
 }
 
 type fleetAccepted struct {
@@ -971,7 +974,31 @@ func (n *fleetNode) reanchorsUntil(force, dies bool) error {
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
 	n.astray = false
 	n.build()
+	out, err := n.evictedOn(ctx, n.id)
+	if w.must(err); !force && (out[n.id] || w.evictedBefore(n, in.StreamCreatedAt, w.openedAt(plan.Generation))) {
+		w.unasked = append(w.unasked, fmt.Sprintf("UNASKED: %s re-anchored into %d on a log that evicts it, and nobody was told",
+			n.id, plan.Generation))
+	}
 	return nil
+}
+
+// evictedBefore is whether some node was told that its eviction of n is applied on the log built
+// at created, below seq, and nobody took it back or gave it up since. ASKED OF WHAT WAS ANSWERED:
+// n's own record can say that n counts.
+func (w *fleetWorld) evictedBefore(n *fleetNode, created time.Time, seq uint64) bool {
+	past, evicted := n.past(), false
+	for _, a := range w.accepted {
+		if !sameLog(a.created, created) {
+			continue
+		}
+		switch a.what {
+		case "readmit " + n.id:
+			evicted = false
+		case "evict " + n.id:
+			evicted = evicted || a.applied && a.seq > 0 && a.seq < seq && w.log.recs[a.seq-1].id == a.op && !past[a.gen] && !w.told(a)
+		}
+	}
+	return evicted
 }
 
 var fleetTables = []string{"chat_evictions", "chat_ops", "chat_log_generations", "statelog_cursor", "statelog_anchor",
@@ -1287,7 +1314,7 @@ func (w *fleetWorld) judge() (found []string) {
 			}
 		}
 	}
-	return append(found, w.pastEachOther()...)
+	return append(append(found, w.unasked...), w.pastEachOther()...)
 }
 
 // told is whether an operator gave a up: by the force flag, or in evicting its writer since the

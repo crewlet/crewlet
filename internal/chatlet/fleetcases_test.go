@@ -1327,7 +1327,7 @@ func TestANodeAloneOnATrimmedLogCountsItself(t *testing.T) {
 		first       uint64
 		force       bool
 	}{
-		"evicted there, which nobody re-anchored":        {first: 2},
+		"evicted there, which nobody re-anchored":        {first: 2, force: true},
 		"evicted there, a peer's record on it":           {opened: true, first: 2, force: true},
 		"the peer's record gone too":                     {opened: true, first: 4, force: true},
 		"by its own rows alone":                          {own: true, first: 3, force: true},
@@ -1792,6 +1792,29 @@ func TestAPeersRecordAtTheRowsOwnSequenceIsUnread(t *testing.T) {
 	d.reads("d")
 	d.staysOut(false)
 	w.agrees()
+}
+
+// A PEER THAT STARTED EMPTY ON THE NEW LOG stands on it at 0 and evicted this node, by a record
+// nobody can place since the trim. Its word may count, and it may go on writing: no re-anchor
+// goes past it unasked, and that peer's readmission is the way back. Nor where the trim took that
+// record too, and nothing on the log says that this node was evicted.
+func TestAnEvictionByAPeerAtZeroNobodyCanPlaceIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	w, _, _, _ := fleetOf(t, "d")
+	d := w.nodes[3]
+	w.deleted()
+	e := w.join("e")
+	e.sync()
+	e.takes("z1", false)
+	e.takes("d", false)
+	e.takes("z2", false)
+	e.sync()
+	w.trimmedTo(2)
+	d.staysOut(false, "readmit d -confirm d", "force flag", "what they were told is applied")
+	w.trimmedTo(3)
+	d.staysOut(false, "an eviction of this node can be among them", "force flag", "what they were told is applied")
+	d.goesOn(true)
+	d.takes("z3", false)
 }
 
 // A READMISSION ON THE NEW LOG COUNTS BEFORE ANYBODY RE-ANCHORED IT, for the node it readmits

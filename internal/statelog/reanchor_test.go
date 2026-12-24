@@ -2526,6 +2526,55 @@ func TestAReanchorAsksWhoReadsItsRecord(t *testing.T) {
 	}
 }
 
+// A LOG THAT LOST ITS FIRST RECORDS holds this node back until its operator says that no other
+// node is left: an eviction of this one can be among them, or stand on it by a writer nobody can
+// place, who may go on writing beside it.
+//
+// Mutations: re-anchor past an eviction there unasked; ask only where the log still holds one.
+func TestAReanchorPastAnEvictionNobodyCanPlaceIsAskedFor(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		node string
+		says []string
+	}{
+		"it holds one": {"node-a", []string{"holds an eviction of this node, and lost its first records",
+			"`crewlet retention readmit node-a -confirm node-a`"}},
+		"it can have lost one": {"node-y", []string{"lost its first records, which this node's rows never had",
+			"let this one take its snapshot"}},
+	} {
+		for _, force := range []bool{false, true} {
+			f := newReanchorFixture(t)
+			seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+			f.log.put(probePrefix+".eviction.node-x", "gone", []byte(`{"gen":0,"writer":"node-b","evicts":true}`))
+			f.log.put(probePrefix+".eviction."+tc.node, "evict-it", []byte(`{"gen":0,"writer":"node-b","evicts":true}`))
+			f.log.forget(1)
+			before := f.log.records()
+			in := reanchorInputs()
+			in.Position, in.Highest, in.Trimmed = 4, 4, true
+			deps := f.deps(evictingProbe{})
+			deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
+			guard := confirmed()
+			guard.Force = force
+			_, err := statelog.Reanchor(t.Context(), deps, in, guard)
+			if force {
+				if err != nil {
+					t.Errorf("%s: forced, Reanchor = %v, want it done", name, err)
+				}
+				continue
+			}
+			said, _ := statelog.Tell(err)
+			for _, want := range append(tc.says, "re-run with the force flag") {
+				if !strings.Contains(said, want) {
+					t.Errorf("%s: Reanchor = %v, want a refusal saying %q", name, err, want)
+				}
+			}
+			if after := f.log.records(); after != before {
+				t.Errorf("%s: a refused reanchor left %d records on a log of %d", name, after, before)
+			}
+		}
+	}
+}
+
 // A PEER THAT WAS EVICTED AND COUNTS AGAIN is told as that: the operator evicted it once, and
 // the refusal has to say why that isn't enough.
 //

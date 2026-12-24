@@ -16,7 +16,8 @@ import (
 // fleetSeeds are the histories every run lives: ones that failed once, each for what is said
 // beside it, and some that are here for what they reach.
 //
-// MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules.
+// MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules. From 1000000 up,
+// a node with an empty database joins.
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
 	if more == "" {
@@ -36,9 +37,9 @@ func fleetSeeds(t *testing.T) (seeds []int) {
 			608586,
 			// An attempt that died left a generation above every open one, which its next opened below.
 			608336,
-			// No rule failed on these: the broker's answer lost on a trimmed log, and a restored
-			// log trimmed.
-			9, 30,
+			// No rule failed on these: the broker's answer lost on a trimmed log, a restored log
+			// trimmed, and a node with an empty database that joins and is the last one left.
+			9, 30, 1000044,
 		}
 	}
 	var from, to int
@@ -114,6 +115,9 @@ func fleetLives(t *testing.T, seed int64) {
 	// operator meets most.
 	restored := seed%6 == 0
 	restores, trims := restored || seed%4 == 2, seed%4 == 1 && !skews || seed%12 == 6
+	// FROM A MILLION UP A NODE WITH AN EMPTY DATABASE JOINS a log built again: it writes there at
+	// generation 0, before anybody re-anchored it.
+	joins := seed >= 1_000_000
 	up := map[string]bool{"a": true, "b": true, "c": true}
 	seen := map[string]bool{}
 	// ONE HISTORY TO BEGIN WITH, which all three applied.
@@ -235,6 +239,22 @@ func fleetLives(t *testing.T, seed int64) {
 			}
 			saved = nil
 			w.say("  THE LOG IS DELETED AND BUILT AGAIN")
+			if joins {
+				joins, up["d"] = false, true
+				d := w.join("d")
+				d.sync()
+				w.say("  d joins with an empty database")
+				if seed%3 == 2 {
+					// IT EVICTS ONE LEFT BEHIND, AND THE TRIM TAKES WHAT CAME BEFORE: whether its
+					// word counts is then on no record, and that one has to be asked.
+					for _, x := range []string{"z-first", w.nodes[r.Intn(3)].id, "z-last"} {
+						_, _ = d.gates(x, false, w.op())
+					}
+					d.sync()
+					w.log.first = 2
+					w.say("  the trim removes up to 1")
+				}
+			}
 		case k < 94 && restores && saved == nil:
 			copied()
 		case restores && saved != nil:

@@ -37,6 +37,10 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		if self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {
 			return says, evictedOnLog(d.NodeID, spec.Name, self, "")
 		}
+		if !gates.whole && !guard.Force {
+			_, evicts := gates.unplaced[d.NodeID]
+			return says, in.lostBeginning(d.NodeID, evicts)
+		}
 		says.Back = !gates.whole
 		says.Evicted, err = d.carries(ctx, gates, guard.Force && in.goesOn())
 	} else {
@@ -239,6 +243,21 @@ func opens(events []gateEvent, gen uint32, node string) bool {
 		}
 	}
 	return false
+}
+
+// lostBeginning is the refusal of a reanchor by node of a log built again that lost its first
+// records: these rows never had them, whoever stands on that log does, and an eviction of node
+// can be among them. evicts is whether the log still holds one, by a writer nobody can place.
+func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
+	holds := "lost its first records, which this node's rows never had, and an eviction of this node can be among " +
+		"them. If a node that counts there is left, start it, and let this one take its snapshot"
+	if evicts {
+		holds = fmt.Sprintf("holds an eviction of this node, and lost its first records, so nobody can tell "+
+			"whether who wrote it was evicted itself. If a node that counts there is left, start it: readmit this one "+
+			"there (`crewlet retention readmit %s -confirm %s`), and this one takes its snapshot", node, node)
+	}
+	return refuseReanchor("%s %s. If none is, stop every other node and re-run with the force flag, which gives up "+
+		"what only their rows hold, and what they were told is applied", in.Stream, holds)
 }
 
 // rowsStand refuses a node its own rows hold evicted.
