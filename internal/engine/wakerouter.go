@@ -1286,8 +1286,10 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	// ONE MESSAGE, ONE RUN, by the runs' own records, which a restart or a
 	// move of the seat does not forget, and memo for one filed since they were
 	// read. A run being collected holds what it read before the ledger says so.
-	// One a run handed back is no run's, and another it is for may be given it.
-	if slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return memo.keeps(run, id) }) {
+	// One a run handed back is no run's, and another it is for may be given it. ONE A
+	// RUN GAVE ANOTHER AS IT ENDED IS THAT ONE'S while the giver's record stands: passed
+	// over now, it would wait aside for the run it is for, which nobody would tell of it.
+	if !handed && slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return memo.keeps(run, id) }) {
 		return true, false
 	}
 	if e.forParked(handle, runs, ev) {
@@ -1301,7 +1303,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		run := at.run
 		switch {
 		case run.HoldsWake(id):
-			continue // It handed the message back.
+			continue // It handed the message back, or has what another run gave it.
 		case !takesNow(run):
 			waits = true
 			continue

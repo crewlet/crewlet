@@ -135,11 +135,12 @@ func (g *gaveRig) starts(t *testing.T, id, requester, conversation string, evs .
 	g.recount(t, id)
 }
 
-// twoAsks is two messages of boss's in chat:C2, the first a reply in a thread there, whose
-// chat key a run that reads it records.
+// twoAsks is two messages of ceo's in chat:C2, WHOM NOTHING TIES TO ANOTHER RUN, as the
+// seat's lead would be to its only one. The first is a reply in a thread there, whose chat
+// key a run that reads it records.
 func twoAsks(t *testing.T) []*events.Event {
 	t.Helper()
-	first := chatletIn("boss", "chat:C2", "fix the export", 7)
+	first := chatletIn("ceo", "chat:C2", "fix the export", 7)
 	n, ok := events.DataAs[*types.ExternalNotification](first)
 	if !ok {
 		t.Fatal("the message is no notification")
@@ -148,7 +149,7 @@ func twoAsks(t *testing.T) []*events.Event {
 	if len(deliveryKeys(first)) < 2 {
 		t.Fatal("the message has no chat key, so a run's read of it hides it from no other")
 	}
-	return []*events.Event{first, messageIn("boss", "chat:C2", "and its docs", 8, true)}
+	return []*events.Event{first, messageIn("ceo", "chat:C2", "and its docs", 8, true)}
 }
 
 // gaveTo is the end owed for a turn whose run gave its work to to.
@@ -277,8 +278,8 @@ func TestWhatARunGivesAwayIsTheNamedRunsWholeAndOnce(t *testing.T) {
 				t.Parallel()
 				g := newGaveRig(t, limit)
 				start := twoAsks(t)
-				g.starts(t, "giver", "boss", "chat:C2", start...)
-				late := g.post(t, "boss", "chat:C2", "by Friday, please", 9)
+				g.starts(t, "giver", "ceo", "chat:C2", start...)
+				late := g.post(t, "ceo", "chat:C2", "by Friday, please", 9)
 				g.routes(t)
 				readBy(t, g.routerRig, "giver")
 				// READ, so the router finds it worked, for every run of the seat.
@@ -304,7 +305,6 @@ func TestWhatARunGivesAwayIsTheNamedRunsWholeAndOnce(t *testing.T) {
 				given := append(slices.Clone(copies), late)
 				g.givenTo(t, "run-1", []steer.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted,
 					GaveTo: "run-1"}}, given...)
-				// FROM SOMEBODY nothing but the conversation ties to run-1.
 				next := g.post(t, "ceo", "chat:C2", "and its tests, please", 10)
 				g.routes(t)
 				if held := g.idsOn(t, "run-1"); !slices.Contains(held, next.ID.String()) {
@@ -345,7 +345,7 @@ func TestAGiftThatCannotBeReadIsReadAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			g := newGaveRig(t, 1)
-			g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
+			g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
 			run := g.owes(t, "giver", gaveTo("run-1"))
 			if err := g.runs.ended(t.Context(), run); err != nil {
 				t.Fatal(err)
@@ -415,8 +415,8 @@ func TestGivenWorkItsRunDoesNotAnswerRunsATurnOfItsOwn(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, a cap of %d", name, limit), func(t *testing.T) {
 				t.Parallel()
 				g := newGaveRig(t, limit)
-				g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
-				late := g.post(t, "boss", "chat:C2", "by Friday, please", 9)
+				g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
+				late := g.post(t, "ceo", "chat:C2", "by Friday, please", 9)
 				g.routes(t)
 				readBy(t, g.routerRig, "giver")
 				if tc.before != nil {
@@ -472,7 +472,7 @@ func TestAMessageARunReadStaysItsOwnWhileItWaitsForAPerson(t *testing.T) {
 			if tc.read {
 				readBy(t, g.routerRig, "run-1")
 			}
-			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "ceo")
+			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
 			g.recount(t, "run-1")
 			if !tc.read {
 				g.ranOnce(t, "unread by the run that waits", tc.told, ids...)
@@ -525,7 +525,7 @@ func TestAWaitingRunsMessageIsNotDroppedWithNoCopyKept(t *testing.T) {
 			g := newGaveRig(t, 1)
 			ids := givesAll(t, g)
 			readBy(t, g.routerRig, "run-1")
-			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "ceo")
+			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
 			d := g.dispatcher()
 			d.Dropped = uncopied{goneRun{g.runs}, tc.err}
 			kept, _, _, undecided := d.dropWorkedTelling(t.Context(), "swe", g.out.landed())
@@ -539,7 +539,7 @@ func TestAWaitingRunsMessageIsNotDroppedWithNoCopyKept(t *testing.T) {
 // givesAll has a run of swe's give the work that started it to run-1.
 func givesAll(t *testing.T, g *gaveRig) []string {
 	t.Helper()
-	g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
+	g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
 	g.ends(t, "giver", gaveTo("run-1"))
 	return wakeIDsOf(g.out.landed())
 }
@@ -549,8 +549,8 @@ func givesAll(t *testing.T, g *gaveRig) []string {
 func backFromAnother(t *testing.T, g *gaveRig) []string {
 	t.Helper()
 	g.wroteIn(t, "run-1", "chat:C2")
-	g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
-	late := g.post(t, "boss", "chat:C2", "by Friday, please", 9)
+	g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
+	late := g.post(t, "ceo", "chat:C2", "by Friday, please", 9)
 	readBy(t, g.routerRig, "giver")
 	row := mustRow(t, g.store, "giver")
 	if err := g.runs.handBack(t.Context(), "giver", row.LaunchID, []string{late.ID.String()}); err != nil {
@@ -625,7 +625,7 @@ func TestWhateverStartedARunReachesTheRunItIsGivenTo(t *testing.T) {
 			g := newGaveRig(t, 4)
 			g.startRunOn(t, "run-3", "t-1")
 			g.recount(t, "run-3")
-			g.starts(t, "giver", "boss", "chat:C2", tc.start(t, g))
+			g.starts(t, "giver", "ceo", "chat:C2", tc.start(t, g))
 			if err := g.e.takeOverCheck("swe", "giver")(t.Context(), "run-1"); err != nil {
 				t.Fatalf("the run is refused: %v", err)
 			}
@@ -677,7 +677,7 @@ func (unheldCopies) HeldDropped(context.Context, string) ([]sandbox.DroppedCopy,
 // left who knows what it was asked.
 func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 	t.Parallel()
-	message := func(*testing.T, *gaveRig) *events.Event { return messageIn("boss", "chat:C2", "fix it", 7, true) }
+	message := func(*testing.T, *gaveRig) *events.Event { return messageIn("ceo", "chat:C2", "fix it", 7, true) }
 	none := func(*testing.T, *gaveRig) {}
 	long := strings.Repeat("the wording of the page, ", steer.MaxWakeRunes/10)
 	past := strings.Repeat("the wording of the page, ", sandbox.MaxWakeItemBytes/25)
@@ -701,7 +701,7 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		"no run of the seat": {start: message, set: none, to: "run-9",
 			why: []string{"not a run of your seat at work now", "that can: run-1"}},
 		"a run that waits for a person": {start: message, to: "run-1", set: func(t *testing.T, g *gaveRig) {
-			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "ceo")
+			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
 		}, why: []string{"it waits for a person's answer", "no other run of your seat can. It stays with this run"}},
 		"a run whose turn is over": {start: message, to: "run-1", set: func(t *testing.T, g *gaveRig) {
 			g.owes(t, "run-1", `{"outcome":"completed"}`)
@@ -734,10 +734,10 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		}, set: none, to: "run-1", why: []string{"longer than a run at work can be handed"}},
 		// ITS CHANNEL KEEPS THE REST, which the run is told how to read.
 		"a message longer than a run is told": {start: func(*testing.T, *gaveRig) *events.Event {
-			return messageIn("boss", "chat:C2", long, 7, true)
+			return messageIn("ceo", "chat:C2", long, 7, true)
 		}, set: none, to: "run-1"},
 		"a start no record could keep": {start: func(*testing.T, *gaveRig) *events.Event {
-			return messageIn("boss", "chat:C2", strings.Repeat("a", maxStartBytes), 7, true)
+			return messageIn("ceo", "chat:C2", strings.Repeat("a", maxStartBytes), 7, true)
 		}, set: none, to: "run-1", why: []string{"cannot be passed to another run"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -747,7 +747,7 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 			if tc.start != nil {
 				started = append(started, tc.start(t, g))
 			}
-			g.starts(t, "giver", "boss", "chat:C2", started...)
+			g.starts(t, "giver", "ceo", "chat:C2", started...)
 			tc.set(t, g)
 			err := g.e.takeOverCheck("swe", "giver")(t.Context(), tc.to)
 			if (err != nil) != (len(tc.why) > 0) {
@@ -763,7 +763,7 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 	t.Run("no answer from the store", func(t *testing.T) {
 		t.Parallel()
 		g := newGaveRig(t, 3)
-		g.starts(t, "giver", "boss", "chat:C2", message(t, g))
+		g.starts(t, "giver", "ceo", "chat:C2", message(t, g))
 		for what, store := range map[string]sandbox.PendingStore{
 			"the seat's runs": unlistedRuns{g.store}, "what started the run": unheldCopies{g.store},
 		} {
@@ -790,8 +790,8 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 func TestWorkGivenWhileItsSeatIsPausedWaitsForTheLift(t *testing.T) {
 	t.Parallel()
 	g := newGaveRig(t, 1)
-	g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
-	late := g.post(t, "boss", "chat:C2", "by Friday, please", 9)
+	g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
+	late := g.post(t, "ceo", "chat:C2", "by Friday, please", 9)
 	g.routes(t)
 	readBy(t, g.routerRig, "giver")
 	foldPause(t.Context(), g.e, false)
@@ -814,7 +814,8 @@ func TestWorkGivenWhileItsSeatIsPausedWaitsForTheLift(t *testing.T) {
 //
 // Mutations: tie a message to the first run it was given to, and it runs a turn beside
 // the run that has it; leave out what the ledger says of a start, and the last run is not
-// told where it began.
+// told where it began; leave a message to the run that gives it on for as long as its
+// record stands, and it waits aside for the last one, which is never told of it.
 func TestWorkGivenOnIsTheLastRunsItWasGivenTo(t *testing.T) {
 	t.Parallel()
 	gave := prompts.EarlierRun{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"}
@@ -826,33 +827,39 @@ func TestWorkGivenOnIsTheLastRunsItWasGivenTo(t *testing.T) {
 		"by the run that read it":           {by: "run-1"},
 		"by the run a turn on it had begun": {by: "next", ran: []prompts.EarlierRun{gave}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			g := newGaveRig(t, 4)
-			g.starts(t, "run-3", "ceo", "chat:C3", messageIn("ceo", "chat:C3", "move the logo", 6, true))
-			g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
-			if tc.by != "run-1" {
-				g.ends(t, "run-1", `{"outcome":"completed"}`)
+		// WITH ROOM FOR ALL OF THEM, or, where no turn is to run, full.
+		for _, limit := range []int{4, 1} {
+			if limit == 1 && tc.by != "run-1" {
+				continue
 			}
-			g.ends(t, "giver", gaveTo("run-1"))
-			first := g.out.landed()
-			var ran []string
-			given := first
-			if tc.by == "run-1" {
-				readBy(t, g.routerRig, "run-1")
-			} else {
-				ran = wakeIDsOf(first)
-				g.starts(t, tc.by, "boss", "chat:C2", first...)
-			}
-			g.ends(t, tc.by, gaveTo("run-3"))
-			if tc.by != "run-1" {
-				given = g.out.landed()[len(first):]
-			}
-			g.givenTo(t, "run-3", []steer.EarlierRun{
-				{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"},
-				{Turn: tc.by, Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-3"}}, given...)
-			g.ranOnce(t, "given on", tc.ran, ran...)
-		})
+			t.Run(fmt.Sprintf("%s, a cap of %d", name, limit), func(t *testing.T) {
+				t.Parallel()
+				g := newGaveRig(t, limit)
+				g.starts(t, "run-3", "boss", "chat:C3", messageIn("boss", "chat:C3", "move the logo", 6, true))
+				g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
+				if tc.by != "run-1" {
+					g.ends(t, "run-1", `{"outcome":"completed"}`)
+				}
+				g.ends(t, "giver", gaveTo("run-1"))
+				first := g.out.landed()
+				var ran []string
+				given := first
+				if tc.by == "run-1" {
+					readBy(t, g.routerRig, "run-1")
+				} else {
+					ran = wakeIDsOf(first)
+					g.starts(t, tc.by, "ceo", "chat:C2", first...)
+				}
+				g.ends(t, tc.by, gaveTo("run-3"))
+				if tc.by != "run-1" {
+					given = g.out.landed()[len(first):]
+				}
+				g.givenTo(t, "run-3", []steer.EarlierRun{
+					{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"},
+					{Turn: tc.by, Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-3"}}, given...)
+				g.ranOnce(t, "given on", tc.ran, ran...)
+			})
+		}
 	}
 }
 
@@ -866,8 +873,8 @@ func TestAGivenCheckAsksNoBox(t *testing.T) {
 	none := saysMade()
 	_, boxes := g.inBoxes(t, 4, map[string]boxSays{"run-1": none, "run-3": none})
 	g.recount(t, "run-1")
-	g.starts(t, "run-3", "ceo", "chat:C3", messageIn("ceo", "chat:C3", "move the logo", 6, true))
-	g.starts(t, "giver", "boss", "chat:C2",
+	g.starts(t, "run-3", "boss", "chat:C3", messageIn("boss", "chat:C3", "move the logo", 6, true))
+	g.starts(t, "giver", "ceo", "chat:C2",
 		failedOn("4a6357db00000000000000000000000000000000", "github:run:9"))
 	g.ends(t, "giver", gaveTo("run-1"))
 	g.e.wakeRouters.asking.Wait()
@@ -888,8 +895,8 @@ func TestAnEndingTriedAgainGivesItsWorkOnce(t *testing.T) {
 	t.Parallel()
 	g := newGaveRig(t, 3)
 	// ONE LANDS, ONE IS REFUSED, and one is not tried until the ending is again.
-	start := append(twoAsks(t), messageIn("boss", "chat:C2", "and its tests", 9, true))
-	g.starts(t, "giver", "boss", "chat:C2", start...)
+	start := append(twoAsks(t), messageIn("ceo", "chat:C2", "and its tests", 9, true))
+	g.starts(t, "giver", "ceo", "chat:C2", start...)
 	down := errors.New("the broker does not answer")
 	g.out.refuse = func(landed int) error {
 		if landed == 1 {
@@ -931,10 +938,11 @@ func TestWorkNoCopyWasKeptOfIsSaidToBeLost(t *testing.T) {
 	logs := captureSteerLogs(t)
 	g := newGaveRig(t, 3)
 	start := twoAsks(t)
-	g.starts(t, "giver", "boss", "chat:C2", start...)
-	if taken, err := g.store.TakeDropped(t.Context(), "giver", []string{start[0].ID.String()}); err != nil ||
-		len(taken) != 1 {
-		t.Fatalf("taking a copy = %d, %v", len(taken), err)
+	g.starts(t, "giver", "ceo", "chat:C2", start...)
+	// THE OTHER'S COPY STAYS, as taking them for an ending leaves those it names.
+	if kept, err := g.store.TakeDropped(t.Context(), "giver", []string{start[1].ID.String()}); err != nil ||
+		len(kept) != 1 {
+		t.Fatalf("leaving one copy = %d, %v", len(kept), err)
 	}
 	g.ends(t, "giver", gaveTo("run-1"))
 	g.givenTo(t, "run-1", []steer.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted,
@@ -963,7 +971,7 @@ func TestWorkNoCopyWasKeptOfIsSaidToBeLost(t *testing.T) {
 func TestAnEndingThatGivesItsWorkAwayGivesBackWhatItReadToo(t *testing.T) {
 	t.Parallel()
 	g := newGaveRig(t, 3)
-	g.starts(t, "giver", "boss", "chat:C2", twoAsks(t)...)
+	g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
 	row := mustRow(t, g.store, "giver")
 	row.OwedEnd = []byte(gaveTo("run-1"))
 	if !g.runs.givesBack(row) {
@@ -973,8 +981,8 @@ func TestAnEndingThatGivesItsWorkAwayGivesBackWhatItReadToo(t *testing.T) {
 	if g.runs.givesBack(row) {
 		t.Error("the ending of a run that did its work gives back what started it")
 	}
-	answered := g.post(t, "boss", "chat:C2", "which branch is it on?", 9)
-	told := g.publish(t, "boss", "chat:C2", "the freeze moved to Friday", 10, false)
+	answered := g.post(t, "ceo", "chat:C2", "which branch is it on?", 9)
+	told := g.publish(t, "ceo", "chat:C2", "the freeze moved to Friday", 10, false)
 	readBy(t, g.routerRig, "giver")
 	g.ends(t, "giver", gaveTo("run-1"), answered.ID.String())
 	g.givenTo(t, "run-1", []steer.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted,
@@ -1039,7 +1047,8 @@ func TestARunThatNamesAnotherForItsWorkEndsItsTurnThere(t *testing.T) {
 		if ev.ID == copied {
 			published++
 		}
-		if done, ok := events.DataAs[*types.TurnCompleted](ev); ok {
+		// AS IT ENDED, not as it parked at its launch.
+		if done, ok := events.DataAs[*types.TurnCompleted](ev); ok && !done.Suspended {
 			ended = append(ended, *done)
 		}
 	}
@@ -1064,7 +1073,8 @@ func TestATurnCarriedOnCanGiveItsWorkAway(t *testing.T) {
 	t.Parallel()
 	e, _ := indicatingWith(t, notify.StatusAlways, &reviewWatch{})
 	steerable(t, e)
-	(&routerRig{store: e.runSteers.store.(*sandbox.CoordStore), runs: e.runSteers}).startRunOn(t, "run-2", "t-9")
+	(&routerRig{store: e.runSteers.store.(*sandbox.CoordStore), runs: e.runSteers}).startRunOn(t, "run-2", "t-9",
+		func(run *sandbox.PendingRun) { run.Reply = "none" })
 	company, row := e.Company(), mustRow(t, e.runSteers.store, "run-2")
 	input, _, err := e.parkedTurnRunner(t.Context(), company, resumeInput{Company: company, Run: row,
 		Turn: resumedTurn(row, company.Org.AgentSeatByHandle("swe"), company.Org, turnctx.NewHolds(nil))}, nil)
