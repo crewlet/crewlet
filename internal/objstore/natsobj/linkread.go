@@ -95,7 +95,7 @@ func (r *reading) fill(ctx context.Context) error {
 		// A LISTING'S PULL IS BOUNDED BY ITS NAMES, NEVER BY BYTES: the
 		// server takes a last-per-subject consumer's next message off its
 		// list before it finds the pull has no room for it, and never
-		// delivers it (nats-server v2.15.3, consumer.go's getNextMsg). A
+		// delivers it (nats-server v2.15.4, consumer.go's getNextMsg). A
 		// name a pull lost, and a finished object the collector abandoned.
 		n, limit = min(n, max(bound/listedName, 1)), 0
 	case r.alone:

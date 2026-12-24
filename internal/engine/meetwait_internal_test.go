@@ -68,8 +68,7 @@ func (r *meetRig) meetOf(t *testing.T, id uuid.UUID) meet.Meet {
 func (r *meetRig) closeRecord(t *testing.T, id uuid.UUID, by string) meet.Meet {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), id, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, err := closeWithWord(cur, by, meet.CloseOutcome, time.Now().UTC())
-		return next, err
+		return cur.CloseSaid(by, meet.CloseOutcome, time.Now().UTC())
 	})
 	if err != nil {
 		t.Fatalf("closing the record of %s: %v", id, err)

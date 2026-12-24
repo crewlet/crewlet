@@ -436,6 +436,7 @@ function Messages({
                   className="chat-hit__body"
                   text={hit.snippet ?? ""}
                   terms={hit.matched}
+                  whole
                 />
               </span>
             </button>

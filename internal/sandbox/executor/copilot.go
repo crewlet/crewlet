@@ -693,8 +693,8 @@ func (Copilot) Parse(stdout []byte) sandbox.Result { return decodeAll(&copilotEv
 // WriteConfig writes what a Copilot run reads from its home and its work
 // directory, once the guard has passed the run ([copilotGuard]): its standing
 // instructions ([Paths.CopilotInstructions]), told of notes where it is wired
-// to them; its extension where it reads notes, has a turn cap or a bridge to
-// guard ([Paths.CopilotExtension]); and its MCP servers, returning the file
+// to them; its extension where it reads notes, asks how it ends, has a turn cap
+// or a bridge to guard ([Paths.CopilotExtension]); and its MCP servers, returning the file
 // `--additional-mcp-config` names, which Copilot adds to the home's own
 // `mcp-config.json`, with a fresh session's copies beside them
 // ([sandbox.RunRequest.FreshWiring]). What an earlier run wrote there the
@@ -760,6 +760,9 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// that needs it for nothing else, the run goes on and says so
 	// ([copilotExtensionOff]).
 	handing := helperErr == nil
+	if !handing && copilotWiredToHold(req) {
+		return "", fmt.Errorf("executor: a Copilot run that asks how it ends asks through the note helper: %w", helperErr)
+	}
 	extended := handing && len(guarded.off) == 0
 	// THE HELPER SETS THE FOLDERS COPILOT TRUSTS, where it reads the checkout's
 	// config; a box without it starts in no checkout and trusts none.
@@ -807,13 +810,20 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		}
 	}
 	bridges := crewletServers(req.MCPServers)
-	if req.Steer.Set() || req.Limits.MaxTurns > 0 || len(bridges) > 0 || extended {
+	if req.Steer.Set() || req.Limits.MaxTurns > 0 || len(bridges) > 0 || extended || copilotWiredToHold(req) {
+		// WHAT THE EXTENSION IMPORTS, for every run: an import that names no
+		// file has Copilot load no extension at all.
+		for name, source := range map[string][]byte{"copilot_hold.mjs": copilotHoldScript, holdClientFile: holdClient} {
+			if err := box.WriteFile(ctx, paths.CopilotExtension()+"/"+name, source); err != nil {
+				return "", fmt.Errorf("executor: writing what the Copilot run's extension imports: %w", err)
+			}
+		}
 		// THIS LAUNCH'S OWN KEY, never the session's: a continued session keeps
 		// its id across runs, and a state an earlier run left must count nothing.
 		settings := copilotExtensionSettings{Cap: req.Limits.MaxTurns, Bridges: bridges,
 			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt(),
 			Ending: paths.CopilotEnding(), GraceMs: sandbox.JobStopGrace.Milliseconds(),
-			Record: paths.SessionRecord(), Unheld: paths.CopilotUnheld()}
+			Record: paths.SessionRecord(), Unheld: paths.CopilotUnheld(), Hold: copilotHoldOf(req.Hold, paths)}
 		if extended {
 			settings.Helper, settings.Nested = paths.CopilotNoteHelper(), paths.CopilotRepo()+"/nested.json"
 			settings.Kept = paths.CopilotRepo() + "/kept"
@@ -829,7 +839,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		}
 		if f := req.FreshWiring; f != nil {
 			fresh := settings
-			fresh.Bridges = crewletServers(f.MCPServers)
+			fresh.Bridges, fresh.Hold = crewletServers(f.MCPServers), copilotHoldOf(f.Hold, paths)
 			if err := writeCopilotExtension(ctx, box, paths.CopilotExtensionFresh(), f.Steer, fresh); err != nil {
 				return "", err
 			}
@@ -920,7 +930,7 @@ func (Copilot) artifactFiles(p Paths) []string {
 		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
 		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding(), p.CopilotMapSeen(),
-		p.CopilotUnheld()}
+		p.CopilotUnheld(), p.CopilotAsking(), p.CopilotAsking() + ".next", p.CopilotStopped()}
 }
 
 // copilotEndHarness is the script's `endharness` ([endHarness]) with the

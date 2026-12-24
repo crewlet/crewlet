@@ -2106,13 +2106,18 @@ func (f *FleetStore) OpenMeets(ctx context.Context) ([]coord.Meet, error) {
 	return f.listMeets(ctx, coord.Meet.Open)
 }
 
+// UnsettledMeets returns every meet open or owing somebody a word, by id.
+func (f *FleetStore) UnsettledMeets(ctx context.Context) ([]coord.Meet, error) {
+	return f.listMeets(ctx, coord.Meet.Unsettled)
+}
+
 // AllMeets returns every meet this store still holds, by id.
 func (f *FleetStore) AllMeets(ctx context.Context) ([]coord.Meet, error) {
 	return f.listMeets(ctx, func(coord.Meet) bool { return true })
 }
 
-// listMeets walks the bucket and keeps what matches: ONE WALK FOR BOTH
-// LISTINGS, so the decode, the key check and the ordering cannot drift between
+// listMeets walks the bucket and keeps what matches: ONE WALK FOR EVERY
+// LISTING, so the decode, the key check and the ordering cannot drift between
 // them.
 func (f *FleetStore) listMeets(ctx context.Context, keep func(coord.Meet) bool) ([]coord.Meet, error) {
 	var out []coord.Meet

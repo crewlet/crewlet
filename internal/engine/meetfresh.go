@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -21,7 +22,7 @@ import (
 // launch: the launch that decided it and the write recording the box's start
 // each tell it once. A first launch says nothing, since its run met nobody yet,
 // and a fallback beside a launch that already said so says nothing again.
-// Best effort, as every word of the engine's in a meet is.
+// Best effort until the record owes the word ([meet.Meet.FreshSessionSaid]).
 func (e *Engine) sayFreshSession(ctx context.Context, turnID, launch string, fellBack bool) {
 	if e.meets == nil || e.runSteers == nil || e.runSteers.store == nil {
 		return
@@ -50,7 +51,17 @@ func (e *Engine) sayFreshSession(ctx context.Context, turnID, launch string, fel
 			!runInMeet(run, m, key) {
 			continue
 		}
-		e.tellMeet(ctx, m, meetFreshSessionWord(key))
+		at := e.runSteers.now().UTC()
+		m, err = e.changeMeet(ctx, id, func(cur meet.Meet) (meet.Meet, error) {
+			return cur.FreshSessionSaid(key, at)
+		}, func(cur meet.Meet) bool {
+			return slices.ContainsFunc(cur.Unsent, func(w meet.Word) bool { return w.About == key && w.At.Equal(at) })
+		})
+		e.sayOwed(ctx, m, wordSaid{})
+		if err != nil && !errors.Is(err, meet.ErrClosed) && !errors.Is(err, meet.ErrNotParticipant) {
+			log.WarnContext(ctx, "meet_fresh_session_unsaid", "turn_id", turnID, "meet", id.String(),
+				"error", err.Error(), "detail", "the meet is not told the run goes on in a fresh session")
+		}
 	}
 }
 

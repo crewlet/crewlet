@@ -48,6 +48,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // jsdom draws its frames on one timer, and asks for another only once that
+  // one has run: left on a clock a case faked, no later case has a frame.
+  if (vi.isFakeTimers()) vi.runOnlyPendingTimers();
   vi.useRealTimers();
 });
 

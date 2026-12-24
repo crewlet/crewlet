@@ -494,11 +494,11 @@ type Wake struct {
 	OtherPin bool
 
 	// Name is its writer as its header names them: a seat by the chart's
-	// label, a credential by its login, an outside writer by the name their
-	// account shows, which they chose. Platform and Account are an outside
-	// writer's: the header leads with them, never with the name. A vendor
-	// may let its writer choose the account too. Each at most
-	// [MaxNameRunes].
+	// label, a run by its key in the meet it said it in, a credential by its
+	// login, an outside writer by the name their account shows, which they
+	// chose. Platform and Account are an outside writer's: the header leads
+	// with them, never with the name. A vendor may let its writer choose the
+	// account too. Each at most [MaxNameRunes].
 	Name     string `untrusted:"name"`
 	Platform string
 	Account  string `untrusted:"name"`
@@ -557,10 +557,10 @@ const MaxNameRunes = 128
 
 // Relation is a wake's writer's relation to the turn its run works for,
 // decided by the engine from identity alone, never by a model, the first that
-// holds: the seat itself ([RelationSelf]), the engine ([RelationEngine]), its
-// [RelationRequester], a [RelationLead] of the seat by the chart, a
-// [RelationColleague] (any other seat, person or credential of the company),
-// or [RelationOutside] the company.
+// holds: the seat itself ([RelationSelf]), the engine ([RelationEngine]),
+// another run of the seat ([RelationOwnRun]), its [RelationRequester], a
+// [RelationLead] of the seat by the chart, a [RelationColleague] (any other
+// seat, person or credential of the company), or [RelationOutside] the company.
 type Relation string
 
 const (
@@ -571,6 +571,10 @@ const (
 	// RelationEngine is a record the engine wrote as no actor (iam.ActorSystem):
 	// never a person's or a colleague's.
 	RelationEngine Relation = "engine"
+	// RelationOwnRun is another run of the same seat, which said it in a meet
+	// (types.MeetMessage.FromRunOf): one agent in two sessions, so neither a
+	// record of its own nor a colleague's words.
+	RelationOwnRun Relation = "own_run"
 	// RelationRequester writes as whom the turn works for, under the run's
 	// pin.
 	RelationRequester Relation = "requester"
@@ -584,8 +588,8 @@ const (
 )
 
 // Relations is the closed set.
-var Relations = []Relation{RelationSelf, RelationEngine, RelationRequester, RelationLead, RelationColleague,
-	RelationOutside}
+var Relations = []Relation{RelationSelf, RelationEngine, RelationOwnRun, RelationRequester, RelationLead,
+	RelationColleague, RelationOutside}
 
 // Valid reports whether r is one of [Relations].
 func (r Relation) Valid() bool { return slices.Contains(Relations, r) }

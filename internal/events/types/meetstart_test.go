@@ -45,3 +45,30 @@ func TestAMeetsStartFencesTheCallersWords(t *testing.T) {
 		t.Errorf("the plain brief drops the call's words:\n%s", plain)
 	}
 }
+
+// A MEET'S MESSAGE IS A RUN'S OF THE SEAT ITS WRITER'S KEY NAMES, whether the key
+// is the seat's handle or one run's of it. A seat one handle begins another of is a
+// different seat, and Crewlet's own word is no seat's.
+//
+// Mutation: compare the whole key, compare by its prefix, or take the engine's word
+// for a seat's, and this goes red.
+func TestAMeetsMessageIsFromARunOfTheSeatItsWritersKeyNames(t *testing.T) {
+	t.Parallel()
+	const run = "/0190f3a8-0000-7000-8000-0000000000a1"
+	for _, tc := range []struct {
+		from, seat string
+		want       bool
+	}{
+		{"dev", "dev", true},
+		{"dev" + run, "dev", true},
+		{"dev-2" + run, "dev", false},
+		{"dev", "dev-2", false},
+		{"ops" + run, "dev", false},
+		{"", "dev", false},
+		{"", "", false},
+	} {
+		if got := (MeetMessage{From: tc.from}).FromRunOf(tc.seat); got != tc.want {
+			t.Errorf("%q's message is a run's of %q: %v, want %v", tc.from, tc.seat, got, tc.want)
+		}
+	}
+}

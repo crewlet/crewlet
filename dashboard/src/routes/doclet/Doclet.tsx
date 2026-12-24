@@ -1331,7 +1331,7 @@ function ResultRow({
             {rank}
           </span>
         )}
-        <Highlight className="knowledge-hit-title" text={hit.title} terms={hit.matched} />
+        <Highlight className="knowledge-hit-title" text={hit.title} terms={hit.matched} whole />
         {hit.updated_at && (
           <time
             className="knowledge-hit-when"
@@ -1350,6 +1350,7 @@ function ResultRow({
           className="knowledge-hit-snippet"
           text={plainText(hit.snippet)}
           terms={hit.matched}
+          whole
         />
       )}
     </span>

@@ -247,7 +247,10 @@ export function declarer(source: Voice["source"] & { name?: string }, kind: Atla
  * settings or the engine's records (`builtin.declared`), which the engine
  * refuses to take back here.
  */
-export function declaredClaim<V extends Voice>(shown: V, others: readonly V[] = []): V | null {
+export function declaredClaim<S extends Voice, O extends Voice = S>(
+  shown: S,
+  others: readonly O[] = [],
+): S | O | null {
   return computed(shown) ? shown : (others.find(computed) ?? null);
 }
 

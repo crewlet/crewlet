@@ -408,6 +408,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	// ITS HARNESS KEEPS ITS STATE ON THE MEMBER'S OWN DISK, beside its store, as
 	// each machine of a fleet keeps its own: a directory [memberBootstrap]
 	// made on the test's goroutine, since this one may not fail the test.
+	//nolint:contextcheck // its boxes are ended as the test ends, long past this attempt's context
 	model := newScriptedModelIn(t, filepath.Join(filepath.Dir(boot.Store.Path), "llm-harness"))
 	// THE MODEL SERVER IS THIS ATTEMPT'S, not the test's. Its own
 	// constructor registers a t.Cleanup as well, which is right for the

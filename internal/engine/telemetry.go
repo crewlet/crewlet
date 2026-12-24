@@ -1001,8 +1001,9 @@ func requesterIdentity(company *Company, handle string) string {
 // a later voice in the thread did not start the conversation.
 //
 // NEVER THE SEAT ITSELF: the outcome of its own act (a workflow its push
-// failed) wakes it as its own sender, and naming itself would route a run's
-// questions back to it; the requester is whoever spoke first besides it.
+// failed) wakes it as its own sender, as another run of it does in a meet, and
+// naming itself would route a run's questions back to it; the requester is
+// whoever spoke first besides it.
 func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, seat string) string {
 	for _, ev := range evs {
 		if ev == nil {
@@ -1011,9 +1012,13 @@ func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, s
 		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
 			return start.Caller
 		}
-		// A MEET'S MESSAGE is its writing seat's, and the engine's names nobody.
+		// A MEET'S MESSAGE is the seat's whose run wrote it, by whichever key it
+		// spoke, and the engine's names nobody.
 		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
-			return msg.From
+			if msg.FromRunOf(seat) {
+				return ""
+			}
+			return types.MeetSeatOf(msg.From)
 		}
 		break
 	}
