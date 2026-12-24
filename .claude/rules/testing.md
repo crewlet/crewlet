@@ -30,7 +30,7 @@ paths:
 - `go build ./...`, and a cross-compile of every release target
 - the dashboard's `dashboard-lint` (`npm run format:check`), `dashboard-check` (rebuild and diff `static/artifacts`) and `dashboard-test` (`npm run typecheck && npm test && npm run test:layout`, the last in a headless browser)
 - `make git`, `make chromium`, `make node` and `make playwright-tree`: the pinned gits (built), Chromiums (fetched: the newest and the floor, `internal/browser.MinChromiumMajor`) and floor Node with its npm (fetched: the newest release of Node `internal/browser/boxhelper.MinNodeMajor`), once per machine, and the Playwright tree (installed with npm from `internal/browser/boxhelper/tree`'s lock, once per lock), and the dashboard (npm) where it changed. Both test targets depend on them, so no gate runs the machine's own git or Chrome, or the newest Node alone
-- `make test`, then `make test-solo`
+- `make test-gates` (the gates over the source tree, without the race detector), `make test`, then `make test-solo`
 
 `-count=1` keeps a cached pass from answering for a change; `make test-norace` is a faster loop, not a gate.
 
@@ -42,7 +42,7 @@ In CI, `test plan` sizes every sharded suite from main's measurement and deals e
 
 `node` runs five suites: the dashboard's (`npm`), `internal/e2e`'s client replay (`make test-solo`), `internal/sandbox/executor`'s probes of the OpenCode plugins the engine embeds (notes, skill loads, tool environment, checkouts, count), its Kimi Code driver, Pi's extension, Grok Build's session-store helper and the box's relay, `internal/browser/boxhelper/...`'s, which runs the box helper and installs the Playwright tree in each box with each Node's npm, offline, and `internal/browser/screen`'s, a box's screen across the bridge (in `make test`). `npm` also installs the suite's tree (`make playwright-tree`). A make target that runs one refuses to start without `node`, or without `npm` where it needs it. A passing `make check` prints what it does not cover (`make snapshot`).
 
-`python3` runs the executor's Hermes cases and `publishgate`'s (standard library, `make test`).
+`python3` runs the executor's Hermes cases (`make test`) and `publishgate`'s (`make test-gates`), standard library only.
 
 ## Writing tests
 - Test files sit beside what they cover, non-Go ones too (the Vitest suites in `dashboard/src`, `internal/e2e/replay.mjs`, the `*_probe.mjs` probes)
