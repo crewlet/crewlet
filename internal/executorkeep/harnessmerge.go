@@ -43,6 +43,12 @@ type Index interface {
 	Refers(path string, e Entry) (target string, ok bool)
 }
 
+// LinedIndex is an index an agent merges by the lines it lacks ([ClaudeMemoryIndex]).
+type LinedIndex interface {
+	Index
+	LackedLines(index, other string, stands func(file string) bool) string
+}
+
 // SkillRecords is a format whose entries each record one skill of its set,
 // keyed by the skill's name: a person's delete of a skill its harness loads
 // takes that skill's entry with it, as the harness's own delete does.

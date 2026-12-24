@@ -128,6 +128,7 @@ func (b *Bridge) relayed() http.Handler {
 	mux.Handle(SkillPattern, b.heldOnly(b.serveSkill))
 	mux.Handle(BrowserPattern, b.heldOnly(b.serveBrowser))
 	mux.Handle(HoldPattern, b.heldOnly(b.serveHold))
+	mux.Handle(MemoryPattern, b.heldOnly(b.serveMemory))
 	return mux
 }
 
@@ -141,7 +142,7 @@ func (b *Bridge) relayed() http.Handler {
 func (b *Bridge) admitRelayed(r *http.Request) httprelay.Verdict {
 	// THE TOKEN IS THE FIRST SEGMENT after the prefix, whatever route under
 	// it the call is for: the MCP endpoint, one of the seat's MCP servers
-	// beneath it, or the notes, skill or browser routes.
+	// beneath it, or one of the job's own routes.
 	token, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, PathPrefix), "/")
 	sub, ok := b.parse(token)
 	if !ok {

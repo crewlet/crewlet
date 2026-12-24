@@ -93,6 +93,7 @@ func newFleetKeyed(t *testing.T, leases *coordmemory.Backend, keys []runtoken.Ma
 		bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: keys[i], BaseURL: servers[0].URL})
 		muxes[i].Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 		muxes[i].Handle(mcpbridge.ServerPattern, bridge.Handler())
+		muxes[i].Handle(mcpbridge.MemoryPattern, bridge.MemoryHandler())
 		node := "node-" + string(rune('a'+i))
 		m := &member{bridge: bridge, server: servers[i], node: node}
 		f.join(t, m, holderWait)
