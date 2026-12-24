@@ -269,7 +269,7 @@
 | `runstep` | What went wrong in a run's own steps: its calls that failed or were made over and over, counted by `sandbox/executor` and told to the round's reviewer. |
 | `tabular` | CSV and XLSX downloads of a table, one implementation of each, escaping formula-like cells and refusing what a format cannot hold, shared by the datastore export and the assistant's table cards |
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
-| `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice, and gates the module against brackets, hand-joined lists and em dashes in person-facing text. |
+| `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice. |
 | `jsoncarry` | How a record round-trips through a build that only half understands it: a decode keeps the fields the struct has no home for and the next encode folds them back in; a carried field loses to a known one. A leaf over `encoding/json` and `reflect`. |
 | `jsonwhole` | The one rule a message that makes its reader act is read by: whole, or refused naming the first member its build does not declare, by its JSON pointer. A leaf over the standard library. |
 | `httprelay` | Carries one HTTP exchange from the node that received it to the process holding what answers it, over the broker's ephemeral request and reply, as signed, acknowledged frames. |
@@ -324,6 +324,8 @@
 | `metaterm` | The gate that refuses a JetStream metadata request in non-test code that no term's helper or marker covers, so none waits the client's five-second request term. |
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
+| `solo/treegate` | Declares a test package a gate over the source tree, which `make test-gates` runs without the race detector |
+| `wordsgate` | Test-only: refuses a set printed in brackets or joined by hand in the module's text, and an em dash in person-facing text |
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
 | `harnesscheck` | TEST-ONLY: the daily check of each harness's newest release: drives the one on `PATH` as the engine does, against a stand-in model, and says which facts this build no longer reads of it. |
 | `programtest` | Test support: writes a program a case then runs, under the fork lock, so no child forked meanwhile holds it open and has the kernel refuse it (`WriteFile`). |

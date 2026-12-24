@@ -51,6 +51,10 @@
 // The list arrives through a pipe whose status make's /bin/sh discards, so it
 // must end with the partition's `# N units`, or nothing runs.
 //
+// With `-every-package` a package that ran no test fails the run: `make
+// test-gates` names each of its packages for its tests, where a half of the
+// suite is every package there is, some with no test files.
+//
 // # Why an allowlist rather than a count or a ban
 //
 // A blanket ban is wrong, and CLAUDE.md says so about the tree's best skips:
@@ -517,6 +521,10 @@ type report struct {
 	// actually run".
 	tests int
 
+	// idle is the packages that ran no test, under -every-package: each is
+	// one the caller named for its tests.
+	idle []string
+
 	// measuredSeen is which declared measurements actually reported, so a
 	// renamed one is caught rather than silently stopping.
 	measuredSeen map[string]bool
@@ -730,6 +738,23 @@ func (r report) passed() map[string]bool {
 	for pkg, f := range r.finished {
 		if f.action == "pass" {
 			out[short(pkg)] = true
+		}
+	}
+	return out
+}
+
+// testless is every package with a record in the stream and no test that
+// reported a result, in order.
+func (r report) testless() []string {
+	tested := map[string]bool{}
+	for name := range r.reported {
+		pkg, _, _ := strings.Cut(name, "\x00")
+		tested[pkg] = true
+	}
+	var out []string
+	for _, pkg := range slices.Sorted(maps.Keys(r.ran)) {
+		if !tested[pkg] {
+			out = append(out, pkg)
 		}
 	}
 	return out
@@ -997,8 +1022,9 @@ func main() {
 	timingsPath := fs.String("timings", "", "write how long each package that passed took, the CPU it used, and each of its top-level tests' share of it, to `file`")
 	unitsPath := fs.String("units", "", "run the command once per unit the `file` lists (- is standard input), each line its trailing arguments, TAB-separated, closed by `# N units`")
 	atOnce := fs.Int("p", 1, "run at most `n` units at once")
+	everyPackage := fs.Bool("every-package", false, "fail when a package ran no test")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: %s [-timings FILE] [-units FILE [-p N]] -- go test -json [<packages>]\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "usage: %s [-timings FILE] [-units FILE [-p N]] [-every-package] -- go test -json [<packages>]\n", os.Args[0])
 		fs.PrintDefaults()
 	}
 	// The flag package stops at the first non-flag argument and consumes a
@@ -1172,6 +1198,9 @@ func main() {
 			m.Package, m.Test)
 	}
 
+	if *everyPackage {
+		r.idle = r.testless()
+	}
 	code, note := Verdict(r, producer,
 		len(unlisted) > 0 || len(stale) > 0 || len(staleMeasured) > 0)
 	fmt.Fprintln(os.Stderr, note)
@@ -1305,6 +1334,10 @@ func Verdict(r report, producer error, declarationsBroken bool) (int, string) {
 		return 1, fmt.Sprintf("\nskipgate: not one test reported a result across "+
 			"%d package(s). The test command produced no usable stream, so no "+
 			"suite ran.", len(r.ran))
+
+	case len(r.idle) > 0:
+		return 1, fmt.Sprintf("\nskipgate: %d package(s) ran no test, and -every-package says each must: %s",
+			len(r.idle), strings.Join(r.idle, ", "))
 
 	case declarationsBroken:
 		return 1, "\nskipgate: the declared skips and the observed ones disagree"

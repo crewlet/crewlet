@@ -138,6 +138,13 @@ jobs:
       # analyzer `go test` would, and more, over the same packages and their
       # _test.go files. Drop this step and nothing in CI vets at all.
       - run: go vet ./...
+      # THE GATES OVER THE SOURCE TREE, the suite's third part, which no shard
+      # runs (`go doc ./internal/solo/treegate`): here because the steps above
+      # compiled the module they type. Run also where vet or the build was red,
+      # so one push shows both.
+      - name: the gates over the source tree
+        if: ${{ !cancelled() }}
+        run: make test-gates
       # This tree's Go files by internal/sourcetree's rule, never `.`, which
       # gofmt walks into every nested checkout — the Makefile's GOFILES says
       # why. Listed first so a listing that failed stops the step (bash -e)
@@ -1155,6 +1162,22 @@ jobs:
       - *superseded
       - *gobuild-prune
       - *gobuild-save
+
+  # THE GATES OVER THE SOURCE TREE UNDER THE RACE DETECTOR, which `build + vet`
+  # runs them without: a race among the goroutines a gate reads files with could
+  # make it say "clean" by chance. Main only, and no check waits for it.
+  gates-race:
+    name: gates over the source tree (race)
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: *linux
+    timeout-minutes: 15 # slowest green 6.9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *setup-go
+      - *go-caches
+      - *gomod-restore
+      - *suite-build-restore
+      - run: make test-gates GATES_RACE=-race
 
   # THE CHECK `main`'s RULESET REQUIRES for the solo half, by its exact name:
   # the `test (race)` aggregate's steps over this half's plan and shards, and
