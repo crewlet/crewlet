@@ -129,7 +129,12 @@ func TestAWholeMemberThatComesBackGetsTheLead(t *testing.T) {
 	// taken is whether a create over the next held claim was let through.
 	taken := func() bool {
 		if next == claims {
-			t.Fatal("every claim was tried")
+			s, err := api.Stream(t.Context(), stream)
+			if err != nil {
+				t.Fatalf("every claim was tried, and the leader doesn't say what it holds: %v", err)
+			}
+			info := s.CachedInfo()
+			t.Fatalf("every claim was tried, and %s leads with %d messages from %d on", info.Cluster.Leader, info.State.Msgs, info.State.FirstSeq)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
@@ -187,40 +192,34 @@ func bucketOfClaims(t *testing.T, api jetstream.JetStream, bucket string, claims
 // snapshot. A server that starts with entries after a snapshot cuts the copy back to it and
 // fills it from the log (nats-server, prepareStreamRecovery), so one last snapshotted as its
 // stream was made comes back whole. And a member with no snapshot takes one as it is elected,
-// which would make a whole member that is away then as short as itself.
+// after which a whole member that was away is given the short one's state.
 func restartShort(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
 	t.Helper()
-	// held is how many messages of each stream the member has once it follows every leader.
-	held := func() map[string]uint64 {
-		msgs := map[string]uint64{}
+	settled := func() {
+		t.Helper()
 		for _, stream := range streams {
 			eventually(t, time.Minute, fmt.Sprintf("member %d to follow the leader of %s", member, stream), follows(t, c, api, member, stream))
-			own, err := c.Servers[member].OwnCopy(stream)
-			if err != nil {
-				t.Fatal(err)
-			}
-			msgs[stream] = own.Msgs
 		}
-		return msgs
 	}
 	dir := c.Configs[member].StoreDir
-	before := held()
+	settled()
 	c.StopMember(member)
 	for tries := 1; !brokertest.LogsEmptied(t, dir); tries++ {
 		if tries == 20 {
 			t.Fatalf("%d stops of member %d, and a raft log holds entries after every one", tries, member)
 		}
 		c.restartServer(t, member)
-		held()
+		settled()
 		c.StopMember(member)
 	}
 	for _, stream := range streams {
 		brokertest.LoseBlock(t, dir, stream, 1)
 	}
 	c.restartServer(t, member)
-	for stream, now := range held() {
-		if now >= before[stream] {
-			t.Fatalf("member %d holds %d messages of %s without its first block, and held %d with it", member, now, stream, before[stream])
+	settled()
+	for _, stream := range streams {
+		if brokertest.HasBlock(t, dir, stream, 1) {
+			t.Fatalf("member %d has the first block of %s again, so its copy was refilled as it started", member, stream)
 		}
 	}
 }
@@ -242,8 +241,8 @@ func follows(t *testing.T, c *Cluster, api jetstream.JetStream, member int, stre
 				quiet = p.Active
 			}
 		}
-		own, err := c.Servers[member].OwnCopy(stream)
-		return err == nil && heard && own.LastSeq >= info.State.LastSeq
+		through, err := c.Servers[member].StoredThrough(stream)
+		return err == nil && heard && through >= info.State.LastSeq
 	}
 }
 

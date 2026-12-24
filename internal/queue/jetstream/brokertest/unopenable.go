@@ -1,7 +1,9 @@
 package brokertest
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -103,6 +105,16 @@ func LoseBlock(t testing.TB, storeDir, stream string, block int) {
 		t.Fatalf("brokertest: lose a message file: %v", err)
 	}
 	runtime.GC()
+}
+
+// HasBlock is whether stream's messages have their block'th file from 1.
+func HasBlock(t testing.TB, storeDir, stream string, block int) bool {
+	t.Helper()
+	_, err := os.Stat(blockFile(t, storeDir, stream, block))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("brokertest: look for a message file: %v", err)
+	}
+	return err == nil
 }
 
 // DamageBlock overwrites a page in the middle of one file of stream's messages, its

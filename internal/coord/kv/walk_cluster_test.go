@@ -257,11 +257,11 @@ func storedEverywhere(t *testing.T, c *jetstreamtest.Cluster, stream string, seq
 	t.Helper()
 	for i, member := range c.Servers {
 		for {
-			stored, err := member.OwnCopy(stream)
+			stored, err := member.StoredThrough(stream)
 			if err != nil {
 				t.Fatalf("member %d's copy of %s: %v", i, stream, err)
 			}
-			if stored.LastSeq >= seq {
+			if stored >= seq {
 				break
 			}
 			time.Sleep(10 * time.Millisecond) //fixedwait:liveness
