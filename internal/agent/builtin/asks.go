@@ -30,7 +30,7 @@ var (
 	// pageAsks is a page comment's: an ask stays open, and every reply in
 	// its thread wakes its author, until somebody else answers it.
 	pageAsks = asksSurface{
-		asked: " wakes the agents you @-mention, and each reply wakes you until one of them answers",
+		asked: " wakes the agents you @-mention, then you at each reply until one answers",
 		quiet: "wakes only whoever's open question it answers, which closes it",
 	}
 )

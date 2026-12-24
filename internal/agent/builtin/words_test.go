@@ -14,17 +14,14 @@ import (
 var wordyYet = []string{
 	"answer_executor", "artifact_mark_inbox", "ask_and_wait", "ask_to_deploy", "ask_to_merge",
 	"ask_to_operate", "atlas_add_entry", "atlas_dispute", "atlas_record", "atlas_search", "call_meet",
-	"cancel_followup", "code_checkout", "code_diff", "code_get_change", "code_get_repo",
-	"code_list_changes", "code_list_repos", "code_log", "code_mark_inbox", "code_mark_viewed",
-	"code_repo_readers", "code_resolve", "code_search", "code_status", "comment_on_artifact",
-	"comment_on_page", "create_artifact", "create_artifact_folder", "finish_run", "fleet_health",
-	"get_artifact", "get_company_brand", "hand_back_message", "list_artifact_comments",
-	"list_artifacts", "list_followups", "list_runs", "lookup_colleague", "mark_chat_read",
-	"move_artifact", "pause_seat", "publish_artifact", "read_channel", "read_session",
-	"render_artifact", "review_delegated", "run_schedule", "schedule_followup", "search_knowledge",
-	"set_artifact_schema", "set_channel_members", "ssh_operate", "ssh_read", "steer_turn",
-	"trust_repository_config", "update_channel", "wait_for_browser", "wait_for_run",
-	"write_artifact_data", "write_page",
+	"code_checkout", "code_diff", "code_get_change", "code_get_repo", "code_list_changes",
+	"code_list_repos", "code_log", "code_mark_inbox", "code_mark_viewed", "code_repo_readers",
+	"code_resolve", "code_search", "code_status", "comment_on_artifact", "create_artifact",
+	"create_artifact_folder", "finish_run", "fleet_health", "get_artifact", "get_company_brand",
+	"hand_back_message", "list_artifact_comments", "list_artifacts", "list_runs", "move_artifact",
+	"pause_seat", "publish_artifact", "render_artifact", "review_delegated", "run_schedule",
+	"set_artifact_schema", "ssh_operate", "ssh_read", "steer_turn", "trust_repository_config",
+	"wait_for_browser", "wait_for_run", "write_artifact_data",
 }
 
 // A BUILTIN'S OWN WORDS STAY SHORT, on every surface that serves it: each is in

@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -30,16 +31,11 @@ const (
 	ListFollowUpsTool    = string(authz.ActionFollowUpsList)
 )
 
-// harnessScheduling is what a seat's follow-up tools tell its model of its
-// harness's own scheduling, way naming the tool to come back with instead.
-// Some harnesses offer theirs in a run (internal/sandbox/executor: Kimi Code's
-// allowlist, Claude Code's refusals), and what it sets starts no turn: only
-// the engine starts one. A person's assistant, whose catalogue holds
-// cancel_followup alone, is never told: its harness is its own.
-func harnessScheduling(way string) string {
-	return "Your harness's own scheduling, cron and loop tools start no turn of yours, so " + way +
-		" is how you come back to work later."
-}
+// harnessScheduling is what schedule_followup tells a seat's model of its
+// harness's own scheduling. Some harnesses offer theirs in a run
+// (internal/sandbox/executor: Kimi Code's allowlist, Claude Code's refusals),
+// and what it sets starts no turn: only the engine starts one.
+const harnessScheduling = "Your harness's own scheduling, cron and loop tools start no turn of yours."
 
 // FollowUpBook is a seat's follow-ups as its own tools keep them: the engine,
 // which writes and reads the executor log through the estate router.
@@ -122,14 +118,11 @@ var _ tools.SeatCallable = (*scheduleFollowUp)(nil)
 func (t *scheduleFollowUp) Name() string { return ScheduleFollowUpTool }
 
 func (t *scheduleFollowUp) Description() string {
-	return fmt.Sprintf("Schedule a later turn of your own: work to come back to (check a deploy in an "+
-		"hour, re-run a report every Monday). At the time you set, you are woken with `task` on the "+
-		"conversation this turn is on, working for whoever this turn works for. Give `at` or `after` "+
-		"for one later turn, or a five-field `cron` for a recurrence, at least %s apart, which runs "+
-		"until `until` (at most %d days out). You hold at most %d pending; %s lists them and %s "+
-		"takes one off. %s", executordomain.MinFollowUpInterval,
-		int(executordomain.MaxFollowUpHorizon.Hours()/24), executordomain.MaxPendingFollowUps,
-		ListFollowUpsTool, CancelFollowUpTool, harnessScheduling("this"))
+	return fmt.Sprintf("Schedule a later turn of your own: at the time you set you are woken with `task`, "+
+		"on this conversation and for whoever this turn works for. Give `at` or `after` for one turn, or "+
+		"`cron` for a recurrence, at least %s apart. You hold at most %d pending. %s",
+		config.DurationWords(executordomain.MinFollowUpInterval), executordomain.MaxPendingFollowUps,
+		harnessScheduling)
 }
 
 func (t *scheduleFollowUp) Parameters() map[string]any {
@@ -138,33 +131,30 @@ func (t *scheduleFollowUp) Parameters() map[string]any {
 		"properties": map[string]any{
 			"task": map[string]any{
 				"type": "string",
-				"description": "What your later turn should do, in full: it sees this and the " +
-					"conversation, not this turn's plan.",
+				"description": "What that turn should do, in full: it sees this and the conversation, " +
+					"not this turn's plan.",
 			},
 			"at": map[string]any{
 				"type": "string",
-				"description": "When, once: an instant (2031-04-16T09:00:00Z), a date, or a relative " +
-					"word or offset (tomorrow, +2d), read on the company's clock.",
+				"description": "Once, at an instant (2031-04-16T09:00:00Z), a date, or a relative word " +
+					"or offset (tomorrow, +2d), on the company's clock.",
 			},
 			"after": map[string]any{
 				"type":        "string",
-				"description": "When, once, as a wait from now: 45m, 2h, 1h30m or 3d.",
+				"description": "Once, after a wait: 45m, 2h, 1h30m or 3d.",
 			},
 			"cron": map[string]any{
-				"type": "string",
-				"description": "A recurrence: five cron fields (minute hour day-of-month month " +
-					"day-of-week), e.g. \"0 9 * * 1\" for 09:00 every Monday.",
+				"type":        "string",
+				"description": "Five fields: \"0 9 * * 1\" is 09:00 every Monday.",
 			},
 			"timezone": map[string]any{
-				"type": "string",
-				"description": "With `cron`: the IANA zone it fires in (Europe/Berlin). Defaults to " +
-					"the company's.",
+				"type":        "string",
+				"description": "With `cron`: an IANA zone, such as Europe/Berlin; the company's by default.",
 			},
 			"until": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("With `cron`: when the recurrence ends, as `at` is "+
-					"written. Defaults to %d days from now, the most.",
-					int(executordomain.MaxFollowUpHorizon.Hours()/24)),
+				"description": fmt.Sprintf("With `cron`: when it ends, written as `at`; %d days from "+
+					"now by default and at most.", int(executordomain.MaxFollowUpHorizon.Hours()/24)),
 			},
 		},
 		"required": []any{"task"},
@@ -408,11 +398,8 @@ var _ tools.SeatCallable = (*listFollowUps)(nil)
 func (t *listFollowUps) Name() string { return ListFollowUpsTool }
 
 func (t *listFollowUps) Description() string {
-	return fmt.Sprintf("List your pending follow-ups, soonest first: the later turns you scheduled "+
-		"with %s, each with its task, its next fire, how it recurs and the conversation it continues. "+
-		"Use it before scheduling another, so you do not schedule the same work twice, and to find "+
-		"the id %s takes. %s", ScheduleFollowUpTool, CancelFollowUpTool,
-		harnessScheduling(ScheduleFollowUpTool))
+	return "List your pending follow-ups, soonest first: each one's task, next fire, recurrence and " +
+		"conversation. Look before you schedule another."
 }
 
 func (t *listFollowUps) Parameters() map[string]any {
