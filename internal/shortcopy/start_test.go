@@ -155,7 +155,7 @@ func TestAnEmptiedCopyIsKeptWithItsLog(t *testing.T) {
 		t.Fatalf("kept %d copies (%v), want one", len(kept), err)
 	}
 	a := kept[0]
-	if a.used || a.Bytes != 6 || !there(filepath.Join(a.dir, blocksDir, "1.blk")) || !there(filepath.Join(a.dir, logDir, "tav.idx")) {
+	if a.used || a.Bytes != 6 || len(a.Members) != 3 || !there(filepath.Join(a.dir, blocksDir, "1.blk")) || !there(filepath.Join(a.dir, logDir, "tav.idx")) {
 		t.Errorf("kept %+v without its blocks or its log", a)
 	}
 	r := newRecord("a")
@@ -290,7 +290,7 @@ func TestTheLogOfACopyLetGoIsTakenAway(t *testing.T) {
 	t.Parallel()
 	for name, gone := range map[string]bool{"let go": true, "still in the group": false} {
 		storeDir, msgs, log := stoppedCopyOf(t)
-		if _, err := setAside(storeDir, Short{Stream: "S", Since: noon}, "S-1", noon); err != nil {
+		if _, err := setAside(storeDir, Short{Stream: "S", Since: noon}, "S-1", []string{"a", "b", "c"}, noon); err != nil {
 			t.Fatal(err)
 		}
 		kept, err := setAsideIn(storeDir, never, noon)
@@ -309,7 +309,7 @@ func TestTheLogOfACopyLetGoIsTakenAway(t *testing.T) {
 func TestARefillOnlyBegunGivesWay(t *testing.T) {
 	t.Parallel()
 	storeDir, _, _ := stoppedCopyOf(t)
-	begun, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon.Add(-time.Minute))
+	begun, err := setAside(storeDir, Short{Stream: "S"}, "S-1", []string{"a", "b", "c"}, noon.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

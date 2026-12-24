@@ -59,9 +59,7 @@ func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 	client(whole)
 	for _, member := range []int{one, two} {
 		lead(whole)
-		c.StopMember(member)
-		loseFirstBlock(t, c, member, stream)
-		c.restartServer(t, member)
+		restartShort(t, c, api, member, stream)
 		client(member)
 	}
 	for _, q := range queues {

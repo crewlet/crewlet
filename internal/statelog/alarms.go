@@ -681,8 +681,9 @@ type Reading struct {
 	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
 	// ShortCopyMember who holds them, ShortCopyWhole every member known to hold the
 	// stream whole, ShortCopyFor how long it has stood, ShortCopyRefill where its
-	// refill stands, where it says, and ShortCopyHalted the members without which the
-	// stream takes no writes now. Zero where there is none.
+	// refill stands, where it says, ShortCopyHalted whether the stream takes no writes
+	// now, and ShortCopyAway and ShortCopyOff the members of it that are away then, and
+	// whose brokers switched their streams off. Zero where there is none.
 	ShortCopies      int
 	ShortCopyStream  string
 	ShortCopyMember  string
@@ -690,7 +691,9 @@ type Reading struct {
 	ShortCopyWhole   []string
 	ShortCopyFor     time.Duration
 	ShortCopyRefill  string
-	ShortCopyHalted  []string
+	ShortCopyHalted  bool
+	ShortCopyAway    []string
+	ShortCopyOff     []string
 
 	// StoppedWrites is how many things this node's embedded broker no longer
 	// writes, as internal/stoppedwrites read it, and the rest is the one that costs
@@ -2148,20 +2151,15 @@ var table = []rule{
 			if r.ShortCopyRefill != "" {
 				says += "; " + r.ShortCopyRefill
 			}
-			if len(r.ShortCopyHalted) > 0 {
+			if r.ShortCopyHalted {
 				// First, since nothing else is as urgent.
-				start := "start it"
-				if len(r.ShortCopyHalted) > 1 {
-					start = "start them"
-				}
-				says = fmt.Sprintf("stream %s takes no writes while %s can't be reached: %s; %s",
-					r.ShortCopyStream, words.And(r.ShortCopyHalted), start, says)
+				says = "stream " + r.ShortCopyStream + " takes no writes" + r.shortCopyHalt() + "; " + says
 			}
 			return says, r.ShortCopies > 0
 		},
 		remedy: "Stop, restart or upgrade no other member until this alarm is gone, with three exceptions: start one " +
-			"that is stopped, restart one that raises stream_writes_stopped, once its volume is well and no " +
-			"refill is under way, and where two members have short copies restart the one that both alarms name. " +
+			"that is stopped, restart one that raises stream_writes_stopped, once its volume is well, " +
+			"and where two members have short copies restart the one that both alarms name. " +
 			"Leave alone above all one that holds the stream whole, which the alarm names: a " +
 			"whole copy that was away, however briefly, can come back as short as this node's, and nothing is left " +
 			"to refill it from. Where such a one has to be restarted, or is stopped, and no other holds the stream " +
@@ -2193,9 +2191,10 @@ var table = []rule{
 			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
-			"everybody. Restart it even while another node raises stream_copy_short, once that alarm speaks of no " +
-			"refill under way; where it names this node alone as holding a stream whole, copy stream.store_dir " +
-			"while the node is stopped. See docs/guides/deployment.md, A stream that is no longer written.",
+			"everybody. Restart it even while another node raises stream_copy_short, a refill under way included, " +
+			"which may be waiting for just that; where that alarm names this node alone as holding a stream whole, " +
+			"copy stream.store_dir while the node is stopped. See docs/guides/deployment.md, A stream that is no " +
+			"longer written.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses
@@ -3240,6 +3239,42 @@ func Evaluate(r Reading) []Alarm {
 		}
 	}
 	return out
+}
+
+// shortCopyHalt says why the stream of the short copy takes no writes, and what to do. The
+// store of the only member that holds it whole is copied before that one starts.
+func (r Reading) shortCopyHalt() string {
+	only := ""
+	if len(r.ShortCopyWhole) == 1 {
+		only = r.ShortCopyWhole[0]
+	}
+	if len(r.ShortCopyAway)+len(r.ShortCopyOff) == 0 {
+		says := ": restart the member that raises stream_writes_stopped, once its volume is well"
+		if only != "" {
+			says += fmt.Sprintf(" (if that is %q, copy its stream.store_dir while it is stopped)", only)
+		}
+		return says
+	}
+	says, next := "", ": "
+	if len(r.ShortCopyAway) > 0 {
+		start, them, its := "", "it", "its"
+		if len(r.ShortCopyAway) > 1 {
+			them, its = "them", fmt.Sprintf("%q's", only)
+		}
+		if slices.Contains(r.ShortCopyAway, only) {
+			start = "copy " + its + " stream.store_dir, then "
+		}
+		says, next = fmt.Sprintf(" while %s can't be reached: %sstart %s", words.And(r.ShortCopyAway), start, them), "; "
+	}
+	for _, member := range r.ShortCopyOff {
+		restart := "restart that member, once its volume is well"
+		if member == only {
+			restart = "once its volume is well, stop that member, copy its stream.store_dir, then start it"
+		}
+		says += fmt.Sprintf("%sthe broker of %q switched its streams off: %s", next, member, restart)
+		next = "; "
+	}
+	return says
 }
 
 // stoppedWritesSaid says what this node's broker no longer writes and what that means

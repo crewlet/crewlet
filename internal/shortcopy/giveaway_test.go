@@ -22,8 +22,8 @@ type groupOfThree struct {
 	// asked is called for each request that member a be removed, the nth, with whether the
 	// count is lowered by then, and answers it, or doesn't.
 	asked func(n int, lowered bool, m *nats.Msg)
-	// lowering is called before the count is lowered.
-	lowering func()
+	// lowering is called before the count is lowered, and raising before it goes back up.
+	lowering, raising func()
 
 	mu  sync.Mutex
 	cfg server.StreamConfig
@@ -72,6 +72,9 @@ func (g *groupOfThree) watch(t *testing.T) *Watch {
 			}
 			if cfg.Replicas < 3 && g.lowering != nil {
 				g.lowering()
+			}
+			if cfg.Replicas == 3 && g.raising != nil {
+				g.raising()
 			}
 			g.mu.Lock()
 			defer g.mu.Unlock()
@@ -185,27 +188,41 @@ func TestTheRemovalIsAskedForAgainWhereNobodyAnswered(t *testing.T) {
 
 // A STOP OF THIS MEMBER WAITS UNTIL ITS SERVER HAS DROPPED THE COPY, once the count is
 // lowered: a server stopped in between leaves the copy's raft log behind, and the new copy
-// is made on that. The count is back when it is over.
+// is made on that. It drops the copy a moment after the answer, and only then does the
+// count go back up, or the server would keep it.
 func TestAStopWaitsUntilTheCopyIsDropped(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon)
+	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
 	running, stop := context.WithCancel(t.Context())
-	drop := make(chan struct{})
-	g := &groupOfThree{asked: func(_ int, lowered bool, m *nats.Msg) {
-		if lowered {
-			stop()
-			defer close(drop)
-		}
-		remove(t, lowered, m)
-	}}
+	drop, raised := make(chan struct{}), make(chan struct{})
+	raise := sync.OnceFunc(func() { close(raised) })
+	g := &groupOfThree{
+		asked: func(_ int, lowered bool, m *nats.Msg) {
+			if lowered {
+				stop()
+				defer close(drop)
+			}
+			remove(t, lowered, m)
+		},
+		raising: func() {
+			if !a.left(storeDir) {
+				t.Error("the count goes back up while the server still has the copy")
+			}
+			raise()
+		},
+	}
 	w := g.watch(t)
 	w.storeDir = storeDir
 	go func() {
 		<-drop
+		select {
+		case <-raised:
+		case <-time.After(250 * time.Millisecond): //fixedwait:simulated the moment a server takes to drop a copy, some five times what was measured
+		}
 		if err := os.RemoveAll(filepath.Dir(msgs)); err != nil {
 			t.Error(err)
 		}

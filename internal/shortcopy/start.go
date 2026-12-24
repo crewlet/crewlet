@@ -132,7 +132,7 @@ func fill(storeDir string, short map[string]known, kept []*aside, asked map[stri
 		}
 		var a *aside
 		if k.Why = f.why; f.may {
-			a, k.Why = k.empty(storeDir, olds, needs+int64(f.leader.bytes), now)
+			a, k.Why = k.empty(storeDir, olds, f.leader.members, needs+int64(f.leader.bytes), now)
 		}
 		if a == nil {
 			log.Warn("stream_copy_left_short", "stream", stream, "why", k.Why,
@@ -147,9 +147,9 @@ func fill(storeDir string, short map[string]known, kept []*aside, asked map[stri
 	return left
 }
 
-// empty sets the copy aside, needs bytes being what the volume has to have free, and
-// answers why it didn't.
-func (k known) empty(storeDir string, olds []*aside, needs int64, now time.Time) (*aside, string) {
+// empty sets the copy aside, in a group of members, needs bytes being what the volume has
+// to have free, and answers why it didn't.
+func (k known) empty(storeDir string, olds []*aside, members []string, needs int64, now time.Time) (*aside, string) {
 	begun := func(a *aside) bool { return a.used }
 	if why := refusal(slices.DeleteFunc(slices.Clone(olds), begun)); why != "" {
 		return nil, why
@@ -166,7 +166,7 @@ func (k known) empty(storeDir string, olds []*aside, needs int64, now time.Time)
 			err = errors.Join(err, a.discard(storeDir))
 		}
 	}
-	a := &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group,
+	a := &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group, Members: members,
 		dir: asideName(storeDir, k.Stream, now)}
 	if err == nil {
 		err = a.moveIn(storeDir)

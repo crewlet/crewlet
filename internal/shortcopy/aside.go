@@ -87,9 +87,11 @@ type aside struct {
 	Since   time.Time `json:"since"`
 	Missing uint64    `json:"missing"`
 	Member  string    `json:"member"`
-	// Group is its raft group, which the new copy has too.
-	Group   string  `json:"group"`
-	Outcome outcome `json:"outcome"`
+	// Group is its raft group, which the new copy has too, and Members who was in it, this
+	// member among them: another one there since got the new copy.
+	Group   string   `json:"group"`
+	Members []string `json:"members"`
+	Outcome outcome  `json:"outcome"`
 	// Whole is since when the looks found the stream's group whole, Seen the last
 	// one that did.
 	Whole time.Time `json:"whole"`
@@ -124,7 +126,7 @@ func refusal(kept []*aside) string {
 		}
 	}
 	if tries := len(kept) - cut; tries > 1 {
-		return fmt.Sprintf("it was refilled %d times and came out short each time, so look at this node's volume, then remove %s to have it tried again",
+		return fmt.Sprintf("it was refilled %d times and came out short each time, so look at this node's volume, then copy %s elsewhere and remove it here to have it tried again",
 			tries, filepath.Dir(kept[0].dir))
 	}
 	return ""
@@ -217,14 +219,14 @@ func asideName(storeDir, stream string, now time.Time) string {
 // (nats-server 2.15.3, filestore.go). It cuts an older one in place only to replay
 // its log, as after a kill (prepareForWALReplay): what goes is newer than the log's
 // snapshot, and the group has it. The index beside them is left: a server makes it
-// anew. group is the stream's raft group.
-func setAside(storeDir string, s Short, group string, now time.Time) (*aside, error) {
+// anew. group is the stream's raft group, of members.
+func setAside(storeDir string, s Short, group string, members []string, now time.Time) (*aside, error) {
 	from := filepath.Join(streamDir(storeDir, s.Stream), blocksDir)
 	blocks, last, err := blocksIn(from)
 	if err != nil {
 		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", s.Stream, err)
 	}
-	a := &aside{Stream: s.Stream, At: now.UTC(), Since: s.Since, Missing: s.Missing, Member: s.Member, Group: group,
+	a := &aside{Stream: s.Stream, At: now.UTC(), Since: s.Since, Missing: s.Missing, Member: s.Member, Group: group, Members: members,
 		dir: asideName(storeDir, s.Stream, now)}
 	part := *a
 	part.dir += unfinished

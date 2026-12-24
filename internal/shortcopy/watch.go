@@ -39,9 +39,15 @@ const (
 	handOverWait = 2 * time.Second
 )
 
+// ownServer is what the watch asks of this member's own server.
+type ownServer interface {
+	Name() string
+	Jsz(*server.JSzOptions) (*server.JSInfo, error)
+}
+
 // Watch compares this member's copies with the other members'.
 type Watch struct {
-	ns *server.Server
+	ns ownServer
 	// system asks the members, engine moves a lead and changes a group: a
 	// stream's API is its own account's. The watch owns both.
 	system, engine *nats.Conn
@@ -279,11 +285,9 @@ func (w *Watch) announced(m *nats.Msg) {
 	}
 }
 
-// fromAnother is whether resp is another member's answer. A server without JetStream holds
-// no copy, as the one a member asks through before its own starts ([Join]): counted as a
-// member, it would be waited for at each look once it is gone.
+// fromAnother is whether resp is another server's answer.
 func fromAnother(resp server.ServerAPIJszResponse, self string) bool {
-	return resp.Server != nil && resp.Data != nil && !resp.Data.Disabled && resp.Server.Name != self
+	return resp.Server != nil && resp.Data != nil && resp.Server.Name != self
 }
 
 // answered judges this member's copies by one other member's answer. The own half
@@ -298,10 +302,15 @@ func (w *Watch) answered(m *nats.Msg) {
 	if err != nil {
 		return
 	}
-	now, theirs := time.Now(), copiesIn(resp.Data, resp.Server.Name)
+	now, own, theirs := time.Now(), copiesIn(info, w.ns.Name()), copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
+	if resp.Data.Disabled {
+		w.record.hearsOff(resp.Server.Name, resp.Server.ID, own, now)
+		w.mu.Unlock()
+		return
+	}
 	w.record.hears(resp.Server.Name, resp.Server.ID, theirs, now)
-	hand, again := w.record.look(copiesIn(info, w.ns.Name()), theirs, now)
+	hand, again := w.record.look(own, theirs, now)
 	giveUp := w.record.giveUp(now)
 	w.mu.Unlock()
 	w.remember()
