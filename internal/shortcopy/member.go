@@ -1,0 +1,105 @@
+package shortcopy
+
+import (
+	"strconv"
+
+	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// peerID is what a stream's group counts a member by. EVERY MEMBER IS KNOWN BY IT HERE, and by
+// its name only in what a person, a log line or the server is told. A server that started while
+// a member was down lists that one without its name (internal/raftpeer): held by name, it would
+// pass for one the group let go, or count as two.
+type peerID string
+
+func idOf(name string) peerID { return peerID(raftpeer.IDOf(name)) }
+
+// names is the members' names, as far as one of them or a note told.
+type names map[peerID]string
+
+// of is member's name, or what stands in a sentence for one nobody can name.
+func (n names) of(member peerID) string {
+	if name, known := n[member]; known {
+		return name
+	}
+	return "one of the stream's members (only its peer id is known: " + string(member) + ")"
+}
+
+// member begins a sentence about it.
+func (n names) member(id peerID) string {
+	if _, known := n[id]; known {
+		return "member " + n.of(id)
+	}
+	return n.of(id)
+}
+
+// said is member in a list of them.
+func (n names) said(id peerID) words.Said {
+	if name, known := n[id]; known {
+		return words.Said(strconv.Quote(name))
+	}
+	return words.Said(n.of(id))
+}
+
+// fullness is how a member's copy compared with the fullest one of its stream, at the last look
+// that could tell.
+type fullness string
+
+const (
+	// copyUnseen is one no look could judge: never compared, or counts that prove nothing.
+	copyUnseen  fullness = ""
+	copyWhole   fullness = "whole"
+	copyLacking fullness = "lacking"
+)
+
+// fullnessOf reads the verdict on a copy held against the fullest one, was being what the last
+// one said. A mailbox's loss may be an acknowledgement on its way.
+func fullnessOf(v verdict, was fullness) fullness {
+	switch {
+	case !v.compared || v.open:
+		return was
+	case v.missing == 0:
+		return copyWhole
+	case v.settles:
+		return copyUnseen
+	}
+	return copyLacking
+}
+
+// copyFirst is whether member's store is to be copied before it starts again: IT MAY BE THE
+// ONLY ONE THAT HOLDS THE STREAM WHOLE, and can come back as short as the others. Two things
+// rule that out: its copy was seen to lack messages, or another whole one covers it, holding
+// all that it does.
+func copyFirst(member peerID, copies map[peerID]fullness, covers func(other peerID) bool) bool {
+	switch copies[member] {
+	case copyLacking:
+		return false
+	case copyWhole:
+		for other, c := range copies {
+			if other != member && c == copyWhole && covers(other) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// roster is a stream's group as a note tells the next start of it.
+type roster map[peerID]noted
+
+type noted struct {
+	// Name is empty where nobody could tell it.
+	Name string   `json:"name,omitempty"`
+	Copy fullness `json:"copy,omitempty"`
+}
+
+// again says how a member is started, and how one that runs is restarted, its store copied
+// first or not.
+func again(copied bool) (start, restart string) {
+	if copied {
+		return "copy its stream.store_dir, then start it",
+			"once its volume is well, stop that member, copy its stream.store_dir, then start it"
+	}
+	return "start it", "restart that member, once its volume is well"
+}

@@ -110,7 +110,7 @@ func (e ends) next() {
 	clear(e.now)
 }
 
-func (e ends) note(stream string, copies map[string]streamCopy) {
+func (e ends) note(stream string, copies map[peerID]streamCopy) {
 	for _, c := range copies {
 		e.now[stream] = max(e.now[stream], c.last)
 	}
@@ -173,8 +173,12 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 		now = time.Now()
 		m.heard = now
 	}
-	own, ok := m.w.ownCopies()
-	if !ok || ctx.Err() != nil {
+	own, err := m.w.ownCopies()
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		m.halts(nil, now) // What the others say of a stream still holds.
 		return
 	}
 	m.ends.next()
@@ -184,36 +188,31 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	m.takeNext(ctx, own, kept, err, now)
 }
 
-// halts notes who holds each of the short streams whole, which of them take no writes now,
-// and without whom.
+// halts notes which of the short streams take no writes now, and without whom.
 func (m *mender) halts(own map[string]streamCopy, now time.Time) {
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
 	r := m.w.record
 	clear(r.halted)
-	unled, wholes := map[string]time.Time{}, map[string][]string{}
-	for _, s := range r.short() {
-		wholes[s.Stream] = r.whole(s)
-		if _, shown := r.copiesOf(s.Stream, own, now)[s.Member]; shown {
-			wholes[s.Stream] = r.wholeNow(s)
-		}
-		without, halted := r.haltedBy(s.Stream, own, now)
+	unled := map[string]time.Time{}
+	for stream := range r.lacking() {
+		without, halted := r.haltedBy(stream, own, now)
 		if !halted {
 			continue
 		}
 		if len(without.away) == 0 {
 			// Counted from when all are there: one that is just back is being elected with.
-			since, seen := r.unled[s.Stream]
+			since, seen := r.unled[stream]
 			if !seen {
 				since = now
 			}
-			if unled[s.Stream] = since; now.Sub(since) < unledFor {
+			if unled[stream] = since; now.Sub(since) < unledFor {
 				continue
 			}
 		}
-		r.halted[s.Stream] = without
+		r.halted[stream] = without
 	}
-	r.unled, r.wholes = unled, wholes
+	r.unled = unled
 }
 
 // haltedBy is whether nobody leads stream, and which members of its group it does without.
@@ -222,7 +221,7 @@ func (m *mender) halts(own map[string]streamCopy, now time.Time) {
 // member that is cut off, and the others may write.
 func (r *record) haltedBy(stream string, own map[string]streamCopy, now time.Time) (without lacks, halted bool) {
 	copies := r.copiesOf(stream, own, now)
-	var members []string
+	var members []peerID
 	for member, c := range copies {
 		if c.leader != "" && (copies[c.leader].leads || c.leader != r.self && r.away(c.leader, now)) {
 			return lacks{}, false
@@ -318,9 +317,9 @@ func (w *Watch) hear(ctx context.Context) {
 // others is the other members' copies of stream, asked for now, by member. One that
 // doesn't answer in time isn't among them, nor one that has its streams off, and one that
 // holds none has the zero copy.
-func (w *Watch) others(ctx context.Context, stream string) map[string]streamCopy {
+func (w *Watch) others(ctx context.Context, stream string) map[peerID]streamCopy {
 	w.hear(ctx)
-	out := map[string]streamCopy{}
+	out := map[peerID]streamCopy{}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for member, said := range w.record.said {
@@ -336,7 +335,7 @@ func (w *Watch) others(ctx context.Context, stream string) map[string]streamCopy
 // letGo is the members whose copy the group dropped between two reports, before
 // and after: a copy never goes back, so one that is gone, or ends earlier, is a new one.
 // A server that started in between may not have opened its copy yet, which says nothing.
-func letGo(before, after map[string]streamCopy) (members []string) {
+func letGo(before, after map[peerID]streamCopy) (members []peerID) {
 	for member, was := range before {
 		if is, answered := after[member]; answered && is.server == was.server && is.last < was.last {
 			members = append(members, member)
@@ -346,14 +345,19 @@ func letGo(before, after map[string]streamCopy) (members []string) {
 	return members
 }
 
-// ownCopies is this member's copies as its server counts them now.
-func (w *Watch) ownCopies() (map[string]streamCopy, bool) {
+// ownCopies is this member's copies as its server counts them now. One that has switched its
+// streams off counts none, and what they lacked they still lack.
+func (w *Watch) ownCopies() (map[string]streamCopy, error) {
 	opts := asked
 	info, err := w.ns.Jsz(&opts)
-	if err != nil {
-		return nil, false
+	if err == nil && info.Disabled {
+		err = errors.New("its server has switched its streams off")
 	}
-	return copiesIn(info, w.ns.Name()), true
+	if err != nil {
+		return nil, fmt.Errorf("shortcopy: read this member's copies: %w", err)
+	}
+	own, _ := copiesIn(info, w.ns.Name())
+	return own, nil
 }
 
 // groupOf judges the group of stream. One deleted from the cluster lacks nothing.
@@ -369,8 +373,8 @@ func (m *mender) groupOf(ctx context.Context, stream string, own map[string]stre
 
 // copiesOf is the copies of stream the members report now, this one's among them,
 // by member.
-func (r *record) copiesOf(stream string, own map[string]streamCopy, now time.Time) map[string]streamCopy {
-	out := map[string]streamCopy{}
+func (r *record) copiesOf(stream string, own map[string]streamCopy, now time.Time) map[peerID]streamCopy {
+	out := map[peerID]streamCopy{}
 	if c, ok := own[stream]; ok {
 		out[r.self] = c
 	}
@@ -423,7 +427,7 @@ func (r *record) refilled(a *aside, own map[string]streamCopy, ends ends, now ti
 	leader, _ := leading(r.copiesOf(a.Stream, own, now))
 	state := groupUnknown
 	for _, member := range leader.members {
-		if slices.Contains(a.Members, member) {
+		if _, was := a.Members[member]; was {
 			continue
 		}
 		if state = r.filled(a.Stream, member, own, ends, now); state != groupWhole {
@@ -436,7 +440,7 @@ func (r *record) refilled(a *aside, own map[string]streamCopy, ends ends, now ti
 // filled judges member's new copy of stream: whole once it goes as far as the log did and
 // lacks nothing that a member which answers holds. What another one lacks is that one's to
 // refill.
-func (r *record) filled(stream, member string, own map[string]streamCopy, ends ends, now time.Time) groupState {
+func (r *record) filled(stream string, member peerID, own map[string]streamCopy, ends ends, now time.Time) groupState {
 	copies := r.copiesOf(stream, own, now)
 	made := copies[member]
 	ends.note(stream, copies)
@@ -459,7 +463,7 @@ func (r *record) filled(stream, member string, own map[string]streamCopy, ends e
 	return state
 }
 
-func leading(copies map[string]streamCopy) (streamCopy, bool) {
+func leading(copies map[peerID]streamCopy) (streamCopy, bool) {
 	for _, member := range slices.Sorted(maps.Keys(copies)) {
 		if copies[member].leads {
 			return copies[member], true
@@ -502,21 +506,21 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 	if !ok || judge(mine, leader).missing == 0 {
 		return leader, "no member that holds more leads the stream"
 	}
-	short := []string{r.self}
+	short := []string{r.names.of(r.self)}
 	for _, member := range mine.members {
 		c := copies[member]
 		if member == r.self || member == leader.member {
 			continue
 		}
 		if judge(leader, c).missing > 0 {
-			return leader, "member " + member + " holds messages the leader doesn't"
+			return leader, r.names.member(member) + " holds messages the leader doesn't"
 		}
 		if judge(c, leader).missing > 0 {
-			short = append(short, member)
+			short = append(short, r.names.of(member))
 			continue
 		}
 		if ends.ahead(c, stream) {
-			return leader, "member " + member + " is still catching up"
+			return leader, r.names.member(member) + " is still catching up"
 		}
 	}
 	if len(short) > 1 {
@@ -531,28 +535,24 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 // holdsUp is why member, whose copy is c, can't be left alone with the others, and whether
 // that passes by itself. What waits for a person is said first ([record.spare]): a member
 // that is just back must not hide that another one is stopped.
-func (r *record) holdsUp(stream, member string, mine, c streamCopy, ends ends, now time.Time) (why string, passes bool) {
-	said := r.said[member]
+func (r *record) holdsUp(stream string, member peerID, mine, c streamCopy, ends ends, now time.Time) (why string, passes bool) {
+	said, itself := r.said[member], r.names.member(member)
 	stood := said.stood[stream]
-	start, restart := "start it", "restart that member, once its volume is well"
-	if r.onlyWhole(stream, member) {
-		start = "copy its stream.store_dir, then start it"
-		restart = "once its volume is well, stop that member, copy its stream.store_dir, then start it"
-	}
+	start, restart := again(r.copyFirst(stream, member, now))
 	switch {
 	case r.away(member, now):
-		return "member " + member + " is stopped or can't be reached: " + start, false
+		return itself + " is stopped or can't be reached: " + start, false
 	case said.off:
-		return "member " + member + "'s broker switched its streams off: " + restart, false
+		return itself + "'s broker switched its streams off: " + restart, false
 	case said.at.Before(r.asked):
-		return fmt.Sprintf("member %s gave no answer within %s, and is asked again", member, hearWait), true
+		return fmt.Sprintf("%s gave no answer within %s, and is asked again", itself, hearWait), true
 	case now.Sub(said.since) < r.settled:
-		return "member " + member + " has been up for less than two minutes", true
+		return itself + " has been up for less than two minutes", true
 	case c.group != mine.group:
-		return "member " + member + " doesn't show its copy yet", true
+		return itself + " doesn't show its copy yet", true
 	case ends.ahead(c, stream) && now.Sub(stood) >= lookEvery:
 		// Its broker writes it no more (internal/stoppedwrites), which it says itself.
-		return "member " + member + "'s copy has stood still since " + stood.UTC().Format(time.RFC3339) + ": " + restart, false
+		return itself + "'s copy has stood still since " + stood.UTC().Format(time.RFC3339) + ": " + restart, false
 	}
 	return "", false
 }
@@ -581,9 +581,12 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 	if needs := int64(leader.bytes) + roomLeft; free < needs {
 		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
 	}
-	log := logging.Get("shortcopy").With("stream", s.Stream, "missing", s.Missing, "from", leader.member)
+	m.w.mu.Lock()
+	k, from := m.w.record.noteOf(s, own), m.w.record.names.of(leader.member)
+	m.w.mu.Unlock()
+	log := logging.Get("shortcopy").With("stream", s.Stream, "missing", s.Missing, "from", from)
 	gone := false
-	a, err := setAside(m.w.storeDir, s, own[s.Stream].group, own[s.Stream].members, time.Now())
+	a, err := setAside(m.w.storeDir, k, time.Now())
 	if err == nil {
 		// The alarm stands from here on, whatever becomes of either copy.
 		m.w.fills(a)
@@ -645,14 +648,19 @@ func (w *Watch) unwritten() string {
 }
 
 // spareNow is whether this member can take the stream's copy anew now, for its own broker
-// and the group ([record.spare]).
+// and the group ([record.spare]). One known to be short from the last run is compared for as
+// long as any other first.
 func (m *mender) spareNow(stream string, own map[string]streamCopy, now time.Time) (streamCopy, string) {
 	if why := m.w.unwritten(); why != "" {
 		return streamCopy{}, why
 	}
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
-	return m.w.record.spare(stream, own, m.ends, now)
+	leader, why := m.w.record.spare(stream, own, m.ends, now)
+	if why == "" && !m.w.record.shortHere(stream) {
+		why = "the copies are compared for a minute first"
+	}
+	return leader, why
 }
 
 // refill gives the copy a holds the blocks of away, where the others still can do without,
@@ -666,12 +674,15 @@ func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 	w, stream := m.w, a.Stream
 	// Judged by two new looks, since setting many blocks aside can take minutes, and each of
 	// them has every other member's own answer ([record.spare]).
-	var others map[string]streamCopy
+	var others map[peerID]streamCopy
 	for range 2 {
 		others = w.others(ctx, stream)
-		own, _ := w.ownCopies()
+		own, unread := w.ownCopies()
 		m.ends.next()
 		_, why = m.spareNow(stream, own, time.Now())
+		if unread != nil {
+			why = "this node's own copy can't be read"
+		}
 		if ctx.Err() != nil {
 			why = "this node is stopping" // The look was cut short, and what it says with it.
 		}
@@ -683,7 +694,13 @@ func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 		return "", err
 	}
 	if also := letGo(others, w.others(ctx, stream)); len(also) > 0 {
-		logging.Get("shortcopy").Warn("stream_copies_let_go", "stream", stream, "members", also,
+		w.mu.Lock()
+		members := make([]string, len(also))
+		for i, member := range also {
+			members[i] = w.record.names.of(member)
+		}
+		w.mu.Unlock()
+		logging.Get("shortcopy").Warn("stream_copies_let_go", "stream", stream, "members", members,
 			"detail", "the stream's group let these members' whole copies go too. They are filled again from the leader's, the only whole one until then")
 	}
 	return "", nil
@@ -936,7 +953,6 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	m.w.record.filling = filling
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
-	m.forgetDeleted(ctx, own, now)
 	m.w.remember()
 	m.keeping = len(out) > 0
 	if m.keeping && now.Sub(m.warned) >= awayFor {
@@ -960,20 +976,6 @@ func (r *record) settle(own map[string]streamCopy, now time.Time) {
 		leader, led := leading(r.copiesOf(stream, own, now))
 		return !held && led && !slices.Contains(leader.members, r.self)
 	})
-}
-
-// forgetDeleted drops what was known of a copy whose stream is gone from the cluster.
-func (m *mender) forgetDeleted(ctx context.Context, own map[string]streamCopy, now time.Time) {
-	m.w.mu.Lock()
-	streams := slices.Collect(maps.Keys(m.w.record.known))
-	m.w.mu.Unlock()
-	for _, stream := range streams {
-		if m.w.deleted(ctx, stream, own, now) {
-			m.w.mu.Lock()
-			delete(m.w.record.known, stream)
-			m.w.mu.Unlock()
-		}
-	}
 }
 
 // outcome is what became of the copy made in the place of a's, by one look. It is judged

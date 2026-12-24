@@ -86,12 +86,14 @@ type aside struct {
 	At      time.Time `json:"at"`
 	Since   time.Time `json:"since"`
 	Missing uint64    `json:"missing"`
-	Member  string    `json:"member"`
+	Member  peerID    `json:"member"`
 	// Group is its raft group, which the new copy has too, and Members who was in it, this
-	// member among them: another one there since got the new copy.
-	Group   string   `json:"group"`
-	Members []string `json:"members"`
-	Outcome outcome  `json:"outcome"`
+	// member among them: another one there since got the new copy. Held is what the copy
+	// held then.
+	Group   string  `json:"group"`
+	Members roster  `json:"members"`
+	Held    *counts `json:"held,omitempty"`
+	Outcome outcome `json:"outcome"`
 	// Whole is since when the looks found the stream's group whole, Seen the last
 	// one that did.
 	Whole time.Time `json:"whole"`
@@ -106,7 +108,7 @@ type aside struct {
 
 // short is what the alarm says while the new copy hasn't been seen whole.
 func (a *aside) short() Short {
-	return Short{Stream: a.Stream, Member: a.Member, Missing: a.Missing, Since: a.Since,
+	return Short{Stream: a.Stream, member: a.Member, Missing: a.Missing, Since: a.Since,
 		Refill: "being refilled since " + a.At.Format(time.RFC3339)}
 }
 
@@ -208,9 +210,15 @@ func groupDir(storeDir, group string) string {
 	return filepath.Join(storeDir, server.JetStreamStoreDir, server.DEFAULT_SYSTEM_ACCOUNT, raftDir, group)
 }
 
-// asideName is the directory of what is set aside of stream at now.
-func asideName(storeDir, stream string, now time.Time) string {
-	return filepath.Join(storeDir, AsideDir, stream, now.UTC().Format("20060102T150405.000Z"))
+// aside is the copy k set aside at now, in a directory named for the time.
+func (k known) aside(storeDir string, now time.Time) *aside {
+	return &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group, Members: k.Members,
+		Held: k.Held, dir: filepath.Join(storeDir, AsideDir, k.Stream, now.UTC().Format("20060102T150405.000Z"))}
+}
+
+// known is what a start is told of a copy whose refill the last run had only begun.
+func (a *aside) known() known {
+	return known{Stream: a.Stream, Group: a.Group, Member: a.Member, Missing: a.Missing, Since: a.Since, Members: a.Members, Held: a.Held}
 }
 
 // setAside gives the blocks of a short copy a second name each in a directory
@@ -219,21 +227,20 @@ func asideName(storeDir, stream string, now time.Time) string {
 // (nats-server 2.15.4, filestore.go). It cuts an older one in place only to replay
 // its log, as after a kill (prepareForWALReplay): what goes is newer than the log's
 // snapshot, and the group has it. The index beside them is left: a server makes it
-// anew. group is the stream's raft group, of members.
-func setAside(storeDir string, s Short, group string, members []string, now time.Time) (*aside, error) {
-	from := filepath.Join(streamDir(storeDir, s.Stream), blocksDir)
+// anew.
+func setAside(storeDir string, k known, now time.Time) (*aside, error) {
+	from := filepath.Join(streamDir(storeDir, k.Stream), blocksDir)
 	blocks, last, err := blocksIn(from)
 	if err != nil {
-		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", s.Stream, err)
+		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", k.Stream, err)
 	}
-	a := &aside{Stream: s.Stream, At: now.UTC(), Since: s.Since, Missing: s.Missing, Member: s.Member, Group: group, Members: members,
-		dir: asideName(storeDir, s.Stream, now)}
+	a := k.aside(storeDir, now)
 	part := *a
 	part.dir += unfinished
 	if err = part.fill(from, blocks, last); err == nil {
 		// Before the directory has its name: one in use without the mark would pass
 		// for the blocks of a copy that is gone.
-		for _, dir := range []string{groupDir(storeDir, group), filepath.Dir(from)} {
+		for _, dir := range []string{groupDir(storeDir, k.Group), filepath.Dir(from)} {
 			if err == nil {
 				err = errors.Join(hostbox.ReplaceFile(filepath.Join(dir, markFile), strings.NewReader(filepath.Base(a.dir))), hostbox.SyncDir(dir))
 			}
@@ -248,7 +255,7 @@ func setAside(storeDir string, s Short, group string, members []string, now time
 		}
 	}
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("shortcopy: set the blocks of stream %s aside: %w", s.Stream, err),
+		return nil, errors.Join(fmt.Errorf("shortcopy: set the blocks of stream %s aside: %w", k.Stream, err),
 			os.RemoveAll(part.dir), os.RemoveAll(a.dir))
 	}
 	a.Bytes = part.Bytes

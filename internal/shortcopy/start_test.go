@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/machine"
@@ -17,17 +18,17 @@ import (
 // groupAnswers is one look at stream S, whose copies b and c report, and the raft logs of its
 // group.
 func groupAnswers(b, c streamCopy, logB, logC raftLog) answers {
-	out := answers{copies: map[string]map[string]streamCopy{}, logs: map[string]map[string]raftLog{}}
+	out := noAnswers(recordOf("a").names)
 	for member, said := range map[string]struct {
 		c streamCopy
 		l raftLog
 	}{"b": {b, logB}, "c": {c, logC}} {
 		if said.c.group != "" {
 			said.c.copies = 3
-			out.copies[member] = map[string]streamCopy{"S": said.c}
+			out.copies[idOf(member)] = map[string]streamCopy{"S": said.c}
 		}
 		if said.l.ID != "" {
-			out.logs[member] = map[string]raftLog{"S-1": said.l}
+			out.logs[idOf(member)] = map[string]raftLog{"S-1": said.l}
 		}
 	}
 	return out
@@ -43,7 +44,13 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 	led := raftLog{ID: "B", State: "LEADER", Leader: "B", Term: 7, PTerm: 7, PIndex: 40}
 	follows := raftLog{ID: "C", State: "FOLLOWER", Leader: "B", Term: 7, PTerm: 7, PIndex: 40}
 	log := func(l raftLog, change func(*raftLog)) raftLog { change(&l); return l }
-	known1 := known{Stream: "S", Group: "S-1", Member: "b", Missing: 69}
+	had := &counts{Messages: 197, First: 70, Last: 266}
+	known1 := known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Held: had, Members: groupIs(map[string]fullness{"b": copyWhole, "c": copyWhole})}
+	noting := func(b, c fullness) known {
+		k := known1
+		k.Members = groupIs(map[string]fullness{"b": b, "c": c})
+		return k
+	}
 	for name, c := range map[string]struct {
 		k          known
 		b, c       streamCopy
@@ -75,32 +82,43 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 			before: &answers{}},
 		"the leader's server is another start's": {b: with(whole, func(c *streamCopy) { c.server = "new" }), c: third, logB: led, logC: follows,
 			before: ptr(groupAnswers(whole, third, led, follows)), why: "only just been elected"},
-		"a stream made anew": {k: known{Stream: "S", Group: "S-0"}, b: whole, c: third, logB: led, logC: follows, why: "made anew or moved"},
+		"a stream made anew": {k: known{Stream: "S", Group: "S-0", Held: had}, b: whole, c: third, logB: led, logC: follows, why: "made anew or moved"},
 		"the count lowered":  {b: with(whole, func(c *streamCopy) { c.lowered = true }), c: third, logB: led, logC: follows, why: "leaving or joining"},
 		"a member moving":    {b: with(whole, func(c *streamCopy) { c.moving = true }), c: third, logB: led, logC: follows, why: "leaving or joining"},
-		"the group let this one go": {b: with(whole, func(c *streamCopy) { c.members = []string{"b", "c"} }), c: third, logB: led, logC: follows,
+		"the group let this one go": {b: with(whole, func(c *streamCopy) { c.members = ids("b", "c") }), c: third, logB: led, logC: follows,
 			gone: true},
-		"this copy held more before it lost its files": {k: known{Stream: "S", Group: "S-1", Stopped: &counts{Messages: 280, First: 1, Last: 266}},
+		"this copy held more before it lost its files": {k: known{Stream: "S", Group: "S-1", Held: &counts{Messages: 280, First: 1, Last: 266}},
 			b: whole, c: third, logB: led, logC: follows, why: "this node's copy held messages that the leader doesn't"},
-		"this copy held as much before": {k: known{Stream: "S", Group: "S-1", Stopped: &counts{Messages: 260, First: 1, Last: 260}},
+		// 990 here, 800 at the leader, 500 at the third: the only whole one, which held more, is gone.
+		"this short copy is the fullest there is": {k: known{Stream: "S", Group: "S-1", Member: idOf("d"), Missing: 10, Held: &counts{Messages: 990, First: 11, Last: 1000}},
+			b: leader(held("b", 800, 201, 1000)), c: held("c", 500, 501, 1000), logB: led, logC: follows, why: "this node's copy held messages that the leader doesn't"},
+		"nobody noted what this copy held": {k: known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69},
+			b: whole, c: third, logB: led, logC: follows, why: "this node has no note of how many messages its copy held"},
+		"this copy held as much before": {k: known{Stream: "S", Group: "S-1", Held: &counts{Messages: 260, First: 1, Last: 260}},
 			b: whole, c: third, logB: led, logC: follows},
 		"the third's streams are off": {b: whole, logB: led, off: "c", why: "member c's broker switched its streams off: restart that member, once its volume is well"},
 		// It held the most, and nobody has shown that another holds as much.
-		"the fullest away": {k: known{Stream: "S", Group: "S-1", Member: "c"}, b: whole, logB: led,
+		"the only whole one away": {k: noting(copyLacking, copyWhole), b: whole, logB: led,
 			why: "member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
-		"the fullest's streams are off": {k: known{Stream: "S", Group: "S-1", Member: "c"}, b: whole, logB: led, off: "c",
+		"the only whole one's streams are off": {k: noting(copyLacking, copyWhole), b: whole, logB: led, off: "c",
 			why: "member c's broker switched its streams off: once its volume is well, stop that member, copy its stream.store_dir, then start it"},
+		"one never seen away": {k: noting(copyWhole, copyUnseen), b: whole, logB: led,
+			why: "member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
+		"a short one away": {k: noting(copyWhole, copyLacking), b: whole, logB: led, why: "member c is stopped or can't be reached: start it"},
+		// It was whole beside c when this member stopped, and has lost some since.
+		"one away that was whole beside the leader": {k: noting(copyWhole, copyWhole), b: leader(held("b", 100, 167, 266)), logB: led,
+			why: "member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
 	} {
 		if c.k.Stream == "" {
 			c.k = known1
 		}
 		now := groupAnswers(c.b, c.c, c.logB, c.logC)
-		now.off = map[string]bool{c.off: true}
+		now.off = map[peerID]bool{idOf(c.off): true}
 		before := now
 		if c.before != nil {
 			before = *c.before
 		}
-		got := c.k.judge("a", before, now)
+		got := c.k.judge(idOf("a"), before, now)
 		if got.may != (c.why == "" && !c.gone) || got.gone != c.gone || (got.why == "") != (c.why == "") || !strings.Contains(got.why, c.why) {
 			t.Errorf("%s: may be emptied: %t, let go: %t, %q; want %q, let go: %t", name, got.may, got.gone, got.why, c.why, c.gone)
 		}
@@ -123,11 +141,11 @@ func TestTheOthersAreHeldAgainstTheLookBefore(t *testing.T) {
 	at := func(b, c uint64) answers {
 		return groupAnswers(leader(held("b", b, 1, b)), held("c", c, 1, c), log("B", b), log("C", c))
 	}
-	k := known{Stream: "S", Group: "S-1"}
-	if got := k.judge("a", at(266, 260), at(280, 270)); !got.may {
+	k := known{Stream: "S", Group: "S-1", Held: &counts{Messages: 100, First: 1, Last: 100}}
+	if got := k.judge(idOf("a"), at(266, 260), at(280, 270)); !got.may {
 		t.Errorf("the third passed where the leader was a look before, and still: %q", got.why)
 	}
-	if got := k.judge("a", at(280, 260), at(290, 270)); got.may {
+	if got := k.judge(idOf("a"), at(280, 260), at(290, 270)); got.may {
 		t.Error("the third isn't where the leader was a look before, and the copy may be emptied")
 	}
 }
@@ -136,11 +154,53 @@ func TestTheOthersAreHeldAgainstTheLookBefore(t *testing.T) {
 func TestAStoppedMemberIsNotHiddenByOneCatchingUp(t *testing.T) {
 	t.Parallel()
 	led := raftLog{ID: "B", State: "LEADER", Leader: "B", Term: 7, PTerm: 7, PIndex: 40}
-	b := with(leader(held("b", 266, 1, 266)), func(c *streamCopy) { c.members = []string{"a", "b", "c", "d"} })
+	b := with(leader(held("b", 266, 1, 266)), func(c *streamCopy) { c.members = ids("a", "b", "c", "d") })
 	now := groupAnswers(b, held("c", 260, 1, 260), led, raftLog{ID: "C", State: "FOLLOWER", Leader: "B", Term: 7, PTerm: 7, PIndex: 30})
-	leader := now.copies["b"]["S"]
-	if why := (known{Stream: "S", Group: "S-1"}).behind("a", leader, 266, led, now); why != "member d is stopped or can't be reached: start it" {
+	leader := now.copies[idOf("b")]["S"]
+	k := known{Stream: "S", Group: "S-1", Members: roster{idOf("d"): {Name: "d", Copy: copyLacking}}}
+	if why := k.behind(idOf("a"), leader, 266, led, now); why != "member d is stopped or can't be reached: start it" {
 		t.Errorf("c catches up and d is stopped: %q", why)
+	}
+}
+
+// A MEMBER THAT NOBODY CAN NAME IS STILL ONE. A server that started while another was down lists
+// that one under a placeholder: the member that starts now is counted by its peer id, the one
+// that is away is told of by its own, and since nobody ever saw its copy, it may be the only
+// whole one.
+func TestAMemberWithoutANameIsStillCountedAtTheStart(t *testing.T) {
+	t.Parallel()
+	unnamed := func(member string) *server.PeerInfo {
+		id := string(idOf(member))
+		return &server.PeerInfo{Name: "Server name unknown at this time (peerID: " + id + ")", Peer: id}
+	}
+	report := func(members ...*server.PeerInfo) *server.JSInfo {
+		return &server.JSInfo{Now: noon, AccountDetails: []*server.AccountDetail{{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{{
+			Name: "S", RaftGroup: "S-1", Config: &server.StreamConfig{Replicas: 3},
+			Cluster: &server.ClusterInfo{RaftGroup: "S-1", Leader: "b", LeaderSince: &noon, Replicas: members},
+			State:   server.StreamState{Msgs: 197, FirstSeq: 70, LastSeq: 266, FirstTime: noon}}}}}}
+	}
+	led := raftLog{ID: "B", State: "LEADER", Leader: "B", Term: 7, PTerm: 7, PIndex: 40}
+	k := known{Stream: "S", Group: "S-1", Held: &counts{Messages: 197, First: 70, Last: 266}}
+	for name, c := range map[string]struct {
+		members []*server.PeerInfo
+		gone    bool
+		why     string
+	}{
+		"both down when the leader started": {[]*server.PeerInfo{unnamed("a"), unnamed("c")}, false,
+			"one of the stream's members (only its peer id is known: " + string(idOf("c")) + ") is stopped or can't be reached: copy its stream.store_dir, then start it"},
+		"this one alone, and the other away since": {[]*server.PeerInfo{unnamed("a"), {Name: "c", Peer: string(idOf("c"))}}, false,
+			"member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
+		"let go": {[]*server.PeerInfo{unnamed("c"), unnamed("d")}, true, ""},
+	} {
+		now := noAnswers(names{})
+		held, told := copiesIn(report(c.members...), "b")
+		now.copies[idOf("b")], now.logs[idOf("b")] = held, map[string]raftLog{"S-1": led}
+		for id, called := range told {
+			now.names[id] = called
+		}
+		if got := k.judge(idOf("a"), now, now); got.may || got.gone != c.gone || got.why != c.why {
+			t.Errorf("%s: let go %t, %q; want %t, %q", name, got.gone, got.why, c.gone, c.why)
+		}
 	}
 }
 
@@ -148,14 +208,14 @@ func TestAStoppedMemberIsNotHiddenByOneCatchingUp(t *testing.T) {
 // that of one that switched them off is told from none. One that can't be read is none.
 func TestAnAnswerWithoutStreamsIsNotSilence(t *testing.T) {
 	t.Parallel()
-	got := answers{copies: map[string]map[string]streamCopy{}, logs: map[string]map[string]raftLog{}, off: map[string]bool{}}
+	got := noAnswers(names{})
 	for _, body := range []string{`{"server":{"name":"b"},"data":{"disabled":true}}`, `{"server":{"name":"c"},"data":{}}`,
 		`{"data":{"disabled":true}}`, `{"server":{"name":"d"},"data":{"disabled":"no"}}`, `{"server":{"name":"e"},"data":"x"}`, `?`} {
 		got.take(&nats.Msg{Data: []byte(body)}, true)
 	}
-	_, b := got.copies["b"]
-	_, c := got.copies["c"]
-	if b || !c || len(got.copies) != 1 || !got.off["b"] || got.off["c"] || len(got.off) != 2 {
+	_, b := got.copies[idOf("b")]
+	_, c := got.copies[idOf("c")]
+	if b || !c || len(got.copies) != 1 || !got.off[idOf("b")] || got.off[idOf("c")] || len(got.off) != 2 {
 		t.Errorf("took %+v", got)
 	}
 }
@@ -181,8 +241,9 @@ func there(path string) bool {
 func TestAnEmptiedCopyIsKeptWithItsLog(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs, log := stoppedCopyOf(t)
-	short := map[string]known{"S": {Stream: "S", Group: "S-1", Member: "b", Missing: 69, Since: noon.Add(-time.Hour)}}
-	left := fill(storeDir, short, nil, map[string]found{"S": {may: true, leader: leader(held("b", 266, 1, 266))}}, noon)
+	short := map[string]known{"S": {Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon.Add(-time.Hour), Held: &counts{Messages: 197}}}
+	left := fill(storeDir, idOf("a"), short, nil, map[string]found{"S": {may: true, leader: leader(held("b", 266, 1, 266)),
+		members: groupIs(map[string]fullness{"b": copyWhole})}}, noon)
 	if len(left) > 0 || there(msgs) || there(filepath.Dir(log)) {
 		t.Fatalf("left short: %+v; blocks still there: %t, log: %t", left, there(msgs), there(filepath.Dir(log)))
 	}
@@ -191,12 +252,12 @@ func TestAnEmptiedCopyIsKeptWithItsLog(t *testing.T) {
 		t.Fatalf("kept %d copies (%v), want one", len(kept), err)
 	}
 	a := kept[0]
-	if a.used || a.Bytes != 6 || len(a.Members) != 3 || !there(filepath.Join(a.dir, blocksDir, "1.blk")) || !there(filepath.Join(a.dir, logDir, "tav.idx")) {
+	if a.used || a.Bytes != 6 || len(a.Members) != 3 || a.Held == nil || a.Held.Messages != 197 || !there(filepath.Join(a.dir, blocksDir, "1.blk")) || !there(filepath.Join(a.dir, logDir, "tav.idx")) {
 		t.Errorf("kept %+v without its blocks or its log", a)
 	}
-	r := newRecord("a")
+	r := newRecord("a") // Whose names are the note's.
 	r.recall(left, kept)
-	got := r.short()
+	got := r.short(noon)
 	if len(got) != 1 || got[0].Missing != 69 || got[0].Member != "b" || !got[0].Since.Equal(noon.Add(-time.Hour)) || !strings.HasPrefix(got[0].Refill, "being refilled since ") {
 		t.Errorf("the alarm says %+v while the copy is filled", got)
 	}
@@ -205,9 +266,9 @@ func TestAnEmptiedCopyIsKeptWithItsLog(t *testing.T) {
 // A copy that lost files again while it was being filled says why it wasn't emptied once more.
 func TestALossDuringTheFillIsSaidFirst(t *testing.T) {
 	t.Parallel()
-	r := newRecord("a")
+	r := recordOf("a")
 	r.recall(map[string]known{"S": {Stream: "S", Why: "why"}}, []*aside{{Stream: "S", At: noon}, {Stream: "T", At: noon}, {Stream: "U", At: noon, used: true}})
-	got := r.short()
+	got := r.short(noon)
 	if len(got) != 2 || !strings.HasSuffix(got[0].Refill, ": why") || got[1].Stream != "T" || !strings.HasPrefix(got[1].Refill, "being refilled since ") {
 		t.Errorf("the alarm says %+v", got)
 	}
@@ -222,7 +283,7 @@ func TestAStartCutOffWhileEmptyingLeavesNoHalf(t *testing.T) {
 		log, blocks bool // moved before the cut
 	}{"after the note": {}, "after the log": {log: true}, "after the blocks": {log: true, blocks: true}} {
 		storeDir, msgs, log := stoppedCopyOf(t)
-		a := &aside{Stream: "S", Group: "S-1", At: noon, dir: asideName(storeDir, "S", noon)}
+		a := known{Stream: "S", Group: "S-1"}.aside(storeDir, noon)
 		err := errOf(os.MkdirAll(a.dir, 0o700), a.note())
 		if c.log {
 			err = errOf(err, os.Rename(filepath.Dir(log), filepath.Join(a.dir, logDir)))
@@ -242,9 +303,26 @@ func TestAStartCutOffWhileEmptyingLeavesNoHalf(t *testing.T) {
 	}
 	// A server that knew nothing of this has run since, on a log of its own.
 	storeDir, _, log := stoppedCopyOf(t)
-	a := &aside{Stream: "S", Group: "S-1", At: noon, dir: asideName(storeDir, "S", noon)}
+	a := known{Stream: "S", Group: "S-1"}.aside(storeDir, noon)
 	if err := errOf(os.MkdirAll(filepath.Join(a.dir, logDir), 0o700), a.note(), undoHalves(storeDir)); err != nil || there(a.dir) || !there(log) {
 		t.Errorf("a log made since: %v; the old one still there: %t, the new one: %t", err, there(a.dir), there(log))
+	}
+}
+
+// NOTHING HAS THE NAME OF A COPY SET ASIDE BEFORE ITS NOTE IS IN IT: a start killed in between
+// left a directory that nobody could tell was the engine's, and that nobody removed.
+func TestACopyIsSetAsideUnderItsNameOnlyWithItsNote(t *testing.T) {
+	t.Parallel()
+	storeDir, msgs, log := stoppedCopyOf(t)
+	a := known{Stream: "S", Group: "S-1"}.aside(storeDir, noon)
+	if err := os.MkdirAll(filepath.Join(a.dir+unfinished, noteFile), 0o700); err != nil { // In the note's way.
+		t.Fatal(err)
+	}
+	if err := a.moveIn(storeDir); err == nil {
+		t.Error("the note couldn't be written beside the name, and the copy was set aside")
+	}
+	if left, _ := filepath.Glob(filepath.Join(storeDir, AsideDir, "S", "*")); len(left) > 0 || !there(msgs) || !there(log) {
+		t.Errorf("left %q; blocks still there: %t, log: %t", left, there(msgs), there(log))
 	}
 }
 
@@ -264,8 +342,8 @@ func TestACopyThatStaysSaysWhy(t *testing.T) {
 			why: "came out short each time"},
 	} {
 		storeDir, msgs, log := stoppedCopyOf(t)
-		short := map[string]known{"S": {Stream: "S", Group: "S-1", Member: "b", Missing: 69, Since: noon}}
-		left := fill(storeDir, short, c.kept, map[string]found{"S": c.f}, noon)
+		short := map[string]known{"S": {Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon}}
+		left := fill(storeDir, idOf("a"), short, c.kept, map[string]found{"S": c.f}, noon)
 		if !there(msgs) || !there(log) || !strings.Contains(left["S"].Why, c.why) {
 			t.Errorf("%s: %+v; blocks there: %t, log: %t; want %q", name, left, there(msgs), there(log), c.why)
 		}
@@ -273,9 +351,9 @@ func TestACopyThatStaysSaysWhy(t *testing.T) {
 			t.Fatal(err)
 		}
 		again, err := readKnown(storeDir)
-		r := newRecord("a")
+		r := recordOf("a")
 		r.recall(again, nil)
-		if got := r.short(); err != nil || len(got) != 1 || !strings.Contains(got[0].Refill, c.why) || got[0].Missing != 69 {
+		if got := r.short(noon); err != nil || len(got) != 1 || !strings.Contains(got[0].Refill, c.why) || got[0].Missing != 69 {
 			t.Errorf("%s: the alarm says %+v (%v)", name, got, err)
 		}
 	}
@@ -294,9 +372,9 @@ func TestTheSmallestCopyIsEmptiedFirst(t *testing.T) {
 		t.Fatalf("the test's volume has %d bytes free (%v), want %d", free, err, 2*roomLeft)
 	}
 	sized := func(tenths uint64) found {
-		return found{may: true, leader: streamCopy{member: "b", bytes: uint64(free-roomLeft) / 10 * tenths}}
+		return found{may: true, leader: streamCopy{member: idOf("b"), bytes: uint64(free-roomLeft) / 10 * tenths}}
 	}
-	left := fill(storeDir, map[string]known{"A": {Stream: "A", Group: "A-1"}, "S": {Stream: "S", Group: "S-1"}}, nil,
+	left := fill(storeDir, idOf("a"), map[string]known{"A": {Stream: "A", Group: "A-1"}, "S": {Stream: "S", Group: "S-1"}}, nil,
 		map[string]found{"A": sized(7), "S": sized(6)}, noon)
 	if _, stays := left["A"]; len(left) != 1 || !stays {
 		t.Errorf("left short: %+v, want A alone, the larger one", left)
@@ -312,7 +390,7 @@ func TestACopyWhoseLogCannotGoKeepsItsBlocks(t *testing.T) {
 	if err := errOf(os.RemoveAll(groups), os.WriteFile(groups, nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	left := fill(storeDir, map[string]known{"S": {Stream: "S", Group: "S-1"}}, nil,
+	left := fill(storeDir, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, nil,
 		map[string]found{"S": {may: true, leader: leader(held("b", 266, 1, 266))}}, noon)
 	if !strings.HasPrefix(left["S"].Why, "its blocks couldn't be set aside: ") || !there(filepath.Join(msgs, "1.blk")) {
 		t.Errorf("left short: %+v; its blocks are still there: %t", left, there(filepath.Join(msgs, "1.blk")))
@@ -324,16 +402,29 @@ func TestACopyWhoseLogCannotGoKeepsItsBlocks(t *testing.T) {
 // blocks are the server's to drop.
 func TestTheLogOfACopyLetGoIsTakenAway(t *testing.T) {
 	t.Parallel()
-	for name, gone := range map[string]bool{"let go": true, "still in the group": false} {
+	counted := leader(held("b", 266, 1, 266))
+	without := with(counted, func(c *streamCopy) { c.members = ids("b", "c", "d") })
+	for name, c := range map[string]struct {
+		f    found
+		gone bool
+	}{
+		"let go":             {found{gone: true, leader: without}, true},
+		"still in the group": {found{why: "why", leader: counted}, false},
+		// Whoever says so, the log goes on the leader's own word alone.
+		"said to be let go, and counted by the leader": {found{gone: true, leader: counted}, false},
+		"said to be let go by no leader":               {found{gone: true, leader: with(without, func(c *streamCopy) { c.leads = false })}, false},
+		"let go by another group's leader":             {found{gone: true, leader: with(without, func(c *streamCopy) { c.group = "S-2" })}, false},
+	} {
+		gone := c.gone
 		storeDir, msgs, log := stoppedCopyOf(t)
-		if _, err := setAside(storeDir, Short{Stream: "S", Since: noon}, "S-1", []string{"a", "b", "c"}, noon); err != nil {
+		if _, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Since: noon, Members: groupIs(nil)}, noon); err != nil {
 			t.Fatal(err)
 		}
 		kept, err := setAsideIn(storeDir, never, noon)
 		if err != nil || len(kept) != 1 || !kept[0].used {
 			t.Fatalf("kept %+v (%v), want one still in use", kept, err)
 		}
-		left := fill(storeDir, map[string]known{"S": kept[0].known()}, kept, map[string]found{"S": {gone: gone, why: "why"}}, noon)
+		left := fill(storeDir, idOf("a"), map[string]known{"S": kept[0].known()}, kept, map[string]found{"S": c.f}, noon)
 		if there(log) == gone || !there(msgs) || len(left) != 1 {
 			t.Errorf("%s: log there: %t, blocks: %t; left short: %+v", name, there(log), there(msgs), left)
 		}
@@ -345,7 +436,7 @@ func TestTheLogOfACopyLetGoIsTakenAway(t *testing.T) {
 func TestARefillOnlyBegunGivesWay(t *testing.T) {
 	t.Parallel()
 	storeDir, _, _ := stoppedCopyOf(t)
-	begun, err := setAside(storeDir, Short{Stream: "S"}, "S-1", []string{"a", "b", "c"}, noon.Add(-time.Minute))
+	begun, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Members: groupIs(nil)}, noon.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,10 +444,38 @@ func TestARefillOnlyBegunGivesWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	left := fill(storeDir, map[string]known{"S": kept[0].known()}, kept, map[string]found{"S": {may: true}}, noon)
+	left := fill(storeDir, idOf("a"), map[string]known{"S": kept[0].known()}, kept, map[string]found{"S": {may: true}}, noon)
 	now, err := setAsideIn(storeDir, never, noon)
 	if len(left) > 0 || err != nil || len(now) != 1 || now[0].dir == begun.dir || !there(filepath.Join(now[0].dir, blocksDir, "1.blk")) {
 		t.Errorf("left short: %+v; set aside: %+v (%v)", left, now, err)
+	}
+}
+
+// WHAT A KNOWN SHORT COPY HELD GOES TO THE START THAT MAY EMPTY IT: by the list of the last clean
+// stop, whether a file is gone since or not, and after a crash, which leaves none, by the last look.
+func TestAStartKnowsWhatEachShortCopyHeld(t *testing.T) {
+	t.Parallel()
+	refused := func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("no route") }
+	for name, c := range map[string]struct {
+		clean, lost bool
+		want        uint64
+	}{"after a clean stop": {clean: true, want: 200}, "with a file gone since": {clean: true, lost: true, want: 200}, "after a crash": {want: 197}} {
+		storeDir, msgs, _ := stoppedCopyOf(t)
+		err := writeKnown(storeDir, map[string]known{"S": {Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon, Held: &counts{Messages: 197, Last: 266}}})
+		if c.clean {
+			err = errOf(err, writeList(storeDir, map[string]stoppedCopy{"S": listed(held("a", 200, 70, 269))}))
+		}
+		if c.lost {
+			err = errOf(err, os.Remove(filepath.Join(msgs, "1.blk")))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		BeforeStart(t.Context(), storeDir, "a", refused)
+		left, err := readKnown(storeDir)
+		if s := left["S"]; err != nil || s.Held == nil || s.Held.Messages != c.want || s.Member != idOf("b") || !s.Since.Equal(noon) {
+			t.Errorf("%s: known as %+v, which held %+v (%v); want %d messages", name, s, s.Held, err, c.want)
+		}
 	}
 }
 
@@ -371,7 +490,7 @@ func TestAMemberThatCannotAskKeepsItsCopy(t *testing.T) {
 	if asked != 0 {
 		t.Error("a member with no short copy asked the others")
 	}
-	if err := writeKnown(storeDir, map[string]known{"S": {Stream: "S", Group: "S-1", Member: "b", Missing: 69, Since: noon}}); err != nil {
+	if err := writeKnown(storeDir, map[string]known{"S": {Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon}}); err != nil {
 		t.Fatal(err)
 	}
 	BeforeStart(t.Context(), storeDir, "a", refused)

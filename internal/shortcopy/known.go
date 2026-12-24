@@ -32,25 +32,27 @@ type known struct {
 	Group  string `json:"group"`
 	// Member held Missing messages more, since Since. Both are empty where only the
 	// files tell.
-	Member  string    `json:"member,omitempty"`
+	Member  peerID    `json:"member,omitempty"`
 	Missing uint64    `json:"missing,omitempty"`
 	Since   time.Time `json:"since"`
 	// Why is why the last start left the copy as it was.
 	Why string `json:"why,omitempty"`
-	// Stopped is the copy as the stop left it, where files are gone since.
-	Stopped *counts `json:"stopped,omitempty"`
+	// Held is what the copy held: as a clean stop left it, or else at the last look before
+	// a crash. Members is who else was in its group.
+	Held    *counts `json:"held,omitempty"`
+	Members roster  `json:"members,omitempty"`
 }
 
 // short is what the alarm says of it until the copy has been compared.
 func (k known) short() Short {
-	s := Short{Stream: k.Stream, Member: k.Member, Missing: k.Missing, Since: k.Since}
+	s := Short{Stream: k.Stream, member: k.Member, Missing: k.Missing, Since: k.Since}
 	if k.Why != "" {
 		s.Refill = "not refilled at this node's start: " + k.Why
 	}
 	return s
 }
 
-// counts is what a member's server said of a copy last, before it stopped.
+// counts is what a member's server said of a copy.
 type counts struct {
 	Messages uint64    `json:"messages"`
 	First    uint64    `json:"first"`
@@ -63,14 +65,18 @@ type counts struct {
 type stoppedCopy struct {
 	counts
 
-	Group string `json:"group"`
+	Group   string `json:"group"`
+	Members roster `json:"members,omitempty"`
 	// Files is its block files with their sizes.
 	Files map[string]int64 `json:"files"`
+
+	// lost is whether one of them is gone since, or shorter.
+	lost bool
 }
 
-// lost is whether one of its block files is gone from now, or shorter there. A longer
-// one lost nothing.
-func (c stoppedCopy) lost(now map[string]int64) bool {
+// lacks is whether one of its block files isn't in now, or shorter there. A longer one lost
+// nothing.
+func (c stoppedCopy) lacks(now map[string]int64) bool {
 	for name, size := range c.Files {
 		if left, there := now[name]; !there || left < size {
 			return true
@@ -81,36 +87,45 @@ func (c stoppedCopy) lost(now map[string]int64) bool {
 
 // LeaveList reads what this member holds one of several copies of, while its server still
 // runs, and answers what leaves the list of their block files once that has stopped. A
-// stream of one copy has nobody to be refilled from.
+// stream of one copy has nobody to be refilled from. What couldn't be read is in the error,
+// and the rest is listed all the same.
 func (w *Watch) LeaveList() (stopped func() error) {
 	if w == nil || w.storeDir == "" {
 		return func() error { return nil }
 	}
-	own, _ := w.ownCopies()
-	maps.DeleteFunc(own, func(_ string, c streamCopy) bool { return len(c.members) < 2 })
-	return func() error { return writeList(w.storeDir, own) }
-}
-
-func writeList(storeDir string, streams map[string]streamCopy) error {
+	own, unread := w.ownCopies()
 	list := map[string]stoppedCopy{}
-	for stream, c := range streams {
-		files, err := blockSizes(filepath.Join(streamDir(storeDir, stream), blocksDir))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // Removed since it was counted.
+	w.mu.Lock()
+	for stream, c := range own {
+		if len(c.members) > 1 {
+			list[stream] = stoppedCopy{Group: c.group, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members)}
 		}
-		if err != nil {
-			return fmt.Errorf("shortcopy: list the files of stream %s: %w", stream, err)
-		}
-		list[stream] = stoppedCopy{Group: c.group, Files: files,
-			counts: counts{Messages: c.msgs, First: c.first, Last: c.last, FirstAt: c.firstAt, At: c.at}}
 	}
-	return writeState(storeDir, listFile, list)
+	w.mu.Unlock()
+	return func() error { return errors.Join(unread, writeList(w.storeDir, list)) }
 }
 
-// lostFiles is the copies that lost a block file since the last clean stop. It removes
-// that stop's list, which is good for the one start after it: a server that ran without
-// leaving another moved the files. A member that crashed has none.
-func lostFiles(storeDir string, now time.Time) (map[string]known, error) {
+// writeList adds their files to the streams in list, and writes it.
+func writeList(storeDir string, list map[string]stoppedCopy) error {
+	var errs []error
+	for stream, c := range list {
+		var err error
+		if c.Files, err = blockSizes(filepath.Join(streamDir(storeDir, stream), blocksDir)); err != nil {
+			delete(list, stream)
+			if !errors.Is(err, fs.ErrNotExist) { // Else it was removed since it was counted.
+				errs = append(errs, fmt.Errorf("shortcopy: list the files of stream %s: %w", stream, err))
+			}
+			continue
+		}
+		list[stream] = c
+	}
+	return errors.Join(append(errs, writeState(storeDir, listFile, list))...)
+}
+
+// readList is the copies as the last clean stop left them, and which of them lost a block file
+// since. It removes that stop's list, which is good for the one start after it: a server that
+// ran without leaving another moved the files. A member that crashed has none.
+func readList(storeDir string) (map[string]stoppedCopy, error) {
 	var list map[string]stoppedCopy
 	if err := readState(storeDir, listFile, &list); err != nil {
 		return nil, err
@@ -118,7 +133,6 @@ func lostFiles(storeDir string, now time.Time) (map[string]known, error) {
 	if err := removeState(storeDir, listFile); err != nil {
 		return nil, err
 	}
-	out := map[string]known{}
 	var errs []error
 	for stream, was := range list {
 		files, err := blockSizes(filepath.Join(streamDir(storeDir, stream), blocksDir))
@@ -126,12 +140,10 @@ func lostFiles(storeDir string, now time.Time) (map[string]known, error) {
 			errs = append(errs, fmt.Errorf("shortcopy: read the files of stream %s: %w", stream, err))
 			continue
 		}
-		if was.lost(files) {
-			before := was.counts
-			out[stream] = known{Stream: stream, Group: was.Group, Since: now.UTC(), Stopped: &before}
-		}
+		was.lost = was.lacks(files)
+		list[stream] = was
 	}
-	return out, errors.Join(errs...)
+	return list, errors.Join(errs...)
 }
 
 // Forget removes what a member's last run left for its next start, for one that runs
@@ -219,27 +231,53 @@ func blockSizes(dir string) (map[string]int64, error) {
 func (r *record) remembers() map[string]known {
 	out := map[string]known{}
 	for stream, s := range r.standing() {
-		if _, filling := r.filling[stream]; filling {
-			continue
+		if _, filling := r.filling[stream]; !filling {
+			out[stream] = r.noteOf(s, r.own)
 		}
-		k, was := r.known[stream]
-		if !was {
-			k = known{Stream: stream, Group: r.raft[stream], Since: s.Since}
-		}
-		if s.Member != "" {
-			k.Member, k.Missing = s.Member, s.Missing
-		}
-		out[stream] = k
 	}
 	return out
 }
 
-// sameKnown is whether two notes tell a start the same: how many messages are missing
-// changes with every write of some streams, and decides nothing.
-func sameKnown(a, b map[string]known) bool {
-	return maps.EqualFunc(a, b, func(x, y known) bool {
-		return x.Group == y.Group && x.Member == y.Member && x.Since.Equal(y.Since) && x.Why == y.Why
-	})
+// noteOf is what is noted of this member's copy s: as its server counts it in own, or as the
+// last run noted it while the server still opens it.
+func (r *record) noteOf(s Short, own map[string]streamCopy) known {
+	k, was := r.known[s.Stream]
+	if !was {
+		k = known{Stream: s.Stream, Since: s.Since}
+	}
+	if s.member != "" {
+		k.Member, k.Missing = s.member, s.Missing
+	}
+	if c, held := own[s.Stream]; held {
+		k.Group, k.Held, k.Members = c.group, c.counts(), r.rosterOf(s.Stream, c.members)
+	}
+	return k
+}
+
+// rosterOf is the group of stream, members, as this member knows them now.
+func (r *record) rosterOf(stream string, members []peerID) roster {
+	out := roster{}
+	for _, m := range members {
+		out[m] = noted{Name: r.names[m], Copy: r.full[stream][m]}
+	}
+	return out
+}
+
+// tells is whether two notes of a copy tell a start the same, but for the counts.
+func (k known) tells(other known) bool {
+	return k.Group == other.Group && k.Member == other.Member && k.Since.Equal(other.Since) && k.Why == other.Why &&
+		maps.EqualFunc(k.Members, other.Members, func(x, y noted) bool { return x.Name == y.Name })
+}
+
+// counted is whether they have the same counts too, and the others' copies are as full, which a
+// look between two writes changes.
+func (k known) counted(other known) bool {
+	same := k.Missing == other.Missing && (k.Held == nil) == (other.Held == nil) && maps.Equal(k.Members, other.Members)
+	if same && k.Held != nil {
+		x, y := *k.Held, *other.Held
+		return x.Messages == y.Messages && x.First == y.First && x.Last == y.Last
+	}
+	return same
 }
 
 // recall puts what the last run and the start left into a new record: the alarm stands
@@ -250,6 +288,23 @@ func (r *record) recall(short map[string]known, kept []*aside) {
 	for _, a := range kept {
 		if _, lost := short[a.Stream]; !lost && a.Outcome == outcomeOpen && !a.used {
 			r.filling[a.Stream] = a.short()
+			r.learn(a.Stream, a.Members)
+		}
+	}
+	for stream, k := range short {
+		r.learn(stream, k.Members)
+	}
+}
+
+// learn takes what a note tells of the group of stream.
+func (r *record) learn(stream string, members roster) {
+	r.full[stream] = map[peerID]fullness{}
+	for member, m := range members {
+		if m.Name != "" {
+			r.names[member] = m.Name
+		}
+		if member != r.self {
+			r.full[stream][member] = m.Copy
 		}
 	}
 }
@@ -257,14 +312,14 @@ func (r *record) recall(short map[string]known, kept []*aside) {
 // compared takes a look that held this copy of stream against member's: one known to be
 // short is judged by that from here on, where member is the one that held more. Where that
 // one isn't in the group, or only the files told, every other member is to be compared.
-func (r *record) compared(stream, member string, members []string) {
+func (r *record) compared(stream string, member peerID, members []peerID) {
 	k, ok := r.known[stream]
 	if !ok {
 		return
 	}
 	judged := member == k.Member
 	if !slices.Contains(members, k.Member) {
-		judged = !slices.ContainsFunc(members, func(m string) bool {
+		judged = !slices.ContainsFunc(members, func(m peerID) bool {
 			_, short := r.differs[pair{stream, m}]
 			return m != r.self && (short || !r.judged[pair{stream, m}])
 		})

@@ -246,9 +246,9 @@ func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
 
 	await("the short member doesn't say that the stream is halted", func() bool {
 		says := queues[short].ShortCopies()
-		return len(says) == 1 && says[0].Halted
+		return len(says) == 1 && says[0].Halt != ""
 	})
-	if says := queues[short].ShortCopies(); len(says) != 1 || len(says[0].Away) > 0 || !strings.HasPrefix(says[0].Refill, "being refilled since") {
+	if says := queues[short].ShortCopies(); len(says) != 1 || !strings.HasPrefix(says[0].Halt, ": restart the member that raises stream_writes_stopped") || !strings.HasPrefix(says[0].Refill, "being refilled since") {
 		t.Errorf("the short member says %+v, want nobody away and the copy being refilled", says)
 	}
 	if stops := queues[closed].StoppedWrites(); len(stops) != 1 || stops[0].Stream != stream {

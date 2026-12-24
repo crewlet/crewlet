@@ -1,10 +1,13 @@
 package jetstreamtest
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +16,8 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
@@ -225,6 +230,242 @@ func TestNoCopyIsEmptiedWhileAWriteIsTheLeadersAndItsAlone(t *testing.T) {
 	case <-deadline:
 		t.Error("nobody answered the write under way")
 	}
+}
+
+// A MEMBER THAT NOBODY CAN NAME IS STILL ONE OF THE GROUP. Both others started anew while it was
+// down, so they list it by its peer id alone. Its copy that lost a file is filled at its start
+// all the same, and so is one whose refill had only begun. The raft log goes with the blocks: on
+// blocks without it, the copy could lead by its last sequence. Only where the group did let the
+// member go does the log go alone, since the server drops that copy itself.
+//
+// NOT PARALLEL, as the cases above.
+//
+// Mutation: in shortcopy's copiesIn, take a member by the name it is listed under, and no copy
+// is filled; start no tidy in its Watch, and the alarm of the copy let go stays.
+func TestAMemberThatNobodyCanNameIsFilledAtItsStart(t *testing.T) {
+	const lost, begun, letGo, away = "UNNAMED_LOST_A_FILE", "UNNAMED_REFILL_BEGUN", "LET_GO_REFILL_BEGUN", 1
+	others := []int{0, 2}
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
+	_, api := memberAPI(t, c, others[0])
+	streams := []string{lost, begun, letGo}
+	groups := map[string]string{}
+	for _, stream := range streams {
+		streamOfBlocks(t, api, stream)
+		s, err := api.Stream(t.Context(), stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups[stream] = s.CachedInfo().Cluster.RaftGroup
+	}
+	settle(t, c, api, away, streams...)
+	c.StopMember(away)
+	begunIn := map[string]string{}
+	for _, stream := range streams {
+		if stream != lost {
+			begunIn[stream] = beginRefill(t, c, away, stream, groups[stream])
+		}
+		brokertest.LoseBlock(t, c.Configs[away].StoreDir, stream, 1)
+	}
+	lowered := streamConfig(t, api, letGo)
+	lowered.Replicas = 2
+	if _, err := api.UpdateStream(t.Context(), lowered); err != nil {
+		t.Fatalf("lower %s: %v", letGo, err)
+	}
+	// listed is whether the leader of stream lists n others, and none by the name of the one away.
+	listed := func(stream string, n int) func() bool {
+		return func() bool {
+			s, err := api.Stream(t.Context(), stream)
+			if err != nil || s.CachedInfo().Cluster.Leader == "" {
+				return false
+			}
+			replicas := s.CachedInfo().Cluster.Replicas
+			return len(replicas) == n && !slices.ContainsFunc(replicas, func(p *jetstream.PeerInfo) bool { return p.Name == c.Configs[away].ServerName })
+		}
+	}
+	eventually(t, time.Minute, "the group to let the member go", listed(letGo, 1))
+	for _, other := range others {
+		c.StopMember(other)
+		c.restartServer(t, other)
+	}
+	_, api = memberAPI(t, c, others[0])
+	eventually(t, time.Minute, "the leader to list the member without its name", listed(lost, 2))
+	eventually(t, time.Minute, "the leader to list the member without its name", listed(begun, 2))
+	eventually(t, time.Minute, "the group without the member to have a leader", listed(letGo, 1))
+
+	c.restartServer(t, away)
+	says := map[string]string{}
+	for _, s := range c.Servers[away].ShortCopies() {
+		says[s.Stream] = s.Refill
+	}
+	aside := filepath.Join(c.Configs[away].StoreDir, shortcopy.AsideDir)
+	in := func(dir, name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	for _, stream := range []string{lost, begun} {
+		dirs, err := filepath.Glob(filepath.Join(aside, stream, "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(says[stream], "being refilled since ") || len(dirs) != 1 || dirs[0] == begunIn[stream] || !in(dirs[0], "msgs") || !in(dirs[0], "log") {
+			t.Errorf("%s's alarm says %q; set aside: %q, with a refill begun in %q", stream, says[stream], dirs, begunIn[stream])
+		}
+		leader, err := c.Servers[others[0]].StoredThrough(stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, time.Minute, stream+" to be filled", func() bool {
+			end, err := c.Servers[away].StoredThrough(stream)
+			return err == nil && end >= leader
+		})
+	}
+	if said, there := says[letGo]; !there || said != "" || !in(begunIn[letGo], "log") {
+		t.Errorf("the group let the copy of %s go: its alarm says %q, and its log went: %t", letGo, said, in(begunIn[letGo], "log"))
+	}
+	eventually(t, 2*time.Minute, "a member that refills nothing to forget the copy that its group let go", func() bool {
+		return !slices.ContainsFunc(c.Servers[away].ShortCopies(), func(s shortcopy.Short) bool { return s.Stream == letGo })
+	})
+}
+
+// NO COPY IS EMPTIED THAT HOLDS MORE THAN THE LEADER'S. The member stopped with a copy known to be
+// short, and the one that had held more has lost still more since, so what is left here is the
+// fullest there is. Where the third member holds as much, that one leads, and the copy is made
+// anew from it.
+//
+// NOT PARALLEL, as the cases above.
+//
+// Mutation: hold no count against the leader's in shortcopy's heldMore, and the first copy is
+// emptied.
+func TestNoCopyIsEmptiedThatHoldsMoreThanTheLeaders(t *testing.T) {
+	const fullest, even, here, poorer, third = "THE_FULLEST_COPY", "AS_FULL_AS_THE_THIRD", 0, 1, 2
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
+	conn, api := memberAPI(t, c, here)
+	for _, stream := range []string{fullest, even} {
+		streamOfBlocks(t, api, stream)
+	}
+	dir := func(member int) string { return c.Configs[member].StoreDir }
+	lead := func(conn *nats.Conn, member int, stream string) {
+		t.Helper()
+		eventually(t, time.Minute, fmt.Sprintf("member %d to lead %s", member, stream), func() bool {
+			if !c.Servers[member].LeadsStream(stream) {
+				askToLead(t, conn, stream, c.Configs[member].ServerName)
+			}
+			return c.Servers[member].LeadsStream(stream)
+		})
+	}
+	for member, lost := range []map[string]int{poorer: {fullest: 2, even: 2}, third: {fullest: 3}} {
+		if member == here {
+			continue
+		}
+		lead(conn, here, fullest)
+		lead(conn, here, even)
+		stopEmptied(t, c, api, member, fullest, even)
+		for stream, blocks := range lost {
+			for block := range blocks {
+				brokertest.LoseBlock(t, dir(member), stream, block+1)
+			}
+		}
+		if err := shortcopy.Forget(dir(member)); err != nil {
+			t.Fatal(err)
+		}
+		c.restartServer(t, member)
+		settle(t, c, api, member, fullest, even)
+	}
+	known := map[string]any{}
+	for _, stream := range []string{fullest, even} {
+		s, err := api.Stream(t.Context(), stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		known[stream] = map[string]any{"stream": stream, "group": s.CachedInfo().Cluster.RaftGroup,
+			"member": raftpeer.IDOf(c.Configs[poorer].ServerName), "missing": 200, "since": time.Now().UTC()}
+	}
+	c.StopMember(here)
+	body, err := json.Marshal(known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As its last looks leave it once a difference has stood for a minute.
+	if err := os.WriteFile(filepath.Join(dir(here), "short-copies.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conn, _ = memberAPI(t, c, third)
+	lead(conn, poorer, fullest)
+	lead(conn, third, even)
+	for _, held := range []struct {
+		member int
+		stream string
+		first  int
+	}{{here, fullest, 1}, {poorer, fullest, 3}, {third, fullest, 4}, {here, even, 1}, {poorer, even, 3}, {third, even, 1}} {
+		if !brokertest.HasBlock(t, dir(held.member), held.stream, held.first) || held.first > 1 && brokertest.HasBlock(t, dir(held.member), held.stream, held.first-1) {
+			t.Fatalf("member %d's copy of %s doesn't begin with block %d, so this shows nothing", held.member, held.stream, held.first)
+		}
+	}
+	c.restartServer(t, here)
+	says := map[string]string{}
+	for _, s := range c.Servers[here].ShortCopies() {
+		says[s.Stream] = s.Refill
+	}
+	if kept := setAsideOf(t, c, here, fullest); len(kept) > 0 || says[fullest] != "not refilled at this node's start: this node's copy held messages that the leader doesn't" {
+		t.Errorf("the leader has fewer messages: set aside %q, and the alarm says %q", kept, says[fullest])
+	}
+	if kept := setAsideOf(t, c, here, even); len(kept) == 0 || !strings.HasPrefix(says[even], "being refilled since ") {
+		t.Errorf("the leader has as many messages: set aside %q, and the alarm says %q", kept, says[even])
+	}
+}
+
+// streamOfBlocks is a stream of three copies whose messages take four blocks of 32 KB: the
+// server's blocks are a quarter of what a stream may hold, and no smaller.
+func streamOfBlocks(t *testing.T, api jetstream.JetStream, name string) {
+	t.Helper()
+	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name}, Replicas: 3, MaxBytes: 120_000}); err != nil {
+		t.Fatalf("make %s: %v", name, err)
+	}
+	for i := range 800 {
+		if _, err := api.PublishAsync(name, bytes.Repeat([]byte("m"), 100-len(name))); err != nil {
+			t.Fatalf("message %d of %s: %v", i, name, err)
+		}
+	}
+	select {
+	case <-api.PublishAsyncComplete():
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatalf("%d messages of %s are still not confirmed", api.PublishAsyncPending(), name)
+	}
+}
+
+// beginRefill leaves on a stopped member what a refill does before the member leaves the group
+// (shortcopy's setAside): a second name for each block, a note, and the marks. It answers the
+// directory.
+func beginRefill(t *testing.T, c *Cluster, member int, stream, group string) string {
+	t.Helper()
+	storeDir, now := c.Configs[member].StoreDir, time.Now().UTC()
+	dir := filepath.Join(storeDir, shortcopy.AsideDir, stream, now.Format("20060102T150405.000Z"))
+	if err := os.MkdirAll(filepath.Join(dir, "msgs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := filepath.Glob(filepath.Join(storeDir, "jetstream", "*", "streams", stream, "msgs", "*.blk"))
+	if err != nil || len(blocks) == 0 {
+		t.Fatalf("member %d has no block of %s (%v)", member, stream, err)
+	}
+	for _, block := range blocks {
+		if err := os.Link(block, filepath.Join(dir, "msgs", filepath.Base(block))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note, err := json.Marshal(map[string]any{"stream": stream, "group": group, "at": now, "since": now, "missing": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, body := range map[string]string{
+		filepath.Join(dir, "note.json"):                                                  string(note),
+		filepath.Join(filepath.Dir(filepath.Dir(blocks[0])), "crewlet-set-aside"):        filepath.Base(dir),
+		filepath.Join(storeDir, "jetstream", "$SYS", "_js_", group, "crewlet-set-aside"): filepath.Base(dir),
+	} {
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }
 
 // jetstreamError is what a publish's answer refuses it with.

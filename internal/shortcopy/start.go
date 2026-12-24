@@ -73,14 +73,20 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) {
 			delete(short, a.Stream) // On its way, and the leader goes on with it.
 		}
 	}
-	lost, err := lostFiles(storeDir, time.Now())
+	stopped, err := readList(storeDir)
 	unread(err)
-	for stream, k := range lost {
-		log.Warn("stream_files_missing", "stream", stream,
-			"detail", "block files of this member's copy went missing while it was stopped, so look at the volume under stream.store_dir")
-		if was, known := short[stream]; known {
-			was.Stopped, k = k.Stopped, was
+	for stream, was := range stopped {
+		k, isKnown := short[stream]
+		if was.lost {
+			log.Warn("stream_files_missing", "stream", stream,
+				"detail", "block files of this member's copy went missing while it was stopped, so look at the volume under stream.store_dir")
+			if !isKnown {
+				k = known{Stream: stream, Since: time.Now().UTC()}
+			}
+		} else if !isKnown {
+			continue
 		}
+		k.Group, k.Held, k.Members = was.Group, &was.counts, was.Members // Newer than the last look's.
 		short[stream] = k
 	}
 	if len(short) == 0 {
@@ -93,13 +99,8 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) {
 		}
 	}
 	unnoted(writeKnown(storeDir, short))
-	left := fill(storeDir, short, kept, ask(ctx, self, short, join), time.Now())
+	left := fill(storeDir, idOf(self), short, kept, ask(ctx, idOf(self), short, join), time.Now())
 	unnoted(writeKnown(storeDir, left))
-}
-
-// known is what a start is told of a copy whose refill the last run had only begun.
-func (a *aside) known() known {
-	return known{Stream: a.Stream, Group: a.Group, Member: a.Member, Missing: a.Missing, Since: a.Since}
 }
 
 // found is what asking the others said of one short copy.
@@ -107,13 +108,17 @@ type found struct {
 	// may is whether it may be emptied, and gone whether the group let this member go. Why
 	// is why neither.
 	may, gone bool
-	leader    streamCopy
 	why       string
+	// leader is the stream's leader's copy, from the server called from, and members its
+	// group by all answers.
+	leader  streamCopy
+	from    string
+	members roster
 }
 
 // fill empties what may be, the smallest first, and answers the copies that stay short,
 // each with its reason.
-func fill(storeDir string, short map[string]known, kept []*aside, asked map[string]found, now time.Time) map[string]known {
+func fill(storeDir string, self peerID, short map[string]known, kept []*aside, asked map[string]found, now time.Time) map[string]known {
 	log := logging.Get("shortcopy")
 	left := map[string]known{}
 	bySize := slices.SortedFunc(maps.Keys(short), func(a, b string) int {
@@ -125,7 +130,7 @@ func fill(storeDir string, short map[string]known, kept []*aside, asked map[stri
 		olds := slices.DeleteFunc(slices.Clone(kept), func(a *aside) bool { return a.Stream != stream })
 		if f.gone {
 			k.Why = ""
-			if err := letLogGo(storeDir, olds); err != nil {
+			if err := letLogGo(storeDir, self, olds, f.leader); err != nil {
 				log.Warn("stream_blocks_unread", "stream", stream, "error", err)
 			}
 			left[stream] = k
@@ -133,7 +138,8 @@ func fill(storeDir string, short map[string]known, kept []*aside, asked map[stri
 		}
 		var a *aside
 		if k.Why = f.why; f.may {
-			a, k.Why = k.empty(storeDir, olds, f.leader.members, needs+int64(f.leader.bytes), now)
+			k.Members = f.members
+			a, k.Why = k.empty(storeDir, olds, needs+int64(f.leader.bytes), now)
 		}
 		if a == nil {
 			log.Warn("stream_copy_left_short", "stream", stream, "why", k.Why,
@@ -142,15 +148,15 @@ func fill(storeDir string, short map[string]known, kept []*aside, asked map[stri
 			continue
 		}
 		needs += int64(f.leader.bytes)
-		log.Warn("stream_copy_set_aside", "stream", stream, "dir", a.dir, "bytes", a.Bytes, "from", f.leader.member,
+		log.Warn("stream_copy_set_aside", "stream", stream, "dir", a.dir, "bytes", a.Bytes, "from", f.from,
 			"detail", "this member's copy of the stream was short, and starts empty, to be filled from the leader's. Its old blocks stay until every copy has been whole for three days in a row; if something turns out to be missing before that, copy the directory")
 	}
 	return left
 }
 
-// empty sets the copy aside, in a group of members, needs bytes being what the volume has
-// to have free, and answers why it didn't.
-func (k known) empty(storeDir string, olds []*aside, members []string, needs int64, now time.Time) (*aside, string) {
+// empty sets the copy aside, needs bytes being what the volume has to have free, and answers
+// why it didn't.
+func (k known) empty(storeDir string, olds []*aside, needs int64, now time.Time) (*aside, string) {
 	begun := func(a *aside) bool { return a.used }
 	if why := refusal(slices.DeleteFunc(slices.Clone(olds), begun)); why != "" {
 		return nil, why
@@ -167,8 +173,7 @@ func (k known) empty(storeDir string, olds []*aside, members []string, needs int
 			err = errors.Join(err, a.discard(storeDir))
 		}
 	}
-	a := &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group, Members: members,
-		dir: asideName(storeDir, k.Stream, now)}
+	a := k.aside(storeDir, now)
 	if err == nil {
 		err = a.moveIn(storeDir)
 	}
@@ -180,8 +185,9 @@ func (k known) empty(storeDir string, olds []*aside, members []string, needs int
 
 // moveIn moves the raft log and the blocks of a copy whose server doesn't run into a's
 // directory, which has its note first. The blocks go last: a copy is emptied once they
-// have, and [undoHalves] puts the log back where they haven't. Blocks without their log
-// would do no harm, a log without its blocks would: the new copy, made on it, is as short.
+// have, and [undoHalves] puts the log back where they haven't. EITHER HALF ALONE DOES HARM: on
+// a log without its blocks the new copy comes out as short, and blocks without their log can
+// take the lead by their last sequence, and lack what they lacked.
 func (a *aside) moveIn(storeDir string) error {
 	stream, group := streamDir(storeDir, a.Stream), groupDir(storeDir, a.Group)
 	blocks := filepath.Join(stream, blocksDir)
@@ -195,8 +201,11 @@ func (a *aside) moveIn(storeDir string) error {
 	for _, size := range sizes {
 		a.Bytes += size
 	}
-	if err = os.MkdirAll(a.dir, 0o700); err == nil {
-		err = a.note()
+	// Under its own name only with the note in it: nobody could tell whose one without is.
+	part := *a
+	part.dir += unfinished
+	if err = os.MkdirAll(part.dir, 0o700); err == nil {
+		err = part.note()
 	}
 	sync := func(dirs ...string) {
 		for _, dir := range dirs {
@@ -205,7 +214,14 @@ func (a *aside) moveIn(storeDir string) error {
 			}
 		}
 	}
-	sync(a.dir, filepath.Dir(a.dir), filepath.Join(storeDir, AsideDir), storeDir)
+	sync(part.dir)
+	if err == nil {
+		err = os.Rename(part.dir, a.dir)
+	}
+	if err != nil {
+		return errors.Join(err, part.remove())
+	}
+	sync(filepath.Dir(a.dir), filepath.Join(storeDir, AsideDir), storeDir)
 	if err == nil {
 		if err = os.Rename(group, filepath.Join(a.dir, logDir)); errors.Is(err, fs.ErrNotExist) {
 			err = nil
@@ -269,10 +285,12 @@ func undoHalves(storeDir string) error {
 
 // letLogGo moves the raft log of a copy that the group let go, and that this member was
 // stopped with, beside the blocks set aside then: its server drops the copy at its start
-// and leaves the log, on which the new copy would come out as short.
-func letLogGo(storeDir string, olds []*aside) error {
+// and leaves the log, on which the new copy would come out as short. ONLY ON THE WORD OF THE
+// GROUP'S LEADER, whose copy is leader: one that is still counted needs its log, which is all
+// that says what it acknowledged.
+func letLogGo(storeDir string, self peerID, olds []*aside, leader streamCopy) error {
 	for _, a := range olds {
-		if !a.used || !a.onOldLog(storeDir) {
+		if !a.used || !a.onOldLog(storeDir) || !leader.countsOut(a.Group, self) {
 			continue
 		}
 		group := groupDir(storeDir, a.Group)
@@ -281,12 +299,17 @@ func letLogGo(storeDir string, olds []*aside) error {
 	return nil
 }
 
-// answers is what every member that answered one look said, by member, and off the ones
-// whose servers switched their streams off.
+// answers is what every member that answered one look said, by member, off the ones whose
+// servers switched their streams off, and names those of all the looks and the notes.
 type answers struct {
-	copies map[string]map[string]streamCopy
-	logs   map[string]map[string]raftLog
-	off    map[string]bool
+	copies map[peerID]map[string]streamCopy
+	logs   map[peerID]map[string]raftLog
+	off    map[peerID]bool
+	names  names
+}
+
+func noAnswers(known names) answers {
+	return answers{copies: map[peerID]map[string]streamCopy{}, logs: map[peerID]map[string]raftLog{}, off: map[peerID]bool{}, names: known}
 }
 
 // raftLog is how far a member's log of a raft group goes, as its server tells.
@@ -301,10 +324,17 @@ type raftLog struct {
 }
 
 // ask asks the other members, until each copy in short may be emptied or askFor is over.
-func ask(ctx context.Context, self string, short map[string]known, join Join) map[string]found {
+func ask(ctx context.Context, self peerID, short map[string]known, join Join) map[string]found {
 	ctx, cancel := context.WithTimeout(ctx, askFor)
 	defer cancel()
-	out := map[string]found{}
+	out, noted := map[string]found{}, names{}
+	for _, k := range short {
+		for member, m := range k.Members {
+			if m.Name != "" {
+				noted[member] = m.Name
+			}
+		}
+	}
 	system, leave, err := join(ctx)
 	if err != nil {
 		for stream := range short {
@@ -315,7 +345,7 @@ func ask(ctx context.Context, self string, short map[string]known, join Join) ma
 	defer leave()
 	var before answers
 	for {
-		now, err := look(ctx, system, self, short)
+		now, err := look(ctx, system, self, short, noted)
 		open := false
 		for stream, k := range short {
 			if err != nil {
@@ -337,9 +367,10 @@ func ask(ctx context.Context, self string, short map[string]known, join Join) ma
 	}
 }
 
-// look puts one question to every member, and waits until all that matter have answered.
-func look(ctx context.Context, system *nats.Conn, self string, short map[string]known) (answers, error) {
-	got := answers{copies: map[string]map[string]streamCopy{}, logs: map[string]map[string]raftLog{}, off: map[string]bool{}}
+// look puts one question to every member, and waits until all that matter have answered. The
+// names they tell are added to those known.
+func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]known, known names) (answers, error) {
+	got := noAnswers(known)
 	ctx, cancel := context.WithTimeout(ctx, lookFor)
 	defer cancel()
 	in := system.NewInbox()
@@ -382,13 +413,16 @@ func (a answers) take(m *nats.Msg, copies bool) {
 	if json.Unmarshal(m.Data, &from) != nil || from.Server.Name == "" {
 		return
 	}
+	member := idOf(from.Server.Name)
 	if copies {
 		var info server.JSInfo
 		if json.Unmarshal(from.Data, &info) != nil {
 			return
 		}
-		if a.off[from.Server.Name] = info.Disabled; !info.Disabled {
-			a.copies[from.Server.Name] = copiesIn(&info, from.Server.Name)
+		held, told := copiesIn(&info, from.Server.Name)
+		maps.Copy(a.names, told)
+		if a.off[member] = info.Disabled; !info.Disabled {
+			a.copies[member] = held
 		}
 		return
 	}
@@ -396,15 +430,15 @@ func (a answers) take(m *nats.Msg, copies bool) {
 	if json.Unmarshal(from.Data, &logs) != nil {
 		return
 	}
-	if a.logs[from.Server.Name] == nil {
-		a.logs[from.Server.Name] = map[string]raftLog{}
+	if a.logs[member] == nil {
+		a.logs[member] = map[string]raftLog{}
 	}
-	maps.Copy(a.logs[from.Server.Name], logs[server.DEFAULT_GLOBAL_ACCOUNT])
+	maps.Copy(a.logs[member], logs[server.DEFAULT_GLOBAL_ACCOUNT])
 }
 
 // of is the copies of stream that the members told of.
-func (a answers) of(stream string) map[string]streamCopy {
-	out := map[string]streamCopy{}
+func (a answers) of(stream string) map[peerID]streamCopy {
+	out := map[peerID]streamCopy{}
 	for member, copies := range a.copies {
 		if c, ok := copies[stream]; ok {
 			out[member] = c
@@ -414,7 +448,7 @@ func (a answers) of(stream string) map[string]streamCopy {
 }
 
 // all is whether every member but self has answered for the streams in short.
-func (a answers) all(self string, short map[string]known) bool {
+func (a answers) all(self peerID, short map[string]known) bool {
 	for stream, k := range short {
 		copies := a.of(stream)
 		leader, led := leading(copies)
@@ -439,26 +473,30 @@ func (a answers) all(self string, short map[string]known) bool {
 // leader's stream only once it is confirmed. The logs' do: what this member acknowledged
 // was in the leader's by the first look, and a log that ends as far as that one, in the
 // same term, holds the same.
-func (k known) judge(self string, before, now answers) found {
+func (k known) judge(self peerID, before, now answers) found {
 	copies := now.of(k.Stream)
 	leader, led := leading(copies)
 	if !led {
 		return found{why: "no member that answers leads the stream"}
 	}
-	f := found{leader: leader}
+	f := found{leader: leader, from: now.names.of(leader.member), members: roster{}}
 	was, head := before.of(k.Stream)[leader.member], before.logs[leader.member][k.Group]
 	switch {
 	case leader.group != k.Group:
 		f.why = "the stream was made anew or moved since"
-	case !slices.Contains(leader.members, self):
+	case !was.leads || was.server != leader.server || head.State != server.Leader.String() || head.PTerm != head.Term:
+		f.why = "the stream's leader has only just been elected"
+	case leader.countsOut(k.Group, self):
 		f.gone = true
 	case leader.lowered || leader.moving || len(leader.members) != leader.copies:
 		f.why = "a member is leaving or joining the stream's group"
-	case !was.leads || was.server != leader.server || head.State != server.Leader.String() || head.PTerm != head.Term:
-		f.why = "the stream's leader has only just been elected"
 	default:
 		f.why = k.behind(self, leader, was.last, head, now)
 	}
+	for _, m := range leader.members {
+		f.members[m] = noted{Name: now.names[m], Copy: fullnessOf(judge(copies[m], leader), copyUnseen)}
+	}
+	f.members[leader.member] = noted{Name: f.from, Copy: copyWhole}
 	f.may = f.why == "" && !f.gone
 	return f
 }
@@ -466,41 +504,60 @@ func (k known) judge(self string, before, now answers) found {
 // behind is why the group can't do without what this member acknowledged: every other
 // member's log has to go as far as the leader's did at the look before, head, its stream
 // as far as last, and nobody may hold what the leader lacks.
-func (k known) behind(self string, leader streamCopy, last uint64, head raftLog, now answers) string {
-	copies := now.of(k.Stream)
-	others := slices.DeleteFunc(slices.Clone(leader.members), func(m string) bool { return m == self || m == leader.member })
+func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog, now answers) string {
+	copies, full := now.of(k.Stream), map[peerID]fullness{}
+	for member, m := range k.Members {
+		full[member] = m.Copy
+		if v := judge(copies[member], k.mine(self)); v.missing > 0 {
+			full[member] = fullnessOf(v, m.Copy) // It lacks what even this copy held.
+		}
+	}
+	others := slices.DeleteFunc(slices.Clone(leader.members), func(m peerID) bool { return m == self || m == leader.member })
 	for _, member := range others { // First what waits for a person ([record.holdsUp]).
 		_, answered := copies[member]
 		_, logged := now.logs[member][k.Group]
-		start, restart := "start it", "restart that member, once its volume is well"
-		if member == k.Member { // It may be the only one that holds the stream whole.
-			start = "copy its stream.store_dir, then start it"
-			restart = "once its volume is well, stop that member, copy its stream.store_dir, then start it"
-		}
+		start, restart := again(copyFirst(member, full, func(other peerID) bool { return copies[other].group != "" }))
 		switch {
 		case now.off[member]:
-			return "member " + member + "'s broker switched its streams off: " + restart
+			return now.names.member(member) + "'s broker switched its streams off: " + restart
 		case !answered || !logged:
-			return "member " + member + " is stopped or can't be reached: " + start
+			return now.names.member(member) + " is stopped or can't be reached: " + start
 		}
 	}
 	for _, member := range others {
 		c, l := copies[member], now.logs[member][k.Group]
 		switch {
 		case l.Leader != head.ID || l.Term != head.Term || l.PTerm != head.Term || l.PIndex < head.PIndex || l.CatchingUp || c.last < last:
-			return "member " + member + " is still catching up"
+			return now.names.member(member) + " is still catching up"
 		case judge(leader, c).missing > 0:
-			return "member " + member + " holds messages the leader doesn't"
+			return now.names.member(member) + " holds messages the leader doesn't"
 		case judge(leader, c).open:
-			return "it can't be told whether member " + member + " holds messages the leader doesn't"
+			return "it can't be told whether " + now.names.member(member) + " holds messages the leader doesn't"
 		}
 	}
-	if k.Stopped != nil {
-		s := *k.Stopped
-		mine := judge(leader, streamCopy{member: self, group: k.Group, msgs: s.Messages, first: s.First, last: s.Last, firstAt: s.FirstAt, at: s.At})
-		if mine.missing > 0 && !mine.settles {
-			return "this node's copy held messages that the leader doesn't"
-		}
+	return k.heldMore(self, leader)
+}
+
+// heldMore is why this member's own copy may hold what the leader lacks: the fullest one there
+// is may be a short one. ITS COUNTS ARE A CLEAN STOP'S, OR AFTER A CRASH THOSE OF THE LAST LOOK,
+// seconds before: what it took on after that, it acknowledged, and the logs tell of that. A
+// difference no larger than what the leader took on since decides nothing, nor does one of a
+// mailbox, whose letters are read meanwhile: the old blocks are kept for that.
+func (k known) heldMore(self peerID, leader streamCopy) string {
+	if k.Held == nil {
+		return "this node has no note of how many messages its copy held, so it can't be told whether the leader holds them all"
+	}
+	if v := judge(leader, k.mine(self)); v.missing > 0 && !v.settles {
+		return "this node's copy held messages that the leader doesn't"
 	}
 	return ""
+}
+
+// mine is the copy of the member called self as noted, or none.
+func (k known) mine(self peerID) streamCopy {
+	if k.Held == nil {
+		return streamCopy{}
+	}
+	h := *k.Held
+	return streamCopy{member: self, group: k.Group, msgs: h.Messages, first: h.First, last: h.Last, firstAt: h.FirstAt, at: h.At}
 }

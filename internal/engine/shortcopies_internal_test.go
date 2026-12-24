@@ -33,20 +33,47 @@ func TestTheShortCopyAlarmNamesTheStreamMissingTheMost(t *testing.T) {
 	var halted statelog.Reading
 	shortCopies([]shortcopy.Short{
 		{Stream: "A", Member: "node-b", Missing: 3, Since: now},
-		{Stream: "B", Member: "node-b", Missing: 5, Since: now, Halted: true, Away: []string{"node-c"}},
-		{Stream: "C", Member: "node-b", Missing: 7, Since: now, Halted: true, Away: []string{"node-d"}, Off: []string{"node-e"}},
+		{Stream: "B", Member: "node-b", Missing: 5, Since: now, Halt: " while node-c can't be reached"},
+		{Stream: "C", Member: "node-b", Missing: 7, Since: now, Halt: " while node-d can't be reached"},
 		{Stream: "D", Member: "node-b", Missing: 69, Since: now},
 	}, now, &halted)
-	if halted.ShortCopies != 4 || halted.ShortCopyStream != "C" || !halted.ShortCopyHalted ||
-		!slices.Equal(halted.ShortCopyAway, []string{"node-d"}) || !slices.Equal(halted.ShortCopyOff, []string{"node-e"}) {
-		t.Errorf("of 4 streams, two of them halted, the reading names %s of %d, halted %t with %v away and %v off; want C, node-d and node-e",
-			halted.ShortCopyStream, halted.ShortCopies, halted.ShortCopyHalted, halted.ShortCopyAway, halted.ShortCopyOff)
+	if halted.ShortCopies != 4 || halted.ShortCopyStream != "C" || halted.ShortCopyHalt != " while node-d can't be reached" {
+		t.Errorf("of 4 streams, two of them halted, the reading names %s of %d, which takes no writes%s; want C, while node-d can't be reached",
+			halted.ShortCopyStream, halted.ShortCopies, halted.ShortCopyHalt)
 	}
 	var none statelog.Reading
 	shortCopies(nil, now, &none)
 	for _, alarm := range statelog.Evaluate(none) {
 		if alarm.Kind == statelog.KindStreamCopyShort {
 			t.Errorf("no short copy raised %s: %s", alarm.Kind, alarm.Detail)
+		}
+	}
+}
+
+// A COPY THAT ONLY THE FILES TELL OF IS NAMED WITH ITS REASON: nothing was compared yet, so it
+// lacks 0 by its counts, and the node has just started with it.
+func TestTheAlarmOfACopyThatLostFilesNamesItAndSaysWhyItStays(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	lost := shortcopy.Short{Stream: "S", Since: now.Add(-time.Minute), Refill: "not refilled at this node's start: node-b is away"}
+	for name, c := range map[string]struct {
+		short []shortcopy.Short
+		want  string
+	}{
+		"alone":                    {[]shortcopy.Short{lost}, "S lost files while this node was stopped, for 1m; not refilled at this node's start: node-b is away"},
+		"before another like it":   {[]shortcopy.Short{lost, {Stream: "T", Since: now}}, "S lost files while this node was stopped, for 1m; not refilled"},
+		"beside one that lacks 69": {[]shortcopy.Short{lost, {Stream: "T", Member: "node-b", Missing: 69, Since: now}}, "T lacks 69 that node-b holds"},
+	} {
+		var out statelog.Reading
+		shortCopies(c.short, now, &out)
+		said := ""
+		for _, alarm := range statelog.Evaluate(out) {
+			if alarm.Kind == statelog.KindStreamCopyShort {
+				said = alarm.Detail
+			}
+		}
+		if !strings.Contains(said, c.want) {
+			t.Errorf("%s: the alarm says %q, want %q", name, said, c.want)
 		}
 	}
 }

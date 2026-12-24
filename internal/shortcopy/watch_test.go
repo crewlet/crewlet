@@ -9,6 +9,9 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+// nameOf is the name of one of the tests' members, none for no member.
+func nameOf(member peerID) string { return recordOf("a").names[member] }
+
 // ownCopy is the server of member a, as one that counts this copy of stream S, or none.
 type ownCopy struct{ *streamCopy }
 
@@ -19,12 +22,12 @@ func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	if c.streamCopy == nil {
 		return info, nil
 	}
-	s := server.StreamDetail{Name: "S", RaftGroup: c.group, Cluster: &server.ClusterInfo{Leader: c.leader},
+	s := server.StreamDetail{Name: "S", RaftGroup: c.group, Cluster: &server.ClusterInfo{Leader: nameOf(c.leader)},
 		Config: &server.StreamConfig{Name: "S", Replicas: c.copies},
 		State:  server.StreamState{Msgs: c.msgs, FirstSeq: c.first, LastSeq: c.last, FirstTime: c.firstAt}}
 	for _, member := range c.members {
-		if member != "a" && member != c.leader {
-			s.Cluster.Replicas = append(s.Cluster.Replicas, &server.PeerInfo{Name: member})
+		if member != idOf("a") && member != c.leader {
+			s.Cluster.Replicas = append(s.Cluster.Replicas, &server.PeerInfo{Name: nameOf(member), Peer: string(member)})
 		}
 	}
 	info.AccountDetails = []*server.AccountDetail{{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{s}}}
@@ -53,9 +56,9 @@ func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 		"one without JetStream":              {&server.ServerInfo{Name: "x"}, off, false, false},
 	} {
 		own := held("a", 266, 1, 266)
-		w := &Watch{ns: ownCopy{&own}, record: newRecord("a")}
-		w.record.said["b"] = report{copies: copies(with(held("b", 9, 1, 9), func(c *streamCopy) { c.members = []string{"b", "d"} }), false)}
-		w.record.said["e"] = report{}
+		w := &Watch{ns: ownCopy{&own}, record: recordOf("a")}
+		w.record.said[idOf("b")] = report{copies: copies(with(held("b", 9, 1, 9), func(c *streamCopy) { c.members = ids("b", "d") }), false)}
+		w.record.said[idOf("e")] = report{}
 		body, err := json.Marshal(server.ServerAPIJszResponse{Server: c.from, Data: c.data})
 		if err != nil {
 			t.Fatal(err)
@@ -64,7 +67,7 @@ func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 		counts, off := false, false
 		for member, said := range w.record.said {
 			if !said.at.IsZero() {
-				counts, off = c.from != nil && member == c.from.Name, said.off
+				counts, off = c.from != nil && member == idOf(c.from.Name), said.off
 			}
 		}
 		if counts != c.counts || off != c.off {
@@ -73,12 +76,32 @@ func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 	}
 }
 
+// A SERVER THAT HAS SWITCHED ITS STREAMS OFF SHOWS NO COPIES, and what its member's lacked they
+// still lack: the alarm stands, and the note for the next start with it. What the others say
+// counts on.
+func TestAMemberWithItsOwnStreamsOffKeepsWhatItKnows(t *testing.T) {
+	t.Parallel()
+	w := &Watch{ns: brokenServer{}, storeDir: t.TempDir(), record: recordOf("a")}
+	w.record.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	w.remember()
+	body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: "c"}, Data: &server.JSInfo{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.answered(&nats.Msg{Data: body})
+	w.remember()
+	noted, err := readKnown(w.storeDir)
+	if got := w.record.short(noon); len(got) != 1 || len(noted) != 1 || err != nil || w.record.said[idOf("c")].at.IsZero() {
+		t.Errorf("reported %+v, noted %+v (%v), c's answer taken: %t", got, noted, err, !w.record.said[idOf("c")].at.IsZero())
+	}
+}
+
 // A server that says it is there is asked at once when this member holds a stream whose copy
 // there it hasn't compared since it last asked; the same words from any other server, every
 // ten seconds from each, ask nobody.
 func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 	t.Parallel()
-	w := &Watch{wake: make(chan struct{}, 1), record: newRecord("a")}
+	w := &Watch{wake: make(chan struct{}, 1), record: recordOf("a")}
 	w.record.look(copies(held("a", 266, 1, 266), true), copies(held("b", 266, 1, 266), false), noon)
 	for name, c := range map[string]struct {
 		says string
@@ -108,7 +131,7 @@ func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 // hasn't been compared.
 func TestALeaderAsksOnWhileAMemberIsAway(t *testing.T) {
 	t.Parallel()
-	w := &Watch{record: newRecord("a")}
+	w := &Watch{record: recordOf("a")}
 	now := time.Now()
 	if w.due(now) || !w.due(now.Add(-lookEvery)) {
 		t.Errorf("due right after an ask %t, a minute after %t; want false and true", w.due(now), w.due(now.Add(-lookEvery)))
