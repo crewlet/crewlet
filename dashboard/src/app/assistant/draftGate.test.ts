@@ -47,12 +47,7 @@
 
 import { posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import {
-  SymbolFlags,
-  TypeFlags,
-  type Symbol as TsSymbol,
-  type Type,
-} from "typescript/unstable/sync";
+import { SymbolFlags, TypeFlags, type Symbol as TsSymbol, type Type } from "typescript/sync";
 import {
   isArrowFunction,
   isAsExpression,
@@ -72,18 +67,21 @@ import {
   isObjectLiteralExpression,
   isPropertyAccessExpression,
   isPropertyAssignment,
+  isQualifiedName,
   isShorthandPropertyAssignment,
   isStringLiteral,
   isTypeAssertion,
+  isTypeReferenceNode,
   isVariableDeclaration,
   type CallExpression,
+  type Identifier,
   type InterfaceDeclaration,
   type JsxAttributeLike,
   type JsxOpeningLikeElement,
   type JsxTagNameExpression,
   type Node as TsNode,
   type SourceFile,
-} from "typescript/unstable/ast";
+} from "typescript/ast";
 import { nodesOf, placeOf, typedFixture, typedTree, type Typed } from "~/test/checker.ts";
 import { modules, parse, stringValue, walk, type Module, type Node } from "~/test/source.ts";
 
@@ -749,12 +747,27 @@ function writingAlso(b: Branded, paths: readonly string[]): string[] {
 }
 
 /**
+ * Every name under `root` that stands for a value: each identifier but a type
+ * reference's own (`ReturnType<typeof f>`), which holds nothing, and which the
+ * checker answers with the type as declared, a conditional assignable to any.
+ */
+function namesIn(root: TsNode): Identifier[] {
+  return nodesOf(root)
+    .filter(isIdentifier)
+    .filter((name) => {
+      let at: TsNode = name.parent;
+      while (isQualifiedName(at)) at = at.parent;
+      return !isTypeReferenceNode(at);
+    });
+}
+
+/**
  * Every name in a module typed by a draft's branded state: what it holds of
  * a page's draft, whether it took it from context, from a prop, or minted it.
  */
 function heldIn(b: Branded, path: string): Refusal[] {
   const file = sourceOf(b.typed, path);
-  const names = nodesOf(file).filter(isIdentifier);
+  const names = namesIn(file);
   const types = b.typed.checker.getTypeAtLocation(names);
   return names.flatMap((name, i) =>
     b.held(types[i])
@@ -840,7 +853,7 @@ function runs(node: TsNode | undefined): TsNode | null {
  * through its own module's declarations; null where it reaches none.
  */
 function reaches(b: Branded, file: SourceFile, expr: TsNode, seen: Set<number>): string | null {
-  const names = nodesOf(expr).filter(isIdentifier);
+  const names = namesIn(expr);
   if (names.length === 0) return null;
   const { checker } = b.typed;
   const types = checker.getTypeAtLocation(names);
@@ -1066,6 +1079,15 @@ export function Sheet({ title, onDone }: { title: string; onDone: (name: string)
   );
 }
 `,
+  "routes/probe/Named.tsx": `
+import { useState } from "react";
+
+const useName = () => useState("");
+
+export function Named({ name }: { name: ReturnType<typeof useName> }) {
+  return <output>{name[0]}</output>;
+}
+`,
   "routes/probe/Board.tsx": `
 import { createContext, useContext } from "react";
 import type { DraftDispatch } from "~/app/assistant/draft.ts";
@@ -1156,6 +1178,12 @@ describe("the checker's reading of a draft", () => {
     expect(said(refusedModals(brand, field, ["routes/probe/Field.tsx"]))).toEqual([
       "routes/probe/Field.tsx <- routes/probe/Field.tsx holds dispatch",
     ]);
+  });
+
+  // A TYPE'S NAME HOLDS NOTHING, whatever its declaration is assignable to.
+  test("passes a modal whose prop is typed by a conditional type", () => {
+    const named = { "routes/probe/Named.tsx": "modal: a name, in its dialog" };
+    expect(said(refusedModals(brand, named, ["routes/probe/Named.tsx"]))).toEqual([]);
   });
 
   // AN OBJECT HANDED WHOLE carries what it holds: a page's API, its dispatch with it.

@@ -269,8 +269,13 @@ func (m Meet) Close(by string, why CloseReason, at time.Time) (Meet, types.MeetC
 		m.Participants[i].Waiting = nil
 	}
 	m.ClosedAt, m.ClosedBy, m.CloseReason = at, by, why
-	return m, types.MeetClosed{MeetID: m.ID, ClosedBy: by, CloseReason: string(why), MessageCount: m.Seq,
-		DurationMS: at.Sub(m.OpenedAt).Milliseconds()}, nil
+	return m, m.ClosedRow(), nil
+}
+
+// ClosedRow is the row of the closed meet's close, off its record.
+func (m Meet) ClosedRow() types.MeetClosed {
+	return types.MeetClosed{MeetID: m.ID, ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason),
+		MessageCount: m.Seq, DurationMS: m.ClosedAt.Sub(m.OpenedAt).Milliseconds()}
 }
 
 // Answer records seat's word on the closed meet's outcome, with its row; the

@@ -1002,12 +1002,17 @@ func (f *Fleet) OpenMeets(context.Context) ([]coord.Meet, error) {
 	return f.listMeets(coord.Meet.Open)
 }
 
+// UnsettledMeets returns every meet open or owing somebody a word, by id.
+func (f *Fleet) UnsettledMeets(context.Context) ([]coord.Meet, error) {
+	return f.listMeets(coord.Meet.Unsettled)
+}
+
 // AllMeets returns every meet this store still holds, by id.
 func (f *Fleet) AllMeets(context.Context) ([]coord.Meet, error) {
 	return f.listMeets(func(coord.Meet) bool { return true })
 }
 
-// listMeets is the one walk both listings take, in the KV backend's order.
+// listMeets is the one walk every listing takes, in the KV backend's order.
 func (f *Fleet) listMeets(keep func(coord.Meet) bool) ([]coord.Meet, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

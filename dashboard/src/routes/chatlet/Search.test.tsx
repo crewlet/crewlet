@@ -98,6 +98,19 @@ describe("messages", () => {
     expect(document.querySelectorAll(".chat-hit__body mark")).toHaveLength(1);
   });
 
+  // Mutation: leave `whole` out, and the start of "Google" is marked as well.
+  test("a hit marks the word that matched, never the start of a longer one", async () => {
+    mount("go", async (what) =>
+      what === "chat_search"
+        ? ANSWER([hit("m-1", "bo", "Google says we go on Thursday", ["go"])])
+        : what === "chat_rooms"
+          ? ROOMS
+          : {},
+    );
+    expect((await screen.findByText("go")).tagName).toBe("MARK");
+    expect(document.querySelectorAll(".chat-hit__body mark")).toHaveLength(1);
+  });
+
   test("From narrows the search at the engine, never by filtering a page here", async () => {
     const { asked } = mount("launch");
     await screen.findByText(/the date moved to Thursday/);

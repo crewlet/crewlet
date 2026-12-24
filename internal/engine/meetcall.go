@@ -62,10 +62,14 @@ type meetCalling struct {
 }
 
 // meetCalled is the call's answer: the meet, nil where nothing started, and
-// every seat's and run's answer, by key, in the order it was asked.
+// every seat's and run's answer, by key, in the order it was asked. Closed is a
+// meet over before the call answered ([Engine.closedAtCall]); Unheard is who is in it
+// and may not have been handed its first message.
 type meetCalled struct {
-	Meet  *meet.Meet
-	Seats []meetSeatAnswer
+	Meet    *meet.Meet
+	Seats   []meetSeatAnswer
+	Closed  bool
+	Unheard []string
 }
 
 // meetCallOf is the call caller's run makes as the meet's record holds it.
@@ -551,17 +555,56 @@ func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, erro
 	}
 	// WRITTEN, THE MEET IS CARRIED THROUGH WHATEVER CUTS THE CALL: nobody else tells
 	// or starts the seats its record now names.
-	ctx = context.WithoutCancel(ctx)
+	return e.beginMeet(context.WithoutCancel(ctx), m, c, msg), nil
+}
+
+// beginMeet joins and starts everybody c called in m, just written, msg its first
+// message, and answers the call.
+func (e *Engine) beginMeet(ctx context.Context, m meet.Meet, c standingCall, msg types.MeetMessage) meetCalled {
 	// THE FIRST MESSAGE TO EVERY RUN THAT JOINED, before any start can fail
 	// and say so in the meet: a run reads message 1 before the engine's word
 	// on another seat.
 	m = e.joinMeetRuns(ctx, m, c.caller)
 	joined, _ := meetAddressees(m, c.caller.AgentHandle, nil)
-	if err := e.deliverMeet(ctx, m, msg, meetWriterOf(c.caller), joined); err != nil {
-		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "error", err.Error())
+	unheard, err := e.deliverMeet(ctx, m, msg, meetWriterOf(c.caller), joined)
+	if err != nil {
+		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "to", unheard,
+			"error", err.Error(), "detail", "the call's answer names them, so its caller says it again")
 	}
 	e.startMeetSeats(ctx, m, c, msg)
-	return c.called(&m), nil
+	closed := e.closedAtCall(ctx, m, c)
+	called := c.called(&m)
+	called.Closed = closed
+	called.Unheard = slices.DeleteFunc(unheard, func(key string) bool {
+		return c.answers[key].State == meet.StateDeclined
+	})
+	return called
+}
+
+// closedAtCall reports whether nobody the call c named is left in its meet before the
+// call answers, which closes it (one whose close is not on the record yet is closed
+// by [Engine.sweepLostMeetStarts]), and puts right the answer of each one out of it
+// since. The caller's run is told by the call itself, so it leaves the meet here. A
+// record that does not answer is judged on the answers alone.
+func (e *Engine) closedAtCall(ctx context.Context, m meet.Meet, c standingCall) bool {
+	if now, err := e.meets.Get(ctx, m.ID); err == nil {
+		m = now
+	}
+	for _, p := range m.Participants {
+		if p.State != meet.StateDeclined && p.State != meet.StateLeft {
+			continue
+		}
+		if _, asked := c.answers[p.Key()]; asked {
+			c.answers[p.Key()] = declined(p.Key(), p.Reason)
+		}
+	}
+	if slices.ContainsFunc(c.invites, func(in meetInvite) bool {
+		return c.answers[in.key()].State != meet.StateDeclined
+	}) {
+		return false
+	}
+	e.dropMeet(ctx, c.caller, m.ID)
+	return true
 }
 
 // meetWords refuses a call whose title or first message is empty or past its
@@ -747,29 +790,26 @@ func chainWith(chain []string, handle string) []string {
 }
 
 // declineMeetSeat records the participant key names declined in meet id for
-// why, publishes the row as by once the record holds it, and tells the rest
-// in the meet. False where it is no longer called, and is left as it is.
+// why, its row as by's, and tells the rest in the meet, which closes where fewer
+// than two are left in it ([meet.Meet.DeclineSaid]). False where it is no longer
+// called, and is left as it is.
 func (e *Engine) declineMeetSeat(ctx context.Context, by meetWriter, id uuid.UUID, seat string,
 	why meet.Reason) (bool, error) {
 
-	var row types.MeetDeclined
-	m, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
-		p, ok := m.Participant(seat)
-		if !ok || p.State != meet.StateCalled {
+	at := e.runSteers.now().UTC()
+	m, err := e.changeMeet(ctx, id, func(m meet.Meet) (meet.Meet, error) {
+		if p, ok := m.Participant(seat); !ok || p.State != meet.StateCalled {
 			return m, meet.ErrNoChange
 		}
-		var err error
-		m, row, err = m.Decline(seat, why, time.Now().UTC())
-		return m, err
-	})
+		return m.DeclineSaid(seat, why, at)
+	}, changedAt(seat, meet.StateDeclined, at))
+	e.sayOwed(ctx, m, wordSaid{at: at, by: by})
 	switch {
 	case errors.Is(err, meet.ErrNoChange):
 		return false, nil
 	case err != nil:
 		return false, fmt.Errorf("engine: %s could not be recorded declined in meet %s: %w", seat, id, err)
 	}
-	e.publishMeetRow(ctx, by, &row)
-	e.tellMeet(ctx, m, meetDeclinedWord(seat, why))
 	return true, nil
 }
 

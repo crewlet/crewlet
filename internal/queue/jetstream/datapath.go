@@ -302,7 +302,7 @@ func (d *dataPath) answer(gen uint64, err error) {
 
 // explicitFailure reports whether err is the fleet's JetStream ANSWERING: an
 // API error (a member whose metadata group lost its leader answers
-// JSClusterNotAvail, jetstream_api.go jsAccountInfoRequest, v2.15.3) or no
+// JSClusterNotAvail, jetstream_api.go jsAccountInfoRequest, v2.15.4) or no
 // responders, against a request nobody answered or one abandoned.
 func explicitFailure(err error) bool {
 	var api *jetstream.APIError

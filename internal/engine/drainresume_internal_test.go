@@ -80,6 +80,10 @@ type drainRig struct {
 	// it takes a seat.
 	heard queue.PublishListener
 
+	// broker, when set, wraps the queue each engine on the rig publishes and
+	// consumes on, from before anything runs on it.
+	broker func(queue.EventQueue) queue.EventQueue
+
 	mu sync.Mutex
 	// controls is each engine's watch on its seats' control handlers
 	// ([drainRig.control]).
@@ -207,6 +211,9 @@ func (r *drainRig) start(t *testing.T) *Engine {
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
+	}
+	if r.broker != nil {
+		e.backends.Queue = r.broker(e.backends.Queue)
 	}
 	r.mu.Lock()
 	if r.controls == nil {

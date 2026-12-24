@@ -90,6 +90,15 @@ func (s *Store) OpenMeets(ctx context.Context) ([]Meet, error) {
 	return fromRecords(recs, func(Meet) bool { return true })
 }
 
+// UnsettledMeets returns every meet open or owing somebody a word, by id.
+func (s *Store) UnsettledMeets(ctx context.Context) ([]Meet, error) {
+	recs, err := s.meets.UnsettledMeets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("meet: list the unsettled meets: %w", err)
+	}
+	return fromRecords(recs, func(Meet) bool { return true })
+}
+
 // AllMeets returns every meet the store still holds, open and closed, by id.
 func (s *Store) AllMeets(ctx context.Context) ([]Meet, error) {
 	recs, err := s.meets.AllMeets(ctx)
@@ -214,6 +223,13 @@ func toRecord(m Meet) (coord.Meet, error) {
 		rec.Confirmations = append(rec.Confirmations, coord.MeetConfirmation{Seat: c.Seat, Verdict: string(c.Verdict),
 			At: c.At})
 	}
+	for _, w := range m.Unsent {
+		word, err := m.wordRecord(w)
+		if err != nil {
+			return coord.Meet{}, err
+		}
+		rec.Unsent = append(rec.Unsent, word)
+	}
 	return rec, nil
 }
 
@@ -260,6 +276,9 @@ func fromRecord(rec coord.Meet) (Meet, error) {
 	}
 	for _, c := range rec.Confirmations {
 		m.Confirmations = append(m.Confirmations, Confirmation{Seat: c.Seat, Verdict: Verdict(c.Verdict), At: c.At})
+	}
+	for _, w := range rec.Unsent {
+		m.Unsent = append(m.Unsent, m.wordOf(w))
 	}
 	return m, nil
 }

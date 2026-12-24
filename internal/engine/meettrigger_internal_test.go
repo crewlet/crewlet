@@ -13,14 +13,16 @@ import (
 )
 
 // A MEET'S MESSAGE IS READ AS ITS WRITING SEAT'S, WORKED FOR WHOM ITS CALLER
-// WORKS FOR, ON THE ITEM THE MEET IS ABOUT: the requester is the seat that
-// said it and never a credential, the carrier and item are the meet's (under
-// called_by), the ledger keys it, routing never decides it, and it obliges
-// only where its writer asked. The engine's own word names nobody, is the
-// engine's record, and asks nothing.
+// WORKS FOR, ON THE ITEM THE MEET IS ABOUT: the requester is the seat whose run
+// said it, by whichever key it spoke, and never a credential; the carrier and
+// item are the meet's (under called_by), the ledger keys it, routing never
+// decides it, and it obliges only where its writer asked. A run of the reader's
+// own seat is no requester: it is that seat's other run. The engine's own word
+// names nobody, is the engine's record, and asks nothing.
 //
 // Mutation: drop any one reader's meet case (requesterOf, workingForIn,
-// workItemOfEvent, recordActor, obliges, Ledgered, ownChannel), and this goes red.
+// workItemOfEvent, recordActor, obliges, Ledgered, ownChannel), answer a run's key
+// as the requester, or name the reader's own seat as one, and this goes red.
 func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
 	t.Parallel()
 	item := &types.WorkItem{Backend: "worklet", ID: "W-7"}
@@ -60,6 +62,20 @@ func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
 		t.Errorf("its words are %q under %+v, want its text as a meet's message", words, label)
 	}
 
+	for _, from := range []string{"ops", "ops/" + uuid.NewString()} {
+		run := said
+		run.From = from
+		ev := events.New(run, events.TraceContext{})
+		if got := requesterOf([]*events.Event{ev}, nil, "swe"); got != "ops" || fromOwnRun("swe", ev) {
+			t.Errorf("%s's message to swe is requested by %q, of swe's own run %v, want ops and false", from, got,
+				fromOwnRun("swe", ev))
+		}
+		if got := requesterOf([]*events.Event{ev}, nil, "ops"); got != "" || !fromOwnRun("ops", ev) {
+			t.Errorf("%s's message to a run of ops is requested by %q, of its own run %v, want nobody and true",
+				from, got, fromOwnRun("ops", ev))
+		}
+	}
+
 	word := said
 	word.From, word.FromTurn, word.AsksAnswer, word.Closing = "", "", false, true
 	closing := events.New(word, events.TraceContext{})
@@ -71,5 +87,8 @@ func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
 	}
 	if obliges(closing) {
 		t.Error("the engine's word obliges an answer")
+	}
+	if fromOwnRun("swe", closing) {
+		t.Error("the engine's word is a run's of the seat that reads it")
 	}
 }

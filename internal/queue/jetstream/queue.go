@@ -396,6 +396,12 @@ type Queue struct {
 	// in flight ([Queue.awaitKeeps]): this package's tests' witness.
 	keepsAwaited func()
 
+	// answered is the consumers this client answered, and answersAwaited,
+	// when set, is called once a stop has asked each whether it took the
+	// answers ([Queue.awaitAnswers]): this package's tests' witness.
+	answered       answeredConsumers
+	answersAwaited func()
+
 	// marks is the failure marks' stream as this client reads and purges
 	// it (failuremarks.go).
 	marks failureMarks
@@ -2156,6 +2162,9 @@ func (q *Queue) Stop(ctx context.Context) error {
 
 	q.endPulls()
 	if q.nc != nil {
+		// LAST before the close: what a loop hands back as it ends is an
+		// answer too.
+		q.awaitAnswers(ctx)
 		q.nc.Close()
 	}
 	q.closeMeter()

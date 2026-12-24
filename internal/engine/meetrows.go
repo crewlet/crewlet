@@ -1,10 +1,13 @@
 package engine
 
 import (
-	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -18,15 +21,15 @@ import (
 // (internal/meet), and this is the one place they are published: after the
 // record is written, never before, by the turn that wrote it. A row the
 // broker does not take is said and dropped: the record is what the meet runs
-// on, and the feed lacking a row loses nothing the meet needs.
+// on, and the feed lacking a row loses nothing the meet needs. The rows of
+// Crewlet's own words alone are owed until the broker takes them
+// ([Engine.recordWord]).
 
-// meetWriter is the turn that wrote a meet row: its seat, and Key, its
-// participant's key where that is a run's (empty: the seat's), the turn and
-// the unit of work it ran for, and the delegation its envelope carries. The
-// zero value is the engine, writing for nobody's turn.
+// meetWriter is the turn that wrote a meet row: its seat, the turn and the unit
+// of work it ran for, and the delegation its envelope carries. The zero value is
+// the engine, writing for nobody's turn.
 type meetWriter struct {
 	Seat       string
-	Key        string
 	TurnID     string
 	WorkKey    string
 	Depth      int
@@ -40,20 +43,6 @@ func meetWriterOf(run sandbox.PendingRun) meetWriter {
 		Depth: run.DelegationDepth, Chain: run.DelegationChain}
 }
 
-// meetWriterAs is run's turn as a meet row's writer, speaking as the
-// participant key names: its seat's own place or one of its runs'.
-func meetWriterAs(run sandbox.PendingRun, key string) meetWriter {
-	w := meetWriterOf(run)
-	if key != run.AgentHandle {
-		w.Key = key
-	}
-	return w
-}
-
-// key is the participant w writes as, by its key: its run's where it speaks
-// as one, else its seat's; empty for the engine.
-func (w meetWriter) key() string { return cmp.Or(w.Key, w.Seat) }
-
 // meetRunKey is run's key as a run participant of its seat ([meet.Participant.Key]).
 func meetRunKey(run sandbox.PendingRun) string {
 	return meet.Participant{Seat: run.AgentHandle, Run: run.TurnID}.Key()
@@ -63,20 +52,28 @@ func meetRunKey(run sandbox.PendingRun) string {
 // its event subject as by wrote it. A turn and work key the row leaves empty
 // are by's: a join names its own run's turn, every other row its writer's.
 func (e *Engine) publishMeetRow(ctx context.Context, by meetWriter, row events.Payload) {
-	payload, err := meetRowBy(by, row)
-	if err == nil && (e.backends == nil || e.backends.Queue == nil) {
-		err = fmt.Errorf("engine: no broker to record the meet's row on")
-	}
-	if err == nil {
-		ev := events.NewFrom(payload, tracing.TraceOf(ctx))
-		ev.Source = by.Seat
-		ev.DelegationDepth, ev.DelegationChain, ev.ParentTurnID = by.Depth, slices.Clone(by.Chain), by.ParentTurn
-		err = e.backends.Queue.Publish(ctx, topics.Event(ev.Type), ev)
-	}
-	if err != nil {
+	if err := e.sendMeetRow(ctx, by, row, uuid.New(), time.Time{}); err != nil {
 		log.WarnContext(ctx, "meet_row_unrecorded", "row", row.EventType(), "seat", by.Seat, "error", err.Error(),
 			"detail", "the meet goes on; the feed lacks this row")
 	}
+}
+
+// sendMeetRow publishes row as [Engine.publishMeetRow] does, under id and at the
+// instant at (zero: now), which together are the row's identity in the event log.
+func (e *Engine) sendMeetRow(ctx context.Context, by meetWriter, row events.Payload, id uuid.UUID,
+	at time.Time) error {
+
+	payload, err := meetRowBy(by, row)
+	if err != nil {
+		return err
+	}
+	if e.backends == nil || e.backends.Queue == nil {
+		return errors.New("engine: no broker to record the meet's row on")
+	}
+	ev := events.NewFrom(payload, tracing.TraceOf(ctx))
+	ev.ID, ev.Timestamp, ev.Source = id, at, by.Seat
+	ev.DelegationDepth, ev.DelegationChain, ev.ParentTurnID = by.Depth, slices.Clone(by.Chain), by.ParentTurn
+	return e.backends.Queue.Publish(ctx, topics.Event(ev.Type), ev)
 }
 
 // meetRowBy is row with by's turn and work key where it has none, still the

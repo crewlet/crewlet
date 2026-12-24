@@ -83,6 +83,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		askFails              bool   // it answers no --json, exiting 2
 		linked, notOwned, dir bool
 		bridgeOnly, notesOnly bool
+		asksOnly              bool   // the run asks how it ends, with neither bridge nor notes
 		plain                 bool   // neither bridge nor notes
 		outside               bool   // no .git above the start directory, repo or local planted
 		mcpFile               string // the home's mcp-config.json
@@ -144,6 +145,10 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			switchOffCase: switchOffCase{fails: []string{".github/copilot/settings.local.json lists crewlet"}}},
 		// COPILOT ANSWERS EXTENSIONS RESOLVED, `enabled` and `mode` both.
 		"the home switches extensions off": {
+			home:          `{"extensions":{"enabled":false}}`,
+			answer:        `{"extensions":{"enabled":false,"mode":"disabled"}}`,
+			switchOffCase: switchOffCase{fails: []string{settings + " turns extensions off"}}},
+		"the home switches extensions off on a run that only asks how it ends": {asksOnly: true,
 			home:          `{"extensions":{"enabled":false}}`,
 			answer:        `{"extensions":{"enabled":false,"mode":"disabled"}}`,
 			switchOffCase: switchOffCase{fails: []string{settings + " turns extensions off"}}},
@@ -435,6 +440,9 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			}
 			if tc.plain {
 				req.Steer = sandbox.SteerWiring{}
+			}
+			if tc.asksOnly {
+				req.MCPServers, req.Steer, req.Hold = nil, sandbox.SteerWiring{}, "http://127.0.0.1:9/hold"
 			}
 			if len(tc.fails) == 0 {
 				_, res := runToEnd(t, runner, box, req)

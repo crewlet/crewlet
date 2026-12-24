@@ -387,8 +387,8 @@ func NewRouter(opts RouterOptions) (*Router, error) {
 // the caller's own deadline: FIFTEEN SECONDS, a linearizable read's waits at
 // their whole budgets (TestProductionsReadAttemptHoldsALinearizableReadsWaits).
 // The barrier on a log several members store, 10 s, waits out one election at
-// the pinned nats-server v2.15.3: 9 s maxElectionTimeoutDefault
-// (server/raft.go:329) and the new leader's first 1 s heartbeat (raft.go:331).
+// the pinned nats-server v2.15.4: 9 s maxElectionTimeoutDefault
+// (server/raft.go:329) and the new leader's first 1 s heartbeat (raft.go:332).
 // The read's own 5 s is argued, not measured: the floor's and the position's
 // [statelog.ReadBudget] (2 s each, the read's promise, refused rather than
 // grown) and gitlet.ReplyMargin (1 s, two orders over the request's and the
