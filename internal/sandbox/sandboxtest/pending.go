@@ -14,7 +14,8 @@
 // that did not land. The one implementation is
 // [sandbox.CoordStore]. The record operations it is built on are certified on
 // both coordination backends by coordtest, and this suite certifies every
-// conditional flip built on top of them.
+// conditional flip built on top of them, over both: the memory records in
+// internal/sandbox, a real broker's in internal/coord/kv.
 //
 // # A later build's keys
 //
@@ -41,6 +42,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/queue/queuetest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -48,17 +50,18 @@ var base = time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 
 // Run drives every case against one store.
 //
-// newStore hands back the store AND the raw records it is built on, because
-// one property is about bytes no [sandbox.PendingRun] can express: what a
-// flip does to a key this build does not know. A case that could reach the
-// row only through the store would be asking the codec under test to describe
-// its own output.
+// newRuns hands back a case's own raw records, as node opens them for one more
+// node of its fleet. A case reaches them beside the store, because one property
+// is about bytes no [sandbox.PendingRun] can express: what a flip does to a key
+// this build does not know. A case that could reach the row only through the
+// store would be asking the codec under test to describe its own output.
 //
-// over builds the store under test on the records it is handed, for the cases
-// whose subject is the gap between two of the store's own writes
-// ([stagedLogCases]): they hand it records that stage that gap.
-func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.SandboxRuns),
-	over func(coord.SandboxRuns) sandbox.PendingStore,
+// over builds the store under test on the records it is handed, reading the
+// time from now, the machine's clock where it is nil: records that stage the gap
+// between two of the store's own writes ([stagedLogCases]), or a clock a case
+// moves ([timed]).
+func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns),
+	over func(runs coord.SandboxRuns, now func() time.Time) sandbox.PendingStore,
 ) {
 	t.Helper()
 	cases := []struct {
@@ -81,7 +84,6 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"ASecondLaunchDropsTheFirstSuspension", testASecondLaunchDropsTheFirstSuspension},
 		{"ASecondLaunchDropsTheFirstRunsBridgedCalls", testASecondLaunchDropsTheFirstRunsBridgedCalls},
 		{"ALaunchNeedsATurnID", testALaunchNeedsATurnID},
-		{"ALaunchAnswersTheJobItOpened", testALaunchAnswersTheJobItOpened},
 		{"ABoxsSessionStartIsRecordedOnceForItsOwnJob", testABoxsSessionStartIsRecordedOnceForItsOwnJob},
 		{"AHarnessConnectingItsBridgeIsRecordedOnceForItsOwnJob", testAHarnessConnectingItsBridgeIsRecordedOnceForItsOwnJob},
 		{"AMintedSessionIsBoundOnceToItsOwnJob", testAMintedSessionIsBoundOnceToItsOwnJob},
@@ -170,7 +172,6 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"AReleaseKeepsWhatItsCollectionCharged", testAReleaseKeepsWhatItsCollectionCharged},
 		{"AMarkListsOnlyNamedPasses", testAMarkListsOnlyNamedPasses},
 		{"ACompletionNeverTakesPassesAnEndingCollects", testACompletionNeverTakesPassesAnEndingCollects},
-		{"CollectPublishesThePhase", testCollectPublishesThePhase},
 		{"LiveLaunchSaysWhetherAJobIsRunning", testLiveLaunchSaysWhetherAJobIsRunning},
 		{"ParkingCarriesTheBranch", testParkingCarriesTheBranch},
 		{"AQuestionIsParkedWithItsAnchor", testAQuestionIsParkedWithItsAnchor},
@@ -202,8 +203,6 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"ARowHoldingAnUntakenReplyIsNotDeleted", testARowHoldingAnUntakenReplyIsNotDeleted},
 		{"AnEndingLicensedForAJobLeavesAnother", testAnEndingLicensedForAJobLeavesAnother},
 		{"AClaimIsTakenUnderTheClaimantsLease", testAClaimIsTakenUnderTheClaimantsLease},
-		{"ATurnTakesTheAnswerItsClaimDrives", testATurnTakesTheAnswerItsClaimDrives},
-		{"ADeadClaimsAnswerIsRevivedOnceFencedAndCounted", testADeadClaimsAnswerIsRevivedOnceFencedAndCounted},
 		{"AClaimItsOwnNodeGivesBackIsNotCounted", testAClaimItsOwnNodeGivesBackIsNotCounted},
 		{"TheEnginesCarryingOnIsAClaimOfItsOwnNeverAnAnswer", testTheEnginesCarryingOnIsAClaimOfItsOwnNeverAnAnswer},
 		{"AWaitInAMeetIsCarriedOnOnceByItsMeetsNextMessage", testAWaitInAMeetIsCarriedOnOnceByItsMeetsNextMessage},
@@ -246,14 +245,12 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 	cases = append(cases, tellingCases...)
 	cases = append(cases, briefReadCases...)
 	cases = append(cases, inFlightCases...)
-	cases = append(cases, savingCases...)
 	cases = append(cases, writtenCases...)
 	cases = append(cases, relaunchCases...)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			store, _ := newStore(t)
-			tc.fn(t, store)
+			tc.fn(t, over(newRuns(t)(), nil))
 		})
 	}
 	raw := []struct {
@@ -272,39 +269,77 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 	raw = append(raw, browserHoldCases...)
 	raw = append(raw, roundStepsCases...)
 	raw = append(raw, bytesRawCases...)
-	raw = append(raw, savingRawCases...)
 	for _, tc := range raw {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			store, runs := newStore(t)
-			tc.fn(t, store, runs)
+			runs := newRuns(t)()
+			tc.fn(t, over(runs, nil), runs)
 		})
 	}
 	// TWO NODES' STORES OVER ONE BACKEND, for the cases whose subject is what
 	// one node's write leaves the other.
-	for _, tc := range slices.Concat(savingFleetCases, writtenFleetCases) {
+	for _, tc := range writtenFleetCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			store, runs := newStore(t)
-			tc.fn(t, store, over(runs))
+			node := newRuns(t)
+			tc.fn(t, over(node(), nil), over(node(), nil))
+		})
+	}
+	for _, tc := range slices.Concat(timedCases, savingCases) {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			node, clock := newRuns(t), &queuetest.Clock{}
+			runs := node()
+			tc.fn(t, timed{store: over(runs, clock.Now), other: over(node(), clock.Now), runs: runs, clock: clock})
 		})
 	}
 	for _, tc := range slices.Concat(stagedLogCases, lateStagedCases, lateItemStagedCases) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, runs := newStore(t)
-			staged := &stagedRuns{records: runs}
-			tc.fn(t, staged, over(staged))
+			staged := &stagedRuns{records: newRuns(t)()}
+			tc.fn(t, staged, over(staged, nil))
 		})
 	}
 	for _, tc := range noteStagedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, runs := newStore(t)
-			overtaking := &overtakingRuns{records: runs}
-			tc.fn(t, overtaking, over(overtaking))
+			overtaking := &overtakingRuns{records: newRuns(t)()}
+			tc.fn(t, overtaking, over(overtaking, nil))
 		})
 	}
+	t.Run("AStateTheNoteViewCannotReadIsPassedOver", func(t *testing.T) {
+		t.Parallel()
+		watched := newWatchedRuns(newRuns(t)())
+		testAStateTheNoteViewCannotReadIsPassedOver(t, watched, over(watched, nil))
+	})
+}
+
+// timed is what a case that holds the store to an instant is handed: a store
+// whose clock is the case's to move, so what is dated twice differs by exactly
+// the move between, where the machine's clock may read both alike or step back.
+// A clock and no synctest bubble, whose end a real broker's client is outside of.
+type timed struct {
+	store sandbox.PendingStore
+	// other is another node's store on the same records and clock.
+	other sandbox.PendingStore
+	runs  coord.SandboxRuns
+	clock *queuetest.Clock
+}
+
+// timedCase is one case of a [timed] store.
+type timedCase struct {
+	name string
+	fn   func(*testing.T, timed)
+}
+
+// timedCases are the timed cases of no other list.
+var timedCases = []timedCase{
+	{"ALaunchAnswersTheJobItOpened", testALaunchAnswersTheJobItOpened},
+	{"AReservedJobIsDatedAsItIsReservedAndAsItOpens", testAReservedJobIsDatedAsItIsReservedAndAsItOpens},
+	{"CollectPublishesThePhase", testCollectPublishesThePhase},
+	{"ATurnTakesTheAnswerItsClaimDrives", testATurnTakesTheAnswerItsClaimDrives},
+	{"ADeadClaimsAnswerIsRevivedOnceFencedAndCounted", testADeadClaimsAnswerIsRevivedOnceFencedAndCounted},
+	{"AHeldCallIsMarkedOnceAndTheMarkOutlivesAClaimGivenBack", testAHeldCallIsMarkedOnceAndTheMarkOutlivesAClaimGivenBack},
 }
 
 func run(turnID string) sandbox.PendingRun {

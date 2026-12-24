@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -142,6 +143,31 @@ func testAReservedJobIsWithdrawnUnderItsSeatsLease(t *testing.T, s sandbox.Pendi
 	}
 	if now := mustGet(t, s, "t1"); now.Relaunch != nil || now.HasBox() {
 		t.Errorf("withdrawn, its box gone, the row relaunches %+v in box %q", now.Relaunch, now.SandboxID)
+	}
+}
+
+// A RESERVED JOB IS DATED ON THE STORE'S CLOCK, as it is reserved in the row the
+// reservation answers, and as it opens in the row the opening writes: a job runs
+// from its launch, not from the wait for its box.
+//
+// Mutations: date either by the machine's clock; keep the reservation's date.
+func testAReservedJobIsDatedAsItIsReservedAndAsItOpens(t *testing.T, b timed) {
+	s, clock := b.store, b.clock
+	mustLaunched(t, s, run("t1"))
+	clock.Advance(time.Second)
+	_, held := reserve(t, s, "t1")
+	if reserved := clock.Now(); !held.Launch.StartedAt.Equal(reserved) {
+		t.Errorf("the reserved job is dated %v, want %v, as it was reserved", held.Launch.StartedAt, reserved)
+	}
+	clock.Advance(time.Second)
+	opened, err := s.BeginLaunch(t.Context(), opening("t1", held, "box-new"), sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	now := clock.Now()
+	if row := mustGet(t, s, "t1"); !opened.Launch.StartedAt.Equal(now) || !row.Launch.StartedAt.Equal(now) {
+		t.Errorf("the opened job is dated %v, and %v on its row; want both %v, as it opened",
+			opened.Launch.StartedAt, row.Launch.StartedAt, now)
 	}
 }
 
