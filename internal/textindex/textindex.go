@@ -68,6 +68,22 @@
 // it. A character is a term of its own only where it stands alone: kept beside
 // the pairs it would double the index, for queries of one character.
 //
+// # Names written whole
+//
+// A path, a metric, a setting or a work item's key is typed whole, and its
+// words alone rank a page that repeats one of them beside the page that writes
+// it. So a ranked search has one more kind of term: a NAME, two words or more
+// each joined to the next by one of `. _ - / :` ([nameReader]), as it is
+// written, beside the words it is made of.
+//
+// Measured over the docs of the same three projects, a name one to three of
+// their sections write as code searched for, and one of those wanted: its words
+// alone .776, .812 and .790, the name beside them .951, .912 and .911, and a
+// heading ranks no worse. It is a tenth more rows of index.
+//
+// NOT IN A SEARCH THAT WANTS EVERY WORD ([Terms]): the name would be one more
+// thing to hold, and "deploy pipeline" no answer to `deploy-pipeline`.
+//
 // # Where the SQL lives
 //
 // Not here. This package holds the analyzer and the arithmetic, as pure
@@ -187,7 +203,8 @@ type Entry struct {
 }
 
 // Analyze turns a document into its terms, sorted, and its length: how many
-// words it holds.
+// words it holds. Its names are among the terms (package doc, "Names written
+// whole") and add nothing to its length.
 //
 // The index and the query side read words through one tokenizer ([wordReader]).
 //   - Case is folded, and an accent dropped.
@@ -199,12 +216,11 @@ type Entry struct {
 //     kept beside it (package doc, "A term and its forms").
 func Analyze(text string) (entries []Entry, length int) {
 	counts := map[string]int{}
-	Plain.tokenize(text, func(form []byte, _ int) bool {
-		counts[string(form)]++
+	eachTerm(text, func(word []byte) {
+		counts[string(word)]++
 		length++
-		return true
-	})
-	if length == 0 {
+	}, func(name []byte) { counts[string(name)]++ })
+	if len(counts) == 0 {
 		return nil, 0
 	}
 	type written struct{ term, form string }
@@ -266,16 +282,17 @@ func (t QueryTerm) Typed(freq int, forms string) int {
 	return min(typed, freq)
 }
 
-// QueryTerms is a query's terms, each once, in the order they were typed.
+// QueryTerms is a query's terms for a ranked search, its words' and its names',
+// each once, in the order they were typed.
 //
 // A repeated query word does NOT count twice: typing a word again must not
 // double its weight.
 //
-// THROUGH THE SAME TOKENIZER as [Analyze]: a second loop here would drift
+// THROUGH THE SAME READERS as [Analyze]: a second loop here would drift
 // silently, a query for a word plainly in the document returning nothing.
 func QueryTerms(query string) []QueryTerm {
 	var out []QueryTerm
-	Plain.tokenize(query, func(form []byte, _ int) bool {
+	hear := func(form []byte) {
 		typed := string(form)
 		term := termString(typed)
 		i := slices.IndexFunc(out, func(q QueryTerm) bool { return q.Term == term })
@@ -286,18 +303,25 @@ func QueryTerms(query string) []QueryTerm {
 		if !slices.Contains(out[i].Forms, typed) {
 			out[i].Forms = append(out[i].Forms, typed)
 		}
-		return true
-	})
+	}
+	eachTerm(query, hear, hear)
 	return out
 }
 
-// Terms is [QueryTerms] without the forms typed, for a search that asks only
-// whether a text holds a term ([Reading.Find]), in whatever form.
-func Terms(query string) []string {
+// Terms is the terms of a text's words, each once, in the order they are
+// written: what a search asks for, and keeps of its documents, where a text has
+// to hold every word of the query, in whatever form ([Reading.Find]). It names
+// no names (package doc, "Names written whole").
+func Terms(text string) []string {
 	var out []string
-	for _, q := range QueryTerms(query) {
-		out = append(out, q.Term)
-	}
+	seen := map[string]bool{}
+	Plain.tokenize(text, func(form []byte, _ int) bool {
+		if term := termString(string(form)); !seen[term] {
+			seen[term] = true
+			out = append(out, term)
+		}
+		return true
+	})
 	return out
 }
 

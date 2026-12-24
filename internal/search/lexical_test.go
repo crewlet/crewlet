@@ -210,6 +210,34 @@ func TestAPageIsFoundInAnyFormOfItsWords(t *testing.T) {
 	}
 }
 
+// A NAME TYPED WHOLE FINDS THE PAGE THAT WRITES IT WHOLE FIRST, however long that page and however often others repeat
+// the name's words; and a page that writes the words apart is still found.
+//
+// Mutation: rank a query by its words alone, and the long table falls behind both notes.
+func TestANameTypedWholeFindsThePageThatWritesIt(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	var table strings.Builder
+	for _, of := range []string{"queue", "store", "broker", "search", "chat", "budget", "lease", "alarm", "seat", "turn"} {
+		for _, what := range []string{"depth", "wait", "errors", "bytes", "age", "transitions"} {
+			fmt.Fprintf(&table, "| `crewlet.%s.%s` | what a node counts of its %s, and how it is read |\n", of, what, of)
+		}
+	}
+	writePages(t, db,
+		appliedPage{id: "p.table", container: "REF", title: "Metrics", body: table.String(), version: 1},
+		appliedPage{id: "p.apart", container: "ENG", title: "Alarm transitions",
+			body: "An alarm has transitions. Crewlet sends each alarm's transitions once.", version: 1},
+		appliedPage{id: "p.notes", container: "ENG", title: "Crewlet alarm notes",
+			body: "The alarm rang; two transitions of the alarm later it stopped.", version: 1})
+	indexAll(t, x)
+
+	hits := find(t, x, search.LexicalQuery{Text: "crewlet.alarm.transitions"})
+	if len(hits) != 3 || hits[0].Title != "Metrics" {
+		t.Errorf("the name finds %q, want all three pages and the one that writes it first", titles(hits))
+	}
+}
+
 // AN EDIT THAT REMOVES A WORD REMOVES ITS TERM. A merge instead of a replace
 // would leave the document matching a word it no longer contains, which reads
 // to a person as the search inventing a result.

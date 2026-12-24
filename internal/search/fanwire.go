@@ -161,10 +161,10 @@ func ServeSlices(ctx context.Context, q queue.EventQueue, self string, scan Scan
 // code: each of its terms reads at most [maxPostingScan] postings, held as a
 // row and as a score keyed by its document, [postingHeldBytes] a posting at
 // worst, and [sliceReplyBytes] for the reply. At [knowledge.MaxQueryBytes], at
-// most 160 terms, a word of two letters and a character of a script written
-// without spaces by turns: 195 MiB; a query of a few words, a few MiB.
+// most 200 terms, names of two words of two letters one after another: 244 MiB,
+// inside the budget's 256; a query of a few words, a few MiB.
 func sliceWeight(text string) int64 {
-	return int64(len(textindex.Terms(text)))*maxPostingScan*postingHeldBytes + sliceReplyBytes
+	return int64(len(textindex.QueryTerms(text)))*maxPostingScan*postingHeldBytes + sliceReplyBytes
 }
 
 // postingHeldBytes is what one posting a lexical scan read holds at worst,
