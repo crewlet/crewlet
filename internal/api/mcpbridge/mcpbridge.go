@@ -58,10 +58,10 @@
 //     bridge.
 //   - THE NOTES ROUTE ([SteerPattern]) a plugin polls: GET `notes?after=<seq>` holds
 //     up to [pollHold] and answers the notes past the cursor, each recorded served
-//     before it is answered ([SteerInbox.Wait]); POST `read` records the notes the
-//     harness put before its model plain; POST `again` grants, by id alone, the second
-//     admission of notes a compaction folded ([SteerInbox.Again]); POST `folded` names
-//     the ones it gave up ([SteerInbox.Folded]).
+//     first ([SteerInbox.Wait]); GET `waiting`, held so, says whether a note waits
+//     for a hook, recording nothing ([SteerInbox.Due]); POST `read` records the notes
+//     put before the model; `again` grants a folded note's second admission
+//     ([SteerInbox.Again]); `folded` names those given up ([SteerInbox.Folded]).
 //
 // THE BRIDGE DECIDES NOTHING ABOUT NOTES: what waits, fits, is read and recorded is the
 // inbox's (internal/engine, runsteer.go). It routes a call to the session holding it
