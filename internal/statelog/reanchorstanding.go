@@ -308,7 +308,8 @@ func (d ReanchorDeps) evictions(ctx context.Context) ([]EvictionRow, error) {
 
 // readable refuses to publish a generation record that a node the log counts can't read: every
 // node of an older build stops at it until it's upgraded. [ReanchorGuard.Force] accepts that.
-func (d ReanchorDeps) readable(ctx context.Context, record []byte, guard ReanchorGuard) error {
+// It comes first in the text where this node can write no eviction before its record is on.
+func (d ReanchorDeps) readable(ctx context.Context, in ReanchorInputs, record []byte, guard ReanchorGuard) error {
 	env, err := d.Domain.Envelope(record)
 	if err != nil {
 		return fmt.Errorf("statelog: decode %s's own generation record: %w", d.Domain.Name(), err)
@@ -325,14 +326,18 @@ func (d ReanchorDeps) readable(ctx context.Context, record []byte, guard Reancho
 		return stoppedReanchor(err, "whether every other node can read this reanchor's record couldn't be read, "+
 			"and one that can't stops there. Nothing was committed. Re-run in a minute, or with the force flag")
 	}
-	const then = "Then re-run. The force flag goes on without waiting for it"
+	gone := "or evict it if it's gone for good. Then re-run. The force flag goes on without waiting for it"
+	if in.Trimmed || in.offLog() {
+		gone = "then re-run. If it's gone for good, re-run with the force flag, which goes on without it, and evict " +
+			"it afterwards: until this log is re-anchored, this node can evict nobody on it"
+	}
 	if node, lacks, short := readers.Short(env.Needs...); short {
 		return refuseReanchor("%s runs an older build, which can't read this reanchor's record (%s) and would stop "+
-			"there. Upgrade it first, or evict it if it's gone for good. "+then, node, words.And(lacks))
+			"there. Upgrade it first, "+gone, node, words.And(lacks))
 	}
 	if node, unsaid := readers.Unsaid(); unsaid {
 		return refuseReanchor("%s hasn't said whether its build can read this reanchor's record, and one that can't "+
-			"would stop there. Start it on this node's build, or evict it if it's gone for good. "+then, node)
+			"would stop there. Start it on this node's build, "+gone, node)
 	}
 	return nil
 }

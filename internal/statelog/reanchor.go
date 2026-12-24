@@ -473,7 +473,9 @@ func (in ReanchorInputs) pastRemedy() string {
 		"there was evicted itself before that.%s This node takes the snapshot of a node at that log's newest "+
 		"generation by itself, so start one if any is left. If none is, stop %s and re-run here with the force "+
 		"flag. That gives up what only their rows hold, and what they were told is applied: one that comes back "+
-		"takes this node's snapshot%s", unplaced, peers, back)
+		"takes this node's snapshot. It gives up something here too: this node counts again, whoever evicted it, and "+
+		"where a generation record is left on the log, that says who else is evicted, not this node's rows. So look "+
+		"at `crewlet retention status` afterwards%s", unplaced, peers, back)
 }
 
 // offLogRemedy is what to do about peers that re-anchored a log a restore left behind these
@@ -1282,7 +1284,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 			"record: %w", d.Domain.Name(), gen, err)
 	}
 	if keeps {
-		if err = d.readable(ctx, record.Payload, guard); err != nil {
+		if err = d.readable(ctx, in, record.Payload, guard); err != nil {
 			return ReanchorPlan{}, err
 		}
 	}

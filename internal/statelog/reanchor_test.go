@@ -240,6 +240,17 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		!strings.Contains(said, "evict it here (`crewlet retention evict <peer> -confirm <peer>`)") {
 		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot, and the peer's eviction here", said)
 	}
+	// WHERE THE TRIM TOOK THE FIRST RECORDS the flag is the way, and what it gives up on this
+	// node is said beside what it gives up on the other.
+	in.Trimmed = true
+	_, err = statelog.PermitReanchor(in, confirmed())
+	said, _ = statelog.Tell(err)
+	for _, want := range []string{"That gives up what only their rows hold", "It gives up something here too"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("over a trimmed log the refusal says %q, want %q", said, want)
+		}
+	}
+	in.Trimmed = false
 	in.KeyedTo = time.Time{}
 	_, err = statelog.PermitReanchor(in, confirmed())
 	said, _ = statelog.Tell(err)
@@ -2493,18 +2504,31 @@ func (d needingDomain) Envelope(payload []byte) (statelog.Envelope, error) {
 func TestAReanchorAsksWhoReadsItsRecord(t *testing.T) {
 	t.Parallel()
 	reads := []string{"Generation.Gates"}
+	const evictFirst, forceFirst = "or evict it if it's gone for good. Then re-run",
+		"If it's gone for good, re-run with the force flag, which goes on without it, and evict it afterwards"
 	for name, tc := range map[string]struct {
 		readers statelog.LogReaders
 		unread  error
 		force   bool
+		on      func(in *statelog.ReanchorInputs)
 		refused string
+		gone    string
 	}{
-		"every node reads it":     {readers: statelog.LogReaders{"node-b": reads}},
-		"no other node":           {},
-		"an older build":          {readers: statelog.LogReaders{"node-b": {}}, refused: "node-b runs an older build"},
-		"a node that hasn't said": {readers: statelog.LogReaders{"node-b": nil}, refused: "node-b hasn't said"},
-		"who reads it unknown":    {unread: errors.New("no store"), refused: "no store"},
-		"an older build, forced":  {readers: statelog.LogReaders{"node-b": {}}, force: true},
+		"every node reads it": {readers: statelog.LogReaders{"node-b": reads}},
+		"no other node":       {},
+		"an older build": {readers: statelog.LogReaders{"node-b": {}}, refused: "node-b runs an older build",
+			gone: evictFirst},
+		"a node that hasn't said": {readers: statelog.LogReaders{"node-b": nil}, refused: "node-b hasn't said",
+			gone: evictFirst},
+		// WHERE THIS NODE CAN EVICT NOBODY YET, the eviction it advises comes after the reanchor.
+		"an older build, on a trimmed log": {readers: statelog.LogReaders{"node-b": {}}, gone: forceFirst,
+			on: func(in *statelog.ReanchorInputs) { in.Trimmed = true }, refused: "node-b runs an older build"},
+		"a node that hasn't said, past a restored log": {readers: statelog.LogReaders{"node-b": nil}, gone: forceFirst,
+			on: func(in *statelog.ReanchorInputs) {
+				in.KeyedTo, in.FirstSeq, in.LastSeq = reanchorCreated, 1, in.Position-1
+			}, refused: "node-b hasn't said"},
+		"who reads it unknown":   {unread: errors.New("no store"), refused: "no store"},
+		"an older build, forced": {readers: statelog.LogReaders{"node-b": {}}, force: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2512,6 +2536,9 @@ func TestAReanchorAsksWhoReadsItsRecord(t *testing.T) {
 			seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
 			in := reanchorInputs()
 			in.Position, in.Highest = 4, 4
+			if tc.on != nil {
+				tc.on(&in)
+			}
 			_, _, before, err := f.log.Span(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -2527,8 +2554,8 @@ func TestAReanchorAsksWhoReadsItsRecord(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.refused) {
-				t.Fatalf("Reanchor = %v, want a refusal saying %q", err, tc.refused)
+			if err == nil || !strings.Contains(err.Error(), tc.refused) || !strings.Contains(err.Error(), tc.gone) {
+				t.Fatalf("Reanchor = %v, want a refusal saying %q and %q", err, tc.refused, tc.gone)
 			}
 			if _, _, after, _ := f.log.Span(t.Context()); after != before {
 				t.Errorf("a refused reanchor moved the log's end from %d to %d", before, after)
