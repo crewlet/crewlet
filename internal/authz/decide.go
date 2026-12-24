@@ -272,6 +272,9 @@ func decide(ctx context.Context, p iam.Principal, a Action, o Object, chart Char
 	if bar, barred := assistBar(p, a, r, check); barred {
 		return concealed(ctx, p, r, o, chart, bar)
 	}
+	if bar, barred := engineBar(p, a, r); barred {
+		return concealed(ctx, p, r, o, chart, bar)
+	}
 	var d Decision
 	if r.seatGrant != "" && p.Kind == iam.KindSeat {
 		d = decideSeatGrant(ctx, p, r.seatGrant, chart)
@@ -328,6 +331,24 @@ func assistBar(p iam.Principal, a Action, r rule, check bool) (Decision, bool) {
 		return Decision{Reason: ReasonAssistScope}, true
 	}
 	return Decision{}, false
+}
+
+// engineBar is the bar the engine's OWN principal ([iam.KindEngine], the
+// Advisor) meets on this row, and whether it meets one (ADR-3361).
+//
+// NOBODY IS THERE, so whatever grants it holds it takes two kinds of verb: one
+// that only reads, by the assistant's column, which already sorts every verb and
+// carries the human-only list, and one whose row says it may act alone
+// ([rule.alone]). A verb that needs a person present is neither.
+func engineBar(p iam.Principal, a Action, r rule) (Decision, bool) {
+	if p.Kind != iam.KindEngine {
+		return Decision{}, false
+	}
+	if class := assistOf(a, r); r.presence == PresenceOptional &&
+		(class == AssistRead || class == AssistApprove && r.alone) {
+		return Decision{}, false
+	}
+	return Decision{Reason: ReasonNotAlone}, true
 }
 
 // assistedRead reports a principal acting through an assistant grant that is

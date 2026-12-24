@@ -287,6 +287,8 @@ func TestEveryAdminRowAsksForAProofOrSaysWhyNot(t *testing.T) {
 			"it starts an MCP server again from the spec it already runs",
 		authz.ActionToolsCheck: "a test changes no config and no credential: it brings " +
 			"up a connection of its own to a server and closes it, calling no tool",
+		authz.ActionToolsDraft: "a draft's test is decided again as the write it stands for, " +
+			"config.write and secrets.write, whose own proof it asks",
 		authz.ActionChatAutoJoin: "asked from inside `update_channel`, a tool, " +
 			"which no step-up surface reaches; and it destroys nothing: it puts " +
 			"the seats the company takes on later in a public room, and turning " +

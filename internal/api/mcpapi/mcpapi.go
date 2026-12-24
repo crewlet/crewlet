@@ -64,7 +64,8 @@
 // latest, which the detail answers as `last_check`. A draft check is decided
 // as the write it stands for (`config.write` and `secrets.write`) before its
 // body is read, and a probe as `config.write` on top, since it dials the
-// caller's address. A draft's values are read through the variable the values
+// caller's address; both are `tools.draft`, a verb the Advisor never takes
+// alone. A draft's values are read through the variable the values
 // route would store them under ([config.Company.MCPValueSlot]) and held to the
 // same rule (checkValue), so a key that route refuses is refused here, and
 // nothing is recorded. The tools route is `config.write` with `dry_run=true`
@@ -309,12 +310,14 @@ func (s *Service) Routes(mux authz.Mux) error {
 		s.audited(types.MCPServerCheck, s.serveCheck)); err != nil {
 		return err
 	}
-	if err := checks.Handle("POST /mcp-checks", authz.Policy{Action: authz.ActionToolsCheck}.Reading(),
+	// WHAT NO DOCUMENT NAMES YET is a verb of its own: what it runs is the
+	// caller's to choose (authz.ActionToolsDraft).
+	if err := checks.Handle("POST /mcp-checks", authz.Policy{Action: authz.ActionToolsDraft}.Reading(),
 		s.audited(types.MCPServerCheck, s.serveDraftCheck)); err != nil {
 		return err
 	}
 	probes := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerProbe))
-	if err := probes.Handle("POST /mcp-probe", authz.Policy{Action: authz.ActionToolsCheck}.Reading(),
+	if err := probes.Handle("POST /mcp-probe", authz.Policy{Action: authz.ActionToolsDraft}.Reading(),
 		s.audited(types.MCPServerProbe, s.serveProbe)); err != nil {
 		return err
 	}

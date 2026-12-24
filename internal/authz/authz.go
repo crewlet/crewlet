@@ -191,6 +191,9 @@
 // at a keyboard is fresh by construction, and a person's dashboard session
 // pressing it is answered step_up_required, which the step-up ceremony clears.
 //
+// WITH NOBODY THERE, the engine's own principal takes a verb that only reads, or
+// one whose row says it may act alone ([rule.alone], ADR-3361).
+//
 // # Admin, and one permission per app (ADR-0033)
 //
 // The vocabulary is admin and the apps ([iam.Grant]): `admin`, which runs the
@@ -801,6 +804,11 @@ const (
 	// the person's approval of the request supplies.
 	// The remedy is a proposal the person approves, never a permission.
 	ReasonAssistScope Reason = "assist_scope"
+	// ReasonNotAlone is a refusal the engine's own request gets, made with
+	// nobody asked: the verb is not one it may take alone ([rule.alone]). It
+	// names no permission, because none the engine holds would change it; a
+	// person asks for the verb themselves.
+	ReasonNotAlone Reason = "not_alone"
 )
 
 // Reasons are every one, in declaration order.
@@ -811,7 +819,7 @@ var Reasons = []Reason{
 	ReasonUnknownAction, ReasonStepUp, ReasonEverybody, ReasonAsked,
 	ReasonSeatOnly, ReasonUnseated, ReasonShared, ReasonNotShared, ReasonRole,
 	ReasonCeiling, ReasonSeatGrant, ReasonNotGranted,
-	ReasonAssistRefused, ReasonAssistScope,
+	ReasonAssistRefused, ReasonAssistScope, ReasonNotAlone,
 }
 
 // Valid reports whether a reason is one this build knows.
