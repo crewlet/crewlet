@@ -349,6 +349,14 @@ type runSpender interface {
 	runSpend() (runSpend, bool)
 }
 
+// unheardSpender is a decoder whose run's spend it filled in from its harness's
+// own store, where what it reads itself missed a response: Hermes's
+// ([hermesRecord.hold]).
+type unheardSpender interface {
+	// unheardSpend is the responses filled in and what they spent, 0 for none.
+	unheardSpend() (int, runSpend)
+}
+
 // contextReader is a decoder that reads off its run's stream what the newest
 // request of the session the run worked in carried, for the measure of the copy
 // the job's box holds as the job ends ([sandbox.Result.LastRequest]): Claude
@@ -1675,6 +1683,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
 		noneAnswered, told = streamed.noneAnswered, streamed.told
+		if n, s := streamed.unheard, streamed.unheardSpent; n > 0 {
+			log.InfoContext(ctx, "harness_spend_unheard", "harness", r.harness.Name(), "requests", n, "input", s.input,
+				"output", s.output, "cache_read", s.cacheRead, "cache_write", s.cacheWrite)
+		}
 		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
@@ -2681,6 +2693,10 @@ type decodedStream struct {
 	// told is what its transcript was to open with, where its harness gave it no entry
 	// to open before ([transcriptLines.opens]).
 	told string
+	// unheard is the responses only the harness's own store held, and
+	// unheardSpent what they spent ([unheardSpender]).
+	unheard      int
+	unheardSpent runSpend
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

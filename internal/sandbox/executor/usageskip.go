@@ -36,12 +36,19 @@ func (d *kimiEvents) spendGap() (types.SpendGap, types.SpendGapWhy) { return d.s
 // spendGap implements [spendGapper]. AN AGENT AT ITS STEP LIMIT ASKS ONCE MORE,
 // for a summary, and again where that answer is empty: neither the plugin nor
 // the session store states what those requests spent (measured on 0.23.3), so a
-// run that met its limit, or whose sub-agent did, is short.
+// run that met its limit, or whose sub-agent did, is short. So is one whose
+// store could not be held against its record ([hermesRecord.hold]).
 func (d *hermesEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
-	if gap, why := d.skips.gap(spentOf(d)); gap != "" || !d.limited && !d.roundCapped() {
+	if gap, why := d.skips.gap(spentOf(d)); gap != "" {
 		return gap, why
 	}
-	return shortBy(spentOf(d), types.SpendWhySummaryUnstated)
+	switch {
+	case d.limited || d.roundCapped():
+		return shortBy(spentOf(d), types.SpendWhySummaryUnstated)
+	case d.record.behind:
+		return shortBy(spentOf(d), types.SpendWhyUsageTotalUnread)
+	}
+	return "", ""
 }
 
 func (d *piEvents) spendGap() (types.SpendGap, types.SpendGapWhy) { return d.skips.gap(spentOf(d)) }

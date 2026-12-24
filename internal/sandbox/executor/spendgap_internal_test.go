@@ -352,8 +352,9 @@ var spendGapRows = map[string]spendGapRow{
 	KimiName: {Cases: usageLines},
 	// Hermes's plugin records each auxiliary call that states usage: one that
 	// states none is neither charged nor counted, and the run is not marked.
-	HermesName: {Cases: append(slices.Clone(usageLines), types.SpendWhySummaryUnstated)},
-	PiName:     {Cases: usageLines},
+	HermesName: {Cases: append(slices.Clone(usageLines), types.SpendWhySummaryUnstated,
+		types.SpendWhyUsageTotalUnread)},
+	PiName: {Cases: usageLines},
 	AntigravityCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyUsageLineUnread,
 		types.SpendWhyEndedUnsaid, types.SpendWhyInterrupted}},
 }
