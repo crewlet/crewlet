@@ -454,7 +454,7 @@ func TestAStepsMeasuredCopyIsThePackItsPushSends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the step's measurement: %v", err)
 	}
-	if out := imp.push(ctx, step); out.err != nil {
+	if out := imp.push(ctx, step, 1); out.err != nil {
 		t.Fatalf("the step's push: %v (%v)", out.err, out.rejected)
 	}
 

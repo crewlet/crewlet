@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -197,7 +198,7 @@ func (call importCall) importer(ctx context.Context, stdout, stderr io.Writer) (
 	}
 	imp := &importer{g: g, client: call.client, source: call.source, name: call.name, repo: repo,
 		principal: principal, budget: repo.Limits.MaxPushBytes, maxStored: gitlet.MaxPackBytes,
-		stdout: stdout, stderr: stderr}
+		refusedFor: importRefusedFor, sleep: sleepFor, stdout: stdout, stderr: stderr}
 	if isTerminal(stderr) {
 		imp.live = stderr
 	}
@@ -276,6 +277,10 @@ type importer struct {
 	// work is the import's working directory, clone the source's bare clone in
 	// it; each step's repository ([importer.stepRepo]) is made there too.
 	work, clone string
+	// refusedFor is the most one request waits for a node refusing it for now,
+	// and sleep one such wait, answering whether it passed whole ([importer.askNode]).
+	refusedFor time.Duration
+	sleep      func(context.Context, time.Duration) bool
 	// live is stderr where a person is watching, for git's progress; else nil.
 	live           io.Writer
 	stdout, stderr io.Writer
@@ -513,10 +518,19 @@ func (imp *importer) checkPushAccess(ctx context.Context, probe string) error {
 	if _, err := imp.g.run(ctx, imp.g.environ, "", "init", "--bare", "--quiet", probe); err != nil {
 		return err
 	}
-	asking, cancel := context.WithTimeout(ctx, importProbeWait)
-	defer cancel()
-	out, err := imp.g.call(asking, gitCall{env: imp.g.targetEnv(), gitDir: probe, config: importPushConfig},
-		append(slices.Clone(importPushFlags), "--dry-run", imp.g.repoURL(imp.name), ":"+importProbeRef)...)
+	var (
+		out  []byte
+		late bool
+	)
+	err := imp.askNode(ctx, "asking whether "+imp.name+" takes a push", func(env []string) error {
+		asking, cancel := context.WithTimeout(ctx, importProbeWait)
+		defer cancel()
+		var err error
+		out, err = imp.g.call(asking, gitCall{env: env, gitDir: probe, config: importPushConfig},
+			append(slices.Clone(importPushFlags), "--dry-run", imp.g.repoURL(imp.name), ":"+importProbeRef)...)
+		late = asking.Err() != nil
+		return err
+	})
 	if _, answered := porcelainLines(out)[importProbeRef]; answered {
 		// git planned the push against the node's advertisement: it takes
 		// this token's pushes here.
@@ -525,7 +539,7 @@ func (imp *importer) checkPushAccess(ctx context.Context, probe string) error {
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case asking.Err() != nil:
+	case late:
 		return nil
 	case err == nil:
 		return fmt.Errorf("git pushed to %s without saying what became of the push", imp.name)
@@ -978,6 +992,7 @@ func diverged(name string, r sourceRef, at string, held bool) error {
 // routes as a person's git reads them.
 func (imp *importer) targetRefs(ctx context.Context) (map[string]string, error) {
 	refs := map[string]string{}
+	// ONE WRITER FOR EVERY TRY: a git the node refused listed nothing.
 	w := &lineWriter{max: maxImportLine, fn: func(line []byte) error {
 		oid, ref, ok := bytes.Cut(line, []byte{'\t'})
 		if !ok {
@@ -988,8 +1003,10 @@ func (imp *importer) targetRefs(ctx context.Context) (map[string]string, error) 
 		}
 		return nil
 	}}
-	if _, err := imp.g.call(ctx, gitCall{env: imp.g.targetEnv(), stdout: w}, "ls-remote",
-		imp.g.repoURL(imp.name)); err != nil {
+	if err := imp.askNode(ctx, "reading "+imp.name+"'s refs", func(env []string) error {
+		_, err := imp.g.call(ctx, gitCall{env: env, stdout: w}, "ls-remote", imp.g.repoURL(imp.name))
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return refs, w.flush()
@@ -2227,22 +2244,24 @@ func (imp *importer) execute(ctx context.Context, p *importPlanner) (importDone,
 		}
 		fmt.Fprintf(imp.stdout, "pushing step %d: %s (%s)\n", done.steps+1, step.describe(), step.sized())
 		pushed := make(chan stepOutcome, 1)
-		go func() { pushed <- imp.push(ctx, step) }()
+		number := done.steps + 1
+		go func() { pushed <- imp.push(ctx, step, number) }()
 		flying, inFlight = pushed, step
 	}
 }
 
-// push is one step's `git push --porcelain --atomic`, pinned to the measured
+// push is step number's `git push --porcelain --atomic`, pinned to the measured
 // push (importPushConfig, importPushFlags), sent from the step's own repository
 // (importSendConfig), and read from its own lines: every named ref landed, or the
-// step did not. The repository goes when the push ends.
+// step did not. A node refusing it for now is asked again ([importer.askNode]).
+// The repository goes when the push ends.
 //
 // --atomic so a step lands whole or not at all, which lets a re-run resume. The
 // refspecs are on the command line: at most gitlet.MaxCommandsPerPush of 296
 // bytes each is under 300 KB, inside the argument limit (1 MiB darwin, 2 MiB
 // linux). A line for an unnamed ref is a push that carried more than its plan
 // (an unpinned operator setting), and is said.
-func (imp *importer) push(ctx context.Context, step *importStep) stepOutcome {
+func (imp *importer) push(ctx context.Context, step *importStep, number int) stepOutcome {
 	defer step.drop()
 	args := append(slices.Clone(importPushFlags), "--atomic")
 	if imp.live != nil {
@@ -2254,8 +2273,13 @@ func (imp *importer) push(ctx context.Context, step *importStep) stepOutcome {
 		args = append(args, c.oid+":"+c.ref)
 		named[c.ref] = true
 	}
-	out, err := imp.g.call(ctx, gitCall{env: imp.g.targetEnv(), gitDir: step.repo,
-		config: append(slices.Clone(importSendConfig), importPushConfig...), live: imp.live}, args...)
+	var out []byte
+	err := imp.askNode(ctx, fmt.Sprintf("step %d", number), func(env []string) error {
+		var err error
+		out, err = imp.g.call(ctx, gitCall{env: env, gitDir: step.repo,
+			config: append(slices.Clone(importSendConfig), importPushConfig...), live: imp.live}, args...)
+		return err
+	})
 	lines := porcelainLines(out)
 	var rejected, unplanned []string
 	unsaid := 0
