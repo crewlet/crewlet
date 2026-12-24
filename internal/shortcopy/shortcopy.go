@@ -225,7 +225,9 @@
 // member asks first whether the others lack what its copies hold ([Watch.OthersLack],
 // ADR-3395), and waits for no alarm to say so: a member reports its own copy a minute
 // after its start, and in a fleet restarted one member after the other the last one that
-// holds a message could be gone by then.
+// holds a message could be gone by then. ONE JUDGEMENT FOR BOTH: the same counts decide, and
+// where they can't, what the last look that could tell found stands for the stop as for the
+// alarm.
 //
 // # What it does not cover
 //

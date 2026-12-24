@@ -69,11 +69,12 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 // never the minute after which that member says it itself. Only what lasts counts: two
 // whole copies differ for a moment while a message is dropped. This member's own copy
 // proves nothing where it is the shorter one, or is behind and holds what the stream has
-// dropped since. A member that this one's server lists by its peer id alone is compared like
-// any other, and called by that.
+// dropped since. One known by its peer id alone is called by that. Where no look can tell, a
+// copy seen lacking before still is, for as long as the alarm has this member left alone.
 //
-// Mutation: count the first look; count a copy here that is behind; let an open count end
-// what was found; look the other way round; or begin a look past the three seconds.
+// Mutation: count the first look; count a copy here that is behind; forget what was seen
+// before; let an open count end what was found; look the other way round; or begin a look past
+// the three seconds.
 func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	t.Parallel()
 	whole := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -93,8 +94,12 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		return func(time.Duration) map[string]report { return map[string]report{"b": b, "c": c} }
 	}
 	for name, tc := range map[string]struct {
-		mine   func(after time.Duration) streamCopy
-		says   func(after time.Duration) map[string]report
+		mine func(after time.Duration) streamCopy
+		says func(after time.Duration) map[string]report
+		// before is how c's copy compared at the last look that could tell, and short that
+		// this member's own was short then.
+		before fullness
+		short  bool
 		lacks  []string
 		silent []string
 		// within is how long it takes at most.
@@ -123,6 +128,30 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 			},
 			says: always(said(short("b")), said(short("c"))), within: 250*time.Millisecond + lacksEvery + askSpacing},
 		"one still catching up": {says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
+		"one that lacked some, and no look can tell now": {before: copyLacking,
+			says: always(said(whole("b")), said(held("c", 200, 1, 200))), lacks: []string{"c"}, within: 3 * time.Second},
+		"one that lacked some, and is seen whole at last": {before: copyLacking,
+			says: func(after time.Duration) map[string]report {
+				c := held("c", 200, 1, 200)
+				if after > lacksFor {
+					c = whole("c")
+				}
+				return map[string]report{"b": said(whole("b")), "c": said(c)}
+			}, within: lacksFor + 2*lacksEvery},
+		"one that lacked some, seen whole before no look can tell": {before: copyLacking,
+			says: func(after time.Duration) map[string]report {
+				b, c := held("b", 200, 1, 200), held("c", 200, 1, 200)
+				if after == 0 {
+					b, c = short("b"), whole("c")
+				}
+				return map[string]report{"b": said(b), "c": said(c)}
+			}, within: 3 * time.Second},
+		"one that was whole, and no look can tell now": {before: copyWhole,
+			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
+		"one that lacked what this one lacked too": {before: copyLacking, short: true,
+			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
+		"one that lacked some, its streams off now": {before: copyLacking,
+			says: always(said(whole("b")), report{off: true}), lacks: []string{"c"}, within: 3 * time.Second},
 		"this one still catching up": {mine: func(time.Duration) streamCopy { return held("a", 266, 1, 266) },
 			says: always(said(held("b", 100, 201, 300)), said(held("c", 100, 201, 300)))},
 		"written and dropped at once": {
@@ -159,6 +188,10 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 					tc.mine = func(time.Duration) streamCopy { return whole("a") }
 				}
 				w, began := answering(t, tc.mine, tc.says), time.Now()
+				w.record.full["S"] = map[peerID]fullness{idOf("c"): tc.before}
+				if tc.short {
+					w.record.differs[pair{"S", idOf("b")}] = difference{missing: 1}
+				}
 				lacking, silent, err := w.OthersLack(t.Context())
 				if err != nil {
 					t.Fatal(err)
