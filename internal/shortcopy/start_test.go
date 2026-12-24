@@ -326,6 +326,38 @@ func TestAStartCutOffWhileEmptyingIsFinished(t *testing.T) {
 	}
 }
 
+// The start finishes first, and asks nobody about a copy that is on its way then.
+func TestAStartFinishesBeforeItAsks(t *testing.T) {
+	t.Parallel()
+	storeDir, msgs, log := stoppedCopyOf(t)
+	k := known{Stream: "S", Group: "S-1", Since: noon}
+	a := k.aside(storeDir, time.Now())
+	a.Emptying = true
+	if err := errOf(os.MkdirAll(a.dir, 0o700), a.note(), a.mark(filepath.Dir(log)), os.Rename(msgs, filepath.Join(a.dir, blocksDir)),
+		writeKnown(storeDir, map[string]known{"S": k})); err != nil {
+		t.Fatal(err)
+	}
+	BeforeStart(t.Context(), storeDir, "a", func(context.Context) (*nats.Conn, func(), error) {
+		t.Error("the others were asked about a copy that is on its way")
+		return nil, nil, errors.New("nobody is there")
+	})
+	if there(log) || !there(filepath.Join(a.dir, logDir)) {
+		t.Errorf("the server finds the old copy's log: %t; it is set aside: %t", there(log), there(filepath.Join(a.dir, logDir)))
+	}
+}
+
+// Nor is a log that a server has made since, where the copy set aside had none: only the one
+// that was there then is marked.
+func TestALogMadeSinceIsNotTakenForAHalf(t *testing.T) {
+	t.Parallel()
+	storeDir, msgs, log := stoppedCopyOf(t)
+	a := known{Stream: "S", Group: "S-1"}.aside(storeDir, noon)
+	a.Emptying = true
+	if err := errOf(os.MkdirAll(a.dir, 0o700), a.note(), os.Rename(msgs, filepath.Join(a.dir, blocksDir)), finishHalves(storeDir)); err != nil || !there(log) {
+		t.Errorf("the new copy's log is there: %t (%v)", there(log), err)
+	}
+}
+
 // A refill set aside while the server ran has its blocks a second name each and marks the log
 // too: a start never takes that log for one it was to move.
 func TestTheLogOfARefillIsNotTakenForAHalf(t *testing.T) {
