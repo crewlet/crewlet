@@ -59,7 +59,7 @@ export const NODE_MODES = ["normal", "maintenance", "seal"] as const;
  * command line's own margin. One that gave up first would report an order the node
  * went on to follow as unanswered.
  */
-export const NODE_ORDER_TIMEOUT_MS = 27_000;
+export const NODE_ORDER_TIMEOUT_MS = 32_000;
 
 /**
  * Why a node takes no work now, `coord.AwayReasons`: it was told to go down and

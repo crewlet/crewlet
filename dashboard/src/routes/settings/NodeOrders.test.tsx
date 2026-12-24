@@ -191,7 +191,7 @@ describe("an order to a node", () => {
   // ticked by somebody who only waited for the other node.
   //
   // Mutations: offer forcing after every refusal, or before any; hold the button until it is
-  // ticked; keep it ticked for the next order.
+  // ticked; keep it ticked for the next order; leave out what forcing can lose.
   test("a refusal says why, and is forced only where the engine says that gets past it", async () => {
     const elsewhere = {
       error: "nodes_away",
@@ -207,6 +207,7 @@ describe("an order to a node", () => {
     expect(within(dialog).getByText("core-2 is restarting")).toBeDefined();
     expect(within(dialog).getByText(/^wait for it, or force/)).toBeDefined();
     await give(dialog, "Restart");
+    expect(within(dialog).getByText(/stop writing.* may be lost for good\.$/)).toBeDefined();
     fireEvent.click(within(dialog).getByText("Restart it all the same"));
     await give(dialog, "Restart");
     await give(dialog, "Restart");
