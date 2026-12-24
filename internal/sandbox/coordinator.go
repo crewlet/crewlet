@@ -3184,8 +3184,10 @@ func launchDays(day string, result Result) []types.SpendDay {
 // ([types.ExecutorCollected]). ONCE, like the charge: it rides the release
 // ([LaunchRecord.Published]), a refused publish is NOT recorded so a retry re-offers
 // it, and the one remaining duplicate (reported failed, landed) errs like the
-// charge. Telemetry never fails the tail: a failure is logged.
+// charge. Telemetry never fails the tail: a failure is logged. What the read found
+// spent goes on the record with it ([LaunchRecord.Spent]).
 func (c *Coordinator) publishCollected(ctx context.Context, run PendingRun, result Result) LaunchRecord {
+	run.Launch.Spent = new(spendOf(result))
 	return c.publishLaunch(ctx, run, result, true)
 }
 
@@ -4551,7 +4553,7 @@ func (c *Coordinator) markResumeBegun(ctx context.Context, run PendingRun, carry
 	ctx, cancel := c.rowContext(ctx, resumeCarryRecordBudget)
 	defer cancel()
 	if _, err := c.pending.MarkResumeBegun(ctx, run.TurnID, run.LaunchID, fenceOf(run), ResumeBegun{Carry: carry,
-		Steps: run.RoundSteps, Charge: run.Charge, Published: run.Launch.Published}); err != nil {
+		Steps: run.RoundSteps, Charge: run.Charge, Published: run.Launch.Published, Spent: run.Launch.Spent}); err != nil {
 		log.WarnContext(ctx, "sandbox_resume_carry_unrecorded", "turn_id", run.TurnID,
 			"carry", string(carry), "error", err.Error(),
 			"detail", "what the resumed turn does with its job's round was not recorded on the run; while "+

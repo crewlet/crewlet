@@ -1303,6 +1303,7 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if release.Published {
 			run.Launch.Published = true
 		}
+		run.Launch.Spent = cmp.Or(release.Spent, run.Launch.Spent)
 		// EACH RUN OF FAILURES TIMED ON THE NODE RECORDING IT, restarted where
 		// another node timed it (rowclock.go).
 		if at := release.CollectFailedAt; !at.IsZero() {
@@ -2132,6 +2133,7 @@ func (s *CoordStore) CollectPasses(ctx context.Context, turnID string, c PassCol
 		}
 		run.Charge = run.Charge.raised(c.Charge)
 		run.Launch.Published = run.Launch.Published || c.Published
+		run.Launch.Spent = cmp.Or(c.Spent, run.Launch.Spent)
 		next := *p
 		next.Collector = nil
 		if ending == c.Ending && !p.Collected {
@@ -3817,6 +3819,7 @@ func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string,
 		run.RoundSteps = cmp.Or(begun.Steps, run.RoundSteps)
 		run.Charge = run.Charge.raised(begun.Charge)
 		run.Launch.Published = run.Launch.Published || begun.Published
+		run.Launch.Spent = cmp.Or(begun.Spent, run.Launch.Spent)
 		return true
 	})
 	return marked, err

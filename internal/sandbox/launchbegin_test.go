@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // resumedOnce is a turn that relaunches once with req and ends with what that
@@ -326,6 +328,118 @@ func TestAFinishedRoundSurvivesItsNodeStoppingInItsRelaunch(t *testing.T) {
 			t.Fatalf("death %d: ClaimForResume = %v, %v", died, won, err)
 		}
 	}
+}
+
+// A FINISHED ROUND WHOSE NODE GOES AS ITS RELAUNCH STILL WAITS GOES ON ONCE, its box
+// not begun on and so still the gone node's: the next holder gives the round back, the
+// job is found lost past the host grace, and its round is carried on. The job was read,
+// so it is charged and published once and its turn is told what it spent.
+//
+// Mutations, each red: record nothing of what the read found, at the begin or at the
+// publish; state the spend unknown; forget what was charged and published.
+func TestAFinishedRoundWhoseNodeGoesAsItsRelaunchWaitsGoesOnOnce(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.coordinator.node = "node-a"
+	rig.launchedBy("t1", "node-a")
+	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 9000, OutputTokens: 700,
+		CacheReadTokens: 6000, CacheWriteTokens: 1500})
+
+	next := Fence{Owner: "node-b:1", Epoch: rigLease.Epoch + 1}
+	opts := rig.opts
+	opts.Lease = leased(next)
+	successor, err := NewCoordinator(opts)
+	if err != nil {
+		t.Fatalf("NewCoordinator: %v", err)
+	}
+	t.Cleanup(successor.Stop)
+	asks := &boxAsks{err: ErrBoxHostSilent}
+	successor.node, successor.boxes = "node-b", asks
+
+	rig.resumer.during = func(ctx context.Context, _ PendingRun) {
+		rig.resumer.during = nil // the node goes once
+		if _, reserved, err := rig.pending.ReserveLaunch(ctx, rig.getIn(ctx, "t1"), rigLease); err != nil || !reserved {
+			t.Errorf("ReserveLaunch = %v, %v", reserved, err)
+		}
+		if _, did := successor.reapTail(ctx, rig.getIn(ctx, "t1"), next.Owner, next.Epoch); did != reapMoved {
+			t.Errorf("the next holder's reap = %v, want the round given back", did)
+		}
+	}
+	payload, ev := rig.completion("t1")
+	_ = rig.coordinator.OnCompleted(t.Context(), payload, ev) // the node that goes: what it answers nobody hears
+	row := rig.get("t1")
+	if row.Status != StatusRunning || !row.HasBox() || row.LaunchNode != "node-a" || !row.Launch.Collected {
+		t.Fatalf("the round was given back as %s on %q, box %q; want running, in the box on node-a",
+			row.Status, row.LaunchNode, row.SandboxID)
+	}
+
+	fleet := &roster{}
+	fleet.set("node-a", false)
+	w := (&hostRig{waiterRig: rig.waiterRig}).waiter("node-b", fleet)
+	tickOnce(t, w)
+	rig.now = rig.now.Add(DefaultHostGrace)
+	tickOnce(t, w)
+	if lost := rig.get("t1").Lost; lost == nil || lost.Cause != LossLaunchNodeGone {
+		t.Fatalf("past the host grace the job's loss is %+v, want its node gone", lost)
+	}
+
+	payload, ev = rig.completion("t1")
+	for range 2 { // the announcement, and a copy of it
+		if err := successor.OnCompleted(t.Context(), payload, ev); err != nil {
+			t.Fatalf("OnCompleted: %v", err)
+		}
+	}
+	requests := rig.resumer.calls()
+	if len(requests) != 2 || requests[1].Lost == nil || requests[1].Lost.BoxKept {
+		t.Fatalf("the turn was resumed %d times, want its round collected, then carried on once without its box",
+			len(requests))
+	}
+	first, on := requests[0], requests[1]
+	if on.InputTokens != first.InputTokens || on.OutputTokens != first.OutputTokens || on.SpendGap != "" ||
+		on.CacheReadTokens != first.CacheReadTokens || on.CacheWriteTokens != first.CacheWriteTokens {
+		t.Errorf("carried on with %d in, %d out (%d, %d cached), gap %q; want what the job was read to have spent",
+			on.InputTokens, on.OutputTokens, on.CacheReadTokens, on.CacheWriteTokens, on.SpendGap)
+	}
+	if total, records := rig.accountant.total(), rig.collected(); total != 9700 || len(records) != 1 ||
+		records[0].SpendGap != "" {
+		t.Errorf("charged %d and published %+v; want its 9700 and its record, once", total, records)
+	}
+	if told, reads := rig.failures(), asks.reads(); len(told) != 0 || len(reads) != 0 {
+		t.Errorf("announced %+v and asked the gone node's box %v; want neither", told, reads)
+	}
+}
+
+// WHAT A JOB LOST UNREAD HAD SPENT IS WHAT WAS EVER READ OF IT: a whole read's figure
+// with that read's own gap, else its answer's alone as a lower bound, else unknown.
+//
+// Mutations, each red: leave the answer's read out; call it whole.
+func TestALostJobsSpendIsWhatWasReadOfIt(t *testing.T) {
+	t.Parallel()
+	answered := &RunPasses{Launch: "l1", Answer: &ReadSpend{InputTokens: 5, OutputTokens: 1}}
+	for name, tc := range map[string]struct {
+		run    PendingRun
+		tokens int
+		gap    types.SpendGap
+		why    types.SpendGapWhy
+	}{
+		"never read":        {PendingRun{LaunchID: "l1"}, 0, types.SpendUnknown, types.SpendWhyBoxLost},
+		"its answer alone":  {PendingRun{LaunchID: "l1", Passes: answered}, 6, types.SpendCut, types.SpendWhyBoxLost},
+		"another job's":     {PendingRun{LaunchID: "l2", Passes: answered}, 0, types.SpendUnknown, types.SpendWhyBoxLost},
+		"whole":             {spentRow(ReadSpend{InputTokens: 8, OutputTokens: 2}, answered), 10, "", ""},
+		"whole, itself cut": {spentRow(ReadSpend{InputTokens: 8, Gap: types.SpendCut}, nil), 8, types.SpendCut, types.SpendWhyBoxLost},
+		"whole, unstated":   {spentRow(ReadSpend{Gap: types.SpendUnknown}, nil), 0, types.SpendUnknown, types.SpendWhyBoxLost},
+	} {
+		got := spentBefore(tc.run, unreadSpend(Result{}, types.SpendWhyBoxLost))
+		if got.InputTokens+got.OutputTokens != tc.tokens || got.SpendGap != tc.gap || got.SpendGapWhy != tc.why {
+			t.Errorf("%s: %d tokens, gap %q (%q); want %d, %q (%q)", name, got.InputTokens+got.OutputTokens,
+				got.SpendGap, got.SpendGapWhy, tc.tokens, tc.gap, tc.why)
+		}
+	}
+}
+
+// spentRow is a row whose job l1 a collection read whole as spent.
+func spentRow(spent ReadSpend, passes *RunPasses) PendingRun {
+	return PendingRun{LaunchID: "l1", Launch: LaunchRecord{Spent: &spent}, Passes: passes}
 }
 
 // A JOB OPENED AND LOST WITH ITS NODE SAYS WHAT BECAME OF THE PERSON'S ANSWER: it may

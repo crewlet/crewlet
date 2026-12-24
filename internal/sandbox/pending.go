@@ -159,6 +159,10 @@ type Release struct {
 	// ([LaunchRecord.Published]).
 	Published bool
 
+	// Spent is what the claim's collection read the job had spent
+	// ([LaunchRecord.Spent]), nil where it read nothing.
+	Spent *ReadSpend
+
 	// BoxGone says the box the row names was reclaimed for a relaunch given back
 	// whose own write did not say so ([PendingStore.WithdrawLaunch]), so it goes
 	// off the row here.
@@ -344,9 +348,11 @@ type ResumeBegun struct {
 
 	// Charge and Published are what the claim's collection charged and published
 	// ([Release.Charge]), so a next holder that has the job collected again
-	// ([Coordinator.reviveRound]) does neither twice.
+	// ([Coordinator.reviveRound]) does neither twice, and Spent what it read
+	// ([Release.Spent]), for one that can't read its box.
 	Charge    ChargedMark
 	Published bool
+	Spent     *ReadSpend
 }
 
 // Withdrawal is a reserved job taken off its claim ([PendingStore.WithdrawLaunch]).
@@ -583,9 +589,11 @@ type PassCollection struct {
 	Over PassOutcome
 	Why  string
 	// Charge is what the charges made so far have counted ([PendingRun.Charge]),
-	// and Published [LaunchRecord.Published], both made before the write.
+	// and Published [LaunchRecord.Published], both made before the write. Spent is
+	// what the collection read the whole job had spent, nil where it read nothing.
 	Charge    ChargedMark
 	Published bool
+	Spent     *ReadSpend
 	// Collector is the claim the collection was made under
 	// ([PendingStore.ClaimPasses]).
 	Collector string
@@ -4353,6 +4361,12 @@ type LaunchRecord struct {
 	// WRITTEN BY THE RELEASE ([Release.Published]), the one write a retry reaches the
 	// publish through.
 	Published bool `json:"published,omitempty"`
+
+	// Spent is what the newest collection that read the job's box found it had spent, written
+	// with Published. FOR A JOB COLLECTED AND THEN LOST with its box before its round went
+	// on ([Coordinator.reviveRound]): the segment that carries the round on states it to its
+	// work item ([ResumeRequest.InputTokens]) rather than an unknown spend.
+	Spent *ReadSpend `json:"spent,omitempty"`
 
 	// CollectFailures is how many collections of this job failed to read its box back
 	// SINCE THE LAST ONE THAT DID, CollectFailingSince when the first failed and

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -257,12 +258,16 @@ type ReadSpend struct {
 	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
 	Turns            int `json:"turns,omitempty"`
+
+	// Gap is how the figures fall short of what the job spent ([Result.SpendGap]).
+	Gap types.SpendGap `json:"gap,omitempty"`
 }
 
 // spendOf is what result says its job spent.
 func spendOf(result Result) ReadSpend {
 	return ReadSpend{InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
-		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens, Turns: result.Turns}
+		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens, Turns: result.Turns,
+		Gap: result.SpendGap}
 }
 
 // AnswerRead is what a claim's read of its turn's answer, while the job's
