@@ -460,9 +460,9 @@ type kimiSettings struct {
 const kimiProfileDir = "crewlet"
 
 // kimiLeasedProfile is a run's profile where the home's agents are not known to lie in
-// the box's home: a file of its own beside a person's, named by its random digits.
-// Kimi may offer it to another run over the directory as a subagent's type while both
-// go, so its description says not to choose it ([kimiProfile]).
+// the box's home: a file of its own beside a person's, named by its random digits. Kimi
+// offers it to no other run over the directory, nor starts it as a subagent there, and
+// a run whose file goes once its session is bound goes on whole (measured on 2.7.2).
 func kimiLeasedProfile(p Paths) leased {
 	return leased{record: p.KimiProfileLeased(), dir: p.KimiAgents(), names: "crewlet-run-" + strings.Repeat("[0-9a-f]", 12) + ".md"}
 }
@@ -511,7 +511,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", err
 	}
-	profile := []byte(kimiProfile(name, system, req.WebDenied, req.Limits.MaxTurns <= 0, sides[agents] != homeInside))
+	profile := []byte(kimiProfile(name, system, req.WebDenied, req.Limits.MaxTurns <= 0))
 	if sides[agents] == homeInside {
 		err = box.WriteFile(ctx, agents+"/"+kimiProfileDir+"/"+name+".md", profile)
 	} else {
@@ -664,16 +664,11 @@ var kimiGoalTools = []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGo
 // with no escape, the engine's text included: a `${cwd}` in a seat's prompt
 // reaches the model as the run's directory (the kimi-code profile's note). A
 // web-denied run's allowlist leaves out [kimiWebTools], an uncapped run's
-// (goalDenied) [kimiGoalTools]. One another run may be offered (shared) says that it
-// is none to choose, and nothing of the seat.
-func kimiProfile(name, system string, webDenied, goalDenied, shared bool) string {
+// (goalDenied) [kimiGoalTools].
+func kimiProfile(name, system string, webDenied, goalDenied bool) string {
 	var b strings.Builder
 	b.WriteString("---\nname: " + name + "\n")
-	if shared {
-		b.WriteString("description: One Crewlet run's own agent, for that run alone. Never choose it for a subagent.\n")
-	} else {
-		b.WriteString("description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.\n")
-	}
+	b.WriteString("description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.\n")
 	b.WriteString("tools:\n")
 	for _, tool := range kimiDefaultTools {
 		if (!webDenied || !slices.Contains(kimiWebTools, tool)) && (!goalDenied || !slices.Contains(kimiGoalTools, tool)) {

@@ -37,11 +37,10 @@ func kimiLaunched(t *testing.T, box sandbox.Sandbox) kimiSettings {
 
 // A KIMI RUN'S PROFILE IN A LINKED DIRECTORY OUTLIVES ANOTHER BOX'S LAUNCH: each box
 // removes its own as its run is cleared and never another's, both runs gone nothing
-// is left, and a person's files stay throughout. Each says that it is none to choose
-// for a subagent, and nothing of the seat there.
+// is left, and a person's files stay throughout.
 //
 // Mutations, each red: keep the profile under the one directory every clear removes;
-// remove every run's; drop the release; leave the description as in the home.
+// remove every run's; drop the release.
 func TestAKimiRunsLinkedProfileOutlivesAnotherBoxsLaunch(t *testing.T) {
 	t.Parallel()
 	first, second, shared := leasedBoxes(t, Paths.KimiHome)
@@ -75,9 +74,7 @@ func TestAKimiRunsLinkedProfileOutlivesAnotherBoxsLaunch(t *testing.T) {
 	}
 	a := kimiLaunched(t, first)
 	profile := readBoxFile(agents, file(a))
-	head, _, _ := strings.Cut(profile, "tools:")
-	if !strings.Contains(profile, "THE SEAT'S") || !strings.HasPrefix(head, "---\nname: "+a.Profile+"\n") ||
-		!strings.Contains(head, "Never choose it for a subagent") || strings.Contains(head, "seat") {
+	if !strings.Contains(profile, "THE SEAT'S") || !strings.HasPrefix(profile, "---\nname: "+a.Profile+"\n") {
 		t.Errorf("the profile reads:\n%s", profile)
 	}
 	clearBox(second)
