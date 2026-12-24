@@ -12,16 +12,12 @@ import (
 // wordyYet is each builtin with a text still over its bound. It only shrinks:
 // one rewritten within both comes off it, and none is added.
 var wordyYet = []string{
-	"answer_executor", "artifact_mark_inbox", "ask_and_wait", "ask_to_deploy", "ask_to_merge",
-	"ask_to_operate", "atlas_add_entry", "atlas_dispute", "atlas_record", "atlas_search", "call_meet",
+	"answer_executor", "ask_and_wait", "ask_to_deploy", "ask_to_merge", "ask_to_operate", "call_meet",
 	"code_checkout", "code_diff", "code_get_change", "code_get_repo", "code_list_changes",
 	"code_list_repos", "code_log", "code_mark_inbox", "code_mark_viewed", "code_repo_readers",
-	"code_resolve", "code_search", "code_status", "comment_on_artifact", "create_artifact",
-	"create_artifact_folder", "finish_run", "fleet_health", "get_artifact", "get_company_brand",
-	"hand_back_message", "list_artifact_comments", "list_artifacts", "list_runs", "move_artifact",
-	"pause_seat", "publish_artifact", "render_artifact", "review_delegated", "run_schedule",
-	"set_artifact_schema", "ssh_operate", "ssh_read", "steer_turn", "trust_repository_config",
-	"wait_for_browser", "wait_for_run", "write_artifact_data",
+	"code_resolve", "code_search", "code_status", "finish_run", "fleet_health", "hand_back_message",
+	"list_runs", "pause_seat", "review_delegated", "run_schedule", "ssh_operate", "ssh_read",
+	"steer_turn", "trust_repository_config", "wait_for_browser", "wait_for_run",
 }
 
 // A BUILTIN'S OWN WORDS STAY SHORT, on every surface that serves it: each is in

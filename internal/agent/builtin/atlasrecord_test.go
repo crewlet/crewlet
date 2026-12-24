@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -472,6 +473,37 @@ func TestAnAgentCannotRetireAnythingOrSetAnOwner(t *testing.T) {
 	if !ok || e.State == atlas.StateRetired || len(e.Facts) != 3 {
 		t.Errorf("after two agents' disputes the database reads %+v (found %v), want it standing with its facts",
 			e, ok)
+	}
+}
+
+// AN AGENT IS OFFERED EXACTLY THE FACTS IT MAY STATE OR DISPUTE: one a person
+// alone decides is refused it whatever a call showed (the test above), so
+// offering one spends a round on that refusal.
+//
+// Mutation: offer every fact in either tool, and this names the three of
+// meaning.
+func TestAnAgentIsOfferedOnlyTheFactsItMayState(t *testing.T) {
+	t.Parallel()
+	var may []string
+	for _, f := range atlas.Facts {
+		if !f.Spec().Meaning {
+			may = append(may, string(f))
+		}
+	}
+	property := func(schema map[string]any, name string) map[string]any {
+		properties, _ := schema["properties"].(map[string]any)
+		p, _ := properties[name].(map[string]any)
+		return p
+	}
+	served := everyTool(t)
+	facts, _ := property(served["seat:"+builtin.AtlasRecordTool].schema, "facts")["items"].(map[string]any)
+	for name, fact := range map[string]map[string]any{
+		builtin.AtlasRecordTool:  property(facts, "fact"),
+		builtin.AtlasDisputeTool: property(served["seat:"+builtin.AtlasDisputeTool].schema, "fact"),
+	} {
+		if offered, _ := fact["enum"].([]string); !slices.Equal(offered, may) {
+			t.Errorf("%s offers the facts %v, want %v", name, offered, may)
+		}
 	}
 }
 

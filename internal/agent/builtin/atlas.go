@@ -345,11 +345,9 @@ var _ tools.SeatCallable = (*atlasSearch)(nil)
 func (t *atlasSearch) Name() string { return AtlasSearchTool }
 
 func (t *atlasSearch) Description() string {
-	return "Search the company's atlas: the map of everything it runs on (vendor accounts, domains, " +
-		"hostnames, servers, data stores, repositories, monitoring, tool servers and models). Lists the " +
-		"entries a `query` or a `kind` names, each with its facts, where each fact came from, and what it " +
-		"depends on. Repositories are listed only for a caller who uses Gitlet. Read it before probing a " +
-		"server or a vendor for what the company already knows."
+	return "Search the company's atlas, the map of everything it runs on: vendor accounts, domains, servers, " +
+		"data stores, repositories, monitoring, tool servers and models. Each entry comes with its facts, " +
+		"where each came from, and what it depends on. Look here before you probe a server or a vendor."
 }
 
 func (t *atlasSearch) Parameters() map[string]any {
@@ -358,17 +356,15 @@ func (t *atlasSearch) Parameters() map[string]any {
 		"properties": map[string]any{
 			"query": map[string]any{
 				"type":        "string",
-				"description": "Part of an entry's name or key, or its id. Omit for every entry.",
+				"description": "Part of a name or a key, or an id; every entry by default.",
 			},
 			"kind": map[string]any{
-				"type":        "string",
-				"enum":        atlasKinds(),
-				"description": "Only entries of this kind.",
+				"type": "string",
+				"enum": atlasKinds(),
 			},
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many entries to return, 1..%d (default %d).",
-					maxAtlasList, defaultAtlasList),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxAtlasList, defaultAtlasList),
 			},
 		},
 	}
@@ -477,11 +473,11 @@ func entryParameters(extra map[string]any) map[string]any {
 	props := map[string]any{
 		"id": map[string]any{
 			"type":        "string",
-			"description": "The entry's id, as " + AtlasSearchTool + " answers it.",
+			"description": "The entry's id.",
 		},
 		"name": map[string]any{
 			"type":        "string",
-			"description": "The entry's exact name or key, where `id` is not given.",
+			"description": "In place of `id`: the entry's exact name or key.",
 		},
 	}
 	for k, v := range extra {
@@ -498,9 +494,9 @@ var _ tools.SeatCallable = (*atlasGet)(nil)
 func (t *atlasGet) Name() string { return AtlasGetTool }
 
 func (t *atlasGet) Description() string {
-	return "Read one entry of the company's atlas in full: its facts with where each came from and how sure " +
-		"the atlas is of it, its relations, its use, the agents holding accounts at it, its open signals, " +
-		"and every entry that relies on it. Name it by `id` or by its exact `name`."
+	return "Read one atlas entry in full: its facts, with where each came from and how sure the atlas is of " +
+		"it, its relations, its use, the agents holding accounts at it, its open signals, and every entry " +
+		"that relies on it."
 }
 
 func (t *atlasGet) Parameters() map[string]any { return entryParameters(nil) }
@@ -546,25 +542,24 @@ var _ tools.SeatCallable = (*atlasTrace)(nil)
 func (t *atlasTrace) Name() string { return AtlasTraceTool }
 
 func (t *atlasTrace) Description() string {
-	return fmt.Sprintf("Walk the company's atlas from one entry: `up` for what depends on it (what breaks if "+
-		"it breaks), `down` for what it depends on, hop by hop, at most %d hops and %d entries. Name the "+
-		"entry by `id` or by its exact `name`.", atlas.TraceDepthMax, atlas.TraceToolMax)
+	return fmt.Sprintf("Walk the atlas hop by hop from one entry: `up` for what breaks if it breaks, `down` "+
+		"for what it depends on. Answers at most %d entries.", atlas.TraceToolMax)
 }
 
 func (t *atlasTrace) Parameters() map[string]any {
 	return entryParameters(map[string]any{
 		"direction": map[string]any{
 			"type": "string", "enum": []string{string(atlas.DirectionUp), string(atlas.DirectionDown)},
-			"description": "`up` (default) for what depends on the entry, `down` for what it depends on.",
+			"description": "`up` by default.",
 		},
 		"depth": map[string]any{
 			"type":        "integer",
-			"description": fmt.Sprintf("How many hops, 1..%d (default %d).", atlas.TraceDepthMax, atlas.TraceDepthMax),
+			"description": fmt.Sprintf("How many hops, 1 to %d, all of them by default.", atlas.TraceDepthMax),
 		},
 		"all": map[string]any{
 			"type": "boolean",
-			"description": "Walk every relation (ownership, monitoring, the account a thing belongs to), " +
-				"not only those a request travels through.",
+			"description": "Walk ownership, monitoring and accounts too, not only the relations a request " +
+				"travels through.",
 		},
 	})
 }

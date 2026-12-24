@@ -176,45 +176,37 @@ func (t *atlasAgentWrite) Name() string {
 
 func (t *atlasAgentWrite) Description() string {
 	if t.dispute {
-		return "Say that something the company's atlas holds is wrong or gone: an entry that is no longer " +
-			"there (`gone`), a fact whose value is wrong (`wrong_value`), or a relation that is not there " +
-			"(`wrong_link`). Name in `seen_in` the tool you called in this turn that looked at the entry. " +
-			"A dispute removes nothing: it is shown beside what the atlas holds, for a person to decide. " +
-			"When you know the right value, record it with " + AtlasRecordTool + " instead."
+		return "Say that the company's atlas is wrong: an entry is gone, a fact has the wrong value, or a " +
+			"relation is not there. A dispute removes nothing: it is shown beside what the atlas holds, for " +
+			"a person to decide. Where you know the right value, record it with " + AtlasRecordTool +
+			" instead."
 	}
 	return "Record in the company's atlas a durable fact about what the company runs on that a tool call of " +
-		"this turn showed you and the atlas lacks: a service, a database, a queue, a host name, a version, a " +
-		"port, where something runs. Name in `seen_in` the tool whose answer showed it; every value you " +
-		"record must appear in that answer, and one that does not is refused. The engine decides how far " +
-		"the record is trusted from that call: a server's or a vendor's own answer makes it likely, and " +
-		"anything you only read in a message or a page stays hidden until a person confirms it. Never " +
-		"record a secret, an owner, an environment, an importance or what depends on what."
+		"this turn showed you and the atlas lacks: a service, a database, a host name, a version, where " +
+		"something runs. Every value must appear in that call's answer. What you only read in a message or " +
+		"a page stays hidden until a person confirms it. Never record a secret."
 }
 
 func (t *atlasAgentWrite) Parameters() map[string]any {
 	seenIn := map[string]any{
-		"type": "string",
-		"description": "The name of the tool you called in this turn whose answer shows what you record, " +
-			"exactly as you called it.",
+		"type":        "string",
+		"description": "The tool you called in this turn whose answer shows it, named as you called it.",
 	}
 	if t.dispute {
 		return map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"atlas_entry": entryArg("The entry the atlas holds"),
+				"atlas_entry": entryArg("The entry"),
 				"reason": map[string]any{
 					"type": "string", "enum": atlasDisputeReasons(),
-					"description": "`gone`: the entry is no longer there. `wrong_value`: the `fact` named is " +
-						"wrong. `wrong_link`: the `relation` to `to` is not there.",
+					"description": "`wrong_value` takes `fact`; `wrong_link` takes `relation` and `to`.",
 				},
-				"fact": map[string]any{"type": "string", "enum": atlasFacts(),
-					"description": "With `wrong_value`: the fact whose value is wrong."},
+				"fact": map[string]any{"type": "string", "enum": atlasStatedFacts()},
 				"value": map[string]any{"type": "string",
-					"description": "With `wrong_value` on a fact that holds several values: the one that is wrong."},
-				"relation": map[string]any{"type": "string", "enum": atlasEntryRelations(),
-					"description": "With `wrong_link`: the relation that is not there."},
-				"to":      entryArg("With `wrong_link`: the entry the relation points at"),
-				"seen_in": seenIn,
+					"description": "Of a fact that holds several values, the wrong one."},
+				"relation": map[string]any{"type": "string", "enum": atlasEntryRelations()},
+				"to":       otherEntryArg("The entry the relation points at"),
+				"seen_in":  seenIn,
 			},
 			"required": []string{"atlas_entry", "reason", "seen_in"},
 		}
@@ -222,27 +214,24 @@ func (t *atlasAgentWrite) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"atlas_entry": entryArg("The entry the record is about, which the atlas need not hold yet"),
-			"name": map[string]any{"type": "string",
-				"description": "The entry's name, where its key is not one."},
+			"atlas_entry": entryArg("The entry, which the atlas need not hold yet"),
+			"name":        map[string]any{"type": "string", "description": "Its name, where its key is not one."},
 			"facts": map[string]any{
-				"type":     "array",
-				"maxItems": atlasRecordFactsMax,
-				"description": "Facts about the entry, each a `fact` its kind carries and the `value` the " +
-					"cited answer shows.",
+				"type":        "array",
+				"maxItems":    atlasRecordFactsMax,
+				"description": "Each a `fact` the entry's kind carries, and its `value`.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"fact":  map[string]any{"type": "string", "enum": atlasFacts()},
+						"fact":  map[string]any{"type": "string", "enum": atlasStatedFacts()},
 						"value": map[string]any{"type": "string"},
 					},
 					"required": []string{"fact", "value"},
 				},
 			},
 			"relation": map[string]any{"type": "string", "enum": agentRelations(),
-				"description": "One relation from the entry to the entry `to` names, from the thing that " +
-					"relies to the thing relied on."},
-			"to":      entryArg("With `relation`: the entry it points at, which the atlas must hold"),
+				"description": "One relation, from the entry to the one `to` names, which it relies on."},
+			"to":      otherEntryArg("With `relation`: the entry it points at, which the atlas holds"),
 			"seen_in": seenIn,
 		},
 		"required": []string{"atlas_entry", "seen_in"},

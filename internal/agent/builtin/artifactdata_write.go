@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // ---- write_artifact_data ------------------------------------------------- //
@@ -29,13 +30,9 @@ var _ tools.SeatCallable = (*writeArtifactData)(nil)
 func (t *writeArtifactData) Name() string { return WriteArtifactDataTool }
 
 func (t *writeArtifactData) Description() string {
-	return "Write rows of an artifact's datastore in this Crewlet company: a batch of " +
-		"1 to 100 ops, applied all or none, each decided by its collection's rules. " +
-		"`set` replaces a row's fields (creating it), `merge` sets the named fields, " +
-		"`delete` removes a row, `increment` adds to a number, `append` grows a long " +
-		"text or a list, `add` and `remove` move one option of a multiselect. Pass " +
-		"`if_version` (the row's `version` you read) to write only if nobody changed it " +
-		"since; a conflict hands back the rows as they are now."
+	return "Write rows of an artifact's datastore: a batch of ops, applied all or none, each decided by its " +
+		"collection's rules. `set` replaces a row's fields or creates it, `merge` sets the fields you name, " +
+		"`append` grows a long text or a list, and `add` and `remove` move one option of a multiselect."
 }
 
 func (t *writeArtifactData) Parameters() map[string]any {
@@ -53,12 +50,11 @@ func (t *writeArtifactData) Parameters() map[string]any {
 						"collection": map[string]any{"type": "string"},
 						"doc":        map[string]any{"type": "string", "description": "The row's id."},
 						"if_version": map[string]any{"type": "integer",
-							"description": "Write only if the row is still at this version."},
-						"fields": map[string]any{"type": "object",
-							"description": "A set's or a merge's field values."},
-						"field": map[string]any{"type": "string",
-							"description": "The one field an increment, append, add or remove changes."},
-						"value": map[string]any{"description": "Its operand."},
+							"description": "Write only if the row is still at this `version`; a conflict " +
+								"answers the rows as they are now."},
+						"fields": map[string]any{"type": "object", "description": "For `set` and `merge`."},
+						"field":  map[string]any{"type": "string", "description": "The one field the other ops change."},
+						"value":  map[string]any{"description": "Its operand."},
 					},
 				},
 			},
@@ -246,12 +242,9 @@ var _ tools.SeatCallable = (*setArtifactSchema)(nil)
 func (t *setArtifactSchema) Name() string { return SetArtifactSchemaTool }
 
 func (t *setArtifactSchema) Description() string {
-	return "Set the schema of an artifact's datastore in this Crewlet company: EVERY " +
-		"collection it keeps after the change (read the current one with " +
-		ReadArtifactDataTool + " and no `collection`, and send it back with your change), " +
-		"each with its columns, who reads it, who creates and deletes rows, and each " +
-		"column's write rule. An agent may tighten a collection's rules (add " +
-		"`humans_only`, raise a role) and never loosen them; that is a person's call."
+	return "Set the whole schema of an artifact's datastore: every collection it keeps, so read the current " +
+		"one with " + ReadArtifactDataTool + " and send it back with your change. An agent may tighten a " +
+		"collection's rules and never loosen them, which is a person's call."
 }
 
 func (t *setArtifactSchema) Parameters() map[string]any {
@@ -274,12 +267,12 @@ func (t *setArtifactSchema) Parameters() map[string]any {
 						"columns": map[string]any{"type": "array",
 							"maxItems": artifacts.MaxColumns,
 							"items":    map[string]any{"type": "object"},
-							"description": "Each {key, type, label?, required?, options?, " +
-								"write?, humans_only?, ...}."},
+							"description": "Each {key, type, label?, required?, options?, write?, " +
+								"humans_only?, ...}. A type is " + words.Or(artifacts.ColumnTypes) + "."},
 						"indexed": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					},
 				},
-				"description": "Every collection the datastore keeps after the change.",
+				"description": "Every collection the datastore keeps.",
 			},
 		},
 		"required": []any{"artifact", "collections"},

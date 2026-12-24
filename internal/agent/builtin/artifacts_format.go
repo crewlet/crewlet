@@ -58,12 +58,9 @@ func formatKinds() []string {
 func (t *artifactFormat) Name() string { return ArtifactFormatTool }
 
 func (t *artifactFormat) Description() string {
-	return "Read the exact format a kind's files are checked against at publish: every key " +
-		"of its index (`brand.json`, `deck.json`, `canvas.json`, `dashboard.json`, " +
-		"`doc.json`) with its type and rule, the bounds and closed sets, and for a brand " +
-		"kit an example that reads clean. Read it BEFORE you create or publish a " +
-		strings.Join(formatKinds(), ", ") + " artifact, rather than learning the format " +
-		"from refusals."
+	return "Read the exact format a kind's files are checked against at publish: every key of its index, " +
+		"the bounds and the closed sets. Read it before you create or publish an artifact of the kind, " +
+		"rather than learn the format from refusals."
 }
 
 func (t *artifactFormat) Parameters() map[string]any {
@@ -72,7 +69,6 @@ func (t *artifactFormat) Parameters() map[string]any {
 		"properties": map[string]any{
 			"kind": map[string]any{
 				"type": "string", "enum": stringsToAny(formatKinds()),
-				"description": "The artifact kind whose format to read.",
 			},
 		},
 		"required": []any{"kind"},
