@@ -237,11 +237,9 @@ func (w *Watch) announced(m *nats.Msg) {
 	}
 }
 
-// fromAnother is whether resp is another member's answer. A server of the cluster that runs
-// no JetStream is no member of any group and holds no copy: counted as one, it would be
-// waited for at each look once it is gone.
+// fromAnother is whether resp is another server's answer.
 func fromAnother(resp server.ServerAPIJszResponse, self string) bool {
-	return resp.Server != nil && resp.Data != nil && !resp.Data.Disabled && resp.Server.Name != self
+	return resp.Server != nil && resp.Data != nil && resp.Server.Name != self
 }
 
 // answered judges this member's copies by one other member's answer. The own half
@@ -256,10 +254,15 @@ func (w *Watch) answered(m *nats.Msg) {
 	if err != nil {
 		return
 	}
-	now, theirs := time.Now(), copiesIn(resp.Data, resp.Server.Name)
+	now, own, theirs := time.Now(), copiesIn(info, w.ns.Name()), copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
+	if resp.Data.Disabled {
+		w.record.hearsOff(resp.Server.Name, resp.Server.ID, own, now)
+		w.mu.Unlock()
+		return
+	}
 	w.record.hears(resp.Server.Name, resp.Server.ID, theirs, now)
-	hand, again := w.record.look(copiesIn(info, w.ns.Name()), theirs, now)
+	hand, again := w.record.look(own, theirs, now)
 	giveUp := w.record.giveUp(now)
 	w.mu.Unlock()
 	for _, h := range hand {

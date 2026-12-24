@@ -682,7 +682,8 @@ type Reading struct {
 	// ShortCopyMember who holds them, ShortCopyWhole every member known to hold the
 	// stream whole, ShortCopyFor how long it has stood, ShortCopyRefill where its
 	// refill stands, where it says, ShortCopyHalted whether the stream takes no writes
-	// now, and ShortCopyAway the members of it that are away then. Zero where there is none.
+	// now, and ShortCopyAway and ShortCopyOff the members of it that are away then, and
+	// whose brokers switched their streams off. Zero where there is none.
 	ShortCopies      int
 	ShortCopyStream  string
 	ShortCopyMember  string
@@ -692,6 +693,7 @@ type Reading struct {
 	ShortCopyRefill  string
 	ShortCopyHalted  bool
 	ShortCopyAway    []string
+	ShortCopyOff     []string
 
 	// StoppedWrites is how many things this node's embedded broker no longer
 	// writes, as internal/stoppedwrites read it, and the rest is the one that costs
@@ -3242,21 +3244,33 @@ func (r Reading) shortCopyHalt() string {
 	if len(r.ShortCopyWhole) == 1 {
 		only = r.ShortCopyWhole[0]
 	}
-	if len(r.ShortCopyAway) == 0 {
+	if len(r.ShortCopyAway)+len(r.ShortCopyOff) == 0 {
 		says := ": restart the member that raises stream_writes_stopped, once its volume is well"
 		if only != "" {
 			says += fmt.Sprintf(" (if that is %q, copy its stream.store_dir while it is stopped)", only)
 		}
 		return says
 	}
-	start, them, its := "", "it", "its"
-	if len(r.ShortCopyAway) > 1 {
-		them, its = "them", fmt.Sprintf("%q's", only)
+	says, next := "", ": "
+	if len(r.ShortCopyAway) > 0 {
+		start, them, its := "", "it", "its"
+		if len(r.ShortCopyAway) > 1 {
+			them, its = "them", fmt.Sprintf("%q's", only)
+		}
+		if slices.Contains(r.ShortCopyAway, only) {
+			start = "copy " + its + " stream.store_dir, then "
+		}
+		says, next = fmt.Sprintf(" while %s can't be reached: %sstart %s", words.And(r.ShortCopyAway), start, them), "; "
 	}
-	if slices.Contains(r.ShortCopyAway, only) {
-		start = "copy " + its + " stream.store_dir, then "
+	for _, member := range r.ShortCopyOff {
+		restart := "restart that member, once its volume is well"
+		if member == only {
+			restart = "once its volume is well, stop that member, copy its stream.store_dir, then start it"
+		}
+		says += fmt.Sprintf("%sthe broker of %q switched its streams off: %s", next, member, restart)
+		next = "; "
 	}
-	return fmt.Sprintf(" while %s can't be reached: %sstart %s", words.And(r.ShortCopyAway), start, them)
+	return says
 }
 
 // stoppedWritesSaid says what this node's broker no longer writes and what that means

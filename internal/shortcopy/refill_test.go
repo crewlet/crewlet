@@ -27,7 +27,8 @@ func threeCopies(a, b, c streamCopy, now time.Time) (*record, map[string]streamC
 	}
 	for _, m := range []streamCopy{b, c} {
 		if m.group != "" {
-			r.said[m.member] = report{now, map[string]streamCopy{"S": m}, m.server, now.Add(-settledFor), map[string]time.Time{"S": now}}
+			r.said[m.member] = report{at: now, copies: map[string]streamCopy{"S": m}, server: m.server,
+				since: now.Add(-settledFor), stood: map[string]time.Time{"S": now}}
 		}
 	}
 	return r, map[string]streamCopy{"S": a}
@@ -147,7 +148,7 @@ func TestAHaltedStreamIsSaidWhenItIsNoElection(t *testing.T) {
 			}
 			copy := held(member, 266, 1, 266)
 			copy.leader, copy.leads = c.leader, c.leader == member
-			r.said[member] = report{now, map[string]streamCopy{"S": copy}, "", noon, nil}
+			r.said[member] = report{at: now, copies: map[string]streamCopy{"S": copy}, since: noon}
 		}
 		m.halts(own, now)
 		want := []string(nil)
@@ -156,6 +157,27 @@ func TestAHaltedStreamIsSaidWhenItIsNoElection(t *testing.T) {
 		}
 		if got := r.short(); len(got) != 1 || got[0].Halted != c.halted || !slices.Equal(got[0].Away, want) {
 			t.Errorf("after %s, %s: reported %+v, want it halted %t, with %q away", c.at, c.because, got, c.halted, want)
+		}
+	}
+}
+
+// A MEMBER WITH ITS STREAMS OFF HALTS A STREAM ONLY WHERE NO ELECTION HELPS: the others elect
+// a leader within seconds where most of them are left. Then it is said, and which member it is.
+func TestAStreamHaltedByAMemberWithItsStreamsOffNamesIt(t *testing.T) {
+	t.Parallel()
+	r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), held("c", 266, 1, 266), noon)
+	m := menderOf(r, t.TempDir())
+	r.differs[pair{"S", "b"}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	for _, c := range []struct {
+		at     time.Duration
+		halted bool
+	}{{0, false}, {unledFor - time.Second, false}, {unledFor, true}} {
+		now := noon.Add(c.at)
+		r.hears("b", "", r.said["b"].copies, now)
+		r.hearsOff("c", "", own, now)
+		m.halts(own, now)
+		if got := r.short(); len(got) != 1 || got[0].Halted != c.halted || len(got[0].Away) > 0 || slices.Contains(got[0].Off, "c") != c.halted {
+			t.Errorf("after %s: reported %+v, want it halted %t, by c's streams alone", c.at, got, c.halted)
 		}
 	}
 }
@@ -183,6 +205,13 @@ func TestAWholeCopyLetGoTooIsSeen(t *testing.T) {
 		if got := letGo(was, x.after); !slices.Equal(got, x.want) {
 			t.Errorf("%s: %q were let go, want %q", name, got, x.want)
 		}
+	}
+	// One whose server switched its streams off meanwhile was let go by nobody.
+	r, later := newRecord("a"), time.Now().Add(time.Minute)
+	r.hears("b", "B1", map[string]streamCopy{"S": b}, later)
+	r.hearsOff("c", "C1", map[string]streamCopy{"S": held("a", 266, 1, 266)}, later)
+	if got := letGo(was, (&Watch{record: r}).others(t.Context(), "S")); r.said["c"].at != later || len(got) > 0 {
+		t.Errorf("%q were let go as c's streams went off, want nobody", got)
 	}
 }
 
@@ -528,7 +557,7 @@ func TestTheNewCopyOnAnotherMemberIsJudgedAlone(t *testing.T) {
 		}
 		r, _ := threeCopies(streamCopy{}, whole, c.c, noon)
 		if c.d.group != "" {
-			r.said["d"] = report{noon, map[string]streamCopy{"S": c.d}, "", noon.Add(-settledFor), nil}
+			r.said["d"] = report{at: noon, copies: map[string]streamCopy{"S": c.d}, since: noon.Add(-settledFor)}
 		} else {
 			r.said["b"].copies["S"] = with(whole, func(c *streamCopy) { c.members = []string{"b", "c"} })
 		}
@@ -626,10 +655,10 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		// atLook is called in each of the last two looks, once the answers are in, and
-		// c says whether that member answers a question.
+		// atLook is called in each of the last two looks, once the answers are in, and says
+		// what c does when it is asked next: answer, be silent, or answer without its streams.
 		atLook func(look int, own *ownCopy, drop, stop func())
-		c      func(question int) (answers bool)
+		c      func(question int) (answers, off bool)
 		// want is how the alarm's words on the refill begin.
 		want        string
 		asked, kept bool
@@ -638,9 +667,11 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 		"a member joins the group": {want: "not refilled: a member is leaving or joining the stream's group",
 			atLook: func(_ int, own *ownCopy, _, _ func()) { own.members = []string{"a", "b"} }},
 		"a member just stopped": {want: "not refilled: member c gave no answer within 1s, and is asked again",
-			c: func(question int) bool { return question < 2 }},
+			c: func(question int) (bool, bool) { return question < 2, false }},
 		"a member missed the first of them": {want: "not refilled: member c gave no answer within 1s, and is asked again",
-			c: func(question int) bool { return question > 1 }},
+			c: func(question int) (bool, bool) { return question > 1, false }},
+		"a member's streams were just switched off": {want: "not refilled: member c's broker switched its streams off: restart that member",
+			c: func(question int) (bool, bool) { return true, question == 2 }},
 		"this node is stopping": {want: "not refilled: this node is stopping",
 			atLook: func(look int, _ *ownCopy, _, stop func()) {
 				if look == 2 {
@@ -690,7 +721,14 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 					}
 					w.mu.Lock()
 					r.hears("b", "", r.said["b"].copies, time.Now())
-					if c.c == nil || c.c(question) {
+					answers, off := true, false
+					if c.c != nil {
+						answers, off = c.c(question)
+					}
+					switch {
+					case off:
+						r.hearsOff("c", "", nil, time.Now())
+					case answers:
 						r.hears("c", "", r.said["c"].copies, time.Now())
 					}
 					w.mu.Unlock()

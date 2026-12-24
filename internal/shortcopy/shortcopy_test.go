@@ -433,12 +433,12 @@ func TestTheOnlyWholeCopyIsStillNamedWhenItsMemberIsAway(t *testing.T) {
 	later := noon.Add(time.Hour)
 	own["S"] = with(held("a", 1197, 70, 1266), func(c *streamCopy) { c.copies = 3 })
 	c := with(leader(held("c", 1197, 70, 1266)), func(c *streamCopy) { c.copies = 3 })
-	r.said["c"] = report{later, map[string]streamCopy{"S": c}, "", noon, map[string]time.Time{"S": later}}
+	r.said["c"] = report{at: later, copies: map[string]streamCopy{"S": c}, since: noon, stood: map[string]time.Time{"S": later}}
 	whole(later, "b")
 	if _, why := r.spare("S", own, before(250), later); !strings.HasSuffix(why, start) {
 		t.Errorf("with b away: %q, want %q", why, start)
 	}
-	r.said["b"] = report{later, map[string]streamCopy{"S": with(held("b", 1266, 1, 1266), func(c *streamCopy) { c.copies = 3 })}, "", later, nil}
+	r.said["b"] = report{at: later, copies: map[string]streamCopy{"S": with(held("b", 1266, 1, 1266), func(c *streamCopy) { c.copies = 3 })}, since: later}
 	r.said["c"].copies["S"] = with(c, func(c *streamCopy) { c.msgs, c.first = 1266, 1 })
 	whole(later, "b", "c")
 }

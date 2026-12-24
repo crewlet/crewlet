@@ -34,13 +34,13 @@ func TestTheShortCopyAlarmNamesTheStreamMissingTheMost(t *testing.T) {
 	shortCopies([]shortcopy.Short{
 		{Stream: "A", Member: "node-b", Missing: 3, Since: now},
 		{Stream: "B", Member: "node-b", Missing: 5, Since: now, Halted: true, Away: []string{"node-c"}},
-		{Stream: "C", Member: "node-b", Missing: 7, Since: now, Halted: true, Away: []string{"node-d"}},
+		{Stream: "C", Member: "node-b", Missing: 7, Since: now, Halted: true, Away: []string{"node-d"}, Off: []string{"node-e"}},
 		{Stream: "D", Member: "node-b", Missing: 69, Since: now},
 	}, now, &halted)
 	if halted.ShortCopies != 4 || halted.ShortCopyStream != "C" || !halted.ShortCopyHalted ||
-		!slices.Equal(halted.ShortCopyAway, []string{"node-d"}) {
-		t.Errorf("of 4 streams, two of them halted, the reading names %s of %d, halted %t with %v away; want C, halted with node-d",
-			halted.ShortCopyStream, halted.ShortCopies, halted.ShortCopyHalted, halted.ShortCopyAway)
+		!slices.Equal(halted.ShortCopyAway, []string{"node-d"}) || !slices.Equal(halted.ShortCopyOff, []string{"node-e"}) {
+		t.Errorf("of 4 streams, two of them halted, the reading names %s of %d, halted %t with %v away and %v off; want C, node-d and node-e",
+			halted.ShortCopyStream, halted.ShortCopies, halted.ShortCopyHalted, halted.ShortCopyAway, halted.ShortCopyOff)
 	}
 	var none statelog.Reading
 	shortCopies(nil, now, &none)

@@ -390,6 +390,15 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				ShortCopyAway: []string{"node-b", "node-c"}},
 			`can't be reached: copy "node-b"'s stream.store_dir, then start them; this node's`,
 		},
+		"a short copy whose stream takes no writes while two brokers have their streams off": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyWhole: []string{"node-b"}, ShortCopyFor: 7 * time.Minute, ShortCopyHalted: true,
+				ShortCopyOff: []string{"node-b", "node-c"}},
+			`takes no writes: the broker of "node-b" switched its streams off: once its volume is well, stop that member, copy its ` +
+				`stream.store_dir, then start it; the broker of "node-c" switched its streams off: restart that member, once its ` +
+				`volume is well; this node's`,
+		},
 		"a short copy whose stream takes no writes though every member is there": {
 			statelog.KindStreamCopyShort,
 			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,

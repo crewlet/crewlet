@@ -84,6 +84,12 @@ func TestAConsumerWonIsAReasonToAskWhereSomebodyCanAnswer(t *testing.T) {
 			t.Errorf("%s: asks %t, want %t", name, got, c.want)
 		}
 	}
+	r := newRecord("a")
+	r.look(own, answer(held("b", 266, 1, 266)), noon)
+	r.hearsOff("c", "", own, noon)
+	if r.suspect("S", noon) {
+		t.Error("one that has its streams off is asked")
+	}
 }
 
 // A consumer is given up once for the answers of all members to one question, and again where

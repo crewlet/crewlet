@@ -12,8 +12,8 @@ import (
 
 // alarmsOf is what member self's two alarms say of stream S at noon: that its copy is short,
 // by the others' reports and its own, and that its broker stopped writing the stream. Those
-// in away don't answer it.
-func alarmsOf(t *testing.T, self string, copies map[string]streamCopy, away string, stopped bool, filling bool) string {
+// in away don't answer it, and those in off have switched their streams off.
+func alarmsOf(t *testing.T, self string, copies map[string]streamCopy, away, off string, stopped bool, filling bool) string {
 	t.Helper()
 	r, own := newRecord(self), map[string]streamCopy{}
 	stood := noon.Add(-time.Hour)
@@ -30,12 +30,13 @@ func alarmsOf(t *testing.T, self string, copies map[string]streamCopy, away stri
 			held["S"] = c
 		}
 		switch {
+		case member == self && strings.Contains(off, self):
 		case member == self:
 			own = held
 		case strings.Contains(away, member):
 			r.said[member] = report{at: stood, copies: held}
 		default:
-			r.said[member] = report{noon, held, member, stood, map[string]time.Time{"S": stood}}
+			r.said[member] = report{at: noon, copies: held, server: member, since: stood, stood: map[string]time.Time{"S": stood}}
 		}
 	}
 	m := menderOf(r, t.TempDir())
@@ -53,6 +54,17 @@ func alarmsOf(t *testing.T, self string, copies map[string]streamCopy, away stri
 			r.differs[pair{"S", member}] = difference{since: noon.Add(-time.Minute), last: noon, missing: v.missing}
 		}
 	}
+	if off != "" {
+		m.halts(own, noon.Add(-unledFor-relookEvery)) // Before they went off.
+	}
+	for _, member := range strings.Split(off, "") {
+		if member != self {
+			r.hearsOff(member, member, own, noon)
+		}
+	}
+	if strings.Contains(off, self) {
+		m.w.stopped = func() ([]stoppedwrites.Stop, error) { return []stoppedwrites.Stop{{Scope: stoppedwrites.Broker}}, nil }
+	}
 	m.halts(own, noon.Add(-unledFor))
 	m.halts(own, noon)
 	m.takeNext(t.Context(), own, nil, nil, noon)
@@ -61,10 +73,14 @@ func alarmsOf(t *testing.T, self string, copies map[string]streamCopy, away stri
 	for _, s := range m.w.Short() {
 		reading.ShortCopies++
 		reading.ShortCopyStream, reading.ShortCopyMember, reading.ShortCopyMissing = s.Stream, s.Member, s.Missing
-		reading.ShortCopyWhole, reading.ShortCopyRefill, reading.ShortCopyHalted, reading.ShortCopyAway = s.Whole, s.Refill, s.Halted, s.Away
+		reading.ShortCopyWhole, reading.ShortCopyRefill = s.Whole, s.Refill
+		reading.ShortCopyHalted, reading.ShortCopyAway, reading.ShortCopyOff = s.Halted, s.Away, s.Off
 		reading.ShortCopyFor = time.Minute
 	}
-	if stopped {
+	switch {
+	case strings.Contains(off, self):
+		reading.StoppedWrites, reading.StoppedWritesAll = 1, true
+	case stopped:
 		reading.StoppedWrites, reading.StoppedWritesStream, reading.StoppedWritesCopies = 1, "S", 3
 	}
 	var says []string
@@ -90,6 +106,11 @@ func TestTheAlarmsOfTwoMembersNeverContradictEachOther(t *testing.T) {
 		stillOnly = "'s copy has stood still since 2026-12-23T11:00:00Z: once its volume is well, stop that member, " +
 			"copy its stream.store_dir, then start it"
 		being = "being refilled since 2026-12-23T12:00:00Z"
+		// allOff is how the alarm of one whose streams are off begins, and off what the others
+		// say of it, or offOnly of the only one that holds the stream whole.
+		allOff  = "this node's broker switched all its streams off: it writes and reads none of them"
+		off     = " switched its streams off: restart that member, once its volume is well"
+		offOnly = " switched its streams off: once its volume is well, stop that member, copy its stream.store_dir, then start it"
 		// restart is what a stream says that nobody leads though all are there.
 		restart = "stream S takes no writes: restart the member that raises stream_writes_stopped, once its volume is well; "
 	)
@@ -97,9 +118,10 @@ func TestTheAlarmsOfTwoMembersNeverContradictEachOther(t *testing.T) {
 	left := with(whole, func(c *streamCopy) { c.members = []string{"b", "c"} })
 	for name, c := range map[string]struct {
 		a, b, c streamCopy
-		// away don't answer, and stopped can't write the stream any more.
-		away, stopped string
-		filling       bool
+		// away don't answer, off have switched all their streams off, and stopped can't
+		// write the stream any more.
+		away, off, stopped string
+		filling            bool
 		// want is what a's alarm says, and others the one of whoever else raises one.
 		want   string
 		others map[string]string
@@ -144,6 +166,22 @@ func TestTheAlarmsOfTwoMembersNeverContradictEachOther(t *testing.T) {
 			want: strings.Replace(short, "69", "17", 1) + `held whole by "b"; not refilled: member b` + stillOnly,
 			others: map[string]string{"b": stopped,
 				"c": strings.Replace(short, "69", "17", 1) + `held whole by "b"; not refilled: member b` + stillOnly}},
+		"the third's streams are off": {a: lost, b: leader(whole), c: whole, off: "c",
+			want: short + `held whole by "b"; not refilled: member c's broker` + off, others: map[string]string{"c": allOff}},
+		"the former leader's streams are off and the third leads": {a: lost, b: whole, c: leader(whole), off: "b",
+			want: short + `held whole by "b" and "c"; not refilled: member b's broker` + off, others: map[string]string{"b": allOff}},
+		"the third's streams are off while the copy is out": {b: left, c: left, off: "c", filling: true,
+			want: `stream S takes no writes: the broker of "c"` + off + "; " + short + `held whole by "b"; ` + being, others: map[string]string{"c": allOff}},
+		"the third is away and the former leader's streams are off": {a: lost, b: whole, c: whole, away: "c", off: "b",
+			want: `stream S takes no writes while "c" can't be reached: start it; the broker of "b"` + off + "; " + short +
+				`held whole by "b" and "c"; not refilled: member b's broker` + off, others: map[string]string{"b": allOff}},
+		"the only whole one's streams are off": {a: lost, b: whole, c: leader(lost), off: "b",
+			want:   short + `held whole by "b"; not refilled: member b's broker` + offOnly,
+			others: map[string]string{"b": allOff, "c": short + `held whole by "b"; not refilled: member b's broker` + offOnly}},
+		"the only whole one's streams are off and nobody leads": {a: lost, b: whole, c: lost, off: "b",
+			want: `stream S takes no writes: the broker of "b"` + offOnly + "; " + short + `held whole by "b"; not refilled: member b's broker` + offOnly,
+			others: map[string]string{"b": allOff,
+				"c": `stream S takes no writes: the broker of "b"` + offOnly + "; " + short + `held whole by "b"; not refilled: member b's broker` + offOnly}},
 		"the third is short too": {a: lost, b: leader(whole), c: lost,
 			want:   short + `held whole by "b"; not refilled: member c's copy is short too`,
 			others: map[string]string{"c": short + `held whole by "b"; not refilled: member a's copy is short too`}},
@@ -156,14 +194,14 @@ func TestTheAlarmsOfTwoMembersNeverContradictEachOther(t *testing.T) {
 				"(stream_writes_stopped): restart this node once its volume is well\n" + stopped},
 	} {
 		copies := map[string]streamCopy{"a": c.a, "b": c.b, "c": c.c}
-		if got := alarmsOf(t, "a", copies, c.away, c.stopped == "a", c.filling); got != c.want {
+		if got := alarmsOf(t, "a", copies, c.away, c.off, c.stopped == "a", c.filling); got != c.want {
 			t.Errorf("%s: member a says\n%s\nwant\n%s", name, got, c.want)
 		}
 		for _, member := range []string{"b", "c"} {
 			if strings.Contains(c.away, member) {
 				continue
 			}
-			if got := alarmsOf(t, member, copies, c.away, c.stopped == member, false); got != c.others[member] {
+			if got := alarmsOf(t, member, copies, c.away, c.off, c.stopped == member, false); got != c.others[member] {
 				t.Errorf("%s: member %s says\n%s\nwant\n%s", name, member, got, c.others[member])
 			}
 		}
