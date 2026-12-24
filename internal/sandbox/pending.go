@@ -3077,7 +3077,7 @@ type PendingStore interface {
 	// LeaveMeet drops meet id from the run's [PendingRun.Meets], reporting
 	// whether this call wrote it: false where the run is not in it, has no
 	// row or is ending. No fence: a meet the run is out of is out of it,
-	// whoever learns it (the meet's closing word, a refused wait).
+	// whoever learns it (the meet's closing word, a call that finds it closed).
 	LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
 	// MarkHeldCall records that the resume a claim drives is making the held call its

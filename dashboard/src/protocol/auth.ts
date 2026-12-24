@@ -20,6 +20,7 @@ import {
   SESSION_READ_TIMEOUT_MS,
 } from "../contract/identity.ts";
 import type { ResetView } from "../contract/identity.ts";
+import type { PushDevices, PushStated, PushStatement } from "../contract/push.ts";
 import { pathSegment, rest } from "./rest.ts";
 import type {
   AuthConfig,
@@ -201,5 +202,22 @@ export const auth = {
    */
   logoutEverywhere: async (): Promise<void> => {
     await rest.post("/auth/logout/all", {});
+  },
+
+  /** The browsers you get notifications in, and what one needs to become another. */
+  pushDevices: async (signal?: AbortSignal): Promise<PushDevices> =>
+    (await rest.get("/auth/push", signal)) as PushDevices,
+
+  /**
+   * State this browser as one you get notifications in. Pressed for
+   * (`turned_on`), it may ask you to confirm who you are first; restated by a
+   * page, it asks nothing and turns none on you did not (`lib/pushDevice.ts`).
+   */
+  statePushDevice: async (statement: PushStatement): Promise<PushStated> =>
+    (await rest.post("/auth/push", statement)) as PushStated,
+
+  /** End notifications in one of your browsers, from any of them. */
+  removePushDevice: async (id: string): Promise<void> => {
+    await rest.del(`/auth/push/${pathSegment(id)}`);
   },
 };

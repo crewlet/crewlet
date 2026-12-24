@@ -148,6 +148,7 @@ export function InboxColumn({
   quiet,
   more,
   bound,
+  notify,
   refusal,
 }: {
   needs: readonly InboxRow[];
@@ -193,6 +194,8 @@ export function InboxColumn({
   more: boolean;
   /** The reader has a record of their own (`ViewerState.owner`), so there are notices. */
   bound: boolean;
+  /** Whether this browser tells them of any (`NotifyLine.tsx`), beside the two quiet links. */
+  notify?: ReactNode;
   /** A read's refusal, drawn where its rows would be. */
   refusal?: ReactNode;
 }) {
@@ -303,6 +306,7 @@ export function InboxColumn({
           <InboxToggle expanded={earlier.open} onClick={() => earlier.onOpenChange(!earlier.open)}>
             Earlier updates
           </InboxToggle>
+          {notify}
         </InboxMore>
       )}
       {snoozed.open && (

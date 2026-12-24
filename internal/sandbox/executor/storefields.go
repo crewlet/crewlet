@@ -19,23 +19,31 @@ const maxFieldDepth = 100
 // whose frames were written over is dropped without a word. So a marker covers
 // all its match does BUT THE MESSAGE'S FRAMING ([framingWalk]), and each text of a
 // message is also read on its own, a marker covering what either reading matched.
-// A blob that is no message is redacted as a text is.
-func scrubStoreBlob(ctx context.Context, v []byte, s scrubber, marks *storeMarkers,
+// A blob that is no message is redacted as a text is, key before it.
+func scrubStoreBlob(ctx context.Context, v []byte, key string, s scrubber, marks *storeMarkers,
 	buffers *redact.StageBuffers) ([]byte, error) {
 	takeStoreValues(v, s, marks)
-	return redactStoreValue(ctx, v, framingOf(v), marks, buffers)
+	return redactStoreValue(ctx, v, key, framingOf(v), marks, buffers)
 }
 
 // redactStoreValue is v with every shape of a secret redacted at its own length,
 // framing left as it is. Every reading is of v as it stands, never of another's
-// markers. It reads through a set of buffers lent by buffers and given back: a
+// markers. A text is read once more with key before it where one is given, the key
+// the value beside it ends in ([redact.KeyAtEnd]), and a marker covers what that
+// adds. It reads through a set of buffers lent by buffers and given back: a
 // stream's own are sized to its stages' bounds, whose allocation took most of a
 // small row's rebuild.
-func redactStoreValue(ctx context.Context, v []byte, framing *framingWalk, marks *storeMarkers,
+func redactStoreValue(ctx context.Context, v []byte, key string, framing *framingWalk, marks *storeMarkers,
 	buffers *redact.StageBuffers) ([]byte, error) {
 	found := &storeMatches{in: v, by: make([]byte, len(v))}
 	if err := found.read(ctx, 0, len(v), buffers); err != nil {
 		return nil, err
+	}
+	if framing == nil && key != "" {
+		found.alone, found.key = true, key
+		if err := found.read(ctx, 0, len(v), buffers); err != nil {
+			return nil, err
+		}
 	}
 	if framing != nil {
 		found.alone = true
@@ -67,32 +75,36 @@ const shortTextBytes = 4 << 10
 type storeMatches struct {
 	in, by   []byte
 	alone    bool
-	base, at int // where the text being read begins in in, and how far it is read
+	key      string // what is read before the text, no part of in
+	base, at int    // where the text being read begins in in, and how far it is read
 }
 
 // read finds the matches of in[from:to], read as one text.
 func (m *storeMatches) read(ctx context.Context, from, to int, buffers *redact.StageBuffers) error {
 	text := m.in[from:to]
-	if m.alone && len(text) <= shortTextBytes && !redact.Contains(string(text)) {
+	if m.alone && len(text) <= shortTextBytes && !redact.Contains(m.key+string(text)) {
 		return nil
 	}
 	set, err := buffers.Take(ctx)
 	if err != nil {
 		return err
 	}
-	m.base, m.at = from, 0
+	m.base, m.at = from-len(m.key), 0
 	stream := redact.NewPieceStream(m)
 	stream.Resume(set)
 	defer stream.Park()
-	_, err = stream.Write(text)
+	_, err = stream.Write([]byte(m.key))
+	if err == nil {
+		_, err = stream.Write(text)
+	}
 	if cerr := stream.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", errRedaction, err)
 	}
-	if m.at != len(text) {
-		return fmt.Errorf("%w: a redaction read %d bytes of a store's %d", errRedaction, m.at, len(text))
+	if n := len(m.key) + len(text); m.at != n {
+		return fmt.Errorf("%w: a redaction read %d bytes of a store's %d", errRedaction, m.at, n)
 	}
 	return nil
 }
@@ -104,7 +116,8 @@ func (m *storeMatches) WritePiece(_ []byte, from, to int, marker bool) error {
 		return fmt.Errorf("executor: a redaction wrote %d..%d of a store's value after its first %d bytes", from, to, m.at)
 	}
 	m.at = to
-	if !marker || from == to {
+	from = max(from, len(m.key))
+	if !marker || from >= to {
 		return nil
 	}
 	by, first := m.by[m.base+from:m.base+to], byte(1)

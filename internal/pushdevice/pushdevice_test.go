@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -260,28 +262,78 @@ func TestTurningNotificationsOnTellsTheBrowserAtOnceAndKeepsItsAddressSealed(t *
 	}
 }
 
-// A BROWSER ITS PUSH SERVICE REFUSES IS NOT KEPT ON: its person is told now,
-// rather than told nothing later. One whose service did not answer is kept, and
-// they are told that it did not.
-func TestABrowserItsPushServiceRefusesIsNotTurnedOn(t *testing.T) {
+// WHAT ITS PUSH SERVICE SAYS OF THE FIRST MESSAGE decides whether a browser is
+// turned on: its person is told of a refusal now, rather than told nothing later.
+// One whose service did not answer is kept, and they are told that it did not.
+//
+// ONE IT DOES NOT KNOW YET IS ASKED ABOUT AGAIN, for as long as that may last.
+//
+// Mutation: believe the first 410, and two Chromes in five are refused.
+func TestTheFirstMessageDecidesWhetherABrowserIsTurnedOn(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
+	for name, c := range map[string]struct {
 		status  int
+		unknown int
 		off     Off
 		reached bool
+		waits   time.Duration
 	}{
-		{http.StatusCreated, "", true}, {http.StatusGone, OffRefused, false}, {http.StatusForbidden, OffRefused, false},
-		{http.StatusBadGateway, "", false},
+		"taken":                    {status: http.StatusCreated, reached: true},
+		"taken once it is known":   {status: http.StatusCreated, unknown: 21, reached: true, waits: 21 * askAgain},
+		"refused once it is known": {status: http.StatusForbidden, unknown: 2, off: OffRefused, waits: 2 * askAgain},
+		"never known":              {status: http.StatusGone, off: OffRefused, waits: knownWithin},
+		"refused":                  {status: http.StatusForbidden, off: OffRefused},
+		"down":                     {status: http.StatusBadGateway},
 	} {
-		w := newWorld(t)
-		w.service.Status = c.status
-		kept, err := w.devices.TurnOn(t.Context(), proved(caller(ada, laptop)), stated(t, browser(t, "a")))
-		if err != nil || kept.Off != c.off || kept.Reached != c.reached {
-			t.Errorf("%d: %+v, %v; want off %q, reached %v", c.status, kept, err, c.off, c.reached)
-		}
-		if on := len(w.on(ada)) == 1; on != (c.off == "") {
-			t.Errorf("%d: the device is kept: %v", c.status, on)
-		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, began := newWorld(t), time.Now()
+				w.service.Status, w.service.Unknown = c.status, c.unknown
+				kept, err := w.devices.TurnOn(t.Context(), proved(caller(ada, laptop)), stated(t, browser(t, "a")))
+				if err != nil || kept.Off != c.off || kept.Reached != c.reached {
+					t.Errorf("%+v, %v; want off %q, reached %v", kept, err, c.off, c.reached)
+				}
+				if waited := time.Since(began); waited != c.waits {
+					t.Errorf("answered after %s, want %s", waited, c.waits)
+				}
+				if on := len(w.on(ada)) == 1; on != (c.off == "") {
+					t.Errorf("the device is kept: %v", on)
+				}
+			})
+		})
+	}
+}
+
+// A PRESS WHOSE PAGE HAS LEFT TURNS NOTHING ON: the page kept no note of it, and
+// shows the browser off when it is next opened. One that was on already stays so.
+//
+// Mutation: keep it, and a browser is told things its own page says it is not;
+// believe a 410 cut short, or end whatever was pressed in, and a second press
+// turns off a browser that was on.
+func TestAPressWhosePageHasLeftTurnsNothingOn(t *testing.T) {
+	t.Parallel()
+	silent := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	for name, meanwhile := range map[string]func(*world){
+		"not known yet": func(w *world) { w.service.Unknown = math.MaxInt },
+		"not answered":  func(w *world) { w.options.Client = httpxtest.InProcess(w.t, silent) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				was := w.turnOn(caller(ada, laptop), browser(t, "on"))
+				meanwhile(w)
+				w.build()
+				for _, b := range []string{"on", "new"} {
+					// BETWEEN TWO ASKS, so that the wait is what it cuts short.
+					page, left := context.WithTimeout(t.Context(), 3*time.Second+askAgain/2)
+					_, err := w.devices.TurnOn(page, proved(caller(ada, laptop)), stated(t, browser(t, b)))
+					left()
+					if on := w.on(ada); !slices.Equal(on, []string{was}) {
+						t.Errorf("after a press in the browser that is %s (%v), %v are on; want the first alone", b, err, on)
+					}
+				}
+			})
+		})
 	}
 }
 

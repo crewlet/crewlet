@@ -2626,8 +2626,8 @@ func openCodeContextOverflow(raw json.RawMessage) bool {
 }
 
 // tool adds one tool event's lines ([activityline]): call, input and result at
-// once, as OpenCode reports a call once it has ended. Never the tool's output,
-// only a failed call's first line.
+// once, as OpenCode reports a call once it has ended. Never the tool's output, only a
+// failed call's first line and what others said in a meet ([meetTool.hears]).
 func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 	name := firstNonBlank(ev.Part.Tool, ev.Tool, ev.Name, "tool")
 	raw := ev.Part.State.Input
@@ -2669,6 +2669,9 @@ func (d *openCodeEvents) tool(seq int, ev openCodeEvent) {
 			printed = printed[:at]
 		}
 		d.transcript.exited(seq, state.Metadata.Metadata.Exit, printed, took)
+		if meetToolOf(name).hears {
+			d.transcript.answeredInMeet(printed)
+		}
 	}
 }
 

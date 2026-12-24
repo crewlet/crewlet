@@ -17,7 +17,7 @@
  * NO MARKUP IS EVER PARSED OR EMITTED. The grammar answers plain objects and
  * this file builds React elements from them, so there is nothing to sanitise
  * and no `dangerouslySetInnerHTML` anywhere on this path, which is what lets
- * the dashboard enforce Trusted Types with no policy at all.
+ * the dashboard enforce Trusted Types with no policy that takes markup.
  *
  * A LINK'S HREF IS RESTRICTED by `safeHref` to `http:`, `https:`, `mailto:`
  * and the app's own `#/` routes. Anything else renders as TEXT rather than as

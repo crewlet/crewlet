@@ -44,7 +44,9 @@
 //
 // Turning one on ([Devices.TurnOn]) sends a first message at once. It is the
 // only proof that messages arrive, and a push service that refuses the browser
-// says so while the person is still looking.
+// says so while the person is still looking. One that has no such browser may not
+// have heard of it YET, so that is believed only of a device added a while ago
+// ([knownWithin]): a press asks again until then, and a later message waits.
 //
 // # A message goes only where this node can vouch
 //

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,8 +23,11 @@ const (
 	// after it starts, when it meets another one, and every ten seconds.
 	announcements = "$SYS.SERVER.*.STATSZ"
 
-	// askSpacing lets the elections of a member's start, one a stream, share
-	// their asks: each answer names every stream.
+	// askSpacing lets elections that come together share their asks, since each
+	// answer names every stream: a member's start brings one a stream, and its stop
+	// one for each stream and consumer it led. Measured with 300 streams of two
+	// consumers each: the other two members won some 290 within 2 to 3 s, and asked
+	// 90 to 100 times between them.
 	askSpacing = 2 * time.Millisecond
 
 	// handOverWait bounds the answer to a hand-over, which the leader, this very
@@ -56,7 +60,8 @@ func Start(ctx context.Context, ns *server.Server, system, engine *nats.Conn) (*
 		wake: make(chan struct{}, 1), record: newRecord(ns.Name()), done: make(chan struct{})}
 	var err error
 	for subject, handle := range map[string]nats.MsgHandler{w.answers: w.answered, announcements: w.announced,
-		server.JSAdvisoryStreamLeaderElectedPre + ".*": w.elected} {
+		server.JSAdvisoryStreamLeaderElectedPre + ".*":     w.elected,
+		server.JSAdvisoryConsumerLeaderElectedPre + ".*.*": w.consumerElected} {
 		if _, err = system.Subscribe(subject, handle); err != nil {
 			break
 		}
@@ -169,8 +174,25 @@ func (w *Watch) elected(m *nats.Msg) {
 	}
 }
 
+// consumerElected asks the members when this one wins the election of a consumer
+// on a stream it may hold a short copy of: it steps over every message it lacks,
+// and what all consumers stepped over leaves the whole copies too.
+func (w *Watch) consumerElected(m *nats.Msg) {
+	var adv server.JSConsumerLeaderElectedAdvisory
+	if json.Unmarshal(m.Data, &adv) != nil || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT || adv.Leader != w.record.self {
+		return
+	}
+	w.mu.Lock()
+	delete(w.record.moved, consumer{adv.Stream, adv.Consumer})
+	suspect := w.record.suspect(adv.Stream, time.Now())
+	w.mu.Unlock()
+	if suspect {
+		w.askEveryone()
+	}
+}
+
 // announced asks the members when one is there whose copy of a stream this one
-// leads hasn't been compared since they were last asked: it has just joined, and
+// holds hasn't been compared since they were last asked: it has just joined, and
 // may hold what this member lost.
 func (w *Watch) announced(m *nats.Msg) {
 	var msg struct {
@@ -201,11 +223,16 @@ func (w *Watch) answered(m *nats.Msg) {
 	if err != nil {
 		return
 	}
+	now, theirs := time.Now(), copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
-	hand, again := w.record.look(copiesIn(info, w.ns.Name()), copiesIn(resp.Data, resp.Server.Name), time.Now())
+	hand, again := w.record.look(copiesIn(info, w.ns.Name()), theirs, now)
+	giveUp := w.record.giveUp(now)
 	w.mu.Unlock()
 	for _, h := range hand {
 		w.handOver(h)
+	}
+	if len(giveUp) > 0 {
+		w.handOverConsumers(giveUp, resp.Server.Name, now)
 	}
 	if again {
 		w.ask(fmt.Sprintf(oneServer, resp.Server.ID))
@@ -233,4 +260,64 @@ func (w *Watch) handOver(h handOver) {
 	}
 	log.Warn("stream_lead_handed_over",
 		"detail", "this member led a stream it holds fewer messages of than another, and gave it the lead")
+}
+
+// handOverConsumers gives the consumers this member leads on streams to member. No
+// answer is waited for: one it wins back is looked at again at once
+// ([Watch.consumerElected]), and one it still leads at the next look.
+func (w *Watch) handOverConsumers(streams []string, member string, now time.Time) {
+	opts := asked
+	opts.Consumer = true
+	info, err := w.ns.Jsz(&opts)
+	if err != nil {
+		return
+	}
+	body, err := json.Marshal(server.JSApiLeaderStepdownRequest{Placement: &server.Placement{Preferred: member}})
+	if err != nil {
+		return
+	}
+	for stream, led := range consumersLed(info, w.ns.Name()) {
+		if !slices.Contains(streams, stream) {
+			continue
+		}
+		w.mu.Lock()
+		consumers := w.record.moves(stream, led, now)
+		w.mu.Unlock()
+		if len(consumers) == 0 {
+			continue
+		}
+		log := logging.Get("shortcopy").With("stream", stream, "to", member, "consumers", len(consumers))
+		for _, name := range consumers {
+			if err = w.engine.PublishRequest(fmt.Sprintf(server.JSApiConsumerLeaderStepDownT, stream, name),
+				w.engine.NewInbox(), body); err != nil {
+				break
+			}
+		}
+		if err != nil {
+			log.Warn("consumer_leads_kept_by_short_copy", "error", err,
+				"detail", "this member leads consumers of a stream it holds fewer messages of than another, and could not hand them over: they step over what it lacks; tried again in a few seconds")
+			continue
+		}
+		log.Warn("consumer_leads_handed_over",
+			"detail", "this member led consumers of a stream it holds fewer messages of than another, and gave them to it")
+	}
+}
+
+// consumersLed is the replicated consumers member leads, by stream. One of a
+// single copy has nobody to be led by instead.
+func consumersLed(info *server.JSInfo, member string) map[string][]string {
+	out := map[string][]string{}
+	for _, account := range info.AccountDetails {
+		if account == nil || account.Id != server.DEFAULT_GLOBAL_ACCOUNT {
+			continue
+		}
+		for _, s := range account.Streams {
+			for _, c := range s.Consumer {
+				if c != nil && c.Cluster != nil && c.Cluster.Leader == member && len(c.Cluster.Replicas) > 0 {
+					out[s.Name] = append(out[s.Name], c.Name)
+				}
+			}
+		}
+	}
+	return out
 }

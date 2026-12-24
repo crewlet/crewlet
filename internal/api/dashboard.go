@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/artifactserve"
@@ -60,6 +61,8 @@ var assetKinds = map[string]assetKind{
 	// The third-party notices and the font license. Named so a browser shows
 	// them as text rather than downloading an octet stream nobody opens.
 	".txt": {"text/plain; charset=utf-8", true},
+	// What a browser reads to put the dashboard on a home screen.
+	".webmanifest": {"application/manifest+json", true},
 }
 
 // unknownKind is what a file with an extension assetKinds does not name is
@@ -90,7 +93,8 @@ const (
 
 	// cacheRevalidate is for everything else — the shell above all, whose
 	// name never changes and which names this build's hashed files, and the
-	// fonts, notices and icons, which are unhashed on purpose.
+	// fonts, notices, icons and the service worker, which are unhashed on
+	// purpose.
 	// A browser keeps the copy and asks every time: unchanged costs a 304,
 	// and a redeploy is picked up on the very next load. A max-age on an
 	// unhashed name would open a stale window in which a page runs half the
@@ -177,6 +181,11 @@ func (a *assets) serveIndex(w http.ResponseWriter, r *http.Request) {
 // shellName is the dashboard shell's path in the tree.
 const shellName = "dashboard/index.html"
 
+// workerName is the path in the tree of the dashboard's service worker, which
+// shows a person's notifications. UNHASHED, because a browser knows a worker by
+// its address and takes a changed one at the same address.
+const workerName = "dashboard/sw.js"
+
 // unbuiltShell is the shell an engine built without its dashboard serves:
 // package static holds only what the dashboard build wrote, and `go build`
 // cannot run it. A page saying how to get one, rather than a 404, since the
@@ -219,6 +228,11 @@ func (a *assets) serve(w http.ResponseWriter, r *http.Request, name string) {
 	pagepolicy.Set(h, a.policy)
 	h.Set("Cache-Control", file.cache)
 	h.Set("Content-Type", file.kind.contentType)
+	if name == workerName {
+		// THE PAGE'S ADDRESS, which the worker's own is not above: a browser
+		// lets a worker hold no more than its folder unless its answer says so.
+		h.Set("Service-Worker-Allowed", auth.PathDashboard)
+	}
 
 	body, etag := file.body, file.etag
 	if gz := file.gzipped(); gz != nil {

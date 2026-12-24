@@ -50,19 +50,20 @@ func agyRepoConfig(req sandbox.RunRequest, paths Paths, servers []string, hook, 
 	return rc.read(req.RepoConfig)
 }
 
-// agyHome is the box home whose config 1.5.30 loads at every start
-// (measured): its customization root ([Paths.AgyCustomizations]) and the
-// home's root directory in every spelling, each with its hooks.json,
-// mcp_config.json, agents and plugins; the plugins alone of its own directory
-// ([Paths.AgyHome]) and of its builtin one ([Paths.AgyBuiltin]); and the
-// agents alone, their own and their plugins', of [Paths.AgyGemini] and
-// [Paths.AgyHome]; held to the run's servers. The run directory, a root too,
-// is made afresh for each start ([agyRunDir]).
+// agyHome is the box home whose config agy loads at every start (measured on
+// 1.5.30 and 1.6.2), held to the run's servers: its customization root
+// ([Paths.AgyCustomizations]) and the home's root directory in every spelling,
+// each with its hooks.json, mcp_config.json, agents and plugins; its own
+// directory ([Paths.AgyHome]) likewise, whose first two a home's first start
+// moves to the customization root; the plugins of its builtin one
+// ([Paths.AgyBuiltin]); and the agents, its plugins' too, of
+// [Paths.AgyGemini]. The run directory, a root too, is made afresh for each
+// start ([agyRunDir]).
 func agyHome(paths Paths, servers []string) *checkoutRepoHome {
 	rel := func(dir string) string { return strings.TrimPrefix(dir, paths.Home+"/") }
-	return &checkoutRepoHome{Dir: paths.Home, Roots: append([]string{rel(paths.AgyCustomizations())}, agyRootDirs...),
-		Plugins: []string{rel(paths.AgyHome()), rel(paths.AgyBuiltin())},
-		Agents:  []string{rel(paths.AgyGemini()), rel(paths.AgyHome())}, Servers: servers}
+	return &checkoutRepoHome{Dir: paths.Home,
+		Roots:   append([]string{rel(paths.AgyCustomizations()), rel(paths.AgyHome())}, agyRootDirs...),
+		Plugins: []string{rel(paths.AgyBuiltin())}, Agents: []string{rel(paths.AgyGemini())}, Servers: servers}
 }
 
 // agyFiringLimit bounds the files one agy-nested firing hands, each counted

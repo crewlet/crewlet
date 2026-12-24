@@ -88,3 +88,46 @@ func TestEveryIDACallMayGiveIsHeldOrKnown(t *testing.T) {
 		t.Errorf("the IDs neither held nor known are %q, want %q", got, want)
 	}
 }
+
+// WHAT A DELETE REMOVES COMES FROM THE DOCUMENT: a delete with a body is one
+// that lists resources of a type, and a document with a write or a read shaped
+// as no call is made is refused, naming the operation.
+//
+// Mutation: leave out a delete that takes a body, name one that takes none, or
+// pass one of the shapes below, and this fails.
+func TestWhatADeleteRemovesComesFromTheDocument(t *testing.T) {
+	op := func(method, id, data string) string {
+		body := ""
+		if data != "" {
+			body = `, "requestBody": {"content": {"application/json": {"schema": {"properties": {"data": ` + data + `}}}}}`
+		}
+		return fmt.Sprintf(`%q: {"operationId": %q, "tags": ["T"]%s}`, method, id, body)
+	}
+	const one, list = `{"properties": {"type": {"enum": ["things"]}}}`,
+		`{"type": "array", "items": {"properties": {"type": {"enum": ["parts"]}}}}`
+	read := func(ops ...string) (map[string]string, error) {
+		s, err := readSpec(strings.NewReader(`{"paths": {"/v1/things": {` + strings.Join(ops, ",") + `}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.removals()
+	}
+	got, err := read(op("get", "things_get", ""), op("post", "things_create", one), op("delete", "things_parts_delete", list))
+	if err != nil || len(got) != 1 || got["things_parts_delete"] != "parts" {
+		t.Errorf("the deletes that list what they remove are %v (%v), want things_parts_delete of parts", got, err)
+	}
+	if got, err := read(op("delete", "things_delete", "")); err != nil || len(got) != 0 {
+		t.Errorf("a delete without a body is read as %v (%v), want none", got, err)
+	}
+	for name, o := range map[string]string{
+		"a read with a body":               op("get", "things_odd", one),
+		"a create without one":             op("post", "things_odd", ""),
+		"an update without one":            op("patch", "things_odd", ""),
+		"a delete of one resource":         op("delete", "things_odd", one),
+		"a delete of resources of no type": op("delete", "things_odd", `{"type": "array", "items": {}}`),
+	} {
+		if got, err := read(o); err == nil || !strings.Contains(err.Error(), "things_odd") {
+			t.Errorf("%s is read as %v (%v), want an error naming it", name, got, err)
+		}
+	}
+}

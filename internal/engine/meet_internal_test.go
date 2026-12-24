@@ -184,27 +184,25 @@ func TestACloseTakesTheMeetOffTheClosersRowOnlyOnceItsWaitReturns(t *testing.T) 
 	}
 }
 
-// A MEET TOOL THAT FINDS THE MEET CLOSED TAKES IT OFF THE RUN'S ROW: a run the
-// closing word never reached is taken off it by its own next call, so its
-// router leaves the meet's faster read.
+// A MEET TOOL THAT FINDS THE MEET CLOSED SAYS HOW IT CLOSED, AND TAKES IT OFF THE
+// RUN'S ROW, so its router leaves the meet's faster read. The closing word on its
+// way then finds the run out of the meet, so the refusal is where the run hears
+// who closed the meet and that it is asked to answer the outcome.
 //
-// Mutation: refuse the closed meet without dropping it, and this goes red.
-func TestAMeetToolThatFindsTheMeetClosedTakesItOffTheRunsRow(t *testing.T) {
+// Mutation: refuse the closed meet without its closing word, or without dropping
+// it, and this goes red.
+func TestAMeetToolThatFindsTheMeetClosedSaysHowItClosed(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	if _, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, err := cur.Close("", meet.CloseIdle, time.Now())
-		return next, err
-	}); err != nil {
-		t.Fatalf("closing the record: %v", err)
+	want := closingWord(r.closeRecord(t, m.ID, "lead"), "swe").Text
+	swe, job := r.deskTurn(t, "swe-work")
+	_, err := newMeetDesk(r.e).Speak(t.Context(), swe, job, m.ID, builtin.MeetSaid{Text: "and the canary?"})
+	refused, ok := errors.AsType[*builtin.MeetRefused](err)
+	if !ok || refused.Reason != builtin.MeetRefusedClosed || !strings.HasSuffix(refused.Said, want) {
+		t.Fatalf("a speak in a closed meet answered %v, want it refused closed with %q", err, want)
 	}
-	lead, job := r.deskTurn(t, "lead-turn")
-	_, err := newMeetDesk(r.e).Speak(t.Context(), lead, job, m.ID, builtin.MeetSaid{Text: "and the canary?"})
-	if meetRefusedFor(err) != builtin.MeetRefusedClosed {
-		t.Fatalf("a speak in a closed meet answered %v, want it refused closed", err)
-	}
-	if slices.Contains(r.row(t, "lead-turn").Meets, m.ID) {
+	if slices.Contains(r.row(t, "swe-work").Meets, m.ID) {
 		t.Errorf("the run's row still lists the closed meet its call found")
 	}
 }
@@ -399,10 +397,11 @@ func TestAReadOfAMeetIsItsRowsWithTheRecordsSeats(t *testing.T) {
 
 // A SEAT'S CLOSE IS TOLD TO EVERYONE ELSE, AND ITS ROW IS THE CLOSER'S:
 // Crewlet's closing word reaches every other seat joined in the meet and not
-// the closer, which knows, and the close's row names the closer's turn.
+// the closer, which knows, and the close's row names the closer's turn. What the
+// meet keeps of the word, read by everybody, asks nobody for an answer.
 //
-// Mutation: deliver the word to the closer too, or publish the close as the
-// engine's, and this goes red.
+// Mutation: deliver the word to the closer too, publish the close as the
+// engine's, or keep the word as one seat was told it, and this goes red.
 func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -425,23 +424,26 @@ func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the meet: %v", err)
 	}
-	final, seq, closed, err := closeWithWord(m, "swe", meet.CloseOutcome, now)
+	final, closed, err := closeWithWord(m, "swe", meet.CloseOutcome, now)
 	if err != nil {
 		t.Fatalf("closeWithWord: %v", err)
 	}
-	if err := e.sayClosed(ctx, meetWriter{Seat: "swe", TurnID: "swe-turn"}, final, seq, meetClosedWord("swe"),
-		closed); err != nil {
+	if err := e.sayClosed(ctx, meetWriter{Seat: "swe", TurnID: "swe-turn"}, final, closed); err != nil {
 		t.Fatalf("sayClosed: %v", err)
 	}
 	wake := func(seat string) uuid.UUID {
-		return uuid.NewSHA1(meetWakeNamespace, []byte(m.ID.String()+"/"+strconv.Itoa(seq)+"/"+seat))
+		return uuid.NewSHA1(meetWakeNamespace, []byte(m.ID.String()+"/"+strconv.Itoa(final.Seq)+"/"+seat))
 	}
 	told := map[uuid.UUID]bool{}
 	var row *types.MeetClosed
+	var word *types.MeetMessageSent
 	for _, ev := range q.History() {
 		told[ev.ID] = told[ev.ID] || ev.Type == types.MeetMessageType
 		if r, ok := events.DataAs[*types.MeetClosed](ev); ok {
 			row = r
+		}
+		if r, ok := events.DataAs[*types.MeetMessageSent](ev); ok {
+			word = r
 		}
 	}
 	if !told[wake("cto")] || !told[wake("qa")] || told[wake("swe")] {
@@ -450,6 +452,9 @@ func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 	}
 	if row == nil || row.ClosedBy != "swe" || row.TurnID != "swe-turn" {
 		t.Errorf("the close's row is %+v, want swe's, from its turn", row)
+	}
+	if word == nil || !word.Closing || word.Seq != final.Seq || word.Content != meetCloseSaid(final) {
+		t.Errorf("the meet keeps the closing word as %+v, want %q, message %d", word, meetCloseSaid(final), final.Seq)
 	}
 }
 

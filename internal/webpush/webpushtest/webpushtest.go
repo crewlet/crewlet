@@ -103,6 +103,9 @@ type Service struct {
 	Status int
 	Header http.Header
 	Said   string
+	// Unknown is how many more messages it answers that it has no such browser,
+	// as one may of a browser that has just subscribed.
+	Unknown int
 
 	mu   sync.Mutex
 	took []Sent
@@ -119,9 +122,17 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	s.mu.Lock()
 	s.took = append(s.took, Sent{Method: r.Method, Host: r.Host, Path: r.RequestURI, Header: r.Header.Clone(), Body: body})
+	known := s.Unknown == 0
+	if !known {
+		s.Unknown--
+	}
 	s.mu.Unlock()
 	for name, values := range s.Header {
 		w.Header()[name] = values
+	}
+	if !known {
+		w.WriteHeader(http.StatusGone)
+		return
 	}
 	w.WriteHeader(s.Status)
 	_, _ = io.WriteString(w, s.Said)

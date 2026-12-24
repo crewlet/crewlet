@@ -147,11 +147,12 @@ func serviceInstruments() []Instrument {
 			Attributes: []string{"service", "outcome"},
 			Shows: "Attempts to hand a push message to a browser's push service, by whose " +
 				"it is (`google`, `mozilla`, `apple`, `microsoft`, `other`) and what came of " +
-				"it (`delivered`: the service took it; `gone`: it no longer has the browser, " +
-				"which is removed; `refused`: it will not take the message or this node's " +
-				"signature; `retry`: no answer, an outage or a cap). A service with `retry` and no " +
-				"`delivered` is one this node can't reach: its people are told nothing until " +
-				"it can. A run of `refused` from every service is this node's clock.",
+				"it (`delivered`: the service took it; `gone`: it has no such browser, which " +
+				"is removed unless it was added seconds ago; `refused`: it will not take the " +
+				"message or this node's signature; `retry`: no answer, an outage or a cap). A " +
+				"service with `retry` and no `delivered` is one this node can't reach: its " +
+				"people are told nothing until it can. A run of `refused` from every service " +
+				"is this node's clock.",
 		},
 
 		// ---- the notification service's inbound group ------------------

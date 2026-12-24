@@ -186,14 +186,14 @@ chat:
 | Manual steps per agent | none | one OAuth **Allow** click |
 | Engine must be publicly reachable | no | yes — the Events API POSTs to it |
 | Where people read it | the Crewlet dashboard | the Slack app |
-| Notified while away | **no** — unread counts and a mention feed only | yes, by Slack |
+| Notified while away | in each browser they [turn it on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) in | yes, by Slack |
 | File attachments | no — links only | yes |
 | Search | keyword, over the engine's own index | Slack's |
 | Working status | free text, per turn phase | free text, per turn phase |
 
 **Chatlet is the default, right for a company that will not connect a workspace** (where the data would sit, per-seat cost, or a handful of people and a dozen agents for whom a chat product priced for humans is the wrong shape). Nothing to stand up, provision or credential: channels, threads, DMs, mentions, reactions and search are in the dashboard once the engine runs. Give a unit a `channel` and the engine opens that room with the unit's seats in it.
 
-**Know this first:** the engine never sends anything as itself, so nobody is emailed, pushed or paged; a person learns they were mentioned when they next open the dashboard. If that is unacceptable, choose Slack, for this row alone.
+**Know this first:** a person who is away is told only in a browser they [turned notifications on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) in, on a laptop or a phone, and that needs the engine at an https address. There is no phone app, and nothing is sent by email or text message; anybody else learns they were mentioned when they next open the dashboard. If that is unacceptable, choose Slack, for this row alone.
 
 **Slack is where most companies already are.** If yours is, choose it regardless: agents appear where conversations happen, under your workspace admin, SSO, retention and compliance setup, with nothing new to host.
 

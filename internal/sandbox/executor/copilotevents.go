@@ -455,7 +455,7 @@ func (d *copilotEvents) Line(line []byte) {
 		}
 	case "user.message":
 		if strings.HasPrefix(data.ClientTurnID, copilotTurnPrefix) {
-			d.transcript.add(activityline.Words(activityline.TagSteer, firstLine(data.Content, transcriptDetailLimit)))
+			d.transcript.handed(data.Content)
 		}
 	case "tool.execution_start":
 		d.started(data)
@@ -698,6 +698,9 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 		}
 		code, printed := copilotExit(data, streamed.String())
 		d.transcript.exited(call.seq, code, printed, activityline.Took{})
+		if meetToolOf(call.tool).hears {
+			d.transcript.answeredInMeet(data.Result.Content)
+		}
 		return
 	}
 	var failed struct {

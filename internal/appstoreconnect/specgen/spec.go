@@ -500,6 +500,40 @@ func (s *spec) idFilters() map[string]map[string]string {
 	return out
 }
 
+// removals is, per DELETE that takes a body, the type of the resources it lists
+// there to remove. A read that takes a body, another write that takes none and
+// a DELETE whose body is no such list are errors: a call is made on the
+// understanding that Apple has none of them.
+func (s *spec) removals() (map[string]string, error) {
+	ops, err := s.operations()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, e := range ops {
+		var o operation
+		if err := json.Unmarshal(s.Paths[e.Path][strings.ToLower(e.Method)], &o); err != nil {
+			return nil, fmt.Errorf("specgen: %s %s: %w", e.Method, e.Path, err)
+		}
+		switch {
+		case e.Method == "GET" && o.RequestBody != nil:
+			return nil, fmt.Errorf("specgen: %s is a read that takes a body, which no read is sent with", e.ID)
+		case e.Method == "GET", e.Method == "DELETE" && o.RequestBody == nil:
+			continue
+		case o.RequestBody == nil:
+			return nil, fmt.Errorf("specgen: %s is a write that takes no body, which every write but a delete is sent with", e.ID)
+		case e.Method != "DELETE":
+			continue
+		}
+		typ, one := s.resourceType(o.RequestBody.Content["application/json"].Schema)
+		if typ == "" || one {
+			return nil, fmt.Errorf("specgen: %s is a delete whose body is no list of the resources it removes", e.ID)
+		}
+		out[e.ID] = typ
+	}
+	return out, nil
+}
+
 // notHeld are the attributes and filters ending in Id or Ids that no call is
 // held by, and what each is.
 var notHeld = map[string]string{

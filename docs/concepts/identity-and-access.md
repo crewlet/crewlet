@@ -1545,6 +1545,7 @@ The signed-in person's own name at the foot of the sidebar opens their **Account
 | **Profile** | Their login, name, address and seat, and **Access** (Admin, the apps, or the overview only), read-only: an administrator changes them |
 | **Two-step verification** | First under Security, because it is what a person comes to check: sets up or replaces the authenticator app, and issues new [recovery codes](#a-code-is-spent-when-it-is-used), only beside an app |
 | **Change password…** | A dialog: [the current password, a code where a second factor is held, and the new one](#changing-your-own-password-ends-everything-else), typed twice. Ends every other session and every personal token; this browser stays signed in |
+| **Notifications** | Whether this browser tells them [what waits for them](humans-in-the-org.md#on-a-laptop-or-a-phone) while they use no dashboard, and what of it; every [browser that does](#a-device-outlives-the-session-it-was-added-from), another of which can only be removed |
 | **Where you are signed in** | Their live sessions, each named by its device ("Firefox on macOS") and the address it signed in from, this browser marked (`GET /auth/session`'s `lineage`); any other signed out by name with `POST /auth/logout/{lineage}`, or all of them, and every personal token, with **Sign out everywhere**, which asks first |
 | **Personal access tokens** | [Their machine tokens](#machine-tokens-a-persons-own-and-a-service-accounts): minted with no `?person=`, starting with nothing ticked and offering their own permissions, the value shown once, and revoked |
 
@@ -1558,11 +1559,13 @@ A **device** is a browser its person turned push notifications on in: the addres
 
 A sign-in runs out in days, sooner than a phone is always opened again, so a device stays on once the session it was added from has **run out**. Whatever ends a session sooner ends its devices: signing out there, signing out everywhere, a changed password, a reset second factor, a suspension or a removal, `crewlet iam invalidate-all`. Nothing looks them up for that. The record keeps what its session's cookie states, and the [table a cookie goes through](#validation-is-three-valued-twice) judges it without the deadlines, so a node that cannot say ends nothing; the maintenance sweep then removes the record within a quarter of an hour. A device is over too once its browser has not opened the dashboard for 90 days.
 
-- **Turning one on asks a proof** inside [`step_up`](#some-gestures-ask-how-recently-you-proved-who-you-are) and a person present, as minting a token does and for its reason: it outlasts the session, so a stolen cookie must not leave behind a browser that goes on hearing about its owner. It sends one message at once, the only proof that messages arrive, and a browser whose push service refuses that one is not kept.
+- **Turning one on asks a proof** inside [`step_up`](#some-gestures-ask-how-recently-you-proved-who-you-are) and a person present, as minting a token does and for its reason: it outlasts the session, so a stolen cookie must not leave behind a browser that goes on hearing about its owner. It sends one message at once, the only proof that messages arrive, and a browser whose push service refuses that one is not kept. Google's may not know a browser yet that has just subscribed, so "no such browser" is believed only of one added at least 15 seconds ago.
 - **A page restates its browser's** as it loads, and once a step-up or a password change has replaced its session, which moves the device to the session signed in there now. Nobody pressed anything, so a proof that has aged is not refused: it confirms a device that is on and adds none.
+- **The browser gives up its subscription** on a sign-out there, and once its person turns it off or removes it. One whose session was ended from elsewhere keeps it, so the next sign-in there with a password turns it on again with nothing pressed.
 - **Removing one asks nothing**, from any browser, as ending your own session does. It stays removed whatever its own browser restates, until it is turned on there again.
 
 `GET`, `POST` and `DELETE /auth/push` are the [routes](../reference/api-endpoints.md). A node whose `api.external_url` is not https turns none on: a browser takes push messages for an https page alone.
+
 ### People join on their seat, and are managed from Settings › People
 
 A person is invited or created **on their seat**: a vacant human seat's panel

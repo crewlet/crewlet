@@ -1153,7 +1153,7 @@ func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
 	buffers := redact.NewStageBuffers(1)
 	value := bytes.Repeat([]byte("a tool call read main.go and said "+storeValue+" "), 60)
 	scrub := func() {
-		out, err := scrubStoreValue(t.Context(), bytes.Clone(value), s, marks, buffers)
+		out, err := scrubStoreValue(t.Context(), bytes.Clone(value), "", s, marks, buffers)
 		if err != nil || bytes.Contains(out, []byte(storeValue)) {
 			t.Fatalf("a value scrubbed to %q, %v", out, err)
 		}

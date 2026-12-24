@@ -173,6 +173,8 @@ func TestANodeStartsBesideTheFloorOfAnEvictedPeer(t *testing.T) {
 	if err != nil || !res.Complete() {
 		t.Fatalf("evict the peer: %v (%+v)", err, res)
 	}
+	// Its own trim publishes this log's floor at its start, over the one below.
+	quietRetention(t, e)
 	running, before := e.core.Load().log.Domain(worklet.Domain{}.Name()), trackerStands(e)
 	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 		Domain: running.domain.Name(), Generation: before.Generation + 1, TrimTo: 1, Floor: 1,

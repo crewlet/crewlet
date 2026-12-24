@@ -2,9 +2,9 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -29,16 +29,30 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	// Unreadable, the log's own records still answer, and the reanchor refuses on
 	// the register unless forced ([statelog.ReanchorInputs.RegisterReadable]).
 	rows, _ := c.log.fleet.Positions(ctx)
+	unread := func(err error, other *runningLog) error {
+		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
+			"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
+			"Check the broker and re-run", other.spec.Name, on.spec.Name)
+	}
+	created := map[string]time.Time{}
+	for _, running := range c.log.running() {
+		if !running.domain.ClaimsIdentity() {
+			continue
+		}
+		stats, err := running.log.Stats(ctx)
+		if err != nil {
+			return nil, unread(err, running)
+		}
+		created[running.domain.Name()] = stats.CreatedAt
+	}
 	var out []statelog.ReanchoredElsewhere
 	for _, other := range c.log.running() {
 		if other == on || !other.domain.ClaimsIdentity() {
 			continue
 		}
-		peers, err := c.log.reanchorersOf(ctx, other, rows)
+		peers, err := c.log.reanchorersOf(ctx, other, rows, created[other.domain.Name()])
 		if err != nil {
-			return nil, reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
-				"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
-				"Check the broker and re-run", other.spec.Name, on.spec.Name)
+			return nil, unread(err, other)
 		}
 		for _, peer := range slices.Sorted(maps.Keys(peers)) {
 			stands := peers[peer]
@@ -48,28 +62,31 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 					"Check the broker and re-run", peer, on.spec.Name)
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
-				Behind: c.log.aheadOf(rows, peer), Level: stands.level, Deleted: stands.deleted})
+				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted})
 		}
 	}
 	return out, nil
 }
 
-// aheadOf is whether this node stands past peer's generation of a log that claims
-// identity, by peer's row: peer can then adopt from nobody who isn't. False for a peer
-// with no row. ON A LOG BUILT AGAIN whichever of the two is on the new stream is past the
-// other, whatever the numbers: this node's 1 there is past peer's 2 on the deleted one.
-func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string) bool {
+// aheadOf is whether this node stands past peer's rows of a log that claims identity, by
+// peer's row and each log's live stream, created then: peer can then adopt from nobody who
+// isn't. False for a peer with no row. AS PEER WOULD JUDGE THIS NODE ([pastRows.overtakenBy]),
+// or each of the two could send an operator to the other.
+func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string, created map[string]time.Time) bool {
 	i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == peer })
 	return i >= 0 && slices.ContainsFunc(s.running(), func(running *runningLog) bool {
-		at, runs := rows[i].Domains[running.domain.Name()]
-		stance := running.runner.Stance()
-		switch {
-		case !runs || !running.domain.ClaimsIdentity():
+		name := running.domain.Name()
+		at, runs := rows[i].Domains[name]
+		if !runs || !running.domain.ClaimsIdentity() {
 			return false
-		case sameStream(at.StreamCreatedAt, stance.KeyedTo):
-			return stance.At.Generation > at.Generation
 		}
-		return stance.At.Generation > 0 && !errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated)
+		stance := running.runner.Stance()
+		own := coord.DomainPosition{Generation: stance.At.Generation, StreamCreatedAt: stance.KeyedTo}
+		if own.StreamCreatedAt.IsZero() {
+			// Rows keyed to no stream are weighed by their number, as [sameStream] has it.
+			own.StreamCreatedAt = at.StreamCreatedAt
+		}
+		return pastOf(at.Generation, at.StreamCreatedAt, created[name]).overtakenBy(own)
 	})
 }
 
@@ -78,18 +95,16 @@ func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string) bool {
 type reanchorer struct{ level, deleted bool }
 
 // reanchorersOf is every live peer that opened, or stands in, a generation of
-// running past this node's rows ([pastRows]), and how.
-func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions) (map[string]reanchorer, error) {
+// running past this node's rows ([pastRows]), and how. created is its live stream's.
+func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions,
+	created time.Time) (map[string]reanchorer, error) {
+
 	domain := running.domain.Name()
 	own, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
 	if err != nil || !found {
 		return nil, err
 	}
-	stats, err := running.log.Stats(ctx)
-	if err != nil {
-		return nil, err
-	}
-	past := pastOf(own.At.Generation, own.KeyedTo, stats.CreatedAt)
+	past := pastOf(own.At.Generation, own.KeyedTo, created)
 	through := own.At.Generation
 	for _, row := range rows {
 		through = max(through, row.Domains[domain].Generation)
@@ -104,7 +119,11 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 		return nil, err
 	}
 	reanchored, further := reanchoredPeers(rows, domain, past, openers, s.nodeID, nil)
-	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), slices.Concat(reanchored, further))
+	candidates := slices.Clone(reanchored)
+	for _, peer := range further {
+		candidates = append(candidates, peer.Node)
+	}
+	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), candidates)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +139,7 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 		out[peer] = reanchorer{level: !above[peer]}
 	}
 	for _, peer := range further {
-		out[peer] = reanchorer{deleted: true}
+		out[peer.Node] = reanchorer{level: peer.Level, deleted: true}
 	}
 	maps.DeleteFunc(out, func(peer string, _ reanchorer) bool { return evicted[peer] })
 	return out, nil

@@ -1239,7 +1239,7 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 		ledger := make([]LedgerRow, 0, len(s.Turns.Ledger))
 		for _, l := range s.Turns.Ledger {
 			t := l.Tokens
-			ledger = append(ledger, LedgerRow{Wake: l.Wake, Disposition: l.Disposition,
+			ledger = append(ledger, LedgerRow{Wake: l.Wake, Disposition: types.WakeDisposition(l.Disposition),
 				Outcome: l.Outcome, Turns: l.Turns,
 				Input: int64(t.Input), Output: int64(t.Output), CacheRead: int64(t.CacheRead),
 				CacheWrite: int64(t.CacheWrite), Gapped: int64(t.Gapped)})

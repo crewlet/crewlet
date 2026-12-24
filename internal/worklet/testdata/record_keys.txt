@@ -8,15 +8,39 @@ decision.Decision.role
 decision.Evidence.kind
 decision.Evidence.label
 decision.Evidence.ref
+decision.EvidenceKind artifact
+decision.EvidenceKind page
+decision.EvidenceKind run
+decision.EvidenceKind task
+decision.EvidenceKind turn
+decision.EvidenceKind url
 decision.Inform.channel
 decision.Inform.surface
+decision.InformSurface chat
+decision.InformSurface slack
 decision.Option.detail
 decision.Option.id
 decision.Option.label
+decision.Role approver
+decision.Role contributor
 delegated.Act.approve
 delegated.Act.digest
 delegated.Act.host
 delegated.Act.kind
+delegated.Kind account_admin
+delegated.Kind ad_spend
+delegated.Kind deploy
+delegated.Kind other
+delegated.Kind pr_merge
+delegated.Kind public_post
+delegated.Kind ssh_operate
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
 inbox.Entry.position
 inbox.Entry.record_id
 inbox.Entry.until
@@ -66,15 +90,57 @@ types.WorkingFor.apps
 types.WorkingFor.kind
 types.WorkingFor.login
 types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger
 worklet.AnsweredDecision.choice
 worklet.AnsweredDecision.inform
 worklet.AnsweredDecision.question
+worklet.AuthorKind agent
+worklet.AuthorKind human
+worklet.AuthorKind operator
+worklet.AuthorKind system
 worklet.BodyRevision.at
 worklet.BodyRevision.author
 worklet.BodyRevision.author_kind
 worklet.BodyRevision.body
 worklet.BodyRevision.task
 worklet.BodyRevision.version
+worklet.ChangeKind archived
+worklet.ChangeKind assignee
+worklet.ChangeKind catalogue_updated
+worklet.ChangeKind change_settled
+worklet.ChangeKind checklist
+worklet.ChangeKind collaborators
+worklet.ChangeKind comment
+worklet.ChangeKind comment_edited
+worklet.ChangeKind comment_removed
+worklet.ChangeKind comment_resolved
+worklet.ChangeKind created
+worklet.ChangeKind dead_wait
+worklet.ChangeKind dead_wait_ended
+worklet.ChangeKind fields
+worklet.ChangeKind file_removed
+worklet.ChangeKind file_written
+worklet.ChangeKind flow
+worklet.ChangeKind moved
+worklet.ChangeKind person_updated
+worklet.ChangeKind policy_changed
+worklet.ChangeKind prioritised
+worklet.ChangeKind project_created
+worklet.ChangeKind project_updated
+worklet.ChangeKind purged
+worklet.ChangeKind relations
+worklet.ChangeKind removed
+worklet.ChangeKind reparented
+worklet.ChangeKind restored
+worklet.ChangeKind routed
+worklet.ChangeKind status
+worklet.ChangeKind tags
+worklet.ChangeKind view_deleted
+worklet.ChangeKind view_saved
+worklet.ChangeKind watchers
 worklet.ChangeSettlement.at
 worklet.ChangeSettlement.ref
 worklet.ChangeSettlement.source
@@ -157,6 +223,19 @@ worklet.FieldDef.required
 worklet.FieldDef.required_in_subtasks
 worklet.FieldDef.slug
 worklet.FieldDef.type
+worklet.FieldType checkbox
+worklet.FieldType date
+worklet.FieldType dropdown
+worklet.FieldType email
+worklet.FieldType labels
+worklet.FieldType number
+worklet.FieldType people
+worklet.FieldType progress
+worklet.FieldType relationship
+worklet.FieldType rollup
+worklet.FieldType text
+worklet.FieldType textarea
+worklet.FieldType url
 worklet.File.content_type
 worklet.File.created_at
 worklet.File.created_by
@@ -171,6 +250,18 @@ worklet.File.updated_at
 worklet.File.updated_by
 worklet.File.v
 worklet.File.version
+worklet.FlowCause budget
+worklet.FlowCause departed
+worklet.FlowCause limit
+worklet.FlowCause nobody
+worklet.FlowCause parked
+worklet.FlowCause parked_elsewhere
+worklet.FlowCause paused
+worklet.FlowCause question
+worklet.FlowCause run
+worklet.FlowCause start
+worklet.FlowCause turn
+worklet.FlowCause unplaced
 worklet.FlowNotice.cause
 worklet.FlowNotice.id
 worklet.FlowNotice.role
@@ -190,6 +281,15 @@ worklet.FlowRecord.state
 worklet.FlowRecord.task
 worklet.FlowRecord.told
 worklet.FlowRecord.until
+worklet.FlowRole assignee
+worklet.FlowRole lead
+worklet.FlowState blocked
+worklet.FlowState due
+worklet.FlowState held
+worklet.FlowState moving
+worklet.FlowState stuck
+worklet.FlowState waiting
+worklet.FlowState working
 worklet.Generation.from
 worklet.Generation.gen
 worklet.Generation.given_up
@@ -239,6 +339,11 @@ worklet.Person.v
 worklet.Person.version
 worklet.Placement.rank
 worklet.Placement.task
+worklet.Priority high
+worklet.Priority low
+worklet.Priority none
+worklet.Priority normal
+worklet.Priority urgent
 worklet.Project.archived
 worklet.Project.chart_epoch
 worklet.Project.created_at
@@ -259,6 +364,25 @@ worklet.RankOrder.project
 worklet.RankOrder.scoped_through
 worklet.RankOrder.v
 worklet.RankOrder.version
+worklet.Reason answered
+worklet.Reason asked
+worklet.Reason assignee
+worklet.Reason blocking
+worklet.Reason checklist
+worklet.Reason collaborator
+worklet.Reason flow
+worklet.Reason lead_fallback
+worklet.Reason mention
+worklet.Reason parent_assignee
+worklet.Reason prioritised
+worklet.Reason purged
+worklet.Reason reporter
+worklet.Reason routed_to
+worklet.Reason thread
+worklet.Reason unassigned
+worklet.Reason unblocked
+worklet.Reason unwatched
+worklet.Reason watcher
 worklet.RecordEnvelope.created_at
 worklet.RecordEnvelope.gen
 worklet.RecordEnvelope.needs
@@ -273,6 +397,10 @@ worklet.Relation.kind
 worklet.Relation.note
 worklet.Relation.one_sided_final
 worklet.Relation.other
+worklet.RelationKind duplicates
+worklet.RelationKind linked
+worklet.RelationKind page
+worklet.RelationKind waiting_on
 worklet.Replacement.item
 worklet.Replacement.url
 worklet.Rollup.field
@@ -327,6 +455,16 @@ worklet.Spend.sent_back
 worklet.Spend.tokens
 worklet.Spend.turns
 worklet.Spend.wall_ms
+worklet.Status cancelled
+worklet.Status closed
+worklet.Status done
+worklet.Status in_progress
+worklet.Status in_review
+worklet.Status todo
+worklet.StatusGroup active
+worklet.StatusGroup closed
+worklet.StatusGroup done
+worklet.StatusGroup not_started
 worklet.Subject.id
 worklet.Subject.kind
 worklet.Tag.archived
@@ -434,6 +572,11 @@ worklet.TaskPatch.tags
 worklet.TaskPatch.title
 worklet.TaskPatch.type
 worklet.TaskPatch.watchers
+worklet.TermKind container
+worklet.TermKind domain
+worklet.TermKind family
+worklet.TermKind key
+worklet.TermKind object
 worklet.Tombstone.at
 worklet.Tombstone.by
 worklet.Tombstone.kind
@@ -463,6 +606,9 @@ worklet.Verification.at
 worklet.Verification.by
 worklet.Verification.evidence
 worklet.Verification.outcome
+worklet.VerifiedOutcome failed
+worklet.VerifiedOutcome passed
+worklet.VerifiedOutcome unknown
 worklet.View.container
 worklet.View.created_at
 worklet.View.created_by
@@ -479,6 +625,21 @@ worklet.View.type
 worklet.View.updated_at
 worklet.View.v
 worklet.View.version
+worklet.ViewType board
+worklet.ViewType calendar
+worklet.ViewType list
+worklet.ViewType table
+worklet.ViewType timeline
+worklet.WakeOn change
+worklet.WakeOn fail
+worklet.WakeOn pass
+worklet.WatchEnd expired
+worklet.WatchEnd left
+worklet.WatchEnd stopped
+worklet.WatchEnd woke
+worklet.WatchEvent changed
+worklet.WatchEvent ended
+worklet.WatchEvent registered
 worklet.WatchRecord.by
 worklet.WatchRecord.check
 worklet.WatchRecord.end

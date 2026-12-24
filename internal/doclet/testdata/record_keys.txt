@@ -1,3 +1,16 @@
+doclet.AuthorKind agent
+doclet.AuthorKind human
+doclet.AuthorKind operator
+doclet.ChangeKind comment
+doclet.ChangeKind comment_edited
+doclet.ChangeKind created
+doclet.ChangeKind labels
+doclet.ChangeKind moved
+doclet.ChangeKind removed
+doclet.ChangeKind renamed
+doclet.ChangeKind saved
+doclet.ChangeKind status
+doclet.ChangeKind watchers
 doclet.CommentPatch.author
 doclet.CommentPatch.author_kind
 doclet.CommentPatch.body
@@ -80,10 +93,24 @@ doclet.ScopeSet.Terms
 doclet.ScopeTerm.c
 doclet.ScopeTerm.i
 doclet.ScopeTerm.k
+doclet.Status draft
+doclet.Status published
+doclet.Status trashed
 doclet.StatusPayload.reason
 doclet.StatusPayload.v
 doclet.Subject.i
 doclet.Subject.k
+doclet.TermKind container
+doclet.TermKind domain
+doclet.TermKind object
+doclet.TermKind title
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
 kind barrier
 kind container
 kind eviction
@@ -110,3 +137,7 @@ types.WorkingFor.apps
 types.WorkingFor.kind
 types.WorkingFor.login
 types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger
