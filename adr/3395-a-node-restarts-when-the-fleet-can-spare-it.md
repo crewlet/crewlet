@@ -10,6 +10,8 @@
   - `internal/engine.TestAStopIsNotHeldUpByTheFleet`
   - `internal/engine.TestAnOrderReplayedAfterTheNodeRestartedDoesNothing`
   - `internal/coord.TestOnlyANodeThatStandsAwayHoldsTheOthers`
+  - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
+  - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -17,19 +19,22 @@
 A person tells any node to restart or drain, through any other. The node told
 judges the order and carries it out itself.
 
-It goes while no other node is away and, to go down, while the broker keeps a
-majority of the copies of everything the node holds one of. It asks when it is
-told, and again once it has drained, and waits for the second answer still
-serving. A person can force either. Whatever runs the node can stop it at any
-time: the rule holds up an order, never a machine.
+It goes while no other node is away and, to go down, while the broker neither
+stops nor loses a message without it: the other copies of everything the node
+holds one of are a majority, and none of them lacks what the node's own holds.
+It asks when it is told, and again once it has drained, and waits for the second
+answer still serving. A person can force either. Whatever runs the node can stop
+it at any time: the rule holds up an order, never a machine.
 
 Who is away is one record for the whole fleet, written by compare-and-set, with
 an entry for every node that takes no work, whatever sent it away. An entry
 stands while the node's process renews it, and a restart's last write gives the
 node ten minutes to come back.
 
-Nothing is refused where waiting wouldn't help: what is kept in one copy or two
-stops without any one of them, whenever it goes.
+A majority refuses nothing where waiting wouldn't help: what is kept in one copy
+or two stops without any one of them, whenever it goes. And a copy that the
+node's own broker no longer writes counts for neither rule, since only its next
+start mends that.
 
 ## Why the obvious alternatives are wrong
 
@@ -48,6 +53,10 @@ once, each finds the other there and goes.
 restarted too.
 
 **Asking once** isn't enough, since a drain takes as long as an agent's turn.
+
+**Waiting for the alarm of a short copy** isn't either. It takes a minute from the
+member's start, and in that minute the last node that holds a message can go. So
+the node that would go compares the copies itself.
 
 ## What this does not decide
 

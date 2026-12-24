@@ -410,6 +410,16 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 	return q.embedded.copies.Short()
 }
 
+// OthersLack is the streams another member holds fewer messages of than this node's
+// embedded broker, now, each with the members that do, and the members that gave no
+// answer ([shortcopy.Watch.OthersLack]). None where [Queue.ShortCopies] has none.
+func (q *Queue) OthersLack(ctx context.Context) (lacking map[string][]string, silent []string, err error) {
+	if q.embedded == nil {
+		return nil, nil, nil
+	}
+	return q.embedded.copies.OthersLack(ctx)
+}
+
 // RefillShortCopies lets this node's embedded broker take a copy that stays short
 // anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
 func (q *Queue) RefillShortCopies(ctx context.Context) {

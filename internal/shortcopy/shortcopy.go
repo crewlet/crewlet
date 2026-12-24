@@ -159,6 +159,14 @@
 // it lacked itself then read as missing, though the others held it.
 // docs/guides/deployment.md says how to read them with a server of their own instead.
 //
+// # Before a member stops
+//
+// A whole copy that was away can come back as short as the short one. So whoever stops a
+// member asks first whether the others lack what its copies hold ([Watch.OthersLack],
+// ADR-3395), and waits for no alarm to say so: a member reports its own copy a minute
+// after its start, and in a fleet restarted one member after the other the last one that
+// holds a message could be gone by then.
+//
 // # What it does not cover
 //
 // While the whole copy is down, the short ones have nobody to compare with that holds
