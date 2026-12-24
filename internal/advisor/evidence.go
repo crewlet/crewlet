@@ -100,7 +100,8 @@ type Evidence struct {
 	// Runs is every executor run in the window that ended for memory or on
 	// its round cap.
 	Runs []EndedRun
-	// Fires is every schedule fire in the window whose turn could be read.
+	// Fires is each schedule's fires in the window whose turns could be read, one
+	// a schedule, in order of the schedule.
 	Fires []ScheduleFire
 	// Stops is every turn in the window refused on a token budget.
 	Stops []BudgetStop

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,20 +18,25 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// firesUsage answers the week's fires in pages, newest first.
+// firesUsage answers runs, newest first, in pages of page at most, each after the
+// run the one before ended on, as the store does.
 type firesUsage struct {
 	UsageReads
-	pages [][]usage.ScheduleRun
+	runs  []usage.ScheduleRun
+	page  int
 	reads *int
 }
 
 func (f firesUsage) ScheduleRuns(_ context.Context, q usage.ScheduleRunsQuery) ([]usage.ScheduleRun, bool, error) {
-	if q.BeforeAt.IsZero() {
-		*f.reads = 0
-	}
-	i := min(*f.reads, len(f.pages)-1)
 	*f.reads++
-	return f.pages[i], i < len(f.pages)-1, nil
+	left := f.runs
+	if !q.BeforeAt.IsZero() {
+		left = left[1+slices.IndexFunc(left, func(r usage.ScheduleRun) bool {
+			return r.FiredAt.Shown().Equal(q.BeforeAt) && r.Key() == q.BeforeKey
+		}):]
+	}
+	n := min(len(left), q.Limit, f.page)
+	return slices.Clone(left[:n]), n < len(left), nil
 }
 
 // movesWork is a tracker that says which turns moved work, and movesPages and
@@ -58,19 +64,19 @@ type (
 )
 
 func (m movesWork) TurnsMoved(_ context.Context, q worklet.TurnsMovedQuery) (map[string]bool, error) {
-	*m.asked = q.Turns
+	*m.asked = append(*m.asked, q.Turns...)
 	return m.moved, nil
 }
 
 func (m movesPages) TurnsMovedPages(_ context.Context, q doclet.TurnsMovedQuery) (map[string]bool, error) {
-	*m.asked = q.Turns
+	*m.asked = append(*m.asked, q.Turns...)
 	return m.moved, nil
 }
 
 func (h codeHost) CodeReads() (CodeReads, error) { return h.reads, nil }
 
 func (m movesCode) TurnsMovedCode(_ context.Context, q gitlet.TurnsMovedQuery) (map[string]bool, error) {
-	*m.asked = q.Turns
+	*m.asked = append(*m.asked, q.Turns...)
 	return m.moved, nil
 }
 
@@ -82,11 +88,11 @@ func (vendorWork) Kept() error {
 }
 
 // THE ADVISOR READS THE WEEK'S FIRES AND WHAT THEIR TURNS WROTE: every fire
-// back to the window's start, a page at a time, each by its seat's handle or
+// back to the window's start, a page at a time, counted by its seat's handle or
 // its unit, moved where the tracker, the pages or the code host says its turn
 // moved work (a schedule that saves pages or pushes code moves work). A fire
-// with no known turn, one still settling, one before the window and one of a
-// seat the chart no longer holds are left out.
+// with no known turn, one still settling, one after the window, one before it and
+// one of a seat the chart no longer holds are left out.
 func TestTheAdvisorReadsTheWeeksFiresAndWhatTheirTurnsWrote(t *testing.T) {
 	t.Parallel()
 	cfg, err := config.ParseCompany([]byte("name: Acme\nproviders:\n  llm:\n    p: {model: m}\n  sandbox: {fake: true}\n" +
@@ -108,12 +114,15 @@ func TestTheAdvisorReadsTheWeeksFiresAndWhatTheirTurnsWrote(t *testing.T) {
 	var askedWork, askedPages, askedCode []string
 	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil),
 		Company: func() (*config.Company, *org.Organization) { return cfg, roster },
-		Usage: firesUsage{reads: &reads, pages: [][]usage.ScheduleRun{
-			{fire("role", sre.String(), "t-new", 10*time.Minute), fire("role", sre.String(), "t-1", time.Hour+time.Minute),
-				fire("role", sre.String(), "", 2*time.Hour)},
-			{fire("unit", "night", "t-2", 3*time.Hour), fire("role", "a-gone", "t-3", 4*time.Hour),
-				fire("role", sre.String(), "t-4", 5*time.Hour), fire("role", sre.String(), "t-5", 6*time.Hour),
-				fire("role", sre.String(), "t-old", 8*24*time.Hour)},
+		Usage: firesUsage{reads: &reads, page: 4, runs: []usage.ScheduleRun{
+			fire("role", sre.String(), "t-after", -time.Minute),
+			fire("role", sre.String(), "t-new", 10*time.Minute), fire("role", sre.String(), "t-1", time.Hour+time.Minute),
+			fire("role", sre.String(), "", 2*time.Hour),
+			fire("unit", "night", "t-2", 3*time.Hour), fire("role", "a-gone", "t-3", 4*time.Hour),
+			fire("role", sre.String(), "t-4", 5*time.Hour), fire("role", sre.String(), "t-5", 6*time.Hour),
+			fire("role", sre.String(), "t-old", 8*24*time.Hour), fire("role", sre.String(), "t-older", 9*24*time.Hour),
+			fire("role", sre.String(), "t-older", 10*24*time.Hour), fire("role", sre.String(), "t-older", 11*24*time.Hour),
+			fire("role", sre.String(), "t-older", 12*24*time.Hour),
 		}},
 		Work:  movesWork{moved: map[string]bool{"t-2": true}, asked: &askedWork},
 		Pages: movesPages{moved: map[string]bool{"t-4": true}, asked: &askedPages},
@@ -123,29 +132,76 @@ func TestTheAdvisorReadsTheWeeksFiresAndWhatTheirTurnsWrote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []advisor.ScheduleFire{
-		{Seat: "sre", Name: "health-check", Moved: true},
-		{Unit: "night", Name: "health-check", Moved: true},
-		{Seat: "sre", Name: "health-check", Moved: true},
-		{Seat: "sre", Name: "health-check"},
-	}
+	want := []advisor.ScheduleFire{{Unit: "night", Name: "health-check", Runs: 1, Moved: 1},
+		{Seat: "sre", Name: "health-check", Runs: 3, Moved: 2}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("fires = %+v, want %+v", got, want)
 	}
-	known := []string{"t-1", "t-2", "t-3", "t-4", "t-5"}
+	known := []string{"t-1", "t-2", "t-4", "t-5"}
 	for half, asked := range map[string][]string{"tracker": askedWork, "pages": askedPages, "code host": askedCode} {
 		if !reflect.DeepEqual(asked, known) {
-			t.Errorf("asked the %s about %v, want every settled turn in the window", half, asked)
+			t.Errorf("asked the %s about %v, want every turn that is counted", half, asked)
 		}
 	}
-	if reads != 2 {
-		t.Errorf("read %d pages, want both, stopping at the window's start", reads)
+	if reads != 3 {
+		t.Errorf("read %d pages of four, want three, stopping at the window's start", reads)
 	}
 
 	s.Work = vendorWork{}
 	if got, err := s.scheduleFires(t.Context(), now); err != nil || got != nil {
 		t.Errorf("a vendor's tracker: fires = %+v, %v, want none judged and no error", got, err)
 	}
+}
+
+// HOWEVER MANY RUNS A WEEK HOLDS, EACH SCHEDULE IS JUDGED, a page's turns asked
+// about at once and never more. Mutation: stop after some number of pages, and
+// the week's first days are missing; ask about the whole week, and the question
+// grows with it.
+func TestAWeekOfManyFiresIsCountedWhole(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
+	const fires = 6 * 24 * 12 // six days of one due every five minutes, two each time
+	var runs []usage.ScheduleRun
+	moved := map[string]bool{}
+	for i := range fires {
+		for _, name := range []string{"triage", "poll"} {
+			turn := fmt.Sprintf("%s-%d", name, i)
+			runs = append(runs, usage.ScheduleRun{ScopeType: "unit", ScopeID: "night", Name: name, TurnID: turn,
+				FiredAt: fleettime.StoredStarted(now.Add(-2*time.Hour - time.Duration(i)*5*time.Minute)), Outcome: "fired"})
+			moved[turn] = name == "triage" && i%4 == 0 || i == fires-1
+		}
+	}
+	var reads, most int
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil),
+		Usage: firesUsage{reads: &reads, page: len(runs), runs: runs}, Work: manyMoves{moved: moved, most: &most}}
+	got, err := s.scheduleFires(t.Context(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []advisor.ScheduleFire{{Unit: "night", Name: "poll", Runs: fires, Moved: 1},
+		{Unit: "night", Name: "triage", Runs: fires, Moved: fires/4 + 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("fires = %+v, want %+v", got, want)
+	}
+	if most != firesPage {
+		t.Errorf("the tracker was asked about %d turns at once, want a page's %d", most, firesPage)
+	}
+}
+
+// manyMoves is a tracker that keeps the most turns it was asked about at once.
+type manyMoves struct {
+	WorkReader
+	moved map[string]bool
+	most  *int
+}
+
+func (m manyMoves) TurnsMoved(_ context.Context, q worklet.TurnsMovedQuery) (map[string]bool, error) {
+	*m.most = max(*m.most, len(q.Turns))
+	out := map[string]bool{}
+	for _, turn := range q.Turns {
+		out[turn] = m.moved[turn]
+	}
+	return out, nil
 }
 
 // skipsUsage answers what the schedules skipped, by why, and keeps the windows
@@ -219,8 +275,8 @@ func TestAFireSettlesOnTheFleetsTimeNotEitherNodesClock(t *testing.T) {
 	var asked []string
 	s := Sources{FleetTime: fleettime.New(func() time.Time { return readerNow },
 		func() (time.Duration, time.Duration, bool) { return 2 * time.Hour, 0, true }),
-		Usage: firesUsage{reads: &reads, pages: [][]usage.ScheduleRun{{fire("t-half", 30*time.Minute),
-			fire("t-hour", time.Hour), fire("t-past", time.Hour+time.Nanosecond)}}},
+		Usage: firesUsage{reads: &reads, page: firesPage, runs: []usage.ScheduleRun{fire("t-half", 30*time.Minute),
+			fire("t-hour", time.Hour), fire("t-past", time.Hour+time.Nanosecond)}},
 		Work: movesWork{moved: map[string]bool{}, asked: &asked},
 	}
 	got, err := s.scheduleFires(t.Context(), readerNow)
@@ -230,7 +286,7 @@ func TestAFireSettlesOnTheFleetsTimeNotEitherNodesClock(t *testing.T) {
 	if want := []string{"t-past"}; !reflect.DeepEqual(asked, want) {
 		t.Errorf("judged the turns %v, want only %v: the others are still settling", asked, want)
 	}
-	if len(got) != 1 {
+	if want := []advisor.ScheduleFire{{Unit: "night", Name: "health-check", Runs: 1}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("fires = %+v, want the one settled", got)
 	}
 }

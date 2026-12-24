@@ -413,22 +413,9 @@ func firesOf(d Data) (any, []advisor.Record) {
 		Seat, Unit, Name string
 		Fires, Moved     int
 	}
-	by := map[[3]string]*tally{}
-	for _, f := range d.Evidence.Fires {
-		k := [3]string{f.Seat, f.Unit, f.Name}
-		t := by[k]
-		if t == nil {
-			t = &tally{Seat: f.Seat, Unit: f.Unit, Name: f.Name}
-			by[k] = t
-		}
-		t.Fires++
-		if f.Moved {
-			t.Moved++
-		}
-	}
 	out := []tally{}
-	for _, k := range slices.SortedFunc(maps.Keys(by), func(a, b [3]string) int { return slices.Compare(a[:], b[:]) }) {
-		out = append(out, *by[k])
+	for _, f := range d.Evidence.Fires {
+		out = append(out, tally{Seat: f.Seat, Unit: f.Unit, Name: f.Name, Fires: f.Runs, Moved: f.Moved})
 	}
 	return map[string]any{"schedules": out}, nil
 }
