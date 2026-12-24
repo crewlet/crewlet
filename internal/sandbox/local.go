@@ -2105,12 +2105,17 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if ctx.Err() != nil {
 			return
 		}
-		// SEEN NOW, before it goes: no launch beside this one removes it too, and
-		// a container the runtime keeps is tried again a grace later.
-		markSeen(layout)
+		if !lastSeen(layout).Before(cutoff) {
+			continue // Another launch took it while this one removed those before.
+		}
+		// STAMPED WHILE IT GOES, which the runtime may take longer over than a
+		// grace: no launch beside this one removes it too, and what stays is
+		// tried again a grace later.
+		stop := keepStamped(layout)
 		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(layout.id)}
-		if !box.discard(ctx) {
-			markSeen(layout)
+		removed := box.discard(ctx)
+		stop()
+		if !removed {
 			continue
 		}
 		localLog.Info("local_sandbox_orphan_reaped", "sandbox_id", layout.id)

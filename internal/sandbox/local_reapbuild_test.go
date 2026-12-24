@@ -164,6 +164,18 @@ func said(logs *syncBuffer, event string, layout boxLayout) int {
 	return n
 }
 
+// stampedAnew ages layout's stamp, as a step that takes hours would, and waits
+// for whatever holds the box at that step to stamp it again.
+func stampedAnew(t *testing.T, layout boxLayout, step string) {
+	t.Helper()
+	old := time.Unix(1_000_000_000, 0)
+	if err := os.Chtimes(layout.aliveFile(), old, old); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 30*time.Second, func() bool { return !lastSeen(layout).Equal(old) },
+		"nothing stamps the build at the "+step)
+}
+
 func gone(layout boxLayout) bool {
 	_, err := os.Stat(layout.root)
 	return errors.Is(err, fs.ErrNotExist)
@@ -203,12 +215,7 @@ func TestABuildAtWorkIsStampedToItsEnd(t *testing.T) {
 		if len(boxes) != 1 {
 			t.Fatalf("at the %s there are %d boxes, want the build's", step, len(boxes))
 		}
-		old := time.Unix(1_000_000_000, 0)
-		if err := os.Chtimes(boxes[0].aliveFile(), old, old); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, 30*time.Second, func() bool { return !lastSeen(boxes[0]).Equal(old) },
-			"nothing stamps the build at the "+step)
+		stampedAnew(t, boxes[0], step)
 		other.reapOrphans(t.Context(), time.Minute)
 		if gone(boxes[0]) {
 			t.Fatalf("the build was reaped at the %s", step)
@@ -333,42 +340,61 @@ func TestWhatStaysOfALeftBuildIsTriedOnceAGrace(t *testing.T) {
 	}
 }
 
-// A LEFT BUILD IS TAKEN BY ONE LAUNCH AT A TIME: one that comes while another has
-// its container removed, which may take the runtime minutes, leaves it alone
-// rather than ask again and say that a removal under way was refused.
+// A LEFT BUILD IS TAKEN BY ONE LAUNCH AT A TIME, however long the runtime takes
+// over its container: another launch leaves it alone meanwhile, rather than ask
+// again and say that a removal under way was refused. Nor does a launch take one
+// that another took after both had listed it.
 //
-// Mutation: make the box seen only once its removal failed, and this goes red.
+// Mutations, each red: stamp a build once as it is taken, or not at all; ask its
+// age as the boxes are listed alone.
 func TestALeftBuildIsTakenByOneLaunchAtATime(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	runtime := newBuildRuntime(t, "docker", root)
-	left := leftBuild(t, runtime.cell(root, nil))
+	local := runtime.cell(root, nil)
+	local.stampEvery = time.Millisecond
+	for range 2 {
+		if _, err := local.create(t.Context(), Spec{Placement: Container}, createOptions{build: true}); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	builds := boxesUnder(t, local) // in the order a launch takes them
+	for _, left := range builds {
+		ageBox(t, &containerBox{layout: left}, 2*time.Hour)
+	}
 	at, on := runtime.hold(t)
 	reap := func() <-chan struct{} {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runtime.cell(root, nil).reapOrphans(t.Context(), time.Minute)
+			local.reapOrphans(t.Context(), time.Minute)
 		}()
 		return done
+	}
+	asksNoMore := func(launch <-chan struct{}, which string) {
+		select {
+		case <-launch:
+		case step := <-at:
+			t.Errorf("the %s launch asked the runtime for another %s", which, step)
+			on()
+			<-launch
+		}
 	}
 
 	first := reap()
 	if step := <-at; step != "rm" {
 		t.Fatalf("the reaper asked the runtime for its %s, want its rm", step)
 	}
-	second := reap()
-	select {
-	case <-second:
-	case step := <-at:
-		t.Errorf("a second launch asked the runtime for its %s too", step)
-		on()
-	}
+	markSeen(builds[1]) // as another launch takes it
+	stampedAnew(t, builds[0], "removal")
+	asksNoMore(reap(), "second")
 	on()
-	<-first
-	<-second
-	if !gone(left) || runtime.holds(left) {
-		t.Errorf("the box is gone: %v, its container kept: %v; want neither there", gone(left), runtime.holds(left))
+	asksNoMore(first, "first")
+	for i, taken := range []bool{true, false} {
+		if gone(builds[i]) != taken || runtime.holds(builds[i]) == taken {
+			t.Errorf("build %d is gone: %v, its container kept: %v; want it gone whole: %v", i, gone(builds[i]),
+				runtime.holds(builds[i]), taken)
+		}
 	}
 }
 
