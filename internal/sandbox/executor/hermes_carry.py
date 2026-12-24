@@ -1867,44 +1867,60 @@ def enabled_in(text, plugin):
     return under(line + 1, held.lc.col if held else col + 2, ["- " + plugin])
 
 
-# WHAT CHECKOUT HANDING ALONE READS OF HERMES'S OWN CODE, each by module, name (dotted for a class's method) and the
-# parameters it is called with (None: a constant): checked at every launch (gate). A release that moved one starts the
-# run without its checkouts and the mid-run hand, said once by name, since a wrong render or verdict would hand a
-# model what Hermes itself would not, and nothing but checkout handing needs them. When another plugin rewrites the
-# same tool result, Hermes keeps the first answer, so that clone's instructions are not handed during the run; the
-# plugin never orders itself ahead of another. ONLY A NAME NOTHING STANDS IN FOR IS LISTED: what only sizes a hand is
-# in PLUGIN_INTERNALS. A Hermes release bump re-checks the three lists against its source; a test holds them to every
-# name the two scripts import from Hermes, every hook they register and every call they make to its gateway. A method
-# of what Hermes answers with is listed by hand, and what such an answer holds is not.
-CHECKOUT_INTERNALS = (
-    ("hermes_cli.env_loader", "load_hermes_dotenv", ("hermes_home", "load_external_secrets")),
-    ("agent.prompt_builder", "build_context_files_prompt", ("cwd", "skip_soul", "context_length")),
-    ("agent.prompt_builder", "discover_context_files", ("cwd_path",)),
-    ("agent.skill_utils", "_skills_cfg_get", ("key",)),
-    ("agent.skill_utils", "get_disabled_skill_names", ("platform",)),
-    ("agent.skill_utils", "_candidate_project_skills_dirs", ("root",)),
-    ("agent.skill_utils", "iter_skill_index_files", ("skills_dir", "filename")),  # mirrored, bounded: skill_index
-    ("agent.skill_utils", "iter_project_skill_files", ("project_dir",)),  # mirrored in skill_names
-    ("agent.skill_utils", "EXCLUDED_SKILL_DIRS", None),
-    ("agent.skill_utils", "SKILL_SUPPORT_DIRS", None),
-    ("agent.skill_utils", "_PROJECT_QUARANTINE_CACHE", None),
-    ("agent.skill_utils", "is_project_root_trusted", ("root",)),
-    ("agent.skill_utils", "is_quarantined_project_skill", ("skill_md",)),
-    ("agent.skill_utils", "get_skill_search_roots", ("local", "include_project")),
-    ("agent.skill_utils", "parse_frontmatter", ("content",)),
-    ("agent.skill_utils", "TIER_PROJECT", None),
-    ("agent.model_metadata", "get_model_context_length",
-     ("model", "base_url", "api_key", "config_context_length", "provider", "custom_providers")),
-    ("agent.agent_init", "_scope_context_length_to_default_runtime",
-     ("agent", "_agent_cfg", "_model_cfg", "_custom_providers", "_config_context_length", "base_url")),
-    ("hermes_cli.config", "get_compatible_custom_providers", ("config",)),
-    ("hermes_cli.config", "get_custom_provider_context_length", ("model", "base_url", "custom_providers")),
-    ("hermes_cli.runtime_provider", "resolve_runtime_provider",
-     ("requested", "explicit_api_key", "explicit_base_url", "target_model")),
-    ("gateway.session_local_route", "resolve_launch_route", ("params", "config")),
-    ("hermes_cli.gateway_chat", "env_launch_flags", ()),
-    ("hermes_cli.plugins", "_resolve_hook_callback_timeout", ()),
-)
+# WHAT CHECKOUT HANDING ALONE READS OF HERMES'S OWN CODE, by the part of a hand that is lost without it, each by module,
+# name (dotted for a class's method) and THE CALL THE RUN MAKES of it: how many arguments by position, then those by
+# keyword (None: a constant). Checked at every launch (internals), by whether that call would still be taken: a
+# parameter renamed, added with a default or dropped is no move while it is. A part that moved costs that part alone,
+# said by name, since a wrong render or verdict would hand a model what Hermes itself would not:
+#   settings      the box's .env, under which everything else is read: no checkout is handed, nor a later clone
+#   instructions  a checkout's instructions
+#   skills        a checkout's skills
+#   hand          the hand of a repository cloned during the run
+#   window        the window Hermes cuts long instructions to: they are cut to Hermes's floor, its own words in the cut
+# When another plugin rewrites the same tool result, Hermes keeps the first answer, so that clone's instructions are
+# not handed during the run; the plugin never orders itself ahead of another. ONLY A NAME THE RUN CALLS OR READS IS
+# LISTED, never one it mirrors (skill_index), whose signature says nothing of the mirror; what only sizes a hand during
+# the run is in PLUGIN_INTERNALS. A Hermes release bump re-checks the three lists against its source; a test holds
+# them to every name the two scripts import from Hermes, every hook they register, every call they make to its gateway,
+# and each call here to one the scripts make. A method of what Hermes answers with is listed by hand, and what such an
+# answer holds is not.
+CHECKOUT_INTERNALS = {
+    "settings": (
+        ("hermes_cli.env_loader", "load_hermes_dotenv", (0, "hermes_home", "load_external_secrets")),
+    ),
+    "instructions": (
+        # its context_length too, where it takes one (window_for)
+        ("agent.prompt_builder", "build_context_files_prompt", (0, "cwd", "skip_soul")),
+        ("agent.prompt_builder", "discover_context_files", (1,)),
+        ("hermes_cli.gateway_chat", "env_launch_flags", (0,)),
+    ),
+    "skills": (
+        ("agent.skill_utils", "_skills_cfg_get", (1,)),
+        ("agent.skill_utils", "get_disabled_skill_names", (1,)),
+        ("agent.skill_utils", "_candidate_project_skills_dirs", (1,)),
+        ("agent.skill_utils", "EXCLUDED_SKILL_DIRS", None),
+        ("agent.skill_utils", "SKILL_SUPPORT_DIRS", None),
+        ("agent.skill_utils", "_PROJECT_QUARANTINE_CACHE", None),
+        ("agent.skill_utils", "is_project_root_trusted", (1,)),
+        ("agent.skill_utils", "is_quarantined_project_skill", (1,)),
+        ("agent.skill_utils", "get_skill_search_roots", (0,)),
+        ("agent.skill_utils", "parse_frontmatter", (1,)),
+        ("agent.skill_utils", "TIER_PROJECT", None),
+    ),
+    "hand": (
+        ("hermes_cli.plugins", "_resolve_hook_callback_timeout", (0,)),
+    ),
+    "window": (
+        ("agent.model_metadata", "get_model_context_length",
+         (1, "base_url", "api_key", "config_context_length", "provider", "custom_providers")),
+        ("agent.agent_init", "_scope_context_length_to_default_runtime", (6,)),
+        ("hermes_cli.config", "get_compatible_custom_providers", (1,)),
+        ("hermes_cli.config", "get_custom_provider_context_length", (0, "model", "base_url", "custom_providers")),
+        ("hermes_cli.runtime_provider", "resolve_runtime_provider",
+         (0, "requested", "explicit_api_key", "explicit_base_url", "target_model")),
+        ("gateway.session_local_route", "resolve_launch_route", (2,)),
+    ),
+}
 
 # WHAT THE REST OF THE RUN READS OF HERMES'S OWN CODE (the overlay, the guard, the route and the store's carry), each by
 # its module, or every place it has had, and name: judged where each is read, never by the gate. The overlay refuses
@@ -2032,29 +2048,72 @@ def lost_to_plugin():
     return out
 
 
-def internals():
-    """Each CHECKOUT_INTERNALS entry this Hermes lacks, or whose parameters lack one the run passes, a phrase each."""
+@functools.cache
+def internals(part):
+    """Each entry of CHECKOUT_INTERNALS's part this Hermes lacks, or would not take the run's call of, a phrase each."""
     import inspect
     moved = []
-    for module, name, params in CHECKOUT_INTERNALS:
+    for module, name, call in CHECKOUT_INTERNALS[part]:
         try:
             found = importlib.import_module(module)
-            for part in name.split("."):
-                found = getattr(found, part)
+            for piece in name.split("."):
+                found = getattr(found, piece)
         except (ImportError, AttributeError):
             moved.append("%s.%s is gone" % (module, name))
             continue
-        if params is None:
+        if call is None:
             continue
         try:
-            have = inspect.signature(found).parameters
+            signature = inspect.signature(found)
         except (TypeError, ValueError):
             moved.append("%s.%s is no function" % (module, name))
             continue
-        lost = [p for p in params if p not in have]
-        if lost:
-            moved.append("%s.%s takes no %s" % (module, name, ", ".join(lost)))
+        try:
+            signature.bind(*[None] * call[0], **dict.fromkeys(call[1:]))
+        except TypeError as e:
+            moved.append("%s.%s no longer takes the runner's call: %s" % (module, name, e))
     return moved
+
+
+# What a part's loss is said with, the names that moved in it.
+MOVED = "Hermes Agent moved what the runner reads of its code (%s)"
+
+
+@functools.cache
+def noted(why):
+    """Says why a part failed on this process's error stream, once."""
+    sys.stderr.write("crewlet: part of a repository could not be read: %s\n" % why)
+
+
+def lost(part, read, apart, errors=None):
+    """What read() answers of a checkout's part, and why it is left out, one of them None: where this Hermes moved the
+    part ([internals]), and, apart, where read fails, so neither takes the other parts with it. errors is the file the
+    launch's gate has its error stream in: the failure goes there whole, and is said with it. THE PLUGIN HAS NONE, and
+    says [because]'s words alone: its gateway's error stream is a file of the Hermes home, which outlives the run,
+    and a failure whole can quote a box's file."""
+    moved = internals(part)
+    if moved:
+        return None, MOVED % "; ".join(moved)
+    try:
+        return read(), None
+    except Exception as e:
+        if not apart:
+            raise
+        why = because(e)
+        if errors:
+            traceback.print_exc()
+            why += "; its error stream is in %s" % errors
+        else:
+            noted(why)
+        return None, "Hermes Agent could not say what they bring (%s)" % why
+
+
+def window_for(render, window):
+    """The keyword render takes the window by, none where it takes none: Hermes then cuts as it does by itself."""
+    import inspect
+    have = inspect.signature(render).parameters
+    return {"context_length": window} if "context_length" in have or any(
+        p.kind is p.VAR_KEYWORD for p in have.values()) else {}
 
 
 def launch_window(model):
@@ -2100,57 +2159,79 @@ def launch_window(model):
 CONTEXT_HEADER = "# Project Context\n\nThe following project context files have been loaded and should be followed:\n\n"
 
 
-def checkout_gate(roots, window):
-    """The note helper's gate for roots (internal/notehelper's checkoutGate): for each, its instructions as a
-    session started there loads them, Hermes's own build_context_files_prompt (one kind, the first with a
-    non-empty file; every file through the injection scan; Hermes's cut at window tokens, None for Hermes's
-    floor), the files of that kind, and the skill directories such a session loads (only for a root
-    skills.trusted_project_dirs names, walked within its bounds ([skill_index]), each passing Hermes's quarantine
-    scan of its content now and not disabled), what it leaves out a line each; and every name the home's skills
-    are found by. The run's plugin imports it too."""
-    from agent import prompt_builder as pb, skill_utils as su
-    from hermes_cli.gateway_chat import env_launch_flags
-    ignore = bool(env_launch_flags().get("ignore_rules"))
-    discovery = su._skills_cfg_get("project_discovery") is not False
-    disabled = su.get_disabled_skill_names("cli")
+def checkout_gate(roots, window, apart=False, errors=None):
+    """The note helper's gate for roots (internal/notehelper's checkoutGate): for each, its instructions as a session
+    started there loads them and the files they come from ([checkout_instructions], at window tokens, None for
+    Hermes's floor), the skill directories such a session loads ([checkout_skills]), what it leaves out a line each;
+    and every name the home's skills are found by ([skill_names]), without which no skill is handed. A part this
+    Hermes moved is left out alone, said; so, apart, is one that fails, which otherwise fails the render. The run's
+    plugin imports it too."""
+    taken, unnamed = lost("skills", skill_names, apart, errors)
     checkouts = {}
     for root in roots:
-        path = Path(root)
-        entry = {"text": "", "files": [], "skills": [], "said": []}
-        found = pb.discover_context_files(path)
-        won = next((kind for kind, _label, _path, content in found if content), None)
-        if won is not None and ignore:
-            entry["said"].append("the instructions of %s are left out: HERMES_IGNORE_RULES has Hermes load no "
-                                 "project's" % root)
-        elif won is not None:
-            text = pb.build_context_files_prompt(cwd=str(path), skip_soul=True, context_length=window)
-            entry["text"] = text[len(CONTEXT_HEADER):] if text.startswith(CONTEXT_HEADER) else text
-            entry["files"] = [str(p) for kind, _label, p, content in found if kind == won and content]
-        dirs, skills = su._candidate_project_skills_dirs(path.resolve()), []
-        if not (discovery and su.is_project_root_trusted(path)):  # TRUST FIRST: an untrusted tree is never walked
-            if any_skill(dirs):
-                entry["said"].append("the skills of %s are left out: Hermes loads a checkout's skills only where "
-                                     "its skills.trusted_project_dirs names the checkout's root" % root)
+        path, said = Path(root), []
+        told, why = lost("instructions", lambda: checkout_instructions(path, window, said), apart, errors)
+        text, files = told or ("", [])
+        if why:
+            said.append("the instructions of %s are left out: %s" % (root, why))
+        skills, why = (None, unnamed) if unnamed else lost("skills", lambda: checkout_skills(path, said), apart, errors)
+        if why:
+            said.append("the skills of %s are left out: %s" % (root, why))
+        checkouts[root] = {"text": text, "files": files, "skills": skills or [], "said": said}
+    return {"checkouts": checkouts, "taken": taken or {}}
+
+
+def checkout_instructions(path, window, said):
+    """The instructions of the checkout at path, Hermes's own build_context_files_prompt (one kind, the first with a
+    non-empty file; every file through the injection scan; Hermes's cut at window tokens), and the files of that
+    kind; none, said, under HERMES_IGNORE_RULES."""
+    from agent import prompt_builder as pb
+    from hermes_cli.gateway_chat import env_launch_flags
+    found = pb.discover_context_files(path)
+    won = next((kind for kind, _label, _path, content in found if content), None)
+    if won is None:
+        return "", []
+    if env_launch_flags().get("ignore_rules"):
+        said.append("the instructions of %s are left out: HERMES_IGNORE_RULES has Hermes load no project's" % path)
+        return "", []
+    text = pb.build_context_files_prompt(cwd=str(path), skip_soul=True,
+                                         **window_for(pb.build_context_files_prompt, window))
+    return (text[len(CONTEXT_HEADER):] if text.startswith(CONTEXT_HEADER) else text,
+            [str(p) for kind, _label, p, content in found if kind == won and content])
+
+
+def checkout_skills(path, said):
+    """The skill directories a session started in the checkout at path loads: only for a root
+    skills.trusted_project_dirs names, walked within its bounds ([skill_index]), each passing Hermes's quarantine
+    scan of its content now and not disabled; what is left out goes to said."""
+    from agent import skill_utils as su
+    dirs, out = su._candidate_project_skills_dirs(path.resolve()), []
+    # TRUST FIRST: an untrusted tree is never walked
+    if su._skills_cfg_get("project_discovery") is False or not su.is_project_root_trusted(path):
+        if any_skill(dirs):
+            said.append("the skills of %s are left out: Hermes loads a checkout's skills only where its "
+                        "skills.trusted_project_dirs names the checkout's root" % path)
+        return out
+    try:
+        skills = [md for d in dirs for md in skill_index(d)]
+    except WalkBound as err:
+        said.append("the skills of %s are left out: %s" % (path, err))
+        return out
+    disabled = su.get_disabled_skill_names("cli")
+    for md in skills:
+        names = {md.parent.name, str(skill_frontmatter(md).get("name", md.parent.name))}
+        if quarantined_now(md):
+            said.append("the skill %s is left out: Hermes's scan quarantines it" % md.parent)
+        elif names & disabled:
+            said.append("the skill %s is left out: skills.disabled names it" % md.parent)
         else:
-            try:
-                skills = [md for d in dirs for md in skill_index(d)]
-            except WalkBound as err:
-                entry["said"].append("the skills of %s are left out: %s" % (root, err))
-        for md in skills:
-            names = {md.parent.name, str(skill_frontmatter(md).get("name", md.parent.name))}
-            if quarantined_now(md):
-                entry["said"].append("the skill %s is left out: Hermes's scan quarantines it" % md.parent)
-            elif names & disabled:
-                entry["said"].append("the skill %s is left out: skills.disabled names it" % md.parent)
-            else:
-                entry["skills"].append(str(md.parent))
-        checkouts[root] = entry
-    return {"checkouts": checkouts, "taken": skill_names()}
+            out.append(str(md.parent))
+    return out
 
 
 # A CHECKOUT'S SKILL WALKS ARE BOUNDED as the note helper bounds its own (internal/notehelper's maxWalkDirs and
 # maxWalkSkills for a walk, maxCopyFiles for a skill's files): Hermes's iter_skill_index_files follows every link
-# unguarded, so a clone linking a directory to itself walks without end (measured on 0.23.3: still running after
+# unguarded on 0.23.3, so a clone linking a directory to itself walks without end (measured: still running after
 # 20 s), which in the run's gateway would spin for the rest of the run. Past a bound the skills are left out, said.
 WALK_DIRS, WALK_SKILLS, SKILL_FILES = 4096, 1024, 1024
 
@@ -2160,9 +2241,10 @@ class WalkBound(Exception):
 
 
 def skill_index(skills_dir):
-    """iter_skill_index_files(skills_dir, "SKILL.md") as Hermes 0.23.3 walks it (links followed, EXCLUDED_SKILL_DIRS
-    and a skill's SKILL_SUPPORT_DIRS pruned, sorted), each directory once by device and inode, within WALK_DIRS
-    directories read and WALK_SKILLS skills; WalkBound past either."""
+    """iter_skill_index_files(skills_dir, "SKILL.md") as Hermes walks it (last compared with 1.1.0: links
+    followed, EXCLUDED_SKILL_DIRS and a skill's SKILL_SUPPORT_DIRS pruned, sorted), never called: each directory once
+    by device and inode, within WALK_DIRS directories read and WALK_SKILLS skills; WalkBound past either. 1.1.0's
+    own takes a limit, at which it ends without a word; the run says what it leaves out."""
     from agent import skill_utils as su
     seen, found, stack = set(), [], [str(skills_dir)]
     while stack:
@@ -2226,20 +2308,31 @@ def quarantined_now(md):
 def checkout_stamp(root):
     """What a render of root reads, as Hermes finds it, or None where it cannot be said within the walks' bounds:
     the root's trust; every context file Hermes's discovery finds there, a [path, mtime_ns, size] each; and, for a
-    trusted root, every file below each skill directory, as Hermes's scan reads them, within SKILL_FILES each. The
-    run's plugin renders a checkout again where a kept render's stamp no longer matches, or is None."""
-    from agent import prompt_builder as pb, skill_utils as su
+    trusted root, every file below each skill directory, as Hermes's scan reads them, within SKILL_FILES each. A part
+    this Hermes moved, or one that fails, stands as why, so the other's changes still show. The run's plugin renders a
+    checkout again where a kept render's stamp no longer matches, or is None."""
     path = Path(root)
-    trusted = su._skills_cfg_get("project_discovery") is not False and su.is_project_root_trusted(path)
-    files = [str(p) for _kind, _label, p, _content in pb.discover_context_files(path)]
-    try:
-        for md in [md for d in su._candidate_project_skills_dirs(path.resolve()) for md in skill_index(d)] \
-                if trusted else []:
-            files += skill_files(md.parent)
-    except WalkBound:
+
+    def instructions():
+        from agent import prompt_builder as pb
+        return [str(p) for _kind, _label, p, _content in pb.discover_context_files(path)]
+
+    def skills():
+        from agent import skill_utils as su
+        if su._skills_cfg_get("project_discovery") is False or not su.is_project_root_trusted(path):
+            return None
+        try:
+            return [p for d in su._candidate_project_skills_dirs(path.resolve()) for md in skill_index(d)
+                    for p in skill_files(md.parent)]
+        except WalkBound:
+            return WalkBound
+
+    told, untold = lost("instructions", instructions, True)
+    found, unfound = lost("skills", skills, True)
+    if found is WalkBound:
         return None
-    stamp = [trusted]
-    for p in files:
+    stamp = [found is not None, untold, unfound]
+    for p in (told or []) + (found or []):
         try:
             st = os.stat(p)
             stamp.append([p, st.st_mtime_ns, st.st_size])
@@ -2297,27 +2390,41 @@ def skill_names():
     return taken
 
 
-def gate(peek_path, out_path, model, bound):
-    """checkout_gate for the roots the note helper's hermes-peek wrote at peek_path, at the window Hermes resolves
-    for model (launch_window; asked only where there are roots), written to out_path, under the box's .env as
-    Hermes reads it: moved where a CHECKOUT_INTERNALS entry moved (the run starts without its checkouts, said),
-    off (the run goes on without its nested hand, said) where plugins.hook_callback_timeout leaves the hand less
-    than bound seconds."""
+def launch_window_or_floor(model):
+    """launch_window for model; None, at which Hermes cuts to its floor, where this Hermes moved what that reads or it
+    fails: the window only sizes the cut, whose own words say what was left out."""
+    if internals("window"):
+        return None
     try:
-        from hermes_cli.env_loader import load_hermes_dotenv
-    except ImportError as e:
-        return "moved " + ("; ".join(internals()) or because(e))
-    load_hermes_dotenv(hermes_home=os.environ.get("HERMES_HOME", ""), load_external_secrets=False)
-    moved = internals()
+        return launch_window(model)
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def gate(peek_path, out_path, model, bound, errors):
+    """checkout_gate for the roots the note helper's hermes-peek wrote at peek_path, at the window Hermes resolves
+    for model (asked only where there are roots), written to out_path, under the box's .env as Hermes reads it: moved
+    where this Hermes moved what every part needs, or both what the instructions and what the skills are read by
+    (the run starts without its checkouts, said); off (the run goes on without its nested hand, said) where it moved
+    the hand's, or plugins.hook_callback_timeout leaves the hand less than bound seconds. One part's move alone is
+    said of each checkout it is left out of; errors is the file this call's error stream goes to."""
+    moved = internals("settings")
+    if not moved and internals("instructions") and internals("skills"):
+        moved = internals("instructions") + internals("skills")
     if moved:
         return "moved " + "; ".join(moved)
+    from hermes_cli.env_loader import load_hermes_dotenv
+    load_hermes_dotenv(hermes_home=os.environ.get("HERMES_HOME", ""), load_external_secrets=False)
     with open(peek_path, encoding="utf-8") as f:
         roots = json.load(f).get("roots") or []
-    answer = checkout_gate(roots, launch_window(model)) if roots else {}
+    answer = checkout_gate(roots, launch_window_or_floor(model), apart=True, errors=errors) if roots else {}
     # WRITTEN WHOLE OR NOT AT ALL: a gate killed past its wait leaves no half of one for checkout-launch.
     with open(out_path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(answer, f)
     os.replace(out_path + ".tmp", out_path)
+    if internals("hand"):
+        return "off " + MOVED % "; ".join(internals("hand"))
     from hermes_cli.plugins import _resolve_hook_callback_timeout
     hook = _resolve_hook_callback_timeout()
     if 0 < hook < float(bound):
@@ -2330,7 +2437,8 @@ def because(e):
     """A check's failure as the run says it: the exception's name, and the first line of its words where they are about
     Hermes's code or a file's access. ANY OTHER ERROR'S CAN QUOTE A BOX'S FILE, as one over a value that does not
     convert does."""
-    words = (str(e).strip().splitlines() or [""])[0].strip() if isinstance(e, (ImportError, AttributeError, OSError)) else ""
+    said = isinstance(e, (ImportError, AttributeError, OSError, WalkBound))
+    words = (str(e).strip().splitlines() or [""])[0].strip() if said else ""
     return ("%s: %s" % (type(e).__name__, words) if words else type(e).__name__)[:300]
 
 
@@ -2546,7 +2654,7 @@ COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore"
             "search": (search, 5), "overlay": (overlay, 4),
             "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugon": (plugon, 2),
-            "connects": (connects, 0), "gate": (gate, 4)}
+            "connects": (connects, 0), "gate": (gate, 5)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
@@ -2555,7 +2663,7 @@ if __name__ == "__main__":
                          "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS KEPT | top DB | requests DB TITLE AFTER | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugon PLUGIN KEPT | "
-                         "connects | gate PEEK OUT MODEL BOUND\n")
+                         "connects | gate PEEK OUT MODEL BOUND ERRORS\n")
         sys.exit(2)
     try:
         answered = command[0](*sys.argv[2:])
