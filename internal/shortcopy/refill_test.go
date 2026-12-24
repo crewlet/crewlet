@@ -24,7 +24,7 @@ func threeCopies(a, b, c streamCopy, now time.Time) (*record, map[string]streamC
 	}
 	for _, m := range []streamCopy{b, c} {
 		if m.group != "" {
-			r.said[m.member] = report{now, map[string]streamCopy{"S": m}, m.server, now.Add(-settledFor)}
+			r.said[m.member] = report{now, map[string]streamCopy{"S": m}, m.server, now.Add(-settledFor), map[string]time.Time{"S": now}}
 		}
 	}
 	return r, map[string]streamCopy{"S": a}
@@ -52,10 +52,10 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 		"both others whole":         {short, whole, held("c", 266, 1, 266), 0, ""},
 		"the third a moment behind": {short, whole, held("c", 260, 1, 260), 0, ""},
 		"the third still filling":   {short, whole, held("c", 249, 1, 249), 0, "member c is still catching up"},
-		"the third away":            {short, whole, streamCopy{}, 0, "member c is away"},
-		"an answer of long ago":     {short, whole, held("c", 266, 1, 266), time.Minute, "member b is away"},
+		"the third away":            {short, whole, streamCopy{}, 0, "member c is stopped or can't be reached: start it"},
+		"an answer of long ago":     {short, whole, held("c", 266, 1, 266), time.Minute, "member b is stopped or can't be reached: start it"},
 		"the third of another group": {short, whole, with(held("c", 266, 1, 266), func(c *streamCopy) { c.group = "S-2" }), 0,
-			"member c is away"},
+			"member c doesn't show its copy yet"},
 		"the third short too":  {short, whole, held("c", 197, 70, 266), 0, "member c's copy is short too"},
 		"this one leads":       {leader(short), held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
 		"nobody leads":         {short, held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
@@ -89,10 +89,20 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 	if _, why := r.spare("S", own, before(250), noon); why != "member c has been up for less than two minutes" {
 		t.Errorf("a member just started: %q", why)
 	}
+	// One that is behind and has stood still for a minute doesn't catch up any more. One that
+	// goes as far as the stream does stands still with it.
+	for last, want := range map[uint64]string{
+		249: "member c's copy has stood still since 2026-12-23T11:59:00Z: restart that member, once its volume is well", 250: ""} {
+		r, own = threeCopies(short, whole, held("c", last, 1, last), noon)
+		r.said["c"].stood["S"] = noon.Add(-lookEvery)
+		if _, why := r.spare("S", own, before(250), noon); why != want {
+			t.Errorf("stood still at %d: %q, want %q", last, why, want)
+		}
+	}
 	// The first look says nothing of where the others stand.
 	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
 	first := ends{map[string]uint64{}, map[string]uint64{}}
-	if _, why := r.spare("S", own, first, noon); why != "member c is still catching up" {
+	if _, why := r.spare("S", own, first, noon); why != "the copies are compared once more first" {
 		t.Errorf("at the first look: %q", why)
 	}
 	first.next()
@@ -466,6 +476,30 @@ func TestAMemberIsUpSinceItsServerFirstAnswered(t *testing.T) {
 	}
 }
 
+// Since when a copy stands still is counted from the first answer that showed it where it is,
+// anew at each start of its server and after a regular question it missed.
+func TestACopyStandsStillSinceItLastMoved(t *testing.T) {
+	t.Parallel()
+	r := newRecord("a")
+	for _, c := range []struct {
+		server      string
+		last        uint64
+		after, want time.Duration
+	}{
+		{"1", 40, 0, 0},
+		{"1", 40, time.Minute, 0},
+		{"1", 41, 2 * time.Minute, 2 * time.Minute},
+		{"1", 41, 3 * time.Minute, 2 * time.Minute},
+		{"2", 41, 4 * time.Minute, 4 * time.Minute},
+		{"2", 41, 7 * time.Minute, 7 * time.Minute},
+	} {
+		r.hears("b", c.server, map[string]streamCopy{"S": held("b", c.last, 1, c.last)}, noon.Add(c.after))
+		if got, want := r.said["b"].stood["S"], noon.Add(c.want); !got.Equal(want) {
+			t.Errorf("at %d on server %s, %s in: still since %s, want %s", c.last, c.server, c.after, got, want)
+		}
+	}
+}
+
 // A copy is not taken anew twice while its old blocks are there, nor onto a volume without
 // the room for both, nor again right after a try that failed; the alarm is told why.
 func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
@@ -487,7 +521,7 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 	}
 	delete(r.said, "c")
 	m.tried["S"] = now.Add(-againAfter)
-	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "member c is away" {
+	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "member c is stopped or can't be reached: start it" {
 		t.Errorf("a member away: %q", why)
 	}
 }

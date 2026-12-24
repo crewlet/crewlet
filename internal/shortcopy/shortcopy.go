@@ -247,7 +247,8 @@ type streamCopy struct {
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
 	members []string
-	leads   bool
+	// leads is whether it leads the stream, and led whether it knows who does.
+	leads, led bool
 
 	msgs, first, last uint64
 	// firstAt is when the first message was stored; zero on an empty copy.
@@ -280,7 +281,7 @@ func copiesIn(info *server.JSInfo, member string) map[string]streamCopy {
 			if s.Cluster == nil || s.RaftGroup == "" {
 				continue
 			}
-			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: s.Cluster.Leader == member,
+			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: s.Cluster.Leader == member, led: s.Cluster.Leader != "",
 				msgs: s.State.Msgs, first: s.State.FirstSeq, last: s.State.LastSeq, bytes: s.State.Bytes,
 				moving: s.Cluster.Desired != nil, members: []string{member}}
 			if c.msgs > 0 {
@@ -367,6 +368,9 @@ type Short struct {
 	// Refill is where taking the copy anew stands ([Watch.Refill]), or why it hasn't
 	// begun. Empty where it is about to.
 	Refill string
+	// Halted is the members that are away while the stream has no leader: it takes no
+	// writes until they are back. None where it takes them.
+	Halted []string
 }
 
 // difference is a loss that no look since the first has found gone.
@@ -431,11 +435,13 @@ type record struct {
 	// moved is when a consumer was given up that this member hasn't won since.
 	moved map[consumer]time.Time
 	// said is each other member's latest report, for what takes the whole group or
-	// asks who is there; held why a short copy is not taken anew, and filling the
-	// ones that were and haven't been seen whole since.
+	// asks who is there; held why a short copy is not taken anew, filling the ones
+	// that were and haven't been seen whole since, and halted the members without
+	// which a short stream takes no writes now.
 	said    map[string]report
 	held    map[string]string
 	filling map[string]Short
+	halted  map[string][]string
 	// settled is how long the others have to have been up for a refill.
 	settled time.Duration
 }
@@ -448,15 +454,30 @@ type report struct {
 	// long that one has answered every regular question.
 	server string
 	since  time.Time
+	// stood is since when each copy has ended where it does.
+	stood map[string]time.Time
 }
 
 // hears keeps what a member just reported.
 func (r *record) hears(member, server string, copies map[string]streamCopy, now time.Time) {
-	since, was := now, r.said[member]
-	if was.server == server && now.Sub(was.at) < 2*lookEvery {
-		since = was.since
+	was := r.said[member]
+	is := report{at: now, copies: copies, server: server, since: now, stood: make(map[string]time.Time, len(copies))}
+	same := was.server == server && now.Sub(was.at) < 2*lookEvery
+	if same {
+		is.since = was.since
 	}
-	r.said[member] = report{now, copies, server, since}
+	for stream, c := range copies {
+		is.stood[stream] = now
+		if before, held := was.copies[stream]; same && held && before.last == c.last {
+			is.stood[stream] = was.stood[stream]
+		}
+	}
+	r.said[member] = is
+}
+
+// away is whether member hasn't answered lately.
+func (r *record) away(member string, now time.Time) bool {
+	return now.Sub(r.said[member].at) > freshFor
 }
 
 // consumer names a consumer of a stream.
@@ -466,7 +487,7 @@ func newRecord(self string) *record {
 	return &record{self: self, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]string{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, moved: map[consumer]time.Time{}, said: map[string]report{}, held: map[string]string{}, filling: map[string]Short{},
-		settled: settledFor}
+		halted: map[string][]string{}, settled: settledFor}
 }
 
 // handOver is a lead to give up.
@@ -665,7 +686,7 @@ func (r *record) short() []Short {
 	maps.Copy(worst, r.filling)
 	out := make([]Short, 0, len(worst))
 	for _, s := range worst {
-		s.Whole = r.whole(s)
+		s.Whole, s.Halted = r.whole(s), r.halted[s.Stream]
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b Short) int { return strings.Compare(a.Stream, b.Stream) })

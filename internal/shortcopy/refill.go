@@ -118,6 +118,11 @@ func (e ends) reachedBy(c streamCopy, stream string) bool {
 	return looked && c.last >= before
 }
 
+// ahead is whether any copy of stream went further than c at the look before.
+func (e ends) ahead(c streamCopy, stream string) bool {
+	return c.last < e.before[stream]
+}
+
 // Refill lets this member take a copy that stays short anew, and lets it finish
 // what another member began, until [Watch.Close]. It changes streams' replica
 // counts, so it is for a node that runs publishers: none does while a capacity
@@ -169,7 +174,46 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	m.ends.next()
 	m.raiseLeft(ctx, own, now)
 	kept, err := m.keep(ctx, own, now)
+	m.halts(own, now)
 	m.takeNext(ctx, own, kept, err, now)
+}
+
+// halts notes which of the short streams take no writes now, and without whom.
+func (m *mender) halts(own map[string]streamCopy, now time.Time) {
+	m.w.mu.Lock()
+	defer m.w.mu.Unlock()
+	r := m.w.record
+	clear(r.halted)
+	for _, s := range r.short() {
+		if away := r.haltedBy(s.Stream, own, now); len(away) > 0 {
+			r.halted[s.Stream] = away
+		}
+	}
+}
+
+// haltedBy is the members of stream's group that are away while no copy knows a leader
+// of it. Where nobody is away an election is under way, and over within seconds. Where
+// nobody answers, it may be this member that is cut off, and the others may write.
+func (r *record) haltedBy(stream string, own map[string]streamCopy, now time.Time) (away []string) {
+	copies, answered := r.copiesOf(stream, own, now), false
+	for member, c := range copies {
+		if c.led {
+			return nil
+		}
+		answered = answered || member != r.self
+	}
+	if !answered {
+		return nil
+	}
+	for _, c := range copies {
+		for _, member := range c.members {
+			if member != r.self && r.away(member, now) && !slices.Contains(away, member) {
+				away = append(away, member)
+			}
+		}
+	}
+	slices.Sort(away)
+	return away
 }
 
 // takeNext takes one short copy anew, unless another is still being filled, and
@@ -373,7 +417,8 @@ func leading(copies map[string]streamCopy) (streamCopy, bool) {
 // spare judges whether the group can do without this member's copy of stream for as
 // long as it takes to make it anew, and answers why not. Every other member has to
 // be up, whole and at the log's end: the two of three that stay are all there is
-// meanwhile, and confirm each write between them.
+// meanwhile, and confirm each write between them. An answer that waits for a person says
+// what to do about which member, the one thing that is to be done to any other meanwhile.
 func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now time.Time) (leader streamCopy, why string) {
 	mine, copies := own[stream], r.copiesOf(stream, own, now)
 	ends.note(stream, copies)
@@ -381,12 +426,25 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		return leader, "a member is leaving or joining the stream's group"
 	}
 	for _, member := range mine.members {
-		if c, ok := copies[member]; !ok || c.group != mine.group {
-			return leader, "member " + member + " is away"
+		if member == r.self {
+			continue
 		}
-		if member != r.self && now.Sub(r.said[member].since) < r.settled {
+		c, stood := copies[member], r.said[member].stood[stream]
+		switch {
+		case r.away(member, now):
+			return leader, "member " + member + " is stopped or can't be reached: start it"
+		case now.Sub(r.said[member].since) < r.settled:
 			return leader, "member " + member + " has been up for less than two minutes"
+		case c.group != mine.group:
+			return leader, "member " + member + " doesn't show its copy yet"
+		case ends.ahead(c, stream) && now.Sub(stood) >= lookEvery:
+			// Its broker writes it no more (internal/stoppedwrites), which it says itself.
+			return leader, "member " + member + "'s copy has stood still since " + stood.UTC().Format(time.RFC3339) +
+				": restart that member, once its volume is well"
 		}
+	}
+	if _, looked := ends.before[stream]; !looked {
+		return leader, "the copies are compared once more first"
 	}
 	leader, ok := leading(copies)
 	if !ok || judge(mine, leader).missing == 0 {
@@ -403,7 +461,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		if judge(c, leader).missing > 0 {
 			return leader, "member " + member + "'s copy is short too"
 		}
-		if !ends.reachedBy(c, stream) {
+		if ends.ahead(c, stream) {
 			return leader, "member " + member + " is still catching up"
 		}
 	}

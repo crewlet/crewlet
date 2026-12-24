@@ -680,8 +680,9 @@ type Reading struct {
 	// messages of than another member, as internal/shortcopy judged it;
 	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
 	// ShortCopyMember who holds them, ShortCopyWhole every member known to hold the
-	// stream whole, ShortCopyFor how long it has stood and ShortCopyRefill where its
-	// refill stands, where it says. Zero where there is none.
+	// stream whole, ShortCopyFor how long it has stood, ShortCopyRefill where its
+	// refill stands, where it says, and ShortCopyHalted the members without which the
+	// stream takes no writes now. Zero where there is none.
 	ShortCopies      int
 	ShortCopyStream  string
 	ShortCopyMember  string
@@ -689,6 +690,7 @@ type Reading struct {
 	ShortCopyWhole   []string
 	ShortCopyFor     time.Duration
 	ShortCopyRefill  string
+	ShortCopyHalted  []string
 
 	// StoppedWrites is how many things this node's embedded broker no longer
 	// writes, as internal/stoppedwrites read it, and the rest is the one that costs
@@ -2126,8 +2128,8 @@ var table = []rule{
 		kind:        KindStreamCopyShort,
 		environment: true,
 		title:       "A server's copy of company data is incomplete",
-		person: "A server lost part of its copy of the company's shared data. Another still has it: " +
-			"don't stop or restart any other server meanwhile.",
+		person: "A server lost part of its copy of the company's shared data. Another has it: " +
+			"restart no other server unless a notice asks you to.",
 		fires: func(r Reading) (string, bool) {
 			says := fmt.Sprintf("this node's broker holds fewer messages of %d stream(s) than another member's: "+
 				"%s lacks %d that %s holds, for %s", r.ShortCopies, r.ShortCopyStream, r.ShortCopyMissing,
@@ -2138,11 +2140,23 @@ var table = []rule{
 			if r.ShortCopyRefill != "" {
 				says += "; " + r.ShortCopyRefill
 			}
+			if len(r.ShortCopyHalted) > 0 {
+				// First, since nothing else is as urgent.
+				start := "start it"
+				if len(r.ShortCopyHalted) > 1 {
+					start = "start them"
+				}
+				says = fmt.Sprintf("stream %s takes no writes while %s can't be reached: %s; %s",
+					r.ShortCopyStream, words.And(r.ShortCopyHalted), start, says)
+			}
 			return says, r.ShortCopies > 0
 		},
-		remedy: "Stop, restart or upgrade no other member until this alarm is gone, least of all one that holds " +
-			"the stream whole, which the alarm names: a whole copy that was away, however briefly, can come back " +
-			"as short as this node's, and nothing is left to refill it from. " +
+		remedy: "Stop, restart or upgrade no other member until this alarm is gone, with two exceptions: start one " +
+			"that is stopped, and restart one that raises stream_writes_stopped, once its volume is well and no " +
+			"refill is under way. Leave alone above all one that holds the stream whole, which the alarm names: a " +
+			"whole copy that was away, however briefly, can come back as short as this node's, and nothing is left " +
+			"to refill it from. Where such a one has to be restarted, or is stopped, and no other holds the stream " +
+			"whole, copy its stream.store_dir before it starts. " +
 			"A file of this node's stream store went missing or could not be read, so " +
 			"look at the volume under stream.store_dir and at the node's log around its last start. The node " +
 			"refills the copy from the stream's leader by itself (stream_copy_set_aside, then " +
@@ -2170,7 +2184,9 @@ var table = []rule{
 			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
-			"everybody. See docs/guides/deployment.md, A stream that is no longer written.",
+			"everybody. Restart it even while another node raises stream_copy_short, once that alarm speaks of no " +
+			"refill under way; where it names this node alone as holding a stream whole, copy stream.store_dir " +
+			"while the node is stopped. See docs/guides/deployment.md, A stream that is no longer written.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses

@@ -12,8 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// The alarm names the stream that lacks the most, whatever order they come in, and clears
-// with the last one.
+// The alarm names the stream that lacks the most, whatever order they come in, of those that
+// take no writes where there are any, and clears with the last one.
 func TestTheShortCopyAlarmNamesTheStreamMissingTheMost(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
@@ -28,6 +28,18 @@ func TestTheShortCopyAlarmNamesTheStreamMissingTheMost(t *testing.T) {
 		!slices.Equal(out.ShortCopyWhole, []string{"node-c"}) {
 		t.Errorf("the reading is %d stream(s), %s lacks %d that %s holds, for %s, %q, whole %v; want 3, B, 69, node-c, 2m, no room, node-c",
 			out.ShortCopies, out.ShortCopyStream, out.ShortCopyMissing, out.ShortCopyMember, out.ShortCopyFor, out.ShortCopyRefill, out.ShortCopyWhole)
+	}
+	// One that takes no writes meanwhile comes before all that do, whatever they lack.
+	var halted statelog.Reading
+	shortCopies([]shortcopy.Short{
+		{Stream: "A", Member: "node-b", Missing: 3, Since: now},
+		{Stream: "B", Member: "node-b", Missing: 5, Since: now, Halted: []string{"node-c"}},
+		{Stream: "C", Member: "node-b", Missing: 7, Since: now, Halted: []string{"node-d"}},
+		{Stream: "D", Member: "node-b", Missing: 69, Since: now},
+	}, now, &halted)
+	if halted.ShortCopies != 4 || halted.ShortCopyStream != "C" || !slices.Equal(halted.ShortCopyHalted, []string{"node-d"}) {
+		t.Errorf("of 4 streams, two of them halted, the reading names %s of %d, halted by %v; want C, by node-d",
+			halted.ShortCopyStream, halted.ShortCopies, halted.ShortCopyHalted)
 	}
 	var none statelog.Reading
 	shortCopies(nil, now, &none)

@@ -431,9 +431,13 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 		t.Fatalf("read %d copies, want S alone: %+v", len(got), got)
 	}
 	s := got["S"]
-	if !s.leads || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
+	if !s.leads || !s.led || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
 		!s.firstAt.Equal(noon) || !s.at.Equal(info.Now) || s.server != info.ID || s.keepsFor != time.Minute || !s.dropsOnAcks {
 		t.Errorf("S reads as %+v", s)
+	}
+	info.AccountDetails[0].Streams[0].Cluster.Leader = ""
+	if s := copiesIn(info, "a")["S"]; s.leads || s.led {
+		t.Errorf("without a leader S reads as %+v", s)
 	}
 	if len(copiesIn(nil, "a")) != 0 {
 		t.Error("no report read as copies")

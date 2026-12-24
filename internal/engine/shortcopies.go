@@ -37,15 +37,16 @@ func (e *Engine) shortCopiesReading(now time.Time, out *statelog.Reading) {
 	}
 }
 
-// shortCopies fills out with short at now, naming the stream that lacks the most.
+// shortCopies fills out with short at now, naming the stream that lacks the most, or
+// before any that takes writes the one that lacks the most of those that take none.
 func shortCopies(short []shortcopy.Short, now time.Time, out *statelog.Reading) {
 	out.ShortCopies = len(short)
 	for _, s := range short {
-		if s.Missing <= out.ShortCopyMissing {
+		if halted, was := len(s.Halted) > 0, len(out.ShortCopyHalted) > 0; was && !halted || was == halted && s.Missing <= out.ShortCopyMissing {
 			continue
 		}
 		out.ShortCopyStream, out.ShortCopyMember, out.ShortCopyMissing = s.Stream, s.Member, s.Missing
-		out.ShortCopyWhole, out.ShortCopyRefill = s.Whole, s.Refill
+		out.ShortCopyWhole, out.ShortCopyRefill, out.ShortCopyHalted = s.Whole, s.Refill, s.Halted
 		out.ShortCopyFor = max(now.Sub(s.Since), 0)
 	}
 }

@@ -371,6 +371,18 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				ShortCopyRefill: "not refilled: member node-c is away"},
 			`lacks 69 that node-b holds, for 7m; held whole by "node-b" and "node-d"; not refilled: member node-c is away`,
 		},
+		"a short copy whose stream takes no writes until a member is back": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyFor: 7 * time.Minute, ShortCopyHalted: []string{"node-c"}},
+			`stream KV_crewlet_leases takes no writes while "node-c" can't be reached: start it; this node's broker holds fewer`,
+		},
+		"a short copy whose stream takes no writes until two members are back": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyFor: 7 * time.Minute, ShortCopyHalted: []string{"node-b", "node-c"}},
+			`stream KV_crewlet_leases takes no writes while "node-b" and "node-c" can't be reached: start them; this node's`,
+		},
 		"a stream of one copy this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 3, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 1},
