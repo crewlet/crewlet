@@ -157,6 +157,64 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 	}
 }
 
+// A REJOIN THAT ADOPTED NOTHING IS NOT SAID AS ONE: a beat may withdraw what it asked for,
+// the peer's row gone, and the log still lacks the records. The line an operator goes by
+// after a loss comes with the peer's rows.
+//
+// Mutations, each red: say every rejoin as one, or none.
+func TestARejoinIsSaidOnlyOnceAPeersRowsAreIn(t *testing.T) {
+	logs := captureLogs(t)
+	e, back, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, last := loseRecords(t, e, q, 2)
+	said := func() (rejoined, nothing int) {
+		t.Helper()
+		for _, line := range logs.records(t) {
+			switch line["msg"] {
+			case "statelog_rejoined":
+				rejoined++
+			case "statelog_rejoin_adopted_nothing":
+				nothing++
+			}
+		}
+		return rejoined, nothing
+	}
+
+	if err := e.rejoin(t.Context(), s); err != nil {
+		t.Fatalf("a rejoin with no gap a peer could fill: %v", err)
+	}
+	if now := running.runner.Committed(); now != at {
+		t.Fatalf("the node stands at %+v, want the premise, its own rows at %+v", now, at)
+	}
+	if rejoined, nothing := said(); rejoined != 0 || nothing != 1 {
+		t.Errorf("a rejoin that adopted nothing was said as one %d time(s) and as nothing adopted %d, want 0 and 1",
+			rejoined, nothing)
+	}
+
+	serveAdvancedDonor(t, e, back, q, running, at, last, nil)
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{
+		NodeID: "donor", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{running.domain.Name(): {
+			Seq: last, Generation: at.Generation, StreamCreatedAt: running.runner.KeyedTo()}},
+	}); err != nil {
+		t.Fatalf("publish the peer's position: %v", err)
+	}
+	for range 2 {
+		s.publishPositions(t.Context())
+	}
+	if err := e.rejoin(t.Context(), s); err != nil {
+		t.Fatalf("a rejoin with a peer that applied the records: %v", err)
+	}
+	if now := running.runner.Committed().Seq; now < last {
+		t.Fatalf("the node stands at %d, want the peer's snapshot adopted at %d", now, last)
+	}
+	if rejoined, nothing := said(); rejoined != 1 || nothing != 1 {
+		t.Errorf("after the adoption the log says a rejoin %d time(s) and nothing adopted %d, want 1 and 1",
+			rejoined, nothing)
+	}
+}
+
 // THE GAP IS MEASURED AS THE ASK IS SENT, AND EVERY SNAPSHOT HELD AGAINST THE LOG AGAIN,
 // before its transfer and after it: the log may lose more meanwhile, and one that stops
 // inside the gap leaves the node where it was. Only for a node a gap stopped: another is
