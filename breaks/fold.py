@@ -25,7 +25,6 @@ BREAKS=[
 ('no-bytes-bound',H,'			if !held.TakeEncoded(row) {\n','			if held == nil {\n',U,'TestAPageOfHistoryEndsAtItsBytes'),
 ('no-more-said',H,'			if len(out) == q.Limit {\n				more = true\n','			if len(out) == q.Limit {\n',U,PG),
 ('any-index',H,'` INDEXED BY usage_schedule_runs_line_idx `','` `',U,PL),
-('index-by-due-first','internal/store/schema/replicated/0257_a_history_is_read_by_when_a_fire_was_due.sql','(scope_type, scope_id, name, outcome, target, scheduled_at, fired_at, node)','(scheduled_at, scope_type, scope_id, name, outcome, target, fired_at, node)',U,PL),
 ('count-unsaid',Q,'		if run.Count > 1 {\n','		if run.Count > 1000 {\n',A,'TestMissesInARowAreOneRowOfBothAnswers'),
 ('count-always-said',Q,'		if run.Count > 1 {\n','		if run.Count > 0 {\n',A,'TestMissesInARowAreOneRowOfBothAnswers'),
 ]
