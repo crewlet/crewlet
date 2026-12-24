@@ -183,9 +183,9 @@ type Spend struct {
 	// item's tool counts are a fact about the whole turn.
 	AllTools []string
 
-	// Outcome is the executor's last word: delivered, no_action, blocked, or
-	// the engine-written `incomplete`. The LAST one, the account a looping
-	// turn stood behind.
+	// Outcome is the executor's last word: delivered, no_action, blocked,
+	// handed_over, or the engine-written `incomplete`. The LAST one, the
+	// account a looping turn stood behind.
 	Outcome string
 
 	// Rounds is the provider rounds the turn's completed phases ran, as each

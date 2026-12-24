@@ -194,7 +194,8 @@ func serviceInstruments() []Instrument {
 				"failed on a commit the run's box made); `lead` for a message a lead of " +
 				"the seat put to it about none of its runs' work; `intake_same_work` " +
 				"for one of a conversation the seat gave the run, which a seat set to " +
-				"`sandbox.concurrency: auto` may do with new work; what kept any " +
+				"`sandbox.concurrency: auto` may do with new work; `handed_over` for " +
+				"one another of the seat's runs gave the run as it ended; what kept any " +
 				"from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
 				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +

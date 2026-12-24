@@ -497,7 +497,7 @@ func TestGoldenAMalformedSubmissionIsRetriedInsideThePhase(t *testing.T) {
 		t.Errorf("rounds = %d — the retry should have stayed inside the run", res.Rounds)
 	}
 	// The failure text reached the run as the call's answer.
-	if !sawResult(plays, "delivered, no_action or blocked") {
+	if !sawResult(plays, "delivered, no_action, blocked or handed_over") {
 		t.Error("the run was not told why its submission was refused")
 	}
 }

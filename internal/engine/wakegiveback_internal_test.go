@@ -236,6 +236,7 @@ func (g goneRun) keepCopy(ctx context.Context, _ string, ev *events.Event) error
 func (g goneRun) forgetCopy(ctx context.Context, _, trigger string) bool {
 	return g.runs.forgetCopy(ctx, "run-gone", trigger)
 }
+func (goneRun) keepTaken(context.Context, string, *events.Event) (bool, error) { return false, nil }
 
 // WHAT ASKED FOR NOTHING IS GIVEN BACK ONLY BY A RUN CUT SHORT: a completed one
 // read it, which is all it asked.
@@ -721,6 +722,10 @@ func (e *endedAcross) forgetCopy(ctx context.Context, turnID, trigger string) bo
 		turnID = "run-gone"
 	}
 	return e.runs.forgetCopy(ctx, turnID, trigger)
+}
+
+func (e *endedAcross) keepTaken(ctx context.Context, handle string, ev *events.Event) (bool, error) {
+	return e.runs.keepTaken(ctx, handle, ev)
 }
 
 // A NODE THAT DIES BETWEEN THE COPY AND ITS MARK RUNS THE MESSAGE ONCE. The
@@ -1465,11 +1470,11 @@ type copiesFailing struct {
 	on atomic.Bool
 }
 
-func (c *copiesFailing) KeepDropped(ctx context.Context, turnID string, d sandbox.DroppedCopy) (bool, error) {
+func (c *copiesFailing) KeepDropped(ctx context.Context, turnID string, copies ...sandbox.DroppedCopy) (bool, error) {
 	if c.on.Load() {
 		return false, errStoreDown
 	}
-	return c.PendingStore.KeepDropped(ctx, turnID, d)
+	return c.PendingStore.KeepDropped(ctx, turnID, copies...)
 }
 
 func (c *copiesFailing) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]sandbox.DroppedCopy, error) {

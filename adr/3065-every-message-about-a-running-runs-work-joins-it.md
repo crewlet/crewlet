@@ -167,6 +167,23 @@
   - `internal/engine.TestATaskThatEndsWhileItsMailWaitsForRoomStartsATurnOnWordsAlone`
   - `internal/engine.TestWhatWasAboutNoRunReachesTheRunItComesToBelongTo`
   - `internal/sandbox.TestARunKeepsAWakeUntilItHandsItBack`
+  - `internal/engine.TestWhatARunGivesAwayIsTheNamedRunsWholeAndOnce`
+  - `internal/engine.TestGivenWorkItsRunDoesNotAnswerRunsATurnOfItsOwn`
+  - `internal/engine.TestAMessageARunReadStaysItsOwnWhileItWaitsForAPerson`
+  - `internal/engine.TestWhateverStartedARunReachesTheRunItIsGivenTo`
+  - `internal/engine.TestARunIsToldWhyAnotherCannotTakeItsWork`
+  - `internal/engine.TestWorkGivenOnIsTheLastRunsItWasGivenTo`
+  - `internal/engine.TestAnEndingTriedAgainGivesItsWorkOnce`
+  - `internal/engine.TestWorkNoCopyWasKeptOfIsSaidToBeLost`
+  - `internal/engine.TestAnEndingThatGivesItsWorkAwayGivesBackWhatItReadToo`
+  - `internal/engine.TestARunThatNamesAnotherForItsWorkEndsItsTurnThere`
+  - `internal/engine.TestAnEnginesRunsTellItsSeatsWhatTheyGive`
+  - `internal/agent/runner.TestAHandOverIsHeldToARunThatCanTakeTheWork`
+  - `internal/agent/turn.TestAHandOverEndsTheTurnWithoutAReview`
+  - `internal/sandbox.TestTheCopiesOfOneWriteAreKeptTogether`
+  - `internal/agent/prompts.TestAMessageAnotherRunGaveSaysWhoseItWasAndThatItIsOwedNow`
+  - `internal/agent/prompts.TestTheRunsAroundSayThatOneOfTheSeatsOwnCanTakeTheWork`
+  - `internal/agent/prompts.TestAnEarlierRunThatGaveItsMessagesAwayIsToldAsThat`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
@@ -237,7 +254,25 @@ Of several equally close, the first listed takes it, and the next only where the
 
 **A drop as `joined` keeps a sealed copy beside the run's record first**, since a parked run lets the inbox go and the drop would otherwise be the last anybody has of the message. The ending marks each unanswered message, then takes the copies in one compare-and-swap that closes them to any later drop: a copy taken is published and its delivery runs nothing, and while either is undecided the delivery goes back to be judged again. An ending waits fifteen minutes for a key its node does not hold, since the seat's whole inbox waits behind it, then gives that one message up.
 
+## A run that ends by giving its work to another run of its seat
+
+**Two runs of one seat can settle that one of them does what both were asked, and the other then has nothing left to do but owes its asker an answer**: silence is refused where somebody waits, and it has nothing to deliver. So a run may end as `handed_over`, naming a run of its seat. It ends at once, unreviewed, and the run named owes the answer.
+
+**What is given is what was asked, never what the giver made of it.** Each event that started it, and each message it read and did not answer, reaches the other run as any message about its work does: in its own words, under its own writer, with the engine saying which run gave it and that it may have acted already. A work item handed to the seat, or a schedule's task, is told as the engine's event with the ask its own turn would open on. What the giver found stays with it; two runs with that to settle meet first ([ADR-0216](0216-agents-meet-live.md)).
+
+**It travels as a message given back, and the ledger's mark is the whole tie** (`steer.EarlierRun.GaveTo`). The ending names the run that takes each message, and the router and the dispatcher read that name before any relation of their own, on whichever node holds the seat. So the run named has it first and no other run is offered it, and what that run hands back, leaves unanswered as it ends, or is gone for runs as its writer's own turn, told of both runs. What is written in the giver's conversations from then on goes there too, as in one the seat gave a run ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)).
+
+**What started a run is copied beside its record as its turn parks**, since its delivery is acknowledged there, in at most a quarter of the copies' room: a message the run reads later that finds none runs twice. A run whose start has no copy, whose start only its own turn can answer (a meet's call, a delegated review, an access review), or whose start does not fit one item whole keeps its work, and is told so while it can still do it.
+
+**A message that a run waiting for a person has read stays that run's**, whether it was given or handed back before: the run holds no slot of the seat, so a turn of the message's own would do what that run still owes. Its delivery is dropped onto a copy beside that run, whose ending gives it back.
+
 ## Why the obvious alternatives are wrong
+
+**Taking a meet's outcome for the answer, or ending with nothing asked.** The asker is not in the meet, and nobody else would tell them.
+
+**Filing the work on the other run while the giver works on.** Two runs would owe one answer, and what the other run never read would be on no record once it ends.
+
+**Having the giver wait for the other run.** It would hold its box and its conversation for an answer it no longer owes.
 
 **Handing a run an event's words alone.** Told of a closed issue by the description it carries, it would work on, not knowing what it was not told.
 

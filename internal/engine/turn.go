@@ -1790,11 +1790,15 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 	for _, ev := range evs {
 		cause, dropped := drops[ev.ID]
 		id := ev.ID.String()
-		handedBack := dropped && wasHandedBack(marked, id)
+		handedBack, dropAs := dropped && wasHandedBack(marked, id), skipWorked
 		fate := deliveryDropped
 		switch {
 		case handedBack && !isMarked(handedBackWorkedKey(id)):
-			fate = d.runsFromCopy(ctx, handle, id, marked)
+			if fate = d.leftToReader(ctx, handle, ev); fate == deliveryDropped {
+				dropAs = skipTaken
+			} else if fate == deliveryRuns {
+				fate = d.runsFromCopy(ctx, handle, id, marked)
+			}
 		case dropped && !handedBack && isMarked(joinedKey(id)):
 			fate = d.dropJoined(ctx, handle, ev, marked)
 		}
@@ -1811,7 +1815,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			out = append(out, ev)
 			earlier[ev.ID] = d.givenBackBy(ctx, handle, id, marked)
 		case handedBack:
-			skipped[ev.ID] = skipWorked
+			skipped[ev.ID] = dropAs
 		case isMarked(joinedKey(id)) && fate != deliveryDropped:
 			// HANDED BACK AS IT WAS BEING DROPPED: its own turn's after all.
 			out = append(out, ev)
@@ -1878,6 +1882,32 @@ func (d *Dispatcher) dropJoined(ctx context.Context, handle string, ev *events.E
 		return deliveryDropped
 	}
 	return d.runsFromCopy(ctx, handle, trigger, marked)
+}
+
+// leftToReader leaves ev, which a run gave back, to the run that read it since where
+// that one waits for a person ([droppedCopies.keepTaken]): it holds no slot of the
+// seat meanwhile, so nothing keeps the delivery aside for it, and a turn started here
+// would do what that run still owes.
+func (d *Dispatcher) leftToReader(ctx context.Context, handle string, ev *events.Event) deliveryFate {
+	if d.Dropped == nil {
+		return deliveryRuns
+	}
+	kept, err := d.Dropped.keepTaken(ctx, handle, ev)
+	switch {
+	case errors.Is(err, sandbox.ErrDroppedFull):
+		log.WarnContext(ctx, "joined_drop_not_kept", "seat", handle, "trigger", ev.ID.String(), "error", err,
+			"detail", "a message a waiting run read also runs as a turn of its own, since no copy of it could "+
+				"be kept for that run's ending")
+		return deliveryRuns
+	case err != nil:
+		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", ev.ID.String(), "error", err,
+			"detail", "whether a run that waits for a person owes the message is not known, so the delivery "+
+				"goes back and is asked again")
+		return deliveryUndecided
+	case kept:
+		return deliveryDropped
+	}
+	return deliveryRuns
 }
 
 // markDropped records trigger's delivery dropped as joined ([handedBackKey]), and
@@ -2331,6 +2361,9 @@ func (d *Dispatcher) noteSkipped(ctx context.Context, handle string, all, surviv
 			reason, disposition = "a completed turn already read its conversation past it, and it asks nothing", types.DispositionAbsorbed
 		case skipJoined:
 			reason, disposition = joinedReason(markedBy[joinedKey(ev.ID.String())]), types.DispositionJoined
+		case skipTaken:
+			reason, disposition = "a run that waits for a person's answer read it, and answers it or gives it "+
+				"back as it ends", types.DispositionJoined
 		}
 		// THE SKIPPED TRIGGER'S OWN TRACE, not the dispatch's: the
 		// question this record answers is "what happened to my webhook",

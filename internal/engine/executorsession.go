@@ -810,10 +810,11 @@ func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
 // ended it or its decision was a failure, COMPLETED otherwise. It records the
 // turn's own decision and breach, never the reviewer's last word (which still
 // reads `done` after the loop overrode it), whether and where its reply was
-// delivered, what the reviewer said landed and what blocked a round.
+// delivered, the run that took its work over, what the reviewer said landed and
+// what blocked a round.
 func endingOf(res turn.Result, reply turn.Reply) executorkeep.Ending {
 	ending := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: string(res.Decision),
-		Delivered: res.Delivered}
+		HandedTo: res.HandedTo, Delivered: res.Delivered}
 	ending.DeliveredTo, ending.DeliveredAlso = replySurfaces(reply)
 	if res.Breach != nil || res.Decision == phase.Failed {
 		ending.Outcome = executorkeep.OutcomeFailed

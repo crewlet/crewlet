@@ -3293,13 +3293,18 @@ type PendingStore interface {
 	// its writer's own turn, though a step read it.
 	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
 
-	// KeepDropped keeps a copy of a delivery the seat's inbox is about to drop
-	// as joined to turnID's run, beside the record and for as long as it stands
-	// ([coord.RunDropped]), and reports whether it is kept: false, with no
-	// error, where the run has no record left to keep it or its ending took the
-	// copies already. One already kept for the wake stands. A copy the part has
-	// no room for is [ErrDroppedFull].
-	KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error)
+	// KeepDropped keeps copies of deliveries the seat's inbox is about to drop as
+	// turnID's run's, those that started its turn or one joined to it, beside the
+	// record and for as long as it stands ([coord.RunDropped]): in ONE WRITE, all of
+	// them or none. It reports whether every one is kept: false, with no error, where
+	// the run has no record left to keep them or its ending took the copies already.
+	// One already kept for a wake stands. Copies the part has no room for are
+	// [ErrDroppedFull].
+	KeepDropped(ctx context.Context, turnID string, copies ...DroppedCopy) (bool, error)
+
+	// HeldDropped is every copy kept beside turnID's record, oldest first; none for a
+	// run with no record.
+	HeldDropped(ctx context.Context, turnID string) ([]DroppedCopy, error)
 
 	// TakeDropped takes the copies kept beside turnID's record for its ending to
 	// publish: in ONE WRITE it closes them to every later [KeepDropped] and

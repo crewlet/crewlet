@@ -363,6 +363,16 @@ func (r PendingRun) KeepsWake(id string) bool {
 	})
 }
 
+// ReadWake reports whether a step of r, in whichever of its jobs, read the wake named
+// id and r did not hand it back: r answers it, or its ending gives it back.
+func (r PendingRun) ReadWake(id string) bool {
+	return slices.ContainsFunc(r.Steer.Notes, func(n RunNote) bool {
+		return n.WakeEnd() == types.JoinDelivered && slices.ContainsFunc(n.Wake.Wakes, func(w SealedWake) bool {
+			return w.ID == id && w.HandedBack == nil
+		})
+	})
+}
+
 // joinable reports whether wake may join item, its job's newest wake item: one
 // waiting that nothing served, no hook and no poll, with room under
 // [MaxItemWakes], [MaxWakeItemBytes] and [MaxWakeItemUnits]: A READ CLAIMS EVERY

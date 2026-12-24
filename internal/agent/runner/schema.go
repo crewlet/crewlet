@@ -23,7 +23,7 @@ var workSchema = map[string]any{
 	"properties": map[string]any{
 		"outcome": map[string]any{
 			"type": "string",
-			"enum": []any{"delivered", "no_action", "blocked"},
+			"enum": []any{"delivered", "no_action", "blocked", "handed_over"},
 			"description": "delivered: the work is done, and where delivering it " +
 				"meant calling a tool, you called it. " +
 				"blocked: you cannot proceed — say what stopped you in `evidence`. " +
@@ -34,7 +34,10 @@ var workSchema = map[string]any{
 				"something you were asked, mentioned in or assigned is a reply, not " +
 				"no_action: report it as delivered, as you report anything you " +
 				"changed outside the engine — asking a colleague, reacting to a " +
-				"message, publishing an artifact.",
+				"message, publishing an artifact. " +
+				"handed_over: another run of your seat, named in `handed_to`, takes " +
+				"what this run was asked and owes the answer from here. This run " +
+				"ends at once, and nobody waits on it any more.",
 		},
 		"summary": map[string]any{
 			"type": "string",
@@ -61,6 +64,13 @@ var workSchema = map[string]any{
 			"type": "string",
 			"description": "Anything the reviewer or the next round should know " +
 				"that the summary does not cover.",
+		},
+		"handed_to": map[string]any{
+			"type": "string",
+			"description": "Only with handed_over: the turn id of the run that takes " +
+				"the work, or its name in a meet. It is handed what started this run " +
+				"and each message this run read and has not answered, in the words " +
+				"they came in, and nothing of what this run found or did.",
 		},
 	},
 	"required": []any{"summary"},
@@ -144,7 +154,8 @@ var reviewSchema = map[string]any{
 // answer was delivered, which is settled before the reviewer runs
 // (TestTheReviewContractNeverAsksWhetherTheAnswerWasDelivered).
 const submitWorkDescription = "Report what you did and end the turn. Call " +
-	"exactly once, when the work is finished or you are blocked."
+	"exactly once, when the work is finished, you are blocked, or another run " +
+	"of your seat takes it over."
 
 const submitReviewDescription = "Submit your review decision and end the " +
 	"review. Call exactly once."

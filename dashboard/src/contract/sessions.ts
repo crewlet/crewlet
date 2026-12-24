@@ -185,8 +185,12 @@ export interface SessionNotContinued {
  */
 interface SessionEnding {
   outcome: SessionOutcome;
-  /** The reviewer's final decision word. */
+  /** The turn's decision: its reviewer's last, or what it ended itself on
+   *  without one (`skipped`, `handed_over`). */
   decision?: string;
+  /** The turn id of the seat's run the turn gave what it was asked to, which
+   *  owed the answer from there: sent beside the decision `handed_over`. */
+  handed_to?: string;
   /** The turn's reply reached the party waiting on it. */
   delivered?: boolean;
   /** The surface the party waiting on the turn waits on: where its reply was

@@ -34,7 +34,8 @@ The executor ends by calling `submit_work` (the tool and its decoder are in `int
 ```go
 type Work struct {
     // Outcome is the executor's own account: delivered | no_action |
-    // blocked, or the engine-written `incomplete` when it never submitted.
+    // blocked | handed_over, or the engine-written `incomplete` when it
+    // never submitted.
     Outcome Outcome
     Summary string
 
@@ -44,6 +45,7 @@ type Work struct {
 
     Evidence      string // required when blocked: what was tried, what stopped it
     OpenQuestions string
+    HandedTo      string // required when handed_over: the run that takes the work
 
     Text  string        // the final prose
     Calls []ledger.Call // engine-recorded, not self-reported
@@ -55,7 +57,7 @@ type Work struct {
 
 **A field the schema does not declare is refused, naming it**, and goes back to the model like any rejected submission, at any depth, and in `submit_review` too. Silently dropping it would accept a misspelt optional field as an answer the model did not give (a reviewer's `completed_work`, or a task's `afer` for `after`, which would run at once).
 
-To hand a task to a colleague the executor reaches them where the work lives (a chat mention, an issue comment or reassignment) and reports that as the delivery. There is no dedicated `delegate` outcome: a handoff is a colleague-surface tool call.
+To hand a task to a colleague the executor reaches them where the work lives (a chat mention, an issue comment or reassignment) and reports that as the delivery. There is no dedicated `delegate` outcome: a handoff is a colleague-surface tool call. `handed_over` is for another run of the turn's own seat, which takes over what the turn was asked and owes the answer from there ([Code Sandbox](code-sandbox.md#a-seats-runs-see-each-other)).
 
 **Real code work** is the executor's own run: every agent seat's executor is its harness's agentic run (Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI) in a box with a real shell, editor and checkout, the seat's tools reaching it over the [tool bridge](llm-backends.md#the-tool-bridge). The launch **parks** the turn; when the run completes the engine **resumes the same turn** with what the run submitted, so the engine's check and the reviewer judge it in the same turn. See [Code Sandbox](code-sandbox.md).
 
@@ -77,8 +79,8 @@ A source's reading of its own routing is [`notify.Prompt.Addressed`](../index.md
 
 The engine checks the executor's account against its own record three times (`internal/agent/turn/verify.go`):
 
-1. **At decode time**, inside the loop. A `delivered` on a `tool`-awaited turn must cite a call the engine recorded that reached each surface or item an answer is owed on (`turn.Reply`: the ask the turn was woken by, and one more per further surface or item a message the run read owes; `Unanswered` names the first still owed); a `no_action` on any awaited turn is refused outright ("silence is not a decline"), and on any other turn once its record shows it acted outside the engine (below), naming what it called. That second refusal is the live submission's alone: the collection replays a made submission against every call the round made, those after it included, so a `no_action` made before the run acted is collected as made and corrected by the check below, never rescued as a round that submitted nothing. A `blocked` needs evidence. A wrong claim costs one bounced tool call, not a review round. The refusal lists what IS citable, since the usual failure is naming the tool it MEANT to call.
-2. **Before the reviewer** (`Check`). Two of its three answers cost no model call: a `no_action` nobody asked for, in a turn that changed nothing outside the engine, ends the turn as skipped; a claim the record refutes loops back with an engine correction (a `no_action` after the turn acted among them). It cannot judge whether the work was GOOD; everything that passes goes to the reviewer. A `meet` turn passes unchecked, here and after the reviewer.
+1. **At decode time**, inside the loop. A `delivered` on a `tool`-awaited turn must cite a call the engine recorded that reached each surface or item an answer is owed on (`turn.Reply`: the ask the turn was woken by, and one more per further surface or item a message the run read owes; `Unanswered` names the first still owed); a `no_action` on any awaited turn is refused outright ("silence is not a decline"), and on any other turn once its record shows it acted outside the engine (below), naming what it called. That second refusal is the live submission's alone: the collection replays a made submission against every call the round made, those after it included, so a `no_action` made before the run acted is collected as made and corrected by the check below, never rescued as a round that submitted nothing. A `blocked` needs evidence. A `handed_over` needs a run that can take the work, asked of the live submission alone too, so a run refused carries on itself. A wrong claim costs one bounced tool call, not a review round. The refusal lists what IS citable, since the usual failure is naming the tool it MEANT to call.
+2. **Before the reviewer** (`Check`). Three of its four answers cost no model call: a `no_action` nobody asked for, in a turn that changed nothing outside the engine, ends the turn as skipped; a `handed_over` ends it as handed over, whoever waits on it, since the run that took the work owes the answer and has a reviewer of its own; a claim the record refutes loops back with an engine correction (a `no_action` after the turn acted among them). It cannot judge whether the work was GOOD; everything that passes goes to the reviewer. A `meet` turn passes unchecked, here and after the reviewer.
 3. **After the reviewer** (`OverrideDone`). A `done` on a `tool`-awaited turn where an answer owed reached nobody waiting on it is overturned to `self_iterate` (the reviewer's model judges the produced TEXT, finds a good answer, and says done though nothing put it anywhere a person can see). The engine's correction is appended LAST, since the reviewer wrote none of its own. Where the turn reached *somewhere* but not the asker, the correction says so by name, because "no tool was called" reads as false to a model looking at its own successful write. It says so *only* where the record shows a write the engine knows of (`turn.KnownDelivered`): telling a turn that only read that it "reached somebody" sends the model looking for a write it never made, and a read through an MCP tool no hint marks as read or write, which the check counts as a delivery to that server, is still a read to the model. Where the turn called something that acts without delivering (asked a colleague, reacted), the correction names that too.
 
 **All three read the whole turn's record, not the current round's** (`turn.Record`: every call the closed rounds made, then this round's): somebody waiting is answered once, and a round sent back for something else does not un-answer them. The [prior-work ledger](#prior-work-ledger-across-self_iterate-rounds) tells later rounds an earlier successful write already ran, so a check reading the round alone would demand what the round is forbidden to do. An earlier round's delivery is citable in a later round's `deliveries`. Whether a later round *also* owed one is the reviewer's judgement; the review prompt says the engine's check covers every round, so a reviewer does not read a round with no write of its own as a turn that reached nobody. Only `Result.Delivered` reads the last round alone, because its question (does the person waiting know how the turn *ended*) differs (see [how a turn ends on the executor log](#how-a-turn-ends-on-the-executor-log)).
@@ -390,7 +392,7 @@ A harness's transcript cannot say how its turn ended: whether the reply the seat
 
 | Way the turn ends | Where its end is decided | What it says |
 |---|---|---|
-| Its resumed turn runs to its end | The resume, as it files the turn | `completed`, or `failed` where a guard ended it or its decision was a failure — the turn's **own** decision and breach, never the reviewer's last word, which still reads `done` after the loop overrode it; whether its reply reached the party waiting, and on what surface; what the reviewer said landed; what stopped a blocked round |
+| Its resumed turn runs to its end | The resume, as it files the turn | `completed`, or `failed` where a guard ended it or its decision was a failure — the turn's **own** decision and breach, never the reviewer's last word, which still reads `done` after the loop overrode it; whether its reply reached the party waiting, and on what surface; what the reviewer said landed; what stopped a blocked round; the run that took over its work, for one `handed_over` |
 | A person stops the resumed turn | The resume | `stopped`, by whom and with their reason, beside whatever the turn had decided and delivered by then |
 | The resumed turn breaks and is abandoned, or its relaunch fails in its launch | The resume | `failed`, saying why it was abandoned |
 | The resumed turn panics once it has begun | The resume's recovery | `failed`, saying it panicked and with what, redacted |

@@ -52,6 +52,11 @@ type droppedCopies interface {
 	// which the ledger says ([handedBackWorkedKey]). False where the store does not
 	// answer: the message runs twice at worst.
 	forgetCopy(ctx context.Context, turnID, trigger string) (taken bool)
+
+	// keepTaken keeps a copy of ev, which a run of handle's seat gave back, beside
+	// the run that read it since and waits for a person ([leftToPerson]), and reports
+	// whether there is one: that run answers ev, or its ending gives the copy back.
+	keepTaken(ctx context.Context, handle string, ev *events.Event) (bool, error)
 }
 
 var _ droppedCopies = (*runSteers)(nil)
@@ -200,7 +205,7 @@ func earlierRunsOf(evs []*events.Event, earlier map[uuid.UUID][]steer.EarlierRun
 				i = len(out)
 				at[run.Turn] = i
 				out = append(out, prompts.EarlierRun{Turn: run.Turn, Outcome: run.Outcome, StoppedBy: run.StoppedBy,
-					Of: len(evs)})
+					GaveTo: run.GaveTo, Of: len(evs)})
 			}
 			out[i].Messages++
 		}
@@ -232,22 +237,49 @@ var errWakeKeyUnknown = errors.New("sealed under a key this node does not hold; 
 // which take minutes; a key nobody configured is not worth a deaf seat.
 const lostKeyWait = 15 * time.Minute
 
-// keepCopy is [droppedCopies.keepCopy].
-func (s *runSteers) keepCopy(ctx context.Context, turnID string, ev *events.Event) error {
+// sealedCopy is ev as a copy beside turnID's record holds it.
+func (s *runSteers) sealedCopy(turnID string, ev *events.Event) (sandbox.DroppedCopy, error) {
 	if s.dropped == nil {
-		return errNoDroppedSeal
+		return sandbox.DroppedCopy{}, errNoDroppedSeal
 	}
 	raw, err := json.Marshal(ev)
 	if err != nil {
-		return fmt.Errorf("engine: encoding dropped delivery %s: %w", ev.ID, err)
+		return sandbox.DroppedCopy{}, fmt.Errorf("engine: encoding dropped delivery %s: %w", ev.ID, err)
 	}
 	body, err := json.Marshal(droppedSealBody{TurnID: turnID, Wake: ev.ID.String(), Event: raw})
 	if err != nil {
-		return fmt.Errorf("engine: sealing dropped delivery %s: %w", ev.ID, err)
+		return sandbox.DroppedCopy{}, fmt.Errorf("engine: sealing dropped delivery %s: %w", ev.ID, err)
 	}
-	_, err = s.store.KeepDropped(ctx, turnID,
-		sandbox.DroppedCopy{Wake: ev.ID.String(), Sealed: s.dropped.signer.Seal(body)})
+	return sandbox.DroppedCopy{Wake: ev.ID.String(), Sealed: s.dropped.signer.Seal(body)}, nil
+}
+
+// keepCopy is [droppedCopies.keepCopy].
+func (s *runSteers) keepCopy(ctx context.Context, turnID string, ev *events.Event) error {
+	c, err := s.sealedCopy(turnID, ev)
+	if err == nil {
+		_, err = s.store.KeepDropped(ctx, turnID, c)
+	}
 	return err
+}
+
+// keepTaken is [droppedCopies.keepTaken]. False where that run's ending took its
+// copies already, which then gave ev back unread by anybody else.
+func (s *runSteers) keepTaken(ctx context.Context, handle string, ev *events.Event) (bool, error) {
+	runs, err := s.store.ListActiveForSeat(ctx, handle)
+	if err != nil {
+		return false, fmt.Errorf("engine: reading %s's runs: %w", handle, err)
+	}
+	at := slices.IndexFunc(runs, func(run sandbox.PendingRun) bool {
+		return leftToPerson(run) && run.ReadWake(ev.ID.String())
+	})
+	if at < 0 {
+		return false, nil
+	}
+	c, err := s.sealedCopy(runs[at].TurnID, ev)
+	if err != nil {
+		return false, err
+	}
+	return s.store.KeepDropped(ctx, runs[at].TurnID, c)
 }
 
 // forgetCopy is [droppedCopies.forgetCopy]. Whether this node can open a copy the
@@ -313,9 +345,9 @@ func (s *runSteers) unanswered(run sandbox.PendingRun, end executorkeep.Ending) 
 			switch {
 			case w.HandedBack || w.InAMeet() || answeredBy(end, w):
 			case stoppedByWriter(run, w):
-				ended = append(ended, sandboxWake{w, n.For})
+				ended = append(ended, sandboxWake{wake: w, job: n.For})
 			default:
-				back = append(back, sandboxWake{w, n.For})
+				back = append(back, sandboxWake{wake: w, job: n.For})
 			}
 		}
 	}
@@ -324,14 +356,15 @@ func (s *runSteers) unanswered(run sandbox.PendingRun, end executorkeep.Ending) 
 
 // givesBack reports whether a message waits on run's ending
 // ([sandbox.CoordinatorOptions.GivesBack]), as [runSteers.giveBack] will judge:
-// one it gives back, or one it waits to open. False on an engine that hands its
-// runs nothing.
+// one it gives back, what started it where it gives its work away, or one it waits to
+// open. False on an engine that hands its runs nothing.
 func (s *runSteers) givesBack(run sandbox.PendingRun) bool {
 	if s == nil || s.gaveBack(run) {
 		return false
 	}
-	back, _ := s.unanswered(run, owedEnding(run))
-	return len(back) > 0 || len(s.lockedWakes(run)) > 0
+	end := owedEnding(run)
+	back, _ := s.unanswered(run, end)
+	return len(back) > 0 || end.HandedTo != "" || len(s.lockedWakes(run)) > 0
 }
 
 // gaveBack reports whether run's ending has no message to give back: nothing
@@ -368,7 +401,9 @@ func (s *runSteers) lockedWakes(run sandbox.PendingRun) []sandbox.SealedWake {
 // ([answeredBy]), in the order this file opens with; but one the run handed back
 // already, a meet's message, which its meet settled, and the stopper's own where
 // a stop ended the run ([stoppedByWriter]), which ends with it, and with every
-// turn an earlier run's hand-back left it ([runSteers.settleHandedBack]).
+// turn an earlier run's hand-back left it ([runSteers.settleHandedBack]). A turn that
+// gave its work to another run gives back what started it too, and each names that
+// run (workhandover.go).
 //
 // AN ERROR FAILS THE ENDING, which is retried: past it the record is deleted and
 // nothing else says the message went unanswered. Every step repeated is
@@ -378,11 +413,18 @@ func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error 
 		return nil
 	}
 	end := owedEnding(run)
-	this := steer.EarlierRun{Turn: run.TurnID, Outcome: end.Outcome, StoppedBy: end.StoppedBy}
+	this := steer.EarlierRun{Turn: run.TurnID, Outcome: end.Outcome, StoppedBy: end.StoppedBy,
+		GaveTo: end.HandedTo}
 	if err := s.awaitWakeKeys(ctx, run, this); err != nil {
 		return err
 	}
 	back, ended := s.unanswered(run, end)
+	start, err := s.startGiven(ctx, run, end)
+	if err != nil {
+		return fmt.Errorf("engine: ending turn %s, which gave its work to %s: %w", run.TurnID, end.HandedTo, err)
+	}
+	// WHAT STARTED IT FIRST, as it came: the rest is about that.
+	back = append(start, back...)
 	ident := identityOfRun(run)
 	if err := s.settleHandedBack(ctx, ident, triggersOf(ended)); err != nil {
 		return fmt.Errorf("engine: ending turn %s, whose stop ends its writer's own messages: %w", run.TurnID, err)
@@ -415,9 +457,13 @@ func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error 
 	for _, c := range copies {
 		kept[c.Wake] = c
 	}
+	// BEFORE A COPY IS PUBLISHED, which has the seat's inbox read again.
+	if end.HandedTo != "" && s.gaveOver != nil {
+		s.gaveOver(run.AgentHandle, end.HandedTo, conversationsOf(back))
+	}
 	var given []sandboxWake
 	for _, b := range back {
-		runs, err := s.publishKept(ctx, run, ident, this, b.wake, kept, by)
+		runs, err := s.publishKept(ctx, run, ident, this, b, kept, by)
 		if err != nil {
 			return err
 		}
@@ -425,8 +471,21 @@ func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error 
 			given = append(given, b)
 		}
 	}
+	// WHAT STARTED IT NEVER JOINED IT, so no record of a join says how it ended.
+	given = slices.DeleteFunc(given, func(b sandboxWake) bool { return b.start })
 	s.reportGivenBack(ctx, run, ident, given, chatlet.TakenHandedBack, types.JoinHandedBack)
 	return nil
+}
+
+// conversationsOf is each conversation wakes were written in, once.
+func conversationsOf(wakes []sandboxWake) []string {
+	var out []string
+	for _, w := range wakes {
+		if c := w.wake.Conversation; c != "" && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // awaitWakeKeys fails run's ending while a message a step of it read is sealed
@@ -507,10 +566,12 @@ func (s *runSteers) notGivenBack(ctx context.Context, run sandbox.PendingRun, wa
 	})
 }
 
-// sandboxWake is a wake and the job it was filed for.
+// sandboxWake is a wake and the job it was filed for; start is one that started the
+// run instead, its delivery acknowledged as the turn parked.
 type sandboxWake struct {
-	wake steer.Wake
-	job  string
+	wake  steer.Wake
+	job   string
+	start bool
 }
 
 // triggersOf is every delivery wakes stand for.
@@ -605,21 +666,23 @@ func (s *runSteers) recordGivenBack(ctx context.Context, handle, turnID string, 
 	}
 }
 
-// publishKept publishes the copy the ending took of w's delivery, where there is
+// publishKept publishes the copy the ending took of b's delivery, where there is
 // one, under an id of its own ([givenBackID]), and reports whether a turn is left
-// to run w: from that copy, or from the delivery still on the inbox where there is
-// none and by does not say it was dropped. What is left with neither is said, never
-// reported given back: a copy that does not open is never published.
+// to run it: from that copy, or from the delivery still on the inbox where there is
+// none and by does not say it was dropped, as none is of what started the run. What is
+// left with neither is said, never reported given back: a copy that does not open is
+// never published.
 //
 // BEFORE THE COPY GOES IT IS MARKED given back, since the message's chat key,
 // which the run's read recorded, would drop it; and the delivery it stands for is
 // marked worked ([handedBackWorkedKey]), so one redelivered runs nothing beside it.
 func (s *runSteers) publishKept(ctx context.Context, run sandbox.PendingRun, ident runIdentity,
-	this steer.EarlierRun, w steer.Wake, kept map[string]sandbox.DroppedCopy, by map[string]string) (bool, error) {
+	this steer.EarlierRun, b sandboxWake, kept map[string]sandbox.DroppedCopy, by map[string]string) (bool, error) {
 
+	w := b.wake
 	c, copied := kept[w.ID]
 	if !copied {
-		if !slices.ContainsFunc(w.Triggers, func(t string) bool { return !wasHandedBack(by, t) }) {
+		if !b.start && !slices.ContainsFunc(w.Triggers, func(t string) bool { return !wasHandedBack(by, t) }) {
 			return true, nil
 		}
 		s.notGivenBack(ctx, run, w.ID, "no copy of it is beside the run's record")
