@@ -49,6 +49,7 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 		b, c       streamCopy
 		logB, logC raftLog
 		before     *answers
+		off        string
 		why        string
 		gone       bool
 	}{
@@ -83,11 +84,18 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 			b: whole, c: third, logB: led, logC: follows, why: "this node's copy held messages that the leader doesn't"},
 		"this copy held as much before": {k: known{Stream: "S", Group: "S-1", Stopped: &counts{Messages: 260, First: 1, Last: 260}},
 			b: whole, c: third, logB: led, logC: follows},
+		"the third's streams are off": {b: whole, logB: led, off: "c", why: "member c's broker switched its streams off: restart that member, once its volume is well"},
+		// It held the most, and nobody has shown that another holds as much.
+		"the fullest away": {k: known{Stream: "S", Group: "S-1", Member: "c"}, b: whole, logB: led,
+			why: "member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
+		"the fullest's streams are off": {k: known{Stream: "S", Group: "S-1", Member: "c"}, b: whole, logB: led, off: "c",
+			why: "member c's broker switched its streams off: once its volume is well, stop that member, copy its stream.store_dir, then start it"},
 	} {
 		if c.k.Stream == "" {
 			c.k = known1
 		}
 		now := groupAnswers(c.b, c.c, c.logB, c.logC)
+		now.off = map[string]bool{c.off: true}
 		before := now
 		if c.before != nil {
 			before = *c.before
@@ -121,6 +129,34 @@ func TestTheOthersAreHeldAgainstTheLookBefore(t *testing.T) {
 	}
 	if got := k.judge("a", at(280, 260), at(290, 270)); got.may {
 		t.Error("the third isn't where the leader was a look before, and the copy may be emptied")
+	}
+}
+
+// Who waits for a person is said before who catches up by itself, whoever comes first.
+func TestAStoppedMemberIsNotHiddenByOneCatchingUp(t *testing.T) {
+	t.Parallel()
+	led := raftLog{ID: "B", State: "LEADER", Leader: "B", Term: 7, PTerm: 7, PIndex: 40}
+	b := with(leader(held("b", 266, 1, 266)), func(c *streamCopy) { c.members = []string{"a", "b", "c", "d"} })
+	now := groupAnswers(b, held("c", 260, 1, 260), led, raftLog{ID: "C", State: "FOLLOWER", Leader: "B", Term: 7, PTerm: 7, PIndex: 30})
+	leader := now.copies["b"]["S"]
+	if why := (known{Stream: "S", Group: "S-1"}).behind("a", leader, 266, led, now); why != "member d is stopped or can't be reached: start it" {
+		t.Errorf("c catches up and d is stopped: %q", why)
+	}
+}
+
+// Of the answers to one question that of a server that runs its streams counts its copies, and
+// that of one that switched them off is told from none. One that can't be read is none.
+func TestAnAnswerWithoutStreamsIsNotSilence(t *testing.T) {
+	t.Parallel()
+	got := answers{copies: map[string]map[string]streamCopy{}, logs: map[string]map[string]raftLog{}, off: map[string]bool{}}
+	for _, body := range []string{`{"server":{"name":"b"},"data":{"disabled":true}}`, `{"server":{"name":"c"},"data":{}}`,
+		`{"data":{"disabled":true}}`, `{"server":{"name":"d"},"data":{"disabled":"no"}}`, `{"server":{"name":"e"},"data":"x"}`, `?`} {
+		got.take(&nats.Msg{Data: []byte(body)}, true)
+	}
+	_, b := got.copies["b"]
+	_, c := got.copies["c"]
+	if b || !c || len(got.copies) != 1 || !got.off["b"] || got.off["c"] || len(got.off) != 2 {
+		t.Errorf("took %+v", got)
 	}
 }
 

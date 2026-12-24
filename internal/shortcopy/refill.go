@@ -486,28 +486,14 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		if member == r.self {
 			continue
 		}
-		c, said := copies[member], r.said[member]
-		stood := said.stood[stream]
-		start, restart := "start it", "restart that member, once its volume is well"
-		if r.onlyWhole(stream, member) {
-			start = "copy its stream.store_dir, then start it"
-			restart = "once its volume is well, stop that member, copy its stream.store_dir, then start it"
+		held, passes := r.holdsUp(stream, member, mine, copies[member], ends, now)
+		if held != "" && !passes {
+			return leader, held
 		}
-		switch {
-		case r.away(member, now):
-			return leader, "member " + member + " is stopped or can't be reached: " + start
-		case said.off:
-			return leader, "member " + member + "'s broker switched its streams off: " + restart
-		case said.at.Before(r.asked):
-			return leader, fmt.Sprintf("member %s gave no answer within %s, and is asked again", member, hearWait)
-		case now.Sub(said.since) < r.settled:
-			return leader, "member " + member + " has been up for less than two minutes"
-		case c.group != mine.group:
-			return leader, "member " + member + " doesn't show its copy yet"
-		case ends.ahead(c, stream) && now.Sub(stood) >= lookEvery:
-			// Its broker writes it no more (internal/stoppedwrites), which it says itself.
-			return leader, "member " + member + "'s copy has stood still since " + stood.UTC().Format(time.RFC3339) + ": " + restart
-		}
+		passing = cmp.Or(passing, held)
+	}
+	if passing != "" {
+		return leader, passing
 	}
 	if _, looked := ends.before[stream]; !looked {
 		return leader, "the copies are compared once more first"
@@ -542,6 +528,35 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 	return leader, ""
 }
 
+// holdsUp is why member, whose copy is c, can't be left alone with the others, and whether
+// that passes by itself. What waits for a person is said first ([record.spare]): a member
+// that is just back must not hide that another one is stopped.
+func (r *record) holdsUp(stream, member string, mine, c streamCopy, ends ends, now time.Time) (why string, passes bool) {
+	said := r.said[member]
+	stood := said.stood[stream]
+	start, restart := "start it", "restart that member, once its volume is well"
+	if r.onlyWhole(stream, member) {
+		start = "copy its stream.store_dir, then start it"
+		restart = "once its volume is well, stop that member, copy its stream.store_dir, then start it"
+	}
+	switch {
+	case r.away(member, now):
+		return "member " + member + " is stopped or can't be reached: " + start, false
+	case said.off:
+		return "member " + member + "'s broker switched its streams off: " + restart, false
+	case said.at.Before(r.asked):
+		return fmt.Sprintf("member %s gave no answer within %s, and is asked again", member, hearWait), true
+	case now.Sub(said.since) < r.settled:
+		return "member " + member + " has been up for less than two minutes", true
+	case c.group != mine.group:
+		return "member " + member + " doesn't show its copy yet", true
+	case ends.ahead(c, stream) && now.Sub(stood) >= lookEvery:
+		// Its broker writes it no more (internal/stoppedwrites), which it says itself.
+		return "member " + member + "'s copy has stood still since " + stood.UTC().Format(time.RFC3339) + ": " + restart, false
+	}
+	return "", false
+}
+
 // takeAnew takes this member's copy of a stream anew: it leaves the stream's group
 // with the copy it has and joins it with none, which the leader fills. Its old
 // blocks are set aside first. It answers why it didn't; nothing means the copy is
@@ -573,9 +588,14 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 		// The alarm stands from here on, whatever becomes of either copy.
 		m.w.fills(a)
 		why, err = m.refill(ctx, a)
-		// Somebody else may have had it let go meanwhile: these blocks are all that is left then.
-		if gone = a.left(m.w.storeDir); why != "" && !gone {
+		// Somebody else may have had it let go meanwhile: these blocks are all that is left
+		// then, and may be where the copy can't be looked at.
+		used, unread := a.inUse(m.w.storeDir)
+		gone = unread == nil && !used
+		if why != "" && used {
 			err = a.discard(m.w.storeDir)
+		} else if why != "" {
+			err = unread
 		}
 	}
 	m.w.mu.Lock()

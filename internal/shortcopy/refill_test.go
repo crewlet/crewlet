@@ -93,6 +93,19 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 	if _, why := r.spare("S", own, before(250), noon); why != "member c has been up for less than two minutes" {
 		t.Errorf("a member just started: %q", why)
 	}
+	// What waits for a person is said before what passes by itself, whoever comes first.
+	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
+	just = r.said["b"]
+	just.since = noon
+	r.said["b"] = just
+	r.hearsOff("c", "", own, noon)
+	if _, why := r.spare("S", own, before(250), noon); !strings.HasPrefix(why, "member c's broker switched its streams off: ") {
+		t.Errorf("one just started, the other with its streams off: %q", why)
+	}
+	delete(r.said, "c")
+	if _, why := r.spare("S", own, before(250), noon); why != "member c is stopped or can't be reached: start it" {
+		t.Errorf("one just started, the other away: %q", why)
+	}
 	// One that is behind and has stood still for a minute doesn't catch up any more. One that
 	// goes as far as the stream does stands still with it.
 	for last, want := range map[uint64]string{
@@ -646,26 +659,31 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 	}
 }
 
+// acts is what happens to a member's copy or to the member while it looks: its server drops
+// the copy, the member stops, or the copy's mark can't be read any more.
+type acts struct{ drop, stop, unreadable func() }
+
 // WHAT THE LAST TWO LOOKS FIND DECIDES, once the old blocks have their second names. Where the
 // group can't do without the copy any more nobody is asked for anything, the alarm says why,
 // those names go, and it is no failed try: the next look tries again. Each look needs every
 // other member's own answer: one from before doesn't count, nor does what this node finds as it
 // stops itself. Where the server has let the copy go by then, on somebody else's word, the
-// names are all that is left of it, and stay.
+// names are all that is left of it, and stay. They stay too where it can't be told whether it
+// has, and that is a failed try.
 func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		// atLook is called in each of the last two looks, once the answers are in, and says
 		// what c does when it is asked next: answer, be silent, or answer without its streams.
-		atLook func(look int, own *ownCopy, drop, stop func())
+		atLook func(look int, own *ownCopy, does acts)
 		c      func(question int) (answers, off bool)
 		// want is how the alarm's words on the refill begin.
-		want        string
-		asked, kept bool
+		want               string
+		asked, kept, tried bool
 	}{
 		"the group can do without it": {want: "being refilled since", asked: true, kept: true},
 		"a member joins the group": {want: "not refilled: a member is leaving or joining the stream's group",
-			atLook: func(_ int, own *ownCopy, _, _ func()) { own.members = []string{"a", "b"} }},
+			atLook: func(_ int, own *ownCopy, _ acts) { own.members = []string{"a", "b"} }},
 		"a member just stopped": {want: "not refilled: member c gave no answer within 1s, and is asked again",
 			c: func(question int) (bool, bool) { return question < 2, false }},
 		"a member missed the first of them": {want: "not refilled: member c gave no answer within 1s, and is asked again",
@@ -673,14 +691,20 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 		"a member's streams were just switched off": {want: "not refilled: member c's broker switched its streams off: restart that member",
 			c: func(question int) (bool, bool) { return true, question == 2 }},
 		"this node is stopping": {want: "not refilled: this node is stopping",
-			atLook: func(look int, _ *ownCopy, _, stop func()) {
+			atLook: func(look int, _ *ownCopy, does acts) {
 				if look == 2 {
-					stop()
+					does.stop()
+				}
+			}},
+		"it can't be told whether the copy went": {want: "not refilled: the last try failed: ", kept: true, tried: true,
+			atLook: func(look int, own *ownCopy, does acts) {
+				if own.members = []string{"a", "b"}; look == 1 {
+					does.unreadable()
 				}
 			}},
 		"somebody else had it let go": {want: "being refilled since", kept: true,
-			atLook: func(_ int, own *ownCopy, drop, _ func()) {
-				drop()
+			atLook: func(_ int, own *ownCopy, does acts) {
+				does.drop()
 				own.streamCopy = nil
 			}},
 	} {
@@ -691,6 +715,12 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
 			drop := func() {
 				if err := errors.Join(os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(groupDir(storeDir, "S-1"))); err != nil {
+					t.Error(err)
+				}
+			}
+			unreadable := func() { // A link to itself: no user can read it.
+				mark := filepath.Join(streamDir(storeDir, "S"), markFile)
+				if err := errors.Join(os.Remove(mark), os.Symlink(markFile, mark)); err != nil {
 					t.Error(err)
 				}
 			}
@@ -708,7 +738,7 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			look := -1 // The one that let the copy be set aside is before the last two.
 			w.stopped = func() ([]stoppedwrites.Stop, error) {
 				if look++; look > 0 && c.atLook != nil {
-					c.atLook(look, counts, drop, stop)
+					c.atLook(look, counts, acts{drop, stop, unreadable})
 				}
 				return nil, nil
 			}
@@ -744,11 +774,11 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			if asked.Load() != c.asked {
 				t.Errorf("the group is asked to let the copy go: %t, want %t", asked.Load(), c.asked)
 			}
-			if _, tried := m.tried["S"]; tried {
-				t.Error("it counts as a failed try, and the next one waits for ten minutes")
+			if _, tried := m.tried["S"]; tried != c.tried {
+				t.Errorf("it counts as a failed try, after which the next one waits for ten minutes: %t, want %t", tried, c.tried)
 			}
-			if kept, err := setAsideIn(storeDir, never, now); err != nil || len(kept) > 0 != c.kept {
-				t.Errorf("%d kept (%v), want them kept %t", len(kept), err, c.kept)
+			if kept, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "S", "*", noteFile)); err != nil || len(kept) > 0 != c.kept {
+				t.Errorf("%q kept (%v), want them kept %t", kept, err, c.kept)
 			}
 		})
 	}

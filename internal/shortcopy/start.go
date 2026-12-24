@@ -280,10 +280,12 @@ func letLogGo(storeDir string, olds []*aside) error {
 	return nil
 }
 
-// answers is what every member that answered one look said, by member.
+// answers is what every member that answered one look said, by member, and off the ones
+// whose servers switched their streams off.
 type answers struct {
 	copies map[string]map[string]streamCopy
 	logs   map[string]map[string]raftLog
+	off    map[string]bool
 }
 
 // raftLog is how far a member's log of a raft group goes, as its server tells.
@@ -336,7 +338,7 @@ func ask(ctx context.Context, self string, short map[string]known, join Join) ma
 
 // look puts one question to every member, and waits until all that matter have answered.
 func look(ctx context.Context, system *nats.Conn, self string, short map[string]known) (answers, error) {
-	got := answers{copies: map[string]map[string]streamCopy{}, logs: map[string]map[string]raftLog{}}
+	got := answers{copies: map[string]map[string]streamCopy{}, logs: map[string]map[string]raftLog{}, off: map[string]bool{}}
 	ctx, cancel := context.WithTimeout(ctx, lookFor)
 	defer cancel()
 	in := system.NewInbox()
@@ -381,7 +383,10 @@ func (a answers) take(m *nats.Msg, copies bool) {
 	}
 	if copies {
 		var info server.JSInfo
-		if json.Unmarshal(from.Data, &info) == nil && !info.Disabled {
+		if json.Unmarshal(from.Data, &info) != nil {
+			return
+		}
+		if a.off[from.Server.Name] = info.Disabled; !info.Disabled {
 			a.copies[from.Server.Name] = copiesIn(&info, from.Server.Name)
 		}
 		return
@@ -451,7 +456,7 @@ func (k known) judge(self string, before, now answers) found {
 	case !was.leads || was.server != leader.server || head.State != server.Leader.String() || head.PTerm != head.Term:
 		f.why = "the stream's leader has only just been elected"
 	default:
-		f.why = k.behind(self, leader, was.last, head, copies, now.logs)
+		f.why = k.behind(self, leader, was.last, head, now)
 	}
 	f.may = f.why == "" && !f.gone
 	return f
@@ -460,15 +465,27 @@ func (k known) judge(self string, before, now answers) found {
 // behind is why the group can't do without what this member acknowledged: every other
 // member's log has to go as far as the leader's did at the look before, head, its stream
 // as far as last, and nobody may hold what the leader lacks.
-func (k known) behind(self string, leader streamCopy, last uint64, head raftLog, copies map[string]streamCopy, logs map[string]map[string]raftLog) string {
-	for _, member := range leader.members {
-		c, answered := copies[member]
-		l, logged := logs[member][k.Group]
+func (k known) behind(self string, leader streamCopy, last uint64, head raftLog, now answers) string {
+	copies := now.of(k.Stream)
+	others := slices.DeleteFunc(slices.Clone(leader.members), func(m string) bool { return m == self || m == leader.member })
+	for _, member := range others { // First what waits for a person ([record.holdsUp]).
+		_, answered := copies[member]
+		_, logged := now.logs[member][k.Group]
+		start, restart := "start it", "restart that member, once its volume is well"
+		if member == k.Member { // It may be the only one that holds the stream whole.
+			start = "copy its stream.store_dir, then start it"
+			restart = "once its volume is well, stop that member, copy its stream.store_dir, then start it"
+		}
 		switch {
-		case member == self || member == leader.member:
-			continue
+		case now.off[member]:
+			return "member " + member + "'s broker switched its streams off: " + restart
 		case !answered || !logged:
-			return "member " + member + " is stopped or can't be reached: start it, then restart this node"
+			return "member " + member + " is stopped or can't be reached: " + start
+		}
+	}
+	for _, member := range others {
+		c, l := copies[member], now.logs[member][k.Group]
+		switch {
 		case l.Leader != head.ID || l.Term != head.Term || l.PTerm != head.Term || l.PIndex < head.PIndex || l.CatchingUp || c.last < last:
 			return "member " + member + " is still catching up"
 		case judge(leader, c).missing > 0:
