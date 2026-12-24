@@ -29,10 +29,10 @@ func init() {
 // is what a consumer switching on it checks.
 type KnowledgeReadVia string
 
-// The five ways a page reaches a seat. Two are acts the model chose (a direct
-// read and a search), two are the engine choosing on its behalf (the
-// turn-start prefetch and the skill catalogue a phase was offered), and one is
-// the model acting on the engine's offer (loading a skill's body).
+// The four ways a page reaches a seat. Two are acts the model chose (a direct
+// read and a search), one is the engine choosing on its behalf (the skill
+// catalogue a phase was offered), and one is the model acting on that offer
+// (loading a skill's body).
 const (
 	// ReadViaGetPage is get_page: the whole page, body and all, asked for
 	// by id or by address.

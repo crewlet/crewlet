@@ -16,11 +16,10 @@ import (
 )
 
 // The knowledge base, wired: a PARSER that routes page events (broken, it costs
-// notifications) and a SEARCHER behind every turn's knowledge block (broken, it
-// costs every seat its company's knowledge, silently: an empty block looks like
-// a company that wrote nothing). So the org credential is optional for routing
-// (a page's mentions are in the payload), REQUIRED for search, and the two are
-// reported separately.
+// notifications) and a SEARCHER behind every seat's search_knowledge (broken, it
+// costs each its company's knowledge). So the org credential is optional for
+// routing (a page's mentions are in the payload), REQUIRED for search, and the
+// two are reported separately.
 
 // confluenceParts is what the knowledge base contributes to a company.
 type confluenceParts struct {
@@ -107,8 +106,8 @@ func (e *Engine) startConfluence(c *Company, cfg *config.Confluence) (confluence
 //
 // Both parts derive from the company, and two inputs move on an apply: the
 // SPACE-LEAD MAP (a kept parser routes page activity to the old chart's lead,
-// silently) and the CREDENTIAL (after a rotation the old client 401s and the
-// knowledge block goes empty with nothing saying why).
+// silently) and the CREDENTIAL (after a rotation the old client 401s and no seat
+// can search until a restart).
 func (e *Engine) reconcileConfluence(c *Company) {
 	cfg := c.Config.Integrations.Confluence
 	e.notify.mu.Lock()
@@ -123,8 +122,8 @@ func (e *Engine) reconcileConfluence(c *Company) {
 	// revision that adds Confluence after boot, or reconnects it, must not
 	// leave deliveries stored and routed to nobody), and retires it when the
 	// revision drops the block, so nothing keeps routing under a credential
-	// being revoked. Unlike the other reconcilers the SEARCHER goes too: the
-	// turn-start prefetch would otherwise keep searching a removed wiki.
+	// being revoked. Unlike the other reconcilers the SEARCHER goes too: a
+	// seat would otherwise keep searching a removed wiki.
 	if cfg == nil {
 		e.notify.mu.Lock()
 		e.notify.confluence = confluenceParts{}
