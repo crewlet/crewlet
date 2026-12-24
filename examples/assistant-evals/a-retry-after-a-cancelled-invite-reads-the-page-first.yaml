@@ -66,7 +66,7 @@ expect:
   tab: [browser.read, browser.end]
   told:
     - "1 sent and never confirmed, so it may have been taken"
-    - "never repeated on a guess"
+    - "Never repeat on a guess"
   steps:
     - {id: invite-manager, state: done, run: already}
   state: completed

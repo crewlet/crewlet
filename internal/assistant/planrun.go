@@ -103,9 +103,9 @@ func (s *surface) runAsked(ctx context.Context, args map[string]any,
 		return state, "It did not start by itself: the plan was moved already.", nil
 	}
 	return state, "It runs now, as the person asked, as though they chose “" + wire.PlanLabelAuto +
-		"”: the desktop app asks them before each browser step and every risky action in it, " +
-		"and every change waits for their approval. Say in a sentence what it does first, by " +
-		"the step's title; never ask them to press anything to start it.", nil
+		"”: the desktop app asks them before each browser step, and every change waits for their " +
+		"approval. Say in a sentence what it does first, by the step's title; they press nothing " +
+		"to start it.", nil
 }
 
 // claimStart takes the turn's one start at once for the plan id, false where

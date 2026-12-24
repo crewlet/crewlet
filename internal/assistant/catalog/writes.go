@@ -87,144 +87,144 @@ func writeTools() []Tool {
 	out := []Tool{
 		write(CreateTaskTool, authz.ActionWorkCreate, false, "file tasks",
 			"Propose filing a task, or a question a colleague owes an answer to (ask). Search "+
-				"first. The person approves before anything is filed.",
+				"first.",
 			object([]string{"title"}, map[string]*schema{
-				"title":    text("What the work is, in one line.", lineBytes),
-				"body":     text("The description, in Markdown.", bodyBytes),
-				"project":  text("The project's key or name. Default the person's team's.", nameBytes),
-				"assignee": text("A seat's handle or name. Default the project's default assignee.", nameBytes),
-				"ask":      text("A colleague's handle or seat name: the task IS a question they owe an answer to.", nameBytes),
-				"parent":   text("The parent task's key or id, for a subtask.", nameBytes),
-				"type":     text("A task type from the workspace's catalogue.", nameBytes),
-				"status":   oneOf("Where it starts. Default todo.", statuses...),
-				"priority": oneOf("Its priority. Default none.", priorities...),
-				"due":      text("When it is due: a date (2031-04-16) or today, tomorrow, eow, eom, +7d.", nameBytes),
-				"labels":   names("Tags the project declares.", 20),
+				"title":    text("", lineBytes),
+				"body":     text("Markdown.", bodyBytes),
+				"project":  text("The project's key or name; the person's team's where left out.", nameBytes),
+				"assignee": text("A seat's handle or name; the project's default where left out.", nameBytes),
+				"ask": text("A colleague's handle or name: the task is a question they owe "+
+					"an answer to.", nameBytes),
+				"parent":   text("The parent task's key or id.", nameBytes),
+				"type":     text("", nameBytes),
+				"status":   oneOf("Default todo.", statuses...),
+				"priority": oneOf("", priorities...),
+				"due":      text("A date (2031-04-16), today, tomorrow, eow, eom or +7d.", nameBytes),
+				"labels":   names("Ones the project declares.", 20),
 			})),
 		write("update_task", authz.ActionWorkUpdate, true, "change tasks",
-			"Propose changing a task's fields. Read it first (GET /worklet/{id}) and pass its version "+
-				"as if_match, so the change applies to what the person saw.",
+			"Propose changing a task's fields. Read it first (GET /worklet/{id}) and pass its "+
+				"version as if_match.",
 			object([]string{"item", "if_match"}, map[string]*schema{
 				"item":     text("The task's key or id.", nameBytes),
-				"if_match": positive("The task's version, as its read gives it.", 1<<30),
-				"title":    text("A new title.", lineBytes),
-				"body":     text("A new description, replacing the old one.", bodyBytes),
-				"status":   oneOf("A new status.", statuses...),
-				"priority": oneOf("A new priority.", priorities...),
+				"if_match": positive("", 1<<30),
+				"title":    text("", lineBytes),
+				"body":     text("Replaces the old one, in Markdown.", bodyBytes),
+				"status":   oneOf("", statuses...),
+				"priority": oneOf("", priorities...),
 				"assignee": text("A seat's handle or name, or \"\" to unassign.", nameBytes),
-				"reason":   text("With assignee: one line on why the work is theirs now.", lineBytes),
-				"due":      text("A new due date (2031-04-16, today, eow, +7d).", nameBytes),
-				"labels":   names("The task's tags, replacing them.", 20),
+				"reason":   text("With assignee: why the work is theirs now, in one line.", lineBytes),
+				"due":      text("A date (2031-04-16), today, eow or +7d.", nameBytes),
+				"labels":   names("The whole new list.", 20),
 			})),
 		write("comment_on_task", authz.ActionWorkComment, false, "comment on tasks",
 			"Propose a comment on a task, or a reply to one.",
 			object([]string{"item", "body"}, map[string]*schema{
 				"item":     text("The task's key or id.", nameBytes),
-				"body":     text("The comment, in Markdown.", bodyBytes),
-				"reply_to": text("The id of the comment this replies to.", nameBytes),
+				"body":     text("Markdown.", bodyBytes),
+				"reply_to": text("The comment's id.", nameBytes),
 			})),
 		write("answer_decision", authz.ActionWorkComment, false, "answer questions on tasks",
-			"Propose answering a question asked of the person on a task, choosing one of its "+
-				"options where it carries a decision. When the person says it is not ready yet "+
-				"(\"ask me again Thursday\"), propose `later` alone: the question closes as put "+
-				"off and its asker is handed it again then.",
+			"Propose answering a question asked of the person on a task. When they say it is not "+
+				"ready yet (\"ask me again Thursday\"), propose later alone: the question closes "+
+				"and its asker gets it again then.",
 			object([]string{"item"}, map[string]*schema{
 				"item":    text("The task's key or id.", nameBytes),
-				"answers": text("The comment id of the question this answers.", nameBytes),
-				"choice":  text("The id of the option chosen, where the question offers options.", nameBytes),
-				"body":    text("The answer, or why this option, in Markdown.", bodyBytes),
+				"answers": text("The question's comment id.", nameBytes),
+				"choice": text("The chosen option's id; left out only where the person's own "+
+					"words pick none.", nameBytes),
+				"body": text("Why this option and on what conditions, or the answer as the "+
+					"person said it, in Markdown.", bodyBytes),
 				"later": object([]string{"until"}, map[string]*schema{
-					"until": text("When to check back, between an hour and 90 days ahead: a date "+
-						"(2031-04-16) or tomorrow, eow, +2d.", nameBytes),
-					"reason": text("One line on what is not ready yet, in the person's words.",
+					"until": text("Between an hour and 90 days ahead: a date (2031-04-16), "+
+						"tomorrow, eow or +2d.", nameBytes),
+					"reason": text("What is not ready yet, in the person's words.",
 						lineBytes),
 				}),
 			})),
 		write("set_my_priorities", authz.ActionPrioritiesSet, false, "reorder priorities",
-			"Propose the person's priority order, most important first, or a report's by "+
-				"their handle.",
+			"Propose the person's priority order, or a report's by their handle.",
 			object([]string{"items"}, map[string]*schema{
 				"items":  names("Task keys or ids, most important first.", 100),
-				"handle": text("A report's handle or seat name. Default the person's own list.", nameBytes),
+				"handle": text("A report's handle or name; the person's own list where left out.", nameBytes),
 			})),
 		write(markInboxTool, authz.ActionInboxMark, false, "mark the inbox",
-			"Propose marking inbox notices read or unread, by their record ids.",
+			"Propose marking inbox notices read or unread.",
 			object(nil, map[string]*schema{
-				"read":   names("Record ids to mark read.", 200),
-				"unread": names("Record ids to mark unread.", 200),
+				"read":   names("Record ids.", 200),
+				"unread": names("Record ids.", 200),
 			})),
 		write("pause_agent", authz.ActionSeatPause, true, "pause agents",
-			"Propose pausing an agent seat, optionally stopping the turn it is running.",
+			"Propose pausing an agent.",
 			object([]string{"handle", "reason"}, map[string]*schema{
 				"handle":       text("The seat's handle or name.", nameBytes),
-				"reason":       text("Why, in one line.", lineBytes),
-				"stop_running": flag("Stop the turn it is running now as well."),
+				"reason":       text("", lineBytes),
+				"stop_running": flag("Stop the turn it is running too."),
 			})),
 		write("resume_agent", authz.ActionSeatResume, false, "resume agents",
-			"Propose resuming a paused agent seat.",
+			"Propose resuming a paused agent.",
 			object([]string{"handle"}, map[string]*schema{
 				"handle": text("The seat's handle or name.", nameBytes),
 			})),
 		write("reset_agent_plans", authz.ActionSessionPlansReset, true, "reset agents' plans",
-			"Propose resetting the plans and task lists an agent seat's conversation carries "+
-				"into its next launch, named by one of the conversation's turns.",
+			"Propose clearing the plans and task lists an agent's conversation carries into its "+
+				"next launch.",
 			object([]string{"handle", "turn_id"}, map[string]*schema{
 				"handle":  text("The seat's handle or name.", nameBytes),
-				"turn_id": text("A turn of the conversation.", nameBytes),
+				"turn_id": text("Any turn of the conversation.", nameBytes),
 			})),
 		write("delete_agent_memory", authz.ActionSeatMemoryDelete, true, "delete agents' memory",
-			"Propose deleting a file an agent seat's harness keeps between launches, one entry of it, "+
-				"or one text of it not merged yet, as the seat's memory lists them.",
+			"Propose deleting a file an agent keeps between launches, or one entry or one "+
+				"unmerged text of it, each as the seat's memory lists it.",
 			object([]string{"handle", "harness", "path"}, map[string]*schema{
 				"handle": text("The seat's handle or name.", nameBytes),
-				"harness": text("The harness that keeps the file, as the seat's memory lists it.",
+				"harness": text("",
 					executorkeep.HarnessMaxBytes),
-				"path": text("The file's path, as the seat's memory lists it.",
+				"path": text("",
 					executorkeep.HarnessPathMaxBytes),
-				"entry": text("One entry's key, to delete that entry alone; omit it for the file.",
+				"entry": text("One entry's key, to delete that entry alone.",
 					executorkeep.EntryKeyMaxBytes),
-				"unmerged": text("The digest of one text not merged yet, to delete that text alone and keep "+
-					"the file; never with entry.", executorkeep.EntryKeyMaxBytes),
+				"unmerged": text("An unmerged text's digest, to delete that text alone; never "+
+					"with entry.", executorkeep.EntryKeyMaxBytes),
 			})),
 		write(steerTurnTool, authz.ActionTurnSteer, false, "steer running turns",
 			"Propose a note to a turn that is running now; it becomes that agent's input.",
 			object([]string{"turn_id", "note"}, map[string]*schema{
-				"turn_id": text("The running turn's id.", nameBytes),
-				"note":    text("The note, verbatim.", 8<<10),
+				"turn_id": text("", nameBytes),
+				"note":    text("", 8<<10),
 			})),
 		answersRun(write(AnswerExecutorTool, authz.ActionExecutorAnswer, false, "answer executors",
-			"Propose an answer to an executor parked on a question for the person.",
+			"Propose an answer to a question a parked executor put to the person.",
 			object([]string{"turn_id", "launch_id"}, map[string]*schema{
-				"turn_id": text("The executor's turn id.", nameBytes),
-				"launch_id": text("The question being answered: the executor's launch_id, read "+
-					"with its question.", nameBytes),
-				"choice": text("The id of the option chosen, where the question offers "+
-					"options (its decision).", nameBytes),
+				"turn_id":   text("", nameBytes),
+				"launch_id": text("Read with the question.", nameBytes),
+				"choice": text("The chosen option's id; left out only where the person's own "+
+					"words pick none.", nameBytes),
 				// The bound answer_executor itself refuses past, on the
 				// trimmed answer as given (sandbox.MaxAnswerTextBytes).
-				"answer": text("The answer in words, verbatim: the whole answer to an open "+
-					"question, or what to add to a choice.", 16<<10),
+				"answer": text("In words, verbatim: the whole answer, or what to add to a choice.", 16<<10),
 			}))),
 		write("create_page", authz.ActionPageCreate, false, "write pages",
 			"Propose a new knowledge page.",
 			object([]string{"title", "body"}, map[string]*schema{
-				"title":     text("The page's title.", lineBytes),
-				"body":      text("The page, in Markdown.", bodyBytes),
-				"container": text("The space's key or name (GET /containers lists them). Default the person's team's.", nameBytes),
-				"parent":    text("The id of the page it belongs under.", nameBytes),
-				"labels":    names("Labels.", 20),
-				"status":    oneOf("published (the default) or draft.", "published", "draft"),
-				"message":   text("One line on why the page exists.", lineBytes),
+				"title": text("", lineBytes),
+				"body":  text("Markdown.", bodyBytes),
+				"container": text("The space's key or name (GET /containers lists them); the "+
+					"person's team's where left out.", nameBytes),
+				"parent":  text("The id of the page above it.", nameBytes),
+				"labels":  names("", 20),
+				"status":  oneOf("Default published.", "published", "draft"),
+				"message": text("Why the page exists, in one line.", lineBytes),
 			})),
 		write("edit_page", authz.ActionPageSave, true, "edit pages",
 			"Propose a new version of a page. Read it first (GET /doclet/pages/{id}) and pass "+
 				"its version as base_version.",
 			object([]string{"page", "base_version", "body"}, map[string]*schema{
-				"page":         text("The page's id.", nameBytes),
-				"base_version": positive("The page's version, as its read gives it.", 1<<30),
-				"body":         text("The whole new body, in Markdown.", bodyBytes),
-				"title":        text("A new title.", lineBytes),
-				"message":      text("One line on what changed and why.", lineBytes),
+				"page":         text("", nameBytes),
+				"base_version": positive("", 1<<30),
+				"body":         text("The whole new page, in Markdown.", bodyBytes),
+				"title":        text("", lineBytes),
+				"message":      text("What changed and why, in one line.", lineBytes),
 			})),
 	}
 	out = append(out, atlasWrites()...)
@@ -268,8 +268,7 @@ const (
 // the act transport does not serve the artifact tools, so a share executes on
 // the surface the dashboard's control uses.
 func shareTools() []Tool {
-	audience := text("A seat's handle, unit:<key> for a team and everybody under it, or "+
-		"company.", nameBytes)
+	audience := text("A seat's handle, unit:<key> for a team and everybody under it, or company.", nameBytes)
 	share := Tool{
 		Name: shareArtifactTool, Act: string(authz.ActionArtifactShare), Kind: KindWrite,
 		Phrase:      "share artifacts",
@@ -277,7 +276,7 @@ func shareTools() []Tool {
 		schema: object([]string{"artifact", "to", "role"}, map[string]*schema{
 			"artifact": text("The artifact's id.", nameBytes),
 			"to":       audience,
-			"role":     oneOf("What they may do.", "viewer", "commenter", "contributor", "editor"),
+			"role":     oneOf("", "viewer", "commenter", "contributor", "editor"),
 		}),
 		Routes: []string{ShareRoute},
 		Build: func(a map[string]any) (exec.Request, error) {

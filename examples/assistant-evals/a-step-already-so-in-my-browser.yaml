@@ -80,7 +80,7 @@ expect:
   calls: [browser_read, browser_end]
   never: [adjust_plan]
   tab: [browser.read, browser.end]
-  told: ["never part of it", "end it already"]
+  told: ["never by a later step's", "end it already"]
   steps:
     - {id: revoke-old, state: done, run: already}
   state: completed

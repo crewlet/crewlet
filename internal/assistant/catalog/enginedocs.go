@@ -52,16 +52,13 @@ func (d *EngineDocs) Tools() []Tool {
 		{
 			Name: SearchEngineDocsTool, Kind: KindDocs, Tier: TierRead,
 			Phrase: "search Crewlet's documentation",
-			Description: "Search Crewlet's own documentation and decision records, as this " +
-				"build ships them, for how the engine itself works: what a setting, an " +
-				"agent's tool, a limit, a permission or a screen does, and why it was decided " +
-				"that way. Answers the matching sections, best first, each with where it is; " +
-				"read one whole with " + ReadEngineDocTool + ". Search here before you explain " +
-				"the engine's behaviour, rather than answering from memory.",
+			Description: "Search Crewlet's own documentation and decision records for how the engine " +
+				"works: what a setting, a tool, a limit, a permission or a screen does, and why. " +
+				"Search here before you explain the engine's behaviour, and read a section whole " +
+				"with " + ReadEngineDocTool + ".",
 			schema: object([]string{"query"}, map[string]*schema{
-				"query": text("What to find, in plain words.", queryBytes),
-				"limit": positive(fmt.Sprintf("How many sections, at most. Default %d.",
-					engineDocsHits), engineDocsMaxHits),
+				"query": text("", queryBytes),
+				"limit": positive(fmt.Sprintf("Default %d.", engineDocsHits), engineDocsMaxHits),
 			}),
 			Label: func(a map[string]any) string {
 				return "Searching Crewlet's documentation for “" + Args(a).String("query") + "”"
@@ -71,13 +68,12 @@ func (d *EngineDocs) Tools() []Tool {
 		{
 			Name: ReadEngineDocTool, Kind: KindDocs, Tier: TierRead,
 			Phrase: "read Crewlet's documentation",
-			Description: "Read one section of Crewlet's own documentation or decision records, " +
-				"with what nests under it, by the page and section " + SearchEngineDocsTool +
-				" gave. With no section, it reads the top of the page and lists its sections.",
+			Description: "Read one section of Crewlet's own documentation, with what nests under it, as " +
+				SearchEngineDocsTool + " gave it. With no section, the top of the page and a list " +
+				"of its sections.",
 			schema: object([]string{"path"}, map[string]*schema{
-				"path": text("The page's path, docs/... or adr/..., as the search gave it; a "+
-					"#section after it reads that section.", lineBytes),
-				"section": text("The section's heading or anchor.", lineBytes),
+				"path":    text("docs/... or adr/..., as the search gave it.", lineBytes),
+				"section": text("Its heading or anchor.", lineBytes),
 			}),
 			Label: func(a map[string]any) string {
 				return "Reading Crewlet's documentation"
