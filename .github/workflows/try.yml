@@ -14,14 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'seeds 600000-600400'
-          - 'seeds 600400-600800'
-          - 'seeds 1000000-1000400'
-          - 'seeds 0-400'
-          - 'seeds 608586 600582 511087 512005 601560 601698 606213 608336 603802 1000458 1000044'
-          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000400'
-          - 'brk an-unplaced-eviction-of-it-not-said 1000400-1000800'
+          - 'seeds 1000000-1000500'
+          - 'seeds 1000500-1001000'
+          - 'seeds 1001000-1001500'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000150'
+          - 'suite ./internal/chatlet -run FleetAgrees'
+          - 'suite ./internal/engine'
+          - 'suite ./cmd/crewlet'
+          - 'suite ./internal/statelog ./internal/statelog/statelogtest ./internal/coord/... ./internal/iamdomain'
+          - 'suite ./internal/worklet ./internal/doclet ./internal/gitlet'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 370487952cddcebe304756d749192c72b39b1bf4
+          ref: f6bdeea1682f91edc4ce763530f7793275e54115
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

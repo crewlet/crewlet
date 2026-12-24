@@ -131,4 +131,7 @@ B('taken-over-by-its-sequence-alone','internal/statelog/reanchored.go','gate.Seq
 B('the-record-read-by-the-clock','internal/statelog/standings.go','	if err != nil || read || named && gate.seq >= since {','	if err != nil || read {',CH+' '+SP,CASES+'|'+CORE),
 B('gone-by-the-eviction-alone','internal/statelog/gone.go','	if err != nil || !past {\n		return err == nil, err','	if true || err != nil || !past {\n		return err == nil, err',CH+' '+SP,CASES+'|'+GONE+'|'+MODEL),
 B('gone-though-its-row-vanished','internal/statelog/gone.go','	if further(row) || stood != nil && further(*stood) {','	if further(row) {',CH+' '+SP,CASES+'|'+GONE),
+B('left-behind-by-another-log','internal/engine/reanchorwhole.go','	return sameStream(stance.KeyedTo, log.CreatedAt) &&\n','	return true &&\n','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
+B('left-behind-without-the-opener','internal/engine/reanchorwhole.go','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)','(stance.At.Seq > log.LastSeq || diverged)','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
+B('left-behind-though-it-diverged','internal/engine/reanchorwhole.go','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq)','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
 ]
