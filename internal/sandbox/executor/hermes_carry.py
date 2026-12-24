@@ -36,14 +36,17 @@
 #                                                   run wrote them, and its skills listed
 #   hermes_carry.py plugon PLUGIN KEPT              PLUGIN in the plugins.enabled of the run home's config.yaml, unless
 #                                                   a file of the box's own disables it
-#   hermes_carry.py gate PEEK OUT MODEL BOUND       what Hermes makes of each checkout PEEK's roots name at the
+#   hermes_carry.py gate PEEK OUT MODEL BOUND ERRORS
+#                                                   what Hermes makes of each checkout PEEK's roots name at the
 #                                                   window it resolves for MODEL, the note helper's gate, written
 #                                                   to OUT (checkout_gate); `off <why>` where Hermes's hook bound is
-#                                                   under BOUND s, `moved <why>` where a CHECKOUT_INTERNALS entry moved
+#                                                   under BOUND s, `moved <why>` where a CHECKOUT_INTERNALS entry moved;
+#                                                   ERRORS is the file its error stream goes to, named where a part fails
 #
 # Run under Hermes's own interpreter through its launcher (`hermes --run-module cProfile -o /dev/null`),
 # which keeps no exit status, so every command ends on one line of its own on stdout: `crewlet-carry ok`
-# (with the restored session's stored id after a restore or a reseat, the id after top), or `crewlet-carry none` where
+# (with the restored session's stored id after a restore or a reseat, the id after top, and after a dump the tables it
+# does not know, [unknown]), or `crewlet-carry none` where
 # the store holds no session of that title (or, for renew, no launch Hermes froze with it; for route, no
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers `crewlet-carry refused <why>`
@@ -89,6 +92,25 @@ PER_SESSION = ("gateway.local_policy.v1:", "gateway.admission.result.v1.")
 SESSION_ROWS = (("messages", "session_id"), ("session_model_usage", "session_id"),
                 ("session_admissions", "target_session_id"))
 INDEX_SUFFIXES = ("_config", "_data", "_docsize", "_idx", "_content")
+
+# THE TABLES A DUMP LEAVES OUT ON PURPOSE, each group with why, so that a table a later release adds is left out by
+# no accident: one that is not here is named on the run's error stream ([unknown]). Every table of 0.23.3, 1.0.8 and
+# 1.1.0 is here or in a dump.
+LEFT_OUT = (
+    # Filled again by the store's own triggers as a restore writes the rows they follow.
+    "sessions_change_journal", "message_rare_rows",
+    # About the box's gateway and who reaches it there: its routes and chats, what it still has to deliver, its
+    # processes and their locks. A run reaches its session by name, through a gateway of its box's own.
+    "gateway_routing", "gateway_heartbeats", "gateway_hygiene_state", "conversation_generations", "compression_locks",
+    "session_turn_leases", "delivery_obligations", "telegram_dm_topic_mode", "telegram_dm_topic_bindings",
+    # Work under way in this box, by a process or a worktree it has: another box has neither.
+    "worker_executions", "worker_receipts", "async_delegations", "resumable_subagents",
+    # That a call was sent. Hermes asks it of a call left without a result alone, to say beside it that it may have
+    # run (read in 1.1.0); a run that is stopped has its open call answered first (measured).
+    "tool_attempts",
+)
+# The rooms a gateway hosts for other people, many tables of one name: a run hosts none.
+LEFT_OUT_FAMILY = "hosted_room"
 
 
 def enc(v):
@@ -210,7 +232,15 @@ def dump(db_path, title, policy_path, out_path):
         with open(policy_path, encoding="utf-8") as f:
             put({"crewlet_policy": f.read()})
     out.close()
-    return "ok"
+    return " ".join(["ok"] + unknown(db))
+
+
+def unknown(db):
+    """The names of the store's tables that hold a row, are in no dump and are not left out on purpose ([LEFT_OUT]),
+    at most eight, as words a shell can say."""
+    names = [t for t in undumped(db) if t not in LEFT_OUT and not t.startswith(LEFT_OUT_FAMILY) and
+             db.execute('select exists (select 1 from "%s")' % t.replace('"', '""')).fetchone()[0]]
+    return [re.sub(r"[^A-Za-z0-9_]", "?", t)[:64] for t in names[:8]]
 
 
 def restore(member, db_path, policy_path, title):
@@ -495,7 +525,7 @@ def alone(db_path, title, held_path, rebuilt, staged, policy):
     the old file is, even where a reader keeps its log ([swapped]'s discards)."""
     put_held(held_path, {})
     if title:
-        if not swapped(db_path, rebuilt, lambda built: dump(db_path, title, policy, staged) == "ok" and
+        if not swapped(db_path, rebuilt, lambda built: dump(db_path, title, policy, staged) != "none" and
                        restore(staged, built, policy, title).startswith("ok"), discards=True):
             raise RuntimeError("the session %s could not be kept alone in its store" % title)
         for path in (staged, policy):
@@ -785,18 +815,23 @@ def carried_key(key, own_keys, others):
     return not ((key.startswith(PER_SESSION) and key not in own_keys) or any(o in key for o in others))
 
 
+def undumped(db):
+    """The store's tables a dump carries no row of, in the order it made them, never a full-text index's own."""
+    virtual = {r[0] for r in db.execute("select name from sqlite_master where type = 'table' and sql like "
+                                        "'CREATE VIRTUAL TABLE%'")}
+    carried = set(WHOLE) | {"sessions", "system_prompts"} | {t for t, _ in SESSION_ROWS}
+    return [r[0] for r in db.execute("select name from sqlite_master where type = 'table' and name not like "
+                                     "'sqlite_%' order by rowid")
+            if r[0] not in carried and r[0] not in virtual and
+            not any(r[0] == v + suffix for v in virtual for suffix in INDEX_SUFFIXES)]
+
+
 def bookkept(db, own):
     """(table, condition, args) for each table of the store a dump carries no row of ([dump]; never a full-text
     index's own), a table referencing another such first: the condition a row meets where a column [SESSION_COLUMN]
     tells names a session of own, or a foreign key names a row of such a table that meets it. None does where own is
     empty."""
-    virtual = {r[0] for r in db.execute("select name from sqlite_master where type = 'table' and sql like "
-                                        "'CREATE VIRTUAL TABLE%'")}
-    carried = set(WHOLE) | {"sessions", "system_prompts"} | {t for t, _ in SESSION_ROWS}
-    tables = [r[0] for r in db.execute("select name from sqlite_master where type = 'table' and name not like "
-                                       "'sqlite_%' order by rowid")
-              if r[0] not in carried and r[0] not in virtual and
-              not any(r[0] == v + suffix for v in virtual for suffix in INDEX_SUFFIXES)]
+    tables = undumped(db)
     keys = {t: [(f[2], f[3], f[4]) for f in db.execute('pragma foreign_key_list("%s")' % t) if f[2] in tables]
             for t in tables}
 
