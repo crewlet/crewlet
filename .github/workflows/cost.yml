@@ -1,0 +1,20 @@
+name: cost
+# TEMPORARY, this branch only: what a page of the schedules' history costs on a runner.
+on:
+  push:
+    branches: [tmp/history-cost]
+permissions:
+  contents: read
+jobs:
+  cost:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test -count=1 -timeout 600s -v ./internal/usage -run ZZCost 2>&1 | grep -E 'COST|SEED|FAIL|^ok'

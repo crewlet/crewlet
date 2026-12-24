@@ -21,7 +21,7 @@ import (
 // ([storetest.Decorrelated]). Mutation: drop an `INDEXED BY` from the
 // spend reads or the person guard and the plan names `_day_idx (day=?)`; from a
 // repository's readers and it seeks by the repository alone; from a schedule's
-// fires or guard and it names `usage_schedule_runs_schedule_due_idx`; write the
+// fires or guard and it names `usage_schedule_runs_line_idx`; write the
 // schedule guard as an unfiltered correlated MAX and the refusal names it.
 func TestEveryObjectStatementSeeksItsKey(t *testing.T) {
 	t.Parallel()
@@ -172,16 +172,14 @@ func TestServersToolCallsSeekTheirIndex(t *testing.T) {
 }
 
 // A PAGE OF FIRES IS READ IN ITS OWN ORDER, and so is what became of each fire:
-// the company's newest walk `usage_schedule_runs_newest_idx` from its newest
-// end, the schedules' history `usage_schedule_runs_due_idx`, and one schedule's
-// seeks `usage_schedule_runs_schedule_due_idx`, each stopped at the page with
-// nothing sorted, and every fire's outcome probes `usage_schedule_superseded` by
-// its trace. Sorted instead, a page read every fire of the 181-day horizon on
+// the company's newest walk `usage_schedule_runs_newest_idx` from its newest end,
+// stopped at the page with nothing sorted, and every fire's outcome probes
+// `usage_schedule_superseded` by its trace. Sorted instead, a page read every fire of the 181-day horizon on
 // every poll of the Schedules page; and without the trace index every fire on a
 // page walks every superseded fire the fleet holds.
 //
-// Mutation: drop or narrow an index of replicated 0076 or 0257, or order one
-// schedule's history by the columns it fixes, and the plan sorts or walks.
+// Mutation: drop or narrow an index of replicated 0076, and the plan sorts or
+// walks.
 func TestAPageOfFiresIsReadInItsOwnOrder(t *testing.T) {
 	t.Parallel()
 	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
@@ -190,10 +188,6 @@ func TestAPageOfFiresIsReadInItsOwnOrder(t *testing.T) {
 	runs := func(q ScheduleRunsQuery) func() (string, []any, error) {
 		return func() (string, []any, error) { return scheduleRunsSQL(q) }
 	}
-	history := func(q ScheduleHistoryQuery) func() (string, []any, error) {
-		return func() (string, []any, error) { return scheduleHistorySQL(q) }
-	}
-	one := ScheduleHistoryQuery{ScopeType: "role", ScopeID: "pm", Name: "standup", Limit: 50}
 	for _, c := range []struct {
 		name  string
 		sql   func() (string, []any, error)
@@ -203,10 +197,6 @@ func TestAPageOfFiresIsReadInItsOwnOrder(t *testing.T) {
 			BeforeAt: at, BeforeKey: "n1", Limit: 50}), "usage_schedule_runs_newest_idx"},
 		{"one seat's runs", runs(ScheduleRunsQuery{Target: "pm", Outcome: scheduleOutcomeFired,
 			Limit: 50}), "usage_schedule_runs_newest_idx"},
-		{"the company's history", history(ScheduleHistoryQuery{Limit: 50}),
-			"usage_schedule_runs_due_idx"},
-		{"one schedule's history", history(one),
-			"SEARCH r USING INDEX usage_schedule_runs_schedule_due_idx (scope_type=? AND scope_id=? AND name=?"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -241,36 +231,41 @@ func TestAPageOfFiresIsReadInItsOwnOrder(t *testing.T) {
 	}
 }
 
-// A FOLD IS FOUND AND COUNTED BY SEEKING ITS OWN SCHEDULE'S FIRES: whether a row
-// is the first of one is asked of every row a page passes, and a fold's end and
-// its count of each fold on it. Mutation: drop an equality from any of the three,
-// or replicated 0257's index of one schedule, and a step walks every schedule's.
-func TestAFoldSeeksItsOwnSchedule(t *testing.T) {
+// A PAGE OF HISTORY STEPS FROM FOLD TO FOLD BY SEEKS, each in the index's own
+// order: the lines it merges, where each goes on, and a fold's count, which reads
+// that fold's fires and no other. Walked instead, schedules paused for the whole
+// horizon cost every fire they skipped, on every poll. Mutation: narrow replicated
+// 0257's index, or order a step by a column it fixes, and it sorts or seeks by less.
+func TestAPageOfHistoryStepsBySeeks(t *testing.T) {
 	t.Parallel()
 	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	t.Cleanup(func() { _ = db.Close() })
-	page, pageArgs, err := scheduleHistorySQL(ScheduleHistoryQuery{Limit: 50})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const own = "usage_schedule_runs_schedule_due_idx (scope_type=? AND scope_id=? AND name=? AND scheduled_at"
-	key := dueKeyOf(ScheduleRun{})
-	end := append(append(key.schedule(), "skipped_paused"), key.bound()...)
-	count := append(append(append(key.schedule(), "pm", "skipped_paused"), key.due), key.bound()...)
+	const of = "scope_type=? AND scope_id=? AND name=? AND outcome=? AND target=?"
+	at := line{scopeType: "role", scopeID: "pm", name: "standup", outcome: "skipped_paused"}
+	is, place := at.identity(), at.before(at)
 	for _, c := range []struct {
 		name, query string
 		args        []any
-		step        string
+		seeks       string
 	}{
-		{"whether a row is the first", page, pageArgs, "SEARCH n USING INDEX " + own + ">=?"},
-		{"its end", foldEndSQL, end, own + "<=?"},
-		{"its count", foldSQL + ` AND ` + newerSQL, count, own},
+		{"the last line", lineHeadSQL(0, false), nil, ""},
+		{"a schedule's last line", lineHeadSQL(3, false), is[:3], "scope_type=? AND scope_id=? AND name=?)"},
+		{"the next runner's", lineHeadSQL(4, true), is, "scope_type=? AND scope_id=? AND name=? AND outcome=? AND target<?)"},
+		{"the next kind of scope's", lineHeadSQL(0, true), is[:1], "scope_type<?)"},
+		{"where a line goes on", lineOlderSQL, slices.Concat(is, place), of + " AND scheduled_at<=?"},
+		{"the fire it stands at", lineFireSQL, slices.Concat(fireOutcomeArgs(), is, []any{at.due, at.fired, at.node}),
+			of + " AND scheduled_at=? AND fired_at=? AND node=?)"},
+		{"a fold's count", lineCountSQL + lineNewerSQL, slices.Concat(is, []any{at.due}, place), of + " AND scheduled_at>=? AND scheduled_at<=?"},
 	} {
 		steps := storetest.Plan(t, db.Replicated(), c.query, c.args)
-		if !slices.ContainsFunc(steps, func(step string) bool { return strings.Contains(step, c.step) }) {
-			t.Errorf("%s: the plan %q does not seek %s", c.name, steps, c.step)
+		if !slices.ContainsFunc(steps, func(step string) bool {
+			return strings.Contains(step, "INDEX usage_schedule_runs_line_idx") && strings.Contains(step, c.seeks)
+		}) {
+			t.Errorf("%s: the plan %q does not seek the index by %q", c.name, steps, c.seeks)
 		}
-		if slices.ContainsFunc(steps, func(step string) bool { return strings.Contains(step, "SORTER") }) {
+		if slices.ContainsFunc(steps, func(step string) bool {
+			return strings.Contains(step, "SORTER") || strings.Contains(step, "TEMP B-TREE")
+		}) {
 			t.Errorf("%s: the plan %q sorts", c.name, steps)
 		}
 	}

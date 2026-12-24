@@ -16,10 +16,11 @@ import (
 // historyFire is one fire as a node recorded it. Zero fields take the `check`
 // schedule of the role `pm` on node n1, recorded as it was due.
 type historyFire struct {
-	due, recorded time.Time
-	outcome       schedule.Outcome
-	scope, name   string
-	target, node  string
+	due, recorded  time.Time
+	outcome        schedule.Outcome
+	scope, scopeID string
+	name           string
+	target, node   string
 }
 
 func seedHistory(t *testing.T, db *store.DB, fires []historyFire) {
@@ -39,8 +40,9 @@ func seedHistory(t *testing.T, db *store.DB, fires []historyFire) {
 				INSERT INTO usage_schedule_runs
 					(day, node, scope_type, scope_id, name, fired_at, target, outcome,
 					 trace_id, turn_id, version, scheduled_at, fire_label)
-				VALUES (?, ?, ?, 'pm', ?, ?, ?, ?, '', '', 1, ?, ?)`,
-				f.recorded.Format("2006-01-02"), or(f.node, "n1"), or(f.scope, "role"), or(f.name, "check"),
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', 1, ?, ?)`,
+				f.recorded.Format("2006-01-02"), or(f.node, "n1"), or(f.scope, "role"), or(f.scopeID, "pm"),
+				or(f.name, "check"),
 				// Each recorded an instant after the last, as a node writes them.
 				store.EncodeTime(f.recorded.Add(time.Duration(i)*time.Millisecond)), f.target,
 				string(f.outcome), store.EncodeTime(f.due), f.due.Format("20060102T1504")); err != nil {
@@ -248,6 +250,39 @@ func TestWhatEndsAFold(t *testing.T) {
 	}
 }
 
+// THE COMPANY'S HISTORY HAS EVERY SCHEDULE'S FIRES, whichever part of its identity,
+// or of the fire's, sets one apart from the next. Mutation: step past any of the
+// five while listing them, and a schedule's fires are on no page.
+func TestTheCompanysHistoryMissesNoSchedule(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	var fires []historyFire
+	for _, scope := range []string{"role", "unit"} {
+		for _, id := range []string{"cto", "pm"} {
+			for _, name := range []string{"retro", "standup"} {
+				for _, outcome := range []schedule.Outcome{schedule.OutcomeFired, schedule.OutcomeSkippedPaused} {
+					for _, target := range []string{"a", "b"} {
+						fires = append(fires, historyFire{due: monday.Add(time.Duration(len(fires)) * time.Hour),
+							scope: scope, scopeID: id, name: name, outcome: outcome, target: target})
+					}
+				}
+			}
+		}
+	}
+	seedHistory(t, db, fires)
+	rows, more, err := usage.ScheduleHistory(t.Context(), db.Replicated(), usage.ScheduleHistoryQuery{Limit: len(fires)})
+	if err != nil || more || len(rows) != len(fires) {
+		t.Fatalf("read %d rows (more %v), %v; want all %d", len(rows), more, err, len(fires))
+	}
+	slices.Reverse(rows)
+	for i, r := range rows {
+		if f := fires[i]; r.ScopeType != f.scope || r.ScopeID != f.scopeID || r.Name != f.name ||
+			r.Outcome != string(f.outcome) || r.Target != f.target {
+			t.Errorf("row %d is %+v, want %+v", i, r.ScheduleRun, f)
+		}
+	}
+}
+
 // EVERY SKIP THE LEDGER RECORDS FOLDS, in the ledger's own words: this package
 // spells them for itself. Mutation: misspell one, and its two rows stay two.
 func TestEverySkipOfTheLedgerFolds(t *testing.T) {
@@ -271,7 +306,7 @@ func TestEverySkipOfTheLedgerFolds(t *testing.T) {
 // its own. A read naming only some of them is refused rather than read as a
 // filter on what it named.
 //
-// Mutation: drop any one of the three predicates from scheduleHistorySQL, and
+// Mutation: list the company's lines for a named schedule, and
 // the page holds another schedule's fire.
 func TestAScheduleHistoryIsOneSchedules(t *testing.T) {
 	t.Parallel()
