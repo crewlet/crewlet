@@ -160,7 +160,7 @@ func TestAPersonsReadOfAClaudeCodeSessionIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	person, seat := TranscriptReadBounds(), SeatTranscriptBounds()
 	calls := TranscriptFilter{Kinds: []EntryKind{EntryToolCall, EntryToolResult}}
-	terms := TranscriptFilter{Terms: []string{"words"}}
+	terms := TranscriptFilter{Terms: []string{"word"}}
 	wide := []personRead{{bounds: person, valueMax: TranscriptValueMaxBytes}, {bounds: person, valueMax: 1 << 10},
 		{bounds: seat, valueMax: 1 << 10, from: 2, filter: calls}}
 	every := append(wide, personRead{bounds: person, valueMax: 1 << 10, filter: terms},
@@ -249,7 +249,7 @@ func FuzzAPersonsReadOfAnyClaudeCodeLineIsItsWholeLineRead(f *testing.F) {
 	}
 	f.Add(strings.Join(variants, "\n"))
 	reads := []personRead{{bounds: TranscriptReadBounds(), valueMax: 64},
-		{bounds: TranscriptReadBounds(), valueMax: 1 << 10, filter: TranscriptFilter{Terms: []string{"words"}}},
+		{bounds: TranscriptReadBounds(), valueMax: 1 << 10, filter: TranscriptFilter{Terms: []string{"word"}}},
 		{bounds: SeatTranscriptBounds(), valueMax: 1 << 10, filter: TranscriptFilter{Kinds: []EntryKind{EntryToolResult}}}}
 	f.Fuzz(func(t *testing.T, line string) {
 		archive := claudeArchiveOf(t, strings.Split(line, "\n"), nil)

@@ -120,6 +120,17 @@ const (
 	// checkpoint the end looks ordinary and the caught-up term is true.
 	SkipLogDiverged SkipReason = "log_diverged"
 
+	// SkipGenerationPassed — a peer re-anchored a log past this node's rows
+	// ([ErrGenerationPassed]). Nobody can adopt a copy of them, and it would take
+	// the room this node needs for that peer's snapshot. The caught-up terms say
+	// so only a stall grace later.
+	SkipGenerationPassed SkipReason = "generation_passed"
+
+	// SkipRecreated — a log was deleted and built again under this node's rows
+	// ([ErrStreamRecreated]), and its end can stand past their checkpoint, where
+	// [SkipAheadOfLog] does not see it.
+	SkipRecreated SkipReason = "recreated"
+
 	// SkipFailed — the attempt ran and errored, the one reason that is not
 	// a declined precondition. Without it a node whose copy fails every
 	// interval (a read-only disk, a scrub that cannot open the file) would
@@ -132,7 +143,7 @@ const (
 var SkipReasons = []SkipReason{
 	SkipLagging, SkipUnhydrated, SkipSoleNode,
 	SkipInsufficientSpace, SkipDeferred, SkipRecent, SkipAheadOfLog, SkipLogDiverged,
-	SkipFailed,
+	SkipGenerationPassed, SkipRecreated, SkipFailed,
 }
 
 // Valid reports whether a skip reason off the wire is one this build knows.
@@ -569,6 +580,19 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 					"continue — a copy would hand a recipient rows that disagree "+
 					"with the log at the position it resumes from",
 				name, h.Position.Seq)}
+		}
+		// And a log that went on without these rows, which stay drained and near
+		// its end until they have owed a record for [StallGrace].
+		if h.GenerationPassed {
+			return &ErrSkipped{Reason: SkipGenerationPassed, Detail: fmt.Sprintf(
+				"a peer re-anchored %s past this node's rows, so no recipient could "+
+					"adopt a copy of them, and this node needs the room for that "+
+					"peer's snapshot", name)}
+		}
+		if h.StreamRecreated {
+			return &ErrSkipped{Reason: SkipRecreated, Detail: fmt.Sprintf(
+				"%s was deleted and built again under this node's rows, so a copy "+
+					"would name a position on a log that is gone", name)}
 		}
 		// The history; the term below is the distance. Kept apart: a
 		// drained flag read from the instantaneous lag would fire at a lag

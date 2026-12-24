@@ -19,9 +19,11 @@ import (
 )
 
 const (
-	// MaxChangeTextTerms is the most words one search of changes takes: a title is a sentence, and each
-	// word is one bounded count and one more key read per document the index reads.
-	MaxChangeTextTerms = 8
+	// MaxChangeTextTerms is the most words one search of changes takes. 32: a title pasted whole, of
+	// English words or, in a script written without spaces, of a word for each two neighbouring
+	// characters; each is one bounded count and one more key read per document the index reads, about
+	// 3 ms at the scan's bound (BenchmarkAChangeSearchAtItsScanBound).
+	MaxChangeTextTerms = 32
 	// MaxChangeTextCandidates is the most matches one search reads from the index, newest minted first:
 	// five of the largest page, each one key read of its change and its conversation.
 	MaxChangeTextCandidates = 1_000
@@ -79,8 +81,8 @@ func wordsProblem(text string) string {
 	case len(terms) == 0:
 		return "holds no word to search by: a word is two or more letters or digits"
 	case len(terms) > MaxChangeTextTerms:
-		return fmt.Sprintf("a search of changes takes at most %d words, and this one holds %d",
-			MaxChangeTextTerms, len(terms))
+		return fmt.Sprintf("a search of changes takes at most %d words, and this one holds %d (each two "+
+			"neighbouring characters are one in a script written without spaces)", MaxChangeTextTerms, len(terms))
 	}
 	return ""
 }

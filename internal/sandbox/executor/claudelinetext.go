@@ -329,22 +329,37 @@ func (u *textUnits) write(p []byte) {
 // [skillListingMaxNameUnits] where it is longer than that.
 func (u *textUnits) units() int { return min(u.n, skillListingMaxNameUnits+1) }
 
+// takeSet is which of a reading's asked take tokens ([threadReader.Asking]) a text
+// names, each by its place in the ask, at most [maxAskedTakes] of them: an array, so
+// what is kept of a line stays fixed in size and two sets compare.
+type takeSet [maxAskedTakes / 64]uint64
+
+func (s *takeSet) add(i int) { s[i/64] |= 1 << (i % 64) }
+
+func (s *takeSet) has(i int) bool { return s[i/64]&(1<<(i%64)) != 0 }
+
+// none reports whether the text names no asked token.
+func (s *takeSet) none() bool { return *s == takeSet{} }
+
 // textTakes reads which of the asked take tokens ([claudeTakeToken]) a text
 // names, each WHOLE AND EXACTLY: its prefix, the 36 bytes of its take and its
-// closing bracket, equal to an asked token byte for byte. Bit i of bits is
-// asked[i]; at most 64 are asked ([maxAskedTakes]). It holds the last bytes of
-// the text, one fewer than a token, so a token a cut splits is met, and once
-// every asked token is met the rest is passed over.
+// closing bracket, equal to an asked token byte for byte. It holds the last
+// bytes of the text, one fewer than a token, so a token a cut splits is met, and
+// once every asked token is met the rest is passed over.
 type textTakes struct {
 	asked []string
 	carry [claudeTakeTokenLen - 1]byte
 	held  int // how much of carry the text has filled
-	bits  uint64
+	named takeSet
+	met   int // how many of asked named holds
 }
+
+// all reports whether the text has named every asked token, as it has where none is.
+func (k *textTakes) all() bool { return k.met == len(k.asked) }
 
 // write reads the text's next piece.
 func (k *textTakes) write(p []byte) {
-	if len(p) == 0 || k.bits == ^uint64(0)>>(64-len(k.asked)) {
+	if len(p) == 0 || k.all() {
 		return
 	}
 	// A token that starts in the carry ends within p's first len(carry) bytes.
@@ -361,7 +376,7 @@ func (k *textTakes) write(p []byte) {
 	k.held = copy(k.carry[:], joined[max(0, n-len(k.carry)):n])
 }
 
-// find sets the bit of every asked token text holds whole.
+// find names every asked token text holds whole.
 func (k *textTakes) find(text []byte) {
 	for at := 0; ; at++ {
 		i := bytes.Index(text[at:], []byte(claudeTakePrefix))
@@ -370,8 +385,9 @@ func (k *textTakes) find(text []byte) {
 		}
 		at += i
 		for j, token := range k.asked {
-			if string(text[at:at+claudeTakeTokenLen]) == token {
-				k.bits |= 1 << j
+			if string(text[at:at+claudeTakeTokenLen]) == token && !k.named.has(j) {
+				k.named.add(j)
+				k.met++
 			}
 		}
 	}

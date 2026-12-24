@@ -334,6 +334,7 @@ const (
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
 	KindStreamCopyShort           Kind = "stream_copy_short"
+	KindStreamWritesStopped       Kind = "stream_writes_stopped"
 
 	// The runs in boxes on the node's machine and the room it has for them
 	// (docs/guides/deployment.md, "The boxes' line"): a harness whose largest
@@ -685,6 +686,18 @@ type Reading struct {
 	ShortCopyMember  string
 	ShortCopyMissing uint64
 	ShortCopyFor     time.Duration
+
+	// StoppedWrites is how many things this node's embedded broker no longer
+	// writes, as internal/stoppedwrites read it, and the rest is the one that costs
+	// the most: StoppedWritesAll for a broker that switched every stream off, else its
+	// stream, "" for the broker's own list of streams, and the consumer, "" unless it is
+	// a consumer's position. StoppedWritesCopies is how many copies the stream has, zero
+	// where unread.
+	StoppedWrites         int
+	StoppedWritesAll      bool
+	StoppedWritesStream   string
+	StoppedWritesConsumer string
+	StoppedWritesCopies   int
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -1184,6 +1197,11 @@ type rule struct {
 	// halts marks a condition under which work stands still until a person ends
 	// it: nothing the engine does will, so it is settled as it is raised.
 	halts bool
+
+	// known marks a condition the row itself says everything of: the one step that
+	// ends it, which only a person takes, or that nothing need be done. A notice
+	// says it, and the Advisor finds nothing to look into ([Known]).
+	known bool
 
 	// environment marks a state of the machine or of the fleet's shared parts (a
 	// volume, a pool, a clock, a feed, an applier): while it stands on a node, what
@@ -2127,6 +2145,24 @@ var table = []rule{
 			"docs/guides/deployment.md, A member whose copy is short.",
 	},
 	{
+		// Not local, as the row above. HALTS: the broker refuses the writes until it
+		// starts again, whatever becomes of the disk.
+		kind:        KindStreamWritesStopped,
+		halts:       true,
+		environment: true,
+		title:       "A server can no longer save company data",
+		person: "A server's disk failed it, and it stopped saving some of the company's shared data. " +
+			"Check the disk, then restart that server.",
+		fires: func(r Reading) (string, bool) { return r.stoppedWritesSaid(), r.StoppedWrites > 0 },
+		remedy: "Look at the volume under stream.store_dir: whether it is full, read-only or failing. The node's log " +
+			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
+			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
+			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
+			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
+			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
+			"everybody. See docs/guides/deployment.md, A stream that is no longer written.",
+	},
+	{
 		// Judged against the line the node kept at its start and the harnesses
 		// of the company it runs now, so an apply placing a heavier harness
 		// raises it and one removing it clears it.
@@ -2528,6 +2564,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMCredentialExpiring,
+		known: true,
 		title: "A model sign-in expires soon",
 		person: "A model's sign-in expires within a month, and agents using it then stop. " +
 			"Renew it before it expires.",
@@ -2542,6 +2579,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMCredentialExpiresSoon,
+		known: true,
 		title: "A model sign-in expires this week",
 		person: "A model's sign-in expires within days, and agents using it then stop. " +
 			"Renew it now.",
@@ -2585,6 +2623,7 @@ var table = []rule{
 	},
 	{
 		kind:  KindLLMLimit,
+		known: true,
 		title: "A model reached its usage limit",
 		person: "A model hit its plan's usage limit, so its agents use their fallback until it resets. " +
 			"No action is needed unless this is unexpected.",
@@ -2706,7 +2745,7 @@ var table = []rule{
 		kind:  KindMCPServerFailing,
 		title: "A tool server is down",
 		person: "A tool server is not running, so no agent can use its tools. " +
-			"Fix the error it reports, then restart it.",
+			"Fix the error it reports, then try it again.",
 		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started > 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
@@ -2717,8 +2756,8 @@ var table = []rule{
 		},
 		remedy: mcpRemedy("No agent is offered the server's tools until an instance serves. " +
 			"Fix what the failure names (its address, its command, or the credentials it " +
-			"reads); the engine keeps trying every five minutes, and Restart on the " +
-			"server's page (`POST /mcp-servers/<name>/retry`) tries every instance now."),
+			"reads); the engine keeps trying every five minutes, and Try again on the " +
+			"alarm (`POST /mcp-servers/<name>/retry`) tries every instance now."),
 	},
 	{
 		// Some instances serving and some not, past the same ceiling: a node's
@@ -2726,7 +2765,7 @@ var table = []rule{
 		kind:  KindMCPServerPartial,
 		title: "A tool server is down for some agents",
 		person: "A tool server is not running everywhere, so some agents cannot use its tools. " +
-			"Fix the error it reports, then restart it.",
+			"Fix the error it reports, then try it again.",
 		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started == 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
@@ -2741,9 +2780,9 @@ var table = []rule{
 		},
 		remedy: mcpRemedy("The agents and nodes whose instance serves are not affected. Fix " +
 			"what the failure names, usually one node's environment or one agent's " +
-			"credentials; Restart on the alarm (`POST /mcp-servers/<name>/retry`, with " +
-			"`seat` for one agent's instance) tries it now rather than on the five-minute " +
-			"schedule."),
+			"credentials; Try again on the alarm (`POST /mcp-servers/<name>/retry`) tries " +
+			"what is down now rather than on the five-minute schedule, and leaves the rest " +
+			"serving."),
 	},
 	{
 		// An instance held back past a provisioning pass for a credential that
@@ -2770,6 +2809,7 @@ var table = []rule{
 		// Raised as soon as a node lists the tool: a name is refused by a rule,
 		// so no wait would change it.
 		kind:  KindMCPToolsRefused,
+		known: true,
 		title: "Some tools cannot be offered",
 		person: "Some of a tool server's tools have names agents cannot use, so no agent sees them. " +
 			"Shorten or change the server's tool prefix.",
@@ -2789,6 +2829,7 @@ var table = []rule{
 		// its grant (in the vendor's words). Raised at once: it is a person's
 		// step and no wait ends it.
 		kind:  KindMCPOAuthNeedsSignIn,
+		known: true,
 		title: "A tool server needs a sign-in",
 		person: "A tool server's sign-in is missing or can no longer be renewed, " +
 			"so no agent can use its tools. " +
@@ -2816,6 +2857,7 @@ var table = []rule{
 		// A grant running out within [MCPSignInNotice], where its vendor said
 		// when: nothing renews the grant itself but a person signing in again.
 		kind:  KindMCPOAuthExpiring,
+		known: true,
 		title: "A tool server sign-in runs out soon",
 		person: "A tool server's sign-in is running out, and agents lose its tools when it does. " +
 			"Sign in to it again.",
@@ -2841,6 +2883,7 @@ var table = []rule{
 		// A call waiting on a person past the grace: its run is parked and its
 		// seat free, so nothing fails, but the work waits on somebody.
 		kind:  KindMCPApprovalWaiting,
+		known: true,
 		title: "A tool call waits for approval",
 		person: "An agent's work is paused until someone answers a tool call it asked to make. " +
 			"Allow or deny it.",
@@ -2865,6 +2908,7 @@ var table = []rule{
 		// person before every call, which nobody is told otherwise until a call is
 		// held. No span: a definition is changed or it is not.
 		kind:  KindMCPToolsChanged,
+		known: true,
 		title: "A tool changed and needs review",
 		person: "A tool server changed or added tools, which now ask a person before every call. " +
 			"Review the change, then accept or block it.",
@@ -3163,6 +3207,36 @@ func Evaluate(r Reading) []Alarm {
 	return out
 }
 
+// stoppedWritesSaid says what this node's broker no longer writes and what that means
+// for the rest of the fleet.
+func (r Reading) stoppedWritesSaid() string {
+	var said string
+	switch {
+	case r.StoppedWritesAll:
+		return "this node's broker switched all its streams off: it writes and reads none of them"
+	case r.StoppedWritesStream == "":
+		said = "this node's broker no longer writes its copy of the list of streams"
+	case r.StoppedWritesConsumer != "":
+		said = fmt.Sprintf("this node's broker no longer writes its copy of where consumer %s of stream %s stands",
+			r.StoppedWritesConsumer, r.StoppedWritesStream)
+	default:
+		switch r.StoppedWritesCopies {
+		case 0:
+			said = fmt.Sprintf("this node's broker no longer writes stream %s", r.StoppedWritesStream)
+		case 1:
+			said = fmt.Sprintf("this node's broker no longer writes stream %s, and no other member has a copy: "+
+				"every write to it is refused", r.StoppedWritesStream)
+		default:
+			said = fmt.Sprintf("this node's broker no longer writes its copy of stream %s, one of %d: the stream "+
+				"goes on while most copies are written", r.StoppedWritesStream, r.StoppedWritesCopies)
+		}
+	}
+	if r.StoppedWrites > 1 {
+		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
+	}
+	return said
+}
+
 // EvaluateLocal reports every [LocalKinds] alarm currently true, in the
 // table's own order: the table as a node running no state log evaluates it,
 // over a reading holding only what that node measures of itself.
@@ -3333,6 +3407,12 @@ func EnvironmentKinds() []Kind {
 // Halts reports whether work stands still under kind until a person ends it.
 func Halts(kind Kind) bool {
 	return slices.Contains(kindsWhere(func(r rule) bool { return r.halts }), kind)
+}
+
+// Known reports whether kind's own words say all there is to know of it: the one step
+// that ends it, a person's, or that nothing need be done.
+func Known(kind Kind) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool { return r.known }), kind)
 }
 
 // Explains reports whether the line at error named event is put down to kind while it

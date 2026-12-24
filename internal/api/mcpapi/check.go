@@ -27,12 +27,13 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// Three routes, each [authz.ActionToolsCheck] and audited as one
-// `mcp_server_acted`: `POST /mcp-servers/{name}/check` tests the entry the
-// company runs (on the seat's node for a per-agent server), recorded as the
-// latest test; `POST /mcp-checks` tests a DRAFT ([DraftChecker]);
-// `POST /mcp-probe` checks an address before a server is added: the engine
-// dials it, so it is `config.write` on top, and it resolves no secret.
+// Three routes, each audited as one `mcp_server_acted`:
+// `POST /mcp-servers/{name}/check` ([authz.ActionToolsCheck]) tests the entry
+// the company runs (on the seat's node for a per-agent server), recorded as the
+// latest test; `POST /mcp-checks` tests a DRAFT ([DraftChecker]) and
+// `POST /mcp-probe` an address before a server is added, both
+// [authz.ActionToolsDraft]: the engine dials the address, so it is
+// `config.write` on top, and it resolves no secret.
 // The two naming no saved server sit OUTSIDE /mcp-servers/{name}: a literal
 // segment there would win over a server it spells.
 //

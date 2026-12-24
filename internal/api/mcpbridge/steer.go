@@ -61,7 +61,9 @@ type SteerInbox interface {
 	// channel closed when the inbox's view of them next changes or the inbox
 	// closes. Nothing is recorded READ; every note answered is recorded SERVED
 	// to the run's job first, and one that cannot be is not answered, so a
-	// note the harness may deliver is never one the record says nothing of.
+	// note the harness may deliver is never one the record says nothing of. AS
+	// MANY AS [PollBytes] HOLDS, and always one: a poll past them is answered the
+	// rest at once.
 	Wait(ctx context.Context, after int) ([]SteerNote, <-chan struct{})
 
 	// Read records the notes named read at the run's next step, their harness
@@ -165,17 +167,25 @@ const steerTakeBudget = 5 * time.Second
 // harness or browser polls, answered from memory.
 const pollHold = 10 * time.Second
 
+// PollBytes is the most text one poll's notes hold together ([SteerInbox.Wait]), as
+// the model reads it: 128 KIB, at most six bytes a byte as JSON escapes it, so 768 KiB
+// of the mebibyte every poller reads an answer to (internal/notehelper's maxAnswer,
+// the Hermes plugin), with room for every note's field and bracket. No job is owed
+// that much but one in several long meets.
+const PollBytes = 128 << 10
+
 // steerReadIDs is the most notes one read names: everything one job can be
 // owed, a turn's notes ([steer.MaxTurnNotes]) and the job's own items, its late
-// calls' ([sandbox.MaxJobItems]) and its wakes' ([sandbox.MaxJobWakes]).
-// OpenCode's plugin names every note it owes in one read and sends it again on
-// every retry, so a read refused for its count is refused again forever and
-// confirms nothing more for the rest of the run.
-const steerReadIDs = steer.MaxTurnNotes + sandbox.MaxJobItems + sandbox.MaxJobWakes
+// calls' ([sandbox.MaxJobItems]), its wakes' ([sandbox.MaxJobWakes]) and its meets'
+// ([sandbox.MaxMeetWakes]). OpenCode's plugin names every note it owes in one read
+// and sends it again on every retry, so a read refused for its count is refused
+// again forever and confirms nothing more for the rest of the run.
+const steerReadIDs = steer.MaxTurnNotes + sandbox.MaxJobItems + sandbox.MaxJobWakes + sandbox.MaxMeetWakes
 
 // steerReadBody bounds a read's body: a read names at most [steerReadIDs]
-// notes, each a short id, a couple of kilobytes in all, and 64 KiB is far past
-// that while far inside what the relay carries (internal/httprelay's MaxBody).
+// notes, each an id of about a hundred bytes and when it was seen, some twenty
+// kilobytes in all, and 64 KiB is far past that while far inside what the relay
+// carries (internal/httprelay's MaxBody).
 const steerReadBody = 64 << 10
 
 // steerRead is a read's body.

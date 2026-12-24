@@ -41,6 +41,7 @@ type LogWrites interface {
 	WriteReport(ctx context.Context, c advisordomain.Call, r advisordomain.Report) (statelog.Result, error)
 	Explain(ctx context.Context, c advisordomain.Call, key string, e advisordomain.Explanation) (statelog.Result, error)
 	Look(ctx context.Context, c advisordomain.Call, key string, l advisordomain.Look) (statelog.Result, error)
+	Act(ctx context.Context, c advisordomain.Call, key string, a advisordomain.Act) (statelog.Result, error)
 	BeginRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunBegun) (statelog.Result, error)
 }
 
@@ -368,7 +369,8 @@ func ReportOf(row advisordomain.ReportRow) (*advisor.Report, error) {
 // Tally counts the findings of [from, to).
 func (l advisorLog) Tally(ctx context.Context, from, to time.Time) (advisor.Tally, error) {
 	t, err := l.reads.Tally(ctx, from, to, statelog.Freshness{Level: statelog.ReadSession})
-	return advisor.Tally{Opened: t.Opened, Resolved: t.Resolved, Applied: t.Applied, Dismissed: t.Dismissed}, err
+	return advisor.Tally{Opened: t.Opened, Resolved: t.Resolved, EndedAlone: t.EndedAlone, Applied: t.Applied,
+		Dismissed: t.Dismissed}, err
 }
 
 // WriteReport writes a week's report once; a week another holder wrote is done.
@@ -430,14 +432,25 @@ func (l advisorLog) BeginLook(ctx context.Context, run string, findings []string
 // keeps it for the next episode of its key; one the log holds no more is let go.
 func (l advisorLog) KeepLook(ctx context.Context, given time.Time, k advisor.Looked) error {
 	call := advisordomain.Call{By: l.by, OpID: statelog.DeriveOpID(given, "advisor_look", k.Run, k.ID)}
-	err := taken(l.writes.Look(ctx, call, k.Key, advisordomain.Look{Episode: k.ID, Run: k.Run,
+	look := advisordomain.Look{Episode: k.ID, Run: k.Run,
 		Severity: advisordomain.Severity(k.Severity), VerdictDigest: k.VerdictDigest,
 		Outcome: advisordomain.LookOutcome(k.Outcome), Cause: k.Cause, Advice: k.Advice, Read: k.Read,
-		For: advisor.LookStands}))
+		For: advisor.LookStands}
+	if k.Outcome == advisor.LookFixed {
+		look.FixDigest, look.EffectDueAt, look.Fixes = advisordomain.FixByLook, k.EffectDueAt, k.Fixes
+	}
+	err := taken(l.writes.Look(ctx, call, k.Key, look))
 	if errors.Is(err, advisordomain.ErrNotFound) {
 		return nil
 	}
 	return err
+}
+
+// KeepAct writes a request a look sends by itself on the finding f. One the log holds no more
+// is an error here, where a look's answer lets it go: nothing is done for what nobody can read of.
+func (l advisorLog) KeepAct(ctx context.Context, f advisor.Lookable, a advisor.Act) error {
+	return taken(l.writes.Act(ctx, l.call("advisor_act"), f.Key, advisordomain.Act{Episode: f.ID, Run: a.Run,
+		N: a.N, Did: a.Did, Method: a.Method, Path: a.Path, Status: a.Status, Code: a.Code}))
 }
 
 // StoredOf is rows as Reconcile reads them, each body decoded.
@@ -459,7 +472,8 @@ func StoredOf(rows []advisordomain.FindingRow) ([]advisor.Stored, error) {
 			Observation: o, Body: r.Body}
 		if r.Look != nil {
 			stored.Look = &advisor.PastLook{Severity: advisor.Severity(r.Look.Severity),
-				Outcome: advisor.LookOutcome(r.Look.Outcome), Cause: r.Look.Cause, At: r.LookedAt}
+				Outcome: advisor.LookOutcome(r.Look.Outcome), Cause: r.Look.Cause, Advice: r.Look.Advice,
+				Fixes: r.Look.Fixes, At: r.LookedAt}
 		}
 		out = append(out, stored)
 	}

@@ -58,6 +58,17 @@ func (r executorRestore) Session(ctx context.Context, handle, turn string) (exec
 	return restoreRow(read.Session, err)
 }
 
+// CopiedSession is Session off a copy of the log as it stands
+// ([executordomain.LookRead]), which writes the log nothing.
+func (r executorRestore) CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	if r.engine.router == nil {
+		return executorkeep.TurnRow{}, errors.New("this node has no estate router to read the " +
+			"executor log through")
+	}
+	read, err := r.engine.router.ExecutorReads().Session(ctx, handle, turn, executordomain.LookRead())
+	return restoreRow(read.Session, err)
+}
+
 var _ sandbox.SessionSearches = executorRestore{}
 
 // Searched reads the seat's other sessions a harness searching its own store

@@ -707,8 +707,7 @@ text imitating either.
 **At Claude Code's batches alone, a person's notes fitted first;** never at its
 finish, whose review reads the report the job gives next. OpenCode's plugin
 admits each as a message of its own and confirms it in the read it confirms
-its notes in, which takes up to `steer.MaxTurnNotes` plus `sandbox.MaxJobItems`
-ids, everything one job can be owed.
+its notes in, which takes every id one job can be owed.
 
 **Mid-upgrade.** Additive: `late_call` on a note rides an older build's writes
 in the note's `Extra`; an older build's readers fail to open the item's empty
@@ -737,8 +736,13 @@ note.
 record names its job launching or running; `FileNote` refuses a filing that
 carries wakes (`sandbox.ErrNoteKind`). Wakes between two steps join one item
 nothing served, at most `sandbox.MaxJobWakes` items a job and
-`sandbox.MaxTurnWakes` a turn, each served to a hook once, so one read of a
-job's session still asks at most sixty-four takes.
+`sandbox.MaxTurnWakes` a turn, each served to a hook once. A meet's messages
+([ADR-0216](0216-agents-meet-live.md)) are items apart, at most
+`sandbox.MaxMeetWakes` a turn within `sandbox.MaxMeetWakeBytes` of seals: an item
+is held for as long as its job runs, read or not, and no turn of its own ever
+carries a meet's message, so in room shared with other mail a busy thread cost a
+meet its answers. One read of a job's session so asks at most a hundred and
+twenty-eight takes.
 
 **Read as a note is read, and only then claimed**: once the job's session
 shows its hook took the item, or OpenCode's plugin confirms it, the engine

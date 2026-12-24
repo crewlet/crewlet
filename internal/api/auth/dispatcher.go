@@ -38,16 +38,45 @@ import (
 // before a request is built.
 var ErrForeignGrant = errors.New("auth: the grant was not minted by this node's assistant delegations")
 
-// ErrDispatcherUnbound reports a dispatcher no API handler has been bound to.
-var ErrDispatcherUnbound = errors.New("auth: the assistant's dispatcher is bound to no API handler")
+// ErrUnbound reports an in-process sender no API handler has been bound to.
+var ErrUnbound = errors.New("auth: the in-process sender is bound to no API handler")
+
+// boundHandler is the API's own handler as an in-process sender holds it: bound
+// once, from api.New, so the chain a request meets is the chain a click meets.
+type boundHandler struct {
+	mu      sync.RWMutex
+	handler http.Handler
+}
+
+// bind installs h, once, for the sender whose names.
+func (b *boundHandler) bind(whose string, h http.Handler) error {
+	if h == nil {
+		return fmt.Errorf("auth: %s was bound to no handler", whose)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.handler != nil {
+		return fmt.Errorf("auth: %s is already bound to a handler", whose)
+	}
+	b.handler = h
+	return nil
+}
+
+// bound is the handler installed, or [ErrUnbound].
+func (b *boundHandler) bound() (http.Handler, error) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.handler == nil {
+		return nil, ErrUnbound
+	}
+	return b.handler, nil
+}
 
 // Dispatcher serves an assistant tool call through the API's own handler, in
 // process.
 type Dispatcher struct {
 	delegations *Delegations
-
-	mu      sync.RWMutex
-	handler http.Handler
+	to          boundHandler
 }
 
 var _ exec.Dispatcher = (*Dispatcher)(nil)
@@ -58,20 +87,11 @@ func NewDispatcher(d *Delegations) *Dispatcher { return &Dispatcher{delegations:
 // Bind installs the handler every call is served by: the API's own, once, from
 // api.New, so the chain a call meets is the chain a click meets.
 func (d *Dispatcher) Bind(h http.Handler) error {
-	switch {
-	case d.delegations == nil:
+	if d.delegations == nil {
 		return errors.New("auth: the assistant's dispatcher has no delegations to " +
 			"send grants for")
-	case h == nil:
-		return errors.New("auth: the assistant's dispatcher was bound to no handler")
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.handler != nil {
-		return errors.New("auth: the assistant's dispatcher is already bound to a handler")
-	}
-	d.handler = h
-	return nil
+	return d.to.bind("the assistant's dispatcher", h)
 }
 
 // Delegations is the minter whose grants this dispatcher sends, for the wiring
@@ -91,21 +111,29 @@ func (d *Dispatcher) Do(ctx context.Context, g exec.Grant, r exec.Request) (exec
 	if !ok || held == nil || held.issuer == nil || held.issuer != d.delegations {
 		return exec.Response{}, ErrForeignGrant
 	}
-	d.mu.RLock()
-	h := d.handler
-	d.mu.RUnlock()
-	if h == nil {
-		return exec.Response{}, ErrDispatcherUnbound
+	h, err := d.to.bound()
+	if err != nil {
+		return exec.Response{}, err
 	}
+	return sendInProcess(ctx, h, r, withInProcess, held.token)
+}
+
+// sendInProcess serves r through h on a fresh context mark has marked as its
+// sender's own, presenting bearer where one is given, and answers what the
+// chain answered: the one way a request the engine builds reaches its API,
+// whoever it is made as.
+func sendInProcess(ctx context.Context, h http.Handler, r exec.Request,
+	mark func(context.Context) context.Context, bearer string) (exec.Response, error) {
+
 	if err := ctx.Err(); err != nil {
 		return exec.Response{}, err
 	}
 	u, err := r.URL()
 	if err != nil {
-		return exec.Response{}, fmt.Errorf("auth: an assistant call: %w", err)
+		return exec.Response{}, fmt.Errorf("auth: an in-process call: %w", err)
 	}
 	if len(r.Body) > AssistMaxBody {
-		return exec.Response{}, fmt.Errorf("auth: an assistant call's body is %d bytes, "+
+		return exec.Response{}, fmt.Errorf("auth: an in-process call's body is %d bytes, "+
 			"over the %d a request may carry", len(r.Body), AssistMaxBody)
 	}
 
@@ -120,14 +148,16 @@ func (d *Dispatcher) Do(ctx context.Context, g exec.Grant, r exec.Request) (exec
 		// calls a model on the turn's behalf ([exec.Request.Spend]).
 		reqCtx = auxspend.WithUse(reqCtx, *r.Spend)
 	}
-	req, err := http.NewRequestWithContext(withInProcess(reqCtx), r.Method, u.String(),
+	req, err := http.NewRequestWithContext(mark(reqCtx), r.Method, u.String(),
 		bytes.NewReader(r.Body))
 	if err != nil {
-		return exec.Response{}, fmt.Errorf("auth: build an assistant call: %w", err)
+		return exec.Response{}, fmt.Errorf("auth: build an in-process call: %w", err)
 	}
 	req.RequestURI = u.RequestURI()
 	req.RemoteAddr = "inproc"
-	req.Header.Set("Authorization", "Bearer "+held.token)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
 	if len(r.Body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -136,14 +166,14 @@ func (d *Dispatcher) Do(ctx context.Context, g exec.Grant, r exec.Request) (exec
 	}
 	if r.IfMatch != "" {
 		if !exec.ValidEntityTag(r.IfMatch) {
-			return exec.Response{}, fmt.Errorf("auth: an assistant call's If-Match %q is "+
+			return exec.Response{}, fmt.Errorf("auth: an in-process call's If-Match %q is "+
 				"not one strong entity tag", r.IfMatch)
 		}
 		req.Header.Set("If-Match", r.IfMatch)
 	}
 	if r.IfNoneMatch != "" {
 		if r.IfNoneMatch != exec.AnyRepresentation || r.IfMatch != "" {
-			return exec.Response{}, fmt.Errorf("auth: an assistant call's If-None-Match %q "+
+			return exec.Response{}, fmt.Errorf("auth: an in-process call's If-None-Match %q "+
 				"is not the create-only %q, or rides beside an If-Match", r.IfNoneMatch,
 				exec.AnyRepresentation)
 		}
@@ -180,7 +210,7 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 func serve(ctx context.Context, h http.Handler, w http.ResponseWriter, r *http.Request) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			log.ErrorContext(ctx, "api_assist_handler_panicked",
+			log.ErrorContext(ctx, "api_in_process_handler_panicked",
 				"route", r.URL.Path, "panic", fmt.Sprint(recovered))
 			err = fmt.Errorf("auth: the handler for %s panicked", r.URL.Path)
 		}

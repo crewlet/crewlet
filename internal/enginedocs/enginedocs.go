@@ -84,10 +84,18 @@ type Index struct {
 	sections []Section
 	// pages are each page's sections, by path, as indexes into sections.
 	pages map[string][]int
-	// postings are each term's sections; a posting's DocID is the section's
-	// index.
-	postings map[string][]textindex.Posting
-	corpus   textindex.Corpus
+	// lengths is each section's, in words, and holding the sections that hold
+	// each term.
+	lengths []int
+	holding map[string][]held
+	corpus  textindex.Corpus
+}
+
+// held is a term in one section, by its index: how often it holds the term and
+// in which forms, as [textindex.Entry] has them.
+type held struct {
+	section, freq int
+	forms         string
 }
 
 // New indexes every Markdown page in tree, named by its path in tree. whole turns
@@ -109,7 +117,8 @@ func New(tree fs.FS, whole func(body string) (string, error)) (*Index, error) {
 	slices.Sort(paths)
 	type analysed struct {
 		sections []Section
-		terms    []map[string]int
+		entries  [][]textindex.Entry
+		lengths  []int
 		err      error
 	}
 	pages := make([]analysed, len(paths))
@@ -133,8 +142,9 @@ func New(tree fs.FS, whole func(body string) (string, error)) (*Index, error) {
 				pages[i].sections = sectionsOf(paths[i], text)
 				for _, sec := range pages[i].sections {
 					// The page's title and the heading are part of what a section is about.
-					pages[i].terms = append(pages[i].terms,
-						textindex.Analyze(sec.Title+"\n"+sec.Heading+"\n"+sec.Text))
+					entries, length := textindex.Analyze(sec.Title + "\n" + sec.Heading + "\n" + sec.Text)
+					pages[i].entries = append(pages[i].entries, entries)
+					pages[i].lengths = append(pages[i].lengths, length)
 				}
 			}
 		})
@@ -144,7 +154,7 @@ func New(tree fs.FS, whole func(body string) (string, error)) (*Index, error) {
 	}
 	close(next)
 	wg.Wait()
-	ix := &Index{pages: map[string][]int{}, postings: map[string][]textindex.Posting{}}
+	ix := &Index{pages: map[string][]int{}, holding: map[string][]held{}}
 	total := 0
 	for i, page := range pages {
 		if page.err != nil {
@@ -154,15 +164,10 @@ func New(tree fs.FS, whole func(body string) (string, error)) (*Index, error) {
 			at := len(ix.sections)
 			ix.pages[paths[i]] = append(ix.pages[paths[i]], at)
 			ix.sections = append(ix.sections, sec)
-			length := 0
-			for _, n := range page.terms[j] {
-				length += n
-			}
-			total += length
-			id := strconv.Itoa(at)
-			for term, n := range page.terms[j] {
-				ix.postings[term] = append(ix.postings[term],
-					textindex.Posting{DocID: id, Freq: n, Length: length})
+			ix.lengths = append(ix.lengths, page.lengths[j])
+			total += page.lengths[j]
+			for _, e := range page.entries[j] {
+				ix.holding[e.Term] = append(ix.holding[e.Term], held{section: at, freq: e.Freq, forms: e.Forms})
 			}
 		}
 	}
@@ -192,17 +197,13 @@ const snippetBytes = 240
 // limit: each term's BM25 contribution under the prose profile, summed. A
 // query with no term is none.
 func (ix *Index) Search(query string, limit int) []Hit {
-	terms := textindex.Terms(query)
 	scores := map[int]float64{}
-	for _, term := range terms {
-		postings := ix.postings[term]
-		if len(postings) == 0 {
-			continue
-		}
-		idf := textindex.IDF(ix.corpus.Docs, len(postings))
-		for _, p := range postings {
-			i, _ := strconv.Atoi(p.DocID)
-			scores[i] += textindex.ProseProfile.Score(idf, p, ix.corpus)
+	for _, term := range textindex.QueryTerms(query) {
+		holding := ix.holding[term.Term]
+		idf := textindex.IDF(ix.corpus.Docs, len(holding))
+		for _, h := range holding {
+			scores[h.section] += textindex.ProseProfile.Score(idf, textindex.Posting{Freq: h.freq,
+				Typed: term.Typed(h.freq, h.forms), Length: ix.lengths[h.section]}, ix.corpus)
 		}
 	}
 	hits := make([]Hit, 0, len(scores))
@@ -220,6 +221,7 @@ func (ix *Index) Search(query string, limit int) []Hit {
 	if limit > 0 && len(hits) > limit {
 		hits = hits[:limit]
 	}
+	terms := textindex.Terms(query)
 	for i := range hits {
 		hits[i].Snippet = textindex.Snippet(hits[i].Text, terms, snippetBytes)
 	}

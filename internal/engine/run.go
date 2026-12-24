@@ -2359,6 +2359,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// answered by a sound data node. Two gates because the remedies differ
 		// ([Engine.SeatsServiceable]).
 		SeatsServiceable: e.SeatsServiceable,
+		BrokerLink:       e.BrokerLink,
 		Profile:          e.profile,
 		// What this node is doing, advertised on every heartbeat: only the node
 		// running a seat knows its in-flight count and drain state, and /health
@@ -4070,9 +4071,7 @@ func (e *Engine) nodeStatus(ctx context.Context) (coord.NodeStatus, error) {
 	// never a second, from memory. A node with no tracker or no evaluation yet
 	// publishes no alarms, which a peer reads as "not saying", not a quiet node
 	// ([coord.NodeStatus.AlarmsEvaluated]).
-	if tracker := e.alarms.Load(); tracker != nil {
-		status.Alarms, status.AlarmsLapsed, status.AlarmsEvaluated = tracker.Marks()
-	}
+	status.Alarms, status.AlarmsLapsed, status.AlarmsEvaluated = e.AlarmMarks()
 	if fn := e.posture.Load(); fn != nil {
 		// A posture read that did not answer says nothing, however it failed. The
 		// reporter's fail-open answer is serve, and publishing it would put a

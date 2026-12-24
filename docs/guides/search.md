@@ -5,8 +5,9 @@ when the corpus outgrows one node's CPU.
 
 > **This page is about the KNOWLEDGE corpus**: pages and work items, behind
 > the `knowledge.Searcher` seam and the `search_knowledge` tool. Chat is
-> searched too, but none of this applies to it: it has its own index and **no
-> semantic half**, and no query fuses the two. See
+> searched too, but of this page only [how words match](#how-words-match) and
+> the query's size apply to it: it has its own index and **no semantic half**,
+> and no query fuses the two. See
 > [Chatlet § Search](../concepts/chatlet.md#search) and
 > [ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md).
 > Chat search is also the only search here with a **viewer**: every chat search
@@ -21,6 +22,36 @@ leaving the machine and no dependence on a peer. A node without the `data` role
 holds none of it and asks a data node ([When the estate does not
 answer](#when-the-estate-does-not-answer)). A fleet can divide the **work**, not
 the data.
+
+---
+
+## How words match
+
+Every keyword search reads words one way: the knowledge base's, chat's, the one
+over [Gitlet's changes](../concepts/gitlet.md#searching-changes-by-their-words),
+a seat's over [its own sessions](../concepts/code-sandbox.md#a-seat-reads-its-own),
+and the one over the engine's built-in documentation.
+
+- **A word is found in any of its forms.** "deploys", "deployed" and
+  "deployment" are one word to a search, by the published rules of the
+  [English stemmer](https://snowballstem.org/algorithms/english/stemmer.html)
+  with a few exceptions, which keep apart words a company tells apart
+  ("product" and "production", "engine" and "engineer"). A word in another
+  alphabet, or one holding a digit (`k8s`), is found as it is written.
+- **The form you type counts most.** A ranked search counts any other form at
+  about a third of it, so of two pages alike the one that uses your word comes
+  first. Where nothing is ranked (a listing of changes, a seat's sessions), a
+  word in any form is a match like another.
+- **Case and accents don't count.** "uber" finds "Über", and "strasse" finds
+  "Straße".
+- **Text written without spaces is searched inside.** Chinese, Japanese, Korean,
+  Thai, Lao, Khmer and Burmese are read as each two neighbouring characters, so
+  a word is found anywhere in a sentence. A single character is found only where
+  it stands alone.
+- **A word is two or more letters or digits**, and anything else parts two:
+  `deploy-pipeline` is "deploy" and "pipeline". A word is never matched by a
+  piece of it (`dep` does not find "deploy"), and there are no phrases,
+  wildcards or operators.
 
 ---
 
@@ -80,8 +111,7 @@ the asker.
 **A query is at most 400 bytes**, on every surface: a seat's `search_knowledge`,
 `search_work_items` and `search_messages`, the operator's tools, the API's `knowledge`, `work_search` and `GET /chatlet/search`
 (`bad_params`, naming the size and the limit), and the dashboard, which sends
-nothing past it and says why. Chat search shares this bound and nothing else on
-this page. A longer query is **refused, never cut**: a search on its first part
+nothing past it and says why. A longer query is **refused, never cut**: a search on its first part
 answers another question, and past 400 bytes it is a pasted thread no ranker
 improves. This is the opposite of a long page, deliberately: a source is
 embedded as its opening because one vector stands for one source, while a

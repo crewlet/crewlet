@@ -1136,7 +1136,7 @@ func TestAKeyOneReaderReadsCostsThatReaderAlone(t *testing.T) {
 		content, stdout := line.HookTakes()
 		formed, formedErr := line.AttachmentWellFormed()
 		if kind != hookSystemMessage || kindErr != nil || !keyed || firing != sha256.Sum256([]byte(ctBatchFire)) ||
-			content != 1 || stdout != 0 || !formed || formedErr != nil || !line.Head.Main() {
+			content != takesAt(0) || !stdout.none() || !formed || formedErr != nil || !line.Head.Main() {
 			t.Errorf("a hook whose event is %s reads as a %q record, %v, keyed %t, naming the takes %b and %b, kept "+
 				"%t, %v; want its system message, its firing and its take whole", name, kind, kindErr, keyed, content,
 				stdout, formed, formedErr)
@@ -4935,9 +4935,9 @@ func hookRecordNamesOnlyTheTakesItWasAsked(t *testing.T) {
 	t.Parallel()
 	asked := []string{claudeTakeToken(ctProbeBatchTake), claudeTakeToken(ctProbeStopTake),
 		claudeTakeToken(ctProbeUntakenOne)}
-	firings := map[[32]byte]uint64{
-		sha256.Sum256([]byte(ctProbeBatchFire)): 1 << 0,
-		sha256.Sum256([]byte(ctProbeStopFire)):  1 << 1,
+	firings := map[[32]byte]takeSet{
+		sha256.Sum256([]byte(ctProbeBatchFire)): takesAt(0),
+		sha256.Sum256([]byte(ctProbeStopFire)):  takesAt(1),
 	}
 	for _, thread := range ctProbeThreads {
 		raw, err := os.ReadFile(filepath.Join("testdata", "claude", thread))
@@ -4960,7 +4960,7 @@ func hookRecordNamesOnlyTheTakesItWasAsked(t *testing.T) {
 				}
 				kind, _ := line.AttachmentType()
 				firing, _ := line.AttachmentToolUseID()
-				var wantContent, wantStdout uint64
+				var wantContent, wantStdout takeSet
 				switch {
 				case ask == nil:
 				case kind == hookSystemMessage:
@@ -4974,7 +4974,7 @@ func hookRecordNamesOnlyTheTakesItWasAsked(t *testing.T) {
 						"in its stdout; want %b and %b", thread, len(ask), line.N, kind, content, stdout, wantContent,
 						wantStdout)
 				}
-				if content|stdout != 0 {
+				if !content.none() || !stdout.none() {
 					named++
 				}
 			}
@@ -4987,15 +4987,16 @@ func hookRecordNamesOnlyTheTakesItWasAsked(t *testing.T) {
 	escaped := `\u005bcrewlet take ` + ctProbeStopTake + `]`
 	for name, tc := range map[string]struct {
 		attachment      string
-		content, stdout uint64
+		content, stdout takeSet
 	}{
 		"a system message whose token is escaped": {ctReplace(t, ctStopSystem, `finishing"`,
-			`finishing `+escaped+`"`), 1 << 1, 0},
+			`finishing `+escaped+`"`), takesAt(1), takesAt()},
 		"a system message carrying a stdout": {ctReplace(t, ctStopSystem, `"hookName"`,
-			`"stdout":"`+asked[1]+`","hookName"`), 0, 0},
+			`"stdout":"`+asked[1]+`","hookName"`), takesAt(), takesAt()},
 		"an additional context listing a token": {ctReplace(t, ctStopContext, `["## A note"]`,
-			`["## A note `+asked[1]+`"]`), 0, 0},
-		"a skill listing naming a token": {`{"type":"skill_listing","content":"- ` + asked[1] + `"}`, 0, 0},
+			`["## A note `+asked[1]+`"]`), takesAt(), takesAt()},
+		"a skill listing naming a token": {`{"type":"skill_listing","content":"- ` + asked[1] + `"}`, takesAt(),
+			takesAt()},
 	} {
 		line := ctAsked(t, ctAttachment(ctUUID(1), ctUUID(2), tc.attachment, ""), asked)
 		if content, stdout := line.HookTakes(); content != tc.content || stdout != tc.stdout {
@@ -5008,8 +5009,8 @@ func hookRecordNamesOnlyTheTakesItWasAsked(t *testing.T) {
 		takes := textTakes{asked: asked}
 		takes.write([]byte(text[:cut]))
 		takes.write([]byte(text[cut:]))
-		if takes.bits != 1<<1 {
-			t.Errorf("a system message cut after %d bytes names the takes %b; want the Stop's alone", cut, takes.bits)
+		if takes.named != takesAt(1) {
+			t.Errorf("a system message cut after %d bytes names the takes %b; want the Stop's alone", cut, takes.named)
 		}
 	}
 }

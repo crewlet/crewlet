@@ -150,6 +150,7 @@ const AtlasSources = lazyScreen("atlas", (m) => m.SourcesPage);
 const AskPage = lazyScreen("assistant", (m) => m.AskPage);
 const GeneralSettings = lazyScreen("settings", (m) => m.GeneralSettings);
 const AskCrewletSettings = lazyScreen("settings", (m) => m.AskCrewletSettings);
+const AdvisorSettings = lazyScreen("settings", (m) => m.AdvisorSettings);
 const Models = lazyScreen("settings", (m) => m.Models);
 const McpTools = lazyScreen("mcp-tools", (m) => m.McpTools);
 const Secrets = lazyScreen("settings", (m) => m.Secrets);
@@ -337,6 +338,8 @@ export function screenFor(route: Resolved): ReactNode {
       return <GeneralSettings />;
     case "ask-crewlet":
       return <AskCrewletSettings />;
+    case "advisor-settings":
+      return <AdvisorSettings />;
     case "limits":
       return <Limits />;
     case "spend":

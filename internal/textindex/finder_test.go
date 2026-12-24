@@ -10,9 +10,9 @@ import (
 )
 
 // finderHeldBytes is what a Finder of two terms allocates, from its construction to the end of any text:
-// its struct, the two terms' index and its record of them seen. Measured at 672 bytes under both readings,
-// three runs, one case a process, on Go 1.27.2 (linux/amd64): a map's layout is the runtime's.
-const finderHeldBytes = 672
+// its struct, the two terms and what each one's words begin with, and its record of them seen. Measured at
+// 576 bytes under both readings on Go 1.27.2 (linux/amd64): an allocation's size class is the runtime's.
+const finderHeldBytes = 576
 
 // A FINDER HOLDS ITS TERMS AND NOTHING IT READS: over 16 MiB handed over in writes of 32 KiB, words short
 // and past MaxTermLength, escapes, characters past ASCII and a run marked and rewound every MiB, a Finder

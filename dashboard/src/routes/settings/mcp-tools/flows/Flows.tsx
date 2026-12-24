@@ -84,15 +84,7 @@ export function Flows({
         <RevokeDialog server={server} onClose={flow.close} onDone={done} />
       ) : null;
     case "restart":
-      return (
-        <RestartDialog
-          server={server}
-          seat={flow.seat}
-          data={data}
-          onClose={flow.close}
-          onDone={done}
-        />
-      );
+      return <RestartDialog server={server} onClose={flow.close} onDone={done} />;
     case "disable":
       return <DisableDialog server={server} onClose={flow.close} onDone={done} />;
     case "remove":
@@ -244,33 +236,29 @@ function DisableDialog({
 }
 
 /**
- * Restart every instance now, or one agent's (`seat`). The engine records a
- * stamp each node hears, so the answer is the request as recorded and each
- * instance comes back as its node acts on it.
+ * Restart every instance now, those that serve too, which is why it asks: an
+ * alarm's own button tries only what is down. The engine records a stamp each
+ * node hears, so the answer is the request as recorded and each instance comes
+ * back as its node acts on it.
  */
 function RestartDialog({
   server,
-  seat,
-  data,
   onClose,
   onDone,
 }: {
   server: McpMemberServerStatus;
-  seat: string;
-  data: McpData;
   onClose: () => void;
   onDone: () => void;
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const who = seat ? data.seatName(seat) : "";
   const go = async () => {
     setBusy(true);
-    const answer = await restartServer(server.name, seat);
+    const answer = await restartServer(server.name);
     if (answer.kind === "ok") {
       toast.show({
         variant: "success",
-        title: who ? `Restarting ${server.title} for ${who}` : `Restarting ${server.title}`,
+        title: `Restarting ${server.title}`,
         message: "Each node restarts its instances as it hears the request.",
       });
       onDone();
@@ -286,10 +274,8 @@ function RestartDialog({
       onClose={onClose}
       onConfirm={go}
       submitting={busy}
-      title={who ? `Restart ${server.title} for ${who}?` : `Restart ${server.title}?`}
-      message={`${
-        who ? `${who}'s instance starts` : "Every instance starts"
-      } a fresh session now, and one that is down is tried at once rather than at its next attempt. A call in flight when its session ends is refused, since it may have taken effect. Nothing in the configuration changes.`}
+      title={`Restart ${server.title}?`}
+      message="Every instance starts a fresh session now, and one that is down is tried at once rather than at its next attempt. A call in flight when its session ends is refused, since it may have taken effect. Nothing in the configuration changes."
       confirmLabel="Restart"
       cancelLabel="Cancel"
     />

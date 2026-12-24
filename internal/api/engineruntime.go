@@ -185,6 +185,14 @@ func (r engineRuntime) LatestAlarms() []statelog.Alarm { return r.engine.LatestA
 // AlarmsEvaluated is [engine.Engine.AlarmsEvaluated].
 func (r engineRuntime) AlarmsEvaluated() bool { return r.engine.AlarmsEvaluated() }
 
+// AlarmMarks is [engine.Engine.AlarmMarks].
+func (r engineRuntime) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
+	return r.engine.AlarmMarks()
+}
+
+// AlarmEntries is [engine.Engine.AlarmEntries].
+func (r engineRuntime) AlarmEntries() ([]statelog.EntryRun, bool) { return r.engine.AlarmEntries() }
+
 // MCPChecker is the engine's test of an MCP server and check of an address,
 // its refusals mapped onto the routes' ([mcpChecker]).
 func (r engineRuntime) MCPChecker() mcpapi.Checker { return mcpChecker{e: r.engine} }

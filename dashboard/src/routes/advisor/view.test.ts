@@ -63,6 +63,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
     area: "wakes",
     severity: "costs",
     subject: { kind: "seat", id: "pm", name: "Agent PM", seat: "pm", unit: "", schedule: "" },
+    alarm: null,
     title: "An agent was woken for turns that changed nothing.",
     why: "Most of its turns moved no work. Each one costs tokens.",
     item: "",
@@ -79,6 +80,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
     last_confirmed_at: "2026-11-20T04:00:00Z",
     closed_at: null,
     effect_due_at: null,
+    alone: false,
     confirmed: "fresh",
     revision: 1,
     seen_before: 0,
@@ -383,6 +385,7 @@ test("a primary this page does not route gives its place to the first secondary 
 
 /** What the Advisor's model came to when it looked into a finding, in `cause`'s words. */
 const looked = (outcome: string, cause: string) => ({
+  run: "run-2",
   at: "2026-11-20T03:00:00Z",
   outcome,
   cause,

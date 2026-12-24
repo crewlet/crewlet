@@ -499,6 +499,18 @@ func (b *Bridge) RestartBefore(name string, before time.Time, cause string) Rest
 	return s.restartBefore(before, cause)
 }
 
+// RetryBefore asks one server that went down before the instant before to try
+// now, as [Bridge.RestartBefore] does, and leaves a serving one alone.
+func (b *Bridge) RetryBefore(name string, before time.Time) RestartOutcome {
+	b.mu.RLock()
+	s, ok := b.servers[name]
+	b.mu.RUnlock()
+	if !ok {
+		return RestartAbsent
+	}
+	return s.retryBefore(before)
+}
+
 // liveToolsOf is one server's contribution to the LIVE catalogue — its tools
 // minus any that another server currently wins the name for.
 func (b *Bridge) liveToolsOf(name string) []*Tool {

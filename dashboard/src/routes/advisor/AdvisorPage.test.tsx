@@ -45,6 +45,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
       unit: "",
       schedule: "",
     },
+    alarm: null,
     title: `Finding ${serial}`,
     why: "Because the records say so.",
     item: "",
@@ -61,6 +62,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
     last_confirmed_at: ago(4),
     closed_at: null,
     effect_due_at: null,
+    alone: false,
     confirmed: "fresh",
     revision: 1,
     seen_before: 0,
@@ -285,6 +287,7 @@ test("each row says its numbers and what became of it, and Details when it was c
 // Mutations, each red: mark one that found no cause; say the explanation beside it.
 test("a row says a cause was found, and Details say which", async () => {
   const look = (outcome: string, cause: string) => ({
+    run: "run-2",
     at: ago(20.5),
     outcome,
     cause,
@@ -553,7 +556,10 @@ test("a row's instants carry no seconds and no year", async () => {
       title: "Applied",
       state: "applied",
       effect_due_at: new Date(NOW + 20 * 3_600_000).toISOString(),
-      ineffective: { fix_digest: "x", applied_at: ago(60 * 50) },
+    }),
+    finding({
+      title: "Tried",
+      ineffective: { fix_digest: "x", applied_at: ago(60 * 50), alone: false },
     }),
   ]);
   mount(answer);
@@ -567,6 +573,28 @@ test("a row's instants carry no seconds and no year", async () => {
     expect(meta).not.toMatch(new RegExp(String(new Date(NOW).getFullYear())));
   }
   expect(screen.getByText(/a change applied 2 days ago did not clear it/)).toBeDefined();
+});
+
+// WHAT THE ADVISOR ENDED BY ITSELF ASKS NOBODY FOR ANYTHING while it is checked: it stands
+// with what the engine handles, never among what to change, where a person's change that is
+// being checked stays.
+//
+// Mutation: list it by who the finding is for alone.
+test("what the Advisor ended by itself is listed as handled", async () => {
+  const due = new Date(NOW + 3_600_000).toISOString();
+  const { answer } = engine([
+    finding({ title: "Ended by it", state: "applied", alone: true, effect_due_at: due }),
+    finding({ title: "Changed by a person", state: "applied", effect_due_at: due }),
+  ]);
+  mount(answer);
+  const handled = (await screen.findByText("Handled by the engine")).closest("section")!;
+  expect(handled.textContent).toContain("Ended by it");
+  expect(handled.textContent).toMatch(
+    /ended by the Advisor itself, checking until .* that it is gone/,
+  );
+  const change = screen.getByText("What to change").closest("section")!;
+  expect(change.textContent).toContain("Changed by a person");
+  expect(change.textContent).not.toContain("Ended by it");
 });
 
 // ONE CONDITION ON MANY SEATS IS ONE ROW, each seat inside it with its own

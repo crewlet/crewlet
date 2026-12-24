@@ -250,8 +250,8 @@ replies out of every count.
 
 ## Search
 
-Chatlet has its own keyword index, separate from Doclet's, and **no semantic
-search at all**
+Chatlet has its own keyword index, separate from Doclet's though it [reads words
+alike](../guides/search.md#how-words-match), and **no semantic search at all**
 ([ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md)).
 
 Why: a message is a remark about work, not a statement of it (the argument that

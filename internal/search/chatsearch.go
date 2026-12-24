@@ -141,7 +141,7 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 	if len(q.Channels) == 0 {
 		return nil, ErrNoViewer
 	}
-	terms := textindex.Terms(q.Text)
+	terms := textindex.QueryTerms(q.Text)
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -168,7 +168,7 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 			return err
 		}
 		for _, term := range terms {
-			docs, err := x.termDocs(ctx, tx, term, rooms, chunk)
+			docs, err := x.termDocs(ctx, tx, term.Term, rooms, chunk)
 			if err != nil {
 				return err
 			}
@@ -197,7 +197,7 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 	if len(scores) == 0 {
 		return nil, nil
 	}
-	return x.hydrateChat(ctx, scores, terms, limit)
+	return x.hydrateChat(ctx, scores, textindex.Terms(q.Text), limit)
 }
 
 // roomsCorpus sums the searched rooms' statistics.
@@ -244,9 +244,10 @@ func (x *ChatIndexer) termDocs(ctx context.Context, tx *sql.Tx, term string,
 // newest of the first chunks. That needs a viewer who may read more rooms than
 // one statement binds, tens of thousands ([chatRoomChunk]), against at most a
 // thousand live rooms.
-func (x *ChatIndexer) chatPostings(ctx context.Context, tx *sql.Tx, term string,
+func (x *ChatIndexer) chatPostings(ctx context.Context, tx *sql.Tx, asked textindex.QueryTerm,
 	rooms []string, author string, chunk int) ([]textindex.Posting, error) {
 
+	term := asked.Term
 	var postings []textindex.Posting
 	budget := maxPostingScan
 	for part := range slices.Chunk(rooms, chunk) {
@@ -267,10 +268,12 @@ func (x *ChatIndexer) chatPostings(ctx context.Context, tx *sql.Tx, term string,
 		}
 		for rows.Next() {
 			var p textindex.Posting
-			if err := rows.Scan(&p.DocID, &p.Freq, &p.Length); err != nil {
+			var forms string
+			if err := rows.Scan(&p.DocID, &p.Freq, &forms, &p.Length); err != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("search: scan a chat posting for %q: %w", term, err)
 			}
+			p.Typed = asked.Typed(p.Freq, forms)
 			postings = append(postings, p)
 			budget--
 		}
@@ -298,15 +301,16 @@ func chatTermDocsStatement(n int) string {
 }
 
 // chatPostingScanStatement is one term's postings in n rooms, narrowed to one
-// speaker when narrowed is set.
+// speaker when narrowed is set. CROSS JOIN keeps the term's list first: joined
+// plainly, one room and one speaker make the planner walk the whole room.
 func chatPostingScanStatement(n int, narrowed bool) string {
 	speaker := ""
 	if narrowed {
 		speaker = ` AND d.author = ?`
 	}
-	return `SELECT p.doc_id, p.freq, d.length
+	return `SELECT p.doc_id, p.freq, p.forms, d.length
 		  FROM chat_postings p
-		  JOIN chat_docs d ON d.id = p.doc_id
+		  CROSS JOIN chat_docs d ON d.id = p.doc_id
 		 WHERE p.term = ? AND d.channel_id IN (` + binds(n) + `)` + speaker + `
 		 ORDER BY p.doc_id DESC
 		 LIMIT ?`

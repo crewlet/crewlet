@@ -1189,6 +1189,7 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 	var unanswered *ActivationUnknownError
 	var refused *AdmissionError
 	var managed *ManagedError
+	var alone *AloneError
 	var raise *RaiseError
 	var tooLarge *DocumentTooLargeError
 	var tooLong *SummaryTooLongError
@@ -1203,6 +1204,8 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 		RefuseManaged(w, managed)
 	case errors.As(err, &refused):
 		refuseAdmission(w, refused)
+	case errors.As(err, &alone):
+		refuseAlone(w, alone)
 	case errors.As(err, &raise):
 		refuseRaise(w, raise)
 	case errors.As(err, &withheld):

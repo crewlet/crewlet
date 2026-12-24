@@ -15,12 +15,12 @@ import (
 
 // A SEAT'S SEARCH OF ITS OWN SESSIONS (package doc, "A seat searches its own
 // rows by their words"); not of transcripts, since every one at once is tens
-// of objects fetched, unsealed and decoded per call. A term matches only
-// WHOLE, so no hit confirms a credential's prefix a letter at a time, and only
-// in the row's own words as its redaction shows them ([Session.Redacted],
-// redact.OwnWords), never in a redacted credential or a marker. The raw words
-// are first asked only whether they MAY hold every term
-// (textindex.Reading.MayHold), which no shown row fails; asked for whole terms
+// of objects fetched, unsealed and decoded per call. A term matches only a
+// WHOLE WORD, in any of its forms, so no hit confirms a credential's prefix a
+// letter at a time, and only in the row's own words as its redaction shows them
+// ([Session.Redacted], redact.OwnWords), never in a redacted credential or a
+// marker. The raw words are first asked only whether they MAY hold every term
+// (textindex.Reading.MayHold), which no shown row fails; asked for whole words
 // instead, they would miss a word a marker now ends, `deploy` before a token
 // (TestTwoRowsThatRedactAlikeAreSearchedAlike). Rows are redacted as written
 // (executorkeep.Excerpt); this redaction catches rules added since. Unranked,
@@ -287,7 +287,7 @@ func searchHit(s Session, terms []string) (SearchHit, bool) {
 }
 
 // heldTerms is how many of terms text — a field's redacted words — holds of
-// its own, each as a whole term, never in a marker the redaction wrote.
+// its own, each as a whole word, never in a marker the redaction wrote.
 func heldTerms(text string, terms []string) int {
 	held := 0
 	for _, term := range terms {

@@ -25,6 +25,7 @@ func TestASliceWeighsItsQuerysTerms(t *testing.T) {
 		{"", 0},
 		{"deploy", 1},
 		{"deploy rollback deploy", 2},
+		{"deploy deploys deployed", 1},
 	} {
 		if got, want := sliceWeight(tc.text), tc.terms*perTerm+sliceReplyBytes; got != want {
 			t.Errorf("a slice for %q weighs %d, want %d terms at %d and the reply's %d", tc.text, got, tc.terms,
@@ -32,8 +33,12 @@ func TestASliceWeighsItsQuerysTerms(t *testing.T) {
 		}
 	}
 	var longest strings.Builder
-	for i := 0; longest.Len()+3 <= knowledge.MaxQueryBytes; i++ {
-		longest.WriteString(string(rune('a'+i/26%26)) + string(rune('a'+i%26)) + " ")
+	// A digit in each word, so no two are forms of one term, and no space, which a change of script needs none of.
+	for i := 0; longest.Len()+5 <= knowledge.MaxQueryBytes; i++ {
+		longest.WriteString(string(rune('a'+i%26)) + string(rune('0'+i/26)) + string(rune('一'+i)))
+	}
+	if got, want := sliceWeight(longest.String()), 160*perTerm+sliceReplyBytes; got != want {
+		t.Errorf("the longest query a slice takes weighs %d, want its 160 terms' %d", got, want)
 	}
 	if got := sliceWeight(longest.String()); got > queue.AnswerBudgetBytes {
 		t.Errorf("the longest query a slice takes weighs %d, past the node's answer budget of %d", got,

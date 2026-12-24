@@ -46,10 +46,9 @@ const (
 	MaxAbsorbs = 1 + MaxEndings
 
 	// MaxServed is the most other conversations an end may name as served
-	// ([End.Served]): eight, the wake items a run's record holds for a whole
-	// turn (internal/sandbox's MaxTurnWakes), and eight keys at
-	// [ConversationKeyMaxBytes], escaped, keep the worst end inside
-	// [MaxRecordBytes]. The engine names the first eight its run read; a ninth
+	// ([End.Served]): eight, since eight keys at [ConversationKeyMaxBytes],
+	// escaped, keep the worst end inside [MaxRecordBytes]. The engine names the
+	// first eight its run read, a meet's messages all naming its one; a ninth
 	// conversation's next turn reads its own head as before.
 	MaxServed = 8
 

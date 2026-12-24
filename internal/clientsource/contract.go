@@ -578,6 +578,7 @@ var contract = []Entry{
 		"internal/api/iamapi.TestTheDashboardChecksALoginByTheEnginesGrammar"},
 	{"ASSIST_CREDENTIAL_PREFIX", ReadScalar,
 		"internal/api/iamapi.TestTheDashboardKnowsTheAssistantsCredentialClass"},
+	{"ADVISOR_LOGIN", ReadScalar, "internal/api/queries.TestTheDashboardKnowsTheAdvisorsLogin"},
 	{"TOKEN_DEFAULT_DAYS", ReadScalar,
 		"internal/api/iamapi.TestTheDashboardMintsWithinTheEnginesTokenLifetimes"},
 	{"TOKEN_MAX_DAYS", ReadScalar,

@@ -123,9 +123,8 @@ type attachmentFacts struct {
 	// contentTokens and stdoutTokens are which asked take tokens
 	// ([threadReader.Asking]) a hook record's `content` ([hookRecordPrefix]),
 	// and a hook_success's `stdout`, name where each is a string
-	// ([textTakes]): bit i for token i. A uint64, the width an ask is held to
-	// ([maxAskedTakes]), which the row's own bounds stay under.
-	contentTokens, stdoutTokens uint64
+	// ([textTakes]).
+	contentTokens, stdoutTokens takeSet
 	// content is its `content`'s kind; contentStrings and contentObjects
 	// whether that is a list whose every element is a string, or an object.
 	content                        valueKind

@@ -78,11 +78,12 @@ func TestAChunkedRoomListAnswersWhatOneStatementDoes(t *testing.T) {
 			if out.corpus, err = x.roomsCorpus(ctx, tx, all, chunk); err != nil {
 				return err
 			}
-			for _, term := range []string{"deploy", "rare"} {
+			for _, asked := range textindex.QueryTerms("deploy rare") {
+				term := asked.Term
 				if out.docs[term], err = x.termDocs(ctx, tx, term, all, chunk); err != nil {
 					return err
 				}
-				if out.postings[term], err = x.chatPostings(ctx, tx, term, all, "", chunk); err != nil {
+				if out.postings[term], err = x.chatPostings(ctx, tx, asked, all, "", chunk); err != nil {
 					return err
 				}
 			}

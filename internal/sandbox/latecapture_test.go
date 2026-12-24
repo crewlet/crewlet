@@ -98,6 +98,11 @@ func (a *appliedLog) Session(ctx context.Context, handle, turn string) (executor
 	return read.Session.Kept(), nil
 }
 
+// CopiedSession is Session: this log is one copy, never behind itself.
+func (a *appliedLog) CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	return a.Session(ctx, handle, turn)
+}
+
 // errNoArchive is this log's answer to an open: it keeps rows, never the
 // objects they name, and no case over it continues a session.
 var errNoArchive = errors.New("this log keeps no session's archive: no case over it continues one")

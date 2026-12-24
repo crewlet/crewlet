@@ -69,8 +69,10 @@
 //
 // # What it never does
 //
-// It calls no model in a detector and applies no fix: a fix is sent by a
-// person after the engine re-checks it (internal/advisor's Recheck, ADR-0115).
+// It calls no model in a detector and applies no change a finding offers: a
+// person sends one, after the engine re-checks it (internal/advisor's Recheck,
+// ADR-0115). A look may send a few requests by itself, those the authority table
+// marks for the engine; each is written on its finding before it is sent (ADR-3361).
 package duty
 
 import (
@@ -264,6 +266,9 @@ type Log interface {
 	// is written so, it is kept once. A finding the log no longer holds is let go, and its
 	// errors are [Log.RecordRun]'s.
 	KeepLook(ctx context.Context, given time.Time, l advisor.Looked) error
+	// KeepAct writes a request a look sends by itself on the finding f, before it is sent or
+	// once it was answered. An error is one the log did not say it took.
+	KeepAct(ctx context.Context, f advisor.Lookable, a advisor.Act) error
 }
 
 // Line is one line of a deep run's progress: when, what it says, what step it

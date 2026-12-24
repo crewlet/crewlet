@@ -18,8 +18,10 @@ type MCPServerAction string
 
 // The MCP server gestures.
 const (
-	// MCPServerRestart asks every node, or the node holding one seat, to
-	// restart a server now.
+	// MCPServerRetry asks every node, or the node holding one seat, to try
+	// now what is down of a server, and MCPServerRestart to restart it, what
+	// serves included.
+	MCPServerRetry   MCPServerAction = "retry"
 	MCPServerRestart MCPServerAction = "restart"
 	// MCPServerCheck tests a server where it runs: the entry the company
 	// runs, or with [MCPServerActed.Draft] an entry not written yet.
@@ -50,9 +52,9 @@ const (
 )
 
 // MCPServerActions is every action, for a reader's copy.
-var MCPServerActions = []MCPServerAction{MCPServerRestart, MCPServerCheck, MCPServerProbe, MCPServerStoreValue,
-	MCPServerSetTools, MCPServerSignIn, MCPServerSignOut, MCPServerApprove, MCPServerReviewChanges,
-	MCPServerAutoAcceptChanges}
+var MCPServerActions = []MCPServerAction{MCPServerRetry, MCPServerRestart, MCPServerCheck, MCPServerProbe,
+	MCPServerStoreValue, MCPServerSetTools, MCPServerSignIn, MCPServerSignOut, MCPServerApprove,
+	MCPServerReviewChanges, MCPServerAutoAcceptChanges}
 
 // Valid reports whether a is an action this build records.
 func (a MCPServerAction) Valid() bool { return slices.Contains(MCPServerActions, a) }
@@ -158,6 +160,8 @@ func (e MCPServerActed) Actor() string { return e.ActorName }
 func (e MCPServerActed) SummaryFor(actor string) string {
 	var text string
 	switch e.Action {
+	case MCPServerRetry:
+		text = "tried MCP server " + e.Server + " again"
 	case MCPServerRestart:
 		text = "restarted MCP server " + e.Server
 	case MCPServerCheck:

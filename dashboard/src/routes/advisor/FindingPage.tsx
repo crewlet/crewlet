@@ -23,8 +23,12 @@
  * from its words ([DraftLooked]).
  *
  * WHERE IT STANDS IS ITS TAG: Open, Snoozed until a time (with End the
- * snooze), Applied, or how it closed. A dismissed one offers Reopen, which
- * lifts the dismissal's hold (`decisions.tsx` says what follows).
+ * snooze), Applied, Checking for what the Advisor ended by itself, or how it
+ * closed. A dismissed one offers Reopen, which lifts the dismissal's hold
+ * (`decisions.tsx` says what follows).
+ *
+ * WHAT THE ADVISOR DID BY ITSELF is on the timeline as it did it, each with
+ * what became of it, whether or not it ended anything.
  */
 
 import { useCallback, useMemo, useState } from "react";
@@ -61,8 +65,12 @@ import {
   type OpenApply,
   type RowActions,
 } from "./rows.tsx";
-import type { AdvisorFindingDetail, AdvisorSteps } from "~/protocol/advisorFindings.ts";
-import { CLOSE_REASONS, STATE_WORDS, severityWord, toneOf } from "./words.ts";
+import type {
+  AdvisorFindingDetail,
+  AdvisorHistoryEntry,
+  AdvisorSteps,
+} from "~/protocol/advisorFindings.ts";
+import { actResult, closeWords, severityWord, stateWord, toneOf } from "./words.ts";
 import { draftsIssue, findingView, pageActions, withoutSubject } from "./view.ts";
 
 /** What each transition is called on the timeline; one this build does not know is said by its name. */
@@ -77,10 +85,28 @@ const EVENTS: Readonly<Record<string, string>> = {
   closed: "Closed",
   explained: "Explained",
   looked: "Looked into by the Advisor's model",
+  acted: "The Advisor did something by itself",
   // A DISMISSAL'S HOLD LIFTED: the episode stays closed, and the condition
   // comes back as a new finding if it still holds.
   released: "Dismissal lifted",
 };
+
+/**
+ * What line `i` of a finding's history says: a thing the Advisor did by itself in the engine's
+ * own words, and an ending of its own as one, never as a change somebody applied.
+ */
+function eventWords(history: readonly AdvisorHistoryEntry[], i: number): string {
+  const h = history[i]!;
+  if (h.act) return h.act.did;
+  if (h.event === "applied" || h.event === "ineffective") {
+    const ended = history.slice(0, i + 1).findLast((e) => e.event === "applied");
+    if (ended?.by.kind === "engine") {
+      return h.event === "applied" ? "Ended by the Advisor itself" : "It came back";
+    }
+  }
+  const by = h.by.kind === "person" && h.by.handle ? ` by ${h.by.handle}` : "";
+  return `${EVENTS[h.event] ?? h.event}${by}`;
+}
 
 /** The class whose finding rests on steps its turns' reviews marked. */
 const STEP_REPEATED = "step.repeated";
@@ -159,7 +185,7 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
             size="sm"
             variant={f.state === "open" || f.state === "applied" ? "neutral" : "success"}
           >
-            {asleep ? `Snoozed until ${fmtAt(f.snoozed_until, now)}` : STATE_WORDS[f.state]}
+            {asleep ? `Snoozed until ${fmtAt(f.snoozed_until, now)}` : stateWord(f)}
           </Tag>
           {f.source === "model" ? (
             <Tag size="sm" variant="neutral">
@@ -185,7 +211,7 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
         </Text>
         {f.close_reason ? (
           <Callout variant="neutral">
-            {CLOSE_REASONS[f.close_reason]}
+            {closeWords(f.close_reason, f.alone)}
             {f.closed_at ? `, ${fmtDateTime(f.closed_at)}.` : "."}
             {f.state === "dismissed" && lifted
               ? " Its dismissal was lifted: it comes back on the list at the Advisor's next check, if it still holds."
@@ -277,12 +303,10 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
           <Timeline density="compact">
             {f.history.map((h, i) => (
               <TimelineItem key={`${h.at}-${i}`} label={false}>
-                <Text as="p">
-                  {EVENTS[h.event] ?? h.event}
-                  {h.by.kind === "person" && h.by.handle ? ` by ${h.by.handle}` : ""}
-                </Text>
+                <Text as="p">{eventWords(f.history, i)}</Text>
                 <Text as="p" variant="caption" tone="secondary">
                   {fmtDateTime(h.at)}
+                  {h.act ? ` · by the Advisor itself · ${actResult(h.act)}` : ""}
                   {h.moved.length > 0
                     ? ` · ${h.moved.map((m) => `${m.label}: ${m.was ?? "none"} to ${m.now ?? "none"}`).join(", ")}`
                     : ""}
@@ -305,7 +329,7 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
                   {fmtDateTime(e.opened_at)} to {fmtDateTime(e.closed_at)}
                 </Link>
                 <Text as="span" variant="caption" tone="secondary">
-                  {CLOSE_REASONS[e.close_reason]}
+                  {closeWords(e.close_reason, e.alone)}
                 </Text>
               </li>
             ))}

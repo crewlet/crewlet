@@ -236,7 +236,7 @@ export const ADMIN_STATUS: McpServersStatusAnswer = {
           detail: "1 of 2 instances of linear is not serving (on node-b, credential_rejected): 401",
           since: at(-12),
           seat: "",
-          fix: { kind: "restart", server: "linear", seat: "" },
+          fix: { kind: "retry", server: "linear", seat: "" },
         },
       ],
     },

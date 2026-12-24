@@ -178,12 +178,12 @@ describe("the theme", () => {
   });
 
   it("reads an id no build ships as no choice, and refuses to set one", () => {
-    localStorage.setItem(STORAGE_KEYS.palette, "amethyst");
+    localStorage.setItem(STORAGE_KEYS.palette, "no-such-theme");
     reloadForTest();
     expect(chosenTheme()).toBeNull();
     expect(renderHook(() => usePalette()).result.current[0]).toBe("crewlet");
     setPalette("ledger");
-    setPalette("amethyst" as never);
+    setPalette("no-such-theme" as never);
     expect(root().getAttribute("data-palette")).toBe("ledger");
   });
 
