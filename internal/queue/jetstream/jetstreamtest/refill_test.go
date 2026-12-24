@@ -30,7 +30,7 @@ import (
 func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	const bucket, stream, mail, claims, letters, short = "refill_claims", "KV_refill_claims", "REFILL_MAIL", 50, 300, 1
 	records := js.DomainStream{Name: "REFILL_LOG", Subjects: []string{"refill.log.>"}, MaxBytes: 64 << 20, Duplicates: time.Minute}
-	c := StartCluster(t, 3, js.Config{RefillSettled: time.Second})
+	c := StartCluster(t, 3, js.Config{SyncAlways: true, RefillSettled: time.Second})
 	conn, api := memberAPI(t, c, 0)
 	kv := bucketOfClaims(t, api, bucket, claims)
 	mailboxOf(t, api, mail, []string{"one"}, letters)
@@ -188,7 +188,7 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
 	const lowered, left, leaderStopped, memberStopped = "LEFT_LOWERED", "LEFT_THE_GROUP", "LEFT_AND_ITS_LEADER_STOPPED", "LOWERED_AND_STOPPED"
 	const gone, leads = 1, 2
-	c := StartCluster(t, 3, js.Config{})
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	conn, api := memberAPI(t, c, 0)
 	was := map[string]jetstream.StreamConfig{}
 	ask := time.NewTicker(200 * time.Millisecond) //fixedwait:liveness

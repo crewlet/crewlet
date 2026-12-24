@@ -25,7 +25,7 @@ import (
 // Mutation: give no consumer up in shortcopy's record, and the short member keeps them.
 func TestAConsumerIsNotLeftToAShortCopy(t *testing.T) {
 	const mail, letters, taken, short = "SHORT_MAIL", 300, 5, 1
-	c := StartCluster(t, 3, js.Config{})
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	conn, api := memberAPI(t, c, 0)
 	readers := []string{"one", "two"}
 	mailboxOf(t, api, mail, readers, letters)

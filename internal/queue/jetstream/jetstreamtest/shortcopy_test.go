@@ -32,7 +32,7 @@ import (
 // lead.
 func TestAMemberWhoseCopyIsShortGivesUpTheLead(t *testing.T) {
 	const bucket, stream, claims = "short_claims", "KV_short_claims", 50
-	c := StartCluster(t, 3, js.Config{})
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	conn, api := memberAPI(t, c, 0)
 	kv := bucketOfClaims(t, api, bucket, claims)
 	elected := make(chan string, 64)
@@ -96,7 +96,7 @@ func TestAMemberWhoseCopyIsShortGivesUpTheLead(t *testing.T) {
 // limit through a member's restart, and the second.
 func TestAWholeMemberThatComesBackGetsTheLead(t *testing.T) {
 	const bucket, stream, whole, claims, tries = "returned_claims", "KV_returned_claims", 0, 75, 25
-	c := StartCluster(t, 3, js.Config{})
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	conn, api := memberAPI(t, c, whole)
 	bucketOfClaims(t, api, bucket, claims)
 	await := func(what string, every time.Duration, ok func() bool) {
