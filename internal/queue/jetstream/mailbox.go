@@ -111,7 +111,11 @@ func (m inboxMail) Nak() error {
 		return err
 	}
 	// Respond, not Nak: nats.go refuses a second answer to one delivery.
-	return m.msg.Respond(server.AckNak)
+	if err := m.msg.Respond(server.AckNak); err != nil {
+		return err
+	}
+	m.answered.returned(m.key)
+	return nil
 }
 
 // standingMailbox is a standing pull q lent an attachment.
@@ -133,6 +137,7 @@ func (b standingMailbox) mails(msgs []*nats.Msg) []mail {
 }
 
 func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
+	b.q.awaitReturned(ctx, b.p.key)
 	msgs, answered, err := b.p.ask(ctx, n, wait, b.q.unansweredRead())
 	return b.mails(msgs), answered, err
 }
