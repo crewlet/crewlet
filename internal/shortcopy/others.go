@@ -31,7 +31,8 @@ func (w *Watch) OthersLack(ctx context.Context) (lacking map[string][]string, si
 	if w == nil {
 		return nil, nil, nil
 	}
-	found, quiet := map[pair]difference{}, []peerID(nil)
+	var quiet []peerID
+	found := map[pair]difference{}
 	for began := time.Now(); ; {
 		asked := w.hear(ctx)
 		own, unread := w.ownCopies()
