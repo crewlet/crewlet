@@ -591,3 +591,51 @@ func TestARunsNextJobHandsBackWhatWaitedOnTheLast(t *testing.T) {
 		t.Errorf("the job starting readmitted %v again", got)
 	}
 }
+
+// WHAT WAITS ON A RUN IS HANDED BACK THOUGH THE RUN WORKS ON, ON THE SEAT'S HOLDER
+// ALONE ([Coordinator.HandBackFrom]): what waits under the run's own key, and under a
+// conversation its record says it serves no longer, once a recount has read so. What
+// waits on the seat's other runs, or on a conversation the run still works, stays.
+//
+// Mutation: hand back only the run's own key, and a second message of a conversation the
+// run gave back waits until it leaves; hand every key back, and "c" and t2's move too;
+// or do it where the seat's inbox is another node's.
+func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	rig.withCap(3)
+	holds := rig.withHold()
+	c := rig.coordinator
+	served := []string{"gift"}
+	c.served = func(_ context.Context, run PendingRun) []string {
+		if run.TurnID == "t1" {
+			return served
+		}
+		return nil
+	}
+	rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "c" })
+	rig.launchWith("t2", func(run *PendingRun) { run.ConversationKey = "d" })
+	for _, turn := range []string{"t1", "t2"} {
+		if err := c.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
+			t.Fatalf("OnStarted(%s): %v", turn, err)
+		}
+	}
+	holds.setAside("swe", RunKey("t1"), 2)
+	holds.setAside("swe", RunKey("t2"), 1)
+	holds.readmitted()
+
+	served = nil
+	if n, err := c.HandBackFrom(ctx, "swe", "t1"); n != 2 || err != nil {
+		t.Fatalf("HandBackFrom = %d, %v; want the two that waited on t1", n, err)
+	}
+	if got, want := holds.readmitted(), []string{"swe/gift", "swe/" + RunKey("t1")}; !slices.Equal(got, want) {
+		t.Fatalf("handing back from t1 readmitted %v, want %v: the run still works c, and t2 its own", got, want)
+	}
+
+	c.lease = func(handle string) (Fence, bool) { return Fence{}, handle == "swe" }
+	holds.setAside("another", RunKey("t1"), 1)
+	if n, err := c.HandBackFrom(ctx, "another", "t1"); n != 0 || err != nil || len(holds.readmitted()) != 0 {
+		t.Fatalf("HandBackFrom on a seat this node does not hold = %d, %v; want nothing touched", n, err)
+	}
+}

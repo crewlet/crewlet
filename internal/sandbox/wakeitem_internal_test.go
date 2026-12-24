@@ -159,6 +159,31 @@ func TestARelaunchKeepsTheWakesItsJobReadAndRemovesTheRest(t *testing.T) {
 	}
 }
 
+// A RUN KEEPS A WAKE ON ITS RECORD UNTIL IT HANDS IT BACK, read or not, whatever the
+// job it was filed for: another run may be handed it from then on, and never before.
+//
+// Mutation: count a wake handed back as kept, and a message one run gave back reaches
+// no other; count one the run read as not kept, and two runs are handed one message.
+func TestARunKeepsAWakeUntilItHandsItBack(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	run := PendingRun{LaunchID: "job-2", Steer: RunSteer{Notes: []RunNote{
+		{ID: "n-1"},
+		{ID: "wake:job-1:w-1", For: "job-1", Read: &NoteRead{At: at, Order: 1, Boundary: "step", Launch: "job-1"},
+			Wake: &WakeItem{Wakes: []SealedWake{{ID: "w-1"}, {ID: "w-2",
+				HandedBack: &WakeHandBack{At: at, Launch: "job-1"}}}}},
+		{ID: "wake:job-2:w-3", For: "job-2", Wake: &WakeItem{Wakes: []SealedWake{{ID: "w-3"}}}},
+	}}}
+	for id, want := range map[string]bool{"w-1": true, "w-2": false, "w-3": true, "n-1": false, "w-9": false} {
+		if got := run.KeepsWake(id); got != want {
+			t.Errorf("KeepsWake(%s) = %v, want %v", id, got, want)
+		}
+	}
+	if !run.HoldsWake("w-2") {
+		t.Error("the record no longer says it held the wake the run handed back")
+	}
+}
+
 // idsOf is each note's id, in order.
 func idsOf(notes []RunNote) []string {
 	out := []string{}

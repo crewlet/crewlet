@@ -104,7 +104,7 @@ func TestAHolderThatCannotJudgeACallSaysSoAtOnce(t *testing.T) {
 		t.Fatalf("a holder that cannot judge the call answered with %v, want a reply", err)
 	}
 	reply, why, err := c.wire.OpenReply(raw, id)
-	if err != nil || why != "" || reply.Owner != "node-a:1" || len(reply.StaysOut) != 0 ||
+	if err != nil || why != "" || reply.Owner != "node-a:1" || len(reply.Said) != 0 ||
 		reply.of("swe") != declined("swe", meet.ReasonUnavailable) {
 		t.Errorf("it answered %+v (%v %s), want nothing said of its seat", reply, err, why)
 	}

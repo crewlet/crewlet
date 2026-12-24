@@ -60,9 +60,15 @@ func (r *routerRig) postAs(t *testing.T, kind iam.ActorKind, seat, words string,
 // wakesFiled is every wake run-1's record holds, opened, in its order.
 func (r *routerRig) wakesFiled(t *testing.T) []steer.Wake {
 	t.Helper()
+	return r.wakesOn(t, "run-1")
+}
+
+// wakesOn is [routerRig.wakesFiled] of turn's run.
+func (r *routerRig) wakesOn(t *testing.T, turn string) []steer.Wake {
+	t.Helper()
 	var out []steer.Wake
-	for _, n := range mustRow(t, r.store, "run-1").Steer.Notes {
-		out = append(out, r.runs.openWakes("run-1", n)...)
+	for _, n := range mustRow(t, r.store, turn).Steer.Notes {
+		out = append(out, r.runs.openWakes(turn, n)...)
 	}
 	return out
 }

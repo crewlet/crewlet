@@ -192,17 +192,19 @@ func serviceInstruments() []Instrument {
 				"the run read a message of), `wrote` (a " +
 				"record the run created or wrote) or `commit` (a check that " +
 				"failed on a commit the run's box made); `lead` for a message a lead of " +
-				"the seat put to it about none of its runs' work; what kept either " +
+				"the seat put to it about none of its runs' work; `intake_same_work` " +
+				"for one of a conversation the seat gave the run, which a seat set to " +
+				"`sandbox.concurrency: auto` may do with new work; what kept any " +
 				"from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
 				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +
 				"for a wake waiting on a run other than " +
-				"by its conversation; for a seat set to `sandbox.concurrency: " +
-				"auto`, its decision on new work, `intake_now`, " +
+				"by its conversation; for such a seat's other decisions " +
+				"on new work, `intake_now`, " +
 				"`intake_finish_first` or `intake_save_usage`, `intake_failed` for " +
 				"one it could not make, whose work starts, `intake_due` for work " +
-				"started because every run it waited on has stopped, or that " +
-				"came back once let start, and " +
+				"started unasked because every run it waited on has stopped, or " +
+				"because it came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
 				"decisions beside the same runs; `room` for a wake waiting for " +
 				"room on the node and `quota` for one waiting for room in the " +

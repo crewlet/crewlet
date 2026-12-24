@@ -75,6 +75,7 @@ type wakeSealBody struct {
 	Title        string             `json:"title" untrusted:"name"`
 	On           string             `json:"on" untrusted:"name"`
 	Unplaced     bool               `json:"unplaced"`
+	Given        bool               `json:"given"`
 	Text         string             `json:"text" untrusted:"fence"`
 	Cut          int                `json:"cut"`
 	Relation     steer.Relation     `json:"relation"`
@@ -118,8 +119,8 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			TurnID: turnID, Job: job, ID: w.ID, Triggers: w.Triggers, Keys: w.Keys, By: w.By,
 			ByKind: string(w.ByKind), WorkingFor: w.WorkingFor, Conversation: w.Conversation,
 			Partition: w.Partition, Label: w.Label, OwesAnswer: w.OwesAnswer, At: w.At.UTC(),
-			Owes: w.Owes, Seen: w.Seen, Title: w.Title, On: w.On, Unplaced: w.Unplaced, Text: w.Text,
-			Cut: w.Cut, Relation: w.Relation,
+			Owes: w.Owes, Seen: w.Seen, Title: w.Title, On: w.On, Unplaced: w.Unplaced, Given: w.Given,
+			Text: w.Text, Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
 			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, Happened: w.Happened,
@@ -175,7 +176,7 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		ByKind: iam.ActorKind(body.ByKind), WorkingFor: body.WorkingFor, Conversation: body.Conversation,
 		Partition: body.Partition, Label: body.Label, OwesAnswer: body.OwesAnswer, At: body.At,
 		Owes: body.Owes, Seen: body.Seen, Title: body.Title, On: body.On, Unplaced: body.Unplaced,
-		Text: body.Text, Cut: body.Cut,
+		Given: body.Given, Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
 		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, Happened: body.Happened,
@@ -632,6 +633,28 @@ func (s *runSteers) served(ctx context.Context, run sandbox.PendingRun) []string
 		}
 	}
 	return out
+}
+
+// given is the conversation of each message run's seat gave it ([steer.Wake.Given])
+// that waits on its record for the job it works as: once a step reads it, it is one
+// run served ([runSteers.served]). gaveBack is the conversation of each message run
+// handed back, whatever tied the message to it.
+func (s *runSteers) given(run sandbox.PendingRun) (given, gaveBack []string) {
+	if s == nil {
+		return nil, nil
+	}
+	for _, n := range run.Steer.Notes {
+		for _, w := range s.openWakes(run.TurnID, n) {
+			switch {
+			case w.Conversation == "":
+			case w.HandedBack:
+				gaveBack = append(gaveBack, w.Conversation)
+			case w.Given && n.Waiting() && n.For == run.LaunchID:
+				given = append(given, w.Conversation)
+			}
+		}
+	}
+	return given, gaveBack
 }
 
 // turnReply is the obligation run's resumed turn answers: the one its turn
