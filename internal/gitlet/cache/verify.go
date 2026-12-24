@@ -164,6 +164,7 @@ func (c *Cache) AdmitVerify(repoID string) (*Verification, error) {
 	if err := c.admitCheck(label, mem, 0); err != nil {
 		slot.Release()
 		held.Release()
+		uncheckable(e, inc, err)
 		return nil, err
 	}
 	return &Verification{c: c, e: e, label: label, held: held, slot: slot, unhold: c.holdMaintainer(e), mem: mem},
@@ -270,6 +271,7 @@ func (v *Verification) Run(ctx context.Context, how VerifyRun) (VerifyReport, er
 	defer s.Release()
 	report := VerifyReport{Repo: v.e.id, Name: cmp.Or(s.Repo.Name, v.held.Repo.Name), Position: s.Position}
 	if err = v.charge(s); err != nil {
+		uncheckable(s.entry, s.inc, err)
 		return report, err
 	}
 	report, whole, err := v.pass(ctx, s, how.Checking)
@@ -281,6 +283,11 @@ func (v *Verification) Run(ctx context.Context, how VerifyRun) (VerifyReport, er
 	// repaired as its own damage asks.
 	report.met("the sync before the check", damage)
 	if err != nil || !repair || len(report.Problems) == 0 {
+		why := UnrepairedChecked
+		if repair {
+			why = unrepairedBy(err) // cut short with what it found unrepaired
+		}
+		settleDamage(s, report, err, why)
 		return report, err
 	}
 	first := report
@@ -301,6 +308,7 @@ func (v *Verification) Run(ctx context.Context, how VerifyRun) (VerifyReport, er
 			secondWhole []string
 		)
 		if inPlace, met, repaired, err = c.repairInPlace(ctx, s); err != nil {
+			settleDamage(s, report, err, unrepairedBy(err))
 			return report, fmt.Errorf("cache: verify %s: reading it whole in place could not repair it: %w",
 				report.label(), err)
 		}
@@ -315,12 +323,9 @@ func (v *Verification) Run(ctx context.Context, how VerifyRun) (VerifyReport, er
 		// second check's first finding, rebuilt below under this repair,
 		// seeded, never handed to the repair a git process asks for.
 		second.met("reading it whole in place", met)
-		if err != nil {
+		if err != nil || len(second.Problems) == 0 {
+			settleDamage(inPlace, second, err, UnrepairedFailed)
 			return second, err
-		}
-		if len(second.Problems) == 0 {
-			endLine(inPlace)
-			return second, nil
 		}
 		// What the read in place left (a write past the sweep, or damage the
 		// first check could not see behind a directory git refused) is
@@ -332,6 +337,7 @@ func (v *Verification) Run(ctx context.Context, how VerifyRun) (VerifyReport, er
 	}
 	rebuilt, err := c.rebuild(ctx, s, Failure{Reason: RebuildVerify}, false, whole)
 	if err != nil {
+		settleDamage(s, report, err, unrepairedBy(err))
 		return report, fmt.Errorf("cache: verify %s: a rebuild could not repair it: %w", report.label(), err)
 	}
 	defer rebuilt.Release()
@@ -341,21 +347,26 @@ func (v *Verification) Run(ctx context.Context, how VerifyRun) (VerifyReport, er
 	second, _, err := v.pass(ctx, rebuilt, how.Checking)
 	second.Rebuilt, second.RepairedInPlace = true, report.RepairedInPlace
 	second.Found, second.RepairedBySync = first.Problems, first.RepairedBySync
-	if err == nil && len(second.Problems) == 0 {
-		endLine(rebuilt)
-	}
+	settleDamage(rebuilt, second, err, UnrepairedRebuilt)
 	return second, err
 }
 
-// endLine records that Verify has just seen the incarnation s pins whole
-// after a repair: the damage its line of rebuilds was for has ENDED, so its
-// next failure is rebuilt at once rather than held to the window a rebuild at
-// a git process's word stands in (rebuild.go), which exists only because the
-// cache never sees a request succeed.
-func endLine(s Synced) {
+// settleDamage records what a check that ended with r and err says of the
+// incarnation s pins. One with problems stands damaged for why (unrepaired.go).
+// One seen WHOLE stands damaged no longer, and the damage its line of rebuilds
+// was for has ended with it: its next failure is rebuilt at once rather than
+// held to the window a rebuild at a git process's word stands in (rebuild.go),
+// which exists only because the cache never sees a request succeed. A check cut
+// short that found nothing says nothing.
+func settleDamage(s Synced, r VerifyReport, err error, why Unrepaired) {
 	s.entry.mu.Lock()
-	s.inc.rebuilds, s.inc.unmoved = 0, false
-	s.entry.mu.Unlock()
+	defer s.entry.mu.Unlock()
+	switch {
+	case len(r.Problems) > 0:
+		leaveDamaged(s.inc, why)
+	case err == nil:
+		s.inc.rebuilds, s.inc.unmoved, s.inc.unrepaired = 0, false, unrepaired{}
+	}
 }
 
 // repairInPlace is Verify's repair of a copy whose problems are all its own

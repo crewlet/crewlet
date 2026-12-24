@@ -431,7 +431,7 @@ func TestAClosedWindowWaitsOnEveryOtherBeforeService(t *testing.T) {
 			"stream": "CREWLET_PAGES_LOG", "operation_id": "op-2",
 			"phase": "applied", "target_max_bytes": 8589934592,
 		}},
-		"unread_windows": []string{"CREWLET_VECTORS_LOG"},
+		"unread_windows": []string{"CREWLET_CODE_LOG"},
 	}
 	base := bootstrapForURL(t, node.server.URL)
 	closed, _, err := cli(t, "retention", "set-capacity", "CREWLET_TRACKER_LOG",
@@ -454,9 +454,9 @@ func TestAClosedWindowWaitsOnEveryOtherBeforeService(t *testing.T) {
 			"CREWLET_PAGES_LOG's window is still open, at applied. Finish it with " +
 				"`crewlet retention set-capacity CREWLET_PAGES_LOG 8589934592 " +
 				"-confirm 8589934592`.",
-			"couldn't read whether CREWLET_VECTORS_LOG has a window open. Check " +
+			"couldn't read whether CREWLET_CODE_LOG has a window open. Check " +
 				"with `crewlet retention maintenance status -stream " +
-				"CREWLET_VECTORS_LOG`.",
+				"CREWLET_CODE_LOG`.",
 			"Once every window is closed, restart every node with no -mode.",
 		} {
 			if !strings.Contains(stdout, want) {

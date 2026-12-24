@@ -278,21 +278,17 @@ func (u *wordRun) add(c rune, k kind) []byte {
 // end ends the run.
 func (u *wordRun) end() { u.folded, u.marks = u.folded[:0], 0 }
 
-// runs hands each run of text's word characters, as r reads them, to yield,
-// with the byte offset its first is written at, and stops where yield answers
-// false. A run's bytes are valid only until yield returns.
-func (r Reading) runs(text string, yield func(run []byte, at int) bool) {
+// runs hands each run of text's word characters, as r reads them, to yield, and
+// stops where yield answers false. A run's bytes are valid only until yield
+// returns.
+func (r Reading) runs(text string, yield func(run []byte) bool) {
 	var run wordRun
-	start := 0
 	for at := 0; at < len(text); {
 		c, n := r.char(text[at:])
 		if k := kindOf(c); k != gap {
-			if len(run.folded) == 0 {
-				start = at
-			}
 			run.add(c, k)
 		} else {
-			if len(run.folded) > 0 && !yield(run.folded, start) {
+			if len(run.folded) > 0 && !yield(run.folded) {
 				return
 			}
 			run.end()
@@ -300,7 +296,7 @@ func (r Reading) runs(text string, yield func(run []byte, at int) bool) {
 		at += n
 	}
 	if len(run.folded) > 0 {
-		yield(run.folded, start)
+		yield(run.folded)
 	}
 }
 

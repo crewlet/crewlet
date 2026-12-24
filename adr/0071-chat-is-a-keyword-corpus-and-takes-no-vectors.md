@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Authority:** `internal/search`
-- **Enforced-by:** `internal/search.TestTheVectorCorpusIsPagesAndTasksOnly`
+- **Enforced-by:** `internal/search.TestTheSharedIndexIsPagesAndTasksOnly`
 - **Measured:** 20,000 messages a day declared census — 7.3 M documents a year — against an embedding duty budget of about a thousand sources a minute shared by every corpus a company has, and a supported vector corpus of about a million documents — a thousand seats' first year, the corpus ADR-0028 sizes the semantic first stage for
 - **Cost-when-tried:** the asymmetry this refuses already shipped once in the other direction: the lexical half held pages while the embedding duty carried work items, so a company paid for a vector on every task and the keyword half held none of them
 - **Tag-status:** unreleased
@@ -21,6 +21,10 @@ base's index. A message and a page are ranked against different statistics,
 by a different length normalisation, over different visibility rules — a
 private room's contents are not a fact about the company the way a page is —
 and one query never fuses them.
+
+**Amended by ADR-3368.** No corpus takes vectors any more, so the first half
+holds of all of them. What this record still decides is the second: chat has an
+index of its own, and `search.Sources` is pages and work items.
 
 ## Why the obvious alternative is wrong
 

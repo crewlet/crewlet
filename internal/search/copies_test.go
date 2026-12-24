@@ -9,19 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/search"
 )
 
-// copiesOf is a node's verdict on its copies: every source's rows in service
-// unless named in out, and the vectors unless vectorsOut.
-type copiesOf struct {
-	out        map[search.Source]bool
-	vectorsOut bool
-}
+// outOfService is a node's verdict on its copies: every source's rows in
+// service but the ones it names.
+type outOfService []search.Source
 
-func (c copiesOf) Serves(_ context.Context, src search.Source) bool { return !c.out[src] }
-func (c copiesOf) VectorsServe(context.Context) bool                { return !c.vectorsOut }
+func (o outOfService) Serves(_ context.Context, src search.Source) bool {
+	return !slices.Contains(o, src)
+}
 
 // A PARTICIPANT WHOSE COPY IS OUT OF SERVICE COVERS NOTHING — ADR-0079.
 //
@@ -38,26 +35,24 @@ func TestAParticipantWhoseCopyIsOutOfServiceCoversNothing(t *testing.T) {
 	x := search.NewIndexerOver(db, db.Replicated().Reader(),
 		[]search.LexicalSource{search.PageSource{}, search.TaskSource{}})
 	indexAll(t, x)
-	scanner := search.NodeScanner{Index: x,
-		Copies: copiesOf{out: map[search.Source]bool{search.SourcePage: true}}}
-	lexical := []search.Method{search.MethodLexical}
+	scanner := search.NodeScanner{Index: x, Copies: outOfService{search.SourcePage}}
 
 	for name, sources := range map[string][]string{
 		"every source":   nil,
 		"the pages only": {string(search.SourcePage)},
 	} {
-		got, err := scanner.Scan(t.Context(), search.FanQuery{Text: "rollback",
-			Sources: sources, Methods: lexical}, search.Everything())
+		got, err := scanner.Scan(t.Context(),
+			search.FanQuery{Text: "rollback", Sources: sources}, search.Everything())
 		if err != nil {
 			t.Fatalf("%s: scan: %v", name, err)
 		}
-		if !got.OutOfService || len(got.Lexical) != 0 {
+		if !got.OutOfService || len(got.Hits) != 0 {
 			t.Fatalf("%s: a scan over a pages copy out of service answered %+v — "+
 				"want nothing covered, said so", name, got)
 		}
 	}
 	got, err := scanner.Scan(t.Context(), search.FanQuery{Text: "rollback",
-		Sources: []string{string(search.SourceTask)}, Methods: lexical}, search.Everything())
+		Sources: []string{string(search.SourceTask)}}, search.Everything())
 	if err != nil {
 		t.Fatalf("a task-only scan: %v", err)
 	}
@@ -66,9 +61,9 @@ func TestAParticipantWhoseCopyIsOutOfServiceCoversNothing(t *testing.T) {
 	}
 
 	// AND A SCANNER THAT JUDGES NO COPY scans every one it holds.
-	got, err = search.NodeScanner{Index: x}.Scan(t.Context(), search.FanQuery{Text: "rollback",
-		Methods: lexical}, search.Everything())
-	if err != nil || got.OutOfService || len(got.Lexical) != 1 {
+	got, err = search.NodeScanner{Index: x}.Scan(t.Context(),
+		search.FanQuery{Text: "rollback"}, search.Everything())
+	if err != nil || got.OutOfService || len(got.Hits) != 1 {
 		t.Fatalf("a scanner with no verdict = (%+v, %v), want the page found", got, err)
 	}
 }
@@ -81,15 +76,15 @@ func TestAnOutOfServiceSliceIsCountedMissing(t *testing.T) {
 	t.Parallel()
 	fan := &search.FanOut{
 		Self:  "n1",
-		Local: fixed{search.Slice{Node: "n1", Lexical: []search.Scored{{Key: "page:A", Score: 1}}}},
+		Local: fixed{search.Slice{Node: "n1", Hits: []search.Scored{{Key: "page:A", Score: 1}}}},
 		Peers: peersFunc(func(context.Context, search.FanQuery, []search.Assigned) ([]search.Slice, error) {
 			return []search.Slice{{Node: "n2", OutOfService: true,
-				Lexical: []search.Scored{{Key: "page:FROZEN", Score: 9}}}}, nil
+				Hits: []search.Scored{{Key: "page:FROZEN", Score: 9}}}}, nil
 		}),
 		Roster: func(context.Context) ([]string, error) { return []string{"n1", "n2"}, nil },
 		Corpus: func(context.Context) (int, error) { return search.FanOutFloor * 10, nil },
 	}
-	answer, err := fan.Search(t.Context(), search.FanQuery{Limit: 5})
+	answer, err := fan.Search(t.Context(), search.FanQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +93,8 @@ func TestAnOutOfServiceSliceIsCountedMissing(t *testing.T) {
 		t.Fatal("a peer whose copy is out of service was counted as covering its range")
 	case !slices.Equal(answer.Absent, []string{"n2"}):
 		t.Fatalf("absent = %v, want the out-of-service peer named", answer.Absent)
-	case !slices.Equal(answer.Hits, []string{"page:A"}):
-		t.Fatalf("hits = %v — a frozen copy's hits were merged", answer.Hits)
+	case !slices.Equal(answer.Keys, []string{"page:A"}):
+		t.Fatalf("keys = %v — a frozen copy's hits were merged", answer.Keys)
 	case answer.BucketsAnswered+answer.BucketsMissing != search.SearchShards:
 		t.Fatalf("answered %d + missing %d does not partition %d buckets",
 			answer.BucketsAnswered, answer.BucketsMissing, search.SearchShards)
@@ -108,31 +103,6 @@ func TestAnOutOfServiceSliceIsCountedMissing(t *testing.T) {
 		if node.ID == "n2" && !strings.Contains(node.Error, "out of service") {
 			t.Fatalf("n2's coverage says %q, want the reason its reply gave", node.Error)
 		}
-	}
-}
-
-// A SEMANTIC HALF OVER AN OUT-OF-SERVICE VECTORS COPY IS SKIPPED, and says so:
-// the half is best effort, so a wrong vectors copy degrades the answer the way
-// a missing provider does, while the lexical half still covers the range from
-// copies that serve.
-func TestASemanticHalfOverAnOutOfServiceCopyIsSkipped(t *testing.T) {
-	t.Parallel()
-	db := openStore(t)
-	page(t, db, "p.one", "ENG", "Rollback", "roll back a deploy by release", 1)
-	x := search.NewIndexerOver(db, db.Replicated().Reader(), []search.LexicalSource{search.PageSource{}})
-	indexAll(t, x)
-	scanner := search.NodeScanner{Index: x, Copies: copiesOf{vectorsOut: true}}
-	got, err := scanner.Scan(t.Context(), search.FanQuery{Text: "rollback",
-		Vector: make([]byte, 16), Model: "m", Dim: 4,
-		Methods: []search.Method{search.MethodLexical, search.MethodSemantic}}, search.Everything())
-	switch {
-	case err != nil:
-		t.Fatalf("a scan with its vectors copy out of service failed: %v", err)
-	case !got.SemanticSkipped || !got.VectorsOutOfService:
-		t.Fatal("a semantic half over a vectors copy out of service was not reported " +
-			"skipped for that reason")
-	case got.OutOfService || len(got.Lexical) != 1:
-		t.Fatalf("the lexical half did not cover the range: %+v", got)
 	}
 }
 
@@ -145,18 +115,12 @@ func TestASemanticHalfOverAnOutOfServiceCopyIsSkipped(t *testing.T) {
 // every search in the company was answered over part of the corpus for as
 // long as the state held, and paid a round trip to a node that scanned
 // nothing. PER SHAPE: the sources a query names, since both states are per
-// source; a peer whose VECTORS copy is out of service is passed over only for
-// the queries that rank by meaning.
+// source.
 func TestAPeerThatCoveredNothingIsGivenNoRangeForAWhile(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		reply    search.Slice
-		methods  []search.Method
-		semantic bool
-	}{
-		"out of service":    {reply: search.Slice{OutOfService: true}},
-		"still building":    {reply: search.Slice{Building: true}},
-		"vectors gone, too": {reply: search.Slice{SemanticSkipped: true, VectorsOutOfService: true}, semantic: true},
+	for name, nothing := range map[string]search.Slice{
+		"out of service": {OutOfService: true},
+		"still building": {Building: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -177,7 +141,7 @@ func TestAPeerThatCoveredNothingIsGivenNoRangeForAWhile(t *testing.T) {
 						}
 						reply := search.Slice{Node: a.Node}
 						if a.Node == "n2" {
-							reply = tc.reply
+							reply = nothing
 							reply.Node = a.Node
 						}
 						out = append(out, reply)
@@ -189,12 +153,7 @@ func TestAPeerThatCoveredNothingIsGivenNoRangeForAWhile(t *testing.T) {
 			}
 			now := time.Unix(1_700_000_000, 0)
 			search.SetClock(fan, func() time.Time { return now })
-			query := search.FanQuery{Text: "rollback", Sources: []string{"task"},
-				Methods: []search.Method{search.MethodLexical}}
-			if tc.semantic {
-				query.Vector, query.Model, query.Dim = make([]byte, 16), "m", 4
-				query.Mode = knowledge.ModeHybrid
-			}
+			query := search.FanQuery{Text: "rollback", Sources: []string{"task"}}
 			askedN2 := func() bool {
 				mu.Lock()
 				defer mu.Unlock()
@@ -212,7 +171,7 @@ func TestAPeerThatCoveredNothingIsGivenNoRangeForAWhile(t *testing.T) {
 			if !askedN2() {
 				t.Fatal("the premise: n2 was not asked the first time")
 			}
-			if !tc.semantic && first.BucketsMissing == 0 {
+			if first.BucketsMissing == 0 {
 				t.Fatal("the premise: the first search lost n2's range")
 			}
 
@@ -223,7 +182,7 @@ func TestAPeerThatCoveredNothingIsGivenNoRangeForAWhile(t *testing.T) {
 			if askedN2() {
 				t.Fatal("n2 was given a range again inside the window")
 			}
-			if next.BucketsMissing != 0 || next.SemanticSkipped {
+			if next.BucketsMissing != 0 {
 				t.Fatalf("the next search was answered %+v — the rest did not take n2's range",
 					next.Coverage())
 			}
@@ -233,14 +192,8 @@ func TestAPeerThatCoveredNothingIsGivenNoRangeForAWhile(t *testing.T) {
 				}
 			}
 
-			// ANOTHER SHAPE IS NOT PASSED OVER: n2 is asked for the pages
-			// — or, for its vectors, for a keyword search.
-			other := query
-			if tc.semantic {
-				other.Vector, other.Model, other.Dim, other.Mode = nil, "", 0, knowledge.ModeKeyword
-			} else {
-				other.Sources = []string{"page"}
-			}
+			// ANOTHER SHAPE IS NOT PASSED OVER: n2 is asked for the pages.
+			other := search.FanQuery{Text: query.Text, Sources: []string{"page"}}
 			if _, err := fan.Search(t.Context(), other); err != nil {
 				t.Fatal(err)
 			}
@@ -283,31 +236,32 @@ func (c *countingScan) asked() int {
 	return c.calls
 }
 
+// answers sets the slice its next scans answer.
+func (c *countingScan) answers(slice search.Slice) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.slice = slice
+}
+
 // A COORDINATOR THAT CANNOT COVER A SHAPE GIVES ITS RANGE TO ITS PEERS — the
 // pass-over applies to this node as it does to every other.
 //
 // A coordinator whose own index is still on its first lap (every freshly
-// joined data node, for minutes), or whose vectors copy is out of service,
-// covers nothing of its own range — and the router sends it searches all the
-// same, since nothing routes on the index or the vectors. Kept as a
-// participant regardless, its range was missing from EVERY search however
-// many peers could have scanned it, and a passed-over peer's share that landed
-// on it was missing too. Passed over like a peer, it scans nothing for that
-// shape and its peers split every bucket.
+// joined data node, for minutes) covers nothing of its own range — and the
+// router sends it searches all the same, since nothing routes on the index.
+// Kept as a participant regardless, its range was missing from EVERY search
+// however many peers could have scanned it, and a passed-over peer's share that
+// landed on it was missing too. Passed over like a peer, it scans nothing for
+// that shape and its peers split every bucket.
 func TestACoordinatorThatCannotCoverAShapeGivesItsRangeToItsPeers(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		local    search.Slice
-		semantic bool
-	}{
-		"still building": {local: search.Slice{Building: true}},
-		"out of service": {local: search.Slice{OutOfService: true}},
-		"vectors out of service": {local: search.Slice{SemanticSkipped: true,
-			VectorsOutOfService: true}, semantic: true},
+	for name, nothing := range map[string]search.Slice{
+		"still building": {Building: true},
+		"out of service": {OutOfService: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			local := &countingScan{slice: tc.local}
+			local := &countingScan{slice: nothing}
 			var mu sync.Mutex
 			var tables [][]search.Assigned
 			fan := &search.FanOut{
@@ -329,12 +283,7 @@ func TestACoordinatorThatCannotCoverAShapeGivesItsRangeToItsPeers(t *testing.T) 
 			}
 			now := time.Unix(1_700_000_000, 0)
 			search.SetClock(fan, func() time.Time { return now })
-			query := search.FanQuery{Text: "rollback", Sources: []string{"task"},
-				Methods: []search.Method{search.MethodLexical}}
-			if tc.semantic {
-				query.Vector, query.Model, query.Dim = make([]byte, 16), "m", 4
-				query.Mode = knowledge.ModeHybrid
-			}
+			query := search.FanQuery{Text: "rollback", Sources: []string{"task"}}
 			scattered := func() (named []string, width int) {
 				mu.Lock()
 				defer mu.Unlock()
@@ -352,7 +301,7 @@ func TestACoordinatorThatCannotCoverAShapeGivesItsRangeToItsPeers(t *testing.T) 
 			if local.asked() != 1 {
 				t.Fatal("the premise: the coordinator did not scan its own range the first time")
 			}
-			if tc.semantic && !first.SemanticSkipped || !tc.semantic && first.BucketsMissing == 0 {
+			if first.BucketsMissing == 0 {
 				t.Fatalf("the premise: the first search lost nothing of the coordinator's range: %+v",
 					first.Coverage())
 			}
@@ -370,7 +319,7 @@ func TestACoordinatorThatCannotCoverAShapeGivesItsRangeToItsPeers(t *testing.T) 
 				t.Fatalf("the next search scattered %v over %d buckets, want n2 and n3 "+
 					"over all %d", named, width, search.SearchShards)
 			}
-			if next.BucketsMissing != 0 || next.SemanticSkipped {
+			if next.BucketsMissing != 0 {
 				t.Fatalf("the next search was answered %+v — the peers did not take the "+
 					"coordinator's range", next.Coverage())
 			}
@@ -381,13 +330,8 @@ func TestACoordinatorThatCannotCoverAShapeGivesItsRangeToItsPeers(t *testing.T) 
 			}
 
 			// ANOTHER SHAPE IS NOT PASSED OVER: the coordinator scans its
-			// range for the pages — or, for its vectors, a keyword search.
-			other := query
-			if tc.semantic {
-				other.Vector, other.Model, other.Dim, other.Mode = nil, "", 0, knowledge.ModeKeyword
-			} else {
-				other.Sources = []string{"page"}
-			}
+			// range for the pages.
+			other := search.FanQuery{Text: query.Text, Sources: []string{"page"}}
 			if _, err := fan.Search(t.Context(), other); err != nil {
 				t.Fatal(err)
 			}
@@ -446,7 +390,7 @@ func TestNobodyKnownToCoverIsAskedAgain(t *testing.T) {
 	}
 	now := time.Unix(1_700_000_000, 0)
 	search.SetClock(fan, func() time.Time { return now })
-	query := search.FanQuery{Text: "rollback", Methods: []search.Method{search.MethodLexical}}
+	query := search.FanQuery{Text: "rollback"}
 
 	first, err := fan.Search(t.Context(), query)
 	if err != nil {
@@ -487,16 +431,15 @@ func TestNobodyKnownToCoverIsAskedAgain(t *testing.T) {
 
 // A COORDINATOR GIVEN NO RANGE STANDS IN FOR WHAT ITS PEERS LEFT UNCOVERED.
 //
-// Passed over for its own shape, a coordinator scans nothing of it — and it
-// still holds the whole corpus. So when the broker cannot be asked, or every
-// peer stays silent, or one does, the ranges nobody covered are scanned here
-// before the answer is fused. Passed over for its VECTORS, that is its keyword
-// half: the search is answered over every bucket, said as a semantic skip, and
-// the silent peers are named as not having answered. Given no range and
-// nothing in its place, a broker that failed inside the half minute emptied
-// every search the coordinator could have answered by its words alone. Passed
-// over for a copy out of service or an index still building, its own scan
-// still covers nothing — as it would have — and the answer says that too.
+// Passed over for its own shape, a coordinator is given none of it for half a
+// minute — and its index may finish its first lap, or its copy return to
+// service, inside that time. So when the broker cannot be asked, or every peer
+// stays silent, or one does, the ranges nobody covered are scanned here before
+// the answer is merged: a coordinator that has recovered answers over every
+// bucket, and the silent peers are named as not having answered. Given nothing
+// in its place, a broker that failed inside the half minute emptied every
+// search the coordinator could have answered alone. One that has not recovered
+// still covers nothing, and the answer says that too.
 func TestACoordinatorGivenNoRangeStandsInForWhatItsPeersLeftUncovered(t *testing.T) {
 	t.Parallel()
 	type peerFault int
@@ -506,34 +449,26 @@ func TestACoordinatorGivenNoRangeStandsInForWhatItsPeersLeftUncovered(t *testing
 		oneSilent
 	)
 	for name, tc := range map[string]struct {
-		local  search.Slice
-		fault  peerFault
-		covers bool
-		gap    search.Assignment
+		fault     peerFault
+		recovered bool
+		gap       search.Assignment
 	}{
-		"vectors out of service, the broker fails": {
-			local: search.Slice{SemanticSkipped: true, VectorsOutOfService: true,
-				Lexical: []search.Scored{{Key: "task:t1", Score: 2}}},
-			fault: brokerFails, covers: true, gap: search.Assignment{From: 0, To: 64},
+		"recovered, the broker fails": {
+			fault: brokerFails, recovered: true, gap: search.Assignment{From: 0, To: 64},
 		},
-		"vectors out of service, every peer silent": {
-			local: search.Slice{SemanticSkipped: true, VectorsOutOfService: true,
-				Lexical: []search.Scored{{Key: "task:t1", Score: 2}}},
-			fault: allSilent, covers: true, gap: search.Assignment{From: 0, To: 64},
+		"recovered, every peer silent": {
+			fault: allSilent, recovered: true, gap: search.Assignment{From: 0, To: 64},
 		},
-		"vectors out of service, one peer silent": {
-			local: search.Slice{SemanticSkipped: true, VectorsOutOfService: true,
-				Lexical: []search.Scored{{Key: "task:t1", Score: 2}}},
-			fault: oneSilent, covers: true, gap: search.Assignment{From: 0, To: 32},
+		"recovered, one peer silent": {
+			fault: oneSilent, recovered: true, gap: search.Assignment{From: 0, To: 32},
 		},
 		"still building, the broker fails": {
-			local: search.Slice{Building: true},
 			fault: brokerFails, gap: search.Assignment{From: 0, To: 64},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			local := &countingScan{slice: tc.local}
+			local := &countingScan{slice: search.Slice{Building: true}}
 			var mu sync.Mutex
 			fault := false
 			fan := &search.FanOut{
@@ -553,7 +488,7 @@ func TestACoordinatorGivenNoRangeStandsInForWhatItsPeersLeftUncovered(t *testing
 						case fault && tc.fault == oneSilent && a.Node == "n2":
 						default:
 							out = append(out, search.Slice{Node: a.Node, Shards: a.Shards,
-								Semantic: []search.Scored{{Key: "page:" + a.Node, Score: -1}}})
+								Hits: []search.Scored{{Key: "task:" + a.Node, Score: 1}}})
 						}
 					}
 					return out, nil
@@ -563,8 +498,7 @@ func TestACoordinatorGivenNoRangeStandsInForWhatItsPeersLeftUncovered(t *testing
 			}
 			now := time.Unix(1_700_000_000, 0)
 			search.SetClock(fan, func() time.Time { return now })
-			query := search.FanQuery{Text: "rollback", Sources: []string{"task"},
-				Vector: make([]byte, 16), Model: "m", Dim: 4, Mode: knowledge.ModeHybrid}
+			query := search.FanQuery{Text: "rollback", Sources: []string{"task"}}
 			if _, err := fan.Search(t.Context(), query); err != nil {
 				t.Fatal(err)
 			}
@@ -575,6 +509,9 @@ func TestACoordinatorGivenNoRangeStandsInForWhatItsPeersLeftUncovered(t *testing
 			mu.Lock()
 			fault = true
 			mu.Unlock()
+			if tc.recovered {
+				local.answers(search.Slice{Hits: []search.Scored{{Key: "task:t1", Score: 2}}})
+			}
 			answer, err := fan.Search(t.Context(), query)
 			if err != nil {
 				t.Fatal(err)
@@ -586,7 +523,7 @@ func TestACoordinatorGivenNoRangeStandsInForWhatItsPeersLeftUncovered(t *testing
 				t.Fatalf("the coordinator scanned %+v, want its first range and then the "+
 					"uncovered %+v in its peers' place", scans, tc.gap)
 			}
-			if !tc.covers {
+			if !tc.recovered {
 				if answer.BucketsAnswered != 0 || answer.BucketsMissing != search.SearchShards ||
 					!slices.Equal(answer.Absent, []string{"n2", "n3"}) {
 					t.Fatalf("a coordinator that covers nothing claimed %+v", answer.Coverage())
@@ -603,12 +540,8 @@ func TestACoordinatorGivenNoRangeStandsInForWhatItsPeersLeftUncovered(t *testing
 				len(answer.Absent) != 0 {
 				t.Fatalf("the search lost what the coordinator could scan: %+v", answer.Coverage())
 			}
-			if !answer.SemanticSkipped || answer.Degraded != knowledge.DegradedSemanticPartial {
-				t.Fatalf("the keyword half the coordinator stood in with was not said: "+
-					"skipped %v, degraded %q", answer.SemanticSkipped, answer.Degraded)
-			}
-			if !slices.Contains(answer.Hits, "task:t1") {
-				t.Fatalf("the coordinator's stand-in hits were not merged: %v", answer.Hits)
+			if len(answer.Keys) == 0 || answer.Keys[0] != "task:t1" {
+				t.Fatalf("the coordinator's stand-in hits were not merged: %v", answer.Keys)
 			}
 			silent := map[string]bool{"n2": true, "n3": tc.fault != oneSilent}
 			for _, node := range answer.Nodes {

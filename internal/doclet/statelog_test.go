@@ -15,10 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// THE PAGES DOMAIN IS CERTIFIED BY THE FRAMEWORK'S OWN SUITE, and it is the
-// THIRD domain to run it — the second STRICT one.
+// THE PAGES DOMAIN IS CERTIFIED BY THE FRAMEWORK'S OWN SUITE.
 //
-// What the pair before it could not exercise is the case a single strict
+// What the tracker's alone could not exercise is the case a single strict
 // domain makes invisible: with one strict domain and one compacted, a
 // checkpoint, a readiness input and an identity claim are each one value, and
 // "per domain" and "per node" are indistinguishable. Two strict domains on one

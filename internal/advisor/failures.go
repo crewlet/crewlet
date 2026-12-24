@@ -58,6 +58,8 @@ var failures = map[string]failure{
 		look: "the error each turn's last run ended with"},
 	types.ExecutorFailureCollect: {because: "their sandbox could not be read once its run had finished", passes: true,
 		look: "the host or cluster their sandboxes run on, and what each run had pushed before it was lost"},
+	types.ExecutorFailureRelaunchFailed: {because: "the next run of their work could not be started", passes: true,
+		look: "the error each launch ended with, and whether the coordination store and the sandboxes' host answered then"},
 	types.ExecutorErrorContextExhausted: {because: "their work no longer fit the model's context",
 		look: "what filled it: a long conversation, a large answer from a tool, or a model with a small context"},
 	types.ExecutorErrorResumeRefused: {because: "their harness refused to go on with its own session",

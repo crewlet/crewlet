@@ -116,16 +116,6 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 		"SetUsageRepublished": func(t *testing.T) {
 			wantErrNoEstate(t, d.SetUsageRepublished(ctx, store.UsageAnswered{Generations: "node-a@1"}))
 		},
-		"VectorsCompared": func(t *testing.T) {
-			got, err := d.VectorsCompared(ctx)
-			wantErrNoEstate(t, err)
-			if got != (store.VectorsCompared{}) {
-				t.Errorf("a handle that is not open answered %+v as what it compared", got)
-			}
-		},
-		"SetVectorsCompared": func(t *testing.T) {
-			wantErrNoEstate(t, d.SetVectorsCompared(ctx, store.VectorsCompared{Generation: 1}))
-		},
 		"UsageDayWindow": func(t *testing.T) {
 			_, ok, err := d.UsageDayWindow(ctx, "2026-09-23")
 			wantErrNoEstate(t, err)

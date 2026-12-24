@@ -26,8 +26,8 @@ import (
 //
 // EITHER ESTATE, because a gate holds a statement to the plan it runs under
 // wherever the statement runs: the event log, the chat index and the custody
-// ledger are the node's own, the tracker, the knowledge base and the vectors
-// replicated. Taking the replicated handle alone, every node-estate gate read
+// ledger are the node's own, the tracker and the knowledge base replicated.
+// Taking the replicated handle alone, every node-estate gate read
 // its plans its own way, and a reading of a plan spelled twice is two readings
 // a driver bump can blind one at a time.
 type Handle interface {

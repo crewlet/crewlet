@@ -2202,7 +2202,7 @@ assist_scope` (a write asked through a read grant: the remedy is a proposal the 
 
 The Advisor's model reads the engine's records and, while it looks into a finding, may send [a few requests with nobody asked](../guides/advisor.md#what-it-does-by-itself). They go through the API's own handler, in the engine's process, as the principal `engine:advisor`, which no credential off the wire can present: the route's guard, the audit and the drain meet them as they meet a click.
 
-**The row says which.** A verb the engine may take with nobody asked is marked on its row (`alone`), and four are: `models.check`, `models.retry`, `tools.check` and `tools.retry`. Each writes no document and no credential, stops nothing that serves, and only tests or tries again what the company's own document sets up. Any other write it sends is refused `403 unauthorized` with `reason: not_alone`, whatever permissions its principal holds: the model has read words strangers wrote, so what it may do cannot rest on what it was told. A walk of the table pins the list, and a verb that needs a person present cannot be on it.
+**The row says which.** A verb the engine may take with nobody asked is marked on its row (`alone`), and five are: `models.check`, `models.retry`, `tools.check`, `tools.retry` and `code.repair`. Each writes no document and no credential, stops nothing that serves, and only tests, tries again or repairs what the company itself runs. Any other write it sends is refused `403 unauthorized` with `reason: not_alone`, whatever permissions its principal holds: the model has read words strangers wrote, so what it may do cannot rest on what it was told. A walk of the table pins the list, and a verb that needs a person present cannot be on it.
 
 **Whether it may at all is the company's** (`advisor.acts_alone`, on unless set to `false`), changed on a verb of its own, `advisor.alone`: an administrator's with a fresh proof, needing a person present, and never Ask Crewlet's.
 
@@ -2269,9 +2269,9 @@ Three facts are deliberately not events:
 
 ---
 
-## Where identity is kept: the fourth state-log domain
+## Where identity is kept: a state log of its own
 
-Identity is **stored** in a replicated state machine of its own: the state log's fourth domain, beside Worklet, the vectors and Doclet. Every change is one record on one ordered stream (`CREWLET_IAM_LOG`), applied by a deterministic applier into identical SQL tables on every data node, with the checkpoint committed in the same transaction as the rows.
+Identity is **stored** in a replicated state machine of its own, beside Worklet's and Doclet's. Every change is one record on one ordered stream (`CREWLET_IAM_LOG`), applied by a deterministic applier into identical SQL tables on every data node, with the checkpoint committed in the same transaction as the rows.
 
 ### Uniqueness is arbitrated, not indexed
 

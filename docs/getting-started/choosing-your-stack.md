@@ -35,8 +35,6 @@ Configure several named entries and pick per role (`role.llm`), plus a cheap mod
 
 **The harness runs the turn itself.** Every seat's executor is its harness's own agentic loop (real shell, editor, checkout), with the seat's tools reaching it over an MCP bridge, as a detached run that outlives the turn. It needs a harness with a runner (`claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` or `antigravity-cli`) in the seat's chain, a `providers.sandbox` catalogue to place the run in, and a bridge its box can dial: a `direct` box dials the node's own loopback listener wherever the node binds `api.port`; a `container` box, or a `direct` one on a node started with `api.port: 0`, needs `CREWLET_MCP_BRIDGE_URL`, the fleet's address. `crewlet llm doctor` checks all three. Every other phase (reviewer, side passes) runs the same harness on this host, shell and editor denied, calling the seat's tools over MCP. See [LLM Backends § Where the harness runs](../concepts/llm-backends.md#where-the-harness-runs).
 
-**Embeddings** (`providers.embeddings`) power the semantic half of a Doclet or Worklet search (pages and work items embedded once for the fleet, plus each query). They are the one model call the engine makes itself, since a harness computes no vectors: any OpenAI-compatible endpoint works via `base_url`, self-hosted included. A model this build does not know states its width and limits (tokens per input; inputs and tokens per request), as do the request limits of `gemini-embedding-001` and `embed-v4.0`, whose compatible endpoints document none; see [Configuration](configuration.md#providers). Without a provider the engine still runs, and search is keyword only.
-
 ---
 
 ## Core infrastructure
@@ -266,7 +264,7 @@ Harness choice: the executor's harness **is** the harness of the entry its seat 
 
 ## Putting it together
 
-The bundled **Nimbus example** (`examples/nimbus.company.yaml` + `examples/nimbus.config.yaml`) is a seven-seat company making the pick on every row of this page that needs **no outside account**: chat on **Chatlet**, work items on **Worklet**, pages on **Doclet**, every repository on **Gitlet** (the engine's own, each), the model **Claude Code on your own Claude plan**, and a sandbox on the **engine host** (`run_in: direct`) reusing that plan login, where engineers check repositories out of Gitlet and propose work as changes. Every seat runs the harness's [own run in a box](../concepts/llm-backends.md#the-executors-run-in-a-box) as its executor, with a real shell: a first run on your own machine while its seats take work from you alone. The one other key it reads is `OPENAI_API_KEY`, for embeddings. It comes up from the binary and one `crewlet llm login`:
+The bundled **Nimbus example** (`examples/nimbus.company.yaml` + `examples/nimbus.config.yaml`) is a seven-seat company making the pick on every row of this page that needs **no outside account**: chat on **Chatlet**, work items on **Worklet**, pages on **Doclet**, every repository on **Gitlet** (the engine's own, each), the model **Claude Code on your own Claude plan**, and a sandbox on the **engine host** (`run_in: direct`) reusing that plan login, where engineers check repositories out of Gitlet and propose work as changes. Every seat runs the harness's [own run in a box](../concepts/llm-backends.md#the-executors-run-in-a-box) as its executor, with a real shell: a first run on your own machine while its seats take work from you alone. It comes up from the binary and one `crewlet llm login`:
 
 ```bash
 export CREWLET_SECRET_KEY_2026_01="<the key `crewlet secrets keygen -key-id 2026-01` prints>"
@@ -274,7 +272,6 @@ export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 crewlet llm login default -from-host \
     -company examples/nimbus.company.yaml \
     -config examples/nimbus.config.yaml
-export OPENAI_API_KEY="<for-embeddings>"
 export CREWLET_BOX_GIT_URL="http://localhost:8000/box/git"   # where a box reaches Gitlet
 crewlet run -config examples/nimbus.config.yaml \
             -company examples/nimbus.company.yaml

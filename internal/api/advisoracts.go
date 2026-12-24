@@ -59,7 +59,7 @@ func (s *advisorActs) open(routes []catalog.Route, h http.Handler) error {
 }
 
 // aloneAnswer is one request the engine may make by itself: the names the company has for the
-// one wildcard of its path, and the fields of its answer a model is handed.
+// one wildcard of its path, nil where it has none, and the fields of its answer a model is handed.
 type aloneAnswer struct {
 	names func(*config.Company) []string
 	told  []string
@@ -77,6 +77,7 @@ var aloneAnswers = map[string]aloneAnswer{
 	"POST /mcp-servers/{name}/check": {names: toolServersOf, told: []string{"server", "seat", "at", "node", "ok", "nodes",
 		"server_info", "tools", "warnings"}},
 	"POST /mcp-servers/{name}/retry": {names: toolServersOf, told: []string{"server", "seat", "at", "node"}},
+	"POST /gitlet/repair":            {told: []string{"repairing", "copies", "coverage"}},
 }
 
 // refusalTold is what a model is handed of a refusal: why, in the route's words.

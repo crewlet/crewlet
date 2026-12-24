@@ -385,12 +385,12 @@ func TestEveryOperationsTypesDecode(t *testing.T) {
 // (one that forgot its domain would silently read from before the asker's own
 // writes), and so does a listed one that declares a floor.
 var floorless = map[string]string{
-	"tracker.search": "reads the lexical and semantic indexes, which each node " +
-		"maintains behind its applier on its own schedule",
-	"knowledge.search": "reads the indexes, as tracker.search does",
-	"knowledge.building": "asks whether the lexical index has caught up, which no " +
+	"tracker.search": "reads the search index, which each node maintains behind " +
+		"its applier on its own schedule",
+	"knowledge.search": "reads the search index, as tracker.search does",
+	"knowledge.building": "asks whether the search index has caught up, which no " +
 		"log position describes",
-	"knowledge.linked_from": "reads the links the lexical index derives from the " +
+	"knowledge.linked_from": "reads the links the search index derives from the " +
 		"bodies it has read, which no log position describes",
 	"estate.ping": "asks whether the seat copy admits a seat, its own stricter " +
 		"gate, not whether it has reached the asker's writes",

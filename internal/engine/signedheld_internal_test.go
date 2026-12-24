@@ -169,14 +169,15 @@ func withdrawnAnswerersLeaveTheGauge(t *testing.T, backends *Backends) {
 // serves its seats' browsers and joins the bridge's relay. The channels are
 // the domain gate's two-way ones but those built elsewhere: the assistant's
 // (cmd/crewlet's TestAServedNodesAssistantCountsItsGuardsIntoItsGauge), code
-// search's (the test above) and an exchange's frames (httprelay).
+// search's (the test above), a code repair's (its own suite's) and an
+// exchange's frames (httprelay).
 //
 // Mutation: drop any owner's Held: New panics, red; bind one to another
 // meter: its series is missing, red.
 func TestEveryGuardANodeBuildsAsItBootsCountsIntoItsGauge(t *testing.T) {
 	t.Parallel()
 	elsewhere := map[string]bool{live.ReplayChannel: true, live.StopChannel: true,
-		codesearch.Channel: true, mcpbridge.RelayName + ".frame": true}
+		codesearch.Channel: true, codeRepairChannel: true, mcpbridge.RelayName + ".frame": true}
 	var want []string
 	for domain := range claimedDomains(t) {
 		if name, ok := strings.CutSuffix(domain, ".request"); ok && !elsewhere[name] {

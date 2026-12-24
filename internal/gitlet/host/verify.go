@@ -154,6 +154,15 @@ func (r *verifications) end(id uuid.UUID, at time.Time, set func(*Verification))
 	r.ended = append(r.ended, id)
 }
 
+// repairing reports whether a verification that repairs what it finds runs
+// over the repository repoID.
+func (r *verifications) repairing(repoID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v := r.byID[r.latest[repoID]]
+	return v != nil && v.Repair && v.State == VerifyRunning
+}
+
 // sweep drops every verification that ended more than VerifyKept before
 // now, answering how many it looked at (those dropped or passed over, and the
 // first one still kept); mu is held. It runs at every StartVerify and read,
@@ -195,19 +204,10 @@ func (s *Server) StartVerify(ctx context.Context, name string, repair bool, floo
 	if !gitref.ValidRepoName(name) {
 		return Verification{}, gitlet.ErrRepoNotFound
 	}
-	s.mu.Lock()
-	if s.stopped {
-		s.mu.Unlock()
+	if !s.countWork() {
 		return Verification{}, ErrStopping
 	}
-	s.inflight.Add(1)
-	s.mu.Unlock()
-	started := false
-	defer func() {
-		if !started {
-			s.inflight.Done()
-		}
-	}()
+	defer s.inflight.Done()
 
 	if !floor.IsZero() && floor.Stream != topics.CodeLogStream {
 		return Verification{}, fmt.Errorf("%w: a verify's floor is on %s, and a repository's rows are on %s",
@@ -217,6 +217,12 @@ func (s *Server) StartVerify(ctx context.Context, name string, repair bool, floo
 	if err != nil {
 		return Verification{}, err
 	}
+	return s.startVerify(ref, repair, floor) //nolint:contextcheck // the check runs on the host's lifetime: see the file's doc
+}
+
+// startVerify is StartVerify of a repository its caller, itself counted in the
+// host's work in flight, has resolved.
+func (s *Server) startVerify(ref gitlet.RepoRef, repair bool, floor statelog.Position) (Verification, error) {
 	s.verifies.mu.Lock()
 	defer s.verifies.mu.Unlock()
 	now := s.now()
@@ -238,11 +244,11 @@ func (s *Server) StartVerify(ctx context.Context, name string, repair bool, floo
 	v := &Verification{ID: uuid.Must(uuid.NewV7()), Repo: ref.Name, RepoID: ref.ID, Repair: repair,
 		State: VerifyRunning, Started: now, ended: make(chan struct{})}
 	s.verifies.begin(v)
-	started = true
 	fresh := statelog.Freshness{Level: statelog.ReadLinearizable}
 	if !floor.IsZero() {
 		fresh = statelog.FloorAt(statelog.ReadSession, floor)
 	}
+	s.inflight.Add(1)
 	go s.runVerify(v.ID, v.ended, checked, cache.VerifyRun{Repair: repair, Fresh: fresh})
 	return *v, nil
 }

@@ -1190,6 +1190,10 @@ func New(opts Options) (*App, error) {
 	if err := a.mountCode(mux); err != nil {
 		return nil, fmt.Errorf("api: mount Gitlet's routes: %w", err)
 	}
+	// The repair of every damaged copy, on every node too. See coderepair.go.
+	if err := a.mountCodeRepair(mux); err != nil {
+		return nil, fmt.Errorf("api: mount the repair of Gitlet's damaged copies: %w", err)
+	}
 	mux.Handle(auth.SocketPath, stream.Handler(a.guard, a.csrf, a.stream, a.answer, a.chatLive))
 	// DICTATION, admitted and kept decided by the live socket's own rules.
 	a.dictation = opts.Dictation

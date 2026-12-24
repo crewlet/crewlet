@@ -281,6 +281,8 @@ func TestEveryAdminRowAsksForAProofOrSaysWhyNot(t *testing.T) {
 			"it ends a sit-out the vendor's next answer re-imposes if it still holds",
 		authz.ActionAdvisorRun: "the analyst's run and its answers change no config and no " +
 			"credential: they spend tokens under the company's own ceiling and keep a record",
+		authz.ActionCodeRepair: "a repair changes no repository, no config and no credential: " +
+			"it builds this fleet's own damaged copies again from what was pushed",
 		authz.ActionToolsRetry: "a retry changes no config and no credential: " +
 			"it tries now what is down of an MCP server, as its schedule would",
 		authz.ActionToolsRestart: "a restart changes no config and no credential: " +

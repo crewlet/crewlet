@@ -408,6 +408,7 @@ func (c *Coordinator) runSettled(turnID string) {
 // runSettledLocked is [Coordinator.runSettled] for a caller holding mu.
 func (c *Coordinator) runSettledLocked(turnID string) {
 	delete(c.unsettled, turnID)
+	delete(c.boxesLeft, turnID)
 	c.dropRepublishLocked(turnID)
 	delete(c.blocked, turnID)
 }

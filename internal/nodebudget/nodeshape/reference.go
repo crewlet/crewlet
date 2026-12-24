@@ -394,7 +394,7 @@ func writePageCache(b *strings.Builder) {
 		"each of its %d state logs:\n\n| Memory | Each connection | All of them |\n"+rule(3), store.MinReaderConns,
 		conns, StateLogs)
 	for _, memory := range []int64{2 * gibi, 4 * gibi, 8 * gibi, 16 * gibi} {
-		fmt.Fprintf(b, "| %s | %s | %s |\n", size(memory), mib(int64(store.PageCacheKiB(memory, conns))<<10),
+		fmt.Fprintf(b, "| %s | %s | %s |\n", size(memory), tenth(int64(store.PageCacheKiB(memory, conns))<<10),
 			mib(store.PageCacheShare(memory, conns)))
 	}
 }

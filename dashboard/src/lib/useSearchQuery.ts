@@ -38,8 +38,19 @@ import { searchTooLong } from "./search.ts";
 import { useQuery, type QueryOptions, type QueryResult } from "./useQuery.ts";
 import { useViewer } from "./viewer.ts";
 
+/**
+ * The engine's ranked searches, each with the parameters a screen sends it.
+ * The engine ignores a parameter its question does not know, so one sent by
+ * mistake would look asked for; here it does not compile.
+ */
+export interface SearchParams {
+  work_search: { q: string; limit?: number };
+  knowledge: { q: string };
+  chat_search: { q: string; limit?: number; channel_id?: string; author?: string };
+}
+
 /** The engine's ranked searches: each refuses a phrase past `SEARCH_QUERY_MAX`. */
-export type SearchQueryName = "work_search" | "knowledge" | "chat_search";
+export type SearchQueryName = keyof SearchParams;
 
 /** The app each ranked search searches, which a reader must hold to ask it. */
 export const SEARCH_APP: Record<SearchQueryName, App> = {
@@ -78,7 +89,7 @@ export interface SearchQueryResult<T> extends QueryResult<T> {
  */
 export function useSearchQuery<K extends SearchQueryName>(
   what: K,
-  params: { q: string } & Record<string, unknown>,
+  params: SearchParams[K],
   options: QueryOptions = {},
 ): SearchQueryResult<QueryMap[K]> {
   const tooLong = searchTooLong(params.q);

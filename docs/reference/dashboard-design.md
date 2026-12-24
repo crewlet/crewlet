@@ -834,7 +834,7 @@ a screen, and every workspace and section the code declares is below.
 | `#/worklet/tasks` | **Worklet › Tasks**: All projects' Tasks lens: every task in the company, in one list | `view=` (a saved view) · `shape=list\|board\|calendar\|timeline\|table` · `cols.list=` / `cols.table=` + the filter grammar |
 | `#/worklet/views` · `#/worklet/views/{id}` | **Saved views**: the inventory, and one view run | |
 | `#/worklet/history` | **History**: All projects' History lens: Worklet's own log, on the log frame. One project's changes are that project's History lens | `window=1d\|7d\|30d\|90d\|<from>/<to>` · `kind=` · `actor=` |
-| `#/worklet/search` | **Search**: the company's work ranked against a phrase | `q=` `mode=hybrid\|keyword\|semantic` |
+| `#/worklet/search` | **Search**: the company's work ranked against a phrase | `q=` |
 | `#/worklet/{KEY}` | **Project**: one project as Worklet's scope: its Tasks lens, About, History and Files | `lens=about\|history\|files` (Tasks, the first, takes no key) · the same view strip and filter grammar, scoped to the project |
 | `#/worklet/{KEY}-{n}` · `#/worklet/{id}` | **Task**: description, checklists, sub-tasks, activity (changes, comments, agent turns), properties and cost; and, where the company hosts code and a change names the task as its work item, a **Changes** tab listing every such change | `tab=task\|changes` (the strip is drawn only once a change is found) · `activity=all\|comments\|turns\|changes` · `list=` |
 | `#/gitlet` | **Gitlet › Changes**, Gitlet's landing: the changes proposed to the company's repositories, a page at a time in the order of the engine's index its filters lead (or by when each last moved, where Sort asks it of a live state), each change Gitlet's row on `CodeList`: its state's glyph, its title and tags, the line that places it (reference, who opened it and when, its branches, revision and work item) and its facts (its head's checks, its readiness segmented by condition, its reviewers' faces, its comments and when it last moved). The query bar above it holds the filters as qualifier chips and the words searched; the list's head holds the state tabs with the scope's totals (`code_counts`), the Repository, Owner, Reviewer and Readiness pickers, Sort and the density; above it, **Waiting on you** (or, for a reader bound to no seat, Waiting on a person) lists the first five changes the engine's `needs=me` keeps, each with why. A row opens the change in the peek *(the whole of Gitlet needs Gitlet access; hidden where the company hosts no code; see [The Gitlet workspace](#the-gitlet-workspace))* | `state=draft\|open\|closed\|merged\|all` (none is open; `all` only beside a repository, a work item, a reviewer, a need, a window or words) · `needs=me\|review\|fix\|person` · `repo=` · `owner=` · `reviewer=` · `work=<backend>:<id>` · `window=24h\|7d\|30d` · `q=` (the words searched) · `readiness=ready\|approval\|checks\|blockers` (open changes only) · `sort=updated\|opened` (none is updated where the walk takes it, opened where an owner or a work item narrows it) · `density=compact` · `peek=change:{repo}!{n}` |
@@ -873,7 +873,7 @@ a screen, and every workspace and section the code declares is below.
 | `#/live/meets` · `#/live/meets/{id}` | **Meets** — a meet's own page draws who was called, the conversation and the outcome *(needs Admin access)* | |
 | `#/live/traces/{id}` | **Trace** — one distributed trace. NO LIST: nothing enumerates traces, so a bare traces address is Not Found, saying a trace is opened from a turn, a run or an event | |
 | `#/live/events` · `#/live/events/{id}` | **Event log** — the time axis, then the rows *(needs Admin access)* | `window=1h\|6h\|1d\|7d\|30d\|<from>/<to>` · `category=` · `actor=` · `seat=` · `trace=` · `meet=` · `q=` · `failed=true` |
-| `#/doclet` | **Doclet**: with no phrase, the landing (the newest change open to read, Recent activity, Continue reading, Pinned, Watching, For the agents); with one, the ranked answer grouped by space beside a preview. The spaces row sits on every Doclet screen and the search on its lists *(the whole of Doclet needs Doclet access)* | `q=` · `mode=hybrid\|keyword\|semantic` (Hybrid, Keyword, Meaning) · `by=space\|rank` · `space=` (narrows what is shown of the answer) |
+| `#/doclet` | **Doclet**: with no phrase, the landing (the newest change open to read, Recent activity, Continue reading, Pinned, Watching, For the agents); with one, the ranked answer grouped by space beside a preview. The spaces row sits on every Doclet screen and the search on its lists *(the whole of Doclet needs Doclet access)* | `q=` · `by=space\|rank` · `space=` (narrows what is shown of the answer) |
 | `#/doclet/{CONTAINER}` | **Space** (a knowledge container, by its key): its head, and its pages as an outline read one level at a time, with Create (a document or a folder) at the end of every open level | |
 | `#/doclet/new` | **New page**: the composer, filed where it was opened from | `space=` · `parent=` (a page id) |
 | `#/doclet/pages/{id}` | **Page**: addressed by its id, which a rename does not change. The document with its outline, its properties, its comments and what it is connected to; edited as you | `edit=1` · `version=` (History: one revision in the document's place) · `lens=diff\|full` |
@@ -934,18 +934,16 @@ refusal under a trail naming a page that does not exist.
 
 **Two of those surfaces are the engine answering a question it has always
 been able to answer.** Search is the ranking a seat gets from `search_work_items` —
-by the words (Keyword, BM25 over the engine's own index), by what they mean
-(Meaning, the wire's `semantic`), or both fused (Hybrid, the default) — which
-the operator reading the same company had no access to at all; the board's `q=`
-is an escaped substring over an excerpt and answers something else. The mode is
-`mode=` in the address, and an answer served in a different mode than asked
-(`served_mode`, from the engine's own `degraded` value — a company with no
-embeddings provider asking Hybrid is served Keyword) says so above the hits.
-The phrase field never gives way to the modes beside it: the form wraps by what
-it holds, so on a phone the field takes a line of its own and the modes and
-Search the next. A hit's snippet is a cut of a markdown body and is drawn as
-the prose it renders to, without its `**` and `#` (the knowledge search's
-snippets too). The item's **Woke** tab is who one change
+by the words of the phrase in any of their forms, the typed form ahead (BM25
+over the engine's own index) — which the operator reading the same company had
+no access to at all; the board's `q=` is an escaped substring over an excerpt
+and answers something else. An answer that did not cover the whole company says
+so above the hits, naming the nodes that did not answer (`coverage`), and one
+from a node still indexing says that instead. The phrase field never gives way
+to the button beside it: the form wraps by what it holds, so on a phone the
+field takes a line of its own and Search the next. A hit's snippet is a cut of a
+markdown body and is drawn as the prose it renders to, without its `**` and `#`
+(the knowledge search's snippets too). The item's **Woke** tab is who one change
 actually reached and under which of nineteen reasons, which is the fact no
 commercial tracker records: all of them can say you were notified and none can
 say why. Both readers were written, tested and swept on a retention horizon
@@ -2092,7 +2090,7 @@ One index answers only "where do I go", so each question is a tab under the fiel
 | Scope | Searches | Sigil |
 |---|---|---|
 | **All** | screens and **Switch project…**; a pasted event / trace / turn id; three projects ranked as the switcher ranks them; three tasks and three pages; agents, people and teams; the tools the company connected (never the engine's own agent tools, which Settings › MCP & tools lists; a connected tool opens on its server's Tools tab); **Find “…” in artifacts**, carrying the term into Artifacts; **Find “…” in code**, carrying it into Code (for a Gitlet holder where the company hosts code); the three actions; **Search all work for “…”**, the full ranked search; **Ask Crewlet: “…”**. Nothing typed: recents, then **Running now**, a row per seat working as the palette opened, oldest first, with badge, name and what it is doing ("Executing ENG-412"), each going to the turn's watch link | |
-| **Tasks** | `work_search`, hybrid, eight hits, and a row to the full search screen | `#` |
+| **Tasks** | `work_search`, eight hits, and a row to the full search screen | `#` |
 | **Pages** | `knowledge`, the company's one knowledge backend | |
 | **Artifacts** | `artifacts` with the term over everything the reader can open, eight hits, each row its kind | |
 | **Code** | Where the company hosts code, asked once the term has rested: from two characters the **Repositories** whose names it begins (`code_repos?prefix=`) and the **Changes** whose words hold it (`code_changes?text=`, every state), five of each, each opening its page; `code_search` from three characters (the shortest Gitlet's plan looks up), eight lines, each `repo:path:line` opening its file at the commit searched with the line picked; and a row to Gitlet › Search with the term. Asked only for a Gitlet holder; for anybody else the scope stays (as Tasks and Pages do for a reader without their apps), asks nothing, and says "Search needs Gitlet access. An admin can give it to you." rather than that nothing matched | |
@@ -2104,8 +2102,6 @@ One index answers only "where do I go", so each question is a tab under the fiel
 **A screen is found by its name, then by what it holds.** Readers name a place by what is on it ("password", "2fa", "two-step", "sessions", "my account"). A workspace or section declares once in `nav.ts` the words a reader looks for it by (`keywords`), and `DESTINATIONS` carries them. Every LABEL match ranks above every keyword match, however good, so a screen called what was typed is never pushed under one that merely holds it. A multi-word query also matches when each word starts a word of the field ("two step" finds "two-step verification"). The hint's prose is never searched: it would offer People for "token", which manages somebody else's.
 
 **A server search has four answers, and each says which.** Too short to run (under two characters), searching, refused (the refusal in the one table of what each code means, since "this node does not serve it" and "the socket went away" both read as "nothing matched" otherwise), and nothing matched. A building index is its own sentence: the work exists and is not findable from this node yet. A term's hits are never shown under the next term: the answer on hand is remembered against the term it answers.
-
-The pill at the end of the scope row is the mode the search was SERVED in ("Hybrid search", or "Keyword search" on a company with no embeddings), never the mode asked.
 
 Query slots and bounds:
 - At most three of the socket's four query slots are the palette's (`work_search`, `knowledge`, `colleague`; a picker holds two; Artifacts asks `artifacts` alone), so the screen under it keeps one. That is why All offers a row into Artifacts rather than asking the listing itself. The company's projects (`work_projects`) are read once as the palette opens, before a term can be typed, so they never contend with the three.
@@ -3499,7 +3495,7 @@ Chatlet runs edge to edge under the page bar (the shell's flush fill). Every pla
 - **Threads** (`#/chatlet/threads`): followed threads, newest reply first (`chat_threads`), each its root and newest replies with Unfollow and Reply, and the accent count of the replies waiting on you there. **Drafts and sent** (`#/chatlet/drafts`): the Drafts tab lists what you have not sent (a message the engine did not confirm, and words left in a box, kept in the tab, never in the address or browser storage); the Sent tab lists what you sent (`chat_sent`). **Saved** (`#/chatlet/saved`): what you saved, newest first (`chat_saved`). A card quotes its message read-only; its actions are a press away in the thread or room.
 - **New message** (`#/chatlet/new`, `to=`) takes people and agents as chips in To (`#` there finds one of your rooms), shows the conversation you already share with them, and opens one only when you send.
 - **Browse rooms** (`#/chatlet/browse`) lists every room you can read, joined or not, archived ones under their own filter (`chat_rooms`), with topic, size and last message, sorted by activity, name or size; Join where the engine would take one, Open elsewhere. A team's room says in its Topic cell what it is (its members are the org chart's). On a phone each room is a card naming every fact beside its value, since a bare count or dash says nothing without its column.
-- **Search chat** (`#/chatlet/search`, `q=` and `in=`) ranks what was said in every room your seat may READ (wider than your rooms) by keyword alone: chat is not in the vector corpus ([ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md)).
+- **Search chat** (`#/chatlet/search`, `q=` and `in=`) ranks what was said in every room your seat may READ (wider than your rooms) by its words, in an index apart from the pages' ([ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md)).
   - It searches as you type once the words rest (`lib/useQuiet.ts`), keeping the settled words in the address by replacement.
   - In and From narrow at the engine (`channel_id`, `author`); Who (people or agents) narrows the page the engine ranked, and says so. In, From and Who are the Messages tab's; before a word is typed each tab says how it searches.
   - A phrase past the engine's bound is not sent, and the screen says why.
@@ -3526,13 +3522,10 @@ Chatlet runs edge to edge under the page bar (the shell's flush fill). Every pla
 
 ## Doclet: the spaces, a landing, and search with real modes
 
-Doclet is the approved **Home** layout. No navigation column stands beside the screen (the section renderer is `none`, `app/nav.ts`): the spaces are ONE ROW at the top of every Doclet screen, the search sits in the page bar of the landing, a space and the results, and a page is read at the sheet's full width. A page's bar and the composer's hold that page's own actions and no search: the trail is the one thing on a bar that gives way, and a search field with its ranking menu cut ancestors to stubs at 1440 and took a phone's bar to three rows. There `/` opens the palette, which searches pages too. The landing, a space and the search answer take the sheet's whole width with no cap of their own (`styles/frame.test.ts` refuses a screen capping itself at the kit's content maximum). Agent skills and Agent diaries are reached from the landing, the palette and the trail.
+Doclet is the approved **Home** layout. No navigation column stands beside the screen (the section renderer is `none`, `app/nav.ts`): the spaces are ONE ROW at the top of every Doclet screen, the search sits in the page bar of the landing, a space and the results, and a page is read at the sheet's full width. A page's bar and the composer's hold that page's own actions and no search: the trail is the one thing on a bar that gives way, and a search field there would take the room a page's ancestors need. There `/` opens the palette, which searches pages too. The landing, a space and the search answer take the sheet's whole width with no cap of their own (`styles/frame.test.ts` refuses a screen capping itself at the kit's content maximum). Agent skills and Agent diaries are reached from the landing, the palette and the trail.
 
 - **The spaces row** (`SpacesRow`) is a navigation landmark named Spaces: a link per space with the folder every space wears and its key (`KeyChip`), drawn with the design system's chip tabs. The space being read is `aria-current="page"`; a space's page count and purpose are its title.
-- **The search** is a field and, BESIDE it, the ranking mode in a menu: Hybrid, Keyword or Meaning, sent as `mode=hybrid|keyword|semantic` (the word for `semantic` is the reader's, never sent). The menu is beside the field, not inside, because a control inside a text box is one a pointer reaches by missing the box. Enter goes to the results with phrase and mode in the address, so a search is a place to return to.
-  - The menu learns what the backend serves from the `knowledge` PROBE, the question asked with no phrase, which runs nothing and answers `modes` and, asked for `semantic`, the reason the others would degrade (`no_embeddings`, `unsupported`).
-  - A mode the answer does not list is **disabled with that reason as the item's second line**. Before the probe answers nothing is disabled: "not known yet" is never a reason to take a mode away.
-  - **The default is a mode the engine serves**: Hybrid where served as asked, else the first mode the probe lists (Keyword with no embeddings provider). An address naming no `mode=` runs in that default: the results wait for the probe rather than running Hybrid first and reporting "asked for Hybrid, served Keyword" about a choice nobody made. A mode named in the address is the reader's and kept; the answer says what served it.
+- **The search** is one field. Enter goes to the results with the phrase in the address and nothing the last search carried, so a search is a place to return to; the phrase already on screen adds no step for Back to undo.
 - **The landing** (no phrase) is TILES SIZED BY WHAT EACH IS WORTH, on one screen (the approved Bento layout).
   - The newest save, comment, rename or new page across the company takes the big tile, answering WHAT CHANGED AND WHETHER IT MATTERS, in order: the page's space by name and its title (the one way into the page); the save's note (or comment's words); who, when and how much, in words ("9 words added, 8 removed, in 3 places"; a new page's length); then the change itself, READ AS THE PAGE READS (`lib/proseDiff.ts`, drawn by `components/ProseDiff.tsx` with the design system's `DocumentDiff`).
   - Versions are compared by block (a list item and a table row each a block); a removed and an added block of the same shape sharing most words are one block edited: only changed words are marked, in place, with a link read as its label and compared whole, so no markdown, link target or id reaches the reader and no paragraph is drawn twice. The heading a change sits under is kept; unchanged blocks are counted where they stand.
@@ -3543,7 +3536,7 @@ Doclet is the approved **Home** layout. No navigation column stands beside the s
   - The grid places each tile by a named area, so markup keeps the reading order at every width: below 928px the feed moves under the newest change and small tiles pair up; below 640px one column.
   - Where knowledge lives in a vendor's wiki there is nothing on the engine to browse, and the landing says so rather than drawing an error.
 - **The results** are the ranked answer GROUPED BY SPACE beside a PREVIEW of the chosen result. Grouping never reorders the engine's rank: a group is one space's hits in engine order, groups follow their best hit, every hit keeps its rank number; **Ranked** draws the one list as it came. A space filter narrows what is shown of the ranked answer, because the engine's search takes no space. `j` and `k` move the choice; the preview reads the chosen page: space, Author, Last saved, Read by agents, Linked from, and its opening with searched words MARKED (`Highlight`, never inside a word).
-- **Results say what ranked them**: "ranked by Keyword" in the head; a sentence above the hits when the engine served other than asked (`served_mode`, `degraded`); a warning when the fan-out was PARTIAL, naming the buckets nobody scanned and the node that did not answer (`coverage`), because a short list from two thirds of the corpus otherwise looks like a small corpus. On Doclet the search reads this node's own copy of the pages. The results end with how to move through them (`j` and `k` move, Enter opens).
+- **Results say what they did not cover** (`coverage`): a warning above the hits when the fan-out was PARTIAL, naming the buckets nobody scanned and the node that did not answer, because a short list from two thirds of the corpus otherwise looks like a small corpus, and when a vendor's wiki did not answer at all, whose empty list proves nothing. On Doclet the search reads this node's own copy of the pages. The results end with how to move through them (`j` and `k` move, Enter opens).
 - **A search that did not run** says which of `no_company`, `no_backend`, `no_scope` or `building` it was, with that reason's remedy: a backend to set, spaces to add to `knowledge.scope`, or, while a recently joined node is still indexing, try again shortly. The fifth reason, `no_access`, is the READER'S not the company's (a caller holding Worklet and not Doclet, whose question searched nothing) and is said in the words every lock uses ("Search needs Doclet access. An admin can give it to you."), nothing to configure. The dashboard asks only of a Doclet holder (`lib/useSearchQuery.ts`), so it is drawn only for an answer that raced an access change.
 - **A space's peek** (opened from a list elsewhere) reads one window of 500 and COUNTS off the listing's `total`: Recent pages and "n more pages in this space" are the space's, never the window's. When the space outgrows the window, Recent pages and Who writes here each say they cover the first pages by title, since the listing is ordered by title not time.
 
@@ -4378,8 +4371,8 @@ anyway**, saves, and draws the value as applying until this node applies it.
 
 The places: Settings › Limits; Delegated decisions; Settings › Gitlet (scratch
 policy, identity domain); Worklet's, Doclet's and Chatlet's Settings under
-Integrations (the inbox horizon; the company pages space, tool skills space,
-search reach and search by meaning; the message horizon); Atlas › Sources (the
+Integrations (the inbox horizon; the company pages space, tool skills space and
+search reach; the message horizon); Atlas › Sources (the
 read interval); and Settings › General's **Company clock** (`timezone`, whose
 change the engine's check warns moves every budget window and every schedule
 without a zone of its own). A budget ceiling's pencil on Company › Budgets opens
@@ -5027,11 +5020,11 @@ design, reads as one sentence, not a table of `sole_node`).
 - **Alarms**: each kind once, in words, with the engine's measurement as a
   sentence, the logs it stands on and the engine's remedy, each a row of the one
   Alarms card with its warning glyph (not a callout inside it). Logs one term
-  holds are one line ("Trim held by the backup on tracker, vectors, pages and
+  holds are one line ("Trim held by the backup on tracker, pages, chat and
   usage, for 46h") with each log's own measurement under it (what a log keeps
   past its replay window is why it is listed, and no shared date says it); each
   log links to its page. A measurement that is the alarm's alone is said once
-  with the logs it was taken on beside it ("tracker, vectors, pages, iam and
+  with the logs it was taken on beside it ("tracker, pages, chat, iam and
   usage: No verified backup has been recorded…"); the engine carries a sentence
   measured alike on several logs once, naming them, and the page draws what it is
   given. The backup they ask for is the page bar's **Take a backup**, the only

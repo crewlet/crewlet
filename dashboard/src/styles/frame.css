@@ -210,14 +210,10 @@
    dashboard puts IN it — the legend's two ends, the answer, the picker's head
    and the task key's register. `.palette` is the class the kit's frame takes. */
 
-/* THE FRAME IS WHAT THE SERVED MODE IS PLACED AGAINST (below), and it opens
-   where the approved palette does: 96px down, the kit's 64px inset plus the
-   32px step. The kit caps the frame at 74dvh, so the two together fit any
-   window over 370px tall. A phone keeps the kit's inset, where the first
-   screen is too short to give a row of it away. */
-.palette {
-  position: relative;
-}
+/* THE FRAME OPENS WHERE THE APPROVED PALETTE DOES: 96px down, the kit's 64px
+   inset plus the 32px step. The kit caps the frame at 74dvh, so the two
+   together fit any window over 370px tall. A phone keeps the kit's inset,
+   where the first screen is too short to give a row of it away. */
 @media (width >= 640px) {
   .palette {
     margin-top: var(--spacing-7);
@@ -244,8 +240,7 @@
   gap: var(--spacing-1) var(--spacing-4);
 }
 .palette-keys > span,
-.palette-scope-note,
-.palette-mode {
+.palette-scope-note {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-1);
@@ -254,25 +249,6 @@
 /* The scope's note starts the band's end. */
 .palette-scope-note {
   margin-left: auto;
-}
-/* The mode SERVED, as a quiet pill: "Hybrid search", or the ranking a
-   degraded search actually ran — at the END OF THE SCOPE ROW, where the
-   approved palette draws it. It is written in the legend (the kit's scope row
-   has no trailing slot) and placed against the frame: the field's band, then
-   half the scope row's, both the kit's own row tokens. The tabs never reach
-   it: five short words take 290px of a frame that is 640px or wider wherever
-   the pill is drawn, and a phone does not draw it (below). */
-.palette-mode {
-  position: absolute;
-  top: calc(var(--size-row-lg) + var(--size-row-md) / 2);
-  right: var(--spacing-4);
-  transform: translateY(-50%);
-  padding: 0 var(--spacing-2);
-  min-height: 20px;
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-elevated);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-2xs);
 }
 
 /* A task's key inside a row's label: the mono register at the hint's ink, so
@@ -714,8 +690,8 @@
   }
 
   .page-find {
-    flex: 1 1 var(--page-find-floor, 10rem);
-    min-width: min(var(--page-find-floor, 10rem), 100%);
+    flex: 1 1 10rem;
+    min-width: min(10rem, 100%);
   }
 
   /* THE FIELD KEEPS A FLOOR, AND WHAT WILL NOT FIT BESIDE IT TAKES THE NEXT
@@ -868,13 +844,10 @@
    here: below `breakpoint.shell` the sidebar is already the kit's drawer, and
    the sheet the whole window. What changes at a phone's width is the grid. */
 @media (width < 640px) {
-  /* A PHONE KEEPS THE PALETTE'S KEYS ON ONE LINE: the mode pill and the
-     scope note are what its band can lose without losing a key, the tabs
-     already say the scope, and the mode is a property of the answer, which
-     still reads, and so is the ask chord, which a phone has no keyboard to
-     press (its row is still a row, pressed like any other). */
+  /* A PHONE KEEPS THE PALETTE'S KEYS ON ONE LINE: its band can lose the scope
+     note, which the tabs already say, and the ask chord, which a phone has no
+     keyboard to press (its row is still a row, pressed like any other). */
   .palette-scope-note,
-  .palette-mode,
   .palette-keys > .palette-keys-chord {
     display: none;
   }

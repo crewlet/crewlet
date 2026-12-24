@@ -12,10 +12,10 @@ import (
 )
 
 // chatRegistrations is the company's own chat in the register ([register]):
-// the NINTH domain and the SEVENTH strict, identity-claiming one. Its log
-// carries a room's state arbitrated on its own subject and its messages
-// sequenced beside it, decided by the applier (ADR-0046). Its Tier A ceiling is
-// `stream.chat_log_max_bytes`, read through [chatMaxBytes].
+// strict and identity-claiming. Its log carries a room's state arbitrated on
+// its own subject and its messages sequenced beside it, decided by the applier
+// (ADR-0046). Its Tier A ceiling is `stream.chat_log_max_bytes`, read through
+// [chatMaxBytes].
 func chatRegistrations() []registration {
 	return []registration{{
 		Domain: chatlet.Domain{},
@@ -88,15 +88,13 @@ func chatRegistrations() []registration {
 		// The framework's one horizon (ADR-0029): a seat re-asks a chat
 		// operation on the rhythm it re-asks every other.
 		OpsRetention: statelog.OpsRetention,
-		// An excursion budget the domain declares, capped by the volume
-		// ([chatMaxBytes]). No ScalesTo, unlike the assistant (which a
-		// company may never turn on): chat is the company's own unless a
-		// vendor's is declared, so a fresh node reserves the whole
-		// corpus-sized gibibyte ([BrokerFloor]). Giving way could not have
-		// kept a fresh node in its old 9 GiB either: that leaves chat
-		// 192 MiB, under the ~225 MB min_age window a healthy log keeps.
-		Ceiling: func(stream config.Stream, free int64) domainCeiling {
-			bytes, derived := chatMaxBytes(stream, free)
+		// An excursion budget the domain declares ([chatMaxBytes]). No
+		// ScalesTo, unlike the assistant (which a company may never turn on):
+		// chat is the company's own unless a vendor's is declared, so a fresh
+		// node reserves the whole corpus-sized gibibyte ([BrokerFloor]), which
+		// holds the ~225 MB min_age window a healthy log keeps.
+		Ceiling: func(stream config.Stream, _ int64) domainCeiling {
+			bytes, derived := chatMaxBytes(stream)
 			return domainCeiling{Bytes: bytes,
 				Field: "stream.chat_log_max_bytes", Explicit: !derived,
 				Floor: config.ChatLogMaxBytesFloor}

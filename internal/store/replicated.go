@@ -328,7 +328,7 @@ func (h ReplicatedHandle) Reader() ReplicatedReader { return ReplicatedReader{h:
 
 // ReplicatedReader is the replicated estate for a holder that only READS it —
 // a domain's reader, its writer's decide, its gates and fence, the search
-// indexer over the documents it indexes, a corpus the embedding duty walks.
+// indexer over the documents it indexes.
 // It has no Tx and no Writer, and the one transaction it can open, Read's,
 // runs with the engine refusing every write ([DB.Read]) — so a reader cannot
 // become a writer, by accident or through a statement inside its read: the

@@ -194,10 +194,8 @@ func TestTheLogCeilingIsDerivedFromTheVolume(t *testing.T) {
 // rate its records grow at beside the tracker's. Both logs hold a trailing
 // window of records, so a blocked trim fills both in the same time.
 //
-// It was once a fixed 4 GiB, reserved on top of a budget the other two logs had
-// already been scaled to fill, and later a quarter of the DERIVED value alone —
-// so an operator who sized the mutation log for their company left it sized
-// for their disk.
+// A quarter of the DERIVED value alone would leave it sized for the disk of an
+// operator who sized the mutation log for their company.
 func TestThePagesCeilingIsAQuarterOfTheMutationLogs(t *testing.T) {
 	t.Parallel()
 	const gib = int64(1) << 30
@@ -234,12 +232,9 @@ func TestThePagesCeilingIsAQuarterOfTheMutationLogs(t *testing.T) {
 	// AN OPERATOR'S OWN NUMBER IS NEITHER DERIVED NOR CAPPED. They named a
 	// limit for a broker they can see, and silently lowering it would be
 	// the engine deciding a limit an emergency grant had just raised.
-	s := config.Stream{PagesLogMaxBytes: 3 * gib, TrackerVectorsMaxBytes: 2 * gib}
+	s := config.Stream{PagesLogMaxBytes: 3 * gib}
 	if got, derived := s.PagesMaxBytes(200 * gib); got != 3*gib || derived {
 		t.Errorf("a set knowledge-base ceiling reads back (%d, derived %v)", got, derived)
-	}
-	if got, derived := s.VectorsMaxBytes(1 << 30); got != 2*gib || derived {
-		t.Errorf("a set vector ceiling reads back (%d, derived %v)", got, derived)
 	}
 }
 
@@ -311,7 +306,6 @@ func TestTheStoreFloorIsTheSchemasMinimum(t *testing.T) {
 	}{
 		{"StoreMaxBytes", config.StoreMaxBytesFloor, config.StoreMaxBytesCeiling},
 		{"TrackerLogMaxBytes", config.TrackerLogMaxBytesFloor, config.TrackerLogMaxBytesCeiling},
-		{"TrackerVectorsMaxBytes", config.TrackerVectorsMaxBytesFloor, config.TrackerVectorsMaxBytesCeiling},
 		{"PagesLogMaxBytes", config.PagesLogMaxBytesFloor, config.PagesLogMaxBytesCeiling},
 		{"IamLogMaxBytes", config.IamLogMaxBytesFloor, config.IamLogMaxBytesCeiling},
 		{"UsageLogMaxBytes", config.UsageLogMaxBytesFloor, config.UsageLogMaxBytesCeiling},
@@ -359,7 +353,7 @@ func TestTheStoreFloorIsTheSchemasMinimum(t *testing.T) {
 func TestALogThatGrowsWithNoCorpusTakesAFloorFarUnderOneThatDoes(t *testing.T) {
 	t.Parallel()
 
-	// THE SEVEN CORPUS-SIZED FLOORS, read through a map rather than
+	// THE SIX CORPUS-SIZED FLOORS, read through a map rather than
 	// compared as constants: they are equal today, and `go vet` reads a
 	// constant comparison that cannot be false as a mistake. The chat log
 	// is one of them — it grows with what the company says, as the
@@ -369,7 +363,6 @@ func TestALogThatGrowsWithNoCorpusTakesAFloorFarUnderOneThatDoes(t *testing.T) {
 	corpus := map[string]int64{
 		"tracker_log_max_bytes":       config.TrackerLogMaxBytesFloor,
 		"pages_log_max_bytes":         config.PagesLogMaxBytesFloor,
-		"tracker_vectors_max_bytes":   config.TrackerVectorsMaxBytesFloor,
 		"artifacts_log_max_bytes":     config.ArtifactsLogMaxBytesFloor,
 		"artifact_data_log_max_bytes": config.ArtifactDataLogMaxBytesFloor,
 		"chat_log_max_bytes":          config.ChatLogMaxBytesFloor,
@@ -435,68 +428,6 @@ func logCeilings(t *testing.T) map[string]bool {
 	return out
 }
 
-// THE VECTOR CHANGELOG IS SIZED FOR THE PEAK, FROM THE VOLUME.
-//
-// The peak is a model change republishing every source at once, 93× the steady state: the
-// company's whole history, while the mutation log's ceiling bounds a trailing window. So an
-// unset changelog asks for what the mutation log derives from the volume, whatever that is set to:
-//
-//   - the reference company's fifth-year change (8.46 GB) fits twice over on
-//     64 GiB, where the replaced half-of-mutation-log rule was scaled under it;
-//   - a small mutation log for a fleet that trims no longer shrinks it;
-//   - on no volume does it ask less than the old fixed 16 GiB default.
-//
-// The largest company (10 000 seats, fifth year) must be able to WRITE a ceiling holding twice its peak.
-func TestTheVectorCeilingIsSizedForAModelChange(t *testing.T) {
-	t.Parallel()
-	const gib = int64(1) << 30
-	// The vector corpus per 100 seats per year: 8.46 GB at the reference
-	// company's fifth year.
-	const corpusPerYear = 8_460_000_000 / 5
-	const referenceYearFive = 5 * corpusPerYear
-
-	if got, _ := (config.Stream{}).VectorsMaxBytes(64 * gib); got < 2*referenceYearFive {
-		t.Errorf("on 64 GiB free the vector changelog derives %d, under twice "+
-			"the reference company's fifth-year model change (%d)", got, 2*referenceYearFive)
-	}
-	sized := config.Stream{TrackerLogMaxBytes: 4 * gib}
-	got, derived := sized.VectorsMaxBytes(64 * gib)
-	if want, _ := (config.Stream{}).VectorsMaxBytes(64 * gib); got != want || !derived {
-		t.Errorf("beside a 4 GiB mutation log the vector changelog derives (%d, "+
-			"derived %v), want the volume's (%d, true): the mutation log's "+
-			"ceiling is a trailing window and says nothing about the corpus", got, derived, want)
-	}
-	for _, free := range []int64{0, 8 * gib, 16 * gib, 64 * gib, 200 * gib, 4000 * gib} {
-		got, derived := config.Stream{}.VectorsMaxBytes(free)
-		if want := config.DerivedLogMaxBytes(free); got != want || !derived {
-			t.Errorf("unset on %d free derives (%d, derived %v), want the "+
-				"mutation log's own derivation (%d, true)", free, got, derived, want)
-		}
-		if replaced := min(int64(16)*gib, config.DerivedLogMaxBytes(free)); got < replaced {
-			t.Errorf("unset on %d free derives %d, under the %d the 16 GiB "+
-				"default asked for there", free, got, replaced)
-		}
-		if got < config.TrackerVectorsMaxBytesFloor || got > config.TrackerVectorsMaxBytesCeiling {
-			t.Errorf("unset on %d free derives %d, outside the %d..%d Tier A "+
-				"accepts", free, got, config.TrackerVectorsMaxBytesFloor,
-				config.TrackerVectorsMaxBytesCeiling)
-		}
-	}
-
-	const largest = 10_000 / 100 * 5 * corpusPerYear
-	if config.TrackerVectorsMaxBytesCeiling < 2*largest {
-		t.Errorf("Tier A accepts at most %d bytes of vector changelog, under twice "+
-			"the peak of 10 000 seats in their fifth year (%d)",
-			config.TrackerVectorsMaxBytesCeiling, int64(2*largest))
-	}
-	b := config.RunnableBootstrap()
-	b.Stream.TrackerVectorsMaxBytes = 2 * largest
-	if err := b.Validate(); err != nil {
-		t.Errorf("a vector changelog sized for 10 000 seats in their fifth year "+
-			"was refused: %v", err)
-	}
-}
-
 // THE BYTE CEILINGS ARE BOUNDED, and the bounds are what the schema
 // publishes.
 func TestTheByteCeilingsAreBounded(t *testing.T) {
@@ -508,21 +439,18 @@ func TestTheByteCeilingsAreBounded(t *testing.T) {
 		accept bool
 		says   string
 	}{
-		"a log below a gibibyte":   {func(b *config.Bootstrap) { b.Stream.TrackerLogMaxBytes = gib - 1 }, false, "tracker_log_max_bytes"},
-		"a log at a gibibyte":      {func(b *config.Bootstrap) { b.Stream.TrackerLogMaxBytes = gib }, true, ""},
-		"a log at a tebibyte":      {func(b *config.Bootstrap) { b.Stream.TrackerLogMaxBytes = 1024 * gib }, true, ""},
-		"a log past a tebibyte":    {func(b *config.Bootstrap) { b.Stream.TrackerLogMaxBytes = 1024*gib + 1 }, false, "tracker_log_max_bytes"},
-		"vectors below a gibibyte": {func(b *config.Bootstrap) { b.Stream.TrackerVectorsMaxBytes = gib - 1 }, false, "tracker_vectors_max_bytes"},
-		"vectors at 2 TiB":         {func(b *config.Bootstrap) { b.Stream.TrackerVectorsMaxBytes = 2048 * gib }, true, ""},
-		"vectors past 2 TiB":       {func(b *config.Bootstrap) { b.Stream.TrackerVectorsMaxBytes = 2048*gib + 1 }, false, "tracker_vectors_max_bytes"},
-		"pages below a gibibyte":   {func(b *config.Bootstrap) { b.Stream.PagesLogMaxBytes = gib - 1 }, false, "pages_log_max_bytes"},
-		"pages at a gibibyte":      {func(b *config.Bootstrap) { b.Stream.PagesLogMaxBytes = gib }, true, ""},
-		"pages at 256 GiB":         {func(b *config.Bootstrap) { b.Stream.PagesLogMaxBytes = 256 * gib }, true, ""},
-		"pages past 256 GiB":       {func(b *config.Bootstrap) { b.Stream.PagesLogMaxBytes = 256*gib + 1 }, false, "pages_log_max_bytes"},
-		"code below a gibibyte":    {func(b *config.Bootstrap) { b.Stream.CodeLogMaxBytes = gib - 1 }, false, "code_log_max_bytes"},
-		"code at a gibibyte":       {func(b *config.Bootstrap) { b.Stream.CodeLogMaxBytes = gib }, true, ""},
-		"code at a tebibyte":       {func(b *config.Bootstrap) { b.Stream.CodeLogMaxBytes = 1024 * gib }, true, ""},
-		"code past a tebibyte":     {func(b *config.Bootstrap) { b.Stream.CodeLogMaxBytes = 1024*gib + 1 }, false, "code_log_max_bytes"},
+		"a log below a gibibyte": {func(b *config.Bootstrap) { b.Stream.TrackerLogMaxBytes = gib - 1 }, false, "tracker_log_max_bytes"},
+		"a log at a gibibyte":    {func(b *config.Bootstrap) { b.Stream.TrackerLogMaxBytes = gib }, true, ""},
+		"a log at a tebibyte":    {func(b *config.Bootstrap) { b.Stream.TrackerLogMaxBytes = 1024 * gib }, true, ""},
+		"a log past a tebibyte":  {func(b *config.Bootstrap) { b.Stream.TrackerLogMaxBytes = 1024*gib + 1 }, false, "tracker_log_max_bytes"},
+		"pages below a gibibyte": {func(b *config.Bootstrap) { b.Stream.PagesLogMaxBytes = gib - 1 }, false, "pages_log_max_bytes"},
+		"pages at a gibibyte":    {func(b *config.Bootstrap) { b.Stream.PagesLogMaxBytes = gib }, true, ""},
+		"pages at 256 GiB":       {func(b *config.Bootstrap) { b.Stream.PagesLogMaxBytes = 256 * gib }, true, ""},
+		"pages past 256 GiB":     {func(b *config.Bootstrap) { b.Stream.PagesLogMaxBytes = 256*gib + 1 }, false, "pages_log_max_bytes"},
+		"code below a gibibyte":  {func(b *config.Bootstrap) { b.Stream.CodeLogMaxBytes = gib - 1 }, false, "code_log_max_bytes"},
+		"code at a gibibyte":     {func(b *config.Bootstrap) { b.Stream.CodeLogMaxBytes = gib }, true, ""},
+		"code at a tebibyte":     {func(b *config.Bootstrap) { b.Stream.CodeLogMaxBytes = 1024 * gib }, true, ""},
+		"code past a tebibyte":   {func(b *config.Bootstrap) { b.Stream.CodeLogMaxBytes = 1024*gib + 1 }, false, "code_log_max_bytes"},
 		// THE IDENTITY LOG AND THE USAGE LOG TAKE A FLOOR OF THEIR OWN,
 		// well under the gibibyte the corpus-sized logs take: neither
 		// grows with a corpus, and a floor is free space every node must
@@ -634,38 +562,31 @@ func TestTheBrokerStorageLimitIsBoundedEmbeddedOnlyAndFitsItsOwnCeilings(t *test
 		"at six gibibytes":    {func(b *config.Bootstrap) { b.Stream.StoreMaxBytes = 6 * gib }, true, ""},
 		"at 64 TiB":           {func(b *config.Bootstrap) { b.Stream.StoreMaxBytes = 65536 * gib }, true, ""},
 		"past 64 TiB":         {func(b *config.Bootstrap) { b.Stream.StoreMaxBytes = 65537 * gib }, false, "store_max_bytes"},
-		// THE FLOOR IS WHY THE FLOOR MOVED. The five state-log domains the
-		// register held then, at the ceilings they take unset, come to
-		// 4.5 GiB, which fits the old five-gibibyte limit — and the
-		// cross-field rule below refuses only a sum GREATER than the
-		// limit, so at five this document validated and the node was left
-		// half a gibibyte for every mailbox, the event stream and every
-		// coordination bucket. The floor is what moves that refusal forward
-		// to `crewlet validate`. (The eight there are now reserve 7.5 GiB
-		// at their smallest, past this floor, which is why the room a fresh
-		// node needs is computed and the boot refuses a limit under it.)
-		"the five first domains at their unset sizes inside the floor": {func(b *config.Bootstrap) {
+		// THE FLOOR REFUSES WHAT THE SUM CANNOT. The cross-field rule below
+		// refuses only a sum GREATER than the limit, so 4.5 GiB of ceilings
+		// would validate at five and leave half a gibibyte for every
+		// mailbox, the event stream and every coordination bucket. The
+		// floor moves that refusal forward to `crewlet validate`.
+		"ceilings that fit inside the floor": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 6 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = gib, gib
-			b.Stream.PagesLogMaxBytes, b.Stream.UsageLogMaxBytes = gib, gib
-			b.Stream.IamLogMaxBytes = 512 * mib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 2*gib, gib
+			b.Stream.UsageLogMaxBytes, b.Stream.IamLogMaxBytes = gib, 512*mib
 		}, true, ""},
-		"the five first domains at their unset sizes inside the old limit": {func(b *config.Bootstrap) {
+		"the same ceilings under a limit below the floor": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 5 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = gib, gib
-			b.Stream.PagesLogMaxBytes, b.Stream.UsageLogMaxBytes = gib, gib
-			b.Stream.IamLogMaxBytes = 512 * mib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 2*gib, gib
+			b.Stream.UsageLogMaxBytes, b.Stream.IamLogMaxBytes = gib, 512*mib
 		}, false, "store_max_bytes"},
 		// EVERY STATE LOG IS IN THE SUM: ceilings that fit exactly, and
 		// the one log that tips them past the limit.
 		"tipped past it by the knowledge base's log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 16 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 8*gib, 4*gib
+			b.Stream.TrackerLogMaxBytes = 12 * gib
 			b.Stream.PagesLogMaxBytes = 4*gib + 1
 		}, false, "pages_log_max_bytes"},
 		"tipped past it by the identity log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 48 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.IamLogMaxBytes = 64 * mib
 		}, false, "iam_log_max_bytes"},
 		// OTHERWISE A VALID EXTERNAL DOCUMENT, coordination included: a
@@ -684,48 +605,48 @@ func TestTheBrokerStorageLimitIsBoundedEmbeddedOnlyAndFitsItsOwnCeilings(t *test
 		}, true, ""},
 		"holding ceilings that fit": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 64 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 		}, true, ""},
 		"smaller than its own ceilings": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 16 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 		}, false, "store_max_bytes"},
 		"tipped past it by the usage log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 48 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.UsageLogMaxBytes = 1 * gib
 		}, false, "usage_log_max_bytes"},
 		// AND THE CODE LOG: four ceilings that fit exactly, and the fifth
 		// tips them past it — the message names it beside the others.
 		"tipped past it by the code log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 49 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.UsageLogMaxBytes = 1 * gib
 			b.Stream.CodeLogMaxBytes = 1 * gib
 		}, false, "code_log_max_bytes"},
 		"tipped past it by the artifacts log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 48 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.ArtifactsLogMaxBytes = 1 * gib
 		}, false, "artifacts_log_max_bytes"},
 		"tipped past it by the artifact datastore's log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 48 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.ArtifactDataLogMaxBytes = 1 * gib
 		}, false, "artifact_data_log_max_bytes"},
 		"tipped past it by the Dashboard Assistant's log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 48 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.AssistantLogMaxBytes = 64 * mib
 		}, false, "assistant_log_max_bytes"},
 		"tipped past it by the chat log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 48 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.ChatLogMaxBytes = 1 * gib
 		}, false, "chat_log_max_bytes"},
 		"tipped past it by the executor log": {func(b *config.Bootstrap) {
 			b.Stream.StoreMaxBytes = 48 * gib
-			b.Stream.TrackerLogMaxBytes, b.Stream.TrackerVectorsMaxBytes = 32*gib, 16*gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.ExecutorLogMaxBytes = 64 * mib
 		}, false, "executor_log_max_bytes"},
 	} {

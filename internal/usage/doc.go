@@ -1,7 +1,6 @@
 // Package usage is what each node's seats, schedules and people did each
 // company day — and who read the repositories a unit keeps to itself —
-// replicated to every data node: the state-log framework's FIFTH domain, and
-// its second COMPACTED one.
+// replicated to every data node: the state-log framework's one COMPACTED domain.
 //
 // # The question it answers, and who has to agree on it
 //

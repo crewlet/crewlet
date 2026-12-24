@@ -24,10 +24,12 @@ import (
 // sent it again, and lostUnreadMark the one that says what would tell could not
 // be read. No decoder is handed either ([recordMarks.take]). The second leaves
 // the spend short as a record unread does, and not a cap unheld: no request is
-// counted off these lines.
+// counted off these lines. lostHeardMark is the one of a harness that can be
+// asked whether its losses are told ([lostWords]' asked), before its first request.
 const (
 	lostRequestMark = `{"type":"crewlet.request_lost"}`
 	lostUnreadMark  = `{"type":"crewlet.request_lost_unread"}`
+	lostHeardMark   = `{"type":"crewlet.request_lost_heard"}`
 )
 
 // requestLoser is a decoder whose harness's own stream says it lost a request
@@ -44,13 +46,17 @@ type lostStater interface{ statesLost() bool }
 // ended, and whether a sub-agent was cut at work then ([subagentWorker]); that its
 // reply was dropped for a newer message, or a side one was given up, or could not
 // be told on this release (requestended.go); that its record could not be read;
-// and whether its stream states each one sent again by a field.
-type lostSigns struct{ streamed, recorded, unanswered, subagentCut, dropped, side, sideUnread, recallLogMissing, unread, stated bool }
+// whether its stream states each one sent again by a field, and whether the run
+// said it would hear of one ([lostHeardMark]).
+type lostSigns struct {
+	streamed, recorded, unanswered, subagentCut, dropped, side, sideUnread, recallLogMissing, unread, stated, heard bool
+}
 
 // lostSignsOf is what dec's stream and marks say of the run's lost requests.
 func lostSignsOf(dec Decoder, marks recordMarks) lostSigns {
 	signs := lostSigns{recorded: marks.lost, unanswered: marks.unanswered, dropped: marks.dropped,
-		side: marks.side, sideUnread: marks.sideUnread, recallLogMissing: marks.recallLogMissing, unread: marks.lostUnread}
+		side: marks.side, sideUnread: marks.sideUnread, recallLogMissing: marks.recallLogMissing, unread: marks.lostUnread,
+		heard: marks.lostHeard && !marks.lostUnread}
 	if ender, ok := dec.(unanswerer); ok {
 		signs.unanswered = signs.unanswered || ender.unanswered()
 	}
@@ -98,7 +104,7 @@ var lostReleases = map[string][]string{
 	CodexName:          {"0.171.0"},
 	CopilotName:        {"1.0.129"},
 	GrokName:           {"2.0.15"},
-	HermesName:         {"0.23.3"},
+	HermesName:         {"0.23.3", "1.0.8", "1.1.0"},
 	KimiName:           {"2.7.2"},
 	MuseName:           {"1.4.25"},
 	OpenCodeName:       {"2.3.2"},
@@ -107,29 +113,31 @@ var lostReleases = map[string][]string{
 }
 
 // lostWords is the runners that tell a lost request from a refused one by WORDS
-// of their harness, in its stream, in its record, or in both. Such words are read
-// on [lostReleases] alone. A runner not here, and the side of one that says
-// false, reads FIELDS (a status, a kind of failure), on every release, as the
-// rest of what its run is charged by is: words there only leave out a connection
-// never made. ended is the same of a request unanswered as the run ended
-// or a side request given up (requestended.go), which Grok Build's record tells by
-// words. QWEN CODE IS NOT HERE: it words its recall's end alone, which its script
-// reads on the measured release and else says unread (qwenrecall.go).
-var lostWords = map[string]struct{ stream, record, ended bool }{
+// of their harness, in its stream, in its record, or in both, read on
+// [lostReleases] alone. A runner not here, and the side of one that says false,
+// reads FIELDS (a status, a kind of failure), on every release, as the rest of
+// what its run is charged by is. ended is the same of a request unanswered as the
+// run ended or a side request given up (requestended.go), which Grok Build's
+// record tells by words. asked is a harness each run asks whether its losses are
+// still told in those words and heard: the answer stands in its release's place,
+// and a loss heard is one whatever it is. Hermes Agent's plugin, inside it, asks.
+// QWEN CODE IS NOT HERE: it words its recall's end alone, which its script reads
+// on the measured release and else says unread (qwenrecall.go).
+var lostWords = map[string]struct{ stream, record, ended, asked bool }{
 	AntigravityCLIName: {record: true},
 	ClaudeCodeName:     {record: true},
 	CodexName:          {stream: true, record: true},
 	GrokName:           {record: true, ended: true},
-	HermesName:         {record: true},
+	HermesName:         {record: true, asked: true},
 	PiName:             {stream: true},
 }
 
 // lostOn is why the spend of a run of harness, charged result, is short by its lost
 // requests, "" where it is not. What its release words is read on a release measured
-// ([lostReleases]) and is words not read on any other, but where its stream states
-// each ([lostStater]). A run that left no record of its session (started false) ran
-// no harness, and one charged nothing asked for nothing: words not read leave
-// neither short.
+// ([lostReleases]), or by a run that said it hears it (lostWords' asked), and is
+// words not read on any other, but where its stream states each ([lostStater]).
+// A run that left no record of its session (started false) ran no harness, and
+// one charged nothing asked for nothing: words not read leave neither short.
 //
 // ONE REASON IS NAMED WHERE SEVERAL HOLD, AND IT NEVER HIDES AN ALARM: first one
 // that always raises `spend_unread`, then those the run's own end or a message
@@ -139,8 +147,11 @@ var lostWords = map[string]struct{ stream, record, ended bool }{
 func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns) types.SpendGapWhy {
 	words, worded := lostWords[harness]
 	unmeasured := worded && started && !slices.Contains(lostReleases[harness], result.HarnessVersion)
+	if words.asked {
+		unmeasured = started && !signs.heard
+	}
 	switch {
-	case signs.streamed && (!unmeasured || !words.stream), signs.recorded && (!unmeasured || !words.record):
+	case signs.streamed && (!unmeasured || !words.stream), signs.recorded && (!unmeasured || !words.record || words.asked):
 		return types.SpendWhyRequestLost
 	case (unmeasured && !signs.stated || signs.sideUnread) && result.InputTokens+result.OutputTokens != 0:
 		return types.SpendWhyLostUnread

@@ -1,6 +1,6 @@
 // Package gitlet is THE CODE DOMAIN of Gitlet, the engine's own git host: the
-// company's git repositories as records on one ordered log, CREWLET_CODE_LOG —
-// the state log's eleventh domain, strict and identity-claiming.
+// company's git repositories as records on one ordered log, CREWLET_CODE_LOG, a
+// state-log domain, strict and identity-claiming.
 //
 // # A repository is rows
 //

@@ -240,10 +240,6 @@ var fieldsRead = map[string][]string{
 		"Turns.BusyMS: turns.busy_ms",
 		"Turns.WorkingMS: turns.working_ms",
 	},
-	"vectors": {
-		"MeasureRecord.Name: measure.name",
-		"ReassignRecord.Name: reassign.name",
-	},
 }
 
 // nearMaxReadFields is where a table is near its bound: past it there is still

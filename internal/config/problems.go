@@ -942,7 +942,7 @@ func (b *Bootstrap) Warnings() []Warning {
 	//
 	// Every ceiling the trim alone holds back is named: the ordered logs have
 	// no age bound, and one field sent an operator to the wrong ceiling. The
-	// compacted logs count too (`backup_age` covers every running log). A test
+	// compacted one counts too (`backup_age` covers every running log). A test
 	// holds the message to every [Stream] field.
 	//
 	// Only where the floor is read: [placement.NodeProfile.HoldsData], not
@@ -973,13 +973,12 @@ func (b *Bootstrap) Warnings() []Warning {
 				"`stream.atlas_log_max_bytes`, where it refuses every edit "+
 				"somebody makes to the atlas, and "+
 				"`stream.advisor_log_max_bytes`, where the Advisor records "+
-				"nothing new and refuses every decision on a finding. The two "+
-				"compacted logs "+
-				"(`stream.tracker_vectors_max_bytes`, "+
-				"`stream.usage_log_max_bytes`) age their records out on the "+
-				"broker regardless, but wait on an acknowledgement just the "+
-				"same: each log's `backup_age` alarm fires until it has one, "+
-				"and again once it is older than `backup_max_age`"))
+				"nothing new and refuses every decision on a finding. The "+
+				"compacted usage log (`stream.usage_log_max_bytes`) ages its "+
+				"records out on the broker regardless, but waits on an "+
+				"acknowledgement just the same: each log's `backup_age` alarm "+
+				"fires until it has one, and again once it is older than "+
+				"`backup_max_age`"))
 	}
 
 	// A BACKUP A PERSON OWES HAS NO OWNER. The engine's schedule owes nobody

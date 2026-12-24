@@ -29,7 +29,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/schedule"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -50,7 +49,6 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 
 	declared := map[string][3]string{
 		worklet.Domain{}.Name(): {topics.TrackerLogStream, topics.TrackerLogPrefix, topics.TrackerLogWildcard},
-		search.Domain{}.Name():  {topics.TrackerVectorsStream, topics.TrackerVectorsPrefix, topics.TrackerVectorsWildcard},
 		doclet.Domain{}.Name():  {topics.PagesLogStream, topics.PagesLogPrefix, topics.PagesLogWildcard},
 		usage.Domain{}.Name():   {topics.UsageLogStream, topics.UsageLogPrefix, topics.UsageLogWildcard},
 		gitlet.Domain{}.Name():  {topics.CodeLogStream, topics.CodeLogPrefix, topics.CodeLogWildcard},
@@ -156,11 +154,11 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 		}
 	}
 	// AND ITS DUTIES AND ARTEFACTS ARE WHERE THEY ARE DECLARED: the trim and the
-	// embedding are one fleet singleton each, on the lease named here, which
-	// the next build must claim too so two builds in a rolling upgrade contend
-	// for ONE lease; and the snapshots are in their directory.
+	// code retention are one fleet singleton each, on the lease named here,
+	// which the next build must claim too so two builds in a rolling upgrade
+	// contend for ONE lease; and the snapshots are in their directory.
 	for duty, resource := range map[string]string{
-		retentionDutyName: "worker:retention", embedDutyName: "worker:embeddings",
+		retentionDutyName: "worker:retention", codeRetentionDutyName: "worker:code-retention",
 	} {
 		claim := e.workerDuty(duty, retentionDutyTTL)
 		if claim == nil {

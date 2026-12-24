@@ -18,9 +18,9 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -73,7 +73,7 @@ func judged(ctx context.Context, l *localEstate, domain string) (estate.Backend,
 var (
 	trackerName = worklet.Domain{}.Name()
 	pagesName   = doclet.Domain{}.Name()
-	vectorsName = search.Domain{}.Name()
+	usageName   = usage.Domain{}.Name()
 	codeName    = gitlet.Domain{}.Name()
 )
 

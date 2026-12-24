@@ -82,8 +82,7 @@ func testKeyMaterial(t *testing.T) string {
 	return secrets.EncodeKey(key)
 }
 
-// parsedCompany is the Tier B half OpenBackends needs, for the one field it
-// reads: the width of the configured embedding vectors.
+// parsedCompany is the company of doc.
 func parsedCompany(t *testing.T, doc string) *config.Company {
 	t.Helper()
 	c, err := config.ParseCompany([]byte(doc))
@@ -805,67 +804,6 @@ func TestABootAgainstAServerBelowTheContractIsRefusedByName(t *testing.T) {
 					"boot writes; it should carry, on a line of its own:\n%s", printed)
 			}
 		})
-	}
-}
-
-// AN APPLY MAY MOVE THE EMBEDDING WIDTH. Search keeps each (model, width)
-// pair as a space of its own and refuses a vector of any other width at
-// publish (internal/search's pack), so the engine holds no width of its own:
-// the epoch's embedder is rebuilt at the new width, and dropping the provider
-// leaves none.
-//
-// Mutation: hold the first width against a later apply, and the narrow
-// revision is refused.
-func TestAnApplyMayMoveTheEmbeddingWidth(t *testing.T) {
-	t.Parallel()
-	const noVectors = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-roles:
-  - name: CEO
-    handle: ceo
-    llm: zulu
-`
-	const wide = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-  embeddings:
-    type: openai
-    model: text-embedding-3-large
-    api_key: ${K}
-    dimensions: 3072
-roles:
-  - name: CEO
-    handle: ceo
-    llm: zulu
-`
-	narrow := strings.Replace(wide, "dimensions: 3072", "dimensions: 1536", 1)
-	narrow = strings.Replace(narrow, "text-embedding-3-large", "text-embedding-3-small", 1)
-
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, wide),
-		Environment: config.MapSource{"K": "test-key"}})
-	if got := engine.EmbedderWidth(e); got != 3072 {
-		t.Fatalf("booted with an embedder %d wide, want 3072", got)
-	}
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, narrow), time.Now()); err != nil {
-		t.Fatalf("a revision moving the width was refused: %v", err)
-	}
-	if got := engine.EmbedderWidth(e); got != 1536 {
-		t.Errorf("after the narrow apply the embedder is %d wide, want 1536", got)
-	}
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, noVectors), time.Now()); err != nil {
-		t.Fatalf("apply the removal: %v", err)
-	}
-	if got := engine.EmbedderWidth(e); got != 0 {
-		t.Errorf("a company with no embeddings provider left an embedder %d wide", got)
 	}
 }
 

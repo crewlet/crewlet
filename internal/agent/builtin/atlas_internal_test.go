@@ -33,9 +33,8 @@ func TestAVendorsListingInTheAtlasIsAnOutsidePartysText(t *testing.T) {
 	}
 }
 
-// A SEAT REACHES THE MODELS ITS OWN CHAINS NAME, and the embeddings every
-// seat's searches use, and no other model: a model another seat runs on is
-// outside its reach like a server it has no access to.
+// A SEAT REACHES THE MODELS ITS OWN CHAINS NAME and no other: a model another
+// seat runs on is outside its reach like a server it has no access to.
 //
 // Mutation: answer every model as within reach, and yankee is reached.
 func TestASeatReachesTheModelsItsOwnChainsName(t *testing.T) {
@@ -59,7 +58,7 @@ func TestASeatReachesTheModelsItsOwnChainsName(t *testing.T) {
 		return atlas.Entry{Ref: r, Members: []atlas.Ref{r}}
 	}
 	for key, want := range map[string]bool{
-		atlas.ModelLLMPrefix + "/zulu": true, atlas.ModelLLMPrefix + "/yankee": false, atlas.ModelEmbeddings: true,
+		atlas.ModelLLMPrefix + "/zulu": true, atlas.ModelLLMPrefix + "/yankee": false,
 	} {
 		if got := reach(model(key)); got != want {
 			t.Errorf("sre reaches %s: %v, want %v", key, got, want)

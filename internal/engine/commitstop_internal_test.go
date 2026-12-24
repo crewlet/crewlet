@@ -81,7 +81,6 @@ func TestEveryStateLogPublisherStopsBeforeTheAdmissionIsWithdrawn(t *testing.T) 
 	}
 	for _, c := range []struct{ stop, appends string }{
 		{"stopRetention", "the trim's purges and trimmed records"},
-		{"stopEmbedding", "the vector log's records"},
 		{"stopUsage", "the usage log's records"},
 		{"stopCodeRetention", "the code log's purge steps and re-declarations"},
 		{"stopCodeRepos", "a code log record for every repository an activation changed"},

@@ -821,7 +821,7 @@ test("Assign task finds a task, then asks why, and hands it over against the ver
   mount("#/company/org/seats/swe", {
     answers: {
       viewer: { ...OPERATOR, acts: EVERY_ACT },
-      work_search: { hits, available: true, mode: "hybrid" },
+      work_search: { hits, available: true },
       // THE TASK ASKED FOR, by the id a Worklet task is asked by, answered as
       // the engine answers it: its id and key both.
       work_item: (p: Record<string, unknown>) => {
@@ -884,7 +884,7 @@ test("Assign task lists the tasks it can hand over first, and the seat's own as 
   mount("#/company/org/seats/swe", {
     answers: {
       viewer: { ...OPERATOR, acts: EVERY_ACT },
-      work_search: { hits, available: true, mode: "hybrid" },
+      work_search: { hits, available: true },
     },
     agents: [WORKING],
   });
@@ -906,7 +906,25 @@ test("Assign task lists the tasks it can hand over first, and the seat's own as 
   // CHOOSING ONE DOES NOTHING: it is not a choice.
   fireEvent.mouseDown(options[2]!);
   expect(dialog.queryByLabelText(/Why it is theirs now/)).toBeNull();
-  expect(askedFor("work_search").at(-1)?.params).toMatchObject({ q: "retry", limit: 25 });
+  expect(askedFor("work_search").at(-1)?.params).toEqual({ q: "retry", limit: 25 });
+});
+
+test("Assign task does not say a task is missing while the index is building", async () => {
+  mount("#/company/org/seats/swe", {
+    answers: {
+      viewer: { ...OPERATOR, acts: EVERY_ACT },
+      work_search: { hits: [], available: false, reason: "building" },
+    },
+    agents: [WORKING],
+  });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Assign task" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Assign a task to SWE" }));
+  fireEvent.change(dialog.getByRole("combobox", { name: /Find a task/ }), {
+    target: { value: "retry" },
+  });
+  expect(await dialog.findByText("Still indexing. Try again shortly.")).toBeTruthy();
+  expect(dialog.queryByText(/No task matches/)).toBeNull();
 });
 
 // WHOSE A TASK IS, ONCE THE READ LANDS, IS THE READ'S: the list was drawn from
@@ -924,7 +942,6 @@ test("Assign task decides whose the task is from the read, not the search's answ
           { id: "t-21", key: "ENG-21", title: "Moved here", assignee: "cto" },
         ],
         available: true,
-        mode: "hybrid",
       },
       work_item: (p: Record<string, unknown>) => ({
         task: {

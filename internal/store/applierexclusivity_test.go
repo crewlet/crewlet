@@ -543,12 +543,6 @@ var allowedReplicatedWriter = []allowance{
 			"visibility, kind and status (apply_repotallies.go).",
 	},
 	{
-		Prefix: "internal/search/apply", Kind: mechanism,
-		Why: "The embedding domain's applier. The vectors are compacted and " +
-			"claim no identity, but they are still written only from a " +
-			"committed record.",
-	},
-	{
 		Prefix: "internal/iamdomain/apply", Kind: mechanism,
 		Why: "The identity estate's applier, across the files it is split " +
 			"over: the record and its two gates, the person and their " +

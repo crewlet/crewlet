@@ -272,7 +272,7 @@ func TestNotYetVisibleIsNotAPlacementFailure(t *testing.T) {
 	}
 	// WRAPPED, because that is how it reaches the caller.
 	if !NotYetVisible(errors.Join(
-		errors.New(`open the log "CREWLET_TRACKER_VECTORS"`), notFound)) {
+		errors.New(`open the log "CREWLET_USAGE_LOG"`), notFound)) {
 		t.Error("a wrapped not-found is not recognised")
 	}
 

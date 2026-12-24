@@ -754,8 +754,8 @@ func (x *Indexer) Ready() bool { return x.ReadyFor() }
 // one of them must not be held back by the other's lap. A name this index does
 // not cover is ignored rather than refused: the source filter crosses the
 // broker, and a peer running a build that knows a corpus this one does not
-// must narrow to what it can answer — the reasoning [sourcesOf] states for the
-// same value.
+// must narrow to what it can answer, or a rolling upgrade would turn a fleet's
+// every answer partial.
 func (x *Indexer) ReadyFor(sources ...string) bool {
 	if x == nil {
 		return false

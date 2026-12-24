@@ -215,10 +215,9 @@ func TestRunBootsTheEngineOnTheRevisionItsStoreActivated(t *testing.T) {
 // A FILE THE BOOT WILL IMPORT IS NOT WHAT THE ENGINE BOOTS ON.
 //
 // Booting on a Tier B file built what outlived the reconcile that replaced it:
-// credential bundles restored into empty logins, and the store opened at the
-// file's embedding width. Where the file is to be imported the node boots
-// UNCONFIGURED, and import plus first reconcile bring the company in before a
-// seat is claimed.
+// credential bundles restored into empty logins. Where the file is to be
+// imported the node boots UNCONFIGURED, and import plus first reconcile bring
+// the company in before a seat is claimed.
 //
 // -import-company READS NOTHING FROM THE STORE, which keeps it a repair when
 // the stored revision is refused. A SCRATCH store is not read either: it is

@@ -151,9 +151,7 @@ func TestTheProvidersBlockStillRejectsUnknownFields(t *testing.T) {
 	_, err := config.ParseCompany([]byte(`
 name: Acme
 providers:
-  embeddigns:
-    type: openai
-    model: text-embedding-3-small
+  sandbxo: {fake: true}
 roles:
   - name: CEO
     handle: ceo
@@ -161,7 +159,7 @@ roles:
 	if err == nil {
 		t.Fatal("a misspelt providers field was accepted")
 	}
-	if !strings.Contains(err.Error(), "embeddigns") {
+	if !strings.Contains(err.Error(), "sandbxo") {
 		t.Errorf("the error does not name the unknown field: %v", err)
 	}
 }

@@ -649,6 +649,8 @@ var contract = []Entry{
 	{"FINDING_CATEGORIES", ReadLiteral, "internal/gitlet.TestTheDashboardRaisesFindingsInTheEnginesWords"},
 	{"CODE_PHRASES", ReadLiteral, "internal/gitlet.TestEveryCodeReasonReadsAsEnglishOnTheClient"},
 	{"CODE_ALARM_KINDS", ReadLiteral, "internal/gitlet.TestTheDashboardKnowsEveryCodeAlarm"},
+	{"CodeRepairAnswer", ReadInterface, "internal/api.TestTheRepairButtonReadsWhatTheRouteSends"},
+	{"CodeRepairCopy", ReadInterface, "internal/api.TestTheRepairButtonReadsWhatTheRouteSends"},
 	{"CODE_MAX_BLAME_LINES", ReadScalar, "internal/gitlet.TestTheDashboardBlamesNoWiderARangeThanTheEngineAnswers"},
 	{"CHANGE_PART_PAGE", ReadScalar, "internal/gitlet.TestTheDashboardReadsAChangesConversationAtTheEnginesPage"},
 	{"CHECK_STATES", ReadLiteral, "internal/gitlet.TestTheDashboardKnowsEveryStateOfACheck"},

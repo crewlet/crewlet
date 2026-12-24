@@ -9,7 +9,8 @@
  *  - A TITLE ALREADY TAKEN IN THE SPACE IS SAID UNDER THE FIELD and holds both
  *    presses, beside a way to open the page that has it.
  *  - A TEMPLATE NEVER REPLACES WRITING.
- *  - SIMILAR PAGES ARE THE KNOWLEDGE SEARCH ON THE TITLE, asked once it rests.
+ *  - SIMILAR PAGES ARE THE KNOWLEDGE SEARCH ON THE TITLE, asked once it rests,
+ *    and one that did not run is never a title nobody wrote about.
  *  - NOTHING TYPED IS LOST TO A PRESS: Discard asks first.
  */
 
@@ -29,7 +30,7 @@ import { Router } from "~/app/router.tsx";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { reloadForTest } from "~/lib/prefs.ts";
-import { LiveSocket, Store } from "~/protocol/index.ts";
+import { LiveSocket, Store, type KnowledgeAnswer } from "~/protocol/index.ts";
 import { healthFrame } from "~/test/health.ts";
 import { fill, loadRichEditor } from "~/test/richEditor.ts";
 import { withDerived } from "~/test/org.ts";
@@ -109,7 +110,8 @@ afterEach(() => {
   location.hash = "#/";
 });
 
-function mount() {
+/** The composer over an engine whose search finds one page, answers `similar` over that, or fails. */
+function mount(similar: Partial<KnowledgeAnswer> | Error = {}) {
   const store = new Store();
   store.applyHealth(healthFrame({ nodes: 1 }));
   store.applyOrg(withDerived(ORG) as never);
@@ -149,30 +151,33 @@ function mount() {
           limit: 500,
           total: 1,
         });
-      case "knowledge":
-        return Promise.resolve({
+      case "knowledge": {
+        if (similar instanceof Error) return Promise.reject(similar);
+        const answer: KnowledgeAnswer = {
           backend: "native",
-          query: p.q,
-          mode: p.mode,
-          served_mode: p.q ? "keyword" : "",
-          modes: ["keyword"],
-          degraded: "",
+          query: String(p.q),
           available: true,
           reason: "",
           note: "",
-          hits: p.q
-            ? [
-                {
-                  id: TAKEN,
-                  title: "Deploy runbook",
-                  url: "",
-                  container: "ENG",
-                  snippet: "",
-                  updated_at: "",
-                },
-              ]
-            : [],
-        });
+          coverage: {
+            nodes: [{ id: "node-1", answered: true, error: "" }],
+            complete: true,
+            buckets_missing: 0,
+          },
+          hits: [
+            {
+              id: TAKEN,
+              title: "Deploy runbook",
+              url: "",
+              container: "ENG",
+              snippet: "",
+              updated_at: "",
+            },
+          ],
+          ...similar,
+        };
+        return Promise.resolve(answer);
+      }
       default:
         return Promise.resolve({});
     }
@@ -325,7 +330,26 @@ test("similar pages are the knowledge search on the title, once it rests", async
   await waitFor(() =>
     expect(within(side).getByRole("link", { name: /Deploy runbook/ })).toBeTruthy(),
   );
-  expect(asked.filter((a) => a.kind === "knowledge" && a.params.q === "Deploy")).toHaveLength(1);
+  // AND NOTHING ELSE IS ASKED OF THE SEARCH, before the title or beside it.
+  expect(asked.filter((a) => a.kind === "knowledge").map((a) => a.params)).toEqual([
+    { q: "Deploy" },
+  ]);
+});
+
+test.each([
+  ["nothing matched", { hits: [] }, "Nothing similar yet."],
+  [
+    "its index is still building",
+    { hits: [], available: false, reason: "building" },
+    "Still indexing. Try again shortly.",
+  ],
+  ["it failed", new Error("query_failed"), "Page search did not run."],
+])("a search for similar pages with none to show says why: %s", async (_, similar, said) => {
+  mount(similar);
+  await settle();
+  fireEvent.change(title(), { target: { value: "Deploy" } });
+  const side = screen.getByRole("complementary", { name: "About the new page" });
+  expect(await within(side).findByText(said)).toBeTruthy();
 });
 
 test("Discard asks first when something is written, and leaves for where it came from", async () => {

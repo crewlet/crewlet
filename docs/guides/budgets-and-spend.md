@@ -76,7 +76,7 @@ Every ceiling is part of the company document. The **company's** `token_budget`,
 
 **The live 24 hours** are held by each node's live projection: the phase and auxiliary records of the last day, folded on every node and pushed over the dashboard's socket every few seconds (the [`tokens` push](../reference/api-endpoints.md#pushes)). It is instant and can list recent turns one by one; no screen of the bundled dashboard draws it.
 
-**Every named window** (7, 30 or 90 days, or two dates you name) is read from the replicated [`usage` domain](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day). Every data node derives its own day from its own event log (its own seats' and those of nodes without `data` whose events it keeps through [custody](deployment.md#custody-the-rows-of-a-node-without-data)) and publishes it whole; every data node applies every data node's days. So a named window is:
+**Every named window** (7, 30 or 90 days, or two dates you name) is read from the replicated [`usage` domain](replication.md#the-compacted-domain-each-data-nodes-day). Every data node derives its own day from its own event log (its own seats' and those of nodes without `data` whose events it keeps through [custody](deployment.md#custody-the-rows-of-a-node-without-data)) and publishes it whole; every data node applies every data node's days. So a named window is:
 
 - **the company's**, whichever node answers;
 - **whole company days** on the company's clock, so "the last 7 days" is the same seven days everywhere;
@@ -125,11 +125,6 @@ Each call states its **stage** (whose cost it is) and its **purpose**:
 **A person is their own row.** What is spent for a person (their Ask Crewlet questions) names no agent seat, so per-seat breakdowns draw it as the person's row (`person: true`), with no turns. It reaches the named windows as the `usage` domain's person record, published with the rest of the node's day.
 
 **Coalesced, a flush behind.** A node's ledger keeps one record per (stage, seat or person, turn, purpose, model, provider entry, company day its call was charged in; a call charged across midnight files each day's share, the earlier with no call) and publishes it every **15 seconds**. Seventy calls of one key in a flush are one record of seventy calls. The live window therefore trails the counter by up to one flush, a named window by up to two (the flush and the usage publisher's own tick). Every figure's **calls** are provider calls (a phase's model rounds; an executor launch's own turns as its harness reported them, one per launch where it reports none, as OpenCode; an auxiliary record's coalesced calls), never records. The executor's own record counts none, since its run's calls are its launches'.
-
-**What is not counted: embeddings.** Calls that turn text into vectors are metered by neither the counter nor the rollup: they run on the embeddings provider, not a seat's model chain, and a token budget does not judge them. That bill appears at the embeddings provider, made of:
-
-- **The corpus.** The fleet's embedding duty embeds changed pages and tasks, once for the fleet.
-- **Every knowledge or work search that ranks by meaning** (`semantic`, or `hybrid`, the default, over Doclet and Worklet) embeds its query: `search_knowledge`, `search_work_items`, the operator tools, and the API's and dashboard's search. A query vector is cached per node (1 024 entries, cleared when the model changes), so a phrase searched again soon costs nothing.
 
 ### Why the counter and the rollup still differ
 
@@ -216,7 +211,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Codex | **words** of its stream and of its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
 | Copilot | its stream's `model.call_failure` (`failureKind`, `statusCode`) | 1.0.129 |
 | Grok Build | **words** of its daemon logs | 2.0.15 |
-| Hermes Agent | **words** of its own warnings, through the run's plugin | 0.23.3 |
+| Hermes Agent | **words** of its own warnings, through the run's plugin, on every release that still has them | 0.23.3, 1.0.8, 1.1.0 |
 | Kimi Code | its server's events, each subagent's included (a retry's `status_code`) | 2.7.2 |
 | Muse Code | its session's `session.jsonl` and each subagent's (`error_kind`, `http_status`) | 1.4.25 |
 | OpenCode | its server's events, through the run's count plugin (a retry's `status`) | 2.3.2 |
@@ -224,7 +219,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Qwen Code | its records of requests (`api_error`, its `status_code`); **words** of its debug log, a memory recall's, which the run switches on for this on this release alone (`QWEN_DEBUG_LOG_FILE`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
-- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text, nor is Qwen Code's, whose run is marked so only where it started with a memory to recall.
+- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Hermes Agent's only where its plugin, asking the Hermes that runs, finds that it no longer words a lost request so or no longer lets the plugin hear it, and Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text, nor is Qwen Code's, whose run is marked so only where it started with a memory to recall.
 - **Only the fact is kept**, never a line of a log. Claude Code's and Qwen Code's debug logs and Codex's server log are deleted as the run ends, a teardown included. Where the box's own environment has Qwen Code's log on, its files stay.
 - **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
 - **Not marked:** a compaction's of a Codex subagent cut off part-way, where Codex compacts by itself, which nothing says.

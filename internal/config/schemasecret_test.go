@@ -32,7 +32,6 @@ func TestSchemaMarksExactlyWhatRedactionMasks(t *testing.T) {
 		{TierCompany, reflect.TypeFor[Company](), []string{
 			"providers.llm{}.auth.api_key",
 			"providers.llm{}.env{}",
-			"providers.embeddings.api_key",
 			"mcp_servers[].env{}",
 			"mcp_servers[].headers{}",
 			"roles[].mcp_env{}{}",

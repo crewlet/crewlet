@@ -18,6 +18,7 @@ var aloneRoutes = []catalog.Route{
 	{Pattern: "POST /mcp-servers/{name}/check", Action: authz.ActionToolsCheck, Effect: authz.EffectRewrites},
 	{Pattern: "POST /llm/providers/{key}/host-login/check", Action: authz.ActionModelsCheck, Effect: authz.EffectRewrites},
 	{Pattern: "GET /llm/providers/{key}/check", Action: authz.ActionModelsCheck},
+	{Pattern: "POST /gitlet/repair", Action: authz.ActionCodeRepair, Effect: authz.EffectRewrites},
 	{Pattern: "PATCH /config", Action: authz.ActionOrgWrite},
 }
 
@@ -38,8 +39,8 @@ func alone(t *testing.T) *catalog.Alone {
 func TestWhatCrewletMaySendIsWhatTheTableMarks(t *testing.T) {
 	t.Parallel()
 	a := alone(t)
-	want := []string{"POST /llm/providers/{key}/host-login/check", "POST /mcp-servers/{name}/check",
-		"POST /mcp-servers/{name}/retry"}
+	want := []string{"POST /gitlet/repair", "POST /llm/providers/{key}/host-login/check",
+		"POST /mcp-servers/{name}/check", "POST /mcp-servers/{name}/retry"}
 	if got := a.Patterns(); !slices.Equal(got, want) {
 		t.Errorf("it may send %q, want %q", got, want)
 	}
@@ -56,16 +57,16 @@ func TestWhatCrewletMaySendIsWhatTheTableMarks(t *testing.T) {
 			t.Errorf("a line of the list is %q, want %s and what it does", line, want[i])
 		}
 	}
-	whole, err := a.Document(want[2])
-	if err != nil || len(whole) < 3*len(lines[2]) || !strings.HasPrefix(whole, want[2]+"\n") {
+	whole, err := a.Document(want[3])
+	if err != nil || len(whole) < 3*len(lines[3]) || !strings.HasPrefix(whole, want[3]+"\n") {
 		t.Errorf("one route's documentation is %.400q (%v), want the reference's own section", whole, err)
 	}
 	for _, route := range []string{"POST /mcp-servers/{name}/restart", "GET /llm/providers/{key}/check", "PATCH /config"} {
-		if text, err := a.Document(route); err == nil || !strings.Contains(err.Error(), want[2]) {
+		if text, err := a.Document(route); err == nil || !strings.Contains(err.Error(), want[3]) {
 			t.Errorf("%s is answered %.80q (%v), want it refused naming what there is", route, text, err)
 		}
 	}
-	if _, err := a.Document("POST /mcp-servers/linear/retry"); err == nil || !strings.Contains(err.Error(), want[2]) ||
+	if _, err := a.Document("POST /mcp-servers/linear/retry"); err == nil || !strings.Contains(err.Error(), want[3]) ||
 		!strings.Contains(err.Error(), "linear") {
 		t.Errorf("a filled-in address is answered %v, want the route it is and its value", err)
 	}
@@ -89,6 +90,8 @@ func TestARequestIsNamedAsItIsSentAndSaid(t *testing.T) {
 			"/mcp-servers/my%20docs/check", "Tested MCP server my docs", ""},
 		"a sign-in": {catalog.Args{"route": "POST /llm/providers/{key}/host-login/check", "path": map[string]any{"key": "fast"}},
 			"/llm/providers/fast/host-login/check", "Checked the sign-in of model fast", ""},
+		"what names nothing": {catalog.Args{"route": "POST /gitlet/repair"}, "/gitlet/repair",
+			"Had the damaged copies of repositories repaired", ""},
 	} {
 		got, err := a.Name(c.args)
 		if err != nil {

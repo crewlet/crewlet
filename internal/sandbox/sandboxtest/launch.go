@@ -82,7 +82,7 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 		if got.Launch.Entry != "entry-secondary" {
 			t.Errorf("the relaunch's record names entry %q, want its own", got.Launch.Entry)
 		}
-		want := sandbox.PriorBox{SandboxID: "box-9", Placement: "direct",
+		want := sandbox.PriorBox{Job: attachedRow.LaunchID, SandboxID: "box-9", Placement: "direct",
 			Harness: "claude-code", Status: sandbox.StatusRunning, LaunchNode: "node-a", Entry: "entry-primary",
 			SignInID: "sign-in-1"}
 		prior := opened.Prior

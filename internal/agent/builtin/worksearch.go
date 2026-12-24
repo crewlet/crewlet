@@ -66,22 +66,14 @@ func (t *searchWorkItems) Parameters() map[string]any {
 			"text": map[string]any{
 				"type": "string",
 				"description": fmt.Sprintf("What the work is about, in plain words "+
-					"— at most %d bytes. Not a query language.", knowledge.MaxQueryBytes),
+					"— at most %d bytes. Not a query language. An item is found by its "+
+					"words, in any of their forms, so where these find nothing, try "+
+					"others for the same thing.", knowledge.MaxQueryBytes),
 			},
 			"limit": map[string]any{
 				"type": "integer",
 				"description": fmt.Sprintf("How many to return, 1..%d (default %d).",
 					worklet.MaxSearchLimit, worklet.SearchLimit),
-			},
-			"mode": map[string]any{
-				"type": "string",
-				"enum": []any{string(knowledge.ModeHybrid), string(knowledge.ModeKeyword),
-					string(knowledge.ModeSemantic)},
-				"description": "How to rank. `hybrid` (the default) ranks by the " +
-					"words and by meaning together. `keyword` ranks by the words " +
-					"alone — for an exact name, identifier or error text. " +
-					"`semantic` ranks by meaning alone — to find an item that " +
-					"describes the same work in other words.",
 			},
 		},
 		"required": []any{"text"},
@@ -117,16 +109,8 @@ func (t *searchWorkItems) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"most %d — say what the work is about in a phrase, not the task or a "+
 			"pasted thread.", len(text), knowledge.MaxQueryBytes)), nil
 	}
-	// The mode vocabulary is the one `search_knowledge` and the dashboard
-	// share. An unknown mode is refused, naming the known ones: falling back
-	// to the default would answer a different question.
-	mode, err := knowledge.ParseMode(argString(args, "mode"))
-	if err != nil {
-		return refusedBy(tools.RefusalInvalid, err, unknownMode(SearchWorkItemsTool,
-			argString(args, "mode"))), nil
-	}
 	answer, err := t.deps.Search.Search(ctx, worklet.SearchQuery{
-		Text: text, Limit: argInt(args, "limit", 0), Mode: mode,
+		Text: text, Limit: argInt(args, "limit", 0),
 	})
 	switch {
 	case errors.Is(err, worklet.ErrIndexBuilding):
@@ -143,17 +127,15 @@ func (t *searchWorkItems) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if hits == nil {
 		hits = []worklet.Ranked{}
 	}
-	out := map[string]any{"query": text, "matches": hits, "count": len(hits),
-		"mode": string(answer.ServedMode)}
-	// A ranking other than the one asked for is said, or a seat reads a
-	// keyword or empty semantic answer as "nothing describes this"
-	// (internal/knowledge's mode doc).
-	if note := workDegradedNote(mode, answer.Outcome); note != "" {
-		out["degraded"] = note
-	}
-	if !answer.Coverage.Complete && answer.Coverage.BucketsMissing > 0 {
-		// Said, because a ranking over part of the corpus reads exactly
-		// like one over all of it.
+	out := map[string]any{"query": text, "matches": hits, "count": len(hits)}
+	// Said, because a ranking over part of the corpus, or none of it, reads
+	// exactly like one over all of it.
+	switch coverage := answer.Coverage; {
+	case !coverage.Searched():
+		out["partial"] = "none of the company's work could be searched just " +
+			"now, so this says nothing about whether an item exists — try " +
+			"again shortly"
+	case !coverage.Complete:
 		out["partial"] = "this search covered only part of the company's " +
 			"work — some of the fleet did not answer in time — so an item " +
 			"not listed here may still exist"
@@ -172,31 +154,4 @@ func (t *searchWorkItems) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		namesBy(read)
 	}
 	return read.answer(ctx, worklet.SearchWorkItemsTool, out, "Ask for fewer with `limit`.")
-}
-
-// workDegradedNote is what a work search that ranked other than it was asked to
-// owes the caller, or "" when it served the mode asked for.
-func workDegradedNote(asked knowledge.Mode, o knowledge.Outcome) string {
-	switch o.Degraded {
-	case knowledge.NotDegraded:
-		return ""
-	case knowledge.DegradedSemanticPartial:
-		return "meaning was ranked over only part of the company's work — " +
-			"some of the fleet could not compare by meaning — so an item " +
-			"that describes this in other words may be missing here"
-	}
-	why := "nothing ranks work items by meaning here"
-	switch o.Degraded {
-	case knowledge.DegradedNoEmbeddings:
-		why = "this company has no embeddings provider, so nothing ranks by meaning"
-	case knowledge.DegradedEmbeddingFailed:
-		why = "the query's meaning could not be computed just now; asking " +
-			"again may rank by it"
-	}
-	if asked.Resolved() == knowledge.ModeSemantic {
-		return "no search by meaning ran, so this says nothing about whether " +
-			"the work exists: " + why + ". Search with mode `keyword` to rank " +
-			"by the words instead"
-	}
-	return "ranked by the words alone: " + why
 }

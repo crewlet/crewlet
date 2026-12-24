@@ -37,7 +37,7 @@ func BenchmarkSearchFanOut(b *testing.B) {
 	}
 	indexAll(b, x)
 
-	q := search.FanQuery{Text: "migration plan retention sweep", Limit: 20}
+	q := search.FanQuery{Text: "migration plan retention sweep"}
 	golden := fanCell(b, x, corpus, []string{"n1"}, nil, q)
 
 	for _, n := range []int{1, 2, 4, 8} {
@@ -62,7 +62,7 @@ func BenchmarkSearchFanOut(b *testing.B) {
 
 // fanResult is one cell's measurement.
 type fanResult struct {
-	hits    []string
+	keys    []string
 	samples []time.Duration
 	missing int
 }
@@ -79,7 +79,7 @@ func (r fanResult) report(b *testing.B, golden fanResult, corpus, replicas int) 
 	// participant held — the number a fan-out with no predicate leaves
 	// exactly where it was.
 	b.ReportMetric(float64(corpus)/float64(replicas), "rows/node")
-	b.ReportMetric(recallOf(r.hits, golden.hits), "recall")
+	b.ReportMetric(recallOf(r.keys, golden.keys), "recall")
 	b.ReportMetric(float64(r.missing), "buckets-missing")
 }
 
@@ -110,7 +110,7 @@ func fanCell(b *testing.B, x *search.Indexer, corpus int, nodes, down []string, 
 			b.Fatalf("fan-out search: %v", err)
 		}
 		out.samples = append(out.samples, time.Since(started))
-		out.hits, out.missing = answer.Hits, answer.BucketsMissing
+		out.keys, out.missing = answer.Keys, answer.BucketsMissing
 	}
 	return out
 }

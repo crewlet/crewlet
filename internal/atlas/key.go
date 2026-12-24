@@ -223,9 +223,6 @@ func canonicalKey(k Kind, key string) (string, error) {
 		}
 		return canonical + "#" + name, nil
 	case KindModel:
-		if key == ModelEmbeddings {
-			return key, nil
-		}
 		return pathKey(key, ModelLLMPrefix)
 	case KindToolServer:
 		return pathKey(key, ToolServerPrefix)
@@ -262,8 +259,6 @@ func AddressHostKey(raw string) (string, error) {
 const (
 	// ModelLLMPrefix starts a model entry's key: llm/<entry key>.
 	ModelLLMPrefix = "llm"
-	// ModelEmbeddings is the key of the company's one embeddings entry.
-	ModelEmbeddings = "embeddings"
 	// ToolServerPrefix starts a tool server's key: mcp/<server name>.
 	ToolServerPrefix = "mcp"
 	// HostSSHPrefix starts the key of a server the SSH settings declare:

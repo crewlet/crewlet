@@ -5,14 +5,13 @@ import "github.com/crewlet/crewlet/internal/statelog"
 // THE USAGE DOMAIN'S HALF OF A REANCHOR: it declares it has none, yet a
 // recreated usage log still needs the reanchor.
 //
-// The applier's guard IS a position, as the vector domain's is: a seat-day's
-// head row and a schedule-day's rows move only for a record whose packed
-// position, (generation << 40) | sequence, is above the one they hold. A log
-// rebuilt at the SAME generation counts from 1 again, so every republished day
-// sits below the rows every peer holds and is refused: today's spend stops
-// moving on every node, silently. The next generation puts every record above
-// every old row. A reanchor is followed by every data node publishing every
-// day again (republish.go).
+// The applier's guard IS a position: a seat-day's head row and a schedule-day's
+// rows move only for a record whose packed position, (generation << 40) |
+// sequence, is above the one they hold. A log rebuilt at the SAME generation
+// counts from 1 again, so every republished day sits below the rows every peer
+// holds and is refused: today's spend stops moving on every node, silently. The
+// next generation puts every record above every old row. A reanchor is followed
+// by every data node publishing every day again (republish.go).
 
 // GenerationRecord is the usage domain's [statelog.GenerationEncoder], and it
 // reports that the domain keeps none. A generation record serves first-writer-

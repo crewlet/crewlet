@@ -66,7 +66,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"agent-", "agent-alice", "agent-alice-control",
 		// The state logs: a leaf, a wildcard, and a format string a
 		// hand-built subject would come from.
-		"crewlet.tracker.log.task.x", "crewlet.tracker.vectors.>",
+		"crewlet.tracker.log.task.x",
 		"crewlet.pages.log.%s.%s", "crewlet.usage.log.day",
 		"crewlet.code.log.repo.x",
 		"crewlet.iam.log.person.0f3c", "crewlet.iam.log.session.0f3c",
@@ -95,7 +95,6 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		topics.CodeLogSubject("repo", "x"),
 		topics.IamLogSubject("person", "x"),
 		topics.LogSubject(topics.UsageLogPrefix, "day", "x"),
-		topics.TrackerVectorsWildcard,
 		topics.ChatLogSubject("message", "x"),
 		topics.ChatLogWildcard,
 		topics.ExecutorLogSubject("conversation", "x"),

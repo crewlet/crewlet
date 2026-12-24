@@ -22,7 +22,15 @@ type edited struct {
 	Refused  string            `json:"refused"`
 	InFlight []json.RawMessage `json:"in_flight"`
 	Flights  []int             `json:"flights"`
-	Events   []event           `json:"events"`
+	Gated    []struct {
+		Tool string         `json:"tool"`
+		Args map[string]any `json:"args"`
+	} `json:"gated"`
+	Flown []struct {
+		Call   int  `json:"call"`
+		Failed bool `json:"failed"`
+	} `json:"flown"`
+	Events []event `json:"events"`
 }
 
 // edit hands the probe's one model connection message from from ("model" or

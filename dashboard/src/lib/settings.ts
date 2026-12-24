@@ -9,10 +9,10 @@
  * # The engine decides what a value may be
  *
  * No rule of these values is copied here: a domain's grammar, a space key's
- * shape, whether a zone exists and whether search by meaning has a provider
- * are each the validator's, and every save is checked by the engine first
- * (the dry run), whose refusal says it in a person's words. What a field
- * reads is only what it holds: text, a zone, a key, a list, or a switch.
+ * shape and whether a zone exists are each the validator's, and every save is
+ * checked by the engine first (the dry run), whose refusal says it in a
+ * person's words. What a field reads is only what it holds: text, a zone, a
+ * key, a list, or a switch.
  *
  * # The default is the key's absence
  *

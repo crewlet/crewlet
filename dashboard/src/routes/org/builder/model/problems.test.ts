@@ -104,21 +104,21 @@ describe("placeProblems", () => {
     ]);
   });
 
-  // WHERE AN ENTRY RUNS IS CHOSEN ON SETTINGS › MODELS, so an advisory at a
-  // model entry or at the sandbox default links there.
-  test("a model entry's or the sandbox default's warning links to Settings › Models & Fleets", () => {
+  // THE MODELS, THEIR FLEETS AND WHERE THEY RUN are chosen on Settings › Models
+  // & Fleets, so an advisory at any of them links there.
+  test("a warning about the models, a fleet or where they run links to Settings › Models & Fleets", () => {
     const { sent } = sentFixture();
     const index = placeProblems(sent, {
       warnings: [
         warning(["providers", "llm", "claude", "run_in"]),
         warning(["providers", "sandbox", "default_run_in"]),
-        warning(["providers", "embeddings", "model"]),
+        warning(["providers", "llm_fleets", "claude", "members"]),
       ],
     });
     expect(index.document.map((p) => [p.severity, p.link])).toEqual([
       ["warning", "models"],
       ["warning", "models"],
-      ["warning", null],
+      ["warning", "models"],
     ]);
   });
 

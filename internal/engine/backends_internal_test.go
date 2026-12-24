@@ -143,8 +143,8 @@ func TestTheReferenceSizesThePageCacheAsTheNodeDoes(t *testing.T) {
 	}
 	for _, gib := range []int64{2, 4, 8, 16} {
 		each := kib(gib << 30)
-		wants = append(wants, fmt.Sprintf("| %d GiB | %d MiB | %s MiB |", gib, each>>10,
-			spacedCount(int64(conns*each)>>10)))
+		wants = append(wants, fmt.Sprintf("| %d GiB | %.1f MiB | %s MiB |", gib, float64(each)/1024,
+			spacedCount(int64(conns*each+512)>>10)))
 	}
 	for _, want := range wants {
 		if !strings.Contains(page, want) {

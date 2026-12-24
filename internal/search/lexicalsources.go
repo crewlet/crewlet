@@ -10,7 +10,7 @@ import (
 // WHAT THE LEXICAL INDEX COVERS, as a seam rather than as SQL in the walk.
 //
 // A source owns its own SQL and nothing else, so pages are not hard-wired into
-// the walk, sweep and readiness gate (silently wrong for [TaskCorpus]). Sources
+// the walk, sweep and readiness gate (silently wrong for work items). Sources
 // and index are in DIFFERENT ESTATES ([Indexer]), so the walk asks four batch
 // questions: ids and versions, bodies, which indexed ids still exist, a count.
 //
@@ -62,12 +62,8 @@ type DocVersion struct {
 	Version uint64
 }
 
-// DefaultLexicalSources is what a node indexes.
-//
-// BOTH CORPORA, and the tracker's is not an addition so much as a repair: the
-// engine already embeds every task and already declares [SourceTask] beside
-// [SourcePage] in [Sources], so the lexical half was the one place that had
-// never heard of them.
+// DefaultLexicalSources is a source for each of [Sources], which is what a node
+// indexes.
 func DefaultLexicalSources() []LexicalSource {
 	return []LexicalSource{PageSource{}, TaskSource{}}
 }
@@ -195,10 +191,7 @@ func (TaskSource) Versions(ctx context.Context, tx *sql.Tx, after string,
 // Fetch implements [LexicalSource].
 //
 // THE PROJECT IS THE CONTAINER, which is what a container-scoped search means
-// for a work item and what [TaskCorpus] already uses on the embedding side —
-// the two halves of one search have to agree about what scopes a document.
-//
-// AND THE BODY IS THE EXPENSIVE COLUMN, which is why it is only read here: it
+// for a work item. AND THE BODY IS THE EXPENSIVE COLUMN, which is why it is only read here: it
 // is a `json_extract` over the whole record blob, per row.
 func (TaskSource) Fetch(ctx context.Context, tx *sql.Tx, ids []string) ([]Doc, error) {
 	if len(ids) == 0 {

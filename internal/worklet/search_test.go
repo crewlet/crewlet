@@ -8,27 +8,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// fakeRanker is an index that ranks the keys it was given, best first, with
-// the item each names.
+// fakeRanker is an index that ranks the items it was given, best first.
 type fakeRanker struct {
-	lexical  []search.Scored
-	docs     map[string]worklet.RankedDoc
+	docs     []worklet.RankedDoc
 	building bool
 }
 
-// Candidates answers the keys it was given as a keyword ranking: the words
-// were ranked, which is what makes an empty answer ask the building gate.
 func (f fakeRanker) Candidates(context.Context, worklet.SearchQuery) (worklet.RankedCandidates, error) {
-	return worklet.RankedCandidates{
-		Candidates: search.Candidates{Lexical: f.lexical}, Docs: f.docs,
-		Outcome: knowledge.Outcome{ServedMode: knowledge.ModeKeyword},
-	}, nil
+	return worklet.RankedCandidates{Docs: f.docs}, nil
 }
 
 func (f fakeRanker) Building(context.Context) bool { return f.building }
@@ -46,14 +37,9 @@ func TestARankedSearchWalksPastARemovedItemWithoutAGap(t *testing.T) {
 		t.Fatalf("remove: %v", err)
 	}
 	r.drain()
-	rank := fakeRanker{
-		lexical: []search.Scored{{Key: "task:gone", Score: 9}, {Key: "task:a", Score: 5},
-			{Key: "task:b", Score: 1}},
-		docs: map[string]worklet.RankedDoc{
-			"task:gone": {ID: gone.ID}, "task:a": {ID: keep1.ID, Snippet: "backoff"},
-			"task:b": {ID: keep2.ID},
-		},
-	}
+	rank := fakeRanker{docs: []worklet.RankedDoc{
+		{ID: gone.ID}, {ID: keep1.ID, Snippet: "backoff"}, {ID: keep2.ID},
+	}}
 	answer, err := worklet.NewSearcher(r.db.Reader(), rank).Search(t.Context(),
 		worklet.SearchQuery{Text: "retry", Limit: 2})
 	if err != nil {
@@ -81,9 +67,7 @@ func TestAnEmptyRankingFromABuildingIndexSaysSo(t *testing.T) {
 	if !errors.Is(err, worklet.ErrIndexBuilding) {
 		t.Fatalf("an empty ranking from a building index = %v, want ErrIndexBuilding", err)
 	}
-	found := fakeRanker{building: true,
-		lexical: []search.Scored{{Key: "task:a", Score: 1}},
-		docs:    map[string]worklet.RankedDoc{"task:a": {ID: task.ID}}}
+	found := fakeRanker{building: true, docs: []worklet.RankedDoc{{ID: task.ID}}}
 	answer, err := worklet.NewSearcher(r.db.Reader(), found).Search(t.Context(),
 		worklet.SearchQuery{Text: "retry"})
 	if err != nil || !slices.ContainsFunc(answer.Hits,
@@ -101,12 +85,7 @@ func TestAnExactKeyLeadsTheRankingAndIsNotListedTwice(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
 	target, other := r.createTask("Retry backoff"), r.createTask("Subtask of the retry work")
-	rank := fakeRanker{
-		lexical: []search.Scored{{Key: "task:other", Score: 9}, {Key: "task:target", Score: 1}},
-		docs: map[string]worklet.RankedDoc{
-			"task:other": {ID: other.ID}, "task:target": {ID: target.ID},
-		},
-	}
+	rank := fakeRanker{docs: []worklet.RankedDoc{{ID: other.ID}, {ID: target.ID}}}
 	searcher := worklet.NewSearcher(r.db.Reader(), rank)
 	answer, err := searcher.Search(t.Context(),
 		worklet.SearchQuery{Text: " " + strings.ToLower(target.Key) + " ", Limit: 5})

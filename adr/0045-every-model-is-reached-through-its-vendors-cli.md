@@ -22,6 +22,9 @@ embedding and the OpenAI embeddings shape is what every embeddings host
 serves. No other package imports it, and no package imports any other model
 vendor's SDK.
 
+**Amended by ADR-3368.** The engine computes no embedding any more, so that one
+is gone too: no package imports a model vendor's SDK.
+
 ## Why the obvious alternative is wrong
 
 **An HTTP client per vendor, beside the CLIs**, is the shape this replaced.
@@ -45,5 +48,4 @@ It does not decide **which CLIs are supported**: that is the profile table in
 `internal/providers/llm/harness/harnessprofile`, and adding one is a profile, not
 a backend. It does not decide **how a CLI is driven** — on this host or in a
 box, the per-seat homes — which is `harness`'s own doc, nor how a phase's
-tools reach it, which is [ADR-0049](0049-a-phases-tools-reach-its-cli-as-one-mcp-server.md). And it does not touch
-**embeddings**, whose client stays an SDK for the reason above.
+tools reach it, which is [ADR-0049](0049-a-phases-tools-reach-its-cli-as-one-mcp-server.md).

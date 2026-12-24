@@ -13,7 +13,7 @@ import (
 
 // THE MERGES, as pure functions over values.
 //
-// Pure for the reason internal/search keeps its fusion pure: a merge that can
+// Pure for the reason internal/search keeps its merge pure: a merge that can
 // only be exercised through a broker and several databases is a merge nobody
 // re-checks, and every one of these has a boundary case — a page that filled,
 // a turn split across two logs, a count past the cap — where "concatenate and

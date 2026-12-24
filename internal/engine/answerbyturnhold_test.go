@@ -334,8 +334,19 @@ type relaunchingResumer struct {
 	manager     *sandbox.Manager
 	store       *sandbox.CoordStore
 
+	// before, where set, runs right before the relaunch.
+	before func()
+
 	mu    sync.Mutex
 	calls int
+	told  []string
+}
+
+// answers is what each resume was handed, in order.
+func (r *relaunchingResumer) answers() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.told)
 }
 
 func (r *relaunchingResumer) launch(turnID string) sandbox.LaunchRequest {
@@ -354,7 +365,11 @@ func (r *relaunchingResumer) Resume(ctx context.Context, req sandbox.ResumeReque
 	}
 	r.mu.Lock()
 	r.calls++
+	r.told = append(r.told, req.Answer)
 	r.mu.Unlock()
+	if r.before != nil {
+		r.before()
+	}
 	if _, err := r.coordinator.Launch(ctx, r.manager, r.launch(req.Run.TurnID)); err != nil {
 		return err
 	}
