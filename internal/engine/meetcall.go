@@ -63,11 +63,13 @@ type meetCalling struct {
 
 // meetCalled is the call's answer: the meet, nil where nothing started, and
 // every seat's and run's answer, by key, in the order it was asked. Closed is a
-// meet over before the call answered ([Engine.closedAtCall]).
+// meet over before the call answered ([Engine.closedAtCall]); Unheard is who is in it
+// and may not have been handed its first message.
 type meetCalled struct {
-	Meet   *meet.Meet
-	Seats  []meetSeatAnswer
-	Closed bool
+	Meet    *meet.Meet
+	Seats   []meetSeatAnswer
+	Closed  bool
+	Unheard []string
 }
 
 // meetCallOf is the call caller's run makes as the meet's record holds it.
@@ -564,13 +566,18 @@ func (e *Engine) beginMeet(ctx context.Context, m meet.Meet, c standingCall, msg
 	// on another seat.
 	m = e.joinMeetRuns(ctx, m, c.caller)
 	joined, _ := meetAddressees(m, c.caller.AgentHandle, nil)
-	if err := e.deliverMeet(ctx, m, msg, meetWriterOf(c.caller), joined); err != nil {
-		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "error", err.Error())
+	unheard, err := e.deliverMeet(ctx, m, msg, meetWriterOf(c.caller), joined)
+	if err != nil {
+		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "to", unheard,
+			"error", err.Error(), "detail", "the call's answer names them, so its caller says it again")
 	}
 	e.startMeetSeats(ctx, m, c, msg)
 	closed := e.closedAtCall(ctx, m, c)
 	called := c.called(&m)
 	called.Closed = closed
+	called.Unheard = slices.DeleteFunc(unheard, func(key string) bool {
+		return c.answers[key].State == meet.StateDeclined
+	})
 	return called
 }
 

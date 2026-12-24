@@ -117,7 +117,7 @@ func (e *Engine) sendOwed(ctx context.Context, m meet.Meet, said wordSaid) error
 			if w.Kind == meet.WordClosing {
 				msg = closingWord(m, key)
 			}
-			err := e.deliverMeet(ctx, m, msg, meetWriter{}, []string{key})
+			_, err := e.deliverMeet(ctx, m, msg, meetWriter{}, []string{key})
 			if err != nil && !e.meetSeatGone(key, w) {
 				errs = append(errs, err)
 				continue

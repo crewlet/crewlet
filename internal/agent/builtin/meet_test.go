@@ -72,7 +72,9 @@ func (d sweepMeets) Wait(context.Context, *turnctx.Turn, string, uuid.UUID, bool
 	return builtin.MeetHeard{Messages: d.heard(), Ended: builtin.MeetHeardMessages}, nil
 }
 
-func (sweepMeets) Leave(context.Context, *turnctx.Turn, string, uuid.UUID, string) error { return nil }
+func (sweepMeets) Leave(context.Context, *turnctx.Turn, string, uuid.UUID, string) ([]string, error) {
+	return nil, nil
+}
 
 func (d sweepMeets) Close(context.Context, *turnctx.Turn, string, uuid.UUID, string,
 	time.Duration) (builtin.MeetAnswered, error) {
@@ -171,6 +173,12 @@ type meetDesk struct {
 	waits  []bool
 	bounds []time.Duration
 	asked  []string
+	// unheard is who did not get a leaving seat's reason.
+	unheard []string
+}
+
+func (d *meetDesk) Leave(context.Context, *turnctx.Turn, string, uuid.UUID, string) ([]string, error) {
+	return d.unheard, d.refuse
 }
 
 func (d *meetDesk) Call(_ context.Context, _ *turnctx.Turn, _ string, call builtin.MeetCall) (builtin.MeetCalled, error) {
@@ -222,6 +230,39 @@ func TestACallThatReachedNobodyIsToldTheMeetIsClosed(t *testing.T) {
 		!strings.Contains(got.Output, "Nobody could be reached, so the meet is closed: agent-ceo cannot join") ||
 		!strings.Contains(got.Output, "write your question") {
 		t.Errorf("a call that reached nobody answered %v %q", tools.RefusalOf(got), got.Output)
+	}
+}
+
+// WHOEVER MAY NOT HAVE GOT A MEMBER'S OWN WORDS IS NAMED TO THEIR WRITER, since nobody
+// sends them again: a call's first message, to say again in the meet, and a leaving
+// seat's reason, to write elsewhere, since it is out of the meet. Where everybody has
+// them, neither answer says a word of it.
+//
+// Mutation: drop either name from its answer, and this goes red.
+func TestAWriterIsToldWhoMayNotHaveItsWords(t *testing.T) {
+	t.Parallel()
+	turn, _ := readerTurn(t)
+	turn.RunID = "0190f3a8-0000-7000-8000-0000000000a1"
+	ctx := tools.WithOffered(turnctx.WithJob(t.Context(), sweepJob), []string{builtin.SpeakInMeetTool})
+	for _, unheard := range [][]string{nil, {"agent-ceo", "agent-cto/t2"}} {
+		desk := &meetDesk{unheard: unheard, answer: builtin.MeetCalled{Meet: uuid.MustParse(sweepMeet),
+			Unheard: unheard, Seats: []builtin.MeetSeat{{Seat: "agent-ceo", State: meet.StateJoined, How: meet.HowRun}}}}
+		called, _ := meetTool(t, desk, builtin.CallMeetTool).CallForTurn(ctx, turn,
+			map[string]any{"summary": "settle the release date", "message": "Can we ship on Friday?",
+				"colleagues": []any{map[string]any{"handle": "agent-ceo"}}})
+		left, _ := meetTool(t, desk, builtin.LeaveMeetTool).CallForTurn(ctx, turn,
+			map[string]any{"meet_id": sweepMeet, "why": "the release moved"})
+		for answer, says := range map[string]string{
+			called.Output: "agent-ceo, agent-cto/t2 may not have got your message: say it again to them alone",
+			left.Output:   "agent-ceo, agent-cto/t2 may not have got your reason: where they need it, write it",
+		} {
+			if strings.Contains(answer, says) != (unheard != nil) || strings.Contains(answer, "may not") != (unheard != nil) {
+				t.Errorf("%v did not get it: the writer is answered %q", unheard, answer)
+			}
+		}
+		if called.Failed || left.Failed {
+			t.Errorf("%v did not get it: the call failed %v, the leave failed %v", unheard, called.Failed, left.Failed)
+		}
 	}
 }
 

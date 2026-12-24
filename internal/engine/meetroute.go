@@ -601,7 +601,7 @@ func (e *Engine) noteMeet(ctx context.Context, s meetSeat, ev *events.Event, msg
 	case errors.Is(err, sandbox.ErrWakesSpent), errors.Is(err, sandbox.ErrWakeTooLarge):
 		// NOT DELIVERED, the participant still in the meet: its writer is told
 		// so, and the delivery is spent once they are.
-		untold := e.tellNotDelivered(ctx, msg, s.key)
+		untold := e.tellNotDelivered(ctx, msg, s.key, meetRunFull)
 		switch {
 		case untold == nil:
 		case !errors.Is(untold, errNobodyToTell):
@@ -763,13 +763,15 @@ func (e *Engine) settleMeet(ctx context.Context, handle string, ev *events.Event
 }
 
 // meetSent is what one message's send did: its seq, the joined participants it
-// went to, by key, every addressed one not in the meet with why, and whether
-// it spent the budget, so the engine closed the meet behind it.
+// went to, by key, which of them may not have been handed it ([Engine.deliverMeet]),
+// every addressed one not in the meet with why, and whether it spent the budget, so
+// the engine closed the meet behind it.
 type meetSent struct {
-	Seq    int
-	To     []string
-	Absent []meetAbsent
-	Closed bool
+	Seq     int
+	To      []string
+	Unheard []string
+	Absent  []meetAbsent
+	Closed  bool
 }
 
 // meetAbsent is an addressed participant a message did not go to, by key,
@@ -815,7 +817,8 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 	said := final.Message(seq, msg.From, msg.FromTurn, msg.To, msg.Text, msg.AsksAnswer, msg.Closing)
 	sent := meetSent{Seq: seq, Closed: !final.Open()}
 	sent.To, sent.Absent = meetAddressees(final, msg.From, msg.To)
-	return sent, e.deliverMeet(ctx, final, said, by, sent.To)
+	sent.Unheard, err = e.deliverMeet(ctx, final, said, by, sent.To)
+	return sent, err
 }
 
 // meetBudgetWord is the engine's closing word on a meet whose messages are
@@ -849,23 +852,28 @@ func meetAddressees(m meet.Meet, from string, to []string) ([]string, []meetAbse
 // partition of its own, decided alone, on the meet's conversation. A
 // participant's message is one hop past by, its writer's seat, as a meet's
 // start is past its caller, so a turn it starts is held to the depth cap; the
-// engine's word carries no hop and starts no turn.
+// engine's word carries no hop and starts no turn. It answers who may not have been
+// handed it, by key, with why: a wake whose publish got no answer may be there.
 func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMessage, by meetWriter,
-	to []string) error {
+	to []string) ([]string, error) {
 
 	if e.backends == nil || e.backends.Queue == nil {
-		return errors.New("engine: no broker to deliver a meet's message on")
+		return to, errors.New("engine: no broker to deliver a meet's message on")
 	}
-	var errs []error
+	var (
+		unheard []string
+		errs    []error
+	)
+	missed := func(key string, err error) { unheard, errs = append(unheard, key), append(errs, err) }
 	for _, key := range to {
 		seat, _, err := meet.ParseKey(key)
 		if err != nil {
-			errs = append(errs, err)
+			missed(key, err)
 			continue
 		}
 		id, err := e.seatID(seat)
 		if err != nil {
-			errs = append(errs, err)
+			missed(key, err)
 			continue
 		}
 		msg.For = key
@@ -878,25 +886,32 @@ func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMes
 		}
 		notify.Stamp(ev, notify.Fallback(ev.ID.String()), msg.Conversation)
 		if err := e.backends.Queue.Publish(ctx, topics.AgentInbox(id), ev); err != nil {
-			errs = append(errs, err)
+			missed(key, err)
 		}
 	}
-	return errors.Join(errs...)
+	return unheard, errors.Join(errs...)
 }
 
 // meetWakeNamespace derives a meet wake's id from its meet, seq and key.
 var meetWakeNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.meet.message"))
 
-// errNobodyToTell is a message its run could not take whose writer cannot be told
+// meetRunFull and meetRunUnreached say, of a participant in the meet, that it did not
+// get a message, by its number, and why.
+const (
+	meetRunFull      = "did not get message %d: its run holds every note it may"
+	meetRunUnreached = "may not have got message %d: it could not be handed to its run"
+)
+
+// errNobodyToTell is a message its run did not get whose writer cannot be told
 // so: the engine's own word, which has none, or any in a meet that is over, where
 // nothing more is said.
 var errNobodyToTell = errors.New("engine: nobody can be told that a meet's message was not delivered")
 
 // tellNotDelivered tells msg's writer that the participant key names did not
-// get it: the engine's word through the meet, to them alone. An error is nobody
+// get it, and why: the engine's word through the meet, to them alone. An error is nobody
 // told: [errNobodyToTell], or a record that did not answer. A word that was
 // numbered and not published is in the meet, where they read it.
-func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, key string) error {
+func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, key, why string) error {
 	switch {
 	case msg.From == "":
 		return errNobodyToTell
@@ -912,8 +927,7 @@ func (e *Engine) tellNotDelivered(ctx context.Context, msg *types.MeetMessage, k
 	case !m.Open():
 		return errNobodyToTell
 	}
-	text := key + " did not get message " + strconv.Itoa(msg.Seq) + ": its run holds every note it may. " +
-		"It is still in the meet."
+	text := key + " " + fmt.Sprintf(why, msg.Seq) + ". It is still in the meet."
 	sent, err := e.sendMeet(ctx, meetWriter{}, m, types.MeetMessage{To: []string{msg.From}, Text: text})
 	switch {
 	case err == nil, errors.Is(err, meet.ErrNoMeet):

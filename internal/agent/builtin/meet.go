@@ -73,8 +73,9 @@ type MeetDesk interface {
 	Wait(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, park bool,
 		bound time.Duration) (MeetHeard, error)
 
-	// Leave takes the caller's seat out of the meet, why being its words.
-	Leave(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, why string) error
+	// Leave takes the caller's seat out of the meet, why being its words, and
+	// answers the members who may not have got them.
+	Leave(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, why string) (unheard []string, err error)
 
 	// Close closes the meet with outcome, then waits up to bound until every
 	// joined seat has answered it or left; zero answers at once.
@@ -118,11 +119,13 @@ type MeetRun struct {
 
 // MeetCalled is a call's answer: the meet it started, uuid.Nil where it
 // started none, and every seat's answer. Closed is a meet nobody else could be
-// reached for, over before the call answered.
+// reached for, over before the call answered. Unheard is the members in it who may
+// not have got the first message, by key.
 type MeetCalled struct {
-	Meet   uuid.UUID
-	Seats  []MeetSeat
-	Closed bool
+	Meet    uuid.UUID
+	Seats   []MeetSeat
+	Closed  bool
+	Unheard []string
 }
 
 // MeetSeat is one member of a meet as the engine answers it, by its key: a
@@ -530,6 +533,10 @@ type meetCalledAnswer struct {
 // calledNext is what a run that started a meet does next.
 func calledNext(ctx context.Context, called MeetCalled) string {
 	next := "The meet has started: " + seatsSaid(called.Seats, false)
+	if len(called.Unheard) > 0 {
+		next += " " + strings.Join(called.Unheard, ", ") + " may not have got your message" + ifOffers(ctx,
+			SpeakInMeetTool, ": say it again to them alone, with `to`") + "."
+	}
 	next += ifOffers(ctx, SpeakInMeetTool, " Talk with `"+SpeakInMeetTool+"`, with `wait` to hear the "+
 		"answer in the same call.")
 	if slices.ContainsFunc(called.Seats, func(s MeetSeat) bool { return !inMeet(s) }) {
@@ -970,11 +977,16 @@ func (t *leaveMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if refusal != nil {
 		return *refusal, nil
 	}
-	if err := t.desk.Leave(ctx, turn, job, id, why); err != nil {
+	unheard, err := t.desk.Leave(ctx, turn, job, id, why)
+	if err != nil {
 		return meetRefusal(ctx, LeaveMeetTool, err, "You may still be in it: call it again."), nil
 	}
-	return tools.Result{Output: "You left meet " + id.String() + ": the others are told, and no later message " +
-		"reaches you."}, nil
+	said := "You left meet " + id.String() + ": the others are told, and no later message reaches you."
+	if len(unheard) > 0 {
+		said += " " + strings.Join(unheard, ", ") + " may not have got your reason: where they need it, write it " +
+			"where the work lives."
+	}
+	return tools.Result{Output: said}, nil
 }
 
 // ---- close_meet -------------------------------------------------------- //
