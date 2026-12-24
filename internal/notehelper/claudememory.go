@@ -768,7 +768,8 @@ func (m memorySaver) tell(s *memoryState, now map[string]memoryFile) string {
 		switch {
 		case t.File == "" && t.Deleted != 0:
 			say = fmt.Sprintf("A person deleted your note `%s` while you worked. It stays deleted, and what you wrote in "+
-				"it is not kept. Write it again only if somebody asks you to.", t.Path)
+				"it is not kept. If you moved something into it from another note, write that into another one now: it is "+
+				"kept nowhere else. Write this note again only if somebody asks you to.", t.Path)
 		case t.File == "":
 			say = fmt.Sprintf("Another run of yours deleted your note `%s` while you worked, so it stays deleted. It may "+
 				"have moved what the note said into another one: look there first, and write the note again only if "+
@@ -798,7 +799,8 @@ func (m memorySaver) tell(s *memoryState, now map[string]memoryFile) string {
 				who = "A person deleted your note `%s` while you worked, so what it said stays deleted. Another run of " +
 					"yours has written a new note there since, and that one stands."
 				do = "Make your note that text, with what you have to add that the person did not delete, then delete " +
-					"that file. What your note said before is not kept."
+					"that file. What your note said before is not kept: if you moved something into it from another note, " +
+					"write that into another one too."
 			}
 			if t.Lines {
 				who = "Another run of yours changed your index `%s` while you worked, and that text stands."

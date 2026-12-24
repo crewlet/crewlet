@@ -337,8 +337,11 @@ func TestANoteIsAskedForAtMostThreeTimes(t *testing.T) {
 // WHO DELETED A NOTE DECIDES WHAT ITS AGENT IS TOLD: a person's delete stands and the
 // note is not to come back unasked; another run may have moved what it said. A text an
 // earlier run left of a note that is gone says so too, one whose note is there does not.
+// WHAT IT MOVED INTO A NOTE A PERSON DELETED it is told to write elsewhere, whether or not
+// another run has written that note anew: no engine can tell those words from the rest.
 //
-// Mutations, each red: tell both deletes alike; call every earlier run's note there.
+// Mutations, each red: tell both deletes alike; call every earlier run's note there; say
+// nothing of what it moved, of either.
 func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
 	for name, tc := range map[string]struct {
 		deleted   int64
@@ -354,8 +357,22 @@ func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
 			}
 			r.begin()
 			r.note("deploy.md", "ours")
-			if told := r.batch(); !strings.Contains(told, tc.says) || strings.Contains(told, tc.not) {
+			const moved = "moved something into it from another note"
+			told := r.batch()
+			if !strings.Contains(told, tc.says) || strings.Contains(told, tc.not) ||
+				strings.Contains(told, moved) != (tc.deleted != 0) {
 				t.Errorf("the agent was told %q", told)
+			}
+			if tc.deleted == 0 {
+				return
+			}
+			r.answer = func(memorySave) memorySaved {
+				return memorySaved{Standing: []memoryStanding{{Path: "deploy.md", Wrote: "mine", Stored: "abcdef0123",
+					Content: "a new note", Deleted: tc.deleted}}}
+			}
+			r.note("deploy.md", "ours, longer")
+			if told = r.batch(); !strings.Contains(told, "a new note") || !strings.Contains(told, moved) {
+				t.Errorf("of a note written anew since the agent was told %q", told)
 			}
 		})
 	}
