@@ -29,6 +29,19 @@ reads, by the part of a hand each is for, checked at every launch: a part a rele
 others are handed; the hand is marked off (nested-off) where nothing or no later clone can be.
 PLUGIN_INTERNALS is the rest, its hooks and gateway calls too, each with what the run loses, which the launch says.
 
+A HOOK CAN GO UNHEARD: where Hermes loads its plugins again it empties its hooks first, and one it fires before this
+plugin is back reaches nobody. What that costs the run, and what makes up for it:
+- pre_llm_call: nothing. The next hook of the run's session starts the turn.
+- post_llm_call: nothing. Hermes refuses a note steered past a turn's end, and the note waits for the run's review.
+- pre_api_request: a run ended during that request does not say it had no answer.
+- post_api_request: that response's spend and its round are not counted, and nothing makes up for them, so a run its
+  round cap ended may not say that it did. Its request is marked open until the session's next one or the turn's end,
+  as after an api_request_error.
+- post_auxiliary_call: that call's spend is not counted, and nothing makes up for it.
+- post_tool_call: how that command ended where the stream cut its answer, or that load of a skill, is not recorded.
+- transform_tool_result: a checkout waits for the main loop's next result, and where none comes the run says it was not
+  handed.
+
 The routes carry the job's token, so each is read from its file at each use and never logged.
 """
 
@@ -111,25 +124,29 @@ class _OpenRequests:
     """Holds path to _REQUEST_UNANSWERED while any request has been sent and neither answered nor refused, and empty
     otherwise. Hermes fires pre_api_request before each attempt, the main loop's or a subagent's, then one
     post_api_request once it is answered or one api_request_error for each failure (measured on 0.23.3); an attempt
-    its client sends again itself keeps its id open."""
+    its client sends again itself keeps its id open. A session sends one at a time, so its next one or its turn's end
+    says the last is over, where the hook that would have went unheard (_hook_up's missed)."""
 
     def __init__(self, path):
-        self.path, self.ids = path, set()
+        self.path, self.open = path, {}  # each session's open request
 
     def sent(self, **kw):
-        self._put(kw.get("api_request_id"), True)
+        self._put(kw.get("session_id"), kw.get("api_request_id"))
 
     def over(self, **kw):
-        self._put(kw.get("api_request_id"), False)
+        self._put(kw.get("session_id"), None, kw.get("api_request_id"))
 
-    def _put(self, request, out):
+    def _put(self, session, request, ended=None):
         try:
             with _lock:
-                was = bool(self.ids)
-                (self.ids.add if out else self.ids.discard)(request)
-                if was != bool(self.ids):
+                was = bool(self.open)
+                # By its id too: a compaction can move the session on before its answer is said.
+                self.open = {s: r for s, r in self.open.items() if s != session and (ended is None or r != ended)}
+                if request is not None:
+                    self.open[session] = request
+                if was != bool(self.open):
                     with open(self.path, "w", encoding="utf-8") as f:
-                        f.write(_REQUEST_UNANSWERED + "\n" if self.ids else "")
+                        f.write(_REQUEST_UNANSWERED + "\n" if self.open else "")
         except Exception as err:  # a file of the engine's never fails a request
             sys.stderr.write("crewlet: an open model request could not be marked: %s\n" % type(err).__name__)
 
@@ -180,28 +197,42 @@ def _delegated(calls):
     return ids
 
 
-def _continues(session, pinned):
-    """Whether session is pinned's compaction continuation in the store, as 0.23.3's lineage.is_compression_child
-    reads it (the carry script's continues): pinned ended "compression", session names it and is no tool's, and no
-    branch, delegation or reset marker names it. The store is read, never written; one that cannot be is no."""
+def _stored(session):
+    """The session's row in Hermes's store: its parent, its source, its model config and why it ended; None where it
+    has none. The store is read, never written; one that cannot be is none."""
     home = os.environ.get("HERMES_HOME")
     if not home:
-        return False
+        return None
     try:
         db = sqlite3.connect("file:%s?mode=ro" % os.path.join(home, "state.db"), uri=True)
         try:
-            child = db.execute("select parent_session_id, source, model_config from sessions where id = ?",
-                               (session,)).fetchone()
-            end = db.execute("select end_reason from sessions where id = ?", (pinned,)).fetchone()
+            row = db.execute("select parent_session_id, source, model_config, end_reason from sessions where id = ?",
+                             (session,)).fetchone()
         finally:
             db.close()
-        config = json.loads(child[2]) if child and child[2] else {}
+        config = json.loads(row[2]) if row and row[2] else {}
     except (sqlite3.Error, ValueError):
+        return None
+    return row and (row[0], row[1], config if isinstance(config, dict) else {}, row[3])
+
+
+def _continues(session, pinned):
+    """Whether session is pinned's compaction continuation in the store, as 0.23.3's lineage.is_compression_child
+    reads it (the carry script's continues): pinned ended "compression", session names it and is no tool's, and no
+    branch, delegation or reset marker names it."""
+    child, before = _stored(session), _stored(pinned)
+    if not child or not before:
         return False
-    config = config if isinstance(config, dict) else {}
+    parent, source, config, _ = child
     markers = {config.get(k) for k in ("_branched_from", "_delegate_from", "_reset_from")}
-    return (child is not None and child[0] == pinned and end is not None and end[0] == "compression" and
-            child[1] != "tool" and pinned not in markers)
+    return parent == pinned and before[3] == "compression" and source != "tool" and pinned not in markers
+
+
+def _leads(session):
+    """Whether session is one the gateway turns for, not a subagent's: in the store it has no parent, or it continues
+    one a compaction ended."""
+    row = _stored(session)
+    return bool(row) and row[1] != "tool" and (not row[0] or _continues(session, row[0]))
 
 
 # Where a process keeps the hooks this plugin first registered in it: a module of its own, since Hermes drops the
@@ -282,14 +313,29 @@ def _hook_up(ctx, settings):
             _turn["session"] = session
         _wake.set()
 
+    # A TURN'S START CAN GO UNHEARD: a reload empties Hermes's hooks before it loads the plugins again, and what
+    # fires in between reaches nobody (plugins.py's unload, 0.23.3 to 1.1.0). So while no session is known, any hook
+    # of one the gateway turns for starts its turn. Only then: Hermes's background review sends its requests under
+    # the run's session once the turn has ended, and none of them may start it again.
+    def missed(session):
+        with _lock:
+            known = _turn["session"]
+        if not known and session and _leads(session):
+            turn_started(session_id=session)
+
+    def requested(**kw):
+        missed(kw.get("session_id"))
+
     def turn_ended(**kw):
         session = kw.get("session_id")
+        missed(session)
         if session and not ours(session):
             return
         with _lock:
             _turn["running"] = False
 
     def response(**kw):
+        missed(kw.get("session_id"))
         if kw.get("session_id") and kw.get("context_length") and ours(kw["session_id"]):
             with _lock:
                 _turn["window"] = kw["context_length"]
@@ -388,6 +434,7 @@ def _hook_up(ctx, settings):
         # checkout handed into a subagent's result never reaches the run (measured on 0.23.4, and with this plugin
         # on 0.23.3: rig g2, the subagent's clone result untouched, the main loop's next result handed it).
         session, result = kw.get("session_id"), kw.get("result")
+        missed(session)
         with _lock:
             pinned, window, calls = _turn["session"], _turn["window"], _turn["calls"]
         if not isinstance(result, str) or not session or not pinned or not ours(session):
@@ -396,6 +443,7 @@ def _hook_up(ctx, settings):
         return result + "\n\n" + added if added else None
 
     ctx.register_hook("pre_llm_call", turn_started)
+    ctx.register_hook("pre_api_request", requested)
     ctx.register_hook("post_llm_call", turn_ended)
     ctx.register_hook("post_api_request", response)
     if settings.get("open"):
@@ -403,6 +451,7 @@ def _hook_up(ctx, settings):
         ctx.register_hook("pre_api_request", requests.sent)
         ctx.register_hook("post_api_request", requests.over)
         ctx.register_hook("api_request_error", requests.over)
+        ctx.register_hook("post_llm_call", requests.over)
     ctx.register_hook("post_auxiliary_call", auxiliary)
     ctx.register_hook("post_tool_call", tool_done)
     if hand:

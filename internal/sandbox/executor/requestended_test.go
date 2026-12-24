@@ -1204,7 +1204,8 @@ func TestAnOpenCodeRunKilledBeforeItSpokeReadsUnknown(t *testing.T) {
 }
 
 // hermesOpenProbe loads the plugin with the run's settings, then fires the hooks
-// argv names, each "hook=request id", as Hermes does.
+// argv names, each "hook=request id", as Hermes does: a session sends one at a
+// time, so each id is a session's of its own.
 const hermesOpenProbe = `import importlib.util, sys
 spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
 plugin = importlib.util.module_from_spec(spec)
@@ -1217,7 +1218,7 @@ plugin.register(Ctx())
 for fired in sys.argv[2:]:
     name, request = fired.split("=")
     for hook in hooks.get(name, []):
-        hook(api_request_id=request, session_id="s")
+        hook(api_request_id=request, session_id="s-" + request)
 `
 
 // THE PLUGIN HOLDS A MARK WHILE A REQUEST OF HERMES'S HAS NO ANSWER, so a run
