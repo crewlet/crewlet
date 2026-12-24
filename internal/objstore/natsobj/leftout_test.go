@@ -461,21 +461,27 @@ func TestAListingShortOfMoreThanAPullsWorthFails(t *testing.T) {
 // A LISTING ANSWERED FROM THE LEADER'S NAMES IS ONE LEADER'S WORD. Once the lead
 // has moved the names are another member's, which may hold fewer than the one
 // that counted them, and the listing fails, to be run again; so does one whose
-// leader lost the lead and won it back.
+// leader lost the lead and won it back. A pass over the unfinished uploads has
+// handed nothing on by then, so it runs again itself, once.
 //
-// Mutation: drop [natsobj.Backend]'s second question of who leads.
+// Mutation: drop [natsobj.Backend]'s second question of who leads, and none
+// fails; drop the pass's second run, or run it without end, and one of its cases
+// goes red.
 func TestAListingWhoseLeaderChangedMeanwhileFails(t *testing.T) {
 	t.Parallel()
 	since := time.Unix(1_700_000_000, 0)
-	later := since.Add(time.Second)
 	for _, c := range []struct {
 		name string
-		then jetstream.ClusterInfo
-		want bool
+		// then leads after each of the first moves walks.
+		then  string
+		moves int64
+		// listed and passed are whether a listing and a pass get their answer.
+		listed, passed bool
 	}{
-		{"the_same_leader", jetstream.ClusterInfo{Leader: "a", LeaderSince: &since}, true},
-		{"another_leader", jetstream.ClusterInfo{Leader: "b", LeaderSince: &later}, false},
-		{"lost_and_won_back", jetstream.ClusterInfo{Leader: "a", LeaderSince: &later}, false},
+		{"the_same_leader", "a", 0, true, true},
+		{"another_leader", "b", 1, false, true},
+		{"lost_and_won_back", "a", 1, false, true},
+		{"moved_in_every_walk", "b", 1 << 30, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -487,27 +493,39 @@ func TestAListingWhoseLeaderChangedMeanwhileFails(t *testing.T) {
 			}
 			led := &ledClient{}
 			natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream { led.JetStream = inner; return led })
+			var walks atomic.Int64
 			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
 				return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
-					meanwhile: func(context.Context) error { led.lead.Store(&c.then); return nil }}
+					meanwhile: func(context.Context) error {
+						if n := walks.Add(1); n <= c.moves {
+							later := since.Add(time.Duration(n) * time.Second)
+							led.lead.Store(&jetstream.ClusterInfo{Leader: c.then, LeaderSince: &later})
+						}
+						return nil
+					}}
 			})
-			for pass, run := range map[string]func() error{
-				"a listing": func() error {
+			for _, pass := range []struct {
+				name string
+				want bool
+				run  func() error
+			}{
+				{"a listing", c.listed, func() error {
 					return b.List(deadline(t), func(objstore.Info) error { return nil })
-				},
-				"a pass over the unfinished uploads": func() error {
+				}},
+				{"a pass over the unfinished uploads", c.passed, func() error {
 					return b.Pending(deadline(t), func(p objstore.Pending) error {
 						return fmt.Errorf("the pieces %s of a finished object were answered", p.ID)
 					})
-				},
+				}},
 			} {
+				walks.Store(0)
 				led.lead.Store(&jetstream.ClusterInfo{Leader: "a", LeaderSince: &since})
-				err := run()
-				if c.want && err != nil {
-					t.Errorf("%s with one leader throughout: %v", pass, err)
+				err := pass.run()
+				if pass.want && err != nil {
+					t.Errorf("%s whose lead moved in %d walks: %v", pass.name, c.moves, err)
 				}
-				if !c.want && (err == nil || !strings.Contains(err.Error(), "lead moved")) {
-					t.Errorf("%s whose leader changed ended %v, want it to say so", pass, err)
+				if !pass.want && (err == nil || !strings.Contains(err.Error(), "lead moved")) {
+					t.Errorf("%s whose leader changed ended %v, want it to say so", pass.name, err)
 				}
 			}
 		})
