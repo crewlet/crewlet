@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -118,8 +119,8 @@ func linkOut(t *testing.T, dir, name string) string {
 // setup step put a link in place of the harness's directory: the drop leaves what
 // is there, says so and goes on, and the box may be continued in.
 //
-// Not parallel: it captures the process-wide logger. Mutation: remove the
-// leadsOut check, and the drop fails.
+// Not parallel: it captures the process-wide logger. Mutation: take a place out of
+// the home for one in it, and the drop fails.
 func TestALoginPathLeadingOutOfTheBoxIsLeft(t *testing.T) {
 	logs := captureLogs(t)
 	b := newLoginBox(t, newDirect(t), true)
@@ -282,13 +283,36 @@ func TestADroppedLoginAnswersWhatItHeld(t *testing.T) {
 		t.Errorf("the host's login = %q, want the newer one kept", got)
 	}
 
-	// A LINK WITHIN THE HOME is read through by no one.
-	writeHome(t, b, "elsewhere.json", otherLogin)
-	if err = os.Symlink(filepath.Join(b.Home(), "elsewhere.json"), b.boxs); err != nil {
-		t.Fatal(err)
-	}
+	writeHome(t, b, loginRel, strings.Repeat("x", hostbox.MaxCredentialBytes+1))
 	if dropped, err = b.drop(t, loginRel); err != nil || dropped.unread == nil {
-		t.Errorf("a login that is a link is answered as read: unread %v (%v)", dropped.unread, err)
+		t.Errorf("a login past what is read is answered as read: unread %v (%v)", dropped.unread, err)
+	}
+}
+
+// A HOME WHOSE LOGIN WENT UNREAD IS NOT KEPT: what it held is not known, so the home cannot
+// be scrubbed of it.
+//
+// Mutation: keep it, scrubbed of what was read alone.
+func TestAHomeWhoseLoginWentUnreadIsNotKept(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		content string
+		kept    bool
+	}{
+		"one that reads":        {rotatedLogin, true},
+		"one past what is read": {strings.Repeat("x", hostbox.MaxCredentialBytes+1), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, nobodys := movedBox(t, "true"), map[string]string{loginRel: filepath.Join(t.TempDir(), "credentials.json")}
+			if held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), nobodys, testRules(nobodys), wholeFiles(loginRel)); err != nil || held.keptOut != "" {
+				t.Fatalf("the premise: HoldSeeded: %+v, %v", held, err)
+			}
+			writeHome(t, b, loginRel, tc.content)
+			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); (err == nil) != tc.kept {
+				t.Errorf("KeepBox: %v, want it kept: %v", err, tc.kept)
+			}
+		})
 	}
 }
 

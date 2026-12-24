@@ -84,7 +84,7 @@ func (l *Local) recordSetup(ctx context.Context, layout boxLayout, spec Spec, st
 
 // KeepBox keeps box id where it ran, for its conversation's next turn: its job
 // ended (a container stopped, a direct box's job and all it was set up with killed), every login it
-// was seeded with written back ([collectCredentials]) and removed, the run's
+// was seeded with written back ([collectCredentials]) and removed where it lies, the run's
 // Gitlet credential removed, every credential file a link led out of a
 // container's home emptied ([containerBox.emptyLanded]), and every file of its
 // home holding one of secrets (what its launches handed it, at least eight
@@ -130,10 +130,17 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 		killJobGroup(ctx, layout)
 		endMarked(ctx, layout, JobStopGrace)
 	}
-	// THE VALUES THE LOGINS HELD ARE IN secrets ALREADY, read before the keep.
-	if _, err = dropLogin(ctx, layout, nil); err != nil {
+	dropped, err := dropLogin(ctx, layout, nil, false)
+	if err != nil {
 		return KeptFacts{}, err
 	}
+	// WHAT WENT UNREAD held values nobody knows, so the home cannot be scrubbed of them.
+	if dropped.unread != nil {
+		return KeptFacts{}, fmt.Errorf("sandbox: box %s cannot be kept: %w", id, dropped.unread)
+	}
+	// secrets HOLD WHAT THE LOGINS DID as they were read before the keep; what one held
+	// as it went is newer.
+	secrets = slices.Concat(secrets, dropped.values)
 	removed, bytes, err := homecache.Scrub(layout.home(), secrets)
 	if err != nil {
 		return KeptFacts{}, errors.New(withoutValues(err.Error(), secrets))
@@ -215,18 +222,27 @@ func (l *Local) keptLayer(ctx context.Context, container string) (string, int64,
 }
 
 // removeLoginFiles removes from a box every file the engine wrote into it from a
-// credential that it can name: the login files at names and the run's Gitlet
-// credential ([GitAccessFile]). Every other such file is the scan's
-// ([homecache.Scrub]). Through the home's root, so no link the box made leads a
-// removal elsewhere.
-func removeLoginFiles(layout boxLayout, names []string) error {
+// credential that it can name: the login files at names, the place of each
+// ([boxLayout.loginPlace]), and the run's Gitlet credential ([GitAccessFile]). Every
+// other such file is the scan's ([homecache.Scrub]). Through the home's root, so no
+// link the box made leads a removal elsewhere: a login behind one put there since is
+// an error, but where stepped left ([dropLogin]).
+func removeLoginFiles(layout boxLayout, names []string, stepped bool) error {
 	home, err := layout.openHome()
 	if err != nil {
 		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
 	}
 	defer func() { _ = home.Close() }()
-	for _, rel := range slices.Concat(names, []string{GitAccessFile}) {
-		if err := home.Remove(rel); err != nil && !absent(err) {
+	return removeFiles(layout, home, slices.Concat(names, []string{GitAccessFile}), stepped)
+}
+
+// removeFiles is [removeLoginFiles] of names alone, home being the box's.
+func removeFiles(layout boxLayout, home *os.Root, names []string, stepped bool) error {
+	for _, rel := range names {
+		err := home.Remove(rel)
+		if rel != GitAccessFile && stepped && movedSince(err) {
+			layout.saysUnplaced(rel, loginMoved(rel))
+		} else if err != nil && !absent(err) {
 			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
 		}
 	}
@@ -261,9 +277,14 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement, Seat: spec.Seat}); err != nil {
 		return nil, "", fmt.Errorf("sandbox: recording kept box %s's run: %w", kept.Box, err)
 	}
-	seeded := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
-	if err = recordCredentialMap(layout, seeded); err != nil {
-		localLog.Warn("local_sandbox_credential_map_unwritable", "sandbox_id", kept.Box, "error", err.Error())
+	// WHAT AN EARLIER TAKE PUT IN GOES FIRST, a launch of the turn having ended after it:
+	// the record written now names this launch's login alone.
+	if _, err = dropLogin(ctx, layout, nil, false); err != nil {
+		return nil, "", err
+	}
+	seeded, err := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
+	if err != nil {
+		return nil, "", err
 	}
 	touchAlive(layout)
 	if l.opts.Placement == Direct {
@@ -328,6 +349,7 @@ func (l *Local) restart(ctx context.Context, box *containerBox, image string) (e
 		return "", fmt.Errorf("sandbox: making kept box %s's container again from image %s: %w",
 			box.layout.id, image, err)
 	}
+	l.recordVolumes(ctx, box.layout, box.container)
 	localLog.Info("local_sandbox_kept_recreated", "sandbox_id", box.layout.id, "image", image,
 		"was", state)
 	return executorkeep.BoxRecreated, nil
