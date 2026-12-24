@@ -644,6 +644,30 @@ func TestAScopeNarrowsResultsWithoutChangingTheRanking(t *testing.T) {
 	}
 }
 
+// A PAGE THAT MOVED IS FOUND WHERE IT IS, and no longer where it was: each of its
+// postings carries its container, so a move writes them all again.
+//
+// Mutation: leave a page's postings as they are where its text did not change.
+func TestAPageThatMovedIsFoundWhereItIs(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	page(t, db, "p.moved", "ENG", "Rollback", "undo the last deploy", 1)
+	indexAll(t, x)
+	in := func(container string) []string {
+		t.Helper()
+		return titles(find(t, x, search.LexicalQuery{Text: "deploy", Containers: []string{container}}))
+	}
+	if eng, ops := in("ENG"), in("OPS"); len(eng) != 1 || len(ops) != 0 {
+		t.Fatalf("a page in ENG is found in ENG as %v and in OPS as %v", eng, ops)
+	}
+	execReplicated(t, db, `UPDATE pages_heads SET container = 'OPS', version = 2 WHERE id = 'p.moved'`)
+	indexAll(t, x)
+	if eng, ops := in("ENG"), in("OPS"); len(eng) != 0 || len(ops) != 1 {
+		t.Errorf("a page moved to OPS is found in ENG as %v and in OPS as %v", eng, ops)
+	}
+}
+
 // A SEARCH IS STABLE, AND A TIE GOES TO THE LOWER KEY. Two runs of one query over
 // unchanged data must return the same order, or it looks broken long before anyone
 // suspects the ranking. The key decides rather than the order the pages were read
@@ -976,22 +1000,22 @@ func TestEveryPostingCarriesItsCountAndItsDocument(t *testing.T) {
 		t.Fatalf("index the document: %v", err)
 	}
 	rows, err := db.SQL().QueryContext(t.Context(),
-		`SELECT term, freq, search_shard, length FROM kb_postings WHERE doc_id = ?`, "page:wide")
+		`SELECT term, freq, search_shard, length, container FROM kb_postings WHERE doc_id = ?`, "page:wide")
 	if err != nil {
 		t.Fatalf("read the postings back: %v", err)
 	}
 	defer rows.Close()
 	got := map[string]int{}
 	for rows.Next() {
-		var term string
+		var term, container string
 		var freq, shard, length int
-		if err := rows.Scan(&term, &freq, &shard, &length); err != nil {
+		if err := rows.Scan(&term, &freq, &shard, &length, &container); err != nil {
 			t.Fatalf("scan a posting: %v", err)
 		}
 		got[term] = freq
-		if shard != search.ShardOf("page", "wide") || length != total {
-			t.Fatalf("the posting of %q says bucket %d and length %d, and its document's are %d and %d",
-				term, shard, length, search.ShardOf("page", "wide"), total)
+		if shard != search.ShardOf("page", "wide") || length != total || container != "handbook" {
+			t.Fatalf("the posting of %q says bucket %d, length %d and container %q, and its document's are "+
+				"%d, %d and %q", term, shard, length, container, search.ShardOf("page", "wide"), total, "handbook")
 		}
 	}
 	if err := rows.Err(); err != nil {

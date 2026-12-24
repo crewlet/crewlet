@@ -33,16 +33,15 @@ func refuseUnnested(t *testing.T, plans map[string][]string) {
 // EVERY INDEX ON THE LEXICAL TABLES SERVES A QUERY THIS PACKAGE ISSUES, and a
 // term's list is read off kb_postings_term_idx ALONE.
 //
-// A wrong plan is SILENT, since the answers stay correct: a list must be the
-// outer loop, sought by its term and its buckets and never sorted, with no row of
-// kb_postings visited, and kb_docs reached by primary key where a container is
-// named and not at all otherwise. No plan answers a per-row aggregate from its
-// whole child table ([refuseUnnested]). The statements planned are the statements
-// run: each is the indexer's own (search.Lexical…Statement) and every source
-// fragment reading kb_docs or kb_postings must be one
-// ([storetest.StatementLiterals]).
-// Mutations, each red: scan on kb_docs (`FROM kb_docs d JOIN kb_postings p`);
-// drop `forms` from the index; group by the document; read kb_docs inline.
+// A wrong plan is SILENT, since the answers stay correct: a list must be sought by
+// its term and its buckets, never sorted, and be the whole of the plan, with no row
+// of kb_postings visited and no document looked up, under every filter a query
+// carries. No plan answers a per-row aggregate from its whole child table
+// ([refuseUnnested]). The statements planned are the statements run: each is the
+// indexer's own (search.Lexical…Statement) and every source fragment reading
+// kb_docs or kb_postings must be one ([storetest.StatementLiterals]).
+// Mutations, each red: narrow by a container through kb_docs; drop `forms` or
+// `container` from the index; group by the length; read kb_docs inline.
 func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -96,11 +95,7 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 	// filters a query carries, since a plan that holds under each filter alone
 	// can turn under two of them, and with one and two names in a list, since a
 	// planner reads a list of one as an equality.
-	type scan struct {
-		joined  bool
-		divided bool
-	}
-	scans := map[string]scan{}
+	scans := map[string]bool{} // by name, whether the scan is divided
 	for containers := range 3 {
 		for sources := range 3 {
 			for _, divided := range []bool{false, true} {
@@ -112,7 +107,7 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 				args = append(args, []any{"ENG", "OPS"}[:containers]...)
 				name := fmt.Sprintf("the posting scan (%d containers, %d sources, divided %t)",
 					containers, sources, divided)
-				scans[name] = scan{joined: containers > 0, divided: divided}
+				scans[name] = divided
 				registered[name] = struct {
 					statement string
 					args      []any
@@ -144,29 +139,17 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 	}
 	refuseUnnested(t, plans)
 
-	// THE TERM DRIVES, IN EVERY SHAPE. A container or a document's key the
-	// planner can seek is what would turn a scan around, and it would do it
-	// silently: the answers stay correct and only the searches of a large corpus
-	// get slow.
-	for name, shape := range scans {
-		plan := plans[name]
-		joined := strings.Join(plan, "\n")
-		sought := "SEARCH p USING COVERING INDEX kb_postings_term_idx (term=?"
-		if shape.divided {
+	// THE LIST IS THE WHOLE PLAN, IN EVERY SHAPE. A key the planner can seek
+	// instead, a sort or a second table would come in silently: the answers stay
+	// correct and only the searches of a large corpus get slow.
+	for name, divided := range scans {
+		sought := "SEARCH kb_postings USING COVERING INDEX kb_postings_term_idx (term=?"
+		if divided {
 			sought += " AND search_shard>=? AND search_shard<?"
 		}
-		if !strings.HasPrefix(plan[0], sought+")") {
-			t.Errorf("%s reads its list by something else than %s):\n%s\n\nA row of kb_postings "+
-				"visited for each posting is a read at a place of its own, and a list is "+
-				"thousands of them", name, sought, joined)
-		}
-		if strings.Contains(joined, "GROUP BY") {
-			t.Errorf("%s sorts the list it reads in order:\n%s", name, joined)
-		}
-		byKey := storetest.Seeks(plan, "sqlite_autoindex_kb_docs_1")
-		if shape.joined != byKey || shape.joined != strings.Contains(joined, " d ") {
-			t.Errorf("%s reaches kb_docs otherwise than by its primary key, for a container alone:\n%s",
-				name, joined)
+		if plan := plans[name]; len(plan) != 1 || !strings.HasPrefix(plan[0], sought+")") {
+			t.Errorf("%s does more than %s):\n%s\n\nA row or a document visited for each posting is a read "+
+				"at a place of its own, and a list is thousands of them", name, sought, strings.Join(plan, "\n"))
 		}
 	}
 

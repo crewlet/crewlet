@@ -114,28 +114,26 @@ const (
 // A ROW A BUCKET, not one a posting: handing a row to Go costs ten times what
 // reading the posting does, and one row for the whole list would hold it twice.
 //
-// THE INDEX ANSWERS IT ALONE (kb_postings_term_idx holds the whole posting),
-// but for a container, which is the document's and joined. CROSS JOIN keeps the
-// term's list first: joined plainly, the planner may walk every document of the
-// container, and all of each one's postings, for one word.
+// THE INDEX ANSWERS IT ALONE (kb_postings_term_idx holds the whole posting, and
+// of its document what a query narrows by): one document looked up for each
+// posting costs seven times what reading the list does.
 func lexicalPostingScanStatement(containers, sources int, shards bool) string {
-	from, where := "kb_postings p", []string{"p.term = ?"}
+	where := []string{"term = ?"}
 	if shards {
-		where = append(where, "p.search_shard >= ? AND p.search_shard < ?")
+		where = append(where, "search_shard >= ? AND search_shard < ?")
 	}
 	if sources > 0 {
 		where = append(where, "("+strings.TrimSuffix(
-			strings.Repeat("p.doc_id >= ? AND p.doc_id < ? OR ", sources), " OR ")+")")
+			strings.Repeat("doc_id >= ? AND doc_id < ? OR ", sources), " OR ")+")")
 	}
 	if containers > 0 {
-		from += " CROSS JOIN kb_docs d ON d.id = p.doc_id"
-		where = append(where, "d.container IN ("+binds(containers)+")")
+		where = append(where, "container IN ("+binds(containers)+")")
 	}
 	return `
-		SELECT group_concat(p.freq || ' ' || p.length || ' ' || p.doc_id || ' ' || p.forms, char(10))
-		  FROM ` + from + `
+		SELECT group_concat(freq || ' ' || length || ' ' || doc_id || ' ' || forms, char(10))
+		  FROM kb_postings
 		 WHERE ` + strings.Join(where, " AND ") + `
-		 GROUP BY p.search_shard`
+		 GROUP BY search_shard`
 }
 
 // readPosting reads one line [lexicalPostingScanStatement] writes: how often the

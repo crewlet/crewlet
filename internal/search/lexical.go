@@ -146,9 +146,9 @@ type Indexer struct {
 // as a moved source is, and the next ordinary lap derives it again: the whole
 // backfill. 1 is the backlinks, 2 the excerpt read as text, 3 a word under the
 // term its forms share, 4 a name under itself, 5 a posting that repeats its
-// document's bucket and length. A change to what the analyzer reads is one, and
-// owes chat's index, and the changes' where a word is read otherwise, a node
-// migration that empties it, as 0094 did: they walk only what moved.
+// document's bucket, length and container. A change to what the analyzer reads is
+// one, and owes chat's index, and the changes' where a word is read otherwise, a
+// node migration that empties it, as 0094 did: they walk only what moved.
 const IndexDerivation = 5
 
 // WithLinks has this index derive the backlinks from every body it indexes,
@@ -344,12 +344,13 @@ const (
 	lexicalClearPostingsStatement = `DELETE FROM kb_postings WHERE doc_id = ?`
 
 	// lexicalWritePostingsStatement writes one document's postings, a JSON list
-	// of [term, count, forms]. Its bucket and its length are read off its own
-	// row, so what a posting repeats of its document is what the document says.
-	// The delete before it leaves none, and a document has one entry a term.
+	// of [term, count, forms]. Its bucket, its length and its container are read
+	// off its own row, so what a posting repeats of its document is what the
+	// document says. The delete before it leaves none, and a document has one
+	// entry a term.
 	lexicalWritePostingsStatement = `
-		INSERT INTO kb_postings (term, search_shard, doc_id, freq, length, forms)
-		SELECT j.value ->> 0, d.search_shard, d.id, j.value ->> 1, d.length, j.value ->> 2
+		INSERT INTO kb_postings (term, search_shard, doc_id, freq, length, forms, container)
+		SELECT j.value ->> 0, d.search_shard, d.id, j.value ->> 1, d.length, j.value ->> 2, d.container
 		  FROM json_each(?) AS j CROSS JOIN kb_docs AS d WHERE d.id = ?`
 
 	// lexicalRemoveDocStatement drops one document; its postings cascade.

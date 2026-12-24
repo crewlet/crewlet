@@ -50,8 +50,8 @@
 // common words once each, which is what a search for both is after, and nothing
 // in the answer says so. What affords it is that a list is ONE READ IN ORDER:
 // the index a list is read through holds all a search asks of a posting, its
-// document's bucket and length among it, so no document is looked up. Chat, a
-// corpus of millions, keeps a bound ([maxChatPostings]).
+// document's bucket, length and container among it, so no document is looked up.
+// Chat, a corpus of millions, keeps a bound ([maxChatPostings]).
 //
 // # Shards and the fan-out
 //
