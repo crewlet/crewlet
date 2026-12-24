@@ -32,6 +32,7 @@ func TestADamagedCopyIsRepairedAtOneAskingOfTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	engine.LiveForTest(t, e, "data", "gitlet")
 	url := serveWeb(t, b, e)
 	founder := gitlettest.PersonWithToken(t, opsToken)
 	dir := founder.Clone(url)

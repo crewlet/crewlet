@@ -198,7 +198,7 @@ func TestAGitletNodeTakesOnlyARepairTheFleetSentIt(t *testing.T) {
 		"signed under another key": ask(theirs, asIs),
 		"for other nodes":          ask(ours, func(a *codeRepairAsk) { a.Nodes = []string{"git-b"} }),
 		"at another version":       ask(ours, func(a *codeRepairAsk) { a.Version++ }),
-		"past its deadline":        ask(ours, func(a *codeRepairAsk) { a.Deadline = time.Now().Add(-time.Hour) }),
+		"past its deadline":        ask(ours, func(a *codeRepairAsk) { a.Deadline = time.Now().Add(-2 * codeRepairClockAllowance) }),
 		"taken already":            good,
 	} {
 		if reply, err := answer(t.Context(), raw); !errors.Is(err, errCodeRepairNotTaken) || reply != nil {
