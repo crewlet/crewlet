@@ -193,12 +193,13 @@ func bucketOfClaims(t *testing.T, api jetstream.JetStream, bucket string, claims
 
 // restartShort restarts a member whose copies of the streams lose their first block file.
 //
-// ONLY A STOP THAT EMPTIED ITS RAFT LOGS WILL DO, and the member is started and stopped again
-// until one did: one in ten here doesn't, where a log closes before its stream's last
+// ONLY A STOP THAT EMPTIED THEIR RAFT LOGS WILL DO, and the member is started and stopped
+// again until one did: one in ten here doesn't, where a log closes before its stream's last
 // snapshot. A server that starts with entries after a snapshot cuts the copy back to it and
 // fills it from the log (nats-server, prepareStreamRecovery), so one last snapshotted as its
 // stream was made comes back whole. And a member with no snapshot takes one as it is elected,
-// after which a whole member that was away is given the short one's state.
+// after which a whole member that was away is given the short one's state. Another stream's
+// log says nothing: that of an empty one can keep an entry through every stop.
 func restartShort(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
 	t.Helper()
 	settled := func() {
@@ -208,11 +209,20 @@ func restartShort(t *testing.T, c *Cluster, api jetstream.JetStream, member int,
 		}
 	}
 	dir := c.Configs[member].StoreDir
+	groups := make([]string, len(streams))
+	for i, stream := range streams {
+		s, err := api.Stream(t.Context(), stream)
+		if err != nil {
+			t.Fatalf("look up %s: %v", stream, err)
+		}
+		groups[i] = s.CachedInfo().Cluster.RaftGroup
+	}
+	holdsEntries := func(group string) bool { return !brokertest.LogEmptied(t, dir, group) }
 	settled()
 	c.StopMember(member)
-	for tries := 1; !brokertest.LogsEmptied(t, dir); tries++ {
+	for tries := 1; slices.ContainsFunc(groups, holdsEntries); tries++ {
 		if tries == 20 {
-			t.Fatalf("%d stops of member %d, and a raft log holds entries after every one", tries, member)
+			t.Fatalf("%d stops of member %d, and a raft log of %q holds entries after every one", tries, member, streams)
 		}
 		c.restartServer(t, member)
 		settled()

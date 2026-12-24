@@ -53,13 +53,13 @@ func LogFiles(t testing.TB, storeDir string) map[string]int64 {
 	return sizes
 }
 
-// LogsEmptied is whether the raft logs of the replicated streams that a stopped broker keeps
-// under storeDir hold no entry. What is left of an emptied one is a mark of 30 bytes, a
-// record's head and checksum; an entry has a content too.
-func LogsEmptied(t testing.TB, storeDir string) bool {
+// LogEmptied is whether the log of a raft group that a stopped broker keeps under storeDir
+// holds no entry. What is left of an emptied one is a mark of 30 bytes, a record's head and
+// checksum; an entry has a content too.
+func LogEmptied(t testing.TB, storeDir, group string) bool {
 	t.Helper()
 	const mark = 30
-	pattern := filepath.Join(logDirs(storeDir), "*.blk")
+	pattern := filepath.Join(filepath.Dir(filepath.Dir(logDirs(storeDir))), group, "msgs", "*.blk")
 	files, err := filepath.Glob(pattern)
 	if err != nil || len(files) == 0 {
 		t.Fatalf("brokertest: %s names %v (%v), want one file at least", pattern, files, err)
