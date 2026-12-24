@@ -692,6 +692,13 @@ var coordinatorEntries = map[string][]entryDrive{
 			_, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1", "", HomeReader{})
 		},
 	}},
+	// THE LAUNCH'S OWN ASK of another node: it reads no run, and ends with its launch.
+	"WhileAsking": {{
+		name: "a next turn's launch asking another node for the box its last turn left",
+		call: func(t *testing.T, rig *coordRig) {
+			_ = rig.coordinator.WhileAsking(t.Context(), HomeReader{}, func(context.Context, *HeldWait) {})
+		},
+	}},
 	// A read of the log moves no run, so neither drive can stop one: the
 	// property holds trivially, sealing off or naming a box.
 	"SealedBoxOf": {{

@@ -180,7 +180,8 @@ func rowedNode(t *testing.T, change func(*testing.T, *coordRig, *KeptBox)) (*coo
 
 // A BOX WHOSE RECORD THIS BUILD CANNOT TELL THE HOME BY IS NEITHER TAKEN NOR SEALED,
 // asked or evicted: one that names a set, and that set not to be opened, or a record a
-// later build wrote. A take leaves it as it is; nothing of it reaches an archive.
+// later build wrote. A take leaves it as it is; nothing of it reaches an archive. One whose
+// set opens is cleared of it before a take goes on in it, or an ask has it sealed.
 //
 // Mutations, each red: take past a set that does not open; seal, asked or evicted, one
 // that names a set; read a later build's record as this one's.
@@ -226,6 +227,16 @@ func TestABoxOfAnUnknownHomeIsNeitherTakenNorSealed(t *testing.T) {
 				rig, _, provider, _, _, sealed, kept := rowedNode(t, tc.change)
 				ask := askOf(kept, nil)
 				reply := asking(t.Context(), t, rig.coordinator, ask)
+				if tc.taken {
+					if got, _ := provider.keptOf(kept.Box); !slices.Contains(got, deadLaunchs) {
+						t.Errorf("the box was cleared of %q before its seal, want what its set names", got)
+					}
+					sealNext(t, rig.coordinator, kept.Box)
+					if got := <-reply; got.Code != BoxArchiveSealed {
+						t.Errorf("answered %+v, want the cleared box sealed", got)
+					}
+					return
+				}
 				if boxes, _ := rig.coordinator.sealing(); len(boxes) > 0 {
 					t.Fatalf("a seal was queued: %v", boxes)
 				}

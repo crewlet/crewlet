@@ -250,6 +250,37 @@ func TestAnAskThatOutlastsAGiveBackIsToldToAskAgain(t *testing.T) {
 	})
 }
 
+// AN ASK OF ANOTHER NODE ENDS WITH ITS LAUNCH: a moved seat or a drain ends the wait, and the
+// launch is told it is over, not that its box could not be had.
+//
+// Mutation: ask under the turn's own context alone.
+func TestAnAskOfAnotherNodeEndsWithItsLaunch(t *testing.T) {
+	t.Parallel()
+	for name, drains := range map[string]error{"the node drains": errors.New("draining"), "it goes on": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, _, _, _, _ := keepingNode(t, 32<<30)
+				held, handed, ended := &HeldWait{}, false, false
+				err := rig.coordinator.WhileAsking(t.Context(), HomeReader{Held: held, Fence: func() error { return nil },
+					Draining: func() error { return drains }}, func(ctx context.Context, w *HeldWait) {
+					handed = w == held
+					select {
+					case <-ctx.Done():
+						ended = true
+					case <-time.After(heldBound):
+					}
+				})
+				var unread *HomeUnread
+				if over := errors.As(err, &unread) && unread.Over; over != (drains != nil) || ended != over || !handed {
+					t.Errorf("the ask is cut short: %v, then %v, handed the turn's wait: %v; want the launch over: %v", ended, err,
+						handed, drains != nil)
+				}
+			})
+		})
+	}
+}
+
 // A BOX CLEARED IN THE LAST MOMENT WAITS: past the give-back's bound only one that is not
 // cleared by then goes, and a box that goes gives the node its room back.
 //
