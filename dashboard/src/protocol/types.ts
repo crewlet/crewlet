@@ -2273,13 +2273,18 @@ export interface ScheduleRunRow {
     | "skipped_superseded"
     | "";
   trace_id: string;
+  /** How many fires the row stands for, where the schedule skipped several in
+   *  a row for one reason: the row's own fields are the last one's, and
+   *  `since` is when the first was due. Both absent for a fire of its own. */
+  count?: number;
+  since?: string;
 }
 
 export interface SchedulesAnswer {
   schedules: ScheduleRow[];
   /** The cap a schedule that sets none runs to, as the engine holds it. */
   default_timeout_seconds: number;
-  /** The COMPANY's newest fires, capped across every schedule — so a company
+  /** The COMPANY's newest fires by when each was due, capped across every schedule — so a company
    *  with twenty hourly ones fills this in a couple of hours. One schedule's
    *  own history is `schedule_runs`. */
   recent_runs?: ScheduleRunRow[];

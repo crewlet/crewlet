@@ -406,6 +406,10 @@ func (f fakeUsage) ScheduleRuns(context.Context, usage.ScheduleRunsQuery) ([]usa
 	return []usage.ScheduleRun{{Node: f.name}}, true, nil
 }
 
+func (f fakeUsage) ScheduleHistory(context.Context, usage.ScheduleHistoryQuery) ([]usage.ScheduleHistoryRow, bool, error) {
+	return []usage.ScheduleHistoryRow{{ScheduleRun: usage.ScheduleRun{Node: f.name}, Count: 2}}, true, nil
+}
+
 func (f fakeUsage) PageReadsPage(context.Context, usage.PageReadsQuery, usage.Group, int) (usage.Page[usage.PageRead], error) {
 	return onePage(usage.PageRead{Node: f.name}), nil
 }
@@ -2882,6 +2886,10 @@ func TestAWrongUsageCopyAnswersNoSpendScreen(t *testing.T) {
 	runs, more, err := u.ScheduleRuns(ctx, usage.ScheduleRunsQuery{Limit: 1})
 	if err != nil || len(runs) != 1 || !more {
 		t.Fatalf("schedule runs = (%+v, %v, %v), want a page and more", runs, more, err)
+	}
+	history, more, err := u.ScheduleHistory(ctx, usage.ScheduleHistoryQuery{Limit: 1})
+	if err != nil || len(history) != 1 || history[0].Count != 2 || history[0].Node == "data-self" || !more {
+		t.Fatalf("schedule history = (%+v, %v, %v), want a peer's row, whole, and more", history, more, err)
 	}
 	elided, err := u.ReadsElided(ctx, "2026-10-01", "2026-10-02")
 	if err != nil || elided != 3 {
