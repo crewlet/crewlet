@@ -1621,7 +1621,7 @@ longest of them is the part of the grace it needs. A pod running `direct` execut
 their sessions for up to 30 s
 ([saved as it works](../concepts/code-sandbox.md#a-running-jobs-session-saved-as-it-works)),
 however short its turns. What follows the
-drain takes milliseconds on a healthy fleet: giving leases back, closing the HTTP listeners (five seconds each,
+drain takes about a second on a healthy fleet: letting its consumers' last fetches run out, giving leases back, closing the HTTP listeners (five seconds each,
 which an open sandbox bridge session spends whole), flushing the auxiliary
 spend, the reads of unit repositories and the day's usage, on a seats pod the sandbox coordinator's own end (a retry still running, whose teardowns are held to one grace from the stop, a session keep still
 uploading, and the stamp of each keep it cuts, thirty seconds each), and closing

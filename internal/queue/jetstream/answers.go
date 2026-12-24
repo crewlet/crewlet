@@ -120,9 +120,7 @@ func (q *Queue) awaitAnswers(ctx context.Context) {
 		}
 		wg.Go(func() { _, asked[i] = q.nc.RequestWithContext(ctx, subject, changesNothing) })
 	}
-	if q.answersAwaited != nil {
-		q.answersAwaited()
-	}
+	q.waitsFor(waitForAnswers)
 	wg.Wait()
 	failed := slices.DeleteFunc(asked, func(err error) bool {
 		return err == nil || errors.Is(err, nats.ErrNoResponders)

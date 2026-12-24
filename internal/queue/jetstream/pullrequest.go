@@ -246,14 +246,22 @@ func (p *puller) ended(ctx context.Context, within time.Duration) bool {
 // [puller.release]d instead.
 func (p *puller) close() { _ = p.sub.Unsubscribe() }
 
-// closed ends an attachment's pull: unsubscribed first, so nothing it hands
-// back comes to it again, its owner dropped, and what it held returned.
-func (p *puller) closed() []*nats.Msg {
+// closed ends an attachment's pull whose consumer will hand it nothing more, or has
+// redelivered whatever it did: its inbox and its owner dropped with what it held.
+func (p *puller) closed() {
 	p.close()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	held := p.buffered
 	p.buffered, p.owner, p.lent = nil, nil, false
+}
+
+// givenUp takes an attachment's pull off its reader: what it held is returned, and
+// what still arrives goes to owner.
+func (p *puller) givenUp(owner func(*nats.Msg)) []*nats.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	held := p.buffered
+	p.buffered, p.failure, p.owner, p.lent = nil, nil, owner, false
 	return held
 }
 

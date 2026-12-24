@@ -205,7 +205,7 @@ func (b *Backends) Conn() *nats.Conn { return b.conn }
 // depends on the one before:
 //
 //  1. QUEUE: consumers release unacked messages instead of leaving a peer
-//     to wait out the ack timeout (untested: only the fleet suite could).
+//     to wait out the ack timeout.
 //  2. The LEASE and COORDINATION connections, after the queue and the lease
 //     store's gate view: a node that released its broker while holding
 //     leases looks alive and its seats stay unclaimable for a full TTL.

@@ -432,6 +432,35 @@ func TestAStartReturnsWhileItsReplayRunsAndAStopEndsIt(t *testing.T) {
 	})
 }
 
+// A STOPPED SERVICE TAKES NO MORE OF THE GROUP'S DELIVERIES, though the queue it is
+// on runs on: the next one waits for a peer, rather than be routed by a node whose
+// parts are stopping.
+//
+// Mutation: leave the subscription to the queue's own stop, and the delivery is
+// handled.
+func TestAStoppedServiceLeavesTheNextDeliveryToAPeer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newService(t, nil)
+		h.parser.out = []notify.Routed{to(notify.Recipient{Handle: "engineering-lead"}, "please look")}
+		start(t, h.svc)
+		if err := h.svc.Stop(context.Background()); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		if err := h.q.Publish(t.Context(), topics.NotificationsInbound, delivery("tracker")); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		synctest.Wait()
+		h.quiet(t, inbox("engineering-lead"))
+		left, err := h.q.Backlog(t.Context(), topics.NotificationsInbound, notify.InboundGroup, 2)
+		if err != nil {
+			t.Fatalf("Backlog: %v", err)
+		}
+		if len(left) != 1 {
+			t.Errorf("the group holds %d deliveries for a peer, want the 1 published after the stop", len(left))
+		}
+	})
+}
+
 // A RUNNING NODE REPLAYS A COPY KEPT AFTER IT STARTED.
 //
 // A node of the newer build already running reads every copy kept after its
