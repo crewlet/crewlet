@@ -32,19 +32,17 @@ func TestAHermesResponseNoHookHeardIsChargedOnce(t *testing.T) {
 		`{"input_tokens":100,"output_tokens":10,"cache_read_tokens":40,"cache_write_tokens":5}}}`
 	whole := runSpend{input: 100, output: 10, cacheRead: 40, cacheWrite: 5}
 	for name, c := range map[string]struct {
-		store string
-		spent runSpend
-		turns int
-		gap   types.SpendGap
-		why   types.SpendGapWhy
+		store  string
+		spent  runSpend
+		turns  int
+		behind bool
 	}{
-		"all heard":               {`"before":[7,900,90,9,9],"after":[8,1000,100,49,14]`, whole, 1, "", ""},
-		"all heard, more counted": {`"before":[7,900,90,9,9],"after":[8,1500,190,99,94]`, whole, 1, "", ""},
+		"all heard":               {`"before":[7,900,90,9,9],"after":[8,1000,100,49,14]`, whole, 1, false},
+		"all heard, more counted": {`"before":[7,900,90,9,9],"after":[8,1500,190,99,94]`, whole, 1, false},
 		"one unheard": {`"before":[7,900,90,9,9],"after":[9,1300,120,89,14]`,
-			runSpend{input: 400, output: 30, cacheRead: 80, cacheWrite: 5}, 2, "", ""},
-		"the store lost one": {`"before":[7,900,90,9,9],"after":[7,900,90,9,9]`, whole, 1,
-			types.SpendCut, types.SpendWhyUsageTotalUnread},
-		"the store unread": {`"error":""`, whole, 1, types.SpendCut, types.SpendWhyUsageTotalUnread},
+			runSpend{input: 400, output: 30, cacheRead: 80, cacheWrite: 5}, 2, false},
+		"the store lost one": {`"before":[7,900,90,9,9],"after":[7,900,90,9,9]`, whole, 1, true},
+		"the store unread":   {`"error":""`, whole, 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -53,12 +51,46 @@ func TestAHermesResponseNoHookHeardIsChargedOnce(t *testing.T) {
 				dec.Line([]byte(line))
 			}
 			spent, _ := dec.runSpend()
-			gap, why := dec.spendGap()
-			if spent != c.spent || dec.Requests() != c.turns || gap != c.gap || why != c.why {
-				t.Errorf("charged %+v in %d, %q (%q); want %+v in %d, %q (%q)", spent, dec.Requests(), gap, why,
-					c.spent, c.turns, c.gap, c.why)
+			if _, _, behind := dec.unheardSpend(); spent != c.spent || dec.Requests() != c.turns || behind != c.behind {
+				t.Errorf("charged %+v in %d, the store behind: %v; want %+v in %d, %v", spent, dec.Requests(), behind,
+					c.spent, c.turns, c.behind)
 			}
 		})
+	}
+}
+
+// A STORE BEHIND WHAT WAS HEARD IS THE LAST REASON A RUN IS SHORT FOR: alone it
+// marks the run, and beside a request unanswered as the run ended, one lost or
+// the step limit's summary, which a kill or Hermes itself explains, it does not.
+//
+// Mutations, each red: leave the store's word out; say it over another reason.
+func TestAHermesStoreBehindItsRunIsTheLastReason(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		beside, store string
+		gap           types.SpendGap
+		why           types.SpendGapWhy
+	}{
+		"as heard":               {"", `"before":[0,0,0,0,0],"after":[1,100,10,40,5]`, "", ""},
+		"behind":                 {"", `"before":[0,0,0,0,0],"after":[0,0,0,0,0]`, types.SpendCut, types.SpendWhyUsageTotalUnread},
+		"unread":                 {"", `"error":""`, types.SpendCut, types.SpendWhyUsageTotalUnread},
+		"behind, one unanswered": {unansweredMark, `"before":[0,0,0,0,0],"after":[0,0,0,0,0]`, types.SpendCut, types.SpendWhyInterrupted},
+		"unread, one unanswered": {unansweredMark, `"error":""`, types.SpendCut, types.SpendWhyInterrupted},
+		"behind, one lost":       {lostRequestMark, `"before":[0,0,0,0,0],"after":[0,0,0,0,0]`, types.SpendCut, types.SpendWhyRequestLost},
+	} {
+		runner, box := New(Hermes{}), sandbox.NewFakeSandbox("b")
+		p := PathsFor(box)
+		box.Put(p.Result(), `{"type":"crewlet.hermes_request","line":{"turn_id":"s:t:1","usage":{"input_tokens":100,`+
+			`"output_tokens":10,"cache_read_tokens":40,"cache_write_tokens":5}}}`+"\n"+c.beside+"\n"+
+			`{"type":"`+hermesSpentEvent+`",`+c.store+"}\n")
+		box.Put(p.ExitCode(), "0")
+		res, err := runner.Collect(t.Context(), box, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SpendGap != c.gap || res.SpendGapWhy != c.why {
+			t.Errorf("%s: marked %q (%q), want %q (%q)", name, res.SpendGap, res.SpendGapWhy, c.gap, c.why)
+		}
 	}
 }
 
@@ -187,7 +219,7 @@ func TestAHermesRunsUnheardSpendIsLogged(t *testing.T) {
 	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
 	for after, want := range map[string]string{
 		"[1,100,10,40,5]": "",
-		"[3,450,30,40,5]": `"requests":2,"input":350,"output":20,"cache_read":0,"cache_write":0`,
+		"[3,450,30,40,5]": `"requests":2,"input_tokens":350,"output_tokens":20,"cache_read_tokens":0,"cache_write_tokens":0`,
 	} {
 		logs.Reset()
 		runner, box := New(Hermes{}), sandbox.NewFakeSandbox("b")

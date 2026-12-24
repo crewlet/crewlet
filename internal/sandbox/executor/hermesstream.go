@@ -480,7 +480,9 @@ func (d *hermesEvents) runSpend() (runSpend, bool) {
 }
 
 // unheardSpend implements [unheardSpender].
-func (d *hermesEvents) unheardSpend() (int, runSpend) { return d.record.unheard, d.record.unheardSpent }
+func (d *hermesEvents) unheardSpend() (int, runSpend, bool) {
+	return d.record.unheard, d.record.unheardSpent, d.record.behind
+}
 
 // reportedWindow implements [windowReporter]: the least window Hermes held the
 // run's model to, as each response's record states it.
