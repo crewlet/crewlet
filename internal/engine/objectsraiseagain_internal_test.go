@@ -80,7 +80,7 @@ func TestARaiseLongUnaskedIsAnAlarmUntilItsAnswer(t *testing.T) {
 				if alarm, fired := raiseAlarm(e); fired {
 					t.Fatalf("the alarm stood before the grace: %s", alarm.Detail)
 				}
-				time.Sleep(1)
+				time.Sleep(time.Nanosecond)
 				alarm, fired := raiseAlarm(e)
 				for _, want := range []string{"4.0 GiB", "had no leader", "goes on asking by itself"} {
 					if !fired || !strings.Contains(alarm.Detail, want) {
