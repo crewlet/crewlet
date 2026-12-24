@@ -2,6 +2,7 @@ package search_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,15 +32,15 @@ func refuseUnnested(t *testing.T, plans map[string][]string) {
 }
 
 // EVERY INDEX ON THE LEXICAL TABLES SERVES A QUERY THIS PACKAGE ISSUES, and a
-// term's list is read off kb_postings_term_idx ALONE.
+// term's postings are read off kb_postings_term_idx ALONE.
 //
 // A wrong plan is SILENT, since the answers stay correct: a list must be sought by
 // its term and its buckets, never sorted, and be the whole of the plan, with no row
-// of kb_postings visited and no document looked up, under every filter a query
-// carries. No plan answers a per-row aggregate from its whole child table
-// ([refuseUnnested]). The statements planned are the statements run: each is the
-// indexer's own (search.Lexical…Statement) and every source fragment reading
-// kb_docs or kb_postings must be one ([storetest.StatementLiterals]).
+// of kb_postings visited and no document looked up, under every filter; one posting
+// must be sought by its whole key. No plan answers a per-row aggregate from its
+// whole child table ([refuseUnnested]). The statements planned are the indexer's own
+// (search.Lexical…Statement), and every source fragment reading a lexical table must
+// be one ([storetest.StatementLiterals]).
 // Mutations, each red: narrow by a container through kb_docs; drop `forms` or
 // `container` from the index; group by the length; read kb_docs inline.
 func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
@@ -73,8 +74,18 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 		statement string
 		args      []any
 	}{
-		"the term's document frequency": {search.LexicalTermDocsStatement,
+		"how many documents hold a term": {search.LexicalTermDocsStatement(1),
 			[]any{"migration"}},
+		"how many documents hold each term": {search.LexicalTermDocsStatement(2),
+			[]any{"migration", "plan"}},
+		"those counts moved": {search.LexicalMoveTermsStatement,
+			[]any{`[["migration",1]]`}},
+		"a count forgotten": {search.LexicalForgetTermsStatement(1),
+			[]any{"migration"}},
+		"counts forgotten": {search.LexicalForgetTermsStatement(2),
+			[]any{"migration", "plan"}},
+		"a term's postings looked up": {search.LexicalLookUpStatement,
+			[]any{`[[3,"page:p.0001"]]`, "migration"}},
 		"how long one document is": {search.LexicalLengthStatement,
 			[]any{"page:p.0001"}},
 		"what the index already holds": {search.LexicalHeldStatement(2),
@@ -118,7 +129,7 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 
 	// EVERY READER IN THE SOURCE IS ONE OF THEM, matched whole.
 	for _, literal := range storetest.StatementLiterals(t, "internal/search",
-		"kb_docs", "kb_postings") {
+		"kb_docs", "kb_postings", "kb_terms") {
 		planned := false
 		for _, q := range registered {
 			planned = planned || strings.Contains(q.statement, literal.Text)
@@ -153,10 +164,23 @@ func TestEveryLexicalIndexServesARegisteredQuery(t *testing.T) {
 		}
 	}
 
+	for name, sought := range map[string]string{
+		"a term's postings looked up": "SEARCH p USING COVERING INDEX kb_postings_term_idx " +
+			"(term=? AND search_shard=? AND doc_id=?)",
+		"how many documents hold a term":    "SEARCH kb_terms USING INDEX sqlite_autoindex_kb_terms_1 (term=?)",
+		"how many documents hold each term": "SEARCH kb_terms USING INDEX sqlite_autoindex_kb_terms_1 (term=?)",
+		"a count forgotten":                 "SEARCH kb_terms USING INDEX sqlite_autoindex_kb_terms_1 (term=?)",
+		"counts forgotten":                  "SEARCH kb_terms USING INDEX sqlite_autoindex_kb_terms_1 (term=?)",
+	} {
+		if plan := plans[name]; !slices.Contains(plan, sought) {
+			t.Errorf("%s is not %s:\n%s", name, sought, strings.Join(plan, "\n"))
+		}
+	}
+
 	// THE INVERSE: an index no registered plan reaches is a copy of the row
 	// order nobody reads, and one the planner can still choose — read
 	// through storetest, which fails on a schema that declares none.
-	declared := storetest.IndexesOn(t, db, []string{"kb_docs", "kb_postings"})
+	declared := storetest.IndexesOn(t, db, []string{"kb_docs", "kb_postings", "kb_terms"})
 	all := ""
 	for _, steps := range plans {
 		all += strings.Join(steps, "\n") + "\n"

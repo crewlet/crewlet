@@ -29,3 +29,11 @@ CREATE TABLE kb_postings (
 );
 CREATE INDEX kb_postings_term_idx ON kb_postings (term, search_shard, doc_id, freq, length, forms, container);
 CREATE INDEX kb_postings_doc_idx ON kb_postings (doc_id);
+
+-- kb_terms: how many documents hold each term, which is what the term is worth to a search. Kept as the postings are
+-- written, since a common word's list is as long as the corpus and a question holds several. A count that reaches
+-- nought is deleted, so it holds the vocabulary documents still use. It begins empty, as the postings above do.
+CREATE TABLE kb_terms (
+    term TEXT    NOT NULL PRIMARY KEY,
+    docs INTEGER NOT NULL
+);

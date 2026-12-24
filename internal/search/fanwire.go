@@ -178,7 +178,7 @@ func sliceWeight(docs int, shards Assignment) int64 {
 // allocator's 48-byte class (48); the map's slot for it, 25 bytes at 7/8 load, up
 // to twice that before the map grows (57); and its [Scored], 24 bytes in a slice
 // that grows by a quarter beside the one it copies (54): 159 bytes, held at 192
-// for each allocation's own overhead and for the bucket's list being read.
+// for each allocation's own overhead and for the list being read or looked up.
 const matchHeldBytes = 192
 
 // sliceReplyBytes is the reply's bound: [SliceDepth] scored keys, each key at

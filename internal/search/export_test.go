@@ -5,9 +5,10 @@ import "time"
 // The index's statements, for its plan gate: it explains the statement the
 // indexer issues rather than a copy that can drift from it.
 const (
-	LexicalTermDocsStatement      = lexicalTermDocsStatement
+	LexicalLookUpStatement        = lexicalLookUpStatement
 	LexicalLengthStatement        = lexicalLengthStatement
 	LexicalClearPostingsStatement = lexicalClearPostingsStatement
+	LexicalMoveTermsStatement     = lexicalMoveTermsStatement
 	LexicalWritePostingsStatement = lexicalWritePostingsStatement
 	LexicalRemoveDocStatement     = lexicalRemoveDocStatement
 	LexicalOrphanWalkStatement    = lexicalOrphanWalkStatement
@@ -18,6 +19,8 @@ const (
 // The lexical index's statement builders, on the same terms.
 var (
 	LexicalPostingScanStatement = lexicalPostingScanStatement
+	LexicalTermDocsStatement    = lexicalTermDocsStatement
+	LexicalForgetTermsStatement = lexicalForgetTermsStatement
 	LexicalHeldStatement        = lexicalHeldStatement
 )
 

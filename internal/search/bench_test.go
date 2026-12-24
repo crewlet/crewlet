@@ -20,10 +20,13 @@ import (
 // [search.ScanBudget] and [search.FanOutFloor] are decided from it.
 //
 // A search costs the lists of its own words, so each query's are picked by the
-// share of the documents that hold them. One reader on an idle node is the
-// cheapest figure there is, and a node answers while its seats take turns, so
-// neither figure is quoted without the other. Each cell reports its own median
-// and p95: the budget is a p95, which a mean cannot estimate.
+// share of the documents that hold them. The question holds what one in plain
+// words does over this repository's own docs, a section a document: seven words in
+// a quarter to nearly all of them, four times the corpus between them. One reader
+// on an idle node is the cheapest figure there is, and a node answers while its
+// seats take turns, so neither figure is quoted without the other. Each cell
+// reports its own median and p95: the budget is a p95, which a mean cannot
+// estimate.
 func BenchmarkLexicalSearchUnderLoad(b *testing.B) {
 	x := spreadCorpus(b, search.FanOutFloor)
 	for _, q := range []struct{ name, text string }{
@@ -31,6 +34,7 @@ func BenchmarkLexicalSearchUnderLoad(b *testing.B) {
 		{"three ordinary words", "tarok venik zopak"},
 		{"one word in half the documents", "bodek"},
 		{"five words, one in half the documents", "bodek lumik tarok venik zopak"},
+		{"a question", "pelom gemol kuvit tarok jasep dovar venik rinad hirun lumik"},
 	} {
 		for _, part := range []struct {
 			name   string
@@ -84,14 +88,16 @@ func searchUnderLoad(b *testing.B, x *search.Indexer, readers int, q search.Lexi
 }
 
 // spreadCorpus is an index of n documents that hold the benchmark's words alone,
-// each word in its share of them, as itself or as its plural: a list is read by
-// itself, so what other words a document holds costs a search nothing.
+// each word in its share of them, one to three times, as itself or as its plural: a
+// list is read by itself, so what other words a document holds costs a search
+// nothing.
 func spreadCorpus(b *testing.B, n int) *search.Indexer {
 	b.Helper()
 	words := []struct {
 		word  string
 		share float64
-	}{{"bodek", .5}, {"lumik", .15}, {"tarok", .03}, {"venik", .005}, {"zopak", .0005}}
+	}{{"dovar", .95}, {"gemol", .9}, {"hirun", .75}, {"jasep", .6}, {"bodek", .5}, {"kuvit", .4}, {"pelom", .3},
+		{"rinad", .25}, {"lumik", .15}, {"tarok", .03}, {"venik", .005}, {"zopak", .0005}}
 	db := openStore(b)
 	x := search.NewIndexer(db, db.Replicated().Reader())
 	ids, draw := rand.NewChaCha8([32]byte{1}), rand.New(rand.NewPCG(1, 1))
@@ -104,7 +110,9 @@ func spreadCorpus(b *testing.B, n int) *search.Indexer {
 		var body []string
 		for _, one := range words {
 			if draw.Float64() < one.share {
-				body = append(body, one.word+[]string{"", "s"}[draw.IntN(2)])
+				for range 1 + draw.IntN(3) {
+					body = append(body, one.word+[]string{"", "s"}[draw.IntN(2)])
+				}
 			}
 		}
 		docs = append(docs, search.Doc{Source: string(search.SourcePage), ID: id.String(),

@@ -104,22 +104,25 @@ screen asks before anybody types.
 
 ## What one search costs
 
-A search reads the list of every word it asks for, so its cost follows its
-**commonest words** rather than the corpus: a word a few documents hold is read
-in a few milliseconds, one that half of them hold is most of the search. **Every
-document that holds a word is weighed**, however many do, so the one page that
-holds two common words once each is found.
+A search reads the lists of the words it asks for, the rarest first, so its cost
+follows its **words** rather than the corpus: one a few documents hold is read in
+under a millisecond, one that half of them hold in some fifty. The commonest words
+of a question are hardly read: once they can bring no other page among the best,
+they are only looked up in the pages already there. **No page that could be among
+the best is left out**, so the one page that holds two common words once each is
+found.
 
-Measured over 10 000 documents of 120 words each, on two cores of a cloud
-server, the time nineteen searches in twenty finish within (p95), by how many
-run on the node at the same moment:
+Measured over 50 000 documents, on two cores of a cloud server, the time nineteen
+searches in twenty finish within (p95), by how many run on the node at the same
+moment:
 
 | Searched for | One at a time | Eight at once |
 |---|---|---|
-| a word 5 documents hold | 6 ms | 51 ms |
-| three words, the commonest in 3 % of the documents | 12 ms | 79 ms |
-| one word half the documents hold | 89 ms | 497 ms |
-| five words, one of which half the documents hold | 123 ms | 627 ms |
+| a word 25 documents hold | 1 ms | 16 ms |
+| three words, the commonest in 3 % of the documents | 6 ms | 63 ms |
+| one word half the documents hold | 56 ms | 270 ms |
+| five words, one of which half the documents hold | 28 ms | 140 ms |
+| a question of ten words, seven of which a quarter to nearly all of the documents hold | 108 ms | 606 ms |
 
 The last column is a node running a company: seats taking turns, the dashboard, a
 person. The metric `crewlet.tracker.search.concurrency` says how many run at once
@@ -146,10 +149,10 @@ Below that floor the asking data node answers alone: there even the costliest
 search takes about a tenth of a second on one node, and dividing it would put
 work on every data node and let a slow one leave a hole in the answer.
 
-**A third of the buckets is not a third of the time.** What a participant reads of
-a word divides, and what it counts does not: each counts every document that holds
-the word, whatever its bucket, since that count is what makes its scores
-comparable. So the division pays for common words and leaves a rare one as it was.
+**A third of the buckets is not a third of the time.** Each participant finds a best
+hundred of its own among fewer documents, so it reads further into the common words
+before it can leave them: a question takes half the time, not a third. A rare word
+is quick either way.
 
 ```mermaid
 sequenceDiagram

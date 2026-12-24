@@ -113,8 +113,8 @@ const ChatSnippetBytes = 600
 // maxChatPostings is how many of a term's postings a chat search weighs: the
 // newest ([ChatIndexer.chatPostings]).
 //
-// FIVE THOUSAND, where a search of pages weighs a term's whole list: a year of
-// chat is millions of messages, so a common word is in hundreds of thousands of
+// FIVE THOUSAND, where a search of pages leaves out none that could matter: a year
+// of chat is millions of messages, so a common word is in hundreds of thousands of
 // them, and each is read beside its document for its room.
 const maxChatPostings = 5000
 

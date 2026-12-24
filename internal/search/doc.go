@@ -43,14 +43,23 @@
 // replaces the join repairs a drifted row, where a version compare only ever
 // noticed a source that moved.
 //
-// # A word's whole list is weighed
+// # No page that could be among the best is left out
 //
-// A search weighs every document that holds one of its words, however many do. A
-// cut to those that hold a common word most often loses the page that holds two
-// common words once each, which is what a search for both is after, and nothing
-// in the answer says so. What affords it is that a list is ONE READ IN ORDER:
-// the index a list is read through holds all a search asks of a posting, its
-// document's bucket, length and container among it, so no document is looked up.
+// A search answers what weighing every document that holds one of its words
+// would. A cut to those that hold a common word most often loses the page that
+// holds two common words once each, which is what a search for both is after, and
+// nothing in the answer says so.
+//
+// What affords it is that little of the common words is read. A question in plain
+// words holds several that most documents hold, so their lists are the corpus many
+// times over, and they are worth next to nothing. The rarest word is weighed
+// first, and once all the words left can add less than what the last of the best
+// already has, no document unseen can be one of them: the words left are only
+// looked up, for the documents still in the running ([tally.settle]). What is read
+// is ONE READ IN ORDER, off an index that holds all a search asks of a posting,
+// its document's bucket, length and container among it, and what a word is worth
+// is kept beside the postings (kb_terms) rather than counted.
+//
 // Chat, a corpus of millions, keeps a bound ([maxChatPostings]).
 //
 // # Shards and the fan-out
@@ -88,8 +97,8 @@
 // # Plan gates
 //
 // The index's plan gate plans the indexer's own statements and holds them
-// complete with storetest.StatementLiterals over kb_docs and kb_postings,
-// because its hand-written copies had drifted and could not fail.
+// complete with storetest.StatementLiterals over kb_docs, kb_postings and
+// kb_terms, because its hand-written copies had drifted and could not fail.
 //
 // # A read of another domain's table is a named, exported statement
 //

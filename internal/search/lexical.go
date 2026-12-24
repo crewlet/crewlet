@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -204,7 +205,7 @@ func (x *Indexer) Upsert(ctx context.Context, docs []Doc) error {
 				return err
 			}
 		}
-		return moved.record(ctx, tx)
+		return moved.record(ctx, tx, maxVariables)
 	})
 }
 
@@ -212,7 +213,7 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	maxVariables int, moved *corpusMove) error {
 
 	id := docKey(doc.Source, doc.ID)
-	if err := moved.without(ctx, tx, id); err != nil {
+	if err := moved.takeOut(ctx, tx, id); err != nil {
 		return err
 	}
 
@@ -254,14 +255,12 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	if err := x.writeLinks(ctx, tx, doc, id, maxVariables); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, lexicalClearPostingsStatement, id); err != nil {
-		return fmt.Errorf("search: clear postings for %s: %w", id, err)
-	}
 	// ONE STATEMENT, not one a term: a 600-word page is several hundred
 	// terms, each a round trip and a plan inside the index transaction.
 	list := make([][3]any, len(entries))
 	for i, e := range entries {
 		list[i] = [3]any{e.Term, e.Freq, e.Forms}
+		moved.term(e.Term, 1)
 	}
 	postings, err := json.Marshal(list)
 	if err != nil {
@@ -304,13 +303,25 @@ func (x *Indexer) writeLinks(ctx context.Context, tx *sql.Tx, doc Doc, id string
 	return nil
 }
 
-// corpusMove is what one write moves the index's size by, kept beside the
-// documents ([readCorpus]): they are too many to add up at every search.
-type corpusMove struct{ docs, tokens int64 }
+// corpusMove is what one write moves the index's statistics by, kept beside the
+// documents ([readCorpus], [readLists]): they are too many to count at every
+// search.
+type corpusMove struct {
+	docs, tokens int64
+	terms        map[string]int
+}
 
-// without takes a document, as it is indexed now, out of the size; one that is
-// not indexed moves nothing.
-func (m *corpusMove) without(ctx context.Context, tx *sql.Tx, id string) error {
+// term moves how many documents hold a term.
+func (m *corpusMove) term(term string, by int) {
+	if m.terms == nil {
+		m.terms = map[string]int{}
+	}
+	m.terms[term] += by
+}
+
+// takeOut takes a document's postings off the index, and the document as it was
+// indexed out of the statistics; one that is not indexed moves nothing.
+func (m *corpusMove) takeOut(ctx context.Context, tx *sql.Tx, id string) error {
 	var length int64
 	err := tx.QueryRowContext(ctx, lexicalLengthStatement, id).Scan(&length)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -321,27 +332,74 @@ func (m *corpusMove) without(ctx context.Context, tx *sql.Tx, id string) error {
 	}
 	m.docs--
 	m.tokens -= length
-	return nil
-}
-
-// record writes the move, in the transaction that made it.
-func (m *corpusMove) record(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE kb_corpus SET docs = docs + ?, tokens = tokens + ?`, m.docs, m.tokens); err != nil {
-		return fmt.Errorf("search: record the index's size: %w", err)
+	rows, err := tx.QueryContext(ctx, lexicalClearPostingsStatement, id)
+	if err != nil {
+		return fmt.Errorf("search: clear postings for %s: %w", id, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var term string
+		if err := rows.Scan(&term); err != nil {
+			return fmt.Errorf("search: clear postings for %s: %w", id, err)
+		}
+		m.term(term, -1)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("search: clear postings for %s: %w", id, err)
 	}
 	return nil
 }
 
-// The index's own maintenance statements over kb_docs and kb_postings, named
-// for the plan gate's reason ([lexicalTermDocsStatement]).
+// record writes the move, in the transaction that made it.
+func (m *corpusMove) record(ctx context.Context, tx *sql.Tx, maxVariables int) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE kb_corpus SET docs = docs + ?, tokens = tokens + ?`, m.docs, m.tokens); err != nil {
+		return fmt.Errorf("search: record the index's size: %w", err)
+	}
+	var moved [][2]any
+	var fewer []string
+	for _, term := range slices.Sorted(maps.Keys(m.terms)) {
+		if by := m.terms[term]; by != 0 {
+			moved = append(moved, [2]any{term, by})
+			if by < 0 {
+				fewer = append(fewer, term)
+			}
+		}
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+	list, err := json.Marshal(moved)
+	if err != nil {
+		return fmt.Errorf("search: encode the counts of %d terms: %w", len(moved), err)
+	}
+	if _, err := tx.ExecContext(ctx, lexicalMoveTermsStatement, string(list)); err != nil {
+		return fmt.Errorf("search: record how many documents hold %d terms: %w", len(moved), err)
+	}
+	for some := range slices.Chunk(fewer, max(1, maxVariables)) {
+		if _, err := tx.ExecContext(ctx, lexicalForgetTermsStatement(len(some)), anys(some)...); err != nil {
+			return fmt.Errorf("search: forget the terms no document holds: %w", err)
+		}
+	}
+	return nil
+}
+
+// The index's own maintenance statements, named for the plan gate's reason
+// ([lexicalTermDocsStatement]).
 const (
 	// lexicalLengthStatement is how long one document is, as indexed.
 	lexicalLengthStatement = `SELECT length FROM kb_docs WHERE id = ?`
 
-	// lexicalClearPostingsStatement clears one document's list before it is
-	// written again.
-	lexicalClearPostingsStatement = `DELETE FROM kb_postings WHERE doc_id = ?`
+	// lexicalClearPostingsStatement clears one document's postings, and says
+	// which terms it held.
+	lexicalClearPostingsStatement = `DELETE FROM kb_postings WHERE doc_id = ? RETURNING term`
+
+	// lexicalMoveTermsStatement moves how many documents hold each term of a JSON
+	// list of [term, difference].
+	lexicalMoveTermsStatement = `
+		INSERT INTO kb_terms (term, docs)
+		SELECT j.value ->> 0, j.value ->> 1 FROM json_each(?) AS j WHERE true
+		ON CONFLICT (term) DO UPDATE SET docs = kb_terms.docs + excluded.docs`
 
 	// lexicalWritePostingsStatement writes one document's postings, a JSON list
 	// of [term, count, forms]. Its bucket, its length and its container are read
@@ -365,6 +423,12 @@ const (
 	// the index holds.
 	lexicalIndexedCountStatement = `SELECT COUNT(*) FROM kb_docs WHERE source = ?`
 )
+
+// lexicalForgetTermsStatement forgets those of n terms that no document holds any
+// more. Each is named: a list read with json_each walks the whole vocabulary.
+func lexicalForgetTermsStatement(n int) string {
+	return `DELETE FROM kb_terms WHERE term IN (` + binds(n) + `) AND docs <= 0`
+}
 
 // lexicalHeldStatement reads what the index holds for n documents by their
 // keys: the version and the derivation each was indexed at.
@@ -430,20 +494,19 @@ func isCodeFence(line string) bool {
 // Remove drops a document from the index.
 func (x *Indexer) Remove(ctx context.Context, source, id string) error {
 	return x.db.Tx(ctx, func(tx *sql.Tx) error {
-		// The postings cascade on kb_docs, so one delete is the whole
-		// removal. kb_docs has no foreign key back to the source tables,
+		// kb_docs has no foreign key back to the source tables,
 		// and could not: it is in this node's own estate and the sources
 		// are in the replicated one, which no statement joins across. The
 		// applier deletes a source row, and the indexer's orphan pass
 		// removes the index row after it.
 		var moved corpusMove
-		if err := moved.without(ctx, tx, docKey(source, id)); err != nil {
+		if err := moved.takeOut(ctx, tx, docKey(source, id)); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, lexicalRemoveDocStatement, source, id); err != nil {
 			return err
 		}
-		return moved.record(ctx, tx)
+		return moved.record(ctx, tx, x.db.Caps().MaxVariables)
 	})
 }
 
