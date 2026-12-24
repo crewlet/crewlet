@@ -8,7 +8,7 @@ NEW=['TestAWriteThatRestsOnNobodysRowsIsNotLost']
 try: NEW=[t for t in _re.findall(r'^func (Test\w+)',open('internal/chatlet/fleetcases_test.go').read(),_re.M)]
 except OSError: pass
 CASES='|'.join(['TestAnEvictionTheDeletedLogHeldKeepsItsNodeOut', 'TestTheFirstEvictionOnTheNewLogDecides', 'TestANodeEvictedWhileItReanchorsStopsThere', 'TestAReanchorStoppedPastItsRecordIsFinishedByAnother', 'TestAReanchorCarriesNoEvictionTheNewLogSpeaksOf', 'TestAReadmissionTheDeletedLogHeldCounts', 'TestAnOpenerThatMissedAReadmissionStopsTheNodeItReadmits', 'TestAReadmissionItsOwnReanchorMakesVoidKeepsANodeOut', 'TestASecondReanchorCarriesWhatTheFirstBrought', 'TestANodeWhoseRowsMissedItsReadmissionWritesOnTheNewLog', 'TestAGateInFlightPastItsAbandonedGenerationCountsForNobody', 'TestAnEvictionWrittenSinceARestoreStaysTaken', 'TestANodeEvictedWhileItReanchorsARestoredLogStops', 'TestAGateOfANodeLeftBehindStandsUnlessItWasEvictedBefore', 'TestNodesLeftBehindAnswerEachOthersGates', 'TestAGateLandedBeforeItsWriterWasEvictedIsTaken', 'TestAReanchoredNodesRowsHoldNothingPastItsRecord', 'TestThePeersLaterWordIsOverAGateTheyDropped', 'TestAnEvictionThePeersDroppedLetsNobodyPastAfterASecondRestore', *NEW, 'TestAGateItsRowsReadEndsWithItsGeneration', 'TestAReanchorOfARestoredLogSaysNothingOfAPassedGeneration', 'TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords', 'TestAPeerReadmittedPastTheReanchorCountsAgain', 'TestAPeerPassedInTurnComesBackByTheRowsPastIt', 'TestAGateCountsThoughARestoreTookItsGenerationsRecord', 'TestACopyIsJudgedByWhoWroteIt', 'TestANodeReadmittedPastTheReanchorGoesOn', 'TestADroppedReanchorOfARestoredLogStopsNobody', 'TestAReadmissionARestoreLostStays', 'TestAReanchorPastARestoredOneKeepsTheDeletedLogsEvictionsAlone', 'TestAnEvictionNobodyCanPlaceReleasesNobody', 'TestAGateOfAnAbandonedGenerationCountsForNobody', 'TestAGateSentAgainPastTheDuplicateWindowIsNotWrittenAgain', 'TestAGateAfterAnEvictionNobodyCanPlaceIsUnknown', 'TestAGonePeersRecordATrimLeftKeepsNobodyOut', 'TestTheForceFlagNamesThePeerThatCameAfterTheRefusal', 'TestAReanchorMeanwhileStopsOneUnderTheForceFlag', 'TestTheForceFlagGoesPastNobodyItDidntWeigh', 'TestAGenerationNobodyStandsInKeepsNobodyOut', 'TestANodeAloneOnATrimmedLogCountsItself'])
-GONE='TestAnEvictionLetsNobodyPastAPeerThatWentOn'
+GONE='TestAnEvictionLetsNobodyPastAPeerThatWentOn|TestAPeerIsLookedForAgainOnceTheLogIsRestored'
 MODEL='TestAFleetAgreesWhoIsEvicted'; ROWS='TestTheRowsAnswerForAGateTheySettled'
 CORE='TestTheRowsAnswerForAGateTheySettled|TestAGateOnALogBuiltAgainCountsWhereItsWriterStood|Test.*(Reanchor|Recreated|Evict|Gate|Stand).*'
 B=lambda n,f,o,w,p=CH,t=CASES:(n,f,o,w,p,t)
@@ -30,7 +30,7 @@ B('an-evicted-node-writes',G,'; self.evicts {\n		return &Unavailable{\n','; fals
 B('a-trimmed-log-takes-a-gate',G,'	if !gates.whole {\n		return &Unavailable{\n','	if false {\n		return &Unavailable{\n'),
 B('force-passes-a-whole-log',A,'\treturn (in.Trimmed || in.offLog() ||','\treturn (true || in.offLog() ||',CH+' '+SP,CASES+'|'+CORE),
 B('force-never-passes',A,'\treturn (in.Trimmed || in.offLog() ||','\treturn (false && in.Trimmed || in.offLog() ||'),
-B('a-peer-judged-by-the-whole-log',ST+'standing.go','gates.replay(gates.events[:until], false)','gates.replay(gates.events[:max(until, len(gates.events))], false)',SP,'TestAReanchorGoesPastAPeerOnlyByAnEvictionThatOutlastsIt'),
+B('a-peer-judged-by-the-whole-log',ST+'standing.go','gates.replay(gates.events[:until], false)','gates.replay(gates.events[:max(until, len(gates.events))], false)',SP,'TestAReanchorGoesPastAGenerationThatOpenedNothing'),
 B('ask-nobody-who-reads-it',A,'if err = d.readable(ctx, in, record.Payload, guard); err != nil {','if err = d.readable(ctx, in, record.Payload, guard); false && err != nil {',SP,'TestAReanchorAsksWhoReadsItsRecord'),
 B('unsaid-reads-it',R,'readers.Unsaid(); unsaid {','readers.Unsaid(); false && unsaid {',SP,'TestAReanchorAsksWhoReadsItsRecord'),
 B('force-waits-too',R,'	if len(env.Needs) == 0 || guard.Force {\n','	if len(env.Needs) == 0 {\n',SP,'TestAReanchorAsksWhoReadsItsRecord'),
@@ -93,7 +93,7 @@ B('sent-to-an-eviction-the-log-takes-from-nobody',A,'	if in.Trimmed {\n		// NO E
 B('a-row-judged-by-its-number-alone',ST+'report.go','				case another:\n','				case false && another:\n',SP,'TestARowOfADeletedStreamIsLeftBehindWhateverItsNumber'),
 B('a-row-on-the-new-log-by-its-number',ST+'report.go','				case rebuilt[name]:\n','				case false && rebuilt[name]:\n',SP,'TestARowOfADeletedStreamIsLeftBehindWhateverItsNumber'),
 B('left-said-of-an-unread-log',ST+'report.go','case !runs, another && !readable[name]:','case !runs:',SP,'TestARowOfADeletedStreamIsLeftBehindWhateverItsNumber'),
-B('rows-judged-by-the-deleted-stream','internal/engine/retentionreport.go','			d.LiveCreatedAt = stats.CreatedAt\n','','./internal/engine/','TestAPeerLostOnATrimmedRebuiltLogIsGonePast'),
+B('rows-judged-by-the-deleted-stream','internal/engine/retentionreport.go','			d.LiveCreatedAt = stats.CreatedAt\n','','./internal/engine/','TestTheReportJudgesNodesByTheLogBuiltAgainUnderThisOne'),
 B('a-peer-with-no-row-not-named','internal/engine/reanchor.go','	if len(unlisted) == 0 {\n','	if true || len(unlisted) == 0 {\n','./internal/engine/','TestAPeerLostOnATrimmedRebuiltLogIsGonePast'),
 B('its-record-doesnt-say-it-is-back',R,'		says.Back = !gates.whole\n','',CH,CASES),
 B('it-is-back-on-a-whole-log',R,'		says.Back = !gates.whole\n','		says.Back = true\n',CH+' '+SP,CASES+'|'+CORE),
@@ -101,8 +101,7 @@ B('its-rows-dont-hold-it-back',A,'\t\t\tif says.Back && plan.Case != ReanchorRes
 B('the-fold-reads-no-back',F,'			if e.decided.Gates.Back {\n','			if false {\n',CH,CASES),
 B('a-trimmed-log-forgets-the-rows-evictions',R,'	if gates.opened > 0 {\n		return carried, nil','	if gates.alone() {\n		return carried, nil',CH,CASES),
 B('its-own-record-evicts-it',R,'return c.Node == d.NodeID })','return false })',CH,CASES),
-B('its-own-rows-refuse-force-too',R,'		case !forced:\n','		case true:\n',CH,CASES),
-B('its-own-rows-refuse-nothing-there',R,'		case !forced:\n','		case false:\n',CH,CASES),
+B('its-own-rows-refuse-force-too',R,'ReasonEvicted; !out || gates.whole {','ReasonEvicted; !out || !out || true {',CH,CASES),
 B('set-forgets-that-one-is-back',ST+'evictiontable.go','Valid: row.Back}, row.From','Valid: false}, row.From',CH,CASES),
 B('the-tracker-forgets-that-one-is-back','internal/worklet/apply_evictions.go','back := sql.NullInt64{Int64: int64(e.Readmitted), Valid: e.Back}','back := sql.NullInt64{}','./internal/worklet/','TestTheTrackerIsACertifiedDomain'),
 B('gone-by-the-log-alone','internal/statelog/gone.go',' || !word.names.Same(row) {',' {',CH+' '+SP,CASES+'|'+GONE+'|'+MODEL),
@@ -114,19 +113,19 @@ B('gone-asked-of-every-peer','internal/statelog/gone.go','	if err != nil || !pas
 B('gone-never-by-one-the-rows-read','internal/statelog/gone.go','		word = gates.standing[s.gates.subject(node)]\n','		_ = gates\n',CH+' '+SP,GONE),
 B('gone-asked-without-its-row','internal/statelog/gone.go','	if err != nil {\n		return false, fmt.Errorf("statelog: read where %s stands on %s: %w"','	if false {\n		return false, fmt.Errorf("statelog: read where %s stands on %s: %w"',SP,GONE),
 B('gone-past-this-nodes-record','internal/statelog/gone.go','seq <= last && (below == 0 || seq < below)','seq <= last && (below == 0 || true)',CH+' '+SP,CASES+'|'+GONE),
-B('a-walk-goes-on-over-a-restored-log','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if false && (!held || !stored.Equal(known.storedAt)) {',CH+' '+SP,CASES+'|'+GONE),
+B('a-walk-goes-on-past-the-logs-end','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if held && !stored.Equal(known.storedAt) {',SP,'TestAPeerIsLookedForAgainOnceTheLogIsRestored'),
+B('a-walk-goes-on-over-a-restored-log','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if !held {',SP,'TestAPeerIsLookedForAgainOnceTheLogIsRestored'),
 B('nobody-looked-for-a-peer-that-came-back',A,'		for _, peer := range in.GonePeers {','		for _, peer := range in.GonePeers[:0] {',CH+' '+SP,CASES+'|'+MODEL),
 B('one-that-came-back-is-not-named',A,'	if len(in.CameBack) == 0 ||','	if true || len(in.CameBack) == 0 ||'),
 B('an-eviction-says-nothing-of-the-peer',G,'	return &row\n','	_ = row\n	return nil\n',CH,CASES),
 B('a-repeat-answers-for-one-that-went-on',G,'	if i < 0 || !gates.events[i].evicts {','	if true || i < 0 || !gates.events[i].evicts {',CH+' '+SP,CASES+'|'+CORE),
 B('a-repeat-says-it-went-on-over-what-came-later',G,'	if !later {\n','	if true {\n',SP,CORE),
 B('open-below-its-own-unfinished-one',A,', in.PassedAt+1, in.OwnOpened)',', in.PassedAt+1)',CH+' '+SP,CASES+'|TestTheNextGenerationIsPastEveryOneThatCounts'),
-B('its-unfinished-record-is-kept',R,'		if back && !own.decided.Gates.Back {','		if false && back {',CH,CASES),
-B('evicted-since-its-unfinished-record',R,'guard.Force && (self.evicts || untold) {','guard.Force && untold {',CH,CASES),
+B('evicted-since-its-unfinished-record',R,'back && (self.evicts || untold) {','back && untold {',CH,CASES),
 B('a-newcomer-asks-the-last-gate-alone',S,'	if !s.held {\n		// NO ROWS YET','	if false {\n		// NO ROWS YET',CH,CASES),
 B('a-generation-opened-meanwhile-passed-in-silence',A,'	if keeps && in.ClaimsIdentity {\n		// AND LOOKED','	if keeps && plan.Case == ReanchorRecreated && in.ClaimsIdentity {\n		// AND LOOKED',CH,CASES),
 B('shared-history-taken-for-news',ST+'standing.go','which != ReanchorRecreated && rec.seq <= in.LastSeq','which != ReanchorRecreated && rec.seq == 0',CH+' '+SP,CASES+'|'+CORE),
-B('evicted-since-by-one-nobody-can-place',R,'guard.Force && (self.evicts || untold) {','(untold || !untold) && guard.Force && self.evicts {',CH,CASES),
+B('evicted-since-by-one-nobody-can-place',R,'back && (self.evicts || untold) {','(untold || !untold) && back && self.evicts {',CH,CASES),
 B('stuck-where-another-node-has-to-evict',A,'	} else if in.offLog() {\n		mine =','	} else if false && in.offLog() {\n		mine =',CH,CASES),
 B('no-way-on-past-a-restored-log',A,'	return (in.Trimmed || in.offLog() ||','	return (in.Trimmed ||',CH+' '+SP,CASES+'|'+MODEL),
 B('another-log-a-restore-took-splits',A,'return !e.Trimmed && !e.OffLog })','return !e.Trimmed })',CH+' '+SP,CORE),
