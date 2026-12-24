@@ -3500,6 +3500,7 @@ Chatlet runs edge to edge under the page bar (the shell's flush fill). Every pla
   - It searches as you type once the words rest (`lib/useQuiet.ts`), keeping the settled words in the address by replacement.
   - In and From narrow at the engine (`channel_id`, `author`); Who (people or agents) narrows the page the engine ranked, and says so. In, From and Who are the Messages tab's; before a word is typed each tab says how it searches.
   - A phrase past the engine's bound is not sent, and the screen says why.
+  - A search that left older messages unread ([a common word](../concepts/chatlet.md#search)) says so above its hits: up to when one may be missing, the words, and the ways to look further back not taken yet (a room, a person, a rarer word). With no hit it says no recent message matches, not that none does.
   - It asks for the engine's page (forty hits, `contract/chat.ts`'s `CHAT_SEARCH_PAGE`, the engine's `search.MaxChatSearchLimit`) with no next page, so a full page says there may be more matches and how to narrow, not that it is everything.
   - The People tab matches the org chart's seats, the Rooms tab every room you can read, on the words each row draws.
   - Wherever a list offers seats to pick or open (Add people, New message, People) the line under an agent is what it is doing, else its state ("Idle", "Paused"); under a person, their team.

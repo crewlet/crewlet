@@ -1279,16 +1279,26 @@ func (t *searchMessages) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if err != nil {
 		return chatReadFailure(ctx, SearchMessagesTool, err), nil
 	}
+	// WHAT THE SEARCH LEFT UNREAD, and how to reach it.
+	unread := ""
+	if answer.Cut != nil {
+		unread = answer.Cut.String() + ". Name one `channel` or one `author`, or add a " +
+			"rarer word, to look further back."
+	}
 	if len(answer.Hits) == 0 {
-		if answer.Building {
-			// Not "nothing matched": the index is still catching up, and a
-			// seat told nobody said it acts on that.
-			return tools.Result{Output: "Nothing matched yet — but the chat " +
+		// Never "nothing matched" where a message may be missing: a seat told
+		// nobody said it acts on that.
+		none := "Nothing in the rooms you can read matches that."
+		switch {
+		case answer.Building:
+			none = "Nothing matched yet — but the chat " +
 				"index is still being built, so a message that says this may " +
 				"not be indexed yet. Read the room with " + ReadChannelTool + " if you " +
-				"know where it was said, or search again shortly."}, nil
+				"know where it was said, or search again shortly."
+		case unread != "":
+			none = "Nothing found, but " + unread
 		}
-		return tools.Result{Output: "Nothing in the rooms you can read matches that."}, nil
+		return tools.Result{Output: none}, nil
 	}
 	read := newForeignRead(turn, actor.Name())
 	rows := make([]chatHitRow, 0, len(answer.Hits))
@@ -1307,6 +1317,9 @@ func (t *searchMessages) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if answer.Building {
 		// Said beside the hits too: they are what the index had reached.
 		out["building"] = true
+	}
+	if unread != "" {
+		out["note"] = unread
 	}
 	return read.answer(ctx, SearchMessagesTool, out,
 		"Narrow it with `channel`, `author` or a shorter `limit`.")
