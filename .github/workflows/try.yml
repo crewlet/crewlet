@@ -15,14 +15,12 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog'
-          - 'suite ./internal/engine -run Reanchor|Rebuilt|Restor|Evict|Gate|Generation|Peer'
-          - 'seeds 1000000-1000200 1000393'
-          - 'seeds 1000200-1000400'
-          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000250'
-          - 'brk a-lost-eviction-of-it-not-said 1000000-1000250'
-          - 'brkone rows-asked-of-a-node-with-none ^TestNone'
-          - 'suite ./internal/docsgate ./internal/commentgate'
+          - 'step a1b061d71f5ed14399ccd58460c941174463460a 36a8c6ddba4c944da0f553bf7e5d4d37002b1349'
+          - 'step 850f386a0271884c2bf5cb844c7ef53bb653ce73 bdc1af173d939804c0488feb86a3b75e80aa7d06'
+          - 'step 33af4bb25b80e3b7854c7411136b7d8a48908839 560baceecdf5e8efd0da54a79240f6a1d619be1f'
+          - 'step f02e136086f2e006ddb7bbd88a01357a87e82740 968aa2318f719efee4d55210476db81d6478177a'
+          - 'step 09b9d80148393081e577f22a2fd861d4a375841d'
+          - 'brkone evicted-since-by-one-nobody-can-place TestAnAttempt'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 3cf5c200a6195e95549ca9e563aabed258d4c8fe
+          ref: b92aa8ea58a7c4d6a30247d9ea03d98f0c425c0f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
