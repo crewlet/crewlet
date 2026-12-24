@@ -23,6 +23,7 @@ jobs:
           - 'seeds 0-500'
           - 'seeds 600000-600400'
           - 'seeds 1000000-1000300'
+          - 'hist 600122 1000010'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0c25e8073e8d1009b9a9b44c6069ef33f35ab1de
+          ref: e3de0e1f51e893cc35f0e6fefd99104b47e4b0fe
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

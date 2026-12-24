@@ -13,6 +13,9 @@ cases)
 	awk '{a[NR]=$0} END{for(i=1;i<=NR;i++){k=1;for(j=1;j<=NR;j++)if(index(a[j],a[i]"/")==1)k=0;if(k)print a[i]}}' /tmp/fails | head -20 | while read -r t; do
 		CREWLET_FLEET_SEEDS=0-1 run "^$(echo "$t" | sed 's#/#$/^#g')\$" 1m; echo "=== $t"; clean | tail -n 11; done
 	test ! -s /tmp/fails ;;
+hist)
+	model
+	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; clean | cut -c1-330 | tail -n 75; done ;;
 suite)
 	go vet "$@" 2>&1 | head -40
 	go test -vet=off -count=1 -timeout 25m "$@" > /tmp/m.log 2>&1; rc=$?
