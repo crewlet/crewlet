@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -160,7 +161,7 @@ type voterName struct {
 var (
 	voterByNode = voterName{what: "node id", key: "node", valid: config.ValidNodeID,
 		removal: func(id string) engine.BrokerRemoval { return engine.BrokerRemoval{Node: id} }}
-	voterByPeer = voterName{what: "peer id", key: "peer", valid: jetstream.ValidPeerID,
+	voterByPeer = voterName{what: "peer id", key: "peer", valid: raftpeer.Valid,
 		removal: func(id string) engine.BrokerRemoval { return engine.BrokerRemoval{Peer: id} }}
 )
 

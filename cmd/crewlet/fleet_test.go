@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -53,7 +54,7 @@ func newFakeBrokerNode(t *testing.T) *fakeBrokerNode {
 				done.Peer = strings.TrimPrefix(r.URL.Path, "/fleet/broker/remove-peer/")
 			case strings.HasPrefix(r.URL.Path, "/fleet/broker/remove/"):
 				done.Node = strings.TrimPrefix(r.URL.Path, "/fleet/broker/remove/")
-				done.Peer = jetstream.PeerIDOf(done.Node)
+				done.Peer = raftpeer.IDOf(done.Node)
 			default:
 				http.NotFound(w, r)
 				return
@@ -93,7 +94,7 @@ func TestFleetBrokerListNamesTheDeadMemberAndTheRemedy(t *testing.T) {
 		"NODE", "ADVERTISES", "VOTER", "PEER",
 		"old-1", "unknown",
 		"sat-eu-1", "leaf",
-		"node-c", "offline, last heard 1h30m ago", jetstream.PeerIDOf("node-c"),
+		"node-c", "offline, last heard 1h30m ago", raftpeer.IDOf("node-c"),
 		"DEAD MEMBER node-c",
 		"crewlet fleet broker remove node-c -confirm node-c",
 		"UNKNOWN old-1",
@@ -142,7 +143,7 @@ func TestFleetBrokerListNamesAVoterNobodyCanNameByItsPeerID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gone := jetstream.PeerIDOf("node-c")
+	gone := raftpeer.IDOf("node-c")
 	for _, want := range []string{
 		"(name unknown)",
 		"DEAD MEMBER (peer " + gone + ")",
@@ -200,7 +201,7 @@ func TestFleetBrokerRemoveConfirmsForcesOnlyOnAskAndRelaysRefusals(t *testing.T)
 	if len(node.forced) != 2 || node.forced[0] || !node.forced[1] {
 		t.Fatalf("forced %v, want only the second removal forced", node.forced)
 	}
-	peer := jetstream.PeerIDOf("node-e")
+	peer := raftpeer.IDOf("node-e")
 	out, stderr, err = cli(t, "fleet", "broker", "remove", "-peer", peer, "-confirm", peer, conf)
 	if err != nil {
 		t.Fatalf("remove by peer id: %v\n%s", err, stderr)

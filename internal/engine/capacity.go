@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -1621,7 +1622,7 @@ func heardOnly(nodes []string, gesture string) string {
 // heardOnly reports whether id is running only because the fleet's broker
 // hears it: no presence, its voter not offline.
 func (f fleetNow) heardOnly(id string) bool {
-	return !f.live[id] && f.voters[jetstream.PeerIDOf(id)]
+	return !f.live[id] && f.voters[raftpeer.IDOf(id)]
 }
 
 // brokerVoters reads into now every voter of the fleet's metadata group that is
@@ -1665,7 +1666,7 @@ func (e *Engine) brokerVoters(ctx context.Context, now *fleetNow) error {
 // running reports whether a process under id is running as f was read: it
 // holds presence, or its broker is a voter the metadata group hears.
 func (f fleetNow) running(id string) bool {
-	return f.live[id] || f.voters[jetstream.PeerIDOf(id)]
+	return f.live[id] || f.voters[raftpeer.IDOf(id)]
 }
 
 // retiredStands reports whether id's retirement stands: it isn't running and

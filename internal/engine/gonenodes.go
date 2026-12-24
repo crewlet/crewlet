@@ -9,7 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -60,7 +60,7 @@ func stillCounted(rows []coord.NodePositions, now coord.StoreNow[coord.InPositio
 	var out []advisor.GoneNode
 	for _, row := range rows {
 		n := advisor.GoneNode{Node: row.NodeID, Silent: row.StoredAt.Age(now), Logs: waiting[row.NodeID],
-			Member: broker.Group != nil && broker.Group.Counts(jetstream.PeerIDOf(row.NodeID))}
+			Member: broker.Group != nil && broker.Group.Counts(raftpeer.IDOf(row.NodeID))}
 		if !live[row.NodeID] && (n.Logs > 0 || n.Member) {
 			out = append(out, n)
 		}
