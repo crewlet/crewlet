@@ -347,6 +347,34 @@ func TestAChatSearchIsScopedToTheViewersChannels(t *testing.T) {
 	}
 }
 
+// A MESSAGE IS FOUND IN ANY FORM OF ITS WORDS, the one that writes a word as it was typed first; and one that
+// writes several forms of a word is one document of its room's count for it.
+//
+// Mutation: ask for words as they are typed, count every form alike, or count a document once a form, and this
+// goes red.
+func TestAMessageIsFoundInAnyFormOfItsWords(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	ctx := t.Context()
+	indexer := search.NewChatIndexer(db, db.Replicated().Reader())
+	writeMessages(t, db, 0, 1, "c1", "we deployed it last night")
+	writeMessages(t, db, 1, 1, "c1", "is deploying it still blocked")
+	writeMessages(t, db, 2, 1, "c1", "it deploys, it deployed, and deployments follow")
+	writeMessages(t, db, 3, 1, "c1", "集群管理器重启了")
+	sweepAll(ctx, t, indexer)
+	assertStatisticsCounted(ctx, t, db)
+
+	for query, want := range map[string]struct {
+		first string
+		found int
+	}{"deploying": {"m1", 3}, "deployed": {"m2", 3}, "集群管理": {"m3", 1}, "employer": {"", 0}} {
+		hits := searchChat(ctx, t, indexer, query, "c1")
+		if len(hits) != want.found || want.found > 0 && hits[0].MessageID != want.first {
+			t.Errorf("%q finds %+v, want %d messages, %s first", query, hits, want.found, want.first)
+		}
+	}
+}
+
 // A HIT SAYS WHAT KIND OF AUTHOR WROTE IT, as the transcript recorded it. A
 // reader fences a snippet as its author's words, and the handle alone cannot
 // say who that was: the engine's own narration has no seat to resolve, and a

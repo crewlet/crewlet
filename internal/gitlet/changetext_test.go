@@ -512,9 +512,10 @@ func TestANodeKeepingNoWordsIndexRefusesWhatTheWordsLead(t *testing.T) {
 	}
 }
 
-// A CHANGE EDITED A MOMENT AGO IS FOUND BY ITS NEW WORDS, by this node's own index: read before any
-// sweep it is found by its new title and not its old, and so after one.
-// Mutation: trust the index's candidates past its watermark, or read no tail.
+// A CHANGE EDITED A MOMENT AGO IS FOUND BY ITS NEW WORDS, in any form, by this node's own index: read
+// before any sweep it is found by its new title and not its old, and so after one.
+// Mutation: trust the index's candidates past its watermark, read no tail, or match a word only as it is
+// typed in the index or in the read.
 func TestAChangeEditedAMomentAgoIsFoundByItsNewWords(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
@@ -526,11 +527,12 @@ func TestAChangeEditedAMomentAgoIsFoundByItsNewWords(t *testing.T) {
 	x := realWords(t, n)
 	r := wordsReader(t, n, x)
 	edited, err := c.ProposeChange(t.Context(), retitled(repo, opened.ChangeID, dev, opened.Version,
-		"Fix the flaky login"))
+		"Fix the flaky logins, 修复登录失败"))
 	requireChanged(t, edited, err)
 	check := func(when string) {
 		t.Helper()
-		for word, want := range map[string][]string{"flaky": {"web!1"}, "upload": nil} {
+		for word, want := range map[string][]string{"flaky": {"web!1"}, "login fixed": {"web!1"}, "登录": {"web!1"},
+			"upload": nil} {
 			got, text := wordsListed(wordsPages(t, r, gitlet.ReadQuery{Asker: ada, Text: word}, 50))
 			if !slices.Equal(got, want) || text == nil || *text != (gitlet.ChangesText{}) {
 				t.Errorf("%s: %q lists %v (%+v), want %v and a whole search", when, word, got, text, want)

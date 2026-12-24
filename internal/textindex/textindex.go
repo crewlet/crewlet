@@ -1,12 +1,12 @@
-// Package textindex is the engine's own lexical search: an analyzer that
-// turns a document into terms, a BM25 ranker over the inverted list those
-// terms are stored in, and [Reading.Find], which asks the same of one text no
-// index holds — whether it holds a query's every term, and where the first is
-// — read as it is written or through a JSON text's escapes ([Reading]), and
-// [Reading.FindIn] of one handed over in pieces, which [Reading.MayHold] says
-// of a text whether any stretches cut from it could answer. [Reading.Finder]
-// answers FindIn of a text handed over as it is read, holding a word and an
-// escape of it at most, never the text.
+// Package textindex is the engine's own keyword search: an analyzer that turns
+// a document into terms, a BM25 ranker over the inverted list those terms are
+// stored in, and [Reading.Find], which asks the same of one text no index holds
+// — whether it holds a query's every term, and where the first is — read as it
+// is written or through a JSON text's escapes ([Reading]), and [Reading.FindIn]
+// of one handed over in pieces, which [Reading.MayHold] says of a text whether
+// any stretches cut from it could answer. [Reading.Finder] answers FindIn of a
+// text handed over as it is read, holding a word and an escape of it at most,
+// never the text.
 //
 // # Why the engine has one at all
 //
@@ -29,9 +29,39 @@
 // one of those features is a promise about a query grammar this seam
 // deliberately does not have (see [knowledge.Query]: plain text, never a
 // backend fragment). What it does have is the part that decides whether a
-// result list is useful: term frequency saturation and length normalisation,
+// result list is useful: finding a word in the form it was written in,
+// whichever was typed, and term frequency saturation and length normalisation,
 // which is what stops a 20 KB runbook outranking the one-paragraph page that
 // is actually the answer.
+//
+// # A term and its forms
+//
+// A word as written, folded in case and accent, is a FORM, and what its
+// spellings share is its TERM: the English stem of a form of plain letters
+// ("deploys", "deployed" and "deployment" are "deploy"), and any other form
+// itself, a digit in it included ("k8s"). A search matches a term in any form.
+//
+// A RANKED SEARCH COUNTS THE FORM TYPED IN FULL AND ANY OTHER AT A THIRD
+// ([otherFormWeight]). A stemmer joins words that mean different things
+// ("project" and "projection", "option" and "optional"), so counting every form
+// alike ranks worse than exact words for the word a page uses. Measured over the
+// docs of three projects, a heading searched for and its section wanted, as mean
+// reciprocal rank: exact words .547, .768 and .841, every form alike .523, .741
+// and .818, this .555, .774 and .832; with one word typed in another form, exact
+// words .403, .599 and .690 and this .528, .728 and .795.
+//
+// The stemmer is the published one with a short list of exceptions (stem.go): a
+// search that ranks nothing ([Reading.Find], the index of changes' words) shows
+// every form alike, so the joins that would mislead it most are parted.
+//
+// # Scripts written without spaces
+//
+// Chinese, Japanese, Thai, Lao, Khmer, Burmese and Korean words are not parted
+// by spaces, or not from their particles, and telling them apart takes a
+// dictionary per language. A run of such a script is instead read as each two
+// neighbouring characters, so a query's pairs are found in any text that holds
+// it. A character is a term of its own only where it stands alone: kept beside
+// the pairs it would double the index, for queries of one character.
 //
 // # Where the SQL lives
 //
@@ -40,6 +70,10 @@
 // can be quietly changed by an index rebuild. [internal/search] owns the
 // tables and the statements — its Indexer maintains the inverted list this
 // package's arithmetic ranks.
+//
+// AN ANALYZER THAT CHANGES OWES EVERY INDEX A REBUILD: rows written by the one
+// before are terms no query asks for. TestAChangedAnalyzerRebuildsItsIndexes
+// goes red with the change and names what rebuilds them.
 //
 // # One tokenizer, a profile per corpus
 //
@@ -54,10 +88,12 @@ package textindex
 
 import (
 	"bytes"
+	"cmp"
 	"iter"
 	"math"
 	"math/bits"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -128,69 +164,135 @@ func (p Profile) K1() float64 { k1, _, _ := p.params(); return k1 }
 // B is this profile's length normalisation.
 func (p Profile) B() float64 { _, b, _ := p.params(); return b }
 
-// MinTermLength is the shortest token indexed.
-//
-// Two, so "go", "ci", "k8s" and "s3" survive while single letters do not.
-// A one-character token matches nearly every document and carries no signal,
-// and the posting list for "a" over a company's whole wiki is the largest
-// single row set in the index for the least benefit of any term in it.
-const MinTermLength = 2
+// An Entry is one term of a document, as an index keeps it beside the
+// document's id.
+type Entry struct {
+	Term string
 
-// MaxTermLength bounds a token, in bytes.
-//
-// Sixty-four. Past that a "word" is a base64 blob, a stack frame, a minified
-// line or a URL with a session in it — content that appears once, is never
-// searched for, and would otherwise put one posting row per occurrence into
-// a table every query scans. Longer tokens are TRUNCATED rather than dropped,
-// so a long identifier still matches its own prefix rather than vanishing.
-const MaxTermLength = 64
+	// Freq is how many times the document holds the term, in any form.
+	Freq int
 
-// Analyze turns a document into its terms, in order of first appearance, with
-// the count of each.
+	// Forms is which forms those were: each form and how many times it was
+	// written, space-separated and sorted ("deployed 1 deploys 2"), or empty
+	// where the term itself is the only one, as it is of most.
+	//
+	// ONE VALUE RATHER THAN A ROW FOR EACH FORM: the counts BM25 weighs by are
+	// of documents, and a document with two forms of a term would be two.
+	Forms string
+}
+
+// Analyze turns a document into its terms, sorted, and its length: how many
+// words it holds.
 //
-// Both the index and the query side call this one function.
-//
-//   - Case is folded.
-//   - Tokens break on anything not a letter or digit (underscores too), keeping
+// The index and the query side read words through one tokenizer ([wordReader]).
+//   - Case is folded, and an accent dropped.
+//   - Words break on anything not a letter or digit (underscores too), keeping
 //     "k8s" whole and splitting "deploy-pipeline".
 //   - Stop words are NOT removed: a stop list makes titles like "The Why"
 //     unfindable, and length normalisation already damps a common word.
-//   - No stemming: it costs some recall but what a person typed is what was
-//     searched, so a result they cannot explain never appears.
-func Analyze(text string) map[string]int {
-	if text == "" {
-		return nil
-	}
-	terms := map[string]int{}
-	Plain.tokenize(text, func(term []byte, _ int) bool {
-		terms[string(term)]++
+//   - The forms of an English word are one term, and the text's own forms are
+//     kept beside it (package doc, "A term and its forms").
+func Analyze(text string) (entries []Entry, length int) {
+	counts := map[string]int{}
+	Plain.tokenize(text, func(form []byte, _ int) bool {
+		counts[string(form)]++
+		length++
 		return true
 	})
-	if len(terms) == 0 {
-		return nil
+	if length == 0 {
+		return nil, 0
 	}
-	return terms
+	type written struct{ term, form string }
+	forms := make([]written, 0, len(counts))
+	for form := range counts {
+		forms = append(forms, written{term: termString(form), form: form})
+	}
+	slices.SortFunc(forms, func(a, b written) int {
+		return cmp.Or(strings.Compare(a.term, b.term), strings.Compare(a.form, b.form))
+	})
+	entries = make([]Entry, 0, len(forms))
+	for i := 0; i < len(forms); {
+		e := Entry{Term: forms[i].term}
+		from := i
+		for ; i < len(forms) && forms[i].term == e.Term; i++ {
+			e.Freq += counts[forms[i].form]
+		}
+		if i-from > 1 || forms[from].form != e.Term {
+			var b strings.Builder
+			for _, w := range forms[from:i] {
+				if b.Len() > 0 {
+					b.WriteByte(' ')
+				}
+				b.WriteString(w.form + " " + strconv.Itoa(counts[w.form]))
+			}
+			e.Forms = b.String()
+		}
+		entries = append(entries, e)
+	}
+	return entries, length
 }
 
-// Terms is a query's terms, deduplicated, in the order they were typed.
+// A QueryTerm is one term a query asks for, and the forms of it the query
+// typed, each once.
+type QueryTerm struct {
+	Term  string
+	Forms []string
+}
+
+// Typed is how many of a document's occurrences of the term, its entry's freq
+// and forms ([Entry]), are in a form the query typed: a [Posting]'s Typed.
+func (t QueryTerm) Typed(freq int, forms string) int {
+	if forms == "" {
+		if slices.Contains(t.Forms, t.Term) {
+			return freq
+		}
+		return 0
+	}
+	typed := 0
+	for rest := forms; rest != ""; {
+		form, after, _ := strings.Cut(rest, " ")
+		count, next, _ := strings.Cut(after, " ")
+		if slices.Contains(t.Forms, form) {
+			times, _ := strconv.Atoi(count)
+			typed += times
+		}
+		rest = next
+	}
+	return min(typed, freq)
+}
+
+// QueryTerms is a query's terms, each once, in the order they were typed.
 //
 // A repeated query word does NOT count twice: typing a word again must not
-// double its weight. The order is kept only so a caller can report and
-// highlight what it searched for.
+// double its weight.
 //
 // THROUGH THE SAME TOKENIZER as [Analyze]: a second loop here would drift
 // silently, a query for a word plainly in the document returning nothing.
-func Terms(query string) []string {
-	var out []string
-	seen := map[string]bool{}
-	Plain.tokenize(query, func(term []byte, _ int) bool {
-		if seen[string(term)] {
-			return true
+func QueryTerms(query string) []QueryTerm {
+	var out []QueryTerm
+	Plain.tokenize(query, func(form []byte, _ int) bool {
+		typed := string(form)
+		term := termString(typed)
+		i := slices.IndexFunc(out, func(q QueryTerm) bool { return q.Term == term })
+		if i < 0 {
+			i = len(out)
+			out = append(out, QueryTerm{Term: term})
 		}
-		seen[string(term)] = true
-		out = append(out, string(term))
+		if !slices.Contains(out[i].Forms, typed) {
+			out[i].Forms = append(out[i].Forms, typed)
+		}
 		return true
 	})
+	return out
+}
+
+// Terms is [QueryTerms] without the forms typed, for a search that asks only
+// whether a text holds a term ([Reading.Find]), in whatever form.
+func Terms(query string) []string {
+	var out []string
+	for _, q := range QueryTerms(query) {
+		out = append(out, q.Term)
+	}
 	return out
 }
 
@@ -200,8 +302,7 @@ func Terms(query string) []string {
 // own terms are always read as written ([Terms]).
 //
 // A READING, NOT A SECOND TOKENIZER: it decides only which character each byte
-// is part of ([Reading.char]); what a word is ([MinTermLength],
-// [MaxTermLength]) is written once.
+// is part of ([Reading.char]); what a word is is written once ([wordReader]).
 //
 // The zero Reading is no reading and finds nothing, so a caller that never
 // chose one is not answered by a reading nobody chose.
@@ -236,14 +337,14 @@ func (r Reading) Valid() bool { return slices.Contains(Readings, r) }
 // Find reports where in text the earliest occurrence of any of terms begins —
 // the byte offset of its first character, -1 where none occurs — and whether
 // text holds every one of them. Terms are a query's as [Terms] makes them, and
-// each is found only as a whole term of text as r reads it, as [Analyze] makes
-// terms: "deploy" is not in "redeployment", and "Deploy" is in
-// "deploy-pipeline". No terms at all are found nowhere: (-1, false), as a
-// query of no words matches nothing.
+// each is found only as a whole word of text as r reads it, in any of the
+// term's forms, as [Analyze] makes terms: "deploy" is not in "redeployment",
+// and is in "Deployed" and in "deploy-pipeline". No terms at all are found
+// nowhere: (-1, false), as a query of no words matches nothing.
 //
-// THROUGH THE ONE TOKENIZER, for [Terms]' reason: any other reading (a
+// THROUGH THE ONE TOKENIZER, for [QueryTerms]' reason: any other reading (a
 // substring, another case rule) would match differently from a search through
-// the index. And STREAMING: one pass, no term held past the comparison, a stop
+// the index. And STREAMING: one pass, no word held past the comparison, a stop
 // once every term has been seen, so mebibytes cost no allocation per word.
 func (r Reading) Find(text string, terms []string) (first int, all bool) {
 	return r.FindIn(func(yield func(int, string) bool) { yield(0, text) }, terms)
@@ -251,8 +352,8 @@ func (r Reading) Find(text string, terms []string) (first int, all bool) {
 
 // FindIn is [Reading.Find] over a text handed over in pieces, in order, each
 // with the byte offset in the text it begins at: first is an offset in the
-// whole text. A term is read within one piece and never across two, each piece
-// read from its first byte, so pieces are cut where no term runs on — the
+// whole text. A word is read within one piece and never across two, each piece
+// read from its first byte, so pieces are cut where no word runs on — the
 // stretches a redaction left between the markers it wrote, say
 // (internal/redact's OwnWords), which a reader of the redacted text is shown as
 // its own words, apart from the marker's.
@@ -264,22 +365,20 @@ func (r Reading) FindIn(pieces iter.Seq2[int, string], terms []string) (first in
 	if len(terms) == 0 || !r.Valid() {
 		return -1, false
 	}
-	seen := make(map[string]bool, len(terms))
-	for _, term := range terms {
-		seen[term] = false
-	}
+	asked := want(terms)
+	seen := make([]bool, len(asked.terms))
 	first, missing := -1, len(seen)
 	for offset, piece := range pieces {
-		r.tokenize(piece, func(term []byte, at int) bool {
-			found, wanted := seen[string(term)]
-			if !wanted {
+		r.tokenize(piece, func(form []byte, at int) bool {
+			i := asked.find(form)
+			if i < 0 {
 				return true
 			}
 			if first < 0 {
 				first = offset + at
 			}
-			if !found {
-				seen[string(term)] = true
+			if !seen[i] {
+				seen[i] = true
 				missing--
 			}
 			return missing > 0
@@ -292,17 +391,17 @@ func (r Reading) FindIn(pieces iter.Seq2[int, string], terms []string) (first in
 }
 
 // MayHold reports whether stretches cut from text could hold every one of
-// terms, as [Reading.FindIn] reads stretches: whether each term is inside a
-// word some stretch reads, whole or as a piece of a longer word. A caller asks
-// before paying to cut the stretches (a redaction, say): false says FindIn
-// finds not every term, true only that they are worth reading.
+// terms, as [Reading.FindIn] reads stretches: whether what every form of each
+// begins with ([needle]) is somewhere in the text's words. A caller asks before
+// paying to cut the stretches (a redaction, say): false says FindIn finds not
+// every term, true only that they are worth reading.
 //
-// A STRETCH CAN CUT A WORD SHORT, NEVER MAKE ONE UP. A term can be a stretch's
+// A STRETCH CAN CUT A WORD SHORT, NEVER MAKE ONE UP. A form can be a stretch's
 // whole word and only a piece of the text's: `deploy` before a redacted token,
 // where the text reads `deployghp`. Find of the whole text misses it, so what
 // the redaction hid would decide whether a hit is shown. MayHold thus reads the
-// text's words whole, at any length. A [JSON] stretch can also begin inside an
-// escape ([jsonMayHold]).
+// text's words whole, at any length and across scripts ([wordRun]). A [JSON]
+// stretch can also begin inside an escape ([jsonMayHold]).
 func (r Reading) MayHold(text string, terms []string) bool {
 	switch {
 	case len(terms) == 0:
@@ -312,19 +411,26 @@ func (r Reading) MayHold(text string, terms []string) bool {
 	case r != Plain:
 		return false
 	}
-	wanted := make([][]byte, len(terms))
-	for i, term := range terms {
-		wanted[i] = []byte(term)
-	}
-	r.words(text, func(word []byte, _ int) bool {
-		wanted = slices.DeleteFunc(wanted, func(term []byte) bool { return bytes.Contains(word, term) })
-		return len(wanted) > 0
+	missing := needlesOf(terms)
+	r.runs(text, func(run []byte, _ int) bool {
+		missing = slices.DeleteFunc(missing, func(n []byte) bool { return bytes.Contains(run, n) })
+		return len(missing) > 0
 	})
-	return len(wanted) == 0
+	return len(missing) == 0
 }
 
-// jsonMayHold is [Reading.MayHold] for [JSON]: whether each of terms is inside
-// a word some stretch of text reads, the stretch read from its first byte.
+// needlesOf is the [needle] of each of terms.
+func needlesOf(terms []string) [][]byte {
+	out := make([][]byte, len(terms))
+	for i, term := range terms {
+		out[i] = []byte(needle(term))
+	}
+	return out
+}
+
+// jsonMayHold is [Reading.MayHold] for [JSON]: whether each term's needle is
+// inside a word some stretch of text reads, the stretch read from its first
+// byte.
 //
 // A STRETCH CAN BEGIN INSIDE AN ESCAPE, where no word read from the text's
 // start begins, and read what is left of the escape as written: after the
@@ -332,47 +438,45 @@ func (r Reading) MayHold(text string, terms []string) bool {
 // reads the escape that backslash opens. Each such word begins with an OPENING
 // and goes on as the word the text reads from where the opening ends. So words
 // are read whole beside every opening and its following word; each opening is
-// asked only for the terms that could begin inside it, followed a byte at a
+// asked only for the needles that could begin inside it, followed a byte at a
 // time. One pass. A stretch that ENDS inside an escape reads a word cut short.
 func jsonMayHold(text string, terms []string) bool {
 	h := newHeldTerms(terms)
 	if h == nil {
 		return false
 	}
-	var word []byte
+	var run wordRun
 	for at := 0; at < len(text) && h.left > 0; {
 		h.arrive(at)
 		c, n := JSON.char(text[at:])
-		if isWordChar(c) {
-			from := len(word)
-			word = utf8.AppendRune(word, unicode.ToLower(c))
-			h.follow(word[from:])
+		if k := kindOf(c); k != gap {
+			h.follow(run.add(c, k))
 		} else {
-			h.inWord(word)
-			word = word[:0]
-			h.endWord()
+			h.inRun(run.folded)
+			run.end()
+			h.endRun()
 		}
 		h.openings(text[at:], at, n)
 		at += n
 	}
-	h.inWord(word)
+	h.inRun(run.folded)
 	return h.left == 0
 }
 
-// heldTerms is what [jsonMayHold] has found of its terms, and what it follows
-// on: for each term not found yet, the lengths of its openings that an escape's
-// opening ended in, each waiting on the word after the opening to say whether
-// the rest of the term follows — bit k of waiting[i] set where terms[i][:k]
-// ended one. A term is at most [MaxTermLength] bytes, so its waiting lengths
-// fit one word of bits.
+// heldTerms is what [jsonMayHold] has found of its terms' needles, and what it
+// follows on: for each needle not found yet, the lengths of its openings that an
+// escape's opening ended in, each waiting on the word after the opening to say
+// whether the rest of the needle follows — bit k of waiting[i] set where
+// needles[i][:k] ended one. A needle is at most [MaxTermLength] bytes, so its
+// waiting lengths fit one word of bits.
 type heldTerms struct {
-	terms   [][]byte
+	needles [][]byte
 	found   []bool
 	waiting []uint64
 	left    int
 
-	// waits says some term's waiting lengths are not empty, so a word's
-	// bytes that nothing waits on cost no look at every term.
+	// waits says some needle's waiting lengths are not empty, so a word's
+	// bytes that nothing waits on cost no look at every needle.
 	waits bool
 
 	// later are openings whose word begins further on than the token that
@@ -381,7 +485,7 @@ type heldTerms struct {
 	later []laterOpening
 }
 
-// laterOpening is the waiting lengths an opening ended in, for each term, from
+// laterOpening is the waiting lengths an opening ended in, for each needle, from
 // the byte offset at on, where the word after it begins.
 type laterOpening struct {
 	at      int
@@ -392,18 +496,16 @@ type laterOpening struct {
 // term a stretch can read — empty, or longer than [MaxTermLength] — so the
 // stretches cannot hold every one.
 func newHeldTerms(terms []string) *heldTerms {
-	h := &heldTerms{terms: make([][]byte, len(terms)), found: make([]bool, len(terms)),
-		waiting: make([]uint64, len(terms)), left: len(terms)}
-	for i, term := range terms {
+	for _, term := range terms {
 		if term == "" || len(term) > MaxTermLength {
 			return nil
 		}
-		h.terms[i] = []byte(term)
 	}
-	return h
+	return &heldTerms{needles: needlesOf(terms), found: make([]bool, len(terms)),
+		waiting: make([]uint64, len(terms)), left: len(terms)}
 }
 
-// find marks term i found.
+// find marks needle i found.
 func (h *heldTerms) find(i int) {
 	if !h.found[i] {
 		h.found[i], h.waiting[i] = true, 0
@@ -411,28 +513,28 @@ func (h *heldTerms) find(i int) {
 	}
 }
 
-// inWord finds every term word holds, whole or as a piece of it.
-func (h *heldTerms) inWord(word []byte) {
-	if len(word) == 0 {
+// inRun finds every needle run holds.
+func (h *heldTerms) inRun(run []byte) {
+	if len(run) == 0 {
 		return
 	}
-	for i, term := range h.terms {
-		if !h.found[i] && bytes.Contains(word, term) {
+	for i, n := range h.needles {
+		if !h.found[i] && bytes.Contains(run, n) {
 			h.find(i)
 		}
 	}
 }
 
-// follow goes on with every waiting term through chars, the next bytes of the
-// word being read: a waiting length goes on where its term's next byte is the
-// byte read, and a term whose every byte has followed is found.
+// follow goes on with every waiting needle through chars, the next bytes of the
+// word being read: a waiting length goes on where its needle's next byte is the
+// byte read, and a needle whose every byte has followed is found.
 func (h *heldTerms) follow(chars []byte) {
 	if !h.waits {
 		return
 	}
 	h.waits = false
 	for i, waiting := range h.waiting {
-		term := h.terms[i]
+		wanted := h.needles[i]
 		for _, c := range chars {
 			if waiting == 0 {
 				break
@@ -441,8 +543,8 @@ func (h *heldTerms) follow(chars []byte) {
 			for w := waiting; w != 0; w &= w - 1 {
 				k := bits.TrailingZeros64(w)
 				switch {
-				case term[k] != c:
-				case k+1 == len(term):
+				case wanted[k] != c:
+				case k+1 == len(wanted):
 					h.find(i)
 				default:
 					next |= 1 << (k + 1)
@@ -458,8 +560,8 @@ func (h *heldTerms) follow(chars []byte) {
 	}
 }
 
-// endWord drops every waiting length: the word they waited on ended.
-func (h *heldTerms) endWord() {
+// endRun drops every waiting length: the word they waited on ended.
+func (h *heldTerms) endRun() {
 	if h.waits {
 		clear(h.waiting)
 		h.waits = false
@@ -492,7 +594,7 @@ func (h *heldTerms) arrive(at int) {
 // escape's body as written, whose word goes on after the escape — but for a
 // surrogate pair's high half, which a stretch begun inside it reads before the
 // low half read alone, no character of a word; and after a `\\`, the character
-// the escape its second backslash opens names, where that is one of a word.
+// the escape its second backslash opens names, where that begins a word.
 func (h *heldTerms) openings(text string, at, n int) {
 	if n < 2 || text[0] != '\\' {
 		return
@@ -510,35 +612,35 @@ func (h *heldTerms) openings(text string, at, n int) {
 		h.waits = h.open(lowerASCII(lead[:0], text[1:6]), h.waiting) || h.waits
 	case '\\':
 		c, m := jsonEscape(text[1:])
-		if m == 0 || !isWordChar(c) {
+		if k := kindOf(c); m == 0 || k == gap || k == mark {
 			return
 		}
-		waiting := make([]uint64, len(h.terms))
-		if h.open(utf8.AppendRune(lead[:0], unicode.ToLower(c)), waiting) {
+		waiting := make([]uint64, len(h.needles))
+		if h.open(appendFolded(lead[:0], c), waiting) {
 			h.later = append(h.later, laterOpening{at: at + 1 + m, waiting: waiting})
 		}
 	}
 }
 
-// open finds every term not found yet that lead holds, and adds to into, for
+// open finds every needle not found yet that lead holds, and adds to into, for
 // each other, the lengths of it lead ends in — where into is not nil, the word
 // after lead being one a stretch can go on into — answering whether it added
 // any.
 func (h *heldTerms) open(lead []byte, into []uint64) bool {
 	added := false
-	for i, term := range h.terms {
+	for i, n := range h.needles {
 		if h.found[i] {
 			continue
 		}
-		if bytes.Contains(lead, term) {
+		if bytes.Contains(lead, n) {
 			h.find(i)
 			continue
 		}
 		if into == nil {
 			continue
 		}
-		for k := 1; k < len(term) && k <= len(lead); k++ {
-			if bytes.HasSuffix(lead, term[:k]) {
+		for k := 1; k < len(n) && k <= len(lead); k++ {
+			if bytes.HasSuffix(lead, n[:k]) {
 				into[i] |= 1 << k
 				added = true
 			}
@@ -560,55 +662,21 @@ func lowerASCII(dst []byte, s string) []byte {
 	return dst
 }
 
-// tokenize splits text, as r reads it, into terms and hands each to yield, in
-// order, with the byte offset in text where the term's first character is; it
-// stops where yield answers false. A term is a word of text ([Reading.words])
-// of at least [MinTermLength] bytes, cut at [MaxTermLength]. A term is handed
-// over as bytes that are valid only until yield returns: a caller that keeps
+// tokenize hands each word of text, as r reads its characters ([Reading.char])
+// and a [wordReader] words of them, to yield as its form, in order, with the
+// byte offset in text its first character is at; it stops where yield answers
+// false. A form is bytes valid only until yield returns: a caller that keeps
 // one copies it, and one that only compares it allocates nothing.
-func (r Reading) tokenize(text string, yield func(term []byte, at int) bool) {
-	r.words(text, func(word []byte, at int) bool {
-		if len(word) < MinTermLength {
-			return true
-		}
-		if len(word) > MaxTermLength {
-			word = truncateTerm(word)
-		}
-		return yield(word, at)
-	})
-}
-
-// words hands each word of text, as r reads its characters ([Reading.char]),
-// to yield — a run of letters and digits as long as it runs, case folded — in
-// order, with the byte offset in text where its first character is written; it
-// stops where yield answers false. A word is handed over as bytes valid only
-// until yield returns.
-//
-// THE ONE READING OF WHAT A WORD IS, which [Reading.tokenize] makes terms of
-// and [Reading.MayHold] reads whole: two readings would be two answers to
-// whether a text holds a word.
-func (r Reading) words(text string, yield func(word []byte, at int) bool) {
-	var word []byte
-	start := 0
+func (r Reading) tokenize(text string, yield func(form []byte, at int) bool) {
+	var words wordReader
 	for at := 0; at < len(text); {
 		c, n := r.char(text[at:])
-		switch {
-		case isWordChar(c):
-			if len(word) == 0 {
-				start = at
-			}
-			word = utf8.AppendRune(word, unicode.ToLower(c))
-		case len(word) > 0:
-			if !yield(word, start) {
-				return
-			}
-			word = word[:0]
+		if !words.read(c, at, yield) {
+			return
 		}
 		at += n
 	}
-	if len(word) > 0 {
-		yield(word, start)
-	}
+	words.end(yield)
 }
 
 // char is the character text opens with as r reads it, and how many bytes it
@@ -623,10 +691,6 @@ func (r Reading) char(text string) (rune, int) {
 	}
 	return utf8.DecodeRuneInString(text)
 }
-
-// isWordChar reports whether c is a character of a word: a letter or a digit,
-// in any script.
-func isWordChar(c rune) bool { return unicode.IsLetter(c) || unicode.IsDigit(c) }
 
 // jsonEscape is the character the escape text opens with names, and how many
 // bytes it is written in — or 0 where text opens with no escape a JSON string
@@ -695,34 +759,14 @@ func hexUnit(text string) (rune, bool) {
 	return unit, true
 }
 
-// truncateTerm cuts a long token at a rune boundary.
-//
-// A plain slice at MaxTermLength splits a multi-byte rune, and the invalid
-// UTF-8 that produces is substituted by the JSON encoder and read back as a
-// replacement character — so the query side would analyze the same word to a
-// different term and never match it. (internal/textcut carries the general
-// form of this rule; it is inlined here because this cut appends nothing and
-// the two must not drift into needing each other.)
-func truncateTerm[T ~string | ~[]byte](term T) T {
-	cut := MaxTermLength
-	for cut > 0 && !isRuneStart(term[cut]) {
-		cut--
-	}
-	if cut == 0 {
-		return term[:MaxTermLength]
-	}
-	return term[:cut]
-}
-
-// isRuneStart reports whether b begins a UTF-8 rune.
-func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
-
-// Posting is one term's presence in one document.
+// Posting is one query term's presence in one document.
 type Posting struct {
 	DocID string
 
-	// Freq is how many times the term occurs in the document.
-	Freq int
+	// Freq is how many times the document holds the term, in any form, and
+	// Typed how many of those are in a form the query typed
+	// ([QueryTerm.Typed]).
+	Freq, Typed int
 
 	// Length is the document's total token count, the |D| in the length
 	// normalisation. Carried on the posting rather than looked up per
@@ -765,6 +809,11 @@ func IDF(corpusDocs, termDocs int) float64 {
 	return math.Log(1 + (float64(corpusDocs)-float64(termDocs)+0.5)/(float64(termDocs)+0.5))
 }
 
+// otherFormWeight is what an occurrence of a term in a form the query did not
+// type counts, against 1 for one it did: the value that ranks best over the docs
+// the package doc's figures are from ("A term and its forms").
+const otherFormWeight = 0.3
+
 // Score is one term's BM25 contribution to one document, under this profile.
 //
 // A caller sums this over the query's terms. Split per term rather than
@@ -791,7 +840,7 @@ func (p Profile) Score(idf float64, posting Posting, c Corpus) float64 {
 		// than as infinitely short, which would rank it above everything.
 		length = avg
 	}
-	tf := float64(posting.Freq)
+	tf := float64(posting.Typed) + otherFormWeight*float64(posting.Freq-posting.Typed)
 	norm := k1 * (1 - b + b*length/avg)
 	return idf * (tf * (k1 + 1)) / (tf + norm)
 }
@@ -799,12 +848,12 @@ func (p Profile) Score(idf float64, posting Posting, c Corpus) float64 {
 // Snippet is the best window of body text for a hit, cut to limit bytes.
 //
 // It centres on the first query term the body contains: the opening shows the
-// preamble. A WHOLE TERM FIRST, as [Reading.Find] finds one (how a lexical search
+// preamble. A WHOLE WORD FIRST, as [Reading.Find] finds one (how a lexical search
 // decided the hit): a piece of a longer word ("redeployment" for "deploy")
 // could centre away from the real sentence. THEN A WORD HOLDING ONE ([holding]):
 // a hybrid search snippets every candidate it fused, including those only the
-// semantic ranker found, and with no stemming such a body often holds the
-// query's words only inside longer ones.
+// semantic ranker found, and such a body often holds the query's words only
+// inside longer ones.
 //
 // Cut on a RUNE boundary and, where near, a word boundary. The limit is in
 // bytes, a budget against a prompt billed in bytes on the wire.
@@ -817,22 +866,17 @@ func Snippet(body string, terms []string, limit int) string {
 	})
 }
 
-// holding is where the first word of text holding one of terms begins — whole,
-// or as a piece of a longer word — or -1 where none does: a word as
-// [Reading.words] reads one as written, case folded, as the terms are.
+// holding is where the first run of text's word characters holding one of terms
+// begins, in whatever form and as a piece of a longer word ([needle]), or -1
+// where none does.
 func holding(text string, terms []string) int {
-	wanted := make([][]byte, 0, len(terms))
-	for _, term := range terms {
-		if term != "" {
-			wanted = append(wanted, []byte(term))
-		}
-	}
+	wanted := slices.DeleteFunc(needlesOf(terms), func(n []byte) bool { return len(n) == 0 })
 	at := -1
 	if len(wanted) == 0 {
 		return at
 	}
-	Plain.words(text, func(word []byte, start int) bool {
-		if slices.ContainsFunc(wanted, func(term []byte) bool { return bytes.Contains(word, term) }) {
+	Plain.runs(text, func(run []byte, start int) bool {
+		if slices.ContainsFunc(wanted, func(n []byte) bool { return bytes.Contains(run, n) }) {
 			at = start
 			return false
 		}
@@ -869,7 +913,7 @@ func SnippetFrom(body string, limit int, first func(folded string) int) string {
 		if start < 0 {
 			start = 0
 		}
-		for start > 0 && !isRuneStart(body[start]) {
+		for start > 0 && !utf8.RuneStart(body[start]) {
 			start--
 		}
 	}
@@ -877,7 +921,7 @@ func SnippetFrom(body string, limit int, first func(folded string) int) string {
 	if end >= len(body) {
 		return trimToWord(body[start:], start > 0, false)
 	}
-	for end > start && !isRuneStart(body[end]) {
+	for end > start && !utf8.RuneStart(body[end]) {
 		end--
 	}
 	return trimToWord(body[start:end], start > 0, true)

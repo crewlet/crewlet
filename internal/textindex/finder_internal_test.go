@@ -10,7 +10,8 @@ import (
 // finderTexts are the texts a Finder is held to FindIn over: the package's find cases, the JSON texts its
 // stretch test reads, and the edges writes add: a word whose term is cut inside a rune, at MaxTermLength and
 // a byte past it; letters whose lower case is shorter or longer than they are; invalid UTF-8 and a rune the
-// text ends inside; a long word written in escapes; and an escape the text ends inside, at every byte.
+// text ends inside; a long word written in escapes; scripts without spaces, one character alone and marks among
+// them; and an escape the text ends inside, at every byte.
 func finderTexts() []string {
 	u := escapedUnit
 	long := strings.Repeat("x", MaxTermLength+6)
@@ -26,6 +27,8 @@ func finderTexts() []string {
 			strings.Repeat("c", MaxTermLength+1) + " d",
 		kelvin + "elvin " + strings.Repeat(dotted, 40) + " " + strings.Repeat(stroked, 30) + " ok",
 		"ab\xffcd \xc3 ef\xe2\x82", strings.Repeat(u('A'), MaxTermLength+2) + " x" + u(0xd83d),
+		"集群管理 群 v2用Go", "サーバーを deployed", "น้ำแข็ง ok", "Cafe\u0301s में", "ข" + strings.Repeat("\u0e48", maxMarks+2) + "ก",
+		`集` + u('群') + `\n` + u('é') + u(0x0301) + `s \\` + u('管') + `理`,
 	}
 	escape := `tail ` + u(0xd83d) + u(0xde00)
 	for cut := len("tail ") + 1; cut < len(escape); cut++ {
@@ -38,9 +41,9 @@ func finderTexts() []string {
 func readTerms(r Reading, texts ...string) []string {
 	var out []string
 	for _, text := range texts {
-		r.tokenize(text, func(term []byte, _ int) bool {
-			if !slices.Contains(out, string(term)) {
-				out = append(out, string(term))
+		r.tokenize(text, func(form []byte, _ int) bool {
+			if term := termString(string(form)); !slices.Contains(out, term) {
+				out = append(out, term)
 			}
 			return true
 		})
@@ -67,7 +70,8 @@ func finderQueries(r Reading, text string) []finderQuery {
 			}
 		}
 	}
-	out := []finderQuery{{terms: append(slices.Clone(cut), "zzabsentzz"), rewinds: true}}
+	// Sorted, as a finder keeps its terms: hundreds of them are made ready for each of thousands of finders.
+	out := []finderQuery{{terms: append(slices.Sorted(slices.Values(cut)), "zzabsentzz"), rewinds: true}}
 	if len(cut) == 0 {
 		return out
 	}

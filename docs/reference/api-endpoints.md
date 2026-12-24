@@ -7047,8 +7047,8 @@ than `true` or `false` is `400 bad_params`, and `cards=true` on any other
 question is refused naming it.
 
 `?text=` on `GET /gitlet/changes` narrows the listing to the changes in whose
-title or description every word of it appears (a word is two or more letters
-or digits, case folded, no stemming; at most 8 words and 400 bytes,
+title or description every word of it appears, each [in any of its
+forms](../guides/search.md#how-words-match) (at most 8 words and 400 bytes,
 `400 bad_params` past either or with no word), in the order the listing reads
 without it, never ranked. Words alone name a listing, newest opened first.
 With no `?reviewer=`, `?needs=`, `?work=` or `?readiness=`, the answering data

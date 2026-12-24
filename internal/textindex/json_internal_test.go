@@ -45,8 +45,8 @@ func TestAJSONTextMayHoldWhatAnyStretchOfItReads(t *testing.T) {
 		read := map[string]bool{}
 		for from := 0; from < len(text); from++ {
 			for to := from + 1; to <= len(text); to++ {
-				JSON.tokenize(text[from:to], func(term []byte, _ int) bool {
-					read[string(term)] = true
+				JSON.tokenize(text[from:to], func(form []byte, _ int) bool {
+					read[termString(string(form))] = true
 					return true
 				})
 			}

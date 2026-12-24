@@ -770,7 +770,7 @@ func TestAPersonsReadReadsAnExportAsItsDecodeWalkDid(t *testing.T) {
 	t.Parallel()
 	person, seat := TranscriptReadBounds(), SeatTranscriptBounds()
 	calls := TranscriptFilter{Kinds: []EntryKind{EntryToolCall, EntryToolResult}}
-	terms := TranscriptFilter{Terms: []string{"words"}}
+	terms := TranscriptFilter{Terms: []string{"word"}}
 	wide := []personRead{{bounds: person, valueMax: TranscriptValueMaxBytes}, {bounds: person, valueMax: 1 << 10},
 		{bounds: seat, valueMax: 1 << 10, from: 2, filter: calls}}
 	every := append(wide, personRead{bounds: person, valueMax: 1 << 10, filter: terms},

@@ -335,7 +335,7 @@ func (t *listSessions) Parameters() map[string]any {
 			"query": map[string]any{
 				"type": "string",
 				"description": "Optional: words. Only the sessions whose ask, conversation or ending " +
-					"holds every one of them are listed: whole words, any case.",
+					"holds every one of them are listed: whole words, in any form and any case.",
 			},
 			"cursor": map[string]any{
 				"type":        "string",
@@ -567,8 +567,8 @@ func (t *readSession) Parameters() map[string]any {
 			"match": map[string]any{
 				"type": "string",
 				"description": "Optional: words. Only the entries holding every one of them are read, " +
-					"each as the window of its text around the first: whole words, any case. Pass it " +
-					"again with a cursor to go on matching.",
+					"each as the window of its text around the first: whole words, in any form and any " +
+					"case. Pass it again with a cursor to go on matching.",
 			},
 			"kinds": map[string]any{
 				"type":        "array",

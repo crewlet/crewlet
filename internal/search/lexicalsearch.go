@@ -95,7 +95,7 @@ const defaultSearchLimit = 10
 // be searched". Collapsing them here would make a broken index look exactly
 // like a company that has written nothing down.
 func (x *Indexer) Search(ctx context.Context, q LexicalQuery) ([]LexicalHit, error) {
-	terms := textindex.Terms(q.Text)
+	terms := textindex.QueryTerms(q.Text)
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -126,7 +126,7 @@ func (x *Indexer) Search(ctx context.Context, q LexicalQuery) ([]LexicalHit, err
 	if len(scores) == 0 {
 		return nil, nil
 	}
-	return x.hydrateHits(ctx, scores, terms, limit)
+	return x.hydrateHits(ctx, scores, textindex.Terms(q.Text), limit)
 }
 
 // The lexical index's reads, named so its plan gate holds each to the index
@@ -163,7 +163,7 @@ func lexicalPostingScanStatement(containers, sources int, shards bool) string {
 		where = append(where, "d.search_shard >= ? AND d.search_shard < ?")
 	}
 	return `
-		SELECT p.doc_id, p.freq, d.length
+		SELECT p.doc_id, p.freq, p.forms, d.length
 		  FROM kb_postings p
 		  JOIN kb_docs d ON d.id = p.doc_id
 		 WHERE ` + strings.Join(where, " AND ") + `
@@ -200,7 +200,10 @@ func (x *Indexer) corpus(ctx context.Context) (textindex.Corpus, error) {
 // within a scope would make the same word rare in a small space and common in
 // a large one, so a hit's rank would depend on which container it happened to
 // be in rather than on how well it matched.
-func (x *Indexer) postings(ctx context.Context, term string, q LexicalQuery) ([]textindex.Posting, int, error) {
+func (x *Indexer) postings(ctx context.Context, asked textindex.QueryTerm,
+	q LexicalQuery) ([]textindex.Posting, int, error) {
+
+	term := asked.Term
 	var total int
 	if err := x.db.SQL().QueryRowContext(ctx, lexicalTermDocsStatement,
 		term).Scan(&total); err != nil {
@@ -231,9 +234,11 @@ func (x *Indexer) postings(ctx context.Context, term string, q LexicalQuery) ([]
 	var out []textindex.Posting
 	for rows.Next() {
 		var p textindex.Posting
-		if err := rows.Scan(&p.DocID, &p.Freq, &p.Length); err != nil {
+		var forms string
+		if err := rows.Scan(&p.DocID, &p.Freq, &forms, &p.Length); err != nil {
 			return nil, 0, fmt.Errorf("search: scan posting for %q: %w", term, err)
 		}
+		p.Typed = asked.Typed(p.Freq, forms)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {

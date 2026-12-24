@@ -955,11 +955,11 @@ repositories and one repository's detail answer each one's counts and their card
 
 A listing of changes takes **words** (`text=`): it keeps the changes in whose
 title or description every word appears, one word in the title and another in
-the description included. A word is a run of two or more letters or digits, case
-folded and cut at 64 bytes, with no stemming and no prefix: `deploy` does not
-find `deploys`. A search takes 1 to 8 words and at most 400 bytes. Results keep
-the listing's own order and are never ranked; words alone name a listing, newest
-opened first.
+the description included, each [in any of its
+forms](../guides/search.md#how-words-match). A search takes 1 to 8 words, of
+which text written without spaces holds one for each two neighbouring
+characters, and at most 400 bytes. Results keep the listing's own order and are
+never ranked; words alone name a listing, newest opened first.
 
 With no reviewer, need, work item or readiness bucket, **each data node's own
 index of changes' words leads**. It reads the newest 5 000 changes of the
