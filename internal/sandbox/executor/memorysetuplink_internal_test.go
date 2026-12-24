@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -560,10 +561,16 @@ func TestALinkInOneSharedDirectoryLeavesTheOthers(t *testing.T) {
 				put(t, dir, s.under(s.files[1]), "the run's\n")
 				other.takes(t, box, "beside a link", "", other.files[1])
 				s.takes(t, box, "with a link in it", executorkeep.LeftSetupUnknown, other.files[1])
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
+				if at := s.scope.stored() + "/theirs"; err != nil || leftByPath(take)[at] != executorkeep.LeftSetupLink ||
+					len(take.LeftOut.Files) != 2 || take.LeftOut.More != 0 {
+					t.Errorf("the take leaves out %+v (%v), want the directory and the link at %s", take.LeftOut, err, at)
+				}
 			}
 			if _, err := s.runner.RevertSetup(t.Context(), box, src.From); !errors.Is(err, sandbox.ErrSetupUnknown) ||
-				!strings.Contains(err.Error(), s.scope.stored()) || strings.Contains(err.Error(), other.scope.stored()) {
-				t.Errorf("the revert answered %v, want the box not taken for %s alone", err, s.scope.stored())
+				!strings.Contains(err.Error(), s.scope.stored()+"/theirs\", a link") || strings.Contains(err.Error(), other.scope.stored()) ||
+				strings.Contains(err.Error(), theirs) {
+				t.Errorf("the revert answered %v, want the box not taken for the link in %s alone, its target unsaid", err, s.scope.stored())
 			}
 			fresh := storesBox(t)
 			launchMemory(t, s.runner, fresh, mem, sandbox.MemorySetup{Made: true})
@@ -622,6 +629,41 @@ func TestARecordWithoutADirectorysListingDoesNoHarm(t *testing.T) {
 				}
 				s.takes(t, box, "after the next launch", executorkeep.LeftSetupUnknown)
 			})
+		}
+	}
+}
+
+// WHAT KEEPS A SHARED DIRECTORY FROM BEING LISTED IS NAMED, EACH BY ITS KIND, the first
+// few and how many more: in the record, whatever the launch after it finds, and so at each
+// take. A path is a name somebody chose, so it is cut to a stored path's length.
+//
+// Mutations, each red: call a pipe a link; name every path; drop the count; name none at
+// the job after the first.
+func TestWhatKeepsASetupFromBeingListedIsNamed(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	skills := filepath.Join(home, hermesSkillsDir)
+	long := strings.Repeat("d", 200) + "/" + strings.Repeat("e", 200)
+	put(t, skills, "a/big.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+	link(t, t.TempDir(), filepath.Join(skills, "b"))
+	if err := syscall.Mkfifo(filepath.Join(skills, "c"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link(t, "nowhere", filepath.Join(skills, long))
+	link(t, "nowhere", filepath.Join(skills, "f"))
+	link(t, "nowhere", filepath.Join(skills, "g"))
+	put(t, skills, "fine/SKILL.md", hermesSkill("fine"))
+	want := []executorkeep.LeftOut{{Path: hermesSkillsDir, Why: executorkeep.LeftSetupUnknown},
+		{Path: hermesSkillsDir + "/a/big.md", Why: executorkeep.LeftSetupTooLarge},
+		{Path: hermesSkillsDir + "/b", Why: executorkeep.LeftSetupLink},
+		{Path: hermesSkillsDir + "/c", Why: executorkeep.LeftSetupUnread},
+		{Path: (hermesSkillsDir + "/" + long)[:executorkeep.HarnessPathMaxBytes], Why: executorkeep.LeftSetupLink}}
+	src := sandbox.MemorySetup{Made: true}
+	for i := range 2 {
+		src = sandbox.MemorySetup{From: launchMemory(t, r, box, &sandbox.HarnessMemory{}, src)}
+		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
+		if err != nil || !slices.Equal(take.LeftOut.Files, want) || take.LeftOut.More != 2 || !take.LeftOut.Within() {
+			t.Errorf("job %d's take leaves out %+v (%v), want\n%+v and 2 more", i, take.LeftOut, err, want)
 		}
 	}
 }

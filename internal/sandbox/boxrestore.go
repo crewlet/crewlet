@@ -478,8 +478,11 @@ func (c *Coordinator) openRestore(ctx context.Context, sealer boxSealer, req Lau
 // releasing row where it can never restore: its object gone or not its own,
 // or this node's cached home another.
 func (c *Coordinator) sealedLoss(ctx context.Context, row executorkeep.BoxArchiveRow, err error) executorkeep.BoxLoss {
-	log.WarnContext(ctx, "sandbox_sealed_restore_failed", "sealed_turn", row.Turn, "error", err.Error(),
-		"detail", "the launch starts in a new box")
+	event := "sandbox_sealed_restore_failed"
+	if errors.Is(err, ErrSetupUnknown) {
+		event = "sandbox_sealed_setup_unknown"
+	}
+	log.WarnContext(ctx, event, "sealed_turn", row.Turn, "error", err.Error(), "detail", "the launch starts in a new box")
 	switch {
 	case errors.Is(err, ErrBoxArchiveMissing):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMissing)

@@ -693,6 +693,16 @@ func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 			t.Errorf("the launch says %q of %v, want the setup's two links once", said, scopes)
 		}
 	})
+	t.Run("a shared directory whose setup holds a link", func(t *testing.T) {
+		r, box, home := hermesMemoryBox(t)
+		link(t, t.TempDir(), filepath.Join(home, hermesSkillsDir, "theirs"))
+		logs.Reset()
+		launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+		if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "could not be listed") ||
+			!slices.Equal(scopes, []string{hermesSkillsDir}) || !strings.Contains(logs.String(), `skills/theirs\", a link`) {
+			t.Errorf("the launch says %q of %v, want the skills once, naming the link:\n%s", said, scopes, logs.String())
+		}
+	})
 	const memories = "memories"
 	for name, tc := range map[string]struct {
 		at     func(t *testing.T, home string)
