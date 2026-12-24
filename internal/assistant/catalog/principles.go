@@ -55,18 +55,15 @@ func principlesWrite() Tool {
 	return Tool{
 		Name: "update_company_principles", Act: string(act), Kind: KindWrite,
 		Phrase: "change the company's principles",
-		Description: "Propose changing the company's mission, vision or standing policies. " +
-			"Give only the parts that change, each as its whole new text (policies as " +
-			"the whole new list); the parts you leave out stay exactly as they are. Read " +
-			"them first (GET /config/charter). The person sees the before and " +
-			"after and approves it before anything is saved. Use this for any request " +
-			"to change them; propose_page_change into the Principles editor only " +
-			"drafts into a part the person has open and asked you to draft.",
+		Description: "Propose changing the company's mission, vision or standing policies. Read " +
+			"them first (GET /config/charter) and give only the parts that change, each as its " +
+			"whole new text. To draft in the Principles editor the person has open, use " +
+			"propose_page_change.",
 		schema: object(nil, map[string]*schema{
-			"mission": text("The new mission, whole.", missionBytes),
-			"vision":  text("The new vision, whole.", visionBytes),
-			"policies": {kind: "array", description: "The new standing policies, the " +
-				"whole list in order, one sentence or two each.", maxItems: config.MaxPolicies,
+			"mission": text("", missionBytes),
+			"vision":  text("", visionBytes),
+			"policies": {kind: "array", description: "The whole new list in order, one or two " +
+				"sentences each.", maxItems: config.MaxPolicies,
 				items: &schema{kind: "string", maxLen: policyBytes}},
 		}),
 		Routes: []string{PrinciplesWriteRoute},

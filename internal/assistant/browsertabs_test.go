@@ -432,7 +432,7 @@ func TestARefusalInANamedTabSaysWhatToDoNext(t *testing.T) {
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed,
 		&wire.BrowserReport{Code: wire.BrowserDenied}, nil)
 	if denied, _ := lastToolAnswer(f, "r1"); !strings.Contains(denied.Content, "tab t1") ||
-		!strings.Contains(denied.Content, "call "+catalog.BrowserTabsTool) {
+		!strings.Contains(denied.Content, catalog.BrowserTabsTool+" lists the tabs you may use") {
 		t.Errorf("a named tab's denial was told %q, want the tabs it may use", denied.Content)
 	}
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed,

@@ -765,7 +765,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	}
 	in := promptInput{Person: ts.Person, Apps: iam.Expand(ts.Person.Grants), Now: s.now(),
 		History: earlier, Summary: summary, Page: ts.Page, Boundary: t.boundary, Question: input,
-		Proposable: proposable(tools), Delegates: offers(tools, catalog.CreateTaskTool),
+		Proposes: proposes(tools), Delegates: offers(tools, catalog.CreateTaskTool),
 		Attachments: refsOf(attached), ReadsImages: len(images) > 0,
 		Desktop: browserNowBlock(desktop, t.desktopUseTab, t.boundary)}
 	if browser != nil {
@@ -1011,16 +1011,11 @@ func offers(tools []catalog.Tool, name string) bool {
 	return slices.ContainsFunc(tools, func(t catalog.Tool) bool { return t.Name == name })
 }
 
-// proposable is every write the person may propose: the offered tools that
-// write.
-func proposable(tools []catalog.Tool) []catalog.Tool {
-	var out []catalog.Tool
-	for _, t := range tools {
-		if t.Kind == catalog.KindWrite || t.Kind == catalog.KindPageAction {
-			out = append(out, t)
-		}
-	}
-	return out
+// proposes reports whether tools hold a change the turn may propose.
+func proposes(tools []catalog.Tool) bool {
+	return slices.ContainsFunc(tools, func(t catalog.Tool) bool {
+		return t.Kind == catalog.KindWrite || t.Kind == catalog.KindPageAction
+	})
 }
 
 // budgetRefusal is the refusal a meter holds before any round, or nil.
