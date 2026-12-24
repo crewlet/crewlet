@@ -1476,14 +1476,15 @@ func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization,
 	}
 	for len(f.unhandled) > 0 {
 		one := &f.unhandled[0]
-		if one.done != nil {
+		switch {
+		case one.done != nil:
 			if !finish(ctx, s.ledger, *one.done) {
 				return fireWaits
 			}
-		} else if s.skip(ctx, one, OutcomeSkippedCatchup) == fireWaits {
+		case s.skip(ctx, one, OutcomeSkippedCatchup) == fireWaits:
 			f.unhandled = nil // a runner's own claim may take the minute until the next tick
 			return fireWaits
-		} else if one.done != nil {
+		case one.done != nil: // skipped just now, its claim still to be ended
 			return fireWaits
 		}
 		f.unhandled = f.unhandled[1:]
