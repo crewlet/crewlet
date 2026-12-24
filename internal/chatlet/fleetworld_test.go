@@ -258,7 +258,11 @@ type fleetWorld struct {
 	verifier *recordseal.Verifier
 	said     []string
 	accepted []fleetAccepted
-	ops      int
+	// evicts is every eviction that landed, taken or not, and opened how many had as each
+	// generation's record did.
+	evicts []fleetEviction
+	opened map[uint32]int
+	ops    int
 }
 
 type fleetAccepted struct {
@@ -269,6 +273,15 @@ type fleetAccepted struct {
 	// past the generations they had passed ([fleetNode.past]).
 	live bool
 	past map[uint32]bool
+	// applied is whether it was answered so, in generation gen, and given whether an operator has
+	// gone past its writer under the force flag since.
+	applied, given bool
+	gen            uint32
+}
+
+type fleetEviction struct {
+	node    string
+	created time.Time
 }
 
 func (w *fleetWorld) say(format string, args ...any) {
@@ -276,7 +289,8 @@ func (w *fleetWorld) say(format string, args ...any) {
 }
 
 func newFleetWorld(t *testing.T, names ...string) *fleetWorld {
-	w := &fleetWorld{t: t, log: &fleetLog{clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, register: map[string]fleetStands{}, signer: testSigner(t), verifier: testVerifier(t)}
+	w := &fleetWorld{t: t, log: &fleetLog{clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		register: map[string]fleetStands{}, opened: map[uint32]int{}, signer: testSigner(t), verifier: testVerifier(t)}
 	w.log.rebuild()
 	for _, id := range names {
 		w.join(id)
@@ -547,6 +561,9 @@ func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result
 		what, call = "readmit", n.gate.ReadmitNode
 	}
 	res, err := call(w.t.Context(), fleetOperator, op, node)
+	if !readmit && slices.ContainsFunc(w.log.recs, func(rec fleetRecord) bool { return rec.id == op }) {
+		w.evicts = append(w.evicts, fleetEviction{node, created})
+	}
 	var no *statelog.Unavailable
 	switch {
 	case errors.As(err, &no):
@@ -556,7 +573,9 @@ func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result
 	default:
 		w.say("  %s %ss %s: %s at %v afterReanchor=%v", n.id, what, node, res.Outcome, res.Position, res.AfterReanchor)
 		if res.Outcome == statelog.OutcomeApplied || res.Outcome == statelog.OutcomePending {
-			w.accepted = append(w.accepted, fleetAccepted{n.id, op, what + " " + node, res.Position.Seq, created, live, past})
+			w.accepted = append(w.accepted, fleetAccepted{by: n.id, op: op, what: what + " " + node, seq: res.Position.Seq,
+				created: created, live: live, past: past, applied: res.Outcome == statelog.OutcomeApplied,
+				gen: res.Position.Generation})
 		}
 	}
 	return res, err
@@ -840,7 +859,17 @@ func (n *fleetNode) reanchorsUntil(force, dies bool) error {
 	w, ctx := n.w, n.w.t.Context()
 	in, err := n.inputs(ctx)
 	w.must(err)
+	landed := len(w.log.recs)
 	plan, err := statelog.Reanchor(ctx, n.reanchorDeps(n.stream(), fleetReset{dies}), in, fleetGuard(in, force))
+	for _, rec := range w.log.recs[min(landed, len(w.log.recs)):] {
+		if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {
+			number, _ := strconv.ParseUint(gen, 10, 32)
+			w.opened[uint32(number)] = len(w.evicts)
+		}
+	}
+	for i := range w.accepted {
+		w.accepted[i].given = w.accepted[i].given || force && err == nil
+	}
 	if err != nil {
 		w.say("  %s re-anchors: refused: %.900s", n.id, err)
 		return err
@@ -905,22 +934,52 @@ func (n *fleetNode) adopts(from *fleetNode) {
 // alone is what n's operator does once every other node is gone for good: each step a refusal
 // names, until n stands on the log and writes there. It answers what is left in n's way.
 //
-// ONE THE LOG HOLDS EVICTED has no way on of its own: only a node that counts readmits it.
-// Nor has one the trim passed: it lacks records only a snapshot brings.
+// ONE THAT IS EVICTED, by the log or by its own rows, is readmitted by a node started with an
+// empty database, which goes on first. One the trim passed is left: it lacks records only a
+// snapshot brings.
 func (n *fleetNode) alone() (found []string) {
 	w := n.w
 	out, err := n.evictedOn(w.t.Context(), n.id)
-	if w.must(err); out[n.id] {
-		return nil
+	w.must(err)
+	if !out[n.id] && !n.rows()[n.id] {
+		return n.goesOnAlone()
 	}
+	e := w.join("e")
+	w.say("  %s IS EVICTED: e starts with an empty database", n.id)
+	if e.sync(); !e.up() {
+		e.adopts(n)
+	}
+	if found = e.goesOnAlone(n.id); len(found) > 0 || !e.up() {
+		return found
+	}
+	if _, err := e.gates(n.id, true, w.op()); err != nil {
+		return []string{fmt.Sprintf("DEAD END: %s is evicted and e can't readmit it: %v", n.id, err)}
+	}
+	for range 3 {
+		e.sync()
+		n.beat(true, map[string]bool{e.id: true})
+	}
+	return n.goesOnAlone(e.id)
+}
+
+// up is whether n stands on the log and follows it.
+func (n *fleetNode) up() bool {
+	at := n.stands()
+	return at.live && !at.stopped && !n.pastEnd() && at.seq+1 >= n.w.log.first
+}
+
+// goesOnAlone is [fleetNode.alone] of a node that counts, which evicts every other but spared.
+func (n *fleetNode) goesOnAlone(spared ...string) (found []string) {
+	w := n.w
 	var last error
 	for range 3 {
+		w.log.forget() // each try is minutes after the one before
 		n.sync()
 		if at := n.stands(); at.live && !at.stopped && !n.pastEnd() {
 			break
 		}
 		for _, m := range w.nodes {
-			if m != n {
+			if m != n && !slices.Contains(spared, m.id) {
 				_, _ = n.gates(m.id, false, w.op())
 			}
 		}
@@ -1074,16 +1133,33 @@ func (w *fleetWorld) judge() (found []string) {
 			}
 		}
 		for _, a := range w.accepted {
-			if sameLog(a.created, created) && a.seq <= m.stands().seq && !m.holdsOp(a.op) {
-				if _, _, _, held, _ := w.log.At(ctx, a.seq); held && w.log.recs[a.seq-1].id == a.op && !w.voided(m, a.seq) &&
-					!w.taken(m, a.seq) && (!a.live || !w.contested(m, a.seq, w.genAt(a.seq), a.past)) {
-					found = append(found, fmt.Sprintf("LOST: %s's %s at %d was accepted, and %s applied it nowhere", a.by, a.what, a.seq, m.id))
-				}
+			if !sameLog(a.created, created) || a.seq > m.stands().seq || m.holdsOp(a.op) {
+				continue
+			}
+			_, _, _, held, _ := w.log.At(ctx, a.seq)
+			switch {
+			case !held || w.log.recs[a.seq-1].id != a.op || w.taken(m, a.seq):
+			case a.applied && !w.told(a):
+				found = append(found, fmt.Sprintf("LOST: %s's %s at %d was applied, and %s went past it with nobody told", a.by,
+					a.what, a.seq, m.id))
+			case !w.voided(m, a.seq) && (!a.live || !w.contested(m, a.seq, w.genAt(a.seq), a.past)):
+				found = append(found, fmt.Sprintf("LOST: %s's %s at %d was accepted, and %s applied it nowhere", a.by, a.what, a.seq, m.id))
 			}
 		}
 	}
 	return append(found, w.pastEachOther()...)
 }
+
+// told is whether an operator gave a up: by the force flag, or in evicting its writer since the
+// generation it was written in was opened. An eviction from before that says nothing of a node
+// that came back by opening it.
+func (w *fleetWorld) told(a fleetAccepted) bool {
+	since := min(w.opened[a.gen], len(w.evicts))
+	return a.given || slices.Contains(w.evicts[since:], fleetEviction{a.by, a.created})
+}
+
+// openerSubject is a generation record's, but for its number.
+const openerSubject = "crewlet.chat.log.generation."
 
 // pastEachOther is every two nodes that may each re-anchor past the other: each goes on though
 // the other's record is on the log before its own. Where one stops the other, the first decides.

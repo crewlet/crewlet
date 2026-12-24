@@ -102,6 +102,9 @@ func fleetLives(t *testing.T, seed int64) {
 	// operator meets most.
 	restored := seed%6 == 0
 	restores, trims := restored || seed%4 == 2, seed%4 == 1 && !skews || seed%12 == 6
+	// FROM A MILLION UP A NODE WITH AN EMPTY DATABASE JOINS a log built again: it writes there at
+	// generation 0, before anybody re-anchored it.
+	joins := seed >= 1_000_000
 	up := map[string]bool{"a": true, "b": true, "c": true}
 	seen := map[string]bool{}
 	// ONE HISTORY TO BEGIN WITH, which all three applied.
@@ -155,7 +158,7 @@ func fleetLives(t *testing.T, seed int64) {
 		n := some[r.Intn(len(some))]
 		switch k := r.Intn(100); {
 		case k < 22:
-			x := w.nodes[r.Intn(3)]
+			x := w.nodes[r.Intn(len(w.nodes))]
 			if up[x.id] && len(some) > 1 {
 				up[x.id] = false
 				w.say("  %s goes down", x.id)
@@ -165,7 +168,7 @@ func fleetLives(t *testing.T, seed int64) {
 				w.say("  %s comes back", x.id)
 			}
 		case k < 46:
-			x := w.nodes[r.Intn(3)]
+			x := w.nodes[r.Intn(len(w.nodes))]
 			if x == n || up[x.id] && r.Intn(5) > 0 && (!races || r.Intn(2) != 0) {
 				break
 			}
@@ -205,7 +208,7 @@ func fleetLives(t *testing.T, seed int64) {
 				if !races {
 					break
 				}
-				if m := w.nodes[r.Intn(3)]; stays == nil && m != n && r.Intn(2) == 0 {
+				if m := w.nodes[r.Intn(len(w.nodes))]; stays == nil && m != n && r.Intn(2) == 0 {
 					// ITS LAST ACT IS TO EVICT ONE IT LEFT BEHIND, which can only go on past it.
 					n.sync()
 					_, _ = n.gates(m.id, false, w.op())
@@ -223,6 +226,11 @@ func fleetLives(t *testing.T, seed int64) {
 			}
 			saved = nil
 			w.say("  THE LOG IS DELETED AND BUILT AGAIN")
+			if joins {
+				joins, up["d"] = false, true
+				w.join("d").sync()
+				w.say("  d joins with an empty database")
+			}
 		case k < 94 && restores && saved == nil:
 			copied()
 		case restores && saved != nil:
@@ -252,10 +260,17 @@ func fleetLives(t *testing.T, seed int64) {
 		}
 		w.say("    %s up %v", w.line(), up)
 		for _, f := range w.judge() {
-			if !seen[f] {
-				seen[f] = true
-				w.say("    !! %s", f)
+			if seen[f] {
+				continue
 			}
+			// TWO READINGS MAY DIFFER FOR A WHILE, where a trim or a restore took what tells them
+			// apart: that is harmless while no write is lost meanwhile, and over at the end.
+			if strings.HasPrefix(f, "READS") {
+				w.say("    ?? %s", f)
+				continue
+			}
+			seen[f] = true
+			w.say("    !! %s", f)
 		}
 	}
 	// EVERYBODY COMES BACK and does what a node does by itself.
@@ -278,7 +293,7 @@ func fleetLives(t *testing.T, seed int64) {
 	}
 	// THEN ALL BUT ONE ARE GONE FOR GOOD, in half the histories from the register too: the one
 	// left has a way on, and the others take its rows if they do come back.
-	left := w.nodes[seed%3]
+	left := w.nodes[seed%int64(len(w.nodes))]
 	w.say("ONLY %s IS LEFT", left.id)
 	if seed%2 == 0 {
 		for _, m := range w.nodes {
