@@ -467,11 +467,12 @@ func (s *memoryState) leave(over func(memoryText) bool) {
 	}
 }
 
-// removed answers whether a text's file, written in merge, is there no more.
+// removed answers whether a text's file, written in merge, is there no more. A DIRECTORY
+// THAT DOES NOT LIST SAYS SO OF NONE: read as empty, every text would be called merged.
 func removed(merge string) func(file string) bool {
-	left, _ := os.ReadDir(merge)
+	left, err := os.ReadDir(merge)
 	return func(file string) bool {
-		return !slices.ContainsFunc(left, func(e fs.DirEntry) bool { return e.Name() == filepath.Base(file) })
+		return err == nil && !slices.ContainsFunc(left, func(e fs.DirEntry) bool { return e.Name() == filepath.Base(file) })
 	}
 }
 

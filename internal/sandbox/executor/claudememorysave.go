@@ -163,7 +163,8 @@ func claudeMemorySavesRoute(req sandbox.RunRequest, session Session, paths Paths
 }
 
 // takeTexts adds to take what the run's agent did with each text it was handed, as the
-// helper's state and the texts' files say: one whose file is gone was merged. Of a note a run deleted meanwhile there is no
+// helper's state and the texts' files say: one whose file is gone was merged, where the
+// directory they are in reads at all. Of a note a run deleted meanwhile there is no
 // file, and only one that is no longer as the save sent it was written again: the box
 // still holds it, and said to be, it would undo the delete. Of one a person deleted
 // the helper says whether it was (Knows). A state that does not read says nothing, and
@@ -182,7 +183,7 @@ func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths
 	if err = json.Unmarshal(raw, &state); err != nil {
 		return fmt.Errorf("executor: the run's saves left a state that does not read: %w", err)
 	}
-	left, err := box.Exec(ctx, "ls -A -- "+shellword.Quote(paths.memoryMerge())+" 2> /dev/null || :",
+	left, err := box.Exec(ctx, "ls -A -- "+shellword.Quote(paths.memoryMerge())+" 2> /dev/null",
 		sandbox.ExecOptions{})
 	if err != nil {
 		return fmt.Errorf("executor: listing the texts the run was to merge: %w", err)
@@ -196,7 +197,7 @@ func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths
 	}
 	for _, t := range state.Texts {
 		at := dir + "/" + t.Path
-		merged := t.Merged || t.File != "" && !slices.Contains(names, path.Base(t.File))
+		merged := t.Merged || t.File != "" && left.ExitCode == 0 && !slices.Contains(names, path.Base(t.File))
 		switch {
 		case t.Deleted != 0:
 			merged = t.Knows

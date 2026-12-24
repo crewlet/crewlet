@@ -969,6 +969,26 @@ func TestACappedRunIsHandedNothingAtItsFinish(t *testing.T) {
 	}
 }
 
+// A MERGE DIRECTORY THAT DOES NOT LIST SAYS NOTHING WAS MERGED.
+//
+// Mutation: ask of each file alone.
+func TestAnUnreadableMergeDirectorySaysNothingWasMerged(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = standsOnce("a.md", "abcdef0123", "theirs")
+	r.begin()
+	r.note("a.md", "ours")
+	r.batch()
+	if err := os.RemoveAll(r.m.c.Merge); err != nil {
+		t.Fatal(err)
+	}
+	r.batch()
+	r.file(r.m.c.Merge, "a file in its place")
+	r.batch()
+	if len(r.asked()) != 1 {
+		t.Errorf("with its texts' directory gone the run said %+v", r.asked()[1:])
+	}
+}
+
 // A SAVE ANSWERED TOO SOON COUNTS FOR NOTHING: its files go again after the usual pause,
 // which grows by none.
 //

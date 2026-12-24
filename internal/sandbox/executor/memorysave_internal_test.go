@@ -275,6 +275,14 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 		t.Errorf("the take says past %+v, shown %+v, handed %+v, deleted %+v", take.Past, take.Shown, take.Handed,
 			take.Deleted)
 	}
+	if err = os.RemoveAll(p.memoryMerge()); err != nil {
+		t.Fatal(err)
+	}
+	if take, err = r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil); err != nil || len(take.Past) != 2 ||
+		len(take.Handed) != 3 || len(take.Shown) != 2 {
+		t.Errorf("with its texts' directory gone the take says past %+v, shown %+v, handed %+v (%v); want no more of them merged",
+			take.Past, take.Shown, take.Handed, err)
+	}
 }
 
 // A SESSION THE SCRIPT STARTS OF ITS OWN SAVES UNDER ITS OWN TOKEN, as it asks and is
