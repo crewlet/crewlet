@@ -438,6 +438,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	// THE JOB'S VERDICT, folded into the turn's before its record goes.
 	existing.NotContinued = existing.turnVerdicts()
 	existing.Launch = run.Launch
+	existing.Launch.TookAnswer = r.prior.Answer != nil
 	// The turn's cap is the same every launch; written so the row says what
 	// this launch was told.
 	existing.Deadline = run.Deadline
@@ -526,7 +527,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		existing.Steer.Tellings = nil
 	}
 	openNotes(&existing.Steer, run, run.LaunchID, s.dated(s.clock()))
-	existing.withdraw()
+	existing.relaunched()
 	// AND ITS BOX, where it is made already, named in the write that opens the
 	// job, so the row never names the job without it.
 	if run.Box != nil {
@@ -1286,6 +1287,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		run.withdraw()
 		if release.BoxGone {
 			run.boxReclaimed()
+		}
+		if release.Node != "" && !run.HasBox() {
+			run.LaunchNode = release.Node
 		}
 		run.Charge = run.Charge.raised(release.Charge)
 		// A retry gave the claim back, so what it took is the run's again
@@ -2386,6 +2390,12 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 		// the attach before the job names no command and unsays nothing.
 		if box.CommandID != "" {
 			run.Launch.Started = true
+			// THE WAKES THE JOB BEFORE NEVER READ go now, reported already: kept
+			// until this job started, so whoever ends a run whose launch was cut off
+			// reports them.
+			run.Steer.Notes = slices.DeleteFunc(slices.Clone(run.Steer.Notes), func(held RunNote) bool {
+				return held.IsWake() && held.Read == nil && !held.IsFor(run.LaunchID)
+			})
 			// WHAT THE JOB WAS HANDED, named for the job: what a capture of its
 			// box scrubs out, written beside the row once this write lands
 			// ([CoordStore.Handed]).
@@ -3792,19 +3802,21 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 //
 // THROUGH THE LIVE WRITE ([CoordStore.mutate]): an ending run begins no turn.
 func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry, steps *RoundSteps) (bool, error) {
+	begun ResumeBegun) (bool, error) {
 
-	if !carry.Valid() {
+	if !begun.Carry.Valid() {
 		return false, fmt.Errorf("sandbox: %q is nothing a resumed turn does with its round; it is one of %s",
-			carry, words.Or(ResumeCarries))
+			begun.Carry, words.Or(ResumeCarries))
 	}
 	_, marked, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		if run.Status != StatusResumed || run.LaunchID != launch || outranked(*run, fence) ||
-			run.Launch.ResumeCarry == carry {
+			run.Launch.ResumeCarry == begun.Carry {
 			return false
 		}
-		run.Launch.ResumeCarry = carry
-		run.RoundSteps = cmp.Or(steps, run.RoundSteps)
+		run.Launch.ResumeCarry = begun.Carry
+		run.RoundSteps = cmp.Or(begun.Steps, run.RoundSteps)
+		run.Charge = run.Charge.raised(begun.Charge)
+		run.Launch.Published = run.Launch.Published || begun.Published
 		return true
 	})
 	return marked, err

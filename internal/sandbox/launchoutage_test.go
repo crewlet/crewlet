@@ -21,6 +21,7 @@ type outageRuns struct {
 	fleetRuns
 	mu     sync.Mutex
 	armed  bool
+	went   bool // the write that begins the outage went out
 	lands  bool // the write that begins the outage lands
 	hang   bool // a call waits out its client's five seconds before it fails
 	writes bool // only writes go unanswered
@@ -48,7 +49,7 @@ func (s *outageRuns) MutateSandboxRun(ctx context.Context, turnID string,
 	s.mu.Lock()
 	first := s.armed
 	if first {
-		s.armed, s.silent = false, s.lasts > 0
+		s.armed, s.went, s.silent = false, true, s.lasts > 0
 		time.AfterFunc(s.lasts, s.ends) //fixedwait:simulated how long the store is silent
 	}
 	lands := s.lands
@@ -110,6 +111,13 @@ func (s *outageRuns) ends() {
 	s.silent = false
 }
 
+// begun reports whether the write that begins the outage went out.
+func (s *outageRuns) begun() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.went
+}
+
 // arm begins the outage with the next write of a run's row.
 func (s *outageRuns) arm() {
 	s.mu.Lock()
@@ -117,12 +125,23 @@ func (s *outageRuns) arm() {
 	s.armed = true
 }
 
+// opens is [FakeRunner.Prepare] beginning the outage with the write that opens the
+// job, the next of its run's row: the first such job's alone.
+func (s *outageRuns) opens(context.Context) error {
+	if !s.begun() {
+		s.arm()
+	}
+	return nil
+}
+
 // relaunches is a turn that takes what drove it and relaunches, its first
-// relaunch with the outage armed as its opening is next to be written.
+// relaunch its opening meeting the outage.
 type relaunches struct {
 	rig   **coordRig
 	runs  **outageRuns
 	times int
+	// draining is the first relaunch's [LaunchRequest.Draining].
+	draining func() error
 }
 
 func (r *relaunches) Resume(ctx context.Context, req ResumeRequest) error {
@@ -132,7 +151,7 @@ func (r *relaunches) Resume(ctx context.Context, req ResumeRequest) error {
 	r.times++
 	rig, launch := *r.rig, relaunchReq()
 	if r.times == 1 {
-		launch.Decided = func(LaunchDecision) { (*r.runs).arm() }
+		rig.runner.Prepare, launch.Draining = (*r.runs).opens, r.draining
 	}
 	if _, err := rig.coordinator.Launch(ctx, rig.manager, launch); err != nil {
 		return err
@@ -141,49 +160,59 @@ func (r *relaunches) Resume(ctx context.Context, req ResumeRequest) error {
 	return err
 }
 
-// AN ANSWER'S NEXT JOB RUNS, OR ITS RUN ENDS AND THE ANSWER GOES BACK TO THE SEAT,
-// once, however the store goes silent as the write that opens that job goes out,
-// and however long. No row stays launching, no answer stays with nothing resuming
-// it, and a store back within the budget is asked while it lasts.
+// AN ANSWER'S NEXT JOB RUNS however the store goes silent as the write that opens
+// that job goes out, and however long, while its node holds the seat. Where the node
+// drains meanwhile, the job still runs, or the run ends and the answer goes back to
+// the seat, once: no row stays launching, and no answer stays with nothing resuming it.
 //
-// Mutations, each red: ask again only what may have opened the job, and a read
-// refused after a write that landed leaves the row launching; end the run without
-// the claim's job, and an answer the opening never took is resumed by nobody;
-// end it without a note, and it ends in silence; keep the answer off the ending,
-// and it is gone; let the waits double on, and a store back in ten seconds is
-// asked too late.
+// Mutations, each red: bound the asks by the clock, and a minute's silence loses the
+// job; ask again only what may have opened the job, and a read refused after a write
+// that landed leaves the row launching; end the run without the claim's job, and an
+// answer the opening never took is resumed by nobody; end it without a note, and it
+// ends in silence; keep the answer off the ending, and it is gone.
 func TestAStoreSilentAsARelaunchOpensLosesNoAnswerUntold(t *testing.T) {
 	t.Parallel()
 	for _, lands := range []bool{true, false} {
 		for _, mode := range []string{"fails at once", "hangs", "writes only"} {
 			for _, lasts := range []time.Duration{0, 300 * time.Millisecond, 3 * time.Second, 10 * time.Second,
 				20 * time.Second, time.Minute} {
-				t.Run(fmt.Sprintf("landed %v, %s, %v", lands, mode, lasts), func(t *testing.T) {
-					t.Parallel()
-					synctest.Test(t, func(t *testing.T) {
-						var rig *coordRig
-						var runs *outageRuns
-						turn := &relaunches{rig: &rig, runs: &runs}
-						rig = newCoordRigWith(t, func(o *CoordinatorOptions) { o.Resume = turn })
-						place(t, rig, StatusAnswered)
-						before := rig.get("t1")
-						runs = &outageRuns{fleetRuns: rig.pending.runs, lands: lands, hang: mode == "hangs",
-							writes: mode == "writes only", lasts: lasts}
-						rig.pending.runs = runs
-						rig.coordinator.resumeOwed(t.Context(), before)
-						for range 20 {
-							time.Sleep(answerRetryCeiling)
-							rig.now = rig.now.Add(time.Second)
-							rig.fireRetries()
-							synctest.Wait()
-						}
-						ranOrTold(t, rig, before, !lands || lasts <= 3*time.Second ||
-							lasts == 10*time.Second && mode != "hangs")
+				for _, drains := range []bool{false, true} {
+					t.Run(fmt.Sprintf("landed %v, %s, %v, drains %v", lands, mode, lasts, drains), func(t *testing.T) {
+						t.Parallel()
+						synctest.Test(t, func(t *testing.T) { opensThrough(t, lands, mode, lasts, drains) })
 					})
-				})
+				}
 			}
 		}
 	}
+}
+
+// opensThrough has t1's answer drive a relaunch whose opening meets the outage, its
+// node draining [openAskBudget] into it or not.
+//
+//fixedwait:bubble
+func opensThrough(t *testing.T, lands bool, mode string, lasts time.Duration, drains bool) {
+	t.Helper()
+	var rig *coordRig
+	var runs *outageRuns
+	turn := &relaunches{rig: &rig, runs: &runs}
+	if drains {
+		turn.draining = overFrom(time.Now().Add(openAskBudget), errors.New("the node drains"))
+	}
+	rig = newCoordRigWith(t, func(o *CoordinatorOptions) { o.Resume = turn })
+	place(t, rig, StatusAnswered)
+	before := rig.get("t1")
+	runs = &outageRuns{fleetRuns: rig.pending.runs, lands: lands, hang: mode == "hangs",
+		writes: mode == "writes only", lasts: lasts}
+	rig.pending.runs = runs
+	rig.coordinator.resumeOwed(t.Context(), before)
+	for range 20 {
+		time.Sleep(answerRetryCeiling)
+		rig.now = rig.now.Add(time.Second)
+		rig.fireRetries()
+		synctest.Wait()
+	}
+	ranOrTold(t, rig, before, !drains || !lands || lasts <= 3*time.Second)
 }
 
 // ranOrTold holds t1 to its next job running, or, unless it must run, to an end
@@ -234,10 +263,11 @@ func TestAnAnswerByTurnARelaunchLostHasToBeGivenAgain(t *testing.T) {
 		takeRecorded(t, rig)
 		rig.coordinator.frameBegins("t1")
 		defer rig.coordinator.frameEnds("t1")
-		runs := &outageRuns{fleetRuns: rig.pending.runs, lands: true, lasts: openRetryBudget + time.Second}
+		runs := &outageRuns{fleetRuns: rig.pending.runs, lands: true, lasts: openAskBudget + time.Second}
 		rig.pending.runs = runs
 		req := relaunchReq()
-		req.Decided = func(LaunchDecision) { runs.arm() }
+		rig.runner.Prepare = runs.opens
+		req.Draining = overFrom(time.Now().Add(openAskBudget), errors.New("the node drains"))
 		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, coord.ErrUnavailable) {
 			t.Fatalf("Launch = %v, want the store's silence", err)
 		}
@@ -287,7 +317,7 @@ func TestARelaunchThatNeverStartsSaysWhatItLost(t *testing.T) {
 			t.Parallel()
 			rig := newCoordRig(t)
 			req := c.launch(t, rig)
-			rig.runner.StartErr = cause
+			rig.runner.ProcessErr = cause
 			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, cause) {
 				t.Fatalf("Launch = %v, want %v", err, cause)
 			}
@@ -347,17 +377,18 @@ func TestALostRelaunchHandsBackNoReplyItsLastJobTook(t *testing.T) {
 							return err
 						}
 						if c.silent {
-							launch.Decided = func(LaunchDecision) { runs.arm() }
+							rig.runner.Prepare = runs.opens
+							launch.Draining = overFrom(time.Now().Add(openAskBudget), errors.New("the node drains"))
 						}
 						_, err = rig.coordinator.Launch(ctx, rig.manager, launch)
 						return err
 					})
 				})
 				heldReply(t, rig, c.taken)
-				runs = &outageRuns{fleetRuns: rig.pending.runs, lands: true, lasts: openRetryBudget + 5*time.Second}
+				runs = &outageRuns{fleetRuns: rig.pending.runs, lands: true, lasts: openAskBudget + 5*time.Second}
 				rig.pending.runs = runs
 				if !c.silent {
-					rig.runner.StartErr = errors.New("the harness does not start")
+					rig.runner.ProcessErr = errors.New("the harness does not start")
 				}
 				payload, ev := rig.completion("t1")
 				_ = rig.coordinator.OnCompleted(t.Context(), payload, ev) // Its launch fails.
@@ -405,54 +436,83 @@ func heldReply(t *testing.T, rig *coordRig, taken bool) {
 	rig.runner.Finish(Result{Text: "surveyed", Success: true, HoldSaid: said})
 }
 
-// THE WAKES A REPLACED JOB NEVER READ ARE REPORTED ENDED ONCE, however long the store
-// is silent as the next job is opened, and not at all where that write never landed:
-// they are the claim's still.
+// THE WAKES A REPLACED JOB NEVER READ ARE REPORTED BY WHOEVER SEES IT REPLACED, and
+// stay on the row until then: as the next job starts, else by the end of its run,
+// this launch's or the seat's next holder's. Where the next job never opened they are
+// the claim's still, reported by nobody.
 //
-// Mutations, each red: report them only where this launch decides the end; let the
-// retry that decides it report nothing, or every retry report them; report them with
-// the end unconfirmed; report them with the end of a job whose opening did.
-func TestTheWakesALostRelaunchTookOffAreReportedOnce(t *testing.T) {
+// Mutations, each red: take them off as the job is opened, and a run cut off there
+// ends without them; leave them on a started job's row; report them as the job is
+// opened, and a claim given back has lost them.
+func TestTheWakesAReplacedJobNeverReadGoAsTheNextStarts(t *testing.T) {
 	t.Parallel()
+	const starts, ends, kept = "as the next job starts", "by the run's end", "by nobody"
 	for name, c := range map[string]struct {
-		lands bool
-		lasts time.Duration
-		want  []string
+		lands, fails, stops bool
+		lasts               time.Duration
+		reported            string
 	}{
-		"back within the budget":  {lands: true, lasts: 4 * time.Second, want: []string{"w-1"}},
-		"back after it":           {lands: true, lasts: openRetryBudget + 5*time.Second, want: []string{"w-1"}},
-		"back much later":         {lands: true, lasts: time.Minute, want: []string{"w-1"}},
-		"after it, never written": {lasts: openRetryBudget + 5*time.Second},
-		"opened, never started":   {want: []string{"w-1"}},
+		"the job starts":              {reported: starts},
+		"after an outage":             {lands: true, lasts: 4 * time.Second, reported: starts},
+		"its node drained unanswered": {lands: true, lasts: time.Minute, reported: ends},
+		"never written":               {lasts: time.Minute, reported: kept},
+		"its process fails":           {fails: true, reported: ends},
+		"its node stops":              {stops: true, reported: ends},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				var ended []string
+				started, over := 0, 0
 				rig := newCoordRigWith(t, func(o *CoordinatorOptions) {
-					o.WakesEnded = func(_ context.Context, _ PendingRun, wakes []RunNote) {
-						for _, w := range wakes {
-							ended = append(ended, w.ID)
-						}
+					o.WakesEnded = func(_ context.Context, _ PendingRun, wakes []RunNote) { started += len(wakes) }
+					o.SteersEnded = func(_ context.Context, run PendingRun) error {
+						over = len(unreadWakes(run.Steer.Notes))
+						return nil
 					}
 				})
-				unreadWake(t, rig, claimedRun(t, rig, true).LaunchID)
+				claim := claimedRun(t, rig, true)
+				unreadWake(t, rig, claim.LaunchID)
 				runs := &outageRuns{fleetRuns: rig.pending.runs, lands: c.lands, lasts: c.lasts}
 				rig.pending.runs = runs
 				req := relaunchReq()
 				if c.lasts > 0 {
-					req.Decided = func(LaunchDecision) { runs.arm() }
-				} else {
-					rig.runner.StartErr = errors.New("the harness does not start")
+					rig.runner.Prepare = runs.opens
+					req.Draining = overFrom(time.Now().Add(openAskBudget), errors.New("the node drains"))
 				}
-				_, _ = rig.coordinator.Launch(t.Context(), rig.manager, req) // Which the case decides.
+				if c.fails {
+					rig.runner.ProcessErr = errors.New("the harness does not start")
+				}
+				if c.stops {
+					claim = rig.get("t1")
+					rig.coordinator.frameEnds("t1")
+					held, reserved, err := rig.pending.ReserveLaunch(t.Context(), claim, rigLease)
+					if err != nil || !reserved {
+						t.Fatalf("ReserveLaunch = %v, %v", reserved, err)
+					}
+					claim.Reserved, claim.Box = held.LaunchID, &BoxRef{SandboxID: "box-next", Since: held.LaunchOpened}
+					if _, err := rig.pending.BeginLaunch(t.Context(), claim, rigLease); err != nil {
+						t.Fatalf("BeginLaunch: %v", err)
+					}
+					rig.coordinator.reapTail(t.Context(), rig.get("t1"), "node-b:1", rigLease.Epoch+1)
+				} else {
+					_, _ = rig.coordinator.Launch(t.Context(), rig.manager, req) // Which the case decides.
+					rig.coordinator.frameEnds("t1")
+				}
 				for range 20 {
 					time.Sleep(answerRetryCeiling)
 					rig.fireRetries()
 					synctest.Wait()
 				}
-				if !slices.Equal(ended, c.want) {
-					t.Errorf("reported ended: %v, want %v", ended, c.want)
+				onRow := 0
+				if run, found, err := rig.pending.Get(t.Context(), "t1"); err != nil {
+					t.Fatal(err)
+				} else if found {
+					onRow = len(unreadWakes(run.Steer.Notes))
+				}
+				want := map[string][3]int{starts: {1, 0, 0}, ends: {0, 1, 0}, kept: {0, 0, 1}}[c.reported]
+				if got := [3]int{started, over, onRow}; got != want {
+					t.Errorf("reported %d as a job started, %d by the run's end, %d still on the row; want %s", started,
+						over, onRow, c.reported)
 				}
 			})
 		})

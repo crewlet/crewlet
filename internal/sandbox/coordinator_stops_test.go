@@ -1309,6 +1309,13 @@ func (s *refusingStore) ReserveLaunch(ctx context.Context, run PendingRun, fence
 	return s.inner.ReserveLaunch(ctx, run, fence)
 }
 
+func (s *refusingStore) MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) error {
+	if s.called("MarkRelaunchBox") {
+		return errRefusedCall
+	}
+	return s.inner.MarkRelaunchBox(ctx, turnID, launch, box, fence)
+}
+
 func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error) {
 	if s.called("WithdrawLaunch") {
 		return false, errRefusedCall
@@ -1969,12 +1976,12 @@ func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch strin
 }
 
 func (s *refusingStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry, steps *RoundSteps) (bool, error) {
+	begun ResumeBegun) (bool, error) {
 
 	if s.called("MarkResumeBegun") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, carry, steps)
+	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, begun)
 }
 
 func (s *refusingStore) WatchNotes(ctx context.Context, turnID string) (<-chan NotesView, error) {
