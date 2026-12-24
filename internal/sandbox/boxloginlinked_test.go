@@ -1672,6 +1672,33 @@ func TestALoginPlaceChangedSinceIsKeptOut(t *testing.T) {
 	}
 }
 
+// A LOGIN MADE A LINK AS THE BOX IS LOOKED AT IS SAID TO BE, not that it reads as none.
+//
+// Mutation: answer the open's own error.
+func TestALoginMadeALinkAsItIsReadIsSaidSo(t *testing.T) {
+	logs, local, dropped := captureLogs(t), newDirect(t), false
+	b := newLoginBox(t, local, true)
+	local.loginStep = func(step string) {
+		if step == loginRecordRemoved {
+			dropped = true
+		} else if dropped && step == loginPlaced {
+			dropped = false
+			if err := os.Symlink("/srv/of-the-box", b.boxs); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	box, err := local.Connect(t.Context(), b.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	others := anotherLogin(t)
+	held, err := box.(loginHolder).HoldSeeded(t.Context(), others, testRules(others), wholeFiles(loginRel))
+	if err != nil || held.keptOut != loginRel || !strings.Contains(logs.String(), "was made a link while the engine was at it") {
+		t.Errorf("HoldSeeded: %+v, %v, and the log says %q; want the login kept out for that reason", held, err, logs)
+	}
+}
+
 // A FILE OF SETTINGS MADE A LINK AS ITS LOGIN IS TAKEN OUT, between its read and its
 // rewrite, IS LEFT: nothing is written where the link leads. Where setup steps just ran
 // the launch goes on; a drop that is to leave no login in the home fails.
