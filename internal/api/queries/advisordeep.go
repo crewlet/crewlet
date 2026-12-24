@@ -3,6 +3,7 @@ package queries
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,10 +44,12 @@ var advisorReads = []modelpass.Question{
 	{Name: "work_projects", Params: "{limit}", About: "the projects with their task counts", Words: "the projects"},
 }
 
-// advisorPrincipal is the Advisor as it asks the engine's questions: the
-// engine itself, holding an administrator's reads, never a person's grant and
-// never a credential presented over a socket.
-func advisorPrincipal() iam.Principal {
+// AdvisorPrincipal is the Advisor as it asks the engine's questions and as it
+// sends what it may do by itself: the engine itself, holding an
+// administrator's reads, never a person's grant and never a credential
+// presented over a socket. Of an administrator's writes it has those the
+// authority table marks as the engine's alone (authz.AloneOf).
+func AdvisorPrincipal() iam.Principal {
 	return iam.Principal{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet/advisor")), Login: "engine:advisor",
 		Kind: iam.KindEngine, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}}
 }
@@ -65,13 +68,48 @@ func (r advisorAsks) Answer(ctx context.Context, name string, params map[string]
 	if r.ask == nil {
 		return nil, errors.New("queries: this node asks no questions for the Advisor")
 	}
-	answer, err := r.ask(iam.WithPrincipal(ctx, advisorPrincipal()), name, FromMap(params))
+	answer, err := r.ask(iam.WithPrincipal(ctx, AdvisorPrincipal()), name, FromMap(params))
 	if errors.Is(err, ErrBadParams) {
 		// A REFUSED READ SAYS ITS OWN SENTENCE, the one its step shows as why,
 		// without the class's package text.
 		return nil, errors.New(RefusalDetail(err))
 	}
-	return answer, err
+	return handedOver(answer), err
+}
+
+// handedOver is answer as the Advisor's model is given it: without who signed a model or a
+// tool server in, the account it is signed in to, a sign-in under way, or what an agent's
+// held call would send. The engine's own tools and each agent's go too: no tool server is
+// told by them, and a large company's alone are past what one read takes.
+func handedOver(answer any) any {
+	switch a := answer.(type) {
+	case MCPStatusAnswer:
+		a.Approvals, a.Builtin, a.Agents = []MCPApproval{}, []BuiltinGroup{}, []MCPAgentTools{}
+		a.Servers = slices.Clone(a.Servers)
+		for i := range a.Servers {
+			if a.Servers[i].OAuth != nil {
+				signedIn := *a.Servers[i].OAuth
+				signedIn.ConnectedBy = nil
+				a.Servers[i].OAuth = &signedIn
+			}
+		}
+		return a
+	case ModelEntriesAnswer:
+		a.Entries = slices.Clone(a.Entries)
+		for i := range a.Entries {
+			e := &a.Entries[i]
+			e.DeviceSignIn, e.SignIn.StoredBy = nil, nil
+			e.SignIn.HostLogins = slices.Clone(e.SignIn.HostLogins)
+			for j := range e.SignIn.HostLogins {
+				e.SignIn.HostLogins[j].Account = nil
+			}
+		}
+		return a
+	case ModelCheck:
+		a.By = ""
+		return a
+	}
+	return answer
 }
 
 // advisorDeepData is what one deep run reads at now: what the daily pass

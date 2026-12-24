@@ -81,18 +81,20 @@ const hermesNestedOff = "nested-off"
 
 // hermesGateCommand is the shell asking Hermes what the checkouts bring
 // before checkout-launch claims them: hermes-peek names them, the carry
-// script's `gate` checks what checkout handing reads of Hermes's code
+// script's `gate` checks what each part of a hand reads of Hermes's code
 // (CHECKOUT_INTERNALS) and renders each at the window Hermes resolves for
 // model, within wait ([hermesGateWait] but in a case about it). Nothing here
-// refuses the run: a moved part, a late or failed gate hands no checkout and
-// turns the nested hand off, a short hook bound turns the hand off, each said
-// once. Another plugin rewriting the same tool result first takes a clone's
-// hand's place: that clone is not handed during the run (never reordered).
+// refuses the run: a moved part is left out alone, said; where nothing is left
+// to hand, or the gate is late or failed, no checkout is handed and the nested
+// hand is off; a short or moved hook bound turns that hand off, each said once.
+// Another plugin rewriting the same tool result first takes a clone's hand's
+// place: that clone is not handed during the run (never reordered). ITS ERROR
+// STREAM IS A FILE OF ITS OWN: the carry's is written anew by each later call.
 func hermesGateCommand(paths Paths, model string, wait time.Duration) string {
 	q := shellword.Quote
 	state := paths.HermesCheckouts()
 	peek, gate, answer := q(state+"/peek.json"), q(state+"/gate.json"), q(state+"/gate.answer")
-	errs := q(paths.HermesCarryErrors())
+	errs := q(state + "/gate.err")
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`hskip() { printf 'crewlet: %%s\n' "$1" >> "$rr/skipped" && : > "$rr/%s" || exit 1; }`, hermesNestedOff)
@@ -100,8 +102,8 @@ func hermesGateCommand(paths Paths, model string, wait time.Duration) string {
 		gate)
 	line(`  if ! "$rh" -adapter hermes-peek -config %s < /dev/null > %s; then hnone 'the note helper could not name them'; else`,
 		q(paths.HermesCheckoutLaunch()), peek)
-	line(`  hermes --run-module cProfile -o /dev/null %s gate %s %s %s %d < /dev/null > %s 2> %s & hw=$!`,
-		q(paths.HermesCarry()), peek, gate, q(model), hermesNestedTimeout, answer, errs)
+	line(`  hermes --run-module cProfile -o /dev/null %s gate %s %s %s %d %s < /dev/null > %s 2> %s & hw=$!`,
+		q(paths.HermesCarry()), peek, gate, q(model), hermesNestedTimeout, errs, answer, errs)
 	line(`  i=0; while kill -0 "$hw" 2> /dev/null && [ "$i" -lt %d ]; do sleep 0.1; i=$((i+1)); done`,
 		int(wait/(100*time.Millisecond)))
 	line(`  if kill -0 "$hw" 2> /dev/null; then kill -s KILL "$hw" 2> /dev/null; wait "$hw" 2> /dev/null; hg=late; else wait "$hw"; hg=$(tail -n 1 %s); fi`,

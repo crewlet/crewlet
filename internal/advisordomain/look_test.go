@@ -111,6 +111,168 @@ func TestALookIsKeptOnAnEpisodeThatClosedMeanwhile(t *testing.T) {
 	}
 }
 
+// ended is what the first look says of o where it ended it by itself, checked at due.
+func ended(o advisordomain.Opening, due time.Time) advisordomain.Look {
+	look := lookInto(o, time.Hour)
+	look.Outcome, look.FixDigest, look.Fixes = advisordomain.LookFixed, advisordomain.FixByLook, 1
+	look.EffectDueAt = fleettime.StoredDeadline(due)
+	return look
+}
+
+// A LOOK THAT ENDED ITS EPISODE APPLIES IT, in the one record that keeps the look: the engine
+// checks it as it checks a person's change, and its history says it once. An episode that
+// closed meanwhile, and one a person applied a change to, keep the look and stand as they
+// were: what is checked is theirs. One that comes back is open again, saying what did not help.
+//
+// Mutations, each red: keep the look alone; apply a closed episode, or one a person applied;
+// write the look's line beside the applied one; leave a snooze on it.
+func TestALookThatEndedItsEpisodeAppliesIt(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	due := writerClock.Add(time.Hour)
+	open, closed, theirs := opening(idleKey, advisordomain.SeverityCosts, writerClock),
+		opening(starvedKey, advisordomain.SeverityCosts, writerClock), opening(poolKey, advisordomain.SeverityCosts, writerClock)
+	for _, o := range []advisordomain.Opening{open, closed, theirs} {
+		n.open(o)
+	}
+	n.move(personCall("ada"), idleKey, advisordomain.Move{Episode: open.Episode, Event: advisordomain.EventSnoozed,
+		State: advisordomain.StateOpen, SnoozedUntil: writerClock.Add(48 * time.Hour)})
+	n.move(engineCall(), starvedKey, closing(closed.Episode))
+	n.move(personCall("ada"), poolKey, advisordomain.Move{Episode: theirs.Episode, Event: advisordomain.EventApplied,
+		State: advisordomain.StateApplied, FixDigest: sha("fix 1"), EffectDueAt: fleettime.StoredDeadline(due.Add(time.Hour))})
+	for key, o := range map[string]advisordomain.Opening{idleKey: open, starvedKey: closed, poolKey: theirs} {
+		if _, err := n.writer.Look(t.Context(), engineCall(), key, ended(o, due)); err != nil {
+			t.Fatalf("a look that ended %s: %v", key, err)
+		}
+	}
+	row, lines := n.finding(open.Episode)
+	if row.State != advisordomain.StateApplied || row.AppliedFix != advisordomain.FixByLook || row.AppliedBy != "engine" ||
+		row.AppliedAt.IsZero() || !row.EffectDueAt.Shown().Equal(due) || !row.SnoozedUntil.IsZero() ||
+		row.Look == nil || row.Look.Outcome != advisordomain.LookFixed {
+		t.Errorf("the open one reads %+v with the look %+v, want it applied by the engine and checked at %v", row,
+			row.Look, due)
+	}
+	if got := events(lines); !slices.Equal(got, []advisordomain.Event{advisordomain.EventOpened,
+		advisordomain.EventSnoozed, advisordomain.EventApplied}) {
+		t.Errorf("its history says %v, want that it was applied, once", got)
+	}
+	for label, c := range map[string]struct {
+		episode string
+		state   advisordomain.State
+		fix     string
+	}{
+		"one that closed":      {closed.Episode, advisordomain.StateResolved, ""},
+		"one a person applied": {theirs.Episode, advisordomain.StateApplied, sha("fix 1")},
+	} {
+		row, lines := n.finding(c.episode)
+		if row.State != c.state || row.AppliedFix != c.fix || row.Look == nil ||
+			lines[len(lines)-1].Event != advisordomain.EventLooked {
+			t.Errorf("%s reads %+v, its history ending %+v; want it as it stood, with the look", label, row,
+				lines[len(lines)-1])
+		}
+	}
+
+	n.move(engineCall(), idleKey, advisordomain.Move{Episode: open.Episode, Event: advisordomain.EventIneffective,
+		State: advisordomain.StateOpen, FixDigest: advisordomain.FixByLook})
+	if row, _ := n.finding(open.Episode); row.State != advisordomain.StateOpen ||
+		row.IneffectiveFix != advisordomain.FixByLook || row.Look == nil || row.Look.Fixes != 1 {
+		t.Errorf("once it came back it reads %+v with the look %+v, want it open, naming what did not help", row, row.Look)
+	}
+}
+
+// events is what each line of a history says happened.
+func events(lines []advisordomain.HistoryRow) []advisordomain.Event {
+	out := make([]advisordomain.Event, len(lines))
+	for i, l := range lines {
+		out[i] = l.Event
+	}
+	return out
+}
+
+// WHAT THE ADVISOR DID BY ITSELF IS ONE LINE OF ITS EPISODE'S HISTORY, from before it is sent,
+// and says how it was answered once that is known: one nothing answered says so by itself. An
+// episode that closed meanwhile tells it too, and another key's never does. A record is told
+// apart by its look and its number, so two requests of one look are two lines, and so are the
+// first of two looks.
+//
+// Mutations, each red: write it once it was answered; read its two records as two lines; join
+// them by the number alone, or by the look alone; refuse a closed episode's.
+func TestWhatTheAdvisorDidIsOneLineOfItsEpisode(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	o, other := opening(idleKey, advisordomain.SeverityCosts, writerClock), opening(starvedKey, advisordomain.SeverityCosts, writerClock)
+	n.open(o)
+	n.open(other)
+	act := func(run string, i, status int, code string) advisordomain.Act {
+		return advisordomain.Act{Episode: o.Episode, Run: run, N: i, Did: "Tried the model again", Method: "POST",
+			Path: "/llm/providers/sonnet/retry", Status: status, Code: code}
+	}
+	write := func(a advisordomain.Act) {
+		t.Helper()
+		if _, err := n.writer.Act(t.Context(), engineCall(), idleKey, a); err != nil {
+			t.Fatalf("write %+v: %v", a, err)
+		}
+	}
+	write(act(firstLook, 1, 0, ""))
+	if _, lines := n.finding(o.Episode); len(lines) != 2 || lines[1].Event != advisordomain.EventActed ||
+		lines[1].Act == nil || *lines[1].Act != act(firstLook, 1, 0, "") || lines[1].ByName != "engine" {
+		t.Fatalf("before it was answered its history reads %+v, want what it sends", lines)
+	}
+	write(act(firstLook, 2, 0, ""))
+	write(act(secondLook, 1, 0, ""))
+	n.move(engineCall(), idleKey, closing(o.Episode))
+	write(act(firstLook, 1, 200, ""))
+	write(act(firstLook, 2, 409, "not_sitting_out"))
+	_, lines := n.finding(o.Episode)
+	var got []advisordomain.Act
+	for _, l := range lines {
+		if l.Act != nil {
+			got = append(got, *l.Act)
+		}
+	}
+	if want := []advisordomain.Act{act(firstLook, 1, 200, ""), act(firstLook, 2, 409, "not_sitting_out"),
+		act(secondLook, 1, 0, "")}; !slices.Equal(got, want) || len(lines) != 5 {
+		t.Errorf("its history holds %+v in %d lines, want %+v beside its opening and its end", got, len(lines), want)
+	}
+	for label, key := range map[string]string{"another finding's": starvedKey, "one never recorded": poolKey} {
+		if _, err := n.writer.Act(t.Context(), engineCall(), key, act(firstLook, 3, 0, "")); !errors.Is(err, advisordomain.ErrNotFound) {
+			t.Errorf("one written on %s: %v, want ErrNotFound", label, err)
+		}
+	}
+}
+
+// THE WRITER REFUSES AN ACT THE LOG CANNOT KEEP: the applier judges none of it.
+func TestTheWriterRefusesAnActTheLogCannotKeep(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	o := opening(idleKey, advisordomain.SeverityCosts, writerClock)
+	n.open(o)
+	end, _ := n.log.End(t.Context())
+	for label, edit := range map[string]func(a *advisordomain.Act){
+		"no run":                     func(a *advisordomain.Act) { a.Run = "" },
+		"no number":                  func(a *advisordomain.Act) { a.N = 0 },
+		"one past what a look sends": func(a *advisordomain.Act) { a.N = advisordomain.MaxActs + 1 },
+		"nothing it does":            func(a *advisordomain.Act) { a.Did = "" },
+		"what it does on two lines":  func(a *advisordomain.Act) { a.Did = "Tried it.\nAgain." },
+		"no method":                  func(a *advisordomain.Act) { a.Method = "" },
+		"no path":                    func(a *advisordomain.Act) { a.Path = "" },
+		"a path past its bound":      func(a *advisordomain.Act) { a.Path = strings.Repeat("x", advisordomain.MaxActBytes+1) },
+		"a status no answer has":     func(a *advisordomain.Act) { a.Status = 42 },
+		"a code past its bound":      func(a *advisordomain.Act) { a.Code = strings.Repeat("x", advisordomain.MaxWordBytes+1) },
+		"an episode that is no one":  func(a *advisordomain.Act) { a.Episode = "episode-1" },
+	} {
+		a := advisordomain.Act{Episode: o.Episode, Run: firstLook, N: 1, Did: "Tried the model again", Method: "POST",
+			Path: "/llm/providers/sonnet/retry"}
+		edit(&a)
+		if _, err := n.writer.Act(t.Context(), engineCall(), idleKey, a); !errors.Is(err, advisordomain.ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", label, err)
+		}
+	}
+	if after, _ := n.log.End(t.Context()); after != end {
+		t.Errorf("the log took %d records after refusals", after-end)
+	}
+}
+
 // A LOOK'S RUN IS READ AS A LOOK ALONE, from the moment it begins: it names the
 // episodes it is into, before it has spent anything and once it has ended, and is
 // neither a press somebody made nor when the company was last checked.
@@ -187,6 +349,10 @@ func TestTheWriterRefusesALookTheLogCannotKeep(t *testing.T) {
 		"too many reads":            func(l *advisordomain.Look) { l.Read = slices.Repeat([]string{"x"}, advisordomain.MaxLookReads+1) },
 		"a span that ends before":   func(l *advisordomain.Look) { l.For = -time.Second },
 		"an episode that is no one": func(l *advisordomain.Look) { l.Episode = "episode-1" },
+		"ended with no fix":         func(l *advisordomain.Look) { *l = ended(o, writerClock); l.FixDigest = "" },
+		"ended and never checked":   func(l *advisordomain.Look) { *l = ended(o, writerClock); l.EffectDueAt = fleettime.Deadline{} },
+		"ended for the zeroth time": func(l *advisordomain.Look) { *l = ended(o, writerClock); l.Fixes = 0 },
+		"a fix with a setting":      func(l *advisordomain.Look) { *l = ended(o, writerClock); l.Outcome = advisordomain.LookSetting },
 	} {
 		l := lookInto(o, time.Hour)
 		edit(&l)

@@ -349,6 +349,15 @@ type runSpender interface {
 	runSpend() (runSpend, bool)
 }
 
+// unheardSpender is a decoder whose run's spend it filled in from its harness's
+// own store, where what it reads itself missed a response: Hermes's
+// ([hermesRecord.hold]).
+type unheardSpender interface {
+	// unheardSpend is the responses filled in and what they spent, 0 for none,
+	// and whether the store could not be held against what was heard.
+	unheardSpend() (n int, spent runSpend, behind bool)
+}
+
 // contextReader is a decoder that reads off its run's stream what the newest
 // request of the session the run worked in carried, for the measure of the copy
 // the job's box holds as the job ends ([sandbox.Result.LastRequest]): Claude
@@ -1645,6 +1654,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		noneAnswered bool
 		// told is [decodedStream.told].
 		told string
+		// storeBehind is [decodedStream.storeBehind].
+		storeBehind bool
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
@@ -1674,7 +1685,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		requests, main = streamed.requests, streamed.main
 		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
-		noneAnswered, told = streamed.noneAnswered, streamed.told
+		noneAnswered, told, storeBehind = streamed.noneAnswered, streamed.told, streamed.storeBehind
+		if n, s := streamed.unheard, streamed.unheardSpent; n > 0 {
+			log.InfoContext(ctx, "harness_spend_unheard", "harness", r.harness.Name(), "requests", n, "input_tokens", s.input,
+				"output_tokens", s.output, "cache_read_tokens", s.cacheRead, "cache_write_tokens", s.cacheWrite)
+		}
 		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
@@ -1945,6 +1960,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// a record that replaced the stream's figure states none of it either.
 	started := recorded != "" || recordRefusal != ""
 	result = lostShort(result, lostOn(r.harness.Name(), result, started, lost))
+	// A HARNESS'S STORE BEHIND WHAT WAS HEARD speaks only where nothing else says
+	// why the run is short: a kill leaves it so too, and names itself.
+	if storeBehind && result.SpendGap == "" {
+		result = lostShort(result, types.SpendWhyUsageTotalUnread)
+	}
 
 	// The transcript is the observability surface of an agent with no
 	// telemetry: the parser's from streamed events, else the error stream's
@@ -2681,6 +2701,12 @@ type decodedStream struct {
 	// told is what its transcript was to open with, where its harness gave it no entry
 	// to open before ([transcriptLines.opens]).
 	told string
+	// unheard is the responses only the harness's own store held, and
+	// unheardSpent what they spent ([unheardSpender]).
+	// storeBehind says the store could not be held against the stream.
+	unheard      int
+	unheardSpent runSpend
+	storeBehind  bool
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

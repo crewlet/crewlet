@@ -38,6 +38,7 @@ import { EllipsisGlyph } from "@crewlethq/icons/glyphs";
 import { ChunkRegion, lazyScreen } from "~/app/lazyScreen.ts";
 import { href } from "~/app/router.tsx";
 import { ago } from "~/lib/ago.ts";
+import { causeFound } from "~/lib/alarmFindings.tsx";
 import { fmtAt, plural } from "~/lib/format.ts";
 import { marked } from "~/ui/Problems.tsx";
 import type { AdvisorKeptFinding, AdvisorRecordRef } from "~/protocol/advisorFindings.ts";
@@ -117,12 +118,22 @@ export function marks(f: AdvisorKeptFinding, now: number): string[] {
   const parts: string[] = [];
   if (snoozed(f, now)) parts.push(`snoozed until ${fmtAt(f.snoozed_until, now)}`);
   if (f.state === "applied" && f.effect_due_at) {
-    parts.push(`applied, checking its effect until ${fmtAt(f.effect_due_at, now)}`);
+    const until = fmtAt(f.effect_due_at, now);
+    parts.push(
+      f.alone
+        ? `ended by the Advisor itself, checking until ${until} that it is gone`
+        : `applied, checking its effect until ${until}`,
+    );
   } else if (f.confirmed === "stale") {
     parts.push(`not re-checked since ${fmtAt(f.last_confirmed_at, now)}`);
   }
-  if (f.ineffective)
-    parts.push(`a change applied ${ago(f.ineffective.applied_at, now)} did not clear it`);
+  if (f.ineffective) {
+    parts.push(
+      f.ineffective.alone
+        ? `came back after the Advisor ended it ${ago(f.ineffective.applied_at, now)}`
+        : `a change applied ${ago(f.ineffective.applied_at, now)} did not clear it`,
+    );
+  }
   if (f.seen_before > 0) parts.push(`seen ${plural(f.seen_before, "time")} before`);
   return parts;
 }
@@ -354,8 +365,7 @@ export type ApplyFor = (f: AdvisorKeptFinding, option: number) => ReactNode;
 
 /** What a list says of a finding beside its numbers: what became of it, and a cause found for it. */
 function rowMarks(f: AdvisorKeptFinding, now: number): string[] {
-  const found = f.look !== null && f.look.cause !== "" && f.look.outcome !== "unclear";
-  return [...marks(f, now), ...(found ? [`cause found ${ago(f.look!.at, now)}`] : [])];
+  return [...marks(f, now), ...(causeFound(f) ? [`cause found ${ago(f.look!.at, now)}`] : [])];
 }
 
 /** The row's one line of numbers and what became of it. */
@@ -455,6 +465,7 @@ const SUBJECT_WORDS: Readonly<Record<string, readonly [string, string]>> = {
   schedule: ["schedule", "schedules"],
   item: ["item", "items"],
   model: ["model", "models"],
+  tool_server: ["tool server", "tool servers"],
   node: ["node", "nodes"],
   objective: ["objective", "objectives"],
   repository: ["repository", "repositories"],

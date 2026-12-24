@@ -183,6 +183,7 @@ func TestAnAlarmThatStaysMovesTheAdvisorsSignature(t *testing.T) {
 	surface, _ := configSurface(t, companyDoc)
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	const low = string(statelog.KindVolumeLow)
+	var entries []statelog.EntryRun
 	signed := func(status *coord.NodeStatus, logged ...string) duty.Signature {
 		t.Helper()
 		backend := coordmemory.New()
@@ -204,12 +205,18 @@ func TestAnAlarmThatStaysMovesTheAdvisorsSignature(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := errorSources(backend)
-		s.Config = surface
+		s.Config, s.AlarmEntries = surface, func() ([]statelog.EntryRun, bool) { return entries, true }
 		sig, err := s.AdvisorSignature(t.Context())
 		if err != nil {
 			t.Fatalf("signature: %v", err)
 		}
 		return sig
+	}
+	server := func(name string, stands, settled bool) duty.Signature {
+		t.Helper()
+		entries = []statelog.EntryRun{{Kind: statelog.KindMCPServerFailing, Entry: name, Stands: stands, Settled: settled}}
+		defer func() { entries = nil }()
+		return signed(&coord.NodeStatus{})
 	}
 	marked := func(kind string, at time.Time, settled bool) *coord.NodeStatus {
 		return &coord.NodeStatus{Alarms: []coord.AlarmMark{{Kind: kind, Since: at, Settled: settled}}}
@@ -231,6 +238,8 @@ func TestAnAlarmThatStaysMovesTheAdvisorsSignature(t *testing.T) {
 		"a model's":                         {signed(marked(string(statelog.KindLLMLimit), since, true)), quiet},
 		"an error it explains":              {signed(marked(low, since, true), "backup_failed"), stays},
 		"an error it explained till lately": {signed(cleared(false), "backup_failed"), quiet},
+		"a tool server's that may not stay": {server("linear", true, false), quiet},
+		"a tool server's just cleared":      {server("linear", false, true), server("linear", true, true)},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s is signed %q, want %q", name, tc.got, tc.want)
@@ -238,6 +247,9 @@ func TestAnAlarmThatStaysMovesTheAdvisorsSignature(t *testing.T) {
 	}
 	if signed(&coord.NodeStatus{}, "backup_failed") == quiet {
 		t.Error("premise: an error nothing explains left the signature as it was")
+	}
+	if one := server("linear", true, true); one == quiet || one == server("github", true, true) {
+		t.Error("a tool server that stays down is signed as none, or as another")
 	}
 	if signed(nil).Engine == quiet.Engine {
 		t.Error("a node that has not said which alarms it has is signed as one with none")

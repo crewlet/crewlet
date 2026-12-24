@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -40,7 +41,7 @@ type floorWatch struct {
 	// cause what the latest read said; both are dropped the moment a read
 	// succeeds, so an outage that ends and a later one start two clocks.
 	first map[string]time.Time
-	cause map[string]string
+	cause map[string]error
 	// at is the latest observation.
 	at time.Time
 }
@@ -48,7 +49,7 @@ type floorWatch struct {
 // newFloorWatch is a watch over the published floors as floors reads them.
 func newFloorWatch(floors func(ctx context.Context, domains []string) publishedFloors) *floorWatch {
 	return &floorWatch{floors: floors, first: map[string]time.Time{},
-		cause: map[string]string{}}
+		cause: map[string]error{}}
 }
 
 // observe takes one look at every domain's floor at now. A read that failed
@@ -83,7 +84,7 @@ func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floo
 		if _, known := w.first[name]; !known {
 			w.first[name] = now
 		}
-		w.cause[name] = err.Error()
+		w.cause[name] = err
 	}
 	// A DOMAIN THIS NODE NO LONGER RUNS has no floor to be unable to read.
 	for domain := range w.first {
@@ -95,18 +96,17 @@ func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floo
 	w.at = now
 }
 
-// of is the latest observation of one domain's floor: how long it has been
-// unreadable and what its latest read said, both zero while it is readable.
+// unread is the latest observation of one domain's floor: how long it has been
+// unreadable and what its latest read said, both zero while it is readable. Per
+// domain: a read refuses on its own log's floor, and each is raised and cleared alone.
 //
-// Per domain, because a read refuses on its own log's floor: the report lists
-// every unreadable log with its own cause under the one `floor_unknown` alarm
-// ([statelog.Alarm.Domains]), so an operator who repairs one is not met by a
-// second under an alarm that never cleared; the [statelog.Tracker] raises and
-// clears each.
+// ONE CAUSE, ONE ALARM: a floor at a later generation of a log passed says a peer
+// re-anchored is `log_stopped`'s to judge, raised or held off while that peer's snapshot
+// comes ([statelog.Runner.Judged]). A key that cannot be read is a fault of its own.
 //
 // Measured to the latest observation, never to now: a report between beats
 // would otherwise show an alarm the gauge set at the beat does not.
-func (w *floorWatch) of(domain string) (time.Duration, string) {
+func (w *floorWatch) unread(domain string, passed bool) (time.Duration, string) {
 	if w == nil {
 		return 0, ""
 	}
@@ -116,5 +116,9 @@ func (w *floorWatch) of(domain string) (time.Duration, string) {
 	if !unreadable {
 		return 0, ""
 	}
-	return w.at.Sub(first), w.cause[domain]
+	cause := w.cause[domain]
+	if _, ahead := errors.AsType[*floorAheadError](cause); ahead && passed {
+		return 0, ""
+	}
+	return w.at.Sub(first), cause.Error()
 }

@@ -22,8 +22,10 @@ import (
 // that adapts the engine to it.
 type mcpRestarter struct{ e *engine.Engine }
 
-func (m mcpRestarter) RestartServer(ctx context.Context, name, seat string, by iam.Actor) (mcpapi.Restart, error) {
-	r, err := m.e.RestartMCPServer(ctx, name, seat, by)
+func (m mcpRestarter) RestartServer(ctx context.Context, name, seat string, mode coord.MCPRestartMode,
+	by iam.Actor) (mcpapi.Restart, error) {
+
+	r, err := m.e.RestartMCPServer(ctx, name, seat, mode, by)
 	if err != nil {
 		return mcpapi.Restart{}, restartErr(err)
 	}

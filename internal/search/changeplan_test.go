@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -104,9 +105,10 @@ func TestEveryChangeIndexServesARegisteredQuery(t *testing.T) {
 		registered[scope+"'s floor"] = registration{statement: search.ChangeScopeFloorStatement(scope),
 			args: []any{scopeValue[scope], 4_999}, reaches: []string{index}}
 	}
-	// THE CANDIDATE READS, driven on a word at every scope with the fewest and the most other words,
-	// and with one scope at every count of them; driven on each scope at every residual with one word
-	// and eight, and with one residual at every count of words; each floored and not.
+	// THE CANDIDATE READS, driven on a word at every scope with the fewest and the most other words a
+	// search takes, and with one scope at every count of them; driven on each scope at every residual
+	// with one word and the most, and with no residual at every count of words; each floored and not.
+	const most = gitlet.MaxChangeTextTerms
 	scopes := func(repo, state, owner bool) []any {
 		var out []any
 		if repo {
@@ -123,7 +125,7 @@ func TestEveryChangeIndexServesARegisteredQuery(t *testing.T) {
 	words := func(n int) []any {
 		out := make([]any, n)
 		for i := range out {
-			out[i] = []string{"the", "plan", "moved", "notes", "today", "from", "standup", "migration"}[i]
+			out[i] = []string{"the", "plan", "moved", "notes", "today", "from", "standup", "migration"}[i%8]
 		}
 		return out
 	}
@@ -134,7 +136,7 @@ func TestEveryChangeIndexServesARegisteredQuery(t *testing.T) {
 		}
 		for mask := range 8 {
 			repo, state, owner := mask&1 != 0, mask&2 != 0, mask&4 != 0
-			for _, others := range []int{0, 7} {
+			for _, others := range []int{0, most - 1} {
 				args := append(append(append([]any{"migration"}, floor...), scopes(repo, state, owner)...),
 					words(others)...)
 				registered[fmt.Sprintf("held by a word, scope %d, %d more, floored %v", mask, others, floored)] =
@@ -142,7 +144,7 @@ func TestEveryChangeIndexServesARegisteredQuery(t *testing.T) {
 						args: append(args, 1_001), reaches: []string{postingsKey + " (term=?"}, held: true}
 			}
 		}
-		for others := range 8 {
+		for others := range most {
 			args := append(append(append([]any{"migration"}, floor...), scopes(true, false, false)...),
 				words(others)...)
 			registered[fmt.Sprintf("held by a word in a repository, %d more, floored %v", others, floored)] =
@@ -153,7 +155,7 @@ func TestEveryChangeIndexServesARegisteredQuery(t *testing.T) {
 			index := "change_docs_" + strings.TrimSuffix(scope, "_id") + "_idx (" + scope + "="
 			for mask := range 8 {
 				repo, state, owner := mask&1 != 0, mask&2 != 0, mask&4 != 0
-				for _, n := range []int{1, 8} {
+				for _, n := range []int{1, most} {
 					registered[fmt.Sprintf("held by %s, residual %d, %d words, floored %v", scope, mask, n,
 						floored)] = registration{
 						statement: search.ChangeHeldByScopeStatement(scope, n, repo, state, owner, floored),
@@ -161,7 +163,7 @@ func TestEveryChangeIndexServesARegisteredQuery(t *testing.T) {
 						reaches:   []string{index}, held: true}
 				}
 			}
-			for n := 1; n <= 8; n++ {
+			for n := 1; n <= most; n++ {
 				registered[fmt.Sprintf("held by %s, %d words, floored %v", scope, n, floored)] = registration{
 					statement: search.ChangeHeldByScopeStatement(scope, n, false, false, false, floored),
 					args:      heldByScopeArgs(scope, scopeValue[scope], floor, false, false, false, words(n)),

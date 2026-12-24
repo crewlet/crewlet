@@ -1562,12 +1562,25 @@ func floorFor(row coord.TrimFloor, found bool, domain string, generation uint32)
 	case !found, row.Generation < generation:
 		return 0, nil
 	case row.Generation > generation:
-		return 0, fmt.Errorf("engine: the published floor for %s is at generation "+
-			"%d and this node is on %d — this node's positions name a sequence "+
-			"space the fleet has left, so nothing it holds can be compared "+
-			"against the floor", domain, row.Generation, generation)
+		return 0, &floorAheadError{domain: domain, floor: row.Generation, node: generation}
 	}
 	return row.Floor, nil
+}
+
+// floorAheadError is a floor published at a later generation of domain's log than
+// this node's rows are at: the fleet re-anchored the log and this node did not. Its
+// own type, since `log_stopped` judges that ([floorWatch.unread]) and never a key
+// that could not be read.
+type floorAheadError struct {
+	domain      string
+	floor, node uint32
+}
+
+func (e *floorAheadError) Error() string {
+	return fmt.Sprintf("engine: the published floor for %s is at generation "+
+		"%d and this node is on %d — this node's positions name a sequence "+
+		"space the fleet has left, so nothing it holds can be compared "+
+		"against the floor", e.domain, e.floor, e.node)
 }
 
 // logEndsOf is a domain log's two ends as the write fences read them beside
@@ -2016,8 +2029,20 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 // again, which a reanchor may have moved to another stream since.
 func floored(health statelog.Health, domain statelog.Domain, floors publishedFloors) (statelog.Health, error) {
 	at := health.Position
+	// A LATER GENERATION'S FLOOR BOUNDS NOTHING once this health says the rows are of
+	// another history than the log: zero, as an older one's is ([floorFor]). The reads then
+	// refuse `wrong_stream`, which `log_stopped` judges ([statelog.Runner.NamedBy]). As an
+	// error they would refuse `broker_unreachable`, raising `read_refusals` over an ordinary
+	// reanchor.
+	bounds := func(err error) error {
+		var ahead *floorAheadError
+		if errors.As(err, &ahead) && (health.GenerationPassed || health.StreamRecreated || health.LogDiverged) {
+			return nil
+		}
+		return err
+	}
 	floor, err := floors.floor(domain, at.Generation, health.KeyedTo)
-	if err != nil {
+	if err = bounds(err); err != nil {
 		return health, err
 	}
 	last := uint64(0)
@@ -2025,7 +2050,7 @@ func floored(health statelog.Health, domain statelog.Domain, floors publishedFlo
 		last = *health.LastSeq
 	}
 	reach, err := floors.reach(domain, at.Generation, health.KeyedTo, last)
-	if err != nil {
+	if err = bounds(err); err != nil {
 		return health, err
 	}
 	first := uint64(0)
@@ -2292,8 +2317,9 @@ func (o joinOutcome) waits() statelog.StopCause {
 
 // unanswered is the outcome of a join that found no snapshot to install, by what
 // the donors answered. BY THEIR ANSWERS, never by how long this node has asked: a
-// peer that has just re-anchored copies its estate for as long as that takes,
-// and one that is gone answers nothing from the first ask on.
+// peer that has just re-anchored copies its estate first, and one that is gone answers
+// nothing from the first ask on. An answer no snapshot follows is the runner's to stop
+// believing ([statelog.SnapshotAwaited]).
 func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
 	switch {
 	case none.Busy || slices.ContainsFunc(none.Unready, n.donates):
@@ -2326,7 +2352,9 @@ func (n joinNeed) donates(node string) bool {
 	// Empty is a node that has not concluded since its reanchor
 	// ([stateLog.forgetSkip]).
 	switch statelog.SkipReason(n.rows[i].SnapshotSkip) {
-	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging:
+	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging,
+		// Of a later reanchor, which this node is about to learn of: it adopts too.
+		statelog.SkipGenerationPassed:
 		return true
 	}
 	// It waits for somebody (another of its logs ends below its rows, or holds
@@ -2513,7 +2541,7 @@ func (s *stateLog) snapshotAsked(outcome joinOutcome, need joinNeed) {
 			continue
 		}
 		if outcome == joinDonorUnready {
-			running.runner.SnapshotFound()
+			running.runner.SnapshotComing()
 			continue
 		}
 		running.runner.SnapshotAsked(outcome.waits())

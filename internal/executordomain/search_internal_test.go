@@ -38,12 +38,13 @@ func (e *estate) search(seat, query, cursor string, limit int) SearchPage {
 }
 
 // A SEAT'S SEARCH FINDS EVERY SESSION WHOSE WORDS HOLD EVERY TERM, across the
-// row's fields and each only as a whole term, newest begun first whatever
-// order the turns ended in, and never another seat's; a full page says where
-// the next goes on from.
+// row's fields and each only as a whole word, in any of its forms, newest begun
+// first whatever order the turns ended in, and never another seat's; a full page
+// says where the next goes on from.
 //
-// Mutation: match any term rather than every one, order the page by the turns'
-// ends, or drop the seat from the page statement, and a check goes red.
+// Mutation: match any term rather than every one, match a word only as it is
+// typed, order the page by the turns' ends, or drop the seat from the page
+// statement, and a check goes red.
 func TestASeatsSearchFindsEverySessionHoldingEveryWord(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
@@ -61,7 +62,7 @@ func TestASeatsSearchFindsEverySessionHoldingEveryWord(t *testing.T) {
 		executorkeep.Ending{Outcome: executorkeep.OutcomeFailed, Failure: "the deploy guard tripped"}))
 	e.end(asked("ana", "chat:room", one, "a zebra and nothing else", completed))
 	e.end(asked("ana", "chat:room", split, "write the zebra docs",
-		executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, CompletedWork: "deploy rolled out"}))
+		executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, CompletedWork: "deployed on Friday"}))
 	e.end(asked("ana", "chat:room", inAsk, "fix the Zebra deploy-pipeline", completed))
 	// ANOTHER SEAT'S ROW holding both words.
 	e.end(asked("ben", "chat:room", newTurn(), "zebra deploy", completed))

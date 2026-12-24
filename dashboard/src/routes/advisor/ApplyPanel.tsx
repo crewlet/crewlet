@@ -60,7 +60,7 @@ import type {
   AdvisorPreviewRow,
   AdvisorRecheck,
 } from "~/protocol/advisorFindings.ts";
-import { CLOSE_REASONS, STATE_WORDS, impactWords } from "./words.ts";
+import { closeWords, impactWords, stateWord } from "./words.ts";
 
 /** What the change sets, field by field: the engine's label, the value now and the value it would hold. */
 export function previewRows(rows: readonly AdvisorPreviewRow[]): ChangeListRow[] {
@@ -324,21 +324,24 @@ function line(state: ApplyState, check: AdvisorRecheck | null, now: number): str
     case "changed":
       return "What it rests on moved, so the change was built again. Nothing is sent until you confirm.";
     case "resolved":
-      return `${check.finding.close_reason ? CLOSE_REASONS[check.finding.close_reason] : "The condition no longer holds"}. Nothing was sent.`;
+      return `${check.finding.close_reason ? closeWords(check.finding.close_reason) : "The condition no longer holds"}. Nothing was sent.`;
     case "not_applicable":
-      return `${check.finding.close_reason ? CLOSE_REASONS[check.finding.close_reason] : "What it was about is gone"}. Nothing was sent.`;
+      return `${check.finding.close_reason ? closeWords(check.finding.close_reason) : "What it was about is gone"}. Nothing was sent.`;
   }
   return "";
 }
 
 /** A finding that left the list since the page read it: where it stands. */
 function standing(f: AdvisorKeptFinding, now: number): string {
+  if (f.state === "applied" && f.alone) {
+    return `The Advisor ended it by itself${f.effect_due_at ? `, and checks until ${fmtAt(f.effect_due_at, now)} that it is gone` : ""}.`;
+  }
   if (f.state === "applied") {
     return f.effect_due_at
       ? `It was applied from another window or by another person. The Advisor checks its effect until ${fmtAt(f.effect_due_at, now)}.`
       : "It was applied from another window or by another person.";
   }
-  const reason = f.close_reason ? CLOSE_REASONS[f.close_reason] : STATE_WORDS[f.state];
+  const reason = f.close_reason ? closeWords(f.close_reason, f.alone) : stateWord(f);
   return f.closed_at
     ? `${reason}. It closed ${ago(f.closed_at, now)}, and nothing was sent.`
     : `${reason}. Nothing was sent.`;

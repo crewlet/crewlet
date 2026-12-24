@@ -151,7 +151,7 @@ import { isLogRefusal, rest, RestError } from "~/protocol/index.ts";
 import { EngineLine } from "~/components/InlineToken.tsx";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { authorityWords } from "~/lib/refusal.ts";
-import { throughOf } from "~/lib/attribution.ts";
+import { calledAuthor, throughOf } from "~/lib/attribution.ts";
 import { Credential } from "~/components/Credential.tsx";
 import { eventHistorySpan, sentence } from "~/lib/format.ts";
 import { andList, withoutActor } from "~/lib/words.ts";
@@ -695,7 +695,7 @@ export function writerOf(row: Pick<AuditEntry, "actor" | "actorKind">, seatOf: S
       // THE ENGINE, NAMED: a config revision the engine wrote carries the
       // node that seeded it or the loop that made it, and neither is a seat
       // to link to or a person to draw.
-      return { as: "system", name: row.actor };
+      return { as: "system", name: calledAuthor(row.actor) };
   }
   const seat = seatOf(row.actor);
   if (!seat && row.actorKind === "person") return { as: "login", name: row.actor };

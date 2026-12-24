@@ -272,31 +272,66 @@ func TestARestartAskedBeforeASessionBeganRestartsItOnce(t *testing.T) {
 	}
 }
 
-// A RESTART OF A SERVER THAT IS DOWN TRIES IT NOW AND STARTS ITS SCHEDULE
-// AGAIN. The schedule's base here is an hour, so a server that comes back
-// within the test came back because it was asked, not on its own.
-func TestARestartOfADownServerTriesItNow(t *testing.T) {
+// A RESTART AND A RETRY OF A SERVER THAT IS DOWN BOTH TRY IT NOW AND START ITS
+// SCHEDULE AGAIN. The schedule's base here is an hour, so a server that comes
+// back within the test came back because it was asked, not on its own.
+func TestARequestForADownServerTriesItNow(t *testing.T) {
 	t.Parallel()
-	b, _ := supervisedBridge(t, Supervision{RetryFailedStarts: true, RetryBase: time.Hour})
-	spec, starts := countedSpec(t, "late", "serve", map[string]string{helperFailStartsEnv: "1"})
-	spec.StartupTimeout = 10 * time.Second
-	if _, err := b.Add(t.Context(), spec); err == nil {
-		t.Fatal("a start that exits at once was reported started")
+	for name, ask := range map[string]func(*Bridge, time.Time) RestartOutcome{
+		"restart": func(b *Bridge, before time.Time) RestartOutcome { return b.RestartBefore("late", before, "asked") },
+		"retry":   func(b *Bridge, before time.Time) RestartOutcome { return b.RetryBefore("late", before) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, _ := supervisedBridge(t, Supervision{RetryFailedStarts: true, RetryBase: time.Hour})
+			spec, starts := countedSpec(t, "late", "serve", map[string]string{helperFailStartsEnv: "1"})
+			spec.StartupTimeout = 10 * time.Second
+			if _, err := b.Add(t.Context(), spec); err == nil {
+				t.Fatal("a start that exits at once was reported started")
+			}
+			h, _ := b.Health("late")
+			if h.Serving || h.Class != FailExited || h.LastFailure == nil || h.Since.IsZero() {
+				t.Fatalf("a start that failed reads %+v; want down since it failed, classed as an exit", h)
+			}
+			if got := ask(b, h.Since.Add(-time.Second)); got != RestartCurrent {
+				t.Errorf("a request from before it went down = %q, want %q", got, RestartCurrent)
+			}
+			if got := ask(b, time.Now()); got != RetriedNow {
+				t.Fatalf("a request after it went down = %q, want %q", got, RetriedNow)
+			}
+			eventually(t, "the server, tried now", func() bool { return startsIn(starts) == 2 && serving(b, "late") })
+			h, _ = b.Health("late")
+			if h.Restarts != 1 || h.LastFailure == nil || h.LastFailure.Class != FailExited {
+				t.Errorf("after coming up on the asked attempt: %+v; want one restart and the start "+
+					"that failed kept", h)
+			}
+		})
 	}
-	h, _ := b.Health("late")
-	if h.Serving || h.Class != FailExited || h.LastFailure == nil || h.Since.IsZero() {
-		t.Fatalf("a start that failed reads %+v; want down since it failed, classed as an exit", h)
+}
+
+// A RETRY LEAVES A SERVING SERVER ALONE, however long it has served: nobody
+// using it loses a session to somebody trying again what is down elsewhere.
+//
+// Mutation: have RetryBefore end a session as RestartBefore does, and this fails.
+func TestARetryLeavesAServingServerAlone(t *testing.T) {
+	t.Parallel()
+	b, rec := supervisedBridge(t, Supervision{})
+	spec, starts := countedSpec(t, "steady", "serve", nil)
+	if _, err := b.Add(t.Context(), spec); err != nil {
+		t.Fatalf("Add: %v", err)
 	}
-	if got := b.RestartBefore("late", h.Since.Add(-time.Second), "asked"); got != RestartCurrent {
-		t.Errorf("a request from before it went down = %q, want %q", got, RestartCurrent)
+	was, _ := b.Health("steady")
+	if got := b.RetryBefore("steady", time.Now()); got != RestartCurrent {
+		t.Errorf("a retry of a serving server = %q, want %q", got, RestartCurrent)
 	}
-	if got := b.RestartBefore("late", time.Now(), "asked"); got != RetriedNow {
-		t.Fatalf("a request after it went down = %q, want %q", got, RetriedNow)
+	if h, _ := b.Health("steady"); !h.Serving || !h.Since.Equal(was.Since) || h.Restarts != 0 {
+		t.Errorf("after a retry: %+v, want the session of %+v kept", h, was)
 	}
-	eventually(t, "the server, tried now", func() bool { return startsIn(starts) == 2 && serving(b, "late") })
-	h, _ = b.Health("late")
-	if h.Restarts != 1 || h.LastFailure == nil || h.LastFailure.Class != FailExited {
-		t.Errorf("after coming up on the asked attempt: %+v; want one restart and the start "+
-			"that failed kept", h)
+	if rec.has("server_restart_requested") || startsIn(starts) != 1 {
+		t.Errorf("a retry of a serving server logged %v and started it %d times, want neither", rec.all(),
+			startsIn(starts))
+	}
+	if got := b.RetryBefore("nobody", time.Now()); got != RestartAbsent {
+		t.Errorf("a server the bridge does not run = %q, want %q", got, RestartAbsent)
 	}
 }

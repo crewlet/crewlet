@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -152,6 +153,46 @@ func TestATitleMatchOutranksABodyMention(t *testing.T) {
 	}
 	if len(hits) == 0 || hits[0].Title != "Incident Response" {
 		t.Errorf("ranked %v, want the page named for the query first", titles(hits))
+	}
+}
+
+// A PAGE IS FOUND IN ANY FORM OF ITS WORDS, the one that writes a word as it was typed first; by a word inside
+// text written without spaces; and without the accents it writes. The two that differ only in the form they
+// write are otherwise alike, so nothing else can order them.
+//
+// Mutation: ask the index for words as they are typed, or count every form alike, and this goes red.
+func TestAPageIsFoundInAnyFormOfItsWords(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	writePages(t, db,
+		appliedPage{id: "p.other", container: "ENG", title: "Night shift",
+			body: "Once deployed it takes an hour of quiet.", version: 1},
+		appliedPage{id: "p.typed", container: "ENG", title: "Release train",
+			body: "Once deploying it takes an hour of quiet.", version: 1},
+		appliedPage{id: "p.zh", container: "OPS", title: "运维手册",
+			body: "升级前请先重启集群管理器，再检查日志。", version: 1},
+		appliedPage{id: "p.accent", container: "OPS", title: "Überwachung", body: "Søren hält den Dienst.", version: 1})
+	indexAll(t, x)
+
+	for query, want := range map[string][]string{
+		"deploying":         {"Release train", "Night shift"},
+		"deployed":          {"Night shift", "Release train"},
+		"集群":                {"运维手册"},
+		"重启集群":              {"运维手册"},
+		"uberwachung soren": {"Überwachung"},
+		"employment":        {},
+	} {
+		hits, err := x.Search(t.Context(), search.LexicalQuery{Text: query})
+		if err != nil {
+			t.Fatalf("search %q: %v", query, err)
+		}
+		if got := titles(hits); !slices.Equal(got, want) {
+			t.Errorf("%q finds %q, want %q", query, got, want)
+		}
+		if len(hits) == 2 && !strings.Contains(hits[1].Snippet, "deploy") {
+			t.Errorf("%q: the snippet of the page in another form does not show it: %q", query, hits[1].Snippet)
+		}
 	}
 }
 

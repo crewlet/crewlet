@@ -293,6 +293,22 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		return rawRecord(findingOn(run), "suite-node", "op-look", advisordomain.OpLook, sentinel(),
 			advisordomain.Look{Episode: run, Run: run, Severity: advisordomain.SeverityCosts, VerdictDigest: suiteDigest,
 				Outcome: advisordomain.LookUnclear})
+	case "Op act":
+		return rawRecord(findingOn(run), "suite-node", "op-act", advisordomain.OpAct, sentinel(),
+			advisordomain.Act{Episode: run, Run: run, N: 1, Did: "Tried the model again", Method: "POST",
+				Path: "/llm/providers/sonnet/retry"})
+	case "Look.FixDigest", "Look.EffectDueAt", "Look.Fixes":
+		look := advisordomain.Look{Episode: run, Run: run, Severity: advisordomain.SeverityCosts, VerdictDigest: suiteDigest,
+			Outcome: advisordomain.LookFixed}
+		switch field.Name {
+		case "Look.FixDigest":
+			look.FixDigest = advisordomain.FixByLook
+		case "Look.EffectDueAt":
+			look.EffectDueAt = fleettime.StoredDeadline(suiteStamped)
+		default:
+			look.Fixes = 1
+		}
+		return rawRecord(findingOn(run), "suite-node", "op-"+field.Name, advisordomain.OpLook, sentinel(), look)
 	case "Op begin":
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-begin", advisordomain.OpBegin, sentinel(),
 			advisordomain.RunBegun{Run: run, Trigger: advisordomain.TriggerEvent, RunKind: advisordomain.RunKindLook,

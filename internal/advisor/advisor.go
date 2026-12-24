@@ -2,7 +2,7 @@
 // findings an administrator can act on: what is wrong, why it matters, and the
 // change that fixes it, which the administrator previews and sends themselves.
 //
-// # The engine never applies a fix
+// # The engine never applies a change
 //
 // A grant, a model, a schedule or a charter policy is the company's decision,
 // so nothing here writes the company document. A finding carries its fix as
@@ -87,8 +87,16 @@
 // engine logged and in what changed before it. Where the company assigns the Advisor a
 // model, the duty has it look into such a finding soon after it opens ([PlanLooks]) and
 // keeps what it came to ([Looked]), each word of it checked against what it was shown
-// ([Shown.Check]). A look sends nothing: Ask Crewlet still drafts the change, and a person
-// sends it.
+// ([Shown.Check]). Ask Crewlet still drafts the change, and a person sends it.
+//
+// # What a look does by itself (ADR-3361)
+//
+// While it looks, that model may send a few requests with nobody asked: those the authority
+// table marks for the engine (authz.AloneOf), tests and retries that change no setting and stop
+// nothing that serves. WHETHER ONE IS WORTH SENDING IS THE MODEL'S TO REASON from what it read:
+// nothing in the tree pairs a problem with a fix. Each is on its finding before it is sent
+// ([Act]). A look that says it ended a finding ([LookFixed]) has applied a fix of its own, which
+// is checked as a person's is, and believed [MaxFixes] times in a row at the most.
 //
 // # What the atlas shows needs a person
 //
@@ -439,24 +447,26 @@ func readEach(in Inputs) Answer {
 // dropped findings (the path its findings name, and whether the drop may have
 // taken findings a person owes (Owed) and findings nobody does (Unowed), from
 // the record's counts), or one Class whose source some of the fleet has not
-// said yet, or the one finding of a Class about Name ([Finding.Focus], or its
-// subject's name) that this run does not judge.
+// said yet, or the one finding, by its Key, that this run does not judge.
 type Cut struct {
 	Path   string
 	Owed   bool
 	Unowed bool
 	Class  Class
-	Name   string
+	Key    string
 }
 
 // Holds reports whether c may have missed f, so a reading that does not
-// observe it says nothing of it: a finding of c's class, or a reconcile
-// finding on c's path, owed or not as c may have dropped. A finding of another
-// source on the path (an inbound silence, a stale atlas source) is not in the
-// record at all.
+// observe it says nothing of it: the finding of c's key, a finding of c's
+// class, or a reconcile finding on c's path, owed or not as c may have
+// dropped. A finding of another source on the path (an inbound silence, a
+// stale atlas source) is not in the record at all.
 func (c Cut) Holds(f Finding) bool {
-	if c.Class != "" {
-		return f.Class == c.Class && (c.Name == "" || c.Name == cmp.Or(f.Focus, f.Subject.Name))
+	switch {
+	case c.Key != "":
+		return Key(f) == c.Key
+	case c.Class != "":
+		return f.Class == c.Class
 	}
 	if f.Source != SourceReconcile || f.Path != c.Path {
 		return false

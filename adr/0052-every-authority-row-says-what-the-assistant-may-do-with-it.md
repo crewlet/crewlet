@@ -67,9 +67,10 @@ verb and no other:
   entering an integration's vendor credentials (`setup.connect`), a frame's
   view ticket (`artifacts.ticket`) and the SSH audit (`ssh.audit.read`), whose
   commands' text can carry a credential typed into one.
-- **The assistant's own decisions:** every `assistant.*` verb, so it can never
-  approve, decline or read its own conversations, and the request guard
-  refuses a grant `/assistant/` besides.
+- **What Crewlet's own AI decides about itself:** every `assistant.*` verb, so the
+  assistant can never approve, decline or read its own conversations (the request
+  guard refuses a grant `/assistant/` besides), and what the Advisor may do with
+  nobody asked (`advisor.alone`, ADR-3361).
 - **An effect a grant would falsify or hide:** an open frame's render report
   (`artifacts.ready`, which a grant that renders nothing would falsify), a
   CI's report of a check (`code_report_check`, a measurement the row records

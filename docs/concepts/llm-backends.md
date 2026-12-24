@@ -3223,8 +3223,10 @@ says which models read the value, which sat out on the sign-in it replaced, and 
 run on the old one until their segment ends. A pasted setup-token is the operator's own
 subscription, for a self-hosted company; the wizard says so beside it.
 
-**Retry and clear.** A model sitting out can be probed now (one call on the answering node; if it
-answers, every node clears the sit-out) or cleared without a call, when the person knows the limit
+**Retry and clear.** A model sitting out can be retried now
+([`/retry`](../reference/api-endpoints.md#post-llmproviderskeyretry): the vendor is asked once, and
+only if the model answers does every node clear the sit-out) or cleared without a call
+([`/clear`](../reference/api-endpoints.md#post-llmproviderskeyclear)), when the person knows the limit
 is over: every chain parked on it probes again at once, and one still limited parks again with the
 vendor's fresh word. Each node clears the windows it opened before the ask, however late it hears
 it, and keeps the vendor's word after; whether a model sits out on another node, and until when,
@@ -3281,6 +3283,8 @@ name as text.
 `llm_sign_in_refused`, `llm_limit`, and `llm_limit_waiting` once a seat has waited 15 minutes) are
 the node's own evaluation, shown at the top of the page, on `/health` and in the alarm reference.
 Each offers the gesture that fixes it: a credential's opens its sign-in, a limit's is **Retry now**.
+A refused sign-in and a limit that keeps seats waiting also link
+[the Advisor's finding](../guides/advisor.md#what-it-lists) of each model, with its cause once found.
 A limit that holds seats also offers to move them, to a model that answers now (never one on the
 same plan, whose session or weekly limit holds it too) or to a new one, with the wizard's *Use it
 for* opened on those seats' categories.

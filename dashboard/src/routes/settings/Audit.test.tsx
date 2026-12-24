@@ -453,6 +453,11 @@ test("writerOf: a login is a person's, a seat is the chart's, and the engine is 
     as: "system",
     name: "node-a",
   });
+  // THE ADVISOR IN WORDS, never by the login its own requests are recorded under.
+  expect(writerOf({ actor: "engine:advisor", actorKind: "system" }, seatOf)).toEqual({
+    as: "system",
+    name: "the Advisor",
+  });
   expect(writerOf({ actor: "", actorKind: "" }, seatOf)).toEqual({ as: "engine" });
   // THE IDENTITY TRAIL'S PRINCIPAL KINDS read the same way: a machine is a
   // login, the engine the system, and a person their seat only where the

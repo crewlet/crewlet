@@ -46,7 +46,7 @@ func (s *scriptedFloors) read(ctx context.Context, domains []string) publishedFl
 // domain — the per-domain half the report evaluates.
 func floorReading(w *floorWatch, domain string) statelog.Reading {
 	var out statelog.Reading
-	out.FloorUnknownFor, out.FloorUnknownCause = w.of(domain)
+	out.FloorUnknownFor, out.FloorUnknownCause = w.unread(domain, false)
 	return out
 }
 

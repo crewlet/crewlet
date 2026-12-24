@@ -10,8 +10,7 @@ import (
 // ---- MCP restarts -------------------------------------------------------- //
 
 // The model retries' class machinery (modelrecords.go), keyed by a restart's
-// entry: one record per server, and one per seat a person restarted one
-// instance of.
+// entry: one record per server or seat and mode.
 
 func newRestartRecords() entryRecords[coord.MCPRestart, coord.MCPRestartUpdate] {
 	return entryRecords[coord.MCPRestart, coord.MCPRestartUpdate]{
@@ -25,11 +24,12 @@ func newRestartRecords() entryRecords[coord.MCPRestart, coord.MCPRestartUpdate] 
 	}
 }
 
-var errNoRestartEntry = errors.New("coord/memory: an MCP restart needs its entry: the server, and the seat for one instance")
+var errNoRestartEntry = errors.New("coord/memory: an MCP restart needs its entry: the server, the seat for " +
+	"one instance, and the mode of a retry")
 
 // MCPRestart reads one restart.
 func (f *Fleet) MCPRestart(_ context.Context, entry string) (coord.MCPRestart, bool, error) {
-	if _, _, ok := coord.MCPRestartTarget(entry); !ok {
+	if _, _, _, ok := coord.MCPRestartTarget(entry); !ok {
 		return coord.MCPRestart{}, false, errNoRestartEntry
 	}
 	f.mu.Lock()
@@ -64,7 +64,7 @@ func (f *Fleet) PutMCPRestart(_ context.Context, r coord.MCPRestart) (coord.MCPR
 
 // DeleteMCPRestart removes a restart at a version.
 func (f *Fleet) DeleteMCPRestart(_ context.Context, entry string, version uint64) (bool, error) {
-	if _, _, ok := coord.MCPRestartTarget(entry); !ok {
+	if _, _, _, ok := coord.MCPRestartTarget(entry); !ok {
 		return false, errNoRestartEntry
 	}
 	f.mu.Lock()

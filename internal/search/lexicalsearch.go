@@ -95,7 +95,7 @@ const defaultSearchLimit = 10
 // be searched". Collapsing them here would make a broken index look exactly
 // like a company that has written nothing down.
 func (x *Indexer) Search(ctx context.Context, q LexicalQuery) ([]LexicalHit, error) {
-	terms := textindex.Terms(q.Text)
+	terms := textindex.QueryTerms(q.Text)
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -126,7 +126,7 @@ func (x *Indexer) Search(ctx context.Context, q LexicalQuery) ([]LexicalHit, err
 	if len(scores) == 0 {
 		return nil, nil
 	}
-	return x.hydrateHits(ctx, scores, terms, limit)
+	return x.hydrateHits(ctx, scores, textindex.Terms(q.Text), limit)
 }
 
 // The lexical index's reads, named so its plan gate holds each to the index
@@ -147,10 +147,13 @@ const (
 // bucket range; its arguments are the term, the containers, the sources, the
 // range's two ends and the scan's cap, in that order.
 //
-// THE SHARD IS ON THE DOCUMENT, not the posting. A posting belongs to its
-// document, so a term's list is filtered through the join rather than by a
-// column of its own — which is also why kb_postings has no shard: it would be
-// the document's own value written once per term it contains.
+// THE SHARD IS ON THE DOCUMENT, not the posting, and a term's list is filtered
+// through the join: on kb_postings it would be the document's own value written
+// once per term it contains.
+//
+// CROSS JOIN KEEPS THE TERM'S LIST FIRST. Joined plainly, a source beside a
+// container or a range makes the planner walk every document of the source, and
+// all of each one's postings, for one word.
 func lexicalPostingScanStatement(containers, sources int, shards bool) string {
 	where := []string{"p.term = ?"}
 	if containers > 0 {
@@ -163,9 +166,9 @@ func lexicalPostingScanStatement(containers, sources int, shards bool) string {
 		where = append(where, "d.search_shard >= ? AND d.search_shard < ?")
 	}
 	return `
-		SELECT p.doc_id, p.freq, d.length
+		SELECT p.doc_id, p.freq, p.forms, d.length
 		  FROM kb_postings p
-		  JOIN kb_docs d ON d.id = p.doc_id
+		  CROSS JOIN kb_docs d ON d.id = p.doc_id
 		 WHERE ` + strings.Join(where, " AND ") + `
 		 ORDER BY p.freq DESC
 		 LIMIT ?`
@@ -200,7 +203,10 @@ func (x *Indexer) corpus(ctx context.Context) (textindex.Corpus, error) {
 // within a scope would make the same word rare in a small space and common in
 // a large one, so a hit's rank would depend on which container it happened to
 // be in rather than on how well it matched.
-func (x *Indexer) postings(ctx context.Context, term string, q LexicalQuery) ([]textindex.Posting, int, error) {
+func (x *Indexer) postings(ctx context.Context, asked textindex.QueryTerm,
+	q LexicalQuery) ([]textindex.Posting, int, error) {
+
+	term := asked.Term
 	var total int
 	if err := x.db.SQL().QueryRowContext(ctx, lexicalTermDocsStatement,
 		term).Scan(&total); err != nil {
@@ -231,9 +237,11 @@ func (x *Indexer) postings(ctx context.Context, term string, q LexicalQuery) ([]
 	var out []textindex.Posting
 	for rows.Next() {
 		var p textindex.Posting
-		if err := rows.Scan(&p.DocID, &p.Freq, &p.Length); err != nil {
+		var forms string
+		if err := rows.Scan(&p.DocID, &p.Freq, &forms, &p.Length); err != nil {
 			return nil, 0, fmt.Errorf("search: scan posting for %q: %w", term, err)
 		}
+		p.Typed = asked.Typed(p.Freq, forms)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {

@@ -730,3 +730,54 @@ func TestATrimmedHermesTakeIsSaidSoAndStillBounded(t *testing.T) {
 		t.Errorf("the take describes its archive's trim as %+v, want %+v", taken.Archive.Trim, want)
 	}
 }
+
+// A TABLE HERMES'S STORE HOLDS ROWS IN THAT THIS RUNNER DOES NOT KNOW IS SAID AT
+// THE RUN'S END, ONCE: a later release's own, by a name the shell cannot take
+// for anything else, and neither one that is empty nor one left out on purpose.
+// A save made while the run works says nothing, and the session is packed all
+// the same.
+//
+// Mutation: say a table without a row, one of LEFT_OUT or of its family, or drop
+// the line, and the end's words change; have the pack say it, and the save's do.
+func TestAHermesTableThisRunnerDoesNotKnowIsSaidAtTheRunsEnd(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case adds tables to a store", "install python3")
+	p, title := hermesTrimBox(t, hermesFixture(t, "0.23.3", "session-steered.jsonl"))
+	said := filepath.Join(t.TempDir(), "said")
+	saying := func(script string) string {
+		t.Helper()
+		hermesPackShell(t, p, "{ "+script+"\n} 2> "+shellword.Quote(said))
+		return string(codexFile(t, said))
+	}
+	atEnd := "sid=" + shellword.Quote(title) + " n=" + shellword.Quote(hermesFloor()) + "\n" + hermesCarryRun(p) +
+		hermesFinish(p) + `finish; [ -n "$packed" ] || exit 9`
+	if got := saying(atEnd); got != "" {
+		t.Errorf("a store of 0.23.3's own tables said %q at the run's end, want nothing", got)
+	}
+	const add = `import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+for name in sys.argv[3:]:
+    # Made anew where the store has it, so that a row needs none of its columns.
+    db.execute('drop table if exists "%s"' % name)
+    db.execute('create table "%s" (a)' % name)
+    if name != sys.argv[2]:
+        db.execute('insert into "%s" default values' % name)
+db.commit()`
+	if out, err := exec.Command(python, "-I", "-c", add, p.HermesStateDB(), "empty_one", "empty_one", "turn_moods",
+		"tool_attempts", "message_rare_rows", "sessions_change_journal", "delivery_obligations",
+		"telegram_dm_topic_bindings", "hosted_room_seats", "odd $(id)").CombinedOutput(); err != nil {
+		t.Fatalf("adding tables: %v: %s", err, out)
+	}
+	want := "crewlet: Hermes Agent keeps rows in tables this runner does not know (turn_moods odd???id?), which a session " +
+		"continued in another box goes without\n"
+	if got := saying(atEnd); got != want {
+		t.Errorf("the run's end said %q, want %q", got, want)
+	}
+	save, err := Hermes{}.PackSave(p, sessionRecord{id: title}, p.SessionSaveStaging("t", "1"), p.SessionSave("t", "1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := saying(save); got != "" {
+		t.Errorf("a save said %q, want nothing", got)
+	}
+}

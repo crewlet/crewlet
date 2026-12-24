@@ -155,7 +155,8 @@ type Stored struct {
 	// EffectDueAt is when an applied finding's effect is checked, on the
 	// fleet's time: its fix is never found ineffective early.
 	EffectDueAt fleettime.Deadline
-	// AppliedFix is the option an applied finding's person sent, by its digest.
+	// AppliedFix is what an applied finding was applied with, by its digest: the option
+	// its person sent, or the one name of whatever a look did by itself.
 	AppliedFix string
 	// Ineffective are the options applied for its key that did not clear
 	// it, by digest: never offered again ([WithoutIneffective]).
@@ -317,13 +318,15 @@ func Reconcile(stored []Stored, observed []Observation, r Reading) []Transition 
 		f := s.Observation.Finding
 		switch {
 		case seen[key]:
-		case r.holdsOpen(f) && r.Concludes(f):
 		case !r.Concludes(f):
 			if r.LastDone[ScopeOf(f)].Older(r.Fleet, StaleAfter*GroupOf(f).Interval()+ExpireAfter) {
 				out = append(out, Transition{Step: StepClose, Stored: s, State: StateExpired, Reason: ReasonNotConfirmed})
 			}
 		case !held(f.Subject):
+			// OVER WHATEVER r MISSED: nothing is found again of what the company
+			// no longer has.
 			out = append(out, Transition{Step: StepClose, Stored: s, State: StateRetired, Reason: ReasonSubjectGone})
+		case r.holdsOpen(f):
 		case s.State == StateApplied:
 			out = append(out, Transition{Step: StepClose, Stored: s, State: StateResolved, Reason: ReasonFixedByThis})
 		default:
@@ -403,13 +406,16 @@ func movedVerdict(was, now Finding) []Moved {
 	return out
 }
 
-// SubjectHeld reports whether c still has s: a seat, a seat's or a unit's
-// schedule. Every other kind is the company's own or read elsewhere, so held.
+// SubjectHeld reports whether c still has s: a model, a tool server, a seat, a
+// seat's or a unit's schedule. Every other kind is the company's own or read
+// elsewhere, so held.
 func SubjectHeld(c *config.Company, s Subject) bool {
 	switch s.Kind {
 	case SubjectModel:
 		_, ok := c.Providers.LLM[s.Name]
 		return ok
+	case SubjectToolServer:
+		return slices.ContainsFunc(c.MCPServers, func(m config.MCPServer) bool { return m.Name == s.Name })
 	case SubjectSeat, SubjectGroup:
 		role, _ := roleOf(c, s.Seat)
 		return role != nil

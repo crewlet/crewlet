@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -331,6 +332,10 @@ type HistoryRow struct {
 	ByKind iam.ActorKind
 	ByName string
 	Moved  json.RawMessage
+
+	// Act is what the Advisor did by itself, on the line of [EventActed] that says so and
+	// nil on every other: as it was sent, dated then, with the answer once that was written.
+	Act *Act
 }
 
 // Finding reads one episode by its id, with its history oldest first, or
@@ -377,10 +382,11 @@ func (r *Reader) Finding(ctx context.Context, id string, fresh statelog.Freshnes
 	return out, lines, nil
 }
 
-// historyOf is one episode's history, oldest first.
+// historyOf is one episode's history, oldest first. AN ACT IS ONE LINE, though its records
+// are two: the one that says how it was answered is read into the one that says it was sent.
 func historyOf(ctx context.Context, tx *sql.Tx, id string) ([]HistoryRow, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT at, event, by_kind, by_name, moved FROM advisor_finding_history
+		SELECT at, event, by_kind, by_name, moved, act FROM advisor_finding_history
 		WHERE finding_id = ? ORDER BY position`, id)
 	if err != nil {
 		return nil, err
@@ -388,16 +394,28 @@ func historyOf(ctx context.Context, tx *sql.Tx, id string) ([]HistoryRow, error)
 	var out []HistoryRow
 	for rows.Next() {
 		var (
-			h                  HistoryRow
-			at                 int64
-			event, kind, moved string
+			h                       HistoryRow
+			at                      int64
+			event, kind, moved, act string
 		)
-		if err := rows.Scan(&at, &event, &kind, &h.ByName, &moved); err != nil {
+		if err := rows.Scan(&at, &event, &kind, &h.ByName, &moved, &act); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		h.At, h.Event, h.ByKind, h.Moved = store.DecodeTime(at), Event(event), iam.ActorKind(kind),
 			json.RawMessage(moved)
+		if act != "" {
+			if err := json.Unmarshal([]byte(act), &h.Act); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("advisordomain: what was done for episode %s does not decode: %w", id, err)
+			}
+			if sent := slices.IndexFunc(out, func(was HistoryRow) bool {
+				return was.Act != nil && was.Act.Run == h.Act.Run && was.Act.N == h.Act.N
+			}); sent >= 0 {
+				out[sent].Act = h.Act
+				continue
+			}
+		}
 		out = append(out, h)
 	}
 	return out, errors.Join(rows.Err(), rows.Close())
@@ -886,15 +904,18 @@ func (r *Reader) Report(ctx context.Context, week string, fresh statelog.Freshne
 	return out, found, nil
 }
 
-// Tally is how many episodes a period opened, resolved, had a fix applied
-// to, and dismissed: what a week's report counts.
+// Tally is how many episodes a period opened, resolved, had a person's fix
+// applied to, and dismissed, and how many of the resolved a look of the
+// Advisor's ended by itself: what a week's report counts.
 type Tally struct {
-	Opened, Resolved, Applied, Dismissed int
+	Opened, Resolved, EndedAlone, Applied, Dismissed int
 }
 
 // Tally counts the episodes of [from, to): opened in it, closed resolved or
 // dismissed in it, and applied in it. An episode closed since it was applied
-// counts as applied all the same, so a fix that worked is not taken back.
+// counts as applied all the same, so a fix that worked is not taken back. ONE
+// THE ADVISOR ENDED BY ITSELF COUNTS ONCE THE ENGINE FOUND IT GONE, never while
+// it only says so.
 func (r *Reader) Tally(ctx context.Context, from, to time.Time, fresh statelog.Freshness) (Tally, error) {
 	if from.IsZero() || !to.After(from) {
 		return Tally{}, invalid("a tally names the period it counts, from before to")
@@ -906,11 +927,14 @@ func (r *Reader) Tally(ctx context.Context, from, to time.Time, fresh statelog.F
 			SELECT
 				COALESCE(SUM(CASE WHEN opened_at >= ? AND opened_at < ? THEN 1 ELSE 0 END), 0),
 				COALESCE(SUM(CASE WHEN state = ? AND closed_at >= ? AND closed_at < ? THEN 1 ELSE 0 END), 0),
-				COALESCE(SUM(CASE WHEN applied_at >= ? AND applied_at < ? THEN 1 ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN close_reason = ? AND applied_fix = ? AND closed_at >= ? AND closed_at < ?
+					THEN 1 ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN applied_at >= ? AND applied_at < ? AND applied_fix != ? THEN 1 ELSE 0 END), 0),
 				COALESCE(SUM(CASE WHEN state = ? AND closed_at >= ? AND closed_at < ? THEN 1 ELSE 0 END), 0)
 			FROM advisor_findings`,
-			lo, hi, string(StateResolved), lo, hi, lo, hi, string(StateDismissed), lo, hi).
-			Scan(&out.Opened, &out.Resolved, &out.Applied, &out.Dismissed)
+			lo, hi, string(StateResolved), lo, hi, string(ReasonFixedByThis), FixByLook, lo, hi, lo, hi, FixByLook,
+			string(StateDismissed), lo, hi).
+			Scan(&out.Opened, &out.Resolved, &out.EndedAlone, &out.Applied, &out.Dismissed)
 	})
 	if err != nil {
 		return Tally{}, fmt.Errorf("advisordomain: count the findings of %s to %s: %w", from, to, err)

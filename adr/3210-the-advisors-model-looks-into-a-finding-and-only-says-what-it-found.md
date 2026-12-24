@@ -13,6 +13,8 @@
   - `internal/advisor/modelpass.TestThePassReadsAFindingAModelWroteAsSomebodyElsesWords`
   - `internal/advisor/modelpass.TestAnAnswerIsSentBackForItsWordsTwice`
   - `internal/api/queries.TestAFindingsPressesStartFromItsLook`
+  - `internal/api/queries.TestTheAdvisorReadsOnlyItsAllowlists`
+  - `internal/api/queries.TestTheAdvisorsModelIsToldOfNobody`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -29,9 +31,10 @@ by itself, soon after it opens, on these terms:**
 - **What it may spend is fixed before it begins**: a share of what the company lets
   an investigation spend, and a few looks a day that cost anything, some of them kept
   for what blocks the company. A look that dies with its server counts as one that did.
-- **It acts on nothing.** It has the engine's own read questions and what Crewlet
-  publishes of itself, and answers with one of a few outcomes and a few plain
-  sentences. A change is drafted by Ask Crewlet and approved by a person, as before.
+- **It changes nothing of the company's.** It has the engine's own read questions and
+  what Crewlet publishes of itself, and answers with one of a few outcomes and a few
+  plain sentences. A change is drafted by Ask Crewlet and approved by a person, as
+  before. What it may send by itself is ADR-3361's.
 - **Whatever it read of the company is somebody else's words.** An error's line
   quotes a vendor, a configuration holds what people typed, and an earlier run's words
   are what a model made of those. So every answer reaches it fenced, and its own words

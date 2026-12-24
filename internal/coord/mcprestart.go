@@ -11,18 +11,32 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// AN MCP RESTART is a person's request to restart a server now: every instance
-// on every node, or one seat's on the node holding it. One record per server
-// or restarted seat, watched by every node (internal/engine's mcprestart.go),
-// shaped as the model retry (modelretry.go).
+// AN MCP RESTART is a request to start a server again now: every instance on
+// every node, or one seat's on the node holding it, those serving included or
+// only those that are down ([MCPRestartMode]). One record per server or seat
+// and mode, watched by every node (internal/engine's mcprestart.go), shaped as
+// the model retry (modelretry.go).
 //
-// AN ASK, NOT A COMMAND: each node applies each ask once, restarting what
-// began (a session, or an outage) before it heard the record less the
-// record's age on the register's clock (ADR-0210), so a record heard late or
-// after a restart does what it would have on time, and needs no expiry: the
-// apply removing the server deletes it. Only the seat's holder acts on a
-// seat's record; a seat that moved runs a child begun after the ask. The
-// latest write stands, a later ask restarting a superset on every node.
+// AN ASK, NOT A COMMAND: each node applies each ask once, dating it by the
+// record's age on the register's clock (ADR-0210), so one heard late does what it
+// would have on time and needs no expiry. Of one mode the latest write stands,
+// and restarts a superset. A retry written over a restart would leave serving
+// what a node had yet to restart, so the two are records apart.
+
+// MCPRestartMode is which of a server's instances a request starts again.
+type MCPRestartMode string
+
+const (
+	// MCPRestartAll is a restart: a serving instance's session ends and a
+	// fresh one starts, and a down one is tried now.
+	MCPRestartAll MCPRestartMode = "all"
+	// MCPRestartDown is a retry: a down instance is tried now rather than on
+	// its schedule, and a serving one is left alone.
+	MCPRestartDown MCPRestartMode = "down"
+)
+
+// Valid reports whether the mode is one this build names.
+func (m MCPRestartMode) Valid() bool { return m == MCPRestartAll || m == MCPRestartDown }
 
 // MCPRestart is one restart request, as the coordination store holds it.
 type MCPRestart struct {
@@ -33,6 +47,9 @@ type MCPRestart struct {
 	// (ADR-0013), or uuid.Nil for every instance of the server on every
 	// node.
 	Seat uuid.UUID `json:"seat"`
+
+	// Mode is which of those instances: all of them, or the down ones.
+	Mode MCPRestartMode `json:"mode"`
 
 	// At is when the asking node's clock says it was asked for, shown to the
 	// person who asked and NEVER JUDGED: each node dates the ask by the
@@ -61,8 +78,10 @@ type MCPRestart struct {
 // Validate reports why a restart cannot be written.
 func (r MCPRestart) Validate() error {
 	switch {
-	case r.Server == "" || strings.Contains(r.Server, mcpRestartSeatMark):
+	case r.Server == "" || strings.ContainsAny(r.Server, mcpRestartSeatMark+mcpRestartModeMark):
 		return errors.New("coord: an MCP restart needs the configured name of the server it restarts")
+	case !r.Mode.Valid():
+		return errors.New("coord: an MCP restart needs its mode: all or down")
 	case r.At.IsZero():
 		return errors.New("coord: an MCP restart needs the instant it was asked for, " +
 			"which the person who asked is shown")
@@ -84,41 +103,58 @@ func (r MCPRestart) Validate() error {
 const MaxMCPServerNameBytes = 64
 
 // Entry is the record's name within its class ([MCPRestartEntry]).
-func (r MCPRestart) Entry() string { return MCPRestartEntry(r.Server, r.Seat) }
+func (r MCPRestart) Entry() string { return MCPRestartEntry(r.Server, r.Seat, r.Mode) }
 
 // MCPRestartClass is the key class a restart is filed under in the positions
 // register.
 const MCPRestartClass = "mcp_restart"
 
-// mcpRestartSeatMark joins a server's name and a seat's id in an entry. A
+// mcpRestartSeatMark joins a server's name and a seat's id in an entry, and
+// mcpRestartModeMark a request's mode where it is not a restart of all. A
 // server's name holds lowercase letters, digits and hyphens alone
-// (internal/config's name rule), so it never contains the mark.
-const mcpRestartSeatMark = "@"
+// (internal/config's name rule), so it never contains either mark.
+const (
+	mcpRestartSeatMark = "@"
+	mcpRestartModeMark = "+"
+)
 
-// MCPRestartEntry names one restart within its class: the server alone for
-// every instance of it, or the server and the seat's id for one seat's.
-func MCPRestartEntry(server string, seat uuid.UUID) string {
-	if seat == uuid.Nil {
-		return server
+// MCPRestartEntry names one request within its class: the server for every
+// instance of it, or the server and the seat's id for one seat's, and the mode
+// of one that is not a restart of all.
+func MCPRestartEntry(server string, seat uuid.UUID, mode MCPRestartMode) string {
+	entry := server
+	if seat != uuid.Nil {
+		entry += mcpRestartSeatMark + seat.String()
 	}
-	return server + mcpRestartSeatMark + seat.String()
+	if mode != MCPRestartAll {
+		entry += mcpRestartModeMark + string(mode)
+	}
+	return entry
 }
 
-// MCPRestartTarget reads an entry back into its server and seat, reporting
-// false for one [MCPRestartEntry] did not write.
-func MCPRestartTarget(entry string) (string, uuid.UUID, bool) {
-	server, seat, scoped := strings.Cut(entry, mcpRestartSeatMark)
+// MCPRestartTarget reads an entry back into its server, its seat and its mode,
+// reporting false for one [MCPRestartEntry] did not write: a mode a newer build
+// names included, which this one could only carry out as something else.
+func MCPRestartTarget(entry string) (string, uuid.UUID, MCPRestartMode, bool) {
+	target, named, moded := strings.Cut(entry, mcpRestartModeMark)
+	mode := MCPRestartAll
+	if moded {
+		if mode = MCPRestartMode(named); mode != MCPRestartDown {
+			return "", uuid.Nil, "", false
+		}
+	}
+	server, seat, scoped := strings.Cut(target, mcpRestartSeatMark)
 	if server == "" {
-		return "", uuid.Nil, false
+		return "", uuid.Nil, "", false
 	}
 	if !scoped {
-		return server, uuid.Nil, true
+		return server, uuid.Nil, mode, true
 	}
 	id, err := uuid.Parse(seat)
 	if err != nil || id == uuid.Nil {
-		return "", uuid.Nil, false
+		return "", uuid.Nil, "", false
 	}
-	return server, id, true
+	return server, id, mode, true
 }
 
 // MCPRestartKey is an entry's key in the register.
@@ -132,7 +168,7 @@ func MCPRestartEntryOf(key string) (string, bool) {
 	if !ok || len(segments) != 2 || segments[0] != MCPRestartClass {
 		return "", false
 	}
-	if _, _, ok := MCPRestartTarget(segments[1]); !ok {
+	if _, _, _, ok := MCPRestartTarget(segments[1]); !ok {
 		return "", false
 	}
 	return segments[1], true

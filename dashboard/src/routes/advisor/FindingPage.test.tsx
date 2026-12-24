@@ -13,22 +13,40 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, QueryError, Store } from "~/protocol/index.ts";
 import { FindingPage } from "./FindingPage.tsx";
 import type {
+  AdvisorAct,
   AdvisorAction,
   AdvisorFindingDetail,
+  AdvisorHistoryEntry,
   AdvisorLook,
   AdvisorStep,
   AdvisorSteps,
 } from "~/protocol/advisorFindings.ts";
 import type { ChangesAnswer } from "~/contract/changes.ts";
 import type { EngineErrorsAnswer } from "~/contract/engineErrors.ts";
+import type { McpServersStatusAnswer } from "~/contract/mcp.ts";
 import type { FleetAnswer } from "~/protocol/index.ts";
 import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
+import type { ModelEntriesAnswer } from "~/protocol/models.ts";
 
 // AN AGE THE PAGE SAYS IS GIVEN WITH A HALF: it counts whole minutes on a clock that may be
 // a second behind this file's (`lib/clock.ts`), so exactly 20 minutes back can read 19.
 const NOW = Date.now();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const ID = "00000000-0000-4000-8000-000000000042";
+
+/** One line of a finding's history, `minutes` back, the engine's unless it says whose. */
+const line = (
+  event: string,
+  minutes: number,
+  over: Partial<AdvisorHistoryEntry> = {},
+): AdvisorHistoryEntry => ({
+  at: ago(minutes),
+  event,
+  by: { kind: "engine", handle: "" },
+  moved: [],
+  act: null,
+  ...over,
+});
 
 function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail {
   return {
@@ -47,6 +65,7 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
       unit: "",
       schedule: "",
     },
+    alarm: null,
     title: "Agent runs share the engine's server.",
     why: "Runs share the server, so a runaway run slows every seat.",
     item: "",
@@ -64,6 +83,7 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
     last_confirmed_at: ago(4),
     closed_at: null,
     effect_due_at: null,
+    alone: false,
     confirmed: "fresh",
     revision: 1,
     seen_before: 0,
@@ -76,7 +96,7 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
     seats: [],
     actions: { primary: null, secondary: [] },
     premise_checked_at: null,
-    history: [{ at: ago(60 * 24), event: "opened", by: { kind: "engine", handle: "" }, moved: [] }],
+    history: [line("opened", 60 * 24)],
     episodes: [],
     ...patch,
   };
@@ -99,6 +119,8 @@ let engine: {
   reports?: IssueReportsAnswer;
   errors?: EngineErrorsAnswer;
   fleet?: FleetAnswer;
+  servers?: McpServersStatusAnswer;
+  models?: ModelEntriesAnswer;
   changes?: ChangesAnswer;
   refuses?: string;
 };
@@ -139,9 +161,13 @@ function mount(
               ? engine.errors
               : name === "fleet"
                 ? engine.fleet
-                : name === "changes"
-                  ? engine.changes
-                  : {},
+                : name === "mcp_servers_status"
+                  ? engine.servers
+                  : name === "llm_entries"
+                    ? engine.models
+                    : name === "changes"
+                      ? engine.changes
+                      : {},
     );
   };
   const control: AssistantControl = {
@@ -196,6 +222,7 @@ test("the model's explanation is headed as the model's, and a model finding is m
 
 /** What the Advisor's model found when it looked into a finding 20.5 minutes ago. */
 const look = (over: Partial<AdvisorLook> = {}): AdvisorLook => ({
+  run: "run-2",
   at: ago(20.5),
   outcome: "setting",
   cause: "The backups' bucket is in another region.",
@@ -253,6 +280,140 @@ test.each([
   const part = await found();
   expect(part.textContent).toContain(says);
   expect(part.textContent).not.toContain("It read");
+});
+
+/** Something the Advisor did by itself in its last look, unless it says otherwise. */
+const did = (over: Partial<AdvisorAct> = {}): AdvisorAct => ({
+  run: "run-2",
+  did: "Tested MCP server linear",
+  method: "POST",
+  path: "/mcp-servers/linear/check",
+  result: "taken",
+  refusal: null,
+  ...over,
+});
+
+/** The finding's timeline, each line's words over its caption. */
+const timeline = async () =>
+  within(await screen.findByRole("region", { name: "What happened to it" }))
+    .getAllByRole("listitem")
+    .map((l) => [...l.querySelectorAll("p")].map((p) => p.textContent));
+
+// WHAT THE ADVISOR DID BY ITSELF IS SAID TWICE OVER: beside what its look found, for what
+// that look did and no earlier one, with the way to the switch; and on the timeline, each
+// thing dated with what became of it, a person's change beside it still theirs. One nothing
+// answered never reads as done.
+//
+// Mutations, each red: count an earlier look's acts as this one's; leave the result out where
+// it was not done; say "A change was applied" of the Advisor's own ending.
+test("what the Advisor did by itself is said, with what became of each", async () => {
+  mount(
+    detail({
+      state: "applied",
+      alone: true,
+      effect_due_at: new Date(NOW + 3_600_000).toISOString(),
+      look: look({ outcome: "fixed", cause: "Its sign-in had lapsed.", advice: "", read: [] }),
+      history: [
+        line("opened", 90),
+        line("acted", 80, { act: did({ run: "run-1", result: "refused", refusal: "conflict" }) }),
+        line("looked", 79),
+        line("acted", 22, { act: did() }),
+        line("acted", 21, {
+          act: did({ did: "Tried again what is down of MCP server linear", result: "unanswered" }),
+        }),
+        line("applied", 20),
+      ],
+    }),
+  );
+  const part = await found();
+  expect(part.textContent).toContain(
+    "Its sign-in had lapsed.It ended this by itself: tested MCP server linear · tried again what is " +
+      "down of MCP server linear (no answer, so it may not have been done). What it may do",
+  );
+  expect(part.textContent).not.toContain("conflict");
+  expect(within(part).getByRole("link", { name: "What it may do" }).getAttribute("href")).toBe(
+    "#/settings/advisor",
+  );
+  const lines = await timeline();
+  expect(lines.map(([words]) => words)).toEqual([
+    "Found",
+    "Tested MCP server linear",
+    "Looked into by the Advisor's model",
+    "Tested MCP server linear",
+    "Tried again what is down of MCP server linear",
+    "Ended by the Advisor itself",
+  ]);
+  expect(lines.map(([, caption]) => caption!.split(" · ").slice(1).join(" · "))).toEqual([
+    "",
+    "by the Advisor itself · refused (conflict)",
+    "",
+    "by the Advisor itself · done",
+    "by the Advisor itself · no answer, so it may not have been done",
+    "",
+  ]);
+  // WHERE IT STANDS: nothing was applied to it, and it is being checked.
+  expect(screen.getByText("Checking")).toBeDefined();
+  expect(
+    screen.getByText(/ended by the Advisor itself, checking until .* that it is gone/),
+  ).toBeDefined();
+});
+
+// A LOOK THAT DID SOMETHING AND ENDED NOTHING says what it did, never that it ended it, and
+// one that did nothing says nothing of it.
+test("what a look did is said whatever it came to", async () => {
+  mount(detail({ look: look(), history: [line("acted", 21, { act: did() })] }));
+  expect((await found()).textContent).toContain("It did this by itself: tested MCP server linear.");
+  cleanup();
+  mount(detail({ look: look() }));
+  expect((await found()).textContent).not.toContain("by itself");
+});
+
+// WHOSE DOING ENDED IT IS SAID EVERYWHERE IT STANDS: a person's change that did not help is
+// a change, and the Advisor's own ending that did not last came back.
+//
+// Mutations, each red: word every ending after the newest; close every one as a person's.
+test("an ending that did not last says whose it was", async () => {
+  const person = { kind: "person", handle: "jane" };
+  mount(
+    detail({
+      // UNDER AN HOUR: a longer one reads "yesterday" to whoever runs this after midnight.
+      ineffective: { fix_digest: "x", applied_at: ago(31), alone: true },
+      history: [
+        line("applied", 50, { by: person }),
+        line("ineffective", 40),
+        line("applied", 31),
+        line("ineffective", 1),
+      ],
+      episodes: [
+        {
+          id: "e-1",
+          opened_at: ago(9000),
+          closed_at: ago(8000),
+          close_reason: "fixed_by_this",
+          alone: true,
+        },
+        {
+          id: "e-2",
+          opened_at: ago(7000),
+          closed_at: ago(6000),
+          close_reason: "fixed_by_this",
+          alone: false,
+        },
+      ],
+    }),
+  );
+  expect((await timeline()).map(([words]) => words)).toEqual([
+    "A change was applied by jane",
+    "The change did not clear it",
+    "Ended by the Advisor itself",
+    "It came back",
+  ]);
+  expect(screen.getByText(/came back after the Advisor ended it 31 minutes ago/)).toBeDefined();
+  expect(
+    within(screen.getByRole("region", { name: "Seen before" }))
+      .getAllByRole("listitem")
+      .map((e) => e.lastElementChild!.textContent),
+  ).toEqual(["Fixed by the Advisor itself", "Fixed by the change applied here"]);
 });
 
 // Mutation: say it only where nothing has looked into it yet.
@@ -316,9 +477,9 @@ test("a dismissal already lifted is not offered again", async () => {
       close_reason: "dismissed_known",
       closed_at: ago(30),
       history: [
-        { at: ago(90), event: "opened", by: { kind: "engine", handle: "" }, moved: [] },
-        { at: ago(30), event: "closed", by: { kind: "person", handle: "jane" }, moved: [] },
-        { at: ago(10), event: "released", by: { kind: "person", handle: "jane" }, moved: [] },
+        line("opened", 90),
+        line("closed", 30, { by: { kind: "person", handle: "jane" } }),
+        line("released", 10, { by: { kind: "person", handle: "jane" } }),
       ],
     }),
   );
@@ -866,6 +1027,7 @@ function mountAlarm(
       class: "engine.alarm",
       title: "A server's disk is nearly full.",
       subject: { kind: "alarm", id: "volume_low", name: "", seat: "", unit: "", schedule: "" },
+      alarm: "volume_low",
       ...over,
     }),
   );
@@ -928,6 +1090,72 @@ test("an alarm that cleared says so, and when its finding closes", async () => {
   cleanup();
   mountAlarm({ "data-0": [] }, [], { state: "resolved", closed_at: ago(5) });
   expect(await screen.findByText("No node has this alarm now.")).toBeDefined();
+});
+
+/** The page of the finding of `alarm` about one tool server or model, over what the engine says of each. */
+function mountEntryAlarm(kind: "tool_server" | "model", name: string, alarm: string): void {
+  mount(
+    detail({
+      class: "engine.alarm",
+      title: "Something is down.",
+      item: name,
+      subject: { kind, id: name, name, seat: "", unit: "", schedule: "" },
+      alarm,
+    }),
+  );
+  engine.errors = { errors: [], silent: [] };
+  const said = (key: string, detail: string, minutes: number) => ({
+    key,
+    detail,
+    since: ago(minutes),
+  });
+  engine.servers = {
+    reading: "admin",
+    alarms: [
+      { kind: "mcp_server_partial", entries: [said("linear", "one of two is down", 90.5)] },
+      {
+        kind: "mcp_server_failing",
+        entries: [said("github", "exit status 1", 70.5), said("linear", "no such host", 40.5)],
+      },
+    ],
+  } as unknown as McpServersStatusAnswer;
+  engine.models = {
+    reading: "admin",
+    alarms: [{ kind: "llm_sign_in_refused", entries: [said("claude", "401 revoked", 20.5)] }],
+  } as unknown as ModelEntriesAnswer;
+}
+
+// AN ALARM OF ONE TOOL SERVER OR MODEL SHOWS WHAT THE ENGINE LAST HEARD OF THAT ONE, and the
+// way to its page: which nodes have the alarm says nothing of it, since every node judges
+// every model and server alike.
+//
+// Mutations, each red: show the kind's first server; show another alarm of the server's; ask
+// for the models of a tool server; list nodes.
+test("an alarm of one tool server or model shows what was last heard of it", async () => {
+  mountEntryAlarm("tool_server", "linear", "mcp_server_failing");
+  const where = () => screen.findByRole("region", { name: "Where it stands" });
+  const rows = async () =>
+    (await within(await where()).findAllByRole("listitem")).map((r) => r.textContent);
+  expect(await rows()).toEqual(["linearbegan 40 minutes agono such host"]);
+  expect(
+    within(await where())
+      .getByRole("link", { name: "linear" })
+      .getAttribute("href"),
+  ).toBe("#/settings/mcp-tools/servers/linear");
+  expect(asked).toContain("mcp_servers_status");
+  expect(asked).not.toContain("llm_entries");
+  expect(asked).not.toContain("fleet");
+  cleanup();
+  mountEntryAlarm("model", "claude", "llm_sign_in_refused");
+  expect(await rows()).toEqual(["claudebegan 20 minutes ago401 revoked"]);
+  expect(
+    within(await where())
+      .getByRole("link", { name: "claude" })
+      .getAttribute("href"),
+  ).toBe("#/settings/models/claude");
+  cleanup();
+  mountEntryAlarm("model", "gpt", "llm_sign_in_refused");
+  expect(await screen.findByText(/This alarm has cleared\. The finding closes/)).toBeDefined();
 });
 
 // ONE THAT STOPPED SAYS SO until the Advisor's next check closes it, and a server that
