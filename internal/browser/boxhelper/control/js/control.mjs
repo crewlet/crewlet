@@ -161,6 +161,7 @@ class Control {
   // beside another call, which may be changing it. What was told stands however
   // the call ends: only an answer the Tab was sent before has the guard look
   // where that came to.
+  // The model's own click is not covered (doc.go's "The box's claim").
   sends(call) {
     const { order, current, astray } = this.view.pages.mirror ?? { order: [] }
     const alone = this.hold.flight.n === 0

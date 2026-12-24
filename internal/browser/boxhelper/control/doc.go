@@ -55,29 +55,28 @@
 //
 // # What the model is told
 //
-// Every end of a hold, and every ended record of an epoch the box never
-// placed, leaves the model an untold end of its epoch in the engine's words:
-// an ended record's of its epoch off relay.sock (internal/browser's Command),
-// else the hold's own words for an end the box never heard, true of a lapse, a
-// run's end and any end it missed. The first call of an allowed tool on any
-// model connection, with no hold of its job live, is answered with every
-// untold end's words, the oldest first, a blank line between, then the tabs
-// their holds' reports name, and words.closing once after them
-// (internal/browser's ClosingWords), as an error never forwarded, and every
-// untold end is cleared: deny-once. The engine's words are never fenced; the
-// tabs are told in its words too (words.tabs, opened, closed and more), each
-// tab's title and origin, a page's words, inside the call's own connection's
-// fence, the first control.report_tabs each way across the ends, the rest
-// counted; an epoch's hold placed again after it lapsed adds its tabs to that
-// epoch's untold end, as the seat's holder merges the two reports. A call
-// refused while held tells nothing, so its end is told after it. Untold ends
-// are the supervisor's, not a job's, since the next job's model works in the
-// browser a person left; at most control.untold are kept (coord's
-// MaxBrowserControlEnds, read where it is declared), one an epoch of a job,
-// the newest. An ended applies once an epoch: one for an end the model was
+// Every end of a hold, and every ended record of an epoch the box never placed,
+// leaves the model an untold end of its epoch in the engine's words: an ended
+// record's of its epoch off relay.sock (internal/browser's Command), else the
+// hold's own words for an end the box never heard, true of a lapse, a run's end
+// and any end it missed. The first call of an allowed tool on any model
+// connection, with no hold of its job live, is answered with every untold end's
+// words, the oldest first, a blank line between, then the tabs their holds'
+// reports name, and words.closing once after them (internal/browser's
+// ClosingWords), as an error never forwarded, and every untold end is cleared:
+// deny-once. The engine's words are never fenced; the tabs are told in its
+// words too (words.tabs, opened, closed and more), each tab's title and origin,
+// a page's words, inside the call's own connection's fence, the first
+// control.report_tabs each way across the ends, the rest counted; an epoch's
+// hold placed again after it lapsed adds its tabs to that epoch's untold end,
+// as the seat's holder merges the two reports. A call refused while held tells
+// nothing. Untold ends are the supervisor's, not a job's, since the next job's
+// model works in the browser a person left; at most control.untold are kept
+// (coord's MaxBrowserControlEnds, read where it is declared), one an epoch of a
+// job, the newest. An ended applies once an epoch: one for an end the model was
 // told of in the hold's own words is kept anew, so the engine's account still
-// reaches it, and a repeat changes nothing. The log counts what it tells,
-// never its words.
+// reaches it, and a repeat changes nothing. The log counts what it tells, never
+// its words.
 //
 // A told record says a run's wait told the model of an epoch's end: its untold
 // end is dropped, so deny-once does not tell it again. One that comes first,
@@ -229,31 +228,29 @@
 // The control listens on every context of each browser the supervisor serves,
 // from its start, for each dialog a page opens and closes, so a person taking
 // the browser to unstick a page sees one the model's last call raised before
-// the take, which a listener added at the take never hears of. Any listener
-// stops Playwright's own default, a beforeunload accepted and any other
-// dismissed, so the control applies it itself to a dialog nobody would answer:
-// one that opens while no hold lives with no listener but its own on its page
-// or context (Playwright MCP listens on each page its model connection uses),
-// and, once no hold lives, each still open with none. A later epoch placed over
-// a hold is one change of it, never a moment with no hold, so its person would
-// answer what the last was shown. The state lists the open dialogs
-// (internal/browser's Dialog), the page in view's first and then the newest, at
-// most control.dialogs, each on a tab it lists: a message's first
-// control.dialog_chars characters, its lines kept and its other controls
-// stripped, marked cut where more followed, and a prompt's default's first
-// control.default_chars, its controls stripped, as no Chromium bounds one. Ids
-// run in the registry's boot, which draws a new one past nine digits, as for
-// tabs. A dialog event accepts or dismisses one by its id, a prompt accepted
-// with the person's text (above), else its default, as one accepted untouched
-// is.
+// the take. Any listener stops Playwright's own default, a beforeunload
+// accepted and any other dismissed, so the control applies it itself to a
+// dialog nobody would answer: one that opens while no hold lives with no
+// listener but its own on its page or context (Playwright MCP listens on each
+// page its model connection uses), and, once no hold lives, each still open
+// with none. A later epoch placed over a hold is one change of it, never a
+// moment with no hold, so its person would answer what the last was shown. The
+// state lists the open dialogs (internal/browser's Dialog), the page in view's
+// first and then the newest, at most control.dialogs, each on a tab it lists: a
+// message's first control.dialog_chars characters, its lines kept and its other
+// controls stripped, marked cut where more followed, and a prompt's default's
+// first control.default_chars, its controls stripped, as no Chromium bounds
+// one. Ids run in the registry's boot, which draws a new one past nine digits,
+// as for tabs. A dialog event accepts or dismisses one by its id, a prompt
+// accepted with the person's text (above), else its default, as one accepted
+// untouched is.
 //
 // While a hold lives the control listens on each page for its file chooser,
 // which a listener makes Playwright hold back from the browser, as Playwright
-// MCP's own does while the model is connected, so listening only then changes
-// nothing outside a hold. The state names the chooser, its tab and whether it
-// takes several files, until that tab's next navigation, the person's next
-// event on it, or the hold's end. Nothing is ever set on it, so nothing
-// reaches the box from a person watching.
+// MCP's own does while the model is connected. The state names the chooser, its
+// tab and whether it takes several files, until that tab's next navigation, the
+// person's next event on it, or the hold's end. Nothing is ever set on it, so
+// nothing reaches the box from a person watching.
 //
 // A person's left press on an enabled select that draws its options as a popup,
 // which the screencast never draws (both pins), is offered instead of
@@ -296,7 +293,9 @@
 // of a field: a page's script may outrun it, moving the focus or navigating
 // between a check and the keys it lets through, opening a picker itself
 // (showPicker), or writing over a document the guard did not read, the box
-// hearing nothing, so a person's word outlasts it.
+// hearing nothing, so a person's word outlasts it. A frame that hangs and wakes
+// while a person types can take what they type at that moment before the box
+// has judged it.
 //
 // # The suite
 //
