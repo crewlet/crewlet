@@ -84,8 +84,9 @@ _END_KEPT = 1024
 _FLOOR_RESULT_CHARS = 8_000
 
 # The record's line for a request Hermes lost and sends again (requestlost.go's lostRequestMark), and the warnings
-# that say so, the main loop's or a subagent's, on either logger or one below it: a reply dropped part-way and a
-# failed call whose error is its connection's, each with an attempt left (measured on 0.23.3). A status error's is of
+# that say so, the main loop's or a subagent's, on either logger or one below it: a reply dropped part-way, WHATEVER
+# HERMES CALLS THE DROP ("drop", "drop mid tool-call"; "exhausted" comes on the last attempt alone), and a failed
+# call whose error is its connection's, each with an attempt left (measured on 0.23.3). A status error's is of
 # another type: a 429 or a 500 bills nothing. One whose connection was never made was not sent; a refused port reads
 # as any other APIConnectionError, so it is marked.
 _REQUEST_LOST = '{"type":"crewlet.request_lost"}'
@@ -93,7 +94,7 @@ _REQUEST_LOST = '{"type":"crewlet.request_lost"}'
 _REQUEST_UNANSWERED = '{"type":"crewlet.request_unanswered"}'
 _LOST_LOGGERS = ("agent.stream_diag", "agent.conversation_loop")
 _LOST_WARNING = re.compile(
-    r"^Stream drop on attempt (\d+)/(?!\1\b)\d+|^API call failed \(attempt (\d+)/(?!\2\))\d+\) error_type="
+    r"^Stream .{1,80}? on attempt (\d+)/(?!\1\b)\d+|^API call failed \(attempt (\d+)/(?!\2\))\d+\) error_type="
     r"(?!Connect(?:Timeout|Error)\b|PoolTimeout\b)\w*(?:Connection|Timeout|Protocol|Read|Network)\w*"
 )
 
