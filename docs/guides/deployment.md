@@ -781,12 +781,12 @@ So every member of an embedded cluster compares its number of messages with the 
 **While a copy is short, don't stop, restart, upgrade or replace another member. Wait until the alarm is gone.** There are two exceptions, and the alarm names the member when its refill waits for one:
 
 - Start a member that is stopped.
-- Restart a member that raises [`stream_writes_stopped`](#a-stream-that-is-no-longer-written), once its volume is well and the alarm speaks of no refill under way. It writes nothing until then, so its copy never catches up.
+- Restart a member that raises [`stream_writes_stopped`](#a-stream-that-is-no-longer-written), once its volume is well, whether a refill is under way or not. It writes nothing until then, so its copy never catches up.
 
 Least of all touch a member that the alarm says holds the stream whole. If such a one is stopped or has to be restarted, and no other holds the stream whole, copy its `store_dir` before it starts. The reasons:
 
 - **Before the refill**, a whole copy that was away can come back as short as the short one, however briefly it was away. That happens when the short member leads meanwhile, and what the whole one alone still held is then gone for good.
-- **During the refill**, from the moment the short copy has left until the new one is filled, the stream has two copies, which confirm every write together. If either member stops, the stream stops too, and stays so until that member is back: with three members nothing else is left to confirm a write. A bucket is filled within seconds, a large object stream takes longer. The alarm stands all that time and says since when the copy is being refilled. If the stream takes no writes meanwhile, it says so first, with the member to start.
+- **During the refill**, from the moment the short copy has left until the new one is filled, the stream has two copies, which confirm every write together. If either member stops, the stream stops too, and stays so until that member is back: with three members nothing else is left to confirm a write. A bucket is filled within seconds, a large object stream takes longer. The alarm stands all that time and says since when the copy is being refilled. If the stream takes no writes meanwhile, it says so first, with the member to start. If every member is there and the stream still has no leader after half a minute, the broker of one of them can no longer write its files, which may show only when the short copy leaves. The alarm then says to restart the member that raises `stream_writes_stopped`, and the refill goes on by itself after that.
 
 A rolling upgrade doesn't wait for this by itself, since a short copy doesn't show in `/ready`: pause it while the alarm stands.
 
@@ -823,7 +823,7 @@ The node reads its broker's own health check for this, and raises [`stream_write
 - **A stream with one copy**, as every stream on a single node, takes no writes at all from then on.
 - **A stream with three copies** goes on without the one that failed. A second one that fails ends its writes, and the member that is still well raises nothing.
 
-What to do: look at the volume under `stream.store_dir`, and once it is well, restart that node. With several members, restart one at a time, each once the one before it raises no [`stream_copy_short`](#a-member-whose-copy-is-short). Don't wait for that alarm on a node that you haven't restarted, because its refill can be waiting for this restart. Only let a refill that is under way end first. If the alarm names this node as the only one that holds a stream whole, copy the `store_dir` while the node is stopped.
+What to do: look at the volume under `stream.store_dir`, and once it is well, restart that node. With several members, restart one at a time, each once the one before it raises no [`stream_copy_short`](#a-member-whose-copy-is-short). Don't wait for that alarm on a node that you haven't restarted, because its refill can be waiting for this restart, even one that is under way. If the alarm names this node as the only one that holds a stream whole, copy the `store_dir` while the node is stopped.
 
 **Where to look when it's the leases.** The stream that fails may be the one that holds the leases (`KV_crewlet_leases`), on a single node or once two of three copies have failed. Then no heartbeat gets out, and each node drops its agents within `coordination.lease_ttl_seconds`, logged as `seat_dropped_unrenewable`. The alarm still stands wherever a node speaks for itself:
 

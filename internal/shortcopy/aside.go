@@ -126,7 +126,7 @@ func refusal(kept []*aside) string {
 		}
 	}
 	if tries := len(kept) - cut; tries > 1 {
-		return fmt.Sprintf("it was refilled %d times and came out short each time, so look at this node's volume, then remove %s to have it tried again",
+		return fmt.Sprintf("it was refilled %d times and came out short each time, so look at this node's volume, then copy %s elsewhere and remove it here to have it tried again",
 			tries, filepath.Dir(kept[0].dir))
 	}
 	return ""

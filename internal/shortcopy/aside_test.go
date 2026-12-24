@@ -219,10 +219,10 @@ func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
 	}{
 		"nothing kept":          {nil, ""},
 		"short":                 {of(outcomeShort), ""},
-		"short twice":           {of(outcomeShort, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then remove /kept/S to have it tried again"},
+		"short twice":           {of(outcomeShort, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then copy /kept/S elsewhere and remove it here to have it tried again"},
 		"short on the old log":  {of(outcomeCut), ""},
 		"and then short":        {of(outcomeCut, outcomeShort), ""},
-		"and twice":             {of(outcomeShort, outcomeCut, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then remove /kept/S to have it tried again"},
+		"and twice":             {of(outcomeShort, outcomeCut, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then copy /kept/S elsewhere and remove it here to have it tried again"},
 		"whole":                 {of(outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"whole the second time": {of(outcomeShort, outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"a try not finished":    {used, "the last try was not finished, and is given up at 2026-12-23T12:10:00Z"},

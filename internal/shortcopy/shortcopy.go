@@ -247,8 +247,9 @@ type streamCopy struct {
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
 	members []string
-	// leads is whether it leads the stream, and led whether it knows who does.
-	leads, led bool
+	// leads is whether it leads the stream, and leader who does by its account.
+	leads  bool
+	leader string
 
 	msgs, first, last uint64
 	// firstAt is when the first message was stored; zero on an empty copy.
@@ -281,7 +282,11 @@ func copiesIn(info *server.JSInfo, member string) map[string]streamCopy {
 			if s.Cluster == nil || s.RaftGroup == "" {
 				continue
 			}
-			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: s.Cluster.Leader == member, led: s.Cluster.Leader != "",
+			leader := s.Cluster.Leader
+			if leader == member && s.Cluster.RaftGroup != "" && s.Cluster.LeaderSince == nil {
+				leader = "" // Its log closed while it led: it still names itself, but not since when.
+			}
+			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: leader == member, leader: leader,
 				msgs: s.State.Msgs, first: s.State.FirstSeq, last: s.State.LastSeq, bytes: s.State.Bytes,
 				moving: s.Cluster.Desired != nil, members: []string{member}}
 			if c.msgs > 0 {
@@ -368,9 +373,11 @@ type Short struct {
 	// Refill is where taking the copy anew stands ([Watch.Refill]), or why it hasn't
 	// begun. Empty where it is about to.
 	Refill string
-	// Halted is the members that are away while the stream has no leader: it takes no
-	// writes until they are back. None where it takes them.
-	Halted []string
+	// Halted is whether the stream has no leader and takes no writes, and Away the members
+	// of it that are away then. With none away one that answers can't write its log any
+	// more, which its own broker says (internal/stoppedwrites).
+	Halted bool
+	Away   []string
 }
 
 // difference is a loss that no look since the first has found gone.
@@ -435,13 +442,17 @@ type record struct {
 	// moved is when a consumer was given up that this member hasn't won since.
 	moved map[consumer]time.Time
 	// said is each other member's latest report, for what takes the whole group or
-	// asks who is there; held why a short copy is not taken anew, filling the ones
-	// that were and haven't been seen whole since, and halted the members without
-	// which a short stream takes no writes now.
+	// asks who is there; held why a short copy is not taken anew, and filling the ones
+	// that were and haven't been seen whole since.
 	said    map[string]report
 	held    map[string]string
 	filling map[string]Short
-	halted  map[string][]string
+	// halted is the short streams that take no writes, with the members of each that are
+	// away; unled since when nobody has led one whose members are all there; and wholes
+	// who held each whole at the last look that could tell ([record.whole]).
+	halted map[string][]string
+	unled  map[string]time.Time
+	wholes map[string][]string
 	// settled is how long the others have to have been up for a refill.
 	settled time.Duration
 }
@@ -487,7 +498,7 @@ func newRecord(self string) *record {
 	return &record{self: self, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]string{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, moved: map[consumer]time.Time{}, said: map[string]report{}, held: map[string]string{}, filling: map[string]Short{},
-		halted: map[string][]string{}, settled: settledFor}
+		halted: map[string][]string{}, unled: map[string]time.Time{}, wholes: map[string][]string{}, settled: settledFor}
 }
 
 // handOver is a lead to give up.
@@ -686,15 +697,36 @@ func (r *record) short() []Short {
 	maps.Copy(worst, r.filling)
 	out := make([]Short, 0, len(worst))
 	for _, s := range worst {
-		s.Whole, s.Halted = r.whole(s), r.halted[s.Stream]
+		s.Whole = r.whole(s)
+		s.Away, s.Halted = r.halted[s.Stream]
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b Short) int { return strings.Compare(a.Stream, b.Stream) })
 	return out
 }
 
-// whole is the members whose copy of s's stream holds as much as s.Member's.
+// whole is the members whose copy of s's stream holds as much as s.Member's, by the last
+// look at which that one answered: while it is away the others go on taking messages, and
+// a short copy soon counts more than it did.
 func (r *record) whole(s Short) []string {
+	if was := r.wholes[s.Stream]; slices.Contains(was, s.Member) {
+		return was
+	}
+	return r.wholeNow(s)
+}
+
+// onlyWhole is whether member alone is known to hold a stream whole that this one lacks
+// messages of. Started again it can come back as short, so its store is copied first.
+func (r *record) onlyWhole(stream, member string) bool {
+	for _, s := range r.short() {
+		if s.Stream == stream {
+			return slices.Equal(s.Whole, []string{member})
+		}
+	}
+	return false
+}
+
+func (r *record) wholeNow(s Short) []string {
 	members, fullest := []string{s.Member}, r.said[s.Member].copies[s.Stream]
 	for member, said := range r.said {
 		if member != s.Member && judge(said.copies[s.Stream], fullest) == (verdict{compared: true}) {

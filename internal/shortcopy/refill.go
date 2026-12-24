@@ -58,6 +58,11 @@ const (
 	// whose copy is short): one who only goes too fast never meets a refill.
 	settledFor = 2 * time.Minute
 
+	// unledFor is how long a stream has nobody that leads it, with every member there,
+	// before that is said. An election takes 9 s at most, nats-server's longest timeout,
+	// and one that nobody wins is followed by the next.
+	unledFor = 30 * time.Second
+
 	// leaveEvery is how soon the group is asked again to remove this member: well
 	// within the 50 ms after which the leader picks one itself.
 	leaveEvery = time.Millisecond
@@ -178,32 +183,51 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	m.takeNext(ctx, own, kept, err, now)
 }
 
-// halts notes which of the short streams take no writes now, and without whom.
+// halts notes who holds each of the short streams whole, which of them take no writes now,
+// and without whom.
 func (m *mender) halts(own map[string]streamCopy, now time.Time) {
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
 	r := m.w.record
 	clear(r.halted)
+	unled, wholes := map[string]time.Time{}, map[string][]string{}
 	for _, s := range r.short() {
-		if away := r.haltedBy(s.Stream, own, now); len(away) > 0 {
-			r.halted[s.Stream] = away
+		if wholes[s.Stream] = r.whole(s); !r.away(s.Member, now) {
+			wholes[s.Stream] = r.wholeNow(s)
 		}
+		away, halted := r.haltedBy(s.Stream, own, now)
+		if !halted {
+			continue
+		}
+		if len(away) == 0 {
+			// Counted from when all are there: one that is just back is being elected with.
+			since, seen := r.unled[s.Stream]
+			if !seen {
+				since = now
+			}
+			if unled[s.Stream] = since; now.Sub(since) < unledFor {
+				continue
+			}
+		}
+		r.halted[s.Stream] = away
 	}
+	r.unled, r.wholes = unled, wholes
 }
 
-// haltedBy is the members of stream's group that are away while no copy knows a leader
-// of it. Where nobody is away an election is under way, and over within seconds. Where
-// nobody answers, it may be this member that is cut off, and the others may write.
-func (r *record) haltedBy(stream string, own map[string]streamCopy, now time.Time) (away []string) {
-	copies, answered := r.copiesOf(stream, own, now), false
+// haltedBy is whether nobody leads stream, and which members of its group are away.
+// A leader that a copy names is believed unless that member says otherwise: one whose raft
+// log closed goes on naming the leader it had last. Where nobody answers, it may be this
+// member that is cut off, and the others may write.
+func (r *record) haltedBy(stream string, own map[string]streamCopy, now time.Time) (away []string, halted bool) {
+	copies := r.copiesOf(stream, own, now)
 	for member, c := range copies {
-		if c.led {
-			return nil
+		if c.leader != "" && (copies[c.leader].leads || c.leader != r.self && r.away(c.leader, now)) {
+			return nil, false
 		}
-		answered = answered || member != r.self
+		halted = halted || member != r.self
 	}
-	if !answered {
-		return nil
+	if !halted {
+		return nil, false
 	}
 	for _, c := range copies {
 		for _, member := range c.members {
@@ -213,7 +237,7 @@ func (r *record) haltedBy(stream string, own map[string]streamCopy, now time.Tim
 		}
 	}
 	slices.Sort(away)
-	return away
+	return away, true
 }
 
 // takeNext takes one short copy anew, unless another is still being filled, and
@@ -453,15 +477,22 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		c, stood := copies[member], r.said[member].stood[stream]
 		switch {
 		case r.away(member, now):
-			return leader, "member " + member + " is stopped or can't be reached: start it"
+			start := "start it"
+			if r.onlyWhole(stream, member) {
+				start = "copy its stream.store_dir, then start it"
+			}
+			return leader, "member " + member + " is stopped or can't be reached: " + start
 		case now.Sub(r.said[member].since) < r.settled:
 			return leader, "member " + member + " has been up for less than two minutes"
 		case c.group != mine.group:
 			return leader, "member " + member + " doesn't show its copy yet"
 		case ends.ahead(c, stream) && now.Sub(stood) >= lookEvery:
 			// Its broker writes it no more (internal/stoppedwrites), which it says itself.
-			return leader, "member " + member + "'s copy has stood still since " + stood.UTC().Format(time.RFC3339) +
-				": restart that member, once its volume is well"
+			restart := "restart that member, once its volume is well"
+			if r.onlyWhole(stream, member) {
+				restart = "once its volume is well, stop that member, copy its stream.store_dir, then start it"
+			}
+			return leader, "member " + member + "'s copy has stood still since " + stood.UTC().Format(time.RFC3339) + ": " + restart
 		}
 	}
 	if _, looked := ends.before[stream]; !looked {

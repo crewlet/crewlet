@@ -42,11 +42,11 @@ func (e *Engine) shortCopiesReading(now time.Time, out *statelog.Reading) {
 func shortCopies(short []shortcopy.Short, now time.Time, out *statelog.Reading) {
 	out.ShortCopies = len(short)
 	for _, s := range short {
-		if halted, was := len(s.Halted) > 0, len(out.ShortCopyHalted) > 0; was && !halted || was == halted && s.Missing <= out.ShortCopyMissing {
+		if out.ShortCopyHalted && !s.Halted || out.ShortCopyHalted == s.Halted && s.Missing <= out.ShortCopyMissing {
 			continue
 		}
 		out.ShortCopyStream, out.ShortCopyMember, out.ShortCopyMissing = s.Stream, s.Member, s.Missing
-		out.ShortCopyWhole, out.ShortCopyRefill, out.ShortCopyHalted = s.Whole, s.Refill, s.Halted
+		out.ShortCopyWhole, out.ShortCopyRefill, out.ShortCopyHalted, out.ShortCopyAway = s.Whole, s.Refill, s.Halted, s.Away
 		out.ShortCopyFor = max(now.Sub(s.Since), 0)
 	}
 }

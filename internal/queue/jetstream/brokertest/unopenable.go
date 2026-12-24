@@ -21,6 +21,45 @@ func Unopenable(t testing.TB, storeDir, stream string) (mend func()) {
 	return loop(t, messageDir(t, storeDir, stream))
 }
 
+// UnopenableLog is [Unopenable] for the raft log of the one replicated stream that broker
+// keeps. Where the log held entries as the broker started ([LogHolds]) and got none since,
+// it has no file of it open, and closes the log at the next entry.
+func UnopenableLog(t testing.TB, storeDir string) (mend func()) {
+	t.Helper()
+	return loop(t, logDir(t, storeDir))
+}
+
+// LogHolds is whether that log has an entry on the disk.
+func LogHolds(t testing.TB, storeDir string) bool {
+	t.Helper()
+	files, err := os.ReadDir(logDir(t, storeDir))
+	if err != nil {
+		t.Fatalf("brokertest: read the stream's log: %v", err)
+	}
+	for _, file := range files {
+		info, err := file.Info()
+		if err != nil {
+			t.Fatalf("brokertest: read the stream's log: %v", err)
+		}
+		if filepath.Ext(file.Name()) == ".blk" && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// logDir is where the broker with its store under storeDir keeps the raft log of its one
+// replicated stream.
+func logDir(t testing.TB, storeDir string) string {
+	t.Helper()
+	pattern := filepath.Join(storeDir, "jetstream", "$SYS", "_js_", "S-*", "msgs")
+	found, err := filepath.Glob(pattern)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("brokertest: %s names %v (%v), want the log of one stream", pattern, found, err)
+	}
+	return found[0]
+}
+
 // UnopenableBlock is [Unopenable] for one file of stream's messages, its block'th
 // from 1, every other one left as it is: a bad stretch of a disk.
 func UnopenableBlock(t testing.TB, storeDir, stream string, block int) (mend func()) {

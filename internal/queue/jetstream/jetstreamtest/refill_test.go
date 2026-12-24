@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
@@ -172,6 +175,109 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 		key := fmt.Sprint("claim", i)
 		if _, err := kv.Create(t.Context(), key, []byte("node-b")); !errors.Is(err, jetstream.ErrKeyExists) {
 			t.Fatalf("with the refilled member leading, a create over the held %s answers %v, want %v", key, err, jetstream.ErrKeyExists)
+		}
+	}
+}
+
+// A REFILL THAT HALTS THE STREAM SAYS WHOM TO RESTART. On a stream nobody writes, a member
+// whose raft log can't be opened to write shows only as the short copy leaves, which is the
+// next entry: its log closes, the two that stay confirm nothing, and nobody leads. That
+// member answers all the while and goes on naming the leader there was. The refilling one's
+// alarm says that the stream takes no writes with nobody away, the other one's that its
+// broker stopped writing, and with that one restarted all three copies are whole.
+//
+// NOT PARALLEL, as the case above.
+//
+// Mutation: believe every leader that a copy names in shortcopy's haltedBy, and the alarm
+// says only since when the copy is being refilled.
+func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
+	const bucket, stream, claims, leads, short, closed = "closed_claims", "KV_closed_claims", 50, 0, 1, 2
+	c := StartCluster(t, 3, js.Config{SyncAlways: true, RefillSettled: time.Second})
+	conn, api := memberAPI(t, c, leads)
+	kv := bucketOfClaims(t, api, bucket, claims)
+	deadline := time.After(6 * time.Minute)        //fixedwait:liveness
+	look := time.NewTicker(500 * time.Millisecond) //fixedwait:liveness
+	defer look.Stop()
+	await := func(what string, ok func() bool) {
+		t.Helper()
+		for !ok() {
+			select {
+			case <-look.C:
+			case <-deadline:
+				t.Fatalf("six minutes later: %s", what)
+			}
+		}
+	}
+	lead := func() {
+		t.Helper()
+		await("the lead isn't where the test wants it", func() bool {
+			if !c.Servers[leads].LeadsStream(stream) {
+				askToLead(t, conn, stream, c.Configs[leads].ServerName)
+			}
+			return c.Servers[leads].LeadsStream(stream)
+		})
+	}
+	lead()
+	c.StopMember(short)
+	loseFirstBlock(t, c, short, stream)
+	c.restartServer(t, short)
+	lead()
+	// Last, so that nothing is written after it, and again until its server has no file of the
+	// log open: a stop may compact the log, and an empty one begins a file as it starts.
+	for tries := 1; ; tries++ {
+		if _, err := kv.Put(t.Context(), "busy0", []byte("an entry")); err != nil {
+			t.Fatalf("write to the bucket: %v", err)
+		}
+		c.StopMember(closed)
+		c.restartServer(t, closed)
+		quiet := time.Duration(0)
+		await("the member restarted last doesn't follow the stream's leader", func() bool {
+			s, err := api.Stream(t.Context(), stream)
+			return err == nil && slices.ContainsFunc(s.CachedInfo().Cluster.Replicas, func(p *jetstream.PeerInfo) bool {
+				if p.Name != c.Configs[closed].ServerName {
+					return false
+				}
+				heard := p.Active < quiet // Since the last look.
+				quiet = p.Active
+				return heard && p.Current
+			})
+		})
+		if brokertest.LogHolds(t, c.Configs[closed].StoreDir) {
+			break
+		}
+		if tries == 20 {
+			t.Fatalf("%d stops of the member compacted its log, every one", tries)
+		}
+	}
+	mend := brokertest.UnopenableLog(t, c.Configs[closed].StoreDir)
+	var queues []*js.Queue
+	for i := range c.Servers {
+		q := c.Client(t, i)
+		q.RefillShortCopies(t.Context())
+		queues = append(queues, q)
+	}
+
+	await("the short member doesn't say that the stream is halted", func() bool {
+		says := queues[short].ShortCopies()
+		return len(says) == 1 && says[0].Halted
+	})
+	if says := queues[short].ShortCopies(); len(says) != 1 || len(says[0].Away) > 0 || !strings.HasPrefix(says[0].Refill, "being refilled since") {
+		t.Errorf("the short member says %+v, want nobody away and the copy being refilled", says)
+	}
+	if stops := queues[closed].StoppedWrites(); len(stops) != 1 || stops[0].Stream != stream {
+		t.Errorf("the member whose log closed no longer writes %+v, want its copy of %s", stops, stream)
+	}
+	c.StopMember(closed)
+	mend()
+	queues[closed] = c.RestartMember(t, closed)
+	queues[closed].RefillShortCopies(t.Context())
+	await("a copy is still short", func() bool {
+		return !slices.ContainsFunc(queues, func(q *js.Queue) bool { return len(q.ShortCopies()) > 0 || len(q.StoppedWrites()) > 0 })
+	})
+	for i := range claims {
+		key := fmt.Sprint("claim", i)
+		if _, err := kv.Create(t.Context(), key, []byte("node-b")); !errors.Is(err, jetstream.ErrKeyExists) {
+			t.Fatalf("a create over the held %s answers %v, want %v", key, err, jetstream.ErrKeyExists)
 		}
 	}
 }

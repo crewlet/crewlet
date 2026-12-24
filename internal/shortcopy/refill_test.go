@@ -112,6 +112,52 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 	}
 }
 
+// THAT A STREAM TAKES NO WRITES IS SAID AT ONCE WHERE A MEMBER IS AWAY, and with all there only
+// once nobody has led it for longer than elections take, counted from when the last one is
+// back: the members elect a leader just then.
+func TestAHaltedStreamIsSaidWhenItIsNoElection(t *testing.T) {
+	t.Parallel()
+	r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), held("c", 266, 1, 266), noon)
+	m := menderOf(r, t.TempDir())
+	for _, c := range []struct {
+		at      time.Duration
+		leader  string
+		cAway   bool
+		halted  bool
+		because string
+	}{
+		{0, "", false, false, "nobody leads"},
+		{unledFor - time.Second, "", false, false, "nobody has for a while"},
+		{unledFor, "", false, true, "nobody has for longer than elections take"},
+		{unledFor + time.Second, "b", false, false, "one leads again"},
+		{unledFor + 2*time.Second, "", false, false, "nobody leads again"},
+		{2 * unledFor, "", true, true, "one is away"},
+		{3 * unledFor, "", true, true, "one is away still"},
+		{3*unledFor + time.Second, "", false, false, "it is back"},
+		{4 * unledFor, "", false, false, "it is back, and nobody has led for a while"},
+		{4*unledFor + time.Second, "", false, true, "it has long been back"},
+	} {
+		now := noon.Add(c.at)
+		r.differs[pair{"S", "b"}] = difference{since: noon.Add(-lookEvery), last: now, missing: 69}
+		for _, member := range []string{"b", "c"} {
+			if member == "c" && c.cAway {
+				continue
+			}
+			copy := held(member, 266, 1, 266)
+			copy.leader, copy.leads = c.leader, c.leader == member
+			r.said[member] = report{now, map[string]streamCopy{"S": copy}, "", noon, nil}
+		}
+		m.halts(own, now)
+		want := []string(nil)
+		if c.cAway {
+			want = []string{"c"}
+		}
+		if got := r.short(); len(got) != 1 || got[0].Halted != c.halted || !slices.Equal(got[0].Away, want) {
+			t.Errorf("after %s, %s: reported %+v, want it halted %t, with %q away", c.at, c.because, got, c.halted, want)
+		}
+	}
+}
+
 // The member that leaves a group looks whether another's copy went with it. A copy ends where
 // it did or later, whatever is acknowledged or deleted meanwhile, unless it is a new one. A
 // member that doesn't answer says nothing, nor does one that was started in between: its
