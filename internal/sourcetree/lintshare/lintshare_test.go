@@ -82,7 +82,7 @@ func TestADealThatIsNotEveryPackageOnceIsRefused(t *testing.T) {
 		{"a package in both", dirs, [][]string{{"./a", "./new"}, {"./b", "./new"}}, "./new is in shares 1 and 2"},
 		{"a package twice in one", dirs, [][]string{{"./a", "./new", "./a"}, {"./b"}}, "./a is in shares 1 and 1"},
 		{"a share of nothing", dirs, [][]string{{"./a", "./b", "./new"}, nil}, "share 2/2 holds no package"},
-		{"a package that is gone", dirs[:2], [][]string{{"./a", "./new"}, {"./b"}}, "./new is in a share and is no package"},
+		{"a package that is gone", dirs[:2], [][]string{{"./a", "./new"}, {"./b"}}, "./new is in a share, and go list"},
 		{"no package at all", nil, [][]string{nil, nil}, "names no package"},
 	} {
 		if err := held(tc.dirs, tc.shares); err == nil || !strings.Contains(err.Error(), tc.says) {

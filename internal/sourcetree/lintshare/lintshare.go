@@ -191,7 +191,7 @@ func held(dirs []string, shares [][]string) error {
 		delete(in, dir)
 	}
 	for dir := range in {
-		return fmt.Errorf("%s is in a share and is no package of go list ./...", dir)
+		return fmt.Errorf("%s is in a share, and go list ./... names no such package", dir)
 	}
 	return nil
 }
