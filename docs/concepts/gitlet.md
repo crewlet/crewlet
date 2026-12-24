@@ -956,7 +956,7 @@ repositories and one repository's detail answer each one's counts and their card
 A listing of changes takes **words** (`text=`): it keeps the changes in whose
 title or description every word appears, one word in the title and another in
 the description included, each [in any of its
-forms](../guides/search.md#how-words-match). A search takes 1 to 8 words, of
+forms](../guides/search.md#how-words-match). A search takes 1 to 32 words, of
 which text written without spaces holds one for each two neighbouring
 characters, and at most 400 bytes. Results keep the listing's own order and are
 never ranked; words alone name a listing, newest opened first.

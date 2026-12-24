@@ -447,7 +447,8 @@ func TestTheWordsAreJudgedOnEachRowAnotherWalkLeads(t *testing.T) {
 }
 
 // A WORDS LISTING IS REFUSED PAST ITS BOUNDS: more bytes than a search takes, no word, or more words
-// than one search takes; eight words, words alone and words in opening order are read.
+// than one search takes, the pairs of a script without spaces among them; as many words as one takes, words
+// alone and words in opening order are read.
 // Mutation: drop the words' own check.
 func TestAWordsListingIsRefusedPastItsBounds(t *testing.T) {
 	t.Parallel()
@@ -466,7 +467,8 @@ func TestAWordsListingIsRefusedPastItsBounds(t *testing.T) {
 	}{
 		"past the bytes":      {gitlet.ReadQuery{Text: strings.Repeat("a", 401)}, "text:"},
 		"no word":             {gitlet.ReadQuery{Text: "a b ."}, "text:"},
-		"nine words":          {gitlet.ReadQuery{Text: "one two three four five six seven eight nine"}, "text:"},
+		"a word too many":     {gitlet.ReadQuery{Text: numbered(gitlet.MaxChangeTextTerms + 1)}, "text:"},
+		"a pair too many":     {gitlet.ReadQuery{Text: han(gitlet.MaxChangeTextTerms + 2)}, "text:"},
 		"words by last move":  {gitlet.ReadQuery{Text: "upload", ChangeSort: gitlet.ChangeSortUpdated}, "change_sort:"},
 		"another kind's text": {gitlet.ReadQuery{Kind: gitlet.ReadRepos, Text: "upload"}, "text:"},
 	} {
@@ -484,7 +486,8 @@ func TestAWordsListingIsRefusedPastItsBounds(t *testing.T) {
 		}
 	}
 	for name, q := range map[string]gitlet.ReadQuery{
-		"eight words":         {Text: "one two three four five six seven upload"},
+		"as many as it takes": {Text: numbered(gitlet.MaxChangeTextTerms)},
+		"as many pairs":       {Text: han(gitlet.MaxChangeTextTerms + 1)},
 		"words alone":         {Text: "upload"},
 		"words by opening":    {Text: "upload", ChangeSort: gitlet.ChangeSortOpened},
 		"words at the bounds": {Text: strings.Repeat("a", 400)},
@@ -493,6 +496,24 @@ func TestAWordsListingIsRefusedPastItsBounds(t *testing.T) {
 			t.Errorf("%s: refused %v", name, err)
 		}
 	}
+}
+
+// numbered is n words, no two of one term.
+func numbered(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "w%d ", i)
+	}
+	return b.String()
+}
+
+// han is a run of n characters, no two neighbours alike another two.
+func han(n int) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteRune('一' + rune(i))
+	}
+	return b.String()
 }
 
 // A NODE KEEPING NO WORDS INDEX REFUSES WHAT THE WORDS LEAD, about itself, so the estate asks a node
