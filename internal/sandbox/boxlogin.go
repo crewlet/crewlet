@@ -546,7 +546,17 @@ func (l boxLayout) stillAt(ctx context.Context, seeded map[string]seededCredenti
 			continue
 		}
 		c := l.copyOf(home, rel, places[rel], rec, taken)
-		if old := c.elsewhere(); old != nil && l.known(ctx, home, *old, rec, c) {
+		same, old := false, c.elsewhere()
+		if old != nil {
+			if same, err = l.known(ctx, home, *old, rec, c); err != nil && !stepped {
+				return gone, err
+			} else if err != nil {
+				localLog.Info("local_sandbox_credential_unasked", "sandbox_id", l.id, "file", rel, "at", old.at,
+					"error", err.Error(), "detail", "its old place stays on the box's record, and the box's keep asks again")
+				continue
+			}
+		}
+		if same {
 			values, lessened, takeErr := takeOutCopy(ctx, l, home, rel, old.at, seeded, stepped)
 			if takeErr != nil {
 				return gone, takeErr
