@@ -902,6 +902,7 @@ export class Input {
     if (record === undefined || record.closed) return "no_tab"
     if (record.crashed) return "page_crashed"
     this.prompts.touched(record.page)
+    await this.guard.leaving(record, this.tabs.get(record))
     const navigate = () => record.page[NAVIGATE[e.action]]({ waitUntil: "commit" })
     return this.call(record, navigate, { late: "nav_failed", threw: "nav_failed" })
   }

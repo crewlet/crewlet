@@ -406,16 +406,29 @@ export class Guard {
 
   // over says the model's call that sent record's page tab was answered, or the
   // hold it was sent under ended, so its keys were sent: the Tab came to rest, or
-  // is owed for while the page keeps the document it shows by now, the one that
-  // was sent it or a later one (gone).
+  // is owed for while the page keeps the document it was sent (gone).
   async over(record, tab) {
-    if (record.session === undefined || this.owing(record).tab !== tab) return
-    const tree = await frameTree(record.session)
-    tab.document = tree.loaders.get(tree.root)
+    await this.sent(record, tab)
     if (this.owing(record).tab === tab && this.moving(record)) await this.resting(record)
   }
 
-  // gone forgets a Tab once record's page shows a later document than over read,
+  // leaving says a person takes record's page to another document, tab their last
+  // Tab there, or undefined: the page is asked what it shows before it goes, and
+  // left all the same where it does not say within PAUSE_MS.
+  async leaving(record, tab) {
+    if (tab !== undefined) await this.paused(this.sent(record, tab).catch(() => {}))
+  }
+
+  // sent reads the document record's page shows once tab's keys were sent, the one
+  // that was sent them or a later one. The first read stands: a hold's end after
+  // the page was left would read the next document's.
+  async sent(record, tab) {
+    if (record.session === undefined || this.owing(record).tab !== tab) return
+    const tree = await frameTree(record.session)
+    tab.document ??= tree.loaders.get(tree.root)
+  }
+
+  // gone forgets a Tab once record's page shows a later document than sent read,
   // whose frames were sent none.
   async gone(record) {
     const owed = this.owing(record)

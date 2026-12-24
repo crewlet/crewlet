@@ -542,8 +542,11 @@
 //                                          event's word to the prompts that it
 //                                          touched the page, true where it
 //                                          closes a popup, every log entry so
-//                                          far, and what it told the guard:
-//                                          "tab", "resting", "ended", "over",
+//                                          far, and what it told the guard,
+//                                          beside each "back", "forward" and
+//                                          "reload" of the page as it began:
+//                                          "tab", "leaving", a page a Tab was
+//                                          sent, "resting", "ended", "over",
 //                                          that a Tab's keys were sent, "left",
 //                                          a check's answer waited for no
 //                                          longer, "a press"
@@ -2463,6 +2466,10 @@ const commands = {
         const stalls = n.stall === true || (Array.isArray(n.stall) && n.stall.includes(kind))
         return stalls ? new Promise((resolve) => n.stalled.push(resolve)) : Promise.resolve()
       }
+      const leaves = (kind) => (...a) => {
+        n.told.push(kind)
+        return touch(kind)(...a)
+      }
       // framed is t1's DevTools session where a press lands on a popup
       // select in a frame of another process, whose read is a call of kind
       // read and whose session's letting go one of kind detach.
@@ -2496,9 +2503,9 @@ const commands = {
           insertText: touch("insert_text"),
           type: touch("type"),
         },
-        goBack: touch("back"),
-        goForward: touch("forward"),
-        reload: touch("reload"),
+        goBack: leaves("back"),
+        goForward: leaves("forward"),
+        reload: leaves("reload"),
         frames: () => frames,
         mainFrame: () => frames[0],
         context: () => ({ newCDPSession: async () => inner }),
@@ -2514,7 +2521,11 @@ const commands = {
         byID: (id) => (id === n.view?.id ? n.view : undefined),
       }
       const guarding = new guard.Guard({ clock, pages, log: () => {}, bounds: config.control })
-      guarding.tabbed = () => void n.told.push("tab")
+      guarding.tabbed = () => ({ sent: n.told.push("tab") })
+      guarding.leaving = async (record, tab) => {
+        await turn()
+        if (tab !== undefined) n.told.push("leaving")
+      }
       guarding.over = async () => void n.told.push("over")
       guarding.ended = () => void n.told.push("ended")
       guarding.left = () => void n.told.push("left")
@@ -2892,7 +2903,7 @@ const commands = {
         return {
           send: async (method, params = {}) => {
             if (method === "Page.getFrameTree") page.asked[who] = (page.asked[who] ?? 0) + 1
-            if (who === "A" && hung) {
+            if ((who === "A" && hung) || page.still) {
               if (failing) throw new Error("the probe's frame answers nothing")
               await held
             }
@@ -2940,6 +2951,21 @@ const commands = {
     }
     const own = { at: "own", has: "page", on: "page" }
     const none = { at: "none", has: "page" }
+    // leaves is a person's Tab, then their going to another document, the page
+    // still where it says nothing before that, then, ended, their hold's end,
+    // and their click on the next document's own field.
+    const leaves = ({ still = false, ended = false } = {}) => async (c) => {
+      const pressed = tab(c)
+      c.page.still = still
+      await c.g.leaving(c.record, pressed)
+      Object.assign(c.page, { still: false, loader: { page: "L2" } })
+      if (ended) {
+        c.g.ended()
+        await c.g.over(c.record, pressed)
+      }
+      Object.assign(c.page, own)
+      c.g.pressed(c.record, c.main)
+    }
     const lost = { at: "none", has: "" }
     const tab = ({ g, record }) => g.tabbed(record)
     // models is a Tab of the model's, first done before its call is answered
@@ -3035,6 +3061,9 @@ const commands = {
       model_left: { ...none, sent: models({ then: ({ page }) => (page.loader = { page: "L2" }) }) },
       model_left_unanswered: { ...none, sent: models({ answered: false, then: ({ page }) => (page.loader = { page: "L2" }) }) },
       model_frame_left: { ...none, sent: models({ then: ({ page }) => (page.loader = { B: "L2" }) }) },
+      person_left: { ...none, sent: leaves() },
+      person_left_ended: { ...none, sent: leaves({ ended: true }) },
+      person_left_unread: { ...none, sent: leaves({ still: true }) },
       pressed: { ...own, sent: ({ g, record, frames }) => g.pressed(record, frames[0]) },
       pressed_other: { ...own, sent: ({ g, record, frames }) => g.pressed(record, frames[1]) },
       pressed_unread: { ...own, sent: ({ g, record }) => g.pressed(record, undefined) },

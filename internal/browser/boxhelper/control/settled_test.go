@@ -555,6 +555,32 @@ func TestTheModelHasTheAnswerOfItsTabOnceTheGuardLooked(t *testing.T) {
 	})
 }
 
+// A PERSON'S TAB IS OWED FOR NO LONGER ONCE THEY LEFT THE PAGE: beside a frame
+// that hangs in the next document too, their click on its own field lets keys go
+// on, in the same hold and past its end; where the page did not say in time what
+// it showed, it was left all the same and the Tab is owed for. On the probe, on
+// each Node.
+//
+// Mutations, each red: read nothing before the page is left; read the document
+// again at the hold's end; wait for as long as the page takes.
+func TestAPersonsTabIsOwedForNoLongerOnceTheyLeftThePage(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Found map[string]map[string]beside `json:"found"`
+		}
+		probe.Do(map[string]any{"op": "focus_beside"}, &got)
+		near, held := beside{"safe", 0, 0, 0, "sensitive"}, beside{"waits", 0, 1, 0, "sensitive"}
+		for what, want := range map[string]beside{
+			"person_left": near, "person_left_ended": near, "person_left_unread": held,
+		} {
+			if silent := got.Found[what]["silent"]; silent != want {
+				t.Errorf("%s: beside a frame that hangs the guard found %+v, want %+v", what, silent, want)
+			}
+		}
+	})
+}
+
 // A CHECK WHOSE ANSWER NOBODY WAITS FOR STOPS: one that waited for a frame as
 // its hold ended, or past its bound, brings no page to the front once the frame
 // answers, where one still waited for does. On the probe, on each Node.
@@ -1071,14 +1097,15 @@ fetch('/beacon/named-ready')
 // THE GUARD IS TOLD WHAT MAY MOVE THE FOCUS: each Tab a person sends, down,
 // pressed or under Shift; each press and release and whose process draws what it
 // lands on, after a look at whether a Tab came to rest, one that offers a select,
-// one held back and one let go among them; and each hold's end, then that the
+// one held back and one let go among them; that a page a Tab was sent is left,
+// before it goes back, forward or reloads; and each hold's end, then that the
 // Tabs sent under it are over. No other key, a move or a wheel turn tells it. On
 // the probe, on each Node.
 //
 // Mutations, each red: tell it of no Tab; of none under a modifier; of every
 // key; of no press, none that offers, none held back; of a press as the page's
-// wherever it lands; of no release, or none let go; of no hold's end, or no Tab
-// over; look at no Tab first.
+// wherever it lands; of no release, or none let go; of no page left, or as it
+// goes; of no hold's end, or no Tab over; look at no Tab first.
 func TestTheGuardIsToldWhatMayMoveTheFocus(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := inputOn(t, env, nil)
@@ -1087,6 +1114,9 @@ func TestTheGuardIsToldWhatMayMoveTheFocus(t *testing.T) {
 		mouse := func(button browser.MouseButton, action browser.MouseAction, x float64) browser.Event {
 			return browser.Event{Kind: browser.EventMouse, Action: string(action), X: &x, Y: &y,
 				Button: button, Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
+		}
+		nav := func(action browser.NavAction) browser.Event {
+			return browser.Event{Kind: browser.EventNav, Action: string(action)}
 		}
 		left, right := browser.ButtonLeft, browser.ButtonRight
 		wheel, dx, dy := moveTo(50), 0.0, 10.0
@@ -1098,7 +1128,11 @@ func TestTheGuardIsToldWhatMayMoveTheFocus(t *testing.T) {
 			told  []string
 		}{
 			{"an arrow key", pressed(browser.KeyArrowDown), nil},
+			{"a reload before any Tab", nav(browser.NavReload), []string{"reload"}},
 			{"a Tab", pressed(browser.KeyTab), []string{"tab"}},
+			{"a reload", nav(browser.NavReload), []string{"leaving", "reload"}},
+			{"a way back", nav(browser.NavBack), []string{"leaving", "back"}},
+			{"a way forward", nav(browser.NavForward), []string{"leaving", "forward"}},
 			{"a Tab under Shift", pressed(browser.KeyTab, browser.ModifierShift), []string{"tab"}},
 			{"a Tab held down", browser.Event{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyTab}, []string{"tab"}},
 			{"a press on the page", mouse(right, browser.MouseDown, 300), []string{"resting", "a press on the page"}},
