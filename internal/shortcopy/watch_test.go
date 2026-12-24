@@ -8,6 +8,28 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+// ownCopy is the server of member a, as one that counts this copy of stream S, or none.
+type ownCopy struct{ *streamCopy }
+
+func (ownCopy) Name() string { return "a" }
+
+func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
+	info := &server.JSInfo{Now: time.Now()}
+	if c.streamCopy == nil {
+		return info, nil
+	}
+	s := server.StreamDetail{Name: "S", RaftGroup: c.group, Cluster: &server.ClusterInfo{Leader: c.leader},
+		Config: &server.StreamConfig{Name: "S", Replicas: c.copies},
+		State:  server.StreamState{Msgs: c.msgs, FirstSeq: c.first, LastSeq: c.last, FirstTime: c.firstAt}}
+	for _, member := range c.members {
+		if member != "a" && member != c.leader {
+			s.Cluster.Replicas = append(s.Cluster.Replicas, &server.PeerInfo{Name: member})
+		}
+	}
+	info.AccountDetails = []*server.AccountDetail{{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{s}}}
+	return info, nil
+}
+
 // Only another member's answer is taken: neither this one's own, nor one of a server that
 // runs no JetStream, which holds no copy and may be gone a moment later.
 func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {

@@ -37,9 +37,15 @@ const (
 	handOverWait = 2 * time.Second
 )
 
+// ownServer is what the watch asks of this member's own server.
+type ownServer interface {
+	Name() string
+	Jsz(*server.JSzOptions) (*server.JSInfo, error)
+}
+
 // Watch compares this member's copies with the other members'.
 type Watch struct {
-	ns *server.Server
+	ns ownServer
 	// system asks the members, engine moves a lead and changes a group: a
 	// stream's API is its own account's. The watch owns both.
 	system, engine *nats.Conn

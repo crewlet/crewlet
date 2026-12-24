@@ -545,29 +545,32 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
 	}
 	log := logging.Get("shortcopy").With("stream", s.Stream, "missing", s.Missing, "from", leader.member)
+	gone := false
 	a, err := setAside(m.w.storeDir, s, own[s.Stream].group, own[s.Stream].members, time.Now())
 	if err == nil {
 		// The alarm stands from here on, whatever becomes of either copy.
 		m.w.fills(a)
-		if why, err = m.refill(ctx, a); why != "" {
+		why, err = m.refill(ctx, a)
+		// Somebody else may have had it let go meanwhile: these blocks are all that is left then.
+		if gone = a.left(m.w.storeDir); why != "" && !gone {
 			err = a.discard(m.w.storeDir)
 		}
 	}
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
-	if why != "" && err == nil {
+	if why != "" && !gone && err == nil {
 		// Nothing was asked of the group, so it was no try.
 		delete(m.w.record.filling, s.Stream)
 		return why
 	}
-	if err != nil && (a == nil || !a.left(m.w.storeDir)) {
+	if err != nil && !gone {
 		delete(m.w.record.filling, s.Stream)
 		m.tried[s.Stream] = now
 		log.Warn("stream_copy_not_refilled", "error", err, "again_in", againAfter)
 		return "the last try failed: " + err.Error()
 	}
-	// The copy went, whatever answer was lost: what was found of it says nothing
-	// about the new one.
+	// The copy went, whatever answer was lost or whoever had it let go: what was found of
+	// it says nothing about the new one.
 	m.w.record.drop(func(stream string) bool { return stream == s.Stream })
 	delete(m.tried, s.Stream)
 	if err != nil {

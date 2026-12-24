@@ -8,16 +8,18 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
-// group is a's own copy and what b and c report of theirs, all of a stream of three.
+// threeCopies is a's own copy and what b and c report of theirs, all of a stream of three.
 func threeCopies(a, b, c streamCopy, now time.Time) (*record, map[string]streamCopy) {
 	r := newRecord("a")
 	for _, m := range []*streamCopy{&a, &b, &c} {
@@ -615,30 +617,85 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 	}
 }
 
-// A REFUSAL AT THE LAST LOOKS IS NO FAILED TRY: the old blocks had their second names by then,
-// and nobody was asked for anything. The alarm says why, those names go, and the next look
-// tries again.
-func TestARefusalBeforeAnythingIsAskedIsNoTry(t *testing.T) {
+// WHAT THE LAST TWO LOOKS FIND DECIDES, once the old blocks have their second names. Where the
+// group can't do without the copy any more nobody is asked for anything, the alarm says why,
+// those names go, and it is no failed try: the next look tries again. Where the server has let
+// the copy go by then, on somebody else's word, the names are all that is left of it, and stay.
+func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 	t.Parallel()
-	now := time.Now()
-	r, own := threeCopies(held("a", 197, 70, 266), leader(held("b", 266, 1, 266)), held("c", 266, 1, 266), now)
-	storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one"})
-	w := (&groupOfThree{asked: func(int, bool, *nats.Msg) { t.Error("the group is asked to let the copy go") }}).watch(t)
-	w.record, w.storeDir = r, storeDir
-	w.stopped = func() ([]stoppedwrites.Stop, error) { return nil, nil }
-	m := newMender(w)
-	m.ends = before(250)
-	r.differs[pair{"S", "b"}] = difference{since: now.Add(-lookEvery), last: now, missing: 69}
-	// The server of the test holds no copy itself, so the last looks find the group changed.
-	m.takeNext(t.Context(), own, nil, nil, now)
-	if got := w.Short(); len(got) != 1 || got[0].Refill != "not refilled: a member is leaving or joining the stream's group" {
-		t.Errorf("reported %+v, want the reason alone", got)
-	}
-	if _, tried := m.tried["S"]; tried {
-		t.Error("it counts as a try, and the next one waits for ten minutes")
-	}
-	if kept, err := setAsideIn(storeDir, never, now); err != nil || len(kept) > 0 {
-		t.Errorf("%d kept (%v), want none", len(kept), err)
+	for name, c := range map[string]struct {
+		// atLook is called in each of the last two looks, once the answers are in.
+		atLook func(own *ownCopy, drop func())
+		// want is how the alarm's words on the refill begin.
+		want        string
+		asked, kept bool
+	}{
+		"the group can do without it": {want: "being refilled since", asked: true, kept: true},
+		"a member joins the group": {want: "not refilled: a member is leaving or joining the stream's group",
+			atLook: func(own *ownCopy, _ func()) { own.members = []string{"a", "b"} }},
+		"somebody else had it let go": {want: "being refilled since", kept: true,
+			atLook: func(own *ownCopy, drop func()) {
+				drop()
+				own.streamCopy = nil
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			now := time.Now()
+			r, own := threeCopies(with(held("a", 197, 70, 266), func(c *streamCopy) { c.leader = "b" }), leader(held("b", 266, 1, 266)), held("c", 266, 1, 266), now)
+			storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
+			drop := func() {
+				if err := errors.Join(os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(groupDir(storeDir, "S-1"))); err != nil {
+					t.Error(err)
+				}
+			}
+			var asked atomic.Bool
+			w := (&groupOfThree{asked: func(_ int, _ bool, m *nats.Msg) {
+				asked.Store(true)
+				drop()
+				answer(t, m, server.JSApiStreamRemovePeerResponse{Success: true})
+			}}).watch(t)
+			mine := own["S"]
+			counts := &ownCopy{&mine}
+			w.ns, w.record, w.storeDir, w.wake = counts, r, storeDir, make(chan struct{}, 1)
+			look := -1 // The one that let the copy be set aside is before the last two.
+			w.stopped = func() ([]stoppedwrites.Stop, error) {
+				if look++; look > 0 && c.atLook != nil {
+					c.atLook(counts, drop)
+				}
+				return nil, nil
+			}
+			go func() {
+				for {
+					select {
+					case <-t.Context().Done():
+						return
+					case <-w.wake:
+					}
+					w.mu.Lock()
+					for _, member := range []string{"b", "c"} {
+						r.hears(member, "", r.said[member].copies, time.Now())
+					}
+					w.mu.Unlock()
+				}
+			}()
+			m := newMender(w)
+			m.ends = before(250)
+			r.differs[pair{"S", "b"}] = difference{since: now.Add(-lookEvery), last: now, missing: 69}
+			m.takeNext(t.Context(), own, nil, nil, now)
+			if got := w.Short(); len(got) != 1 || !strings.HasPrefix(got[0].Refill, c.want) {
+				t.Errorf("reported %+v, want the refill %q", got, c.want)
+			}
+			if asked.Load() != c.asked {
+				t.Errorf("the group is asked to let the copy go: %t, want %t", asked.Load(), c.asked)
+			}
+			if _, tried := m.tried["S"]; tried {
+				t.Error("it counts as a failed try, and the next one waits for ten minutes")
+			}
+			if kept, err := setAsideIn(storeDir, never, now); err != nil || len(kept) > 0 != c.kept {
+				t.Errorf("%d kept (%v), want them kept %t", len(kept), err, c.kept)
+			}
+		})
 	}
 }
 
