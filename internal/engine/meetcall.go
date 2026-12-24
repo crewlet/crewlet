@@ -512,12 +512,12 @@ func (e *Engine) claimedCall(ctx context.Context, id uuid.UUID, in meetCalling) 
 		question.DecideSeconds, question.Needed = int(meetDecideBudget.Seconds()), neededOf(c.invites)
 		question.Summary = redact.Secrets(strings.TrimSpace(in.Summary))
 		for _, reply := range e.askMeetHolders(ctx, c.caller, question, deciding) {
-			claim.StaysOut = append(claim.StaysOut, reply.StaysOut...)
+			claim.Said = append(claim.Said, reply.Said...)
 		}
 		if c, err = e.standingCall(ctx, in, true); err != nil {
 			return standingCall{}, nil, err
 		}
-		claim.StaysOut = append(claim.StaysOut, e.neverAsked(c.asked, deciding)...)
+		claim.Said = append(claim.Said, e.neverAsked(c.asked, deciding)...)
 	}
 	nodes := map[string]string{}
 	for i, reply := range e.askMeetHolders(ctx, c.caller, claim, c.asked) {

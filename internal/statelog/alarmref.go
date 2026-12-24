@@ -219,9 +219,11 @@ var alarmMeaning = map[Kind]string{
 		"node, which reads it every quarter of an hour: with no data node running, nothing " +
 		"raises it.",
 	KindObjectsBucketRaiseRefused: "This node's `store.objects.nats_max_bytes` is larger " +
-		"than the reservation the fleet's object bucket holds, and its boot did not raise " +
-		"the bucket to it, so uploads stay held to the smaller reservation. The decision " +
-		"is taken again at the node's next boot.",
+		"than the reservation the fleet's object bucket holds, and the node has not raised " +
+		"the bucket to it, so uploads stay held to the smaller reservation. Either the broker " +
+		"refused at the node's boot, which is decided again at its next one, or the node has " +
+		"not been able to ask for " + spoken(ObjectsRaiseGrace) + ". It goes on asking then, " +
+		"and the alarm clears once it has raised the bucket.",
 	KindObjectiveBurn: "A service objective this node measures (publishing, serving a " +
 		"document, a frame becoming ready in a viewer's browser, a datastore verdict, " +
 		"a committed change reaching the sockets watching it, a wake leaving the " +

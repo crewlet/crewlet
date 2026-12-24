@@ -31,6 +31,17 @@ func (p Paths) PiExtension() string { return p.PiRun() + "/extension.mjs" }
 // it continues ([piSessionGate]).
 func (p Paths) PiExtensionFresh() string { return p.PiRun() + "/extension-fresh.mjs" }
 
+// PiHold is pi_hold.mjs and PiHoldClient the hold client it imports, beside the
+// extension that imports it, as each import names it.
+func (p Paths) PiHold() string { return p.PiRun() + "/pi_hold.mjs" }
+
+// PiHoldClient is [Paths.PiHold]'s import.
+func (p Paths) PiHoldClient() string { return p.PiRun() + "/" + holdClientFile }
+
+// PiLeft is where the extension writes what the agent left running as pi shut
+// down, which the run's script adds to its stream ([piScript]).
+func (p Paths) PiLeft() string { return p.PiRun() + "/left.json" }
+
 // PiSkills is the directory of the run's own skills, a directory each named as
 // the skill is listed, which the run names with `--skill`.
 func (p Paths) PiSkills() string { return p.PiRun() + "/skills" }

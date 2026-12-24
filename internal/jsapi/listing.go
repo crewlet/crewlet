@@ -36,9 +36,21 @@ import (
 // (server/jetstream_api.go, jsStreamInfoRequest), and a member that had not
 // applied the last writes names less than the quorum holds. Refused rather
 // than taken: a listing during an election is not one, and its caller treats
-// it as a store that did not answer.
+// it as a store that did not answer, or waits the election out
+// ([LeaderlessInfo]).
 var ErrLeaderless = errors.New("jsapi: a member answered from its own copy while " +
 	"its group had no leader, which can name less than the quorum holds")
+
+// LeaderlessInfo is [ErrLeaderless] with the code a member refuses any other
+// leader read with then (503, err_code 10008), which that info lacks: so
+// [jsprovision.Leaderless] knows it, and a caller asking through
+// [jsprovision.ThroughElection] asks again.
+//
+// NOT THE SENTINEL'S OWN: the client's APIError matches every error carrying its
+// code, so a member's refusal would read as an answer from its own copy.
+func LeaderlessInfo() error {
+	return ClientError(fmt.Errorf("%w: %w", ErrLeaderless, server.NewJSClusterNotAvailError()))
+}
 
 // ErrNoStream is the metadata leader answering that the stream a listing named
 // does not exist — an answer, not a failure: a stream deleted between being
@@ -266,15 +278,15 @@ func (l *Leader) outlasted(took time.Duration) {
 // Subjects calls visit with the subjects under filter that the stream's
 // LEADER holds a message on, each with its count, a page at a time, until the
 // last page or an error from visit. Every subject held throughout is visited
-// once ([sorted]); a page a leaderless member answered is [ErrLeaderless].
+// once ([sorted]). A page a leaderless member answered ends it at once
+// ([LeaderlessInfo]): whether to wait the election out is its caller's to say.
 //
 // A page's term is what its answer takes: the leader sorts EVERY subject under
-// the filter to cut each page, so each costs the whole listing
-// (BenchmarkASubjectListing: 0.13 s a page at 100,000 subjects, 1.26 at a
-// million, 4.22 at three million). A page gets the read term beside the round
-// trip of the last page answered (the read term alone for a reader's first
-// ever); a page nobody answered counts as at least as long as it was asked
-// for ([Leader.outlasted]).
+// the filter to cut each (BenchmarkASubjectListing: 0.13 s a page at 100,000
+// subjects, 1.26 at a million, 4.22 at three million). A page gets the read
+// term beside the round trip of the last page answered (the read term alone for
+// a reader's first ever); one nobody answered counts as at least as long as it
+// was asked for ([Leader.outlasted]).
 func (l *Leader) Subjects(ctx context.Context, filter string, visit func(map[string]uint64) error) error {
 	_, err := l.SubjectsSince(ctx, filter, visit)
 	return err
@@ -348,7 +360,7 @@ func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, te
 	case resp.StreamInfo == nil:
 		err = errors.New("it answered with neither a stream nor an error")
 	case resp.Cluster != nil && resp.Cluster.Leader == "":
-		err = ErrLeaderless
+		err = LeaderlessInfo()
 	}
 	if err != nil {
 		return nil, took, heard, fmt.Errorf("jsapi: list %s's subjects under %q from its leader: %w",
@@ -380,11 +392,6 @@ func (l *Leader) stated(ctx context.Context, filter string) (*server.JSApiStream
 	defer cancel()
 	return jsprovision.ThroughElection(ctx, l.stream, func(ctx context.Context) (*server.JSApiStreamInfoResponse, error) {
 		info, _, _, err := l.subjectsPage(ctx, filter, math.MaxInt32, jsprovision.ReadTerm)
-		if errors.Is(err, ErrLeaderless) {
-			// WAITED OUT, as a message read is: that one is told of the election
-			// in an error, and this one by an info that names no leader.
-			return nil, ClientError(fmt.Errorf("%w: %w", err, server.NewJSClusterNotAvailError()))
-		}
 		return info, err
 	})
 }

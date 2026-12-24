@@ -55,12 +55,12 @@ func (t *HandBack) Name() string { return HandBackTool }
 // Description is what the run is told the tool is for and when to use it.
 func (t *HandBack) Description() string {
 	return "Hand a message you were given while you work back to its writer, by the id stated under " +
-		"its heading. It then runs as a turn of its own once this run leaves the seat, and that turn answers " +
-		"it, so this run owes it nothing: use it for a message that asks for work your requester's ask " +
-		"does not cover. There is no undo. Only a message filed for the job running now can be handed " +
-		"back: one given before this run last started or stopped for an answer, or a note, which " +
-		"states no id, cannot be, so answer it, or escalate it. Nor can one with no turn of its own " +
-		"left to run: answer it yourself. Nor can a meet's message: answer it in the meet, or leave the meet."
+		"its heading. A turn of its own then answers it, which may start only once this run leaves the seat, or " +
+		"another of your runs whose work it is part of does, so this run owes it nothing: use it for a message " +
+		"that asks for work your requester's ask does not cover. There is no undo. Only a message filed for the " +
+		"job running now can be handed back: one given before this run last started or stopped for an answer, or " +
+		"a note, which states no id, cannot be, so answer it, or escalate it. Nor can one with no turn of its " +
+		"own left to run: answer it yourself. Nor can a meet's message: answer it in the meet, or leave the meet."
 }
 
 // Parameters is the hand-back's schema.
@@ -136,8 +136,9 @@ func (t *HandBack) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 		return nodeFailure(ctx, HandBackTool, err, HandBackTool+" could not record the hand-back",
 			"Call it again with the same messages."), nil
 	}
-	return tools.Result{Output: "Handed back: each runs as a turn of its own once this run leaves the seat, " +
-		"and that turn answers it. Do not answer it here, and carry on with your own task."}, nil
+	return tools.Result{Output: "Handed back: a turn of its own answers each, which may start only once this run " +
+		"leaves the seat, or another of your runs whose work it is part of does. Do not answer it here, and " +
+		"carry on with your own task."}, nil
 }
 
 // handBackNotRunning is the answer to a hand-back by a run that no longer runs.

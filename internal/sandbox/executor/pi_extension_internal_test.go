@@ -110,8 +110,10 @@ func startPiProbe(t *testing.T, settings piExtensionSettings) *piProbe {
 	}
 	dir := t.TempDir()
 	ext := filepath.Join(dir, "extension.mjs")
-	if err := os.WriteFile(ext, []byte(source), 0o600); err != nil {
-		t.Fatal(err)
+	for file, body := range map[string][]byte{"extension.mjs": []byte(source), "pi_hold.mjs": piHold, holdClientFile: holdClient} {
+		if err := os.WriteFile(filepath.Join(dir, file), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	probe, err := filepath.Abs("pi_extension_probe.mjs")
 	if err != nil {

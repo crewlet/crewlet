@@ -545,6 +545,20 @@ func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, er
 	return n, err
 }
 
+// HandBackFrom hands back on handle's inbox what waits aside on turn's run though the
+// run works on: under its [RunKey], and under each conversation its record no longer
+// says it serves, which a recount of the seat frees ([Coordinator.syncSeat]). For a
+// run that handed back a message only its seat's judgement had made its own
+// (internal/engine's intake). What still relates to the run waits on it again. On
+// the seat's holder alone, whose inbox it is.
+func (c *Coordinator) HandBackFrom(ctx context.Context, handle, turn string) (int, error) {
+	if _, held := c.leaseOf(handle); !held {
+		return 0, nil
+	}
+	c.syncSeat(ctx, handle)
+	return c.HandBack(ctx, handle, RunKey(turn))
+}
+
 // HoldForAside holds handle's inbox for a delivery that would wait aside
 // while the inbox holds as many aside as it keeps (internal/queue's MaxAside):
 // the mail behind it waits on the broker in order, as at the cap, until a
