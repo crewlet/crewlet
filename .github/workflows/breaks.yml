@@ -17,8 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {of: fold, tree: 86bb79fa44e9609555732f9291363b183f3da394, what: 'internal/usage'}
-          - {of: fold, tree: 86bb79fa44e9609555732f9291363b183f3da394, what: 'internal/api/queries'}
+          - {of: fold, tree: 4f2fbce9c2f400d0bdea662a637f529980ab0eba, what: 'internal/usage'}
+          - {of: fold, tree: 4f2fbce9c2f400d0bdea662a637f529980ab0eba, what: 'internal/api/queries'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -2,25 +2,30 @@
 H='internal/usage/schedulehistory.go'; Q='internal/api/queries/scheduleruns.go'; U='./internal/usage'; A='./internal/api/queries'
 def broken(s,old,new): return s.replace(old,new) if s.count(old)==1 else None
 WE='TestAWeekendsMissesAreOneRowASchedule'; EN='TestWhatEndsAFold'; PG='TestAFoldAtThePagesEndIsCountedWhole'
-CN='TestAFoldIsCountedToWhereItEnds'
+CN='TestAFoldIsCountedToWhereItEnds'; NO='TestTheCompanysHistoryMissesNoSchedule'; PL='TestAPageOfHistoryStepsBySeeks'
+SAME='l.scopeType == at.scopeType && l.scopeID == at.scopeID && l.name == at.name &&\n			l.outcome != at.outcome'
 BREAKS=[
-('any-schedules-neighbour',H,'		 WHERE n.scope_type = r.scope_type AND n.scope_id = r.scope_id AND n.name = r.name\n','		 WHERE 1 = 1\n',U,WE),
-('by-when-recorded',H,'"scheduled_at DESC, fired_at DESC, node DESC, target DESC"\n		args','"fired_at DESC, scheduled_at DESC, node DESC, target DESC"\n		args',U,WE+'|'+EN),
-('companys-by-when-recorded',H,'"scheduled_at DESC, fired_at DESC, node DESC, scope_type DESC, "+','"fired_at DESC, scheduled_at DESC, node DESC, scope_type DESC, "+',U,WE),
-('a-run-ends-nothing',H,'AND (n.target = r.target OR n.outcome <> r.outcome)','AND n.target = r.target AND n.outcome = r.outcome',U,EN),
-('any-runner-folds',H,'AND (n.target = r.target OR n.outcome <> r.outcome)','',U,EN),
-('runs-fold',H,'r.outcome IN ` + skippedOutcomesSQL + ` AND r.outcome','r.outcome',U,EN),
-('two-nodes-are-two-rows',H,'n.scheduled_at > r.scheduled_at OR n.fired_at > r.fired_at OR','n.scheduled_at > r.scheduled_at OR 1 = 0 AND',U,EN),
+('ended-by-another-schedule',H,SAME,'l.outcome != at.outcome',U,WE+'|'+EN),
+('ended-by-any-runners-skip',H,'			l.outcome != at.outcome && (','			(l.outcome != at.outcome || l.target != at.target) && (',U,CN+'|'+EN),
+('ended-by-nothing',H,'			l.outcome != at.outcome && (','			l.outcome == "" && (',U,EN),
+('ended-by-the-oldest',H,'end == nil || l.older(*end) > 0','end == nil || l.older(*end) < 0',U,EN+'|'+WE),
+('by-when-recorded',H,'cmp.Or(cmp.Compare(l.due, m.due), cmp.Compare(l.fired, m.fired),','cmp.Or(cmp.Compare(l.fired, m.fired), cmp.Compare(l.due, m.due),',U,WE+'|'+EN),
+('oldest-line-first',H,'lines[i].older(lines[newest]) > 0','lines[i].older(lines[newest]) < 0',U,WE),
+('runs-fold',H,"	if !strings.Contains(skippedOutcomesSQL, \"'\"+at.outcome+\"'\") {",'	if at.outcome == "" {',U,EN),
+('nothing-folds',H,"	if !strings.Contains(skippedOutcomesSQL, \"'\"+at.outcome+\"'\") {",'	if at.outcome != "" {',U,WE),
 ('two-nodes-count-twice',H,'COUNT(DISTINCT scheduled_at)','COUNT(*)',U,EN),
-('counted-as-one',H,'	row.Since = store.DecodeTime(since)\n','	row.Count = 1\n',U,PG),
 ('since-the-last',H,'MIN(scheduled_at)','MAX(scheduled_at)',U,PG),
-('counted-past-its-end',H,'	if ended {\n','	if ended && false {\n',U,CN+'|'+EN),
-('counted-for-every-runner',H,'AND target = ? AND outcome = ?','AND target >= substr(?, 9) AND outcome = ?',U,CN),
-('ended-by-any-runners-skip',H,'AND name = ? AND outcome <> ? AND ` + olderSQL','AND name = ? AND outcome >= substr(?, 99) AND ` + olderSQL',U,CN),
+('counted-past-its-end',H,'		count, args = count+lineNewerSQL, append(args, at.before(*end)...)\n','		_ = lineNewerSQL\n',U,CN+'|'+EN),
+('goes-on-inside-the-fold',H,'append(at.identity(), at.before(*end)...))','append(at.identity(), at.before(at)...))',U,WE+'|'+EN),
+('one-step-a-line',H,'same >= len(named); same-- {','same >= len(is)-1; same-- {',U,NO),
+('never-the-next-scope',H,'same >= len(named); same-- {','same > len(named); same-- {',U,NO),
+('the-company-for-a-schedule',H,'		lines, err := h.lines(ctx, named)\n','		lines, err := h.lines(ctx, nil)\n',U,'TestAScheduleHistoryIsOneSchedules'),
+('part-of-a-name',H,'	case parts < len(named):','	case parts < 0:',U,'TestAScheduleHistoryIsOneSchedules'),
 ('held-not-folded',H,"'skipped_held')`","'skipped_hold')`",U,'TestEverySkipOfTheLedgerFolds'),
 ('no-bytes-bound',H,'			if !held.TakeEncoded(row) {\n','			if held == nil {\n',U,'TestAPageOfHistoryEndsAtItsBytes'),
-('no-more-said',H,'				more = true\n				return nil\n			}\n			row, err','				return nil\n			}\n			row, err',U,PG),
-('scope-type-dropped',H,'where, order = "scope_type = ? AND scope_id','where, order = "(scope_type = ? OR 1 = 1) AND scope_id',U,'TestAScheduleHistoryIsOneSchedules'),
+('no-more-said',H,'			if len(out) == q.Limit {\n				more = true\n','			if len(out) == q.Limit {\n',U,PG),
+('any-index',H,'` INDEXED BY usage_schedule_runs_line_idx `','` `',U,PL),
+('index-by-due-first','internal/store/schema/replicated/0257_a_history_is_read_by_when_a_fire_was_due.sql','(scope_type, scope_id, name, outcome, target, scheduled_at, fired_at, node)','(scheduled_at, scope_type, scope_id, name, outcome, target, fired_at, node)',U,PL),
 ('count-unsaid',Q,'		if run.Count > 1 {\n','		if run.Count > 1000 {\n',A,'TestMissesInARowAreOneRowOfBothAnswers'),
 ('count-always-said',Q,'		if run.Count > 1 {\n','		if run.Count > 0 {\n',A,'TestMissesInARowAreOneRowOfBothAnswers'),
 ]
