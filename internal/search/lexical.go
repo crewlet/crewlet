@@ -13,7 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/textindex"
 )
 
@@ -218,9 +217,8 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	entries, length := textindex.Analyze(text)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO kb_docs (id, source, source_id, search_shard, container,
-		                     title, excerpt, length, source_rev, derivation,
-		                     indexed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                     length, source_rev, derivation, indexed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		-- THE SHARD IS NOT RE-STAMPED, and that is the invariant rather
 		-- than an omission: the id column is derived from the same two
 		-- source columns the bucket is, so a row's bucket cannot change
@@ -233,15 +231,12 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 		-- one, it is a corpus nobody can reason about.
 		ON CONFLICT (id) DO UPDATE SET
 			container  = excluded.container,
-			title      = excluded.title,
-			excerpt    = excluded.excerpt,
 			length     = excluded.length,
 			source_rev = excluded.source_rev,
 			derivation = excluded.derivation,
 			indexed_at = excluded.indexed_at`,
 		id, doc.Source, doc.ID, ShardOf(doc.Source, doc.ID), doc.Container,
-		doc.Title, excerptOf(doc.Title, doc.Body), length, int64(doc.Version),
-		IndexDerivation, now); err != nil {
+		length, int64(doc.Version), IndexDerivation, now); err != nil {
 		return fmt.Errorf("search: index %s: %w", id, err)
 	}
 	if err := x.writeLinks(ctx, tx, doc, id, maxVariables); err != nil {
@@ -335,59 +330,41 @@ func lexicalHeldStatement(n int) string {
 		binds(n) + `)`
 }
 
-// excerptLimit bounds the stored excerpt, in bytes.
-//
-// Six hundred: enough for a snippet window wherever the query terms fall in
-// the opening, and small enough that the index does not become a second copy
-// of every body. A hit whose terms are deeper in the document gets its
-// snippet cut from the excerpt, which is why this is not [knowledge.SnippetLimit].
-const excerptLimit = 600
-
-// excerptOf keeps the opening of a body for snippet rendering.
-//
-// Whitespace is collapsed first, so a markdown body's blank lines do not
-// spend the budget, and the cut goes through [textcut.Within] — a plain slice
-// splits a multi-byte rune, and the invalid UTF-8 that produces is
-// substituted by the JSON encoder and read by a model as a replacement
-// character.
-//
-// MARKED WHERE IT WAS CUT, inside the budget: a snippet marks only the end IT
-// cut, so a window reaching the end of an unmarked excerpt would end as though
-// the document did. The marker is part of the snippet's input.
-func excerptOf(title, body string) string {
-	return textcut.Within(strings.Join(strings.Fields(readingText(title, body)), " "), excerptLimit)
-}
-
 var (
 	// markdownBlockMark is what opens a line of a heading, a quote or a list.
 	markdownBlockMark = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)`)
 	})
 	// markdownRule is a line of marks alone: a thematic break or a table's rule.
+	// One `^` before both: with one in each, Go tries them at every byte of a line.
 	markdownRule = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$|^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$`)
+		return regexp.MustCompile(`^\s*(?:(?:[-*_]\s*){3,}|\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?)$`)
 	})
 )
 
 // readingText is a Markdown body's block marks taken off, line by line.
 //
 // LINE BY LINE, BEFORE ANYTHING COLLAPSES THE WHITESPACE. A mark means what it
-// means only at the start of a line, so a flattened excerpt showed "## Why this
-// matters" as words, and no reader downstream can tell it from text somebody
-// wrote. A first line that only repeats the title goes too: every surface draws
-// the excerpt under the title. Inline marks stay, for a reader that renders them.
+// means only at the start of a line, so a snippet cut from the body as it stands
+// showed "## Why this matters" as words, and no reader downstream can tell it
+// from text somebody wrote. A first line that only repeats the title goes too:
+// every surface draws the snippet under the title. Inline marks stay, for a
+// reader that renders them.
 func readingText(title, body string) string {
 	var out strings.Builder
+	out.Grow(len(body) + 1)
 	first := true
 	for line := range strings.SplitSeq(body, "\n") {
 		if markdownRule().MatchString(line) || isCodeFence(line) {
 			continue
 		}
-		line = markdownBlockMark().ReplaceAllString(line, "")
-		if strings.HasPrefix(strings.TrimSpace(line), "|") {
-			line = strings.ReplaceAll(line, "|", " ")
+		if mark := markdownBlockMark().FindStringIndex(line); mark != nil {
+			line = line[mark[1]:]
 		}
 		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "|") {
+			text = strings.TrimSpace(strings.ReplaceAll(text, "|", " "))
+		}
 		if text == "" {
 			continue
 		}

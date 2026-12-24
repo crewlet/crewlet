@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/textindex"
 )
 
 // The knowledge backend: live CQL search behind the neutral seam.
@@ -138,8 +139,11 @@ func (s *Searcher) Search(ctx context.Context, q knowledge.Query) knowledge.Resu
 	return out
 }
 
-// hits filters and renders what came back.
+// hits filters and renders what came back. The site says which pages it found
+// and not by which words, so what a hit shows is read out of its page as the
+// engine's own index reads one.
 func (s *Searcher) hits(pages []Page, q knowledge.Query) []knowledge.Hit {
+	query := textindex.QueryTerms(q.Text)
 	out := make([]knowledge.Hit, 0, q.Hits())
 	for _, page := range pages {
 		if len(out) >= q.Hits() {
@@ -148,11 +152,11 @@ func (s *Searcher) hits(pages []Page, q knowledge.Query) []knowledge.Hit {
 		if s.skillsSpace != "" && strings.EqualFold(page.Space, s.skillsSpace) {
 			continue
 		}
+		shown := textindex.Show(page.Title, Flatten(page.Body), query, knowledge.SnippetLimit)
 		out = append(out, knowledge.Hit{
 			Title: page.Title, URL: s.link(page), Container: page.Space,
 			PageID: page.ID, Ancestors: page.Ancestors, Backend: Backend,
-			Snippet:    knowledge.Snippet(Flatten(page.Body), knowledge.SnippetLimit),
-			Provenance: HitLabel(),
+			Snippet: shown.Snippet, Matched: shown.Matched, Provenance: HitLabel(),
 		})
 	}
 	return out

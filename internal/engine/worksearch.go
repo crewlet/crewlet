@@ -22,8 +22,8 @@ type itemRanker struct {
 }
 
 // Candidates implements [worklet.Ranker]: the work items the index ranks for
-// the query, best first, each with the index's excerpt, and what the ranking
-// covered.
+// the query, best first, each with what it says around the query's words, and
+// what the ranking covered.
 //
 // PARTIAL IS NOT REFUSED, as in the knowledge search: an answer over part of
 // the corpus beats none. The coverage rides in the answer to the surface that
@@ -39,7 +39,7 @@ func (r itemRanker) Candidates(ctx context.Context, q worklet.SearchQuery) (work
 	if err != nil {
 		return worklet.RankedCandidates{}, err
 	}
-	hits, err := r.index.Hydrate(ctx, answer.Keys, q.Text)
+	hits, err := r.index.Hydrate(ctx, answer.Keys, q.Text, q.Limit, nil)
 	if err != nil {
 		return worklet.RankedCandidates{}, err
 	}

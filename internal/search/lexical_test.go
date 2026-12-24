@@ -114,7 +114,7 @@ func find(t testing.TB, x *search.Indexer, q search.LexicalQuery) []search.Lexic
 	for i, hit := range ranked {
 		keys[i] = hit.Key
 	}
-	hits, err := x.Hydrate(t.Context(), keys, q.Text)
+	hits, err := x.Hydrate(t.Context(), keys, q.Text, len(keys), nil)
 	if err != nil {
 		t.Fatalf("read back the hits of %q: %v", q.Text, err)
 	}
@@ -235,6 +235,81 @@ func TestANameTypedWholeFindsThePageThatWritesIt(t *testing.T) {
 	hits := find(t, x, search.LexicalQuery{Text: "crewlet.alarm.transitions"})
 	if len(hits) != 3 || hits[0].Title != "Metrics" {
 		t.Errorf("the name finds %q, want all three pages and the one that writes it first", titles(hits))
+	}
+}
+
+// A HIT SHOWS WHERE ITS DOCUMENT HOLDS THE QUERY, wherever in it that is and as the document stands now, and says
+// what it matched there in the forms written. A page found by its title alone shows its opening.
+//
+// Mutation: cut the snippet from the opening of the body, or read the document from what the index was built of, and
+// a check goes red.
+func TestAHitShowsWhereItsDocumentHoldsTheQuery(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	opening := "## Before you start\n\n" + strings.Repeat("Read the whole of this page first. ", 80)
+	writePages(t, db,
+		appliedPage{id: "p.deep", container: "ENG", title: "Night shift",
+			body: opening + "\n\n- Deploying is undone from the **release** page.\n", version: 1},
+		appliedPage{id: "p.named", container: "ENG", title: "Deploys", body: opening, version: 1})
+	indexAll(t, x)
+
+	shown := map[string]search.LexicalHit{}
+	for _, hit := range find(t, x, search.LexicalQuery{Text: "deploy"}) {
+		shown[hit.ID] = hit
+	}
+	if deep := shown["p.deep"]; !strings.Contains(deep.Snippet, "first. Deploying is undone from the **release** page.") ||
+		!slices.Equal(deep.Matched, []string{"Deploying"}) {
+		t.Errorf("a match at the end of a long page shows %q and says it matched %q", deep.Snippet, deep.Matched)
+	}
+	if named := shown["p.named"]; !strings.HasPrefix(named.Snippet, "Before you start Read the whole") ||
+		!slices.Equal(named.Matched, []string{"Deploys"}) {
+		t.Errorf("a page found by its title shows %q and says it matched %q", named.Snippet, named.Matched)
+	}
+
+	// AN EDIT THE INDEX HAS NOT READ YET is what a reader opens, so it is what the hit shows.
+	page(t, db, "p.deep", "ENG", "Day shift", "A deploy is undone by the desk on duty.", 2)
+	hits, err := x.Hydrate(t.Context(), []string{"page:p.deep"}, "deploy", 1, nil)
+	if err != nil || len(hits) != 1 || hits[0].Title != "Day shift" ||
+		hits[0].Snippet != "A deploy is undone by the desk on duty." || !slices.Equal(hits[0].Matched, []string{"deploy"}) {
+		t.Errorf("an edited page reads back as %+v, %v, want the page as it stands", hits, err)
+	}
+}
+
+// A DOCUMENT AN ANSWER CANNOT HOLD COSTS IT NO PLACE: one trashed since it was indexed, one its caller leaves out by
+// its container, and a key no source writes are walked past, and the ranking's next takes the place. The answer holds
+// what it was asked for and no more, in the ranking's order, from every source.
+//
+// Mutation: read the first limit keys alone, or answer past the limit, and this goes red.
+func TestADocumentLeftOutOfAnAnswerCostsItNoPlace(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	for _, id := range []string{"p.gone", "p.first", "p.second", "p.third"} {
+		page(t, db, id, "ENG", "The page "+id, "How a release is rolled back.", 1)
+	}
+	page(t, db, "p.hidden", "SKILLS", "Hidden", "How a release is rolled back.", 1)
+	item(t, db, "t.one", "ENG", "Roll back the release", "It is failing.", 1)
+	if _, err := storetest.ReplicatedDB(t, db.Replicated()).SQL().ExecContext(t.Context(),
+		`UPDATE pages_heads SET status = 'trashed' WHERE id = 'p.gone'`); err != nil {
+		t.Fatalf("trash a page: %v", err)
+	}
+	ranked := []string{"page:p.gone", "page:p.hidden", "page:p.first", "nobody:x", "task:t.one", "page:p.second",
+		"page:p.third"}
+	for limit, want := range map[int][]string{
+		0: nil, 1: {"p.first"}, 3: {"p.first", "t.one", "p.second"}, 50: {"p.first", "t.one", "p.second", "p.third"},
+	} {
+		hits, err := x.Hydrate(t.Context(), ranked, "release", limit, func(container string) bool { return container == "SKILLS" })
+		if err != nil {
+			t.Fatalf("read back %d of the ranking: %v", limit, err)
+		}
+		var got []string
+		for _, hit := range hits {
+			got = append(got, hit.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("an answer of %d holds %q, want %q", limit, got, want)
+		}
 	}
 }
 
@@ -673,7 +748,7 @@ func TestAReadThatFailsPartWayThroughIsNotAShortAnswer(t *testing.T) {
 	// partial answer into a short list of hits with no error anywhere.
 	if _, err := x.Hydrate(t.Context(), []string{
 		"page:p.00", "page:p.01", "page:p.02", "page:p.03", "page:p.04",
-	}, "migration plan"); err == nil {
+	}, "migration plan", 5, nil); err == nil {
 		t.Error("hydrating five keys through a result set that fails after 2 " +
 			"rows returned no error — the answer would be silently short")
 	}

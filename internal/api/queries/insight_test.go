@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1103,8 +1104,38 @@ func (coveringSearcher) CanSearch(*org.Role, *org.Organization) bool { return tr
 func (s coveringSearcher) Search(context.Context, knowledge.Query) knowledge.Result {
 	*s.asked++
 	return knowledge.Result{
-		Hits:     []knowledge.Hit{{PageID: "p1", Title: "Deploy runbook"}},
+		Hits: []knowledge.Hit{
+			{PageID: "p1", Title: "Deploy runbook", URL: "https://docs.example.com/p1", Container: "ENG",
+				Snippet: "…once it is deployed…", Matched: []string{"Deploy", "deployed"}},
+			{PageID: "p2", Title: "Release notes"},
+		},
 		Coverage: s.covered,
+	}
+}
+
+// A KNOWLEDGE HIT SAYS WHERE ITS PAGE IS AND WHAT OF IT THE QUERY MATCHED, in the page's own words and in the
+// ranking's order; one that names nothing it matched answers an empty list, never null, for a screen walks it.
+func TestAKnowledgeHitSaysWhatOfItsPageMatched(t *testing.T) {
+	t.Parallel()
+	searches := 0
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Knowledge: func() knowledge.Searcher { return coveringSearcher{asked: &searches} },
+		Company:   companySource(t, &config.Company{Name: "Acme"}),
+	}, "knowledge", map[string]any{"q": "deploy"}))
+	hits, _ := got["hits"].([]any)
+	if len(hits) != 2 {
+		t.Fatalf("hits = %#v, want the two pages the searcher found", got["hits"])
+	}
+	first, _ := hits[0].(map[string]any)
+	for field, want := range map[string]any{"id": "p1", "title": "Deploy runbook", "url": "https://docs.example.com/p1",
+		"container": "ENG", "snippet": "…once it is deployed…", "matched": []any{"Deploy", "deployed"}} {
+		if !reflect.DeepEqual(first[field], want) {
+			t.Errorf("the hit's %s = %#v, want %#v", field, first[field], want)
+		}
+	}
+	second, _ := hits[1].(map[string]any)
+	if matched, listed := second["matched"].([]any); second["id"] != "p2" || !listed || len(matched) != 0 {
+		t.Errorf("a hit that names nothing it matched = %#v, want an empty list", second)
 	}
 }
 

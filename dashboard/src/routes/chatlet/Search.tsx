@@ -53,7 +53,6 @@ import {
   TabPanel,
   Tabs,
   Tag,
-  highlightTerms,
 } from "@crewlethq/ui";
 import { SearchGlyph } from "@crewlethq/icons/glyphs";
 
@@ -166,7 +165,6 @@ export function SearchView() {
     },
     { enabled: searchable },
   );
-  const terms = highlightTerms(q);
   // THE WHO FILTER NARROWS THE PAGE THE ENGINE RANKED, by the kind of each
   // hit's author: the engine takes one author, not a kind, so the page is
   // said to be the best matches it is (FULL_PAGE) rather than all of them.
@@ -308,7 +306,6 @@ export function SearchView() {
             <Messages
               answer={answer}
               hits={hits}
-              terms={terms}
               room={room}
               narrowed={room !== "" || from !== ""}
               onWiden={() => {
@@ -354,7 +351,6 @@ export function SearchView() {
 function Messages({
   answer,
   hits,
-  terms,
   room,
   narrowed,
   onWiden,
@@ -364,7 +360,6 @@ function Messages({
 }: {
   answer: ReturnType<typeof useSearchQuery<"chat_search">>;
   hits: ChatHit[];
-  terms: string[];
   room: string;
   /** In or From narrows the search, so widening them is a way to find more. */
   narrowed: boolean;
@@ -437,7 +432,11 @@ function Messages({
                     {hit.thread_root ? " · in a thread" : ""} · {relTime(hit.at, now)}
                   </span>
                 </span>
-                <Highlight className="chat-hit__body" text={hit.snippet ?? ""} terms={terms} />
+                <Highlight
+                  className="chat-hit__body"
+                  text={hit.snippet ?? ""}
+                  terms={hit.matched}
+                />
               </span>
             </button>
           );

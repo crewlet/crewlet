@@ -111,6 +111,21 @@ func TestANativeHitIsAColleaguesPageWithNobodyNamed(t *testing.T) {
 	}
 }
 
+// A HIT CARRIES WHAT ITS PAGE SHOWS OF THE QUERY: the page's text around the words, and those words as the title and the
+// text write them, whichever form was typed.
+func TestAHitCarriesWhatItsPageShowsOfTheQuery(t *testing.T) {
+	t.Parallel()
+	s := searchCorpus(t, map[string][2]string{"eng-00": {"ENG", "Rollback runbooks"}})
+	answer := s.Search(t.Context(), knowledge.Query{Text: "deploying runbook", Limit: 5})
+	if len(answer.Hits) != 1 {
+		t.Fatalf("answered %+v, want the one page", answer.Hits)
+	}
+	if hit := answer.Hits[0]; hit.Snippet != "how we deploy: Rollback runbooks" ||
+		!slices.Equal(hit.Matched, []string{"runbooks", "deploy"}) {
+		t.Errorf("the hit shows %q and matched %q, want the page's text and the words it writes", hit.Snippet, hit.Matched)
+	}
+}
+
 // A SEARCH THAT COULD NOT RUN IS AN ERROR TO WHOEVER ANSWERS FOR IT, and an
 // empty answer that says so to a turn.
 //

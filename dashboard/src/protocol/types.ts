@@ -3235,6 +3235,11 @@ export interface KnowledgeHit {
   url: string;
   container: string;
   snippet: string;
+  /**
+   * What of the title and the page the query matched, as they write it: a word
+   * in the form written there, a name typed whole. What a screen marks in them.
+   */
+  matched: string[];
   updated_at: string;
 }
 
@@ -5237,6 +5242,9 @@ export interface ChatHit {
   /** What the message says around the words that matched, bounded by the
    *  index itself and marked where it was cut. */
   snippet?: string;
+  /** What of the message the query matched, as it is written: what a screen
+   *  marks in it. */
+  matched: string[];
   at: string;
   score: number;
 }

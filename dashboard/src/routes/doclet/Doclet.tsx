@@ -37,7 +37,6 @@ import {
   EmptyState,
   FilterPill,
   Highlight,
-  highlightTerms,
   InlineCode,
   KeyChip,
   Link,
@@ -1170,7 +1169,6 @@ function KnowledgeResults({ phrase }: { phrase: string }) {
   const [chosen, setChosen] = useState(0);
   useEffect(() => setChosen(0), [phrase, space, grouping]);
   const selected = order[Math.min(chosen, Math.max(0, order.length - 1))]?.hit ?? null;
-  const terms = useMemo(() => highlightTerms(phrase), [phrase]);
 
   if (search.tooLong) return <Callout variant="warning">{search.tooLong}</Callout>;
   if (data?.available === false) return <Unavailable answer={data} />;
@@ -1280,7 +1278,6 @@ function KnowledgeResults({ phrase }: { phrase: string }) {
                         key={hit.id}
                         hit={hit}
                         rank={grouping === "rank" ? rank : undefined}
-                        terms={terms}
                         space={names.get(hit.container) ?? hit.container}
                         selected={selected?.id === hit.id}
                         onChoose={() => setChosen(order.findIndex((h) => h.hit.id === hit.id))}
@@ -1296,7 +1293,7 @@ function KnowledgeResults({ phrase }: { phrase: string }) {
           </section>
           <section className="knowledge-results-preview" aria-label="Preview">
             {selected ? (
-              <ResultPreview hit={selected} terms={terms} />
+              <ResultPreview hit={selected} />
             ) : (
               <p className="knowledge-note">Choose a result to read it here.</p>
             )}
@@ -1307,11 +1304,13 @@ function KnowledgeResults({ phrase }: { phrase: string }) {
   );
 }
 
-/** One hit: its title and snippet with the search marked, where it lives, and its rank in Ranked. */
+/**
+ * One hit: its title and snippet with what the search matched marked in them,
+ * where it lives, and its rank in Ranked.
+ */
 function ResultRow({
   hit,
   rank,
-  terms,
   space,
   selected,
   onChoose,
@@ -1319,7 +1318,6 @@ function ResultRow({
   hit: KnowledgeHit;
   /** Its place in the whole answer, for the one list that draws the answer in order. */
   rank: number | undefined;
-  terms: readonly string[];
   space: string;
   selected: boolean;
   onChoose: () => void;
@@ -1333,7 +1331,7 @@ function ResultRow({
             {rank}
           </span>
         )}
-        <Highlight className="knowledge-hit-title" text={hit.title} terms={terms} />
+        <Highlight className="knowledge-hit-title" text={hit.title} terms={hit.matched} />
         {hit.updated_at && (
           <time
             className="knowledge-hit-when"
@@ -1348,7 +1346,11 @@ function ResultRow({
         {space}
       </Text>
       {hit.snippet && (
-        <Highlight className="knowledge-hit-snippet" text={plainText(hit.snippet)} terms={terms} />
+        <Highlight
+          className="knowledge-hit-snippet"
+          text={plainText(hit.snippet)}
+          terms={hit.matched}
+        />
       )}
     </span>
   );
@@ -1373,8 +1375,8 @@ function ResultRow({
   );
 }
 
-/** The chosen result: what it is, and the page's opening with the search marked. */
-function ResultPreview({ hit, terms }: { hit: KnowledgeHit; terms: readonly string[] }) {
+/** The chosen result: what it is, and the page with what the search matched marked in it. */
+function ResultPreview({ hit }: { hit: KnowledgeHit }) {
   const who = usePeople();
   const now = useNow();
   const page = useQuery("page", { id: hit.id }, { enabled: !hit.url });
@@ -1462,15 +1464,12 @@ function ResultPreview({ hit, terms }: { hit: KnowledgeHit; terms: readonly stri
         </div>
       </dl>
       <Card padding="md">
-        <Card.Header
-          icon={<SearchGlyph size="sm" />}
-          subtitle="the opening, with your search marked"
-        >
+        <Card.Header icon={<SearchGlyph size="sm" />} subtitle="with your search marked">
           <Card.Title>The page</Card.Title>
         </Card.Header>
         {body.trim() ? (
           <Document size="sm" measure="none">
-            {renderMarkdown(body, { highlight: terms, headingsFrom: 3 })}
+            {renderMarkdown(body, { highlight: hit.matched, headingsFrom: 3 })}
           </Document>
         ) : (
           <p className="knowledge-note">

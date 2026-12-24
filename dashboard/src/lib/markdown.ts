@@ -42,6 +42,7 @@ import { createElement, Fragment, type ReactNode } from "react";
 import {
   CodeBlock,
   Highlight,
+  highlightRanges,
   InlineCode,
   MARKDOWN_CALLOUT_NAMES,
   markdownCodeText,
@@ -335,10 +336,10 @@ export interface RenderOptions {
    */
   anchors?: boolean;
   /**
-   * The terms a search matched, marked where they start a word of the TEXT a
-   * reader reads (`Highlight`). Never inside a code span, a link's address or
-   * an image's source: those are not prose, and a mark there points at a
-   * match the search never made.
+   * What a search matched, marked in the TEXT a reader reads (`Highlight`), its
+   * code included: the engine finds a page by the names in its code as by its
+   * words. Never in a link's address or an image's source, which no reader
+   * sees.
    */
   highlight?: readonly string[];
   /**
@@ -483,7 +484,7 @@ export function renderInline(
           : createElement(
               InlineCode,
               { key, whole: code.length <= UnbrokenCode, open, close },
-              code,
+              markedCode(code, options.highlight),
             ),
       );
     } else if (g.src !== undefined) {
@@ -560,6 +561,16 @@ export function renderInline(
     out.push(breakLines(text.slice(at), `${keyPrefix}-t${n}`, hard, options));
   }
   return out;
+}
+
+/**
+ * Code with what a search matched marked in it. Code that holds none of it stays
+ * the plain text it is, which `InlineCode` breaks at a path's separators.
+ */
+function markedCode(code: string, terms: readonly string[] = []): ReactNode {
+  return highlightRanges(code, terms).length > 0
+    ? createElement(Highlight, { text: code, terms })
+    : code;
 }
 
 /**
@@ -803,7 +814,7 @@ function renderBlock(
       return createElement(
         "pre",
         { key, className: "md-code", "data-lang": block.lang || undefined },
-        createElement("code", null, block.text),
+        createElement("code", null, markedCode(block.text, options.highlight)),
       );
     case "quote":
       return createElement(

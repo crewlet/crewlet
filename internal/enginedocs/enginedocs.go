@@ -55,7 +55,7 @@ type Hit struct {
 	Section
 	// Score is its BM25 score, summed over the query's terms.
 	Score float64
-	// Snippet is the stretch of its text around the first term found.
+	// Snippet is the stretch of its text that shows the most of the query.
 	Snippet string
 }
 
@@ -198,7 +198,8 @@ const snippetBytes = 240
 // query with no term is none.
 func (ix *Index) Search(query string, limit int) []Hit {
 	scores := map[int]float64{}
-	for _, term := range textindex.QueryTerms(query) {
+	terms := textindex.QueryTerms(query)
+	for _, term := range terms {
 		holding := ix.holding[term.Term]
 		idf := textindex.IDF(ix.corpus.Docs, len(holding))
 		for _, h := range holding {
@@ -221,9 +222,8 @@ func (ix *Index) Search(query string, limit int) []Hit {
 	if limit > 0 && len(hits) > limit {
 		hits = hits[:limit]
 	}
-	terms := textindex.Terms(query)
 	for i := range hits {
-		hits[i].Snippet = textindex.Snippet(hits[i].Text, terms, snippetBytes)
+		hits[i].Snippet = textindex.Show("", hits[i].Text, terms, snippetBytes).Snippet
 	}
 	return hits
 }

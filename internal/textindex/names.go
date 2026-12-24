@@ -25,6 +25,9 @@ type nameReader struct {
 	long bool
 	// marks is how many the last letter has kept.
 	marks int
+	// from and to are the bytes of the text the run is written in, without a
+	// joiner that no word has followed.
+	from, to int
 }
 
 // joins reports a character that joins two words of a name: those of a path, a
@@ -41,11 +44,16 @@ func joins(c rune) bool {
 	return false
 }
 
-// read reads c, and hands yield the name it ends, if any, valid only until
-// yield returns.
-func (r *nameReader) read(c rune, yield func(name []byte)) {
+// read reads c, written at the byte offset at, and hands yield the name it ends,
+// if any, with the bytes that is written in. The name is valid only until yield
+// returns.
+func (r *nameReader) read(c rune, at int, yield func(name []byte, from, to int)) {
 	switch k := kindOf(c); {
 	case k == spaced:
+		if r.n == 0 {
+			r.from = at
+		}
+		r.to = at + utf8.RuneLen(c)
 		r.joined = r.joined || r.joint
 		r.joint, r.marks = false, 0
 		if !r.long {
@@ -53,7 +61,11 @@ func (r *nameReader) read(c rune, yield func(name []byte)) {
 			r.long = r.n > MaxTermLength
 		}
 	case k == mark:
-		if r.n == 0 || r.joint || r.long || r.marks == maxMarks || !keepsMark(c) {
+		if r.n == 0 || r.joint {
+			return
+		}
+		r.to = at + utf8.RuneLen(c)
+		if r.long || r.marks == maxMarks || !keepsMark(c) {
 			return
 		}
 		r.marks++
@@ -71,7 +83,7 @@ func (r *nameReader) read(c rune, yield func(name []byte)) {
 }
 
 // end ends the run in progress and hands it over, where it is a name.
-func (r *nameReader) end(yield func(name []byte)) {
+func (r *nameReader) end(yield func(name []byte, from, to int)) {
 	name := r.buf[:r.n]
 	if r.joint {
 		name = name[:r.n-1]
@@ -79,23 +91,24 @@ func (r *nameReader) end(yield func(name []byte)) {
 	held := r.joined && !r.long
 	r.n, r.marks, r.joint, r.joined, r.long = 0, 0, false, false, false
 	if held {
-		yield(name)
+		yield(name, r.from, r.to)
 	}
 }
 
-// eachTerm hands each word of text to word and each name to name, folded, in
-// the order they end, valid only until the call returns. It is how a RANKED
-// search reads its documents and its query alike.
-func eachTerm(text string, word, name func(form []byte)) {
+// eachTerm hands each word of text to word, with the byte it begins at, and each
+// name to name, with the bytes it is written in: folded, in the order they end,
+// valid only until the call returns. It is how a RANKED search reads its
+// documents and its query alike.
+func eachTerm(text string, word func(form []byte, at int), name func(form []byte, from, to int)) {
 	var words wordReader
 	var names nameReader
-	hear := func(form []byte, _ int) bool {
-		word(form)
+	hear := func(form []byte, at int) bool {
+		word(form, at)
 		return true
 	}
 	for at, c := range text {
 		words.read(c, at, hear)
-		names.read(c, name)
+		names.read(c, at, name)
 	}
 	words.end(hear)
 	names.end(name)

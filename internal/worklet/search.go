@@ -46,8 +46,8 @@ type Ranked struct {
 	// ranking's others.
 	Rank int `json:"rank"`
 
-	// Snippet is the index's own excerpt, which is what makes a ranked
-	// answer readable without opening every hit.
+	// Snippet is what the item says around the words that matched, which is
+	// what makes a ranked answer readable without opening every hit.
 	Snippet string `json:"snippet,omitempty" untrusted:"fence"`
 }
 
@@ -75,7 +75,7 @@ type SearchAnswer struct {
 }
 
 // RankedCandidates is the index's answer to one query: the work items it
-// ranks, best first and uncut by the query's limit, and what the ranking
+// ranks, best first and at most the query's limit of them, and what the ranking
 // covered.
 type RankedCandidates struct {
 	Docs     []RankedDoc
@@ -87,8 +87,9 @@ type RankedCandidates struct {
 // a search are two reads rather than a join.
 type Ranker interface {
 	// Candidates is the work items the index ranks for the text, best
-	// first, each with the index's excerpt of it, and what the ranking
-	// covered.
+	// first, each with what it says around the text's words, and what the
+	// ranking covered. An item removed since it was indexed is none of them,
+	// and costs the answer no place.
 	Candidates(ctx context.Context, q SearchQuery) (RankedCandidates, error)
 
 	// Building reports an index that has not caught up with this node's
@@ -123,10 +124,8 @@ func NewSearcher(db store.ReplicatedReader, rank Ranker) *Searcher {
 var ErrIndexBuilding = fmt.Errorf("worklet: the search index is still building")
 
 // Search ranks the company's work items against plain text, up to q's limit
-// items, best first. The ranking is walked past an item removed since it
-// was indexed rather than cut first and filtered after (the index lags this
-// node's rows by design), so a removed leader costs that item, never a place;
-// and the place is counted over what survives, so the numbering has no gap.
+// items, best first. An item removed since it was indexed is none of them, and
+// the place of each is counted over what survives, so the numbering has no gap.
 func (s *Searcher) Search(ctx context.Context, q SearchQuery) (SearchAnswer, error) {
 	if s == nil || s.rank == nil || s.db.IsZero() {
 		return SearchAnswer{}, fmt.Errorf("worklet: this node has no search index")
@@ -142,7 +141,7 @@ func (s *Searcher) Search(ctx context.Context, q SearchQuery) (SearchAnswer, err
 	if err != nil {
 		return SearchAnswer{}, err
 	}
-	ranked, err := s.rank.Candidates(ctx, q)
+	ranked, err := s.rank.Candidates(ctx, SearchQuery{Text: q.Text, Limit: limit})
 	if err != nil {
 		return SearchAnswer{}, err
 	}
@@ -182,9 +181,8 @@ func (s *Searcher) Search(ctx context.Context, q SearchQuery) (SearchAnswer, err
 			continue
 		}
 		if !held {
-			// INDEXED AND GONE: the index lags this node's rows by design (the
-			// indexer's orphan sweep), so a hit whose item was removed since is
-			// walked past, not reported as an item nobody can open.
+			// RANKED AND GONE: removed since the ranker read it, so it is walked
+			// past, not reported as an item nobody can open.
 			continue
 		}
 		row.Snippet, row.Rank = doc.Snippet, len(answer.Hits)+1

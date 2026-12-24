@@ -50,7 +50,7 @@ func TestARankedSearchWalksPastARemovedItemWithoutAGap(t *testing.T) {
 		t.Fatalf("ranked %+v, want the two surviving items, the removed leader walked past", got)
 	}
 	if got[0].Rank != 1 || got[1].Rank != 2 || got[0].Snippet != "backoff" {
-		t.Errorf("ranked %+v, want places 1 and 2 and the index's excerpt", got)
+		t.Errorf("ranked %+v, want places 1 and 2 and what the ranker read of the first", got)
 	}
 }
 

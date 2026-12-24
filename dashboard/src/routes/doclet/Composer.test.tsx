@@ -171,6 +171,7 @@ function mount(similar: Partial<KnowledgeAnswer> | Error = {}) {
               url: "",
               container: "ENG",
               snippet: "",
+              matched: [],
               updated_at: "",
             },
           ],

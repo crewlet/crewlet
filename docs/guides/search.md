@@ -89,6 +89,11 @@ nothing past it and says why. A longer query is **refused, never cut**: a search
 answers another question, and past 400 bytes it is a pasted thread no ranker
 improves.
 
+**A hit shows the stretch of its document that holds the most of the query**,
+wherever in it that stands, a word written once counting for more than one on
+every line. A page found by its title alone shows its opening. On the dashboard
+the words that matched are marked, in the forms the text writes them.
+
 **Every answer says what it covered**, in `coverage`
 ([below](#when-part-of-the-corpus-is-not-scanned)), knowledge and work-item
 searches alike. A `knowledge` question with no phrase searches nothing and says

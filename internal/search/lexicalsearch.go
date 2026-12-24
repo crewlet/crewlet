@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -41,7 +42,11 @@ type LexicalHit struct {
 	ID        string
 	Container string
 	Title     string
-	Snippet   string
+
+	// Snippet and Matched are what the document shows of the query
+	// ([textindex.Show]), read as text rather than as the Markdown it is.
+	Snippet string
+	Matched []string
 }
 
 // maxPostingScan bounds how many postings one term contributes to a query: those
@@ -149,13 +154,6 @@ func lexicalPostingScanStatement(containers, sources int, shards bool) string {
 		 WHERE ` + strings.Join(where, " AND ") + `
 		 ORDER BY p.freq DESC
 		 LIMIT ?`
-}
-
-// lexicalHydrateStatement reads n documents' hit fields by their keys.
-func lexicalHydrateStatement(n int) string {
-	return `
-		SELECT id, source, source_id, container, title, excerpt
-		  FROM kb_docs WHERE id IN (` + binds(n) + `)`
 }
 
 // corpus reads the collection statistics BM25 needs.
@@ -291,45 +289,67 @@ func binds(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
-// Hydrate reads the documents behind a ranking's keys, in the order given, each
-// with the stretch of its excerpt that best shows text's words.
+// Hydrate reads the documents behind a ranking's keys, best first and at most
+// limit of them, each with what it shows of text.
+//
+// FROM THE DOCUMENTS, not the index, which keeps no copy of what one says: a
+// query's words may stand anywhere in a page, and the page is current where a
+// copy is only as current as the walk.
 //
 // THE FAN-OUT RETURNS KEYS, not rows (a kilobyte per candidate across the
-// broker); rows are read here, locally, so hydrating a PEER's hit is an
-// ordinary local read. A key whose row is gone is SKIPPED rather than rendered
-// blank: the indexer removed it, so it is a document that no longer exists.
-func (x *Indexer) Hydrate(ctx context.Context, keys []string, text string) ([]LexicalHit, error) {
-	if len(keys) == 0 {
-		return nil, nil
-	}
-	ids := make([]any, 0, len(keys))
-	for _, key := range keys {
-		ids = append(ids, key)
-	}
-	rows, err := x.db.SQL().QueryContext(ctx, lexicalHydrateStatement(len(ids)), ids...)
-	if err != nil {
-		return nil, fmt.Errorf("search: read index hits: %w", err)
-	}
-	defer rows.Close()
-	terms := textindex.Terms(text)
-	byKey := make(map[string]LexicalHit, len(keys))
-	for rows.Next() {
-		var id, excerpt string
-		var hit LexicalHit
-		if err := rows.Scan(&id, &hit.Source, &hit.ID, &hit.Container,
-			&hit.Title, &excerpt); err != nil {
-			return nil, fmt.Errorf("search: scan index hit: %w", err)
+// broker); rows are read here, locally, so hydrating a PEER's hit is an ordinary
+// local read. A key whose document is gone, and one skip leaves out by its
+// container, costs the answer that document and never a place: the ranking's
+// next takes it. A nil skip leaves out none.
+func (x *Indexer) Hydrate(ctx context.Context, keys []string, text string, limit int,
+	skip func(container string) bool) ([]LexicalHit, error) {
+
+	query := textindex.QueryTerms(text)
+	var out []LexicalHit
+	err := x.estate.Read(ctx, func(tx *sql.Tx) error {
+		out = nil
+		for rest := keys; len(rest) > 0 && len(out) < limit; {
+			next := rest[:min(limit-len(out), len(rest))]
+			rest = rest[len(next):]
+			docs, err := x.documents(ctx, tx, next)
+			if err != nil {
+				return err
+			}
+			for _, key := range next {
+				doc, held := docs[key]
+				if !held || skip != nil && skip(doc.Container) {
+					continue
+				}
+				shown := textindex.Show(doc.Title, readingText(doc.Title, doc.Body), query, snippetBytes)
+				out = append(out, LexicalHit{Source: doc.Source, ID: doc.ID, Container: doc.Container,
+					Title: doc.Title, Snippet: shown.Snippet, Matched: shown.Matched})
+			}
 		}
-		hit.Snippet = textindex.Snippet(excerpt, terms, snippetBytes)
-		byKey[id] = hit
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("search: read the documents a search found: %w", err)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("search: read index hits: %w", err)
-	}
-	out := make([]LexicalHit, 0, len(keys))
-	for _, key := range keys {
-		if hit, ok := byKey[key]; ok {
-			out = append(out, hit)
+	return out, nil
+}
+
+// documents reads the documents behind the index's keys, each from the source it
+// is of, by key. One the source no longer has is absent.
+func (x *Indexer) documents(ctx context.Context, tx *sql.Tx, keys []string) (map[string]Doc, error) {
+	out := make(map[string]Doc, len(keys))
+	for _, source := range x.sources {
+		var ids []string
+		for _, key := range keys {
+			if id, ok := strings.CutPrefix(key, docKey(source.Source(), "")); ok {
+				ids = append(ids, id)
+			}
+		}
+		docs, err := source.Fetch(ctx, tx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("the source %q: %w", source.Source(), err)
+		}
+		for _, doc := range docs {
+			out[docKey(doc.Source, doc.ID)] = doc
 		}
 	}
 	return out, nil
