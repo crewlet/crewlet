@@ -248,7 +248,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/mcp-catalogue` | What an MCP server is added from: the curated catalogue whole, and with `q=` the company's community registry (`mcp_registry.url`) searched, each listing marked as not reviewed. **Takes `tools.read`**, everybody's: a member reads the curated half alone (see [below](#get-mcp-catalogue)) |
 | `GET` | `/mcp-servers` | What each configured MCP server is doing on each live node (serving, failed, tools served, first failure), from every node's status record, beside what the configuration declares (never a credential), and the engine's built-in tools by group, each naming who may call it. **Everybody's**, in two readings: a member's names no launch line, failure sentence or wait (see [below](#get-mcp-servers)) |
 | `GET` | `/mcp-servers/{name}` | One MCP server whole: its `/mcp-servers` row, every tool the fleet's live nodes list for it (per-agent servers included) with hints, risk and arguments, what the server said of itself in its handshake, and what removing it would take with it. **Takes `tools.read`**, everybody's, in two readings (see [below](#get-mcp-serversname)) |
-| `POST` | `/mcp-servers/{name}/retry` | Restart one MCP server now: every instance on every node, or with `seat` one agent's instance on the node holding the seat. **Takes `tools.retry`**, an administrator's at any recency (see [below](#post-mcp-serversnameretry)) |
+| `POST` | `/mcp-servers/{name}/restart` | Restart one MCP server now, its serving instances included: every instance on every node, or with `seat` one agent's instance on the node holding the seat. **Takes `tools.restart`**, an administrator's at any recency (see [below](#post-mcp-serversnamerestart)) |
+| `POST` | `/mcp-servers/{name}/retry` | Try now what is down of one MCP server, and leave what serves alone: on every node, or with `seat` for one agent's instance. **Takes `tools.retry`**, an administrator's at any recency (see [below](#post-mcp-serversnameretry)) |
 | `POST` | `/mcp-servers/{name}/check` | Test one MCP server where it runs, calling no tool: on every node, or with `seat` one agent's instance on the node holding the seat; recorded as the server's latest test. **Takes `tools.check`**, an administrator's at any recency (see [below](#post-mcp-serversnamecheck)) |
 | `POST` | `/mcp-checks` | Test a draft MCP server entry before it is saved, as a write would leave it. **Takes `tools.check`**, and `config.write` and `secrets.write` on top, decided before the body is read (see [below](#post-mcp-checks)) |
 | `POST` | `/mcp-probe` | Check an address before an MCP server is added at it: what answers there, and the sign-in it asks for, from its OAuth metadata. **Takes `tools.check`**, and `config.write` on top (see [below](#post-mcp-probe)) |
@@ -642,7 +643,7 @@ A request the node **cannot decide** (it holds no company yet) is `503 unavailab
 | `doclet` | The reads under `/doclet/pages/*` and `/containers`, the page questions, and writing Doclet's pages. A rename, the trash and a restore are also the container's lead's or the page's creator's; see [the write surface](#the-human-write-surface) |
 | `chatlet` | The reads under `/chatlet/*`, every `chat_*` question, the socket's eight `chat_*` pushes, and the chat tools of `/operator/mcp` and `/operator/act`, each made **as a seat**, so a principal acting as itself is refused them `unseated` whatever else it holds; which room it reaches is the chat domain's own rule, not a permission (see [Chatlet](#chatlet)). A room's horizon, an erase and a prune are `admin`'s instead, with a recent proof; see [A chat erase, prune or horizon](#a-chat-erase-prune-or-horizon) |
 | `gitlet` | Every door to the company's code ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): git under `/git/`, the reads under `/gitlet/*` and every `code_*` question but who read a repository and the Gitlet nodes' cache report, the inbox's code half, `code_mark_inbox`, `code_mark_viewed` and the socket's `inbox_changed` push for that half, a turn's `code_change` origin, and the code tools of `/operator/mcp` and `/operator/act`. A principal without it is refused `403 unauthorized` naming `gitlet` before any repository is read. Behind it, WHICH repository and what on it is the repository's grant ([Gitlet](#gitlet-git-and-gitlet)): a person maintains every one, a credential bound to no seat reads every one and pushes none. Who read a repository (`GET /gitlet/repos/{name}/readers`, `code_repo_readers`), a verify (`/gitlet/repos/{name}/verify`) and `code_status` are `admin`'s instead |
-| `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue` and a restart (`POST /mcp-servers/{name}/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, `/fleet/history*`, `/fleet/time`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase and trace questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
+| `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue`, a restart of a server and another try of what is down of it (`POST /mcp-servers/{name}/restart` and `/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, `/fleet/history*`, `/fleet/time`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase and trace questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
 | `audit.seat.read` | One seat's own trail: the seat's harness memory (`/agents/{id}/memory/harness` and one file's text), `turns?seat=` and `phases?seat=`, an executor's tail (`/executors/{turn_id}/tail`), and the seat's executor sessions with each one's transcript and plans (`/agents/{id}/sessions`, `/agents/{id}/sessions/{turn_id}`, `/agents/{id}/sessions/{turn_id}/plans`). Decided per seat: **its lead**, or `admin` |
 | `executors.browser.watch` | One seat's browser: the state it is in (`/executors/{turn_id}/browser`, `executor_browser`) and its screen (`/executors/{turn_id}/browser/frames`). Decided per seat: **its lead**, or `admin`. A person's alone: an agent seat is refused it (`seat_refused`), and Ask Crewlet never takes it (`assist_refused`), since a page, a title or an address can show a credential in clear |
 | `executors.browser.control` | Taking one seat's browser from its agent, renewing, letting go of and handing back the hold, and acting in the browser while holding it (`PUT` and `DELETE /executors/{turn_id}/browser/control`, `POST /executors/{turn_id}/browser/control/hand-back`, `POST /executors/{turn_id}/browser/input`). Decided per seat at every take, renewal, hand-back and batch: **its lead**, or `admin`; letting go of one's own hold asks nothing more. Only a person at their own dashboard session takes it: a machine token and a credential acting as itself are refused (`token_refused`), an agent seat (`seat_refused`), a person's own token or a session exchanged from one `403 forbidden`, and Ask Crewlet never takes it (`assist_refused`), since the agent, its run's record and its reviewer are told a person held it |
@@ -1989,12 +1990,13 @@ What each model is doing is a question, answered on the query channel and by the
 | `GET` | `/llm/providers/{key}/check` | `admin` | One model's latest check, running or ended, from any node, while its record answers (query `llm_check`) |
 | `PUT` | `/llm/providers/{key}/credential` | `secrets.write`, and `config.write` with a draft `entity` or when it re-activates | Test candidate credential values with the model's own harness, and store them only if they sign it in; `?dry_run=true` tests and stores nothing |
 | `POST` | `/llm/providers/{key}/check` | `models.check`; with a draft `entity`, also `config.write` and `secrets.write` | The doctor over the API, run on this node's own time and read back at `GET` on the same path |
-| `POST` | `/llm/providers/{key}/retry` | `models.retry` | Probe a sitting-out model once, or clear its sit-out on every node |
+| `POST` | `/llm/providers/{key}/retry` | `models.retry` | Ask a sitting-out model's vendor once, and clear its sit-out on every node only if it answers |
+| `POST` | `/llm/providers/{key}/clear` | `models.clear` | Clear a model's sit-out on every node, asking the vendor nothing |
 | `POST` | `/llm/providers/{key}/host-login/check` | `models.check` | Read a harness login's status on this node now |
 | `POST` | `/llm/providers/{key}/device-sign-in` | `secrets.write` | Start a Codex device-code sign-in |
 | `DELETE` | `/llm/device-sign-ins/{id}` | `secrets.write` | Cancel one |
 
-`models.check` and `models.retry` are an administrator's at any recency, and Ask Crewlet's only on the person's approval: they change runtime state, never config or a credential. `secrets.write` asks a recent proof and is never Ask Crewlet's, since a credential's value travels in the body.
+`models.check`, `models.retry` and `models.clear` are an administrator's at any recency, and Ask Crewlet's only on the person's approval: they change runtime state, never config or a credential. `secrets.write` asks a recent proof and is never Ask Crewlet's, since a credential's value travels in the body.
 
 **A draft is decided as the writes it stands for.** A draft entry chooses its harness, overrides and env, and resolves its `${VAR}`s through the secret store as an apply would, so a check or credential test of one also asks `config.write` and `secrets.write`: an administrator's, with a recent proof, never Ask Crewlet's. A credential test's `dry_run=true` is asked at the write's own proof, not a check's: it runs the harness and spends tokens.
 
@@ -2331,15 +2333,22 @@ asked of a node that has begun to stop is `503 unavailable` with the drain's
 
 #### `POST /llm/providers/{key}/retry`
 
-`{"mode": "probe"}` makes one call within 60 s on the answering node and, if
-it answers, clears the sit-out on every node. A limit met again is
+Asks whether the model answers again, on the answering node: from its plan's
+status where the harness can read it, else by one call within 60 s. If it does,
+the sit-out is cleared on every node, so a retry never sends agents into a limit
+that still holds. A limit met again is
 `{"cleared": false, "still": {"until", "resets_at", "window", "said"}}` and
-clears nothing. A probe that failed for any other reason (a refused sign-in, a
+clears nothing. A call that failed for any other reason (a refused sign-in, a
 vendor that did not answer) clears nothing and says why in `failed`, present
-only then, so the person tests the model rather than retrying again.
-`{"mode": "clear"}` clears it at once, and every chain parked on the model
-probes again. `200 {"cleared", "mode", "node", "still", "failed"}`;
-`404`; `409 not_sitting_out` for a probe of a model no live node sits out.
+only then, so the person tests the model rather than retrying again. The body is
+empty. `200 {"cleared", "node", "still", "failed"}`; `404`;
+`409 not_sitting_out` for a model no live node sits out.
+
+#### `POST /llm/providers/{key}/clear`
+
+Clears the sit-out on every node at once, on the caller's word that the limit is
+over: every chain parked on the model probes again, and one still limited parks
+again. The body is empty. `200 {"cleared", "node", "still"}`; `404`.
 
 #### `POST /llm/providers/{key}/host-login/check`
 
@@ -8218,7 +8227,7 @@ Each tool is listed once across the fleet, sorted, every one any node named. A n
        {"key": "github",
         "detail": "1 of 4 instances of github is not serving, and one has been down for 7m 50s (backend-dev's, on node-2, credential_rejected): 401 Bad credentials",
         "since": "2026-11-01T08:52:10Z", "seat": "backend-dev",
-        "fix": {"kind": "restart", "server": "github", "seat": "backend-dev"}}
+        "fix": {"kind": "retry", "server": "github", "seat": ""}}
      ]}
   ],
   "approvals": [
@@ -8258,7 +8267,7 @@ Each tool is listed once across the fleet, sorted, every one any node named. A n
 
 | `fix.kind` | For | Acts on |
 |---|---|---|
-| `restart` | `mcp_server_failing` and `mcp_server_partial` | [`POST /mcp-servers/{name}/retry`](#post-mcp-serversnameretry) on `fix.server`, with `fix.seat` where it names one agent's instance. A server nothing serves is restarted whole; a partial one only for the agent whose instance is down, so the agents it serves keep their sessions (a shared server's instance restarts on every node) |
+| `retry` | `mcp_server_failing` and `mcp_server_partial` | [`POST /mcp-servers/{name}/retry`](#post-mcp-serversnameretry) on `fix.server`: whatever of it is down is tried now, on every node, and the agents it serves keep their sessions |
 | `integration` | `mcp_server_waiting_long` | The integration that mints `fix.seat`'s credential for `fix.server`, which the server's [detail](#get-mcp-serversname) names in `resolved.binding` |
 | `edit` | `mcp_tools_refused` | The server's configuration: a shorter `tool_prefix`, or one, as each name's `message` in `refused_tools` says |
 | `sign_in` | `mcp_oauth_needs_sign_in` and `mcp_oauth_expiring` | Signing the company in to `fix.server` again: [`POST /mcp-servers/{name}/oauth`](#post-mcp-serversnameoauth) |
@@ -8509,9 +8518,9 @@ It leaves out `instructions`, `dependants`, `calls`, `reaches` and `changes`: a 
 }
 ```
 
-### `POST /mcp-servers/{name}/retry`
+### `POST /mcp-servers/{name}/restart`
 
-Restarts one MCP server now, for the **Restart** action on its page under **Settings › MCP & tools**: every instance on every node, or, with a `seat`, that agent's instance on the node holding the seat. Decided by `tools.retry`, **an administrator's at any recency** and Ask Crewlet's only on the person's approval. It changes runtime state only: each instance starts again from the spec it already runs.
+Restarts one MCP server now, for the **Restart** action on its page under **Settings › MCP & tools**: every instance on every node, those that serve included, or, with a `seat`, that agent's instance on the node holding the seat. Decided by `tools.restart`, **an administrator's at any recency** and Ask Crewlet's only on the person's approval. It changes runtime state only: each instance starts again from the spec it already runs.
 
 The body is empty to restart every instance, or `{"seat": "<handle>"}` for one agent's. The answer is `202 Accepted` with the request as recorded:
 
@@ -8530,7 +8539,13 @@ The body is empty to restart every instance, or `{"seat": "<handle>"}` for one a
 | `404` | `no_such_seat` | The organization has no agent seat by that handle |
 | `503` | `unavailable` | The node could not record the request; ask again |
 
-Every call, the guard's refusals included, is one `mcp_server_acted` in the runtime audit: who asked, which server, the seat if one, and how it ended, never anything the server is started with.
+Every call, the guard's refusals included, is one `mcp_server_acted` in the runtime audit: who asked, for what (`action`), of which server, the seat if one, and how it ended, never anything the server is started with.
+
+### `POST /mcp-servers/{name}/retry`
+
+Tries now what is **down** of one MCP server, for the **Try again** action of its alarm. The body, the answer, the refusals and the audit are a [restart's](#post-mcp-serversnamerestart), and a node carries it out the same way, but for one thing: an instance that serves is left alone, so no agent loses a session. Decided by `tools.retry`, **an administrator's at any recency** and Ask Crewlet's only on the person's approval.
+
+A server's restart and its retry are two records, so asking for one never undoes the other: a node that hears both late still restarts what a restart asked for.
 
 ### `POST /mcp-servers/{name}/check`
 

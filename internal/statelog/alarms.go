@@ -2745,7 +2745,7 @@ var table = []rule{
 		kind:  KindMCPServerFailing,
 		title: "A tool server is down",
 		person: "A tool server is not running, so no agent can use its tools. " +
-			"Fix the error it reports, then restart it.",
+			"Fix the error it reports, then try it again.",
 		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started > 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
@@ -2756,8 +2756,8 @@ var table = []rule{
 		},
 		remedy: mcpRemedy("No agent is offered the server's tools until an instance serves. " +
 			"Fix what the failure names (its address, its command, or the credentials it " +
-			"reads); the engine keeps trying every five minutes, and Restart on the " +
-			"server's page (`POST /mcp-servers/<name>/retry`) tries every instance now."),
+			"reads); the engine keeps trying every five minutes, and Try again on the " +
+			"alarm (`POST /mcp-servers/<name>/retry`) tries every instance now."),
 	},
 	{
 		// Some instances serving and some not, past the same ceiling: a node's
@@ -2765,7 +2765,7 @@ var table = []rule{
 		kind:  KindMCPServerPartial,
 		title: "A tool server is down for some agents",
 		person: "A tool server is not running everywhere, so some agents cannot use its tools. " +
-			"Fix the error it reports, then restart it.",
+			"Fix the error it reports, then try it again.",
 		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started == 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
@@ -2780,9 +2780,9 @@ var table = []rule{
 		},
 		remedy: mcpRemedy("The agents and nodes whose instance serves are not affected. Fix " +
 			"what the failure names, usually one node's environment or one agent's " +
-			"credentials; Restart on the alarm (`POST /mcp-servers/<name>/retry`, with " +
-			"`seat` for one agent's instance) tries it now rather than on the five-minute " +
-			"schedule."),
+			"credentials; Try again on the alarm (`POST /mcp-servers/<name>/retry`) tries " +
+			"what is down now rather than on the five-minute schedule, and leaves the rest " +
+			"serving."),
 	},
 	{
 		// An instance held back past a provisioning pass for a credential that

@@ -19,7 +19,8 @@ func TestTheModelsScreensWritesAreAnAdminsAlone(t *testing.T) {
 	for _, a := range []Action{
 		ActionSecretWrite, // a credential's test and store, a device sign-in and its cancel
 		ActionModelsCheck, // a model's test, and a host login's check
-		ActionModelsRetry, // a sit-out's retry and clear
+		ActionModelsRetry, // a sit-out's retry
+		ActionModelsClear, // a sit-out cleared on a person's word
 		ActionConfigWrite, // removing a model, and the wizard's change to the document
 	} {
 		r, ok := rules[a]

@@ -14,12 +14,12 @@
 //     `config.write` on top before anything is tested or sealed when the
 //     write will re-activate the company;
 //   - `POST .../check`, `GET .../check` and `POST .../host-login/check` are
-//     `models.check`, and `POST .../retry` is `models.retry` (admin at any
-//     recency, the assistant on approval): runtime state, no config or
-//     credential. A check, or a credential test, of a DRAFT entry asks
-//     `config.write` and `secrets.write` on top ([mayRunDraft]): a draft runs
-//     what a write would, so a credential test's `dry_run` is not a check in
-//     ADR-0055's sense;
+//     `models.check`, `POST .../retry` is `models.retry` and `POST .../clear`
+//     `models.clear` (admin at any recency, the assistant on approval):
+//     runtime state, no config or credential. A check, or a credential test,
+//     of a DRAFT entry asks `config.write` and `secrets.write` on top
+//     ([mayRunDraft]): a draft runs what a write would, so a credential test's
+//     `dry_run` is not a check in ADR-0055's sense;
 //   - `POST .../device-sign-in` and `DELETE /llm/device-sign-ins/{id}` are
 //     `secrets.write`: a sign-in mints a login.
 //
@@ -383,8 +383,8 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// A CREDENTIAL'S TEST IS NOT A CHECK in ADR-0055's sense, though it
 	// reads `dry_run`: it runs the entry's harness with the candidate and sends
 	// it to the vendor, which changes something and spends tokens. So it is
-	// EACH POST SAYS WHAT IT DOES (authz.Effect): a check, a retry and a
-	// host-login check act on the entry their path names and keep it, each
+	// EACH POST SAYS WHAT IT DOES (authz.Effect): a check, a retry, a clear and
+	// a host-login check act on the entry their path names and keep it, each
 	// a model or vendor call rather than a read, and a device sign-in adds a
 	// record of its own.
 	//
@@ -394,8 +394,13 @@ func (s *Service) Routes(mux authz.Mux) error {
 		authz.Policy{Action: authz.ActionSecretWrite}, types.ModelCredential, s.credential)
 	mount("POST /llm/providers/{key}/check", authz.Policy{Action: authz.ActionModelsCheck}.Rewriting(),
 		types.ModelCheck, s.check)
+	// TWO ROUTES, NOT ONE WITH A MODE: a retry asks the vendor first and a clear
+	// takes the caller's word, so each is decided by its own verb before a body
+	// is read, as an MCP server's retry and restart are (internal/api/mcpapi).
 	mount("POST /llm/providers/{key}/retry", authz.Policy{Action: authz.ActionModelsRetry}.Rewriting(),
-		types.ModelRetry, s.retry)
+		types.ModelRetry, s.retry(coord.RetryProbe))
+	mount("POST /llm/providers/{key}/clear", authz.Policy{Action: authz.ActionModelsClear}.Rewriting(),
+		types.ModelClear, s.retry(coord.RetryClear))
 	mount("POST /llm/providers/{key}/host-login/check",
 		authz.Policy{Action: authz.ActionModelsCheck}.Rewriting(), types.ModelHostLoginCheck, s.hostLogin)
 	mount("POST /llm/providers/{key}/device-sign-in",

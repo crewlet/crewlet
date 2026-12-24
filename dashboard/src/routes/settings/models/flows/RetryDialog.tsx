@@ -17,7 +17,7 @@ import { Button, Callout, RelativeTime, Text, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { fmtClock, listed } from "~/lib/format.ts";
 import type { CredentialLimited } from "~/protocol/models.ts";
-import { retryModel } from "../api.ts";
+import { clearModel, retryModel } from "../api.ts";
 import type { ModelsData, ModelView } from "../data.ts";
 import { WINDOW } from "../words.ts";
 import { AgoTime } from "~/components/AgoTime.tsx";
@@ -54,19 +54,19 @@ export function RetryDialog({
   onDone: () => void;
 }) {
   const toast = useToast();
-  const [busy, setBusy] = useState<"probe" | "clear" | null>(null);
+  const [busy, setBusy] = useState<"retry" | "clear" | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const bench = model.entry.sitting_out;
   const models = planModels(model, data);
   const keys = models.map((m) => m.key);
 
-  async function act(mode: "probe" | "clear") {
-    setBusy(mode);
+  async function act(gesture: "retry" | "clear") {
+    setBusy(gesture);
     setOutcome(null);
     try {
       for (const [i, key] of keys.entries()) {
-        const answer = await retryModel(key, mode);
+        const answer = await (gesture === "clear" ? clearModel(key) : retryModel(key));
         if (answer.kind === "refused") {
           // ANOTHER MODEL ON THE PLAN no longer sitting out was cleared with
           // it; this model no longer sitting out has nothing to retry.
@@ -89,7 +89,7 @@ export function RetryDialog({
         }
       }
       toast.ok(
-        mode === "clear"
+        gesture === "clear"
           ? `Cleared the sit-out on ${listed(keys)}.`
           : `${listed(keys)} answered again.`,
       );
@@ -124,9 +124,9 @@ export function RetryDialog({
           <Button
             ref={retryRef}
             variant="primary"
-            loading={busy === "probe"}
+            loading={busy === "retry"}
             disabled={busy !== null || !bench}
-            onClick={() => void act("probe")}
+            onClick={() => void act("retry")}
           >
             Retry now
           </Button>

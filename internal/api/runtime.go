@@ -298,8 +298,8 @@ type NodeRuntime interface {
 	// each instance's health.
 	MCPInstances() queries.MCPInstanceReader
 
-	// MCPRestarter asks the fleet to restart an MCP server
-	// (`POST /mcp-servers/{name}/retry`), which only the engine can tell
+	// MCPRestarter asks the fleet to start an MCP server again
+	// (`POST /mcp-servers/{name}/retry` and `/restart`), which only the engine can tell
 	// every node.
 	MCPRestarter() mcpapi.Restarter
 

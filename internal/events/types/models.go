@@ -20,7 +20,7 @@ const (
 	// ModelCheck is the doctor over the API: a model's checks run on the
 	// answering node, a few tokens of a real call.
 	ModelCheck ModelAction = "check"
-	// ModelRetry probes a sitting-out model once and, if it answers,
+	// ModelRetry asks a sitting-out model's vendor once and, if it answers,
 	// clears its sit-out on every node; ModelClear clears it with no call.
 	ModelRetry ModelAction = "retry"
 	ModelClear ModelAction = "clear"

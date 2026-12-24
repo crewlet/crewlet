@@ -130,13 +130,13 @@ function mcpAlarm(
     detail: `the engine's measurement of ${key}`,
     since: "2026-01-01T11:50:00Z",
     seat: "",
-    fix: { kind: "restart" as const, server: key, seat: "" },
+    fix: { kind: "retry" as const, server: key, seat: "" },
     ...over,
   };
   return {
     kind,
     title: "A tool server is not running",
-    person: "Agents cannot use it. Restart it.",
+    person: "Agents cannot use it. Try it again.",
     detail: entry.detail,
     remedy: "What to do.",
     entries: [entry],

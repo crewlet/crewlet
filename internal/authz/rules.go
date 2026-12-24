@@ -438,20 +438,28 @@ const (
 	// ActionModelsCheck runs a model's checks on the answering node: the
 	// doctor (`POST /llm/providers/{key}/check`, a few tokens of a real call,
 	// charged to no seat) and a host login's status read. ActionModelsRetry
-	// clears a model's sit-out on every node, or probes it first. Both change
-	// RUNTIME state the company already reaches, never config or a credential,
-	// so they are admin's at any recency and an assistant's on approval; a
-	// credential's write and a device sign-in are `secrets.write`.
+	// asks a sitting-out model's vendor once, and only its answer clears the
+	// sit-out on every node (`POST /llm/providers/{key}/retry`);
+	// ActionModelsClear clears it on the caller's word (`…/clear`), which
+	// sends every waiting call to a vendor that may still refuse it, so it is a
+	// verb apart. Each changes RUNTIME state the company already reaches, never
+	// config or a credential, so they are admin's at any recency and an
+	// assistant's on approval; a credential's write and a device sign-in are
+	// `secrets.write`.
 	ActionModelsCheck Action = "models.check"
 	ActionModelsRetry Action = "models.retry"
+	ActionModelsClear Action = "models.clear"
 	// ActionAdvisorRun asks the Advisor to run now, or records a person's
 	// decision on a finding: records the company keeps, never config or a
 	// credential, which a fix's own route writes (ADR-0164).
 	ActionAdvisorRun Action = "advisor.run"
-	// ActionToolsRetry restarts an MCP server now (`POST
-	// /mcp-servers/{name}/retry`). Like a model's retry it changes RUNTIME
-	// state only, from the spec it runs.
-	ActionToolsRetry Action = "tools.retry"
+	// ActionToolsRetry tries now what is DOWN of an MCP server, as its own
+	// restart schedule would later (`POST /mcp-servers/{name}/retry`).
+	// ActionToolsRestart restarts it (`…/restart`): every serving session ends
+	// with the calls in flight on it, so it is a verb apart. Like a model's
+	// retry each changes RUNTIME state only, from the spec the server runs.
+	ActionToolsRetry   Action = "tools.retry"
+	ActionToolsRestart Action = "tools.restart"
 	// ActionToolsCheck tests an MCP server where it runs, never calling a tool
 	// (`POST /mcp-servers/{name}/check`), or checks an address before a server
 	// is added (`POST /mcp-probe`). Like a restart it changes no config or
@@ -1691,19 +1699,22 @@ var rules = map[Action]rule{
 	// anybody who may not act in it now ([ActionFleetHealthRead]). Everybody's,
 	// as the overview is: the grant decides what is read, this row for whom.
 	ActionFleetHealthRead: {class: ClassEverybody, recency: iam.RecencyAny, assist: AssistRead},
-	// A MODEL'S CHECKS AND ITS RETRY are admin's with no step-up: neither
-	// writes the company or a credential, and the person reaching for them is
-	// watching a model refuse right now. The assistant proposes each, since a
-	// check spends tokens and a retry moves every node.
+	// A MODEL'S CHECKS, ITS RETRY AND ITS CLEAR are admin's with no step-up:
+	// none writes the company or a credential, and the person reaching for them
+	// is watching a model refuse right now. The assistant proposes each, since a
+	// check and a retry spend tokens and a clear moves every node.
 	ActionModelsCheck: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionModelsRetry: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionModelsClear: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
 	// THE ANALYST'S RUN is admin's with no step-up, for a model check's reason;
 	// the assistant proposes a run, since it spends tokens.
 	ActionAdvisorRun: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
-	// AN MCP SERVER'S RESTART is admin's with no step-up, for a model retry's
-	// reason; the assistant proposes it, since it ends every instance's session
-	// on every node it names.
-	ActionToolsRetry: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	// AN MCP SERVER'S RETRY AND ITS RESTART are admin's with no step-up, for a
+	// model retry's reason; the assistant proposes each, since a retry starts a
+	// process or dials an address on every node and a restart also ends every
+	// session it names.
+	ActionToolsRetry:   {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionToolsRestart: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
 	// AN MCP SERVER'S TEST is admin's with no step-up, for the restart's
 	// reason; the assistant proposes it, since it starts a process or dials an
 	// address on every node it names.
