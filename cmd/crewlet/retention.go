@@ -936,7 +936,8 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	// retry is a log the same command finishes NOW, and keep one it finishes
 	// once what its own line names is done — both under this gesture's own
 	// operation id, never a fresh one.
-	pending, retry, keep := false, false, false
+	// waits is a log whose record this node applies only once something is done here.
+	pending, waits, retry, keep := false, false, false, false
 	for _, d := range answer.Domains {
 		switch {
 		case d.Outcome == string(statelog.OutcomeUnknown) && d.Unvouched:
@@ -970,6 +971,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		// gesture again is said once, below, for every log it finishes.
 		if d.Hint != "" {
 			fmt.Fprintf(stdout, "    %s\n", d.Hint)
+			waits = waits || d.Outcome == string(statelog.OutcomePending)
 		}
 		retry = retry || slices.Contains(d.Actions, string(statelog.GateRetrySameOp))
 		keep = keep || slices.ContainsFunc(d.Actions, func(a string) bool {
@@ -986,8 +988,15 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		// believes has landed and which is only durable is the
 		// difference between a node that has stopped writing and one
 		// that is about to.
+		how := "the gate takes effect as each data node reaches it."
+		if waits {
+			// NEVER THAT IT FINISHES BY ITSELF: this node's applier is stopped on
+			// such a log until somebody re-anchors it.
+			how = "where its line above says what it waits for, this node applies it only " +
+				"after that. On any other the gate takes effect as each data node reaches it."
+		}
 		fmt.Fprintln(stdout, "  A pending log holds the record durably and this node "+
-			"has not applied it yet: the gate takes effect as each data node reaches it.")
+			"has not applied it yet: "+how)
 	}
 	if !answer.Complete {
 		// NOT A FAILURE TO RETRY BLINDLY: the logs that answered hold

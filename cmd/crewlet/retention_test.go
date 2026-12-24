@@ -1092,6 +1092,29 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 	}
 }
 
+// A GATE ON EVERY LOG IS SAID TO TAKE EFFECT BY ITSELF ONLY WHERE IT DOES: a node left behind
+// by a log built again applies its record there once somebody re-anchors it, and never before.
+//
+// Mutation: close every pending gesture with the same line.
+func TestAGateThatWaitsForAReanchorIsNotSaidToFinishByItself(t *testing.T) {
+	t.Parallel()
+	node := newFakeRetentionNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	const byItself, only = "yet: the gate takes effect as each data node reaches it", "this node applies it only after that"
+	for _, waits := range []bool{false, true} {
+		node.gateResult = &engine.GateResult{Domains: []engine.DomainGate{{Domain: "pages",
+			Stream: "CREWLET_PAGES_LOG", Outcome: statelog.OutcomePending, AfterReanchor: waits,
+			Position: statelog.Position{Stream: "CREWLET_PAGES_LOG", Seq: 1}}}}
+		stdout, _, err := cli(t, "retention", "evict", "node-4", base, "-confirm", "node-4")
+		if err != nil {
+			t.Fatalf("a gesture every log holds failed: %v\n%s", err, stdout)
+		}
+		if strings.Contains(stdout, byItself) == waits || strings.Contains(stdout, only) != waits {
+			t.Errorf("waiting for a reanchor %v, the gesture closes with:\n%s", waits, stdout)
+		}
+	}
+}
+
 // A REFUSED EVICTION SAYS HOW TO GET PAST IT IN THIS COMMAND'S OWN FLAGS.
 //
 // The node names what to do as actions and a sentence spelling no flag, since

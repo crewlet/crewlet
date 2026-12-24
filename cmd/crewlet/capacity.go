@@ -802,11 +802,11 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 				"re-anchor although this node may not be the most caught-up "+
 					"on the stream its rows came from, the positions "+
 					"register cannot be read, or the vectors' or usage log no "+
-					"longer holds records these rows lack. It never overrides a peer that "+
-					"has already re-anchored the stream, or another one: that "+
-					"peer's rows are the fleet's history in the new generation, "+
-					"and this node "+
-					"adopts its snapshot instead")
+					"longer holds records these rows lack. It overrides a peer that "+
+					"has already re-anchored the stream, or another one, only where the "+
+					"refusal says so (that log was built again and has lost its first "+
+					"records since). Otherwise that peer's rows are the fleet's history "+
+					"in the new generation, and this node adopts its snapshot instead")
 			discard = fs.Bool("discard", false,
 				"re-anchor a RESTORED log although it holds records this "+
 					"node's rows do not (written after the restore, by a node "+
