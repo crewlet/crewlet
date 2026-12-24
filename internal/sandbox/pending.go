@@ -320,6 +320,28 @@ type License struct {
 	// then not deleted while it holds a recorded answer ([ErrAnswerOwed]), and
 	// every other ending deletes one a turn took, since it has been used.
 	Unused bool
+
+	// GiveBack is the answer the opening of a job that never started took off the
+	// row ([launchOpening.givesBack]): put back on it as one no turn took, in the
+	// write that decides the ending, so it goes back to the seat as any such does.
+	GiveBack *RecordedAnswer
+}
+
+// Withdrawal is a reserved job taken off its claim ([PendingStore.WithdrawLaunch]).
+type Withdrawal struct {
+	// Launch is the job, and Fence the lease it is withdrawn under.
+	Launch string
+	Fence  Fence
+
+	// Unheard says the launch gave up, so what the claim took for the job to tell
+	// is the run's again. IN THIS WRITE, not the release after the turn has
+	// unwound: in between the answer would read as used to the seat's next
+	// holder. Unset for a person's stop, whose turn ends with what it took.
+	Unheard bool
+
+	// BoxGone says the box the row names was reclaimed for the job, so it goes
+	// off the row with its room.
+	BoxGone bool
 }
 
 // EveryLaunch licenses an ending whatever job its run holds — see
@@ -2381,11 +2403,12 @@ type PendingStore interface {
 	// one that landed. [ErrLaunchWithdrawn] where the claim names another job.
 	ReserveLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, bool, error)
 
-	// WithdrawLaunch takes launch, reserved and never opened, off the claim it was
-	// reserved on; boxGone says the box the row names was reclaimed for it, which
-	// then goes off the row with its room. False for a row that does not name
-	// launch, left as it stands.
-	WithdrawLaunch(ctx context.Context, turnID, launch string, boxGone bool) (bool, error)
+	// WithdrawLaunch takes a job reserved and never opened off the claim it was
+	// reserved on, in one write with what that says of the claim ([Withdrawal]).
+	// False for a row that does not name the job, left as it stands;
+	// [ErrSeatNotHeld] for one a newer lease owns, whose holder reads by the job
+	// whether the answer was heard.
+	WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error)
 
 	// KeepOutcome keeps what the box of run's collected job was read to hold,
 	// beside the row, for a claim given back after that box was reclaimed for a
@@ -3929,6 +3952,12 @@ type BoxRef struct {
 
 // PriorBox is the box a relaunch found on its run's row ([PendingRun.Prior]).
 type PriorBox struct {
+	// Job is the job the box was used by ([PendingRun.LaunchID]).
+	Job string
+	// Answer is the person's answer the row held, which the reset took off it; nil
+	// for none, and for a reply too large to be one ([PendingRun.Refused]).
+	Answer *RecordedAnswer
+
 	SandboxID string
 	Placement string
 	Harness   string

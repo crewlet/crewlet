@@ -93,6 +93,7 @@ func (s *CoordStore) ReserveLaunch(ctx context.Context, run PendingRun, fence Fe
 			r.passes = true
 			return false
 		}
+		existing.withdraw() // One given up under this claim, with the wait it was in.
 		existing.Relaunch = &RunRelaunch{Launch: run.LaunchID, Continues: run.Continues}
 		return true
 	})
@@ -125,20 +126,42 @@ func (s *CoordStore) ReserveLaunch(ctx context.Context, run PendingRun, fence Fe
 	return held, true, nil
 }
 
+// untake has the answer, or the end of a wait, that the row's claim took be the
+// run's again, for the next claim to tell. Never one its agent took while held,
+// which no claim gave it and none takes back (ADR-0213).
+func (r *PendingRun) untake() {
+	if r.Answer != nil && r.Answer.Taken() && !r.JobHold().AnswerTaken {
+		answer := *r.Answer
+		answer.TakenAt = time.Time{}
+		r.Answer = &answer
+	}
+	if r.WaitOver.Taken() {
+		over := *r.WaitOver
+		over.TakenAt = time.Time{}
+		r.WaitOver = &over
+	}
+}
+
 // WithdrawLaunch takes a reserved job off the claim it was reserved on. See
 // the contract on [PendingStore].
-func (s *CoordStore) WithdrawLaunch(ctx context.Context, turnID, launch string, boxGone bool) (bool, error) {
-	_, withdrew, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
-		if run.Relaunch == nil || run.Relaunch.Launch != launch {
+func (s *CoordStore) WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error) {
+	_, withdrew, err := s.mutateFenced(ctx, turnID, w.Fence, func(run *PendingRun) bool {
+		if run.Relaunch == nil || run.Relaunch.Launch != w.Launch {
 			return false
 		}
+		if w.Unheard && run.answerUnheard() {
+			run.untake()
+		}
 		run.withdraw()
-		if boxGone {
+		if w.BoxGone {
 			run.boxReclaimed()
 		}
 		return true
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrRunEnding):
+		return false, nil
+	case err != nil:
 		return false, fmt.Errorf("sandbox: withdraw run %s's launch: %w", turnID, err)
 	}
 	return withdrew, nil

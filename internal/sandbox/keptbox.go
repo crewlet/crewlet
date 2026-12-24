@@ -1073,6 +1073,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case keyErr != nil:
 		log.WarnContext(ctx, "sandbox_kept_unkeyed", "turn_id", req.Turn.TurnID, "error", keyErr.Error())
 		return keptTake{reason: executorkeep.BoxFailed}
+	case c.unfitBox(r.Box): // An earlier launch of this turn took it.
+		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
+		return keptTake{reason: executorkeep.BoxFailed}
 	case r.Harness != req.Spec.Harness || r.Placement != req.Spec.Placement || r.SetupKey != key:
 		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}

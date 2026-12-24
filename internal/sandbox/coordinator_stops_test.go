@@ -1264,11 +1264,11 @@ func (s *refusingStore) ReserveLaunch(ctx context.Context, run PendingRun, fence
 	return s.inner.ReserveLaunch(ctx, run, fence)
 }
 
-func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID, launch string, boxGone bool) (bool, error) {
+func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error) {
 	if s.called("WithdrawLaunch") {
 		return false, errRefusedCall
 	}
-	return s.inner.WithdrawLaunch(ctx, turnID, launch, boxGone)
+	return s.inner.WithdrawLaunch(ctx, turnID, w)
 }
 
 func (s *refusingStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {

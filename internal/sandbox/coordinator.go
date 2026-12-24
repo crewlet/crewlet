@@ -1149,6 +1149,9 @@ type Coordinator struct {
 	// a relaunch it gave back, by turn id, for the claim's release to take off
 	// ([Release.BoxGone]). Under mu.
 	boxesLeft map[string]bool
+	// unfit are the boxes a launch found no job may continue in and whose kill was
+	// refused, by id: reclaimed again, never continued in, until one works. Under mu.
+	unfit map[string]bool
 
 	// finishing are the turns an attempt here is finishing the ending of
 	// ([Coordinator.finishOnce]); frames counts the turns whose resumed frame
@@ -1379,6 +1382,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		launchStops:  map[string]launchStop{},
 		outcomes:     map[string]KeptOutcome{},
 		boxesLeft:    map[string]bool{},
+		unfit:        map[string]bool{},
 		finishing:    map[string]bool{},
 		frames:       map[string]int{},
 		recovering:   map[string]*seatRecovery{},
@@ -4805,6 +4809,9 @@ func (c *Coordinator) handingBackLocked(run PendingRun, detail string, failed fa
 	cr := &claimRelease{run: run, release: releaseFor(run, failed, hold), detail: detail}
 	cr.release.BoxGone = c.boxesLeft[run.TurnID]
 	delete(c.boxesLeft, run.TurnID)
+	// NOR IS A STOP KEPT for a launch of this claim's turn, which is over: the
+	// turn's next one would be told it ([Coordinator.LaunchStopped]).
+	delete(c.launchStops, run.TurnID)
 	// THE RELEASE WHOSE LANDING COUNTS THE RUN AS WAITING FOR THE OPERATOR
 	// ([blockedResume]) is recorded before the one it replaces is answered, so an
 	// earlier-counted run keeps its instant.
@@ -5116,6 +5123,10 @@ type ending struct {
 	// with the row ([ErrAnswerOwed]), and spends one a turn took.
 	unused bool
 
+	// giveBack is the answer that goes back to the seat though the row no longer
+	// holds it ([License.GiveBack]).
+	giveBack *RecordedAnswer
+
 	// reclaim is whether the box is reclaimed after the decision, by whichever
 	// attempt finishes it: every ending not having reclaimed its own box, the
 	// store's fence check deciding whether this call may kill it
@@ -5142,7 +5153,8 @@ type ending struct {
 // decision is the ending as the store records it.
 func (e ending) decision() Decision {
 	d := Decision{
-		License: License{Fence: e.fence, WhileIn: e.whileIn, Launch: e.launch, Unused: e.unused},
+		License: License{Fence: e.fence, WhileIn: e.whileIn, Launch: e.launch, Unused: e.unused,
+			GiveBack: e.giveBack},
 		Reclaim: e.reclaim,
 		Stop:    e.stop,
 	}

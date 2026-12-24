@@ -232,7 +232,8 @@
 // A relaunch's row stays its CLAIM, the new job reserved on it ([RunRelaunch]), so
 // one that gets no box gives the claim back, with what its last job came to
 // where that box went ([KeptOutcome]). Only from the write that opens the job, asked
-// again for [openRetryBudget], to the job's start does a failure still end the run.
+// again for [openRetryBudget], to the job's start does a failure still end the run,
+// announced with what the claim held ([launchOpening.lost]).
 //
 // # The seat is held from the row, not from the announcement
 //

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,18 +23,36 @@ func claimedRun(t *testing.T, rig *coordRig, answered bool) PendingRun {
 		place(t, rig, StatusResumed)
 	} else {
 		place(t, rig, StatusAnswered)
-		run := rig.get("t1")
-		if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1",
-			Tail{Launch: run.LaunchID, From: []string{StatusAnswered}}, rigLease); err != nil || !won {
-			t.Fatalf("ClaimForResume = %v, %v", won, err)
-		}
-		if took, err := rig.pending.TakeAnswer(t.Context(), "t1", run.LaunchID, rigLease); err != nil || !took {
-			t.Fatalf("TakeAnswer = %v, %v", took, err)
-		}
+		takeRecorded(t, rig)
 	}
 	rig.coordinator.frameBegins("t1")
 	t.Cleanup(func() { rig.coordinator.frameEnds("t1") })
 	return rig.get("t1")
+}
+
+// takeRecorded claims t1 for its recorded answer, which its turn takes.
+func takeRecorded(t *testing.T, rig *coordRig) {
+	t.Helper()
+	launch := rig.get("t1").LaunchID
+	if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1",
+		Tail{Launch: launch, From: []string{StatusAnswered}}, rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	if took, err := rig.pending.TakeAnswer(t.Context(), "t1", launch, rigLease); err != nil || !took {
+		t.Fatalf("TakeAnswer = %v, %v", took, err)
+	}
+}
+
+// handBack hands claim back as the resume that fails with its relaunch does.
+func handBack(t *testing.T, rig *coordRig, claim PendingRun, answered bool) {
+	t.Helper()
+	claim.ClaimedFrom = StatusRunning
+	if answered {
+		claim.ClaimedFrom = StatusAnswered
+	}
+	if err := rig.coordinator.unclaim(t.Context(), claim, "the relaunch got no job"); err != nil {
+		t.Errorf("unclaim: %v", err)
+	}
 }
 
 // relaunchReq is a relaunch of t1 that carries its round on, as an answer's does.
@@ -108,11 +127,13 @@ func TestARelaunchsRowStaysItsClaimUntilItsBoxIsMade(t *testing.T) {
 
 // A RELAUNCH THAT GETS NO BOX GIVES THE CLAIM BACK WHOLE, wherever it stops
 // before its job is opened, continuing in the job before's box or in a fresh one:
-// the row is the claim it was, no box of its own is left, that job's box is killed
-// only where a fresh one replaces it, and the claim's release hands the run back.
+// the row is the claim it was, its answer one nobody heard, no box of its own is
+// left, that job's box is killed only where a fresh one replaces it, and the
+// claim's release hands the run back.
 //
-// Mutation: end the run as a first launch's failure does, and the answer goes
-// with it.
+// Mutations, each red: end the run as a first launch's failure does, and the
+// answer goes with it; take the job off and leave the answer taken, and the seat's
+// next holder reads it as spent; leave a box that is gone on the row.
 func TestARelaunchThatStopsBeforeItsJobGivesTheClaimBack(t *testing.T) {
 	t.Parallel()
 	cause := errors.New("no")
@@ -148,10 +169,15 @@ func TestARelaunchThatStopsBeforeItsJobGivesTheClaimBack(t *testing.T) {
 				}
 				now := rig.get("t1")
 				if now.Status != StatusResumed || now.LaunchID != claim.LaunchID || now.Ending != nil ||
-					now.Relaunch != nil || len(now.ExecuteState) == 0 || (now.Answer != nil) != answered {
-					t.Fatalf("the row = %q of job %q, ending %+v, relaunching %+v, state %d bytes, answer %v; want "+
-						"the claim as it was", now.Status, now.LaunchID, now.Ending, now.Relaunch,
-						len(now.ExecuteState), now.Answer != nil)
+					now.Relaunch != nil || len(now.ExecuteState) == 0 || (now.Answer != nil) != answered ||
+					answered && now.Answer.Taken() {
+					t.Fatalf("the row = %q of job %q, ending %+v, relaunching %+v, state %d bytes, answer %+v; want "+
+						"the claim as it was, its answer unheard", now.Status, now.LaunchID, now.Ending, now.Relaunch,
+						len(now.ExecuteState), now.Answer)
+				}
+				if gone := slices.Contains(rig.provider.KilledIDs(), claim.SandboxID); now.HasBox() == gone {
+					t.Errorf("the row names box %q, that box reclaimed %v; want it named only while it stands",
+						now.SandboxID, gone)
 				}
 				if boxes, err := rig.provider.RunBoxes(t.Context()); err != nil ||
 					slices.ContainsFunc(boxes, func(b HostBox) bool { return b.SandboxID != claim.SandboxID }) {
@@ -160,22 +186,22 @@ func TestARelaunchThatStopsBeforeItsJobGivesTheClaimBack(t *testing.T) {
 				if killed := rig.provider.KilledIDs(); slices.Contains(killed, claim.SandboxID) && !tc.fresh {
 					t.Errorf("the job before's box was killed though the launch was to continue in it (%v)", killed)
 				}
-				if gone := slices.Contains(rig.provider.KilledIDs(), claim.SandboxID); now.HasBox() == gone {
-					t.Errorf("the row names box %q, that box reclaimed %v; want it named only while it stands",
-						now.SandboxID, gone)
-				}
 				if started := rig.runner.Started(); len(started) != 0 {
 					t.Errorf("%d jobs were started by a launch that gave its claim back", len(started))
 				}
+				handBack(t, rig, claim, answered)
 				to := StatusRunning
 				if answered {
 					to = StatusAnswered
 				}
-				if back, err := rig.pending.ReleaseClaim(t.Context(), "t1", Release{Launch: claim.LaunchID, To: to,
-					Fence: rigLease}); err != nil || !back {
-					t.Fatalf("ReleaseClaim = %v, %v", back, err)
+				now = rig.get("t1")
+				if gone := slices.Contains(rig.provider.KilledIDs(), claim.SandboxID); now.Status != to ||
+					now.Relaunch != nil || now.HasBox() == gone {
+					t.Errorf("handed back, the run is %q relaunching %+v in box %q, that box reclaimed %v; want it "+
+						"%q, relaunching nothing, its box named only while it stands", now.Status, now.Relaunch,
+						now.SandboxID, gone, to)
 				}
-				if now = rig.get("t1"); answered && now.Answer.Taken() {
+				if answered && now.Answer.Taken() {
 					t.Error("the answer given back still reads taken, so no resume tells it")
 				}
 			})
@@ -234,8 +260,8 @@ func TestARelaunchReclaimsABoxWhoseSignInCannotBeSettled(t *testing.T) {
 // claim names no box, so neither the launch that stopped nor the watch deletes
 // the one its conversation's last turn left, with the work in it.
 //
-// Mutation: kill the box with the launch, or read a claim that names no box as
-// done with it.
+// Mutations, each red: kill the box with the launch; read a claim that names no box
+// as done with it; leave it running.
 func TestAKeptBoxARelaunchGaveBackIsTheNextOnes(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -258,12 +284,13 @@ func TestAKeptBoxARelaunchGaveBackIsTheNextOnes(t *testing.T) {
 		c.frameBegins("t3")
 		t.Cleanup(func() { c.frameEnds("t3") })
 		// ITS OWN BOX RECLAIMED by a relaunch that got no further.
-		held, reserved, err := rig.pending.ReserveLaunch(t.Context(), rig.get("t3"), rigLease)
-		if err != nil || !reserved {
-			t.Fatalf("ReserveLaunch = %v, %v", reserved, err)
+		if back, err := rig.pending.ReleaseClaim(t.Context(), "t3", Release{Launch: first.LaunchID,
+			To: StatusRunning, BoxGone: true, Fence: rigLease}); err != nil || !back {
+			t.Fatalf("ReleaseClaim = %v, %v", back, err)
 		}
-		if off, err := rig.pending.WithdrawLaunch(t.Context(), "t3", held.LaunchID, true); err != nil || !off {
-			t.Fatalf("WithdrawLaunch = %v, %v", off, err)
+		if _, won, err := rig.pending.ClaimForResume(t.Context(), "t3",
+			CompletionTail(first.LaunchID), rigLease); err != nil || !won {
+			t.Fatalf("ClaimForResume = %v, %v", won, err)
 		}
 
 		inner := c.pending
@@ -279,6 +306,9 @@ func TestAKeptBoxARelaunchGaveBackIsTheNextOnes(t *testing.T) {
 			t.Fatalf("the premise: a relaunch took the kept box and stopped; it is taken by %q, the claim names %q, "+
 				"counted %v", r.TakenBy, rig.get("t3").SandboxID, meter.next)
 		}
+		if !provider.Box(kept.Box).Paused() {
+			t.Error("the kept box runs on with no job in it")
+		}
 		c.WatchKept(t.Context())
 		if slices.Contains(provider.KilledIDs(), kept.Box) {
 			t.Fatal("the kept box was deleted, though the turn's next launch may take it")
@@ -290,15 +320,16 @@ func TestAKeptBoxARelaunchGaveBackIsTheNextOnes(t *testing.T) {
 	})
 }
 
-// A WITHDRAWAL THE STORE DID NOT TAKE IS THE RELEASE'S TO MAKE GOOD: the claim is
-// handed back naming neither the job given up nor the box reclaimed for it.
+// A WITHDRAWAL THE STORE DID NOT TAKE IS THE RELEASE'S TO MAKE GOOD: until then the
+// row names the job, so its answer reads unheard, and the claim is handed back
+// naming neither that job nor the box reclaimed for it.
 //
 // Mutation: say nothing of the box as the withdrawal fails, and the run waits on
 // a box that is gone.
 func TestAClaimWhoseWithdrawalFailedIsReleasedWithoutItsBox(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	claim := claimedRun(t, rig, false)
+	claim := claimedRun(t, rig, true)
 	rig.coordinator.pending = &refusingStore{inner: rig.coordinator.pending, refuse: []string{"WithdrawLaunch"}}
 	req := relaunchReq()
 	req.Spec.Placement = Direct
@@ -306,15 +337,43 @@ func TestAClaimWhoseWithdrawalFailedIsReleasedWithoutItsBox(t *testing.T) {
 	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, rig.provider.CreateErr) {
 		t.Fatalf("Launch = %v, want %v", err, rig.provider.CreateErr)
 	}
-	if now := rig.get("t1"); now.SandboxID != claim.SandboxID || now.Relaunch == nil {
+	if now := rig.get("t1"); now.SandboxID != claim.SandboxID || !now.answerUnheard() {
 		t.Fatalf("the row names box %q, relaunching %+v; want the withdrawal refused", now.SandboxID, now.Relaunch)
 	}
-	if err := rig.coordinator.unclaim(t.Context(), claim, "the relaunch got no box"); err != nil {
-		t.Fatalf("unclaim: %v", err)
+	handBack(t, rig, claim, true)
+	if now := rig.get("t1"); now.Status != StatusAnswered || now.HasBox() || now.Relaunch != nil || now.Answer.Taken() {
+		t.Errorf("handed back, the run is %q in box %q, relaunching %+v, its answer taken %v; want it answered, in none",
+			now.Status, now.SandboxID, now.Relaunch, now.Answer.Taken())
 	}
-	if now := rig.get("t1"); now.Status != StatusRunning || now.HasBox() || now.Relaunch != nil {
-		t.Errorf("handed back, the run is %q in box %q, relaunching %+v; want it running in none", now.Status,
-			now.SandboxID, now.Relaunch)
+}
+
+// A STOP THAT TAKES THE JOB OFF FIRST KNOWS NOTHING OF THE BOX the launch reclaimed
+// for it, so the claim's release takes that off.
+//
+// Mutation: say so only where the withdrawal failed, and the run goes on naming a
+// box that is gone.
+func TestAClaimAStopWithdrewIsReleasedWithoutItsBox(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	claim := claimedRun(t, rig, true)
+	rig.coordinator.pending = &openingStore{PendingStore: rig.coordinator.pending,
+		open: func(write func() (PendingRun, error)) (PendingRun, error) {
+			if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "Ada"}); err != nil {
+				t.Errorf("StopSeat: %v", err)
+			}
+			return write()
+		}}
+	req := relaunchReq()
+	req.Spec.Placement = Direct
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, ErrLaunchWithdrawn) {
+		t.Fatalf("Launch = %v, want ErrLaunchWithdrawn", err)
+	}
+	if !slices.Contains(rig.provider.KilledIDs(), claim.SandboxID) {
+		t.Fatalf("the premise: the job before's box is reclaimed for a fresh one; killed %v", rig.provider.KilledIDs())
+	}
+	handBack(t, rig, claim, true)
+	if now := rig.get("t1"); now.HasBox() || now.Relaunch != nil {
+		t.Errorf("handed back, the run is in box %q, relaunching %+v; want neither", now.SandboxID, now.Relaunch)
 	}
 }
 
@@ -363,8 +422,22 @@ func (s *openingStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fe
 func TestAnUnansweredOpeningIsAskedAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		rig := newCoordRig(t)
+		var ended []string
+		rig := newCoordRigWith(t, func(o *CoordinatorOptions) {
+			o.WakesEnded = func(_ context.Context, _ PendingRun, wakes []RunNote) {
+				for _, w := range wakes {
+					ended = append(ended, w.ID)
+				}
+			}
+		})
 		claim := claimedRun(t, rig, true)
+		if _, _, err := rig.pending.mutateAny(t.Context(), "t1", func(run *PendingRun) bool {
+			run.Steer.Notes = append(slices.Clone(run.Steer.Notes), RunNote{ID: "w-1", Sealed: []byte("sealed:w-1"),
+				For: claim.LaunchID, Wake: &WakeItem{}})
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
 		asked := 0
 		rig.coordinator.pending = &openingStore{PendingStore: rig.coordinator.pending,
 			open: func(write func() (PendingRun, error)) (PendingRun, error) {
@@ -384,20 +457,64 @@ func TestAnUnansweredOpeningIsAskedAgain(t *testing.T) {
 			t.Errorf("asked %d times, the row is launch %d, %q in %q; want asked twice, launch %d, %q in %q", asked,
 				now.LaunchSeq, now.LaunchID, now.SandboxID, claim.LaunchSeq+1, result.LaunchID, result.SandboxID)
 		}
+		if !slices.Equal(ended, []string{"w-1"}) {
+			t.Errorf("the wakes the replaced job never read are ended as %v, want w-1 once", ended)
+		}
 	})
+}
+
+// A BOX WHOSE SIGN-IN A LAUNCH CHANGED IS NOT KEPT FOR THE TURN'S NEXT ONE, wherever
+// that launch stops, and NEITHER IS IT TAKEN FOR GONE where its kill is refused: the
+// row goes on naming it, and the next launch reclaims it and starts in a fresh one.
+//
+// Mutations, each red: keep the box; take a refused kill for one that worked; forget
+// the box, and the next launch continues in it.
+func TestABoxWhoseSignInChangedIsNotKeptForTheNextLaunch(t *testing.T) {
+	t.Parallel()
+	for name, refused := range map[string]bool{"its kill works": false, "its kill is refused": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, cause := newCoordRig(t), errors.New("no")
+			claim := claimedRun(t, rig, true)
+			rig.provider.Box(claim.SandboxID).ScriptLogin(FakeLogin{Values: []string{"the login before"}})
+			if refused {
+				rig.provider.KillFunc = func(context.Context, string) error { return cause }
+			}
+			inner := rig.coordinator.pending
+			rig.coordinator.pending = &openingStore{PendingStore: inner,
+				open: func(func() (PendingRun, error)) (PendingRun, error) { return PendingRun{}, cause }}
+			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, relaunchReq()); !errors.Is(err, cause) {
+				t.Fatalf("Launch = %v, want %v", err, cause)
+			}
+			rig.coordinator.pending = inner
+			if now := rig.get("t1"); now.Relaunch != nil || now.Answer == nil || now.HasBox() != refused {
+				t.Fatalf("the claim relaunches %+v, its answer %+v, in box %q; want it whole, its box named %v",
+					now.Relaunch, now.Answer, now.SandboxID, refused)
+			}
+			rig.provider.KillFunc = nil
+			if refused {
+				rig.provider.Box(claim.SandboxID).ScriptLogin(FakeLogin{})
+			}
+			next, err := rig.coordinator.Launch(t.Context(), rig.manager, relaunchReq())
+			if err != nil || next.SandboxID == claim.SandboxID || !slices.Contains(rig.provider.KilledIDs(), claim.SandboxID) {
+				t.Errorf("the next launch = a job in %q, %v, killed %v; want one in a fresh box, %q reclaimed",
+					next.SandboxID, err, rig.provider.KilledIDs(), claim.SandboxID)
+			}
+		})
+	}
 }
 
 // A PERSON'S STOP ENDS A RELAUNCH'S WAIT FOR ROOM at once, though the seat is
 // resumed before the launch looks: the job is never opened, the frame is told
-// who stopped it, and the claim is left to that frame, whichever of the stop and
-// the launch takes the job off it first.
+// who stopped it, and the claim is left to that frame, whichever comes first, the
+// stop's write or the frame's release of the claim. Released first, no word is
+// kept: the turn's next launch would be told it.
 //
-// Mutation: leave a claimed run to its turn's fence alone, and the launch waits
-// on, then starts its job once the memory is free. Read a job its launch gave
-// back as opened, and the claim is stopped with nobody told.
+// Mutations, each red: leave a claimed run to its turn's fence alone, and the
+// launch waits on; keep the word for a frame that is gone, and it is.
 func TestAStopEndsARelaunchsWaitForRoom(t *testing.T) {
 	t.Parallel()
-	for name, stopFirst := range map[string]bool{"the stop's write first": true, "the launch's write first": false} {
+	for name, stopFirst := range map[string]bool{"the stop's write first": true, "the release first": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stoppedInTheWait(t, stopFirst)
@@ -405,24 +522,17 @@ func TestAStopEndsARelaunchsWaitForRoom(t *testing.T) {
 	}
 }
 
-// withdrawOrder holds back whichever of a person's stop and the launch it ends
-// is to write second, until the other has taken the job off the claim.
-type withdrawOrder struct {
+// withdrawnAfter runs before ahead of a person's stop taking the job off the claim.
+type withdrawnAfter struct {
 	PendingStore
-	stopFirst bool
-	first     chan struct{}
+	before func()
 }
 
-// byStop marks the context of the person's stop.
-type byStop struct{}
-
-func (s *withdrawOrder) WithdrawLaunch(ctx context.Context, turn, launch string, boxGone bool) (bool, error) {
-	if stop := ctx.Value(byStop{}) != nil; stop != s.stopFirst {
-		<-s.first
-		return s.PendingStore.WithdrawLaunch(ctx, turn, launch, boxGone)
+func (s *withdrawnAfter) WithdrawLaunch(ctx context.Context, turn string, w Withdrawal) (bool, error) {
+	if !w.Unheard {
+		s.before()
 	}
-	defer close(s.first)
-	return s.PendingStore.WithdrawLaunch(ctx, turn, launch, boxGone)
+	return s.PendingStore.WithdrawLaunch(ctx, turn, w)
 }
 
 // stoppedInTheWait stops a relaunch waiting for room, inside a bubble.
@@ -431,8 +541,6 @@ func stoppedInTheWait(t *testing.T, stopFirst bool) {
 		budget := NewBoxBudget(memoryRoom(4), nil)
 		rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
 		claim := claimedRun(t, rig, true)
-		rig.coordinator.pending = &withdrawOrder{PendingStore: rig.coordinator.pending, stopFirst: stopFirst,
-			first: make(chan struct{})}
 		held, err := budget.Admit(t.Context(), memoryRoom(4), nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -441,9 +549,20 @@ func stoppedInTheWait(t *testing.T, stopFirst bool) {
 		budget.Recount(budget.Mark(), map[string]BoxHold{"box-other": {Launch: "job-other", Room: memoryRoom(4)}})
 		req := relaunchReq()
 		req.BoxRoom = memoryRoom(4)
-		done := make(chan error, 1)
+		done, released := make(chan error, 1), make(chan struct{})
+		if !stopFirst {
+			rig.coordinator.pending = &withdrawnAfter{PendingStore: rig.coordinator.pending,
+				before: func() { <-released }}
+		}
 		go func() {
 			_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if !stopFirst {
+				if stop, told := rig.coordinator.LaunchStopped("t1"); !told || stop.By != "Ada" {
+					t.Errorf("the launching frame is told of %+v, %v; want Ada's stop", stop, told)
+				}
+				handBack(t, rig, claim, true)
+				close(released)
+			}
 			done <- err
 		}()
 		synctest.Wait()
@@ -452,7 +571,7 @@ func stoppedInTheWait(t *testing.T, stopFirst bool) {
 				now.RoomWaitSince, now.Relaunch)
 		}
 		by := RunStop{By: "Ada"}
-		if err := rig.coordinator.StopSeat(context.WithValue(t.Context(), byStop{}, true), "swe", by); err != nil {
+		if err := rig.coordinator.StopSeat(t.Context(), "swe", by); err != nil {
 			t.Fatalf("StopSeat: %v", err)
 		}
 		time.Sleep(waitAsksEvery) // The wait asks after its stop once a second.
@@ -465,8 +584,8 @@ func stoppedInTheWait(t *testing.T, stopFirst bool) {
 		default:
 			t.Fatal("the launch still waits for room after its seat's work was stopped")
 		}
-		if stop, told := rig.coordinator.LaunchStopped("t1"); !told || stop.By != by.By {
-			t.Errorf("the launching frame is told of %+v, %v; want Ada's stop", stop, told)
+		if stop, told := rig.coordinator.LaunchStopped("t1"); told != stopFirst || told && stop.By != by.By {
+			t.Errorf("a stop is kept: %+v, %v; want Ada's for the launching frame, none once it is gone", stop, told)
 		}
 		if now := rig.get("t1"); now.LaunchID != claim.LaunchID || now.Relaunch != nil ||
 			!now.RoomWaitSince.IsZero() || now.Ending != nil {
@@ -474,6 +593,83 @@ func stoppedInTheWait(t *testing.T, stopFirst bool) {
 				now.LaunchID, now.Relaunch, now.RoomWaitSince, now.Ending)
 		}
 	})
+}
+
+// unwinding is a store under a stop that read a relaunch its launch then gives up.
+type unwinding struct {
+	PendingStore
+	once     sync.Once
+	listed   func()
+	out, let chan struct{}
+}
+
+func (s *unwinding) ListActiveForSeat(ctx context.Context, handle string) ([]PendingRun, error) {
+	runs, err := s.PendingStore.ListActiveForSeat(ctx, handle)
+	s.once.Do(s.listed)
+	return runs, err
+}
+
+func (s *unwinding) ReleaseClaim(ctx context.Context, turnID string, release Release) (bool, error) {
+	close(s.out)
+	<-s.let
+	return s.PendingStore.ReleaseClaim(ctx, turnID, release)
+}
+
+// A STOP THAT COMES ONCE THE LAUNCHING FRAME HAS ASKED IS KEPT FOR NOBODY, or the
+// turn's next launch, failing for a reason of its own, would be told as stopped:
+// with the claim's release still to begin, on its way, or landed.
+//
+// Mutations, each red: keep the word past the hand-back's start; ask nothing of the
+// release that is out; take any claim for one whose frame lives.
+func TestAStopOfARelaunchGivenUpIsKeptForNobody(t *testing.T) {
+	t.Parallel()
+	for _, when := range []string{"to begin", "on its way", "landed"} {
+		t.Run("the release "+when, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			claim := claimedRun(t, rig, true)
+			held, reserved, err := rig.pending.ReserveLaunch(t.Context(), claim, rigLease)
+			if err != nil || !reserved {
+				t.Fatalf("ReserveLaunch = %v, %v", reserved, err)
+			}
+			store := &unwinding{PendingStore: rig.coordinator.pending, out: make(chan struct{}), let: make(chan struct{})}
+			if when != "on its way" {
+				close(store.let)
+			}
+			done := make(chan struct{})
+			unwinds := func() {
+				defer close(done)
+				handBack(t, rig, claim, true)
+			}
+			store.listed = func() {
+				if off, err := store.WithdrawLaunch(t.Context(), "t1", Withdrawal{Launch: held.LaunchID,
+					Fence: rigLease, Unheard: true}); err != nil || !off {
+					t.Errorf("WithdrawLaunch = %v, %v", off, err)
+				}
+				switch when {
+				case "on its way":
+					go unwinds()
+					<-store.out
+				case "landed":
+					unwinds()
+				}
+			}
+			rig.coordinator.pending = store
+			if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "Ada"}); err != nil {
+				t.Fatalf("StopSeat: %v", err)
+			}
+			switch when {
+			case "to begin":
+				unwinds()
+			case "on its way":
+				close(store.let)
+			}
+			<-done
+			if stop, told := rig.coordinator.LaunchStopped("t1"); told {
+				t.Errorf("a stop is kept for the turn's next launch: %+v", stop)
+			}
+		})
+	}
 }
 
 // A NODE THAT DIES WITH A RELAUNCH RESERVED LEAVES ITS ANSWER UNHEARD, so the

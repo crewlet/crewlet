@@ -272,8 +272,8 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		return PendingRun{}, false, fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, err)
 	case err != nil:
 		// A RESET THE STORE DID NOT ANSWER may have landed, naming the job.
-		return PendingRun{}, false, unopened(run.LaunchID,
-			fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, err))
+		return PendingRun{}, false, &UnopenedLaunchError{LaunchID: run.LaunchID, Prior: r.prior,
+			Err: fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, err)}
 	case r.refused() != nil:
 		return PendingRun{}, false, fmt.Errorf("sandbox: relaunch run %s: %w", run.TurnID, r.refused())
 	}
@@ -292,7 +292,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 	last, walked, logged, err := s.openLog(ctx, run.TurnID, opened.LaunchID, r.opening)
 	switch {
 	case err != nil:
-		return PendingRun{}, false, unopened(opened.LaunchID, err)
+		return PendingRun{}, false, &UnopenedLaunchError{LaunchID: opened.LaunchID, Prior: r.prior, Err: err}
 	case !logged:
 		return PendingRun{}, false, endedUnderLaunch(run.TurnID)
 	}
@@ -365,6 +365,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	// READ inside the same compare-and-swap, so the box handed to the
 	// launch is exactly the one the write replaced.
 	r.prior = PriorBox{
+		Job: existing.LaunchID, Answer: existing.Answer,
 		SandboxID: existing.SandboxID, Placement: existing.Placement,
 		Harness: existing.Harness, Status: existing.Status,
 		LaunchNode: existing.LaunchNode, Since: existing.BoxSince,
@@ -382,6 +383,10 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		// ([PriorBox.MemoryLaunch]).
 		MemoryLaunch: existing.Launch.MemoryLaunch,
 	}
+	if _, refused := existing.Refused(); refused {
+		r.prior.Answer = nil
+	}
+
 	// THE TURN'S CODE HOLDS ARE UNIONED, never reset: the turn may still
 	// depend on what an earlier job named, and once parked this row is
 	// the only place Gitlet's expiry reads them.
@@ -544,7 +549,11 @@ func endedUnderLaunch(turnID string) error {
 // ([Coordinator.Launch]); a row that does not name it stays whoever's it is.
 type UnopenedLaunchError struct {
 	LaunchID string
-	Err      error
+	// Prior is what the reset took off the row if it landed ([PendingRun.Prior]),
+	// which an ask that then finds the job opened cannot read back; zero from an
+	// ask that reset nothing.
+	Prior PriorBox
+	Err   error
 }
 
 func (e *UnopenedLaunchError) Error() string { return e.Err.Error() }
@@ -1279,20 +1288,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 			run.boxReclaimed()
 		}
 		run.Charge = run.Charge.raised(release.Charge)
-		if run.Answer != nil && run.Answer.Taken() && !run.JobHold().AnswerTaken {
-			// A retry gave the claim back, so the answer is the run's again
-			// ([RecordedAnswer.TakenAt]); never one its agent took while held,
-			// which no claim gave it and none takes back (ADR-0213).
-			answer := *run.Answer
-			answer.TakenAt = time.Time{}
-			run.Answer = &answer
-		}
-		if run.WaitOver.Taken() {
-			// And so is the engine's carrying on ([WaitOver.TakenAt]).
-			over := *run.WaitOver
-			over.TakenAt = time.Time{}
-			run.WaitOver = &over
-		}
+		// A retry gave the claim back, so what it took is the run's again
+		// ([RecordedAnswer.TakenAt], [WaitOver.TakenAt]).
+		run.untake()
 		// Every fact below goes onto THIS job's record: the release names the
 		// job the row holds or was refused above. What the claim's turn said it
 		// does with the round is handed back; the next says it again
@@ -1939,6 +1937,11 @@ func (s *CoordStore) DecideEnding(ctx context.Context, turnID string, d Decision
 			Unused: license.Unused, Reclaim: d.Reclaim,
 		}
 		run.Ending = ending
+		if back := license.GiveBack; back != nil && run.Answer == nil {
+			answer := *back
+			answer.TakenAt = time.Time{}
+			run.Answer = &answer
+		}
 		// Who stopped it ([PendingRun.Stop]), in the same write.
 		if d.Stop != nil {
 			stop := *d.Stop

@@ -54,7 +54,7 @@ func (c *Coordinator) StopSeat(ctx context.Context, handle string, by RunStop) e
 	for _, run := range runs {
 		if run.Ending == nil && run.relaunching() {
 			var opened bool
-			if run, opened = c.stopRelaunch(ctx, handle, by, run); !opened {
+			if run, opened = c.stopRelaunch(ctx, handle, fence, by, run); !opened {
 				continue
 			}
 		}
@@ -84,16 +84,18 @@ func (c *Coordinator) StopSeat(ctx context.Context, handle string, by RunStop) e
 // off the claim, so nothing opens it after ([ErrLaunchWithdrawn]), and the frame
 // launching it is told by whom ([Coordinator.LaunchStopped]) and ends its turn
 // as stopped. NOTHING IS ENDED HERE: the claim's job was collected and charged,
-// and what it holds is its turn's. A run whose job opened meanwhile is answered
-// as it stands, to be stopped as any launching one; ONE ITS LAUNCH GAVE BACK
-// FIRST, which this stop's own word brings about, is the claim still.
-func (c *Coordinator) stopRelaunch(ctx context.Context, handle string, by RunStop, run PendingRun) (PendingRun, bool) {
+// and what it holds is its turn's. A run whose job opened meanwhile, or whose
+// claim was handed back first, is answered as it stands, to be stopped as any
+// other; only a claim whose frame still unwinds keeps the word.
+func (c *Coordinator) stopRelaunch(ctx context.Context, handle string, fence Fence, by RunStop, run PendingRun,
+) (PendingRun, bool) {
 	c.keepLaunchStop(run.TurnID, launchStop{handle: handle, launch: run.Relaunch.Launch, stop: by})
 	stopCtx, done := detachedEnding(ctx)
 	defer done()
 	callCtx, callDone := c.endingCall(stopCtx)
 	defer callDone()
-	withdrew, err := c.pending.WithdrawLaunch(callCtx, run.TurnID, run.Relaunch.Launch, false)
+	withdrew, err := c.pending.WithdrawLaunch(callCtx, run.TurnID,
+		Withdrawal{Launch: run.Relaunch.Launch, Fence: fence})
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_stop_kept", "turn_id", run.TurnID, "seat", handle, "error", err.Error(),
@@ -105,6 +107,8 @@ func (c *Coordinator) stopRelaunch(ctx context.Context, handle string, by RunSto
 			"launch_id", run.Relaunch.Launch, "by", by.By, "by_kind", by.ByKind, "operator_id", by.OperatorID)
 		return run, false
 	}
+	// ASKED BEFORE THE READ: a release under way now may land after it.
+	unwound := c.releasing(run.TurnID, run.LaunchID)
 	latest, found, err := c.pending.Get(callCtx, run.TurnID)
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_stop_kept", "turn_id", run.TurnID, "seat", handle, "error", err.Error(),
@@ -112,8 +116,8 @@ func (c *Coordinator) stopRelaunch(ctx context.Context, handle string, by RunSto
 				"its launch is told of the stop and goes no further once it next looks")
 		return run, false
 	}
-	if found && latest.LaunchID != run.Relaunch.Launch {
-		return latest, false
+	if found && latest.LaunchID == run.LaunchID && latest.Status == StatusResumed && !unwound {
+		return latest, false // ITS FRAME LIVES, and asks as it unwinds.
 	}
 	c.forgetLaunchStop(run.TurnID)
 	return latest, found

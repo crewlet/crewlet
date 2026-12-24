@@ -15,6 +15,7 @@ var relaunchCases = []struct {
 	fn   func(*testing.T, sandbox.PendingStore)
 }{
 	{"AReservedJobLeavesItsClaimAsItIs", testAReservedJobLeavesItsClaimAsItIs},
+	{"AReservedJobIsWithdrawnUnderItsSeatsLease", testAReservedJobIsWithdrawnUnderItsSeatsLease},
 	{"AReservedJobOpensOnTheRowAsItStands", testAReservedJobOpensOnTheRowAsItStands},
 	{"AReservedJobOpensOnItsOwnClaimAlone", testAReservedJobOpensOnItsOwnClaimAlone},
 	{"AnOpeningAskedAgainGoesOnFromTheOneThatLanded", testAnOpeningAskedAgainGoesOnFromTheOneThatLanded},
@@ -34,6 +35,18 @@ func reserve(t *testing.T, s sandbox.PendingStore, turnID string) (claim, held s
 	return claim, held
 }
 
+// launchedInABox is turnID's run with its job at work in a box its row names.
+func launchedInABox(t *testing.T, s sandbox.PendingStore, turnID string) {
+	t.Helper()
+	mustBeginLaunch(t, s, run(turnID))
+	if err := s.AttachSandbox(t.Context(), turnID, sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{}); err != nil {
+		t.Fatalf("AttachSandbox: %v", err)
+	}
+	if ok, err := s.MarkSuspended(t.Context(), turnID, suspension()); err != nil || !ok {
+		t.Fatalf("MarkSuspended = %v, %v", ok, err)
+	}
+}
+
 // opening is turnID's row as its launch opens the job held names, in box.
 func opening(turnID string, held sandbox.PendingRun, box string) sandbox.PendingRun {
 	row := run(turnID)
@@ -51,7 +64,7 @@ func testAReservedJobLeavesItsClaimAsItIs(t *testing.T, s sandbox.PendingStore) 
 	if _, reserved, err := s.ReserveLaunch(ctx, run("t-none"), sandbox.Fence{}); err != nil || reserved {
 		t.Errorf("a job was reserved on a run with no row: %v, %v", reserved, err)
 	}
-	mustLaunched(t, s, run("t1"))
+	launchedInABox(t, s, "t1")
 	if _, reserved, err := s.ReserveLaunch(ctx, run("t1"), sandbox.Fence{}); err != nil || reserved {
 		t.Errorf("a job was reserved on a run nothing claimed: %v, %v", reserved, err)
 	}
@@ -73,26 +86,62 @@ func testAReservedJobLeavesItsClaimAsItIs(t *testing.T, s sandbox.PendingStore) 
 	if err := s.MarkRoomWait(ctx, "t1", base); err != nil || mustGet(t, s, "t1").RoomWaitSince.IsZero() {
 		t.Errorf("a reserved job's wait for room is not on its row: %v", err)
 	}
-	if off, err := s.WithdrawLaunch(ctx, "t1", "another", true); err != nil || off {
+	if off, err := s.WithdrawLaunch(ctx, "t1", sandbox.Withdrawal{Launch: "another"}); err != nil || off {
 		t.Errorf("another job's withdrawal = %v, %v", off, err)
 	}
-	if off, err := s.WithdrawLaunch(ctx, "t1", held.LaunchID, true); err != nil || !off {
+	if off, err := s.WithdrawLaunch(ctx, "t1", sandbox.Withdrawal{Launch: held.LaunchID}); err != nil || !off {
 		t.Fatalf("WithdrawLaunch = %v, %v", off, err)
 	}
-	if now = mustGet(t, s, "t1"); now.Relaunch != nil || !now.RoomWaitSince.IsZero() || now.BoxRoom != (sandbox.BoxRoom{}) ||
-		now.HasBox() || now.Paused() || now.CommandID != "" {
-		t.Errorf("withdrawn, its box gone, the row still says %+v, waiting since %v, box %q holding %+v", now.Relaunch,
-			now.RoomWaitSince, now.SandboxID, now.BoxRoom)
+	if now = mustGet(t, s, "t1"); now.Relaunch != nil || !now.RoomWaitSince.IsZero() || !now.HasBox() {
+		t.Errorf("withdrawn, the row still says %+v, waiting since %v, box %q; want the claim's box alone",
+			now.Relaunch, now.RoomWaitSince, now.SandboxID)
 	}
-	if _, reserved, err := s.ReserveLaunch(ctx, run("t1"), sandbox.Fence{}); err != nil || !reserved {
-		t.Fatalf("reserved again = %v, %v", reserved, err)
+	for range 2 { // THE SECOND IN PLACE OF THE FIRST, given up under the same claim with its wait.
+		if _, reserved, err := s.ReserveLaunch(ctx, run("t1"), sandbox.Fence{}); err != nil || !reserved {
+			t.Fatalf("reserved again = %v, %v", reserved, err)
+		}
+		if now = mustGet(t, s, "t1"); !now.RoomWaitSince.IsZero() {
+			t.Errorf("reserved again, the row waits for room since %v, which the job given up did", now.RoomWaitSince)
+		}
+		if err := s.MarkRoomWait(ctx, "t1", base); err != nil {
+			t.Fatalf("MarkRoomWait: %v", err)
+		}
 	}
 	if back, err := s.ReleaseClaim(ctx, "t1", sandbox.Release{Launch: claim.LaunchID,
-		To: sandbox.StatusRunning}); err != nil || !back {
+		To: sandbox.StatusRunning, BoxGone: true}); err != nil || !back {
 		t.Fatalf("ReleaseClaim = %v, %v", back, err)
 	}
-	if now = mustGet(t, s, "t1"); now.Relaunch != nil || now.Status != sandbox.StatusRunning {
-		t.Errorf("released, the row is %q, relaunching %+v", now.Status, now.Relaunch)
+	if now = mustGet(t, s, "t1"); now.Relaunch != nil || now.Status != sandbox.StatusRunning ||
+		!now.RoomWaitSince.IsZero() || now.BoxRoom != (sandbox.BoxRoom{}) || now.HasBox() || now.Paused() ||
+		now.CommandID != "" {
+		t.Errorf("released, its box gone, the row is %q, relaunching %+v, waiting since %v, box %q holding %+v",
+			now.Status, now.Relaunch, now.RoomWaitSince, now.SandboxID, now.BoxRoom)
+	}
+}
+
+// A SEAT'S FORMER HOLDER TAKES NO JOB OFF ITS NEXT HOLDER'S CLAIM: that holder
+// reads by the job whether the answer the claim took was heard.
+func testAReservedJobIsWithdrawnUnderItsSeatsLease(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launchedInABox(t, s, "t1")
+	_, held := reserve(t, s, "t1")
+	if won, err := s.ClaimOwnership(ctx, "t1", "node-b:1", 7); err != nil || !won {
+		t.Fatalf("ClaimOwnership = %v, %v", won, err)
+	}
+	if off, err := s.WithdrawLaunch(ctx, "t1", sandbox.Withdrawal{Launch: held.LaunchID,
+		Fence: sandbox.Fence{Owner: "node-a:1", Epoch: 6}}); off ||
+		!errors.Is(err, sandbox.ErrSeatNotHeld) {
+		t.Errorf("the former holder's withdrawal = %v, %v; want ErrSeatNotHeld", off, err)
+	}
+	if now := mustGet(t, s, "t1"); now.Relaunch == nil {
+		t.Error("the former holder took the job off its next holder's claim")
+	}
+	if off, err := s.WithdrawLaunch(ctx, "t1", sandbox.Withdrawal{Launch: held.LaunchID,
+		Fence: sandbox.Fence{Owner: "node-b:1", Epoch: 7}, BoxGone: true}); err != nil || !off {
+		t.Errorf("the holder's withdrawal = %v, %v", off, err)
+	}
+	if now := mustGet(t, s, "t1"); now.Relaunch != nil || now.HasBox() {
+		t.Errorf("withdrawn, its box gone, the row relaunches %+v in box %q", now.Relaunch, now.SandboxID)
 	}
 }
 

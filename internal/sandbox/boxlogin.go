@@ -87,6 +87,11 @@ type droppedLogin struct {
 	keptOut string
 }
 
+// changed reports whether a login was taken out of the box.
+func (d droppedLogin) changed() bool {
+	return len(d.values) > 0 || d.unread != nil || len(d.unrecorded) > 0
+}
+
 // settleLogin has box, the one req's turn ran in last, hold a login only as this
 // launch signs in: its entry's ([loginHolder.HoldLogin]), or none where its agent
 // signs in itself ([Given.NoLogin]). Every login goes then, a file the harness made
