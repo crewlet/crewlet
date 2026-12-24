@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -47,6 +48,9 @@ type gateView struct {
 	// standing is the gate that says where each node stands, by its eviction subject.
 	standing map[string]standingRecord
 
+	// void is the generations the last record that opened one leaves out.
+	void map[uint32]bool
+
 	// dropped is the generations whose record applies nowhere, each by the gate that evicted
 	// its writer there.
 	dropped map[uint32]standingRecord
@@ -55,6 +59,9 @@ type gateView struct {
 	// record.
 	opened uint32
 	opener standingRecord
+
+	// ignored is the gates dropped for their writer's standing, by sequence.
+	ignored map[uint64]bool
 
 	// unplaced is the nodes evicted on a log that lost its beginning, each with the
 	// generation of the record.
@@ -70,6 +77,33 @@ func (f foldedGates) alone() bool { return f.opened > 0 || !f.whole }
 // reanchor abandons 0.
 func (f foldedGates) lasts(gate standingRecord) bool {
 	return gate.gen == 0 || !f.standing[f.reader.subject(gate.writer)].evicts
+}
+
+// left is who counts by the gates below sequence below that a reanchor of rows at generation
+// gen can't make void: every later generation's go with it. What a node left behind writes
+// stands or falls by those, whatever the peer that went past it says of it since: evicting that
+// peer is how it goes on, and the peer's last act may have been to evict it.
+func (f foldedGates) left(gen uint32, below uint64) gateView {
+	var events []gateEvent
+	for _, e := range f.events {
+		if e.gen <= gen && e.seq < below {
+			events = append(events, e)
+		}
+	}
+	return f.replay(events, f.seeded)
+}
+
+// leftWord is where the node of subject stands to one a peer re-anchored past at generation gen:
+// what the log says, but for a later gate that holds whoever goes on ([foldedGates.left]) and
+// that the peers alone don't apply, having evicted its writer or left its generation. So
+// evicting such a peer counts though it evicted the writer first, and an eviction the peers
+// know to be over does not.
+func (f foldedGates) leftWord(gen uint32, subject string) standingRecord {
+	word, own := f.standing[subject], f.left(gen, math.MaxUint64).standing[subject]
+	if own.seq > word.seq && (f.ignored[own.seq] || f.void[own.gen]) {
+		return own
+	}
+	return word
 }
 
 // landed is the last sequence at which the log holds operation opID's gate, applied or not,
@@ -210,10 +244,16 @@ func (f foldedGates) replay(events []gateEvent, seeded bool) gateView {
 				view.dropped[e.gen] = out
 				continue
 			}
+			for seq := range view.ignored {
+				if seq < e.decided.Gates.Since {
+					again.ignored[seq] = true // judged there, not read again
+				}
+			}
 			view, void, placed = again, passed, stood
 			g.apply(&view, e, placed)
 		}
 	}
+	view.void = void
 	return view
 }
 
@@ -285,7 +325,7 @@ func (f foldedGates) brought(node string, from uint64, settled func(standingReco
 
 func newGateView() gateView {
 	return gateView{standing: map[string]standingRecord{}, dropped: map[uint32]standingRecord{},
-		unplaced: map[string]uint32{}}
+		unplaced: map[string]uint32{}, ignored: map[uint64]bool{}}
 }
 
 // newView is what stood before the log's first record, but for the generations void.
@@ -324,6 +364,8 @@ func (g gateReader) apply(v *gateView, e gateEvent, placed bool) {
 	if out := v.standing[g.subject(e.writer)]; out.evicts && !out.lost {
 		if e.opens {
 			v.dropped[e.gen] = out
+		} else {
+			v.ignored[e.seq] = true
 		}
 		return
 	}

@@ -113,12 +113,14 @@ func (listingProbe) Evictions(context.Context, store.ReplicatedReader) ([]statel
 // Mutations: take the log's word though the rows read it; judge a gate read by its position
 // alone; ask no reanchor; ask one of a log built again; let the rows answer until the record
 // that opened their own generation is read; take an unread gate whatever its writer's standing;
-// ask for that where a generation record is unread too; place one behind what the trim took.
+// ask that of a peer passed too; take there a void gate; place one behind what the trim took.
 func TestTheRowsAnswerForAGateTheySettled(t *testing.T) {
 	t.Parallel()
 	live, deleted := reanchorCreated, reanchorCreated.Add(-time.Hour)
 	mutual := []gateLine{evictsNode("node-a", "node-b"), evictsNode("node-b", "node-a")}
-	passed := append([]gateLine{{writer: "node-b", gen: 4, opens: true}}, mutual...)
+	passed := []gateLine{{writer: "node-a", gen: 4, opens: true, from: []uint32{3}, through: []uint32{3}},
+		{writer: "node-a", gen: 4, node: "node-b", evicts: true}, {writer: "node-b", gen: 3, node: "node-a", evicts: true}}
+	barred := []gateLine{passed[0], {writer: "node-c", gen: 3, node: "node-b", evicts: true}, passed[2]}
 	abandoned := []gateLine{{writer: "node-b", gen: 2, node: "node-a", evicts: true}}
 	for name, tc := range map[string]struct {
 		lines     []gateLine
@@ -133,6 +135,12 @@ func TestTheRowsAnswerForAGateTheySettled(t *testing.T) {
 		"rows that have yet to read it": {lines: mutual, want: "the rows'",
 			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 1, live, 1) }},
 		"rows a peer re-anchored past": {lines: passed, want: "evicted",
+			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, live, 0) }},
+		"rows a peer re-anchored past, by a gate of a node evicted before": {lines: barred, want: "readmitted",
+			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, live, 0) }},
+		"rows a peer re-anchored past, by a gate that record makes void": {want: "readmitted",
+			lines: []gateLine{{writer: "node-b", gen: 5, opens: true, from: []uint32{3}, through: []uint32{3}},
+				{writer: "node-c", gen: 4, node: "node-a", evicts: true}},
 			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, live, 0) }},
 		"rows the trim went past": {lines: mutual, trim: []uint64{1}, want: "the rows'",
 			rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, live, 0) }},

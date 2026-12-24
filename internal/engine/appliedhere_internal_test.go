@@ -222,8 +222,14 @@ func TestAStagingWriteThisNodeNeverAppliesIsAFailure(t *testing.T) {
 	s.haltApplier(name)
 	self := e.core.Load().nodeID
 	appendRecord(t, tracker, worklet.EvictionSubject(self).String(), trackerEviction(t, self))
-	res, err := e.native.Load().writer.EvictNode(
-		statelog.WithResolveBudget(t.Context(), haltedWriteBudget), "op-dropped", "node-x")
+	// NO NODE GATE, which asks the log and is refused at once.
+	writer := e.native.Load().writer
+	prior, err := writer.ViewPrior(t.Context(), "v-dropped")
+	if err != nil {
+		t.Fatalf("read what saving the view replaces: %v", err)
+	}
+	res, err := writer.WriteView(statelog.WithResolveBudget(t.Context(), haltedWriteBudget),
+		"op-dropped", evictedView("v-dropped"), prior)
 	if err != nil || res.Outcome != statelog.OutcomePending {
 		t.Fatalf("the evicted node's write answered %+v, %v, want pending, or nothing is staged", res, err)
 	}

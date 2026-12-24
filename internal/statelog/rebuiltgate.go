@@ -124,7 +124,7 @@ func (p *Publisher) settleRebuilt(ctx context.Context, req Request, seq uint64, 
 	case held && !word.carried && (seq > 0 && word.seq > seq || f == faultRejected && word.opID != req.OpID):
 		return Result{}, p.supersededBy(req, word)
 	case seq > 0:
-		return p.droppedOnRebuilt(ctx, req, seq)
+		return p.droppedAsEvicted(ctx, req, seq)
 	case f == faultRejected:
 		return Result{}, fmt.Errorf("%w: %s changed under this write", ErrConflict, req.Subject)
 	}
@@ -159,10 +159,10 @@ func (p *Publisher) supersededBy(req Request, word standingRecord) error {
 	}
 }
 
-// droppedOnRebuilt refuses an operation whose record at seq applies nowhere, its writer
+// droppedAsEvicted refuses an operation whose record at seq applies nowhere, its writer
 // being evicted: this node, evicted as it wrote, or another whose copy the broker collapsed
 // this one onto ([Unavailable.CopyWriter]).
-func (p *Publisher) droppedOnRebuilt(ctx context.Context, req Request, seq uint64) (Result, error) {
+func (p *Publisher) droppedAsEvicted(ctx context.Context, req Request, seq uint64) (Result, error) {
 	rec, _, found, err := p.gateReader().at(ctx, seq)
 	if err != nil || !found {
 		//nolint:nilerr // The record is on the log whatever this read says: `unknown`, never a failure.
@@ -181,4 +181,63 @@ func (p *Publisher) droppedOnRebuilt(ctx context.Context, req Request, seq uint6
 		refusal.CopyWriter, refusal.RetryAfter = rec.writer, p.duplicates
 	}
 	return Result{}, refusal
+}
+
+// gateStands is res, the answer for a record of req this node couldn't resolve, unless req is a
+// node gate it wrote while evicted: then it applies nowhere.
+//
+// ASKED OF THE LOG, since fence 0 asks only the rows: a node a peer re-anchored past, or whose
+// rows a restored log lost, never reads the eviction that holds it, nor its own record.
+func (p *Publisher) gateStands(ctx context.Context, req Request, res Result) (Result, error) {
+	if !req.NodeGate || res.Outcome != OutcomePending || !evictions(p.domain) {
+		return res, nil
+	}
+	unknown := Result{Outcome: OutcomeUnknown, OpID: req.OpID, Waited: res.Waited}
+	rec, _, found, err := p.gateReader().at(ctx, res.Position.Seq)
+	if err == nil && found && rec.writer != p.nodeID {
+		return res, nil // asked already ([Publisher.copyStands])
+	}
+	gates, foldErr := p.gateReader().fold(ctx, nil)
+	if err = errors.Join(err, foldErr); err != nil || !found {
+		p.logger.WarnContext(ctx, "statelog_publish_unknown",
+			"domain", p.domain.Name(), "subject", p.subjectOf(req.Subject), "op_id", req.OpID,
+			"position", res.Position.String(), "probe_error", fmt.Sprint(err))
+		return unknown, nil
+	}
+	view := gates.left(p.generation(), res.Position.Seq)
+	if view.standing[p.gateReader().subject(p.nodeID)].evicts {
+		return p.droppedAsEvicted(ctx, req, res.Position.Seq)
+	}
+	if _, untold := view.unplaced[p.nodeID]; untold {
+		return unknown, nil
+	}
+	return res, nil
+}
+
+// leftBehind is whether req is a node gate on a log a peer re-anchored past this node's rows
+// ([Publisher.checkIdentity]), and not one built again under them ([Publisher.onRebuilt]).
+func (p *Publisher) leftBehind(req Request) bool {
+	err := p.identity.StreamIdentity()
+	return req.NodeGate && errors.Is(err, ErrGenerationPassed) && !errors.Is(err, ErrStreamRecreated)
+}
+
+// expectOnLog is the expectation of a gate this node writes behind a peer's reanchor: the last
+// record the LOG holds on its subject. The rows never read past that reanchor, so waiting for
+// them would refuse the gate for good once another node left behind had written one there, and
+// that one may apply nowhere: then nobody could evict the peer that is gone.
+func (p *Publisher) expectOnLog(ctx context.Context, req Request, snap Snap) (*uint64, error) {
+	gates, err := p.gateReader().fold(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	subject := p.subjectOf(req.Subject)
+	word := gates.leftWord(p.generation(), subject)
+	if at := gates.landed(req.OpID); at > 0 && word.opID != req.OpID && word.seq > at {
+		return nil, p.supersededBy(req, word)
+	}
+	expect := gates.last[subject]
+	if expect == 0 {
+		err = p.clearForZero(ctx, req, snap.Checkpoint)
+	}
+	return &expect, err
 }

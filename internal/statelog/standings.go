@@ -277,10 +277,19 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 	case err != nil:
 		return standingRecord{}, false, err
 	case found && !s.settled(last):
-		if gates != nil || !s.held {
-			// WHATEVER ITS WRITER'S STANDING, past a peer's reanchor: a node left behind
-			// evicts that peer, whose last act may have been to evict it.
+		if !s.held {
 			return last, true, nil
+		}
+		if gates != nil {
+			subject := s.gates.subject(node)
+			if gates.opened > s.cp.At.Generation {
+				// NOT ONE THESE ROWS READ: the peers' reanchor ended that, and asking for a new
+				// eviction counts a node too many at worst.
+				if left := gates.leftWord(s.cp.At.Generation, subject); !s.settled(left) {
+					return left, true, nil
+				}
+			}
+			return gates.standing[subject], true, nil
 		}
 		if gates, err = s.ordered(ctx); err != nil {
 			return standingRecord{}, false, err

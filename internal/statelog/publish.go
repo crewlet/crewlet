@@ -1037,6 +1037,10 @@ func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen
 	if !req.Pattern.expects() {
 		return nil, nil, nil
 	}
+	if p.leftBehind(req) {
+		expect, err := p.expectOnLog(ctx, req, snap)
+		return expect, nil, err
+	}
 	// AN ANCHOR AT THE CURRENT GENERATION, and seq > 0 is what makes it
 	// one. Zero is a PROBE, not a licence to publish at zero.
 	if seq := snap.anchorIn(gen); seq > 0 {
@@ -1312,7 +1316,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		// THE ANSWER THE ACKNOWLEDGEMENT ESTABLISHES ([Request.NoWait]): the
 		// same outcome as a timed-out wait, a different fact ([Result.Waited]).
 		// A copy is still asked whose it is.
-		return p.unresolved(ctx, req, at, landed, false), nil
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, false))
 	}
 	// WITHIN WHAT THE ASKER LEFT ([WithReplyMargin]): `pending` said after
 	// the asker stopped listening is a node heard as gone.
@@ -1323,7 +1327,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		// DURABLE, UNRESOLVED HERE, budget spent or caller gone: never
 		// "applied", never a failure. Waited, so this pending says the NODE did
 		// not arrive in the time it was given.
-		return p.unresolved(ctx, req, at, landed, true), nil
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, true))
 	}
 	// unread answers a failed read past the wait by what is known of the
 	// record, not by the failure: the caller stopping, or a store busy or
@@ -1334,7 +1338,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 				"domain", p.domain.Name(), "subject", req.Subject.String(),
 				"op_id", req.OpID, "position", at.String(), "err", err.Error())
 		}
-		return p.unresolved(ctx, req, at, landed, true), nil
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, true))
 	}
 
 	// THE LEDGER IS ONLY ASKED WHERE THERE IS ONE: a ledgerless domain's
@@ -1672,8 +1676,7 @@ func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Positi
 // it takes none of the path below ([Publisher.gateRebuilt]).
 func (p *Publisher) checkIdentity(req Request) error {
 	err := p.identity.StreamIdentity()
-	excused := req.NodeGate && errors.Is(err, ErrGenerationPassed) && !errors.Is(err, ErrStreamRecreated)
-	if err == nil || excused {
+	if err == nil || p.leftBehind(req) {
 		return nil
 	}
 	return &Unavailable{
@@ -1732,13 +1735,21 @@ func (p *Publisher) waitSession(ctx context.Context, req Request) error {
 //
 // The same budget and refusal as the session wait, the same situation from
 // the other side: `behind` with the position, which a caller can retry
-// against, instead of a conflict after every round.
+// against, instead of a conflict after every round. A node gate of a node left
+// behind, which may learn that here, waits for nothing: its rows never get there
+// ([Publisher.expectOnLog]).
 func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) error {
+	if p.leftBehind(req) {
+		return nil
+	}
 	waitCtx, cancel, bound := WaitWithin(ctx, p.budget(ctx))
 	defer cancel()
 	if err := p.waiter.WaitReached(waitCtx, at); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if p.leftBehind(req) {
+			return nil
 		}
 		return &Unavailable{
 			Reason: ReasonBehind,
