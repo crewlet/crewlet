@@ -87,7 +87,7 @@ func TestAReusedBoxKeepsNoneOfASplitRunnersArtifacts(t *testing.T) {
 		files []string
 		dirs  []string
 	}{
-		{"kimi-code", (Kimi{}).artifactFiles(p), (Kimi{}).artifactDirs(p)},
+		{"kimi-code", (Kimi{}).artifactFiles(p), (Kimi{}).homeArtifactDirs(p)},
 		{"copilot", (Copilot{}).artifactFiles(p), (Copilot{}).artifactDirs(p)},
 		{"muse-code", (Muse{}).artifactFiles(p), (Muse{}).artifactDirs(p)},
 		{"qwen-code", (QwenCode{}).artifactFiles(p), (QwenCode{}).artifactDirs(p)},

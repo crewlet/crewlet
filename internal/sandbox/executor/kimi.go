@@ -35,20 +35,20 @@ const KimiName = "kimi-code"
 type Kimi struct{}
 
 var (
-	_ Harness           = Kimi{}
-	_ sessionMinter     = Kimi{}
-	_ inboxDelivery     = Kimi{}
-	_ recordConfirmer   = Kimi{}
-	_ threadHarness     = Kimi{}
-	_ mainThreadHarness = Kimi{}
-	_ artifactHolder    = Kimi{}
-	_ artifactDirHolder = Kimi{}
-	_ inPlaceGate       = Kimi{}
-	_ notesOffExplainer = Kimi{}
-	_ carrier           = Kimi{}
-	_ saver             = Kimi{}
-	_ resumer           = Kimi{}
-	_ sessionJudge      = Kimi{}
+	_ Harness               = Kimi{}
+	_ sessionMinter         = Kimi{}
+	_ inboxDelivery         = Kimi{}
+	_ recordConfirmer       = Kimi{}
+	_ threadHarness         = Kimi{}
+	_ mainThreadHarness     = Kimi{}
+	_ artifactHolder        = Kimi{}
+	_ homeArtifactDirHolder = Kimi{}
+	_ inPlaceGate           = Kimi{}
+	_ notesOffExplainer     = Kimi{}
+	_ carrier               = Kimi{}
+	_ saver                 = Kimi{}
+	_ resumer               = Kimi{}
+	_ sessionJudge          = Kimi{}
 )
 
 // NewKimi returns the runner.
@@ -456,8 +456,16 @@ type kimiSettings struct {
 
 // kimiProfileDir is the directory under the home's agents a run's profile is
 // written in, which Kimi's discovery walks (measured on 2.7.2) and the clear
-// removes whole ([Kimi.artifacts]).
+// removes whole where it lies in the box's home ([Kimi.homeArtifactDirs]).
 const kimiProfileDir = "crewlet"
+
+// kimiLeasedProfile is a run's profile where the home's agents are not known to lie in
+// the box's home: a file of its own beside a person's, named by its random digits.
+// Kimi may offer it to another run over the directory as a subagent's type while both
+// go, so its description says not to choose it ([kimiProfile]).
+func kimiLeasedProfile(p Paths) leased {
+	return leased{record: p.KimiProfileLeased(), dir: p.KimiAgents(), names: "crewlet-run-" + strings.Repeat("[0-9a-f]", 12) + ".md"}
+}
 
 // kimiProfileName is a new run's agent profile name: `crewlet-` and 12 random
 // hex digits. A NAME OF THE RUN'S OWN, since a repository's
@@ -498,9 +506,18 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, k.NoteInstruction())
 	}
-	profile := paths.KimiAgents() + "/" + kimiProfileDir + "/" + name + ".md"
-	if err = box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied,
-		req.Limits.MaxTurns <= 0))); err != nil {
+	agents := paths.KimiAgents()
+	sides, err := homeSides(ctx, box, paths.Home, map[string]string{agents: agents})
+	if err != nil {
+		return "", err
+	}
+	profile := []byte(kimiProfile(name, system, req.WebDenied, req.Limits.MaxTurns <= 0, sides[agents] != homeInside))
+	if sides[agents] == homeInside {
+		err = box.WriteFile(ctx, agents+"/"+kimiProfileDir+"/"+name+".md", profile)
+	} else {
+		err = kimiLeasedProfile(paths).write(ctx, box, "crewlet-run-"+strings.TrimPrefix(name, "crewlet-")+".md", profile)
+	}
+	if err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
 	merged, err := kimiMCPOver(home, req.MCPServers)
@@ -643,11 +660,16 @@ var kimiGoalTools = []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGo
 // with no escape, the engine's text included: a `${cwd}` in a seat's prompt
 // reaches the model as the run's directory (the kimi-code profile's note). A
 // web-denied run's allowlist leaves out [kimiWebTools], an uncapped run's
-// (goalDenied) [kimiGoalTools].
-func kimiProfile(name, system string, webDenied, goalDenied bool) string {
+// (goalDenied) [kimiGoalTools]. One another run may be offered (shared) says that it
+// is none to choose, and nothing of the seat.
+func kimiProfile(name, system string, webDenied, goalDenied, shared bool) string {
 	var b strings.Builder
 	b.WriteString("---\nname: " + name + "\n")
-	b.WriteString("description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.\n")
+	if shared {
+		b.WriteString("description: One Crewlet run's own agent, for that run alone. Never choose it for a subagent.\n")
+	} else {
+		b.WriteString("description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.\n")
+	}
 	b.WriteString("tools:\n")
 	for _, tool := range kimiDefaultTools {
 		if (!webDenied || !slices.Contains(kimiWebTools, tool)) && (!goalDenied || !slices.Contains(kimiGoalTools, tool)) {
@@ -810,12 +832,13 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 func (Kimi) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
 		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords()+".next",
-		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections())
+		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections(), p.KimiProfileLeased())
 }
 
-// artifactDirs is the directory a Kimi run leaves in its box of its own: its
-// agent profile's, which a later run must not find among its subagents.
-func (Kimi) artifactDirs(p Paths) []string {
+// homeArtifactDirs is the directory of a Kimi run's agent profile, which a later run
+// must not find among its subagents. One outside the home is another box's too, and
+// the run's profile there goes by its record ([kimiLeasedProfile]).
+func (Kimi) homeArtifactDirs(p Paths) []string {
 	return []string{p.KimiAgents() + "/" + kimiProfileDir}
 }
 
