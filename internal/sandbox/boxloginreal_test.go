@@ -18,13 +18,18 @@ import (
 )
 
 // realContainer is the container cell on this machine's own runtime, running image, each
-// box with a new volume mounted at each of volumes, paths below its home. Its boxes end
-// with the test and their volumes are removed, on a failure too.
+// box with a new volume mounted at each of volumes, paths below its home, or a tmpfs at
+// one after "tmpfs:". Its boxes end with the test and their volumes are removed, on a
+// failure too.
 func realContainer(t *testing.T, image string, volumes ...string) *Local {
 	t.Helper()
 	runtime := imagetest.Require(t)
 	var args, made []string
 	for _, at := range volumes {
+		if in, is := strings.CutPrefix(at, "tmpfs:"); is {
+			args = append(args, "--tmpfs", DefaultHome+"/"+in)
+			continue
+		}
 		name := "crewlet-test-" + uuid.NewString()
 		args, made = append(args, "-v", name+":"+DefaultHome+"/"+at), append(made, name)
 	}
@@ -116,8 +121,8 @@ func TestARealContainersLinkedLoginIsRefreshedWhereItLeads(t *testing.T) {
 
 // A LOGIN PATH A REAL CONTAINER HAS A VOLUME ON HOLDS NONE OF THE ENTRY'S, however the
 // volume came there: run_args names one at the harness's directory, or elsewhere in the
-// home where a setup step's link leads, or the image's own VOLUME line makes one no
-// command line names. The runtime names each and the box itself agrees, the job is not
+// home where a setup step's link leads, or a tmpfs, or the image's own VOLUME line makes
+// one no command line names. The runtime names each and the box itself agrees, the job is not
 // signed in by its entry, and neither the volume nor the directory beneath it holds the
 // login.
 //
@@ -133,6 +138,7 @@ func TestARealContainersVolumeHoldsNoLogin(t *testing.T) {
 		step   string
 	}{
 		"at the directory": {mounts: []string{".claude"}, at: ".claude", step: "true"},
+		"a tmpfs":          {mounts: []string{"tmpfs:.claude"}, at: ".claude", step: "true"},
 		"where a link leads": {mounts: []string{"shared"}, at: "shared",
 			step: `rm -r .claude && ln -s shared/claude .claude`},
 		"the image's own": {image: volumeImage, at: ".claude", step: "true"},

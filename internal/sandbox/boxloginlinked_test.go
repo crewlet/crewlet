@@ -29,14 +29,22 @@ func steppedContainer(t *testing.T, volumes ...string) *Local {
 
 // steppedRuntime is [stubRuntime] that also runs what the box in state is asked to run,
 // in the box's home as the host has it, and says that volumes, paths below its home, are
-// mounts of their own.
+// mounts of their own, one after "tmpfs:" in the list of those.
 func steppedRuntime(t *testing.T, state string, volumes ...string) string {
 	t.Helper()
-	mounts := []map[string]string{{"Type": "bind", "Destination": DefaultHome}}
+	mounts, tmpfs := []map[string]string{{"Type": "bind", "Destination": DefaultHome}}, map[string]string{}
 	for _, volume := range volumes {
+		if at, is := strings.CutPrefix(volume, "tmpfs:"); is {
+			tmpfs[DefaultHome+"/"+at] = "size=1m"
+			continue
+		}
 		mounts = append(mounts, map[string]string{"Type": "volume", "Destination": DefaultHome + "/" + volume})
 	}
-	said, err := json.Marshal(mounts)
+	host := map[string]any{}
+	if len(tmpfs) > 0 { // else as a runtime that has no such field
+		host["Tmpfs"] = tmpfs
+	}
+	said, err := json.Marshal(map[string]any{"Mounts": mounts, "HostConfig": host})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +56,7 @@ exec:*)
   while [ "$1" != /bin/sh ]; do shift; done
   for box in `+shellword.Quote(filepath.Join(state, "boxes"))+`/*; do export HOME="$box/home"; done
   cd "$HOME" && exec "$@" ;;
-container:*.Mounts*) echo `+shellword.Quote(string(said))+`; exit ;;
+container:*.Mounts*"{{json .HostConfig}}"*) echo `+shellword.Quote(string(said))+`; exit ;;
 esac
 exec `+shellword.Quote(faithful)+` "$@"
 `)
@@ -1034,9 +1042,9 @@ func TestVolumesTheRuntimeDoesNotNameEndNoLaunch(t *testing.T) {
 // and what lies beside it left out.
 func TestTheVolumesOfAContainerAreThoseBelowItsHome(t *testing.T) {
 	t.Parallel()
-	local := steppedContainer(t, ".claude", "a/b/", "../users", "../../srv")
+	local := steppedContainer(t, "a/b/", ".claude", "../users", "../../srv", "tmpfs:in/memory", "tmpfs:../tmp")
 	got, err := local.volumesBelowHome(t.Context(), "box")
-	if want := []string{".claude", "a/b"}; err != nil || !slices.Equal(got, want) {
+	if want := []string{".claude", "a/b", "in/memory"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("the volumes are %q (%v), want %q", got, err, want)
 	}
 }

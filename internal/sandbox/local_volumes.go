@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -40,27 +41,41 @@ func (l *Local) recordVolumes(ctx context.Context, layout boxLayout, container s
 	}
 }
 
+// volumesBelowHome is every mount of container below the box's home, by its path there.
+// A `--tmpfs` ONE IS IN A LIST OF ITS OWN: Docker leaves it out of its mounts, and Podman
+// every tmpfs, and both name it in the host configuration. That is read whole, since a
+// template that asks a runtime for a field it lacks answers nothing at all.
 func (l *Local) volumesBelowHome(ctx context.Context, container string) ([]string, error) {
-	res, err := runHost(ctx, l.cli.command(0, "container", "inspect", "--format", "{{json .Mounts}}", container))
+	res, err := runHost(ctx, l.cli.command(0, "container", "inspect", "--format", `{"Mounts":{{json .Mounts}},"HostConfig":{{json .HostConfig}}}`, container))
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("inspecting container %s: %w", container, err)
 	}
-	var mounts []struct {
-		Destination string `json:"Destination"`
+	var mounted struct {
+		Mounts []struct {
+			Destination string `json:"Destination"`
+		} `json:"Mounts"`
+		HostConfig struct {
+			Tmpfs map[string]string `json:"Tmpfs"` // its options, by its path
+		} `json:"HostConfig"`
 	}
-	if err = json.Unmarshal([]byte(res.Stdout), &mounts); err != nil {
+	if err = json.Unmarshal([]byte(res.Stdout), &mounted); err != nil {
 		return nil, fmt.Errorf("the mounts of container %s: %w", container, err)
 	}
+	at := slices.Collect(maps.Keys(mounted.HostConfig.Tmpfs))
+	for _, m := range mounted.Mounts {
+		at = append(at, m.Destination)
+	}
 	below := []string{}
-	for _, m := range mounts {
-		if rel, within := strings.CutPrefix(path.Clean(m.Destination), DefaultHome+"/"); within {
+	for _, one := range at {
+		if rel, within := strings.CutPrefix(path.Clean(one), DefaultHome+"/"); within {
 			below = append(below, rel)
 		}
 	}
-	return below, nil
+	slices.Sort(below)
+	return slices.Compact(below), nil
 }
 
 // volumeAt is the volume below the box's home that rel, a path there, lies at or in,
