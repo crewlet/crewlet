@@ -286,7 +286,7 @@ func TestAnAskOfAnotherNodeEndsWithItsLaunch(t *testing.T) {
 // A BOX CLEARED IN THE LAST MOMENT WAITS: past the give-back's bound only one that is not
 // cleared by then goes, and a box that goes gives the node its room back.
 //
-// Mutation: ask the bound alone.
+// Mutations: ask the bound alone; write the record within the clear's own bound.
 func TestABoxClearedPastItsBoundWaits(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

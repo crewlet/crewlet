@@ -100,7 +100,12 @@ func (s *keptStore) Change(_ context.Context, read KeptBox, change func(*KeptBox
 	return nil
 }
 
-func (s *keptStore) Return(_ context.Context, read, back KeptBox) error {
+// Return refuses a write whose time is spent, as the host's own record does while another
+// writer holds its lock ([KeptFiles.hold]).
+func (s *keptStore) Return(ctx context.Context, read, back KeptBox) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r, ok := s.boxes[read.Box]; !ok || !r.asRead(read) {
