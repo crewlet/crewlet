@@ -24,6 +24,7 @@ import {
   signIn,
 } from "~/routes/settings/models/fixtures.ts";
 import { TestClient } from "~/test/client.tsx";
+import { afterMicrotasks } from "~/test/settle.ts";
 import { Alarms } from "./Alarms.tsx";
 import type { ModelsData } from "./data.ts";
 import { NEW_CREDENTIAL, WIZARD_STEPS } from "./parts.tsx";
@@ -119,10 +120,10 @@ const ALARMS: ModelAlarm[] = [
   },
 ];
 
-function mount(data: ModelsData = company(), findings: unknown[] = []) {
+function mount(data: ModelsData = company(), findings: unknown[] = [], asked: string[] = []) {
   const onFlow = vi.fn();
   render(
-    <TestClient answers={{ advisor_findings: { findings } }}>
+    <TestClient answers={{ advisor_findings: { findings } }} asked={asked}>
       <LayerHost>
         <Alarms data={data} onFlow={onFlow} />
       </LayerHost>
@@ -393,13 +394,17 @@ test("an alarm whose engine names no model is drawn in the engine's words, with 
   expect(only?.button).toBeNull();
 });
 
-test("a member's reading carries no alarm, and the page draws none", () => {
+test("a member's reading carries no alarm, and the page draws none", async () => {
   const data = company();
   // EVEN WITH ALARMS IN HAND, a member is shown none and no gesture: the
-  // engine sends a member none, and the page does not rely on that alone.
-  mount({ ...data, admin: false });
+  // engine sends a member none, and the page does not rely on that alone. Nor
+  // does it ask for the Advisor's findings, which an administrator alone reads.
+  const asked: string[] = [];
+  mount({ ...data, admin: false }, [], asked);
+  await afterMicrotasks();
   expect(callouts()).toHaveLength(0);
   expect(screen.queryByRole("region", { name: "Model alarms" })).toBeNull();
+  expect(asked).toEqual([]);
 });
 
 // A SEAT IS SAID ONCE: one that runs every job on the refused model is "every
