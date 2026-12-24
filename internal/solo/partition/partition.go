@@ -108,6 +108,16 @@
 // per `go test` and test names repeat across packages, so each piece is a
 // `go test` of its own, and a pattern stays within [maxPattern].
 //
+// ONE PACKAGE'S COMPILE IS WEIGHED TOO ([engine]). A shard compiles what its
+// tests need before the first of them, and no weight counts that. Most of it
+// every shard pays alike, but internal/engine's tests are one compile nothing
+// can run beside, about 100 s on each shard that holds any of them. So each
+// piece of it weighs that much more, and it is cut by its CPU alone, into the
+// fewest pieces that fit a shard: its wall is mostly the other packages on its
+// cores, which its parallel tests take over as those end, and cutting by it
+// made eleven shards compile what five need to. Replayed over three runs, the
+// same rule for every package's own compile won nothing more.
+//
 // # Units: what a shard runs
 //
 // `-units` prints a shard's units, one per line, each the trailing arguments
@@ -465,12 +475,23 @@ func order(half []string, weights map[string]float64) []string {
 }
 
 // profile is one package of a half as the deal weighs it: its weight of the
-// half's kind, its wall, the setup each of its pieces runs again, and each
+// half's kind, its wall, the setup each of its pieces runs again, the weight of
+// the compile each shard holding any of it pays ([engineCompile]), and each
 // measured top-level test's seconds, scaled so they sum to at most the wall.
 type profile struct {
-	weight, wall, setup float64
-	tests               map[string]float64
+	weight, wall, setup, compile float64
+	tests                        map[string]float64
 }
+
+// engine is the one package whose compile is weighed; see the package doc.
+const engine = "github.com/crewlet/crewlet/internal/engine"
+
+// engineCompile is that compile in the parallel half's CPU-seconds: the 100 s
+// longer a shard with the engine compiles, times the 3.4 CPUs a shard's tests
+// keep busy (three runs, 2026-12-24). IT NEEDS NO UPKEEP: replayed at anything
+// from 170 to 510 the slowest shard ends within half a minute, and the shards
+// run the same minutes in all.
+const engineCompile = 340.0
 
 // sumOf adds seconds in name order: every runner deals the same file and must
 // reach the same deal, and a sum in map order differs in its last bits from
@@ -502,6 +523,9 @@ func profiles(half []string, m measurement, kind string) (map[string]profile, in
 				pr.tests[t] = s * scale
 			}
 			pr.setup = max(0, pr.wall-sum*scale)
+			if p == engine && kind == "parallel" {
+				pr.compile = engineCompile
+			}
 		}
 		out[p] = pr
 	}
@@ -553,12 +577,17 @@ func admits(flag string, re *regexp.Regexp, name string) bool {
 
 // piecesOf is how many pieces a package is dealt in: enough that none weighs
 // more than share or runs longer than span, at most n and one per measured
-// test. A package with no measured tests is never split.
+// test. A package with no measured tests is never split. One whose compile is
+// weighed is cut by weight alone, into pieces that fit a share beside it, and
+// never so many that a piece compiles for longer than it tests.
 func piecesOf(pr profile, share, span float64, n int) int {
 	if len(pr.tests) == 0 {
 		return 1
 	}
 	k := 1
+	if pr.compile > 0 {
+		share, span = max(share-pr.compile, pr.compile), 0
+	}
 	if share > 0 {
 		k = max(k, int(math.Ceil(pr.weight/share-1e-9)))
 	}
@@ -626,7 +655,7 @@ func split(p string, pr profile, k, limit int) []unit {
 		frac := (pr.setup + secs) / pr.wall
 		slices.Sort(list)
 		return unit{pkg: p, flag: flag, pattern: anchored(list), tests: list,
-			weight: pr.weight * frac, wall: pr.wall * frac}
+			weight: pr.weight*frac + pr.compile, wall: pr.wall * frac}
 	}
 	var units []unit
 	for i, bin := range bins {
@@ -681,7 +710,7 @@ func deal(half []string, profs map[string]profile, n, slots int) [][]unit {
 				continue
 			}
 		}
-		units = append(units, unit{pkg: p, weight: pr.weight, wall: pr.wall})
+		units = append(units, unit{pkg: p, weight: pr.weight + pr.compile, wall: pr.wall})
 	}
 	slices.SortStableFunc(units, func(a, b unit) int { return cmp.Compare(b.weight, a.weight) })
 
@@ -1577,8 +1606,10 @@ func main() {
 	mine := shards[want.index-1]
 	if want.count > 1 {
 		var total, load float64
-		for _, p := range half {
-			total += profs[p].weight
+		for _, s := range shards {
+			for _, u := range s {
+				total += u.weight
+			}
 		}
 		var pieces []string
 		for _, u := range mine {

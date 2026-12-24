@@ -650,6 +650,70 @@ func TestAPackageLongerThanAShardIsSplitEvenWhereItIsLight(t *testing.T) {
 	}
 }
 
+// A PACKAGE WHOSE COMPILE IS WEIGHED IS CUT INTO THE FEWEST PIECES THAT FIT:
+// by its weight alone, however long its wall, each piece beside the compile
+// its shard runs for it, and every unit of it weighs that compile.
+func TestAPackageWhoseCompileIsWeighedIsCutByItsWeightAlone(t *testing.T) {
+	t.Parallel()
+
+	half, profs := heavy()
+	profs["x/heavy"] = profile{weight: 300, wall: 900, compile: 40, tests: profs["x/heavy"].tests}
+	for name, s := range profs["x/heavy"].tests {
+		profs["x/heavy"].tests[name] = s * 900 / 270
+	}
+	// Six shards of 100: beside a compile of 40 a piece holds 60, so five.
+	// Its wall would ask for all six.
+	shards := deal(half, profs, 6, 4)
+	pieces, _ := piecesIn(shards, "x/heavy")
+	if len(pieces) != 5 {
+		t.Errorf("a package of 300 whose compile weighs 40 is in %d pieces over shards of 100, want 5", len(pieces))
+	}
+	var weight float64
+	for _, u := range pieces {
+		weight += u.weight
+	}
+	if want := 300 + float64(len(pieces))*40; abs(weight-want) > 1e-9 {
+		t.Errorf("its pieces weigh %.3f, want its 300 and a compile each, %.3f", weight, want)
+	}
+	if whole, _ := piecesIn(deal(half, profs, 1, 4), "x/heavy"); len(whole) != 1 || whole[0].weight != 340 {
+		t.Errorf("dealt whole it is %+v, want one unit weighing 340", whole)
+	}
+	// Shards smaller than the compile: a piece still tests for as long as it
+	// compiles, 300/40, rounded up.
+	if got := piecesOf(profs["x/heavy"], 30, 10, 26); got != 8 {
+		t.Errorf("over shards of 30 it is cut into %d, want 8", got)
+	}
+}
+
+// THE ENGINE IS THE PACKAGE WHOSE COMPILE IS WEIGHED, in the half dealt by CPU
+// and only where it is measured: without weights every package weighs one, and
+// the name must still be a package of the module, or the rule quietly ends.
+func TestTheEnginesCompileIsWeighedInTheParallelHalfAlone(t *testing.T) {
+	t.Parallel()
+
+	if files, err := filepath.Glob("../../engine/*_test.go"); err != nil || len(files) == 0 || !strings.HasSuffix(engine, "/internal/engine") {
+		t.Errorf("no tests at internal/engine (%v), which %q names", err, engine)
+	}
+	m, err := readWeights(strings.NewReader(engine+"\t804\t1600\n"+engine+"\tTestA\t700\nx/other\t100\t90\nx/other\tTestB\t60\n"), "w.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := []string{engine, "x/other"}
+	for _, c := range []struct {
+		kind string
+		m    measurement
+		want float64
+	}{{"parallel", m, engineCompile}, {"solo", m, 0}, {"parallel", measurement{}, 0}} {
+		profs, _ := profiles(half, c.m, c.kind)
+		if got := profs[engine].compile; got != c.want {
+			t.Errorf("in the %s half (%d packages measured) the engine's compile weighs %v, want %v", c.kind, len(c.m.packages), got, c.want)
+		}
+		if got := profs["x/other"].compile; got != 0 {
+			t.Errorf("x/other's compile weighs %v, want nothing", got)
+		}
+	}
+}
+
 // TESTS THAT SUM PAST THEIR PACKAGE'S WALL ARE SCALED TO IT, and leave no
 // setup: an older skipgate timed each test's busy span, and a parallel
 // package's spans overlap. Tests that sum under it leave the rest as setup.
