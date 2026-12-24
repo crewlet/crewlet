@@ -19,6 +19,30 @@ type Removed struct {
 
 	// NewestAt is the broker's instant of the newest record removed.
 	NewestAt time.Time
+
+	// Unstated is a trim's row that does not say: one that names no stream or a point
+	// past the log's end, or that this build cannot read. NEVER "NOTHING WAS REMOVED",
+	// which no row at all is: a trim writes it before it removes any.
+	Unstated bool
+}
+
+// GoneBelow is the sequence below which records these rows never applied may be gone
+// from a log that starts at first: they lack something exactly where it is not
+// [Replayable] from their checkpoint. For a log that keeps one record a subject.
+//
+// NOT WHERE THE LOG STARTS, which a replaced record raises too, and its newer one is
+// still to read. Only the trim and age lose anything. Nothing after consumed, the instant
+// of the record these rows stand on (created where they stand on none), can be past
+// kept before it is. Where the trim has not said, the log's start is all there is.
+func (r Removed) GoneBelow(first uint64, consumed, created time.Time, kept time.Duration, now time.Time) uint64 {
+	if consumed.IsZero() {
+		consumed = created
+	}
+	if r.Unstated || kept > 0 && now.Sub(consumed) > kept {
+		return first
+	}
+	// The row is written before the purge, which may not have run.
+	return min(r.Below, first)
 }
 
 // RemovedOf reads it of the stream created at created, ending at last. It is asked AFTER

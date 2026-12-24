@@ -383,10 +383,13 @@ is. The dashboard's retention screen shows it beside the floor when they differ.
 
 The published row also keeps how far the trim itself has removed records, and the
 creation time of the stream it removed them from. The floor can't say that: it also
-rises where a log keeps one record a subject and a newer one replaced its first. A
-node back on a rebuilt log of the usage days reads it to tell whether
-it [lacks anything](#a-node-a-peer-re-anchored-past). A row that can't be read says
-neither, and the node asks again.
+rises where a log keeps one record a subject and a newer one replaced its first. On the
+usage log a node reads it to tell whether it lacks anything: one back on
+[a rebuilt log](#a-node-a-peer-re-anchored-past), and one whose next record is no longer
+there. Only records the trim removed, or that may have aged out, are missing. A replaced
+one is not, since its newer one is still to be read. With no row nothing was removed,
+since the trim writes it first. A row that says neither, or can't be read, leaves the
+node to take the log's start as what is gone.
 
 **A floor belongs to one log and one generation of it.** One published for a log that
 was deleted since counts for nothing on the new one, whatever its generation. Right after a
@@ -426,8 +429,8 @@ for the slower of the two. The refusal names its reason, as reads do:
 - `behind` when the log still holds every record the node lacks: it is replaying
   up to the floor, or has applied past the state the write decided from. It
   clears on its own; retry on the same node.
-- `below_floor` when the node's next record is gone from the log. No replay can
-  supply it, so the node [adopts a snapshot](#the-join-runbook); another node can
+- `below_floor` when the node's next record is gone from the log (on the usage log:
+  removed or aged out, not replaced by a newer one). No replay can supply it, so the node [adopts a snapshot](#the-join-runbook); another node can
   make the write meanwhile.
 - `floor_unknown` when this domain's floor or the log could not be read. An
   unknown bound refuses rather than guessing, and only for the domain whose
@@ -637,7 +640,7 @@ A node that reports `below_floor` has lost its next record from the log. (One be
 2. If one does, the node fetches it on its own, at boot or the moment its heartbeat finds it below the log while running: it pauses its appliers, adopts, moves its consumers to the artefact's position and resumes, with no restart.
    - **Hold.** It first takes a **hold** on every domain's log, which pins the trim for the transfer and, once the snapshot is installed, until the node's own published position counts the tail it replays, so a join cannot race the trim that made it necessary. The hold is renewed every fifteen seconds; the trim reads past one it has watched go a minute unrenewed, at its second look at it.
    - **Offers.** It collects offers until every node that can donate has answered, or five seconds at most. That is every live data node (each runs a donor; one holding no artefact answers that it has none) and every node whose positions-register row the coordination store took within the last two hours and forty seconds, by the asking node's clock, and names an artefact. The second half is how a **draining** node is waited for: it gives up its presence as its drain begins, so peers stop counting it for seats, but it serves its donor until it stops, and in a rolling upgrade it is the likeliest holder of the newest artefact. The asking node counts itself only once its own donor is serving, which at boot it is not yet. A named node that never answers (one that stopped within those) costs the five seconds and no more. Liveness and the register are read while offers arrive, so a slow coordination store costs nothing past the five seconds, and one that cannot say leaves the five seconds to decide.
-   - **No donor.** A running node that finds none stays as it is, refusing, and asks again on an interval doubling up to five minutes.
+   - **No donor.** A running node that finds none stays as it is, refusing, and asks again on an interval doubling up to five minutes. **On the usage log it goes on without the records in the end**, since any later record would show nothing of them: after more than one ask in a row, over a minute, that found no peer with a snapshot, or after an hour of peers answering that one is coming. It logs `statelog_records_given_up` once, naming what is missing for good.
    - **Only a copy that loses nothing.** Where another log has lost a record this node's rows applied, a snapshot that stops before it is refused ([Adopting a peer's copy](replication.md#adopting-a-peers-copy)). With no other on offer the node logs `statelog_adoption_undecided`, naming the records and how to choose whose rows go on.
    - **Stopped mid-join** (a signal during boot, or a shutdown while asking or fetching): the join is given up at once rather than waiting out the offer window, and never reported as a fleet with nothing to donate; the next start decides afresh.
    - **Losing the node's own database.** A join that loses it is not reported that way either: an install that failed and whose live file could not be reopened, or an artefact installed and then not opened. (A failed install deletes the artefact it fetched before reopening the live file, so the reopen never competes with it for room.) At boot the node stops, naming both failures. While running it logs `statelog_estate_lost` at error level, naming the file: the node answers no tracker, page, usage or search read from its own copy until the file opens; its seats stay, and read the estate from the other data nodes. It reopens the file on its next heartbeat, since reopening asks nobody, but asks the fleet again only on the doubling interval; a join that fetched an artefact before losing the file doubles it like any failed ask, so a failure the transfer itself causes, such as a full disk, never becomes a transfer every heartbeat. If the line repeats, its error names what to fix (the disk, the file's permissions) and the node reopens on the next heartbeat after that. The file it reopens may be the artefact the failed join installed, so the reopen re-keys every domain's applier to it and wakes the snapshot loop, as a completed adoption does. An applier whose log could not be read at that moment judges the file again when it resumes; if it still refuses rows keyed to the stream the broker serves, the next heartbeat notices and a join re-keys it (`statelog_runner_not_rekeyed` says it happened).
