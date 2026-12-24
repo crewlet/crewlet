@@ -1002,7 +1002,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		"bind port, overriding api.port; 0 serves no HTTP at all")
 	// On run's own set, not addConfigFlags: `validate` has nothing to
 	// override, and a flag that parses and means nothing is a defect.
-	importCompany := fs.String("import-company", "",
+	importCompany := fs.String(importCompanyFlag, "",
 		"Tier B config to make the active revision NOW, over whatever the "+
 			"fleet is running; -company only bootstraps a company that does "+
 			"not exist yet")
@@ -1368,7 +1368,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		// to be back. No signal arrived, so the operator's first interrupt is still
 		// theirs, to stop the node instead.
 		press = "an interrupt stops this node instead of restarting it, and a second one"
-		if err := parent.Again(); err != nil {
+		if err := parent.Again(startedAgain(fs, *cfg.bootstrap)...); err != nil {
 			log.ErrorContext(ctx, "restart_not_asked", "error", err.Error(),
 				"detail", "the process that starts the engine again couldn't be told to, so this "+
 					"node stops and doesn't come back by itself")
@@ -3041,6 +3041,23 @@ func givenFlags(fs *flag.FlagSet, names ...string) []string {
 		}
 	}
 	return given
+}
+
+// importCompanyFlag names the flag that makes a file the company, once.
+const importCompanyFlag = "import-company"
+
+// startedAgain is what the engine after this one is started with: what this one was,
+// file the document it read, less the company it was told to import. The flag says NOW:
+// given again by a restart, weeks later, it would put that company back over all the
+// company has become.
+func startedAgain(fs *flag.FlagSet, file string) []string {
+	args := []string{"-config=" + file}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "config" && f.Name != importCompanyFlag {
+			args = append(args, "-"+f.Name+"="+f.Value.String())
+		}
+	})
+	return args
 }
 
 // splitRoles reads a comma-separated role list, ignoring blank entries so a

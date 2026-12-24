@@ -3,6 +3,7 @@ package engineparent
 import (
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,21 +18,23 @@ import (
 func TestAParentPassesOverWhatItDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	long := `{"said":"` + strings.Repeat("x", 3*reportMost) + `"}`
+	again := report{Again: true}
 	for name, c := range map[string]struct {
 		said string
-		want bool
+		want report
 	}{
-		"nothing":                     {"", false},
-		"a line of a later engine's":  {`{"later":{"of":"it"}}` + "\n", false},
-		"no report at all":            {"panic: this\n", false},
-		"a restart after them":        {`{"later":1}` + "\npanic\n" + `{"again":true}` + "\n", true},
-		"a restart with more to it":   {`{"again":true,"later":"x"}` + "\n", true},
-		"a restart after a long line": {long + "\n" + `{"again":true}` + "\n", true},
-		"a restart before a long one": {`{"again":true}` + "\n" + long, true},
-		"a long line ending as one":   {strings.Repeat("x", reportMost) + `{"again":true}` + "\n", false},
+		"nothing":                     {"", report{}},
+		"a line of a later engine's":  {`{"later":{"of":"it"}}` + "\n", report{}},
+		"no report at all":            {"panic: this\n", report{}},
+		"a restart after them":        {`{"later":1}` + "\npanic\n" + `{"again":true}` + "\n", again},
+		"a restart with more to it":   {`{"again":true,"later":"x"}` + "\n", again},
+		"a restart after a long line": {long + "\n" + `{"again":true}` + "\n", again},
+		"a restart before a long one": {`{"again":true}` + "\n" + long, again},
+		"a long line ending as one":   {strings.Repeat("x", reportMost) + `{"again":true}` + "\n", report{}},
+		"a restart started otherwise": {`{"again":true,"args":["-a","b"]}` + "\n", report{Again: true, Args: []string{"-a", "b"}}},
 	} {
-		if got := hear(strings.NewReader(c.said)); got != c.want {
-			t.Errorf("%s: asked to be started again = %t, want %t", name, got, c.want)
+		if got := hear(strings.NewReader(c.said)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: the engine asked for %+v, want %+v", name, got, c.want)
 		}
 	}
 }

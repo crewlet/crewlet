@@ -3,16 +3,22 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"math/rand/v2"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/childpipe"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -84,18 +90,10 @@ func TestARunDrainsTheEngineBelowIt(t *testing.T) {
 	}
 }
 
-// drainedNode starts a node with command, stops it by one signal once its engine
-// runs, and is what it said it holds outside the engine's runtime.
-func drainedNode(t *testing.T, command string) (outside int64) {
-	var out lockedBuffer
-	dir := brokertest.TempDir(t)
-	// With a company, which is when an engine sizes its memory, and without seats or
-	// Gitlet: each keeps for itself what the other lines leave, the parent's among them,
-	// so what the node holds outside would be the same with that line and without.
-	node := runProgram(t, &out, command, "-config", bootstrapForStore(t, dir), "-company",
-		companyFile(t, dir, "company.yaml", nil), "-log-format", "json", "-roles", "data,ingress,workers")
-	// Stated, so that the engine says what it would have set, and sets nothing.
-	node.Env = append(node.Env, "GOMEMLIMIT=off")
+// startedNode starts node, whose output is out, for as long as the case: alive says
+// whether it still runs, and stop tells it to stop once and waits for a good end.
+func startedNode(t *testing.T, node *exec.Cmd, out *lockedBuffer) (alive func() bool, stop func()) {
+	t.Helper()
 	if err := node.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -109,21 +107,41 @@ func drainedNode(t *testing.T, command string) (outside int64) {
 			t.Logf("the node said:\n%s", out.String())
 		}
 	})
-	eventually(t, "the engine to start", func() bool {
+	alive = func() bool {
 		select {
 		case <-exited:
 			return false
 		default:
 			return true
 		}
-	}, func() bool { return logOrder(out.String(), "engine_started")[0] >= 0 })
-	if err := node.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
 	}
-	<-exited
-	if ended != nil {
-		t.Errorf("the node ended with %v, want status 0", ended)
+	return alive, func() {
+		t.Helper()
+		if err := node.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		<-exited
+		if ended != nil {
+			t.Errorf("the node ended with %v, want status 0", ended)
+		}
 	}
+}
+
+// drainedNode starts a node with command, stops it by one signal once its engine
+// runs, and is what it said it holds outside the engine's runtime.
+func drainedNode(t *testing.T, command string) (outside int64) {
+	var out lockedBuffer
+	dir := brokertest.TempDir(t)
+	// With a company, which is when an engine sizes its memory, and without seats or
+	// Gitlet: each keeps for itself what the other lines leave, the parent's among them,
+	// so what the node holds outside would be the same with that line and without.
+	node := runProgram(t, &out, command, "-config", bootstrapForStore(t, dir), "-company",
+		companyFile(t, dir, "company.yaml", nil), "-log-format", "json", "-roles", "data,ingress,workers")
+	// Stated, so that the engine says what it would have set, and sets nothing.
+	node.Env = append(node.Env, "GOMEMLIMIT=off")
+	alive, stop := startedNode(t, node, &out)
+	eventually(t, "the engine to start", alive, func() bool { return logOrder(out.String(), "engine_started")[0] >= 0 })
+	stop()
 	order := logOrder(out.String(), "engine_started", "engine_draining", "engine_stopped")
 	if slices.Contains(order, -1) || !slices.IsSorted(order) {
 		t.Errorf("the engine started, drained and stopped at lines %v of what the node said, want all three in order", order)
@@ -145,6 +163,78 @@ func drainedNode(t *testing.T, command string) (outside int64) {
 		t.Error("the engine didn't say what it holds outside its runtime")
 	}
 	return outside
+}
+
+// WHAT A START WAS ASKED TO DO ONCE IS DONE ONCE. A node that made a file the company
+// comes back from a restart without making it the company again, which would undo all the
+// company has become since, and otherwise as it was started.
+//
+// Mutation: ask for the next engine with this one's command line, or don't ask.
+func TestARestartDoesNotImportTheCompanyAgain(t *testing.T) {
+	// Not parallel, as every case that boots a whole node here.
+	var out lockedBuffer
+	cfg := bootstrapForURL(t, "http://"+lastingAddr(t))
+	node := runProgram(t, &out, "run", cfg, "-import-company",
+		companyFile(t, filepath.Dir(cfg), "company.yaml", nil), "-log-format", "json", "-roles", "data,ingress,workers")
+	alive, stop := startedNode(t, node, &out)
+	said := func(message string) int { return strings.Count(out.String(), `"msg":"`+message+`"`) }
+	eventually(t, "the engine to start", alive, func() bool { return said("engine_started") > 0 })
+
+	// A node takes orders once it has started, which it says a moment before.
+	var refused error
+	eventually(t, "the node to take the order", alive, func() bool {
+		_, _, refused = cli(t, "fleet", "restart", "cli-test", cfg, "-wait")
+		return refused == nil || !strings.Contains(refused.Error(), engine.ErrNodeStarting.Error())
+	})
+	if refused != nil {
+		t.Fatalf("the restart: %v", refused)
+	}
+	// An engine told to import the file again finds the company it is, and says so.
+	engines, imports, again := said("engine_started"), said("company_config_seeded"), said("company_import_unchanged")
+	if engines != 2 || imports != 1 || again != 0 {
+		t.Errorf("%d engines started, the file was imported %d times and then again %d times, want 2, 1 and none",
+			engines, imports, again)
+	}
+	stop()
+}
+
+// lastingAddr is a loopback address a case's node can let go of and take again: its port
+// is below those a system hands out by itself, so nothing else in the suite takes it
+// while no engine runs.
+func lastingAddr(t *testing.T) string {
+	t.Helper()
+	for range 100 {
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(20000+rand.IntN(10000)))
+		if held, err := bindTCP(t.Context(), addr); err == nil {
+			_ = held.Close()
+			return addr
+		}
+	}
+	t.Fatal("a hundred ports between 20000 and 30000 are all taken on loopback")
+	return ""
+}
+
+// THE NEXT ENGINE GETS WHAT THIS ONE WAS GIVEN, a flag that says nothing included, and
+// not what it was told to do once, nor a flag nobody gave.
+//
+// Mutation: pass on every flag, or those alone that say something.
+func TestAnEngineIsStartedAgainAsItWasStarted(t *testing.T) {
+	t.Parallel()
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	addConfigFlags(fs)
+	fs.String("log-file", "", "")
+	fs.String("roles", "", "")
+	fs.Bool("debug", false, "")
+	fs.Int("api-port", -1, "")
+	fs.String(importCompanyFlag, "", "")
+	if err := fs.Parse([]string{"-config", "a.yaml", "-debug", "-api-port", "0", "-log-file", "",
+		"-import-company", "b.yaml"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-config=a.yaml", "-api-port=0", "-debug=true", "-log-file="}
+	if got := startedAgain(fs, "a.yaml"); !slices.Equal(got, want) {
+		t.Errorf("the next engine is started with %q, want %q", got, want)
+	}
 }
 
 // WHAT KEEPS AN ENGINE FROM STARTING IS SAID ONCE, by the engine, whose status the node

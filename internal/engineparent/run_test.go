@@ -250,9 +250,9 @@ func TestAnEngineWhoseParentDiesStops(t *testing.T) {
 	p.line("stopping")
 }
 
-// AN ENGINE THAT ASKED IS STARTED AGAIN, below the same parent and with the same
-// arguments, and whatever runs the node sees nothing of it. However it ended: the
-// person who asked for a restart is owed it when the drain fails, too.
+// AN ENGINE THAT ASKED IS STARTED AGAIN, below the same parent, and whatever runs the
+// node sees nothing of it. However it ended: the person who asked for a restart is owed
+// it when the drain fails, too.
 //
 // Mutation: start it again only after status 0, or never.
 func TestAnEngineThatAskedIsStartedAgain(t *testing.T) {
@@ -276,6 +276,19 @@ func TestAnEngineThatAskedIsStartedAgain(t *testing.T) {
 			p.endedWith(0)
 		})
 	}
+}
+
+// AN ENGINE SAYS WHAT THE NEXT IS STARTED WITH, and every one after it: a flag meant for
+// one start isn't said again by a restart, nor by the one after that.
+//
+// Mutation: start each engine as the first was, or with what was asked for once alone.
+func TestAnEngineSaysWhatTheNextIsStartedWith(t *testing.T) {
+	t.Parallel()
+	p := run(t, "asks", "always", "once")
+	p.line("engine 1: always,once.")
+	p.line("engine 2: always.")
+	p.line("engine 3: always.")
+	p.endedWith(0)
 }
 
 // A STOP OUTRANKS A RESTART: a node told to stop while its engine is on the way down
