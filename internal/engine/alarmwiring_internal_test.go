@@ -389,6 +389,10 @@ func TestTheFloorUnknownAlarmFiresOnARunningNode(t *testing.T) {
 	if r.floors == nil {
 		t.Fatal("the node's retention loop keeps no floor watch")
 	}
+	// NO POSITION HEARTBEAT JUDGES THE FLOOR BELOW, which hands it to `log_stopped`
+	// ([TestTheFloorOfALogAPeerReanchoredIsLogStoppedsToJudge]).
+	r.state.publishing.Lock()
+	defer r.state.publishing.Unlock()
 	name := worklet.Domain{}.Name()
 	generation := r.state.Domain(name).runner.Committed().Generation
 	ahead := coord.TrimFloor{Domain: name, Generation: generation + 1,

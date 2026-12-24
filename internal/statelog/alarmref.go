@@ -75,7 +75,8 @@ var alarmMeaning = map[Kind]string{
 		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
 		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
 		"where that needs somebody: the peer is gone, its own snapshots are held " +
-		"up or do not fit this node, or this node could not install one, or it has failed for " +
+		"up or do not fit this node, peers have said for an hour that one is coming " +
+		"and offered none, or this node could not install one, or it has failed for " +
 		"more than a minute to find out whether one is coming.",
 	KindLogTruncated: "A log has ended below rows a data node holds for more than " +
 		"a minute, as after a broker restored from an older copy. No rows were " +
@@ -129,7 +130,9 @@ var alarmMeaning = map[Kind]string{
 	KindFloorUnknown: "This node has been unable to read a log's trim floor " +
 		"for four heartbeats, so every read of that log here refuses. One " +
 		"alarm names every such log, which is every log at once when " +
-		"coordination is what cannot be reached.",
+		"coordination is what cannot be reached. A log a peer re-anchored is " +
+		"left out while `log_stopped` judges it, raised or not, unless its " +
+		"floor cannot be read at all.",
 	KindSearchSlow: "Interactive search is over its target. The corpus has " +
 		"outgrown what one node's share of it can scan in the budget.",
 	KindSearchDegraded: "Searches are being answered without their semantic " +
