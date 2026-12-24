@@ -47,6 +47,9 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		says.Evicted, err = d.carries(ctx, gates, guard.Force && in.goesOn())
 	} else {
 		says, err = d.stood(ctx, gates, in, plan)
+		// ALONE PAST A LOG NOBODY CAN PUT IN ORDER, as on one built again: a restore can take
+		// the record by which this node counted, and leave the eviction it answered.
+		says.Back = guard.Force && in.goesOn() && in.offLog() && !gates.whole
 	}
 	if err != nil {
 		return says, false, err
@@ -81,8 +84,15 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 			return says, false, err
 		}
 	}
-	return says, false, evictedOnLog(d.NodeID, spec.Name, self, "")
+	err = evictedOnLog(d.NodeID, spec.Name, self, "")
+	if in.offLog() && !gates.whole {
+		err = fmt.Errorf("%w. %s", err, aloneRemedy)
+	}
+	return says, false, err
 }
+
+// aloneRemedy is what an evicted node is told besides where nobody may be left to readmit it.
+const aloneRemedy = "If no node that counts is left to do that, re-run with the force flag"
 
 // gates reads the node gates off d's log, and is false for a domain that keeps none, or no
 // generation record to say anything of them in.
@@ -117,7 +127,7 @@ func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates, forced boo
 		case !out || gates.whole:
 			return nil, err
 		case !forced:
-			return nil, fmt.Errorf("%w. If no node that counts is left to do that, re-run with the force flag", err)
+			return nil, fmt.Errorf("%w. %s", err, aloneRemedy)
 		}
 	}
 	rows, err := d.evictions(ctx)

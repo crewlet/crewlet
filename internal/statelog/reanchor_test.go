@@ -209,8 +209,13 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	if !told {
 		t.Fatalf("the refusal tells the operator nothing: %v", err)
 	}
+	// WHOEVER HOLDS ROWS PAST THE LOG'S END CAN EVICT NOBODY THERE, so it is told both ways
+	// round what is given up. Mutation: advise the eviction here, as on any other log.
 	for _, want := range []string{`"node-2" has already re-anchored`,
-		"Adopt its snapshot", "`crewlet retention evict node-2 -confirm node-2`"} {
+		"Adopt its snapshot", "That gives up what only this node's rows hold, and an eviction among it has to be made again",
+		"another node that counts is up, evict it there (`crewlet retention evict node-2 -confirm node-2`)",
+		`stop "node-2" and re-run here with the force flag`,
+		"That gives up what only its rows hold, and what was answered from them as applied"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the refusal %q doesn't say %q", said, want)
 		}
@@ -434,6 +439,12 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 		strings.Contains(said, " -force`") {
 		t.Errorf("where each is past the other on deleted logs the refusal says %q, want one emptied", said)
 	}
+	// WHERE THIS NODE CAN EVICT NOBODY on either log the force flag goes on, never where it can on one.
+	stuck := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, OffLog: true}
+	if _, err := statelog.PermitReanchor(restored(stuck), force); err != nil {
+		t.Errorf("over two logs a restore left behind these rows: %v, want it permitted", err)
+	}
+	says(restored(stuck, statelog.ReanchoredElsewhere{Stream: "THIRD", Peer: "node-2", Needs: true}))
 	// EACH NODE'S OWN COPY splits nothing, and nor does a fleet where nobody did.
 	own := restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"})
 	own.ClaimsIdentity = false

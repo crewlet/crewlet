@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -123,6 +124,31 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	}
 	if says := splitting("", 0, nil); !strings.Contains(says, "node-c already re-anchored "+tracker.spec.Name) {
 		t.Errorf("over a record no row names the status says %q, want node-c", says)
+	}
+}
+
+// A LOG THAT TAKES NO EVICTION FROM THIS NODE is one a restore left behind its rows, by where
+// they end, by the generation record they have yet to consume, or by what stands at their
+// checkpoint. One built again is another log, whatever its sequences.
+//
+// Mutation: leave out any one of the four readings.
+func TestALogARestoreLeftBehindTheseRowsIsTold(t *testing.T) {
+	t.Parallel()
+	born := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		stance   statelog.Stance
+		diverged bool
+		behind   bool
+	}{
+		"at its end":              {stance: statelog.Stance{KeyedTo: born, At: statelog.Position{Seq: 7}}},
+		"rows past its end":       {stance: statelog.Stance{KeyedTo: born, At: statelog.Position{Seq: 8}}, behind: true},
+		"their record past it":    {stance: statelog.Stance{KeyedTo: born, At: statelog.Position{Seq: 5}, Opener: statelog.Opener{Seq: 8}}, behind: true},
+		"another record at them":  {stance: statelog.Stance{KeyedTo: born, At: statelog.Position{Seq: 5}}, diverged: true, behind: true},
+		"built again, rows above": {stance: statelog.Stance{KeyedTo: born.Add(-time.Hour), At: statelog.Position{Seq: 8}}},
+	} {
+		if got := leftBehindBy(jetstream.LogStats{CreatedAt: born, LastSeq: 7}, tc.stance, tc.diverged); got != tc.behind {
+			t.Errorf("%s: left behind = %t, want %t", name, got, tc.behind)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -34,7 +35,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
 			"Check the broker and re-run", other.spec.Name, on.spec.Name)
 	}
-	created := map[string]time.Time{}
+	created, offLog := map[string]time.Time{}, map[string]bool{}
 	for _, running := range c.log.running() {
 		if !running.domain.ClaimsIdentity() {
 			continue
@@ -44,6 +45,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			return nil, unread(err, running)
 		}
 		created[running.domain.Name()] = stats.CreatedAt
+		offLog[running.domain.Name()] = leftBehindBy(stats, running.runner.Stance(), running.runner.Diverged())
 	}
 	var out []statelog.ReanchoredElsewhere
 	for _, other := range c.log.running() {
@@ -67,7 +69,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
 				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,
-				Trimmed: rebuilt.Trimmed})
+				Trimmed: rebuilt.Trimmed, OffLog: offLog[other.domain.Name()]})
 		}
 	}
 	return out, nil
@@ -174,4 +176,12 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	}
 	_, _, stored, held, err := on.log.At(ctx, at.Seq)
 	return held && !at.CheckpointStoredAt.IsZero() && !statelog.SameRecord(stored, at.CheckpointStoredAt), err
+}
+
+// leftBehindBy is whether a restore left the log behind the rows at stance
+// ([statelog.ReanchoredElsewhere.OffLog]): it is the one they came from, and ends before they do
+// or holds another record at their checkpoint, which is diverged.
+func leftBehindBy(log jetstream.LogStats, stance statelog.Stance, diverged bool) bool {
+	return sameStream(stance.KeyedTo, log.CreatedAt) &&
+		(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)
 }

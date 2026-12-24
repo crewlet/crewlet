@@ -268,7 +268,8 @@ func openersOn(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 // openedMeanwhile is the records on the log, by neither this node nor an evicted one, that
 // opened a generation below gen and aren't ones the plan already weighed. It looks as far as
 // the record of gen itself, which [generationIsOurs] judges, and at the whole log before there
-// is one.
+// is one. On a log that wasn't built again, those that stood when it was read are the history
+// these rows share, which the plan weighed.
 //
 // WEIGHED, UNDER [ReanchorGuard.Force], is what the peers it goes past ([ReanchorInputs.goesOn])
 // had opened when the log was read. One of theirs above that, or anybody else's, is news.
@@ -303,8 +304,15 @@ func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in Re
 		})
 		dropped = gates.replay(gates.events[:until], false).dropped
 	}
+	which, _, err := in.Case()
+	if err != nil {
+		return nil, err
+	}
 	var others []openedGeneration
 	for _, rec := range records {
+		if which != ReanchorRecreated && rec.seq <= in.LastSeq {
+			continue
+		}
 		weighed := guard.Force && in.goesOn() && rec.seq <= in.LastSeq && slices.Contains(in.ReanchoredPeers, rec.writer)
 		_, nowhere := dropped[rec.gen]
 		if rec.gen >= gen || rec.seq > before || rec.writer == "" || rec.writer == d.NodeID || weighed || nowhere {

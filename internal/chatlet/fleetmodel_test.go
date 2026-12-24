@@ -35,6 +35,8 @@ func fleetSeeds(t *testing.T) (seeds []int) {
 			// An old eviction let a node past a peer that had gone on, and what that one answered as
 			// applied was dropped with nobody told.
 			608586,
+			// The last node's rows reach past a restored log's end, and nothing brought it on.
+			601698,
 			// An attempt that died left a generation above every open one, which its next opened below.
 			608336,
 			// No rule failed on these: the broker's answer lost on a trimmed log, a restored log
