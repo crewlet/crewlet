@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# One job of a try: named cases, a package's suite, or seeds of the fleet model.
+set -uo pipefail
+kind=$1; shift
+model() { go test -c -vet=off -o /tmp/ch.test ./internal/chatlet || exit 4; }
+run() { (cd internal/chatlet && /tmp/ch.test -test.count=1 -test.v -test.timeout "${2:-5m}" -test.run "$1") > /tmp/m.log 2>&1; }
+clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
+case $kind in
+cases)
+	model
+	CREWLET_FLEET_SEEDS=0-1 run '^Test' 10m
+	echo "PASS $(grep -c '^--- PASS' /tmp/m.log)"; grep -oE '^\s*--- FAIL: [^ ]*' /tmp/m.log | awk '{print $3}' > /tmp/fails; cat /tmp/fails; tail -n 1 /tmp/m.log | cut -c1-200
+	awk '{a[NR]=$0} END{for(i=1;i<=NR;i++){k=1;for(j=1;j<=NR;j++)if(index(a[j],a[i]"/")==1)k=0;if(k)print a[i]}}' /tmp/fails | head -20 | while read -r t; do
+		CREWLET_FLEET_SEEDS=0-1 run "^$(echo "$t" | sed 's#/#$/^#g')\$" 1m; echo "=== $t"; clean | tail -n 11; done
+	test ! -s /tmp/fails ;;
+suite)
+	go vet "$@" 2>&1 | head -40
+	go test -vet=off -count=1 -timeout 25m "$@" > /tmp/m.log 2>&1; rc=$?
+	grep -E '^(ok|FAIL|---)|^\s+--- FAIL|panic:' /tmp/m.log | cut -c1-200 | head -60
+	grep -E '^\s+[a-z_]+_test\.go:[0-9]+:' /tmp/m.log | cut -c1-500 | head -40
+	exit $rc ;;
+seeds)
+	model; bad=0
+	for s in "$@"; do
+		a=${s%-*} b=${s#*-}; [ "$a" = "$b" ] && b=$((a + 1))
+		CREWLET_FLEET_SEEDS=$a-$b run '^TestAFleetAgreesWhoIsEvicted$' 40m
+		echo "== $a-$b passed $(grep -c '^    --- PASS' /tmp/m.log) of $((b - a))"
+		for f in $(grep -oE '^    --- FAIL: [^ ]*' /tmp/m.log | sed 's#.*/##'); do bad=1; echo "SEED $f"; done
+		if [ $((b - a)) = 1 ]; then grep -oE '(!!|##) (LOST|READS|BOTH|DEAD|[A-Z]+).*' /tmp/m.log | cut -c1-330 | sort -u | head -4
+		else grep -oE '(!!|##) (LOST|READS|BOTH|DEAD|[A-Z]+).*' /tmp/m.log | sed 's/[0-9:]\{3,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -12; fi
+	done
+	exit $bad ;;
+esac

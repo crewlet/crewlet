@@ -1,0 +1,55 @@
+name: try
+# TEMPORARY, this branch only: a tree's own cases on the runners.
+on:
+  push:
+    branches: [tmp/rebuilt-try]
+permissions:
+  contents: read
+jobs:
+  try:
+    name: try ${{ strategy.job-index }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - 'cases'
+          - 'suite ./internal/statelog/... ./internal/usage ./internal/worklet ./internal/doclet'
+          - 'suite ./internal/iamdomain ./internal/gitlet ./internal/artifactdata ./internal/artifactupload ./internal/artifactsdomain ./internal/assistantdomain ./internal/atlasdomain ./internal/accessdomain ./internal/advisordomain ./internal/executordomain ./internal/artifactspike'
+          - 'suite -run Reanchor'
+          - 'Evict'
+          - 'Gate'
+          - 'Statelog'
+          - 'StateLog'
+          - 'Adopt'
+          - 'Generation'
+          - 'Truncat'
+          - 'Regist ./internal/engine'
+          - 'seeds 511087 603060 530088 512005 601017 607121 607369 609585 603802 600705 602393 604605 605753 601061'
+          - 'seeds 1000010 1000018 1000021 1000025 1000056 1000062 1000063 600192 600288 600417 600492 600612 600705 600738 600900 601017 601061 601698 602393 602394 602400 602736 603060 603126 603802 603805 603912 604080 604605 604717 605753 606213 606521 607121 607369 608238 608336 608481 608586 608761 609585 609696 609701 '
+          - 'seeds 0-500'
+          - 'seeds 600000-600400'
+          - 'seeds 1000000-1000300'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rig
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tree
+          ref: e5f40793f5797731a14d962043a85401fbf693e5
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tree/go.mod
+          cache: false
+      - name: try it
+        working-directory: tree
+        env:
+          WHAT: ${{ matrix.what }}
+        run: |
+          # shellcheck disable=SC2086 # WHAT is a list of arguments
+          bash ../rig/try.sh $WHAT > /tmp/said.txt 2>&1 || rc=$?
+          echo SAID; cat /tmp/said.txt; echo SAID_END; exit "${rc:-0}"
