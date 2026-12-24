@@ -370,18 +370,18 @@ type LaunchRequest struct {
 	// ([Result.Continued]).
 	Decided func(LaunchDecision)
 
-	// Fence is the launching turn's own seat fence: its seat still held under
-	// the grant the turn was admitted on, and no person's pause asking its
-	// running work to stop. Asked AGAIN once the job's row exists, after every
-	// wait the seat may move in ([launchHolds.wait]'s too) and after the read of
-	// Given, all before any box does; NEVER ONCE ONE IS TAKEN, whose home a
-	// refusal would cost. Nil asks nothing: a launch no turn makes.
+	// Fence is the launching turn's own seat fence: its seat still held under the
+	// grant the turn was admitted on, and no person's pause asking its running work
+	// to stop. Asked AGAIN once the job's row exists, after every wait the seat may
+	// move in ([launchHolds.wait]'s too) and the read of Given, then as the box is
+	// prepared and before its job begins, a refusal costing the box. FROM A GOROUTINE
+	// OF ITS OWN while the launch waits or prepares ([Coordinator.endOnceOver]), as
+	// Draining is, so safe for concurrent use. Nil, a launch no turn makes, asks nothing.
 	//
-	// ASKED AFTER THE ROW, not only before the launch, because a stop lists the
-	// seat's rows ([Coordinator.StopSeat]): one landing between the first check
-	// and the row finds none to end, and the launch would start a job on a seat
-	// just stopped. Now every stop finds the row or is refused here, since the
-	// node takes the pause into its copy before it lists.
+	// ASKED AFTER THE ROW because a stop lists the seat's rows ([Coordinator.StopSeat]):
+	// one landing before it would find none to end, and the launch start a job on the
+	// seat just stopped. Every stop finds the row or is refused here, since the node
+	// takes the pause into its copy before it lists.
 	Fence func() error
 
 	// Draining answers why once the launch's node drains, nil before, and ends its
@@ -1310,8 +1310,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
 	// STILL NOT OVER, asked right before a box is taken or made: the read above
-	// may have waited on a vendor. NEVER AFTER A TAKE, whose refusal would
-	// delete the box it took and what a person's work left in it.
+	// may have waited on a vendor. NEXT ONLY AS THE BOX IS PREPARED
+	// ([launchOpening.whilePreparing]): a refusal past a take may cost the box it
+	// took and what a person's work left in it.
 	if err = c.launchOver(ctx, req); err != nil {
 		admission.Release() // Before the ending, as above.
 		opening.fail(ctx, err)
