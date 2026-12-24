@@ -44,14 +44,18 @@ const claudeShellMost = 24 * time.Hour
 // check; the note helper holds every hook but the run's own to the eight.
 const claudeBlockCap = 1000
 
-// ClaudeHoldPlugin is the plugin holding the hook that asks, ClaudeTakeConfig what
-// that hook takes a held run's note with, ClaudeTakeConfigFresh a fresh session's
-// ([freshRoute]), and ClaudeSaid the last words of the turn it last fired at, a
-// JSON string.
-func (p Paths) ClaudeHoldPlugin() string      { return p.WorkDir() + "/claude-hold" }
-func (p Paths) ClaudeTakeConfig() string      { return p.WorkDir() + "/claude-take.json" }
+// ClaudeHoldPlugin is the plugin holding the hook that asks.
+func (p Paths) ClaudeHoldPlugin() string { return p.WorkDir() + "/claude-hold" }
+
+// ClaudeTakeConfig is what that hook takes a held run's note with.
+func (p Paths) ClaudeTakeConfig() string { return p.WorkDir() + "/claude-take.json" }
+
+// ClaudeTakeConfigFresh is ClaudeTakeConfig for a fresh session ([freshRoute]).
 func (p Paths) ClaudeTakeConfigFresh() string { return p.WorkDir() + "/claude-take-fresh.json" }
-func (p Paths) ClaudeSaid() string            { return p.WorkDir() + "/claude-said" }
+
+// ClaudeSaid holds the last words of the turn that hook last fired at, a JSON
+// string.
+func (p Paths) ClaudeSaid() string { return p.WorkDir() + "/claude-said" }
 
 // asksHold implements [holdAsker]: its plugin's Stop hook asks, where the run has
 // a hold route.
