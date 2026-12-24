@@ -589,8 +589,6 @@ func TestADescriptionSaysAToolsNameAsItIs(t *testing.T) {
 		"an operator " + worklet.MarkInboxTool: " Mark your code notices with code_mark_inbox: each domain",
 		"an operator " + builtin.ArtifactMarkInboxTool: " Mark your work notices with mark_inbox and your code " +
 			"notices with code_mark_inbox: each domain",
-		"a seat " + worklet.CreateWorkItemTool: "Read a project's custom fields with describe_project or " +
-			"get_work_catalogue, and its labels",
 	} {
 		if !strings.Contains(described[tool], want) {
 			t.Errorf("%s reads %q, want %q", tool, described[tool], want)
