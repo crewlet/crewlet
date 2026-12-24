@@ -775,8 +775,8 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 			"Task": prose, "Label": prose, "Ask": prose, "Spec": inSet, "Skills": prose, "Model": ids, "Effort": ids,
 			"MemoryAuthors": ids, "GitHubMirrors": paths, "Browser": ids, "ProviderKey": ids, "Fleet": ids, "Entry": ids,
 			"Continue": scrubed, "BriefRead": ids, "Session": scrubed, "NotContinued": ids, "FreshOwn": prose, "Base": scrubed,
-			"SteerSeat": inner, "BriefNotes": prose, "RetoldNotes": prose, "HandedNotes": prose, "CodeHolds": ids,
-			"CodeFloor": ids, "CodeCeiling": ids, "CodeWorkingFor": ids}},
+			"SteerSeat": inner, "BriefNotes": prose, "BriefWakes": prose, "RetoldNotes": prose, "HandedNotes": prose,
+			"CodeHolds": ids, "CodeFloor": ids, "CodeCeiling": ids, "CodeWorkingFor": ids}},
 	} {
 		of := reflect.TypeOf(tc.of)
 		seen := map[string]bool{}
