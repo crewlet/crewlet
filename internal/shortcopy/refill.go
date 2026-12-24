@@ -1,7 +1,6 @@
 package shortcopy
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -290,6 +289,9 @@ func (m *mender) asks(short bool, now time.Time) bool {
 // that has not answered since the last ask but one no longer than hearWait.
 func (w *Watch) hear(ctx context.Context) {
 	at := time.Now()
+	w.mu.Lock()
+	w.record.asked = at
+	w.mu.Unlock()
 	w.askEveryone()
 	for time.Since(at) < hearWait {
 		select {
@@ -309,13 +311,12 @@ func (w *Watch) hear(ctx context.Context) {
 // others is the other members' copies of stream, asked for now, by member. One that
 // doesn't answer in time isn't among them, and one that holds none has the zero copy.
 func (w *Watch) others(ctx context.Context, stream string) map[string]streamCopy {
-	at := time.Now()
 	w.hear(ctx)
 	out := map[string]streamCopy{}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for member, said := range w.record.said {
-		if !said.at.Before(at) {
+		if !said.at.Before(w.record.asked) {
 			c := said.copies[stream]
 			c.server = said.server
 			out[member] = c
@@ -462,8 +463,10 @@ func leading(copies map[string]streamCopy) (streamCopy, bool) {
 // spare judges whether the group can do without this member's copy of stream for as
 // long as it takes to make it anew, and answers why not. Every other member has to
 // be up, whole and at the log's end: the two of three that stay are all there is
-// meanwhile, and confirm each write between them. An answer that waits for a person says
-// what to do about which member, the one thing that is to be done to any other meanwhile.
+// meanwhile, and confirm each write between them. So each has to have answered the last
+// question: what one said before it stopped still looks whole. An answer that waits for a
+// person says what to do about which member, the one thing that is to be done to any other
+// meanwhile.
 func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now time.Time) (leader streamCopy, why string) {
 	mine, copies := own[stream], r.copiesOf(stream, own, now)
 	ends.note(stream, copies)
@@ -482,6 +485,8 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 				start = "copy its stream.store_dir, then start it"
 			}
 			return leader, "member " + member + " is stopped or can't be reached: " + start
+		case r.said[member].at.Before(r.asked):
+			return leader, fmt.Sprintf("member %s gave no answer within %s, and is asked again", member, hearWait)
 		case now.Sub(r.said[member].since) < r.settled:
 			return leader, "member " + member + " has been up for less than two minutes"
 		case c.group != mine.group:
@@ -621,19 +626,20 @@ func (m *mender) spareNow(stream string, own map[string]streamCopy, now time.Tim
 // message 1, and the same request short of its fields empties the stream.
 func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 	w, stream := m.w, a.Stream
-	// Judged by two new looks: setting many blocks aside can take minutes.
+	// Judged by two new looks, since setting many blocks aside can take minutes, and each of
+	// them has every other member's own answer ([record.spare]).
 	var others map[string]streamCopy
 	for range 2 {
 		others = w.others(ctx, stream)
 		own, _ := w.ownCopies()
 		m.ends.next()
 		_, why = m.spareNow(stream, own, time.Now())
-	}
-	if ctx.Err() != nil {
-		why = cmp.Or(why, "this node is stopping")
-	}
-	if why != "" {
-		return why, nil
+		if ctx.Err() != nil {
+			why = "this node is stopping" // The look was cut short, and what it says with it.
+		}
+		if why != "" {
+			return why, nil
+		}
 	}
 	if err := w.giveAway(ctx, a); err != nil {
 		return "", err

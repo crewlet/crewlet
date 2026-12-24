@@ -619,22 +619,36 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 
 // WHAT THE LAST TWO LOOKS FIND DECIDES, once the old blocks have their second names. Where the
 // group can't do without the copy any more nobody is asked for anything, the alarm says why,
-// those names go, and it is no failed try: the next look tries again. Where the server has let
-// the copy go by then, on somebody else's word, the names are all that is left of it, and stay.
+// those names go, and it is no failed try: the next look tries again. Each look needs every
+// other member's own answer: one from before doesn't count, nor does what this node finds as it
+// stops itself. Where the server has let the copy go by then, on somebody else's word, the
+// names are all that is left of it, and stay.
 func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		// atLook is called in each of the last two looks, once the answers are in.
-		atLook func(own *ownCopy, drop func())
+		// atLook is called in each of the last two looks, once the answers are in, and
+		// c says whether that member answers a question.
+		atLook func(look int, own *ownCopy, drop, stop func())
+		c      func(question int) (answers bool)
 		// want is how the alarm's words on the refill begin.
 		want        string
 		asked, kept bool
 	}{
 		"the group can do without it": {want: "being refilled since", asked: true, kept: true},
 		"a member joins the group": {want: "not refilled: a member is leaving or joining the stream's group",
-			atLook: func(own *ownCopy, _ func()) { own.members = []string{"a", "b"} }},
+			atLook: func(_ int, own *ownCopy, _, _ func()) { own.members = []string{"a", "b"} }},
+		"a member just stopped": {want: "not refilled: member c gave no answer within 1s, and is asked again",
+			c: func(question int) bool { return question < 2 }},
+		"a member missed the first of them": {want: "not refilled: member c gave no answer within 1s, and is asked again",
+			c: func(question int) bool { return question > 1 }},
+		"this node is stopping": {want: "not refilled: this node is stopping",
+			atLook: func(look int, _ *ownCopy, _, stop func()) {
+				if look == 2 {
+					stop()
+				}
+			}},
 		"somebody else had it let go": {want: "being refilled since", kept: true,
-			atLook: func(own *ownCopy, drop func()) {
+			atLook: func(_ int, own *ownCopy, drop, _ func()) {
 				drop()
 				own.streamCopy = nil
 			}},
@@ -658,23 +672,26 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			mine := own["S"]
 			counts := &ownCopy{&mine}
 			w.ns, w.record, w.storeDir, w.wake = counts, r, storeDir, make(chan struct{}, 1)
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
 			look := -1 // The one that let the copy be set aside is before the last two.
 			w.stopped = func() ([]stoppedwrites.Stop, error) {
 				if look++; look > 0 && c.atLook != nil {
-					c.atLook(counts, drop)
+					c.atLook(look, counts, drop, stop)
 				}
 				return nil, nil
 			}
 			go func() {
-				for {
+				for question := 1; ; question++ {
 					select {
 					case <-t.Context().Done():
 						return
 					case <-w.wake:
 					}
 					w.mu.Lock()
-					for _, member := range []string{"b", "c"} {
-						r.hears(member, "", r.said[member].copies, time.Now())
+					r.hears("b", "", r.said["b"].copies, time.Now())
+					if c.c == nil || c.c(question) {
+						r.hears("c", "", r.said["c"].copies, time.Now())
 					}
 					w.mu.Unlock()
 				}
@@ -682,7 +699,7 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			m := newMender(w)
 			m.ends = before(250)
 			r.differs[pair{"S", "b"}] = difference{since: now.Add(-lookEvery), last: now, missing: 69}
-			m.takeNext(t.Context(), own, nil, nil, now)
+			m.takeNext(ctx, own, nil, nil, now)
 			if got := w.Short(); len(got) != 1 || !strings.HasPrefix(got[0].Refill, c.want) {
 				t.Errorf("reported %+v, want the refill %q", got, c.want)
 			}

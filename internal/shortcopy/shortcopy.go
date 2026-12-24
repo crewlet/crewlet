@@ -453,8 +453,10 @@ type record struct {
 	halted map[string][]string
 	unled  map[string]time.Time
 	wholes map[string][]string
-	// settled is how long the others have to have been up for a refill.
+	// settled is how long the others have to have been up for a refill, and asked when the
+	// one that judges whether to take a copy anew last asked them all.
 	settled time.Duration
+	asked   time.Time
 }
 
 // report is one member's copies, by stream, as they came in.
