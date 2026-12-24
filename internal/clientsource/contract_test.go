@@ -53,7 +53,7 @@ func TestEveryContractRowIsDeclaredOnceInTheDashboard(t *testing.T) {
 // report the directory as exporting less than it does.
 func TestTheContractDirectoryHoldsExactlyTheContract(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(clientsource.Tree(t), clientsource.ContractDir)
+	dir := clientsource.At(filepath.Join(clientsource.Tree(t).Dir(), clientsource.ContractDir))
 	rows := map[string]bool{}
 	for _, row := range clientsource.Contract() {
 		rows[row.Name] = true
@@ -82,7 +82,7 @@ func TestTheContractDirectoryHoldsExactlyTheContract(t *testing.T) {
 
 // readRow reads one row out of `tree` with its own reader, and reports how
 // many members, strings or values it holds.
-func readRow(tree string, row clientsource.Entry) (int, error) {
+func readRow(tree *clientsource.Source, row clientsource.Entry) (int, error) {
 	switch row.Reader {
 	case clientsource.ReadLiteral:
 		body, err := clientsource.Literal(tree, row.Name)

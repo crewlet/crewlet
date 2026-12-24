@@ -94,7 +94,7 @@ func TestTheDashboardWaitsPastEveryReadAQueryWaitsOn(t *testing.T) {
 // THE TREE IS THE CALLER'S, so every gate that holds a list through this reads
 // the dashboard's source in its own file — which is what
 // internal/clientsource's contract gate checks of the test a row credits.
-func holdStrings(t *testing.T, tree, name string, want []string, what string) {
+func holdStrings(t *testing.T, tree *clientsource.Source, name string, want []string, what string) {
 	t.Helper()
 	body, err := clientsource.Literal(tree, name)
 	if err != nil {
