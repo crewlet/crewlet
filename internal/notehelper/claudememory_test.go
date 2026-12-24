@@ -947,6 +947,28 @@ func TestTheIndexGoesWithEachNote(t *testing.T) {
 	}
 }
 
+// A RUN WITH A ROUND CAP IS HANDED NOTHING AT ITS FINISH, whose merge could take its last
+// round; at any batch it is.
+//
+// Mutations, each red: hand it at the finish; hand a capped run nothing at all; call the
+// text told.
+func TestACappedRunIsHandedNothingAtItsFinish(t *testing.T) {
+	for _, capped := range []bool{true, false} {
+		r := newMemoryRig(t)
+		r.m.c.Capped = capped
+		r.answer = standsOnce("a.md", "abcdef0123", "theirs")
+		r.begin()
+		r.note("a.md", "ours")
+		told, err := r.m.fire(t.Context(), claudeFinishEvent, true)
+		if err != nil || (told == "") != capped || r.state().Texts[0].Told == capped {
+			t.Errorf("capped %t, the finish told %q (%v), and says it did: %t", capped, told, err, r.state().Texts[0].Told)
+		}
+		if told = r.batch(); (told == "") == capped {
+			t.Errorf("capped %t, the next batch told %q", capped, told)
+		}
+	}
+}
+
 // A SAVE ANSWERED TOO SOON COUNTS FOR NOTHING: its files go again after the usual pause,
 // which grows by none.
 //

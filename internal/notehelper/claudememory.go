@@ -37,6 +37,10 @@ type memoryConfig struct {
 	Dir   string `json:"dir"`
 	State string `json:"state"`
 	Merge string `json:"merge"`
+
+	// Capped is a run held to a number of rounds, whose agent is handed nothing at its
+	// finish: a merge could take the last of them, and the text waits for the next run.
+	Capped bool `json:"capped"`
 }
 
 // The bounds of a firing. The PAUSE grows with the saves already made, so a run that
@@ -319,7 +323,7 @@ func (m memorySaver) fire(ctx context.Context, event string, main bool) (string,
 		saveErr = m.save(ctx, dir, event, now, unread, &s)
 	}
 	told := ""
-	if main {
+	if main && (!m.c.Capped || event != claudeFinishEvent) {
 		told = m.tell(&s, now)
 	}
 	after, err := json.Marshal(s)

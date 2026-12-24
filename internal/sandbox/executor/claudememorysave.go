@@ -43,6 +43,10 @@ type memorySavesConfig struct {
 	Dir   string `json:"dir"`
 	State string `json:"state"`
 	Merge string `json:"merge"`
+
+	// Capped is a run held to a number of rounds: a merge asked at its finish could
+	// take the last of them.
+	Capped bool `json:"capped,omitempty"`
 }
 
 // memorySavesText is one text the agent merges, as internal/notehelper's memoryText
@@ -77,7 +81,7 @@ func writeClaudeMemorySaves(ctx context.Context, box sandbox.Sandbox, req sandbo
 	}
 	dir, _ := NewClaudeCode().SavedMemoryDir()
 	files := map[string]any{paths.memorySaves() + "/config.json": memorySavesConfig{Route: paths.memorySavesURL(),
-		Dir: paths.memoryAnnounced(), State: paths.memorySaves(), Merge: paths.memoryMerge()}}
+		Dir: paths.memoryAnnounced(), State: paths.memorySaves(), Merge: paths.memoryMerge(), Capped: req.Limits.MaxTurns > 0}}
 	texts := []memorySavesText{}
 	for i, t := range req.Memory.Open {
 		rel, in := strings.CutPrefix(t.Path, dir+"/")

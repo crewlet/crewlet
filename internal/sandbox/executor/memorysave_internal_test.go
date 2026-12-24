@@ -444,14 +444,15 @@ func TestACutRunsIndexLosesTheLineOfANoteItSavedAsRemoved(t *testing.T) {
 }
 
 // THE POSITION THE LAUNCH READ THE SET AS OF RIDES EACH SAVE AND THE TAKE, from the box's
-// record of the launch.
+// record of the launch. A run with a round cap has its helper hand it nothing at its
+// finish.
 //
-// Mutations, each red: leave it off a save; off the take.
+// Mutations, each red: leave it off a save; off the take; cap no run's helper.
 func TestASaveAndATakeSayWhatTheLaunchRead(t *testing.T) {
 	t.Parallel()
 	r, box, dir := memoryBox(t)
 	p := PathsFor(box)
-	req := sandbox.RunRequest{MemorySaves: "https://engine.example.com/memory",
+	req := sandbox.RunRequest{MemorySaves: "https://engine.example.com/memory", Limits: sandbox.Limits{MaxTurns: 9},
 		Memory: &sandbox.HarnessMemory{At: 7, Files: []sandbox.HarnessMemoryFile{{Path: cm + "a.md", Content: "a"}},
 			Open: []sandbox.MemoryOpenText{{MemoryText: sandbox.MemoryText{Path: cm + "b.md", Digest: "d"}, Content: "b"}}}}
 	cleared, err := r.clearMemory(t.Context(), box, p, req, "")
@@ -473,6 +474,10 @@ func TestASaveAndATakeSayWhatTheLaunchRead(t *testing.T) {
 	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil)
 	if err != nil || take.SetAt != 7 {
 		t.Errorf("the take says the launch read the set as of %d (%v), want 7", take.SetAt, err)
+	}
+	raw, err := box.ReadFile(t.Context(), p.memorySaves()+"/config.json")
+	if err != nil || !strings.Contains(string(raw), `"capped": true`) {
+		t.Errorf("the helper of a run held to 9 rounds is set up as %s (%v)", raw, err)
 	}
 }
 
