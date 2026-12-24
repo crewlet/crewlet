@@ -176,8 +176,8 @@ describe("activityEntries", () => {
   });
 
   // A MEET READS AS A SCRIPT: one row a message, whoever spoke named as the chart names
-  // them. Mutation: a row a line, the writer's key in place of a name, or two messages of
-  // one writer run together, and a case fails.
+  // them, apart from their words. Mutation: a row a line, the writer's key in place of a
+  // name, two messages of one writer run together, or a note's row, and a case fails.
   it("reads what the run heard in a meet as who said what, a row a message", () => {
     const names: Record<string, string> = { lead: "Lead Engineer", qa: "Quality" };
     const entries = activityEntries(
@@ -197,13 +197,13 @@ describe("activityEntries", () => {
       0,
       (handle) => names[handle] ?? handle,
     );
-    expect(entries.slice(1).map((e) => [e.kind, "text" in e ? e.text : ""])).toEqual([
-      ["note", "Lead Engineer: Keep the flag.\n\nIt goes next release."],
-      ["note", "Lead Engineer: One more thing."],
-      ["note", "Quality (another run): Agreed."],
-      ["note", "Crewlet: ops left the meet."],
-      ["say", "Then I'll keep it."],
-      ["note", "someone-gone: late"],
+    expect(entries.slice(1).map(({ key: _, ...row }) => row)).toEqual([
+      { kind: "heard", from: "Lead Engineer", text: "Keep the flag.\n\nIt goes next release." },
+      { kind: "heard", from: "Lead Engineer", text: "One more thing." },
+      { kind: "heard", from: "Quality (another run)", text: "Agreed." },
+      { kind: "heard", from: "Crewlet", text: "ops left the meet." },
+      { kind: "say", text: "Then I'll keep it." },
+      { kind: "heard", from: "someone-gone", text: "late" },
     ]);
   });
 
