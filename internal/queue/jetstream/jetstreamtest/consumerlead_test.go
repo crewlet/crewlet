@@ -43,9 +43,7 @@ func TestAConsumerIsNotLeftToAShortCopy(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("listen for elections: %v", err)
 	}
-	c.StopMember(short)
-	loseFirstBlock(t, c, short, mail)
-	c.restartServer(t, short)
+	restartShort(t, c, api, short, mail)
 
 	name := c.Configs[short].ServerName
 	// wins is how often the short member was given each consumer, and led by whom it is.

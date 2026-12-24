@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -50,11 +51,36 @@ func LogFiles(t testing.TB, storeDir string) map[string]int64 {
 	return sizes
 }
 
+// LogsEmptied is whether the raft logs of the replicated streams that a stopped broker keeps
+// under storeDir hold no entry. What is left of an emptied one is a mark of 30 bytes, a
+// record's head and checksum; an entry has a content too.
+func LogsEmptied(t testing.TB, storeDir string) bool {
+	t.Helper()
+	const mark = 30
+	pattern := filepath.Join(logDirs(storeDir), "*.blk")
+	files, err := filepath.Glob(pattern)
+	if err != nil || len(files) == 0 {
+		t.Fatalf("brokertest: %s names %v (%v), want one file at least", pattern, files, err)
+	}
+	return !slices.ContainsFunc(files, func(file string) bool {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatalf("brokertest: read a stream's log: %v", err)
+		}
+		return info.Size() > mark
+	})
+}
+
+// logDirs is the pattern of where a broker keeps its replicated streams' raft logs.
+func logDirs(storeDir string) string {
+	return filepath.Join(storeDir, "jetstream", "$SYS", "_js_", "S-*", "msgs")
+}
+
 // logDir is where the broker with its store under storeDir keeps the raft log of its one
 // replicated stream.
 func logDir(t testing.TB, storeDir string) string {
 	t.Helper()
-	pattern := filepath.Join(storeDir, "jetstream", "$SYS", "_js_", "S-*", "msgs")
+	pattern := logDirs(storeDir)
 	found, err := filepath.Glob(pattern)
 	if err != nil || len(found) != 1 {
 		t.Fatalf("brokertest: %s names %v (%v), want the log of one stream", pattern, found, err)

@@ -65,11 +65,7 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	for _, name := range []string{stream, mail, records.Name} {
 		before[name] = streamConfig(t, api, name)
 	}
-	c.StopMember(short)
-	for name := range before {
-		loseFirstBlock(t, c, short, name)
-	}
-	c.restartServer(t, short)
+	restartShort(t, c, api, short, stream, mail, records.Name)
 	var queues []*js.Queue
 	for i := range c.Servers {
 		q := c.Client(t, i)
@@ -219,9 +215,7 @@ func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
 		})
 	}
 	lead()
-	c.StopMember(short)
-	loseFirstBlock(t, c, short, stream)
-	c.restartServer(t, short)
+	restartShort(t, c, api, short, stream)
 	lead()
 	// Last, so that nothing is written after it, and again until its server has no file of the
 	// log open: a stop compacts the log now and then, and one that is empty begins a file as
@@ -233,18 +227,7 @@ func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
 		c.StopMember(closed)
 		stopped := brokertest.LogFiles(t, c.Configs[closed].StoreDir)
 		c.restartServer(t, closed)
-		quiet := time.Duration(0)
-		await("the member restarted last doesn't follow the stream's leader", func() bool {
-			s, err := api.Stream(t.Context(), stream)
-			return err == nil && slices.ContainsFunc(s.CachedInfo().Cluster.Replicas, func(p *jetstream.PeerInfo) bool {
-				if p.Name != c.Configs[closed].ServerName {
-					return false
-				}
-				heard := p.Active < quiet // Since the last look.
-				quiet = p.Active
-				return heard && p.Current
-			})
-		})
+		await("the member restarted last doesn't follow the stream's leader", follows(t, c, api, closed, stream))
 		if maps.Equal(brokertest.LogFiles(t, c.Configs[closed].StoreDir), stopped) {
 			break
 		}

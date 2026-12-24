@@ -434,28 +434,28 @@ func (s *Server) LeadsStream(stream string) bool {
 	return s.embedded.ns.GlobalAccount().JetStreamIsStreamLeader(stream)
 }
 
-// StoredThrough is the last sequence this member's OWN copy of stream holds,
-// and zero where it holds none: what a consumer placed on it can deliver.
+// OwnCopy is what this member's OWN copy of stream holds, and the zero state
+// where it holds none: what a consumer placed on it can deliver.
 //
-// Test-facing, for a case that records what one replica delivers and must
-// first know every replica applied a write. Over the network a stream's state
-// is its leader's answer; in process it is the member's own monitoring.
-func (s *Server) StoredThrough(stream string) (uint64, error) {
+// Test-facing, for a case that must know every replica applied a write, or that
+// one lacks messages. Over the network a stream's state is its leader's answer;
+// in process it is the member's own monitoring.
+func (s *Server) OwnCopy(stream string) (server.StreamState, error) {
 	if s.embedded == nil {
-		return 0, errors.New("jetstream: server is shut down")
+		return server.StreamState{}, errors.New("jetstream: server is shut down")
 	}
 	jsz, err := s.embedded.ns.Jsz(&server.JSzOptions{Accounts: true, Streams: true})
 	if err != nil {
-		return 0, fmt.Errorf("jetstream: read this member's streams: %w", err)
+		return server.StreamState{}, fmt.Errorf("jetstream: read this member's streams: %w", err)
 	}
 	for _, account := range jsz.AccountDetails {
 		for _, detail := range account.Streams {
 			if detail.Name == stream {
-				return detail.State.LastSeq, nil
+				return detail.State, nil
 			}
 		}
 	}
-	return 0, nil
+	return server.StreamState{}, nil
 }
 
 // routePeers is shared with [embeddedServer.awaitClusterReady], so a boot gates
