@@ -197,6 +197,8 @@ type boxLayout struct {
 	// and that its change check compares with is taken ([boxLayout.opened]):
 	// nil in production, a test's writer growing the file there.
 	statTaken func(f *os.File)
+	// handing is the launch's [Spec.Handing], nil where none makes or takes the box.
+	handing func(ctx context.Context, values []string) error
 }
 
 // home is the box's own side: its HOME, and its mount in container mode.
@@ -493,6 +495,9 @@ func seedLogin(
 	if err != nil {
 		return err
 	}
+	if err = l.handed(ctx, seed); err != nil {
+		return fmt.Errorf("%w: %w", errLoginUnrecorded, err)
+	}
 	nowAt(seed.record, places)
 	maps.Copy(seeded, seed.record)
 	if err = recordCredentialMap(l, seeded); err != nil {
@@ -545,6 +550,26 @@ func nowAt(seeded map[string]seededCredential, places map[string]string) {
 type loginSeed struct {
 	record  map[string]seededCredential
 	content map[string][]byte
+}
+
+// handed tells the launch what seed holds, before any of it is in the box
+// ([Spec.Handing]).
+func (l boxLayout) handed(ctx context.Context, seed loginSeed) error {
+	var values []string
+	for _, rel := range slices.Sorted(maps.Keys(seed.content)) {
+		values = append(values, loginValues(seed.content[rel])...)
+	}
+	return l.names(ctx, values)
+}
+
+// names tells the launch of values: those a login about to be in the box holds, and those
+// of one about to be taken out, which the box may have refreshed itself, so that nothing
+// but its file names them. An error leaves the box as it is.
+func (l boxLayout) names(ctx context.Context, values []string) error {
+	if l.handing == nil {
+		return nil
+	}
+	return l.handing(ctx, values)
 }
 
 // readLoginSeed reads login whole, writing nothing.
@@ -1581,6 +1606,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 		}
 	}
 	l.reapOrphans(ctx, l.opts.HostGrace)
+	layout.handing = spec.Handing
 	seeded, err := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
 	if err != nil {
 		_ = os.RemoveAll(layout.root)

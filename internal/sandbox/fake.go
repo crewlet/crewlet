@@ -968,6 +968,9 @@ type FakeLogin struct {
 	Unread, Refuse error
 }
 
+// TellLogins implements [loginHolder]: a fake box is written no login.
+func (s *FakeSandbox) TellLogins(func(context.Context, []string) error) {}
+
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
 // credential goes with the login, as in a real box ([dropLogin]).
 func (s *FakeSandbox) DropLogin(_ context.Context, kept map[string]harnessprofile.FileRule) (droppedLogin, error) {

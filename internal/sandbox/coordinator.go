@@ -731,8 +731,8 @@ type CoordinatorOptions struct {
 	// paused one, so a token can have expired and a job continued after an answer
 	// ("go ahead and push") would act on it first. A fresh box needs none.
 	// WHAT IT WRITES IS SEALED WITH THE JOB: the job's set does not exist yet, so
-	// the launch's recorder keeps each token for it ([Coordinator.sealHanded]); a
-	// launch failing before reclaims the box. A failing refresh is logged by the
+	// the launch's recorder keeps each token for it ([Coordinator.sealHanded]),
+	// on record for the box first ([launchHanded]). A failing refresh is logged by the
 	// implementation, the job starting with what the box holds. Nil refreshes none.
 	Refresh RefreshFunc
 

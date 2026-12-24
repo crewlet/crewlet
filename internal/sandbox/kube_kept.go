@@ -110,10 +110,11 @@ const kubeClaimOrphanAge = kubeClaimTakeWait + // a take's write, landed at once
 	kubeUndoWait + // the claim's write
 	KubeMeterInterval
 
-// kubeKeepScanTimeout bounds a keep's scan of a home: the largest turn-end home
-// measured (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five
-// leaves a slower volume room. A home it runs out for is not kept. MEASURED with
-// 40 values on two cores: 200 MiB takes GNU's tools a second and busybox's five,
+// kubeKeepScanTimeout bounds a scan of a home: the largest turn-end home measured
+// (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five leaves a
+// slower volume room. A home it runs out for is not kept, nor continued in where
+// a take scans it, whose turn starts in a new box told so. MEASURED on two cores
+// with 40 values: 200 MiB takes GNU's tools a second and busybox's five,
 // and 10,000 small files each under one, as with 12 private keys. Longer where a
 // value's longest run of letters and digits ([redact.Core]) is there, to be read
 // by every pattern: for 10,000 names with one in each batch and 12 keys, 10 s and
@@ -244,7 +245,7 @@ func (h *KubeHomes) sweepClaims(ctx context.Context, claims []corev1.PersistentV
 }
 
 var (
-	_ boxKeeper     = (*KubeHomes)(nil)
+	_ homeKeeper    = (*KubeHomes)(nil)
 	_ selfRecording = (*KubeHomes)(nil)
 	_ takenEnder    = (*KubeHomes)(nil)
 	_ homeProvider  = (*KubeHomes)(nil)
@@ -944,18 +945,9 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 	if err != nil {
 		return KeptFacts{}, kubeRefusal(ctx, "read the box's home claim", err)
 	}
-	script, values := kubeKeepScan(secrets)
-	res, err := h.boxOf(pod).Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds(),
-		Stdin: strings.NewReader(values)})
-	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, withoutValues(strings.TrimSpace(res.Stderr), secrets))
-	}
+	removed, bytes, err := scanHome(ctx, h.boxOf(pod), secrets)
 	if err != nil {
 		return KeptFacts{}, fmt.Errorf("sandbox: scanning box %s's home to keep it: %w", id, err)
-	}
-	removed, bytes, err := kubeScanSaid(res.Stdout)
-	if err != nil {
-		return KeptFacts{}, fmt.Errorf("sandbox: box %s's scan: %w", id, err)
 	}
 	if _, err := h.rewriteClaim(ctx, name, func(c *corev1.PersistentVolumeClaim) error {
 		c.OwnerReferences = nil
@@ -969,6 +961,27 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 	}
 	return KeptFacts{SetupKey: claim.Annotations[kubeAnnotateSetup], ImageID: h.opts.Image, Bytes: bytes,
 		Removed: removed}, nil
+}
+
+// scanHome removes every file of box's home holding one of secrets ([kubeKeepScan]),
+// answering each it removed and the bytes the home holds.
+func scanHome(ctx context.Context, box Sandbox, secrets []string) ([]string, int64, error) {
+	script, values := kubeKeepScan(secrets)
+	res, err := box.Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds(),
+		Stdin: strings.NewReader(values)})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, withoutValues(strings.TrimSpace(res.Stderr), secrets))
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	return kubeScanSaid(res.Stdout)
+}
+
+// ScrubHome implements [homeKeeper]: the keep's scan, in the pod the take made.
+func (h *KubeHomes) ScrubHome(ctx context.Context, box Sandbox, secrets []string) error {
+	_, _, err := scanHome(ctx, box, secrets)
+	return err
 }
 
 // KeepsHomeOnly marks a kept home's take as keeping the home alone
@@ -1062,6 +1075,9 @@ func claimRecord(c *corev1.PersistentVolumeClaim) (KeptBox, bool) {
 		return KeptBox{}, false
 	}
 	r.claim = c.Name
+	if len(c.OwnerReferences) > 0 {
+		r.pod = c.OwnerReferences[0].Name
+	}
 	// UNREADABLE IS THE OLDEST: a claim no revision dated yields to any key.
 	if stamp, err := strconv.ParseInt(c.Annotations[kubeAnnotateActivated], 10, 64); err == nil {
 		r.activated = stamp
@@ -1074,6 +1090,7 @@ func claimRecord(c *corev1.PersistentVolumeClaim) (KeptBox, bool) {
 // setClaimRecord writes r as c's record, and c's state by it. A waiting home
 // names no lease: its next turn's take names its own.
 func setClaimRecord(c *corev1.PersistentVolumeClaim, r KeptBox) error {
+	r.Version = keptRecordVersion
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -1146,14 +1163,15 @@ func (s *kubeClaims) Keep(ctx context.Context, box KeptBox) error {
 	return nil
 }
 
-// Take records by as the turn that took box, where its claim's record names
-// turn and no taker: one write, as read, so of two takes one wins, and the home
-// turn left is then taken, for a sibling turn that comes later
-// ([kubeClaims.noteLoss]). Found by its record, not its box's label, which a
+// Take records by as the turn that took kept, where its claim's record names its
+// turn, no other taker and the set kept names: one write, as read, so of two takes
+// one wins, and the home the turn left is then taken, for a sibling turn that comes
+// later ([kubeClaims.noteLoss]). Found by its record, not its box's label, which a
 // winner's pod rewrites. A claim gone went for the reason its record says; one
 // another turn took is taken, and that record is not read: the winner may not
 // have written it yet.
-func (s *kubeClaims) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+func (s *kubeClaims) Take(ctx context.Context, kept KeptBox, by, handed string) (executorkeep.BoxLoss, error) {
+	box, turn := kept.Box, kept.Turn
 	ctx, stop := s.asking(ctx)
 	defer stop()
 	records, err := s.List(ctx)
@@ -1165,20 +1183,27 @@ func (s *kubeClaims) Take(ctx context.Context, box, turn, by string) (executorke
 		return s.wentAs(ctx, turn)
 	}
 	name := records[idx].claim
-	var taker string
+	// won is the claim saying this take already: an answer lost, or one its turn's
+	// earlier launch made and this one adds nothing to. lost is another's.
+	var won, lost bool
+	judge := func(c *corev1.PersistentVolumeClaim) KeptBox {
+		r, ok := claimRecord(c)
+		won = ok && r.Turn == turn && r.TakenBy == by && r.Handed == handed && r.Gone == ""
+		lost = !won && (!ok || r.Turn != turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed)
+		return r
+	}
 	err = s.ask(ctx, func() error {
 		_, writeErr := s.boxes.rewriteClaim(ctx, name, func(c *corev1.PersistentVolumeClaim) error {
-			r, waits := s.waitsFor(c, turn)
-			if !waits {
-				taker = cmp.Or(r.TakenBy, r.Turn)
+			r := judge(c)
+			if won || lost {
 				return errClaimMoved
 			}
-			r.TakenBy = by
+			r.TakenBy, r.Handed = by, handed
 			return setClaimRecord(c, r)
 		})
 		return writeErr
 	})
-	if err != nil && taker == "" {
+	if err != nil && !won && !lost {
 		// GONE, OR ITS ANSWER LOST: a write that failed may have landed, so the
 		// claim says whose it is.
 		read, cancel := context.WithTimeout(context.WithoutCancel(ctx), kubeCallBudget)
@@ -1188,25 +1213,50 @@ func (s *kubeClaims) Take(ctx context.Context, box, turn, by string) (executorke
 		case apierrors.IsNotFound(readErr) || readErr == nil && c.DeletionTimestamp != nil:
 			return s.wentAs(read, turn)
 		case readErr == nil:
-			if r, waits := s.waitsFor(c, turn); !waits {
-				taker = cmp.Or(r.TakenBy, r.Turn)
-			}
+			judge(c)
 		}
 	}
 	switch {
-	case err != nil && taker == "":
-		return "", kubeRefusal(ctx, "take the kept home on its claim", err)
-	case err != nil && taker != by:
+	case lost:
 		return executorkeep.BoxTaken, nil
+	case err != nil && !won:
+		return "", kubeRefusal(ctx, "take the kept home on its claim", err)
 	}
 	s.noteLoss(ctx, turn, executorkeep.BoxTaken, true)
 	return "", nil
 }
 
-// waitsFor is c's record, and whether it is turn's, waiting for a taker.
-func (s *kubeClaims) waitsFor(c *corev1.PersistentVolumeClaim, turn string) (KeptBox, bool) {
-	r, ok := claimRecord(c)
-	return r, ok && r.Turn == turn && r.waiting()
+// Hand writes handed on the claim whose record by holds for box, found as
+// [kubeClaims.Take] finds it: the winner's pod has the label by now.
+func (s *kubeClaims) Hand(ctx context.Context, box, by, handed string) error {
+	ctx, stop := s.asking(ctx)
+	defer stop()
+	records, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+	idx := slices.IndexFunc(records, func(r KeptBox) bool { return r.Box == box })
+	if idx < 0 {
+		return fmt.Errorf("%w: box %s", errNotTaken, box)
+	}
+	err = s.ask(ctx, func() error {
+		_, writeErr := s.boxes.rewriteClaim(ctx, records[idx].claim, func(c *corev1.PersistentVolumeClaim) error {
+			r, ok := claimRecord(c)
+			if !ok || r.Box != box || r.TakenBy != by {
+				return fmt.Errorf("%w: box %s", errNotTaken, box)
+			}
+			if r.newer() {
+				return fmt.Errorf("%w: box %s", errLaterBuild, box)
+			}
+			r.Handed = handed
+			return setClaimRecord(c, r)
+		})
+		return writeErr
+	})
+	if err != nil && !errors.Is(err, errNotTaken) && !errors.Is(err, errLaterBuild) {
+		return kubeRefusal(ctx, "record on its claim what the home is handed", err)
+	}
+	return err
 }
 
 // wentAs is why the home turn left went, once its claim is gone: not kept where

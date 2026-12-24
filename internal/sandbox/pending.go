@@ -2907,6 +2907,13 @@ type PendingStore interface {
 	// the seat.
 	AddHanded(ctx context.Context, run PendingRun, add func(sealed string) (next, incomplete string)) (bool, error)
 
+	// JoinHanded grows the same set, that of job, the last to run in turnID's box, by what
+	// a relaunch that continues there is about to write into it, BEFORE it does: until the
+	// relaunch opens its own job the set is what a keep, a capture and the next relaunch
+	// read. A job with no set, or one marked, refuses all three already and is left so. An
+	// error is a set not grown: nothing may be written.
+	JoinHanded(ctx context.Context, turnID, job string, add func(sealed string) (next, incomplete string)) error
+
 	// Leads reads the turn's leads kept beside run's row as the row expects: every lead the
 	// part keeps, oldest first, and how many earlier ones it does not (its own cut plus
 	// every lead the row counts, [PendingRun.LeadsAppended], that it cannot give back). A
@@ -3918,6 +3925,10 @@ type BoxRef struct {
 	// command, the one write saying the job exists.
 	Handed string
 
+	// HandedShort is why Handed is "" where the box was handed more than a set may
+	// hold, for whoever is refused by it to say ([ErrHandedIncomplete]).
+	HandedShort string
+
 	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
 	// written with the command as Handed is: it is read with those secrets,
 	// right before the box is made.
@@ -4008,6 +4019,8 @@ type PriorBox struct {
 	// the box holds those values and the session it resumes their lines
 	// ([Coordinator.sealHanded]).
 	Handed string
+	// HandedShort is why that job's set names less than its box holds, Handed then "".
+	HandedShort string
 	// Context is what the session left in the box carried at its newest measured
 	// request, as that job's record held it ([LaunchRecord.Context]): a job
 	// continuing that copy carries it forward on its own record, saying where from, so

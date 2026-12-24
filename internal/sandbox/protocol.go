@@ -176,6 +176,12 @@ type Spec struct {
 	// caller, and never written into a box.
 	Secrets []string
 
+	// Handing is told every value a login about to be written into the box holds, off
+	// the very read it is written from, before the box or its records name it: an error
+	// writes none of it. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
+	// launch makes.
+	Handing func(ctx context.Context, values []string) error
+
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
 	// for a run that clones nothing from Gitlet — a repository on
