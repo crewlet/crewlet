@@ -843,9 +843,9 @@ fetch('/held/stop').then(() => {
 
 // A TAB THE MODEL SENT INTO A FRAME THAT HANGS HOLDS A PERSON'S TEXT UP: once
 // they took over and clicked into the page's own field, or into another frame's,
-// text is refused no_answer until the frame goes on, and then goes where they
-// clicked; a Tab that stayed on the page holds nothing up. On each pin, on the
-// probe's clock.
+// text is refused no_answer until the frame goes on, and once the Tab came there
+// it goes where they click; a Tab that stayed on the page holds nothing up. On
+// each pin, on the probe's clock.
 //
 // Mutations, each red: tell the guard no Tab of the model's; take its call's end
 // for the Tab at rest.
@@ -869,6 +869,7 @@ func TestATabTheModelSentIntoAFrameThatHangsHoldsAPersonsTextUp(t *testing.T) {
 <iframe src="`+g.page.Other()+`sent-live" style="top:200px" sandbox=allow-scripts></iframe>`)
 			g.page.Serve("/sent-live", field+`<input id=live style="top:0"><script>fetch('/beacon/live-ready')</script>`)
 			g.page.Serve("/sent-hung", field+`<input id=hung style="top:0"><script>
+hung.addEventListener('focus', () => fetch('/beacon/tab-came'))
 fetch('/held/stop').then(() => {
 	const wait = new XMLHttpRequest()
 	wait.open('GET', '/held/frame', false)
@@ -889,6 +890,7 @@ fetch('/held/stop').then(() => {
 			if into.holds {
 				g.unanswered(t, c, f, "text with a click into "+into.what, hung, click, typed("x"))
 				g.page.Release("frame")
+				awaitBeacon(t, g.page, "tab-came")
 			}
 			ok(t, "text with a click into "+into.what, c.apply(t, f, click, typed("x")), 2)
 			awaitBeacon(t, g.page, into.id+"-x")
