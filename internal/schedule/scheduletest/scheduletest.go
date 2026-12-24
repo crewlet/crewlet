@@ -43,7 +43,7 @@
 //   - Purge twice in succession, the second finding nothing;
 //   - Claim of an identity a Purge has just dropped, which must be granted:
 //     the case that catches a sweep that drops the record and keeps the key;
-//   - MinuteClaimed of an empty ledger, of a minute held by a fire, a paused
+//   - MinuteRunners of an empty ledger, of a minute held by a fire, a paused
 //     record or a skip alone, of a minute whose neighbours are held, and of
 //     a minute a Purge has just emptied;
 //   - the rows after a Purge, which must not include what was swept;
@@ -53,7 +53,7 @@
 // # What the suite reads
 //
 // The contract's one read is a yes or no about a minute
-// ([schedule.Claimer.MinuteClaimed]); nothing in the engine lists a ledger,
+// ([schedule.Claimer.MinuteRunners]); nothing in the engine lists a ledger,
 // and the usage domain derives the schedules' history from the SQL backend's
 // table directly. So each backend's test hands the suite a [Backend] whose
 // Rows reads what the ledger holds, and every case asserts on that rather
@@ -284,11 +284,17 @@ func (h *harness) rows() []schedule.Run {
 // every backend here is reachable, so an error is a defect.
 func (h *harness) minuteClaimed(minute schedule.FireMinute) bool {
 	h.t.Helper()
-	held, err := h.l.MinuteClaimed(h.ctx, minute)
+	return len(h.minuteRunners(minute)) > 0
+}
+
+// minuteRunners is who holds the minute, sorted.
+func (h *harness) minuteRunners(minute schedule.FireMinute) []string {
+	h.t.Helper()
+	held, err := h.l.MinuteRunners(h.ctx, minute)
 	if err != nil {
-		h.t.Fatalf("MinuteClaimed(%v): unexpected error: %v", minute, err)
+		h.t.Fatalf("MinuteRunners(%v): unexpected error: %v", minute, err)
 	}
-	return held
+	return slices.Sorted(slices.Values(held))
 }
 
 func (h *harness) purge(before time.Time) int {
@@ -545,7 +551,7 @@ var recordCases = []testCase{
 
 // --- minute ---------------------------------------------------------------
 
-// What the catchup pass asks before it records the most recent fire as
+// What the scheduler asks before it records a fire as
 // missed: does anybody hold this minute? A minute held by any runner, for any
 // outcome, or by an earlier skip, was not missed, and a backend that answered
 // false there writes the same tick into the schedule's history twice.
@@ -616,6 +622,19 @@ var minuteCases = []testCase{
 		h.claimed(skip)
 		if !h.minuteClaimed(skip.FireMinute) {
 			h.t.Fatal("a minute held only by a skip reads unclaimed")
+		}
+	}},
+
+	{"a_minute_names_every_runner_that_holds_it", func(h *harness) {
+		// A minute some members of a unit ran is missed by the others alone.
+		want := []string{"", "qa-dev", "qa-lead"}
+		for _, runner := range want {
+			run := aRun(aKey())
+			run.TargetHandle = runner
+			h.claimed(run)
+		}
+		if got := h.minuteRunners(aKey().FireMinute); !slices.Equal(got, want) {
+			h.t.Fatalf("MinuteRunners = %q, want %q", got, want)
 		}
 	}},
 

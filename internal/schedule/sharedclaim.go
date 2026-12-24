@@ -37,9 +37,9 @@ type FireClaims interface {
 	// error is UNKNOWN and the caller fails closed.
 	ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error)
 
-	// FireMinuteClaimed reports whether any claim on the minute is held,
-	// for any runner or for none. An error is UNKNOWN.
-	FireMinuteClaimed(ctx context.Context, minute string) (bool, error)
+	// FireMinuteRunners answers the runners that hold a claim on the minute,
+	// one empty for a skip. An error is UNKNOWN.
+	FireMinuteRunners(ctx context.Context, minute string) ([]string, error)
 }
 
 // ErrNoFireClaims is a SharedClaimer built without the shared half.
@@ -96,7 +96,7 @@ func (c *SharedClaimer) Record(ctx context.Context, run Run) error {
 	return c.history.Record(ctx, run)
 }
 
-// MinuteClaimed asks the FLEET whether any claim holds the minute, and never
+// MinuteRunners asks the FLEET which runners hold the minute, and never
 // this node's ledger.
 //
 // The scheduler is a singleton duty, so it MOVES: a lease lapse, a drain, a
@@ -105,11 +105,11 @@ func (c *SharedClaimer) Record(ctx context.Context, run Run) error {
 // the last holder fired a missed one, so the first tick would record a skip
 // beside the fire. The fleet holds every claim the scheduler made, whichever
 // node made it, which is why it answers [Claimer.Claim] too.
-func (c *SharedClaimer) MinuteClaimed(ctx context.Context, minute FireMinute) (bool, error) {
+func (c *SharedClaimer) MinuteRunners(ctx context.Context, minute FireMinute) ([]string, error) {
 	key := FireMinuteKey(minute)
-	held, err := c.fires.FireMinuteClaimed(ctx, key)
+	held, err := c.fires.FireMinuteRunners(ctx, key)
 	if err != nil {
-		return false, fmt.Errorf("schedule: read %s on the fleet: %w", key, err)
+		return nil, fmt.Errorf("schedule: read %s on the fleet: %w", key, err)
 	}
 	return held, nil
 }
@@ -124,7 +124,7 @@ func (c *SharedClaimer) MinuteClaimed(ctx context.Context, minute FireMinute) (b
 // internal/coord/kv's resource-name escaping).
 //
 // THE RUNNER IS NOT PART OF IT. The store keeps a minute's claims together, one
-// per runner, so [FireClaims.FireMinuteClaimed] is one question about one
+// per runner, so [FireClaims.FireMinuteRunners] is one question about one
 // minute, not a scan of every claim.
 func FireMinuteKey(m FireMinute) string {
 	return strings.Join([]string{

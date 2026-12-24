@@ -907,7 +907,7 @@ type Plane interface {
 //
 // The minute is the schedule's opaque key (scope, owner, schedule name and the
 // local minute, joined injectively). A store keeps a minute's claims together
-// because catchup asks about a minute as a whole ([Fires.FireMinuteClaimed]).
+// because catchup asks about a minute as a whole ([Fires.FireMinuteRunners]).
 //
 // The node's scheduled_runs table stays as its audit record.
 type Fires interface {
@@ -925,17 +925,16 @@ type Fires interface {
 	// claim with no id.
 	ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error)
 
-	// FireMinuteClaimed reports whether any claim on the minute is held,
-	// for any runner or for none.
+	// FireMinuteRunners answers the runners that hold a claim on the minute, in
+	// no order, one of them empty where a catchup skip does.
 	//
-	// The scheduler's first tick after a restart asks it before recording
-	// the most recent fire as missed: a minute any runner was claimed for
-	// ran, or was deliberately held back, and was not missed. An error is
-	// UNKNOWN and never a false: a store that could not be read and a
-	// minute nobody claimed are different answers, and the second one
-	// writes a skip into the schedule's history. An empty minute is an
+	// The scheduler asks it before recording a fire as missed: a runner that
+	// holds the minute ran it, or was deliberately held back, and did not miss
+	// it. An error is UNKNOWN and never an empty answer: a store that could not
+	// be read and a minute nobody claimed are different answers, and the second
+	// one writes a skip into the schedule's history. An empty minute is an
 	// error, because it names no minute at all.
-	FireMinuteClaimed(ctx context.Context, minute string) (bool, error)
+	FireMinuteRunners(ctx context.Context, minute string) ([]string, error)
 }
 
 // Custody decides which data node keeps each stateless event batch (ADR-0025).
@@ -1673,6 +1672,7 @@ type Fleet interface {
 	HomeBoards
 	AssistantInstructions
 	Fires
+	FireMarks
 	Rebases
 	SandboxRuns
 	HarnessPendings

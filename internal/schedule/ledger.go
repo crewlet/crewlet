@@ -60,8 +60,8 @@ const (
 // FireMinute is one schedule's fire at one local minute, whoever it was
 // addressed to: a [FireKey] without its runner.
 //
-// It is what the first tick after a restart asks about before it records a
-// missed fire ([Claimer.MinuteClaimed]), because a minute is missed only when
+// It is what a tick asks about before it records a
+// missed fire ([Claimer.MinuteRunners]), because a minute is missed only when
 // NOBODY holds it. One a runner was fired for, or recorded paused, or that an
 // earlier catchup pass already recorded, was not missed, and a skip written
 // for it puts the same tick in the schedule's history twice: once as what
@@ -171,8 +171,8 @@ type Claimer interface {
 	// has already stays as it is.
 	Record(ctx context.Context, run Run) error
 
-	// MinuteClaimed reports whether ANY identity of this minute is claimed:
-	// a fire or a paused record for any runner, or a catchup skip.
+	// MinuteRunners answers the runners that hold an identity of this minute, in
+	// no order: a fire or a paused record each, and one empty for a catchup skip.
 	//
 	// The skip's own identity names no runner, so that it never collides
 	// with a runner's fire for the same minute ([Scheduler.recordSkip]).
@@ -183,7 +183,7 @@ type Claimer interface {
 	// An error is UNKNOWN, and the caller records nothing: a skip row
 	// missing for a minute that really was missed is a gap in the history,
 	// while one written on a guess is a miss that never happened.
-	MinuteClaimed(ctx context.Context, minute FireMinute) (bool, error)
+	MinuteRunners(ctx context.Context, minute FireMinute) ([]string, error)
 }
 
 // Ledger is the full contract a scheduled-run store must satisfy, and the one
@@ -211,7 +211,7 @@ type Ledger interface {
 	//
 	// Dropping a row MUST drop its claim key with it, or the purge keeps
 	// silently refusing a fire the store has no evidence of. Likewise a minute
-	// whose every row went reads unclaimed in [Claimer.MinuteClaimed].
+	// whose every row went reads unclaimed in [Claimer.MinuteRunners].
 	Purge(ctx context.Context, before time.Time) (int, error)
 }
 

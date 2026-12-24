@@ -41,7 +41,7 @@ type Scheduling struct {
 	// DefaultCatchupMin), so 0 never meant "no floor"; one second is what "no
 	// floor" can honestly be: below it is the schedule's own half-period.
 	CatchupMinSeconds int `yaml:"catchup_min_seconds,omitempty" json:"catchup_min_seconds,omitempty" js:"min=1" desc:"Lower clamp on the missed-tick catchup window (at least 1)."`
-	CatchupMaxSeconds int `yaml:"catchup_max_seconds,omitempty" json:"catchup_max_seconds,omitempty" js:"min=0" desc:"Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under three ticks or 30 seconds)."`
+	CatchupMaxSeconds int `yaml:"catchup_max_seconds,omitempty" json:"catchup_max_seconds,omitempty" js:"min=0" desc:"Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under one tick more than three ticks or 30 seconds, whichever is longer)."`
 
 	// WorkPickup is how an idle agent seat is handed its next ready work
 	// item (ADR-0112). Independent of Enabled above, which switches the

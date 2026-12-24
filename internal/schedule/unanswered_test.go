@@ -25,6 +25,9 @@ var errSilent = errors.New("the store did not answer")
 type silentFleet struct {
 	*memory.Fleet
 
+	// marks is the mark every node over this fleet reads and moves.
+	marks fakeMarks
+
 	// silent loses the answer of every claim, and lands says whether the
 	// write behind a lost one took place.
 	silent, lands bool
@@ -63,14 +66,14 @@ func (f *silentFleet) ClaimFire(ctx context.Context, minute, runner string, clai
 	return false, errSilent
 }
 
-func (f *silentFleet) FireMinuteClaimed(ctx context.Context, minute string) (bool, error) {
+func (f *silentFleet) FireMinuteRunners(ctx context.Context, minute string) ([]string, error) {
 	if f.unread {
 		if f.stall != nil {
 			f.stall(ctx)
 		}
-		return false, errSilent
+		return nil, errSilent
 	}
-	return f.Fleet.FireMinuteClaimed(ctx, minute)
+	return f.Fleet.FireMinuteRunners(ctx, minute)
 }
 
 // deaf is a store that answers nothing for as long as it is waited for.
@@ -85,7 +88,7 @@ func onFleet(t *testing.T, fleet *silentFleet, o *org.Organization, apply ...fun
 	if err != nil {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
-	return build(t, o, append([]func(*Options){func(o *Options) { o.Ledger = claimer }}, apply...)...), history
+	return build(t, o, append([]func(*Options){func(o *Options) { o.Ledger, o.Marks = claimer, &fleet.marks }}, apply...)...), history
 }
 
 // A CLAIM NOBODY ANSWERED IS ASKED AGAIN, and the fire goes out exactly once
@@ -182,6 +185,7 @@ func TestAFirstTicksFireSurvivesTheNextOne(t *testing.T) {
 	t.Parallel()
 	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
 	h, _ := onFleet(t, fleet, roleOrg(org.Schedule{Name: "hourly", Cron: "0 * * * *", Task: "x"}))
+	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(9, 0, 10))
 	h.tick(tickAt(10, 0, 10))
 	fleet.silent = false
@@ -225,6 +229,7 @@ func TestAMissWhoseSkipLandedUnansweredIsRecorded(t *testing.T) {
 	t.Parallel()
 	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: true, unread: true}
 	h, history := onFleet(t, fleet, roleOrg())
+	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(17, 0, 0))
 	if fleet.asked != 0 {
 		t.Fatalf("%d claims on a minute that could not be read, want none", fleet.asked)
@@ -372,6 +377,7 @@ func TestAnUnansweredMinuteEndsTheTick(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h, _ := onFleet(t, &silentFleet{Fleet: memory.NewFleet(), unread: true, stall: deaf}, roleOrg())
+		h.downSince(tickAt(8, 59, 30))
 		start := time.Now()
 		h.tick(tickAt(17, 0, 0))
 		if took := time.Since(start); took != claimBudget || h.waiting() != 1 {

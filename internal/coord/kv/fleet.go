@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -677,8 +678,8 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			"Crewlet per-person chat read state; NO TTL — an expired cursor marks a room unread",
 			0, chatReadsHolding},
 		{&store.fires, firesSuffix,
-			"Crewlet scheduled-fire claims; the bucket TTL outlasts the catchup ceiling",
-			cfg.FireRetention, claimHolding},
+			"Crewlet scheduled-fire claims and how far the schedules are settled; the bucket TTL outlasts the catchup ceiling",
+			cfg.FireRetention, firesHolding},
 		{&store.rebases, rebasesSuffix,
 			"Crewlet operation-id rebases; the bucket TTL outlasts the horizon a rebase is inherited within",
 			cfg.RebaseRetention, claimHolding},
@@ -2302,31 +2303,37 @@ func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, claim
 	return holder.Claim == claim, nil
 }
 
-// FireMinuteClaimed reports whether any runner, or none, holds the minute.
+// FireMinuteRunners answers the runners that hold the minute, one empty for a
+// skip, read from the claims' keys: a claim whose record does not decode holds
+// its minute all the same.
 //
 // ONE FILTERED LISTING of the minute's own keys ([fireKey]), so the question
 // costs what that minute holds, never every claim of the week.
-func (f *FleetStore) FireMinuteClaimed(ctx context.Context, minute string) (bool, error) {
+func (f *FleetStore) FireMinuteRunners(ctx context.Context, minute string) ([]string, error) {
 	if minute == "" {
 		// Refused: an empty minute filters nothing, and "nothing matched"
 		// writes a skip into the schedule's history.
-		return false, errors.New("coord/kv: a fire minute read needs a minute")
+		return nil, errors.New("coord/kv: a fire minute read needs a minute")
 	}
-	held := false
+	var held []string
 	err := f.eachUnder(ctx, f.fires, coord.DocumentFilter(minute), "the fire claims",
-		func(jetstream.KeyValueEntry) error {
-			held = true
+		func(e jetstream.KeyValueEntry) error {
+			segments, ok := coord.DocumentSegments(e.Key())
+			if !ok || len(segments) != 2 {
+				return fmt.Errorf("coord/kv: the fires bucket holds %q under a minute, which names no runner", e.Key())
+			}
+			held = append(held, strings.TrimPrefix(segments[1], fireRunnerMark))
 			return nil
 		})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	return held, nil
 }
 
 // fireKey is one runner's claim on a minute: the minute, then the runner, each
 // its own key segment. The minute leads so a minute's claims share a
-// filterable prefix ([FleetStore.FireMinuteClaimed]). The runner segment
+// filterable prefix ([FleetStore.FireMinuteRunners]). The runner segment
 // carries a one-byte mark because a catchup skip names no runner and the
 // grammar refuses an empty segment ([coord.DocumentKey]); the skip's segment
 // is the mark alone, so the mapping stays injective.
@@ -2337,6 +2344,9 @@ func fireKey(minute, runner string) string {
 // fireRunnerMark prefixes the runner segment of a fire claim ([fireKey]). A
 // literal byte of the key grammar, so it reads as itself in the bucket.
 const fireRunnerMark = "_"
+
+// fireClaimKeys is every claim's key: a minute and a runner ([fireKey]).
+const fireClaimKeys = "*.*"
 
 // fireRecord is one claim on the wire: its id, which only its maker knows, and
 // an instant that is diagnostic, for an operator reading the bucket, and nothing

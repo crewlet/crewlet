@@ -3,6 +3,7 @@ package schedule_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,8 +127,8 @@ func (r refusingFleet) ClaimFire(context.Context, string, string, uuid.UUID, tim
 	return false, r.err
 }
 
-func (r refusingFleet) FireMinuteClaimed(context.Context, string) (bool, error) {
-	return false, r.err
+func (r refusingFleet) FireMinuteRunners(context.Context, string) ([]string, error) {
+	return nil, r.err
 }
 
 // FAILS CLOSED, and the error has to reach the caller as an error. A store
@@ -172,11 +173,11 @@ func TestTheDutyMovingDoesNotRecordTheLastHoldersFireAsMissed(t *testing.T) {
 	if won, err := first.Claim(ctx, run); err != nil || !won {
 		t.Fatalf("the first claim: won=%v err=%v", won, err)
 	}
-	held, err := second.MinuteClaimed(ctx, run.FireMinute)
+	held, err := second.MinuteRunners(ctx, run.FireMinute)
 	if err != nil {
 		t.Fatalf("the successor's read: %v", err)
 	}
-	if !held {
+	if !slices.Equal(held, []string{"cto"}) {
 		t.Error("the successor read the minute its predecessor fired as unclaimed, so its " +
 			"catchup pass records that fire as missed")
 	}
@@ -185,7 +186,7 @@ func TestTheDutyMovingDoesNotRecordTheLastHoldersFireAsMissed(t *testing.T) {
 	}
 
 	other := fire("cto", "standup", "20260315T0900", "cto")
-	if held, err := second.MinuteClaimed(ctx, other.FireMinute); err != nil || held {
+	if held, err := second.MinuteRunners(ctx, other.FireMinute); err != nil || len(held) > 0 {
 		t.Errorf("a minute nobody claimed reads held=%v err=%v, want false, nil", held, err)
 	}
 }
@@ -199,9 +200,9 @@ func TestAnUnreachableFleetIsAnUnknownMinuteNotAnUnclaimedOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
-	held, err := claimer.MinuteClaimed(context.Background(),
+	held, err := claimer.MinuteRunners(context.Background(),
 		fire("cto", "standup", "20260314T0900", "cto").FireMinute)
-	if held {
+	if len(held) > 0 {
 		t.Error("a minute was reported claimed by a store that could not be read")
 	}
 	if !errors.Is(err, boom) {

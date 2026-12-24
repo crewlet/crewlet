@@ -3,6 +3,7 @@ package coordtest
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -476,11 +477,36 @@ func (h *fleetHarness) claimFireAs(claim uuid.UUID, minute, runner string, at ti
 
 func (h *fleetHarness) fireMinuteClaimed(minute string) bool {
 	h.t.Helper()
-	held, err := h.f.FireMinuteClaimed(h.ctx, minute)
+	return len(h.fireMinuteRunners(minute)) > 0
+}
+
+// fireMinuteRunners is who holds the minute, sorted.
+func (h *fleetHarness) fireMinuteRunners(minute string) []string {
+	h.t.Helper()
+	held, err := h.f.FireMinuteRunners(h.ctx, minute)
 	if err != nil {
-		h.t.Fatalf("FireMinuteClaimed(%s): %v", minute, err)
+		h.t.Fatalf("FireMinuteRunners(%s): %v", minute, err)
 	}
-	return held
+	return slices.Sorted(slices.Values(held))
+}
+
+func (h *fleetHarness) fireMark(node coord.Fleet) coord.FireMark {
+	h.t.Helper()
+	m, err := node.FireMark(h.ctx)
+	if err != nil {
+		h.t.Fatalf("FireMark: %v", err)
+	}
+	return m
+}
+
+// moveFireMark answers where m landed, zero for a move another writer beat.
+func (h *fleetHarness) moveFireMark(node coord.Fleet, m coord.FireMark) uint64 {
+	h.t.Helper()
+	revision, moved, err := node.MoveFireMark(h.ctx, m)
+	if err != nil || moved != (revision != 0) {
+		h.t.Fatalf("MoveFireMark(%+v) = %d, %v, %v", m, revision, moved, err)
+	}
+	return revision
 }
 
 var fireCases = []fleetCase{{
@@ -588,6 +614,22 @@ var fireCases = []fleetCase{{
 		}
 	},
 }, {
+	// A fire some of a unit's members ran and others did not is missed by the
+	// others alone, so the answer is each holder by its own name, whatever
+	// characters it has, and a skip's by none.
+	name: "a minute names every runner that holds it",
+	fn: func(h *fleetHarness) {
+		minute := "unit|platform|standup|20260314T0900"
+		want := []string{"", "_eng", "eng-2", "eng.3|x", "größe"}
+		for _, runner := range want {
+			h.claimFire(minute, runner, h.now())
+		}
+		h.claimFire("unit|platform|standup|20260314T0901", "eng-4", h.now())
+		if got := h.fireMinuteRunners(minute); !slices.Equal(got, want) {
+			h.t.Errorf("FireMinuteRunners = %q, want %q", got, want)
+		}
+	},
+}, {
 	// Each minute's read is its own. The neighbours vary one part of the
 	// minute at a time, and one of them EXTENDS the minute's text, which is
 	// the shape a prefix match on a joined key gets wrong.
@@ -625,12 +667,100 @@ var fireCases = []fleetCase{{
 		if won {
 			h.t.Error("ClaimFire granted an empty minute")
 		}
-		held, err := h.f.FireMinuteClaimed(h.ctx, "")
+		held, err := h.f.FireMinuteRunners(h.ctx, "")
 		if err == nil {
-			h.t.Error("FireMinuteClaimed answered for an empty minute")
+			h.t.Error("FireMinuteRunners answered for an empty minute")
 		}
-		if held {
-			h.t.Error("FireMinuteClaimed reported an empty minute claimed")
+		if len(held) > 0 {
+			h.t.Errorf("FireMinuteRunners said %q hold an empty minute", held)
+		}
+	},
+}, {
+	// The scheduler's duty moves, and what its last holder had settled moves
+	// with it, through any node's handle; a holder that read before another
+	// moved the mark never writes over it.
+	name: "the mark is moved at the revision it was read at, by one node",
+	fn: func(h *fleetHarness) {
+		nodes := h.nodes(2)
+		if m := h.fireMark(nodes[0]); !m.Through.IsZero() || m.Revision != 0 {
+			h.t.Fatalf("a fleet that settled nothing holds the mark %+v", m)
+		}
+		ids := []byte("schedule-one-two")
+		through := h.now().Add(-time.Hour)
+		landed := h.moveFireMark(nodes[0], coord.FireMark{Through: through, Schedules: ids})
+		if landed == 0 {
+			h.t.Fatal("the first move was refused")
+		}
+		read := h.fireMark(nodes[1])
+		if !read.Through.Equal(through) || string(read.Schedules) != string(ids) || read.Revision != landed {
+			h.t.Fatalf("a peer reads the mark as %+v, want %v for %q at %d", read, through, ids, landed)
+		}
+		if h.moveFireMark(nodes[1], coord.FireMark{Through: through.Add(time.Minute)}) != 0 {
+			h.t.Error("a move that read no mark wrote over one")
+		}
+		read.Through = through.Add(2 * time.Minute)
+		if h.moveFireMark(nodes[1], read) == 0 {
+			h.t.Error("a move at the revision read was refused")
+		}
+		if h.moveFireMark(nodes[0], coord.FireMark{Through: through, Revision: landed}) != 0 {
+			h.t.Error("a holder moved back a mark another had moved since")
+		}
+		if got := h.fireMark(nodes[0]); !got.Through.Equal(read.Through) {
+			h.t.Errorf("the mark reads %v, want the last move's %v", got.Through, read.Through)
+		}
+	},
+}, {
+	// A node whose clock runs ahead settles nothing of the future: what its
+	// mark says past the store's clock would keep every other node from judging
+	// those minutes.
+	name: "a mark ahead of the store's clock reads as of when it was stored",
+	fn: func(h *fleetHarness) {
+		ahead := time.Now().Add(48 * time.Hour)
+		h.moveFireMark(h.f, coord.FireMark{Through: ahead})
+		//fixedwait:stated an instant two days ahead against one the store took now, a day apart at least
+		if got := h.fireMark(h.f); !got.Through.Before(ahead.Add(-24*time.Hour)) || got.Through.IsZero() {
+			h.t.Errorf("a mark two days ahead reads %v, want the store's instant", got.Through)
+		}
+	},
+}, {
+	// Dropped, it reads as never written, whatever its revision was, and the
+	// next node to start one is granted it. No claim is dropped with it, and no
+	// minute reads claimed for it.
+	name: "a dropped mark reads as none, and leaves the claims",
+	fn: func(h *fleetHarness) {
+		minute := "role|cto|standup|20260314T0900"
+		h.claimFire(minute, "cto", h.now())
+		landed := h.moveFireMark(h.f, coord.FireMark{Through: h.now()})
+		for range 2 { // the second finds none
+			if err := h.f.DropFireMark(h.ctx); err != nil {
+				h.t.Fatalf("DropFireMark: %v", err)
+			}
+		}
+		if m := h.fireMark(h.f); !m.Through.IsZero() || m.Revision != 0 {
+			h.t.Errorf("a dropped mark reads %+v", m)
+		}
+		if h.moveFireMark(h.f, coord.FireMark{Through: h.now(), Revision: landed}) != 0 {
+			h.t.Error("a holder that read the mark before it was dropped wrote it back")
+		}
+		if h.moveFireMark(h.f, coord.FireMark{Through: h.now()}) == 0 {
+			h.t.Error("a mark could not be started again after a drop")
+		}
+		if !h.fireMinuteClaimed(minute) || h.fireMinuteClaimed("mark") {
+			h.t.Error("the mark and the claims answer for each other")
+		}
+	},
+}, {
+	name: "a mark that says nothing, or too much, is refused",
+	fn: func(h *fleetHarness) {
+		for name, m := range map[string]coord.FireMark{
+			"no instant":    {},
+			"part of an id": {Through: h.now(), Schedules: []byte("abc")},
+			"too many": {Through: h.now(),
+				Schedules: make([]byte, (coord.FireMarkSchedules+1)*coord.FireMarkIDBytes)},
+		} {
+			if _, moved, err := h.f.MoveFireMark(h.ctx, m); err == nil || moved {
+				h.t.Errorf("%s: MoveFireMark = %v, %v; want it refused", name, moved, err)
+			}
 		}
 	},
 }}

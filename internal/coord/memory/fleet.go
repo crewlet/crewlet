@@ -54,6 +54,7 @@ type Fleet struct {
 	follows      map[string]followEntry
 	chatReads    map[string]coord.ChatReadState
 	fires        map[string]map[string]uuid.UUID
+	fireMark     firesMark
 	custody      map[string]string
 	rebases      map[string]rebaseEntry
 	runs         map[string]coord.Record
@@ -1102,7 +1103,7 @@ func (f *Fleet) toldOfMeet(id uuid.UUID, raw []byte) {
 // holds it.
 //
 // KEPT BY MINUTE, each minute's runners together, which is the shape the KV
-// backend's keys have and what lets [Fleet.FireMinuteClaimed] answer without
+// backend's keys have and what lets [Fleet.FireMinuteRunners] answer without
 // reading every claim.
 func (f *Fleet) ClaimFire(_ context.Context, minute, runner string, claim uuid.UUID, _ time.Time) (bool, error) {
 	if minute == "" || claim == uuid.Nil {
@@ -1122,14 +1123,14 @@ func (f *Fleet) ClaimFire(_ context.Context, minute, runner string, claim uuid.U
 	return true, nil
 }
 
-// FireMinuteClaimed reports whether any runner, or none, holds the minute.
-func (f *Fleet) FireMinuteClaimed(_ context.Context, minute string) (bool, error) {
+// FireMinuteRunners answers the runners that hold the minute, one empty for a skip.
+func (f *Fleet) FireMinuteRunners(_ context.Context, minute string) ([]string, error) {
 	if minute == "" {
-		return false, errors.New("coord/memory: a fire minute read needs a minute")
+		return nil, errors.New("coord/memory: a fire minute read needs a minute")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.fires[minute]) > 0, nil
+	return slices.Collect(maps.Keys(f.fires[minute])), nil
 }
 
 // ---- the custody claims ----------------------------------------------- //

@@ -4,16 +4,15 @@ package schedule
 // ones only Go's shape makes reachable.
 //
 // Internal (package schedule) rather than black-box for exactly one reason:
-// the loop is driven by seeding its last-tick instant, which is how a case
-// separates "the first tick after a restart" from "an ordinary tick with a
-// window behind it". That distinction is the whole of the catchup design and
-// there is no honest way to reach it from outside — an exported seeder would
-// be test-only API in production code, and sleeping through a real window
-// would make every case here slow and flaky.
+// the loop is driven by seeding how far its schedules are settled, which there is
+// no honest way to reach from outside: an exported seeder would be test-only API
+// in production code, and sleeping through a real window would make every case
+// here slow and flaky.
 
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -115,15 +115,15 @@ func (c *countingLedger) Claim(ctx context.Context, run Run) (bool, error) {
 
 func (c *countingLedger) Record(ctx context.Context, run Run) error { return c.inner.Record(ctx, run) }
 
-func (c *countingLedger) MinuteClaimed(ctx context.Context, minute FireMinute) (bool, error) {
+func (c *countingLedger) MinuteRunners(ctx context.Context, minute FireMinute) ([]string, error) {
 	c.mu.Lock()
 	c.reads++
 	err := c.readErr
 	c.mu.Unlock()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return c.inner.MinuteClaimed(ctx, minute)
+	return c.inner.MinuteRunners(ctx, minute)
 }
 
 func (c *countingLedger) count() int {
@@ -186,6 +186,7 @@ type harness struct {
 	s      *Scheduler
 	q      *fakeQueue
 	ledger *countingLedger
+	marks  *fakeMarks
 	org    *org.Organization
 	opts   Options
 	mu     sync.Mutex
@@ -197,25 +198,26 @@ const testClaimRetention = 7 * 24 * time.Hour
 
 func build(t *testing.T, o *org.Organization, apply ...func(*Options)) *harness {
 	t.Helper()
-	h := &harness{t: t, q: newQueue(), ledger: newCountingLedger(), org: o}
+	h := &harness{t: t, q: newQueue(), ledger: newCountingLedger(), marks: &fakeMarks{}, org: o}
 	opts := Options{
 		Publisher:      h.q,
 		Fleet:          fleettime.New(nil, nil),
 		Org:            h.currentOrg,
 		Ledger:         h.ledger,
+		Marks:          h.marks,
 		ClaimRetention: testClaimRetention,
 	}
 	for _, fn := range apply {
 		fn(&opts)
 	}
 	h.opts = opts
+	h.marks, _ = opts.Marks.(*fakeMarks)
 	h.restart()
 	return h
 }
 
 // restart replaces the scheduler with a fresh one over the same ledger, queue
-// and company, the way a process restart does: the new one has evaluated no
-// tick, so its first is the catchup pass.
+// company and mark, the way a process restart does.
 func (h *harness) restart() {
 	h.t.Helper()
 	s, err := New(h.opts)
@@ -238,19 +240,105 @@ func (h *harness) reload(o *org.Organization) {
 	h.org = o
 }
 
-// seed pretends the previous evaluated tick ended at t, putting the scheduler
-// in WINDOW mode. Without it every case would be a first tick, which is the
-// catchup path rather than the ordinary one.
+// seed pretends the schedules the company declares now are settled up to t, by a
+// tick of this scheduler or by the duty's last holder: which of them the next
+// tick finds is its own to work out. Without it a case is a company's first
+// tick, which judges nothing from before itself.
 func (h *harness) seed(t time.Time) {
+	h.t.Helper()
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
-	h.s.lastTick = t
+	h.s.lastTick, h.s.standings = t, nil
+	h.settled(t.Add(-h.s.jitter), h.s.judge(h.t.Context(), h.currentOrg(), h.s.companyZone(), Entries(h.currentOrg())))
+}
+
+// downSince is a scheduler that starts now, over schedules its predecessor had
+// settled up to t.
+func (h *harness) downSince(t time.Time) {
+	h.t.Helper()
+	h.seed(t)
+	h.restart()
+}
+
+// settled writes the mark a holder that knew schedules left at through.
+func (h *harness) settled(through time.Time, schedules []judged) {
+	h.t.Helper()
+	ids := make([]string, 0, len(schedules))
+	for _, j := range schedules {
+		ids = append(ids, j.id)
+	}
+	slices.Sort(ids)
+	h.marks.put(coord.FireMark{Through: through, Schedules: []byte(strings.Join(ids, ""))})
+}
+
+// fakeMarks is the store the mark is kept in, which a case can have fail. Its
+// own and not the memory twin, which holds a mark to the wall clock: a case's
+// clock is its own.
+type fakeMarks struct {
+	mu            sync.Mutex
+	mark          coord.FireMark
+	revision      uint64
+	unread, stuck error
+	moves         int
+}
+
+func (m *fakeMarks) put(mark coord.FireMark) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.revision++
+	m.mark, m.mark.Revision = mark, m.revision
+}
+
+// through is how far the schedules are settled, as the next holder reads it.
+func (m *fakeMarks) through() time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mark.Through
+}
+
+func (m *fakeMarks) FireMark(context.Context) (coord.FireMark, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.unread != nil {
+		return coord.FireMark{}, m.unread
+	}
+	return m.mark, nil
+}
+
+func (m *fakeMarks) MoveFireMark(_ context.Context, next coord.FireMark) (uint64, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.stuck != nil:
+		return 0, false, m.stuck
+	case next.Revision != m.mark.Revision:
+		return 0, false, nil
+	}
+	m.moves++
+	m.revision++
+	m.mark, m.mark.Revision = next, m.revision
+	return m.revision, true, nil
 }
 
 func (h *harness) lastTick() time.Time {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
 	return h.s.lastTick
+}
+
+// history is what became of each fire, by when it was due.
+func (h *harness) history() string {
+	h.t.Helper()
+	var out []string
+	for _, row := range h.ledger.rows(h.t) {
+		word := strings.Replace(string(row.Outcome), "skipped_catchup", "missed", 1)
+		if row.Outcome == OutcomeSkippedCatchup && row.TargetHandle != "" {
+			word += " by " + row.TargetHandle
+		}
+		out = append(out, row.FireLabel[9:]+" "+word)
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
 }
 
 // waiting is how many fires were found due and are not settled.
@@ -270,7 +358,7 @@ func (h *harness) tick(now time.Time) int {
 func TestNewRefusesAnUnusableWiring(t *testing.T) {
 	t.Parallel()
 	ok := Options{Publisher: newQueue(), Org: func() *org.Organization { return nil }, Ledger: NewMemoryLedger(),
-		ClaimRetention: testClaimRetention, Fleet: fleettime.New(nil, nil)}
+		Marks: &fakeMarks{}, ClaimRetention: testClaimRetention, Fleet: fleettime.New(nil, nil)}
 	for _, tc := range []struct {
 		name string
 		opts Options
@@ -282,6 +370,7 @@ func TestNewRefusesAnUnusableWiring(t *testing.T) {
 		// indistinguishable from a correct one until there are two nodes,
 		// and then every company gets two standups.
 		{"no ledger", func() Options { o := ok; o.Ledger = nil; return o }(), ErrNoLedger},
+		{"no marks", func() Options { o := ok; o.Marks = nil; return o }(), ErrNoMarks},
 		// No default either. A guessed retention longer than the ledger's
 		// real one has a restart judge a fire the ledger forgot, and record
 		// as missed a fire that ran.
@@ -350,13 +439,13 @@ func TestACeilingUnderTheTickStopsNoOrdinaryFire(t *testing.T) {
 	if got := h.tick(tickAt(9, 1, 30)); got != 1 {
 		t.Fatalf("a fire found 40s late that waited one tick more: Tick = %d, want 1", got)
 	}
-	if got := h.s.RetentionFloor(); got != DutyTTL(50*time.Second) {
+	if got := h.s.RetentionFloor(); got != DutyTTL(50*time.Second)+50*time.Second {
 		t.Fatalf("RetentionFloor = %v, want how late a fire may still be sent", got)
 	}
 	late := build(t, roleOrg(), short)
 	late.seed(tickAt(8, 59, 50))
-	if got := late.tick(tickAt(9, 2, 31)); got != 0 || late.ledger.rows(t)[0].Outcome != OutcomeSkippedCatchup {
-		t.Fatalf("a fire three ticks late: Tick = %d with %v, want it recorded as missed", got, late.ledger.rows(t))
+	if got := late.tick(tickAt(9, 3, 21)); got != 0 || late.ledger.rows(t)[0].Outcome != OutcomeSkippedCatchup {
+		t.Fatalf("a fire later than a handover: Tick = %d with %v, want it recorded as missed", got, late.ledger.rows(t))
 	}
 }
 
@@ -756,7 +845,7 @@ func mustZone(t *testing.T, name string) *time.Location {
 func TestCatchupFiresARecentlyMissedTick(t *testing.T) {
 	t.Parallel()
 	h := build(t, roleOrg())
-	// No prior tick, two minutes after a missed 09:00 fire.
+	h.downSince(tickAt(8, 59, 30))
 	if got := h.tick(tickAt(9, 2, 0)); got != 1 {
 		t.Fatalf("Tick = %d, want 1", got)
 	}
@@ -769,6 +858,7 @@ func TestCatchupRecordsASkipOutsideTheWindow(t *testing.T) {
 	// fire seen at 17:00 is far outside it: skipped, not fired, and RECORDED
 	// so an operator asking "why did the standup not run" gets an answer.
 	h := build(t, roleOrg())
+	h.downSince(tickAt(8, 59, 30))
 	if got := h.tick(tickAt(17, 0, 0)); got != 0 {
 		t.Fatalf("Tick = %d, want 0", got)
 	}
@@ -791,6 +881,7 @@ func TestASkipRowDoesNotSuppressALaterFireOfThatMinute(t *testing.T) {
 	// the fire are different identities, so a corrected later tick can still
 	// dispatch the minute that was skipped.
 	h := build(t, roleOrg())
+	h.downSince(tickAt(8, 59, 30))
 	if got := h.tick(tickAt(17, 0, 0)); got != 0 {
 		t.Fatalf("catchup Tick = %d, want 0", got)
 	}
@@ -800,10 +891,9 @@ func TestASkipRowDoesNotSuppressALaterFireOfThatMinute(t *testing.T) {
 	}
 }
 
-// A TICK THAT FIRED IS NOT A MISSED TICK. The live failure: the most recent
-// fire before a restart had run, the restart came after the catchup window,
-// and the first tick recorded that fire as skipped as well, so the schedule's
-// history showed one tick twice, fired and skipped. Every outcome a runner's
+// A TICK THAT FIRED IS NOT A MISSED TICK, though its holder died before it moved
+// the mark past it: recorded as skipped as well, the schedule's history shows one
+// tick twice, fired and skipped. Every outcome a runner's
 // claim can carry counts: a paused seat's fire was held back on purpose, and
 // is not a miss either.
 func TestARestartAfterAHandledTickRecordsNothing(t *testing.T) {
@@ -828,7 +918,7 @@ func TestARestartAfterAHandledTickRecordsNothing(t *testing.T) {
 
 			// Eight hours on: the 09:00 fire is far outside a daily
 			// schedule's two-hour window.
-			h.restart()
+			h.downSince(tickAt(8, 59, 30))
 			if got := h.tick(tickAt(17, 0, 0)); got != 0 {
 				t.Fatalf("catchup Tick = %d, want 0", got)
 			}
@@ -857,7 +947,7 @@ func TestARestartAfterAFannedOutTickRecordsNothing(t *testing.T) {
 	if got := h.tick(tickAt(9, 0, 30)); got != 2 {
 		t.Fatalf("Tick = %d, want 2", got)
 	}
-	h.restart()
+	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(17, 0, 0))
 	for _, row := range h.ledger.rows(t) {
 		if row.Outcome == OutcomeSkippedCatchup {
@@ -872,6 +962,7 @@ func TestARestartAfterAFannedOutTickRecordsNothing(t *testing.T) {
 func TestARestartAfterAMissedTickRecordsOneSkip(t *testing.T) {
 	t.Parallel()
 	h := build(t, roleOrg())
+	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(17, 0, 0))
 	rows := h.ledger.rows(t)
 	if len(rows) != 1 || rows[0].Outcome != OutcomeSkippedCatchup || rows[0].TargetHandle != "" {
@@ -889,10 +980,11 @@ func TestARestartAfterAMissedTickRecordsOneSkip(t *testing.T) {
 func TestTwoRestartsAfterAMissedTickRecordOneSkip(t *testing.T) {
 	t.Parallel()
 	h := build(t, roleOrg())
+	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(17, 0, 0))
 	claims := h.ledger.count()
 
-	h.restart()
+	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(18, 0, 0))
 	if rows := h.ledger.rows(t); len(rows) != 1 {
 		t.Fatalf("ledger rows = %v, want the one skip", rows)
@@ -911,6 +1003,7 @@ func TestAnUnreadableMinuteRecordsNoSkip(t *testing.T) {
 	t.Parallel()
 	h := build(t, roleOrg())
 	h.ledger.readErr = errors.New("store unreachable")
+	h.downSince(tickAt(8, 59, 30))
 	if got := h.tick(tickAt(17, 0, 0)); got != 0 {
 		t.Fatalf("Tick = %d, want 0", got)
 	}
@@ -933,6 +1026,7 @@ func TestARestartPastTheClaimRetentionJudgesNothing(t *testing.T) {
 	t.Parallel()
 	monthly := org.Schedule{Name: "report", Cron: "0 9 1 * *", Task: "x"}
 	h := build(t, roleOrg(monthly))
+	h.downSince(time.Date(2026, time.May, 31, 12, 0, 0, 0, time.UTC))
 	h.tick(time.Date(2026, time.June, 20, 12, 0, 0, 0, time.UTC))
 	if got := h.ledger.readCount() + h.ledger.count(); got != 0 {
 		t.Fatalf("the ledger saw %d call(s), want none for a fire older than it remembers", got)
@@ -941,6 +1035,7 @@ func TestARestartPastTheClaimRetentionJudgesNothing(t *testing.T) {
 	// Inside the retention the same schedule is judged as before: a miss
 	// nobody holds is recorded.
 	recent := build(t, roleOrg(monthly))
+	recent.downSince(time.Date(2026, time.May, 31, 12, 0, 0, 0, time.UTC))
 	recent.tick(time.Date(2026, time.June, 5, 12, 0, 0, 0, time.UTC))
 	rows := recent.ledger.rows(t)
 	if len(rows) != 1 || rows[0].Outcome != OutcomeSkippedCatchup {
@@ -948,16 +1043,18 @@ func TestARestartPastTheClaimRetentionJudgesNothing(t *testing.T) {
 	}
 }
 
-func TestCatchupDisabledFiresNothing(t *testing.T) {
+// CATCHUP OFF IS NOT RUN LATE, and is said to be missed; what a duty takes to
+// move is not late. Mutation: ask the schedule whether it catches up before how
+// late the fire is, and the one a restart was seconds late for is lost.
+func TestCatchupDisabledFiresNothingLate(t *testing.T) {
 	t.Parallel()
-	h := build(t, roleOrg(org.Schedule{
-		Name: "s", Cron: "0 9 * * *", Task: "x", Catchup: org.Off(),
-	}))
-	if got := h.tick(tickAt(9, 2, 0)); got != 0 {
-		t.Fatalf("Tick = %d, want 0", got)
-	}
-	if got := h.ledger.count(); got != 0 {
-		t.Fatalf("the ledger saw %d claims, want 0 — opting out records nothing either", got)
+	for at, want := range map[time.Time]Outcome{tickAt(9, 0, 35): OutcomeFired, tickAt(9, 2, 0): OutcomeSkippedCatchup} {
+		h := build(t, roleOrg(org.Schedule{Name: "s", Cron: "0 9 * * *", Task: "x", Catchup: org.Off()}))
+		h.downSince(tickAt(8, 59, 30))
+		h.tick(at)
+		if rows := h.ledger.rows(t); len(rows) != 1 || rows[0].Outcome != want {
+			t.Errorf("found at %s: the history holds %v, want one %s", at.Format(time.TimeOnly), rows, want)
+		}
 	}
 }
 
@@ -971,10 +1068,12 @@ func TestCatchupUsesHalfTheSchedulesOwnPeriod(t *testing.T) {
 	sch := org.Schedule{Name: "often", Cron: "*/5 * * * *", Task: "x"}
 
 	inside := build(t, roleOrg(sch))
+	inside.downSince(tickAt(8, 59, 30))
 	if got := inside.tick(tickAt(9, 2, 0)); got != 1 {
 		t.Fatalf("two minutes late: Tick = %d, want 1", got)
 	}
 	outside := build(t, roleOrg(sch))
+	outside.downSince(tickAt(8, 59, 30))
 	if got := outside.tick(tickAt(9, 4, 0)); got != 0 {
 		t.Fatalf("four minutes late: Tick = %d, want 0", got)
 	}
@@ -984,12 +1083,10 @@ func TestCatchupUsesHalfTheSchedulesOwnPeriod(t *testing.T) {
 	}
 }
 
-func TestCatchupIsEvaluatedOnlyOnTheFirstTick(t *testing.T) {
+func TestAFireIsJudgedOnce(t *testing.T) {
 	t.Parallel()
-	// The second tick is a WINDOW tick, and a window that contains no fire
-	// dispatches nothing — the catchup pass does not run again and re-offer
-	// a fire already considered.
 	h := build(t, roleOrg())
+	h.downSince(tickAt(8, 59, 30))
 	if got := h.tick(tickAt(9, 2, 0)); got != 1 {
 		t.Fatalf("first Tick = %d, want 1", got)
 	}
@@ -1000,10 +1097,9 @@ func TestCatchupIsEvaluatedOnlyOnTheFirstTick(t *testing.T) {
 
 func TestAScheduleWithNoReachableFireCatchesUpNothing(t *testing.T) {
 	t.Parallel()
-	// February 30th. Prev finds nothing within the horizon, so the catchup
-	// pass has nothing to consider — and must not record a skip for a fire
-	// that does not exist.
+	// February 30th: no skip is recorded for a fire that does not exist.
 	h := build(t, roleOrg(org.Schedule{Name: "never", Cron: "0 0 30 2 *", Task: "x"}))
+	h.downSince(tickAt(8, 59, 30))
 	if got := h.tick(tickAt(9, 2, 0)); got != 0 {
 		t.Fatalf("Tick = %d, want 0", got)
 	}
@@ -1016,12 +1112,15 @@ func TestAScheduleWithNoReachableFireCatchesUpNothing(t *testing.T) {
 
 func TestAWindowTickCoversEveryFireInsideIt(t *testing.T) {
 	t.Parallel()
-	// A tick that ran late must not lose the fires it stepped over. Three
-	// minutes of a per-minute schedule in one tick is three dispatches.
+	// A tick that ran late must not lose the fires it stepped over: the
+	// newest runs, and each one before it is recorded.
 	h := build(t, roleOrg(org.Schedule{Name: "minutely", Cron: "* * * * *", Task: "x"}))
 	h.seed(tickAt(9, 0, 0))
-	if got := h.tick(tickAt(9, 3, 0)); got != 3 {
-		t.Fatalf("Tick = %d fires, want 3 (09:01, 09:02, 09:03)", got)
+	if got := h.tick(tickAt(9, 3, 0)); got != 1 {
+		t.Fatalf("Tick = %d fires, want the 09:03 one", got)
+	}
+	if got := h.history(); got != "0901 missed, 0902 missed, 0903 fired" {
+		t.Fatalf("the history holds %s", got)
 	}
 }
 
@@ -1217,11 +1316,9 @@ func TestAShedTickFiresNothingAndLeavesItsWindowOpen(t *testing.T) {
 func TestAConvergedNodeCatchesUpTheWindowItShed(t *testing.T) {
 	t.Parallel()
 	// The consequence of leaving the window open, and the reason it matters.
-	// A node that sheds from boot stays on its FIRST tick, so when it
-	// converges it evaluates the catchup window rather than a window
-	// stretching back to boot.
 	admits := false
 	h := build(t, roleOrg(), func(o *Options) { o.Admits = func() bool { return admits } })
+	h.downSince(tickAt(8, 59, 30))
 	if got := h.tick(tickAt(9, 0, 30)); got != 0 {
 		t.Fatalf("shed Tick = %d, want 0", got)
 	}
@@ -1251,27 +1348,30 @@ func TestANodeWithoutTheDutyFiresNothing(t *testing.T) {
 	}
 }
 
-// A NODE THAT WINS THE DUTY BACK STARTS ON A FIRST TICK, as one that never held
-// it: the holder between judged those days, and this node knows its schedules
-// only as they are now. Mutation: keep the window, and a schedule added an hour
-// ago is recorded as missed all through them.
+// A NODE THAT WINS THE DUTY BACK STARTS AT THE MARK, as one that never held it:
+// the holder between judged those days. Mutation: keep the window, and the fires
+// that holder settled are judged again, with a schedule added an hour ago recorded
+// as missed all through them.
 func TestANodeThatWinsTheDutyBackJudgesNothingItDidNotHold(t *testing.T) {
 	t.Parallel()
-	holds := false
+	holds := true
 	h := build(t, roleOrg(org.Schedule{Name: "new", Cron: "*/30 * * * *", Task: "x"}), func(o *Options) {
 		o.Duty = func(context.Context) (bool, error) { return holds, nil }
+		o.Activated = func() time.Time { return tickAt(6, 0, 0) }
 	})
-	back := tickAt(9, 0, 5)
-	h.seed(back.Add(-72 * time.Hour))
-	if got := h.tick(back.Add(-71 * time.Hour)); got != 0 || !h.lastTick().IsZero() {
+	h.seed(tickAt(6, 59, 55))
+	h.tick(tickAt(7, 0, 5))
+	holds = false
+	if got := h.tick(tickAt(7, 0, 15)); got != 0 || !h.lastTick().IsZero() {
 		t.Fatalf("a tick a peer's duty refused sent %d and left a window from %v", got, h.lastTick())
 	}
+	h.settled(tickAt(8, 59, 58), nil)
 	holds = true
-	if got := h.tick(back); got != 1 {
+	if got := h.tick(tickAt(9, 0, 5)); got != 1 {
 		t.Fatalf("Tick = %d on the duty won back, want the 09:00 fire", got)
 	}
-	if rows := h.ledger.rows(t); len(rows) != 1 || rows[0].Outcome != OutcomeFired {
-		t.Fatalf("the history holds %v, want the 09:00 fire alone", rows)
+	if got := h.history(); got != "0700 fired, 0900 fired" {
+		t.Fatalf("the history holds %s, want nothing of what the peer judged", got)
 	}
 }
 

@@ -117,9 +117,11 @@ const (
 	//
 	// THE LARGEST THE TRANSPORT CARRIES ([statelog.MaxTransportRecordBytes]):
 	// this log claims no identity and keeps no gate reserve, so the declaration
-	// only says where the publisher and the broker refuse. Records are bounded far below it by their own caps
-	// ([ReadsPerSeatDay]; a schedule-day's 1 440 fires of about 150 bytes, one
-	// per cron minute; [ReadersPerRepoDay], under 2 MiB), so a record that does
+	// only says where the publisher and the broker refuse. Records are bounded
+	// far below it by their own caps ([ReadsPerSeatDay]; a schedule-day's fires of
+	// about 150 bytes, one per cron minute, and at most the week's a fleet that
+	// was down records as missed on the day it is back, 11 520 in all;
+	// [ReadersPerRepoDay], under 2 MiB), so a record that does
 	// meet the refusal is one no retry places, and the publisher says so once
 	// rather than every tick ([Publisher]).
 	LogMaxRecordBytes = statelog.MaxTransportRecordBytes
