@@ -193,7 +193,7 @@ func TestAMembersOwnNewCopyIsJudgedAlone(t *testing.T) {
 		"the count lowered":     {with(mine, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0, groupUnknown},
 	} {
 		r, own := threeCopies(c.a, c.b, c.c, noon)
-		if got := r.filled("S", own, before(250), noon.Add(c.later)); got != c.want {
+		if got := r.filled("S", "a", own, before(250), noon.Add(c.later)); got != c.want {
 			t.Errorf("%s: state %d, want %d", name, got, c.want)
 		}
 	}
@@ -266,7 +266,7 @@ func TestAMenderAsksForWhatItJudgesBy(t *testing.T) {
 func TestAMemberKeepsWhatItSetAsideForThreeWholeDays(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon)
+	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestAShortCopyStaysReportedUntilTheNewOneIsWhole(t *testing.T) {
 		"found of the old one, which went late": {later: stuck, found: time.Minute, late: true, want: outcomeOpen, still: true},
 	} {
 		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-		a, err := setAside(storeDir, Short{Stream: "S", Member: "b", Missing: 69, Since: at(-time.Hour)}, "S-1", noon)
+		a, err := setAside(storeDir, Short{Stream: "S", Member: "b", Missing: 69, Since: at(-time.Hour)}, "S-1", nil, noon)
 		if err == nil {
 			err = os.RemoveAll(filepath.Dir(msgs))
 		}
@@ -428,7 +428,7 @@ func TestTheNextStreamWaitsForTheOneBeingRefilled(t *testing.T) {
 func TestAnothersShortCopyHoldsUpNoRefillHere(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-	_, err := setAside(storeDir, Short{Stream: "S", Member: "b", Missing: 69, Since: noon.Add(-time.Hour)}, "S-1", noon)
+	_, err := setAside(storeDir, Short{Stream: "S", Member: "b", Missing: 69, Since: noon.Add(-time.Hour)}, "S-1", nil, noon)
 	if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(groupDir(storeDir, "S-1"))); err != nil {
 		t.Fatal(err)
 	}
@@ -449,6 +449,48 @@ func TestAnothersShortCopyHoldsUpNoRefillHere(t *testing.T) {
 		// all, which is its own reason, not S.
 		if says := m.w.Short(); d > every && (len(says) != 1 || says[0].Stream != "T" || strings.Contains(says[0].Refill, "first")) {
 			t.Fatalf("after %s: reported %+v, want T alone, and not waiting for S", d, says)
+		}
+	}
+}
+
+// WHERE ANOTHER MEMBER GOT THE NEW COPY, since the cluster had one to spare, that one is
+// judged alone too, though this member holds none any more: once it is whole the alarm
+// ends and the next stream has its turn, however short a third member's copy is.
+func TestTheNewCopyOnAnotherMemberIsJudgedAlone(t *testing.T) {
+	t.Parallel()
+	in := func(c streamCopy) streamCopy {
+		return with(c, func(c *streamCopy) { c.copies, c.members = 3, []string{"b", "c", "d"} })
+	}
+	whole, short := in(leader(held("b", 266, 1, 266))), in(held("c", 197, 70, 266))
+	for name, c := range map[string]struct {
+		c, d streamCopy
+		want outcome
+	}{
+		"whole, and the third's short": {short, in(held("d", 266, 1, 266)), outcomeWhole},
+		"whole, and the third's too":   {in(held("c", 266, 1, 266)), in(held("d", 266, 1, 266)), outcomeWhole},
+		"still filling":                {short, in(held("d", 249, 1, 249)), outcomeOpen},
+		"short like the third's":       {short, in(held("d", 197, 70, 266)), outcomeOpen},
+		"not made yet":                 {short, streamCopy{}, outcomeOpen},
+	} {
+		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
+		_, err := setAside(storeDir, Short{Stream: "S", Member: "b", Missing: 69, Since: noon.Add(-time.Hour)}, "S-1", []string{"a", "b", "c"}, noon)
+		if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(groupDir(storeDir, "S-1"))); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := threeCopies(streamCopy{}, whole, c.c, noon)
+		if c.d.group != "" {
+			r.said["d"] = report{noon, map[string]streamCopy{"S": c.d}, "", noon.Add(-settledFor), nil}
+		} else {
+			r.said["b"].copies["S"] = with(whole, func(c *streamCopy) { c.members = []string{"b", "c"} })
+		}
+		m := menderOf(r, storeDir)
+		m.ends = before(250)
+		kept, err := m.keep(t.Context(), map[string]streamCopy{}, noon)
+		if err != nil || len(kept["S"]) != 1 || kept["S"][0].Outcome != c.want {
+			t.Errorf("%s: kept %+v (%v), want its old blocks, and %q", name, kept["S"], err, c.want)
+		}
+		if held := m.filling() != ""; held != (c.want == outcomeOpen) {
+			t.Errorf("%s: it holds up the next refill: %t", name, held)
 		}
 	}
 }

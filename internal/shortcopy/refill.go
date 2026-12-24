@@ -380,21 +380,42 @@ func (r *record) group(stream string, own map[string]streamCopy, ends ends, now 
 	return state
 }
 
-// filled judges this member's own new copy of stream: whole once it goes as far as the
-// log did and lacks nothing that a member which answers holds. What another one lacks is
-// that one's to refill.
-func (r *record) filled(stream string, own map[string]streamCopy, ends ends, now time.Time) groupState {
-	mine, copies := own[stream], r.copiesOf(stream, own, now)
+// refilled judges the copy of stream made in the place of the one that a held the blocks
+// of: this member's own, or where the cluster had a member to spare the one that got it,
+// which wasn't in the group then.
+func (r *record) refilled(a *aside, own map[string]streamCopy, ends ends, now time.Time) groupState {
+	if _, held := own[a.Stream]; held {
+		return r.filled(a.Stream, r.self, own, ends, now)
+	}
+	leader, _ := leading(r.copiesOf(a.Stream, own, now))
+	state := groupUnknown
+	for _, member := range leader.members {
+		if slices.Contains(a.Members, member) {
+			continue
+		}
+		if state = r.filled(a.Stream, member, own, ends, now); state != groupWhole {
+			break
+		}
+	}
+	return state
+}
+
+// filled judges member's new copy of stream: whole once it goes as far as the log did and
+// lacks nothing that a member which answers holds. What another one lacks is that one's to
+// refill.
+func (r *record) filled(stream, member string, own map[string]streamCopy, ends ends, now time.Time) groupState {
+	copies := r.copiesOf(stream, own, now)
+	made := copies[member]
 	ends.note(stream, copies)
-	if _, led := leading(copies); !led || mine.lowered || mine.moving || len(mine.members) != mine.copies || !ends.reachedBy(mine, stream) {
+	if _, led := leading(copies); !led || made.lowered || made.moving || len(made.members) != made.copies || !ends.reachedBy(made, stream) {
 		return groupUnknown
 	}
 	state := groupUnknown
-	for member, c := range copies {
-		if member == r.self {
+	for other, c := range copies {
+		if other == member {
 			continue
 		}
-		v := judge(mine, c)
+		v := judge(made, c)
 		if v.missing > 0 {
 			return groupShort
 		}
@@ -493,7 +514,7 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
 	}
 	log := logging.Get("shortcopy").With("stream", s.Stream, "missing", s.Missing, "from", leader.member)
-	a, err := setAside(m.w.storeDir, s, own[s.Stream].group, time.Now())
+	a, err := setAside(m.w.storeDir, s, own[s.Stream].group, own[s.Stream].members, time.Now())
 	if err == nil {
 		// The alarm stands from here on, whatever becomes of either copy.
 		m.w.fills(a)
@@ -831,15 +852,15 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	return out, err
 }
 
-// outcome is what became of the copy made in the place of a's, by one look. Where this
-// member holds it, it is judged alone ([record.filled]), so that another short copy, which
-// may stay so, holds up neither this alarm nor the next refill. Where another member got
-// it, state says it, the group's. A copy is short once it has been for a minute, as any is.
+// outcome is what became of the copy made in the place of a's, by one look. It is judged
+// alone ([record.refilled]), so that another short copy, which may stay so, holds up neither
+// this alarm nor the next refill. state is the group's, which a deleted stream's is whole
+// by. A copy is short once it has been for a minute, as any is.
 func (m *mender) outcome(a *aside, state groupState, own map[string]streamCopy, now time.Time) outcome {
 	w := m.w
 	w.mu.Lock()
-	if _, held := own[a.Stream]; held {
-		state = w.record.filled(a.Stream, own, m.ends, now)
+	if _, held := own[a.Stream]; held || state != groupWhole {
+		state = w.record.refilled(a, own, m.ends, now)
 	}
 	if _, known := w.record.filling[a.Stream]; !known {
 		// It went after the try for it was given up: what was found is of the old one.

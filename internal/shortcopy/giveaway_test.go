@@ -193,7 +193,7 @@ func TestTheRemovalIsAskedForAgainWhereNobodyAnswered(t *testing.T) {
 func TestAStopWaitsUntilTheCopyIsDropped(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", noon)
+	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
