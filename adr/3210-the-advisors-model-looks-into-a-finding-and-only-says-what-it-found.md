@@ -13,6 +13,8 @@
   - `internal/advisor/modelpass.TestThePassReadsAFindingAModelWroteAsSomebodyElsesWords`
   - `internal/advisor/modelpass.TestAnAnswerIsSentBackForItsWordsTwice`
   - `internal/api/queries.TestAFindingsPressesStartFromItsLook`
+  - `internal/api/queries.TestTheAdvisorReadsOnlyItsAllowlists`
+  - `internal/api/queries.TestTheAdvisorsModelIsToldOfNobody`
 - **Tag-status:** unreleased
 
 ## The decision

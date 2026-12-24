@@ -17,7 +17,7 @@
   - `internal/advisor/duty.TestAHolderThatLosesTheLeaseStopsItsDeepRun`
   - `internal/advisor/duty.TestADeepRunIsDueNightlyAndEarlyOnMonday`
   - `internal/advisordomain.TestARunSaysWhatItDoes`
-  - `internal/api/queries.TestTheDeepRunReadsOnlyItsAllowlist`
+  - `internal/api/queries.TestTheAdvisorReadsOnlyItsAllowlists`
   - `internal/api/queries.TestTheDeepRunAsksAsTheAdvisor`
   - `internal/api/queries.TestADeepRunsSummarySaysWhatItDid`
   - `internal/advisor.TestAPremiseIsGroundedAndMustHoldWhenSubmitted`

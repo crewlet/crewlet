@@ -28,27 +28,101 @@ func lookable(class advisor.Class, at time.Time) advisor.Lookable {
 
 // A LOOK STARTS FROM WHAT THE ENGINE KNOWS ITSELF TO KEEP FAILING AT AND WHAT CHANGED BEFORE:
 // the errors, everything that changed from a day before the first of its findings opened to
-// the last, and the servers where one is about those. Each is one it may ask itself.
-// Mutations: read from the last one's opening; ask for a read off its list.
+// the last, and how what each is about stands now: the servers, the tool servers, the models.
+// Each is one it may ask itself.
+// Mutations: read from the last one's opening; ask for a read off its list; read the servers
+// for a tool server's finding.
 func TestALookStartsFromTheErrorsAndWhatChangedBefore(t *testing.T) {
 	t.Parallel()
-	first := firstLookReads([]advisor.Lookable{lookable(advisor.ClassEngineAlarm, lookedAt),
-		lookable(advisor.ClassWakeReasonWaste, lookedAt.Add(-3*time.Hour))})
-	names := []string{}
-	for _, r := range first {
-		names = append(names, r.Name)
-		if !slices.ContainsFunc(lookReads, func(q modelpass.Question) bool { return q.Name == r.Name }) {
-			t.Errorf("it starts from %s, which it may not ask", r.Name)
+	alarm := func(kind advisor.SubjectKind) advisor.Lookable {
+		f := lookable(advisor.ClassEngineAlarm, lookedAt)
+		f.Subject.Kind = kind
+		return f
+	}
+	waste := lookable(advisor.ClassWakeReasonWaste, lookedAt.Add(-3*time.Hour))
+	names := func(findings ...advisor.Lookable) (out []string) {
+		for _, r := range firstLookReads(findings) {
+			out = append(out, r.Name)
+			if !slices.ContainsFunc(lookReads, func(q modelpass.Question) bool { return q.Name == r.Name }) {
+				t.Errorf("it starts from %s, which it may not ask", r.Name)
+			}
+		}
+		return out
+	}
+	always := []string{"engine_errors", "changes"}
+	for _, tc := range []struct {
+		of   []advisor.Lookable
+		want []string
+	}{
+		{[]advisor.Lookable{waste}, nil},
+		{[]advisor.Lookable{alarm(advisor.SubjectAlarm), waste}, []string{"fleet"}},
+		{[]advisor.Lookable{lookable(advisor.ClassEngineError, lookedAt)}, []string{"fleet"}},
+		{[]advisor.Lookable{alarm(advisor.SubjectToolServer)}, []string{"mcp_servers_status"}},
+		{[]advisor.Lookable{alarm(advisor.SubjectModel)}, []string{"llm_entries"}},
+		{[]advisor.Lookable{alarm(advisor.SubjectModel), alarm(advisor.SubjectToolServer), alarm(advisor.SubjectAlarm)},
+			[]string{"fleet", "mcp_servers_status", "llm_entries"}},
+	} {
+		if got := names(tc.of...); !slices.Equal(got, slices.Concat(always, tc.want)) {
+			t.Errorf("one into %+v starts from %v, want %v and %v", tc.of, got, always, tc.want)
 		}
 	}
-	if !slices.Equal(names, []string{"engine_errors", "changes", "fleet"}) {
-		t.Fatalf("starts from %v, want the errors, what changed and the servers", names)
-	}
+	first := firstLookReads([]advisor.Lookable{alarm(advisor.SubjectAlarm), waste})
 	if p := first[1].Params; p["since"] != "2030-01-08T09:00:00Z" || p["until"] != "2030-01-09T12:00:00Z" {
 		t.Errorf("reads what changed over %v, want from a day before the first opened to the last", p)
 	}
-	if got := firstLookReads([]advisor.Lookable{lookable(advisor.ClassWakeReasonWaste, lookedAt)}); len(got) != 2 {
-		t.Errorf("one that is not about the servers starts from %+v, want the errors and what changed", got)
+}
+
+// NOBODY IS NAMED TO THE ADVISOR'S MODEL: not who signed a model or a tool server in, not the
+// account it is signed in to, not a sign-in under way with its code, nor what an agent's held
+// call would send. What it is told of each beside those is whole, and the answer it was cut
+// from is as it was, since a page may be reading it.
+//
+// Mutations: hand an answer over as it is; leave out one of the fields; cut the answer itself.
+func TestTheAdvisorsModelIsToldOfNobody(t *testing.T) {
+	t.Parallel()
+	said := func(s string) *string { return &s }
+	const name, account, code = "jane", "jane@example.com", "WXYZ-1234"
+	servers := MCPStatusAnswer{Servers: []MCPServerRow{{Name: "linear", OAuth: &MCPOAuthView{ConnectedBy: said(name),
+		Status: MCPOAuthRefreshFailed}}}, Approvals: []MCPApproval{{Args: map[string]any{"to": account}, AnsweredBy: name}}}
+	models := ModelEntriesAnswer{Entries: []ModelEntry{{Key: "claude", DeviceSignIn: &ModelDevice{Code: code},
+		SignIn: ModelSignIn{StoredBy: said(name), HostLogins: []ModelHostLogin{{Node: "data-0", State: "refused",
+			Account: said(account)}}}}}}
+	check := ModelCheck{Entry: "claude", By: name, Failure: "no answer"}
+	for _, tc := range []struct {
+		answer any
+		// keeps is what the model needs of it.
+		keeps []string
+	}{
+		{servers, []string{"linear", string(MCPOAuthRefreshFailed)}},
+		{models, []string{"claude", "data-0", "refused"}},
+		{check, []string{"claude", "no answer"}},
+	} {
+		whole, err := json.Marshal(tc.answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads := advisorAsks{ask: func(context.Context, string, Params) (any, error) { return tc.answer, nil }}
+		got, err := reads.Answer(t.Context(), "any", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handed, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, private := range []string{name, account, code} {
+			if strings.Contains(string(handed), private) {
+				t.Errorf("%T names %q to the model: %s", tc.answer, private, handed)
+			}
+		}
+		for _, kept := range tc.keeps {
+			if !strings.Contains(string(handed), kept) {
+				t.Errorf("%T lost %q: %s", tc.answer, kept, handed)
+			}
+		}
+		if after, err := json.Marshal(tc.answer); err != nil || string(after) != string(whole) {
+			t.Errorf("handing %T over changed it to %s (%v)", tc.answer, after, err)
+		}
 	}
 }
 

@@ -161,6 +161,9 @@ func headlines() map[Class]headlineFunc {
 				countSaid(int(n("error_lines")), "time", "times"), countSaid(int(n("error_nodes")), "server", "servers"))
 		},
 		ClassEngineAlarm: func(f Finding, _ string, n func(string) int64) string {
+			if f.Subject.Kind != SubjectAlarm {
+				return fmt.Sprintf("%s: %s.", strings.TrimSuffix(f.Title, "."), f.Item)
+			}
 			return fmt.Sprintf("%s %s: %s.", f.Title, countSaid(int(n("alarm_nodes")), "server says so",
 				"servers say so"), f.Item)
 		},

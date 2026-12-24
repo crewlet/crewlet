@@ -717,12 +717,14 @@ func TestTheAdvisorIsHandedTheErrorsThatKeepComingBack(t *testing.T) {
 
 // THE ADVISOR IS HANDED WHICH ALARMS STAY, AND WHERE. An alarm is the fleet's once any node
 // says it stays, on the nodes that say so. One that has cleared is still handed over until
-// its run is over, unless it stays on another node. A live node whose table has not run is
-// named, whatever its heartbeat carries, and a fleet that cannot be read is unread.
+// its run is over, unless it stays on another node. A model's and a tool server's is read off
+// this node's own table, each about the thing itself, one that has not stood long enough
+// apart, and never one whose own words say all there is to know. A live node whose table has
+// not run is named, whatever its heartbeat carries, and a fleet that cannot be read is unread.
 //
 // Mutations: hand over an alarm that has just been raised; one whose run is over; one both
-// standing and cleared; a model entry's; take a silent node for a quiet one, or the failed
-// read for a fleet with no alarm.
+// standing and cleared; a model's off a heartbeat, which does not say whose it is; a spent
+// plan's; take a silent node for a quiet one, or the failed read for a fleet with no alarm.
 func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 	t.Parallel()
 	backend := coordmemory.New()
@@ -747,13 +749,25 @@ func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, Coord: backend}
+	entries := []statelog.EntryRun{{Kind: statelog.KindLLMLimit, Entry: "claude", Stands: true, Settled: true},
+		{Kind: statelog.KindLLMSignInRefused, Entry: "codex", Stands: true},
+		{Kind: statelog.KindMCPServerFailing, Entry: "github", Settled: true},
+		{Kind: statelog.KindMCPServerFailing, Entry: "linear", Stands: true, Settled: true}}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, Coord: backend,
+		AlarmEntries: func() ([]statelog.EntryRun, bool) { return entries, true }}
 	worded := func(kind string, nodes ...string) advisor.FleetAlarm {
 		title, person, _ := statelog.PersonWords(statelog.Kind(kind))
-		return advisor.FleetAlarm{Kind: kind, Title: title, Person: person, Nodes: nodes}
+		return advisor.FleetAlarm{AlarmID: advisor.AlarmID{Kind: kind}, Title: title, Person: person, Nodes: nodes}
 	}
+	server := func(name string) advisor.Subject { return advisor.Subject{Kind: advisor.SubjectToolServer, Name: name} }
+	linear := worded("mcp_server_failing")
+	linear.Of = server("linear")
 	want := advisor.FleetAlarms{Settled: []advisor.FleetAlarm{worded("volume_low", "data-0", "data-2"),
-		worded("wal_large", "data-2")}, Lapsed: []string{"feed_stopped"}, Silent: []string{"data-3", "seats-1"}}
+		worded("wal_large", "data-2"), linear},
+		Lapsed: []advisor.AlarmID{{Kind: "feed_stopped"}, {Kind: "mcp_server_failing", Of: server("github")}},
+		Begun: []advisor.AlarmID{{Kind: "llm_sign_in_refused",
+			Of: advisor.Subject{Kind: advisor.SubjectModel, Name: "codex"}}},
+		Silent: []string{"data-3", "seats-1"}}
 	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.FleetAlarmsUnread ||
 		!reflect.DeepEqual(got.Alarms, want) {
 		t.Errorf("the Advisor is handed %+v (unread %t), want %+v", got.Alarms, got.FleetAlarmsUnread, want)
@@ -764,10 +778,10 @@ func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 	}
 }
 
-// EVERY ALARM HAS ONE WAY TO ITS OWNER: a finding of its own, a class that is raised off the
-// same condition, or the page of the model or the tool server it is about. An alarm added to
-// the table is found as one until somebody gives it another way. Those that halt work block
-// the company.
+// EVERY ALARM HAS ONE WAY TO ITS OWNER: a finding of its own, about the servers it stands on
+// or about the model or the tool server it is of, a class that is raised off the same
+// condition, or its own words, which say all there is to know. An alarm added to the table is
+// found as one until somebody gives it another way. Those that halt work block the company.
 //
 // Mutations: leave a kind out of all three; find one twice; hand over which halt work wrong.
 func TestEveryAlarmHasOneWayToItsOwner(t *testing.T) {
@@ -779,18 +793,23 @@ func TestEveryAlarmHasOneWayToItsOwner(t *testing.T) {
 		statelog.KindBoxQuotaHeld: advisor.ClassBoxQuotaHeld,
 	}
 	for _, kind := range statelog.Kinds() {
+		about, entries := string(kind), []statelog.EntryRun(nil)
+		if slices.Contains(statelog.PerEntryKinds(), kind) {
+			about, entries = "x", []statelog.EntryRun{{Kind: kind, Entry: "x", Stands: true, Settled: true}}
+		}
+		// A HEARTBEAT CARRIES THE KIND ALONE, whatever it is of.
 		alarms := standing([]nodeAlarms{{node: "data-0", said: true,
-			marks: []coord.AlarmMark{{Kind: string(kind), Settled: true}}}})
+			marks: []coord.AlarmMark{{Kind: string(kind), Settled: true}}}}, entries)
 		answer := advisor.ReadWithEvidence(advisor.Inputs{Company: &config.Company{}, Revision: "r1"},
 			advisor.Evidence{Until: time.Now(), Alarms: alarms})
 		var found []advisor.Severity
 		for _, f := range answer.Findings {
-			if f.Class == advisor.ClassEngineAlarm && f.Subject.Name == string(kind) {
+			if f.Class == advisor.ClassEngineAlarm && advisor.AlarmOf(f) == string(kind) && f.Subject.Name == about {
 				found = append(found, f.Severity)
 			}
 		}
 		var want []advisor.Severity
-		if _, other := elsewhere[kind]; !other && !slices.Contains(statelog.PerEntryKinds(), kind) {
+		if _, other := elsewhere[kind]; !other && !statelog.Known(kind) {
 			want = []advisor.Severity{advisor.SeverityCosts}
 			if statelog.Halts(kind) {
 				want = []advisor.Severity{advisor.SeverityBlocks}

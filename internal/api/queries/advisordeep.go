@@ -3,6 +3,7 @@ package queries
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,7 +72,42 @@ func (r advisorAsks) Answer(ctx context.Context, name string, params map[string]
 		// without the class's package text.
 		return nil, errors.New(RefusalDetail(err))
 	}
-	return answer, err
+	return handedOver(answer), err
+}
+
+// handedOver is answer as the Advisor's model is given it: without who signed a model or a
+// tool server in, the account it is signed in to, a sign-in under way, or what an agent's
+// held call would send. The engine's own tools and each agent's go too: no tool server is
+// told by them, and a large company's alone are past what one read takes.
+func handedOver(answer any) any {
+	switch a := answer.(type) {
+	case MCPStatusAnswer:
+		a.Approvals, a.Builtin, a.Agents = []MCPApproval{}, []BuiltinGroup{}, []MCPAgentTools{}
+		a.Servers = slices.Clone(a.Servers)
+		for i := range a.Servers {
+			if a.Servers[i].OAuth != nil {
+				signedIn := *a.Servers[i].OAuth
+				signedIn.ConnectedBy = nil
+				a.Servers[i].OAuth = &signedIn
+			}
+		}
+		return a
+	case ModelEntriesAnswer:
+		a.Entries = slices.Clone(a.Entries)
+		for i := range a.Entries {
+			e := &a.Entries[i]
+			e.DeviceSignIn, e.SignIn.StoredBy = nil, nil
+			e.SignIn.HostLogins = slices.Clone(e.SignIn.HostLogins)
+			for j := range e.SignIn.HostLogins {
+				e.SignIn.HostLogins[j].Account = nil
+			}
+		}
+		return a
+	case ModelCheck:
+		a.By = ""
+		return a
+	}
+	return answer
 }
 
 // advisorDeepData is what one deep run reads at now: what the daily pass

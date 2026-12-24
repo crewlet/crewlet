@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
+	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -65,10 +66,15 @@ func AdvisorReadParams(name string) string {
 	return ""
 }
 
-// AdvisorReadNames is every question the deep run may ask, by name.
-func AdvisorReadNames() []string {
-	out := make([]string, len(advisorReads))
-	for i, q := range advisorReads {
+// AdvisorReadNames is every question the deep run may ask, and LookReadNames every one a
+// look may, by name.
+func AdvisorReadNames() []string { return questionNames(advisorReads) }
+
+func LookReadNames() []string { return questionNames(lookReads) }
+
+func questionNames(questions []modelpass.Question) []string {
+	out := make([]string, len(questions))
+	for i, q := range questions {
 		out[i] = q.Name
 	}
 	return out
