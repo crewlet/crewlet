@@ -16,7 +16,7 @@ import (
 // natsServerRead is the nats-server release the tree was last read against on
 // a bump: [Election]'s raft defaults, the 10008 arms the package doc reasons
 // from, and the other comments that cite the server's code.
-const natsServerRead = "v2.15.3"
+const natsServerRead = "v2.15.4"
 
 // natsServerModule is the module those readings are of.
 const natsServerModule = "github.com/nats-io/nats-server/v2"

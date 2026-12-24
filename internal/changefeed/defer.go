@@ -113,8 +113,9 @@ func DeferDelay(delivered uint64) time.Duration {
 // DeadLetterAge is how old a deferred record grows ([Record.StoredAt]) before
 // the feed dead-letters it. WHY A BOUND: a delayed NAK stays pending against
 // MaxAckPending (the server's 1000, as the group sets none), and at that limit
-// the consumer delivers no NEW record (nats-server v2.15.2, consumer.go:3297-
-// 3313, 5019-5022, 697-705); a thousand unreadable records stall the wakes.
+// the consumer delivers no NEW record (nats-server v2.15.4, consumer.go's
+// processNak, getNextMsg and setConsumerConfigDefaults); a thousand unreadable
+// records stall the wakes.
 //
 // WHY AN HOUR, a judgment call: a deferral serves one rolling restart
 // (ADR-0109, minutes; the keyring rotation, docs/concepts/secret-store.md). An
