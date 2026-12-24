@@ -196,14 +196,31 @@ func TestAWindowLivesOnlyForTheStepThatReadsIt(t *testing.T) {
 // a byte of the text, measured as what streaming 16 MiB allocates more than
 // 4 MiB of the same text in 64 KiB writes: a kept session, one base64 line (a
 // PDF's Read), and 200-byte tokens back to back, each a marker, written to a
-// writer with no WriteString of its own. Counted from the heap profile, less
-// what package regexp allocates ([outsideRegexp]). Not parallel: the profile
-// is the process's.
+// writer with no WriteString of its own. Counted from the heap profile, the
+// process's, so not parallel, less what package regexp allocates
+// ([outsideRegexp]). A test a text, so CI's shards deal them apart.
 //
 // Mutation: hand the stages each piece as a string ([pipeline.feed]), have the
 // keys' stage build each piece it writes ([keyStage.write]), or write the end
 // through io.WriteString ([endSink]), and a text allocates a byte a byte.
-func TestAStreamAllocatesItsBuffersNotItsText(t *testing.T) {
+func TestAStreamAllocatesItsBuffersNotAKeptSession(t *testing.T) {
+	allocatesItsBuffers(t, "a kept session", keptSession)
+}
+
+// See [TestAStreamAllocatesItsBuffersNotAKeptSession].
+func TestAStreamAllocatesItsBuffersNotABase64Line(t *testing.T) {
+	allocatesItsBuffers(t, "a base64 line", base64Line)
+}
+
+// See [TestAStreamAllocatesItsBuffersNotAKeptSession].
+func TestAStreamAllocatesItsBuffersNotDenseTokens(t *testing.T) {
+	allocatesItsBuffers(t, "dense tokens", denseTokens)
+}
+
+// allocatesItsBuffers holds a stream over the text called name to its buffers
+// and a quarter of a byte a byte.
+func allocatesItsBuffers(t *testing.T, name string, text func(int) []byte) {
+	t.Helper()
 	rate := runtime.MemProfileRate
 	runtime.MemProfileRate = 1
 	defer func() { runtime.MemProfileRate = rate }()
@@ -222,30 +239,21 @@ func TestAStreamAllocatesItsBuffersNotItsText(t *testing.T) {
 		}
 		return n, by
 	}
-	for _, c := range []struct {
-		name string
-		text func(int) []byte
-	}{
-		{"a kept session", keptSession},
-		{"a base64 line", base64Line},
-		{"dense tokens", denseTokens},
-	} {
-		small, large := c.text(4<<20), c.text(16<<20)
-		a, byA := allocated(small)
-		b, byB := allocated(large)
-		perByte := (float64(b) - float64(a)) / float64(len(large)-len(small))
-		if perByte > 0.25 {
-			top, most := "", int64(0)
-			for fn, n := range byB {
-				if n-byA[fn] > most {
-					top, most = fn, n-byA[fn]
-				}
+	small, large := text(4<<20), text(16<<20)
+	a, byA := allocated(small)
+	b, byB := allocated(large)
+	perByte := (float64(b) - float64(a)) / float64(len(large)-len(small))
+	if perByte > 0.25 {
+		top, most := "", int64(0)
+		for fn, n := range byB {
+			if n-byA[fn] > most {
+				top, most = fn, n-byA[fn]
 			}
-			t.Errorf("%s: streaming %d MiB allocated %d KiB, %d KiB more than %d MiB of it: %.2f bytes a byte, past a quarter; %d KiB more in %s",
-				c.name, len(large)>>20, b>>10, (int64(b)-int64(a))>>10, len(small)>>20, perByte, most>>10, top)
 		}
-		t.Logf("%s: %d KiB for %d MiB, %d KiB for %d MiB: %.3f bytes a byte", c.name, a>>10, len(small)>>20, b>>10, len(large)>>20, perByte)
+		t.Errorf("%s: streaming %d MiB allocated %d KiB, %d KiB more than %d MiB of it: %.2f bytes a byte, past a quarter; %d KiB more in %s",
+			name, len(large)>>20, b>>10, (int64(b)-int64(a))>>10, len(small)>>20, perByte, most>>10, top)
 	}
+	t.Logf("%s: %d KiB for %d MiB, %d KiB for %d MiB: %.3f bytes a byte", name, a>>10, len(small)>>20, b>>10, len(large)>>20, perByte)
 }
 
 // A STREAM THAT NEVER WAITS ON ITS CLAIMS NEVER ALLOCATES THE HOLD: its keys'
