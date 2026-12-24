@@ -566,6 +566,96 @@ func TestAChangeAppliedLateIsJudgedFromItsActivation(t *testing.T) {
 	}
 }
 
+// A CHANGED CLOCK, READ LATE, SENDS NO FIRE TWICE: the old one's fire since the
+// activation has another name on the new, so no claim refuses it there. Another cron
+// on the same clock still owes what came due since. Mutation: judge the new clock
+// from the activation, and 09:00 goes out as 14:30 too; or start any edit where the
+// old one stopped, and the new cron's 09:00 is lost.
+func TestAClockChangedLateSendsNoFireTwice(t *testing.T) {
+	t.Parallel()
+	often := hourlyFrom("s", "*/5 * * * *")
+	moved := often
+	moved.Timezone = "Asia/Kolkata"
+	for name, c := range map[string]struct {
+		was, now org.Schedule
+		want     string
+	}{
+		"its clock":                     {often, moved, "0900 fired, 1435 fired"},
+		"its cron, the clock as it was": {hourlyFrom("s", "30 * * * *"), often, "0900 fired, 0905 fired"},
+	} {
+		activated := tickAt(6, 0, 0)
+		h := build(t, roleOrg(c.was), func(o *Options) { o.Activated = func() time.Time { return activated } })
+		h.seed(tickAt(8, 59, 45))
+		h.tick(tickAt(8, 59, 55))
+		h.tick(tickAt(9, 0, 5))
+		activated = tickAt(8, 59, 58)
+		h.reload(roleOrg(c.now))
+		h.tick(tickAt(9, 0, 15))
+		h.tick(tickAt(9, 5, 5))
+		if got := h.history(); got != c.want {
+			t.Errorf("%s: the history holds %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A FIRE THAT WAITED ON A NODE THE DUTY LEFT AND CAME BACK TO, between two of its
+// ticks, is neither sent nor recorded once more where the peer recorded it missed.
+// A skip the peer left unfinished is finished. Mutation: claim it for its runner
+// without asking the minute, or though the minute could not be read, and it is both.
+func TestAFireAPeerRecordedMissedIsNotSentAsWell(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]time.Time{"in time to be sent": tickAt(9, 1, 0), "too late for it": tickAt(12, 0, 0)} {
+		for held, open := range map[string]*coord.OpenFire{"finished": nil, "left open": {Outcome: string(OutcomeSkippedCatchup)}} {
+			fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
+			o := roleOrg()
+			h, history := onFleet(t, fleet, o)
+			h.downSince(tickAt(8, 59, 30))
+			if h.tick(tickAt(9, 0, 10)); h.waiting() != 1 {
+				t.Fatalf("%s, %s: %d fires wait, want the unanswered one", name, held, h.waiting())
+			}
+			fleet.silent, fleet.unread = false, true
+			leftBy(t, fleet, o, "", open)
+			if got := h.tick(tickAt(9, 0, 20)); got != 0 || h.waiting() != 1 {
+				t.Errorf("%s, %s: sent %d fires and keeps %d, want it kept: nobody said who holds it", name, held, got, h.waiting())
+			}
+			fleet.unread = false
+			if got := h.tick(back); got != 0 || h.waiting() != 0 {
+				t.Errorf("%s, %s: sent %d fires and keeps %d, want none: it is missed", name, held, got, h.waiting())
+			}
+			h.ledger.inner = history
+			want := "" // the peer's row is in its own history
+			if open != nil {
+				want = "0900 missed"
+			}
+			if got := h.history(); got != want {
+				t.Errorf("%s, %s: the history holds %q, want %q", name, held, got, want)
+			}
+			if got := openOn(t, fleet, at0900(o)); got != "" {
+				t.Errorf("%s, %s: %q is still open", name, held, got)
+			}
+		}
+	}
+}
+
+// AND A MISS WHOSE CLAIM WAS NOT ANSWERED ASKS AGAIN WHO HOLDS THE MINUTE: a runner's
+// own claim made since is its fire. Mutation: keep what the first look found, and a
+// fire that ran is recorded as missed.
+func TestAMissNotAnsweredIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
+	o := roleOrg()
+	h, history := onFleet(t, fleet, o)
+	h.downSince(tickAt(8, 59, 30))
+	h.tick(tickAt(12, 0, 0))
+	fleet.silent = false
+	leftBy(t, fleet, o, "qa", nil)
+	h.tick(tickAt(12, 0, 10))
+	h.ledger.inner = history
+	if got := h.history(); got != "" {
+		t.Fatalf("the history holds %q, want nothing of a fire its runner had", got)
+	}
+}
+
 // A FIRE SOME OF ITS RUNNERS HANDLED IS MISSED BY THE OTHERS, each by name.
 // Mutation: ask only whether anybody holds the minute, and the member whose fire
 // was never sent is in no history.

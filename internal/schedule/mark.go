@@ -178,6 +178,12 @@ func (s *Scheduler) open(ctx context.Context, schedules []judged, activated, at 
 		if old, edited := changed[j.entry.fireKey("", "").FireMinute]; edited {
 			if stood, judged := s.standings[old.id]; judged {
 				stands.was = &former{expr: old.expr, loc: old.loc, through: stood.through}
+				if old.loc.String() != j.loc.String() {
+					// ITS CLOCK CHANGED, and with it the name each minute is claimed
+					// under: a fire the old one sent since the apply was made is not
+					// met under the new one's name.
+					stands.through = later(stands.through, stood.through)
+				}
 			}
 		}
 		now[j.id] = stands

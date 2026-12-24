@@ -99,7 +99,9 @@
 //   - A schedule it does not name was added or changed since ([scheduleID]), and
 //     is judged from its activation: it was never due before. A node that judged
 //     the old definition judges that one up to there ([Scheduler.open]); to any
-//     other its fires of just before the edit are in no history.
+//     other its fires of just before the edit are in no history. One whose clock
+//     changed starts no earlier than the old one was judged up to: a minute has
+//     another name on each clock, so no claim refuses the second.
 //   - No mark is no past but a handover's. A company that switches its schedules off drops it.
 //   - It is written in the holder's clock and never goes back. A holder behind it
 //     judges nothing, and the store holds one written ahead to its own time.
@@ -668,6 +670,8 @@ type dueFire struct {
 	// claimed is a claim this node was granted, or took over, so only the
 	// publish or the record is left.
 	claimed bool
+	// waited is a fire an earlier tick left, which a peer may have dealt with since.
+	waited bool
 	// tried is a publish made of it, here or by whoever this node took it over
 	// from, so the seat may have run it.
 	tried bool
@@ -681,7 +685,7 @@ type dueFire struct {
 	trace events.TraceContext
 	// unhandled is the skips a fire found too late is still to be recorded as, one
 	// for each runner it names or one of none for them all, nil until the minute
-	// is asked. Kept, since each one's own claim holds the minute once it lands.
+	// is asked, and again once a claim of one is not known to have landed.
 	unhandled []dueFire
 }
 
@@ -816,6 +820,9 @@ func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization
 		if out == fireWaits || f.done != nil {
 			kept, unsettled[minute] = append(kept, f), true
 		}
+	}
+	for i := range kept {
+		kept[i].waited = true
 	}
 	s.waiting = kept
 	if len(kept) > 0 {
@@ -1130,6 +1137,11 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, f *dueF
 // claim makes f this node's to settle as outcome, and says what it came to where
 // it is not: claimed now or on an earlier tick, or taken over from a claim nobody
 // finished.
+//
+// A FIRE THAT WAITED MAY BE MISSED BY NOW: the duty can leave and come back between
+// two ticks, and the skip a peer claimed meanwhile names no runner, so it refuses
+// no runner's claim. The minute is asked first, and where the peer did not finish
+// that skip the fire is judged as missed, which does ([Scheduler.recordMissed]).
 func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fireOutcome, bool) {
 	if f.claimed {
 		return fireNotSent, true
@@ -1139,6 +1151,22 @@ func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fir
 		log.ErrorContext(ctx, "schedule_claim_failed", "schedule", key.ScheduleName, "scope_type", key.Scope,
 			"handle", key.TargetHandle, "fire_label", key.FireLabel, "outcome", string(outcome), "error", err)
 		return fireWaits, false
+	}
+	if f.waited {
+		held, err := s.ledger.MinuteClaims(ctx, key.FireMinute)
+		if err != nil {
+			return unknown(err)
+		}
+		for _, h := range held {
+			if h.TargetHandle != "" {
+				continue
+			}
+			if unfinished(h) {
+				s.missed = append(s.missed, missed{until: f.at,
+					head: dueFire{entry: f.entry, at: f.at, loc: f.loc, claim: uuid.New()}})
+			}
+			return fireNotSent, false
+		}
 	}
 	won, err := s.ledger.Claim(ctx, s.run(f, outcome))
 	if err != nil {
@@ -1452,7 +1480,10 @@ func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization,
 			if !finish(ctx, s.ledger, *one.done) {
 				return fireWaits
 			}
-		} else if s.skip(ctx, one, OutcomeSkippedCatchup) == fireWaits || one.done != nil {
+		} else if s.skip(ctx, one, OutcomeSkippedCatchup) == fireWaits {
+			f.unhandled = nil // a runner's own claim may take the minute until the next tick
+			return fireWaits
+		} else if one.done != nil {
 			return fireWaits
 		}
 		f.unhandled = f.unhandled[1:]

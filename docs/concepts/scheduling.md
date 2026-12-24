@@ -321,8 +321,17 @@ judged as it was up to the edit, for whoever the schedule wakes *now*, a member 
 edit hired included. Only a schedule the edit removed or switched off fires no more.
 Several edits between two ticks count as one, made when the last was: a time only a
 schedule in between had is neither sent nor missed. This takes a node that judged the
-old definition. If the node restarts or the duty moves before the edit is judged, or
-while a fire of the old definition still waits, that fire is not in the history.
+old definition. If the node restarts, judges nothing for longer than a handover or
+hands the duty over before the edit is judged, or while a fire of the old definition
+still waits, that fire is not in the history.
+
+**A changed clock starts where the old one stopped.** A minute has another name on
+each clock, so a fire could be claimed once under both. The new clock is therefore
+judged from the edit or from the last tick that judged the old one, whichever is
+later: a time only the new clock has, in the seconds before the node read the edit,
+is passed over. A clock moved west also comes back to minutes it has claimed: their
+fires are refused, without a row, until the new clock passes the time the old one had
+reached ([#3465](https://github.com/crewlet/crewlet/issues/3465)).
 
 **With no mark there is no past** but the handover's 40 s: a new company's schedules
 start now, and so do those of a fleet that was down for longer than the `fires` slot
