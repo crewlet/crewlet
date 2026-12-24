@@ -30,6 +30,17 @@ brk)
 		echo "== $a-$b red: $(grep -oE '^    --- FAIL: [^ ]*' /tmp/m.log | sed 's#.*/##' | head -20 | tr '\n' ' ')"
 		grep -oE '(!!|##) (LOST|READS|BOTH|DEAD|[A-Z]+).*' /tmp/m.log | cut -c1-200 | sort -u | head -3
 	done ;;
+step)
+	bad=0
+	for c in "$@"; do
+		rm -rf /tmp/step; mkdir /tmp/step; git fetch -q --depth 1 origin "$c" && git archive FETCH_HEAD | tar x -C /tmp/step || exit 4
+		echo "== STEP $c"
+		(cd /tmp/step && go build ./... && go vet ./internal/chatlet ./internal/statelog/... ./internal/engine ./internal/coord/... ./internal/gitlet/... ./internal/worklet ./internal/doclet ./internal/*domain ./internal/artifact* ./cmd/crewlet &&
+			go test -vet=off -count=1 -timeout 25m ./internal/statelog ./internal/statelog/statelogtest &&
+			go test -vet=off -count=1 -timeout 25m -run 'Fleet|Evict|Reanchor|Restore|Trim|Peer|Node|Log' ./internal/chatlet) > /tmp/m.log 2>&1 || bad=1
+		grep -E '^(ok|FAIL|#)|--- FAIL|\.go:[0-9]+:' /tmp/m.log | cut -c1-260 | head -30
+	done
+	exit $bad ;;
 suite)
 	go vet "$@" 2>&1 | head -40
 	go test -vet=off -count=1 -timeout 25m "$@" > /tmp/m.log 2>&1; rc=$?

@@ -14,8 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite -v ./internal/chatlet -run TestAPeerThatOpened'
-          - 'suite ./internal/statelog -run Reanchor'
+          - 'step 5c61fc1ce22c478d77901aa252793191eabd094d e64b274833fb3c4310e8df5531cd63e526683b83'
+          - 'step e0337208130bfdffde069859f39f2a604acdd277 5cb91733dad628c5ed4ac0e00ce9f6927b2bca31'
+          - 'step da7b8fe0533e67afac14f1d057de454b231056d1 e308ad09dea179cf94fe5be9bfa055408ddae561'
+          - 'step 17e2150dffb141c7e1444e34452743bd496085a6'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: d52cdcd1150f7d9caa3afeff72b5353bdc270942
+          ref: 1f6442a0acf986465126b5a3b379b06bb66c0652
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
