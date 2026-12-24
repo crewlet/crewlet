@@ -612,7 +612,7 @@ Every skip is published on the node's own register row, so a failed join has an 
 | `log_diverged` | the log holds, at this node's checkpoint, another record than the one it consumed there (a broker restored from an older copy and written past these rows), so they are a history the log does not continue |
 | `generation_passed` | a peer [re-anchored](#re-anchoring-a-recreated-or-restored-log) a log past this node's rows, so nobody could adopt a copy of them, and this node needs the room for that peer's snapshot |
 | `recreated` | a log was deleted and built again under this node's rows |
-| `recent` | the newest artefact is younger than `snapshot_interval` **and names every domain this node runs, at the generation this node is on**; a young artefact short of a domain is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)). And see below |
+| `recent` | the newest artefact is younger than `snapshot_interval` **and names every domain this node runs, at the generation this node is on**; a young artefact short of a domain is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)), and so is one a peer just asked for more than. And see below |
 | `failed` | the copy was attempted and errored; the engine log carries the error. A temporary directory the node can't write is one cause, and the error names the variable and the directory |
 
 `recent` is the one reason a healthy node reaches, so it is **not** published: a node whose newest artefact is inside the interval can donate, so its row carries the artefact and an empty reason. The column answers "why can this node not donate", and a skip answers that only when no current artefact stands behind it.
@@ -620,6 +620,8 @@ Every skip is published on the node's own register row, so a failed join has an 
 A node holding an older artefact it cannot refresh publishes **both**: the position it can still donate from and the reason it stopped refreshing. A skip never erases what is on disk.
 
 **A reanchor or an adoption refreshes it at once.** A joiner asks for an artefact at the generation each domain is on and refuses any other, so an artefact from before a [reanchor](#re-anchoring-a-recreated-or-restored-log) is one nobody can adopt however young. It does not count as `recent`. A completed reanchor or adoption wakes the loop, as does reopening a database a failed adoption left closed (the file it reopens may be the artefact that adoption installed), so the node takes a new artefact as soon as its gate allows, not up to `snapshot_interval` later while every peer the reanchor left behind has nothing to adopt.
+
+**So does a peer it is too old for.** A joiner names the position it needs each log from. A donor whose newest artefact stops short of one, and whose own rows cover them all, takes another at once (`asked_for` on the log line) instead of refusing that peer until the interval is up. The peer adopts it on a later ask.
 
 ### Sizing the snapshot volume
 
@@ -629,7 +631,7 @@ A node holding an older artefact it cannot refresh publishes **both**: the posit
 
 ## The join runbook
 
-A node that reports `below_floor` has lost its next record from the log. (One below the published floor whose missing records the log still holds reports `behind` instead, replays them and needs none of this.) When a node reports `below_floor`:
+A node that reports `below_floor` has lost its next record from the log. (One below the published floor whose missing records the log still holds reports `behind` instead, replays them and needs none of this.) A running node whose log lost records from [between two it still holds](replication.md#adopting-a-peers-copy) takes the same path, once a peer that applied them is found (`statelog_records_lost`). When a node reports `below_floor`:
 
 1. **`crewlet retention snapshots`**: does any peer hold one, and how old?
 2. If one does, the node fetches it on its own, at boot or the moment its heartbeat finds it below the log while running: it pauses its appliers, adopts, moves its consumers to the artefact's position and resumes, with no restart.

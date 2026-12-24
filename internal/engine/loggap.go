@@ -1,0 +1,181 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// A RECORD GONE FROM INSIDE A LOG IS ONE NO REPLAY BRINGS. A trim takes a log's oldest
+// records; a damaged file of the broker's, or a purge by subject, takes one from between
+// two it keeps, and an applier that needs it waits there: for good once the records above
+// fill its buffer ([statelog.StopHole]), and in silence on a log too quiet to. So the
+// heartbeat asks the log what follows a checkpoint that stands still, and a node whose
+// peer applied what is gone adopts that peer's snapshot, as one below the floor does.
+//
+// A CHECKPOINT PAST THE GAP IS PROOF ITS ROWS HOLD WHAT IS GONE. A strict applier commits
+// contiguous sequences alone, so none steps over a gap within a generation; a snapshot
+// carries its donor's checkpoint with its rows; and what does step, a reanchor, opens
+// another generation, whose peers are not asked here.
+
+// logGap is the records a log lost right after this node's checkpoint: from the first to
+// through, the last before the next one it holds. peer is a node that applied them all,
+// "" for none. The zero value is no gap.
+type logGap struct {
+	from, through uint64
+	peer          string
+}
+
+// observeGap keeps [runningLog.gapThrough], whether a peer's snapshot brings what the log
+// lost after this node's checkpoint, and says a gap as it is found. at and stats are one
+// beat's, at read first. Unread, what was found stays.
+//
+// ONLY ONCE THE CHECKPOINT STOOD OVER A WHOLE BEAT, so a busy log is asked nothing. A log
+// that holds nothing above is no gap yet: the next record written shows it, and until
+// then a leader just replaced answers the same.
+func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance statelog.Stance,
+	stats jetstream.LogStats, rows []coord.NodePositions) (bool, error) {
+
+	at := stance.At
+	gap := logGap{}
+	if running.spec.Replay == statelog.ReplayStrict && at.Seq < stats.LastSeq &&
+		at.Seq+1 >= stats.FirstSeq && running.progress.stood(at.Seq) &&
+		sameStream(stance.KeyedTo, stats.CreatedAt) && !running.runner.Diverged() {
+
+		through, err := gapAfter(ctx, running.log, at.Seq)
+		if err != nil {
+			return running.gapThrough.Load() > at.Seq, err
+		}
+		if through > 0 {
+			gap = logGap{from: at.Seq + 1, through: through}
+			if gap.peer, err = s.appliedThrough(ctx, running, stance, gap.through, rows); err != nil {
+				return running.gapThrough.Load() > at.Seq, err
+			}
+		}
+	}
+	if gap != running.gap {
+		running.gap = gap
+		sayGap(ctx, running, gap)
+	}
+	if gap.peer == "" {
+		running.gapThrough.Store(0)
+		return false, nil
+	}
+	running.gapThrough.Store(gap.through)
+	return true, nil
+}
+
+// gapAfter is the last of the records l lost right after seq, zero for none: where it
+// holds the next one, or nothing above.
+func gapAfter(ctx context.Context, l *jetstream.DomainLog, seq uint64) (uint64, error) {
+	next, held, err := l.FirstFrom(ctx, seq+1)
+	if err != nil || !held || next == seq+1 {
+		return 0, err
+	}
+	return next - 1, nil
+}
+
+// weighOnGap refuses a snapshot whose rows stop at a gap of the log too: this node would
+// stand there again. Asked before the transfer and after it, since the log may lose more
+// meanwhile, and only for a node that adopts because of one: any other is still better
+// off at the gap than below the log's floor.
+func weighOnGap(ctx context.Context, name string, l *jetstream.DomainLog, seq uint64) logWeighed {
+	through, err := gapAfter(ctx, l, seq)
+	switch {
+	case err != nil:
+		return logWeighed{unread: err}
+	case through > 0:
+		return logWeighed{refused: fmt.Errorf("%s's log lost the records from %d through %d, and the "+
+			"artefact's rows stop at %d, so adopting it would leave this node waiting for them still",
+			name, seq+1, through, seq)}
+	}
+	return logWeighed{}
+}
+
+// appliedThrough is a peer whose rows applied running's log through seq, "" for none: on
+// this node's stream and generation, since a sequence of another names another record, and
+// not evicted, since an evicted node donates nothing.
+func (s *stateLog) appliedThrough(ctx context.Context, running *runningLog, stance statelog.Stance,
+	seq uint64, rows []coord.NodePositions) (string, error) {
+
+	var peers []string
+	for _, row := range rows {
+		pos, runs := row.Domains[running.domain.Name()]
+		if runs && row.NodeID != s.nodeID && pos.Seq >= seq && pos.Generation == stance.At.Generation &&
+			sameStream(pos.StreamCreatedAt, stance.KeyedTo) && !pos.LogDiverged {
+			peers = append(peers, row.NodeID)
+		}
+	}
+	// A STABLE ORDER, so the peer a line names does not flip between beats.
+	slices.Sort(peers)
+	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), peers)
+	if err != nil {
+		return "", fmt.Errorf("engine: read which nodes are evicted from %s: %w", running.domain.Name(), err)
+	}
+	for _, peer := range peers {
+		if !evicted[peer] {
+			return peer, nil
+		}
+	}
+	return "", nil
+}
+
+// sayGap says a gap as it is found, or as a peer that applied it appears or goes. One that
+// ended says nothing: the adoption that ended it does.
+func sayGap(ctx context.Context, running *runningLog, gap logGap) {
+	if gap == (logGap{}) {
+		return
+	}
+	detail := "no node's row says it applied these records, so no snapshot brings them, and this " +
+		"node's rows for this log stand here; a peer that comes back having applied them ends it"
+	if gap.peer != "" {
+		detail = "the peer applied these records before the log lost them, so this node adopts a " +
+			"snapshot that holds them; a peer whose newest one is older takes another"
+	}
+	log.WarnContext(ctx, "statelog_records_lost",
+		"domain", running.domain.Name(), "stream", running.spec.Name,
+		"from", gap.from, "through", gap.through, "applied_by", gap.peer, "detail", detail)
+}
+
+// snapshotWants is what peers asked this node's next snapshot to cover, by log.
+type snapshotWants map[string]statelog.Position
+
+// snapshotAskedFor takes a peer's ask that this node's newest snapshot is too old for: the
+// loop takes another now, where this node's rows cover ALL the ask names, since a snapshot
+// is adopted whole ([statelog.DonorDeps.Short]). Otherwise the next would be refused too.
+func (s *stateLog) snapshotAskedFor(req statelog.OfferRequest) {
+	wants := snapshotWants{}
+	for name, need := range req.Need {
+		running := s.Domain(name)
+		if running == nil {
+			return
+		}
+		at := running.runner.Committed()
+		gen, named := req.Generations[name]
+		if at.Seq < need || named && gen != at.Generation {
+			return
+		}
+		wants[name] = statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: need}
+	}
+	s.wants.Store(&wants)
+	s.nudgeSnapshot()
+}
+
+// wantsNewer reports whether a peer asked for more than m covers
+// ([statelog.SnapshotDeps.Asked]).
+func (s *stateLog) wantsNewer(m statelog.Manifest) bool {
+	wants := s.wants.Load()
+	if wants == nil {
+		return false
+	}
+	for name, want := range *wants {
+		if have := m.Domains[name]; have.Generation == want.Generation && have.Seq < want.Seq {
+			return true
+		}
+	}
+	return false
+}

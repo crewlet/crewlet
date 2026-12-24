@@ -155,3 +155,41 @@ func (m walkedMsg) Subject() string { return m.subject }
 func (m walkedMsg) Metadata() (*jetstream.MsgMetadata, error) {
 	return &jetstream.MsgMetadata{Sequence: jetstream.SequencePair{Stream: m.seq}, NumPending: m.pending}, nil
 }
+
+// WHAT A LOG HOLDS AT OR PAST A SEQUENCE IS FOUND ACROSS THE RECORDS IT LOST, by its leader
+// and through a consumer alike, and "nothing" is no error.
+//
+// Mutation: answer the sequence asked about, and the removed ones read as held.
+func TestTheFirstRecordFromASequenceIsFoundPastTheLostOnes(t *testing.T) {
+	t.Parallel()
+	q := copyReadQueue(t)
+	for seq := uint64(2); seq <= 5; seq++ {
+		copyPublish(t, q, "copyread.a", seq)
+	}
+	stream, err := q.js.Stream(t.Context(), copiedStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seq := range []uint64{2, 3, 5} {
+		if err := stream.DeleteMsg(t.Context(), seq); err != nil {
+			t.Fatalf("delete %d: %v", seq, err)
+		}
+	}
+	byLeader, err := q.DomainLog(t.Context(), copiedStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byConsumer, err := q.DomainLog(t.Context(), copiedStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byConsumer.copies = q.copiesOf(copiedStream, byConsumer.leader)
+	for how, log := range map[string]*DomainLog{"by its leader": byLeader, "through a consumer": byConsumer} {
+		for from, want := range map[uint64]uint64{1: 1, 2: 4, 3: 4, 4: 4, 5: 0, 9: 0} {
+			got, held, err := log.FirstFrom(t.Context(), from)
+			if err != nil || got != want || held != (want > 0) {
+				t.Errorf("%s: the first record from %d = %d (held %v, %v), want %d", how, from, got, held, err, want)
+			}
+		}
+	}
+}

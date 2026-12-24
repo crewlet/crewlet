@@ -392,6 +392,32 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	return msg.Subject, msg.Data, msg.Time, true, nil
 }
 
+// FirstFrom is the sequence of the first record the log holds at or past seq; false with
+// a nil error where it holds none. FOUND BY SEQUENCE, so a record in a file the server
+// cannot open or read is an error, never passed over; one damaged in a file that reads, or
+// whose file the server lost, is ([jsapi.Leader.At]). Across a leaf's link it reads headers
+// alone.
+func (l *DomainLog) FirstFrom(ctx context.Context, seq uint64) (uint64, bool, error) {
+	var first uint64
+	var err error
+	if l.copies != nil {
+		var found copyAt
+		found, err = l.copies.next(ctx, seq)
+		first = found.place.Seq
+	} else {
+		var msg jsapi.Message
+		msg, err = l.leader.Next(ctx, ">", seq)
+		if errors.Is(err, jsapi.ErrNoMessage) {
+			return 0, false, nil
+		}
+		first = msg.Sequence
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("jetstream: read %q from %d: %w", l.name, seq, err)
+	}
+	return first, first > 0, nil
+}
+
 // Since is the oldest record the log holds that was stored at or after the instant
 // at, and when it was stored; false with a nil error where it holds none.
 //

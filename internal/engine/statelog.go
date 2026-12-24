@@ -123,6 +123,13 @@ type runningLog struct {
 	// ([stateLog.observeLacking]).
 	lacksSince atomic.Bool
 
+	// gapThrough is the last of the records this log lost right after this node's
+	// checkpoint, where a peer applied them, so only its snapshot brings them; zero
+	// otherwise ([stateLog.observeGap]). gap is what the last beat found, used under
+	// [stateLog.publishing].
+	gapThrough atomic.Uint64
+	gap        logGap
+
 	// looks is what the heartbeat remembers of asking about its peers' records.
 	looks peerLooks
 
@@ -314,9 +321,14 @@ type stateLog struct {
 	// generation, an adoption replaced its rows, a restore after a failed
 	// adoption), since a joiner asks for each domain's current generation and
 	// would otherwise wait up to the interval. Also for an applier's first
-	// drain, which ends `unhydrated` ([statelog.RunnerDeps.OnDrained]).
+	// drain, which ends `unhydrated` ([statelog.RunnerDeps.OnDrained]), and for a
+	// peer that needs more than the artefact covers ([stateLog.snapshotAskedFor]).
 	// Buffered by one: a second pending nudge adds nothing.
 	snapshotNudge chan struct{}
+
+	// wants is what the last peer to ask needed of a snapshot that this node's newest
+	// was too old for ([stateLog.snapshotAskedFor]), nil before any.
+	wants atomic.Pointer[snapshotWants]
 
 	// heartbeatNudge wakes the position heartbeat early when this node has
 	// just taken an artefact: the trim's snapshot term and a joiner count
@@ -2857,6 +2869,17 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if lacksRemoved(domain, at, keyed, stats, gone.Below, time.Now()) ||
 			running != nil && running.lacksSince.Load() {
 			behind = append(behind, name)
+		} else if running != nil && running.gapThrough.Load() > at.Seq {
+			// PAST THE WHOLE GAP, or the artefact would stop in it as these rows do,
+			// and as it is now: the log may have lost more since the beat.
+			through, gapErr := gapAfter(ctx, appendTo, at.Seq)
+			if gapErr != nil {
+				return joinNeed{}, gapErr
+			}
+			if through > 0 {
+				behind = append(behind, name)
+				want.Need[name] = max(want.Need[name], through)
+			}
 		}
 	}
 	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows}
@@ -3023,7 +3046,12 @@ func (s *stateLog) weighCopy(ctx context.Context, logs map[string]*jetstream.Dom
 	var wg sync.WaitGroup
 	for i, domain := range domains {
 		wg.Go(func() {
-			found[i] = weighOnLog(ctx, domain, logs[domain.Name()], m.Domains[domain.Name()], floors, s.removedOf(domain))
+			at, l := m.Domains[domain.Name()], logs[domain.Name()]
+			found[i] = weighOnLog(ctx, domain, l, at, floors, s.removedOf(domain))
+			if running := s.Domain(domain.Name()); running != nil && running.gapThrough.Load() > 0 &&
+				found[i].refused == nil && found[i].unread == nil {
+				found[i] = weighOnGap(ctx, domain.Name(), l, at.Seq)
+			}
 		})
 	}
 	wg.Wait()
@@ -3464,6 +3492,7 @@ func (s *stateLog) donorDeps(root string, dial statelog.Dialer) statelog.DonorDe
 		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
 			return statelog.HoldsConsumed(ctx, s.estate().Reader(), s.registered(), asked)
 		},
+		Short: s.snapshotAskedFor,
 	}
 }
 
@@ -3485,6 +3514,7 @@ func (e *Engine) snapshotterOf(s *stateLog, dir string, interval time.Duration) 
 			return e.recipients(ctx, s)
 		},
 		Interval: interval,
+		Asked:    s.wantsNewer,
 	})
 }
 
@@ -3495,8 +3525,9 @@ func (e *Engine) snapshotterOf(s *stateLog, dir string, interval time.Duration) 
 // node restarted more often than the interval would never take one and the
 // fleet would have no donor. A taken snapshot, or `recent`, is a question of
 // staleness and waits ([snapshotWaits.after]). A reanchor, an adoption, a
-// restore or a first drain wakes the loop at once ([stateLog.nudgeSnapshot]),
-// since each leaves an artefact a joiner refuses or ends `unhydrated`.
+// restore, a first drain or a peer's ask the artefact is too old for wakes the
+// loop at once ([stateLog.nudgeSnapshot]), since each leaves an artefact a
+// joiner refuses or ends `unhydrated`.
 func (e *Engine) snapshotLoop(s *stateLog, snap snapshotTaker,
 	dir string, waits snapshotWaits) {
 
@@ -4126,6 +4157,21 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			s.verifyCheckpoint(ctx, name, running.runner)
 			if s.observeLacking(ctx, running, at, stats) {
 				below = true
+			}
+			// Whether the log lost the record this node applies next, which a
+			// peer that applied it brings by its snapshot (loggap.go). On the
+			// reading the passed verdict was judged from, as the one below.
+			if genErr(name) == nil {
+				lost, gapErr := s.observeGap(ctx, running, stance, stats, rows)
+				below = below || lost
+				// NOT WHILE AN ADOPTION HAS THE FILE CLOSED, which may be this one's.
+				if gapErr != nil && ctx.Err() == nil && !errors.Is(gapErr, store.ErrNoEstate) {
+					log.WarnContext(ctx, "statelog_records_lost_unread",
+						"node", s.nodeID, "domain", name, "error", gapErr.Error(),
+						"detail", "this node's checkpoint stands still, and whether the "+
+							"log still holds the record after it, or a peer applied it, "+
+							"could not be read this beat; the next asks again")
+				}
 			}
 			// Whether a peer's rows hold records this log lost, which refuses
 			// this node's writes of it: against the same end, and only on the

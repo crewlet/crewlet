@@ -92,8 +92,9 @@ type OfferRequest struct {
 
 	// Need is, per domain, the lowest position an artefact must name to
 	// be usable: one below the higher of the stream's first surviving
-	// sequence and the published trim floor. An offer below it names a
-	// resume point whose records are already gone.
+	// sequence and the published trim floor, or the last of the records the
+	// log lost after the joiner's checkpoint, where that is higher. An offer
+	// below it names a resume point whose records are already gone.
 	Need map[string]uint64 `json:"need"`
 
 	// Generations is, per domain, the generation the joiner's live stream
@@ -286,6 +287,11 @@ type DonorDeps struct {
 	// ([HoldsConsumed]). Required: a donor that can't say keeps every joiner it is
 	// asked by out.
 	Holds func(ctx context.Context, asked map[string]AskedRecord) (map[string]bool, error)
+
+	// Short is told of an ask this node's artefact is too old for, on a log both
+	// are on one generation of: without it the asking node waits for the next one,
+	// up to the snapshot interval away. Nil tells nobody. It must not block.
+	Short func(OfferRequest)
 
 	// MaxTransfers bounds how many fetches this node streams at once; zero
 	// takes [DefaultMaxTransfers]. Each transfer holds a goroutine, an open
@@ -536,6 +542,9 @@ func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 				"detail", "whether this node's rows hold what the asking node's do "+
 					"couldn't be read, so it doesn't take the snapshot and asks again")
 		}
+		if err == nil && d.deps.Short != nil && m.short(req) {
+			d.deps.Short(req)
+		}
 	}
 	body, err := json.Marshal(answer)
 	if err != nil {
@@ -547,6 +556,19 @@ func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 		d.log.WarnContext(ctx, "statelog_snapshot_offer_failed",
 			"node", d.deps.NodeID, "error", err.Error())
 	}
+}
+
+// short reports an artefact below what req needs of a log at its own generation: one
+// taken later covers it, where one of another generation is another history's.
+func (m Manifest) short(req OfferRequest) bool {
+	for name, need := range req.Need {
+		pos, named := m.Domains[name]
+		gen, asked := req.Generations[name]
+		if named && pos.Seq < need && (!asked || gen == pos.Generation) {
+			return true
+		}
+	}
+	return false
 }
 
 // stream sends the artefact the fetch names to the deliver subject its body
