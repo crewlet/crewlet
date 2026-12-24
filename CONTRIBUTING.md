@@ -107,7 +107,8 @@ refuses any other naming it. A build that cannot start says so when the recipe
 asks it its version, naming that `deb.deps`.
 
 **The pinned Chromiums.** Every make target that runs the whole suite (`test`,
-`test-solo`, `test-norace`) depends on `make chromium`, names the two builds,
+`test-solo`, `test-norace`), and `test-gates` for the one gate that reads each
+build's protocol, depends on `make chromium`, names the two builds,
 `CREWLET_TEST_CHROMIUM` and `CREWLET_TEST_CHROMIUM_FLOOR`, each the path
 `scripts/chromium.sh newest` or `floor` prints (the Makefile's `CHROMIUM_ENV`),
 and requires them (`CREWLET_REQUIRE_PREREQUISITES=1`). Every case that drives a
@@ -257,7 +258,7 @@ go vet ./...
 golangci-lint run        # what CI's lint job runs
 go build ./...
 make git         # the pinned gits, built once a machine (both test targets need it)
-make chromium    # the pinned Chromiums, fetched once a machine (both test targets need them)
+make chromium    # the pinned Chromiums, fetched once a machine (both test targets and test-gates need them)
 make node        # the floor Node with its npm, fetched once a machine (both test targets need it)
 make playwright-tree  # the Playwright tree, installed with npm once per lock (both test targets need it)
 make dashboard   # the dashboard, with npm (both test targets rebuild it where dashboard/ changed)

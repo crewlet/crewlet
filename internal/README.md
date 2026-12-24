@@ -335,6 +335,7 @@
 | `docsgate` | Test-only gates holding the tree's markdown links, anchors, docs index, coordination-bucket inventories and the always-loaded agent instructions to the files and code they name |
 | `commentgate` | Test-only: holds every comment block outside a package doc to 12 lines and every row of this file to one line, each against an inventory of older code that only shrinks (#1474) |
 | `publishgate` | Test-only: holds the workflows that publish the engine's image, and the scripts they ask the registry with, to a signature, a provenance and tags the registry really shows |
+| `devtoolsgate` | Test-only: no Go text but the artifact render's client names a DevTools method either pinned Chromium describes (ADR-0165) |
 | `prefixgate` | Test-only: `api/httpjson`'s table of the module's package names is the tree's packages, both ways |
 | `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why it may be left out, and the dashboard's wire types declare each as it is sent, each against an inventory of older code that only shrinks |
 | `docslinks` | Test-only guard that every docs-site link this repository carries names a page the site builds under its product and version segment. |

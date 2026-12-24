@@ -664,17 +664,17 @@ CHROMIUM_PINS := newest floor
 chromium: ## fetch the pinned Chromiums the suite drives (scripts/chromium-pin.env; needs curl and unzip)
 	@for pin in $(CHROMIUM_PINS); do scripts/chromium.sh $$pin >/dev/null || exit 1; done
 
-# THE CHROMIUMS EVERY TARGET THAT RUNS THE WHOLE SUITE NAMES: the newest and the
-# floor's builds, in CREWLET_TEST_CHROMIUM and CREWLET_TEST_CHROMIUM_FLOOR,
-# which internal/browser/chromiumtest reads — a case that drives Chromium
-# drives both, but for one whose doc says why the floor adds nothing to its
-# claim, and a build that is not named fails the case under REQUIRED (below).
-# Each from scripts/chromium.sh, which a target's `chromium` prerequisite has
-# already fetched, so here it only prints the path. STATEMENTS, as GIT_ENV's
-# are and for its reason: a prefix whose command failed would name an empty
-# path, and the cases would report it as unset rather than say the recipe
-# failed. A recipe line starts with it, and what follows it runs with both
-# named.
+# THE CHROMIUMS EVERY TARGET THAT RUNS THE WHOLE SUITE NAMES, and test-gates
+# with them: the newest and the floor's builds, in CREWLET_TEST_CHROMIUM and
+# CREWLET_TEST_CHROMIUM_FLOOR, which internal/browser/chromiumtest reads — a
+# case that drives Chromium drives both, but for one whose doc says why the
+# floor adds nothing to its claim, and a build that is not named fails the case
+# under REQUIRED (below). Each from scripts/chromium.sh, which a target's
+# `chromium` prerequisite has already fetched, so here it only prints the path.
+# STATEMENTS, as GIT_ENV's are and for its reason: a prefix whose command
+# failed would name an empty path, and the cases would report it as unset
+# rather than say the recipe failed. A recipe line starts with it, and what
+# follows it runs with both named.
 CHROMIUM_ENV = chromium_newest="$$(scripts/chromium.sh newest)" || exit 1; \
 	chromium_floor="$$(scripts/chromium.sh floor)" || exit 1; \
 	export CREWLET_TEST_CHROMIUM="$$chromium_newest" CREWLET_TEST_CHROMIUM_FLOOR="$$chromium_floor";
@@ -1126,13 +1126,16 @@ test-solo: require-node git chromium node playwright-tree $(UI_BUILT) ## the pac
 # The module is compiled first, by one command: each gate that types it asks for
 # every package's export data, and started together on a cold cache each would
 # compile them all. -every-package, so a gate that ran no test is red.
+#
+# The pinned Chromiums for one gate, internal/devtoolsgate, which reads each
+# pin's own protocol for the names it refuses.
 GATES_RACE    ?=
 GATES_AT_ONCE  = $(if $(GATES_RACE),1,$(PARALLEL_HALF_PACKAGES))
-test-gates: ## the gates over the source tree, without -race (ci: build + vet)
+test-gates: chromium ## the gates over the source tree, without -race (ci: build + vet)
 	@test -n "$(GATES_PKGS)" || { echo "the gates' partition printed no packages; internal/solo/partition said why above" >&2; exit 1; }
 	$(GO) list -e -export -deps $(GATES_RACE) -f '{{.ImportPath}}' ./... > /dev/null
 	$(call PREBUILD,$(GATES_RACE),$(GATES_PKGS))
-	$(REQUIRED) $(GO) run ./internal/solo/partition -p $(GATES_AT_ONCE) -units gates | $(SKIPGATE) -p $(GATES_AT_ONCE) -every-package -units - -- $(GO) test $(GATES_RACE) $(GOTESTRUN) -json
+	$(CHROMIUM_ENV) $(REQUIRED) $(GO) run ./internal/solo/partition -p $(GATES_AT_ONCE) -units gates | $(SKIPGATE) -p $(GATES_AT_ONCE) -every-package -units - -- $(GO) test $(GATES_RACE) $(GOTESTRUN) -json
 
 # The units `make test` and `make test-solo` run for TEST_SHARD and
 # TEST_WEIGHTS, one `go test`'s trailing arguments a line: ci.yml's plan

@@ -33,7 +33,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"confluence": true, "control": true, "coord": true, "copilottrust": true,
 		"coordtest": true, "costlimit": true, "credential": true, "cron": true,
 		"dashspec": true, "datadog": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true,
-		"digitalocean": true, "docindex": true, "doclet": true, "docsgate": true, "e2e": true,
+		"digitalocean": true, "docindex": true, "doclet": true, "devtoolsgate": true, "docsgate": true, "e2e": true,
 		"engine": true, "enginedocs": true, "engineparent": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
 		"eventfan": true, "eventfantest": true, "events": true, "execstate": true, "expo": true,
 		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,

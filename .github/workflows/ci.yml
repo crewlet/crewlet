@@ -132,6 +132,35 @@ jobs:
         with:
           path: ${{ env.GOMODCACHE }}
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      # THE PINNED CHROMIUMS (`make chromium`, the Makefile's `##@ The pinned
+      # Chromiums`), cached as the gits are, keyed on the pin file's CHROMIUM_
+      # lines and the recipe's `layout=` line, which name the builds, so a
+      # comment edit downloads nothing. Without the cache every job that drives
+      # one would download about 0.4 GB from Google's bucket. No library is
+      # installed: the runner image ships Google Chrome, so what a build links is
+      # there. This job's are for one of the gates below, which reads each pin's
+      # protocol, and come before the build because those run where it is red.
+      - &chromium-cache-dir
+        name: name the pinned Chromiums' cache directory, and read what names their builds
+        id: chromium-key
+        run: |
+          echo "CREWLET_CHROMIUM_CACHE=$HOME/.cache/crewlet/chromium" >> "$GITHUB_ENV"
+          echo "layout=$(sed -n 's/^layout=\([0-9][0-9]*\)$/\1/p' scripts/chromium.sh)" >> "$GITHUB_OUTPUT"
+          echo "pins=$(grep '^CHROMIUM_' scripts/chromium-pin.env | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+      - &chromium-restore
+        name: restore the pinned Chromiums main fetched
+        id: chromium
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CREWLET_CHROMIUM_CACHE }}
+          key: chromium-${{ runner.os }}-${{ runner.arch }}-l${{ steps.chromium-key.outputs.layout }}.${{ steps.chromium-key.outputs.pins }}
+      # CHROMIUM'S OWN SANDBOX needs unprivileged user namespaces, which
+      # AppArmor restricts on GitHub's Ubuntu runners. Lifted for the job, the
+      # box helper's `required` cases prove the sandbox runs rather than only
+      # that the browser is withheld. The runner is discarded with the job.
+      - &chromium-sandbox
+        name: Chromium's own sandbox, allowed its user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: go build ./...
       # THE ONLY VET THE TEST PACKAGES GET. Both test targets run `go test
       # -vet=off` (the Makefile's GOTESTRUN says why): `go vet ./...` runs every
@@ -840,26 +869,8 @@ jobs:
             "$APT_UPDATE"
             sudo apt-get install -y --no-install-recommends $missing
           fi
-      # THE PINNED CHROMIUMS (`make chromium`, the Makefile's `##@ The pinned
-      # Chromiums`), cached as the gits are, keyed on the pin file's CHROMIUM_
-      # lines and the recipe's `layout=` line, which name the builds, so a
-      # comment edit downloads nothing. Without the cache every shard would
-      # download about 0.4 GB from Google's bucket. No library is installed: the
-      # runner image ships Google Chrome, so what a build links is there.
-      - &chromium-cache-dir
-        name: name the pinned Chromiums' cache directory, and read what names their builds
-        id: chromium-key
-        run: |
-          echo "CREWLET_CHROMIUM_CACHE=$HOME/.cache/crewlet/chromium" >> "$GITHUB_ENV"
-          echo "layout=$(sed -n 's/^layout=\([0-9][0-9]*\)$/\1/p' scripts/chromium.sh)" >> "$GITHUB_OUTPUT"
-          echo "pins=$(grep '^CHROMIUM_' scripts/chromium-pin.env | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
-      - &chromium-restore
-        name: restore the pinned Chromiums main fetched
-        id: chromium
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CREWLET_CHROMIUM_CACHE }}
-          key: chromium-${{ runner.os }}-${{ runner.arch }}-l${{ steps.chromium-key.outputs.layout }}.${{ steps.chromium-key.outputs.pins }}
+      - *chromium-cache-dir
+      - *chromium-restore
       # THE SSHD TEST IMAGES, a tar each, which internal/ssh/sshdtest loads
       # through internal/imagetest rather than building through apt (`go doc
       # ./internal/imagetest` says why). Keyed on the two files that define
@@ -913,13 +924,7 @@ jobs:
       # install the Playwright tree with each Node's own npm, and internal/e2e's
       # replay through the protocol module this run built.
       - *setup-node
-      # CHROMIUM'S OWN SANDBOX needs unprivileged user namespaces, which
-      # AppArmor restricts on GitHub's Ubuntu runners. Lifted for the job, the
-      # box helper's `required` cases prove the sandbox runs rather than only
-      # that the browser is withheld. The runner is discarded with the job.
-      - &chromium-sandbox
-        name: Chromium's own sandbox, allowed its user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - *chromium-sandbox
       # Made before the tests and saved before them, so a red shard still saves
       # what it built: every later run would make it again.
       - name: the pinned gits, Chromiums, floor Node and Playwright tree
@@ -1177,6 +1182,9 @@ jobs:
       - *go-caches
       - *gomod-restore
       - *suite-build-restore
+      - *chromium-cache-dir
+      - *chromium-restore
+      - *chromium-sandbox
       - run: make test-gates GATES_RACE=-race
 
   # THE CHECK `main`'s RULESET REQUIRES for the solo half, by its exact name:
