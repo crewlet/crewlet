@@ -82,6 +82,11 @@ func (k *keptRestore) Session(ctx context.Context, handle, turn string) (executo
 	return row, nil
 }
 
+// CopiedSession is Session: this log is one copy, never behind itself.
+func (k *keptRestore) CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	return k.Session(ctx, handle, turn)
+}
+
 // Open streams the archive row's object holds, as the store streams one
 // opened: an object it does not hold, or every object where fetches fail, is
 // unreadable.
