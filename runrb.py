@@ -125,7 +125,7 @@ B('stuck-where-another-node-has-to-evict',A,'	} else if in.offLog() {\n		mine ='
 B('no-way-on-past-a-restored-log',A,'	return (in.Trimmed || in.offLog() ||','	return (in.Trimmed ||',CH+' '+SP,CASES+'|'+MODEL),
 B('another-log-a-restore-took-splits',A,'return !e.Trimmed && !e.OffLog })','return !e.Trimmed })',CH+' '+SP,CORE),
 B('told-to-evict-where-it-cant',A,'		gone = in.offLogRemedy(evict)\n','		_ = in.offLogRemedy(evict)\n',CH+' '+SP,CASES+'|'+CORE),
-B('an-unplaced-eviction-of-it-not-said',R,'; untold && !guard.Force {','; false && untold {',CH,CASES),
+B('an-unplaced-eviction-of-it-not-said',R,'; untold && !guard.Force {','; untold && func() bool { println("REACHED"); return false }() {',CH,CASES),
 B('alone-past-a-restored-log-it-stays-out',R,'		says.Back = guard.Force && in.goesOn() && in.offLog() && !gates.whole\n','',CH,CASES+'|'+MODEL),
 B('a-readmission-on-the-new-log-not-asked',R,'	if gates.readmits(d.NodeID) {','	if false {',CH,CASES),
 B('a-readmitted-one-writes-nothing',G,' && !gates.readmits(p.nodeID) {',' {',CH,CASES),

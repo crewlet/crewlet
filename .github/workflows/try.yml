@@ -14,7 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestAPeerThatOpenedAGenerationMeanwhileOnARestoredLogIsGonePast'
+          - 'cases'
+          - 'seeds 1000000-1000400 600000-600300 1000044'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000400'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: bf5954f5314407c0708efc662859d952c73daca0
+          ref: cabe000d16d8b9349d33be60bf40c7772150055d
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
