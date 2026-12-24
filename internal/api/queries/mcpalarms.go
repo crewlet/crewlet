@@ -63,10 +63,10 @@ type MCPFix struct {
 type MCPFixKind string
 
 const (
-	// MCPFixRestart restarts the server's instances now rather than on the
-	// restart schedule (`POST /mcp-servers/{name}/retry`), only the named
-	// agent's where [MCPFix.Seat] names one.
-	MCPFixRestart MCPFixKind = "restart"
+	// MCPFixRetry tries the server's down instances now rather than on the
+	// restart schedule (`POST /mcp-servers/{name}/retry`), and leaves alone
+	// those that serve.
+	MCPFixRetry MCPFixKind = "retry"
 	// MCPFixIntegration opens the integration that mints the named agent's
 	// credential for the server, which the server's binding names
 	// (`GET /mcp-servers/{name}`'s `resolved.binding`).
@@ -90,7 +90,7 @@ const (
 )
 
 // MCPFixKinds is every gesture, for the gate holding the dashboard's copy.
-var MCPFixKinds = []MCPFixKind{MCPFixRestart, MCPFixIntegration, MCPFixEdit, MCPFixSignIn, MCPFixApprove,
+var MCPFixKinds = []MCPFixKind{MCPFixRetry, MCPFixIntegration, MCPFixEdit, MCPFixSignIn, MCPFixApprove,
 	MCPFixReview}
 
 // Valid reports whether k is a gesture this build sends.
@@ -107,14 +107,13 @@ type mcpFix struct {
 // PER-SERVER KINDS, held by a test, so a kind a later piece adds names its
 // gesture here or fails the suite rather than reaching the page with none.
 //
-// A SERVER NOTHING SERVES IS RESTARTED WHOLE, since every instance is down; a
-// partial one only where its failure is, so the agents it serves keep their
-// sessions. A wait is the integration's to end, a refused name the
-// configuration's, a held call a person's answer, and a changed tool a
-// person's review.
+// WHAT IS DOWN IS TRIED AGAIN, wherever it is, so the agents a partial outage
+// spares keep their sessions; the entry names only the instance down longest. A
+// wait is the integration's to end, a refused name the configuration's, a held
+// call a person's answer, and a changed tool a person's review.
 var mcpFixes = map[statelog.Kind]mcpFix{
-	statelog.KindMCPServerFailing:     {kind: MCPFixRestart},
-	statelog.KindMCPServerPartial:     {kind: MCPFixRestart, oneSeat: true},
+	statelog.KindMCPServerFailing:     {kind: MCPFixRetry},
+	statelog.KindMCPServerPartial:     {kind: MCPFixRetry},
 	statelog.KindMCPServerWaitingLong: {kind: MCPFixIntegration, oneSeat: true},
 	statelog.KindMCPToolsRefused:      {kind: MCPFixEdit},
 	statelog.KindMCPOAuthNeedsSignIn:  {kind: MCPFixSignIn},

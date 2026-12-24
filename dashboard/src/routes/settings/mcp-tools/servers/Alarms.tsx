@@ -11,11 +11,19 @@
  * out. An administrator's alone: a member's reading carries none.
  */
 
-import type { ReactNode } from "react";
-import { AttentionList, Button, ButtonLink, Text, type AttentionItem } from "@crewlethq/ui";
+import { useState, type ReactNode } from "react";
+import {
+  AttentionList,
+  Button,
+  ButtonLink,
+  Text,
+  useToast,
+  type AttentionItem,
+} from "@crewlethq/ui";
 import type { McpAlarm, McpAlarmEntry, McpServerNode, McpServerStatus } from "~/contract/mcp.ts";
 import { href } from "~/app/router.tsx";
 import { listed } from "~/lib/format.ts";
+import { retryServer } from "../api.ts";
 import type { McpData } from "../data.ts";
 import { DriftActions, ServerMark, type OnFlow } from "../parts.tsx";
 import { failureWords, FIX } from "../words.ts";
@@ -34,31 +42,63 @@ function cellFor(row: McpServerStatus | null, entry: McpAlarmEntry): McpServerNo
   return down[0] ?? null;
 }
 
+/**
+ * Tries now what is down of a server. PRESSED, AND NOT ASKED ABOUT FIRST: it
+ * ends no session, so no agent loses anything by it, where a restart does.
+ */
+function TryAgain({
+  server,
+  title,
+  onDone,
+}: {
+  server: string;
+  title: string;
+  onDone: () => void;
+}) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    const answer = await retryServer(server);
+    setBusy(false);
+    if (answer.kind !== "ok") {
+      toast.show({ variant: "danger", title: "Nothing was tried", message: answer.sentence });
+      return;
+    }
+    toast.show({
+      variant: "success",
+      title: `Trying ${title} again`,
+      message: "Each node starts what is down as it hears the request. What works is left alone.",
+    });
+    onDone();
+  };
+  return (
+    <Button size="small" variant="secondary" loading={busy} onClick={() => void go()}>
+      {FIX.retry}
+    </Button>
+  );
+}
+
 /** The fix's button: carried out here, or a link to where it is. */
 function Fix({
   entry,
   title,
   integration,
   onFlow,
+  reload,
 }: {
   entry: McpAlarmEntry;
   title: string;
   /** The integration a server's page knows the server reads, for `integration`. */
   integration: string;
   onFlow: OnFlow;
+  /** Reads the servers again, once a fix made here has been asked for. */
+  reload: () => void;
 }) {
   const server = entry.fix.server;
   switch (entry.fix.kind) {
-    case "restart":
-      return (
-        <Button
-          size="small"
-          variant="secondary"
-          onClick={() => onFlow("restart", server, entry.fix.seat ? { seat: entry.fix.seat } : {})}
-        >
-          {FIX.restart}
-        </Button>
-      );
+    case "retry":
+      return <TryAgain server={server} title={title} onDone={reload} />;
     case "integration":
       return integration ? (
         <ButtonLink
@@ -195,7 +235,15 @@ function itemFor(
       count: row?.refused_count ?? refused.length,
     }),
     meta,
-    action: <Fix entry={entry} title={title} integration={integration} onFlow={onFlow} />,
+    action: (
+      <Fix
+        entry={entry}
+        title={title}
+        integration={integration}
+        onFlow={onFlow}
+        reload={data.reload}
+      />
+    ),
     details: (
       <div className="mcp-alarm">
         {body ? <span>{body}</span> : null}

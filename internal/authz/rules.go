@@ -448,10 +448,13 @@ const (
 	// decision on a finding: records the company keeps, never config or a
 	// credential, which a fix's own route writes (ADR-0164).
 	ActionAdvisorRun Action = "advisor.run"
-	// ActionToolsRetry restarts an MCP server now (`POST
-	// /mcp-servers/{name}/retry`). Like a model's retry it changes RUNTIME
-	// state only, from the spec it runs.
-	ActionToolsRetry Action = "tools.retry"
+	// ActionToolsRetry tries now what is DOWN of an MCP server, as its own
+	// restart schedule would later (`POST /mcp-servers/{name}/retry`).
+	// ActionToolsRestart restarts it (`…/restart`): every serving session ends
+	// with the calls in flight on it, so it is a verb apart. Like a model's
+	// retry each changes RUNTIME state only, from the spec the server runs.
+	ActionToolsRetry   Action = "tools.retry"
+	ActionToolsRestart Action = "tools.restart"
 	// ActionToolsCheck tests an MCP server where it runs, never calling a tool
 	// (`POST /mcp-servers/{name}/check`), or checks an address before a server
 	// is added (`POST /mcp-probe`). Like a restart it changes no config or
@@ -1700,10 +1703,12 @@ var rules = map[Action]rule{
 	// THE ANALYST'S RUN is admin's with no step-up, for a model check's reason;
 	// the assistant proposes a run, since it spends tokens.
 	ActionAdvisorRun: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
-	// AN MCP SERVER'S RESTART is admin's with no step-up, for a model retry's
-	// reason; the assistant proposes it, since it ends every instance's session
-	// on every node it names.
-	ActionToolsRetry: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	// AN MCP SERVER'S RETRY AND ITS RESTART are admin's with no step-up, for a
+	// model retry's reason; the assistant proposes each, since a retry starts a
+	// process or dials an address on every node and a restart also ends every
+	// session it names.
+	ActionToolsRetry:   {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionToolsRestart: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
 	// AN MCP SERVER'S TEST is admin's with no step-up, for the restart's
 	// reason; the assistant proposes it, since it starts a process or dials an
 	// address on every node it names.

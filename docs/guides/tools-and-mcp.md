@@ -1165,7 +1165,7 @@ the engine's.
 
 - **Servers.** For an administrator, **Needs attention** lists each server an
   [alarm](#a-servers-alarms) stands on, with the one fix the engine names:
-  **Restart** (every instance, or the named agent's), **See its sign-in** (the
+  **Try again** (now, whatever of it is down), **See its sign-in** (the
   server's Connection tab, which links its integration's Agents tab),
   **Change its prefix** (the tool prefix, in the edit wizard, for names no agent
   is offered) or **Answer it** (the calls the server's tools hold for
@@ -2196,8 +2196,8 @@ On the node's [status record](../concepts/coordination.md#its-status-record), an
 | `server_restart_requested` | info | A person's [restart](#restarting-a-server-now) ended its session, and a fresh one is starting at once |
 | `server_replacement_waiting` | info | A restart into a new spec is waiting for `calls_in_flight` to answer before it stops the old process |
 | `server_refiled` | info | A revision moved the server's tool levels, `tool_prefix` or `tool_annotations`: its tools were filed again and its process runs on |
-| `mcp_restart_applied` | info | A node restarted, or tried now, what a person's restart asked of it: `restarted` and `retried` instances, `by`, and `asked`, the request dated on this node's clock by its `age` in the coordination store |
-| `mcp_restart_age_unread` | warn | The coordination store's clock could not be read as a restart was heard, so this node restarted what began before it heard the request (`age_unread`), what began since the request included |
+| `mcp_restart_applied` | info | A node did what a [restart or a retry](#restarting-a-server-now) asked of it: its `mode` (`all`, or `down` for a retry), the `restarted` and `retried` instances, `by`, and `asked`, the request dated on this node's clock by its `age` in the coordination store |
+| `mcp_restart_age_unread` | warn | The coordination store's clock could not be read as a restart or a retry was heard, so this node acted on what began before it heard the request (`age_unread`), what began since the request included |
 
 A server that keeps logging `server_exited` soon after each `server_restarted` is crashing on something it is asked to do or on its own environment; its `stderr_tail` usually says which. A run of `server_restart_failed` is a server that cannot start at all, the same diagnosis as a failed first start (`server_stderr_tail` above).
 
@@ -2234,9 +2234,14 @@ A failure that fits none has no class; the engine never guesses one, since a wro
 
 ### Restarting a server now
 
-**Restart** on a server's page ([`POST /mcp-servers/{name}/retry`](../reference/api-endpoints.md#post-mcp-serversnameretry)) restarts every instance of the server on every node, or one agent's instance on the node holding that agent's seat. An administrator may restart a server without stepping up, since it changes no configuration and no credential; Ask Crewlet prepares one for your approval.
+Two gestures start a server again without waiting for its schedule:
 
-The request is an ask every node hears once: each restarts the instances whose state began before it, dated on the node's own clock by how long the coordination store has held the request, never by the asking node's clock. A serving instance's session ends and a fresh one starts at once; an instance that is down is tried now, its schedule started again rather than at its next attempt up to six minutes away; an agent's instance whose first start failed gets a pass now. A restart naming a seat is carried out only by the node that holds the seat and can prove it. Calls in flight when a session ends are refused as possibly having taken effect, as for any server that goes down. A restart is never logged as the server failing, and it is recorded in the runtime audit as `mcp_server_acted`, refused ones included.
+- **Try again**, on the server's alarm ([`POST /mcp-servers/{name}/retry`](../reference/api-endpoints.md#post-mcp-serversnameretry)), tries what is down now and leaves every serving instance alone. It ends nothing, so it is made as you press it.
+- **Restart**, in the server's menu ([`POST /mcp-servers/{name}/restart`](../reference/api-endpoints.md#post-mcp-serversnamerestart)), starts every instance again, those that serve included, and asks you first. It is for a server that serves and misbehaves.
+
+Both act on every node, and over the API on one agent's instance alone, with its `seat`. An administrator may ask for either without stepping up, since neither changes the configuration or a credential; Ask Crewlet prepares one for your approval.
+
+The request is an ask every node hears once: each acts on the instances whose state began before it, dated on the node's own clock by how long the coordination store has held the request, never by the asking node's clock. An instance that is down is tried now, its schedule started again rather than at its next attempt up to six minutes away; an agent's instance whose first start failed gets a pass now; and under a restart, a serving instance's session ends and a fresh one starts at once. A request naming a seat is carried out only by the node that holds the seat and can prove it. Calls in flight when a session ends are refused as possibly having taken effect, as for any server that goes down. Neither is ever logged as the server failing, and each is recorded in the runtime audit as `mcp_server_acted`, refused ones included.
 ### A server's alarms
 
 Each kind raises one [alarm](../reference/alarms.md) listing every server it stands on. Every data node judges them from every live node's status record, so they read the same on any node; a server turned off raises none.
@@ -2252,7 +2257,7 @@ Each kind raises one [alarm](../reference/alarms.md) listing every server it sta
 
 The outage is measured from the instance that went down first, across its retries, so a server whose last serving instance goes down moves from `mcp_server_partial` to `mcp_server_failing` at once; the wait is measured likewise across the passes that hold the instance back.
 
-Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), and the health count. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: a restart (of the whole server where nothing serves, of one agent's instance where the rest serve), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
+Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), and the health count. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: [another try](#restarting-a-server-now) of what is down (`retry`), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
 
 ### Testing a server
 

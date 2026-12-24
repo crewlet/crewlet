@@ -3,7 +3,8 @@
  * (what each MCP server is doing on each live node, read off every node's
  * status record, beside what the configuration declares for it), one
  * server whole (`GET /mcp-servers/{name}`), its removal
- * (`DELETE /config/mcp-servers/{name}`) and its restart
+ * (`DELETE /config/mcp-servers/{name}`), its restart
+ * (`POST /mcp-servers/{name}/restart`) and another try of what is down of it
  * (`POST /mcp-servers/{name}/retry`).
  *
  * TWO READINGS OF EVERY READ. Whoever `config.read` admits reads the
@@ -302,16 +303,16 @@ export type McpAlarmKind =
   | "mcp_tools_changed";
 
 /**
- * The one gesture that fixes a server's alarm. `restart`: restart its
- * instances now (`POST /mcp-servers/{name}/retry`), only the named agent's
- * where `seat` names one. `integration`: the integration that mints the named
+ * The one gesture that fixes a server's alarm. `retry`: try its down instances
+ * now (`POST /mcp-servers/{name}/retry`), those that serve left alone.
+ * `integration`: the integration that mints the named
  * agent's credential, which the server's binding names. `edit`: the server's
  * configuration, its `tool_prefix`. `sign_in`: sign the company in to the
  * server again (`POST /mcp-servers/{name}/oauth`). `approve`: the calls the
  * named agent's run holds for approval on the server, each in `approvals`.
  * `review`: the server's changed tools, each in its detail's `changes`.
  */
-export type McpFixKind = "restart" | "integration" | "edit" | "sign_in" | "approve" | "review";
+export type McpFixKind = "retry" | "integration" | "edit" | "sign_in" | "approve" | "review";
 
 /** The gesture that fixes one server's alarm, and what it acts on. */
 interface McpFix {
@@ -1082,8 +1083,8 @@ export interface McpSignOut extends McpGrantRevocation {
 }
 
 /**
- * A restart as recorded (`202`): every node restarts each instance whose
- * state began before `at`, or the node holding `seat` that agent's instance.
+ * A restart, or a retry, as recorded (`202`): every node acts on each instance
+ * whose state began before `at`, or the node holding `seat` on that agent's.
  */
 export interface McpRestartAnswer {
   server: string;

@@ -1,7 +1,8 @@
 // Package mcpapi is Settings › MCP & tools' own routes, each mounted through
 // [authz.Router] with the verb it is decided by: `GET /mcp-catalogue`, what a
 // server is added from, `GET /mcp-servers/{name}`, one server whole,
-// `POST /mcp-servers/{name}/retry`, a restart of it now, the tests:
+// `POST /mcp-servers/{name}/retry`, what is down of it tried now, and
+// `POST /mcp-servers/{name}/restart`, all of it restarted, the tests:
 // `POST /mcp-servers/{name}/check` of a saved server, `POST /mcp-checks` of a
 // draft and `POST /mcp-probe` of an address before a server is added at it
 // (check.go), `PUT /mcp-servers/{name}/values/{key}`, a header or variable
@@ -36,9 +37,9 @@
 //
 // # A gesture is audited, refusals included
 //
-// A restart changes runtime state and writes no record anywhere else, and a
-// test starts a process or dials an address at a person's word, so every call
-// to either is one `mcp_server_acted`, its outcome and refusal read off the
+// A retry or a restart changes runtime state and writes no record anywhere
+// else, and a test starts a process or dials an address at a person's word, so
+// every call to one is one `mcp_server_acted`, its outcome and refusal read off the
 // answer the route wrote, and a refusal the guard made before the handler ran
 // is rendered through the same audit ([Service.refusedAudited]), as a model
 // gesture's is (internal/api/llmapi).
@@ -56,9 +57,10 @@
 // The catalogue sits outside `/mcp-servers/`, whose next segment is any name a
 // company gives a server, so no detail is shadowed by it; the two tests that
 // name no saved server (`/mcp-checks`, `/mcp-probe`) sit outside it alike.
-// A restart and a saved server's check are `tools.retry` and `tools.check`
-// (admin at any recency, the assistant on approval); a restart answers `202`
-// with the request as recorded, and a saved server's check is recorded as its
+// A retry, a restart and a saved server's check are `tools.retry`,
+// `tools.restart` and `tools.check` (admin at any recency, the assistant on
+// approval); the first two answer `202` with the request as recorded, and a
+// saved server's check is recorded as its
 // latest, which the detail answers as `last_check`. A draft check is decided
 // as the write it stands for (`config.write` and `secrets.write`) before its
 // body is read, and a probe as `config.write` on top, since it dials the
@@ -280,14 +282,21 @@ func (s *Service) Routes(mux authz.Mux) error {
 		http.HandlerFunc(s.serveDetail)); err != nil {
 		return err
 	}
-	// A RESTART ACTS ON THE SERVER ITS PATH NAMES AND KEEPS IT (authz.Effect),
-	// as a model's retry does, on its own verb. A router of its own renders
-	// the guard's refusal through the audit, so a refused call is recorded
-	// too.
-	restarts := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerRestart))
-	if err := restarts.Handle("POST /mcp-servers/{name}/retry",
+	// A RETRY AND A RESTART ACT ON THE SERVER THEIR PATH NAMES AND KEEP IT
+	// (authz.Effect), as a model's retry does. TWO ROUTES, NOT ONE WITH A MODE:
+	// a restart ends serving sessions and a retry never does, so each is decided
+	// by its own verb before a body is read. A router of its own renders the
+	// guard's refusal through the audit, so a refused call is recorded too.
+	retries := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerRetry))
+	if err := retries.Handle("POST /mcp-servers/{name}/retry",
 		authz.Policy{Action: authz.ActionToolsRetry}.Rewriting(),
-		s.audited(types.MCPServerRestart, s.serveRestart)); err != nil {
+		s.audited(types.MCPServerRetry, s.serveRestart(coord.MCPRestartDown))); err != nil {
+		return err
+	}
+	restarts := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerRestart))
+	if err := restarts.Handle("POST /mcp-servers/{name}/restart",
+		authz.Policy{Action: authz.ActionToolsRestart}.Rewriting(),
+		s.audited(types.MCPServerRestart, s.serveRestart(coord.MCPRestartAll))); err != nil {
 		return err
 	}
 	// A TEST OF A SAVED SERVER RECORDS ITS LATEST TEST, a write of the

@@ -8,9 +8,9 @@ import (
 
 // ---- MCP restarts -------------------------------------------------------- //
 
-// One record per server, and one per seat whose instance a person restarted,
-// a positions-register class with no age (internal/coord's mcprestart.go says
-// why), over [entryClass] keyed by the restart's entry.
+// One record per server or seat and mode, a positions-register class with no
+// age (internal/coord's mcprestart.go says why), over [entryClass] keyed by the
+// restart's entry.
 
 var restartClass = entryClass[coord.MCPRestart]{
 	name:   "the MCP restarts",
@@ -19,8 +19,8 @@ var restartClass = entryClass[coord.MCPRestart]{
 	entry:  coord.MCPRestartEntryOf,
 	stored: func(r coord.MCPRestart, entry string, version uint64) coord.MCPRestart {
 		// The entry it is filed under, whatever its body says; a key
-		// [coord.MCPRestartEntryOf] accepted names a server and maybe a seat.
-		r.Server, r.Seat, _ = coord.MCPRestartTarget(entry)
+		// [coord.MCPRestartEntryOf] accepted names each.
+		r.Server, r.Seat, r.Mode, _ = coord.MCPRestartTarget(entry)
 		r.At, r.Version, r.StoredAt = r.At.UTC(), version, coord.Stored[coord.InPositions]{}
 		return r
 	},
@@ -41,8 +41,8 @@ func (f *FleetStore) ListMCPRestarts(ctx context.Context) ([]coord.MCPRestart, e
 }
 
 // PutMCPRestart records a restart over whatever the entry holds: the latest
-// write in the register's order stands, whose restart is a superset of every
-// earlier one's (internal/coord's mcprestart.go).
+// write in the register's order stands, which starts again a superset of what
+// every earlier one of its entry did (internal/coord's mcprestart.go).
 func (f *FleetStore) PutMCPRestart(ctx context.Context, r coord.MCPRestart) (coord.MCPRestart, error) {
 	if err := r.Validate(); err != nil {
 		return coord.MCPRestart{}, err

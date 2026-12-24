@@ -171,7 +171,8 @@ var resources = []resource{
 	// say what they do or to what ([acted]).
 	{Path: "/config/revisions/{id}/revert", Action: "revert the configuration to"},
 	{Path: "/fleet/broker/remove-peer/{peer}", Action: "remove"},
-	{Path: "/mcp-servers/{name}/retry", Action: "restart", Noun: "MCP server"},
+	{Path: "/mcp-servers/{name}/retry", Action: "try again what is down of", Noun: "MCP server"},
+	{Path: "/mcp-servers/{name}/restart", Action: "restart", Noun: "MCP server"},
 	{Path: "/mcp-servers/{name}/check", Action: "test", Noun: "MCP server"},
 	{Path: "/mcp-servers/{name}/changes", Action: "review the changed tools of", Noun: "MCP server"},
 	{Path: "/mcp-checks", Action: "test", Noun: "an MCP server before it is saved", Singleton: true},

@@ -368,7 +368,9 @@ func (noChecks) LatestMCPCheck(context.Context, string) (coord.MCPCheck, bool, e
 // acceptingRestarter takes every restart it is asked for.
 type acceptingRestarter struct{}
 
-func (acceptingRestarter) RestartServer(_ context.Context, name, seat string, _ iam.Actor) (mcpapi.Restart, error) {
+func (acceptingRestarter) RestartServer(_ context.Context, name, seat string, _ coord.MCPRestartMode,
+	_ iam.Actor) (mcpapi.Restart, error) {
+
 	return mcpapi.Restart{Server: name, Seat: seat, At: time.Now(), Node: "node-1"}, nil
 }
 

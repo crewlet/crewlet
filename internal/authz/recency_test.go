@@ -279,7 +279,9 @@ func TestEveryAdminRowAsksForAProofOrSaysWhyNot(t *testing.T) {
 			"it clears a sit-out the vendor's next answer re-imposes if it still holds",
 		authz.ActionAdvisorRun: "the analyst's run and its answers change no config and no " +
 			"credential: they spend tokens under the company's own ceiling and keep a record",
-		authz.ActionToolsRetry: "a restart changes no config and no credential: " +
+		authz.ActionToolsRetry: "a retry changes no config and no credential: " +
+			"it tries now what is down of an MCP server, as its schedule would",
+		authz.ActionToolsRestart: "a restart changes no config and no credential: " +
 			"it starts an MCP server again from the spec it already runs",
 		authz.ActionToolsCheck: "a test changes no config and no credential: it brings " +
 			"up a connection of its own to a server and closes it, calling no tool",
