@@ -122,7 +122,7 @@ func TestAFireWhoseHolderCannotBeReadIsUnknown(t *testing.T) {
 	t.Parallel()
 	ns, nc := listeningServer(t)
 	store := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
-	claim, minute := uuid.New(), "20260314T0900"
+	claim, minute := uuid.New(), "20260314T0900Z"
 	if won, err := store.ClaimFire(t.Context(), minute, coord.FireClaim{Runner: "cto", ID: claim, At: time.Now()}); err != nil || !won {
 		t.Fatalf("the first claim = %v, %v", won, err)
 	}

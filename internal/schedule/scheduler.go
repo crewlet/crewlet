@@ -19,8 +19,8 @@
 // # The three things that carry the correctness
 //
 //  1. AT-MOST-ONCE, and it lives in the ledger, not here. Every fire is
-//     claimed before it is published, on an identity whose fire label is the
-//     LOCAL wall-clock minute. See [Claimer] and [FireLabel].
+//     claimed before it is published, on an identity whose fire label is its
+//     minute in UTC, whatever clock it came due on. See [Claimer] and [FireLabel].
 //
 //  2. NO FIRE GOES MISSING BETWEEN TWO HOLDERS. How far the schedules are
 //     settled is the fleet's ("The mark" below), and it never passes a fire
@@ -97,12 +97,13 @@
 // every fire since ([Scheduler.due]).
 //
 //   - It stands before the oldest fire that waits, whatever held that up.
-//   - A schedule it does not name was added or changed since ([scheduleID]), and
-//     is judged from its activation: it was never due before. A node that judged
+//   - A schedule it does not name was added or changed since ([scheduleID]), or
+//     still owes a fire from before it ([Scheduler.listed]), and is judged from its
+//     activation: it was never due before. A node that judged
 //     the old definition judges that one up to there ([Scheduler.open]); to any
-//     other its fires of just before the edit are in no history. One whose clock
-//     changed starts no earlier than the old one was judged up to: a minute has
-//     another name on each clock, so no claim refuses the second.
+//     other its fires of just before the edit are in no history. The two may both
+//     find a minute they share, on another clock too: it has one name
+//     ([FireLabel]), so the second claim is refused.
 //   - No mark is no past but a handover's. A company that switches its schedules off drops it.
 //   - It is written in the holder's clock and never goes back. A holder behind it
 //     judges nothing, and the store holds one written ahead to its own time.

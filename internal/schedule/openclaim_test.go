@@ -314,7 +314,7 @@ type brokenHistory struct {
 }
 
 func (b *brokenHistory) Record(ctx context.Context, run Run) error {
-	b.asked = append(b.asked, run.FireLabel[9:])
+	b.asked = append(b.asked, minuteOf(run))
 	if b.broken {
 		return errors.New("the disk is full")
 	}

@@ -171,7 +171,7 @@ func TestAnOutagePastTheCatchupCeilingAccountsForEveryFire(t *testing.T) {
 			sent := h.tick(tickAt(13, 50, 0)) + h.tick(tickAt(13, 50, 10))
 			got := map[string]Outcome{}
 			for _, row := range history.Rows() {
-				got[row.FireLabel[9:]] = row.Outcome
+				got[minuteOf(row)] = row.Outcome
 				if (row.TraceID != "") != (row.Outcome == OutcomeFired) {
 					t.Fatalf("%v names a trace, or lacks one, though only what was published has a turn", row)
 				}

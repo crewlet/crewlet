@@ -411,7 +411,7 @@ func TestARepeatedLocalHourYieldsTwoInstants(t *testing.T) {
 	// both UTC instants.
 	//
 	// Collapsing them is the LEDGER's job, not the evaluator's — the fire
-	// label is the local wall-clock stamp, so both share one identity and
+	// label names both by the first, so they share one identity and
 	// the schedule fires once. That split is deliberate, and this pins the
 	// evaluator's half of it: a change here that silently dropped one
 	// instant would move DST correctness into a place no test covers.

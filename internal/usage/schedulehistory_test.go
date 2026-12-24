@@ -48,7 +48,7 @@ func seedHistory(t *testing.T, db *store.DB, fires []historyFire) {
 				or(f.name, "check"),
 				// Each recorded an instant after the last, as a node writes them.
 				store.EncodeTime(f.recorded.Add(time.Duration(i)*time.Millisecond)), f.target,
-				string(f.outcome), store.EncodeTime(f.due), f.due.Format("20060102T1504")); err != nil {
+				string(f.outcome), store.EncodeTime(f.due), f.due.Format("20060102T1504Z")); err != nil {
 				return err
 			}
 		}

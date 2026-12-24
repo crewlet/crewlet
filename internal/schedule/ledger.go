@@ -57,7 +57,7 @@ const (
 	OutcomeFiredManually Outcome = "fired_manually"
 )
 
-// FireMinute is one schedule's fire at one local minute, whoever it was
+// FireMinute is one schedule's fire at one minute, whoever it was
 // addressed to: a [FireKey] without its runner.
 //
 // It is what a tick asks about before it records a missed fire
@@ -78,12 +78,8 @@ type FireMinute struct {
 	// schedule therefore lets a fire at the same minute run once more,
 	// which is the documented behaviour.
 	ScheduleName string
-	// FireLabel is the schedule's LOCAL wall-clock stamp (YYYYmmddTHHMM in
-	// its own timezone), never the UTC instant.
-	//
-	// That is what makes the dedupe DST-correct: on a fall-back day one
-	// local cron minute maps to two UTC instants, and both share a label,
-	// so the run fires once rather than twice. See [FireLabel].
+	// FireLabel names the minute the fire is of, in UTC ([FireLabel]), or the
+	// ask it was made on ([ManualFireLabel]).
 	FireLabel string
 }
 
@@ -231,18 +227,23 @@ type Ledger interface {
 	Purge(ctx context.Context, before time.Time) (int, error)
 }
 
-// FireLabel renders the identity stamp for a fire: the local wall-clock
-// minute, in the schedule's own timezone.
+// FireLabel names a fire's minute: in UTC (YYYYmmddTHHMMZ), and in an hour loc's
+// clock repeats, the FIRST of the two minutes that read alike. The evaluator
+// reports both (internal/cron's Expr.FireTimes); under one name the second loses
+// its claim, so a schedule at 02:30 fires once on a fall-back day.
 //
-// Local, not UTC, and that is the whole of the DST story on the ledger side.
-// A fall-back day repeats a local hour, so a 02:30 schedule has two UTC
-// instants that day; both render to one label, so the second one loses the
-// claim and the schedule fires once. The evaluator deliberately reports both
-// instants (see internal/cron's Expr.FireTimes) — collapsing them is this
-// function's job, and splitting the responsibility that way is what keeps each
-// half testable.
+// Never as the clock reads: a schedule moved to another clock would give a minute
+// it has fired a second name, and come back to names it has used.
 func FireLabel(fireUTC time.Time, loc *time.Location) string {
-	return fireUTC.In(loc).Format("20060102T1504")
+	local := fireUTC.In(loc)
+	if turned, _ := local.ZoneBounds(); !turned.IsZero() {
+		_, before := turned.Add(-time.Second).In(loc).Zone()
+		_, since := local.Zone()
+		if back := time.Duration(before-since) * time.Second; fireUTC.Sub(turned) < back {
+			fireUTC = fireUTC.Add(-back)
+		}
+	}
+	return fireUTC.UTC().Format("20060102T1504Z")
 }
 
 // ErrUnstamped is a [Run] handed to a ledger with no FiredAt.

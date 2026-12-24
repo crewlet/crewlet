@@ -233,8 +233,9 @@ The claim is shared, not node-local, because the scheduler is a
 drain, rolling upgrade): a peer reading its own database would find an empty
 ledger and re-fire what the previous holder claimed.
 
-`fire_label` is the schedule's **local wall-clock** stamp (`YYYYmmddTHHMM` in
-its timezone), not the UTC instant, so dedup is DST-correct (see
+`fire_label` is the fire's minute **in UTC** (`YYYYmmddTHHMMZ`), so a schedule moved
+to another clock keeps one name for each minute. In an hour the clock repeats it is
+the first of the two minutes, so a run fires once (see
 [DST & cron edge cases](#dst--cron-edge-cases)). The key escapes each of the five
 components, so a delimiter inside a unit or schedule name cannot make two fires
 claim one key. The first four name the **minute** and lead the key, runner last,
@@ -324,14 +325,6 @@ schedule in between had is neither sent nor missed. This takes a node that judge
 old definition. If the node restarts, judges nothing for longer than a handover or
 hands the duty over before the edit is judged, or while a fire of the old definition
 still waits, that fire is not in the history.
-
-**A changed clock starts where the old one stopped.** A minute has another name on
-each clock, so a fire could be claimed once under both. The new clock is therefore
-judged from the edit or from the last tick that judged the old one, whichever is
-later: a time only the new clock has, in the seconds before the node read the edit,
-is passed over. A clock moved west also comes back to minutes it has claimed: their
-fires are refused, without a row, until the new clock passes the time the old one had
-reached ([#3465](https://github.com/crewlet/crewlet/issues/3465)).
 
 **With no mark there is no past** but the handover's 40 s: a new company's schedules
 start now, and so do those of a fleet that was down for longer than the `fires` slot
@@ -639,7 +632,7 @@ own times. The next scheduled fire is unchanged.
 
 - **Its own claim.** The run is claimed in the `fires` slot like any fire (same
   scope, schedule and runner) but under a `fire_label` of its own derived from
-  the request (`manual-` and a digest), never a local minute. So it never takes
+  the request (`manual-` and a digest), never a minute. So it never takes
   the claim the cron's tick of the same minute needs, a tick never refuses it,
   and catchup's question about a minute is never answered by it. The same request
   sent again (a retry after a lost answer, the dashboard's `Idempotency-Key`) is
@@ -691,7 +684,7 @@ outlives the node and the turn that set it
 - **Fired by the same tick, sent until it is confirmed.** Each tick reads the
   follow-ups due across every seat and sends each through the dispatcher a
   schedule's fire takes: claimed in the `fires` slot (scope `followup`, the
-  follow-up's id as its scope id and name, the fire's local minute as its label,
+  follow-up's id as its scope id and name, the fire's minute as its label,
   `once` for a one-shot), held while the seat's
   [mailbox](#fires-that-wait-to-be-sent) is unconfirmed, and run under
   the default [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
@@ -850,7 +843,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 ## DST & cron edge cases
 
-- **Fall-back (clocks repeat an hour):** a cron time in the repeated hour maps to two UTC instants but one local fire-label, so the run **fires once**. (The claim identity uses the local wall-clock minute.)
+- **Fall-back (clocks repeat an hour):** a cron time in the repeated hour maps to two UTC instants. Both have the first one's `fire_label`, so the run **fires once**.
 - **Spring-forward (clocks skip an hour):** a cron time in the skipped hour has no instant that day, so it **does not run** and, nothing being "missed", leaves no `skipped_catchup` row. For a critical daily run use `timezone: UTC` or avoid the skipped hour, which **differs by zone**: 01:00–02:00 in `Europe/London`, 02:00–03:00 across most of the EU and the US, and other hours or dates in zones that shift differently. Check your zone; a `30 1 * * *` schedule on `Europe/London` is in the gap and silently skips one day a year.
 - **Day-of-week ranges don't wrap:** `sat-sun` is rejected as a descending range (Sunday is `0`). Write `6-7`, `sat,sun`, or `0,6` for weekends.
 - **Catchup window** is a bounded heuristic (half the period, clamped to `[catchup_min, catchup_max]`); for irregular cadences (e.g. `0 9 * * 1,5`) it approximates the inter-fire interval.

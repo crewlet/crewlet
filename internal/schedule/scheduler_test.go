@@ -328,7 +328,10 @@ func (h *harness) lastTick() time.Time {
 	return h.s.lastTick
 }
 
-// history is what became of each fire, by when it was due.
+// minuteOf is the time of day a tick's fire is named by, in UTC.
+func minuteOf(r Run) string { return strings.TrimSuffix(r.FireLabel[9:], "Z") }
+
+// history is what became of each fire, by the UTC minute it was due.
 func (h *harness) history() string {
 	h.t.Helper()
 	var out []string
@@ -337,7 +340,7 @@ func (h *harness) history() string {
 		if row.Outcome == OutcomeSkippedCatchup && row.TargetHandle != "" {
 			word += " by " + row.TargetHandle
 		}
-		out = append(out, row.FireLabel[9:]+" "+word)
+		out = append(out, minuteOf(row)+" "+word)
 	}
 	slices.Sort(out)
 	return strings.Join(out, ", ")
@@ -714,11 +717,75 @@ func TestAnUnparseableScheduleDoesNotStopTheOthers(t *testing.T) {
 
 // --- timezone -------------------------------------------------------------
 
+// A FIRE IS NAMED BY ITS MINUTE, whatever clock it came due on, and two minutes one
+// clock reads alike by the first of them: at either end of daylight saving, where it
+// moves by half an hour, and where a zone moved its offset for good. Mutation: name
+// it as the clock reads, or by its own minute alone.
+func TestAFireIsNamedByTheFirstMinuteItsClockReadsAlike(t *testing.T) {
+	t.Parallel()
+	for zone, c := range map[string]struct {
+		day   time.Time
+		twice int // how many minutes of the two days the clock reads for the second time
+	}{
+		"Europe/Berlin":       {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 60},
+		"America/New_York":    {time.Date(2026, time.March, 7, 12, 0, 0, 0, time.UTC), 0},
+		"Australia/Lord_Howe": {time.Date(2026, time.April, 4, 0, 0, 0, 0, time.UTC), 30},
+		"America/Caracas":     {time.Date(2007, time.December, 8, 12, 0, 0, 0, time.UTC), 30},
+		"Europe/Moscow":       {time.Date(2014, time.October, 25, 12, 0, 0, 0, time.UTC), 60},
+		"Pacific/Apia":        {time.Date(2011, time.December, 29, 12, 0, 0, 0, time.UTC), 0},
+		"Asia/Kolkata":        {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 0},
+		"UTC":                 {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 0},
+	} {
+		loc, first, twice := mustZone(t, zone), map[string]string{}, 0
+		for m := range 2 * 24 * 60 {
+			at := c.day.Add(time.Duration(m) * time.Minute)
+			reads := at.In(loc).Format(time.DateTime)
+			if _, before := first[reads]; before {
+				twice++
+			} else {
+				first[reads] = at.Format("20060102T1504Z")
+			}
+			if got := FireLabel(at, loc); got != first[reads] {
+				t.Fatalf("%s: the fire of %v, which reads %s, is named %s, want %s", zone, at, reads, got, first[reads])
+			}
+		}
+		if twice != c.twice {
+			t.Errorf("%s read %d minutes twice, want %d: the case is about them", zone, twice, c.twice)
+		}
+	}
+}
+
+// A CLOCK MOVED WEST GOES ON FIRING: it comes back to hours the old one has read, and
+// none of them is a minute already fired. Mutation: name a fire as its clock reads,
+// and the schedule is silent, without a row, for the hours the clock went back.
+func TestAClockMovedWestGoesOnFiring(t *testing.T) {
+	t.Parallel()
+	often := hourlyFrom("s", "0,30 * * * *")
+	moved := often
+	often.Timezone = "Asia/Kolkata"
+	activated := tickAt(2, 0, 0)
+	h := build(t, roleOrg(often), func(o *Options) { o.Activated = func() time.Time { return activated } })
+	h.seed(tickAt(2, 59, 30))
+	for m := 3 * 60; m < 8*60; m += 30 {
+		h.tick(tickAt(m/60, m%60, 10))
+	}
+	activated = tickAt(7, 45, 0)
+	h.reload(roleOrg(moved))
+	for m := 8 * 60; m < 14*60; m += 30 {
+		if got := h.tick(tickAt(m/60, m%60, 10)); got != 1 {
+			t.Errorf("%02d:%02d on the new clock: sent %d fires, want one", m/60, m%60, got)
+		}
+	}
+	if got := len(h.ledger.rows(t)); got != 22 {
+		t.Errorf("the history holds %d fires of the 22 half hours", got)
+	}
+}
+
 func TestADSTFallbackFiresOnce(t *testing.T) {
 	t.Parallel()
 	// Europe/Amsterdam falls back 2026-10-25 03:00 -> 02:00, so local 02:30
 	// happens at both 00:30 and 01:30 UTC. A `30 2 * * *` schedule fires
-	// ONCE, deduped on the shared local fire label.
+	// ONCE, deduped on the fire label the two share.
 	h := build(t, roleOrg(org.Schedule{
 		Name: "nightly", Cron: "30 2 * * *", Task: "x", Timezone: "Europe/Amsterdam",
 	}))
@@ -970,7 +1037,7 @@ func TestARestartAfterAMissedTickRecordsOneSkip(t *testing.T) {
 	if len(rows) != 1 || rows[0].Outcome != OutcomeSkippedCatchup || rows[0].TargetHandle != "" {
 		t.Fatalf("ledger rows = %v, want one skipped_catchup row naming no runner", rows)
 	}
-	if !rows[0].ScheduledAt.Equal(tickAt(9, 0, 0)) || rows[0].FireLabel != "20260608T0900" {
+	if !rows[0].ScheduledAt.Equal(tickAt(9, 0, 0)) || rows[0].FireLabel != "20260608T0900Z" {
 		t.Fatalf("the skip is for %v (%s), want the missed 09:00 tick",
 			rows[0].ScheduledAt, rows[0].FireLabel)
 	}

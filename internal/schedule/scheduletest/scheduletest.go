@@ -208,7 +208,7 @@ func aKey() schedule.FireKey {
 		Scope:        types.ScheduleScopeRole,
 		ScopeID:      qaSeatID,
 		ScheduleName: "smoke",
-		FireLabel:    "20260608T0900",
+		FireLabel:    "20260608T0900Z",
 		TargetHandle: "qa",
 	}
 }
@@ -395,7 +395,7 @@ var claimCases = []testCase{
 				return k
 			}()},
 			{"schedule name", func() schedule.FireKey { k := base; k.ScheduleName = "other"; return k }()},
-			{"fire label", func() schedule.FireKey { k := base; k.FireLabel = "20260608T1000"; return k }()},
+			{"fire label", func() schedule.FireKey { k := base; k.FireLabel = "20260608T1000Z"; return k }()},
 			{"target handle", func() schedule.FireKey { k := base; k.TargetHandle = "other"; return k }()},
 		} {
 			ok, err := h.l.Claim(h.ctx, aRun(tc.key))
@@ -662,7 +662,7 @@ var minuteCases = []testCase{
 				return k
 			}()},
 			{"schedule name", func() schedule.FireKey { k := base; k.ScheduleName = "other"; return k }()},
-			{"fire label", func() schedule.FireKey { k := base; k.FireLabel = "20260608T1000"; return k }()},
+			{"fire label", func() schedule.FireKey { k := base; k.FireLabel = "20260608T1000Z"; return k }()},
 		} {
 			h.claimed(aRun(tc.key))
 			skip := aRun(tc.key)

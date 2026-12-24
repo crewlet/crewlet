@@ -566,12 +566,12 @@ func TestAChangeAppliedLateIsJudgedFromItsActivation(t *testing.T) {
 	}
 }
 
-// A CHANGED CLOCK, READ LATE, SENDS NO FIRE TWICE: the old one's fire since the
-// activation has another name on the new, so no claim refuses it there. Another cron
-// on the same clock still owes what came due since. Mutation: judge the new clock
-// from the activation, and 09:00 goes out as 14:30 too; or start any edit where the
-// old one stopped, and the new cron's 09:00 is lost.
-func TestAClockChangedLateSendsNoFireTwice(t *testing.T) {
+// AN EDIT READ LATE SENDS NO FIRE TWICE AND LOSES NONE: the new schedule is judged
+// from its activation, and a minute the old one has fired since keeps its name, on
+// another clock too. Mutation: name a fire as its clock reads, and 09:00 goes out as
+// 14:30 too; or start an edit where the old one stopped, and the new cron's 09:00 is
+// lost.
+func TestAnEditReadLateSendsNoFireTwiceAndLosesNone(t *testing.T) {
 	t.Parallel()
 	often := hourlyFrom("s", "*/5 * * * *")
 	moved := often
@@ -580,7 +580,7 @@ func TestAClockChangedLateSendsNoFireTwice(t *testing.T) {
 		was, now org.Schedule
 		want     string
 	}{
-		"its clock":                     {often, moved, "0900 fired, 1435 fired"},
+		"its clock":                     {often, moved, "0900 fired, 0905 fired"},
 		"its cron, the clock as it was": {hourlyFrom("s", "30 * * * *"), often, "0900 fired, 0905 fired"},
 	} {
 		activated := tickAt(6, 0, 0)
@@ -594,6 +594,59 @@ func TestAClockChangedLateSendsNoFireTwice(t *testing.T) {
 		h.tick(tickAt(9, 5, 5))
 		if got := h.history(); got != c.want {
 			t.Errorf("%s: the history holds %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// NOR DOES IT WHERE THE NODE THAT READ THE EDIT IS GONE, and only the mark says how
+// far it came. A clock changed after 09:00 went out: the next node judges the new one
+// from the edit and meets 09:00's claim. A cron changed while the old one's holder
+// moved the mark on, not having read the edit: 09:01 is due on the new cron alone, and
+// the mark is past it. So it is where a node read the edit and is gone with 09:01
+// unclaimed. Mutation: name a fire as its clock reads, and 09:00 goes out twice;
+// judge an edit from the mark, or name in the mark a schedule that owes a fire from
+// before it, and 09:01 is in no history.
+func TestAnEditWhoseReaderIsGoneSendsNoFireTwiceAndLosesNone(t *testing.T) {
+	t.Parallel()
+	often := hourlyFrom("s", "*/5 * * * *")
+	moved := often
+	moved.Timezone = "Asia/Kolkata"
+	moves := hourlyFrom("other", "* * * * *") // whose fires move the mark
+	for name, c := range map[string]struct {
+		now         org.Schedule
+		edited      time.Time
+		first, last time.Time
+		read        bool // whether the first node read the edit, and got no answer to its claim
+		sent, want  string
+	}{
+		"its clock": {moved, tickAt(8, 59, 58), tickAt(8, 59, 50), tickAt(9, 0, 5), false, "0900 fired, 0900 fired", ""},
+		"its cron": {hourlyFrom("s", "1 * * * *"), tickAt(9, 0, 55), tickAt(9, 0, 5), tickAt(9, 1, 5), false,
+			"0900 fired, 0900 fired, 0901 fired", "0901 fired"},
+		"its cron, its fire waiting": {hourlyFrom("s", "1 * * * *"), tickAt(9, 0, 55), tickAt(9, 0, 5), tickAt(9, 1, 5), true,
+			"0900 fired, 0900 fired, 0901 fired", "0901 fired"},
+	} {
+		fleet := &silentFleet{Fleet: memory.NewFleet()}
+		activated := tickAt(6, 0, 0)
+		gone, sent := onFleet(t, fleet, roleOrg(often, moves), func(o *Options) { o.Activated = func() time.Time { return activated } })
+		fleet.marks.put(coord.FireMark{Through: tickAt(8, 59, 45), Schedules: named(gone.s.judge(t.Context(), gone.org, time.UTC, Entries(gone.org)))})
+		gone.tick(c.first)
+		gone.tick(c.last)
+		if gone.ledger.inner = sent; gone.history() != c.sent || !fleet.marks.through().Equal(c.last) {
+			t.Fatalf("%s: the first node's history holds %q and the mark %v, want %q and its last tick",
+				name, gone.history(), fleet.marks.through(), c.sent)
+		}
+		if c.read {
+			activated, fleet.silent = c.edited, true
+			gone.reload(roleOrg(c.now, moves))
+			if gone.tick(c.last.Add(5 * time.Second)); gone.waiting() != 1 {
+				t.Fatalf("%s: %d fires wait on the first node, want the edit's own", name, gone.waiting())
+			}
+			fleet.silent = false
+		}
+		next, history := onFleet(t, fleet, roleOrg(c.now, moves), func(o *Options) { o.Activated = func() time.Time { return c.edited } })
+		next.tick(c.last.Add(15 * time.Second))
+		if next.ledger.inner = history; next.history() != c.want {
+			t.Errorf("%s: the next node's history holds %q, want %q", name, next.history(), c.want)
 		}
 	}
 }

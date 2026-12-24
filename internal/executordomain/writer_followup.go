@@ -51,7 +51,7 @@ const (
 	FollowUpZoneMaxBytes = 64
 
 	// FollowUpOnceLabel is a one-shot's fire label, beside a recurrence's
-	// local minute (internal/schedule's FireLabel).
+	// minute (internal/schedule's FireLabel).
 	FollowUpOnceLabel = "once"
 )
 

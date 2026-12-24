@@ -248,8 +248,8 @@ func TestFindResolvesAScheduleByItsScopesIdOrName(t *testing.T) {
 	}
 	// AN ASK'S LABEL IS NO MINUTE'S, whatever the ask: a tick's label is
 	// thirteen characters of digits around a `T`.
-	tick := regexp.MustCompile(`^\d{8}T\d{4}$`)
-	for _, ask := range []string{"", "20260608T0900", "op-1"} {
+	tick := regexp.MustCompile(`^\d{8}T\d{4}Z$`)
+	for _, ask := range []string{"", "20260608T0900Z", "op-1"} {
 		if label := ManualFireLabel(ask); tick.MatchString(label) {
 			t.Fatalf("ManualFireLabel(%q) = %q, which a tick's label could be", ask, label)
 		}

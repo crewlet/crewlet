@@ -129,7 +129,7 @@ func TestAClaimAgainstNoTableIsUnknownNotARefusal(t *testing.T) {
 		t.Fatalf("drop scheduled_runs: %v", err)
 	}
 
-	minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: "20260608T0900"}
+	minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: "20260608T0900Z"}
 	ledger := sqlledger.New(db.SQL())
 	ok, err := ledger.Claim(t.Context(), schedule.Run{FireKey: schedule.FireKey{FireMinute: minute},
 		FiredAt: fleettime.New(nil, nil).Started()})
