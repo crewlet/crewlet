@@ -36,7 +36,8 @@ func (f *FleetStore) MoveFireMark(ctx context.Context, m coord.FireMark) (uint64
 	}
 	const what = "move how far the schedules are settled"
 	if m.Revision == 0 {
-		landed, err := f.create(ctx, f.fires, fireMarkKey, raw)
+		var landed uint64
+		landed, err = f.create(ctx, f.fires, fireMarkKey, raw)
 		switch {
 		case err == nil:
 			return landed, true, nil
