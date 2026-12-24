@@ -162,8 +162,10 @@ var stopWords = map[StopCause][2]string{
 		"Check first what else writes the broker's stream %s, since only the engine should, and cut its " +
 			"access" + unrepaired},
 	StopHole: {"a record the log should hold never arrived, while later ones did",
-		"Check first whether the broker's stream %s still holds that record: if it does, restart this " +
-			"node, which reads on" + unrepaired},
+		"Where a peer applied that record, this node takes the peer's snapshot by itself, and this alarm " +
+			"ends with it: `statelog_records_lost` in its log names the peer, or says that none did. Where " +
+			"none did, check whether the broker's stream %s still holds the record: if it does, restart " +
+			"this node, which reads on" + unrepaired},
 	StopRecreated: {"the log was deleted and built again under this node's rows",
 		reanchorOnOne + "`crewlet retention reanchor -stream %s`"},
 	StopDiverged: {"the broker was restored from a copy older than this node's rows and written to since",

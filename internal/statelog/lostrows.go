@@ -9,19 +9,25 @@ import (
 )
 
 // LostRows is what this node's rows hold of one log that the log itself does not:
-// the records of a tail a broker restored from an older copy came back without, or
-// of a stream that was deleted and built again.
+// the records of a tail a broker restored from an older copy came back without, of a
+// stream that was deleted and built again, or gone from between two the log holds.
 //
-// NOTHING SAYS WHETHER ANOTHER NODE HOLDS THEM, so only an operator can give them
-// up: a reanchor of the log anywhere is that decision.
+// OF THE FIRST TWO NOTHING SAYS WHETHER ANOTHER NODE HOLDS THEM, so only an operator can
+// give them up: a reanchor of the log anywhere is that decision. Of the last a peer's
+// position does, at one generation, since an applier steps over no gap.
 type LostRows struct {
 	// Stream is the log, and To the last record the rows hold.
 	Stream string
 	To     uint64
 
 	// From is the first record the log lost, zero where that is unknown: another
-	// history was written over them, or the whole stream is another one.
+	// history was written over them, the whole stream is another one, or they are too
+	// many to name.
 	From uint64
+
+	// Count is how many are lost where the log still holds others between From and To,
+	// zero where all of them are.
+	Count uint64
 }
 
 // String names the records as an operator reads them.
@@ -31,6 +37,9 @@ func (l LostRows) String() string {
 		return fmt.Sprintf("records of %s up to %d", l.Stream, l.To)
 	case l.To:
 		return fmt.Sprintf("record %d of %s", l.To, l.Stream)
+	}
+	if l.Count > 0 && l.Count <= l.To-l.From {
+		return fmt.Sprintf("%d records of %s from %d to %d", l.Count, l.Stream, l.From, l.To)
 	}
 	return fmt.Sprintf("records %d to %d of %s", l.From, l.To, l.Stream)
 }
