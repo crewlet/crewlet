@@ -46,8 +46,8 @@ type fleetLog struct {
 	idFirst bool
 	// lose: 1 the next append is never stored, 2 it is, and neither is answered.
 	lose int
-	// before runs once as the next append leaves.
-	before func()
+	// before runs once as the next append leaves, and after once it's answered.
+	before, after func()
 }
 
 // instant is the next record's, on the log's own clock: a leader's, which another leads with
@@ -86,13 +86,23 @@ func (l *fleetLog) lastOn(subject string) uint64 {
 }
 
 func (l *fleetLog) Append(_ context.Context, subject, id string, expect *uint64, body []byte) (uint64, bool, error) {
+	l.once(&l.before)
+	seq, dup, err := l.put(subject, id, expect, body)
+	l.once(&l.after)
+	return seq, dup, err
+}
+
+func (l *fleetLog) once(hook *func()) {
 	l.mu.Lock()
-	before := l.before
-	l.before = nil
+	run := *hook
+	*hook = nil
 	l.mu.Unlock()
-	if before != nil {
-		before()
+	if run != nil {
+		run()
 	}
+}
+
+func (l *fleetLog) put(subject, id string, expect *uint64, body []byte) (uint64, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	seen, dup := l.ids[id]
@@ -233,6 +243,10 @@ type fleetNode struct {
 	// drained is told as the applier has read the log to its end.
 	drained chan struct{}
 	gate    *chatlet.GateWriter
+	// astray is whether the rows hold what a restored log lost ([fleetWorld.shorten]), and shared
+	// the last sequence up to which they are still this log's.
+	astray bool
+	shared uint64
 }
 
 type fleetWorld struct {
@@ -251,6 +265,10 @@ type fleetAccepted struct {
 	by, op, what string
 	seq          uint64
 	created      time.Time
+	// live is whether its writer's rows were of that log, and not of one deleted before it, and
+	// past the generations they had passed ([fleetNode.past]).
+	live bool
+	past map[uint32]bool
 }
 
 func (w *fleetWorld) say(format string, args ...any) {
@@ -276,6 +294,16 @@ func (w *fleetWorld) join(id string) *fleetNode {
 }
 
 func (w *fleetWorld) standing() statelog.StandingLog { return statelog.StandingOf(w.log, w.verifier) }
+
+// untrimmed is the log with what the trim removed, which no node can read and the judge can: a
+// trim changes nobody's standing.
+func (w *fleetWorld) untrimmed() *fleetLog {
+	return &fleetLog{created: w.log.created, first: 1, recs: w.log.recs}
+}
+
+func (w *fleetWorld) whole() statelog.StandingLog {
+	return statelog.StandingOf(w.untrimmed(), w.verifier)
+}
 
 func (w *fleetWorld) must(err error) {
 	w.t.Helper()
@@ -381,13 +409,22 @@ func (n *fleetNode) sync() {
 		}
 	}
 	n.runner.ObserveFleetGeneration(fleet)
-	for n.runner.Stopped() == nil {
+	n.runner.ObserveEnd(n.runner.Stance(), last)
+	for n.runner.Stopped() == nil && !n.pastEnd() {
 		n.follow(ctx)
 		if at = n.runner.Committed(); at.Seq >= last {
 			break
 		}
 	}
 	n.publish()
+}
+
+// pastEnd is whether the log ends below what the rows were read from, their own generation record
+// included. The applier then applies nothing and asks again for ever, until a re-anchor.
+func (n *fleetNode) pastEnd() bool {
+	created, _, last, _ := n.w.log.Span(n.w.t.Context())
+	cp, _ := n.checkpoint(n.w.t.Context())
+	return n.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > last
 }
 
 // follow runs the applier until it has read the log to its end, or stops.
@@ -414,6 +451,31 @@ func (n *fleetNode) checkpoint(ctx context.Context) (statelog.Checkpoint, bool) 
 	cp, found, err := statelog.CheckpointOf(ctx, n.estate, chatlet.Domain{}.Stream().Name)
 	n.w.must(err)
 	return cp, found
+}
+
+// past is the generations the reanchors behind n's rows gave up, by the rows: an applier knows
+// them only once it has run.
+func (n *fleetNode) past() map[uint32]bool {
+	ctx, past := n.w.t.Context(), map[uint32]bool{}
+	n.w.must(n.estate.Read(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT from_generation, generation FROM statelog_reanchored WHERE stream = ?`,
+			chatlet.Domain{}.Stream().Name)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var from, opened uint32
+			if err := rows.Scan(&from, &opened); err != nil {
+				return err
+			}
+			for gen := from + 1; gen < opened; gen++ {
+				past[gen] = true
+			}
+		}
+		return rows.Err()
+	}))
+	return past
 }
 
 // keyed is whether the node's rows are of the live stream, or none.
@@ -478,6 +540,7 @@ func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result
 	w := n.w
 	created, _ := w.log.CreatedAt(w.t.Context())
 	_ = n.runner.ObserveStream(created)
+	live, past := n.stands().live, n.past()
 	what := "evict"
 	call := n.gate.EvictNode
 	if readmit {
@@ -493,7 +556,7 @@ func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result
 	default:
 		w.say("  %s %ss %s: %s at %v afterReanchor=%v", n.id, what, node, res.Outcome, res.Position, res.AfterReanchor)
 		if res.Outcome == statelog.OutcomeApplied || res.Outcome == statelog.OutcomePending {
-			w.accepted = append(w.accepted, fleetAccepted{n.id, op, what + " " + node, res.Position.Seq, created})
+			w.accepted = append(w.accepted, fleetAccepted{n.id, op, what + " " + node, res.Position.Seq, created, live, past})
 		}
 	}
 	return res, err
@@ -612,7 +675,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if err != nil {
 		return in, err
 	}
-	in.Trimmed, in.Unplaced = rebuilt.Trimmed, rebuilt.Unplaced
+	in.Trimmed, in.Unplaced, in.Lasting = rebuilt.Trimmed, rebuilt.Unplaced, rebuilt.Lasting
 	for _, gen := range rebuilt.Dropped {
 		delete(openers, gen)
 		in.Abandon(gen)
@@ -713,21 +776,25 @@ func (n *fleetNode) peerEvicted(ctx context.Context, node string) (bool, error) 
 // errDry stops a re-anchor that would have gone on.
 var errDry = errors.New("this re-anchor would go on")
 
-// fleetDry is a log and a consumer a re-anchor may not write.
-type fleetDry struct{ fleetStream }
+// fleetDry is a log and a consumer a re-anchor may not write: it keeps the record instead.
+type fleetDry struct {
+	fleetStream
+	opens *fleetRecord
+}
 
-func (fleetDry) Append(context.Context, string, string, *uint64, []byte) (uint64, bool, error) {
+func (d fleetDry) Append(_ context.Context, subject, id string, _ *uint64, body []byte) (uint64, bool, error) {
+	*d.opens = fleetRecord{subject: subject, id: id, frame: d.signer.Seal(body), at: d.l.last.Add(time.Millisecond)}
 	return 0, false, errDry
 }
 func (fleetDry) Reset(context.Context, uint64) error { return errDry }
 
-// would is whether a re-anchor here goes on, with nothing written.
-func (n *fleetNode) would(force bool) bool {
+// would is the record a re-anchor here would write, and whether it goes on, with nothing written.
+func (n *fleetNode) would(force bool) (fleetRecord, bool) {
 	in, err := n.inputs(n.w.t.Context())
 	n.w.must(err)
-	dry := fleetDry{n.stream()}
+	dry := fleetDry{n.stream(), &fleetRecord{}}
 	_, err = statelog.Reanchor(n.w.t.Context(), n.reanchorDeps(dry, dry), in, fleetGuard(in, force))
-	return errors.Is(err, errDry)
+	return *dry.opens, errors.Is(err, errDry)
 }
 
 func (n *fleetNode) stream() fleetStream {
@@ -759,6 +826,7 @@ func (n *fleetNode) reanchors(force bool) error {
 		return err
 	}
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
+	n.astray = false
 	n.build()
 	return nil
 }
@@ -810,6 +878,7 @@ func (n *fleetNode) adopts(from *fleetNode) {
 		}
 		return nil
 	}))
+	n.astray, n.shared = from.astray, from.shared
 	n.build()
 }
 
@@ -854,7 +923,9 @@ func (w *fleetWorld) line() string {
 	return b.String()
 }
 
-// truths are the nodes that applied the whole log at the newest generation any node stands at on it.
+// truths are the nodes that applied the whole log at the newest generation any node stands at on
+// it: what they answered as applied is what everybody else must come to. One a restore left
+// with rows of what it lost applied another history, which a reanchor makes the log's or not.
 func (w *fleetWorld) truths() []*fleetNode {
 	_, _, last, _ := w.log.Span(w.t.Context())
 	top := uint32(0)
@@ -865,17 +936,36 @@ func (w *fleetWorld) truths() []*fleetNode {
 	}
 	var out []*fleetNode
 	for _, n := range w.nodes {
-		if at := n.stands(); at.live && !at.stopped && at.gen == top && at.seq == last && last > 0 {
+		if at := n.stands(); !at.live || at.stopped || at.gen != top || at.seq != last || last == 0 {
+			continue
+		}
+		if !n.astray {
 			out = append(out, n)
 		}
 	}
 	return out
 }
 
+// shorten is the log restored to recs, under every node: one whose rows go on past them holds
+// a history the log lost, until it re-anchors or takes another's rows.
+func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first uint64) {
+	w.log.recs, w.log.ids, w.log.first = recs, ids, first
+	created, _ := w.log.CreatedAt(w.t.Context())
+	for _, m := range w.nodes {
+		cp, _ := m.checkpoint(w.t.Context())
+		if last := uint64(len(recs)); m.astray {
+			m.shared = min(m.shared, last)
+		} else if m.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > last {
+			m.astray, m.shared = true, last
+		}
+		m.build()
+	}
+}
+
 // judge compares every reading with the rows of who applied it all.
 func (w *fleetWorld) judge() (found []string) {
 	ctx := w.t.Context()
-	created, first, last, _ := w.log.Span(ctx)
+	created, first, _, _ := w.log.Span(ctx)
 	ids := []string{}
 	for _, n := range w.nodes {
 		ids = append(ids, n.id)
@@ -898,13 +988,15 @@ func (w *fleetWorld) judge() (found []string) {
 			case at.seq < m.stands().seq:
 				how = "behind"
 			}
-			if at.live && at.seq > last {
-				// Past the end of a log restored from an older copy: which rows go on is what
-				// the reanchor decides.
+			if at.live && at.gen == m.stands().gen && n.astray {
+				// On what a restored log lost: which rows go on is what the reanchor decides.
 				continue
 			}
 			unread := uint64(1)
-			if at.live {
+			switch {
+			case at.live && n.astray:
+				unread = n.shared + 1
+			case at.live:
 				unread = at.seq + 1
 			}
 			for _, x := range ids {
@@ -913,42 +1005,160 @@ func (w *fleetWorld) judge() (found []string) {
 					// node that can't tell counts it.
 					continue
 				}
-				if reads[x] != truth[x] {
-					found = append(found, fmt.Sprintf("READS %s: %s reads %s evicted=%v, %s's rows say %v", how, n.id, x, reads[x], m.id, truth[x]))
+				want, by := truth[x], m.id+"'s rows say"
+				if gate, its := w.itsOwn(m, n, x); its {
+					want, by = gate.evicts, "the last gate where it stands says"
+				}
+				if reads[x] != want {
+					found = append(found, fmt.Sprintf("READS %s: %s reads %s evicted=%v, %s %v", how, n.id, x, reads[x], by, want))
 				}
 			}
 		}
 		for _, a := range w.accepted {
 			if sameLog(a.created, created) && a.seq <= m.stands().seq && !m.holdsOp(a.op) {
-				if _, _, _, held, _ := w.log.At(ctx, a.seq); held && w.log.recs[a.seq-1].id == a.op && !w.voided(m, a.seq) {
+				if _, _, _, held, _ := w.log.At(ctx, a.seq); held && w.log.recs[a.seq-1].id == a.op && !w.voided(m, a.seq) &&
+					!w.taken(m, a.seq) && (!a.live || !w.contested(m, a.seq, w.genAt(a.seq), a.past)) {
 					found = append(found, fmt.Sprintf("LOST: %s's %s at %d was accepted, and %s applied it nowhere", a.by, a.what, a.seq, m.id))
 				}
 			}
 		}
 	}
-	return append(found, w.pastEachOther(ids)...)
+	return append(found, w.pastEachOther()...)
 }
 
-// pastEachOther is every two nodes that may each re-anchor past the other: each re-anchor goes
-// on, and each node reads the other evicted.
-func (w *fleetWorld) pastEachOther(ids []string) (found []string) {
-	reads := map[string]map[string]bool{}
+// pastEachOther is every two nodes that may each re-anchor past the other: each goes on though
+// the other's record is on the log before its own. Where one stops the other, the first decides.
+func (w *fleetWorld) pastEachOther() (found []string) {
+	opens := map[*fleetNode]fleetRecord{}
 	for _, n := range w.nodes {
-		if at := n.stands(); at.live && !at.stopped || !n.would(false) {
+		if at := n.stands(); at.live && !at.stopped {
 			continue
 		}
-		out, err := n.evictedOn(w.t.Context(), ids...)
-		w.must(err)
-		reads[n.id] = out
+		if rec, goes := n.would(false); goes {
+			opens[n] = rec
+		}
 	}
-	for a, readsA := range reads {
-		for b, readsB := range reads {
-			if a < b && readsA[b] && readsB[a] {
-				found = append(found, fmt.Sprintf("BOTH: %s and %s may each re-anchor past the other", a, b))
+	past := func(n, m *fleetNode) bool {
+		kept := w.log.recs
+		w.log.recs = append(slices.Clone(kept), opens[m])
+		defer func() { w.log.recs = kept }()
+		_, goes := n.would(false)
+		return goes
+	}
+	for n := range opens {
+		for m := range opens {
+			if n.id < m.id && past(n, m) && past(m, n) {
+				found = append(found, fmt.Sprintf("BOTH: %s and %s may each re-anchor past the other", n.id, m.id))
 			}
 		}
 	}
 	return found
+}
+
+func gateSubject(node string) string {
+	return chatlet.Domain{}.Stream().SubjectPrefix + "." + chatlet.Domain{}.EvictionSubject(node).String()
+}
+
+// contested is whether m's rows drop the gate at seq though it holds for rows at generation line,
+// which m's reanchor went past: for whoever stands there and goes on, it counts. Until
+// somebody does, m's rows and the nodes left behind answer differently, by design.
+func (w *fleetWorld) contested(m *fleetNode, seq uint64, line uint32, past map[uint32]bool) bool {
+	gate, held := w.gateAt(seq)
+	return held && line < m.stands().gen && !m.holdsOp(gate.op) && !w.taken(m, seq) && w.holds(seq, line, past)
+}
+
+// itsOwn is the contested gate on node that n, left behind by m, goes by: the last that holds
+// where n stands, unless m's rows took one after it. One n's own rows took is the peers' to
+// judge: their reanchor made it void, and a new one says that node is gone. On a log built again
+// under n's rows it goes by none: there the first eviction decides.
+func (w *fleetWorld) itsOwn(m, n *fleetNode, node string) (fleetGate, bool) {
+	if !n.stands().live {
+		return fleetGate{}, false
+	}
+	for seq := uint64(len(w.log.recs)); seq > 0; seq-- {
+		gate, is := w.gateAt(seq)
+		switch {
+		case !is || gate.node != node:
+		case w.contested(m, seq, n.stands().gen, n.past()):
+			return gate, !n.holdsOp(gate.op)
+		case m.holdsOp(gate.op) || w.taken(m, seq):
+			return fleetGate{}, false
+		}
+	}
+	return fleetGate{}, false
+}
+
+// holds is whether the gate at seq applies for rows at generation line: it is of one that they
+// went through, and the last gate on its writer before it that applies there is no eviction.
+func (w *fleetWorld) holds(seq uint64, line uint32, past map[uint32]bool) bool {
+	gate, held := w.gateAt(seq)
+	if !held || gate.gen > line || past[gate.gen] {
+		return false
+	}
+	for at := seq - 1; at > 0; at-- {
+		if on, is := w.gateAt(at); is && on.node == gate.writer && w.holds(at, line, past) {
+			return !on.evicts
+		}
+	}
+	return true
+}
+
+// fleetGate is a gate as the log holds it.
+type fleetGate struct {
+	node, writer, op string
+	gen              uint32
+	evicts           bool
+}
+
+func (w *fleetWorld) genAt(seq uint64) uint32 {
+	gate, _ := w.gateAt(seq)
+	return gate.gen
+}
+
+func (w *fleetWorld) gateAt(seq uint64) (fleetGate, bool) {
+	subject, body, _, held, err := w.whole().At(w.t.Context(), seq)
+	w.must(err)
+	node, isGate := strings.CutPrefix(subject, gateSubject("")+".")
+	if !held || !isGate {
+		return fleetGate{}, false
+	}
+	env, err := chatlet.Domain{}.Envelope(body)
+	w.must(err)
+	_, evicts, err := chatlet.Domain{}.Evicts(body)
+	w.must(err)
+	return fleetGate{node, env.Writer, env.OpID, env.Gen, evicts}, true
+}
+
+// taken is whether m's rows have the gate at seq by the reanchor of a restored log, which takes
+// the outcome of the ones it never read and no operation of theirs: they say what it did, or
+// another gate on that node came after it.
+func (w *fleetWorld) taken(m *fleetNode, seq uint64) bool {
+	ctx := w.t.Context()
+	cp, _ := m.checkpoint(ctx)
+	for gen := cp.At.Generation; gen > 0; gen-- {
+		subject, _ := chatlet.GenerationRecord{}.GenerationSubject(gen)
+		opened := w.untrimmed().lastOn(chatlet.Domain{}.Stream().SubjectPrefix + "." + subject.String())
+		if opened <= seq {
+			continue
+		}
+		_, payload, _, _, err := w.whole().At(ctx, opened)
+		w.must(err)
+		says, err := chatlet.GenerationRecord{}.GenerationDecided(payload)
+		w.must(err)
+		if says.Gates.Since == 0 {
+			continue
+		}
+		gate := w.log.recs[seq-1].subject
+		if w.untrimmed().lastOn(gate) > seq {
+			return true
+		}
+		_, body, _, _, err := w.whole().At(ctx, seq)
+		w.must(err)
+		_, evicts, err := chatlet.Domain{}.Evicts(body)
+		w.must(err)
+		return m.rows()[gate[strings.LastIndex(gate, ".")+1:]] == evicts
+	}
+	return false
 }
 
 // voided is whether m's own reanchors gave up the generation the gate at seq was written in.
@@ -957,6 +1167,5 @@ func (w *fleetWorld) voided(m *fleetNode, seq uint64) bool {
 	w.must(err)
 	env, err := chatlet.Domain{}.Envelope(payload)
 	w.must(err)
-	_, void := m.runner.Voided(env.Gen, seq, true)
-	return void
+	return m.past()[env.Gen]
 }

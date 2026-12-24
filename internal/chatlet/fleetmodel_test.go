@@ -12,15 +12,22 @@ import (
 	"time"
 )
 
-// fleetSeeds are the histories every run lives: the first four once left two nodes counting
-// each other out, or dropped a gate one of them had been told is applied. The rest reach a
-// trim, a restore, a leader whose clock is behind and a lost answer.
+// fleetSeeds are the histories every run lives.
+//
+// THE FIRST NINE EACH FAILED ONCE. 2, 185, 250 and 431: the rows answered on a log built again, so
+// two nodes counted each other out, or a gate answered as taken was dropped. 3: a node that had
+// just re-anchored judged by the log before its own record. 357: an eviction counted whose writer
+// a trimmed log no longer places. 150, 228 and 576: a reanchor of a restored log didn't say who is
+// evicted, so what was written since the restore, or lost by it, came out differently.
+//
+// THE LAST TWO NEVER FAILED, and are here for what they reach: 9 loses the broker's answer on a
+// log that is trimmed, and 30 trims a restored one.
 //
 // MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules.
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
 	if more == "" {
-		return []int{185, 217, 250, 431, 1, 2, 3, 4}
+		return []int{2, 185, 250, 431, 3, 357, 150, 228, 576, 9, 30}
 	}
 	var from, to int
 	if _, err := fmt.Sscanf(more, "%d-%d", &from, &to); err != nil || from >= to {
@@ -77,13 +84,19 @@ func (n *fleetNode) beat(adopt bool, up map[string]bool) {
 	}
 }
 
+// stuck is whether n's operator has a reason to re-anchor it.
+func (n *fleetNode) stuck() bool { return n.stands().stopped || n.pastEnd() }
+
 // fleetLives is one history.
 func fleetLives(t *testing.T, seed int64) {
 	r := rand.New(rand.NewSource(seed))
 	w := newFleetWorld(t, "a", "b", "c")
 	w.log.idFirst = seed%2 == 1
-	restores, skews, lost := seed%4 == 2, seed%7 == 3, seed%5 == 4
-	trims := seed%4 == 1 && !skews
+	skews, lost, races := seed%7 == 3, seed%5 == 4, seed%3 == 0
+	// ONE IN SIX IS A LOG THAT IS RESTORED, over and over, and never built again: what an
+	// operator meets most.
+	restored := seed%6 == 0
+	restores, trims := restored || seed%4 == 2, seed%4 == 1 && !skews || seed%12 == 6
 	up := map[string]bool{"a": true, "b": true, "c": true}
 	seen := map[string]bool{}
 	// ONE HISTORY TO BEGIN WITH, which all three applied.
@@ -100,7 +113,36 @@ func fleetLives(t *testing.T, seed int64) {
 		}
 		return out
 	}
+	// overtaken has another node evict n, and go on past it, between what n's next write
+	// checked and where it lands.
+	overtaken := func(n, by *fleetNode, write func()) {
+		some := slices.DeleteFunc(ups(), func(m *fleetNode) bool { return m == n })
+		if races && len(some) > 0 && r.Intn(3) == 0 {
+			m := some[r.Intn(len(some))]
+			if by != nil && up[by.id] {
+				m = by
+			}
+			w.log.before = func() {
+				w.say("  meanwhile")
+				_, _ = m.gates(n.id, false, w.op())
+				m.sync()
+				if m.stands().stopped {
+					_ = m.reanchors(false)
+				}
+				w.say("  and then")
+			}
+		}
+		write()
+		w.log.before = nil
+	}
 	var saved *fleetLog
+	copied := func() {
+		saved = &fleetLog{recs: slices.Clone(w.log.recs), ids: maps.Clone(w.log.ids), first: w.log.first}
+		w.say("  a copy of the log at %d", len(saved.recs))
+	}
+	if restored {
+		copied()
+	}
 	rebuilds, z := 0, 2
 	for i := 0; i < 26; i++ {
 		w.say("%d", i)
@@ -119,7 +161,7 @@ func fleetLives(t *testing.T, seed int64) {
 			}
 		case k < 46:
 			x := w.nodes[r.Intn(3)]
-			if x == n || up[x.id] && r.Intn(5) > 0 {
+			if x == n || up[x.id] && r.Intn(5) > 0 && (!races || r.Intn(2) != 0) {
 				break
 			}
 			created, _ := w.log.CreatedAt(t.Context())
@@ -131,7 +173,7 @@ func fleetLives(t *testing.T, seed int64) {
 				w.log.lose = 1 + r.Intn(2)
 			}
 			op := w.op()
-			_, _ = n.gates(x.id, readmit, op)
+			overtaken(n, x, func() { _, _ = n.gates(x.id, readmit, op) })
 			w.log.lose = 0
 			if r.Intn(4) == 0 {
 				w.say("  again")
@@ -142,10 +184,28 @@ func fleetLives(t *testing.T, seed int64) {
 			_, _ = n.gates("z"+strconv.Itoa(z), false, w.op())
 		case k < 80:
 			n.sync()
-			if n.stands().stopped {
-				_ = n.reanchors(r.Intn(4) == 0)
+			for i := 0; restored && i < len(some) && !n.stuck(); i++ {
+				n = some[i] // or a restored log would hardly ever go on
+				n.sync()
 			}
-		case k < 90 && rebuilds < 2:
+			if n.stands().stopped || restored && n.stuck() {
+				force := r.Intn(4) == 0
+				var stays error
+				overtaken(n, nil, func() { stays = n.reanchors(force) })
+				if !races {
+					break
+				}
+				if m := w.nodes[r.Intn(3)]; stays == nil && m != n && r.Intn(2) == 0 {
+					// ITS LAST ACT IS TO EVICT ONE IT LEFT BEHIND, which can only go on past it.
+					n.sync()
+					_, _ = n.gates(m.id, false, w.op())
+					if len(some) > 1 {
+						up[n.id] = false
+						w.say("  %s goes down", n.id)
+					}
+				}
+			}
+		case k < 90 && rebuilds < 2 && !restored:
 			rebuilds++
 			w.log.rebuild()
 			for _, m := range w.nodes {
@@ -154,15 +214,11 @@ func fleetLives(t *testing.T, seed int64) {
 			saved = nil
 			w.say("  THE LOG IS DELETED AND BUILT AGAIN")
 		case k < 94 && restores && saved == nil:
-			saved = &fleetLog{recs: slices.Clone(w.log.recs), ids: maps.Clone(w.log.ids), first: w.log.first}
-			w.say("  a copy of the log at %d", len(saved.recs))
+			copied()
 		case restores && saved != nil:
-			w.log.recs, w.log.ids, w.log.first = saved.recs, saved.ids, saved.first
 			w.say("  THE LOG IS RESTORED TO %d", len(saved.recs))
+			w.shorten(saved.recs, saved.ids, saved.first)
 			saved = nil
-			for _, m := range w.nodes {
-				m.build()
-			}
 		case trims:
 			created, first, last, _ := w.log.Span(t.Context())
 			low := last
@@ -213,5 +269,4 @@ func fleetLives(t *testing.T, seed int64) {
 	if len(seen) > 0 || len(final) > 0 {
 		t.Errorf("seed %d: the nodes disagree\n%s", seed, strings.Join(w.said, "\n"))
 	}
-	t.Logf("deleted %d times, restores %v, trims %v, skews %v", rebuilds, restores, trims, skews)
 }

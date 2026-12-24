@@ -3,8 +3,11 @@ package chatlet_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -27,6 +30,25 @@ func (w *fleetWorld) deleted() {
 	w.log.rebuild()
 	for _, m := range w.nodes {
 		m.build()
+	}
+}
+
+// restored is the broker brought back from a copy that ends at seq, under every node.
+func (w *fleetWorld) restored(seq int) {
+	w.say("  THE LOG IS RESTORED FROM A COPY AT %d", seq)
+	maps.DeleteFunc(w.log.ids, func(_ string, at uint64) bool { return at > uint64(seq) })
+	w.log.clock = w.log.clock.Add(time.Second)
+	w.shorten(w.log.recs[:seq], w.log.ids, w.log.first)
+}
+
+// reads fails the case unless n reads each of these nodes, and no other of the fleet, evicted.
+func (n *fleetNode) reads(evicted ...string) {
+	n.w.t.Helper()
+	for _, m := range n.w.nodes {
+		on, err := n.evictedOn(n.w.t.Context(), m.id)
+		if err != nil || on[m.id] != slices.Contains(evicted, m.id) {
+			n.w.fails("%s reads %s evicted %v (%v), want only %v", n.id, m.id, on[m.id], err, evicted)
+		}
 	}
 }
 
@@ -394,8 +416,494 @@ func TestANodeWhoseRowsMissedItsReadmissionWritesOnTheNewLog(t *testing.T) {
 	w.agrees()
 }
 
-// ON A LOG THAT LOST ITS BEGINNING since it was built again, an eviction by a node left behind
-// releases nobody: whether that one stood there can't be told, and here it didn't.
+// A GATE IN FLIGHT FROM A GENERATION SOMEBODY RE-ANCHORED PAST counts for nobody on a restored
+// log either, the node left behind included: every node at the new generation drops it.
+func TestAGateInFlightPastItsAbandonedGenerationCountsForNobody(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	a.takes("z1", false)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	w.restored(saved)
+	a.goesOn(false)
+	w.log.before = func() {
+		c.takes("a", false)
+		c.goesOn(false)
+	}
+	res, err := a.gates("c", false, w.op())
+	w.say("  a's gate on c, in flight: %s %v", res.Outcome, err)
+	c.sync()
+	b.reads("a")
+	c.reads("a")
+	b.staysOut(false)
+	w.agrees()
+}
+
+// AN EVICTION WRITTEN SINCE A RESTORE STAYS TAKEN when the node whose rows reach furthest
+// re-anchors the log, though that one applies nothing else written since: its record says who
+// is evicted. So does one the restore took and only those rows hold, whose node may have
+// written the other, unaware. Every node reads both, the one that re-anchored first of all.
+func TestAnEvictionWrittenSinceARestoreStaysTaken(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("c", false)
+	w.restored(saved)
+	c.sync()
+	d.sync()
+	c.takes("a", false)
+	c.takes("z1", false)
+	in, err := b.inputs(t.Context())
+	if err != nil || in.Unheld != nil {
+		w.fails("b's reanchor would discard %v (%v), want nothing: evictions stay taken", in.Unheld, err)
+	}
+	w.log.before = func() { d.takes("z2", false) }
+	if err := b.reanchors(false); err != nil {
+		w.fails("b can't re-anchor: %v", err)
+	}
+	for _, n := range []*fleetNode{b, d, a} {
+		n.reads("a", "c")
+	}
+	b.sync()
+	d.adoptsFrom("b")
+	for _, n := range []*fleetNode{b, d} {
+		n.reads("a", "c")
+		if rows := n.rows(); !rows["z1"] || !rows["z2"] {
+			w.fails("%s's rows hold %v, want z1 and z2 evicted too", n.id, rows)
+		}
+	}
+	b.takes("c", true)
+	d.sync()
+	d.reads("a")
+	w.agrees()
+}
+
+// A NODE EVICTED WHILE IT RE-ANCHORS A RESTORED LOG, between what it read and its own record,
+// goes no further: every node drops that record. Readmitted, it opens the next generation.
+func TestANodeEvictedWhileItReanchorsARestoredLogStops(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	w.log.before = func() { c.takes("b", false) }
+	b.staysOut(false, "c evicted this node", "generation 1 is open")
+	b.reads("b")
+	c.sync()
+	b.staysOut(false, "c evicted this node")
+	c.goesOn(false)
+	c.takes("b", true)
+	b.adoptsFrom("c")
+	a.adoptsFrom("c")
+	a.reads()
+	w.agrees()
+}
+
+// A NODE LEFT BEHIND EVICTS THE PEER THAT WENT PAST IT, though that peer evicted it first: going
+// on past that peer makes void what it said. An eviction from before the peer's move holds: the
+// node's gate then applies nowhere, whoever goes on, and it's told so though it read neither.
+func TestAGateOfANodeLeftBehindStandsUnlessItWasEvictedBefore(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	d.sync()
+	w.restored(saved)
+	c.takes("d", false)
+	b.goesOn(false)
+	b.takes("c", false)
+	w.say("  b is gone for good")
+	d.refusedGate("z2", statelog.ReasonEvicted, "is d's, which is evicted there")
+	d.refusedGate("b", statelog.ReasonEvicted, "is d's, which is evicted there")
+	a.reads("c", "d")
+	c.takes("b", false)
+	a.reads("b", "c", "d")
+	c.goesOn(false)
+	a.adoptsFrom("c")
+	for _, n := range w.nodes {
+		n.reads("b", "d")
+	}
+	if a.rows()["z2"] || a.rows()["z1"] {
+		w.fails("a's rows hold %v, want neither d's eviction of z2 nor b's of z1", a.rows())
+	}
+	w.agrees()
+}
+
+// NODES LEFT BEHIND ANSWER EACH OTHER'S GATES, though none of them reads one: a peer readmitted
+// by mistake can be evicted again, and an operation asked twice is told what came after it.
+func TestNodesLeftBehindAnswerEachOthersGates(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	b.goesOn(false)
+	w.say("  b is gone for good")
+	b.takes("a", false)
+	b.takes("c", false)
+	first := w.op()
+	if res, err := c.gates("b", false, first); err != nil {
+		w.fails("c's eviction of b is %v (%v), want it taken", res, err)
+	}
+	a.takes("b", true)
+	var refused *statelog.Unavailable
+	if _, err := c.gates("b", false, first); !errors.As(err, &refused) || refused.Reason != statelog.ReasonSuperseded {
+		w.fails("c's eviction of b asked again is %v, want it superseded by a's readmission", err)
+	}
+	c.takes("b", false)
+	a.reads("a", "b", "c")
+	a.goesOn(false)
+	a.reads("b")
+	c.adoptsFrom("a")
+	w.agrees()
+}
+
+// A GATE COUNTS WHERE IT LANDED: an eviction of its writer that comes after it takes nothing back,
+// though it's on the log by the time the writer asks what became of its record.
+func TestAGateLandedBeforeItsWriterWasEvictedIsTaken(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	b.goesOn(false)
+	w.log.after = func() { a.takes("c", false) }
+	c.takes("b", false)
+	a.reads("b", "c")
+	a.goesOn(false)
+	a.reads("b", "c")
+	w.agrees()
+}
+
+// THE ROWS OF A NODE THAT WENT ON HOLD WHAT STOOD AT ITS RECORD, and nothing written since, which
+// they read in its turn.
+func TestAReanchoredNodesRowsHoldNothingPastItsRecord(t *testing.T) {
+	t.Parallel()
+	w, _, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	w.log.after = func() { c.takes("z2", false) }
+	if err := b.reanchors(false); err != nil {
+		w.fails("b can't re-anchor: %v", err)
+	}
+	if rows := b.rows(); !rows["z1"] || rows["z2"] {
+		w.fails("b's rows hold %v as it goes on, want z1 and not z2, evicted past its record", rows)
+	}
+	b.sync()
+	if rows := b.rows(); !rows["z2"] {
+		w.fails("b's rows hold %v, want z2 evicted too", rows)
+	}
+	w.agrees()
+}
+
+// A GATE THE PEERS DROPPED COUNTS FOR A NODE LEFT BEHIND only until they speak of that node again:
+// here they evict it themselves and take it back.
+func TestThePeersLaterWordIsOverAGateTheyDropped(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	b.goesOn(false)
+	d.adoptsFrom("b")
+	b.takes("c", false)
+	c.takes("b", false)
+	a.reads("b", "c")
+	d.sync()
+	d.reads("c")
+	d.takes("b", false)
+	d.takes("b", true)
+	a.reads("c")
+	c.reads("c")
+	a.staysOut(false)
+	b.sync()
+	b.runs()
+	w.agrees()
+}
+
+// A GATE THE PEERS DROPPED STAYS DROPPED OVER A SECOND RESTORE, whose opener says who is evicted and
+// not what it left out. A node left behind reads it still, and so gets past that opener.
+func TestAGateThePeersDroppedOutlivesASecondRestore(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	b.goesOn(false)
+	b.takes("c", false)
+	c.takes("b", false)
+	b.sync()
+	saved = len(w.log.recs)
+	b.takes("z2", false)
+	w.restored(saved)
+	b.goesOn(false)
+	b.reads("c")
+	a.reads("b", "c")
+	c.goesOn(false)
+	a.adoptsFrom("c")
+	a.reads("b")
+	w.agrees()
+}
+
+// WHAT A NODE'S ROWS READ BEFORE A PEER WENT PAST IT ends with its generation, whatever is written
+// on that subject since and dropped: the peers alone say where the node it names stands.
+func TestAGateItsRowsReadEndsWithItsGeneration(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	saved := len(w.log.recs)
+	c.takes("z1", false)
+	w.restored(saved)
+	c.goesOn(false)
+	a.adoptsFrom("c")
+	c.takes("d", false)
+	a.sync()
+	a.reads("d")
+	b.takes("a", false)
+	b.takes("c", false)
+	b.goesOn(false)
+	c.refusedGate("d", statelog.ReasonEvicted, "is c's, which is evicted there")
+	a.reads("a", "c")
+	w.agrees()
+}
+
+// THE RECORD OF A RESTORED LOG LEAVES OUT THE GATES OF A GENERATION IT PASSES, those written on that
+// log included: the node one of them evicted counts for whoever goes on.
+func TestAReanchorOfARestoredLogSaysNothingOfAPassedGeneration(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	for _, z := range []string{"z1", "z2", "z3", "z4", "z5"} {
+		c.takes(z, false)
+	}
+	b.sync()
+	w.restored(saved)
+	b.goesOn(false)
+	b.takes("d", false)
+	a.takes("b", false)
+	c.goesOn(false)
+	if rows := c.rows(); rows["d"] || !rows["b"] || !rows["z5"] {
+		w.fails("c's rows hold %v, want b and z5 evicted, and not d", rows)
+	}
+	for _, n := range []*fleetNode{a, d} {
+		n.adoptsFrom("c")
+		n.reads("b")
+	}
+	w.agrees()
+}
+
+// NOR DOES IT SAY ITS ROWS WENT THROUGH A GENERATION THEY PASSED, when a restore took both that
+// one's record and the record that passed it: a gate written in it since is void there too.
+func TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	b.goesOn(false)
+	d.adoptsFrom("b")
+	a.takes("b", false)
+	a.takes("d", false)
+	a.goesOn(false)
+	a.takes("d", true)
+	for _, z := range []string{"z2", "z3", "z4", "z5"} {
+		a.takes(z, false)
+	}
+	w.restored(saved)
+	c.takes("z6", false)
+	c.takes("z7", false)
+	d.takes("c", false)
+	a.goesOn(false)
+	a.reads("b")
+	w.agrees()
+}
+
+// THE LATER WORD COUNTS for a node left behind: a peer it evicted, readmitted since by a node
+// that stands where that peer does, is in its way again.
+func TestAPeerReadmittedPastTheReanchorCountsAgain(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	b.goesOn(false)
+	d.adoptsFrom("b")
+	op := w.op()
+	if res, err := c.gates("b", false, op); err != nil {
+		w.fails("c's eviction of b is %v (%v), want it taken", res, err)
+	}
+	a.reads("b")
+	d.sync()
+	d.takes("b", true)
+	a.reads()
+	c.reads()
+	c.staysOut(false)
+	var refused *statelog.Unavailable
+	if _, err := c.gates("b", false, op); !errors.As(err, &refused) || refused.Reason != statelog.ReasonSuperseded {
+		w.fails("c's eviction of b asked again is %v, want it superseded by d's readmission", err)
+	}
+	b.sync()
+	b.runs()
+	w.agrees()
+}
+
+// A PEER PASSED IN TURN IS OUT BY ITS OWN ACCOUNT: the gate that evicted it holds where it stands,
+// though the node that went past it evicted that gate's writer first. So it gives its rows up,
+// takes that node's, and counts there.
+func TestAPeerPassedInTurnComesBackByTheRowsPastIt(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	a.takes("z1", false)
+	w.restored(saved)
+	a.goesOn(false)
+	a.takes("c", false)
+	c.takes("b", false)
+	b.refusedGate("a", statelog.ReasonEvicted, "is b's, which is evicted there")
+	c.goesOn(false)
+	a.reads("a", "b")
+	a.adoptsFrom("c")
+	a.runs()
+	for _, n := range w.nodes {
+		n.reads("b")
+	}
+	w.agrees()
+}
+
+// A GENERATION'S GATES OUTLIVE ITS RECORD: a restore takes that off the log, and a node that went
+// through it evicts the peer past it there. That eviction lets it go on, so it must stand after.
+func TestAGateCountsThoughARestoreTookItsGenerationsRecord(t *testing.T) {
+	t.Parallel()
+	w, a, _, c := fleetOf(t)
+	saved := len(w.log.recs)
+	a.takes("z1", false)
+	w.restored(saved)
+	a.goesOn(false)
+	c.adoptsFrom("a")
+	w.restored(saved)
+	a.goesOn(false)
+	c.takes("a", false)
+	c.goesOn(false)
+	c.reads("a")
+	w.agrees()
+}
+
+// ANOTHER NODE'S COPY IS JUDGED BY ITS OWN WRITER: a node evicted since is told that the
+// operation it was handed too is on its way, not that it applies nowhere.
+func TestACopyIsJudgedByWhoWroteIt(t *testing.T) {
+	t.Parallel()
+	w, _, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	c.takes("d", false)
+	b.goesOn(false)
+	op := w.op()
+	for _, n := range []*fleetNode{c, d} {
+		if res, err := n.gates("b", false, op); err != nil || res.Outcome != statelog.OutcomePending {
+			w.fails("the eviction of b sent through %s is %v (%v), want it pending", n.id, res, err)
+		}
+	}
+	w.agrees()
+}
+
+// A NODE IS TAKEN BACK BY ANOTHER ONE LEFT BEHIND, though its rows never read that, and goes on.
+func TestANodeReadmittedPastTheReanchorGoesOn(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	a.takes("c", false)
+	c.sync()
+	b.goesOn(false)
+	a.takes("b", false)
+	c.staysOut(false, "evicted")
+	a.takes("c", true)
+	c.goesOn(false)
+	a.adoptsFrom("c")
+	for _, n := range []*fleetNode{a, c} {
+		n.reads("b")
+	}
+	w.agrees()
+}
+
+// A REANCHOR WHOSE RECORD APPLIES NOWHERE IS IN NOBODY'S WAY, though its writer counts again.
+func TestADroppedReanchorOfARestoredLogStopsNobody(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	d.sync()
+	w.restored(saved)
+	w.log.before = func() { c.takes("b", false) }
+	b.staysOut(false, "c evicted this node")
+	c.sync()
+	c.takes("b", true)
+	d.goesOn(false)
+	for _, n := range []*fleetNode{a, b, c} {
+		n.adoptsFrom("d")
+		n.reads()
+	}
+	w.agrees()
+}
+
+// WHAT A RESTORE BROUGHT BACK IS NOT APPLIED TWICE: the readmission the log lost stands in the
+// rows that go on, over the eviction before it that the log still holds.
+func TestAReadmissionARestoreLostStays(t *testing.T) {
+	t.Parallel()
+	w, a, b, _ := fleetOf(t)
+	a.takes("c", false)
+	saved := len(w.log.recs)
+	a.takes("c", true)
+	w.restored(saved)
+	b.sync()
+	b.reads("c")
+	a.goesOn(false)
+	b.reads()
+	b.adoptsFrom("a")
+	for _, n := range []*fleetNode{a, b} {
+		n.reads()
+	}
+	w.agrees()
+}
+
+// A LATER REANCHOR LEAVES OUT WHAT WAS EVICTED IN THE GENERATIONS IT PASSES, those a restore
+// lost included, and keeps what came from the deleted log.
+func TestAReanchorPastARestoredOneKeepsTheDeletedLogsEvictionsAlone(t *testing.T) {
+	t.Parallel()
+	w, a, _, c := fleetOf(t)
+	w.deleted()
+	a.goesOn(false)
+	a.takes("z1", false)
+	saved := len(w.log.recs)
+	a.takes("z2", false)
+	w.restored(saved)
+	a.goesOn(false)
+	if rows := a.rows(); !rows["z0"] || !rows["z1"] || !rows["z2"] {
+		w.fails("a's rows hold %v, want z0, z1 and z2 evicted", rows)
+	}
+	c.takes("a", false)
+	c.goesOn(false)
+	if rows := c.rows(); !rows["z0"] || rows["z1"] || rows["z2"] {
+		w.fails("c's rows hold %v, want z0 evicted and neither z1 nor z2", rows)
+	}
+	w.agrees()
+}
+
+// ON A LOG THAT LOST ITS BEGINNING since it was built again, an eviction releases nobody for a
+// node left behind: whether its writer stood there can't be told, and here one didn't. For a
+// node whose rows went through what is gone, it counts as ever.
 func TestAnEvictionNobodyCanPlaceReleasesNobody(t *testing.T) {
 	t.Parallel()
 	trimmed := func(t *testing.T) (w *fleetWorld, a, d *fleetNode) {
@@ -417,8 +925,11 @@ func TestAnEvictionNobodyCanPlaceReleasesNobody(t *testing.T) {
 	t.Run("the peer counts", func(t *testing.T) {
 		t.Parallel()
 		w, a, d := trimmed(t)
+		a.takes("c", false)
+		a.reads("b", "c")
+		d.reads()
 		d.sync()
-		d.staysOut(false, `The eviction of "a" there`, "on a node at its newest generation", "force flag",
+		d.staysOut(false, `the eviction of "a" there`, "takes the snapshot of a node", "force flag",
 			"what they were told is applied")
 		d.refusedGate("z3", statelog.ReasonWrongStream, "at that log's newest generation", "-force")
 		w.agrees()
@@ -496,5 +1007,25 @@ func TestAGateSentAgainPastTheDuplicateWindowIsNotWrittenAgain(t *testing.T) {
 		w.fails("the same eviction again answers %v with %d records more, want it refused over b's readmission",
 			err, len(w.log.recs)-on)
 	}
+	w.agrees()
+}
+
+// WHERE THE LOG LOST ITS BEGINNING, a gate whose writer somebody evicted before it is `unknown`: that
+// eviction's own writer may have been out by then, so neither "taken" nor "applies nowhere" is known.
+func TestAGateAfterAnEvictionNobodyCanPlaceIsUnknown(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	w.restored(saved)
+	b.goesOn(false)
+	c.takes("d", false)
+	w.log.first = uint64(saved) + 1
+	w.say("  THE TRIM REMOVES WHAT THE RESTORE LEFT")
+	if res, err := d.gates("b", false, w.op()); err != nil || res.Outcome != statelog.OutcomeUnknown {
+		w.fails("d's eviction of b is %v (%v), want it unknown", res, err)
+	}
+	a.reads("d")
 	w.agrees()
 }
