@@ -426,7 +426,7 @@ func (s *runSteers) giveBack(ctx context.Context, run sandbox.PendingRun) error 
 	// WHAT STARTED IT FIRST, as it came: the rest is about that.
 	back = append(start, back...)
 	ident := identityOfRun(run)
-	if err := s.settleHandedBack(ctx, ident, triggersOf(ended)); err != nil {
+	if err = s.settleHandedBack(ctx, ident, triggersOf(ended)); err != nil {
 		return fmt.Errorf("engine: ending turn %s, whose stop ends its writer's own messages: %w", run.TurnID, err)
 	}
 	s.reportGivenBack(ctx, run, ident, ended, chatlet.TakenStopped, types.JoinStopped)
