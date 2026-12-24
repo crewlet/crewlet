@@ -59,8 +59,8 @@
 //     redelivery backoff while the newer event is dispatched without it. Two
 //     cases met the requirement only because the JetStream harness cut that
 //     backoff to half their window, and a loaded runner lost the race. They
-//     hand back by deferral now, which no backend spaces — see
-//     handBackLinger.
+//     hand back by deferral now, which no backend spaces and every backend
+//     returns ahead of what waited.
 //   - It required a stopped queue to restart. The contract does not say, and two
 //     backends answered differently. Now Restartable.
 //   - It required a publish to `crewlet.events` — a subject the grammar cannot
@@ -817,27 +817,14 @@ const (
 	// waiting for it, short enough that waiting out several stays quick.
 	//
 	// NO CASE PUBLISHES INTO A LIVE WINDOW. Arrival-joining cases end it on a
-	// clock they move (clockedWindow); the seven on this one hold their mail
-	// before the drain starts (queueBacklog, or holdForOneBatch), so it bounds
-	// only how long a drain collects what the broker already holds. The value
+	// clock they move (clockedWindow); the cases on this one hold their mail
+	// before the drain starts (queueBacklog, holdForOneBatch, or a deferral), so
+	// it bounds only how long a drain collects what the broker holds. The value
 	// rests on a narrow base (ten clean JetStream repeats of the Batch group;
 	// the twin informs least): a case needing more publishes per window should
 	// say so. The suite never asks above queue.MaxLingerSeconds, which backends
 	// size their dispatch budget to and rightly refuse rather than clamp.
 	lingerFor = 50 * time.Millisecond
-
-	// handBackLinger is the window a case opens when the drain it waits for
-	// has to carry a HANDED-BACK message beside fresh ones
-	// (a_redelivered_event_rejoins_its_conversation_in_timestamp_order and
-	// a_partition_at_mixed_counts_tells_each_message_its_own_headroom).
-	//
-	// IT BOUNDS A BROKER TAKING A RETURN IT HAS ALREADY BEEN SENT. Both cases
-	// hand back by DEFERRAL and fetch again once it is applied. On JetStream a
-	// broker goroutine apart from the fetch server takes it, so the return must
-	// land inside the window: one internal hop, cheaper than a publish round
-	// trip (200-330ms worst under -race), so this sits above that. A FAILURE
-	// hand-back would race the backend's backoff (queue.OrderForDispatch).
-	handBackLinger = 400 * time.Millisecond
 
 	// clockedWindow is the linger a case gets whose window ends on a clock
 	// it moves ([Capabilities.LingerClock]): the contract's ceiling,

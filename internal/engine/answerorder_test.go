@@ -486,7 +486,6 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 			}
 			return nil
 		},
-		NoteDeferred: func(string) {},
 	}
 	inboxOf := fixtureInbox("swe")
 	mail := watchAcks(q, inboxOf)

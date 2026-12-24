@@ -272,7 +272,7 @@ func (s *suite) runBatch(t *testing.T) {
 				mu.Unlock()
 				j.record("came round")
 				return queue.Ack()
-			}, queue.NewBatchOptions(handBackLinger.Seconds(), 20))
+			}, queue.NewBatchOptions(lingerFor.Seconds(), 20))
 
 		publish(ctx, t, q, topic, older)
 		j.awaitLabels(t, "the first message to be handed back", "handed back")
@@ -291,8 +291,7 @@ func (s *suite) runBatch(t *testing.T) {
 			t.Fatalf("the first handler call after the hand-back carried %v, want both "+
 				"messages: they were both in the mailbox before the attachment could "+
 				"fetch again, so either the drain left behind mail the broker already "+
-				"held, or the broker took longer than handBackLinger (%s) to take back "+
-				"a message it had already been sent", carried, handBackLinger)
+				"held, or it fetched before the broker had taken the message back", carried)
 		}
 		if unstated {
 			t.Fatalf("the partition carried %v without a count for each message: a "+
@@ -795,7 +794,6 @@ func (s *suite) runBatch(t *testing.T) {
 		// (queue.OrderForDispatch), so the message goes back by DEFERRAL:
 		// returned at once on every backend, it quiesces the attachment
 		// until the case resumes it with both fresh events in the mailbox.
-		// The window bounds only the broker TAKING the return (handBackLinger).
 		quiescing := s.needQuiescing(t)
 		q := s.start(ctx, t)
 		const topic, group, conv = "t.rejoin", "g", "c1"
@@ -828,7 +826,7 @@ func (s *suite) runBatch(t *testing.T) {
 				}
 				first.record(strings.Join(labelsOf(evs), ","))
 				return queue.Defer(queue.DeferSeatMoved, "hand it back while its conversation moves on")
-			}, queue.NewBatchOptions(handBackLinger.Seconds(), 20))
+			}, queue.NewBatchOptions(lingerFor.Seconds(), 20))
 
 		publish(ctx, t, q, topic, returned)
 		first.awaitLabels(t, "the first delivery to be handed back", "returned")
@@ -851,8 +849,7 @@ func (s *suite) runBatch(t *testing.T) {
 				"%v: the handed-back event and the two that arrived while it was in "+
 				"flight were all in the mailbox before the attachment could fetch "+
 				"again, so either the drain left behind mail the broker already held, "+
-				"or the broker took longer than handBackLinger (%s) to take back a "+
-				"message it had already been sent", got, want, handBackLinger)
+				"or it fetched before the broker had taken the message back", got, want)
 		default:
 			t.Fatalf("the conversation came round as %v, want %v: a partition is ordered "+
 				"by event timestamp, and the handed-back event belongs between the two "+

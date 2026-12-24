@@ -112,6 +112,12 @@ type Config struct {
 	// item; read by the submission check and after every phase.
 	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
 
+	// HandOver answers nil where the seat's run to can take over what this turn
+	// was asked, and otherwise why not, in words for the run: what a submission
+	// of [turn.OutcomeHandedOver] is held to while the run can still carry on
+	// itself. Nil refuses every one.
+	HandOver func(ctx context.Context, to string) error
+
 	// TaskLeft reads how the task the turn works on ended for its seat since the
 	// turn's work began, nil where it did not or the read does not show it. Asked as
 	// each launch's brief is written. Nil is a turn on no task of the engine's tracker.
@@ -1055,6 +1061,7 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		Deliveries:    payload.Deliveries,
 		Evidence:      payload.Evidence,
 		OpenQuestions: payload.OpenQuestions,
+		HandedTo:      r.taker(payload),
 		Text:          w.res.Text,
 		Calls:         calls(w.surface),
 		Refs:          w.run.DeliveredRefs,

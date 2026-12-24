@@ -47,9 +47,10 @@ const capacityUsage = `usage: crewlet retention set-capacity <stream> <bytes> -c
   runs with the whole fleet in a maintenance mode. It costs THREE fleet-wide
   restarts on a first attempt, and two more per retry:
 
-    1. restart every node with  crewlet run -mode maintenance
+    1. on every node, one after another:
+       crewlet fleet restart <node> -mode maintenance -wait
     2. crewlet retention set-capacity <stream> <bytes> -confirm <bytes>
-    3. restart every node with  crewlet run -mode seal
+    3. on every node:  crewlet fleet restart <node> -mode seal -wait
     4. crewlet retention set-capacity <stream> <bytes> -confirm <bytes>
     5. once every log's window is closed, restart every node with no -mode
 
@@ -294,16 +295,16 @@ func printOperation(stdout io.Writer, mode string, op capacityOperation, page ca
 			fmt.Fprintln(stdout, "This attempt hasn't sent anything yet. The last "+
 				"one didn't leave the ceiling at the target.")
 		}
-		fmt.Fprintf(stdout, "Next: with every node started with `crewlet run "+
-			"-mode maintenance`, run %s again.%s\n", verb, status)
+		fmt.Fprintf(stdout, "Next: with every node running with `-mode "+
+			"maintenance`, run %s again.%s\n", verb, status)
 	case "baselined":
-		fmt.Fprintf(stdout, "Next: restart every node with `crewlet run -mode "+
-			"seal`, then run %s again.\n", verb)
+		fmt.Fprintf(stdout, "Next: restart every node with `crewlet fleet restart "+
+			"<node> -mode seal`, then run %s again.\n", verb)
 	case "applied":
 		fmt.Fprintf(stdout, "The ceiling is applied and NOT yet sealed: another "+
 			"request may still be in flight.\n"+
-			"Next: restart every node with `crewlet run -mode seal`, then run "+
-			"%s again.\n", verb)
+			"Next: restart every node with `crewlet fleet restart <node> -mode "+
+			"seal`, then run %s again.\n", verb)
 	case "sealing":
 		if page == pageStatus {
 			fmt.Fprintln(stdout, "Waiting for the barrier.")

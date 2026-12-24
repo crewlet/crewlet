@@ -49,7 +49,7 @@ func TestTheFloorsDefaultIsStatedOnlyWhereItIsHeld(t *testing.T) {
 		}
 	}
 
-	// Every way a page writes the figure: 66300, 66 300, 66,300, 66_300.
+	// Every way a page writes the figure: 55000, 55 000, 55,000, 55_000.
 	high, low := plain[:len(plain)-3], plain[len(plain)-3:]
 	spellings := []string{plain, high + " " + low, high + "," + low, high + "_" + low}
 	for _, dir := range []string{"docs", "examples", "skills"} {

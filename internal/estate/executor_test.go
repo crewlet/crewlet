@@ -78,6 +78,7 @@ func fullSummary() *executorkeep.Summary {
 // fullEnding is an ending with every field set.
 func fullEnding() executorkeep.Ending {
 	return executorkeep.Ending{Outcome: executorkeep.OutcomeStopped, Decision: "done",
+		HandedTo:  "0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7",
 		Delivered: true, DeliveredTo: "chatlet", DeliveredAlso: []string{"slack"}, DeliveryUnknown: true,
 		CompletedWork: "shipped", BlockedOn: "a review", StoppedBy: "jane", StopReason: "enough",
 		Failure:  "a guard",

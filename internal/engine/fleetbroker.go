@@ -202,6 +202,10 @@ type BrokerView struct {
 	// Nodes is every live node and the kind it advertises, by id.
 	Nodes []BrokerNode `json:"nodes"`
 
+	// Away is every node that takes no work now ([FleetNodes.Away]): it advertises
+	// nothing, and as a voter it is one that still runs or comes back.
+	Away []AwayNode `json:"away"`
+
 	// Group is the metadata group as the member GroupFrom reports it, and
 	// absent when no member could be asked or none answered — GroupError
 	// then says why. An unread group is never an empty one.
@@ -305,13 +309,20 @@ var ErrRemovalOutcomeUnknown = errors.New("engine: the member carrying the " +
 type BrokerMemberLive struct {
 	Node string
 	Kind placement.BrokerKind
+
+	// Away is what the node is doing where it holds no presence for being away
+	// ([coord.NodesAway]): its broker still runs, or comes back.
+	Away *coord.NodeAway
 }
 
 func (e *BrokerMemberLive) Error() string {
-	return fmt.Sprintf("engine: %s holds a live presence lease and its broker is %s, "+
-		"so it is still a running member: stop it first — or remove it with force, "+
-		"knowing a running member removed from the metadata group rejoins it as a "+
-		"voter at its next restart", e.Node, e.Kind)
+	is := fmt.Sprintf("holds a live presence lease and its broker is %s, so it is still a running member", e.Kind)
+	if e.Away != nil {
+		is = awayAs(*e.Away) + ", so its broker still runs or comes back"
+	}
+	return "engine: " + e.Node + " " + is + ": stop it first — or remove it with force, " +
+		"knowing a running member removed from the metadata group rejoins it as a " +
+		"voter at its next restart"
 }
 
 // FleetBroker is the fleet's broker membership, for the operator surfaces.
@@ -843,10 +854,11 @@ func (f *FleetBroker) List(ctx context.Context) (BrokerView, error) {
 	if broker := f.e.backends.broker; broker != nil {
 		view.Client = broker.ClientListener()
 	}
-	live, err := f.livePresence(ctx)
+	live, away, awayPeers, err := f.presentAndAway(ctx)
 	if err != nil {
 		return BrokerView{}, err
 	}
+	view.Away = awayNodes(away, f.e.FleetTime())
 	for _, id := range sortedLiveIDs(live) {
 		profile := live[id].profile
 		view.Nodes = append(view.Nodes, BrokerNode{
@@ -859,8 +871,38 @@ func (f *FleetBroker) List(ctx context.Context) (BrokerView, error) {
 		return view, nil
 	}
 	view.Group, view.GroupFrom, view.GroupError, view.Solo = f.readGroup(ctx, live)
-	view.Findings = brokerFindings(live, view.Group)
+	view.Findings = brokerFindings(live, awayPeers, view.Group)
 	return view, nil
+}
+
+// presentAndAway is every live node by id, the nodes away as last read, and each that
+// stands among them by its peer id. A voter in neither the first nor the last is a
+// member that is gone.
+//
+// THE RECORD IS READ ON BOTH SIDES OF THE PRESENCES: a node goes on it before it gives its
+// presence up, and comes off it once it holds one again, so one that went or came back
+// while they were read is on one side. An unread record is no empty one, or a node that
+// restarts would be named as one to remove.
+func (f *FleetBroker) presentAndAway(ctx context.Context) (map[string]presentNode, coord.NodesAway,
+	map[string]coord.NodeAway, error) {
+
+	before, err := f.e.nodesAway(ctx)
+	if err != nil {
+		return nil, coord.NodesAway{}, nil, err
+	}
+	live, err := f.livePresence(ctx)
+	if err != nil {
+		return nil, coord.NodesAway{}, nil, err
+	}
+	after, err := f.e.nodesAway(ctx)
+	if err != nil {
+		return nil, coord.NodesAway{}, nil, err
+	}
+	now, peers := f.e.FleetTime(), map[string]coord.NodeAway{}
+	for _, n := range slices.Concat(before.Others("", now), after.Others("", now)) {
+		peers[raftpeer.IDOf(n.Node)] = n
+	}
+	return live, after, peers, nil
 }
 
 // readGroup reads the metadata group from this member in process, or else
@@ -933,7 +975,9 @@ func (f *FleetBroker) readGroup(ctx context.Context, live map[string]presentNode
 // name (or none) the answering member has for it, so a voter nobody can name
 // is still recognised as the live node it is, and a live member counted under
 // an unknown name is not reported uncounted.
-func brokerFindings(live map[string]presentNode, group *jetstream.MetaGroup) []BrokerFinding {
+func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
+	group *jetstream.MetaGroup) []BrokerFinding {
+
 	out := []BrokerFinding{}
 	nodeOf := map[string]string{}
 	for id := range live {
@@ -942,8 +986,10 @@ func brokerFindings(live map[string]presentNode, group *jetstream.MetaGroup) []B
 	if group != nil {
 		for _, peer := range group.Peers {
 			id, running := nodeOf[peer.Peer]
+			_, isAway := away[peer.Peer]
 			profile := live[id].profile
 			switch {
+			case !running && isAway:
 			case !running && peer.Name == "":
 				out = append(out, BrokerFinding{Kind: BrokerDeadMember, Peer: peer.Peer,
 					Detail: "the metadata group counts it as a voter, no live node is " +
@@ -986,11 +1032,11 @@ func brokerFindings(live map[string]presentNode, group *jetstream.MetaGroup) []B
 }
 
 // Remove removes a voter from the metadata group through a live member's
-// system account. Unless forced, it is REFUSED while the voter's node holds a
-// live presence lease as a member or an unknown kind: a running member removed
-// rejoins as a voter at its next restart; one alive as a LEAF or a CLIENT
-// never rejoins. The voter never carries its own removal
-// ([jetstream.ErrRemovingSelf]): with no other member, it is refused, saying so.
+// system account. Unless forced, it is REFUSED while the voter's node is away
+// ([coord.NodesAway]) or holds a live presence lease as a member or an unknown
+// kind: a running member removed rejoins as a voter at its next restart; one
+// alive as a LEAF or a CLIENT never rejoins. The voter never carries its own
+// removal ([jetstream.ErrRemovingSelf]): with no other member, it is refused.
 //
 // ONE DEADLINE, [BrokerRemoveWait], for the whole gesture, members asked in
 // [FleetBroker.askOrder]: one that cannot carry it answers at once and the
@@ -1007,7 +1053,7 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 	}
 	ctx, cancel := context.WithTimeout(ctx, BrokerRemoveWait())
 	defer cancel()
-	live, err := f.livePresence(ctx)
+	live, _, awayPeers, err := f.presentAndAway(ctx)
 	if err != nil {
 		return BrokerRemoved{}, err
 	}
@@ -1021,6 +1067,12 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 			if !req.Force {
 				return BrokerRemoved{}, &BrokerMemberLive{Node: id, Kind: n.profile.Broker}
 			}
+		}
+	}
+	if n, is := awayPeers[peer]; is {
+		node = n.Node
+		if _, running := live[node]; !running && !req.Force {
+			return BrokerRemoved{}, &BrokerMemberLive{Node: node, Away: &n}
 		}
 	}
 	done := func(reply brokerReply) BrokerRemoved {

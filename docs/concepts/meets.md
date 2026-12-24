@@ -63,6 +63,8 @@ A member closes the meet with `close_meet` and the outcome: what was settled and
 
 **The closer posts the outcome once where the work lives**, with its own delivery tool, citing the meet and naming who confirmed, who objected and why, and who did not answer. A meet is not a delivery: the outcome reaches the work, and the person waiting on it, only when it is posted ([Turn Engine](turn-engine.md#three-checks-in-increasing-cost)).
 
+**Two runs of one seat can settle in a meet that one of them does the work of both.** The other ends by [handing its work over](code-sandbox.md#a-seats-runs-see-each-other), since the outcome answers nobody outside the meet, and the run that took the work owes the answer.
+
 **The meet's page says where it was posted**: the first comment, review or message the closer's seat writes with Crewlet's own tools that cites the meet, by its id or the id's first eight characters, and from then on the task the meet is about, once the outcome is there too. The caller's seat posts for a meet Crewlet closed. The page says nothing of an outcome that cites no meet, or that went through a vendor's tools (GitHub, Jira, Slack).
 
 A meet idle for an hour closes; its record is kept seven days after it closes.

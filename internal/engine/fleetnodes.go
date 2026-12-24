@@ -1,0 +1,431 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// ANY NODE TAKES AN ORDER for any other (nodeorder.go) and passes it on as a signed ask
+// (internal/signedask), so telling a node to restart needs neither its address nor an
+// account on its machine. The ask names the PROCESS it is for, as it runs now: one heard
+// twice, or after the restart it asked for, is for a process that is gone, and does
+// nothing. A node asked about itself decides in process, so one whose broker is in
+// trouble can still be told at its own address (ADR-3395).
+
+// nodeOrderSubjectPrefix prefixes the subject each node takes its orders on.
+const nodeOrderSubjectPrefix = "crewlet.fleet.node"
+
+// nodeOrderChannel is the orders' channel, and so the stem of the two key domains its
+// envelopes are signed under.
+const nodeOrderChannel = "fleet.node"
+
+// nodeOrderClockAllowance is how far the channel lets an asking node's clock and the
+// asked one's stand apart, as [fleetBrokerClockAllowance] does.
+const nodeOrderClockAllowance = 2 * objstore.AssumedClockSkew
+
+// nodeOrderSubject is the subject node takes its orders on.
+func nodeOrderSubject(node string) string {
+	return nodeOrderSubjectPrefix + "." + coord.DocumentKey(node)
+}
+
+const (
+	// nodeJudgeWait is how long a node may take to judge an order. A broker that is
+	// well answers at once; one with a stream that can't answer is read three times,
+	// each up to four seconds (jsapi's wait for the streams' leaders), two pauses of
+	// one second between them, and what is left writes the record.
+	nodeJudgeWait = 15 * time.Second
+
+	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.
+	nodeReplyMargin = 2 * time.Second
+
+	// nodeDetailMax bounds the words a reply carries, as [boxArchiveDetailMax] does its
+	// own: a sentence, or an error of the coordination store's at length.
+	nodeDetailMax = 1 << 10
+)
+
+// NodeOrderWait bounds a whole order, asked of whichever node: the surfaces waiting on
+// it wait longer still.
+func NodeOrderWait() time.Duration { return nodeJudgeWait + nodeReplyMargin }
+
+// nodeOrderWire is the orders' envelopes: one per node, both halves.
+type nodeOrderWire = signedask.Channel[nodeRequest, nodeReply]
+
+func newNodeOrderWire(ring recordseal.Keyring) (*nodeOrderWire, error) {
+	wire, err := signedask.New[nodeRequest, nodeReply](nodeOrderChannel, ring, nodeOrderClockAllowance)
+	if err != nil {
+		return nil, fmt.Errorf("engine: the envelopes of the orders to nodes: %w", err)
+	}
+	return wire, nil
+}
+
+// nodeRequest is one order as it crosses to the node it is for.
+type nodeRequest struct {
+	// ID and Deadline bind the request ([signedask.Request]), and WaitMS is the same
+	// wait for the asked node to count on its own clock ([signedask.Due]).
+	ID       string    `json:"id"`
+	Deadline time.Time `json:"deadline"`
+	WaitMS   int64     `json:"wait_ms"`
+
+	// To is the process the order is for (incarnation.New).
+	To string `json:"to"`
+
+	Op    NodeOp                   `json:"op"`
+	Mode  statelog.MaintenanceMode `json:"mode,omitempty"`
+	Now   bool                     `json:"now,omitempty"`
+	Force bool                     `json:"force,omitempty"`
+
+	// By, ByKind and OperatorID are who asked ([NodeOrder.By]), and From the node
+	// that took the request, for the asked one's log.
+	By         string        `json:"by"`
+	ByKind     iam.ActorKind `json:"by_kind"`
+	OperatorID string        `json:"operator_id"`
+	From       string        `json:"from"`
+}
+
+// Binding is the request's id and deadline ([signedask.Request]).
+func (r nodeRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
+
+func (r nodeRequest) order() NodeOrder {
+	return NodeOrder{Op: r.Op, Mode: r.Mode, Now: r.Now, Force: r.Force,
+		By: iam.Actor{Name: r.By, Kind: r.ByKind, OperatorID: r.OperatorID}}
+}
+
+// nodeReply is a node's answer to an order: what it says of itself from then on, or why
+// it does nothing.
+type nodeReply struct {
+	Node    string `json:"node"`
+	Request string `json:"request,omitempty"`
+
+	Entry *coord.NodeAway `json:"entry,omitempty"`
+
+	Code   nodeOrderCode `json:"code,omitempty"`
+	Detail string        `json:"detail,omitempty"`
+
+	// Others and Needs are who and what a refusal names.
+	Others []coord.NodeAway `json:"others,omitempty"`
+	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
+}
+
+// Answers is the id of the request this reply answers ([signedask.Reply]).
+func (r nodeReply) Answers() string { return r.Request }
+
+// nodeOrderCode is why a node does nothing it was told.
+type nodeOrderCode string
+
+const (
+	nodeCodeInvalid    nodeOrderCode = "invalid"
+	nodeCodeStarting   nodeOrderCode = "starting"
+	nodeCodeRestarting nodeOrderCode = "restarting"
+	nodeCodeStopping   nodeOrderCode = "stopping"
+	nodeCodeOthersAway nodeOrderCode = "others_away"
+	nodeCodeNeeded     nodeOrderCode = "needed"
+	nodeCodeUndecided  nodeOrderCode = "undecided"
+	nodeCodeFailed     nodeOrderCode = "failed"
+
+	// nodeCodeAnotherProcess is an ask for a process that has gone since: the node
+	// restarted.
+	nodeCodeAnotherProcess nodeOrderCode = "another_process"
+	// nodeCodeUntaken is an ask the node couldn't verify or that was past taking.
+	nodeCodeUntaken nodeOrderCode = "untaken"
+)
+
+// nodeOrderRefusals are the refusals that cross as a code and are one sentinel at each
+// end.
+var nodeOrderRefusals = map[nodeOrderCode]error{
+	nodeCodeInvalid:        ErrInvalidNodeOrder,
+	nodeCodeStarting:       ErrNodeStarting,
+	nodeCodeRestarting:     ErrNodeRestarting,
+	nodeCodeStopping:       ErrNodeStopping,
+	nodeCodeUndecided:      ErrNodeUndecided,
+	nodeCodeAnotherProcess: ErrNodeRestarted,
+	nodeCodeUntaken:        ErrNodeNotAsked,
+}
+
+var (
+	// ErrNodeNotRunning is an order for a node no process answers for.
+	ErrNodeNotRunning = errors.New("engine: no such node is running")
+
+	// ErrNodeRestarted is an order for a process that has ended since: the node runs as
+	// another one, which was told nothing.
+	ErrNodeRestarted = errors.New("engine: the node has restarted since it was asked")
+
+	// ErrNodeNotAsked is an order that didn't reach its node, or that the node didn't
+	// take: nothing was done.
+	ErrNodeNotAsked = errors.New("engine: the node wasn't told")
+
+	// ErrNodeUnanswered is an order nobody answered in time, or answered with what
+	// can't be believed: whether the node took it isn't known.
+	ErrNodeUnanswered = errors.New("engine: the node was told and gave no answer")
+)
+
+// nodeReplyFor is the reply that says err.
+func nodeReplyFor(err error) nodeReply {
+	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
+	var away *OthersAway
+	var needs *BrokerNeedsNode
+	switch {
+	case errors.As(err, &away):
+		reply.Code, reply.Others = nodeCodeOthersAway, away.Nodes
+	case errors.As(err, &needs):
+		reply.Code, reply.Needs = nodeCodeNeeded, needs
+	default:
+		for code, refusal := range nodeOrderRefusals {
+			if errors.Is(err, refusal) {
+				reply.Code = code
+			}
+		}
+	}
+	return reply
+}
+
+// result is the reply as the error it was made of, so a caller tells refusals apart
+// whichever node judged the order.
+func (r nodeReply) result() (coord.NodeAway, error) {
+	refusal, known := nodeOrderRefusals[r.Code]
+	switch {
+	case r.Code == "" && r.Entry != nil:
+		return *r.Entry, nil
+	case r.Code == nodeCodeOthersAway && len(r.Others) > 0:
+		return coord.NodeAway{}, &OthersAway{Nodes: r.Others}
+	case r.Code == nodeCodeNeeded && r.Needs != nil:
+		return coord.NodeAway{}, r.Needs
+	case known:
+		return coord.NodeAway{}, fmt.Errorf("%w (%s: %s)", refusal, r.Node, r.Detail)
+	}
+	return coord.NodeAway{}, fmt.Errorf("engine: %s refused: %s", r.Node, r.Detail)
+}
+
+// serveNodeOrders has this node take the orders other nodes pass it, in every mode: one
+// started for maintenance has to be told to come back.
+func (e *Engine) serveNodeOrders(ctx context.Context) error {
+	taken := e.nodeWire.Guard(idsHeld(e.metrics))
+	stop, err := e.backends.Queue.Serve(ctx, nodeOrderSubject(e.id), queue.ConcurrentAnswers,
+		func(ctx context.Context, raw []byte) ([]byte, error) {
+			reply := e.answerNodeOrder(ctx, raw, taken, time.Now())
+			reply.Node, reply.Detail = e.id, textcut.Within(reply.Detail, nodeDetailMax)
+			return e.nodeWire.SealReply(reply)
+		})
+	if err != nil {
+		return fmt.Errorf("engine: serve the orders to this node: %w", err)
+	}
+	e.stopNodeOrders = stop
+	return nil
+}
+
+// stopServingNodeOrders withdraws this node's subject. Nil-safe.
+func (e *Engine) stopServingNodeOrders(ctx context.Context) {
+	if e.stopNodeOrders == nil {
+		return
+	}
+	if err := e.stopNodeOrders(context.WithoutCancel(ctx)); err != nil {
+		log.WarnContext(ctx, "node_orders_not_withdrawn", "error", err.Error())
+	}
+	e.stopNodeOrders = nil
+}
+
+// answerNodeOrder takes one order and ALWAYS answers: an asker that hears nothing can't
+// tell whether the node goes.
+func (e *Engine) answerNodeOrder(ctx context.Context, raw []byte, taken *signedask.Guard, now time.Time) nodeReply {
+	arrived := queue.Arrived(ctx)
+	admitted := e.nodeWire.AdmitTo(raw, taken, now, func(req nodeRequest) bool { return req.To == e.incarnation })
+	refused := func(code nodeOrderCode, why string) nodeReply {
+		log.WarnContext(ctx, "node_order_refused", "node", e.id, "disposition", string(admitted.Disposition),
+			"op", string(admitted.Request.Op), "asked_by", admitted.Request.From, "detail", why)
+		return nodeReply{Request: admitted.ID, Code: code, Detail: why}
+	}
+	switch admitted.Disposition {
+	case signedask.Admitted:
+	case signedask.Tampered:
+		// NOT THE FLEET'S: nothing in it is believed, not even its id.
+		log.ErrorContext(ctx, "node_order_refused", "node", e.id, "disposition", string(admitted.Disposition),
+			"detail", admitted.Why+"; the node does nothing it says")
+		return nodeReply{Code: nodeCodeUntaken, Detail: "the order is not signed by this fleet"}
+	case signedask.KeyUnknown:
+		return refused(nodeCodeUntaken, "it doesn't hold the key the order is signed under (it holds "+
+			words.And(e.nodeWire.HeldKeys())+")")
+	case signedask.NotAddressed:
+		if to, _, ok := incarnation.Split(admitted.Request.To); ok && to == e.id {
+			return refused(nodeCodeAnotherProcess, "the order is for the process it ran as before")
+		}
+		return refused(nodeCodeUntaken, "the order is for "+admitted.Request.To)
+	default:
+		return refused(nodeCodeUntaken, admitted.Why)
+	}
+	req := admitted.Request
+	due, nobody := signedask.Due(arrived, req.WaitMS, time.Now())
+	if nobody != "" {
+		return refused(nodeCodeUntaken, nobody)
+	}
+	judgeCtx, cancel := context.WithDeadline(ctx, due.Add(-nodeReplyMargin))
+	defer cancel()
+	entry, err := e.orderSelf(judgeCtx, req.order(), req.From)
+	if err != nil {
+		log.WarnContext(ctx, "node_order_refused", "node", e.id, "op", string(req.Op), "by", req.By,
+			"asked_by", req.From, "detail", err.Error())
+		reply := nodeReplyFor(err)
+		reply.Request = req.ID
+		return reply
+	}
+	return nodeReply{Request: req.ID, Entry: &entry}
+}
+
+// FleetNodes is the fleet's nodes as an operator tells them to restart or drain.
+type FleetNodes struct{ e *Engine }
+
+// FleetNodes is this engine's side of it. Every node has one.
+func (e *Engine) FleetNodes() *FleetNodes { return &FleetNodes{e: e} }
+
+// AwayNode is a node that takes no work now, as the operator surfaces say it.
+type AwayNode struct {
+	Node string `json:"node"`
+	// Peer is what the fleet's broker counts it by where it is a voter
+	// ([BrokerNode.Peer]).
+	Peer   string           `json:"peer"`
+	Reason coord.AwayReason `json:"reason"`
+	State  coord.AwayState  `json:"state"`
+
+	// Mode is what a restart's next start runs as, empty for one that runs as its
+	// command line says.
+	Mode string `json:"mode,omitempty"`
+
+	// By, ByKind and OperatorID are who asked, and empty where nobody did: the node
+	// was stopped by what runs it.
+	By         string        `json:"by,omitempty"`
+	ByKind     iam.ActorKind `json:"by_kind,omitempty"`
+	OperatorID string        `json:"operator_id,omitempty"`
+
+	// Since is when the node was told.
+	Since time.Time `json:"since"`
+
+	// InFlight is how much work a draining node waits for, and Waits says what a
+	// drained one waits for before it goes.
+	InFlight int    `json:"in_flight"`
+	Waits    string `json:"waits,omitempty"`
+
+	// Overdue is a node that was to be back by now. It holds nobody up any longer.
+	Overdue bool `json:"overdue"`
+}
+
+func awayNode(n coord.NodeAway, now fleettime.Clock) AwayNode {
+	return AwayNode{Node: n.Node, Peer: raftpeer.IDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
+		By: n.By, ByKind: n.ByKind, OperatorID: n.OperatorID, Since: n.Since, InFlight: n.InFlight, Waits: n.Waits,
+		Overdue: !n.Standing(now)}
+}
+
+// Away is the nodes that take no work, in the order they were told.
+func (f *FleetNodes) Away(ctx context.Context) ([]AwayNode, error) {
+	away, err := f.e.nodesAway(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return awayNodes(away, f.e.FleetTime()), nil
+}
+
+func awayNodes(away coord.NodesAway, now fleettime.Clock) []AwayNode {
+	out := []AwayNode{}
+	for _, n := range away.Now(now) {
+		out = append(out, awayNode(n, now))
+	}
+	return out
+}
+
+// nodesAway is the fleet's record of the nodes away.
+func (e *Engine) nodesAway(ctx context.Context) (coord.NodesAway, error) {
+	away, err := e.backends.Fleet.NodesAway(ctx)
+	if err != nil {
+		return coord.NodesAway{}, fmt.Errorf("engine: read the nodes away: %w", err)
+	}
+	return away, nil
+}
+
+// Order tells node to do what order says, and answers what the node says of itself once
+// it does.
+func (f *FleetNodes) Order(ctx context.Context, node string, order NodeOrder) (AwayNode, error) {
+	entry, err := f.order(ctx, node, order)
+	if err != nil {
+		return AwayNode{}, err
+	}
+	return awayNode(entry, f.e.FleetTime()), nil
+}
+
+func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (coord.NodeAway, error) {
+	if err := order.check(); err != nil {
+		return coord.NodeAway{}, err
+	}
+	if node == f.e.id {
+		judged, cancel := context.WithTimeout(ctx, nodeJudgeWait)
+		defer cancel()
+		return f.e.orderSelf(judged, order, f.e.id)
+	}
+	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
+	defer cancel()
+	process, err := f.running(ctx, node)
+	if err != nil {
+		return coord.NodeAway{}, err
+	}
+	return f.ask(ctx, node, process, order)
+}
+
+// running is the process that runs node now: the one its presence names, and for a node
+// that drains, which gives its presence up, the one that answers for it on the record.
+func (f *FleetNodes) running(ctx context.Context, node string) (string, error) {
+	live, err := f.e.FleetBroker().livePresence(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
+	}
+	if n, ok := live[node]; ok {
+		return n.owner, nil
+	}
+	away, err := f.e.nodesAway(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
+	}
+	if n, ok := away.Of(node); ok && n.State != coord.AwayGone && n.Standing(f.e.FleetTime()) {
+		return n.Boot, nil
+	}
+	return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
+}
+
+// ask passes order to process, which runs node, and reads its answer within ctx.
+func (f *FleetNodes) ask(ctx context.Context, node, process string, order NodeOrder) (coord.NodeAway, error) {
+	deadline, _ := ctx.Deadline()
+	wait := time.Until(deadline)
+	req := nodeRequest{ID: signedask.NewID(), Deadline: deadline, WaitMS: signedask.WaitMS(wait), To: process,
+		Op: order.Op, Mode: order.Mode, Now: order.Now, Force: order.Force,
+		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, From: f.e.id}
+	body, err := f.e.nodeWire.SealRequest(req)
+	if err != nil {
+		return coord.NodeAway{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
+	}
+	replies, err := f.e.backends.Queue.Ask(ctx, nodeOrderSubject(node), body, 1)
+	if err != nil {
+		return coord.NodeAway{}, fmt.Errorf("%w: ask %s: %w", ErrNodeNotAsked, node, err)
+	}
+	if len(replies) == 0 {
+		return coord.NodeAway{}, fmt.Errorf("%w: %s, within %s", ErrNodeUnanswered, node,
+			wait.Round(time.Second))
+	}
+	reply, why, err := f.e.nodeWire.OpenReply(replies[0], req.ID)
+	switch {
+	case err != nil:
+		return coord.NodeAway{}, fmt.Errorf("%w: %s answered with something unreadable: %w", ErrNodeUnanswered, node, err)
+	case why != "":
+		return coord.NodeAway{}, fmt.Errorf("%w: %s answered, and %s", ErrNodeUnanswered, node, why)
+	}
+	return reply.result()
+}

@@ -124,7 +124,7 @@ turn_engine:                            # optional — executor/reviewer turn co
                                         #   where role.sandbox.max_turns / providers.sandbox.
                                         #   default_max_turns sets a cap: the run is its
                                         #   harness's loop)
-  executor_min_budget_tokens: 66300     # refuse an executor launch, and park the seat, below
+  executor_min_budget_tokens: 55000     # refuse an executor launch, and park the seat, below
                                         #   this remaining budget with the launch's brief
                                         #   beside it (0 = no floor for a launch whose
                                         #   session's context is unknown). A seat's or the

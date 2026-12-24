@@ -94,12 +94,14 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 		want    []string
 	}{
 		"a seat offered it": {[]string{toolname.CommentOnWorkItem, toolname.RequestAccess}, true, []string{
-			"only an administrator changes it: ask one for more with `request_access`. This is current",
+			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more with " +
+				"`request_access`. This is current",
 			refused + "ask for that one permission with request_access: `permission` is a permission group, " +
 				"such as `Origin Write`, and `scope` zone names, else every zone the company's agents reach.",
 		}},
 		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{
-			"only an administrator changes it: ask one for more in a message. This is current",
+			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more in a " +
+				"message. This is current",
 			refused + "ask an administrator for that one permission in a message; never ask a person to " +
 				"change your credential at Cloudflare by hand.",
 		}},

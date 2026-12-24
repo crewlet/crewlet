@@ -53,6 +53,10 @@ type Work struct {
 	// next round should know that the summary does not cover.
 	OpenQuestions string
 
+	// HandedTo is the turn id of the seat's run an [OutcomeHandedOver] gave
+	// the turn's work to, empty beside every other outcome.
+	HandedTo string
+
 	// Text is the phase's final prose — the answer, when the answer is
 	// prose, and the fallback artifact when the reviewer names none.
 	Text string
@@ -405,6 +409,10 @@ type Result struct {
 	// Breach names the guard that ended the turn, if one did.
 	Breach *Breach
 
+	// HandedTo is the turn id of the seat's run that took the turn's work over
+	// ([Work.HandedTo]), set where Decision is [phase.HandedOver] alone.
+	HandedTo string
+
 	// LastReview is the reviewer's last word, and LastWork the executor's.
 	//
 	// A `done` round appends no ledger entry — it ends the turn instead —
@@ -658,7 +666,7 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 		}
 
 		// The engine's own reading of the round, from the record rather
-		// than from the executor's account of it. Two of its three answers
+		// than from the executor's account of it. Three of its four answers
 		// cost no model call at all.
 		//
 		// Against the TURN's record, closed rounds included: see [Check]
@@ -668,6 +676,13 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 			log.InfoContext(ctx, "turn_no_action", "turn_id", in.RunID,
 				"round", round, "summary_bytes", len(work.Summary))
 			res.Decision = phase.Skipped
+			res.Artifact = work.Summary
+			return res, nil
+		}
+		if verdict.HandOver {
+			log.InfoContext(ctx, "turn_handed_over", "turn_id", in.RunID,
+				"round", round, "handed_to", work.HandedTo)
+			res.Decision, res.HandedTo = phase.HandedOver, work.HandedTo
 			res.Artifact = work.Summary
 			return res, nil
 		}

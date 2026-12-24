@@ -57,34 +57,24 @@ func seatAccessWrite() Tool {
 	}
 	permissions := map[string]*schema{}
 	for _, key := range config.GitHubPermissionKeys() {
-		permissions[key] = oneOf("none, read or write.", "none", "read", "write")
+		permissions[key] = oneOf("", "none", "read", "write")
 	}
 	return Tool{
 		Name: "set_seat_access", Act: string(act), Kind: KindWrite,
 		Phrase: "change an agent's access to an integration",
 		Description: "Propose turning an agent on or off at one integration, or changing " +
-			"what it may do there, in the vendor's own terms: its role (access, by the " +
-			"vendor's id or exact name, such as Datadog Standard Role, Developer or " +
-			"Viewers), its GitHub permissions, and its scope (the repositories, " +
-			"projects, spaces or channels it is narrowed to). Give only what changes; " +
-			"everything else stays as it is. Read the agent's access there first, with " +
-			"read_api on " + AccessSeatRoute + ". The person sees what the engine will do at the " +
-			"vendor and approves it before anything is saved. The engine names and " +
-			"seals the agent's credential itself, so never name a variable, a key or a " +
-			"token. Use this for any change to an agent's access at an integration, " +
-			"never propose_api_change on the company document.",
+			"what it may do there, in the vendor's own terms. Read its access first (" +
+			AccessSeatRoute + ") and give only what changes. The engine makes and seals " +
+			"the agent's credential itself, so never name one.",
 		schema: object([]string{"handle", "integration"}, map[string]*schema{
-			"handle": text("The agent's handle or name.", nameBytes),
-			"integration": oneOf("The integration. Jira and Confluence are set "+
-				"separately, on the agent's one Atlassian account.", lanes...),
-			"enabled": flag("true turns the agent on there; false turns it off, which " +
-				"disables its account at the vendor and keeps it."),
-			"access": text("The role or level, by the vendor's id or its exact name. "+
-				"Not for GitHub (use permissions) or Slack (it has none).", nameBytes),
+			"handle":      text("The agent's handle or name.", nameBytes),
+			"integration": oneOf("", lanes...),
+			"enabled":     flag("false disables its account at the vendor and keeps it."),
+			"access": text("Its role or level, by the vendor's id or exact name. Not for GitHub "+
+				"(permissions) or Slack (none).", nameBytes),
 			"permissions": object(nil, permissions),
-			"scope": names("Every repository, project, space or channel the agent is "+
-				"narrowed to, replacing the list; an empty list is the vendor's default "+
-				"reach.", 100),
+			"scope": names("The whole list of repositories, projects, spaces or channels it is "+
+				"narrowed to; empty is the vendor's default reach.", 100),
 		}),
 		Names:  map[string]Directory{"handle": DirSeat},
 		Routes: []string{accessWriteRoute},

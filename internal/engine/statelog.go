@@ -2559,12 +2559,20 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	s.resetConsumers(ctx, func(name string) (time.Time, error) {
 		return need.want.StreamCreatedAt[name], nil
 	})
-	if outcome == joinAdopted {
-		replaced = true
-		s.forgetSkip()
-		s.nudgeSnapshot()
+	if outcome == joinCurrent {
+		// NOT A REJOIN, or an operator reads a lost record as brought back: the beat
+		// that asked for this may have withdrawn its finding, the record still gone.
+		log.InfoContext(ctx, "statelog_rejoin_adopted_nothing", "node", s.nodeID,
+			"detail", "nothing this node knows of keeps it from reading its logs on from the "+
+				"rows it has, so it asked no peer for a snapshot and its appliers go on from "+
+				"those rows; records a log lost that no peer is known to hold are named by "+
+				"`statelog_records_lost`, and a heartbeat that finds a peer holding them asks again")
+		return nil
 	}
-	log.InfoContext(ctx, "statelog_rejoined", "node", s.nodeID, "outcome", string(outcome))
+	replaced = true
+	s.forgetSkip()
+	s.nudgeSnapshot()
+	log.InfoContext(ctx, "statelog_rejoined", "node", s.nodeID)
 	return nil
 }
 

@@ -1256,6 +1256,14 @@ func (u Usage) ScheduleRuns(ctx context.Context, q usage.ScheduleRunsQuery) (
 	return page.Runs, page.More, err
 }
 
+// ScheduleHistory answers the newest rows of the schedules' history, every
+// node's, and whether there are more.
+func (u Usage) ScheduleHistory(ctx context.Context, q usage.ScheduleHistoryQuery) (
+	[]usage.ScheduleHistoryRow, bool, error) {
+	page, err := call(ctx, u.r, opUsageScheduleHistory, nil, q)
+	return page.Rows, page.More, err
+}
+
 // PageReads answers every node's reads of some pages over a range of company
 // days.
 func (u Usage) PageReads(ctx context.Context, q usage.PageReadsQuery) ([]usage.PageRead, error) {

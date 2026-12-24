@@ -60,7 +60,7 @@
  * a verb that changes no tracker or wiki record at all — a backup — left
  * nothing anywhere. The runtime audit is that record (`operator_acted`, and
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
- * `backup_requested`, `code_repair_requested`, `model_acted`, `mcp_server_acted`,
+ * `backup_requested`, `code_repair_requested`, `node_ordered`, `model_acted`, `mcp_server_acted`,
  * the Dashboard Assistant's `assistant_turn_completed` and
  * `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
  * `executor_browser_controlled` for a take of one and its end, a hand-back among them, and
@@ -263,6 +263,7 @@ const WHERE_LABEL = {
   mcp: "MCP & tools",
   access: "Access",
   backups: "Backups",
+  nodes: "Nodes",
   assistant: "Ask Crewlet",
   live: "Live",
   runtime: "Other tool calls",
@@ -276,6 +277,8 @@ export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
       return "backups";
     case "code_repair_requested":
       return "gitlet";
+    case "node_ordered":
+      return "nodes";
     case "model_acted":
       return "models";
     case "mcp_server_acted":
@@ -365,6 +368,16 @@ const RUNTIME_ROW: Record<
     subject: "",
     path: ["settings", "gitlet"],
     noSubject: "Every damaged copy",
+  }),
+  // AN ORDER TO A NODE NAMES THE NODE THAT WAS TOLD, linked to its own page; the
+  // row's node is the one that took the request, and what it was told is the detail.
+  node_ordered: (row) => ({
+    kind: row.tags?.action ? `node ${row.tags.action}` : "node",
+    subject: row.tags?.ordered_node ?? "",
+    path: row.tags?.ordered_node
+      ? ["settings", "nodes", row.tags.ordered_node]
+      : ["settings", "nodes"],
+    noSubject: "No node recorded",
   }),
   // A MODEL GESTURE NAMES ITS ENTRY AND WHAT WAS DONE TO IT (a check, a
   // retry, a credential, a sign-in), and the secret NAMES a credential call

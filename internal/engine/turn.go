@@ -216,10 +216,6 @@ type Dispatcher struct {
 	// whether it followed the question ([sandbox.PendingRun.AskedAt]).
 	Answer func(ctx context.Context, handle string, reply sandbox.Reply) (sandbox.AnswerDisposition, error)
 
-	// NoteDeferred tells the seat host a consumer stopped, so the next
-	// successful renew resumes it.
-	NoteDeferred func(handle string)
-
 	// ReviewSettled reports an access review with nothing left to tell
 	// ([Engine.AccessReviewSettled]), acked without a turn. Nil settles nothing.
 	ReviewSettled func(ctx context.Context, handle string) bool
@@ -592,9 +588,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 
 	conditions := d.conditions(handle)
 	screening := inbox.Screen(conditions, evs)
-	if screening.NoteDeferred && d.NoteDeferred != nil {
-		d.NoteDeferred(handle)
-	}
 	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would
 	// park it and a seat at its cap defer it, and the meet's delivery order
 	// queues nothing ([Dispatcher.Meet]).
@@ -602,11 +595,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		held.room.Release() // An earlier pass's: this one asks as if it held none.
 		room, result, decided := d.Meet(ctx, handle, evs, conditions, screening)
 		if held.room = room; decided {
-			if result.Outcome == queue.OutcomeDefer && d.NoteDeferred != nil {
-				// The deferral quiesces the seat's consumer: noted, the next
-				// lease renew resumes it, which nothing else would.
-				d.NoteDeferred(handle)
-			}
 			return nil, result, true
 		}
 	}
@@ -626,9 +614,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 				// (queue.OutcomeNak), into the very park this one could
 				// not set up. A deferral keeps its place at the head and
 				// stops the attachment until the seat host's next renew.
-				if d.NoteDeferred != nil {
-					d.NoteDeferred(handle)
-				}
 				return nil, queue.Defer(queue.DeferHoldRefused,
 					fmt.Sprintf("engine: pause %s: %s", handle, err)), true
 			}
@@ -671,9 +656,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	if undecided {
 		// ITS PLACE KEPT until the ending says which runs, soon: the run is over
 		// but for that write.
-		if d.NoteDeferred != nil {
-			d.NoteDeferred(handle)
-		}
 		return nil, queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether a run's ending "+
 			"publishes a message it read in its delivery's place is not decided yet", handle)), true
 	}
@@ -780,9 +762,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 			// delivery's deliveries, which is why [Dispatcher.mayOfferAnswer]
 			// stops offering while [sandbox.AnswerDeliveryReserve] are left
 			// and [sandbox.MaxAnswerAttempts] bounds the series on this node.
-			if d.NoteDeferred != nil {
-				d.NoteDeferred(handle)
-			}
 			return nil, queue.Defer(queue.DeferAnswerOwed, answerOwedReason(handle, cause)), true
 		case sandbox.AnswerRefused:
 			// A REPLY TOO LARGE TO BE ITS RUN'S ANSWER: its REFUSAL is
@@ -796,9 +775,6 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 			// delivery is its one copy: a turn that takes the refusal
 			// records it worked; a refusal let go of leaves it to come
 			// round as the ordinary message it is. Acked, it would be lost.
-			if d.NoteDeferred != nil {
-				d.NoteDeferred(handle)
-			}
 			return nil, queue.Defer(queue.DeferAnswerOwed, refusedReplyReason(handle)), true
 		}
 	}
@@ -1054,9 +1030,6 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// attachment. BELOW [turn.Abandon]: a turn that panicked or
 			// wrote outward must not run again where the seat now lives.
 			if errors.Is(err, seat.ErrSeatMoved) {
-				if d.NoteDeferred != nil {
-					d.NoteDeferred(handle)
-				}
 				log.InfoContext(ctx, "turn_seat_moved", "seat", handle,
 					"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 				return queue.Defer(queue.DeferSeatMoved, "the seat moved to another node mid-turn")
@@ -1066,9 +1039,6 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// on a delivery it admits no turn for ([node.Node]), counted as no
 			// failure of the seat's or the mail's.
 			if errors.Is(err, node.ErrDraining) {
-				if d.NoteDeferred != nil {
-					d.NoteDeferred(handle)
-				}
 				log.InfoContext(ctx, "turn_drained", "seat", handle,
 					"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 				return queue.Defer(queue.DeferDraining, "this node drains, and the turn had yet to start its run")
@@ -1096,7 +1066,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// See providerpark.go. Below [turn.Abandon] for the reason the
 			// budget's branch is.
 			if limit, limited := llmchain.Limited(err); limited && d.Provider != nil {
-				result, parked := d.parkOn(ctx, handle, "provider park", func(ctx context.Context) (string, bool, error) {
+				result, parked := d.parkOn(ctx, "provider park", func(ctx context.Context) (string, bool, error) {
 					return d.Provider(ctx, handle, limit)
 				})
 				if parked {
@@ -1109,7 +1079,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// redelivery can bring about.
 			var empty *phase.EmptyFleetError
 			if errors.As(err, &empty) && d.FleetEmpty != nil {
-				result, held := d.parkOn(ctx, handle, "empty fleet hold", func(ctx context.Context) (string, bool, error) {
+				result, held := d.parkOn(ctx, "empty fleet hold", func(ctx context.Context) (string, bool, error) {
 					return d.FleetEmpty(ctx, handle, empty.Fleet)
 				})
 				if held {
@@ -1122,7 +1092,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// its seat is paused until its settings change or a person
 			// resumes it, rather than spending its deliveries on the refusal.
 			if d.Failure != nil {
-				result, held := d.parkOn(ctx, handle, "failure pause", func(ctx context.Context) (string, bool, error) {
+				result, held := d.parkOn(ctx, "failure pause", func(ctx context.Context) (string, bool, error) {
 					return d.Failure(ctx, handle, err)
 				})
 				if held {
@@ -1164,8 +1134,8 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 // refusal the delivery's turn met, nil before any ran, and delivery the events
 // that turn was dispatched for, nil with it ([Dispatcher.Budget]).
 //
-// A PARK IS A DEFERRAL, and noted as one, so the seat host resumes the
-// attachment the deferral quiesces on its next renew — the park's own hold is
+// A PARK IS A DEFERRAL, so the seat host resumes the attachment the deferral
+// quiesces on its next renew — the park's own hold is
 // what keeps the resumed attachment from being handed anything until the
 // window turns over. See budgetpark.go for why the two stops have two owners.
 func (d *Dispatcher) parkOnBudget(ctx context.Context, handle string, delivery []*events.Event,
@@ -1174,7 +1144,7 @@ func (d *Dispatcher) parkOnBudget(ctx context.Context, handle string, delivery [
 	if d.Budget == nil {
 		return queue.Result{}, false
 	}
-	return d.parkOn(ctx, handle, "budget park", func(ctx context.Context) (string, bool, error) {
+	return d.parkOn(ctx, "budget park", func(ctx context.Context) (string, bool, error) {
 		return d.Budget(ctx, handle, delivery, refused)
 	})
 }
@@ -1182,7 +1152,7 @@ func (d *Dispatcher) parkOnBudget(ctx context.Context, handle string, delivery [
 // parkOn runs one park stage, reporting the disposition when it parked the
 // seat or could not take the park it decided on. what names the park in a
 // deferral that could not take it.
-func (d *Dispatcher) parkOn(ctx context.Context, handle, what string,
+func (d *Dispatcher) parkOn(ctx context.Context, what string,
 	stage func(context.Context) (string, bool, error)) (queue.Result, bool) {
 
 	reason, parked, err := stage(ctx)
@@ -1195,16 +1165,10 @@ func (d *Dispatcher) parkOn(ctx context.Context, handle, what string,
 		// would return it behind the conversation's newer mail
 		// (queue.OutcomeNak), and the turn that next ran on this seat
 		// would be answering a later message first.
-		if d.NoteDeferred != nil {
-			d.NoteDeferred(handle)
-		}
 		return queue.Defer(queue.DeferHoldRefused, what+" could not be taken: "+err.Error()), true
 	}
 	if !parked {
 		return queue.Result{}, false
-	}
-	if d.NoteDeferred != nil {
-		d.NoteDeferred(handle)
 	}
 	return queue.Defer(queue.DeferParked, reason), true
 }
@@ -1790,11 +1754,15 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 	for _, ev := range evs {
 		cause, dropped := drops[ev.ID]
 		id := ev.ID.String()
-		handedBack := dropped && wasHandedBack(marked, id)
+		handedBack, dropAs := dropped && wasHandedBack(marked, id), skipWorked
 		fate := deliveryDropped
 		switch {
 		case handedBack && !isMarked(handedBackWorkedKey(id)):
-			fate = d.runsFromCopy(ctx, handle, id, marked)
+			if fate = d.leftToReader(ctx, handle, ev); fate == deliveryDropped {
+				dropAs = skipTaken
+			} else if fate == deliveryRuns {
+				fate = d.runsFromCopy(ctx, handle, id, marked)
+			}
 		case dropped && !handedBack && isMarked(joinedKey(id)):
 			fate = d.dropJoined(ctx, handle, ev, marked)
 		}
@@ -1811,7 +1779,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			out = append(out, ev)
 			earlier[ev.ID] = d.givenBackBy(ctx, handle, id, marked)
 		case handedBack:
-			skipped[ev.ID] = skipWorked
+			skipped[ev.ID] = dropAs
 		case isMarked(joinedKey(id)) && fate != deliveryDropped:
 			// HANDED BACK AS IT WAS BEING DROPPED: its own turn's after all.
 			out = append(out, ev)
@@ -1878,6 +1846,32 @@ func (d *Dispatcher) dropJoined(ctx context.Context, handle string, ev *events.E
 		return deliveryDropped
 	}
 	return d.runsFromCopy(ctx, handle, trigger, marked)
+}
+
+// leftToReader leaves ev, which a run gave back, to the run that read it since where
+// that one waits for a person ([droppedCopies.keepTaken]): it holds no slot of the
+// seat meanwhile, so nothing keeps the delivery aside for it, and a turn started here
+// would do what that run still owes.
+func (d *Dispatcher) leftToReader(ctx context.Context, handle string, ev *events.Event) deliveryFate {
+	if d.Dropped == nil {
+		return deliveryRuns
+	}
+	kept, err := d.Dropped.keepTaken(ctx, handle, ev)
+	switch {
+	case errors.Is(err, sandbox.ErrDroppedFull):
+		log.WarnContext(ctx, "joined_drop_not_kept", "seat", handle, "trigger", ev.ID.String(), "error", err,
+			"detail", "a message a waiting run read also runs as a turn of its own, since no copy of it could "+
+				"be kept for that run's ending")
+		return deliveryRuns
+	case err != nil:
+		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", ev.ID.String(), "error", err,
+			"detail", "whether a run that waits for a person owes the message is not known, so the delivery "+
+				"goes back and is asked again")
+		return deliveryUndecided
+	case kept:
+		return deliveryDropped
+	}
+	return deliveryRuns
 }
 
 // markDropped records trigger's delivery dropped as joined ([handedBackKey]), and
@@ -2331,6 +2325,9 @@ func (d *Dispatcher) noteSkipped(ctx context.Context, handle string, all, surviv
 			reason, disposition = "a completed turn already read its conversation past it, and it asks nothing", types.DispositionAbsorbed
 		case skipJoined:
 			reason, disposition = joinedReason(markedBy[joinedKey(ev.ID.String())]), types.DispositionJoined
+		case skipTaken:
+			reason, disposition = "a run that waits for a person's answer read it, and answers it or gives it "+
+				"back as it ends", types.DispositionJoined
 		}
 		// THE SKIPPED TRIGGER'S OWN TRACE, not the dispatch's: the
 		// question this record answers is "what happened to my webhook",

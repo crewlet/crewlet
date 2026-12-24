@@ -1075,7 +1075,7 @@ func TestAReadBackThatIsNotTheTargetSendsOneRequestAndAnswers(t *testing.T) {
 			"the operator is told", err)
 	}
 	for _, want := range []string{"reads back as 4294967296 bytes",
-		"crewlet run -mode seal", "set-capacity CREWLET_TRACKER_LOG 8589934592"} {
+		"crewlet fleet restart <node> -mode seal", "set-capacity CREWLET_TRACKER_LOG 8589934592"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the refusal %q doesn't say %q", said, want)
 		}

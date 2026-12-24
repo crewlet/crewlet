@@ -36,15 +36,16 @@ type FleetBrokerControl interface {
 	Remove(ctx context.Context, req engine.BrokerRemoval) (engine.BrokerRemoved, error)
 }
 
-// BrokerRefusal is a removal refused with nothing changed: the status, the
-// code and the facts the route answers with.
+// FleetRefusal is a removal ([RenderBrokerRefusal]) or an order to a node
+// ([RenderNodeRefusal]) refused: the status, the code and the facts the route
+// answers with.
 //
 // IN THE ENGINE'S ENVELOPE, as [GateRefusal] is and for its reason: the code
 // is on httpjson's table and carries its sentence as `message`, `detail` says
 // what is wrong and `hint` what to do, and a 503 carries the Retry-After its
 // cause implies. It was a body of its own — `{error, detail, hint}` with no
 // sentence — on the one surface that changes the quorum every node runs on.
-type BrokerRefusal struct {
+type FleetRefusal struct {
 	Status int
 	Code   httpjson.Code
 	Fields httpjson.Detail
@@ -55,19 +56,19 @@ type BrokerRefusal struct {
 }
 
 // Envelope is the refusal's body as the route sends it — [httpjson.Envelope]'s.
-// A server standing in for a node answers with [BrokerRefusal.Write] rather
+// A server standing in for a node answers with [FleetRefusal.Write] rather
 // than encoding this itself, or its 503 goes out with no Retry-After.
-func (b BrokerRefusal) Envelope() map[string]any { return httpjson.Envelope(b.Code, b.Fields) }
+func (f FleetRefusal) Envelope() map[string]any { return httpjson.Envelope(f.Code, f.Fields) }
 
 // Write answers the refusal: a 503 through [httpjson.UnavailableWith], which
 // sets the header and the envelope together, and anything else through
 // [httpjson.FailWithFields].
-func (b BrokerRefusal) Write(w http.ResponseWriter) {
-	if b.Status == http.StatusServiceUnavailable {
-		httpjson.UnavailableWith(w, b.Code, b.RetryAfter, b.Fields)
+func (f FleetRefusal) Write(w http.ResponseWriter) {
+	if f.Status == http.StatusServiceUnavailable {
+		httpjson.UnavailableWith(w, f.Code, f.RetryAfter, f.Fields)
 		return
 	}
-	httpjson.FailWithFields(w, b.Status, b.Code, b.Fields)
+	httpjson.FailWithFields(w, f.Status, f.Code, f.Fields)
 }
 
 // RenderBrokerRefusal renders err if it is one of the removal's refusals,
@@ -82,9 +83,9 @@ func (b BrokerRefusal) Write(w http.ResponseWriter) {
 // THE TWO 503s WAIT AN ELECTION ([statelog.ElectionRetryHint]): a leaderless
 // group answers no sooner than it elects one, and a removal with no member to
 // carry it waits for a member's broker to rejoin.
-func RenderBrokerRefusal(err error) (BrokerRefusal, bool) {
-	refuse := func(status int, code httpjson.Code, hint string) (BrokerRefusal, bool) {
-		out := BrokerRefusal{Status: status, Code: code,
+func RenderBrokerRefusal(err error) (FleetRefusal, bool) {
+	refuse := func(status int, code httpjson.Code, hint string) (FleetRefusal, bool) {
+		out := FleetRefusal{Status: status, Code: code,
 			Fields: httpjson.Detail{"detail": err.Error(), "hint": hint}}
 		if status == http.StatusServiceUnavailable {
 			out.RetryAfter = httpjson.RetrySeconds(statelog.ElectionRetryHint)
@@ -94,7 +95,7 @@ func RenderBrokerRefusal(err error) (BrokerRefusal, bool) {
 	var live *engine.BrokerMemberLive
 	switch {
 	case err == nil:
-		return BrokerRefusal{}, false
+		return FleetRefusal{}, false
 	case errors.As(err, &live):
 		return refuse(http.StatusConflict, httpjson.CodeMemberLive,
 			"stop the node first and remove it once its presence lease has lapsed; "+
@@ -125,7 +126,7 @@ func RenderBrokerRefusal(err error) (BrokerRefusal, bool) {
 			"a removal is carried by a live member's system account: start one, or "+
 				"ask again once one answers")
 	}
-	return BrokerRefusal{}, false
+	return FleetRefusal{}, false
 }
 
 // mountFleetBroker registers the two removals, through the mount

@@ -89,9 +89,9 @@ func TestAnUntrustedAntigravityCheckoutIsHandedEverySpellingsRules(t *testing.T)
 // EVERY RUN IS TOLD HOW ITS CHECKOUTS' OWN CONFIG LOADS (ADR-0215): only at a
 // trusted digest, from the next start; the rule naming what did not load at
 // this one; the helper's repo-config command by its path in this box and the
-// tool to pass its output to; what no trust can cover and why; and that a
-// Gitlet repository cloned in the shell is trusted only once checked out
-// with code_checkout.
+// tool to pass its output to; and that a Gitlet repository cloned in the shell
+// is trusted only once checked out with code_checkout. What no trust can cover
+// is the helper's to say, of the checkout it refuses.
 //
 // Mutations, each red: drop the paragraph; name the command without its
 // path; drop the code_checkout sentence.
@@ -101,9 +101,8 @@ func TestEveryAntigravityRunIsToldHowItsCheckoutsConfigLoads(t *testing.T) {
 	system := AntigravityCLI{}.system(sandbox.RunRequest{System: "The seat's prompt."}, nil, p)
 	for _, want := range []string{"loads only at a digest your seat trusts", "`" + agyRepoConfigList + "`",
 		"`" + p.AgyNoteHelper() + " -adapter repo-config -harness antigravity-cli -dir <checkout>`",
-		"`" + toolname.TrustRepositoryConfig + "`", "`" + toolname.CodeCheckout + "`", "follows more than 40 links",
-		"a pipe, device or socket", "not UTF-8", "16384 files or 64 MiB", "`.agents`, `.agent`, `_agents` and `_agent`",
-		"The seat's prompt."} {
+		"`" + toolname.TrustRepositoryConfig + "`", "`" + toolname.CodeCheckout + "`",
+		"`.agents`, `.agent`, `_agents` and `_agent`", "The seat's prompt."} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the run's standing instructions do not say %q:\n%s", want, system)
 		}

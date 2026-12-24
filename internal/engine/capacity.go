@@ -851,8 +851,8 @@ func (e *Engine) apply(ctx context.Context, resized capacityLog,
 	// request; the seal retires it and checks the ceiling again.
 	return recorded, refused("%s's ceiling reads back as %d bytes, not the %d "+
 		"this window asked for, and its request may still land, so nothing more "+
-		"is sent from here. Restart every node with `crewlet run -mode seal`, "+
-		"then run `crewlet retention set-capacity %s %d -confirm %d` again: the "+
+		"is sent from here. Restart every node with `crewlet fleet restart <node> "+
+		"-mode seal`, then run `crewlet retention set-capacity %s %d -confirm %d` again: the "+
 		"seal checks the ceiling again", op.Stream, stats.MaxBytes,
 		op.TargetMaxBytes, op.Stream, op.TargetMaxBytes, op.TargetMaxBytes)
 }
@@ -1321,7 +1321,7 @@ func (e *Engine) ExcludeParticipant(ctx context.Context, stream, node string,
 		return op, refused("%s is the last participant of the capacity operation on %s, which has "+
 			"sent a request, so it was not excluded: the seal then needs its restart, or your word that "+
 			"no process will run under it again, which a retirement records for the whole fleet and "+
-			"withdraws if it runs. Restart it with `crewlet run -mode seal`; if it never will, retire "+
+			"withdraws if it runs. Restart it with `-mode seal`; if it never will, retire "+
 			"it with `crewlet retention maintenance retire -node %s -confirm %s`", node, stream, node, node)
 	}
 	out.WriteIncarnations = maps.Clone(op.WriteIncarnations)

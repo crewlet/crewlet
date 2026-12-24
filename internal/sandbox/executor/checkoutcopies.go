@@ -98,16 +98,17 @@ const copyAside = `craside() { crz=${1#????????}; for cry in "${1%"$crz"}" "$1";
 // that is none of the copy's ([copyAt]) is left alone. The list goes last, so a
 // removal cut short is finished from it. Where the directory stays, the list then
 // names, of no version, its directories, for the next copy to land around, and the
-// files changed, for it to set aside; that is said once. A damaged list goes for a
-// deleted one, all of it a person's. It answers 3, nothing removed, where no
-// program here tells a checksum.
+// files changed, for it to set aside, but for the one run that ever held the copy,
+// whose line (`h `) goes with them (internal/notehelper's heldByMany); that is said
+// once. A damaged list goes for a deleted one, all of it a person's. It answers 3,
+// nothing removed, where no program here tells a checksum.
 func copyGone() string {
 	return copySums + copyAt + copyOurs() + copyAside + `crgone() ( LC_ALL=C; export LC_ALL; crl=$1` + copyLists + `/$2 crd=$1/$2; ` +
 		`[ -e "$crl" ] || [ -L "$crl" ] || exit 0; crx=1; ` +
 		`if [ -f "$crl" ] && [ ! -L "$crl" ]; then cat "$crl" > /dev/null 2>&1 || ` +
 		`{ echo "crewlet: the list of what was copied to $crd cannot be read, so all of it stays" >&2; exit 1; }; ` +
 		`[ "$(tail -n 1 "$crl")" != end ] || ! head -n 1 "$crl" | grep -Eqx 'copy (-|[0-9a-f]{64})' || ` +
-		`sed '1d;$d' "$crl" | grep -Evq '^(d|[fx] [0-9a-f]{64}) .' || crx=; fi; ` +
+		`sed '1d;$d' "$crl" | grep -Evq '^(h |(d|[fx] [0-9a-f]{64}) .)' || crx=; fi; ` +
 		`[ -z "$crx" ] || { echo "crewlet: the list of what was copied to $crd is damaged, so all of it stays as a person's own" >&2; ` +
 		`crours; rm -f "$crl"; exit 0; }; ` +
 		`[ -d "$crd" ] && [ ! -L "$crd" ] || { crours; rm -f "$crl"; exit 0; }; ` +
@@ -128,7 +129,7 @@ func copyGone() string {
 		`grep '^d ' "$crl" | sort -r | while IFS= read -r crx; do crr=0; crat "${crx#d }" || crr=$?; crhas || exit 1; ` +
 		`case $crr in 0) rmdir "./$crb" 2> /dev/null;; 2) crno "${crx#d }";; esac; done; ` +
 		`cd /; crours; if rmdir "$crd" 2> /dev/null; then crours; rm -f "$crl"; exit 0; fi; crn=$k.lockn.$hln; ` +
-		`{ echo 'copy -'; sed '1d;$d' "$crl" | while IFS= read -r crx; do crw=${crx#??} crr=-f; case $crx in d\ *) crr=-d;; *) crw=${crw#* };; esac; ` +
+		`{ echo 'copy -'; sed '1d;$d' "$crl" | while IFS= read -r crx; do crw=${crx#??} crr=-f; case $crx in h\ *) printf '%s\n' "$crx"; continue;; d\ *) crr=-d;; *) crw=${crw#* };; esac; ` +
 		`! crat "$crw" || [ -L "./$crb" ] || [ ! "$crr" "./$crb" ] || printf '%s\n' "$crx"; done; echo end; } > "$crn" && { crhas || rm -f "$crn"; crours; mv -f "$crn" "$crl"; } || ` +
 		`{ echo "crewlet: the list of what is left of the skill copied to $crd was not written" >&2; exit 1; }; ` +
 		`[ -z "$crh" ] || echo "crewlet: $crd holds files that did not come with the skill copied there, or were changed since, so they stay" >&2 ); `

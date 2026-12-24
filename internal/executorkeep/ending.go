@@ -57,9 +57,15 @@ type Ending struct {
 	// Outcome is the engine's word for it. Required.
 	Outcome Outcome `json:"outcome"`
 
-	// Decision is the reviewer's final decision word, empty where no
-	// review ran.
+	// Decision is the turn's final decision word (internal/agent/phase's
+	// Decisions): its reviewer's, or `skipped` or `handed_over`, the executor's
+	// submission taken without a review. Empty where the turn reached none.
 	Decision string `json:"decision,omitempty"`
+
+	// HandedTo is the turn id of the seat's run that took over what the turn
+	// was asked and owed the answer from there, "" for a turn that gave its
+	// work to none.
+	HandedTo string `json:"handed_to,omitempty"`
 
 	// Delivered reports that the turn's reply reached the party waiting on
 	// it, and DeliveredTo is the surface it was delivered on (a chat
@@ -175,9 +181,10 @@ type Ending struct {
 // session. A field added here needs a record version of its own, as one of the
 // log's records does: nodes that keep different fields hold different rows.
 func (e Ending) Told() Ending {
-	return Ending{Outcome: e.Outcome, Decision: e.Decision, Delivered: e.Delivered, DeliveredTo: e.DeliveredTo,
-		DeliveredAlso: e.DeliveredAlso, DeliveryUnknown: e.DeliveryUnknown, CompletedWork: e.CompletedWork,
-		BlockedOn: e.BlockedOn, StoppedBy: e.StoppedBy, StopReason: e.StopReason, Failure: e.Failure}
+	return Ending{Outcome: e.Outcome, Decision: e.Decision, HandedTo: e.HandedTo,
+		Delivered: e.Delivered, DeliveredTo: e.DeliveredTo, DeliveredAlso: e.DeliveredAlso,
+		DeliveryUnknown: e.DeliveryUnknown, CompletedWork: e.CompletedWork, BlockedOn: e.BlockedOn,
+		StoppedBy: e.StoppedBy, StopReason: e.StopReason, Failure: e.Failure}
 }
 
 // SpentSession is a session a launch of a turn could not go on in, and how
@@ -270,6 +277,7 @@ func (e Ending) Validate() error {
 		field, value string
 		max          int
 	}{
+		{"handed_to", e.HandedTo, TurnIDMaxBytes},
 		{"stopped_by", e.StoppedBy, ActorMaxBytes},
 		{"kept_on", e.KeptOn, NodeIDMaxBytes},
 	} {
@@ -477,7 +485,7 @@ func jsonPlain(s string) bool {
 func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
 		(e.Decision == "" || wordWithin(e.Decision)) && e.surfacesWithin() &&
-		len(e.StoppedBy) <= ActorMaxBytes &&
+		len(e.HandedTo) <= TurnIDMaxBytes && len(e.StoppedBy) <= ActorMaxBytes &&
 		len(e.KeptOn) <= NodeIDMaxBytes && len(e.CompletedWork) <= CompletedWorkMaxBytes &&
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&
 		len(e.StopReason) <= StopReasonMaxBytes && len(e.Failure) <= FailureMaxBytes &&

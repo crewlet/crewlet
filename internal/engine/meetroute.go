@@ -565,10 +565,9 @@ func (e *Engine) meetStamp(ctx context.Context, handle string, ev *events.Event,
 	return func(run sandbox.PendingRun) steer.Wake {
 		w := e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
 		w.Meet, w.Seq = msg.MeetID.String(), msg.Seq
-		if _, turn, err := meet.ParseKey(msg.From); err == nil && (turn != "" || o.ownRun) {
-			// A RUN IS NAMED BY ITS KEY, the name an answer addresses it by, and so
-			// is the seat's own place to another of its runs, whose own name the
-			// chart's would be.
+		if _, turn, err := meet.ParseKey(msg.From); err == nil && turn != "" {
+			// A RUN'S OWN MESSAGE names its writer by its key, the name an
+			// answer addresses it by: its seat's name would be the reader's own.
 			w.Name = nameCut(msg.From)
 		}
 		return w

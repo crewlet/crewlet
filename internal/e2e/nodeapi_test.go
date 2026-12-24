@@ -282,6 +282,7 @@ func wireAPI(
 		// THE FLEET BROKER'S MEMBERSHIP, through the engine's own surface,
 		// as `crewlet run` wires it.
 		FleetBroker: e.FleetBroker(),
+		FleetNodes:  e.FleetNodes(),
 		// THE WAKE FEEDS' DEAD LETTERS, through the engine's one ledger, as
 		// cmd/crewlet hands them: api.New requires them.
 		DeadLetters: feedDeadLetters(e),

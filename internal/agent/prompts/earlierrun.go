@@ -15,6 +15,10 @@ type EarlierRun struct {
 	Outcome   executorkeep.Outcome
 	StoppedBy string `untrusted:"name"`
 
+	// GaveTo is the turn of the seat's run it gave them to as it ended, "" for
+	// none.
+	GaveTo string
+
 	// Messages is how many of the trigger's Of messages it read.
 	Messages, Of int
 }
@@ -43,8 +47,14 @@ func EarlierRuns(runs []EarlierRun, fence provenance.Boundary) string {
 	return strings.Join(lines, "\n")
 }
 
-// earlierRead is the engine's statement on r, which read what read names.
+// earlierRead is the engine's statement on r, which read what read names. One that
+// gave it to another run of the seat is told as that, and that run as one that has
+// not answered: whoever reads this has it now.
 func earlierRead(r EarlierRun, read string, fence provenance.Boundary) string {
+	if r.GaveTo != "" {
+		return fmt.Sprintf("Your earlier turn %s gave %s to your run %s as it ended, and that run has not "+
+			"answered. Either may already have acted on what it read.", r.Turn, read, r.GaveTo)
+	}
 	return fmt.Sprintf("Your earlier turn %s read %s while it was working and ended without answering. %s It "+
 		"may already have acted on what it read.", r.Turn, read, endedAs(r, fence))
 }

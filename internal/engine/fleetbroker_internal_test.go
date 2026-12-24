@@ -128,12 +128,13 @@ func (f *brokerFleet) wedged(t *testing.T, id string) {
 type brokerFleet struct {
 	broker  *memory.Broker
 	leases  *coordmem.Backend
+	record  *coordmem.Fleet
 	engines map[string]*Engine
 }
 
 func newBrokerFleet(t *testing.T) *brokerFleet {
 	t.Helper()
-	return &brokerFleet{broker: memory.NewBroker(), leases: coordmem.New(),
+	return &brokerFleet{broker: memory.NewBroker(), leases: coordmem.New(), record: coordmem.NewFleet(),
 		engines: map[string]*Engine{}}
 }
 
@@ -168,7 +169,7 @@ func (f *brokerFleet) nodeWith(t *testing.T, profile placement.NodeProfile, memb
 	t.Helper()
 	ctx := t.Context()
 	e := &Engine{id: profile.ID, incarnation: testBoot(profile.ID), profile: profile, brokerWire: mustBrokerWire(t, ring),
-		backends: &Backends{Queue: f.client(t), Coord: f.leases, broker: member}}
+		backends: &Backends{Queue: f.client(t), Coord: f.leases, Fleet: f.record, broker: member}}
 	f.engines[profile.ID] = e
 	f.present(t, profile)
 	if err := e.serveFleetBroker(ctx); err != nil {
@@ -420,6 +421,102 @@ func TestAMemberIsRemovedOnlyOnceItIsGoneAndThroughAnotherMember(t *testing.T) {
 	if _, err := leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "ghost"}); !errors.Is(err, jetstream.ErrNotAMetaPeer) {
 		t.Fatalf("a name the group does not list answered %v", err)
 	}
+}
+
+// A MEMBER THAT IS AWAY IS NOT ONE THAT IS GONE, though it holds no presence either: it
+// still runs, or comes back, and removed it would rejoin as a voter then. The listing
+// doesn't name it as dead, and it is removed only with force, until its entry lapses.
+// So it is while it goes and as it comes back, however the two reads fall. Where who is
+// away can't be read, neither is answered.
+//
+// Mutation: judge a voter by its presence alone; read who is away on one side only of
+// who is present.
+func TestAMemberThatIsAwayIsNotOneThatIsGone(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	a := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
+	e := fleet.node(t, member("node-a", placement.RoleData), a)
+	away, gone := ordered("node-b", "1", coord.AwayDrain), ordered("node-c", "1", coord.AwayRestart)
+	away.Until, gone.Until = clockHere().DeadlineIn(time.Hour), clockHere().DeadlineIn(-time.Hour)
+	if _, landed, err := fleet.record.SetNodesAway(t.Context(),
+		coord.NodesAway{Nodes: []coord.NodeAway{away, gone}}); err != nil || !landed {
+		t.Fatal(landed, err)
+	}
+
+	view, err := e.FleetBroker().List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Findings) != 1 || view.Findings[0].Node != "node-c" {
+		t.Errorf("findings %+v, want the one node that was to be back and isn't", view.Findings)
+	}
+	if len(view.Away) != 2 || view.Away[0].Overdue || !view.Away[1].Overdue {
+		t.Errorf("the listing says %+v is away, want node-b, and node-c overdue", view.Away)
+	}
+	_, err = e.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-b"})
+	if live, is := errors.AsType[*BrokerMemberLive](err); !is || !strings.Contains(live.Error(), "node-b is draining") {
+		t.Errorf("removing a node that drains answered %v, want it refused saying so", err)
+	}
+	for _, req := range []BrokerRemoval{{Node: "node-c"}, {Node: "node-b", Force: true}} {
+		if _, err := e.FleetBroker().Remove(t.Context(), req); err != nil {
+			t.Errorf("removing %+v: %v", req, err)
+		}
+	}
+
+	shared, standing := e.backends.Fleet, coord.NodesAway{Nodes: []coord.NodeAway{away}}
+	for how, reads := range map[string][]coord.NodesAway{"goes": {{}, standing}, "comes back": {standing, {}}} {
+		for name, ask := range map[string]func() error{
+			"named as dead": func() error {
+				view, err := e.FleetBroker().List(t.Context())
+				if slices.ContainsFunc(view.Findings, func(f BrokerFinding) bool { return f.Node == "node-b" }) {
+					return errors.New("it is a finding")
+				}
+				return err
+			},
+			"removed": func() error {
+				_, err := e.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-b"})
+				if _, refused := errors.AsType[*BrokerMemberLive](err); refused {
+					return nil
+				}
+				return fmt.Errorf("the removal answered %w", err)
+			},
+		} {
+			e.backends.Fleet = &movingAway{sharedFleet: shared, reads: slices.Clone(reads)}
+			if err := ask(); err != nil {
+				t.Errorf("a member that %s while it is looked for is %s: %v", how, name, err)
+			}
+		}
+	}
+
+	e.backends.Fleet = unreadAway{shared}
+	if _, err := e.FleetBroker().List(t.Context()); !errors.Is(err, errStoreDown) {
+		t.Errorf("a listing that can't say who is away = %v, want the store's failure", err)
+	}
+	if _, err := e.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-c"}); !errors.Is(err, errStoreDown) {
+		t.Errorf("a removal that can't say who is away = %v, want the store's failure", err)
+	}
+}
+
+// movingAway is a fleet store whose record of the nodes away reads as each of reads in
+// turn.
+type movingAway struct {
+	sharedFleet
+	reads []coord.NodesAway
+}
+
+func (m *movingAway) NodesAway(context.Context) (coord.NodesAway, error) {
+	now := m.reads[0]
+	if len(m.reads) > 1 {
+		m.reads = m.reads[1:]
+	}
+	return now, nil
+}
+
+// unreadAway is a fleet store whose record of the nodes away can't be read.
+type unreadAway struct{ sharedFleet }
+
+func (unreadAway) NodesAway(context.Context) (coord.NodesAway, error) {
+	return coord.NodesAway{}, errStoreDown
 }
 
 // A VOTER NOBODY CAN NAME IS REMOVED BY ITS PEER ID — the one the listing
@@ -894,7 +991,7 @@ func TestNoBrokerSubjectIsServedOrAskedUnsigned(t *testing.T) {
 	t.Parallel()
 	fleet := newBrokerFleet(t)
 	e := &Engine{id: "node-a", profile: member("node-a", placement.RoleData),
-		backends: &Backends{Queue: fleet.client(t), Coord: fleet.leases,
+		backends: &Backends{Queue: fleet.client(t), Coord: fleet.leases, Fleet: fleet.record,
 			broker: &fakeMember{group: groupOf("node-a", "node-c")}}}
 	if err := e.serveFleetBroker(t.Context()); !errors.Is(err, errNoBrokerWire) {
 		t.Fatalf("a member with no envelopes served: %v", err)
@@ -902,7 +999,7 @@ func TestNoBrokerSubjectIsServedOrAskedUnsigned(t *testing.T) {
 	fleet.node(t, member("node-b", placement.RoleData), &fakeMember{group: groupOf("node-b", "node-c")})
 	leaf := &Engine{id: "leaf-1", profile: placement.NodeProfile{ID: "leaf-1",
 		Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf},
-		backends: &Backends{Queue: fleet.client(t), Coord: fleet.leases}}
+		backends: &Backends{Queue: fleet.client(t), Coord: fleet.leases, Fleet: fleet.record}}
 	if _, err := leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-c"}); !errors.Is(err, ErrNoBrokerMember) ||
 		!strings.Contains(err.Error(), errNoBrokerWire.Error()) {
 		t.Fatalf("a node with no envelopes asked anyway: %v", err)

@@ -96,10 +96,9 @@ type parkRig struct {
 	fleet  *coordmem.Fleet
 	alarms *fakeAlarms
 
-	mu    sync.Mutex
-	now   time.Time
-	ran   int
-	noted int
+	mu  sync.Mutex
+	now time.Time
+	ran int
 	// handed counts deliveries the dispatcher was handed.
 	handed int
 	// worked is every trigger a turn was run on, in the order the turns
@@ -128,10 +127,9 @@ func (r *parkRig) clock() time.Time {
 	return r.now
 }
 
-func (r *parkRig) deferralsNoted() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.noted
+// stopped reports whether a deferral has stopped the Lead's inbox.
+func (r *parkRig) stopped() bool {
+	return r.q.Quiescing(topics.AgentInbox(seatOf("lead")), topics.AgentInboxGroup(seatOf("lead")))
 }
 
 func (r *parkRig) runs() int {
@@ -190,11 +188,6 @@ func newFlooredParkRig(t *testing.T, dayCeiling, floor string) *parkRig {
 		// AND WHAT A DELIVERY THE SEAT IS DONE WITH LEAVES OF ITS WAIT, as a
 		// node's dispatcher is wired ([Engine.buildDispatcher]).
 		Gone: r.e.budgetDeliveryGone,
-		NoteDeferred: func(string) {
-			r.mu.Lock()
-			r.noted++
-			r.mu.Unlock()
-		},
 		Turn: func(ctx context.Context, req Request) (turn.Result, error) {
 			r.mu.Lock()
 			r.ran++
@@ -300,8 +293,8 @@ func (r *parkRig) holds() []string {
 	return r.q.PauseHolds(topics.AgentInbox(seatOf("lead")), topics.AgentInboxGroup(seatOf("lead")))
 }
 
-// renew does what the seat host's next successful renew does for a noted
-// deferral: it resumes the attachment the deferral quiesced.
+// renew does what every successful renew of the seat host does
+// ([node.Node.OnAdmission]): it resumes the attachment a deferral quiesced.
 func (r *parkRig) renew(t *testing.T) {
 	t.Helper()
 	if _, err := r.q.Unquiesce(t.Context(), topics.AgentInbox(seatOf("lead")), topics.AgentInboxGroup(seatOf("lead"))); err != nil {
@@ -328,9 +321,8 @@ func TestASpentSeatIsParkedUntilItsWindowTurnsOver(t *testing.T) {
 	if !slices.Contains(r.holds(), pauseReasonBudget) {
 		t.Fatalf("holds = %v, want the budget hold on the Lead's inbox", r.holds())
 	}
-	if n := r.deferralsNoted(); n != 1 {
-		t.Errorf("the deferral was noted %d times, want once — unnoted, nothing "+
-			"resumes the attachment it quiesced", n)
+	if !r.stopped() {
+		t.Error("the park did not stop the inbox: its delivery was not deferred")
 	}
 	alarms := r.alarms.live()
 	if len(alarms) != 1 || alarms[0].wait != berlinMidnight.Sub(parkedAt) {
@@ -559,7 +551,7 @@ func TestANodesDispatcherDropsTheWaitOfADeliveryThatIsGoneAndNoOther(t *testing.
 	r := newParkRig(t, "100")
 	// THE NODE'S OWN WIRING, every hook the case does not hand it the
 	// engine's, as a node's is built.
-	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{NoteDeferred: func(string) {}}}, r.e.backends)
+	d := r.e.buildDispatcher(Options{Dispatch: &Dispatcher{}}, r.e.backends)
 	seat := seatOf("lead")
 	day := sandbox.BudgetWindow{Period: period.Day, Label: "2026-09-22"}
 	gone := []*events.Event{{ID: uuid.New(), Type: "task_assigned"}, {ID: uuid.New(), Type: "task_assigned"}}

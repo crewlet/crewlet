@@ -142,15 +142,15 @@ func claudeMemoryHelper(paths Paths) string {
 // WHERE IT CAN'T, THE RUN STARTS WITHOUT IT and its end keeps every note: a release
 // older than the plugin's hooks were measured on, a box with no helper or whose
 // settings run no plugin's hook ([Paths.ClaudeHooksOffBy]), or notes in a directory
-// the launch could not name.
+// the launch could not name, or outside the box's home: those are not the seat's.
 func claudeMemorySavesGate(req sandbox.RunRequest, paths Paths) string {
 	if !savesClaudeMemory(req) {
 		return ""
 	}
 	q := shellword.Quote
-	return "if at " + floorArgs(claudeCheckoutsFloor) + " && [ -x " + q(paths.ClaudeNoteHelper()) + " ] && [ ! -s " +
-		q(paths.ClaudeHooksOffBy()) + " ] && [ -s " + q(paths.memoryAnnounced()) + " ] && " +
-		claudeMemoryHelper(paths) + ` -left < /dev/null; then set -- "$@" --plugin-dir ` + q(paths.claudeMemoryPlugin()) +
+	return homeInsideShell(paths.Home) + "if at " + floorArgs(claudeCheckoutsFloor) + " && [ -x " + q(paths.ClaudeNoteHelper()) +
+		" ] && [ ! -s " + q(paths.ClaudeHooksOffBy()) + " ] && [ -s " + q(paths.memoryAnnounced()) + " ] && IFS= read -r cmsd < " +
+		q(paths.memoryAnnounced()) + ` && crinhome "${cmsd%/*}" && ` + claudeMemoryHelper(paths) + ` -left < /dev/null; then set -- "$@" --plugin-dir ` + q(paths.claudeMemoryPlugin()) +
 		"; fi\n"
 }
 
