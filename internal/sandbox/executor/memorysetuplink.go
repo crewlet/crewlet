@@ -103,6 +103,12 @@ func (rec *memoryLaunch) setupLinksNow(ctx context.Context, box sandbox.Sandbox,
 	return linksAt(ctx, box, at)
 }
 
+// errLinksUnknown is a box whose last launch's record can't say which links its setup
+// left at the memory directories, so a run's would pass for one of them and keep the
+// seat's memory out for as long as the box lives.
+var errLinksUnknown = fmt.Errorf("%w; the record of its last launch's memory is not the engine's, or does not say "+
+	"which links the setup left at the memory directories", sandbox.ErrSetupUnknown)
+
 // setupRecord is the record of the job box was made for, or that carried its listing on,
 // as src names it ([sandbox.MemorySetup.From]), read before the clear removes it: empty
 // where src names none. A RECORD NOT THE ONE THE ENGINE HOLDS is none either: what the
@@ -131,32 +137,35 @@ func setupRecord(ctx context.Context, box sandbox.Sandbox, paths Paths, src sand
 // whose setup just ran or whose job noted none it can vouch for, those that are links
 // now, at the places of this launch and of the last one (prior). SO A LINK NO RECORD
 // SPEAKS OF IS LEFT ALONE: whose it is is not known, and a person's file lost is worse
-// than a scope left out.
+// than a scope left out. unsure is that a job has run and one is noted by where it stands
+// alone, which no later turn's revert vouches for ([Runner.dropRunLinks]).
 func noteSetupLinks(ctx context.Context, box sandbox.Sandbox, paths Paths, harness string, row memoryStore, rec memoryLaunch,
-	places map[string]string, prior priorMemory) ([]string, error) {
+	places map[string]string, prior priorMemory, made bool) (noted []string, unsure bool, err error) {
 	if rec.Harness == harness && rec.SetupLinks != nil {
-		return rec.SetupLinks, nil
+		return rec.SetupLinks, rec.LinksUnsure, nil
 	}
 	links, err := linksAt(ctx, box, slices.Concat(row.scopeDirs(paths, places), prior.row.scopeDirs(paths, prior.places)))
-	noted := []string{}
+	noted = []string{}
 	for _, l := range slices.Sorted(maps.Keys(links)) {
 		if rel, in := homeRelative(paths.Home, l); in {
 			noted = append(noted, rel)
 		}
 	}
-	return noted, err
+	return noted, !made && len(noted) > 0, err
 }
 
 // dropRunLinks removes each link at a directory of row's that rec, the last job's record
 // in box, does not note as the setup's, and answers those that stay, absolute: a taken
 // box's steps run again, and its launch notes what is a link after them, so a run's must
-// be gone before. One in a checkout is the repository's, and one in a directory not
-// known to lie in the home is not the box's to remove. A record that notes none it can
-// vouch for removes nothing.
+// be gone before. WHERE THAT CAN'T BE VOUCHED FOR THE BOX IS NOT TAKEN
+// ([sandbox.ErrSetupUnknown]): a record not the engine's, one whose note is a guess, or a
+// link that can't be removed or looked for. It costs a box, never the memory. One in a
+// checkout is the repository's, one in a directory not known to lie in the home not the
+// box's to remove, and one BEHIND A LINK OF THE SETUP'S stands in a person's directory.
 func (r *Runner) dropRunLinks(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	rec memoryLaunch) (map[string]bool, error) {
-	if rec.Harness != r.harness.Name() || rec.SetupLinks == nil {
-		return nil, nil
+	if rec.Harness != r.harness.Name() || rec.SetupLinks == nil || rec.LinksUnsure {
+		return nil, errLinksUnknown
 	}
 	links, err := rec.setupLinksNow(ctx, box, paths)
 	if err != nil {
@@ -165,16 +174,16 @@ func (r *Runner) dropRunLinks(ctx context.Context, box sandbox.Sandbox, paths Pa
 	kept := row.recorded(rec)
 	places, _ := kept.recordedPlaces(rec.Places, rec.Left)
 	q := shellword.Quote
-	cmd := homeInsideShell(paths.Home)
+	cmd := homeInsideShell(paths.Home) + dropLinkShell
 	seen := map[string]bool{}
 	for _, at := range []memoryStore{row, kept} {
 		for _, s := range at.Scopes {
 			for _, dir := range s.dirs(at.Root(paths), places) {
-				if seen[dir] || links[dir] {
+				if seen[dir] || atOrBelow(dir, links) {
 					continue
 				}
 				seen[dir] = true
-				rm := "if [ -L " + q(dir) + " ] && crinhome " + q(path.Dir(dir)) + "; then rm -f -- " + q(dir) + "; fi"
+				rm := "crdrop " + q(dir)
 				if checkout := s.inCheckout(paths, dir); checkout != "" {
 					rm = "{ " + checkout + "; } || " + rm
 				}
@@ -182,8 +191,38 @@ func (r *Runner) dropRunLinks(ctx context.Context, box sandbox.Sandbox, paths Pa
 			}
 		}
 	}
-	if err = execOK(ctx, box, cmd+"\n:", "removing the links the last run left at the seat's memory directories"); err != nil {
-		return nil, err
+	res, err := box.Exec(ctx, cmd+"\n:", sandbox.ExecOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("executor: removing the links the last run left at the seat's memory directories: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return nil, fmt.Errorf("%w; a link the last run may have left at a memory directory can't be removed: %s",
+			sandbox.ErrSetupUnknown, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	for dir := range strings.SplitSeq(res.Stdout, "\x00") {
+		if dir != "" {
+			log.InfoContext(ctx, "harness_memory_link_replaced", "harness", r.harness.Name(), "link", dir, "sandbox_id", box.ID(),
+				"detail", "the last run left a link at a memory directory where the box's setup had none, so it is removed "+
+					"before the setup runs again; what it led to is untouched")
+		}
 	}
 	return links, nil
+}
+
+// dropLinkShell defines crdrop, which removes the link at $1 and prints $1, NUL-ended,
+// where its parent lies in the home ([homeInsideShell]). It ends the shell where the link
+// stays, or where a directory above it can't be entered, which would hide one.
+const dropLinkShell = `crdrop() { crup=${1%/*}; crinhome "$crup" || return 0
+if [ "$crid" != "$crup" ]; then crnx=${crup#"$crid"/}; crnx=$crid/${crnx%%/*}
+[ ! -d "$crnx" ] || { echo "$crnx can't be entered" >&2; exit 1; }; return 0; fi
+[ -L "$1" ] || return 0; rm -f -- "$1" || exit 1; printf '%s\0' "$1"; }`
+
+// atOrBelow reports whether dir is one of links or lies below one.
+func atOrBelow(dir string, links map[string]bool) bool {
+	for l := range links {
+		if within(dir, l) {
+			return true
+		}
+	}
+	return false
 }

@@ -163,6 +163,11 @@ type memoryLaunch struct {
 	// wherever it leads. Nil is not known; empty is none, so it is never omitted.
 	SetupLinks []string `json:"setup_links"`
 
+	// LinksUnsure is that SetupLinks was read where links stood after a job had run, no
+	// record saying whose they were: left alone, and no next turn takes the box
+	// ([Runner.dropRunLinks]).
+	LinksUnsure bool `json:"links_unsure,omitempty"`
+
 	// Uncleared is each scope, stored, whose directory the launch could not
 	// empty, left a link, or found standing outside the box's home
 	// ([memoryStore.scopesOutside]): neither restored nor taken
@@ -238,6 +243,8 @@ type setupState struct {
 	Files map[string]setupFile
 	Lost  map[string]bool
 	Links []string // [memoryLaunch.SetupLinks]
+
+	Unsure bool // [memoryLaunch.LinksUnsure]
 
 	// Unknown is each that lies in the home and was not listed whole. Told from
 	// Unseen, which was never the box's to put back: what a run left in one of these
@@ -1364,7 +1371,8 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 			return memoryCleared{}, err
 		}
 		var noted []string
-		if facts, noted, err = r.notedLinks(ctx, box, paths, row, req, rec, prior); err != nil {
+		var unsure bool
+		if facts, noted, unsure, err = r.notedLinks(ctx, box, paths, row, req, rec, prior); err != nil {
 			return memoryCleared{}, err
 		}
 		if links, err = (&memoryLaunch{SetupLinks: noted}).setupLinksNow(ctx, box, paths); err != nil {
@@ -1377,7 +1385,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		if setup.setupState, err = memorySetup(ctx, box, paths, row, req.MemorySetup, rec, notInside(sides), linked); err != nil {
 			return memoryCleared{}, err
 		}
-		setup.Links = noted
+		setup.Links, setup.Unsure = noted, unsure
 		setup.Lost = map[string]bool{}
 		for _, s := range req.MemorySetup.Reverted.Lost {
 			setup.Lost[s] = true
@@ -1748,10 +1756,10 @@ func (r *Runner) priorPlaces(ctx context.Context, box sandbox.Sandbox, paths Pat
 // ([sandbox.SetupReverter]): each emptied of everything but what the listing
 // of the launch whose record digest from names holds, judged and put back as
 // a clear does from that launch's copy, the harness's own files kept as a
-// clear keeps them. A record not the engine's or refused, or one shared scope in the
-// home whose listing is unknown, is [sandbox.ErrSetupUnknown]; a box that did not answer,
-// the read's error. A LINK A RUN MADE at any scope's directory goes first
-// ([Runner.dropRunLinks]), for a harness that shares none too, which loses no box by it.
+// clear keeps them. A record not the engine's or refused, for any harness, or one shared
+// scope in the home whose listing is unknown, is [sandbox.ErrSetupUnknown]; a box that did
+// not answer, the read's error. A LINK A RUN MADE at any scope's directory goes first
+// ([Runner.dropRunLinks]).
 func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from string) (sandbox.SetupReverted, error) {
 	box = homeFiles(box)
 	row, on := memoryOf(r.harness.Name())
@@ -1764,7 +1772,7 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 		return sandbox.SetupReverted{}, err
 	}
 	links, err := r.dropRunLinks(ctx, box, paths, row, rec)
-	if err != nil || !r.RevertsSetup() {
+	if err != nil || !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }) {
 		return sandbox.SetupReverted{}, err
 	}
 	outside, err := row.scopesOutside(ctx, box, paths, nil)
@@ -1800,11 +1808,11 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	return sandbox.SetupReverted{Lost: slices.Sorted(maps.Keys(lost)), Unseen: slices.Sorted(maps.Keys(unseen))}, err
 }
 
-// RevertsSetup implements [sandbox.SetupReverter]: a harness whose memory
-// shares a scope with the box's setup.
+// RevertsSetup implements [sandbox.SetupReverter]: a harness with a memory directory in
+// the box, shared with its setup or not, since the setup may have left a link at any.
 func (r *Runner) RevertsSetup() bool {
-	row, on := memoryOf(r.harness.Name())
-	return on && slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared })
+	_, on := memoryOf(r.harness.Name())
+	return on
 }
 
 var _ sandbox.SetupReverter = (*Runner)(nil)
@@ -2083,7 +2091,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	mem := req.Memory
 	if mem == nil {
 		return writeMemoryLaunch(ctx, box, paths, memoryLaunch{Harness: r.harness.Name(), Setup: setup.listings(paths, row),
-			SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupLinks: setup.Links,
+			SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupLinks: setup.Links, LinksUnsure: setup.Unsure,
 			SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)), Unread: true})
 	}
 	if err := announceMemory(ctx, box, paths, row, placing); err != nil {
@@ -2113,7 +2121,8 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
 		Home: placing.home, Release: placing.release, Moved: placing.moved, Setup: setup.listings(paths, row),
 		SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)),
-		SetupLinks: setup.Links, Unlisted: delivered.unlisted, Uncleared: setup.uncleared, InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
+		SetupLinks: setup.Links, LinksUnsure: setup.Unsure, Unlisted: delivered.unlisted, Uncleared: setup.uncleared,
+		InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
 	if dir, saves := r.SavedMemoryDir(); saves {
 		for _, t := range mem.Open {
 			if strings.HasPrefix(t.Path, dir+"/") { // the run is handed no other
@@ -2383,7 +2392,7 @@ func (r *Runner) memoryFacts(ctx context.Context, box sandbox.Sandbox, paths Pat
 // to look for those links. A row with no placed scope reads none. A launch that carries
 // no memory is never failed by them: its links are not known, and its record says so.
 func (r *Runner) notedLinks(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, req sandbox.RunRequest,
-	rec memoryLaunch, prior priorMemory) (memoryFacts, []string, error) {
+	rec memoryLaunch, prior priorMemory) (memoryFacts, []string, bool, error) {
 	var facts memoryFacts
 	var places map[string]string
 	noted := rec.Harness == r.harness.Name() && rec.SetupLinks != nil
@@ -2391,14 +2400,14 @@ func (r *Runner) notedLinks(ctx context.Context, box sandbox.Sandbox, paths Path
 		var err error
 		switch facts, err = r.memoryFacts(ctx, box, paths, row, req.Env); {
 		case err != nil && req.Memory == nil:
-			return memoryFacts{}, nil, nil
+			return memoryFacts{}, nil, false, nil
 		case err != nil:
-			return memoryFacts{}, nil, err
+			return memoryFacts{}, nil, false, err
 		}
 		places, _ = row.memoryPlaces(facts)
 	}
-	links, err := noteSetupLinks(ctx, box, paths, r.harness.Name(), row, rec, places, prior)
-	return facts, links, err
+	links, unsure, err := noteSetupLinks(ctx, box, paths, r.harness.Name(), row, rec, places, prior, req.MemorySetup.Made)
+	return facts, links, unsure, err
 }
 
 // placeMemory places row's placed scopes in box from facts ([Runner.notedLinks]), and

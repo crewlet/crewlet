@@ -3,6 +3,8 @@ package executor
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -196,8 +199,8 @@ func TestARunMayChangeWhatStandsWhereTheSetupLeftALink(t *testing.T) {
 
 // A TAKEN BOX KEEPS THE LINK ITS SETUP LEFT AND NONE A RUN DID: before the steps run
 // again a revert removes a run's, whose files the run moved are the box's no more, so the
-// launch after it notes the setup's alone; for a harness that shares no memory with the
-// setup too, which loses no box to a record it does not have.
+// launch after it notes the setup's alone, for a harness that shares no memory with the
+// setup too.
 //
 // Mutations, each red: drop no link; drop the noted one.
 func TestATakenBoxKeepsItsSetupsLinkAlone(t *testing.T) {
@@ -233,10 +236,132 @@ func TestATakenBoxKeepsItsSetupsLinkAlone(t *testing.T) {
 				t.Errorf("where a run left a link the next turn's launch left %v (%v), want a directory with the seat's files", fi, err)
 			}
 			s.takes(t, box, "in the taken box", "")
-			if !s.runner.RevertsSetup() {
-				revert(box, "")
-			}
 		})
+	}
+}
+
+// A BOX WHOSE LINKS NOBODY CAN VOUCH FOR IS NOT TAKEN, whatever its harness shares with
+// the setup: a run's link, taken for the setup's, would keep the seat's memory out for as
+// long as the box lives. So where the record that tells them apart is gone, was never
+// had or was a guess, and where the run's link can't be removed or looked for.
+//
+// Mutations, each red: judge a harness that shares memory alone; pass a link that stays;
+// pass a directory that can't be entered; pass a record that notes no links; trust a note
+// of links no record spoke for.
+func TestABoxWhoseLinksNobodyCanVouchForIsNotTaken(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		for what, spoil := range map[string]func(t *testing.T, box sandbox.Sandbox, dir, last string) string{
+			"its record gone": func(t *testing.T, box sandbox.Sandbox, dir, last string) string {
+				moveBehindLink(t, dir, leadTarget(t, box, leadsHome))
+				remove(t, PathsFor(box).memoryLaunchRecord())
+				return last
+			},
+			"naming no record": func(*testing.T, sandbox.Sandbox, string, string) string { return "" },
+			"its links not known": func(t *testing.T, box sandbox.Sandbox, _, _ string) string {
+				rec := readLaunchRecord(t, box)
+				rec.SetupLinks = nil
+				last, err := writeMemoryLaunch(t.Context(), box, PathsFor(box), rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return last
+			},
+			"its links a guess": func(t *testing.T, box sandbox.Sandbox, dir, _ string) string {
+				moveBehindLink(t, dir, leadTarget(t, box, leadsHome))
+				return launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{})
+			},
+			"a link that stays": func(t *testing.T, box sandbox.Sandbox, dir, last string) string {
+				moveBehindLink(t, dir, leadTarget(t, box, leadsHome))
+				if err := os.Chmod(filepath.Dir(dir), 0o500); err != nil { //nolint:gosec // a directory, its write mode the case's
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(filepath.Dir(dir), 0o700) }) //nolint:gosec // as above
+				return last
+			},
+			"a link that can't be seen": func(t *testing.T, box sandbox.Sandbox, dir, last string) string {
+				moveBehindLink(t, dir, leadTarget(t, box, leadsHome))
+				closeDir(t, filepath.Dir(dir))
+				return last
+			},
+		} {
+			t.Run(name+"/"+what, func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				last := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+				last = spoil(t, box, s.dir(t, box), last)
+				if _, err := s.runner.RevertSetup(t.Context(), box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
+					t.Errorf("the revert answered %v, want the box not taken (%v)", err, sandbox.ErrSetupUnknown)
+				}
+				if !s.runner.RevertsSetup() {
+					t.Error("the runner says no box of its needs a record, so one naming none is taken")
+				}
+			})
+		}
+	}
+}
+
+// WHAT STANDS BEHIND THE SETUP'S LINK IS A PERSON'S, a link there too, however late they
+// made it: a revert looks for the run's own no deeper than the setup's.
+//
+// Mutation, red: spare the setup's link itself alone.
+func TestARevertRemovesNoLinkBehindTheSetupsLink(t *testing.T) {
+	t.Parallel()
+	checked := 0
+	for name, s := range linkedStores(t) {
+		if s.scope.Key == nil {
+			continue // its directory is the link itself, with no name of its own below
+		}
+		checked++
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := storesBox(t)
+			launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+			dir := s.dir(t, box)
+			for _, gone := range []string{filepath.Dir(dir), PathsFor(box).memoryLaunchRecord()} {
+				if err := os.RemoveAll(gone); err != nil {
+					t.Fatal(err)
+				}
+			}
+			theirs, further := filepath.Join(PathsFor(box).Home, "dotfiles", "keys"), s.person(t)
+			put(t, theirs, "readme", "x")
+			link(t, theirs, filepath.Dir(dir))
+			last := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			if len(readLaunchRecord(t, box).SetupLinks) == 0 {
+				t.Fatal("the launch noted no link of the setup's: the case holds nothing")
+			}
+			at := filepath.Join(theirs, filepath.Base(dir))
+			link(t, further, at)
+			if _, err := s.runner.RevertSetup(t.Context(), box, last); err != nil {
+				t.Fatal(err)
+			}
+			leads(t, "after the revert", at, further)
+		})
+	}
+	if checked == 0 {
+		t.Error("no store names its directory by a key: the case holds nothing")
+	}
+}
+
+// A LINK A REVERT REMOVES IS LOGGED, as one a launch replaces is: a person who misses it
+// finds which box lost it and that nothing behind it went.
+//
+// Mutation, red: remove it in silence. Not parallel: the logger is the process's.
+func TestARevertLogsTheLinkItRemoves(t *testing.T) {
+	r, box, dir := memoryBox(t)
+	last := launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	link(t, t.TempDir(), dir)
+	var out strings.Builder
+	logging.Configure(slog.LevelInfo, logging.FormatText, &out)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	if _, err := r.RevertSetup(t.Context(), box, last); err != nil {
+		t.Fatal(err)
+	}
+	if said := out.String(); strings.Count(said, "harness_memory_link_replaced") != 1 || !strings.Contains(said, "link="+dir) {
+		t.Errorf("the revert logged %q, want the one link at %s", said, dir)
 	}
 }
 
