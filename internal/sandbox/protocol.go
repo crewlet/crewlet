@@ -176,6 +176,12 @@ type Spec struct {
 	// caller, and never written into a box.
 	Secrets []string
 
+	// Handing is told every value a login about to be written into the box holds, off
+	// the very read it is written from, before the box or its records name it: an error
+	// writes none of it. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
+	// launch makes.
+	Handing func(ctx context.Context, values []string) error
+
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
 	// for a run that clones nothing from Gitlet — a repository on
@@ -1144,7 +1150,8 @@ type Sandbox interface {
 	Pause(ctx context.Context) error
 
 	// Close ends the box for good, a login its run refreshed written back. An
-	// error is a box still there, left whole for its reclaimer to try again.
+	// error is a box still there, left whole for its reclaimer to try again, or
+	// one that ended with files left ([ErrBoxFilesLeft]).
 	Close(ctx context.Context) error
 }
 
@@ -1366,7 +1373,9 @@ type Provider interface {
 	// processes run, and write, before the teardown reached them. A box
 	// already gone is not an error; one the backend could not reclaim (a
 	// container its runtime kept) is, left whole, so the caller's next
-	// reclaim finds it and tries again.
+	// reclaim finds it and tries again. So is one that ended with files left
+	// ([ErrBoxFilesLeft]), which a caller that settles a record of the box
+	// tells apart by killing it through [EndBox].
 	Kill(ctx context.Context, sandboxID string) error
 }
 

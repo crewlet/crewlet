@@ -92,6 +92,18 @@ type KeptBox struct {
 	// ([SetupReverter]); sealed, the box's row names it too.
 	MemoryLaunch string
 
+	// Handed is the sealed set of what the launches that took the box handed it
+	// ([HandedSecrets], [SessionKeep.SealBoxHanded]) since its home was last scrubbed
+	// whole, each written here before it was in the box ([launchHanded]); "" for a home
+	// that holds none. A box with one is scrubbed before anything else is done with it,
+	// and is never sealed.
+	Handed string `json:",omitempty"`
+
+	// Version is [keptRecordVersion] of the build that wrote the record. A box whose
+	// record a later one wrote is neither taken nor sealed: what its home may hold is
+	// in fields this build does not know.
+	Version int `json:",omitempty"`
+
 	// Past are the turns that left this box before Turn, oldest first, at most
 	// [maxKeptPast]: a sibling of the turn that took it since continues one of
 	// them, and is told its box was taken. A cell's own record holds none: its
@@ -102,8 +114,10 @@ type KeptBox struct {
 	// ([KubeHomes]), and activated the activation stamp of the revision its
 	// setup key was made under ([selfRecording.Activated]); a host's own
 	// record holds neither. A stamp, not the pointer's epoch: a node knows
-	// only its ActivatedAt, and the pointer's CAS orders it.
+	// only its ActivatedAt, and the pointer's CAS orders it. pod is the claim's
+	// owner, the box a taken home is mounted in, "" for none.
 	claim     string
+	pod       string
 	activated int64
 
 	// noted is whether the box's end already wrote why the kubernetes home it
@@ -111,6 +125,13 @@ type KeptBox struct {
 	// second time, which would hold the launch dropping it as long again.
 	noted bool
 }
+
+// keptRecordVersion is what this build writes a record as ([KeptBox.Version]): raised
+// where a record says something a build must know before it takes or seals its box.
+const keptRecordVersion = 1
+
+// newer reports whether a later build wrote k's record, as more than this one can read.
+func (k KeptBox) newer() bool { return k.Version > keptRecordVersion }
 
 // launchKey is the setup key a seat's newest launch here would make a box
 // with, and the activation stamp of the revision it was made under
@@ -161,10 +182,14 @@ const maxKeptPast = 32
 type KeptBoxes interface {
 	// Keep writes box's record whole, over any record of the same box.
 	Keep(ctx context.Context, box KeptBox) error
-	// Take records by as the turn that took box, only where its record names
-	// turn and no taker: "" where this call took it, else why it did not
-	// (another turn took it, or it went since it was listed).
-	Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error)
+	// Take records by as the turn that took kept, as listed, and handed as what its
+	// launch hands the box ([KeptBox.Handed]), in one write, only where its record names
+	// kept's turn, no other taker and the set kept names: "" where this call took it,
+	// else why it did not (another turn took it, or it went since it was listed).
+	Take(ctx context.Context, kept KeptBox, by, handed string) (executorkeep.BoxLoss, error)
+	// Hand has the record of box, which by took, hold handed as what the box was handed.
+	// An error is a box to hand nothing more, one no longer by's among them.
+	Hand(ctx context.Context, box, by, handed string) error
 	// List is every record.
 	List(ctx context.Context) ([]KeptBox, error)
 	// Forget removes box's record; one already gone is no error. A store
@@ -172,6 +197,13 @@ type KeptBoxes interface {
 	// since stays ([kubeClaims.Forget]).
 	Forget(ctx context.Context, box KeptBox) error
 }
+
+// errNotTaken is a box whose record no longer names the turn that took it.
+var errNotTaken = errors.New("sandbox: the kept box is no longer the turn's that took it")
+
+// errLaterBuild is a box whose record a later build wrote: one this build writes would lose
+// what it does not know of the box ([KeptBox.newer]).
+var errLaterBuild = errors.New("sandbox: a later build wrote the kept box's record")
 
 // NodeKeptBoxes is the host's own record of the boxes it keeps. Tidy removes
 // what lies among its records and is none, which names no kept box; the node's
@@ -221,6 +253,11 @@ type boxKeeper interface {
 type homeKeeper interface {
 	boxKeeper
 	KeepsHomeOnly()
+
+	// ScrubHome removes from box, taken just now with nothing of its launch in its
+	// home yet, every file of the home holding one of secrets, what an earlier launch
+	// handed it.
+	ScrubHome(ctx context.Context, box Sandbox, secrets []string) error
 }
 
 // diskKeeper is a [boxKeeper] keeping its boxes on the node's box disk, which
@@ -510,7 +547,7 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 				"turn's box would be continued by nobody")
 		return false
 	}
-	facts, err := c.prepareKept(ctx, m, run, keeper)
+	facts, err := c.prepareKept(ctx, m, run, keeper, records)
 	if err != nil {
 		c.notKept(ctx, run, err)
 		return false
@@ -591,16 +628,21 @@ func (c *Coordinator) recordKept(ctx context.Context, m *Manager, store KeptBoxe
 }
 
 // prepareKept readies run's box to be kept: what its launches handed it read
-// ([Coordinator.scrubValues]), the session records its runner keeps removed
-// ([SessionForgetter]), and the box kept by its cell.
-func (c *Coordinator) prepareKept(ctx context.Context, m *Manager, run PendingRun, keeper boxKeeper) (KeptFacts,
-	error) {
+// ([Coordinator.scrubValues], and the record of the box it took), the session records
+// its runner keeps removed ([SessionForgetter]), and the box kept by its cell.
+func (c *Coordinator) prepareKept(ctx context.Context, m *Manager, run PendingRun, keeper boxKeeper,
+	records []KeptBox) (KeptFacts, error) {
 
 	box, runner, err := m.Reconnect(ctx, Placement(run.Placement), run.SandboxID, run.Harness)
 	if err != nil {
 		return KeptFacts{}, fmt.Errorf("the box could not be reattached: %w", err)
 	}
 	values, err := c.scrubValues(ctx, run, box)
+	if err == nil {
+		var recorded []string
+		recorded, err = c.recordedHanded(records, run.TurnID, run.SandboxID)
+		values = slices.Concat(values, recorded)
+	}
 	if err != nil {
 		return KeptFacts{}, fmt.Errorf("what the box was handed could not be read, so it cannot be scrubbed "+
 			"of it: %w", err)
@@ -814,7 +856,7 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 		if ender, ok := provider.(takenEnder); ok {
 			r.noted, err = ender.endTaken(killCtx, r.Box, r.Turn, cmp.Or(reason, executorkeep.BoxTaken))
 		} else {
-			err = provider.Kill(killCtx, r.Box)
+			err = EndBox(killCtx, provider, r.Box)
 		}
 		if err != nil {
 			log.WarnContext(ctx, "sandbox_kept_reclaim_failed", "sandbox_id", r.Box, "turn_id", r.Turn,
@@ -827,7 +869,7 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 	if reason == "" {
 		err = store.Forget(killCtx, r)
 	} else {
-		r.Gone, r.Bytes = reason, 0
+		r.Gone, r.Bytes, r.Handed = reason, 0, ""
 		err = store.Keep(killCtx, r)
 	}
 	if err != nil {
@@ -1059,6 +1101,10 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: r.Gone}
 	case !waits:
 		return keptTake{reason: executorkeep.BoxTaken}
+	case r.newer():
+		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"detail", "a later build wrote the kept box's record, so the launch starts in a new box")
+		return keptTake{reason: executorkeep.BoxFailed}
 	case own != nil && runsErr != nil:
 		// AS THE LIST UNREAD ABOVE: nothing is known of the home, which waits.
 		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
@@ -1092,7 +1138,20 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	// credential the setup wrote. An earlier launch of the turn, which took it
 	// already, may have begun its own.
 	returns := own != nil && r.TakenBy == ""
-	lost, err := store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
+	// WHAT THIS LAUNCH HANDS THE BOX, IN THE TAKE'S OWN WRITE, so no value is in the box
+	// before its record says so; behind what an earlier launch's is still to be scrubbed of.
+	handed := r.Handed
+	_, setErr := c.openBoxHanded(r)
+	if setErr == nil && handed == "" {
+		handed, setErr = c.sealBoxHanded(r.Box, req.handed.set)
+	}
+	if setErr != nil {
+		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"error", setErr.Error(), "detail", "what the box was handed cannot be kept or read back, so the launch "+
+				"starts in a new box")
+		return keptTake{reason: executorkeep.BoxFailed}
+	}
+	lost, err := store.Take(ctx, r, req.Turn.TurnID, handed)
 	taken := r
 	taken.TakenBy = req.Turn.TurnID
 	switch {
@@ -1108,6 +1167,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: lost}
 	}
 	r = taken // AS NOW RECORDED, which a drop below forgets
+	req.handed.store, req.handed.box, req.handed.by = store, r.Box, req.Turn.TurnID
 	if r.MemoryLaunch == "" && revertsSetup(m, req.Spec.Harness) {
 		// NO RECORD TO BRING ITS MEMORY BACK BY, for good. Refused before
 		// TakeBox, which would make a kubernetes home's new pod for nothing, and
@@ -1117,7 +1177,14 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		c.dropKept(ctx, m, r, executorkeep.BoxSetupUnknown)
 		return keptTake{reason: executorkeep.BoxSetupUnknown}
 	}
-	box, outcome, err := keeper.TakeBox(ctx, r, req.Spec)
+	var box Sandbox
+	var outcome executorkeep.BoxOutcome
+	if err = c.scrubTaken(ctx, keeper, r, nil, req.handed); err == nil {
+		box, outcome, err = keeper.TakeBox(ctx, r, req.Spec)
+	}
+	if err == nil {
+		err = c.scrubTaken(ctx, keeper, r, box, req.handed)
+	}
 	if errors.Is(err, ErrBoxGone) {
 		log.WarnContext(ctx, "sandbox_kept_gone", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error(), "detail", "the launch starts in a new box")
@@ -1132,7 +1199,11 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: loss}
 	}
 	if returns && err != nil {
-		return giveBack(ctx, own, taken, "", err)
+		made := ""
+		if box != nil {
+			made = box.ID()
+		}
+		return giveBack(ctx, own, taken, made, err)
 	}
 	var runner Runner
 	var reverted SetupReverted

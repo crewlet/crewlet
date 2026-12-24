@@ -2044,11 +2044,12 @@ func (listedOnly) Call(toolsession.Call) toolsession.Result {
 // prompts cannot import this package to check for itself.
 func TestTheCodeGuidanceNamesTheCodeTools(t *testing.T) {
 	t.Parallel()
-	if len(prompts.CodeHistoryTools()) == 0 {
-		t.Fatal("the guidance names no tool, so this certifies nothing")
+	reads := append(builtin.CodeToolNames(), builtin.CodeSearchTool)
+	if !slices.Contains(prompts.CodeReadTools(), builtin.CodeSearchTool) {
+		t.Error("the executor's code guidance names the search and is not gated on it")
 	}
-	for _, name := range prompts.CodeHistoryTools() {
-		if !slices.Contains(builtin.CodeToolNames(), name) {
+	for _, name := range prompts.CodeReadTools() {
+		if !slices.Contains(reads, name) {
 			t.Errorf("the executor's code guidance is gated on %s, which is no code tool", name)
 		}
 	}

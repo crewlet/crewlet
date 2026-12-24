@@ -75,7 +75,7 @@ func TestATakenBoxItsTakerLeftIsReleasedByTheWatch(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 				logbook.endedTurn(t, "t3", "s-t3", "t3's")
-				if lost, err := store.Take(t.Context(), kept.Box, "t2", "t3"); err != nil || lost != "" {
+				if lost, err := store.Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t3", ""); err != nil || lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
 				}
 				rig.coordinator.pending = &watchedStore{PendingStore: rig.pending,
@@ -300,7 +300,7 @@ func TestASealedBoxIsNeverBothTakenAndRestored(t *testing.T) {
 		named := false
 		sealed.naming = func() {
 			named = true
-			if lost, err := store.Take(t.Context(), kept.Box, "t2", "t9"); err != nil || lost != executorkeep.BoxEvicted {
+			if lost, err := store.Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t9", ""); err != nil || lost != executorkeep.BoxEvicted {
 				t.Errorf("a take as the archive is named = %q, %v; want the box evicted", lost, err)
 			}
 		}

@@ -428,6 +428,11 @@ type EarlierRun struct {
 	Turn      string               `json:"turn"`
 	Outcome   executorkeep.Outcome `json:"outcome"`
 	StoppedBy string               `json:"stopped_by" untrusted:"name"`
+
+	// GaveTo is the turn of the seat's run it gave the message to as it ended
+	// (submit_work's handed_over), "" for none: whose the message is while that
+	// run is there and has not handed it back.
+	GaveTo string `json:"gave_to"`
 }
 
 // Wake is somebody's message about a running turn's work, handed to the turn's
@@ -517,6 +522,17 @@ type Wake struct {
 	// the run is doing where nothing it names says so (ADR-0169): the run is told,
 	// and hands it back where it is not.
 	Given bool
+
+	// HandedOver says another run of the seat was to answer it, the last of
+	// Earlier, and gave it to this one ([EarlierRun.GaveTo]): the run owes what it
+	// asks as if it had been started for it.
+	HandedOver bool
+
+	// Brief is what the engine or a schedule of the company asks with it, for work
+	// of the seat's no message brought: the words its own turn would open on, "" for
+	// none. NOBODY ELSE'S WORDS, so outside the fence, and never cut: nothing else
+	// keeps them.
+	Brief string
 
 	// HandedBack says the run handed it back to its writer
 	// (`hand_back_message`), off its record in the clear: its delivery runs as

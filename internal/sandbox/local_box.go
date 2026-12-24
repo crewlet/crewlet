@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -120,6 +121,22 @@ func (c containerCLI) command(timeout time.Duration, args ...string) hostCommand
 // podman reports whether the runtime is Podman rather than Docker, told apart
 // by the binary's name ([ResolveContainerRuntime] picks one of the two).
 func (c containerCLI) podman() bool { return filepath.Base(c.path) == "podman" }
+
+// holder tells the container runtimes on this machine apart, "" for a cell that
+// drives none: the binary, and the variables that point it at a daemon other
+// than its own. A digest, since a declared one may come from a secret.
+func (c containerCLI) holder() string {
+	if c.path == "" {
+		return ""
+	}
+	env := c.command(0).env
+	sum := sha256.New()
+	_, _ = fmt.Fprintf(sum, "%q", filepath.Base(c.path))
+	for _, name := range []string{"DOCKER_HOST", "DOCKER_CONTEXT", "CONTAINER_HOST", "CONTAINER_CONNECTION"} {
+		_, _ = fmt.Fprintf(sum, "%q", env[name])
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
 
 // hostAlias is the name the engine host answers to inside a container this
 // runtime starts: each runtime's own documented name, so an image or a run
@@ -704,15 +721,14 @@ func (b *directBox) resume() {
 
 // Close kills the job ([killJobGroup], which continues a stopped tree first so
 // it can handle SIGTERM) and whatever else was started in the box and is still
-// running ([endMarked]), syncs credentials and removes the box.
+// running ([endMarked]), syncs credentials and removes the box ([removeBox]).
 func (b *directBox) Close(ctx context.Context) error {
 	killJobGroup(ctx, b.layout)
 	endMarked(ctx, b.layout, JobStopGrace)
 	collectCredentials(ctx, b.layout, b.credentials)
 	sweepPlaced(b.layout)
-	removeBox(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
-	return nil
+	return removeBox(b.layout)
 }
 
 // ---------------------------------------------------------------------
@@ -1512,16 +1528,15 @@ func (b *containerBox) paused(ctx context.Context) bool {
 }
 
 // Close removes the container, then writes back a login the run refreshed and
-// removes the box; a container its runtime keeps is an error, and the box is
-// left whole ([containerBox.remove]).
+// removes the box ([removeBox]); a container its runtime keeps is an error, and
+// the box is left whole ([containerBox.remove]).
 func (b *containerBox) Close(ctx context.Context) error {
 	if err := b.remove(ctx); err != nil {
 		return err
 	}
 	collectCredentials(ctx, b.layout, b.credentials)
-	removeBox(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
-	return nil
+	return removeBox(b.layout)
 }
 
 // remove removes the box's container: nil once its runtime lists it no more,
@@ -1559,16 +1574,17 @@ func (b *containerBox) remove(ctx context.Context) error {
 		b.container, b.layout.id, filepath.Base(b.cli.path), b.container, err)
 }
 
-// discard removes a box [Local.Create] will not hand out, its container
-// first, under a context its caller's cancellation does not reach, since the
-// failure it undoes is often that cancellation. A container the runtime keeps
-// keeps the box, record and all, for the reclaimer its record names.
-func (b *containerBox) discard(ctx context.Context) {
+// discard removes a box [Local.Create] will not hand out, or a build's left
+// behind ([Local.reapOrphans]): its container first, under a context its
+// caller's cancellation does not reach, since the failure it undoes is often
+// that cancellation. A container the runtime keeps keeps the box, record and
+// all, for the reclaimer its record names. It reports whether both are gone.
+func (b *containerBox) discard(ctx context.Context) bool {
 	if kept := b.remove(context.WithoutCancel(ctx)); kept != nil {
 		localLog.Warn("local_sandbox_container_kept", "sandbox_id", b.layout.id, "error", kept.Error())
-		return
+		return false
 	}
-	_ = os.RemoveAll(b.layout.root)
+	return discardBox(b.layout)
 }
 
 // ---------------------------------------------------------------------

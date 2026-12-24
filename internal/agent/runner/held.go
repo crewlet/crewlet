@@ -261,12 +261,11 @@ func (h *HeldCall) notMade(surface *tools.Surface) string {
 	}
 	entry, known := surface.Universe().Lookup(h.Tool)
 	if !known {
-		return "the tool is no longer filed for this agent (it was blocked, or its server removed " +
-			"or turned off, since the call was held)"
+		return "the tool was blocked, or its server removed or turned off, while the call was held"
 	}
 	if tool, ok := tools.Innermost(entry.Tool).(digested); !ok || tool.Digest() != h.Digest {
-		return "the tool's definition changed since the call was held, so it is not the tool the " +
-			"person approved; call it again to ask about the tool as it is now"
+		return "the tool changed while the call was held, so it is not the one the person approved; call it " +
+			"again to ask about it as it is now"
 	}
 	if refused := surface.GuardRefusal(h.Tool); refused != "" {
 		return "the seat's skill guard holds the tool back. " +
@@ -298,24 +297,21 @@ func (h *HeldCall) told(b provenance.Boundary) string {
 		}
 		return said + "\n\n" + provenance.Neutralise(b, o.result.Output)
 	case heldDenied:
-		return "The call was not made: it was refused (forbidden). Do not call the tool again " +
-			"for this; carry on without it, and say in your report what it would have done."
+		return "The call was not made. Don't make it again for this: carry on without it, and say in your " +
+			"report what it would have done."
 	case heldNotMade:
 		return "The call was not made: " + o.why + "."
 	case heldUnknown:
-		return "The call was started, and the node making it stopped before its result was " +
-			"recorded, so it may or may not have taken effect. Check its effect before you call " +
-			"the tool again."
+		return "The node making the call stopped before its result was recorded, so it may have taken effect: " +
+			"check before making it again."
 	case heldUnread:
 		// MADE, AND SAID SO, with whether it failed: its result is on record
 		// and the round's log lists it made, so it is never "unknown".
 		if o.result.Failed {
-			return "The call was made, and the tool reported a failure. What it said is recorded, but " +
-				"cannot be read on the node carrying this run on."
+			return "The call was made, and the tool reported a failure. What it said cannot be read on this node."
 		}
-		return "The call was made, and the tool reported success, so it ALREADY RAN: do not call the " +
-			"tool again for this. What it returned is recorded, but cannot be read on the node carrying " +
-			"this run on."
+		return "The call was made and succeeded, so it ALREADY RAN: don't make it again for this. What it " +
+			"returned cannot be read on this node."
 	}
 	return "The call was not made."
 }
@@ -333,14 +329,13 @@ func (a Asked) heldContinuation(b provenance.Boundary) string {
 	if a.Withdrawn {
 		w.WriteString("## You withdrew your call\n\n")
 		w.WriteString(a.Held.called("You", "your") + " " + a.withdrew(b) + "\n\n")
-		w.WriteString("The call was not made.\n\n" + withdrawnTail)
+		w.WriteString("The call was not made.\n\n" + carryOn + withdrawnTail)
 		return w.String()
 	}
 	w.WriteString("## Your call was answered\n\n")
 	w.WriteString(a.Held.called("You", "your") + " " + a.Held.what(a.heldBy(b)) + "\n\n")
 	w.WriteString(a.heldSaid(b))
-	w.WriteString(a.Held.told(b) + "\n\n")
-	w.WriteString("Carry on with the task from where you stopped, and finish it as the task asks.")
+	w.WriteString(a.Held.told(b) + "\n\n" + carryOn)
 	return w.String()
 }
 
@@ -352,16 +347,14 @@ func (a Asked) heldReseed(b provenance.Boundary) string {
 			"first, and your seat withdrew the call\n\n")
 		w.WriteString(a.Held.called("It", "its") + " " + a.withdrew(b) + "\n\n")
 		w.WriteString("The call was not made.\n\n")
-		w.WriteString(happened + "\n\n")
-		w.WriteString(a.freshMachine("under your access as it stands now"))
+		w.WriteString(happened + "\n\n" + a.workLeft() + withdrawnTail)
 		return w.String()
 	}
 	w.WriteString("## A run before you on this task called a tool that asks a person first\n\n")
 	w.WriteString(a.Held.called("It", "its") + " " + a.Held.what(a.heldBy(b)) + "\n\n")
 	w.WriteString(a.heldSaid(b))
 	w.WriteString(a.Held.told(b) + "\n\n")
-	w.WriteString(happened + "\n\n")
-	w.WriteString(a.freshMachine("with this incorporated"))
+	w.WriteString(happened + "\n\n" + a.workLeft())
 	return w.String()
 }
 

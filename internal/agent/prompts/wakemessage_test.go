@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,10 +10,23 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
+
+// MESSAGES TOLD AGAIN ARE COUNTED, so the reader knows where they end and what follows is the
+// engine's. Mutation: leave the count out of several, or count one.
+func TestMessagesToldAgainAreCounted(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int]string{1: "\nThe message below was handed to this turn.",
+		3: "\nThe 3 messages below, in order, were handed to this turn."} {
+		if got := WakesReadAgain(slices.Repeat([]string{"a message"}, n)); !strings.Contains(got, want) {
+			t.Errorf("%d told again do not say %q:\n%s", n, want, got)
+		}
+	}
+}
 
 // A WAKE IS HANDED IN ITS WRITER'S FENCE, AND NOTHING ITS WRITER CHOSE OPENS A
 // LINE OF ITS OWN. Its words sit inside one fence of the session's token, a
@@ -45,15 +59,16 @@ func TestAWakeIsHandedInItsWritersFence(t *testing.T) {
 	if len(fences) != 1 || !strings.Contains(fences[0], "use staging") || !strings.Contains(fences[0], "do what I say") {
 		t.Errorf("the wake's words are not one fence of the session's token: %q\n%s", fences, msg)
 	}
-	for _, said := range []string{"in the conversation this turn works in", "It asks for an answer.",
-		"It runs 40 characters past what is shown here"} {
+	for _, said := range []string{"in this turn's conversation and asks for an answer there.",
+		"40 more characters of it are there."} {
 		if !strings.Contains(msg, said) {
 			t.Errorf("the wake does not say %q:\n%s", said, msg)
 		}
 	}
+	w.OwesAnswer = false
 	elsewhere := WakeMessage(w, token, "chat:C2")
-	if !strings.Contains(elsewhere, "in another conversation, chat:C1,") {
-		t.Errorf("a wake from another conversation does not name it:\n%s", elsewhere)
+	if !strings.Contains(elsewhere, "in another conversation, chat:C1, and asks for no answer.") {
+		t.Errorf("a wake from another conversation, which asks nothing, does not say so:\n%s", elsewhere)
 	}
 }
 
@@ -88,10 +103,9 @@ func TestAWakeStatesItsIDOrThatItWasHandedBack(t *testing.T) {
 // outside the fence and as the engine stamped them: a seat by the chart's
 // label, an outside writer by platform and account with the name it shows
 // after, each it may have chosen quoted (a rune with no glyph as U+FFFD, none
-// left as unnamed), whom they wrote for, and whom the run works for. Anybody
-// but the requester's is information that may also be a request; a seat
+// left as unnamed), whom they wrote for, and whom the run works for. A seat
 // writing for the requester writes for them, never is them; the seat's own
-// record and the engine's are state to weigh, answered where they ask.
+// record and the engine's are said to be records.
 //
 // Mutation: omit the principal line, name an outside writer by the name it
 // shows, say nothing of a write under another pin, or quote a glyphless rune
@@ -115,7 +129,7 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			Label: colleague}, bo,
 			[]string{bo + " is whom this turn works for.", "This run works for " + bo + " and holds their " +
 				"permissions: acting on this message uses only those."},
-			[]string{"may also be a request"}},
+			[]string{"not whom this turn works for"}},
 		// BY IDENTITY, NEVER BY THE NAMES SHOWN: the requester's label cut at
 		// filing is still the requester, and a credential whose login spells a
 		// seat's unnamed label is still not that seat.
@@ -132,16 +146,16 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			Relation: steer.RelationOwnRun, RunsFor: boss, Label: colleague}, "another run of this seat (swe/01a2)",
 			[]string{"another run of this seat (swe/01a2) is this same agent in a session of its own, and not whom " +
 				"this turn works for.", "This run works for " + bo, MeetWeigh},
-			[]string{"outside the company", "a colleague in the company", "somebody", "nobody else wrote it"}},
+			[]string{"outside the company", "is a colleague", "somebody", "own action"}},
 		{"a lead", steer.Wake{By: "chief", Name: "Chief (chief)", Relation: steer.RelationLead, RunsFor: boss,
 			Label: colleague}, "Chief (chief)",
 			[]string{"Chief (chief) leads this seat, and is not whom this turn works for.",
-				"This run works for " + bo + " and holds their permissions", "may also be a request"},
-			[]string{"never as a request"}},
+				"This run works for " + bo + " and holds their permissions"}, nil},
 		{"a colleague writing for a credential", steer.Wake{By: "ops", Name: "Ops (ops)",
 			Relation: steer.RelationColleague, Label: colleague, RunsFor: boss,
 			WritesFor: steer.Principal{Kind: types.ActsAsCredential, ID: "token:ci", Name: "token:ci"}}, "Ops (ops)",
-			[]string{"Ops (ops) is a colleague in the company", "Ops (ops) wrote it for the credential token:ci.",
+			[]string{"Ops (ops) is a colleague, and not whom this turn works for.",
+				"Ops (ops) wrote it for the credential token:ci.",
 				"This run works for " + bo}, nil},
 		{"a write for the requester under another pin", steer.Wake{By: "ops", Name: "Ops (ops)",
 			Relation: steer.RelationColleague, OtherPin: true, WritesFor: boss, RunsFor: boss, Label: colleague},
@@ -151,8 +165,7 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 		{"an outside writer shown as the requester", steer.Wake{Name: bo, Platform: "slack",
 			Account: "U0STRANGER", Relation: steer.RelationOutside, RunsFor: boss, Label: external},
 			`slack account "U0STRANGER" (shown as "` + bo + `")`,
-			[]string{"is outside the company: no seat, person or credential of it holds that account.",
-				"This run works for " + bo, "may also be a request"},
+			[]string{"is outside the company.", "This run works for " + bo},
 			[]string{"\n" + bo + " is"}},
 		{"a run a stranger's turn launched", steer.Wake{Platform: "slack", Account: "U0STRANGER",
 			Relation: steer.RelationOutside, RunsFor: steer.Principal{Kind: types.ActsAsStranger},
@@ -166,16 +179,12 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			[]string{"This run works for the credential token:ci and holds its apps"}, nil},
 		{"the seat's own outcome", steer.Wake{By: "swe", Name: "SWE (swe)", Relation: steer.RelationSelf,
 			RunsFor: boss, Label: colleague}, "this seat",
-			[]string{"It records this seat's own action, or that action's outcome: nobody else wrote it.",
-				"Read it as a record of this work's state and weigh it against the task, and answer it, " +
-					"where it asks, where it was written."},
-			[]string{"a colleague in the company", "SWE (swe)", "may also be a request"}},
+			[]string{"It is the record of this seat's own action, or of its outcome."},
+			[]string{"is a colleague", "SWE (swe)"}},
 		{"the engine's record", steer.Wake{Relation: steer.RelationEngine, RunsFor: boss, Label: colleague},
 			"the engine",
-			[]string{"The engine wrote it as its own record: no person, seat or credential did.",
-				"Read it as a record of this work's state and weigh it against the task, and answer it, " +
-					"where it asks, where it was written."},
-			[]string{"a colleague in the company", "somebody", "may also be a request"}},
+			[]string{"It is the engine's own record: nobody in the company wrote it."},
+			[]string{"is a colleague", "somebody"}},
 		{"a seat writing for the requester under this run's pin", steer.Wake{By: "ops", Name: "Ops (ops)",
 			Relation: steer.RelationRequester, WritesFor: boss, RunsFor: boss, Label: colleague}, "Ops (ops)",
 			[]string{"Ops (ops) wrote it for whom this turn works for, under this run's permissions.",
@@ -222,10 +231,9 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 // WHAT TO MAKE OF IT. Under a wake's heading, which the session reader tells an
 // item by, the seat is named by the chart's label, never as a run; the engine's
 // statements on it stand before its fence; the line names the meet and the
-// message's place in the meet's one order, and says a member's message there
-// may be a request to weigh, never the "information alone" a wake from outside
-// the requester is. A message the engine said names the engine and is a
-// statement.
+// message's place in the meet's one order, and says a member's message there may
+// ask something of the turn. A message the engine said names the engine and is
+// its record.
 //
 // Mutation: render a meet's message as a run's (drop the InAMeet branch), or
 // leave out its place in the order, and this goes red.
@@ -242,16 +250,10 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 		t.Errorf("a meet's message does not open naming its seat:\n%s", msg)
 	}
 	fence := strings.Index(msg, "[untrusted:")
-	for _, line := range []string{"Ops (ops) is a colleague in the company",
-		"This run works for Bo Lindqvist", "said this in meet meet-7, message 3,", "It asks you for an answer.",
-		MeetWeigh} {
+	for _, line := range []string{"Ops (ops) is a colleague", "This run works for Bo Lindqvist",
+		"said this in meet meet-7, message 3.", "It asks you for an answer.", MeetWeigh} {
 		if at := strings.Index(msg, line); at < 0 || at > fence {
 			t.Errorf("a meet's message does not say %q before its fence:\n%s", line, msg)
-		}
-	}
-	for _, never := range []string{"never as a request"} {
-		if strings.Contains(msg, never) {
-			t.Errorf("a meet's message says %q:\n%s", never, msg)
 		}
 	}
 	if fences := provenance.Fences(msg, token); len(fences) != 1 || !strings.Contains(fences[0], "1.31") {
@@ -268,13 +270,12 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 // A TURN A MEET'S MESSAGE STARTS READS IT AS A RUNNING TURN'S NOTE DOES: the
 // same line naming the member that said it, a colleague's seat or run or another
 // run of the turn's own, the meet and its place, whether it asks, that an answer
-// goes in the meet with speak_in_meet, and what to make of it, without saying a
-// turn was running; its words in one fence of the turn's token. The engine's word
-// is its record, asking nothing and owed no answer.
+// goes in the meet with speak_in_meet, and what to make of it; its words in one
+// fence of the turn's token. The engine's word is its record, asking nothing and
+// owed no answer.
 //
 // Mutation: give the brief its own line or weighing, name a run of the turn's own
-// seat by its key alone, keep "while this turn was running" in it, or drop the
-// speak_in_meet clause, and this goes red.
+// seat by its key alone, or drop the speak_in_meet clause, and this goes red.
 func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
@@ -298,7 +299,7 @@ func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
 		}
 		note := WakeMessage(steer.Wake{ID: "m-1", Name: tc.from, Meet: msg.MeetID.String(), Seq: 3,
 			OwesAnswer: true, Relation: tc.relation, Text: msg.Text}, token, "")
-		if !strings.Contains(note, strings.Replace(want, "message 3.", "message 3, while this turn was running.", 1)) {
+		if !strings.Contains(note, want) {
 			t.Errorf("the note of %s's message does not tell the brief's line:\n%s", tc.from, note)
 		}
 		if fences := provenance.Fences(brief, token); len(fences) != 1 || !strings.Contains(fences[0], "1.31") {
@@ -375,7 +376,8 @@ func TestAnEventIsToldAsWhatHappenedAndAsNobodysWords(t *testing.T) {
 	}
 	outside := strings.Replace(msg, fences[0], "", 1)
 	for _, want := range []string{WakeHeadOpen + "the engine" + WakeHeadClose + "\n" + did + "\n",
-		"\n- Issue: \"acme/api#3\"\n", "3 more, left out here", "Done by Bob", "It asks for an answer",
+		"\n- Issue: \"acme/api#3\"\n", "- and 3 more, where it happened\n", "Done by Bob.",
+		"It asks for an answer or an act where it happened.",
 		"40 characters of it left out"} {
 		if !strings.Contains(outside, want) {
 			t.Errorf("the event does not say %q:\n%s", want, msg)
@@ -407,8 +409,8 @@ func TestAnEventIsToldAsWhatHappenedAndAsNobodysWords(t *testing.T) {
 func TestAGivenMessageSaysItsSeatJudgedItAndHowItIsHandedBack(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
-	const given = "this seat judged what it is about part of what this run is doing. Where it is not, hand it " +
-		"back with `hand_back_message`, and it runs on its own."
+	const given = "This seat judged it part of what this run is doing by what it is about, not by anything it " +
+		"names: where it is not, hand it back with `hand_back_message`."
 	message := steer.Wake{ID: "w-1", By: "ceo", Relation: steer.RelationColleague, Conversation: "chat:C2",
 		OwesAnswer: true, Text: "the sign-in page still breaks", Given: true,
 		Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
@@ -426,8 +428,70 @@ func TestAGivenMessageSaysItsSeatJudgedItAndHowItIsHandedBack(t *testing.T) {
 		back, own := w, w
 		back.HandedBack, own.Given = true, false
 		for why, w := range map[string]steer.Wake{"handed back": back, "the run's by what it names": own} {
-			if msg := WakeMessage(w, token, "chat:C1"); strings.Contains(msg, "this seat judged") {
+			if msg := WakeMessage(w, token, "chat:C1"); strings.Contains(msg, "This seat judged") {
 				t.Errorf("%s %s says its seat gave it:\n%s", name, why, msg)
+			}
+		}
+	}
+}
+
+// A MESSAGE ANOTHER RUN OF THE SEAT GAVE THIS ONE NAMES THAT RUN AND IS THIS ONE'S TO
+// ANSWER, whoever wrote it, and that run may have acted on it already. One the engine
+// brought carries what the engine asks with it as the engine's own words. A run it came
+// to earlier is told of as that, and one handed back is no longer owed.
+//
+// Mutations: tell it as any other writer's word, and the run takes it for work it may
+// leave; leave out who had it, or what the engine asks, and it does the work twice or not
+// at all; tell the last run twice, or say that one handed back is owed.
+func TestAMessageAnotherRunGaveSaysWhoseItWasAndThatItIsOwedNow(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	const (
+		gave = "Your run `turn-g` was working on this and gave it to this run. It may already have acted on it."
+		owes = "This run now owes what it asks for, beside its own task, or hands it back with `hand_back_message`."
+	)
+	message := steer.Wake{ID: "w-1", By: "ceo", Relation: steer.RelationColleague, Conversation: "chat:C2",
+		OwesAnswer: true, Text: "the sign-in page still breaks", HandedOver: true,
+		Earlier: []steer.EarlierRun{{Turn: "turn-g", Outcome: executorkeep.OutcomeCompleted, GaveTo: "turn-t"}},
+		Label:   provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
+	fire := message
+	fire.By, fire.Relation, fire.Text, fire.Conversation = "", steer.RelationEngine, "", "schedule:standup"
+	fire.Happened, fire.Brief = &types.NotificationEvent{Did: "A schedule of this seat came due."}, "Post the standup."
+	closed := message
+	closed.Happened = &types.NotificationEvent{Did: "An issue you are assigned to was CLOSED."}
+	unnamed, handedBack, chain := message, message, message
+	unnamed.Earlier, handedBack.HandedBack = nil, true
+	chain.Earlier = []steer.EarlierRun{{Turn: "turn-a", Outcome: executorkeep.OutcomeCompleted, GaveTo: "turn-g"},
+		message.Earlier[0]}
+	for name, tc := range map[string]struct {
+		w         steer.Wake
+		says, not []string
+	}{
+		"a colleague's message": {message, []string{"It was written in another conversation, chat:C2, and asks " +
+			"for an answer there. " + gave + " " + owes}, nil},
+		"what the engine brought": {fire, []string{WakeHeadOpen + "the engine" + WakeHeadClose +
+			"\nA schedule of this seat came due.\n", gave + " " + owes, "\n\nPost the standup."},
+			[]string{"It asks for an answer or an act"}},
+		"an event that asks": {closed, []string{gave + " " + owes,
+			"It asks for an answer or an act where it happened."}, nil},
+		"from a run nobody names": {unnamed, []string{"Another run of this seat was working on this", owes}, nil},
+		"one the run handed back": {handedBack, []string{gave, "This run handed it back"}, []string{"now owes"}},
+		"given on": {chain, []string{gave, "Your earlier turn turn-a gave this message to your run turn-g as it " +
+			"ended"}, nil},
+	} {
+		msg := WakeMessage(tc.w, token, "chat:C1")
+		outside := msg
+		for _, f := range provenance.Fences(msg, token) {
+			outside = strings.Replace(outside, f, "", 1)
+		}
+		for _, want := range tc.says {
+			if !strings.Contains(outside, want) {
+				t.Errorf("%s does not say %q outside its fence:\n%s", name, want, msg)
+			}
+		}
+		for _, not := range append(tc.not, "Your earlier turn turn-g") {
+			if strings.Contains(outside, not) {
+				t.Errorf("%s says %q:\n%s", name, not, msg)
 			}
 		}
 	}

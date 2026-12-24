@@ -26,14 +26,13 @@ type MeetHeard struct {
 // message to a run ([prompts.WakeMessage]), and to carry on.
 func (a Asked) meetContinuation(b provenance.Boundary) string {
 	return "## " + a.meetHeading("You") + "\n\n" + a.meetAccount(b) + "\n\n" +
-		"Carry on with the task from where you stopped, with this in mind: while the meet is open, answer in " +
-		"it where it asks you, wait in it again, or leave it, and finish the task as it asks."
+		carryOn + " While the meet is open, answer in it where it asks you, wait in it again, or leave it."
 }
 
 // meetReseed is [Asked.meetContinuation] for a fresh run carrying the work on.
 func (a Asked) meetReseed(b provenance.Boundary) string {
 	return "## A run before you on this task waited in a meet: " + a.meetHeading("it") + "\n\n" +
-		a.meetAccount(b) + "\n\n" + happened + "\n\n" + a.freshMachine("with this in mind")
+		a.meetAccount(b) + "\n\n" + happened + "\n\n" + a.workLeft()
 }
 
 // meetHeading says what came, as the heading of the account.
@@ -53,11 +52,9 @@ func (a Asked) meetAccount(b provenance.Boundary) string {
 	case m.Heard != nil:
 		return "In meet " + id + ":\n\n" + prompts.WakeMessage(*m.Heard, b, "")
 	case m.Unopened:
-		return "A message came in meet " + id + ", and this server could not open it: read the meet's " +
-			"messages to see it."
+		return "A message came in meet " + id + ", which could not be opened: read the meet's messages to see it."
 	}
-	return "No message came in meet " + id + " yet. The mail reaches you as notes at your next steps: read " +
-		"it first."
+	return "No message came in meet " + id + " yet. The mail reaches you as notes: read it first."
 }
 
 // lower is who as it reads inside a sentence.
@@ -75,16 +72,13 @@ func meetAgain(a sandbox.LeadAnswer, b provenance.Boundary) string {
 	id := "`" + m.Meet.String() + "`"
 	switch {
 	case m.Mail:
-		return "A run of this work waited in meet " + id + ", and other mail for it carried it on before any " +
-			"message came there."
+		return "Other mail came before any message did in meet " + id + "."
 	case m.Unopened || a.Label == nil:
-		return "A run of this work waited in meet " + id + ", and a message came there which could not be " +
-			"opened: read the meet's messages to see it."
+		return "A message came in meet " + id + ", which could not be opened: read the meet's messages to see it."
 	}
-	told := "A run of this work waited in meet " + id + ", and " + answererAgain(a.By, b) + " wrote there:\n" +
-		a.Label.Fence(b, a.Words)
+	told := "In meet " + id + ", " + answererAgain(a.By, b) + " wrote:\n" + a.Label.Fence(b, a.Words)
 	if a.Cut > 0 {
-		told += "\n\nTheir message is cut here: " + kept.SizeUp(a.Cut) + " more of it is not kept to tell again."
+		told += "\n\nThe last " + kept.SizeUp(a.Cut) + " of it is not kept to tell again."
 	}
 	return told
 }

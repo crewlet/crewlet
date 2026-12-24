@@ -996,21 +996,23 @@ A log's Tier A ceiling (`stream.tracker_log_max_bytes`, `stream.pages_log_max_by
 The window costs **three fleet-wide restarts** on the happy path, two more per retry:
 
 ```
-# 1. every node
-crewlet run -mode maintenance
+# 1. every node, one after another
+crewlet fleet restart <node> -mode maintenance -wait
 
-# 2. from any one of them
+# 2. once, through any node
 crewlet retention set-capacity CREWLET_TRACKER_LOG 8589934592 -confirm 8589934592
 
 # 3. every node
-crewlet run -mode seal
+crewlet fleet restart <node> -mode seal -wait
 
-# 4. from any one of them
+# 4. once, through any node
 crewlet retention set-capacity CREWLET_TRACKER_LOG 8589934592 -confirm 8589934592
 
 # 5. once every log's window is closed, every node, back to service
-crewlet run
+crewlet fleet restart <node> -wait
 ```
+
+[A restart](fleet.md#restarting-or-draining-a-node) is asked of any node that runs. One that doesn't run is started in the mode, with `crewlet run -mode maintenance` or `-mode seal`.
 
 For several logs, run step 2 for each log before the seal restart and step 4 for each after it. Each log has its own window and acknowledgements. A node won't start in service while any window is open, so the closing verb says to restart in service only once none is; otherwise it names each open window and the command that finishes it.
 
@@ -1109,11 +1111,11 @@ A mismatch at verify is a **numbered attempt**, not a re-apply: every node is in
 
 **A window that needs a person says why in words.** The operation carries a script code, `blocked` (`abandoned_by_operator`, `capacity_operation_unsealed`, `capacity_fleet_too_large`, `capacity_window_records_too_many` or `capacity_journal_full`), and every surface shows the sentence beside it, `blocked_detail`: what blocked it and what clears it, with every command as the CLI takes it. Who abandoned it is printed beside the sentence with their credential. A test holds each code's sentence.
 
-- An **abandoned** window closes at whatever ceiling the log has, by its seal: abandoning puts a window back at `sealing`, so the sentence reads the acknowledgements, not the phase. If the seal already holds (fleet still in `seal` mode), one `crewlet retention set-capacity <log> <target bytes> -confirm <target bytes>` closes it, no restart. Otherwise it names each node still to restart with `crewlet run -mode seal`.
+- An **abandoned** window closes at whatever ceiling the log has, by its seal: abandoning puts a window back at `sealing`, so the sentence reads the acknowledgements, not the phase. If the seal already holds (fleet still in `seal` mode), one `crewlet retention set-capacity <log> <target bytes> -confirm <target bytes>` closes it, no restart. Otherwise it names each node still to restart with `-mode seal`.
 - A window **out of attempts** gets no further request: after the third failed verify, `set-capacity` is blocked every time. It says what the broker still reports, and that abandoning it (`crewlet retention maintenance abandon -stream <log> -confirm <operation id>`) and then running `set-capacity` from a node in `seal` mode closes it at that ceiling. If the log still needs the target, find out why the broker won't take it before opening a new window. The verb's own refusal says the same.
 - A window whose **fleet outgrew it** (`capacity_fleet_too_large`: more than 16 nodes would take part in its next request, counted in `outgrown`) sends nothing more. Retire each node id among them that is gone for good, then run `set-capacity` again; otherwise abandon it. The verb's own refusal names each node counted only for its row. The node logs `capacity_request_blocked` at error.
 - A window that **records too many** (`capacity_window_records_too_many`: its next request would record more than 32 participants, counted in `outgrown`, though it counts no more than 16) sends nothing more. A participant stays recorded once a request names it, retired or not, so retiring a recorded one won't lower it: exclude retired participants (`status` prints them as `retired`) until it records no more than 32, then run `set-capacity` again; otherwise abandon it. Both sentences prescribe exclusions only where the window has room for as many as it takes (16 in all), and abandonment otherwise; the verb's own refusal also names the retired ones. Each exclusion, and each retirement, recounts `outgrown` as the next request would record it (a node with a row that no request recorded yet included), so the sentence counts what is left and, once enough are excluded, says `set-capacity` now sends.
-- A window with **eight unresolved requests** (`capacity_journal_full`) sends no ninth: restart every node with `crewlet run -mode seal` so its seal retires them, then run `set-capacity` again, or abandon it.
+- A window with **eight unresolved requests** (`capacity_journal_full`) sends no ninth: restart every node with `-mode seal` so its seal retires them, then run `set-capacity` again, or abandon it.
 - The seal lifts any of these three blocks as it retires the window's requests: the next attempt's request judges the fleet afresh and blocks again only if it still must.
 ## Re-anchoring a recreated or restored log
 
@@ -1416,6 +1418,8 @@ Gitlet's line is for a company whose seats push 3 000 pushes a day (a hundred se
 So the line stops growing once the push history reaches its horizon (it grew by about 644 MB of pack rows a year while nothing merged a repository's packs), measured in `internal/gitlet`'s "What a push costs, measured" and set out with the code log's share, a seat's one counter row and a larger company's figures under [What every data node holds for Gitlet](../concepts/scaling.md#gitlet-nodes). The bytes of the packs are the [object store's](../concepts/object-store.md). A Gitlet node's cache is not here: its copies of the repositories, the index of which push introduced each commit and the memo of its seats' read answers (at most a sixteenth of the budget; [The memo](../concepts/gitlet.md#the-memo)) are disposable files inside `gitlet.cache_max_bytes`, derived again from the rows and the object store, which no retention keeps and no backup copies.
 
 **Chat is forecast separately, and it is the reason the horizon exists.** At the declared census of 20 000 messages a day, a year is 7.3 M message rows: roughly **7 GB per data node, per year** at this schema's row-and-index width, comparable to everything else the reference company writes in its first year. Under the default 365-day horizon that is a STEADY STATE, not a slope: the prune removes about as much as the company writes, on every data node, in every snapshot and in every join transfer. With `message_retention_days: 0` it is a slope, and the snapshot volume should be sized for it. It is DERIVED over a declared census and changes proportionally with it.
+
+**Chat's search index takes more than its rows.** Each data node builds its own, in its node file, so no snapshot or join copies it: about 1.7 KB for a message of a dozen words, measured, some **12 GB a year** at the same census, held to the same horizon.
 
 The mutation log itself, on a healthily-trimming fleet, holds **about 84 MB** — the `min_age` window's worth of records, not a year's: seven days, `min_age`'s default, of the 12.0 MB a day the reference company writes to it. `min_age` binds on a fleet that trims, because the trim removes only what all six terms permit and every other one sits nearer the log's head: the backup floor at the newest verified backup, at most a day old (`backup_max_age`) or the trim would be blocked, the snapshot floor within a day, and the rest where the nodes and the wake feed already are. The day is 9.9 MB of records and 2.1 MB of read barriers:
 

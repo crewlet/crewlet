@@ -226,6 +226,84 @@ func TestABoxsOwnHermesHomeIsKeptWhileTheHomeIsLinkedOut(t *testing.T) {
 	}
 }
 
+// WHAT A LAUNCH REMOVES OF THE RUN'S OWN HERMES HOME IT SAYS ON THE RUN'S ERROR
+// STREAM, once, at the launch that removes it: a file or a filled directory in the
+// place of a link, one whose entry the linked home no longer holds among them, and
+// the home whole once `.hermes` lies in the box again. An empty directory, another
+// link, a home that never was and what the Google skill puts there bring no line.
+//
+// Mutations, each red: drop the line; say it for an empty directory or a link; say
+// it for the Google skill's file; remove what the linked home no longer holds
+// without it; drop the home's line, or say it where none stood.
+func TestALaunchSaysWhatItRemovesOfARunsOwnHermesHome(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			paths, person := linkedHermesHome(t, map[string]string{".env": "theirs", "memories/MEMORY.md": "theirs",
+				"honcho.json": "theirs", "mem0.json": "theirs", "google_token.json": "theirs"})
+			own := paths.HermesRunHome()
+			said := func(when string, want ...string) {
+				t.Helper()
+				_, said := settled(t, sh.argv, paths)
+				var lines string
+				for _, w := range want {
+					lines += "crewlet: " + w + "\n"
+				}
+				if said != lines {
+					t.Errorf("%s the launch says %q, want %q", when, said, lines)
+				}
+			}
+			inPlace := func(name string) string {
+				return own + "/" + name + " stood in the place of a link, so it was removed with what it held"
+			}
+			said("at first")
+			for _, name := range []string{"SOUL.md", ".env", "memories", "skills", "honcho.json", "mem0.json", "google_token.json"} {
+				if err := os.Remove(filepath.Join(own, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			putAt(t, own+"/.env", "a run's")
+			putAt(t, own+"/memories/notes/today.md", "a run's")
+			putAt(t, own+"/honcho.json", "a run's")
+			putAt(t, own+"/mem0.json", "a run's")
+			putAt(t, own+"/google_token.json", "refreshed")
+			link(t, person+"/elsewhere", own+"/SOUL.md")
+			if err := os.Mkdir(own+"/skills", 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(person + "/mem0.json"); err != nil {
+				t.Fatal(err)
+			}
+			said("after a run", inPlace("memories"), inPlace(".env"), inPlace("honcho.json"), inPlace("mem0.json"))
+			for name, want := range map[string]string{".env": "theirs", "memories/MEMORY.md": "theirs", "honcho.json": "theirs",
+				"google_token.json": "theirs", "mem0.json": ""} {
+				if got := readAt(filepath.Join(own, name)); got != want {
+					t.Errorf("after that launch the run's %s reads %q, want %q", name, got, want)
+				}
+			}
+			said("at the launch after")
+
+			if err := os.Remove(paths.HermesHome()); err != nil {
+				t.Fatal(err)
+			}
+			said("once the home is the box's", paths.HermesHome()+" lies in the box's home again, so the run uses it, and the "+
+				"box's own Hermes home "+own+" was removed")
+			said("at the launch after that")
+		})
+	}
+	t.Run("no home of its own", func(t *testing.T) {
+		t.Parallel()
+		paths := Paths{Home: t.TempDir()}
+		if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, said := settled(t, []string{"sh"}, paths); said != "" {
+			t.Errorf("the first launch in a home of the box's says %q, want nothing", said)
+		}
+	})
+}
+
 // ownConfig is what stands of the config.yaml of a home of the run's own: it, the
 // record of what it was copied from, and whether a copy is begun and not done.
 func ownConfig(paths Paths) string {

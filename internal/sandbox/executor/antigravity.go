@@ -544,8 +544,7 @@ func agyToolsInstruction(servers []string) string {
 
 // agyRepoConfigInstruction is what every run is told of its checkouts' own
 // config (ADR-0215): what loads only at a trusted digest, where this start's
-// list of what did not is, how to trust one, and what no trust can cover and
-// why ([repoconfig.Walk]).
+// list of what did not is and why, and how to trust one.
 func agyRepoConfigInstruction(paths Paths) string {
 	return repoConfigInstruction(repoconfig.AntigravityCLI, paths.AgyNoteHelper(), "hooks, MCP servers, agents, "+
 		"plugins, rules and skills", "until then nothing in it runs, and its instructions and skills are handed to "+

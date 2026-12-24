@@ -149,7 +149,10 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAHermesRun(t *testing.T) {
 		plantFile(t, filepath.Join(late, rel), body)
 	}
 	plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"), "clone-dst": filepath.Join(work, "late")})
-	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", System: "STANDING-RULES"}); !res.Success {
+	// A FEW KB OF ITS OWN, as a seat's prompt is, so a second big file never fits beside it,
+	// however short the engine's own words are.
+	own := strings.Repeat("STANDING-RULES\n", 300)
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", System: own}); !res.Success {
 		t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, p.Err()))
 	}
 

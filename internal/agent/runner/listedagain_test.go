@@ -25,9 +25,8 @@ const listedAgainHeading = "## Calls the session above may show, listed again"
 // listedAgainHeader is the whole header over the calls a brief lists again,
 // its heading and its words (prompts' shownAgainHeader), whatever the reason.
 const listedAgainHeader = listedAgainHeading +
-	"\nThe session above may show each of these calls. Each is listed again because a call in another list" +
-	" of this message names the same tool and could be taken for it: that one is a call of its own, made as" +
-	" well as this one, never this one shown twice."
+	"\nEach is listed because a call in another list of this message could be taken for it: they are two" +
+	" calls, both made."
 
 // digested is call with the digest of its whole arguments, as this build's
 // call log admits every call: its arguments known, so they read alike another
@@ -570,16 +569,16 @@ func TestACallTheWordsSayTheSessionLacksBringsNoListing(t *testing.T) {
 	}
 }
 
-// AN OPENCODE RELAUNCH WITH NO CALLS ALIKE IS TOLD AS MAIN TELLS IT. Listing
-// again changes a brief only where calls read alike: with held and told calls
-// of one tool whose arguments read apart, the brief is byte for byte what main
-// rendered before the listing existed, for a cut-off kept capture and for the
-// copy whose harness ended its own run. No change of this package's telling
-// may move the literals without moving this test.
+// AN OPENCODE RELAUNCH WITH NO CALLS ALIKE IS TOLD NOTHING MORE. Listing again
+// changes a brief only where calls read alike: with held and told calls of one
+// tool whose arguments read apart, the brief is byte for byte the literals
+// below, which list nothing again, for a cut-off kept capture and for the copy
+// whose harness ended its own run. No change of this package's telling may move
+// the literals without moving this test.
 //
 // Mutation: list a held call again beside every told call of its tool, or
 // render an empty group of calls listed again, and both cases go red.
-func TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldAsMainTellsIt(t *testing.T) {
+func TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldNothingMore(t *testing.T) {
 	t.Parallel()
 	late := digested(numbered("slack_post", map[string]any{"channel": "C1", "text": "a late post"}, 3, 3))
 	late.Late = true
@@ -588,9 +587,8 @@ func TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldAsMainTellsIt(t *testing.T) {
 		digested(numbered("slack_post", map[string]any{"channel": "C1", "text": "a later post"}, 2, 2)),
 		late,
 	}}).Session.Brief
-	if kept != mainKeptOpenCode {
-		t.Errorf("a cut-off OpenCode capture with no calls alike is told\n%s\nwant main's\n%s", kept,
-			mainKeptOpenCode)
+	if kept != plainKeptOpenCode {
+		t.Errorf("a cut-off OpenCode capture with no calls alike is told\n%s\nwant\n%s", kept, plainKeptOpenCode)
 	}
 	lateInPlace := digested(numbered("slack_post", map[string]any{"channel": "C1", "text": "a late post"}, 2, 2))
 	lateInPlace.Late = true
@@ -602,63 +600,46 @@ func TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldAsMainTellsIt(t *testing.T) {
 		r.HarnessEnd, r.Run.Harness, r.BasisRestart = sandbox.HarnessEndOwnRun, "opencode", new("")
 		r.Count, r.CountAnchor = far, "stub"
 	}})
-	if inPlace != mainInPlaceOpenCode {
+	if inPlace != plainInPlaceOpenCode {
 		t.Errorf("an OpenCode copy whose harness ended its own run, with no calls alike, is told\n%s\n"+
-			"want main's\n%s", inPlace, mainInPlaceOpenCode)
+			"want\n%s", inPlace, plainInPlaceOpenCode)
 	}
 }
 
-// mainKeptOpenCode is main's brief, from before listing again existed, for a
-// cut-off OpenCode capture whose held call, call after the save and late call
-// name one tool with arguments that read apart.
-const mainKeptOpenCode = "## Your previous segment was cut off\n" +
+// plainKeptOpenCode is the brief of a cut-off OpenCode capture whose held call,
+// call after the save and late call name one tool with arguments that read apart.
+const plainKeptOpenCode = "## Your previous segment was cut off\n" +
 	"\n" +
-	"You were working on this task when its host was drained, so you stopped mid-step, before you " +
-	"finished, and did not get to report. What you did through your tools before you were cut off — a " +
-	"comment posted, a work item updated, a file published — did happen: check before doing any of it " +
-	"again. Then finish the task as it asks.\n" +
+	"You were working on this task when its host was drained, and did not get to report. What you did through " +
+	"your tools did happen: check before doing any of it again. Then finish the task.\n" +
 	"\n" +
 	"## The session above was cut off\n" +
-	"It was saved while its harness was still working, or as or after it was stopped, so it may end in " +
-	"the middle of a call — a tool call with no result, which may or may not have run. Check what such a " +
-	"call was meant to do before doing it again.\n" +
+	"A tool call above with no result may or may not have run: check its effect before making it again.\n" +
 	"\n" +
 	"## Calls this run made that the session above may not show\n" +
-	"The session above may show some of these calls and not others: they are every call the run working " +
-	"in it made through your tools since the last point the engine knows it reached. A call shown both " +
-	"above and here is ONE call, made once, not two. They happened, and their outcomes stand: a call " +
-	"marked `→ success` ALREADY RAN, so do NOT issue a write among them again; one marked `→ error` did " +
-	"not take effect.\n" +
+	"Made through your tools since the last point the session is known to have reached. One shown both above " +
+	"and here is ONE call, made once. A call marked `→ success` ALREADY RAN, so don't issue a write among them " +
+	"again; one marked `→ error` did not take effect.\n" +
 	"- slack_post({\"channel\":\"C1\",\"text\":\"a later post\"}) → success\n" +
 	"\n" +
-	"## Calls the run that made them stopped waiting for, or whose outcome is unknown\n" +
-	"A run of this work made these calls through your tools, and each is one that run stopped waiting for " +
-	"before it finished (it gave up on it, or it was cut off or replaced) or one whose outcome is " +
-	"unknown. So the session above may show one with no outcome, as still running, as interrupted or as " +
-	"failed, and an earlier message may have told it. Each is ONE call, made once, not two, and the " +
-	"outcome told here stands: a call marked `→ success` ALREADY RAN, so do NOT issue a write among them " +
-	"again; one marked `→ error` did not take effect, unless it says its outcome is unknown: that one may " +
-	"have, so check whether it did before making it again.\n" +
+	plainLateCall
+
+// plainLateCall is the late calls' section of both briefs.
+const plainLateCall = "## Calls the run that made them stopped waiting for, or whose outcome is unknown\n" +
+	"Each is ONE call, made once, and the outcome told here stands, whatever the session above shows of it. A " +
+	"call marked `→ success` ALREADY RAN, so don't issue a write among them again; one marked `→ error` did " +
+	"not take effect, unless it says its outcome is unknown: check that one's effect before making it again.\n" +
 	"- slack_post({\"channel\":\"C1\",\"text\":\"a late post\"}) → success"
 
-// mainInPlaceOpenCode is main's brief, from before listing again existed, for
-// an OpenCode copy whose harness ended its own run and whose held and late
-// calls name one tool with arguments that read apart.
-const mainInPlaceOpenCode = "## Your question was answered\n" +
+// plainInPlaceOpenCode is the brief of an OpenCode copy whose harness ended its
+// own run and whose held and late calls name one tool with arguments that read
+// apart.
+const plainInPlaceOpenCode = "## Your question was answered\n" +
 	"\n" +
 	"You stopped to ask: which branch?\n" +
 	"\n" +
 	"founder answered: use main\n" +
 	"\n" +
-	"Carry on with the task from where you stopped, with this answer incorporated, and finish it as the " +
-	"task asks.\n" +
+	"Carry on with the task from where you stopped.\n" +
 	"\n" +
-	"## Calls the run that made them stopped waiting for, or whose outcome is unknown\n" +
-	"A run of this work made these calls through your tools, and each is one that run stopped waiting for " +
-	"before it finished (it gave up on it, or it was cut off or replaced) or one whose outcome is " +
-	"unknown. So the session above may show one with no outcome, as still running, as interrupted or as " +
-	"failed, and an earlier message may have told it. Each is ONE call, made once, not two, and the " +
-	"outcome told here stands: a call marked `→ success` ALREADY RAN, so do NOT issue a write among them " +
-	"again; one marked `→ error` did not take effect, unless it says its outcome is unknown: that one may " +
-	"have, so check whether it did before making it again.\n" +
-	"- slack_post({\"channel\":\"C1\",\"text\":\"a late post\"}) → success"
+	plainLateCall

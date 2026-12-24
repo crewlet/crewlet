@@ -31,16 +31,19 @@ const (
 	ChangeNode ChangeKind = "node"
 	// ChangeStart is a node that started, which is when its file and its release move.
 	ChangeStart ChangeKind = "start"
+	// ChangeOrder is a node a person told to restart or to drain ([types.NodeOrdered]).
+	ChangeOrder ChangeKind = "order"
 )
 
 // ChangeKinds is every kind.
-var ChangeKinds = []ChangeKind{ChangeCompany, ChangeNode, ChangeStart}
+var ChangeKinds = []ChangeKind{ChangeCompany, ChangeNode, ChangeStart, ChangeOrder}
 
 // Valid reports whether k is one this build answers with.
 func (k ChangeKind) Valid() bool { return slices.Contains(ChangeKinds, k) }
 
 // ChangesAnswer is what changed under the company between two instants: its own
-// configuration, what each node runs on, and each node's starts, newest first.
+// configuration, what each node runs on, each node's starts and what a person told it to
+// do, newest first.
 type ChangesAnswer struct {
 	Since time.Time `json:"since"`
 	Until time.Time `json:"until"`
@@ -63,8 +66,8 @@ type ChangeRow struct {
 	// Node is the node it happened on, "" for the company's configuration, which is
 	// every node's.
 	Node string `json:"node"`
-	// Author is who activated the revision, and Revision its id, each "" for anything a
-	// node says of itself.
+	// Author is who activated the revision or gave the order, and Revision the
+	// revision's id, each "" for anything a node says of itself.
 	Author   string `json:"author" untrusted:"name"`
 	Revision string `json:"revision"`
 	// Said is what changed, in one sentence: a revision's summary is its author's words,
@@ -94,17 +97,22 @@ func (s Sources) changes(ctx context.Context, p Params) (any, error) {
 	}
 	out := ChangesAnswer{Since: since, Until: end, Changes: []ChangeRow{}}
 	var asked eventfan.Listing
+	refused := false
 	for i, of := range []struct {
 		kind  ChangeKind
 		event string
+		// failed narrows them to whether the record says a failure, nil for either.
+		failed *bool
 	}{
-		{ChangeCompany, types.ConfigRevisionActivated{}.EventType()},
-		{ChangeNode, types.NodeChanged{}.EventType()},
-		{ChangeStart, types.OrgStarted{}.EventType()},
+		{ChangeCompany, types.ConfigRevisionActivated{}.EventType(), nil},
+		{ChangeNode, types.NodeChanged{}.EventType(), nil},
+		{ChangeStart, types.OrgStarted{}.EventType(), nil},
+		// AN ORDER THAT WAS REFUSED CHANGED NOTHING.
+		{ChangeOrder, types.NodeOrdered{}.EventType(), &refused},
 	} {
-		// AT ONE INSTANT, the first page's: three floors a moment apart are three windows.
+		// AT ONE INSTANT, the first page's: floors a moment apart are windows of their own.
 		listed, read, err := s.Events.List(ctx, store.ListQuery{Type: of.event, Since: since, Until: until,
-			Limit: ChangesPage, FloorAt: asked.FloorAt, At: asked.At})
+			Failed: of.failed, Limit: ChangesPage, FloorAt: asked.FloorAt, At: asked.At})
 		if err != nil {
 			return nil, err
 		}
@@ -137,6 +145,8 @@ func changeRow(kind ChangeKind, rec store.EventRecord) ChangeRow {
 	case ChangeStart:
 		// ITS OWN SUMMARY NAMES THE COMPANY, whose every node starts under that name.
 		row.Node, row.Said = rec.Tags["node"], "Started"
+	case ChangeOrder:
+		row.Node, row.Author = rec.Tags["ordered_node"], rec.Actor
 	default:
 		row.Node = rec.Tags["node"]
 	}

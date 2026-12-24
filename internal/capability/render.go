@@ -17,15 +17,13 @@ const MaxLines = 20
 // The two sections' headings and the parts of their opening sentences.
 const (
 	YourAccessHeading = "## Your access"
-	yourAccessIntro   = "What you can reach with your own credentials now. Crewlet narrows " +
-		"every credential you hold to the grant an administrator sets for you in Crewlet, so " +
-		"a vendor's own settings never widen it and only an administrator changes it: ask " +
-		"one for more %s. This is current on every turn: where anything you remember, or " +
-		"anything earlier in this conversation, disagrees, this wins."
+	yourAccessIntro   = "What you can reach with your own credentials now. Crewlet holds each to the grant " +
+		"an administrator sets for you, whatever a vendor's own settings say: ask one for more %s. This is " +
+		"current on every turn, and wins over anything you remember or read earlier."
 
 	ChangesHeading = "## What changed since your last turn"
-	changesIntro   = "Your access changed. These lines are current and replace anything you " +
-		"remember, or that earlier messages in this conversation say, about the same access."
+	changesIntro   = "Your access changed. These lines replace anything you remember, or read earlier, about " +
+		"the same access."
 )
 
 // YourAccess renders the "## Your access" section for a seat offered the

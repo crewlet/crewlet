@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -544,6 +545,65 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 	_, err = preview("POST /doclet/pages", nil, map[string]any{"title": "Runbook"})
 	if !errors.Is(err, catalog.ErrInvalidArguments) {
 		t.Errorf("a POST that says nothing of what it does previewed: %v", err)
+	}
+}
+
+// WHOEVER APPROVES A NODE'S RESTART READS WHAT IT DOES TO THE COMPANY, and reads that
+// it waits for nothing, or goes in spite of the fleet, where that is what they approve. A
+// drained node keeps serving, so forcing one never stops the company writing, nor loses it
+// a message.
+//
+// Mutations: say one sentence whatever the query asks for; say a drain as a restart, or its
+// forcing as a restart's.
+func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "POST /fleet/restart/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+		{Pattern: "POST /fleet/drain/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[1] // the table holds no read
+	for _, c := range []struct {
+		op, title string
+		query     map[string]any
+		says      []string
+		not       []string
+	}{
+		{op: "restart", title: "Restart node node-b",
+			says: []string{"finishes the turns", "goes down and starts again"},
+			not:  []string{"run those turns again", "although"}},
+		{op: "restart", title: "Restart node node-b", query: map[string]any{"now": "true"},
+			says: []string{"ends the turns", "run those turns again"}, not: []string{"although"}},
+		{op: "restart", title: "Restart node node-b", query: map[string]any{"force": "true"},
+			says: []string{"although another node is away", "unable to write", "lose for good", "leave this node down"}},
+		{op: "drain", title: "Drain node node-b", query: map[string]any{"force": "true"},
+			says: []string{"finishes the turns", "takes no work until it is restarted",
+				"although another node is away"},
+			not: []string{"goes down", "unable to write", "lose for good", "this node down"}},
+	} {
+		query := map[string]any{"confirm": "node-b"}
+		maps.Copy(query, c.query)
+		p, err := change.Preview(t.Context(), resource("/nowhere", "", nil), wednesday, map[string]any{
+			"route": "POST /fleet/" + c.op + "/{node}", "path": map[string]any{"node": "node-b"},
+			"query": query})
+		if err != nil || p.Title != c.title || p.Risk != "" {
+			t.Errorf("%s with %v reads %q at risk %q (%v)", c.op, c.query, p.Title, p.Risk, err)
+			continue
+		}
+		for _, words := range c.says {
+			if !strings.Contains(p.Summary.Text(), words) {
+				t.Errorf("%s with %v says %q, want %q in it", c.op, c.query, p.Summary.Text(), words)
+			}
+		}
+		for _, words := range c.not {
+			if strings.Contains(p.Summary.Text(), words) {
+				t.Errorf("%s with %v says %q, want no %q in it", c.op, c.query, p.Summary.Text(), words)
+			}
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -104,17 +105,15 @@ func (l *Local) provisionHome(ctx context.Context, spec Spec, steps []SetupStep,
 		Owner: seat, Runtime: filepath.Base(l.cli.path), ImageID: image, Env: env,
 		Steps: cachedSteps(steps), Withheld: withheld(spec.Env, env), Secrets: spec.Secrets,
 	}
-	var roots []string
+	var ends []func()
 	build := func(ctx context.Context, built []homecache.Step) (homecache.Built, error) {
-		b, root, berr := l.buildHome(ctx, env, steps[:len(built)])
-		if root != "" {
-			roots = append(roots, root)
-		}
+		b, end, berr := l.buildHome(ctx, env, steps[:len(built)])
+		ends = append(ends, end)
 		return b, berr
 	}
 	res, err := cache.Provision(ctx, in, build, home)
-	for _, root := range roots {
-		_ = os.RemoveAll(root) // its home renamed into the cache, or removed with a cut
+	for _, end := range ends {
+		end() // its home renamed into the cache, or removed with a cut, or a failed step's
 	}
 	for _, cut := range res.Cuts {
 		l.sayCut(seat, cut)
@@ -159,30 +158,39 @@ func (l *Local) sayCut(seat string, cut homecache.Cut) {
 }
 
 // buildHome runs steps in a build box made for them and hands back its home
-// with its container gone, and the box's directory for the caller to remove
+// with its container gone, and the box's end, never nil, for the caller to call
 // once the cache has taken the home. After each step the container's changes
 // outside the home and /tmp are read: the first step with any ends the build
-// ([homecache.Built.Escaped]).
-func (l *Local) buildHome(ctx context.Context, env map[string]string, steps []SetupStep) (homecache.Built, string, error) {
+// ([homecache.Built.Escaped]). A container the runtime keeps keeps its box, and
+// both are the orphan reaper's ([Local.reapOrphans]).
+func (l *Local) buildHome(ctx context.Context, env map[string]string, steps []SetupStep) (homecache.Built, func(), error) {
 	made, err := l.create(ctx, Spec{Placement: Container, Env: env}, createOptions{build: true})
 	if err != nil {
-		return homecache.Built{}, "", err
+		return homecache.Built{}, func() {}, err
 	}
 	box, ok := made.(*containerBox)
 	if !ok {
-		return homecache.Built{}, "", fmt.Errorf("sandbox: a build box is a container's, not a %T", made)
+		return homecache.Built{}, func() {}, fmt.Errorf("sandbox: a build box is a container's, not a %T", made)
 	}
-	stop := keepProvisioning(ctx, box)
+	stop := keepStamped(box.layout)
 	built, err := l.runBuild(ctx, box, env, steps)
-	stop()
-	if rerr := box.remove(context.WithoutCancel(ctx)); rerr != nil && err == nil {
-		err = rerr
+	if kept := box.remove(context.WithoutCancel(ctx)); kept != nil {
+		stop()
+		localLog.Warn("local_sandbox_container_kept", "sandbox_id", box.layout.id, "error", kept.Error())
+		if err == nil {
+			err = kept
+		}
+		return homecache.Built{}, func() {}, err
+	}
+	end := func() {
+		stop()
+		discardBox(box.layout)
 	}
 	if err != nil {
-		return homecache.Built{}, box.layout.root, err
+		return homecache.Built{}, end, err
 	}
 	built.Home = box.layout.home()
-	return built, box.layout.root, nil
+	return built, end, nil
 }
 
 func (l *Local) runBuild(ctx context.Context, box *containerBox, env map[string]string, steps []SetupStep) (homecache.Built, error) {
@@ -321,20 +329,21 @@ func cachedSteps(steps []SetupStep) []homecache.Step {
 
 // keepStamped stamps layout's box alive at once and every [provisionRefresh]
 // until the returned stop, which waits out a stamp in flight: a box whose home
-// is filled for minutes (its seat's build) is no orphan meanwhile.
+// is filled for minutes is no orphan meanwhile, nor is the build filling it,
+// however long a step takes. Four fit in the shortest grace ([minReapAge]).
 func keepStamped(layout boxLayout) (stop func()) {
 	touchAlive(layout)
 	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(provisionRefresh)
+		ticker := time.NewTicker(cmp.Or(layout.stampEvery, provisionRefresh))
 		defer ticker.Stop()
 		for {
 			select {
 			case <-quit:
 				return
 			case <-ticker.C:
-				touchAlive(layout)
+				markSeen(layout)
 			}
 		}
 	}()
@@ -345,17 +354,23 @@ func keepStamped(layout boxLayout) (stop func()) {
 }
 
 // emptyHome removes what a failed copy left in home, but the box's own
-// directories, so the box starts as if nothing were cached.
+// directories, so the box starts as if nothing were cached: a directory the
+// cached home holds without write permission too ([removeTree]).
 func emptyHome(home string) error {
 	entries, err := os.ReadDir(home)
+	var root *os.Root
+	if err == nil {
+		root, err = os.OpenRoot(home)
+	}
 	if err != nil {
 		return fmt.Errorf("sandbox: clearing a box's home after its cached copy failed: %w", err)
 	}
+	defer func() { _ = root.Close() }()
 	for _, e := range entries {
 		if slices.Contains(homeCacheExclude, e.Name()) {
 			continue
 		}
-		if err = os.RemoveAll(filepath.Join(home, e.Name())); err != nil {
+		if err = removeTree(root, e.Name()); err != nil {
 			return fmt.Errorf("sandbox: clearing a box's home after its cached copy failed: %w", err)
 		}
 	}

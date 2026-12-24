@@ -160,6 +160,9 @@ func TestThePromptNamesTheToolsThisBuildShips(t *testing.T) {
 				"has to guess which of its tools answers a message", tool)
 		}
 	}
+	if want := "write them literally as `@handle`: any other markup reaches nobody"; !strings.Contains(built, want) {
+		t.Errorf("a seat is not told %q, and a mention in a vendor's markup is lost without a word:\n%s", want, built)
+	}
 }
 
 // A THREAD REPLY IS POINTED AT THE THREAD IT WAS HANDED, NOT SENT TO READ IT.
@@ -258,10 +261,14 @@ func TestThePromptSaysWhyThisSeatWasWoken(t *testing.T) {
 		chatlet.ReasonDM:                {chatlet.KindDM, "**Addressed to you:** this is a direct message", false},
 		chatlet.ReasonMention:           {chatlet.KindUnit, "**Addressed to you:** the message names you", false},
 		chatlet.ReasonReplyToOwnRoot:    {chatlet.KindUnit, "thread YOU started", true},
-		chatlet.ReasonCollectiveRequest: {chatlet.KindPublic, "request to every seat", true},
+		chatlet.ReasonCollectiveRequest: {chatlet.KindPublic, "asked the whole room", true},
 		chatlet.ReasonAnswerer:          {chatlet.KindUnit, "you lead the unit this room belongs to", true},
-		chatlet.ReasonReply:             {chatlet.KindUnit, "spoken in this thread", true},
-		chatlet.ReasonCollective:        {chatlet.KindUnit, "whole room", true},
+		chatlet.ReasonReply:             {chatlet.KindUnit, "spoken in this thread. That is not an ask", true},
+		chatlet.ReasonNamed:             {chatlet.KindUnit, "Answer only if you have something to add", true},
+		chatlet.ReasonAnswer:            {chatlet.KindUnit, "asks nothing more of you unless it says so", true},
+		chatlet.ReasonOwing:             {chatlet.KindUnit, "something you were asked in this thread and have not answered", true},
+		chatlet.ReasonAwaiting:          {chatlet.KindUnit, "something you asked has not been answered yet", true},
+		chatlet.ReasonCollective:        {chatlet.KindUnit, "told the whole room something", true},
 		chatlet.ReasonFollow:            {chatlet.KindUnit, "follow this thread", true},
 		chatlet.ReasonFollowAll:         {chatlet.KindUnit, "everything said in this room", true},
 		chatlet.Reason("newer-build"):   {chatlet.KindUnit, "newer build routed this to you", true},
@@ -412,11 +419,11 @@ func TestAPersonsChannelAddressIsARequestAndAnAgentsIsNews(t *testing.T) {
 		says      []string
 		never     string
 	}{
-		{chatlet.AuthorHuman, true, []string{"request to every seat in it",
+		{chatlet.AuthorHuman, true, []string{"A person asked the whole room",
 			"you are one of 3 seats it asked to answer",
 			"Answer for your own role only", "Answer where you were asked"},
 			"news, not a request"},
-		{chatlet.AuthorAgent, false, []string{"to tell it something, not to ask you anything",
+		{chatlet.AuthorAgent, false, []string{"told the whole room something (`@channel`), and asked you nothing",
 			"news, not a request"}, "Answer where you were asked"},
 	} {
 		t.Run(string(tc.author), func(t *testing.T) {
@@ -465,11 +472,11 @@ func TestAPersonsChannelAddressIsARequestAndAnAgentsIsNews(t *testing.T) {
 func TestATruncatedBroadcastTellsTheSeatsItReachedFewerThanItNamed(t *testing.T) {
 	t.Parallel()
 	plain := trigger(t, "eng", func(*chatlet.Notify) {})
-	if strings.Contains(chatlet.NewPrompt().Build(plain, nil), "fewer seats") {
+	if strings.Contains(chatlet.NewPrompt().Build(plain, nil), "not everybody in the room was told") {
 		t.Fatal("control: an ordinary message claims its broadcast was cut short")
 	}
 	cut := trigger(t, "eng", func(n *chatlet.Notify) { n.WakesTruncated = true })
-	if !strings.Contains(chatlet.NewPrompt().Build(cut, nil), "fewer seats") {
+	if !strings.Contains(chatlet.NewPrompt().Build(cut, nil), "not everybody in the room was told") {
 		t.Error("a truncated @channel is rendered as though it reached the " +
 			"whole room")
 	}

@@ -1,0 +1,318 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
+)
+
+// listedStreams answers each reading of the streams' copies in turn, and its last
+// for every one after.
+type listedStreams struct {
+	readings [][]jsapi.Stream
+	fail     error
+	read     int
+}
+
+func (l *listedStreams) Streams(_ context.Context, visit func(jsapi.Stream) error) error {
+	at := min(l.read, len(l.readings)-1)
+	l.read++
+	if l.fail != nil {
+		return l.fail
+	}
+	if at < 0 {
+		return nil
+	}
+	for _, s := range l.readings[at] {
+		if err := visit(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A NODE GOES ONLY WHILE THE FLEET'S BROKER GOES ON WITHOUT IT. What the broker keeps
+// in three copies or more stops for everybody once a majority of them is down, so a
+// node that holds one waits for the others: to be running, and to have caught up. What
+// is kept in fewer stops whenever that node goes, and waiting would end nothing. Nor does
+// it for a copy that is gone for good, but one that is being made anew is worth it.
+//
+// Mutation: ask for half the others, or count a copy that is behind, or judge a copy
+// this node doesn't hold; or wait for every copy that is missing, or for none.
+func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
+	t.Parallel()
+	up := func(node string) jsapi.StreamPeer {
+		return jsapi.StreamPeer{Node: node, ID: jetstream.PeerIDOf(node), Current: true}
+	}
+	behind := func(node string) jsapi.StreamPeer {
+		return jsapi.StreamPeer{Node: node, ID: jetstream.PeerIDOf(node)}
+	}
+	down := func(node string) jsapi.StreamPeer {
+		return jsapi.StreamPeer{Node: node, ID: jetstream.PeerIDOf(node), Offline: true}
+	}
+	kept := func(name, leader string, peers ...jsapi.StreamPeer) jsapi.Stream {
+		return jsapi.Stream{Name: name, Replicas: len(peers) + 1, Leader: leader, Peers: peers}
+	}
+	of := func(copies int, moving bool, s jsapi.Stream) jsapi.Stream {
+		s.Replicas, s.Moving = copies, moving
+		return s
+	}
+	voters := func(offline string, nodes ...string) jetstream.MetaGroup {
+		group := jetstream.MetaGroup{Leader: "node-a"}
+		for _, node := range nodes {
+			group.Peers = append(group.Peers, jetstream.MetaPeer{Name: node, Peer: jetstream.PeerIDOf(node),
+				Self: node == "node-a", Offline: node == offline})
+		}
+		return group
+	}
+	three := voters("", "node-a", "node-b", "node-c")
+	unheard := voters("", "node-a", "node-b")
+	unheard.Peers = append(unheard.Peers, jetstream.MetaPeer{Peer: "Zz9Yy8Xx", Offline: true})
+	noLeader := jsapi.Stream{Name: "A", Replicas: 3, Peers: []jsapi.StreamPeer{up("node-a"), up("node-b"), up("node-c")}}
+	ofTwo := jsapi.Stream{Name: "A", Replicas: 2, Peers: []jsapi.StreamPeer{up("node-a"), down("node-b")}}
+
+	for name, tc := range map[string]struct {
+		group    jetstream.MetaGroup
+		groupErr error
+		readings [][]jsapi.Stream
+		// waits is what the node waits for, empty where it may go.
+		waits string
+		reads int
+	}{
+		"everything level": {three, nil,
+			[][]jsapi.Stream{{kept("A", "node-a", up("node-b"), up("node-c")),
+				kept("B", "node-b", up("node-a"), up("node-c"))}}, "", 1},
+		"another member down": {voters("node-c", "node-a", "node-b", "node-c"), nil,
+			[][]jsapi.Stream{{kept("A", "node-a", up("node-b"), down("node-c"))}}, `"node-c" isn't running`, 1},
+		"a voter nobody has heard from": {unheard, nil, nil, `"Zz9Yy8Xx" isn't running`, 1},
+		"a copy still catching up": {three, nil,
+			[][]jsapi.Stream{{kept("A", "node-a", up("node-b"), behind("node-c")),
+				kept("B", "node-b", up("node-a"), behind("node-c"))}},
+			`"node-c" is still catching up on 2 streams`, 3},
+		"a copy behind for a moment": {three, nil,
+			[][]jsapi.Stream{{kept("A", "node-a", up("node-b"), behind("node-c"))},
+				{kept("A", "node-a", behind("node-b"), up("node-c"))}}, "", 2},
+		"two copies behind and one down": {voters("node-e", "node-a", "node-b", "node-c", "node-d", "node-e"), nil,
+			[][]jsapi.Stream{{kept("A", "node-a", behind("node-b"), behind("node-c"), up("node-d"), down("node-e")),
+				kept("B", "node-c", up("node-a"), behind("node-b"), up("node-d"), down("node-e")),
+				kept("C", "node-a", up("node-b"), up("node-c"), up("node-d"), down("node-e"))}},
+			`"node-e" isn't running and "node-b" and "node-c" are still catching up on 2 streams`, 3},
+		"a stream with no leader":  {three, nil, [][]jsapi.Stream{{noLeader}}, `1 stream didn't say how the copies stand`, 3},
+		"a stream that says none":  {three, nil, [][]jsapi.Stream{{{Name: "A", Unanswered: true}, {Name: "B", Unanswered: true}}}, `2 streams didn't say how the copies stand`, 3},
+		"a stream that says later": {three, nil, [][]jsapi.Stream{{{Name: "A", Unanswered: true}}, {}}, "", 2},
+		"two copies, one down": {voters("node-b", "node-a", "node-b"), nil,
+			[][]jsapi.Stream{{ofTwo}}, "", 1},
+		"a copy being made anew": {three, nil,
+			[][]jsapi.Stream{{of(3, true, kept("A", "node-a", up("node-b"))), of(3, true, kept("B", "node-b", up("node-a")))}},
+			`a copy of 2 streams is still being made`, 3},
+		"a copy made anew by now": {three, nil,
+			[][]jsapi.Stream{{of(3, true, kept("A", "node-a", up("node-b")))},
+				{kept("A", "node-a", up("node-b"), up("node-c"))}}, "", 2},
+		"a copy on its way to a member that is named": {three, nil,
+			[][]jsapi.Stream{{of(3, true, kept("A", "node-a", up("node-b"), behind("node-c")))}},
+			`"node-c" is still catching up on 1 stream`, 3},
+		"a copy being made for others": {three, nil,
+			[][]jsapi.Stream{{of(3, true, kept("A", "node-b", up("node-c")))}}, "", 1},
+		"a fifth copy being made": {three, nil,
+			[][]jsapi.Stream{{of(5, true, kept("A", "node-a", up("node-b"), up("node-c"), up("node-d")))}}, "", 1},
+		"a copy gone for good": {three, nil,
+			[][]jsapi.Stream{{of(3, false, kept("A", "node-a", up("node-b")))}}, "", 1},
+		"copies on other nodes": {voters("", "node-a", "node-b", "node-c", "node-d"), nil,
+			[][]jsapi.Stream{{kept("A", "node-b", down("node-c"), behind("node-d"))}}, "", 1},
+		"one of five down": {voters("node-e", "node-a", "node-b", "node-c", "node-d", "node-e"), nil,
+			[][]jsapi.Stream{{kept("A", "node-a", up("node-b"), up("node-c"), up("node-d"), down("node-e"))}}, "", 1},
+		"a node the group no longer counts": {voters("node-c", "node-b", "node-c", "node-d"), nil, nil, "", 1},
+		"no group at all":                   {jetstream.MetaGroup{}, jetstream.ErrNoMetaGroup, nil, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				streams := &listedStreams{readings: tc.readings}
+				e := &Engine{id: "node-a", backends: &Backends{
+					broker: &fakeMember{group: tc.group, groupOK: tc.groupErr}, streams: streams}}
+				err := e.brokerSpares(t.Context())
+				needs, refused := errors.AsType[*BrokerNeedsNode](err)
+				switch {
+				case tc.waits == "" && err != nil:
+					t.Errorf("may not go: %v", err)
+				case tc.waits != "" && !refused:
+					t.Errorf("may go (%v), want it held: %s", err, tc.waits)
+				case refused && needs.Why() != tc.waits:
+					t.Errorf("waits because %s, want because %s", needs.Why(), tc.waits)
+				}
+				if streams.read != tc.reads {
+					t.Errorf("the copies were read %d times, want %d", streams.read, tc.reads)
+				}
+			})
+		})
+	}
+}
+
+// comparedQueue is an embedded broker's queue that says what the others' copies lack, and
+// what its own server no longer writes.
+type comparedQueue struct {
+	queue.EventQueue
+	lacking map[string][]string
+	silent  []string
+	fail    error
+	stopped []stoppedwrites.Stop
+	// during runs while the copies are compared.
+	during func()
+	asked  int
+}
+
+func (q *comparedQueue) OthersLack(context.Context) (map[string][]string, []string, error) {
+	q.asked++
+	if q.during != nil {
+		q.during()
+	}
+	return q.lacking, q.silent, q.fail
+}
+
+func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }
+
+// The queue is asked through two interfaces it might stop satisfying, unnoticed.
+var (
+	_ copyComparer = (*jetstream.Queue)(nil)
+	_ brokerWrites = (*jetstream.Queue)(nil)
+)
+
+// A NODE STAYS WHILE ANOTHER'S COPY LACKS WHAT ITS OWN HOLDS: with it gone, that one may
+// lead, and what only this node's copy held is lost once it is back. A member that runs and
+// gives no answer isn't taken for whole, and one that is down is nobody's to wait for here.
+// What this node no longer writes keeps it from nothing: only its own start mends that.
+//
+// Mutation: take a silent member for whole, or wait for one that is down; count a stream
+// this node no longer writes, or a majority it is no part of; or let what stopped with a
+// consumer excuse its stream.
+func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
+	t.Parallel()
+	unread := errors.New("no answer")
+	stop := func(scope stoppedwrites.Scope, stream string) []stoppedwrites.Stop {
+		return []stoppedwrites.Stop{{Scope: scope, Stream: stream}}
+	}
+	// Stopped by the next member that goes, and by this one.
+	atRisk := jsapi.Stream{Name: "C", Replicas: 3, Leader: "node-b", Peers: []jsapi.StreamPeer{
+		{Node: "node-a", ID: jetstream.PeerIDOf("node-a"), Current: true},
+		{Node: "node-e", ID: jetstream.PeerIDOf("node-e"), Offline: true}}}
+	for name, tc := range map[string]struct {
+		queue   comparedQueue
+		streams []jsapi.Stream
+		down    []string
+		// waits is what the node waits for, and fails what keeps that from being known;
+		// with neither it may go.
+		waits, fails string
+	}{
+		"nobody's lacks any": {},
+		"one, of one stream": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}},
+			waits: `the copy of 1 stream on "node-c" lacks messages`},
+		"one, of three": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-c"}, "D": {"node-c"}}},
+			waits: `the copies of 3 streams on "node-c" lack messages`},
+		"two, of one stream": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b", "node-c"}}},
+			waits: `the copies of 1 stream on "node-b" and "node-c" lack messages`},
+		"one beside a member that is down": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, silent: []string{"node-e"}},
+			streams: []jsapi.Stream{atRisk}, down: []string{"node-e"},
+			waits: `"node-e" isn't running and the copy of 1 stream on "node-c" lacks messages`},
+		"one that is down says nothing":       {queue: comparedQueue{silent: []string{"node-e"}}, down: []string{"node-e"}},
+		"one that was taken out says nothing": {queue: comparedQueue{silent: []string{"node-z"}}},
+		"one that runs says nothing": {queue: comparedQueue{silent: []string{"node-c"}},
+			fails: `"node-c" didn't say what the copies there hold`},
+		"one says nothing and another lacks some": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b"}}, silent: []string{"node-c"}},
+			waits: `the copy of 1 stream on "node-b" lacks messages`},
+		"no comparison": {queue: comparedQueue{fail: unread}, fails: unread.Error()},
+
+		"of a stream no longer written here": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}},
+			stopped: stop(stoppedwrites.Stream, "A")}},
+		"of that one and another": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-b"}},
+			stopped: stop(stoppedwrites.Stream, "A")}, waits: `the copy of 1 stream on "node-b" lacks messages`},
+		"of a stream only a consumer of which is no longer written": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}},
+			stopped: stop(stoppedwrites.Consumer, "A")}, waits: `the copy of 1 stream on "node-c" lacks messages`},
+		"a majority short of a copy no longer written here": {queue: comparedQueue{stopped: stop(stoppedwrites.Stream, "C")},
+			streams: []jsapi.Stream{atRisk}, down: []string{"node-e"}},
+		"the metadata group short of the copy no longer written here": {
+			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, down: []string{"node-c", "node-d", "node-e"}},
+		"no copy written here": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, fail: unread,
+			stopped: stop(stoppedwrites.Broker, "")}, streams: []jsapi.Stream{atRisk}, down: []string{"node-c", "node-d", "node-e"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			group := groupOf("node-a", "node-b", "node-c", "node-d", "node-e")
+			for i, p := range group.Peers {
+				group.Peers[i].Self, group.Peers[i].Offline = p.Name == "node-a", slices.Contains(tc.down, p.Name)
+			}
+			streams := &listedStreams{readings: [][]jsapi.Stream{tc.streams}}
+			e := &Engine{id: "node-a", backends: &Backends{Queue: &tc.queue, broker: &fakeMember{group: group}, streams: streams}}
+			err := e.brokerSpares(t.Context())
+			needs, refused := errors.AsType[*BrokerNeedsNode](err)
+			switch {
+			case refused && needs.Why() != tc.waits:
+				t.Errorf("waits because %s, want %q", needs.Why(), tc.waits)
+			case !refused && tc.waits != "":
+				t.Errorf("may go (%v), want it held: %s", err, tc.waits)
+			case !refused && tc.fails == "" && err != nil, tc.fails != "" && (err == nil || !strings.Contains(err.Error(), tc.fails)):
+				t.Errorf("judged with %v, want %q", err, tc.fails)
+			}
+			if stopped := name == "no copy written here"; stopped != (tc.queue.asked+streams.read == 0) {
+				t.Errorf("the others were asked %d times and the streams read %d", tc.queue.asked, streams.read)
+			}
+		})
+	}
+}
+
+// WHO GOES DOWN WHILE THE COPIES ARE COMPARED IS DOWN, and no majority is counted with it:
+// the comparison takes seconds where a member doesn't answer.
+//
+// Mutation: read who is running before the copies are compared.
+func TestAMemberThatGoesDownMeanwhileCountsAsDown(t *testing.T) {
+	t.Parallel()
+	member := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
+	member.group.Peers[0].Self = true
+	e := &Engine{id: "node-a", backends: &Backends{broker: member, streams: &listedStreams{},
+		Queue: &comparedQueue{silent: []string{"node-c"}, during: func() { member.group.Peers[2].Offline = true }}}}
+	needs, refused := errors.AsType[*BrokerNeedsNode](e.brokerSpares(t.Context()))
+	if !refused || needs.Why() != `"node-c" isn't running` {
+		t.Errorf("judged as %v, want it held for node-c", needs)
+	}
+}
+
+// A BROKER THAT CAN'T BE ASKED IS NOT ONE THAT SAID YES, and a node that isn't told
+// for how long to wait for the answer stops asking when its asker does.
+//
+// Mutation: answer nil for an error, or wait on past the context.
+func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
+	t.Parallel()
+	engineWith := func(member *fakeMember, streams *listedStreams) *Engine {
+		return &Engine{id: "node-a", backends: &Backends{broker: member, streams: streams}}
+	}
+	member := &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{{Name: "node-a", Self: true}}}}
+	silent := errors.New("no answer")
+	for name, tc := range map[string]struct {
+		e    *Engine
+		want error
+	}{
+		"the group":  {engineWith(&fakeMember{groupOK: jetstream.ErrMetaGroupDown}, &listedStreams{}), jetstream.ErrMetaGroupDown},
+		"the copies": {engineWith(member, &listedStreams{fail: silent}), silent},
+	} {
+		if err := tc.e.brokerSpares(t.Context()); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), sparePause/2)
+		defer cancel()
+		began := time.Now()
+		err := engineWith(member, &listedStreams{readings: [][]jsapi.Stream{{{Name: "A", Unanswered: true}}}}).brokerSpares(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) != sparePause/2 {
+			t.Errorf("after %v: %v, want the asker's own end", time.Since(began), err)
+		}
+	})
+}

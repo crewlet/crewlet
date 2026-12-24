@@ -155,6 +155,10 @@ type runSteers struct {
 	// so. Nil tells nobody.
 	handedOver func(ctx context.Context, handle string, took tookWakes)
 
+	// gaveOver is told, for a seat, the run another of its runs gave its work to as it
+	// ended, and in which conversations that was ([Engine.gaveOver]). Nil tells nobody.
+	gaveOver func(handle, turn string, conversations []string)
+
 	// intakes is what each seat weighed of its messages, for an ending to keep of
 	// one it gives back as a copy and drop of the rest. Nil keeps nothing.
 	intakes *intakeMemo
@@ -285,6 +289,11 @@ func (s *runSteers) seeingThrough(seen *ledgerstore.SeenThrough) *runSteers {
 // ([runSteers.handedOver]).
 func (s *runSteers) telling(handedOver func(ctx context.Context, handle string, took tookWakes)) {
 	s.handedOver = handedOver
+}
+
+// giving has s tell gaveOver each run given another's work ([runSteers.gaveOver]).
+func (s *runSteers) giving(gaveOver func(handle, turn string, conversations []string)) {
+	s.gaveOver = gaveOver
 }
 
 // weighedIn has s keep what intakes holds of the messages its runs took

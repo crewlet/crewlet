@@ -224,8 +224,8 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 	if asked.desktop {
 		where = " The person asks from the Crewlet desktop app."
 	}
-	return "The plan on the card now, as it stands (it replaces the plan's earlier states in " +
-		"this conversation): " + plan.Said(card) + next + where + heldSaid(card, asked.held), &card
+	return "The plan on the card as it stands now, which replaces its earlier states in this " +
+		"conversation: " + plan.Said(card) + next + where + heldSaid(card, asked.held), &card
 }
 
 // heldSaid is where the files card's steps downloaded are now, as the

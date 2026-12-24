@@ -145,11 +145,9 @@ func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 		b.WriteString("\n")
 	}
 
-	b.WriteString("\nThis is one change on one node, not the fleet's current state. Read `" +
-		fleetHealthTool + "` with `" + firingArg + ": true` before you act: it is every node's " +
-		"own account of what is firing now, whatever the fleet's size, and another change may " +
-		"already have followed this one. Your role carries the health grant, which is why you " +
-		"were told; whether anything needs doing, and by whom, is yours to judge.\n")
+	b.WriteString("\nThis is one change on one node: read `" + fleetHealthTool + "` with `" + firingArg +
+		": true` for what is firing now on every node before you act. You were told because your role carries " +
+		"the health grant: whether anything needs doing, and by whom, is yours to judge.\n")
 	return b.String()
 }
 

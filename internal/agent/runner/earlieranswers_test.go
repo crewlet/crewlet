@@ -22,8 +22,9 @@ import (
 // every answer the run keeps beside its record, each naming its round, before
 // what carries its round on now.
 
-// answersHeading opens the turn's answers a brief tells.
-const answersHeading = "## Earlier answers that carried this work on"
+// answersHeading opens the turn's earlier leads a brief tells, its answers
+// among them.
+const answersHeading = "## Earlier messages that carried this work on"
 
 // lostReseedHeading opens what a fresh run carrying a lost round on is told of
 // the run before it.
@@ -140,7 +141,7 @@ func TestAFreshRunIsToldTheAnswersThatCarriedItsTurnOn(t *testing.T) {
 	section := answersOf(again.Brief)
 	for _, want := range []string{"### An answer to a question this work asked (in this round)",
 		"A run of this work asked: which branch?", "founder answered: use the release branch",
-		"Your session does not hold it."} {
+		"Your session holds none of them."} {
 		if !strings.Contains(section, want) {
 			t.Errorf("the fresh run's answers do not say %q:\n%s", want, again.Brief)
 		}
@@ -199,8 +200,8 @@ func TestAFreshRunIsToldEveryAnswerOfItsTurnNamingItsRound(t *testing.T) {
 		t.Errorf("the fresh run of round 2 is not told round 1's answer and its own, oldest first, each naming its "+
 			"round:\n%s", again.Brief)
 	}
-	if !strings.Contains(section, "the 2 answers below, in the order they came") ||
-		!strings.Contains(section, "where two of them differ, the later one stands") {
+	if !strings.Contains(section, "In the order they came") ||
+		!strings.Contains(section, "Where two answers differ, the later one stands.") {
 		t.Errorf("the answers are not said in the order they came, the later standing:\n%s", section)
 	}
 }
@@ -299,7 +300,7 @@ func TestATaskToldAgainCarriesTheAnswersItsBriefTold(t *testing.T) {
 				r.Base = baseTurn
 			}).Continue.Brief
 		section := leadsSection(brief)
-		order := []string{"### A new turn of this conversation began here", "### Earlier answers that carried " +
+		order := []string{"### A new turn of this conversation began here", "### Earlier messages that carried " +
 			"this work on", "#### An answer to a question this work asked (in this round)",
 			"use the release branch", "#### A call a person answered (in this round)",
 			"\n### An answer to a question this work asked\n", "the config"}
@@ -320,11 +321,11 @@ func TestATaskToldAgainCarriesTheAnswersItsBriefTold(t *testing.T) {
 		}
 		// The nested answers alone, up to the next lead at the task's level; the
 		// order check above found them, so the index is never -1.
-		nested := section[strings.Index(section, "### Earlier answers that carried this work on"):]
+		nested := section[strings.Index(section, "### Earlier messages that carried this work on"):]
 		if end := strings.Index(nested, "\n### "); end >= 0 {
 			nested = nested[:end]
 		}
-		if !strings.Contains(nested, "Runs of this work stopped to ask") || strings.Contains(nested, "Your session") ||
+		if !strings.Contains(nested, "In the order they came") || strings.Contains(nested, "Your session") ||
 			strings.Contains(nested, "before you") {
 			t.Errorf("%s: the answers told again with the task are told as to a session that holds none of "+
 				"them:\n%s", name, nested)
@@ -402,7 +403,8 @@ func TestEveryAnswerIsToldOnceUnderTheOldestTaskThatCarriesIt(t *testing.T) {
 // the turn, or to none, and a case goes red.
 func TestATaskToldAgainPointsOnlyToTheRoundsItsLedgerLists(t *testing.T) {
 	t.Parallel()
-	const pointer = "The call was made once: it is among round 1's calls, under Iteration 1"
+	const pointer = "The call was made once: Iteration 1 of the work already done earlier in this turn says how " +
+		"it ended."
 	cutOff := keptBasis
 	cutOff.Interrupted = true
 	// leadsOf is the resume a base continuation of round left, its brief
@@ -439,7 +441,7 @@ func TestATaskToldAgainPointsOnlyToTheRoundsItsLedgerLists(t *testing.T) {
 				return sentBackOf(t, leadsOf(1, 0), &probingLauncher{basis: cutOff}, "the post needs a link")
 			},
 			says:  []string{"The call was made, and returned:", "posted to #eng"},
-			never: []string{"among round 1's calls", "Iteration 1"}},
+			never: []string{"The call was made once", "Iteration 1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -502,9 +504,10 @@ func TestAFreshRunsEarlierHeldAnswerListsItsCallNowhereElse(t *testing.T) {
 func TestAnEarlierRoundsHeldCallIsToldOnceInAFreshBrief(t *testing.T) {
 	t.Parallel()
 	const review = "the post needs a link"
-	const pointer = "The call was made once: it is among round 1's calls, under Iteration 1"
+	const pointer = "The call was made once: Iteration 1 of the work already done earlier in this turn says how " +
+		"it ended."
 	toldOnce := []string{"returned", "ALREADY RAN"}
-	neverMade := []string{"made once", "among round 1's calls"}
+	neverMade := []string{"made once", "Iteration 1 of"}
 	paths := map[string]func(t *testing.T, told runner.ResumeLead, calls []ledger.Call) runner.AgentRunRequest{
 		"carried on afresh": func(t *testing.T, told runner.ResumeLead, calls []ledger.Call) runner.AgentRunRequest {
 			return freshRelaunchOver(t, reviewed(calls, review), runner.Resume{Lost: lostWithItsBox(),
@@ -534,13 +537,13 @@ func TestAnEarlierRoundsHeldCallIsToldOnceInAFreshBrief(t *testing.T) {
 		"made, recorded as unread": {outcome: sandbox.LeadHeldMadeUnread, calls: roundHeldCalls(true),
 			says: []string{"founder allowed it this once.", pointer}, never: toldOnce},
 		"denied": {outcome: sandbox.LeadHeldDenied, choice: sandbox.HeldDeny, calls: roundHeldCalls(false),
-			says:  []string{"founder denied it.", "The call was not made: it was refused (forbidden)."},
+			says:  []string{"founder denied it.", "The call was not made. Don't make it again for this"},
 			never: neverMade},
 		"allowed and not made": {outcome: sandbox.LeadHeldNotMade, why: "the tool is no longer filed for this agent",
 			calls: roundHeldCalls(false), says: []string{"founder allowed it this once.",
 				"The call was not made: the tool is no longer filed for this agent."}, never: neverMade},
 		"of an outcome nobody knows": {outcome: sandbox.LeadHeldUnknown, calls: roundHeldCalls(false),
-			says:  []string{"founder allowed it this once.", "may or may not have taken effect"},
+			says:  []string{"founder allowed it this once.", "it may have taken effect: check before making it again."},
 			never: neverMade},
 	} {
 		for path, again := range paths {
@@ -673,9 +676,8 @@ func TestWhatAFreshRunCannotBeToldOfTheTurnsAnswersIsSaid(t *testing.T) {
 	again := freshRelaunch(t, runner.Resume{Lost: lostWithItsBox(), LeadsCut: 2,
 		Leads: []runner.ResumeLead{toldLead(unread), toldLead(answerOf("job-2", 2, 1, "use main"))}}, buildOpts{})
 	section := answersOf(again.Brief)
-	for _, want := range []string{"### An answer that carried this work on, which cannot be read here (in this round)",
-		"the 2 answers below", "(+2 earlier messages that carried this work on, which are not kept to tell",
-		"founder answered: use main"} {
+	for _, want := range []string{"### A message that carried this work on, which cannot be read here (in this round)",
+		"The 2 earliest are not kept to tell.", "founder answered: use main"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("the fresh run's answers do not say %q:\n%s", want, section)
 		}
@@ -684,8 +686,7 @@ func TestWhatAFreshRunCannotBeToldOfTheTurnsAnswersIsSaid(t *testing.T) {
 		t.Errorf("an answer that did not open is told in the engine's error rather than its words:\n%s", section)
 	}
 	cutAlone := freshRelaunch(t, runner.Resume{Lost: lostWithItsBox(), LeadsCut: 1}, buildOpts{})
-	if section := answersOf(cutAlone.Brief); !strings.Contains(section, "the 1 earliest message that carried this "+
-		"work on is not kept to tell") || strings.Contains(section, "no longer keeps") {
+	if section := answersOf(cutAlone.Brief); !strings.Contains(section, "The earliest is not kept to tell.") {
 		t.Errorf("the cut is not said as not kept where no answer is left to tell:\n%s", cutAlone.Brief)
 	}
 }

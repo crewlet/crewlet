@@ -269,6 +269,10 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 		return evicted(errors.New(off))
 	case c.restore == nil:
 		return evicted(errors.New("this node reads no session row to name the box under"))
+	case r.newer():
+		return evicted(errors.New("a later build wrote its record"))
+	case r.Handed != "":
+		return evicted(errors.New("its home was not scrubbed of what a launch handed it"))
 	}
 	row, err := c.restore.Session(ctx, r.Handle, r.Turn)
 	switch {
@@ -451,7 +455,7 @@ func (c *Coordinator) dropRestored(ctx context.Context, m *Manager, placement Pl
 	defer cancel()
 	provider, err := m.Provider(placement)
 	if err == nil {
-		err = provider.Kill(kill, box)
+		err = EndBox(kill, provider, box)
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_restored_unreclaimed", "sandbox_id", box, "error", err.Error())

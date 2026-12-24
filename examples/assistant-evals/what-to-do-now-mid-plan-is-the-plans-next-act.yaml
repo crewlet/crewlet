@@ -134,7 +134,7 @@ expect:
   told:
     - "Now on step “Turn Site Reliability Engineer on at Operate”"
     - "Ask Crewlet prepares its change by itself"
-    - "Never tell the person to press “I've done it”"
+    - "never tell the person to press a button for what you can do"
   says: [approve]
   never_says: ["I've done it"]
   proposals: 0

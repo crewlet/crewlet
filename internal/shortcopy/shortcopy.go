@@ -1,5 +1,6 @@
 // Package shortcopy finds a member's copy of a stream that holds fewer
-// messages than another member's and takes every lead off it.
+// messages than another member's, takes every lead off it, and has it filled
+// anew.
 //
 // # Why the engine compares what the broker replicates
 //
@@ -18,7 +19,7 @@
 // stream it holds joins, and once a minute, or every few seconds while a copy of
 // its own is short. A short leader hands the lead to the copy that holds more, and
 // a short member the consumers it leads. A copy short for a minute is reported
-// ([Watch.Short]) until it holds as much again.
+// ([Watch.Short]) until it holds as much again, and refilled ([Watch.Refill]).
 //
 // # Where the counts come from
 //
@@ -49,8 +50,8 @@
 // THE COPY WITH THE MOST MESSAGES IS THE RIGHT ONE, never the majority's: a short
 // leader's snapshot makes a member that takes it short too, while a delete one
 // copy missed is repaired by the server's next snapshot. But two copies can each
-// hold what the other lacks, which no count shows. The counts move leads and
-// raise the alarm; they are no ground for removing a copy.
+// hold what the other lacks, which no count shows. So a copy that is refilled is
+// never deleted for it: its blocks are set aside first.
 //
 // # Who acts, and what ends it
 //
@@ -74,13 +75,107 @@
 // milliseconds it is led here, and one nothing was read from yet is placed at the
 // first message this copy has by its very election.
 //
+// # How a copy is refilled
+//
+// THE SHORT MEMBER LEAVES THE STREAM'S GROUP AND JOINS IT WITH NOTHING, and the
+// leader fills it: the server compares last sequences, so nothing less makes it send
+// what a copy lacks. It does so by itself, with every member running, one stream
+// after the other (refill.go):
+//
+//  1. Its blocks get a second name each in a directory of their own ([setAside]).
+//     The server's own directory gets a file that goes with the copy, which tells a
+//     copy that went from one that never left ([aside.inUse]).
+//  2. The member asks the group to remove it by name. Where the cluster has a member
+//     to spare, the server gives that one the copy, and this is all.
+//  3. With none to spare it refuses (10075) while the stream asks for as many copies
+//     as there are members. So the replica count goes down by one, marked with the
+//     count it goes back to ([jsprovision.RefillCopies]). The removal is asked for
+//     from before that until it is taken ([Watch.leaveLowered]): left alone the
+//     stream's leader picks one, and picked a whole copy in four runs of six.
+//  4. Once its server has dropped the copy, the count goes back up, the mark comes
+//     off, and the server makes the new copy on the one member that is free.
+//
+// Measured on nats-server 2.15.3 with three members: the short one let go in twelve
+// runs of twelve within 54 ms, whole again after 0.3 to 0.45 s for a bucket and 1.3 to
+// 2.3 s for a mailbox of 125 MB, no write refused, no letter skipped or repeated. With
+// the member held for 450 ms once the count was lowered, a removal first asked for then
+// met a whole copy already let go in three runs of eight, and in two others a letter
+// sent at that moment was neither stored nor answered. Asked for from before the count
+// is lowered, the same hold cost no whole copy in 90 refills, and no letter took over
+// 250 ms. Should one be let go all the same, both are filled from the leader's, the only
+// whole one meanwhile, and the member says so ([letGo]). With a fourth member that held
+// no copy, that one got it in five runs of five, and no count was lowered.
+//
+// FROM THE REMOVAL UNTIL THE NEW COPY IS FILLED THE TWO THAT STAY ARE ALL THERE IS:
+// with either away the stream has no leader until it is back (measured in thirteen
+// stops of thirteen). So it starts only where every other member is whole, at the
+// log's end and up for a while ([record.spare], [settledFor]), and never while this
+// member's broker refuses writes, which fill the new copy ([Watch.unwritten]). An emptied copy
+// remembers no vote and no acknowledgement, which is why it leaves the group rather
+// than being emptied in it: the server counts it as a new member.
+//
+// WHEREVER IT STOPS, SOMEBODY FINISHES, once the stream has a leader. Before the count
+// is lowered nothing has changed, and what was set aside goes ([setAsideIn]). After it
+// the stream's leader finds the mark and puts the count back ([mender.raiseLeft]),
+// whichever member that is; a node that starts meanwhile goes by the mark
+// ([jsprovision.Copies]), or it would refuse a stream that keeps fewer copies than it
+// is configured for.
+//
+// A STOP OF THIS MEMBER WAITS for the moment in which its server drops the copy
+// ([Watch.giveAway]). A server cut off in it drops the copy at its next start and leaves
+// the copy's raft log behind, and the new copy, made on that log, lacks what the old one
+// did: measured in eight restarts of nine, and in none of 14 with the log taken away
+// before the start. But at its start a member can't tell whether the group let it go, and
+// one that is still in it needs its log, so nothing is taken away then. The mark that the
+// log got tells such a copy apart, and it is made anew without counting ([aside.onOldLog]).
+//
+// THE ALARM STANDS UNTIL THE NEW COPY HAS BEEN SEEN WHOLE, through a restart of this
+// member too ([mender.keep]), and no longer: what another member's copy lacks is that
+// one's to refill ([record.filled]), or two could wait for each other for ever. One that
+// comes out short itself is made anew once more; one that is short again after it was
+// whole isn't while its old blocks are there ([refusal]).
+//
+// OF TWO SHORT COPIES NEITHER IS REFILLED, though the leader is whole. While the first one
+// leaves, the second is one of the two that stay. Measured with that one leading: a
+// removal sent at once or 100 ms late cost nothing in twelve runs, and one 450 ms late the
+// only whole copy in three of six, where 30 of 70 messages were left in all three.
+//
+// A consumer made with a replica count of its own keeps one fewer afterwards where
+// the stream drops messages by its limits: the server lowers it with the stream's and
+// doesn't raise it. The engine makes none.
+//
+// It writes a stream's configuration, as a capacity operation does. Only a node that
+// runs publishers refills, and none does while such an operation is open.
+//
+// # The old blocks
+//
+// They stay until every copy has been whole for three days in a row ([keepFor]), the
+// time in a note beside them. NOBODY COMPARES THE NEW COPY WITH THEM, since a stream
+// that expires or drops acknowledged messages always holds less than its old blocks:
+// the three days are for a person to notice what no copy holds. They don't go back into
+// the group, since they lack what the copy was refilled for. Measured: a member started
+// with them and its raft log dropped what the leader lacked in two runs of three. In the
+// third, and in all five without that log, it took the lead by its count, and a block
+// it lacked itself then read as missing, though the others held it.
+// docs/guides/deployment.md says how to read them with a server of their own instead.
+//
+// # Before a member stops
+//
+// A whole copy that was away can come back as short as the short one. So whoever stops a
+// member asks first whether the others lack what its copies hold ([Watch.OthersLack],
+// ADR-3395), and waits for no alarm to say so: a member reports its own copy a minute
+// after its start, and in a fleet restarted one member after the other the last one that
+// holds a message could be gone by then.
+//
 // # What it does not cover
 //
-// Nothing is repaired: a short copy stays short, off every lead. While the whole
-// copy is down, the short ones have nobody to compare with that holds
-// more, and one leads until it is back. Where that took longer than the leader keeps
-// its log (two to three minutes, 8 MB or 65,536 writes), its snapshot makes the whole
-// copy short too, before any look, and nothing is left to compare with. A member that
+// While the whole copy is down, the short ones have nobody to compare with that holds
+// more, and one leads until it is back. Where that one compacted its raft log
+// meanwhile, its snapshot makes the whole copy short too, before any look, and nothing
+// is left to compare with. NO ABSENCE IS SHORT ENOUGH: a member compacts every two to
+// three minutes from its own start, after 8 MB or 65,536 writes, and as soon as it is
+// elected if it never did. Measured: absences of 40 s that met the first cost the whole
+// copy in 33 of 40, and ones of up to 10 s that met none cost it in none of 160. A member that
 // lost messages and comes back with others that were stopped before the last one can do
 // the same within milliseconds of its election: a race the hand-over can lose.
 // A consumer led by a short copy until the look, or of a single copy placed on it,
@@ -94,6 +189,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 const (
@@ -158,7 +255,9 @@ type streamCopy struct {
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
 	members []string
-	leads   bool
+	// leads is whether it leads the stream, and leader who does by its account.
+	leads  bool
+	leader string
 
 	msgs, first, last uint64
 	// firstAt is when the first message was stored; zero on an empty copy.
@@ -168,6 +267,13 @@ type streamCopy struct {
 
 	keepsFor    time.Duration
 	dropsOnAcks bool
+
+	// bytes is what its messages take, copies how many the stream keeps, lowered
+	// whether that is one fewer for a refill ([jsprovision.RefillCopies]), and
+	// moving whether a member is on its way into the group or out of it.
+	bytes           uint64
+	copies          int
+	lowered, moving bool
 }
 
 // copiesIn reads a server's report into its copies, by stream.
@@ -184,9 +290,13 @@ func copiesIn(info *server.JSInfo, member string) map[string]streamCopy {
 			if s.Cluster == nil || s.RaftGroup == "" {
 				continue
 			}
-			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: s.Cluster.Leader == member,
-				msgs: s.State.Msgs, first: s.State.FirstSeq, last: s.State.LastSeq,
-				members: []string{member}}
+			leader := s.Cluster.Leader
+			if leader == member && s.Cluster.RaftGroup != "" && s.Cluster.LeaderSince == nil {
+				leader = "" // Its log closed while it led: it still names itself, but not since when.
+			}
+			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: leader == member, leader: leader,
+				msgs: s.State.Msgs, first: s.State.FirstSeq, last: s.State.LastSeq, bytes: s.State.Bytes,
+				moving: s.Cluster.Desired != nil, members: []string{member}}
 			if c.msgs > 0 {
 				c.firstAt = s.State.FirstTime
 			}
@@ -200,6 +310,8 @@ func copiesIn(info *server.JSInfo, member string) map[string]streamCopy {
 			}
 			if s.Config != nil {
 				c.keepsFor, c.dropsOnAcks = s.Config.MaxAge, s.Config.Retention != server.LimitsPolicy
+				c.copies = s.Config.Replicas
+				_, c.lowered = s.Config.Metadata[jsprovision.RefillCopies]
 			}
 			out[s.Name] = c
 		}
@@ -262,8 +374,19 @@ type Short struct {
 	// Member is the one that holds the most more, and Missing how many.
 	Member  string
 	Missing uint64
+	// Whole is Member and the others whose copy holds as much, by their last answers.
+	Whole []string
 	// Since is the first look that found it.
 	Since time.Time
+	// Refill is where taking the copy anew stands ([Watch.Refill]), or why it hasn't
+	// begun. Empty where it is about to.
+	Refill string
+	// Halted is whether the stream has no leader and takes no writes, Away the members of
+	// it that are away then, and Off those whose servers switched their streams off. With
+	// neither, one that answers can't write its log any more, which its own broker says
+	// (internal/stoppedwrites).
+	Halted    bool
+	Away, Off []string
 }
 
 // difference is a loss that no look since the first has found gone.
@@ -319,15 +442,90 @@ type record struct {
 	groups map[string][]string
 	heard  map[pair]bool
 	// judged is whose copies this one was found whole or short against since this
-	// member started, and answered when each member last did.
-	judged   map[pair]bool
-	answered map[string]time.Time
+	// member started.
+	judged map[pair]bool
 	// fresh is when a stream's lead was won, or a member of it was last away, this
 	// one's own start included: for a lookEvery after, a copy may still be catching
 	// up, its counts open.
 	fresh map[string]time.Time
 	// moved is when a consumer was given up that this member hasn't won since.
 	moved map[consumer]time.Time
+	// said is each other member's latest report, for what takes the whole group or
+	// asks who is there; held why a short copy is not taken anew, and filling the ones
+	// that were and haven't been seen whole since.
+	said    map[string]report
+	held    map[string]string
+	filling map[string]Short
+	// halted is the short streams that take no writes, with whom each lacks; unled since
+	// when nobody has led one whose members are all there; and wholes who held each whole
+	// at the last look that could tell ([record.whole]).
+	halted map[string]lacks
+	unled  map[string]time.Time
+	wholes map[string][]string
+	// settled is how long the others have to have been up for a refill, and asked when the
+	// one that judges whether to take a copy anew last asked them all.
+	settled time.Duration
+	asked   time.Time
+}
+
+// lacks is the members that a stream without a leader does without: away ones, and ones
+// whose servers switched their streams off.
+type lacks struct{ away, off []string }
+
+// report is one member's copies, by stream, as they came in.
+type report struct {
+	at     time.Time
+	copies map[string]streamCopy
+	// server is the id of the start of its server that made it, and since how
+	// long that one has answered every regular question.
+	server string
+	since  time.Time
+	// stood is since when each copy has ended where it does.
+	stood map[string]time.Time
+	// off is whether that server has switched its streams off ([record.hearsOff]).
+	off bool
+}
+
+// hears keeps what a member just reported.
+func (r *record) hears(member, server string, copies map[string]streamCopy, now time.Time) {
+	was := r.said[member]
+	is := report{at: now, copies: copies, server: server, since: now, stood: make(map[string]time.Time, len(copies))}
+	same := was.server == server && now.Sub(was.at) < 2*lookEvery
+	if same {
+		is.since = was.since
+	}
+	for stream, c := range copies {
+		is.stood[stream] = now
+		if before, held := was.copies[stream]; same && held && before.last == c.last {
+			is.stood[stream] = was.stood[stream]
+		}
+	}
+	r.said[member] = is
+}
+
+// hearsOff keeps that member answers and has no streams on. nats-server switches them all off
+// on a full volume, until it is started again: what it had on its disk then counts as no copy.
+//
+// A server of the cluster that runs no JetStream answers the same, and is left out: it is in
+// no group and never was heard with its streams on. Kept, it would be waited for at each look
+// once it is gone.
+func (r *record) hearsOff(member, server string, own map[string]streamCopy, now time.Time) {
+	counted := func(copies map[string]streamCopy) bool {
+		return slices.ContainsFunc(slices.Collect(maps.Values(copies)), func(c streamCopy) bool { return slices.Contains(c.members, member) })
+	}
+	_, heard := r.said[member]
+	if !heard && !counted(own) && !slices.ContainsFunc(slices.Collect(maps.Values(r.said)), func(s report) bool { return counted(s.copies) }) {
+		return
+	}
+	r.hears(member, server, nil, now)
+	is := r.said[member]
+	is.off = true
+	r.said[member] = is
+}
+
+// away is whether member hasn't answered lately.
+func (r *record) away(member string, now time.Time) bool {
+	return now.Sub(r.said[member].at) > freshFor
 }
 
 // consumer names a consumer of a stream.
@@ -336,8 +534,8 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{self: self, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]string{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, answered: map[string]time.Time{},
-		moved: map[consumer]time.Time{}}
+		judged: map[pair]bool{}, moved: map[consumer]time.Time{}, said: map[string]report{}, held: map[string]string{}, filling: map[string]Short{},
+		halted: map[string]lacks{}, unled: map[string]time.Time{}, wholes: map[string][]string{}, settled: settledFor}
 }
 
 // handOver is a lead to give up.
@@ -392,7 +590,6 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		hand = append(hand, handOver{p, mine.msgs, theirs.msgs, v.missing})
 	}
 	for stream, theirs := range others {
-		r.answered[theirs.member] = now
 		// Counted in the group and not reported yet: this server is still starting.
 		if _, held := own[stream]; !held && slices.Contains(theirs.members, r.self) {
 			r.groups[stream] = theirs.members
@@ -404,15 +601,31 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 // forget drops what was found of a stream this member no longer holds, or
 // against a server its group no longer counts.
 func (r *record) forget(own map[string]streamCopy) {
-	gone := func(stream string) bool { _, held := own[stream]; return !held }
+	r.drop(func(stream string) bool { _, held := own[stream]; return !held })
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
 		members := own[p.stream].members
-		return gone(p.stream) || (len(members) > 0 && !slices.Contains(members, p.member))
+		return len(members) > 0 && !slices.Contains(members, p.member)
 	})
+}
+
+// drop forgets what was found of the copies gone names.
+func (r *record) drop(gone func(stream string) bool) {
+	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.handed, func(p pair, _ handed) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.judged, func(p pair, _ bool) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.asks, func(stream string, _ int) bool { return gone(stream) })
 	maps.DeleteFunc(r.fresh, func(stream string, _ time.Time) bool { return gone(stream) })
+	maps.DeleteFunc(r.held, func(stream string, _ string) bool { return gone(stream) })
+}
+
+// shortHere is whether this member's copy of stream has been short for a minute.
+func (r *record) shortHere(stream string) bool {
+	for p, d := range r.differs {
+		if p.stream == stream && d.stands() {
+			return true
+		}
+	}
+	return false
 }
 
 // giveUp is the streams whose consumers this member may not lead: the look at now
@@ -443,8 +656,8 @@ func (r *record) moves(stream string, led []string, now time.Time) (names []stri
 
 // suspect is whether this member's copy of stream is known to be short, or may be and
 // asking can tell: no look has held it yet, or a member that is there was never compared
-// with it. One that is away can't answer, its consumers are won by the hundred just
-// then, and everyone is asked when it is back ([Watch.announced]).
+// with it. One that is away, or has its streams off, can't tell, its consumers are won by
+// the hundred just then, and everyone is asked when it is back ([Watch.announced]).
 func (r *record) suspect(stream string, now time.Time) bool {
 	members, held := r.groups[stream]
 	return !held || slices.ContainsFunc(members, func(member string) bool {
@@ -452,8 +665,8 @@ func (r *record) suspect(stream string, now time.Time) bool {
 		if _, short := r.differs[p]; short {
 			return true
 		}
-		at, there := r.answered[member]
-		return member != r.self && !r.judged[p] && there && now.Sub(at) < maxUnseen
+		said, there := r.said[member]
+		return member != r.self && !r.judged[p] && there && !said.off && now.Sub(said.at) < maxUnseen
 	})
 }
 
@@ -511,13 +724,53 @@ func (r *record) short() []Short {
 		}
 		at, ok := worst[p.stream]
 		if !ok || d.missing > at.Missing || (d.missing == at.Missing && p.member < at.Member) {
-			worst[p.stream] = Short{Stream: p.stream, Member: p.member, Missing: d.missing, Since: d.since}
+			s := Short{Stream: p.stream, Member: p.member, Missing: d.missing, Since: d.since}
+			if why := r.held[p.stream]; why != "" {
+				s.Refill = "not refilled: " + why
+			}
+			worst[p.stream] = s
 		}
 	}
+	maps.Copy(worst, r.filling)
 	out := make([]Short, 0, len(worst))
 	for _, s := range worst {
+		s.Whole = r.whole(s)
+		without, halted := r.halted[s.Stream]
+		s.Halted, s.Away, s.Off = halted, without.away, without.off
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b Short) int { return strings.Compare(a.Stream, b.Stream) })
 	return out
+}
+
+// whole is the members whose copy of s's stream holds as much as s.Member's, by the last
+// look at which that one showed it: while it is away the others go on taking messages, and
+// a short copy soon counts more than it did.
+func (r *record) whole(s Short) []string {
+	if was := r.wholes[s.Stream]; slices.Contains(was, s.Member) {
+		return was
+	}
+	return r.wholeNow(s)
+}
+
+// onlyWhole is whether member alone is known to hold a stream whole that this one lacks
+// messages of. Started again it can come back as short, so its store is copied first.
+func (r *record) onlyWhole(stream, member string) bool {
+	for _, s := range r.short() {
+		if s.Stream == stream {
+			return slices.Equal(s.Whole, []string{member})
+		}
+	}
+	return false
+}
+
+func (r *record) wholeNow(s Short) []string {
+	members, fullest := []string{s.Member}, r.said[s.Member].copies[s.Stream]
+	for member, said := range r.said {
+		if member != s.Member && judge(said.copies[s.Stream], fullest) == (verdict{compared: true}) {
+			members = append(members, member)
+		}
+	}
+	slices.Sort(members)
+	return members
 }

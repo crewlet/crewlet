@@ -913,10 +913,10 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		s.t.onPlan(&built)
 	}
 	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built) +
-		"\n" + plan.Next(built, s.t.asked(built)) + ran + "\nSay in a sentence or two where the setup stands and " +
-		"what the next step is, by its title. Never list the steps again, add one or change one. A " +
-		"form step's setting is proposed with do_setup_step and a seat step's change with " +
-		"do_plan_step, each once it is the plan's current step."}, nil
+		"\n" + plan.Next(built, s.t.asked(built)) + ran + "\nSay in a sentence or two where the " +
+		"setup stands and its next step by its title; never list, add or change its steps. Propose " +
+		"a form step's setting with do_setup_step and a seat step's change with do_plan_step, each " +
+		"once it is the plan's current step."}, nil
 }
 
 // revisedSetup is the conversation's active plan where it is a setup plan of

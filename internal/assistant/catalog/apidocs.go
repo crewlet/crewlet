@@ -227,8 +227,7 @@ func (g generic) document(args Args) (string, error) {
 	if pattern := args.String("route"); pattern != "" {
 		return g.one(pattern)
 	}
-	domain, words := strings.Trim(strings.ToLower(args.String("domain")), "/ "),
-		strings.Fields(strings.ToLower(args.String("query")))
+	domain, words := args.String("domain"), strings.Fields(strings.ToLower(args.String("query")))
 	if domain == "" && len(words) == 0 {
 		return "Name a domain or a query. The domains this person can read:\n" +
 			g.domainMap(), nil
@@ -330,6 +329,17 @@ func DomainOf(pattern string) string {
 	_, path, _ := strings.Cut(pattern, " ")
 	first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	return first
+}
+
+// domains are the domains holding a route the person may use, in order.
+func (g generic) domains() []string {
+	held := map[string]bool{}
+	for _, route := range g.table.routes {
+		if g.listed(route) {
+			held[DomainOf(route.Pattern)] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(held))
 }
 
 // domainMap is one line per domain the person may read: the domain, then the

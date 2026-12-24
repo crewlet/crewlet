@@ -239,6 +239,9 @@ type Fleet struct {
 	// limitWatchers are the open watches of the limits record.
 	limitWatchers map[*watcher[coord.OperatorLimitsUpdate]]struct{}
 
+	// nodesAway is the record of the nodes away, version 0 until written.
+	nodesAway coord.NodesAway
+
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.
 	usageTotals map[string]coord.UsageTotalsMark

@@ -39,7 +39,7 @@ func TestAMeetCarriesARunOnWithAColleaguesWordsNeverAnAnswer(t *testing.T) {
 	}{
 		"a message":  {heard, []string{fenced, meet.String()}},
 		"mail":       {Asked{Meet: &MeetHeard{Meet: meet, Mail: true}}, []string{"other mail came", meet.String()}},
-		"not opened": {Asked{Meet: &MeetHeard{Meet: meet, Unopened: true}}, []string{"could not open it"}},
+		"not opened": {Asked{Meet: &MeetHeard{Meet: meet, Unopened: true}}, []string{"which could not be opened"}},
 	} {
 		for how, told := range map[string]string{"continued": tc.asked.Continuation(b),
 			"reseeded": tc.asked.Reseed(b)} {
@@ -58,8 +58,8 @@ func TestAMeetCarriesARunOnWithAColleaguesWordsNeverAnAnswer(t *testing.T) {
 // A MEET'S LEAD IS TOLD AGAIN AS WHAT CAME THERE, UNDER ITS OWN KIND. The
 // carrying on is kept as a lead of kind meet, so a later brief to a session
 // that may lack it tells the colleague's message again in its writer's fence,
-// and the earlier messages' intro says a run waited in a meet, never that it
-// stopped to ask.
+// under a heading that says the work waited in a meet, never that it stopped
+// to ask.
 //
 // Mutation: keep the lead as an answer (drop the Meet case from Asked.lead),
 // or introduce it as one (earlierKind without its meet case), and this goes
@@ -80,8 +80,9 @@ func TestAMeetsLeadIsToldAgainAsWhatCameThere(t *testing.T) {
 	lead.Round = 1
 	for _, fresh := range []bool{true, false} {
 		section := earlierAnswers([]ResumeLead{{Lead: *lead}}, 1, nil, 0, fresh, b).section.Text
-		if !strings.Contains(section, "waited in a meet") || strings.Contains(section, "stopped to ask") {
-			t.Errorf("fresh %v: the earlier meet lead is introduced as:\n%s", fresh, section)
+		if !strings.Contains(section, "What came in a meet this work waited in") ||
+			strings.Contains(section, "a question this work asked") {
+			t.Errorf("fresh %v: the earlier meet lead is told as:\n%s", fresh, section)
 		}
 	}
 }

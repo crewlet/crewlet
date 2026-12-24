@@ -63,8 +63,7 @@ const (
 
 // EmptyThreadHint is what the block says when the thread was read and had
 // nothing in it.
-const EmptyThreadHint = "(this thread has no earlier messages — the message " +
-	"that woke you is all there is, so answer it on its own terms)"
+const EmptyThreadHint = "(this thread has no earlier messages)"
 
 // UnreadableThreadHint is what the block says when the thread could not be
 // read from this node.
@@ -77,9 +76,8 @@ const EmptyThreadHint = "(this thread has no earlier messages — the message " 
 // surface, and a refused token leaves no client. Each renders this rather
 // than nothing, because a seat handed no thread and no instruction to find
 // one is worse off.
-const UnreadableThreadHint = "(the thread this message is part of could not be " +
-	"read from this node — you have only the triggering message, so read the " +
-	"thread with your chat tools before answering anything that depends on it)"
+const UnreadableThreadHint = "(the thread this message is part of could not be read: read it with your chat " +
+	"tools before answering anything that depends on it)"
 
 // UnrenderableRootLine stands in for a thread root there is nothing to render.
 //
@@ -90,9 +88,8 @@ const UnreadableThreadHint = "(the thread this message is part of could not be "
 // kept by every bound and described to the model as what the thread is about.
 // So the absence is said: a seat shown a reply labelled as the opening could
 // not find out.
-const UnrenderableRootLine = "- _(the first message in this thread could not be " +
-	"shown here — it carries no readable text. Read the thread itself with your " +
-	"chat tools if what it opened with matters.)_"
+const UnrenderableRootLine = "- _(the first message in this thread has no text to show: read the thread with " +
+	"your chat tools if what it opened with matters)_"
 
 // threadPreamble frames the block.
 //
@@ -100,10 +97,8 @@ const UnrenderableRootLine = "- _(the first message in this thread could not be 
 // list is the thread the trigger came from (not a search result), it is
 // oldest-first (so the last line is what woke the turn), and the lines marked
 // **you** are this seat's own earlier replies rather than a colleague's.
-const threadPreamble = "The chat thread this turn was woken in, oldest first, " +
-	"as it stood when the turn started. The newest messages are what woke " +
-	"you. Lines marked **you** are your own earlier replies — do not answer " +
-	"them or repeat what they already said."
+const threadPreamble = "The chat thread that woke this turn, oldest first, as it stood when the turn started. " +
+	yourLines
 
 // threadStoppedShortPreamble replaces it when the backend could not reach the
 // end of the thread.
@@ -114,13 +109,12 @@ const threadPreamble = "The chat thread this turn was woken in, oldest first, " 
 // OLDEST end (see [notify.Transcript.StoppedShort]). A seat told otherwise
 // answers the last message it has. So this keeps the two true facts (which
 // thread, what the **you** lines are) and instead says to read the rest.
-const threadStoppedShortPreamble = "Part of the chat thread this turn was " +
-	"woken in, oldest first. IT STOPS SHORT: this thread is longer than " +
-	"could be read from here, so the newest messages — including the one " +
-	"that woke you — are NOT below. Read the rest of the thread with your " +
-	"chat tools before answering anything that depends on it. Lines marked " +
-	"**you** are your own earlier replies — do not answer them or repeat " +
-	"what they already said."
+const threadStoppedShortPreamble = "Part of the chat thread that woke this turn, oldest first. IT STOPS SHORT: " +
+	"the newest messages, the one that woke you among them, are NOT below. Read the rest with your chat tools " +
+	"before answering anything that depends on it. " + yourLines
+
+// yourLines says which of a thread's lines are the seat's own.
+const yourLines = "Lines marked **you** are your own earlier replies: don't answer or repeat them."
 
 // threadBlock is what the block resolved to.
 //
@@ -311,9 +305,8 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 		// speaking. A silently shortened thread reads as the whole
 		// conversation, and a seat that believes it has seen everything
 		// will not go and look for the rest.
-		b.WriteString("\n_(" + strconv.Itoa(dropped) + " earlier message(s) in this " +
-			"thread are not shown; read the thread itself with your chat tools if " +
-			"you need them.)_")
+		b.WriteString("\n_(" + strconv.Itoa(dropped) + " earlier message(s) in this thread are not shown: read " +
+			"them with your chat tools if you need them)_")
 	}
 	var answered, shown []ShownMessage
 	for _, m := range messages {

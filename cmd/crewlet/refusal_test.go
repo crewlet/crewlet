@@ -37,7 +37,7 @@ func proxyAnswered(contentType string) http.Header {
 func TestANodeRefusalCarriesItsDetailAndHintToTheOperator(t *testing.T) {
 	t.Parallel()
 	body := []byte(`{"error":"draining",` +
-		`"detail":"this node is draining for a shutdown: the turns already ` +
+		`"detail":"this node is draining: the turns already ` +
 		`running finish, and nothing new is started here",` +
 		`"hint":"retry against another node, or once this one has restarted; ` +
 		`/ready answers 503 for as long as the drain lasts"}`)

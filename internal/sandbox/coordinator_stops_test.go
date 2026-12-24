@@ -1509,6 +1509,14 @@ func (s *refusingStore) Handed(ctx context.Context, run PendingRun) (string, err
 	return s.inner.Handed(ctx, run)
 }
 
+func (s *refusingStore) JoinHanded(ctx context.Context, turnID, job string,
+	add func(sealed string) (next, incomplete string)) error {
+	if s.called("JoinHanded") {
+		return errRefusedCall
+	}
+	return s.inner.JoinHanded(ctx, turnID, job, add)
+}
+
 func (s *refusingStore) AddHanded(ctx context.Context, run PendingRun,
 	add func(sealed string) (string, string)) (bool, error) {
 	if s.called("AddHanded") {
@@ -1816,11 +1824,18 @@ func (s *refusingStore) HandBackWakes(ctx context.Context, turnID, launch string
 	return s.inner.HandBackWakes(ctx, turnID, launch, ids)
 }
 
-func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error) {
+func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, copies ...DroppedCopy) (bool, error) {
 	if s.called("KeepDropped") {
 		return false, errRefusedCall
 	}
-	return s.inner.KeepDropped(ctx, turnID, c)
+	return s.inner.KeepDropped(ctx, turnID, copies...)
+}
+
+func (s *refusingStore) HeldDropped(ctx context.Context, turnID string) ([]DroppedCopy, error) {
+	if s.called("HeldDropped") {
+		return nil, errRefusedCall
+	}
+	return s.inner.HeldDropped(ctx, turnID)
 }
 
 func (s *refusingStore) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error) {

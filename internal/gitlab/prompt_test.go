@@ -84,7 +84,7 @@ func TestEachReasonAsksForSomethingDifferent(t *testing.T) {
 		// contract and is not restated.
 		{gitlab.MRReview,
 			[]string{"requested to review", "If you are not the right reviewer"},
-			[]string{"deliberately", "Evaluate Before Acting", "go quiet"}},
+			[]string{"yours to fix", "Otherwise stay silent", "go quiet"}},
 		// An assigned merge request already exists, so it is not told where
 		// one comes from.
 		{gitlab.MRAssigned,
@@ -96,26 +96,26 @@ func TestEachReasonAsksForSomethingDifferent(t *testing.T) {
 		// it opens carries its own name.
 		{gitlab.IssueAssigned,
 			[]string{"been assigned an issue",
-				"You make any code change the issue needs yourself, in your own checkout",
+				"Make any code change it needs in your own checkout",
 				"open the merge request under your own identity", "reassign it"},
 			[]string{"runtime", "sandbox", "go quiet"}},
 		// A MENTION IS ADDRESSED: the delivery check holds it to an
 		// answer, so it is not told silence is fine when nothing was asked.
 		{gitlab.NoteMention,
 			[]string{"mentioned in a comment"},
-			[]string{"been assigned", "requested to review", "Evaluate Before Acting"}},
+			[]string{"been assigned", "requested to review", "Otherwise stay silent"}},
 		{gitlab.MRMention,
 			[]string{"mentioned in an issue or merge-request description"},
-			[]string{"been assigned", "Evaluate Before Acting"}},
+			[]string{"been assigned", "Otherwise stay silent"}},
 		{gitlab.PipelineFailed,
-			[]string{"has FAILED", "**Pipeline:**", "deliberately"},
-			[]string{"Evaluate Before Acting", "**Merge request:**"}},
+			[]string{"has FAILED", "**Pipeline:**", "yours to fix"},
+			[]string{"Otherwise stay silent", "**Merge request:**"}},
 		{gitlab.IssueClosed,
 			[]string{"was CLOSED", "Stop any in-flight work"},
-			[]string{"Evaluate Before Acting"}},
+			[]string{"Otherwise stay silent"}},
 		{"merge_request.merge",
-			[]string{"take part in this thread", "Evaluate Before Acting"},
-			[]string{"been assigned", "deliberately"}},
+			[]string{"take part in this thread", "Otherwise stay silent"},
+			[]string{"been assigned", "yours to fix"}},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			t.Parallel()
@@ -161,8 +161,7 @@ func TestOnlyAFailedPipelineWakesItsActor(t *testing.T) {
 func TestThePipelinePromptExplainsWhyItReachedItsOwnActor(t *testing.T) {
 	t.Parallel()
 	says(t, build(t, note(gitlab.PipelineFailed, nil), nil),
-		"You are being told about your own action deliberately",
-		"you are the one who can fix it")
+		"A pipeline you triggered has FAILED.", "You triggered it, so it is yours to fix.")
 }
 
 // THE ADDRESSED FLAG SPLITS AN ASK FROM NEWS. Leaving an assignment or a

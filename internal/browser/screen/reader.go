@@ -66,7 +66,7 @@ type Status struct {
 	// theirs admitted, which the API decides (internal/api/browserapi), beside
 	// a browser a take can hold ([Status.Takable]), so false wherever its
 	// admission or this view would refuse a take. Who holds it is the store's
-	// to answer, and whether a node draining for a shutdown takes it the node's.
+	// to answer, and whether a draining node takes it the node's.
 	MayControl bool `json:"may_control"`
 }
 

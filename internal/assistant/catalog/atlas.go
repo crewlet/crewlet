@@ -53,61 +53,59 @@ const (
 
 // atlasWrites are the atlas proposals, in the order a model meets them.
 func atlasWrites() []Tool {
-	entry := text("The entry's id, as the atlas's read answers it (GET /atlas).", nameBytes)
+	entry := text("The entry's id, from the atlas's read (GET /atlas).", nameBytes)
 	other := text("The other entry's id.", nameBytes)
-	relation := oneOf("The relation, from the entry that relies to the one relied on.", atlasRelations()...)
-	fact := oneOf("The fact, one the entry's kind carries.", atlasFactNames()...)
+	relation := oneOf("From the entry that relies to the one relied on.", atlasRelations()...)
+	fact := oneOf("One the entry's kind carries.", atlasFactNames()...)
 	return []Tool{
 		write(addAtlasEntryTool, authz.ActionAtlasAddEntry, false, "add atlas entries",
-			"Propose adding an entry no source reports to the company's atlas: a service, a database, "+
-				"a queue, a bucket, a server or anything else the company runs on, by its kind and key, "+
-				"with a name where the key is not one. A vendor the atlas does not know is a "+
+			"Propose adding something the company runs on that no source reports: a service, a "+
+				"database, a queue, a server. A vendor the atlas does not know is a "+
 				"vendor_account keyed other/<id>.",
 			object([]string{"kind", "key"}, map[string]*schema{
-				"kind": oneOf("The entry's kind.", atlasKindNames()...),
-				"key":  text("Its key in its kind's grammar: a service's slug (checkout-api), a host name.", nameBytes),
-				"name": text("A name to show, plain text.", lineBytes),
+				"kind": oneOf("", atlasKindNames()...),
+				"key":  text("In its kind's grammar: a service's slug (checkout-api), a host name.", nameBytes),
+				"name": text("What to show it as, where the key does not say.", lineBytes),
 			})),
 		write(correctAtlasFactTool, authz.ActionAtlasCorrect, true, "correct the atlas",
-			"Propose setting one fact of an atlas entry to the value the person knows, which then "+
-				"outranks what integrations and agents report; with wrong, propose that the value "+
-				"shown is wrong. Read the entry first. Facts the settings declare are changed there.",
+			"Propose setting one fact of an atlas entry to the value the person knows, which "+
+				"then outranks what integrations and agents report, or saying the value shown is "+
+				"wrong. Read the entry first.",
 			object([]string{"atlas_entry", "fact"}, map[string]*schema{
 				"atlas_entry": entry, "fact": fact,
-				"value": text("The value, in the fact's grammar; with wrong, the value that is wrong.", lineBytes),
-				"wrong": flag("Say the value is wrong rather than set it."),
+				"value": text("In the fact's grammar; with wrong, the value that is wrong.", lineBytes),
+				"wrong": flag("Say value is wrong rather than set it."),
 			})),
 		write(confirmAtlasEntryTool, authz.ActionAtlasConfirm, false, "confirm atlas entries",
-			"Propose confirming what the atlas shows as the person's own: the entry, one of its facts "+
-				"(fact, and value to pick one a source reports), or one relation (relation and to).",
+			"Propose confirming, as the person, what the atlas shows: the entry, one of its "+
+				"facts, or one relation (relation and to).",
 			object([]string{"atlas_entry"}, map[string]*schema{
 				"atlas_entry": entry, "fact": fact,
-				"value":    text("The value confirmed, as the atlas shows it.", lineBytes),
-				"relation": relation, "to": text("With relation, the entry it points at.", nameBytes),
+				"value":    text("With fact: the value confirmed, where sources differ.", lineBytes),
+				"relation": relation, "to": text("With relation: the entry it points at.", nameBytes),
 			})),
 		write(relateAtlasEntriesTool, authz.ActionAtlasRelate, false, "relate atlas entries",
-			"Propose drawing one relation between two atlas entries: a service runs_on a server, "+
-				"depends_on a database.",
+			"Propose drawing one relation between two atlas entries: a service runs_on a server.",
 			object([]string{"atlas_entry", "relation", "to"}, map[string]*schema{
 				"atlas_entry": entry, "relation": relation, "to": text("The entry relied on.", nameBytes),
 			})),
 		write(unrelateAtlasEntriesTool, authz.ActionAtlasUnrelate, true, "remove atlas relations",
-			"Propose recording that a relation the atlas shows between two entries does not hold.",
+			"Propose recording that a relation the atlas shows does not hold.",
 			object([]string{"atlas_entry", "relation", "to"}, map[string]*schema{
 				"atlas_entry": entry, "relation": relation, "to": text("The entry it points at.", nameBytes),
 			})),
 		write(setAtlasOwnerTool, authz.ActionAtlasSetOwner, true, "set atlas owners",
-			"Propose who owns an atlas entry: one seat or one unit of the chart, in place of any owner "+
-				"a person named before; clear removes it.",
+			"Propose who owns an atlas entry, one seat or one unit, in place of the owner a "+
+				"person named before.",
 			object([]string{"atlas_entry"}, map[string]*schema{
 				"atlas_entry": entry,
 				"seat":        text("The owning seat's handle or name.", nameBytes),
 				"unit":        text("The owning unit's key or name.", nameBytes),
-				"clear":       flag("Remove the owner a person named."),
+				"clear":       flag("Remove the owner a person named instead."),
 			})),
 		write(retireAtlasEntryTool, authz.ActionAtlasRetire, true, "retire atlas entries",
-			"Propose retiring an atlas entry the company no longer runs: it leaves the map and stays in "+
-				"its history.",
+			"Propose retiring an atlas entry the company no longer runs. It leaves the map and "+
+				"keeps its history.",
 			object([]string{"atlas_entry"}, map[string]*schema{"atlas_entry": entry})),
 		write(restoreAtlasEntryTool, authz.ActionAtlasRestore, false, "restore atlas entries",
 			"Propose bringing back an atlas entry somebody retired.",
@@ -119,8 +117,8 @@ func atlasWrites() []Tool {
 			"Propose that two atlas entries are not the same thing, whatever key they share.",
 			object([]string{"atlas_entry", "other"}, map[string]*schema{"atlas_entry": entry, "other": other})),
 		write(purgeAtlasEntryTool, authz.ActionAtlasPurge, true, "purge atlas entries",
-			"Propose erasing an atlas entry everywhere, its history included, and keeping it from being "+
-				"recorded again. Nothing undoes it; an administrator approves it after a fresh sign-in.",
+			"Propose erasing an atlas entry and its history for good, and keeping it from being "+
+				"recorded again. An administrator approves it after a fresh sign-in.",
 			object([]string{"atlas_entry"}, map[string]*schema{"atlas_entry": entry})),
 	}
 }

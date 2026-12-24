@@ -62,11 +62,12 @@ import { QueryState } from "~/components/common.tsx";
 import { CHAT_SEARCH_PAGE } from "~/contract/chat.ts";
 import { SEARCH_TERM_MIN } from "~/contract/wire.ts";
 import { useNow } from "~/lib/clock.ts";
-import { relTime } from "~/lib/format.ts";
+import { fmtAt, relTime } from "~/lib/format.ts";
 import { useQuiet } from "~/lib/useQuiet.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useSearchQuery } from "~/lib/useSearchQuery.ts";
-import type { ChatHit } from "~/protocol/index.ts";
+import { orList } from "~/lib/words.ts";
+import type { ChatHit, ChatSearchAnswer } from "~/protocol/index.ts";
 
 import { BrowseRow, matchesRoom } from "./Browse.tsx";
 import { ChatFace } from "./Face.tsx";
@@ -104,6 +105,32 @@ export const SCOPE_HELP: Record<Scope, string> = {
  * and has no next page, so a full one may have more behind it.
  */
 export const FULL_PAGE = `These are the ${CHAT_SEARCH_PAGE} best matches, and there may be more. Add a word, or pick a room or a person, to narrow it.`;
+
+/** How many of a search's words the notice below names, a long question having as many as it has common words. */
+const CUT_NAMED = 3;
+
+/**
+ * What a search that left messages unread says above its hits. A WORD SAID ALL
+ * THE TIME IS LOOKED FOR IN THE NEWEST MESSAGES THAT SAY IT, so an older match
+ * may be missing, which is not "nobody said that". It offers the ways to look
+ * further back that the reader has not taken yet.
+ */
+export function leftUnread(
+  cut: NonNullable<ChatSearchAnswer["cut"]>,
+  { room, from, now }: { room: string; from: string; now: number },
+): string {
+  const more = cut.words.length - CUT_NAMED;
+  const words = orList([
+    ...cut.words.slice(0, CUT_NAMED).map((word) => `“${word}”`),
+    ...(more > 0 ? [`${more} more of your words`] : []),
+  ]);
+  const ways = orList([
+    ...(room ? [] : ["pick a room"]),
+    ...(from ? [] : ["pick a person"]),
+    "add a rarer word",
+  ]);
+  return `Messages up to ${fmtAt(cut.since, now)} may be missing: many say ${words}, and a search reads only the newest of them. To look further back, ${ways}.`;
+}
 
 /** A word as the engine's index splits one out: a run of letters and digits. */
 const WORD = /[\p{L}\p{Nd}]+/gu;
@@ -307,7 +334,7 @@ export function SearchView() {
               answer={answer}
               hits={hits}
               room={room}
-              narrowed={room !== "" || from !== ""}
+              from={from}
               onWiden={() => {
                 setRoom("");
                 setFrom("");
@@ -352,7 +379,7 @@ function Messages({
   answer,
   hits,
   room,
-  narrowed,
+  from,
   onWiden,
   whereOf,
   open,
@@ -360,9 +387,9 @@ function Messages({
 }: {
   answer: ReturnType<typeof useSearchQuery<"chat_search">>;
   hits: ChatHit[];
+  /** The room and the author the search is narrowed to, each empty for any. */
   room: string;
-  /** In or From narrows the search, so widening them is a way to find more. */
-  narrowed: boolean;
+  from: string;
   /** Sets In to any room and From to anyone. */
   onWiden: () => void;
   whereOf: (id: string) => string;
@@ -373,6 +400,8 @@ function Messages({
   if (answer.tooLong) return <Callout variant="warning">{answer.tooLong}</Callout>;
   if (answer.withheld) return <Callout variant="info">{answer.withheld}</Callout>;
   const data = answer.data;
+  // WIDENING A NARROWED SEARCH is a way to find more.
+  const narrowed = room !== "" || from !== "";
   return (
     <>
       {data?.building && (
@@ -381,6 +410,7 @@ function Messages({
           Still indexing, so these results may be missing some messages. Search again shortly.
         </Callout>
       )}
+      {data?.cut && <Callout variant="info">{leftUnread(data.cut, { room, from, now })}</Callout>}
       {answer.loading && !data && <ReadPending variant="list" label="Searching" rows={5} />}
       <ReadFailed query={answer} />
       {data && data.searched === 0 && (
@@ -397,7 +427,7 @@ function Messages({
         empty={
           data && hits.length === 0 && data.searched > 0 && !data.building
             ? {
-                title: "No messages match",
+                title: data.cut ? "No recent messages match" : "No messages match",
                 // ANY WORD RANKS A MESSAGE, so fewer words never find more:
                 // other words do, or a search no longer narrowed.
                 hint: `Searched ${data.searched} room${data.searched === 1 ? "" : "s"} you can read. Try other words${narrowed ? ", or search every room from anyone" : ""}.`,

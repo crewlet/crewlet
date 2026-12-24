@@ -60,7 +60,7 @@ func (h *Host) heartbeatLoop(ctx context.Context) {
 // calls it over a range of TTLs.
 func (h *Host) renewPeriod() time.Duration {
 	// A BEAT is the watchdog's resolution of lateness ([Watchdog.Lag]); a renew
-	// landing later is what [Host.NoteDeliveryDeferred] and the resume are for.
+	// landing later is what the deferral and [Host.admissionProven] are for.
 	// Stamping at the answer would credit a round trip the node never held, and
 	// widening MayStart's window would admit on a proof older than its
 	// ttl - heartbeat promise. Shorter than the heartbeat renews MORE often,
@@ -193,7 +193,7 @@ func (h *Host) Heartbeat(ctx context.Context) []string {
 				log.WarnContext(ctx, "seat_heartbeat_unavailable", "seat", t.handle,
 					"seconds_since_renew", age.Seconds(), "ttl_seconds", h.ttl.Seconds(),
 					"error", err)
-				h.noteAdmission(ctx, t.seat, false)
+				h.admissionLost(ctx, t.seat)
 				continue
 			}
 			log.ErrorContext(ctx, "seat_dropped_unrenewable", "seat", t.handle,
@@ -214,7 +214,7 @@ func (h *Host) Heartbeat(ctx context.Context) []string {
 				}
 				continue
 			}
-			h.noteAdmission(ctx, t.seat, true)
+			h.admissionProven(ctx, t.seat)
 			continue
 		}
 

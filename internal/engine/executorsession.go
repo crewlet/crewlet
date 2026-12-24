@@ -633,6 +633,33 @@ func (k executorKeep) OpenHanded(turnID, sealed string) ([]byte, error) {
 	return []byte(plain), nil
 }
 
+// boxHandedAAD is what the secrets a kept box was handed are sealed bound to: the box,
+// whose record keeps them, since launches of several turns add to it.
+func boxHandedAAD(box string) string { return "sandbox/handed-box/" + box }
+
+// SealBoxHanded seals them for the box's record ([sandbox.KeptBox.Handed]), as
+// [executorKeep.SealHanded] does a run's.
+func (k executorKeep) SealBoxHanded(box string, handed []byte) (string, error) {
+	cipher := k.engine.Cipher()
+	if cipher == nil {
+		return "", errors.New("this node has no keyring to seal them under")
+	}
+	return cipher.Encrypt(string(handed), boxHandedAAD(box))
+}
+
+// OpenBoxHanded opens what [executorKeep.SealBoxHanded] sealed.
+func (k executorKeep) OpenBoxHanded(box, sealed string) ([]byte, error) {
+	cipher := k.engine.Cipher()
+	if cipher == nil {
+		return nil, errors.New("this node has no keyring to open them with")
+	}
+	plain, err := cipher.Decrypt(sealed, boxHandedAAD(box))
+	if err != nil {
+		return nil, err
+	}
+	return []byte(plain), nil
+}
+
 // MintedAt is the instant a turn's derived operations are minted at: its
 // work's start, or the instant the turn rebased onto where that start is past
 // the operation ledger's horizon — [rebaseFor], the one rule every operation id
@@ -810,10 +837,11 @@ func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
 // ended it or its decision was a failure, COMPLETED otherwise. It records the
 // turn's own decision and breach, never the reviewer's last word (which still
 // reads `done` after the loop overrode it), whether and where its reply was
-// delivered, what the reviewer said landed and what blocked a round.
+// delivered, the run that took its work over, what the reviewer said landed and
+// what blocked a round.
 func endingOf(res turn.Result, reply turn.Reply) executorkeep.Ending {
 	ending := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: string(res.Decision),
-		Delivered: res.Delivered}
+		HandedTo: res.HandedTo, Delivered: res.Delivered}
 	ending.DeliveredTo, ending.DeliveredAlso = replySurfaces(reply)
 	if res.Breach != nil || res.Decision == phase.Failed {
 		ending.Outcome = executorkeep.OutcomeFailed
