@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 // group is a's own copy and what b and c report of theirs, all of a stream of three.
@@ -153,9 +155,9 @@ func TestAGroupIsWholeWhileEveryCopyIsSeenWhole(t *testing.T) {
 	}
 }
 
-// menderOf is what mends the copies member a keeps under storeDir.
+// menderOf is what mends the copies member a keeps under storeDir, on a broker that writes.
 func menderOf(r *record, storeDir string) *mender {
-	return newMender(&Watch{record: r, storeDir: storeDir})
+	return newMender(&Watch{record: r, storeDir: storeDir, stopped: func() ([]stoppedwrites.Stop, error) { return nil, nil }})
 }
 
 // noStreams is a broker that answers every read of a stream with err.
@@ -408,5 +410,36 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 	m.tried["S"] = now.Add(-againAfter)
 	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "member c is away" {
 		t.Errorf("a member away: %q", why)
+	}
+}
+
+// A copy is not given away where this member's broker couldn't fill the new one: it stopped
+// writing, whichever stream it was, or can't tell. Nothing is set aside, nobody is asked for
+// the copy, and the alarm says which.
+func TestNoCopyIsGivenAwayByABrokerThatStoppedWriting(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	for name, c := range map[string]struct {
+		stops []stoppedwrites.Stop
+		err   error
+		want  string
+	}{
+		"another stream stopped":   {stops: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "T"}}, want: "stream_writes_stopped"},
+		"stopped, the rest unread": {[]stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}, stoppedwrites.ErrUnread, "stream_writes_stopped"},
+		"unread":                   {err: stoppedwrites.ErrUnread, want: "can't say"},
+	} {
+		r, own := threeCopies(held("a", 197, 70, 266), leader(held("b", 266, 1, 266)), held("c", 266, 1, 266), now)
+		storeDir := t.TempDir()
+		m := menderOf(r, storeDir)
+		m.ends = before(250)
+		m.w.stopped = func() ([]stoppedwrites.Stop, error) { return c.stops, c.err }
+		r.differs[pair{"S", "b"}] = difference{since: now.Add(-lookEvery), last: now, missing: 69}
+		m.takeNext(t.Context(), own, nil, now)
+		if got := m.w.Short(); len(got) != 1 || !strings.Contains(got[0].Refill, c.want) {
+			t.Errorf("%s: reported %+v, want the copy still short, and %q", name, got, c.want)
+		}
+		if _, err := os.Stat(filepath.Join(storeDir, AsideDir)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: something was set aside (%v)", name, err)
+		}
 	}
 }

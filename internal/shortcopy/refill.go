@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 const (
@@ -115,13 +116,15 @@ func (e ends) reachedBy(c streamCopy, stream string) bool {
 // Refill lets this member take a copy that stays short anew, and lets it finish
 // what another member began, until [Watch.Close]. It changes streams' replica
 // counts, so it is for a node that runs publishers: none does while a capacity
-// operation is open, which changes streams too. A nil watch has nothing to refill,
-// and streams kept in memory have no blocks to lose.
-func (w *Watch) Refill(ctx context.Context) {
+// operation is open, which changes streams too. stopped is what this member's broker
+// no longer writes. A nil watch has nothing to refill, and streams kept in memory have
+// no blocks to lose.
+func (w *Watch) Refill(ctx context.Context, stopped func() ([]stoppedwrites.Stop, error)) {
 	if w == nil || w.storeDir == "" {
 		return
 	}
 	w.refill.Do(func() {
+		w.stopped = stopped
 		running, stop := context.WithCancel(context.WithoutCancel(ctx))
 		w.stopMending = stop
 		w.mending.Go(func() {
@@ -418,8 +421,25 @@ func (w *Watch) fills(a *aside) {
 	w.record.filling[a.Stream] = a.short()
 }
 
-// spareNow is [record.spare] under the watch's lock.
+// unwritten is why this member's broker couldn't fill a new copy: the volume that lost
+// part of the old one failed a write too, of whatever stream, or it can't be told.
+func (w *Watch) unwritten() string {
+	stops, err := w.stopped()
+	switch {
+	case len(stops) > 0:
+		return "this node's broker has stopped writing (stream_writes_stopped): restart this node once its volume is well"
+	case err != nil:
+		return "this node's broker can't say whether it still writes its streams"
+	}
+	return ""
+}
+
+// spareNow is whether this member can take the stream's copy anew now, for its own broker
+// and the group ([record.spare]).
 func (m *mender) spareNow(stream string, own map[string]streamCopy, now time.Time) (streamCopy, string) {
+	if why := m.w.unwritten(); why != "" {
+		return streamCopy{}, why
+	}
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
 	return m.w.record.spare(stream, own, m.ends, now)

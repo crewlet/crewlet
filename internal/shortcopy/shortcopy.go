@@ -109,7 +109,8 @@
 // FROM THE REMOVAL UNTIL THE NEW COPY IS FILLED THE TWO THAT STAY ARE ALL THERE IS:
 // with either away the stream has no leader until it is back (measured in thirteen
 // stops of thirteen). So it starts only where every other member is whole, at the
-// log's end and up for a while ([record.spare], [settledFor]). An emptied copy
+// log's end and up for a while ([record.spare], [settledFor]), and never while this
+// member's broker refuses writes, which fill the new copy ([Watch.unwritten]). An emptied copy
 // remembers no vote and no acknowledgement, which is why it leaves the group rather
 // than being emptied in it: the server counts it as a new member.
 //

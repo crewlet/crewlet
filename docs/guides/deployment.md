@@ -785,7 +785,7 @@ So every member of an embedded cluster compares its number of messages with the 
 
 A rolling upgrade doesn't wait for this by itself, since a short copy doesn't show in `/ready`: pause it while the alarm stands.
 
-A refill starts only once every other member of the stream has been up for two minutes and is whole and caught up, and while the volume has room for the stream a second time and 1 GiB more. Until then the alarm says what is missing. If the group lets a second copy go by mistake, the node logs `stream_copies_let_go` and has both filled from the leader's, which is the only whole one until then.
+A refill starts only once every other member of the stream has been up for two minutes and is whole and caught up, while the volume has room for the stream a second time and 1 GiB more, and while the node's own broker [still writes](#a-stream-that-is-no-longer-written) its streams. Until then the alarm says what is missing. A member that also raises `stream_writes_stopped` can hold the refill up until it is restarted. Restart the node with the short copy at any time, another member only where this alarm doesn't say that it holds the stream whole. If the group lets a second copy go by mistake, the node logs `stream_copies_let_go` and has both filled from the leader's, which is the only whole one until then.
 
 If a try fails, the node logs `stream_copy_not_refilled` and tries again ten minutes later. If the new copy comes out short too, it logs `stream_copy_refilled_short` and makes it anew once more. A copy that is short again after the new one was whole isn't refilled while its old blocks are still there, because the volume keeps losing files, and the alarm says so. Replace the volume.
 

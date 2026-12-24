@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 const (
@@ -56,8 +57,10 @@ type Watch struct {
 	stop context.CancelFunc
 	done chan struct{}
 
-	// refill starts the mending once ([Watch.Refill]), and stopMending ends it.
+	// refill starts the mending once ([Watch.Refill]), and stopMending ends it; stopped
+	// is what this member's broker no longer writes.
 	refill      sync.Once
+	stopped     func() ([]stoppedwrites.Stop, error)
 	stopMending context.CancelFunc
 	mending     sync.WaitGroup
 }
