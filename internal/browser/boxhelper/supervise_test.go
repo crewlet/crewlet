@@ -119,6 +119,7 @@ type event struct {
 	Sent   bool   `json:"sent"`
 	Hook   string `json:"hook"`
 	Method string `json:"method"`
+	Error  string `json:"error"`
 }
 
 // supervisedAnswer is the probe's answer about the supervisor it runs.

@@ -20,6 +20,14 @@ import { shows, tabsListed } from "./pages.mjs"
 import { Prompts } from "./prompts.mjs"
 import { Report } from "./report.mjs"
 
+// tabIn is the place of Tab among the keys a call of tool with args presses, -1
+// for none: Playwright presses those of a browser_press_key's chord in turn. No
+// other tool the model may call presses it: browser_type commits a tab character
+// as text, typing slowly too, it and browser_fill_form press nothing but Enter
+// and Delete otherwise, and a key browser_evaluate's script dispatches moves no
+// focus.
+const tabIn = (tool, args) => (tool === "browser_press_key" ? String(args?.key).split("+").indexOf("Tab") : -1)
+
 // control is a person's control on the supervisor s, as live.mjs's
 // attachment takes one: view.pages is the live view's registry of pages,
 // view.changed() is told whenever what the control puts in the state changes,
@@ -63,6 +71,9 @@ class Control {
     this.again = false
     this.released = undefined
     this.settling = undefined
+    // tabbing is what each call of the model's that presses Tab told the guard
+    // (sends), [record, tab] of each page.
+    this.tabbing = new WeakMap()
     this.hold = new Hold({
       clock: s.clock,
       log: s.io.log,
@@ -120,17 +131,47 @@ class Control {
   // counted in its report, as is one while a held hold's end waits for the
   // supervisor's tab calls and its letting go (tabs), uncounted; any other
   // call is told of the ends the model was not told of, once, their tabs
-  // fenced as the call's connection fences.
+  // fenced as the call's connection fences; and one that goes on is told the
+  // guard (sends).
   hooks() {
     return {
       gate: (job, call) => {
         const refusal = this.hold.gate(job)
-        if (refusal === undefined) return this.settled(job) ?? this.ends.deny(call)
+        if (refusal === undefined) {
+          const said = this.settled(job) ?? this.ends.deny(call)
+          if (said === undefined) this.sends(call)
+          return said
+        }
         if (this.report !== undefined) this.report.refused += 1
         return refusal
       },
-      onFlight: (job, n) => this.hold.flown(job, n),
+      onFlight: (job, n, answered, failed) => {
+        this.hold.flown(job, n)
+        // A call that ran out of time goes on, so a Tab after another key may be
+        // sent yet.
+        if (failed && tabIn(answered.tool, answered.args) > 0) return undefined
+        // The model reads the answer once the guard looked, or could not in time:
+        // its next call may follow at once, and move the focus first.
+        const looks = (this.tabbing.get(answered) ?? []).map(([record, tab]) => this.guard.over(record, tab).catch(() => {}))
+        return looks.length > 0 ? this.guard.paused(Promise.all(looks)) : undefined
+      },
     }
+  }
+
+  // sends tells the guard, before the server has it, what a call of the model's
+  // may do to the focus of the tab it acts on: press Tab, or cross one still on
+  // its way. That is the server's current tab, or any where that is not known, as
+  // beside another call, which may be changing it. What was told stands however
+  // the call ends: only an answer the Tab was sent before has the guard look
+  // where that came to.
+  // The model's own click is not covered (doc.go's "The box's claim").
+  sends(call) {
+    const { order, current, astray } = this.view.pages.mirror ?? { order: [] }
+    const alone = this.hold.flight.n === 0
+    const records = alone && !astray && current !== undefined ? [current] : order
+    const tab = tabIn(call.tool, call.args) >= 0
+    if (tab) this.tabbing.set(call, records.map((record) => [record, this.guard.tabbed(record)]))
+    if (!tab || !alone) for (const record of records) this.guard.crossed(record)
   }
 
   // plays is what of a person's control the box plays, which its check-in

@@ -158,6 +158,9 @@ export class Input {
     this.held = undefined
     this.offered = undefined
     this.back = undefined
+    // tabs is the last Tab sent each page under this hold, as the guard took it
+    // (tabbed).
+    this.tabs = new Map()
   }
 
   // batch is a batch record from the relay of job, taken, or answered with
@@ -633,7 +636,7 @@ export class Input {
     const keyboard = record.page.keyboard
     const why = await this.modifiers(record, e.modifiers ?? [], key)
     if (why !== undefined) return why
-    if (key === "Tab") this.guard.tabbed(record)
+    if (key === "Tab") this.tabs.set(record, this.guard.tabbed(record))
     if (e.action === "down") return this.call(record, () => keyboard.down(key), { press: { key } })
     if (e.action === "up") return this.call(record, () => keyboard.up(key), { lift: { key } })
     return this.call(record, () => keyboard.press(key))
@@ -706,13 +709,21 @@ export class Input {
   // control.event_ms or the hold.
   async finding(turn, record) {
     if (turn.found !== undefined && turn.on === record) return undefined
-    const read = await this.within(this.guard.check(record))
+    const read = await this.checked(record)
     if (read === LATE || read.error !== undefined) return "no_answer"
     if (!this.holds()) return "not_held"
     turn.found = read.value
     turn.on = record
     turn.fresh = true
     return undefined
+  }
+
+  // checked is the guard's finding on record's page, as within answers, the guard
+  // told where none waits for it any longer.
+  async checked(record, how) {
+    const read = await this.within(this.guard.check(record, how))
+    if (read === LATE) this.guard.left(record)
+    return read
   }
 
   // asked is unknown_field naming id, an unknown field's or a document's,
@@ -733,7 +744,7 @@ export class Input {
     if (record === undefined || record.closed) return "no_tab"
     if (record.crashed) return "page_crashed"
     if (this.prompts.dialogOn(record.page)) return "dialog_open"
-    const read = await this.within(this.guard.check(record, { copy: this.bounds.text_chars }))
+    const read = await this.checked(record, { copy: this.bounds.text_chars })
     if (read === LATE || read.error !== undefined) return "no_answer"
     if (!this.holds()) return "not_held"
     turn.found = read.value
@@ -846,10 +857,15 @@ export class Input {
 
   // ended is an end of the hold, as the control tells it: what is pressed let
   // go, answered once that is done and the batch being applied has stopped,
-  // which it does at its next call (holds).
-  ended() {
+  // which it does at its next call (holds). Then the guard looks where each Tab
+  // came to, before the model's next call may move the focus, waited for by
+  // nothing: a page that closed by then has no answer.
+  async ended() {
     this.guard.ended()
-    return Promise.allSettled([this.release(), this.applying])
+    const tabs = [...this.tabs]
+    this.tabs.clear()
+    await Promise.allSettled([this.release(), this.applying])
+    for (const [record, tab] of tabs) this.guard.over(record, tab).catch(() => {})
   }
 
   // launched is a browser launched in place of another: what was pressed in
@@ -859,6 +875,7 @@ export class Input {
     this.offered = undefined
     this.back = undefined
     this.releasing = undefined
+    this.tabs.clear()
   }
 
   // tab puts the tab e names in view, what is pressed let go first: the
@@ -885,6 +902,7 @@ export class Input {
     if (record === undefined || record.closed) return "no_tab"
     if (record.crashed) return "page_crashed"
     this.prompts.touched(record.page)
+    await this.guard.leaving(record, this.tabs.get(record))
     const navigate = () => record.page[NAVIGATE[e.action]]({ waitUntil: "commit" })
     return this.call(record, navigate, { late: "nav_failed", threw: "nav_failed" })
   }
