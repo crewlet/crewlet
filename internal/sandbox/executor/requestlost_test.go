@@ -292,8 +292,8 @@ logging.getLogger(sys.argv[2]).log(int(sys.argv[3]), "%s", sys.argv[4])
 // and with none of the warning's words: a reply dropped part-way, and a call
 // whose connection failed; a status error, on either logger, marks nothing.
 //
-// Mutation: drop a logger, take every failed call, or write the words, and a
-// row goes red.
+// Mutation: drop a logger, take every failed call, name one kind of drop, or
+// write the words, and a row goes red.
 func TestTheHermesPluginMarksALostRequest(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "Hermes's plugin runs on it", "install python3")
@@ -308,6 +308,9 @@ func TestTheHermesPluginMarksALostRequest(t *testing.T) {
 		{"agent.stream_diag", "30", "Stream drop on attempt 1/3 — retrying. subagent_id=sa-0 depth=1 error_type=RemoteProtocolError", true},
 		{"agent.stream_diag", "30", "Stream drop on attempt 1/10 — retrying. subagent_id=sa-0 depth=1 error_type=RemoteProtocolError", true},
 		{"agent.stream_diag", "30", "Stream drop on attempt 3/3 — retrying. subagent_id=sa-0 depth=1 error_type=RemoteProtocolError", false},
+		{"agent.stream_diag", "30", "Stream drop mid tool-call on attempt 1/3 — retrying. subagent_id=- depth=0 error_type=RemoteProtocolError", true},
+		{"agent.stream_diag", "30", "Stream exhausted on attempt 3/3 — retrying. subagent_id=- depth=0 error_type=RemoteProtocolError", false},
+		{"agent.stream_diag", "30", "Streaming failed after partial delivery, not retrying: on attempt 1/3", false},
 		{"agent.conversation_loop", "30", "API call failed (attempt 1/3) error_type=APIConnectionError thread=t provider=p summary=Connection error.", true},
 		{"agent.conversation_loop", "30", "API call failed (attempt 1/3) error_type=APITimeoutError thread=t provider=p summary=Request timed out.", true},
 		{"agent.conversation_loop", "30", "API call failed (attempt 1/3) error_type=InternalServerError thread=t provider=p summary=HTTP 500: Connection words", false},
@@ -642,7 +645,7 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 	elsewhere := map[string][2]types.SpendGapWhy{
 		executor.AntigravityCLIName: {unread, unread}, executor.ClaudeCodeName: {"", ""},
 		executor.CodexName: {unread, unread}, executor.CopilotName: {"", lost},
-		executor.HermesName: {unread, unread}, executor.MuseName: {"", lost}, executor.PiName: {unread, lost},
+		executor.HermesName: {unread, lost}, executor.MuseName: {"", lost}, executor.PiName: {unread, lost},
 	}
 	chargeNone := []string{executor.HermesName, executor.MuseName, executor.PiName}
 	for _, name := range executor.Names() {

@@ -529,7 +529,7 @@ first = loads[0]
 fire(first, "pre_api_request", api_request_id="r1")
 last = load()
 logging.getLogger("agent.stream_diag").warning("Stream drop on attempt 1/3")
-lost = open(json.load(open(sys.argv[2]))["record"]).read().count("request_lost")
+lost = open(json.load(open(sys.argv[2]))["record"]).read().count('"crewlet.request_lost"')
 fire(last, "post_api_request", api_request_id="r1", usage={}, response={})
 print(json.dumps({"polls": sum(t.name == "crewlet-notes" for t in threading.enumerate()), "lost": lost,
                   "open": open(sys.argv[3]).read(), "hooks": {n: len(f) for n, f in last.items()} ==

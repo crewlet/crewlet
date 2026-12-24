@@ -863,6 +863,9 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 			"while it works and no skill it loads is reported"}},
 		"a logger gone": {moved: gone("agent/stream_diag.py"),
 			said: []string{"a model request Hermes loses and sends again is not counted, since this Hermes Agent has no agent.stream_diag"}},
+		"a loss's warning renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "agent/turn_recovery.py", "log_api_error_attempt")
+		}, said: []string{"is not counted, since this Hermes Agent has no agent.turn_recovery.log_api_error_attempt"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -84,16 +84,21 @@ _END_KEPT = 1024
 _FLOOR_RESULT_CHARS = 8_000
 
 # The record's line for a request Hermes lost and sends again (requestlost.go's lostRequestMark), and the warnings
-# that say so, the main loop's or a subagent's, on either logger or one below it: a reply dropped part-way and a
-# failed call whose error is its connection's, each with an attempt left (measured on 0.23.3). A status error's is of
+# that say so, the main loop's or a subagent's, on either logger or one below it: a reply dropped part-way, WHATEVER
+# HERMES CALLS THE DROP ("drop", "drop mid tool-call"; "exhausted" comes on the last attempt alone), and a failed
+# call whose error is its connection's, each with an attempt left (measured on 0.23.3). A status error's is of
 # another type: a 429 or a 500 bills nothing. One whose connection was never made was not sent; a refused port reads
 # as any other APIConnectionError, so it is marked.
 _REQUEST_LOST = '{"type":"crewlet.request_lost"}'
+# The record's lines for a run whose losses the plugin hears, and for one where that ceased (requestlost.go's
+# lostHeardMark and lostUnreadMark): with neither, or the second, the run's spend is marked as not read for them.
+_LOSSES_HEARD = '{"type":"crewlet.request_lost_heard"}'
+_LOSSES_UNHEARD = '{"type":"crewlet.request_lost_unread"}'
 # The open file's one line while a request has no answer (requestended.go's unansweredMark).
 _REQUEST_UNANSWERED = '{"type":"crewlet.request_unanswered"}'
 _LOST_LOGGERS = ("agent.stream_diag", "agent.conversation_loop")
 _LOST_WARNING = re.compile(
-    r"^Stream drop on attempt (\d+)/(?!\1\b)\d+|^API call failed \(attempt (\d+)/(?!\2\))\d+\) error_type="
+    r"^Stream .{1,80}? on attempt (\d+)/(?!\1\b)\d+|^API call failed \(attempt (\d+)/(?!\2\))\d+\) error_type="
     r"(?!Connect(?:Timeout|Error)\b|PoolTimeout\b)\w*(?:Connection|Timeout|Protocol|Read|Network)\w*"
 )
 
@@ -103,11 +108,14 @@ _wake = threading.Event()
 
 
 class _LostRequests(logging.Handler):
-    """Writes _REQUEST_LOST in record for each warning that says a request was lost, and none of its words."""
+    """Writes _REQUEST_LOST in record for each warning that says a request was lost, and none of its words. ONE LOST
+    WHILE HERMES LOADS ITS PLUGINS AGAIN IS MARKED TOO: a reload empties Hermes's hooks, not Python's loggers, which
+    this hangs on once a process (register)."""
 
     def __init__(self, record):
         super().__init__(logging.WARNING)
         self.record = record
+        self.said = None
 
     def emit(self, entry):
         try:
@@ -117,6 +125,40 @@ class _LostRequests(logging.Handler):
                 f.write(_REQUEST_LOST + "\n")
         except Exception as err:  # a warning of Hermes's never fails its request, nor is printed
             sys.stderr.write("crewlet: a model request Hermes lost could not be marked: %s\n" % type(err).__name__)
+
+    def hears(self):
+        """Whether a request Hermes loses now would be marked, ASKED OF THE HERMES THAT RUNS, NEVER OF ITS RELEASE: the
+        two functions that warn of one still hold the words _LOST_WARNING reads, and the logger each writes to lets a
+        warning through to this handler. What cannot be looked up is not heard."""
+        try:
+            from agent.stream_diag import log_stream_retry
+            from agent.turn_recovery import log_api_error_attempt
+            return (self._reaches(log_stream_retry, "Stream %s on attempt %s/%s") and
+                    self._reaches(log_api_error_attempt, "API call failed (%s) error_type=%s", "attempt "))
+        except Exception:
+            return False
+
+    def _reaches(self, warns, *words):
+        held = [text for text in warns.__code__.co_consts if isinstance(text, str)]
+        if not all(any(text.startswith(word) for text in held) for word in words):
+            return False
+        log = warns.__globals__["logger"]
+        if log.filters or not log.isEnabledFor(logging.WARNING):
+            return False
+        while log and self not in log.handlers:
+            log = log.parent if log.propagate else None
+        return log is not None
+
+    def say(self, **_):
+        """Writes in record, before the run's first request, whether its losses are heard, and once that ceases: a no is
+        for good, since one may have gone unheard."""
+        heard = self.hears()
+        with _lock:
+            if self.said is False or self.said == heard:
+                return
+            self.said = heard
+            with open(self.record, "a", encoding="utf-8") as f:
+                f.write((_LOSSES_HEARD if heard else _LOSSES_UNHEARD) + "\n")
 
 
 class _OpenRequests:
@@ -284,6 +326,8 @@ def _hook_up(ctx, settings):
         lost = _LostRequests(record)
         for name in _LOST_LOGGERS:
             logging.getLogger(name).addHandler(lost)
+        for asks in ("pre_api_request", "post_llm_call"):
+            ctx.register_hook(asks, lost.say)
 
     # A DELEGATED SUBAGENT'S TURN fires these hooks too, under its own session with parent_session_id set, inside
     # the run's turn (measured on 0.23.3); the notes are the run's session's, so only its own turns count: the
