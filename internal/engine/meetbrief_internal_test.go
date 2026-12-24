@@ -38,15 +38,13 @@ func TestAMeetsMessageAJobNeverReadIsToldByTheNextBrief(t *testing.T) {
 		"the meet closed since": {says: "The meet has closed since", then: func(t *testing.T, e *Engine, _ *silentMeets,
 			id uuid.UUID) {
 			meetMoves(t, e, id, func(m meet.Meet) (meet.Meet, error) {
-				next, _, err := closeWithWord(m, "ops", meet.CloseOutcome, time.Now())
-				return next, err
+				return m.CloseSaid("ops", meet.CloseOutcome, time.Now())
 			})
 		}},
 		"the run left it since": {says: "This run has left the meet since", then: func(t *testing.T, e *Engine,
 			_ *silentMeets, id uuid.UUID) {
 			meetMoves(t, e, id, func(m meet.Meet) (meet.Meet, error) {
-				next, _, err := m.Leave("swe", meet.ReasonEnded, time.Now())
-				return next, err
+				return m.LeaveSaid("swe", meet.ReasonEnded, time.Now())
 			})
 		}},
 		"its record unread": {says: "could not be read just now", then: func(_ *testing.T, _ *Engine, meets *silentMeets,
