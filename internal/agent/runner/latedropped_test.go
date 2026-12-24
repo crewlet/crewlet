@@ -39,7 +39,7 @@ func TestADroppedLateCallIsToldPastEverySavePoint(t *testing.T) {
 	}{
 		"a session saved after every call the log took": {through: 300},
 		"a session saved before the dropped middle": {through: 100,
-			afterSave: "(+100 further calls this run made after the session above was saved,"},
+			afterSave: "(+100 more calls this run made after the session above was saved,"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -48,10 +48,10 @@ func TestADroppedLateCallIsToldPastEverySavePoint(t *testing.T) {
 			brief := lostRelaunch(t, basis, runner.Resume{Bridged: bridged,
 				Elided: []ledger.Elided{{Name: "jira_create", Calls: 100}}, LateElided: 1}).Session.Brief
 			at := strings.Index(brief, lateHeading)
-			if at < 0 || !strings.Contains(brief[at:], "(+1 further such call,") {
+			if at < 0 || !strings.Contains(brief[at:], "(+1 more such call,") {
 				t.Errorf("the late call the log dropped is not counted under the late calls' words:\n%s", brief)
 			}
-			if strings.Contains(brief, "(+1 further call this run made") {
+			if strings.Contains(brief, "(+1 more call this run made") {
 				t.Errorf("the late call the log dropped is counted as a call the session's own run made after "+
 					"it was saved:\n%s", brief)
 			}

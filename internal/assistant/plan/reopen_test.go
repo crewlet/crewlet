@@ -264,8 +264,8 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	}
 	guided := card
 	guided.Mode = wire.PlanGuide
-	if next := plan.Next(guided, held); !strings.Contains(next, "a credential that only the person's "+
-		"own press saves") || strings.Contains(next, "The plan is running") {
+	if next := plan.Next(guided, held); !strings.Contains(next, "which only the person's own press "+
+		"saves") || strings.Contains(next, "The plan is running") {
 		t.Errorf("a walked-through plan's key step reads %q, want the person's own press", next)
 	}
 }
@@ -335,7 +335,7 @@ func TestWhereTheChatMovesThePlanItsWordsNameTheMove(t *testing.T) {
 		card  wire.PlanCard
 		moved string
 	}{
-		{"unstarted", with("", func(*wire.PlanStep) {}), "make that move with " + move},
+		{"unstarted", with("", func(*wire.PlanStep) {}), "call " + move + " first"},
 		{"worked by itself", with(wire.PlanAuto, func(*wire.PlanStep) {}), "make the resume move with " + move},
 		{"held for the person's word", with(wire.PlanAuto, func(s *wire.PlanStep) { s.AwaitsPress = true }),
 			"asked to go on, make the resume move with " + move},

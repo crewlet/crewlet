@@ -71,7 +71,7 @@ func takenAsk(ctx context.Context, args codingArgs, hooks codingHooks, thread *c
 	stream codingStream) error {
 	if told, err := toldOfTakes(args); err != nil || !told {
 		return fmt.Errorf("the run's standing instructions never say a person can take its browser "+
-			"(%q): %v", seatbrowser.GoOnWords, err)
+			"(%q): %v", takesTold, err)
 	}
 	s, err := openBrowse(ctx, args)
 	if err != nil {
@@ -218,8 +218,12 @@ func nextCall(release string) (BrowserCall, error) {
 	return call, os.Remove(file)
 }
 
+// takesTold is what the engine's brief says of a browser a person can take
+// (sandbox.BrowserOutcome.Brief), and of no other.
+const takesTold = "can take control of your browser from the dashboard"
+
 // toldOfTakes reports whether the run's standing instructions tell it a
-// person can take its browser, in the words every refusal closes with.
+// person can take its browser.
 func toldOfTakes(args codingArgs) (bool, error) {
 	if args.systemFile == "" {
 		return false, errors.New("the run was handed no system prompt")
@@ -228,5 +232,5 @@ func toldOfTakes(args codingArgs) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return strings.Contains(string(raw), seatbrowser.GoOnWords), nil
+	return strings.Contains(string(raw), takesTold), nil
 }

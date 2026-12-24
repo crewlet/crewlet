@@ -210,7 +210,7 @@ func TestGoldenAnUndeliveredDoneIsOverturnedAndTheSecondRoundDelivers(t *testing
 		t.Fatalf("%d runs were launched, want two", len(plays))
 	}
 	second := plays[1].req.Brief
-	if !strings.Contains(second, "requester will never see it") {
+	if !strings.Contains(second, "The requester will never see this turn's answer") {
 		t.Fatalf("the override's correction never reached the second run:\n%s", second)
 	}
 	// And the ledger told the second round what round one already did, so
@@ -497,7 +497,7 @@ func TestGoldenAMalformedSubmissionIsRetriedInsideThePhase(t *testing.T) {
 		t.Errorf("rounds = %d — the retry should have stayed inside the run", res.Rounds)
 	}
 	// The failure text reached the run as the call's answer.
-	if !sawResult(plays, "delivered, no_action or blocked") {
+	if !sawResult(plays, "delivered, no_action, blocked or handed_over") {
 		t.Error("the run was not told why its submission was refused")
 	}
 }
@@ -658,7 +658,7 @@ func TestGoldenAnAskWithADecisionEndsTheTurnBlockedOnThatBranch(t *testing.T) {
 	first := plays[0].req.System
 	for _, want := range []string{
 		"## When a decision is not yours to make",
-		"END THIS TURN BLOCKED ON THAT BRANCH",
+		"Don't choose for them",
 	} {
 		if !strings.Contains(first, want) {
 			t.Errorf("the executor's prompt lacks %q", want)

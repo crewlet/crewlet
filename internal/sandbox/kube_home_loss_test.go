@@ -167,7 +167,7 @@ func TestAHomeTakenSinceItWasReadKeepsItsClaimAndIsToldTaken(t *testing.T) {
 						}
 						return false, nil, nil
 					})
-			} else if lost, err := homes.KeptRecords().Take(t.Context(), box, "t1", "t2"); err != nil || lost != "" {
+			} else if lost, err := homes.KeptRecords().Take(t.Context(), sandbox.KeptBox{Box: box, Turn: "t1"}, "t2", ""); err != nil || lost != "" {
 				t.Fatalf("Take = %q, %v; want it won", lost, err)
 			}
 			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
@@ -245,7 +245,7 @@ func (u *lossUses) UpdateKeptHome(ctx context.Context, h coord.KeptHome) (bool, 
 // takenBy takes the home read names for turn on homes.
 func takenBy(t *testing.T, homes *sandbox.KubeHomes, read sandbox.KeptBox, turn string) {
 	t.Helper()
-	if lost, err := homes.KeptRecords().Take(t.Context(), read.Box, read.Turn, turn); err != nil || lost != "" {
+	if lost, err := homes.KeptRecords().Take(t.Context(), sandbox.KeptBox{Box: read.Box, Turn: read.Turn}, turn, ""); err != nil || lost != "" {
 		t.Errorf("Take by %s = %q, %v; want it won", turn, lost, err)
 	}
 }
@@ -507,7 +507,7 @@ func TestATakenHomeIsRecordedTakenHoweverItsTakeEnds(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			onClaims(r.f, "update", func(k8stesting.Action) (bool, error) { cancel(); return false, nil })
-			if lost, err := r.homes.KeptRecords().Take(ctx, r.read.Box, "t1", "t2"); err != nil || lost != "" {
+			if lost, err := r.homes.KeptRecords().Take(ctx, sandbox.KeptBox{Box: r.read.Box, Turn: "t1"}, "t2", ""); err != nil || lost != "" {
 				t.Errorf("Take = %q, %v; want it won", lost, err)
 			}
 			if ctx.Err() == nil {
@@ -767,7 +767,7 @@ func TestALaunchCancelledAsItsHomeWentReadsWhy(t *testing.T) {
 		return true, apierrors.NewNotFound(corev1.Resource("persistentvolumeclaims"),
 			action.(k8stesting.GetAction).GetName())
 	})
-	lost, err := homes.KeptRecords().Take(ctx, read.Box, read.Turn, "t2")
+	lost, err := homes.KeptRecords().Take(ctx, sandbox.KeptBox{Box: read.Box, Turn: read.Turn}, "t2", "")
 	if err != nil || lost != executorkeep.BoxAged || ctx.Err() == nil {
 		t.Errorf("Take = %q, %v (cancelled %v); want aged", lost, err, ctx.Err() != nil)
 	}

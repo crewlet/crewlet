@@ -43,13 +43,20 @@ var (
 	ChatHeldOldestStatement       = chatHeldOldestStatement
 	ChatRoomRotationStatement     = chatRoomRotationStatement
 	ChatHeldDocStatement          = chatHeldDocStatement
-	ChatDocTermsStatement         = chatDocTermsStatement
+	ChatPrunedDocsStatement       = chatPrunedDocsStatement
+	ChatDropBatchStatement        = chatDropBatchStatement
 	ChatClearPostingsStatement    = chatClearPostingsStatement
 	ChatRemoveDocStatement        = chatRemoveDocStatement
-	ChatDocUpsertStatement        = chatDocUpsertStatement
-	ChatRangeSizeStatement        = chatRangeSizeStatement
-	ChatRangeTermsStatement       = chatRangeTermsStatement
-	ChatRangeDropStatement        = chatRangeDropStatement
+	ChatDocInsertStatement        = chatDocInsertStatement
+	ChatDocRewriteStatement       = chatDocRewriteStatement
+	ChatLastDocStatement          = chatLastDocStatement
+	ChatRoomNumberStatement       = chatRoomNumberStatement
+	ChatMoveRoomStatement         = chatMoveRoomStatement
+	ChatForgetRoomStatement       = chatForgetRoomStatement
+	ChatSpeakerNumberStatement    = chatSpeakerNumberStatement
+	ChatForgetWriterStatement     = chatForgetWriterStatement
+	ChatForgetSpeakerStatement    = chatForgetSpeakerStatement
+	ChatForgetTermsStatement      = chatForgetTermsStatement
 	ChatWatermarkStatement        = chatWatermarkStatement
 	ChatErasedThroughStatement    = chatErasedThroughStatement
 	ChatAdvanceWatermarkStatement = chatAdvanceWatermarkStatement
@@ -57,21 +64,31 @@ var (
 	ChatBeginRebuildStatement     = chatBeginRebuildStatement
 	ChatStateStatement            = chatStateStatement
 	ChatRecordInstanceStatement   = chatRecordInstanceStatement
-	ChatDropBatchStatement        = chatDropBatchStatement
 	ChatRebuiltStatement          = chatRebuiltStatement
 	ChatCorpusStatement           = chatCorpusStatement
 	ChatRebuiltDrops              = chatRebuiltDrops
-	ChatRoomsCorpusStatement      = chatRoomsCorpusStatement
-	ChatTermDocsStatement         = chatTermDocsStatement
-	ChatPostingScanStatement      = chatPostingScanStatement
+	ChatRoomsStatement            = chatRoomsStatement
+	ChatSpeakerStatement          = chatSpeakerStatement
+	ChatTermStatement             = chatTermStatement
+	ChatBeforeStatement           = chatBeforeStatement
+	ChatStretchStatement          = chatStretchStatement
+	ChatLookUpStatement           = chatLookUpStatement
+	ChatNewestStatement           = chatNewestStatement
+	ChatSinceStatement            = chatSinceStatement
+	ChatIDsStatement              = chatIDsStatement
 	ChatHydrateStatement          = chatHydrateStatement
-	ChatEmptiedRoomsStatement     = chatEmptiedRoomsStatement
-	ChatEmptiedTermsStatement     = chatEmptiedTermsStatement
 )
 
-// MaxChatPostings is [maxChatPostings], for the gate that holds which postings a
-// frequent chat term keeps.
-const MaxChatPostings = maxChatPostings
+// SetChatScan bounds what reading a word may cost a search of x, for the cases that reach the bound
+// with a small corpus.
+func SetChatScan(x *ChatIndexer, n int64) { x.scan = n }
+
+// ChatWholeWords is how many words of a search may each be read as far as that, and ChatSearchWords
+// how many of a question's it looks for.
+const (
+	ChatWholeWords  = chatWholeWords
+	ChatSearchWords = chatSearchWords
+)
 
 // The change index's statements and builders, for its plan gate.
 var (

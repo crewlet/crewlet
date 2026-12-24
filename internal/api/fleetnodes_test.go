@@ -1,0 +1,180 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// fakeFleetNodes is the seam a node is told through: the orders it was given, and the
+// refusal it answers them with.
+type fakeFleetNodes struct {
+	orders []toldNode
+	refuse error
+	away   []engine.AwayNode
+}
+
+type toldNode struct {
+	node  string
+	order engine.NodeOrder
+}
+
+func (f *fakeFleetNodes) Order(_ context.Context, node string, order engine.NodeOrder) (engine.AwayNode, error) {
+	f.orders = append(f.orders, toldNode{node, order})
+	if f.refuse != nil {
+		return engine.AwayNode{}, f.refuse
+	}
+	return engine.AwayNode{Node: node, Reason: coord.AwayRestart, State: coord.AwayDraining, Mode: string(order.Mode),
+		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: clock, InFlight: 2}, nil
+}
+
+func (f *fakeFleetNodes) Away(context.Context) ([]engine.AwayNode, error) { return f.away, nil }
+
+// AN ORDER REACHES THE ENGINE AS IT WAS ASKED, for the node the path names and by whoever
+// asked, once the node was named twice: a person's slip on a list of nodes hands back
+// every seat of the wrong one.
+//
+// Mutation: take an order nobody confirmed; swap the verbs; force, or hurry, one that
+// didn't ask for it.
+func TestAnOrderReachesTheEngineAsItWasAsked(t *testing.T) {
+	t.Parallel()
+	seam, b := &fakeFleetNodes{}, closedPosture()
+	a := newApp(t, api.Options{Bootstrap: &b, FleetNodes: seam})
+
+	anonymous := httptest.NewRecorder()
+	a.ServeHTTP(anonymous, httptest.NewRequest(http.MethodPost, "/fleet/restart/node-b?confirm=node-b", nil))
+	if anonymous.Code != http.StatusUnauthorized {
+		t.Errorf("a restart nobody signed in for answered %d", anonymous.Code)
+	}
+	for path, code := range map[string]string{
+		"/fleet/restart/node-b":                "confirm_required",
+		"/fleet/drain/node-b?confirm=node-c":   "confirm_required",
+		"/fleet/restart/-node?confirm=-node":   "node_order_invalid",
+		"/fleet/drain/node%20b?confirm=node b": "node_order_invalid",
+	} {
+		status, body := removeBroker(t, a, strings.ReplaceAll(path, " ", "%20"))
+		if hint, _ := body["hint"].(string); status != http.StatusBadRequest || body["error"] != code || hint == "" {
+			t.Errorf("POST %s answered %d %v, want 400 %s with a hint", path, status, body, code)
+		}
+	}
+	if len(seam.orders) != 0 {
+		t.Fatalf("the engine was asked %+v by requests that name no order", seam.orders)
+	}
+
+	by := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}
+	for path, want := range map[string]toldNode{
+		"/fleet/restart/node-b?confirm=node-b": {"node-b", engine.NodeOrder{Op: engine.NodeRestart, By: by}},
+		"/fleet/drain/node-a?confirm=node-a":   {"node-a", engine.NodeOrder{Op: engine.NodeDrain, By: by}},
+		"/fleet/restart/node-b?confirm=node-b&mode=seal&now=true": {"node-b",
+			engine.NodeOrder{Op: engine.NodeRestart, Mode: statelog.ModeSeal, Now: true, By: by}},
+		"/fleet/drain/node-b?confirm=node-b&force=true": {"node-b",
+			engine.NodeOrder{Op: engine.NodeDrain, Force: true, By: by}},
+	} {
+		seam.orders = nil
+		status, body := removeBroker(t, a, path)
+		if status != http.StatusAccepted || body["node"] != want.node || body["state"] != "draining" ||
+			body["in_flight"] != 2.0 {
+			t.Errorf("POST %s answered %d %v, want 202 and what the node says of itself", path, status, body)
+		}
+		if len(seam.orders) != 1 || seam.orders[0] != want {
+			t.Errorf("POST %s asked the engine %+v, want %+v", path, seam.orders, want)
+		}
+	}
+}
+
+// EVERY REFUSAL SENDS A PERSON SOMEWHERE OF ITS OWN and leaves a record that says so. One
+// nobody answered isn't a refusal: the node may be doing it, and a record that calls it
+// refused hides what stopped the node. ONE THAT FORCING GETS PAST says so, and no other: a
+// surface offers what the refusal names.
+//
+// Mutation: answer two of them alike; record an unanswered order as refused; send a 503
+// without its wait; offer forcing for a node that is starting, or not for one the broker
+// needs.
+func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
+	t.Parallel()
+	seam, audit, b := &fakeFleetNodes{}, &operateAudit{}, closedPosture()
+	a := newApp(t, api.Options{Bootstrap: &b, FleetNodes: seam, Audit: audit})
+	wrapped := func(err error) error { return fmt.Errorf("%w (node-b: why)", err) }
+	for _, tc := range []struct {
+		err     error
+		status  int
+		code    string
+		detail  string
+		outcome types.AuditOutcome
+		refusal string
+	}{
+		{nil, http.StatusAccepted, "", "", types.AuditApplied, ""},
+		{&engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}},
+			http.StatusConflict, "nodes_away", "node-c is restarting", types.AuditRefused, "nodes_away"},
+		{&engine.BrokerNeedsNode{Node: "node-b", Down: []string{"node-c"}},
+			http.StatusConflict, "node_needed", `"node-c" isn't running`, types.AuditRefused, "node_needed"},
+		{&engine.WouldNotStart{Node: "node-b", Reason: "no such key"}, http.StatusConflict, "node_would_not_start",
+			"node-b wouldn't start again: no such key", types.AuditRefused, "node_would_not_start"},
+		{wrapped(engine.ErrInvalidNodeOrder), http.StatusBadRequest, "node_order_invalid", "why",
+			types.AuditRefused, "node_order_invalid"},
+		{wrapped(engine.ErrNodeNotRunning), http.StatusNotFound, "node_not_running", "why",
+			types.AuditRefused, "node_not_running"},
+		{wrapped(engine.ErrNodeStarting), http.StatusConflict, "node_starting", "why", types.AuditRefused, "node_starting"},
+		{wrapped(engine.ErrNodeRestarting), http.StatusConflict, "node_restarting", "why",
+			types.AuditRefused, "node_restarting"},
+		{wrapped(engine.ErrNodeStopping), http.StatusConflict, "node_stopping", "why", types.AuditRefused, "node_stopping"},
+		{wrapped(engine.ErrNodeRestarted), http.StatusConflict, "node_restarted", "why",
+			types.AuditRefused, "node_restarted"},
+		{wrapped(engine.ErrNodeUndecided), http.StatusServiceUnavailable, "node_undecided", "why",
+			types.AuditRefused, "node_undecided"},
+		{wrapped(engine.ErrNodeNotAsked), http.StatusServiceUnavailable, "node_not_asked", "why",
+			types.AuditRefused, "node_not_asked"},
+		{wrapped(engine.ErrNodeUnanswered), http.StatusGatewayTimeout, "node_unanswered", "why", types.AuditUnknown, ""},
+		{errors.New("the disk is full"), http.StatusInternalServerError, "node_order_failed", "The disk is full",
+			types.AuditFailed, ""},
+	} {
+		seam.refuse, audit.records = tc.err, nil
+		rec := send(t, a, http.MethodPost, "/fleet/restart/node-b?confirm=node-b&mode=seal&now=true&force=true")
+		var body struct {
+			Error, Detail, Hint string
+			Actions             []statelog.GateAction
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != tc.status || body.Error != tc.code {
+			t.Errorf("%v answered %d %s, want %d %s", tc.err, rec.Code, rec.Body, tc.status, tc.code)
+		}
+		var past []statelog.GateAction
+		if slices.Contains([]string{"nodes_away", "node_needed", "node_would_not_start", "node_undecided"}, tc.code) {
+			past = []statelog.GateAction{statelog.GateWait, statelog.GateForce}
+		}
+		if !slices.Equal(body.Actions, past) {
+			t.Errorf("%v offers %v to get past it, want %v", tc.err, body.Actions, past)
+		}
+		if !strings.Contains(body.Detail, tc.detail) || (tc.err != nil) != (body.Hint != "") {
+			t.Errorf("%v says %+v, want %q and what to do", tc.err, body, tc.detail)
+		}
+		if waits := rec.Header().Get("Retry-After") != ""; waits != (tc.status == http.StatusServiceUnavailable) {
+			t.Errorf("%v answered %d with Retry-After %q", tc.err, rec.Code, rec.Header().Get("Retry-After"))
+		}
+		if len(audit.records) != 1 {
+			t.Errorf("%v left %d records, want one", tc.err, len(audit.records))
+			continue
+		}
+		want := types.NewNodeOrdered(types.NodeOrdered{ActorName: "token:founder", ActorKind: string(iam.ActorOperator),
+			OperatorID: "token:founder", Ordered: "node-b", Action: "restart", Mode: "seal", Now: true, Force: true,
+			Remote: "192.0.2.1", Outcome: tc.outcome, Refusal: tc.refusal})
+		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || *got != want {
+			t.Errorf("%v is recorded as %+v, want %+v", tc.err, audit.records[0], want)
+		}
+	}
+}

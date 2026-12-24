@@ -486,7 +486,7 @@ func (w *Waiter) reclaimHostBox(ctx context.Context, manager *Manager, box HostB
 	}
 	killCtx, cancel := detached(ctx)
 	defer cancel()
-	if err := provider.Kill(killCtx, box.SandboxID); err != nil {
+	if err := EndBox(killCtx, provider, box.SandboxID); err != nil {
 		log.WarnContext(ctx, "sandbox_host_box_reclaim_failed", "turn_id", box.TurnID,
 			"sandbox_id", box.SandboxID, "error", err.Error())
 		return

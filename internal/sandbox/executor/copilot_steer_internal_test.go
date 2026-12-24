@@ -370,6 +370,41 @@ func TestTheCopilotExtensionSendsANoteWhileTheMainAgentWorks(t *testing.T) {
 	route.none(1500*time.Millisecond, "the main agent went idle")
 }
 
+// AN EXTENSION DOES NOTHING IN A SESSION THAT IS NOT ITS RUN'S: told another run's
+// name, or none (a person's own session over the same home), it joins with no hooks,
+// says nothing and asks nothing; told its own, it works.
+//
+// Mutation, red: arm it whatever it is told.
+func TestACopilotExtensionIsIdleInAnySessionButItsRuns(t *testing.T) {
+	const own = "crewlet-notes-00000000000a"
+	for name, tc := range map[string]struct {
+		env   []string
+		works bool
+	}{
+		"its own run's":       {env: []string{copilotExtensionVar + "=" + own}, works: true},
+		"another box's run's": {env: []string{copilotExtensionVar + "=crewlet-notes-00000000000b"}},
+		"a person's":          {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			route := newCopilotRoute(t)
+			p := startCopilotProbe(t, copilotExtensionSettings{URL: route.url, Cap: 1, Name: own}, tc.env...)
+			if joined := p.expect("joined"); len(joined.Hooks) > 0 != tc.works {
+				t.Fatalf("it joined with the hooks %v, want any: %v", joined.Hooks, tc.works)
+			}
+			if tc.works {
+				p.expectArmed()
+			}
+			p.event("assistant.turn_start", "", nil)
+			if tc.works {
+				route.next("GET notes", "poll as the main agent works").reply(http.StatusNoContent, "")
+				return
+			}
+			p.quiet(300*time.Millisecond, "the main agent worked in another's session")
+			route.none(300*time.Millisecond, "the main agent worked in another's session")
+		})
+	}
+}
+
 // As the main agent stops, the route is asked once more and a waiting note
 // sent — the run answers it before it ends; one note answered twice by the two
 // asks is sent once.

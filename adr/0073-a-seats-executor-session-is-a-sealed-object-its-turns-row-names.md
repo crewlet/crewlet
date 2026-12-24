@@ -707,7 +707,7 @@
   - `internal/agent/runner.TestAHeldCallLikeALateCallIsListedAgainForEveryHarness`
   - `internal/agent/runner.TestACallTheWordsSayTheSessionLacksBringsNoListing`
   - `internal/agent/runner.TestTheCallsListedAgainTakeTheReadCapLastAndAreNeverOwed`
-  - `internal/agent/runner.TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldAsMainTellsIt`
+  - `internal/agent/runner.TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldNothingMore`
   - `internal/agent/prompts.TestTheCallsListedAgainAreOnesAToldCallCouldBeTakenFor`
   - `internal/agent/runner.TestEveryReasonACallIsListedAgainIsHeadedByTheSameWords`
   - `internal/agent/runner.TestTheApprovedCallTheLeadTellsIsNeverListedAgain`
@@ -789,8 +789,6 @@
   - `internal/agent/runner.TestTheRunsOpeningFrameIsTheBriefToldByTheReadingWhereItWasHanded`
   - `internal/agent/runner.TestAReadingThinsTheCallsOfASessionItsJobRestarted`
   - `internal/agent/runner.TestACallNoRecordNamesIsToldWhetherOrNotAnEarlierBriefToldIt`
-  - `internal/agent/prompts.TestAListAReadingThinnedSaysTheSessionHoldsSomeLeftOut`
-  - `internal/agent/prompts.TestTheReadHeaderIsNoLongerThanTheHeaderItReplaces`
   - `internal/agent/prompts.TestASubagentsCallsAreToldUnderItsName`
   - `internal/e2e.TestACutOffSessionsRelaunchIsToldOnlyTheCallsItsSessionLacks`
   - `internal/e2e.TestARelaunchInABoxOfAnotherReleaseIsToldEveryCallAfterTheSavePoint`
@@ -2329,9 +2327,10 @@ instant it was kept, that what the turn did after it is not above, and that how
 the turn ended is told below — saying too where the turn was then lost; and, of
 a lost turn whose end said nothing of going on, that the session runs through
 it as far as the engine knows and may not hold the last of what it did
-(`prompts.BuildNextTurn`). A cut-off session is said to have been saved while
-its harness was still working, or as or after it was stopped
-(`prompts.InterruptedSession`), which is true of both.
+(`prompts.BuildNextTurn`). A cut-off session is told as cut off, a call in it
+with no result as one that may or may not have run (`prompts.InterruptedSession`):
+true whether it was saved while its harness still worked, or as or after it was
+stopped.
 
 **The alternative**, releasing only where the turn's last launch ran a session
 other than the one the row names and absorbing nothing after a release, keeps
@@ -3054,11 +3053,10 @@ session holds): every continuation of the round built after it landed is told it
 whatever its point, and again by every later one (but one of a session that took
 it, as the amendment on handing a late call to the job working as it lands
 says), in a section of its own under
-words that hold whatever the session's end — it finished only after the run that
-made it was replaced, the session may show it with no outcome or as interrupted,
-or an earlier brief may have told it, and it is one call, made once, whose
-outcome as told stands (internal/agent/prompts' `lateCallsHeader`) — the telling
-counted in the continued launch's floor;
+words that hold whatever the session's end — it is one call, made once, whose
+outcome as told stands whatever the session shows of it: no outcome, an
+interruption, an earlier brief's telling (internal/agent/prompts'
+`lateCallsHeader`) — the telling counted in the continued launch's floor;
 and how many late calls the log dropped from its middle is told under those
 words too, whatever the point (`prompts.AfterSave.LateDropped`): a dropped call
 keeps no mark and no number, and under the words of calls after a save the count
@@ -3228,12 +3226,11 @@ point — a kept session's, and the job's own copy in its box whatever its
 harness's end, which where that harness ended its own run is told only such
 calls, the late ones and the ones still in flight as its round was read — in
 the late calls' section, whose words now say each of its calls is one the run
-that made it stopped waiting for before it finished, having given up on it or
-been cut off or replaced, or one whose outcome is unknown (the amendment on a
-collection's calls in flight, below), so the session may show one with no
-outcome, as still running (the answer an opening's end hands a call it does
-not wait for), as interrupted or as failed (internal/agent/prompts'
-`lateCallsHeader`). No rebuilt skill guard
+that made it stopped waiting for, or one whose outcome is unknown (the amendment
+on a collection's calls in flight, below), and that the outcome told stands
+whatever the session shows of it (internal/agent/prompts' `lateCallsHeader`):
+none, a call still running (the answer an opening's end hands a call it does
+not wait for), an interruption or a failure. No rebuilt skill guard
 counts a load such a call made, whose body never reached the session; and the
 log's dropped middle keeps such a call while an ordinary one is left there and
 counts one it gives up beside the late ones it drops (`BridgeLog.LateElided`,
@@ -3831,7 +3828,7 @@ a park folded into a span, whose calls a park folded into its tally, as every
 park that makes a span does first, whose record dropped calls of the tool or
 of no named tool from its middle, or of which the tool is a read the list's
 read cap may leave out, is told with what became of it, as one of the calls
-that round or span may count rather than list (`prompts.HeldCallCounted`).
+that round or span may only count (`prompts.HeldCallCounted`).
 A base continuation's task lead, told again to a session that may lack
 that brief, carries those answers after the task, in that brief's order
 (`runner.Runner.taskAgain`): every answer lead whose job came before the task's
@@ -4529,7 +4526,7 @@ time, so nothing is matched against it.
 the same message tells is in front of the model already, and listed again it
 would be told twice. So a told call another call of the brief could be taken
 for is marked instead: its line ends with `prompts.ToldApartNote`, "(a call of
-its own: another call this message tells could be taken for it)". Its partners,
+its own, though another told here could be taken for it)". Its partners,
 each read as above: a shown call of the other told list (the late calls, the
 calls after the point), the two each marked; a held call a lead of the brief
 tells what became of (`toldAs.leads`), of the told call's tool, since that call
@@ -4768,10 +4765,10 @@ description, the box's words, every run of whitespace one space, cut to
 token (`runner.subagentName`), its id defused too. Its groups are told groups:
 on the told side of the calls listed again, in the marks against every other
 told group, never among the tools the other calls are named by. The calls
-after the point are headed by words true of a list a reading thinned
-(`prompts.readHeader`: the session may show some of these, less any it found
-the session holds or lists below, never that they are every call since the
-point), 471 bytes, no longer than `calledSinceHeader`, which it replaces. One
+after the point are headed by words true of a list a reading thinned and of
+one it did not (`prompts.calledSinceHeader`: the session may not show them, and
+one shown in both places is one call, never that they are every call since the
+point). One
 read cap still: spent on the late calls, then each subagent's, then the calls
 after the point, then the owed reads, then the calls listed again, the
 subagents' reads left out recorded as reads the next brief owes.
@@ -5314,9 +5311,9 @@ back to it and told so, never from the copy the box holds: the lost path offers
 no copy, by design.
 
 A continuation of a capture taken while its job still worked is TOLD THAT ITS
-RUN WENT ON (`prompts.SavedSession`), when it was taken, and that the session
-ends where it was saved, not where the run stopped, in place of the words that
-say only it was cut off (`InterruptedSession`). The probe answers it off the
+RUN WENT ON after it was saved, and when that was (`prompts.SavedSession`), in
+place of the words that say only it was cut off (`InterruptedSession`). The probe
+answers it off the
 capture (`runner.SessionBasis.WentOn`, a capture that is not final, and
 `CapturedAt`, its stamp's instant), the names and shape the base's basis already
 gives a session its turn went on past, so both say it alike, and the zero
@@ -5724,11 +5721,10 @@ after the read a job's brief was built from is walked by that job's opening
 where it lands before it, and filed for the log's job where it lands after.
 
 **In the late words, as statements, the outcome first** (`prompts.LateCallArrived`):
-that the run stopped waiting for the call and it finished since, that it reached
-the run while the work was under way and is no new request, that the session may
-show it without its outcome or an earlier message may have told it, that it is
-one call whose outcome stands, a success having run and a failure having taken
-no effect; for a successful `submit_work`, that it is not the work's submission;
+that the run stopped waiting for the call and it finished since, that this is no
+new request, and that the outcome told stands whatever the session shows, a
+success having run and a failure having taken no effect; for a successful
+`submit_work`, that it is not the work's submission;
 and that where it reached a run finishing, the answer it gives next is the
 run's report.
 
@@ -5777,7 +5773,7 @@ the log's round on the record; a fresh run credits none. Credited, the call is h
 Apart, because a call the log drops from its middle keeps no mark: recorded
 among the owed reads, a dropped late call was counted twice in one brief, as an
 owed read dropped and as a late call dropped. Every other continuation tells the
-call, under words that say an earlier message may have told it: a cursor
+call, under words that hold where an earlier message told it too: a cursor
 stopped lower, a session cut off or possibly compacting, a telling past the
 bound, a hook's telling in a box whose release's resume was not read.
 

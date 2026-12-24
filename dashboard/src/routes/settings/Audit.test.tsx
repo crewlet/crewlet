@@ -803,6 +803,38 @@ test("a repair of the damaged repository copies is a Gitlet row", async () => {
   expect(runtimeWhere({ type: "code_repair_requested", tags: {} })).toBe("gitlet");
 });
 
+// AN ORDER TO A NODE NAMES THE NODE THAT WAS TOLD, not the one that took the request,
+// which is the row's own node.
+//
+// Mutation: read the row's node for its subject.
+test("a node told to restart is a row about that node", async () => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-order",
+          type: "node_ordered",
+          actor: "ada",
+          failed: false,
+          summary: "ada told node-b to restart in seal mode",
+          tags: { node: "node-a", action: "restart", ordered_node: "node-b" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() =>
+    expect(screen.getByText("Told node-b to restart in seal mode.")).toBeTruthy(),
+  );
+  const row = screen.getByText("node restart").closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(row).getByRole("link", { name: "node-b" }).getAttribute("href")).toBe(
+    "#/settings/nodes/node-b",
+  );
+  expect(within(row).getByText("Nodes")).toBeTruthy();
+});
+
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every
 // call was "Runtime", and the filter had no Chatlet or Gitlet to pick.
 // EXPORT FOLDS INTO "MORE" ON A PHONE: beside the window's five choices, the

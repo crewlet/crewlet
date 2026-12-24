@@ -130,6 +130,40 @@ func TestClaudeCodesBridgeCannotBeSwitchedOffUnseen(t *testing.T) {
 	}
 }
 
+// THE STATE FILE A SWITCHED-OFF BRIDGE NAMES IS THE ONE THE RUN READ, over a
+// `~/.claude` linked out of the home: the home's own, or the one the linked
+// directory holds as a file.
+//
+// Mutation, red: name the directory's file, or the home's, whichever was read.
+func TestALinkedClaudeRunNamesTheStateFileItRead(t *testing.T) {
+	t.Parallel()
+	const server = `[{"name":"crewlet","status":"disabled","source":"dynamic"}]`
+	for name, own := range map[string]bool{"the home's": false, "the linked directory's": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := realBox(t)
+			p, linked := executor.PathsFor(box), t.TempDir()
+			writeBoxStandIn(t, box, p.BinDir()+"/claude", claudeInitThenWait(`["Bash"]`, server, true))
+			plant(t, box, map[string]string{".claude.json": `{"projects":{}}`})
+			if err := os.Symlink(linked, p.ClaudeConfigDir()); err != nil {
+				t.Fatal(err)
+			}
+			read := p.ClaudeState()
+			if own {
+				read = p.ClaudeConfigDir() + "/.claude.json"
+				if err := os.WriteFile(linked+"/.claude.json", []byte(`{"projects":{}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: map[string]sandbox.MCPServer{
+				"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}})
+			if res.Success || !strings.Contains(res.Error, " "+read+" disables it") {
+				t.Errorf("the run ended with %q, want %s named", res.Error, read)
+			}
+		})
+	}
+}
+
 // checkSwitchOff holds a run's result to c: a success where c wants no
 // failure, else a failure saying each of c.fails, the box home's path in
 // place of a leading `/` of a planted file's.

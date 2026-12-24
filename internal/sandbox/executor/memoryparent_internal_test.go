@@ -364,6 +364,58 @@ func TestAMovedMemoryIsTheLaunchsOwnChoiceAlone(t *testing.T) {
 	}
 }
 
+// A LAUNCH THAT LEAVES CLAUDE CODE'S NOTES ALONE OUTSIDE THE BOX SAYS WHAT PUT THEM
+// THERE: once, by the setting's name, whether it names the place or a link leads on from
+// there; a link alone is said without one, and notes in the home are not named. Not
+// parallel: it reads the log.
+//
+// Mutations, each red: say none a setting names outside the home; leave the setting out.
+func TestALaunchNamesTheSettingThatKeepsNotesOutsideTheBox(t *testing.T) {
+	var logs bytes.Buffer
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	theirs := t.TempDir()
+	notes, agents := `"`+claudeAutoMemoryStored+`"`, `"`+claudeUserAgentStored+`"`
+	for name, tc := range map[string]struct{ settings, scopes, by string }{
+		"none":                     {settings: `{}`},
+		"a setting, in the home":   {settings: `{"autoMemoryDirectory":"~/notes"}`},
+		"a setting, by name":       {settings: `{"autoMemoryDirectory":"` + theirs + `/n"}`, scopes: notes, by: `"autoMemoryDirectory"`},
+		"a setting, behind a link": {settings: `{"autoMemoryDirectory":"~/linked/n"}`, scopes: notes, by: `"autoMemoryDirectory"`},
+		"a settings file's variable": {settings: `{"env":{"` + claudeMemoryOverride + `":"` + theirs + `/n"}}`, scopes: notes,
+			by: `"` + claudeMemoryOverride + `"`},
+		"the remote directory": {settings: `{"env":{"` + claudeRemoteMemory + `":"` + theirs + `/r"}}`,
+			by: `"` + claudeRemoteMemory + `"`},
+		"a link alone": {scopes: agents},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, box, _ := memoryBox(t)
+			home := PathsFor(box).Home
+			link(t, theirs, filepath.Join(home, "linked"))
+			if tc.settings != "" {
+				put(t, home, ".claude/settings.json", tc.settings)
+			} else {
+				if err := os.RemoveAll(PathsFor(box).ClaudeConfigDir()); err != nil {
+					t.Fatal(err)
+				}
+				link(t, theirs, PathsFor(box).ClaudeConfigDir())
+			}
+			logs.Reset()
+			launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
+			said, want := logs.String(), 1
+			if tc.scopes == "" && tc.by == "" {
+				want = 0
+			}
+			if strings.Count(said, "harness_memory_left_alone") != want ||
+				tc.scopes != "" && !strings.Contains(said, `"scopes":[`+tc.scopes+`]`) {
+				t.Errorf("the launch logged %s, want %d line of %s left alone", said, want, tc.scopes)
+			}
+			if named := strings.Contains(said, `"settings":[`+tc.by+`]`); named != (tc.by != "") || !named && strings.Contains(said, `"settings"`) {
+				t.Errorf("the launch logged %s, want the setting named %q", said, tc.by)
+			}
+		})
+	}
+}
+
 // A SHARED SCOPE WHOSE SETUP NO LAUNCH SAW IS LEFT ALONE FOR AS LONG AS ITS BOX
 // IS KEPT: what stands there once it lies in the home may be the setup's or the
 // person's, so no launch, take or revert after it removes a file there, restores

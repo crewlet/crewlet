@@ -21,8 +21,7 @@ import (
 // (`turn/steer`), and Codex 0.171.0 adds it to the next request as a user
 // message after the tool output of the step in flight (measured).
 const CodexSteerInstruction = steerInstructionHead +
-	"Codex adds it to the conversation between your steps, as a message from the " +
-	"user after the tool results of a step. " + steerInstructionTail
+	"Codex adds each as a message from the user, after a step's tool results. " + steerInstructionTail
 
 // NoteInstruction is the standing instruction about notes a Codex run is given:
 // it takes a person's notes between its steps through the note helper its

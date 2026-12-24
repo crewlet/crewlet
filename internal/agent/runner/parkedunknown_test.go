@@ -45,10 +45,10 @@ func TestAParkedCallStillInFlightIsToldAsOneWhoseOutcomeIsNotKnown(t *testing.T)
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			brief := told(t)
-			if !strings.Contains(brief, "Its outcome is not known") {
+			if !strings.Contains(brief, "Its outcome is unknown, and it may have taken effect") {
 				t.Errorf("the run is not told the parked call's outcome is not known:\n%s", brief)
 			}
-			for _, not := range []string{"no longer on the run's record", "It ran once", "which returned",
+			for _, not := range []string{"no longer on record", "It ran once", "which returned",
 				"## Your call returned", runner.UnfinishedNote} {
 				if strings.Contains(brief, not) {
 					t.Errorf("the parked call still in flight is told %q:\n%s", not, brief)

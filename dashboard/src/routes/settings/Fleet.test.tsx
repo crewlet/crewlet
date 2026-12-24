@@ -197,6 +197,7 @@ describe("whether a node runs the fleet's revision", () => {
     duties: [],
     unplaceable,
     unmanned_roles: [],
+    away: [],
     this_node: nodes[0]?.id ?? "",
     target_epoch: active?.epoch ?? 0,
     activation: active,
@@ -408,6 +409,7 @@ describe("a node's posture", () => {
       duties: [],
       unplaceable: [],
       unmanned_roles: [],
+      away: [],
       this_node: nodes[0]!.id,
       target_epoch: 3,
     };
@@ -588,6 +590,7 @@ describe("the lease tables", () => {
       ],
       unplaceable: [],
       unmanned_roles: [],
+      away: [],
       this_node: "harness-0",
       target_epoch: 3,
     };
@@ -635,6 +638,7 @@ describe("the lease tables", () => {
     duties: [{ duty: "integration-reconciler", node: "harness-0", expires_in: 60 }],
     unplaceable: [],
     unmanned_roles: [],
+    away: [],
     this_node: "harness-0",
     target_epoch: 3,
   };
@@ -796,6 +800,7 @@ describe("the Nodes table", () => {
     duties: [],
     unplaceable: [],
     unmanned_roles: [],
+    away: [],
     this_node: "harness-0",
     target_epoch: 3,
   };

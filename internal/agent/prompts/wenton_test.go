@@ -23,6 +23,7 @@ func TestANextTurnOnASessionItsTurnWentPastIsToldSo(t *testing.T) {
 	t.Parallel()
 	ended := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
 	kept := ended.Add(-40 * time.Minute)
+	const endsBelow = "How they ended is told below"
 	for _, c := range []struct {
 		name        string
 		m           NextTurn
@@ -30,34 +31,27 @@ func TestANextTurnOnASessionItsTurnWentPastIsToldSo(t *testing.T) {
 	}{
 		{name: "a turn that went on past its session",
 			m: NextTurn{BaseTurn: "t-1", EndedAt: ended, CapturedAt: kept, WentOn: true},
-			says: []string{"up to a session kept while turn `t-1` still worked, at 2026-11-08T09:20:00Z: what " +
-				"that turn did after it is not above.",
-				"How turn `t-1` ended, among the conversation's earlier turns, is told below.",
-				"A new message has woken you"},
+			says: []string{"up to a copy kept while turn `t-1` still worked, at 2026-11-08T09:20:00Z: what " +
+				"that turn did after it is not above.", endsBelow, "this turn's task"},
 			never: []string{"through turn `t-1`", "may not hold"}},
 		{name: "a fire that went on past its session",
 			m: NextTurn{BaseTurn: "f-1", EndedAt: ended, CapturedAt: kept, WentOn: true, Fire: true},
-			says: []string{"up to a session kept while fire `f-1` still worked",
-				"what that fire did after it is not above",
-				"How fire `f-1` ended, among the schedule's earlier fires, is told below.",
-				"The schedule has fired again"},
+			says: []string{"up to a copy kept while fire `f-1` still worked",
+				"what that fire did after it is not above", endsBelow, "this fire's task"},
 			never: []string{"through fire `f-1`", "conversation"}},
 		{name: "a turn that went on past its session and was then lost",
 			m: NextTurn{BaseTurn: "t-1", EndedAt: ended, CapturedAt: kept, WentOn: true, Lost: true},
-			says: []string{"up to a session kept while turn `t-1` still worked, at 2026-11-08T09:20:00Z: what " +
-				"that turn did after it is not above, and that turn was lost.",
-				"How turn `t-1` ended, among the conversation's earlier turns, is told below."},
+			says: []string{"up to a copy kept while turn `t-1` still worked, at 2026-11-08T09:20:00Z: what " +
+				"that turn did after it is not above, and that turn was lost.", endsBelow},
 			never: []string{"through turn `t-1`", "may not hold"}},
 		{name: "a turn that was lost",
 			m: NextTurn{BaseTurn: "t-1", EndedAt: ended, CapturedAt: kept, Lost: true},
 			says: []string{"through turn `t-1`, which was lost and ended at 2026-11-08T10:00:00Z: the session " +
-				"above may not hold the last of what that turn did.",
-				"How turn `t-1` ended, among the conversation's earlier turns, is told below."},
+				"above may not hold the last of what it did.", endsBelow},
 			never: []string{"still worked", "which ended at", "box or host"}},
 		{name: "a turn that ended on its last word",
-			m: NextTurn{BaseTurn: "t-1", EndedAt: ended, CapturedAt: kept},
-			says: []string{"through turn `t-1`, which ended at 2026-11-08T10:00:00Z.",
-				"How the conversation's earlier turns ended is told below."},
+			m:     NextTurn{BaseTurn: "t-1", EndedAt: ended, CapturedAt: kept},
+			says:  []string{"through turn `t-1`, which ended at 2026-11-08T10:00:00Z.", endsBelow},
 			never: []string{"still worked", "may not hold", "is not above"}},
 	} {
 		lead := BuildNextTurn(c.m)
@@ -79,14 +73,16 @@ func TestANextTurnOnASessionItsTurnWentPastIsToldSo(t *testing.T) {
 // as it stood) or as or after it stopped; a run continuing either is told it
 // may end mid-call in words true of both, never that its harness was stopped.
 //
-// Mutation: say it was saved only as or after a stop, or leave the section off
-// a next turn's cut-off base, and a check goes red.
+// Mutation: say it was saved, or stopped, or leave the section off a next
+// turn's cut-off base, and a check goes red.
 func TestACutOffSessionIsSaidTrueOfASaveAndOfAStop(t *testing.T) {
 	t.Parallel()
-	for _, said := range []string{"saved while its harness was still working", "or as or after it was stopped",
-		"may end in the middle of a call"} {
-		if !strings.Contains(InterruptedSession, said) {
-			t.Errorf("the cut-off section does not say %q:\n%s", said, InterruptedSession)
+	if !strings.Contains(InterruptedSession, "with no result may or may not have run") {
+		t.Errorf("the cut-off section does not say a call may have been cut off in:\n%s", InterruptedSession)
+	}
+	for _, unsaid := range []string{"saved", "stopped"} {
+		if strings.Contains(InterruptedSession, unsaid) {
+			t.Errorf("the cut-off section says %q, which is not true of every one:\n%s", unsaid, InterruptedSession)
 		}
 	}
 	if lead := BuildNextTurn(NextTurn{BaseTurn: "t-1", Interrupted: true}); !strings.Contains(lead,
@@ -112,10 +108,10 @@ func TestACutOffSessionIsSaidTrueOfASaveAndOfAStop(t *testing.T) {
 func TestACopyCutOffInItsBoxIsToldSoWithoutASave(t *testing.T) {
 	t.Parallel()
 	for section, said := range map[string][]string{
-		InterruptedCopy: {"## The session above was cut off", "did not finish cleanly by itself",
-			"may end in the middle of a call", "may not show the last of what it did"},
-		MayBeInterruptedCopy: {"## The session above may have been cut off", "no record that the run",
-			"may end in the middle of a call", "may not show the last of what it did"},
+		InterruptedCopy: {"## The session above was cut off", "ended before it finished",
+			"may not show the last of what that run did", "with no result may or may not have run"},
+		MayBeInterruptedCopy: {"## The session above may have been cut off", "No record says its run finished",
+			"may not show the last of what that run did", "with no result may or may not have run"},
 	} {
 		for _, want := range said {
 			if !strings.Contains(section, want) {
@@ -126,7 +122,7 @@ func TestACopyCutOffInItsBoxIsToldSoWithoutASave(t *testing.T) {
 			t.Errorf("the cut-off section of a copy in its box speaks of a save:\n%s", section)
 		}
 	}
-	for _, unseen := range []string{"was cut off", "did not finish cleanly", "stopped, killed"} {
+	for _, unseen := range []string{"was cut off", "ended before it finished"} {
 		if strings.Contains(MayBeInterruptedCopy, unseen) {
 			t.Errorf("a copy nothing was recorded of is told %q:\n%s", unseen, MayBeInterruptedCopy)
 		}
@@ -152,7 +148,7 @@ func TestNotesToldAgainAreOnesTheSessionMayAlreadyShow(t *testing.T) {
 		t.Errorf("no note told again says %q, want nothing", got)
 	}
 	first, second := SteerMessage("founder", "use the staging database"), SteerMessage("", "and tag it")
-	for notes, count := range map[int]string{1: "the note below", 2: "the 2 notes below"} {
+	for notes, count := range map[int]string{1: "The note below was", 2: "The 2 notes below, in order, were"} {
 		told := []string{first, second}[:notes]
 		got := NotesReadAgain(told)
 		if !strings.HasPrefix(got, notesAgainHeader+"\n") || !strings.Contains(got, count) ||
@@ -162,7 +158,7 @@ func TestNotesToldAgainAreOnesTheSessionMayAlreadyShow(t *testing.T) {
 		}
 		header := strings.TrimSuffix(got, strings.Join(told, "\n\n"))
 		if strings.Contains(header, " new") ||
-			!strings.Contains(header, "A note after them is one the turn had not read before this message.") {
+			!strings.Contains(header, "A note after them is one the turn had not read.") {
 			t.Errorf("%d notes told again say the notes after them are new rather than ones the turn had not "+
 				"read:\n%s", notes, got)
 		}
@@ -189,7 +185,7 @@ func TestALostTurnsEndingNamesNoBoxItMayStillHave(t *testing.T) {
 	block, _ := BuildConversationEndings(b, ConversationEndings{Head: "t-1", Turns: []TurnEnding{{Turn: "t-1",
 		Outcome: "lost", Failure: "no end was recorded for this turn, and no run of it was live a day after " +
 			"its last record: its end was lost"}}})
-	if !strings.Contains(block, "It was lost: the engine ended it, not the turn itself, and it is not carried on.") {
+	if !strings.Contains(block, "It was lost: the engine ended it, and it is not carried on.") {
 		t.Errorf("the lost turn's ending does not say the engine ended it:\n%s", block)
 	}
 	if strings.Contains(block, "box or host") {
@@ -206,13 +202,13 @@ func TestALostTurnsEndingNamesNoBoxItMayStillHave(t *testing.T) {
 // still show them, and a check goes red.
 func TestAMayCompactSessionIsToldWhyAndNeverThatItWasCutOff(t *testing.T) {
 	t.Parallel()
-	for _, want := range []string{"## The session above may reach you as a summary", "compacted",
-		"a summary of it", "may still show some or all of them", "each is ONE message, call or note"} {
+	for _, want := range []string{"## The session above may reach you as a summary", "may compact it",
+		"told again below", "shown both above and below is ONE message, call or note"} {
 		if !strings.Contains(MayCompactSession, want) {
 			t.Errorf("the section of a session that may compact does not say %q:\n%s", want, MayCompactSession)
 		}
 	}
-	for _, unsaid := range []string{"cut off", "did not finish cleanly", "stopped, killed", "saved"} {
+	for _, unsaid := range []string{"cut off", "ended before it finished", "saved"} {
 		if strings.Contains(MayCompactSession, unsaid) {
 			t.Errorf("the section of a session that may compact says %q:\n%s", unsaid, MayCompactSession)
 		}

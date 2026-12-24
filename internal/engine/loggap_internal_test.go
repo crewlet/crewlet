@@ -101,6 +101,7 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 	running, at, last := loseRecords(t, e, q, 2)
 	s := e.core.Load().log
 	keyed := running.runner.KeyedTo()
+	holdHeartbeat(t, s)
 
 	for name, tc := range map[string]struct {
 		node  string
@@ -131,8 +132,6 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 			t.Fatalf("read the log: %v", err)
 		}
 		look := func() bool {
-			s.publishing.Lock()
-			defer s.publishing.Unlock()
 			lost, err := s.observeGap(t.Context(), running, running.runner.Stance(), stats, rows)
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
@@ -155,6 +154,64 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 		if got := running.gapThrough.Load(); got != want {
 			t.Errorf("%s: the gap a peer applied ends at %d, want %d", name, got, want)
 		}
+	}
+}
+
+// A REJOIN THAT ADOPTED NOTHING IS NOT SAID AS ONE: a beat may withdraw what it asked for,
+// the peer's row gone, and the log still lacks the records. The line an operator goes by
+// after a loss comes with the peer's rows.
+//
+// Mutations, each red: say every rejoin as one, or none.
+func TestARejoinIsSaidOnlyOnceAPeersRowsAreIn(t *testing.T) {
+	logs := captureLogs(t)
+	e, back, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, last := loseRecords(t, e, q, 2)
+	said := func() (rejoined, nothing int) {
+		t.Helper()
+		for _, line := range logs.records(t) {
+			switch line["msg"] {
+			case "statelog_rejoined":
+				rejoined++
+			case "statelog_rejoin_adopted_nothing":
+				nothing++
+			}
+		}
+		return rejoined, nothing
+	}
+
+	if err := e.rejoin(t.Context(), s); err != nil {
+		t.Fatalf("a rejoin with no gap a peer could fill: %v", err)
+	}
+	if now := running.runner.Committed(); now != at {
+		t.Fatalf("the node stands at %+v, want the premise, its own rows at %+v", now, at)
+	}
+	if rejoined, nothing := said(); rejoined != 0 || nothing != 1 {
+		t.Errorf("a rejoin that adopted nothing was said as one %d time(s) and as nothing adopted %d, want 0 and 1",
+			rejoined, nothing)
+	}
+
+	serveAdvancedDonor(t, e, back, q, running, at, last, nil)
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{
+		NodeID: "donor", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{running.domain.Name(): {
+			Seq: last, Generation: at.Generation, StreamCreatedAt: running.runner.KeyedTo()}},
+	}); err != nil {
+		t.Fatalf("publish the peer's position: %v", err)
+	}
+	for range 2 {
+		s.publishPositions(t.Context())
+	}
+	if err := e.rejoin(t.Context(), s); err != nil {
+		t.Fatalf("a rejoin with a peer that applied the records: %v", err)
+	}
+	if now := running.runner.Committed().Seq; now < last {
+		t.Fatalf("the node stands at %d, want the peer's snapshot adopted at %d", now, last)
+	}
+	if rejoined, nothing := said(); rejoined != 1 || nothing != 1 {
+		t.Errorf("after the adoption the log says a rejoin %d time(s) and nothing adopted %d, want 1 and 1",
+			rejoined, nothing)
 	}
 }
 
@@ -191,6 +248,7 @@ func TestTheGapIsMeasuredAgainAsASnapshotIsAskedForAndInstalled(t *testing.T) {
 		t.Errorf("a node no gap stopped refuses a snapshot that stops at one (before %v, after %v)", before, after)
 	}
 	// THE BEAT SAW ONE RECORD GONE, and the log has lost two more since.
+	holdHeartbeat(t, s)
 	running.gapThrough.Store(at.Seq + 1)
 	need, err := s.replayable(t.Context(), logs)
 	if err != nil {
@@ -390,6 +448,7 @@ func TestACopyCoversWhatALogLostSinceTheseRowsAppliedIt(t *testing.T) {
 		t.Errorf("a node that can read on asks for a copy: %+v", need)
 	}
 	// BELOW THE TRACKER'S FLOOR, as the heartbeat finds it: no gap stopped this node.
+	holdHeartbeat(t, s)
 	tracker.lacksSince.Store(true)
 	need := needs()
 	want := statelog.LostRows{Stream: other.spec.Name, From: lost, To: lost, Count: 1}
@@ -480,9 +539,16 @@ func TestCrossedLossesKeepTheRowsUntilAPeerHoldsBoth(t *testing.T) {
 		}
 		return outcome, need
 	}
-	running.gapThrough.Store(last - 1)
 
 	stands(lost - 1)
+	// FOUND BY THE HEARTBEAT, which runs on through the case: a gap written by hand is
+	// taken back by the first beat to meet this checkpoint, and nothing is asked then.
+	for range 2 {
+		s.publishPositions(t.Context())
+	}
+	if through := running.gapThrough.Load(); through != last-1 {
+		t.Fatalf("two beats found the records lost through %d, want %d", through, last-1)
+	}
 	outcome, need := joins()
 	if want := (statelog.LostRows{Stream: other.spec.Name, From: lost, To: lost, Count: 1}); outcome != joinKeptOut ||
 		!slices.Equal(need.kept, []statelog.LostRows{want}) {

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1178,12 +1179,13 @@ func TestALongChatSearchPhraseIsRefusedNamingTheLimit(t *testing.T) {
 }
 
 // THE ANSWER IS RENDERED, and it carries the serving node's denominator, its
-// position and whether its index was still building.
+// position, whether its index was still building and what it left unread.
 //
 // `searched` is what tells "nothing matched" from "nothing was looked at";
 // `building` is what tells "nobody said that" from "the index has not
-// reached it yet", which a reader acts on in opposite ways, and the note
-// says it in words for a reader that shows sentences rather than flags; the
+// reached it yet", which a reader acts on in opposite ways, `cut` from "one
+// search does not read that far back", and the note
+// says both in words for a reader that shows sentences rather than flags; the
 // instant is an instant a client can parse; each hit names its room as the
 // rail does, by name and kind; and an empty answer is an empty list rather
 // than null.
@@ -1191,6 +1193,7 @@ func TestASearchRendersWhatTheServingNodeRanked(t *testing.T) {
 	t.Parallel()
 	index := &stubChatSearch{answer: estate.ChatSearchAnswer{
 		Searched: 2, Building: true,
+		Cut: &search.ChatCut{Words: []string{"acquisition"}, Since: time.Date(2031, 4, 1, 9, 0, 0, 0, time.UTC)},
 		Hits: []search.ChatHit{{
 			MessageID: "m-9", ChannelID: cEng, ThreadRoot: "m-1", Author: "bo",
 			AuthorKind: string(chatlet.AuthorSystem),
@@ -1215,8 +1218,15 @@ func TestASearchRendersWhatTheServingNodeRanked(t *testing.T) {
 			"a half-built index reads as a company that never said the word",
 			got["building"])
 	}
-	if note, _ := got["note"].(string); !strings.Contains(note, "still indexing chat") {
-		t.Errorf("note = %v, want the building index said in words", got["note"])
+	if note, _ := got["note"].(string); !strings.Contains(note, "still indexing chat") ||
+		!strings.Contains(note, `up to 2031-04-01T09:00:00Z that say "acquisition"`) ||
+		!strings.Contains(note, "one room or one person") {
+		t.Errorf("note = %v, want the building index said in words, and what was left unread", got["note"])
+	}
+	unread := map[string]any{"words": []any{"acquisition"}, "since": "2031-04-01T09:00:00Z"}
+	if !reflect.DeepEqual(got["cut"], unread) {
+		t.Errorf("cut = %v, want %v: without it an answer that left messages unread reads as "+
+			"every match", got["cut"], unread)
 	}
 	hits, _ := got["hits"].([]any)
 	if len(hits) != 2 {
@@ -1259,6 +1269,9 @@ func TestASearchRendersWhatTheServingNodeRanked(t *testing.T) {
 	}
 	if _, said := empty["note"]; said {
 		t.Errorf("a search over a caught-up index carried a note: %v", empty)
+	}
+	if _, said := empty["cut"]; said {
+		t.Errorf("a search that left nothing unread said what it cut: %v", empty)
 	}
 }
 

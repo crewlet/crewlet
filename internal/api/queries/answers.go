@@ -325,6 +325,10 @@ type Sources struct {
 	// question unregistered.
 	FleetBroker BrokerLister
 
+	// FleetNodes is the nodes that take no work, for the fleet view. Nil
+	// leaves `away` out of the answer.
+	FleetNodes AwayLister
+
 	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
 	// and `meet` unregistered.
 	Meets MeetRecords

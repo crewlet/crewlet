@@ -511,7 +511,7 @@ func TestEveryListenerAnswersTheRequestIDItsLinesCarry(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	bound := make(chan string, 1)
-	l, addr, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
+	l, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			bound <- logging.RequestIDFrom(r.Context())
 			w.WriteHeader(http.StatusOK)
@@ -519,6 +519,7 @@ func TestEveryListenerAnswersTheRequestIDItsLinesCarry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := l.addr()
 	t.Cleanup(func() { (&httpSurface{server: l}).stop(context.Background(), logging.Get("test")) })
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/health", nil)
 	if err != nil {
@@ -547,7 +548,7 @@ func TestTheProbesOutliveThePublicListener(t *testing.T) {
 
 	held := make(chan struct{})
 	release := make(chan struct{})
-	publicListener, publicAddr, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
+	publicListener, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
 		func(w http.ResponseWriter, _ *http.Request) {
 			close(held)
 			<-release
@@ -556,11 +557,13 @@ func TestTheProbesOutliveThePublicListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminListener, adminAddr, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
+	publicAddr := publicListener.addr()
+	adminListener, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
 		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }), log)
 	if err != nil {
 		t.Fatal(err)
 	}
+	adminAddr := adminListener.addr()
 	surface := &httpSurface{server: adminListener, public: publicListener}
 
 	// A request the public listener is still serving, like a bridge
@@ -610,11 +613,12 @@ func TestTheShutdownFinishesGitBeforeTheListenerCloses(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	log := logging.Get("test")
-	admin, addr, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
+	admin, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
 		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }), log)
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := admin.addr()
 
 	var mu sync.Mutex
 	var steps []string
@@ -661,8 +665,8 @@ func TestTheShutdownFinishesGitBeforeTheListenerCloses(t *testing.T) {
 	case <-time.After(3 * apiShutdownGrace):
 		t.Fatal("the shutdown never ended once its git requests had")
 	}
-	if got := taken(); !slices.Equal(got, []string{"drain", "git", "stop"}) {
-		t.Errorf("the shutdown ran %v, want the drain, the git requests and then the teardown", got)
+	if got := taken(); !slices.Equal(got, []string{"drain", "git", "spared", "stop"}) {
+		t.Errorf("the shutdown ran %v, want the drain, the git requests, the fleet's leave and then the teardown", got)
 	}
 	if listening(t, admin.socket) {
 		t.Error("api.port is still listening after the shutdown")
@@ -681,10 +685,11 @@ func TestTheShutdownFinishesGitBeforeTheListenerCloses(t *testing.T) {
 func TestAConnectionThatSentNothingDoesNotHoldTheStop(t *testing.T) {
 	t.Parallel()
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	listener, addr, err := listenAPI(t.Context(), bindTCP, "127.0.0.1:0", ok, logging.Get("test"))
+	listener, err := listenAPI(t.Context(), bindTCP, "127.0.0.1:0", ok, logging.Get("test"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := listener.addr()
 	t.Cleanup(func() { shutdownListener(context.Background(), listener, "api", logging.Get("test")) })
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -710,11 +715,17 @@ func TestAConnectionThatSentNothingDoesNotHoldTheStop(t *testing.T) {
 	}
 }
 
-// recordingEngine is a [drainingEngine] that records each half of its stop.
+// recordingEngine is a [drainingEngine] that records each step of its stop, and that
+// nobody told not to wait.
 type recordingEngine struct{ step func(string) }
 
-func (e *recordingEngine) Drain(context.Context) { e.step("drain") }
-func (e *recordingEngine) Stop(context.Context)  { e.step("stop") }
+func (e *recordingEngine) Drain(context.Context)       { e.step("drain") }
+func (e *recordingEngine) AwaitSpared(context.Context) { e.step("spared") }
+func (e *recordingEngine) Stop(context.Context)        { e.step("stop") }
+
+func (e *recordingEngine) UntilHurried(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(ctx)
+}
 
 // A STOPPED LISTENER HAS STOPPED SERVING AND ACCEPTS NOTHING, HOWEVER SOON AFTER
 // ITS START IT STOPS. [http.Server.Shutdown] waits only for Serve calls that
@@ -733,10 +744,11 @@ func TestAStoppedListenerAcceptsNothing(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	for round := range 500 {
-		listener, addr, err := listenAPI(t.Context(), bindTCP, "127.0.0.1:0", ok, log)
+		listener, err := listenAPI(t.Context(), bindTCP, "127.0.0.1:0", ok, log)
 		if err != nil {
 			t.Fatal(err)
 		}
+		addr := listener.addr()
 		shutdownListener(context.Background(), listener, "api", log)
 		select {
 		case <-listener.served:
@@ -771,10 +783,11 @@ func TestAHeldNotePollDoesNotSpendTheListenersGrace(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 	mux.Handle(mcpbridge.SteerPattern, bridge.SteerHandler())
-	publicServer, publicAddr, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", mux, log)
+	publicServer, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", mux, log)
 	if err != nil {
 		t.Fatal(err)
 	}
+	publicAddr := publicServer.addr()
 	inbox := &quietInbox{reached: make(chan struct{})}
 	seat := &org.Role{Name: "Dev", DeclaredHandle: "dev"}
 	url := bridge.Open(ctx, &mcpbridge.Session{

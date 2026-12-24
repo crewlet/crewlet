@@ -55,6 +55,9 @@ type chatDesk struct {
 	readable map[string][]chatlet.ReadableRoom
 	searched [][]string
 
+	// cut is what the index left unread of every search.
+	cut *search.ChatCut
+
 	// building is an index whose walk has not caught up; flips toggles it
 	// during a search, as a rebuild or a walk catching up would; readyErr is a
 	// readiness the node could not read.
@@ -210,7 +213,7 @@ func (d *chatDesk) At() statelog.Position {
 	return d.at
 }
 
-func (d *chatDesk) SearchMessages(_ context.Context, q search.ChatQuery) ([]search.ChatHit, error) {
+func (d *chatDesk) SearchMessages(_ context.Context, q search.ChatQuery) (search.ChatFound, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls = append(d.calls, "index")
@@ -219,13 +222,13 @@ func (d *chatDesk) SearchMessages(_ context.Context, q search.ChatQuery) ([]sear
 		d.building = !d.building
 	}
 	if len(q.Channels) == 0 {
-		return nil, search.ErrNoViewer
+		return search.ChatFound{}, search.ErrNoViewer
 	}
 	hits := make([]search.ChatHit, 0, len(q.Channels))
 	for _, room := range q.Channels {
 		hits = append(hits, search.ChatHit{ChannelID: room, Snippet: q.Text, Author: q.Author})
 	}
-	return hits, nil
+	return search.ChatFound{Hits: hits, Cut: d.cut}, nil
 }
 
 func (d *chatDesk) Ready(context.Context) (bool, error) {
@@ -889,6 +892,36 @@ func TestAChatSearchReadsTheViewersRoomsBesideTheIndex(t *testing.T) {
 	if !partial.Building || partial.Searched != 2 {
 		t.Errorf("a search over an index still catching up answered %+v, want its hits "+
 			"marked as drawn from a building index", partial)
+	}
+}
+
+// WHAT AN INDEX LEFT UNREAD REACHES THE ASKER, from the node that searched it: the
+// hits alone read as every match there is.
+//
+// Mutation: leave Cut off the answer.
+func TestWhatAChatSearchLeftUnreadCrossesTheRouter(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t, "data-a")
+	desk := withRooms(f)["data-a"]
+	desk.readable["jane"] = []chatlet.ReadableRoom{{ID: "room-1", Kind: chatlet.KindPublic}}
+	ask := func() ChatSearchAnswer {
+		t.Helper()
+		got, err := f.client.ChatSearch().Search(t.Context(), ChatQuery{Viewer: "jane", Text: "deploy"})
+		if err != nil {
+			t.Fatalf("search: %v", err)
+		}
+		return got
+	}
+	if got := ask(); got.Cut != nil {
+		t.Errorf("a search that left nothing unread says it left %v", got.Cut)
+	}
+	want := search.ChatCut{Words: []string{"deploy"}, Since: time.Date(2031, 5, 6, 7, 8, 9, 0, time.UTC)}
+	desk.mu.Lock()
+	desk.cut = &want
+	desk.mu.Unlock()
+	if got := ask(); got.Cut == nil || !slices.Equal(got.Cut.Words, want.Words) ||
+		!got.Cut.Since.Equal(want.Since) || len(got.Hits) != 1 {
+		t.Errorf("a search that left messages unread is answered as %+v, want %v beside its hit", got, want)
 	}
 }
 

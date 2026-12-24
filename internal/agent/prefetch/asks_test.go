@@ -80,7 +80,8 @@ func TestATurnWithAPersonListsTheSeatsOpenAsksToThem(t *testing.T) {
 	if strings.Join(asks.asked, ",") != "lead->ana,lead->bo" {
 		t.Errorf("read the asks to %v, want the two people once each", asks.asked)
 	}
-	for _, want := range []string{prefetch.OpenAsksLead[:40], "To Ana Lind (ana), 12 open:",
+	for _, want := range []string{"These questions you asked still wait on the people in this turn.",
+		"Withdraw one with `withdraw_ask` as soon as what you are told now settles it", "To Ana Lind (ana), 12 open:",
 		`ACME-1 "Ship the release": "Merge the backend pull request now?"`, "(2 days ago)",
 		`withdraw_ask(item: "ACME-1", ask: "c-1"`, "- and 2 more: list them with list_work_items(" +
 			`asked_by: "lead", asked_of: "ana")`, "To Bo Reyes (bo), 1 open:", "- and 1 more"} {

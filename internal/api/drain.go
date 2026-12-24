@@ -22,7 +22,8 @@ import (
 // A drain must not keep taking work, so the door is this gate rather than the
 // listener: from the drain's first moment every request that would start work
 // is refused with a 503 naming the drain, and everything else is served until
-// the process closes the listener.
+// the process closes the listener. A node told only to drain never does by
+// itself, and goes on answering so until it is restarted ([App.serveNodeOrder]).
 
 // DrainRetryAfter is what a refusal tells the caller to wait.
 //
@@ -83,6 +84,13 @@ func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// the boxes it does not wait for, and the drain asked again (operate.go).
 	case strings.HasPrefix(path, auth.OperatePrefix):
 		return true
+	// WHAT BRINGS A DRAINED NODE BACK: the order that restarts it, and the
+	// sign-in and the recent proof that order asks for. A node told to drain
+	// stays drained until somebody tells it to restart, so refused, a company of
+	// one node could only be brought back from its machine. Neither starts work:
+	// an order drains what it reaches, and a sign-in is its person's own.
+	case ordersANode(path), strings.HasPrefix(path, auth.PathAuthPrefix):
+		return true
 	// Every other read starts nothing and is how an operator watches the drain.
 	default:
 		return auth.IsRead(r.Method)
@@ -129,15 +137,14 @@ func refuseForDrain(w http.ResponseWriter, r *http.Request, git auth.GitOp) {
 		if git == auth.GitDownload {
 			what = "download"
 		}
-		auth.GitText(w, http.StatusServiceUnavailable, "this node is draining for a shutdown "+
-			"and begins no new "+what+": retry in "+retryAfter+" s, against another "+
-			"node or once it has restarted")
+		auth.GitText(w, http.StatusServiceUnavailable, "this node is draining and begins no new "+
+			what+": retry in "+retryAfter+" s, against another node or once it has restarted")
 		return
 	}
 	httpjson.FailWith(w, http.StatusServiceUnavailable, httpjson.CodeDraining,
 		map[string]string{
-			"detail": "this node is draining for a shutdown: the turns already " +
-				"running finish, and nothing new is started here",
+			"detail": "this node is draining: the turns already running finish, and nothing " +
+				"new is started here",
 			"hint": "retry against another node, or once this one has restarted; " +
 				"/ready answers 503 for as long as the drain lasts",
 		})

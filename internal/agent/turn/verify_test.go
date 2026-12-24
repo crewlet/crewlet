@@ -778,7 +778,7 @@ func TestADeliveryClaimThatOnlyActedIsToldWhatItCalled(t *testing.T) {
 			Calls: []ledger.Call{{Name: call}}}
 	}
 	asked := []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{{Name: "call_meet"}}}}
-	const where = "on `work`, which is where this was asked"
+	const where = "on `work`, where this was asked"
 	for _, reply := range []turn.Reply{turn.ToolReply("work"), turn.ToolReply("")} {
 		v := turn.Check(claim("call_meet"), nil, reply, s)
 		if !strings.Contains(v.Correction, `called "call_meet"`) ||
@@ -822,8 +822,8 @@ func TestAnOverturnedDoneSaysWhatAnUndeliveredTurnCalled(t *testing.T) {
 		Evidence: "waiting on the lead", Calls: []ledger.Call{{Name: "call_meet"}}}
 
 	override, unnamed := turn.OverrideDone(blocked, nil, turn.ToolReply(""), s)
-	if !override || !strings.Contains(unnamed, `called "call_meet"`) ||
-		!strings.Contains(unnamed, "the requester will never see it") ||
+	if !override || !strings.Contains(unnamed, `called ("call_meet")`) ||
+		!strings.Contains(unnamed, "The requester will never see this turn's answer") ||
 		strings.Contains(unnamed, "no tool that acts outside the engine") {
 		t.Errorf("override = %v, correction = %q; want it to name the ask the turn made", override, unnamed)
 	}
@@ -840,7 +840,7 @@ func TestAnOverturnedDoneSaysWhatAnUndeliveredTurnCalled(t *testing.T) {
 		Evidence: "the lead has not answered"}
 	for _, reply := range []turn.Reply{turn.ToolReply("work"), turn.ToolReply("")} {
 		overturned, closed := turn.OverrideDone(waiting, asked, reply, s)
-		if !overturned || !strings.Contains(closed, `called "call_meet"`) ||
+		if !overturned || !strings.Contains(closed, `"call_meet"`) ||
 			strings.Contains(closed, "no tool that acts outside the engine") {
 			t.Errorf("%s: override = %v, correction = %q; want it to name the ask a closed round made",
 				reply, overturned, closed)
@@ -873,13 +873,13 @@ func TestANoActionAfterOnlyReadingTheWorldIsStillASkip(t *testing.T) {
 }
 
 // AN ACT IS NOT A DELIVERY ELSEWHERE. A delivery claim refuted on the surface
-// it was asked on is told "filing the work somewhere else does not tell the
-// person waiting" only where the turn DID deliver somewhere else: said to a
-// turn that only asked a colleague, it is false, and a model argues with a
-// correction it can see is false.
+// it was asked on is told "you did act" only where the turn DID deliver
+// somewhere else: said to a turn that only asked a colleague, it is taken for
+// a delivery it never made, and a model argues with a correction it can see is
+// false.
 //
 // Mutation: key that sentence on Check's `acted` rather than on a delivery,
-// and the colleague ask is told it filed the work elsewhere.
+// and the colleague ask is told it did act.
 func TestAnActIsNotCalledADeliveryElsewhere(t *testing.T) {
 	t.Parallel()
 	s := worldSurface()
@@ -889,13 +889,13 @@ func TestAnActIsNotCalledADeliveryElsewhere(t *testing.T) {
 			Calls: []ledger.Call{{Name: call}}}
 	}
 	if v := turn.Check(claim("call_meet"), nil, asked, s); v.Correction == "" ||
-		strings.Contains(v.Correction, "somewhere else") {
-		t.Errorf("Check = %+v, want a correction that does not say the turn filed the work "+
-			"elsewhere: it only asked a colleague", v)
+		strings.Contains(v.Correction, "you did act") {
+		t.Errorf("Check = %+v, want a correction that does not say the turn did act: it only asked "+
+			"a colleague", v)
 	}
 	if v := turn.Check(claim("slack_post_message"), nil, asked, s); !strings.Contains(v.Correction,
-		"somewhere else") {
-		t.Errorf("Check = %+v, want the correction to say the chat post went somewhere else", v)
+		"you did act, but nothing was delivered on `work`") {
+		t.Errorf("Check = %+v, want the correction to say the chat post was not delivered on `work`", v)
 	}
 }
 
@@ -930,7 +930,7 @@ func TestTheRemedyNamesTheToolsThatDeliverWhereTheAskerIs(t *testing.T) {
 	// reaches it, any delivery counts, and the general instruction is the
 	// honest one.
 	for _, r := range []turn.Reply{turn.ToolReply(""), turn.ToolReply("teams")} {
-		if got := turn.Remedy(s, r); !strings.Contains(got, "Call the tool that delivers") {
+		if got := turn.Remedy(s, r); !strings.Contains(got, "Reply with the tool for where the request came from.") {
 			t.Errorf("Remedy(%s) = %q, want the general instruction", r, got)
 		}
 	}
@@ -965,13 +965,13 @@ func TestOverrideDoneClaimsAWriteElsewhereOnlyWhenThereWasOne(t *testing.T) {
 // A WRITE THE ENGINE ONLY PRESUMES IS NOT A WRITE ELSEWHERE. A call to an MCP
 // tool that no hint marks as a read or as a write counts as a delivery to its
 // server, and must; but a turn waiting on the tracker that only searched Jira
-// through one, told it "did act" and filed its work somewhere else, or that it
-// reached somebody, goes looking for a write it never made. It is told what it
+// through one, told it "did act", or that it reached somebody, goes looking for
+// a write it never made. It is told what it
 // called and that nothing reached the person waiting, and a write elsewhere
 // the engine knows of is still called one.
 //
 // Mutation: key the elsewhere cases on Delivered again, and the search is told
-// it filed the work somewhere else and reached somebody.
+// it did act and reached somebody.
 func TestAPresumedWriteElsewhereIsNotCalledOne(t *testing.T) {
 	t.Parallel()
 	s := trackerSurface()
@@ -984,7 +984,7 @@ func TestAPresumedWriteElsewhereIsNotCalledOne(t *testing.T) {
 		Calls: []ledger.Call{{Name: "jira_search_issues"}}}
 	v := turn.Check(searched, nil, asked, s)
 	if !strings.Contains(v.Correction, `called "jira_search_issues"`) ||
-		strings.Contains(v.Correction, "somewhere else") || strings.Contains(v.Correction, "did act") {
+		strings.Contains(v.Correction, "did act") {
 		t.Errorf("correction = %q, want the search named and no write elsewhere claimed", v.Correction)
 	}
 	if _, c := turn.OverrideDone(searched, nil, asked, s); !strings.Contains(c, `called "jira_search_issues"`) ||
@@ -994,7 +994,7 @@ func TestAPresumedWriteElsewhereIsNotCalledOne(t *testing.T) {
 
 	posted := turn.Work{Outcome: turn.OutcomeDelivered, Summary: "posted it",
 		Calls: []ledger.Call{{Name: "slack_post_message"}}}
-	if v := turn.Check(posted, nil, asked, s); !strings.Contains(v.Correction, "Filing the work somewhere else") {
+	if v := turn.Check(posted, nil, asked, s); !strings.Contains(v.Correction, "you did act") {
 		t.Errorf("correction = %q, want a write elsewhere the engine knows of called one", v.Correction)
 	}
 	if _, c := turn.OverrideDone(posted, nil, asked, s); !strings.Contains(c, "reached somebody") {
@@ -1004,12 +1004,12 @@ func TestAPresumedWriteElsewhereIsNotCalledOne(t *testing.T) {
 
 // A FAILED POST ELSEWHERE IS NO WRITE ELSEWHERE. A turn waiting on the tracker
 // whose one call was a chat post that FAILED reached nobody, so no correction
-// tells it that it did act and filed its work somewhere else, or that it
-// reached somebody: a write elsewhere the engine knows of is a successful
-// call's, as a delivery is. A retry that succeeded is one.
+// tells it that it did act, or that it reached somebody: a write elsewhere the
+// engine knows of is a successful call's, as a delivery is. A retry that
+// succeeded is one.
 //
 // Mutation: count a failed call in KnownDelivered, and the failed post is told
-// it did act, filed the work somewhere else and reached somebody.
+// it did act and reached somebody.
 func TestAFailedPostElsewhereIsNoWriteElsewhere(t *testing.T) {
 	t.Parallel()
 	s := trackerSurface()
@@ -1025,7 +1025,7 @@ func TestAFailedPostElsewhereIsNoWriteElsewhere(t *testing.T) {
 
 	posted := turn.Work{Outcome: turn.OutcomeDelivered, Summary: "posted it", Calls: failed}
 	if v := turn.Check(posted, nil, asked, s); v.Correction == "" ||
-		strings.Contains(v.Correction, "somewhere else") || strings.Contains(v.Correction, "did act") {
+		strings.Contains(v.Correction, "did act") {
 		t.Errorf("Check = %+v, want a correction that claims no act and no write elsewhere", v)
 	}
 	if override, c := turn.OverrideDone(posted, nil, asked, s); !override ||

@@ -796,6 +796,15 @@ func quietHeartbeat(s *stateLog) {
 	s.rejoin = nil
 }
 
+// holdHeartbeat has s's heartbeat find nothing more, from the end of a beat under way
+// to the test's own, so a finding the case writes by hand is not taken back by a beat
+// that does not bear it out. Such a case publishes no positions itself.
+func holdHeartbeat(t *testing.T, s *stateLog) {
+	t.Helper()
+	s.publishing.Lock()
+	t.Cleanup(s.publishing.Unlock)
+}
+
 // AN INSTALLED ARTEFACT MOVES THE CONSUMERS, WHICHEVER STEP OPENS IT.
 //
 // A join that installed an artefact and could not open it leaves the DONOR'S

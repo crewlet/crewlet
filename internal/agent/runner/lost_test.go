@@ -175,14 +175,14 @@ func TestARunCarryingALostRoundIsToldWhereToLook(t *testing.T) {
 	}{
 		"its box was kept": {
 			runner.Lost{Why: "the engine it ran under restarted, which killed it", BoxKept: true},
-			[]string{"Its box was kept", "git status", "fresh checkout instead",
-				"the engine it ran under restarted"},
+			[]string{"If its working tree is in front of you, read `git status`",
+				"if not, check out any work-in-progress branch it pushed", "the engine it ran under restarted"},
 			[]string{"FRESH machine"},
 		},
 		"its box went with its host": {
 			runner.Lost{Why: "its box was lost from the host it ran on"},
 			[]string{"FRESH machine", "work-in-progress branch", "its box was lost"},
-			[]string{"Its box was kept"},
+			[]string{"If its working tree is in front of you"},
 		},
 		"no reason was given": {
 			runner.Lost{},

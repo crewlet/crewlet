@@ -563,47 +563,42 @@ type opSpec struct {
 	// declared on every read, and one value on every write.
 	answer answerShape
 
-	// decode is the server half's first step: the request's arguments,
-	// decoded under the wire's rule ([decodeInput]) into the operation's own
-	// type — boxed — or every member they hold that the type does not
-	// declare, by its path, and nothing run.
-	decode func(raw json.RawMessage) (args any, unknown []string, err error)
-
-	// run is the server half's second: the decoded arguments run on this
-	// node's backend, as the actor the request names.
-	run func(ctx context.Context, b Backend, actor *Actor, args any) (any, error)
-}
-
-// op is a typed handle on one registered operation: its declaration, and its
-// two halves in the caller's own types, which the router calls in-process
-// where this node's copy serves — no encoding, and an error keeps its own
-// identity rather than the wire's rebuilt one.
-type op[A, R any] struct {
-	spec  *opSpec
-	serve func(ctx context.Context, b Backend, actor *Actor, args A) (R, error)
+	// serve is the operation's own body, over boxed arguments and a boxed
+	// result ([define]), run only through [opSpec.run].
+	serve func(ctx context.Context, b Backend, actor *Actor, args any) (any, error)
 
 	// repeatable reports a ONCE-WRITE whose arguments name the caller's own
 	// idempotency key, and so may be asked again under it — see
 	// [op.repeatableWhen]. Nil for every other operation.
-	repeatable func(A) bool
+	repeatable func(args any) bool
 
 	// key names the node an operation PREFERS: the arguments' routing key (a
 	// push's repository), over which the router orders every data node by
 	// [rendezvous.Order], this one included ([Router.keyedOrder]). Nil where
 	// any data node answers equally: asked of this node first, then of the
 	// node that answered last. See [op.keyedBy].
-	key func(A) string
+	key func(args any) string
 
 	// home stamps a GIT operation's arguments with whether the node asked
 	// is its walk's effective home ([op.keyedOnGit]), nil for every other.
-	home func(A, bool) A
+	home func(args any, home bool) any
 
 	// attempt is a git write's attempt on one Gitlet node FOR ITS ARGUMENTS
 	// ([op.attemptBy]) — an engine write's, which follows its kind's build
 	// (Timing.GitWriteAttemptFor) — and nil for every operation whose
 	// attempt is its class's alone ([Router.wholeAttempt]).
-	attempt func(A, Timing) time.Duration
+	attempt func(args any, t Timing) time.Duration
 }
+
+// op is a typed handle on one registered operation: A and R are what [call]
+// takes and answers, so the compiler holds every caller to the declaration.
+//
+// A SHELL OF ONE POINTER: Go compiles a generic function again for each pair of
+// types, and this package declares hundreds, so whatever does not depend on the
+// types is written once, on [opSpec] over boxed values. A body added to a method
+// of op, to [define] or to [call] is compiled once per operation, under every
+// build and test that reaches this package.
+type op[A, R any] struct{ spec *opSpec }
 
 // refusedBeforeAsking declares a check the ASKING node makes of the arguments
 // before the request runs anywhere, in process or routed, refusing with
@@ -618,15 +613,21 @@ type op[A, R any] struct {
 // write declares it, as TestEveryOperationHoldingAPageOrChatActorRefusesOneThatCannotWrite
 // and TestEveryCodeWriteRefusesAnAgentsRequestThatStatesNobody hold.
 func (o op[A, R]) refusedBeforeAsking(check func(A) error) op[A, R] {
-	name := o.spec.name
-	o.spec.asked = func(args any) error {
+	spec := o.spec
+	spec.asked = func(args any) error {
 		a, ok := args.(A)
 		if !ok {
-			return fmt.Errorf("estate: %s is asked with arguments of type %T", name, args)
+			return spec.askedWith(args)
 		}
 		return check(a)
 	}
 	return o
+}
+
+// askedWith refuses arguments of another operation's type, which only a gate
+// over the registry can offer: [call] is typed.
+func (s *opSpec) askedWith(args any) error {
+	return fmt.Errorf("estate: %s is asked with arguments of type %T", s.name, args)
 }
 
 // attemptBy declares a git write whose attempt on one Gitlet node follows its
@@ -634,11 +635,15 @@ func (o op[A, R]) refusedBeforeAsking(check func(A) error) op[A, R] {
 // [Timing.GitWriteAttempt] — what it waits on each node, and how long a node's
 // silence must last to be evidence it is gone. Only a git write takes one.
 func (o op[A, R]) attemptBy(of func(A, Timing) time.Duration) op[A, R] {
-	if !o.spec.git || o.spec.class == opRead {
-		panic(fmt.Sprintf("estate: %s declares an attempt of its own, which only a git write takes", o.spec.name))
-	}
-	o.attempt = of
+	o.spec.takesAttempt()
+	o.spec.attempt = func(args any, t Timing) time.Duration { return of(args.(A), t) }
 	return o
+}
+
+func (s *opSpec) takesAttempt() {
+	if !s.git || s.class == opRead {
+		panic(fmt.Sprintf("estate: %s declares an attempt of its own, which only a git write takes", s.name))
+	}
 }
 
 // registry is every operation this build serves, keyed by name.
@@ -697,12 +702,26 @@ func (s *opSpec) surfaceWrite() bool {
 func define[A, R any](name string, class opClass, domain string, actor bool,
 	serve func(ctx context.Context, b Backend, actor *Actor, args A) (R, error),
 ) op[A, R] {
+	// THE ONE PLACE A BOXED ARGUMENT GETS ITS TYPE BACK, beside the declaration
+	// that fixes it: [call] boxes an A, and [opSpec.decode] an args, which is A.
+	// The declarations over an operation's arguments ([op.keyedBy] and its like)
+	// unbox the same value.
+	return op[A, R]{spec: declare(name, class, domain, actor, reflect.TypeFor[A](), reflect.TypeFor[R](),
+		func(ctx context.Context, b Backend, actor *Actor, args any) (any, error) {
+			return serve(ctx, b, actor, args.(A))
+		})}
+}
+
+// declare registers an operation, whatever its types: [define]'s work.
+func declare(name string, class opClass, domain string, actor bool, args, result reflect.Type,
+	serve func(ctx context.Context, b Backend, actor *Actor, args any) (any, error)) *opSpec {
+
 	if _, dup := registry[name]; dup {
 		panic(fmt.Sprintf("estate: operation %q declared twice", name))
 	}
 	spec := &opSpec{
 		name: name, class: class, actor: actor, domain: domain, copies: domain,
-		args: reflect.TypeFor[A](), result: reflect.TypeFor[R](),
+		args: args, result: result, serve: serve,
 	}
 	if class != opRead {
 		spec.answer = answerShape{kind: answerOne}
@@ -715,40 +734,45 @@ func define[A, R any](name string, class opClass, domain string, actor bool,
 		}
 		spec.floorStream = stream
 	}
-	spec.decode = func(raw json.RawMessage) (any, []string, error) {
-		var args A
-		if len(raw) == 0 {
-			return args, nil, nil
-		}
-		unknown, err := decodeInput(raw, &args)
-		switch {
-		case err != nil:
-			return nil, nil, fmt.Errorf("estate: %s: decode the arguments: %w", name, err)
-		case len(unknown) > 0:
-			return nil, unknown, nil
-		}
-		return args, nil, nil
-	}
-	checked := func(ctx context.Context, b Backend, who *Actor, args A) (R, error) {
-		var zero R
-		if spec.actor && (who == nil || who.Handle == "") {
-			return zero, fmt.Errorf("estate: %s acts as somebody and the request "+
-				"names nobody — a write whose author was not stated is not an "+
-				"audit trail", name)
-		}
-		// THE HARD ARM, after decoding and before anything runs, in process and
-		// on the wire alike: a node behind the company's configuration judges
-		// no grant from its chart, whatever the asker said ([op.judgesGrant]).
-		if spec.judges != nil && b.Current != nil && !b.Current() && spec.judges(args) {
-			return zero, errDecidesNoGrant
-		}
-		return serve(spec.answer.reading(ctx), b, who, args)
-	}
-	spec.run = func(ctx context.Context, b Backend, who *Actor, args any) (any, error) {
-		return checked(ctx, b, who, args.(A))
-	}
 	registry[name] = spec
-	return op[A, R]{spec: spec, serve: checked}
+	return spec
+}
+
+// decode is the server half's first step: the request's arguments, decoded
+// under the wire's rule ([decodeInput]) into the operation's own type — boxed —
+// or every member they hold that the type does not declare, by its path, and
+// nothing run.
+func (s *opSpec) decode(raw json.RawMessage) (args any, unknown []string, err error) {
+	into := reflect.New(s.args)
+	if len(raw) == 0 {
+		return into.Elem().Interface(), nil, nil
+	}
+	unknown, err = decodeInput(raw, into.Interface())
+	switch {
+	case err != nil:
+		return nil, nil, fmt.Errorf("estate: %s: decode the arguments: %w", s.name, err)
+	case len(unknown) > 0:
+		return nil, unknown, nil
+	}
+	return into.Elem().Interface(), nil, nil
+}
+
+// run is the operation run on this node's backend as actor: the server half's
+// second step, and the asking router's own in-process one, where an error
+// keeps its own identity rather than the wire's rebuilt one.
+func (s *opSpec) run(ctx context.Context, b Backend, actor *Actor, args any) (any, error) {
+	if s.actor && (actor == nil || actor.Handle == "") {
+		return nil, fmt.Errorf("estate: %s acts as somebody and the request "+
+			"names nobody — a write whose author was not stated is not an "+
+			"audit trail", s.name)
+	}
+	// THE HARD ARM, after decoding and before anything runs, in process and
+	// on the wire alike: a node behind the company's configuration judges
+	// no grant from its chart, whatever the asker said ([op.judgesGrant]).
+	if s.judges != nil && b.Current != nil && !b.Current() && s.judges(args) {
+		return nil, errDecidesNoGrant
+	}
+	return s.serve(s.answer.reading(ctx), b, actor, args)
 }
 
 // floorless declares that this operation carries no floor: what it reads is
@@ -767,15 +791,19 @@ func (o op[A, R]) floorless() op[A, R] {
 // `out_of_service` naming it (ADR-0079). Its FLOOR stays on its own domain's
 // log: a second floor would hold it to an applier its answer does not wait on.
 func (o op[A, R]) alsoReads(domains ...string) op[A, R] {
+	o.spec.readsAlso(domains)
+	return o
+}
+
+func (s *opSpec) readsAlso(domains []string) {
 	for _, d := range domains {
-		if _, known := floorStreams[d]; !known || d == o.spec.domain {
+		if _, known := floorStreams[d]; !known || d == s.domain {
 			panic(fmt.Sprintf("estate: %s also reads %q, which is no other domain "+
-				"this package knows", o.spec.name, d))
+				"this package knows", s.name, d))
 		}
 	}
-	o.spec.alsoReads = slices.Sorted(slices.Values(domains))
-	o.spec.copies = strings.Join(append([]string{o.spec.domain}, o.spec.alsoReads...), "+")
-	return o
+	s.alsoReads = slices.Sorted(slices.Values(domains))
+	s.copies = strings.Join(append([]string{s.domain}, s.alsoReads...), "+")
 }
 
 // unservedCopy is the first copy op reads that local holds out of service —
@@ -797,19 +825,23 @@ func unservedCopy(ctx context.Context, local LocalBackends, spec *opSpec) (Backe
 // answeredOn declares the lane a serving node answers this operation on, and
 // the one the router asks it on — see [lane]. Package-level, at init.
 func (o op[A, R]) answeredOn(l lane) op[A, R] {
+	o.spec.answerOn(l)
+	return o
+}
+
+func (s *opSpec) answerOn(l lane) {
 	switch {
 	case !slices.Contains(lanes, l) && !slices.Contains(gitLanes, l):
-		panic(fmt.Sprintf("estate: %s is answered on %s, which no node serves", o.spec.name, l))
-	case slices.Contains(gitLanes, l) != o.spec.git:
+		panic(fmt.Sprintf("estate: %s is answered on %s, which no node serves", s.name, l))
+	case slices.Contains(gitLanes, l) != s.git:
 		// A git lane answers git operations alone: only a node serving git
 		// registers one, so a data operation there goes unanswered by a data
 		// node without the gitlet role, and a git operation elsewhere would
 		// hold that lane's slots.
 		panic(fmt.Sprintf("estate: %s is answered on %s, and a git lane answers git operations alone",
-			o.spec.name, l))
+			s.name, l))
 	}
-	o.spec.lane = l
-	return o
+	s.lane = l
 }
 
 // ungated declares that the serving gate does not hold this operation back —
@@ -831,12 +863,16 @@ func (o op[A, R]) ungated() op[A, R] {
 // declared read names the request it is carried into, and one no longer
 // carried fails it.
 func (o op[A, R]) answeredWhole() op[A, R] {
-	if o.spec.class != opRead {
-		panic(fmt.Sprintf("estate: %s is a write, and a write's answer is never refused: by the time it "+
-			"arrives the write has run", o.spec.name))
-	}
-	o.spec.whole = true
+	o.spec.answerWhole()
 	return o
+}
+
+func (s *opSpec) answerWhole() {
+	if s.class != opRead {
+		panic(fmt.Sprintf("estate: %s is a write, and a write's answer is never refused: by the time it "+
+			"arrives the write has run", s.name))
+	}
+	s.whole = true
 }
 
 // byEngine declares a write the ENGINE originates ([originEngine]): kept out
@@ -846,12 +882,16 @@ func (o op[A, R]) answeredWhole() op[A, R] {
 // ANSWER is the engine's alone, chat.turn_thread's (whom each message was
 // written for), held by that same gate rather than a declaration ([TurnThreads]).
 func (o op[A, R]) byEngine() op[A, R] {
-	if o.spec.class == opRead {
-		panic(fmt.Sprintf("estate: %s is a read, and only a write has an originator: "+
-			"a read the engine makes is an ordinary read", o.spec.name))
-	}
-	o.spec.origin = originEngine
+	o.spec.originatedByEngine()
 	return o
+}
+
+func (s *opSpec) originatedByEngine() {
+	if s.class == opRead {
+		panic(fmt.Sprintf("estate: %s is a read, and only a write has an originator: "+
+			"a read the engine makes is an ordinary read", s.name))
+	}
+	s.origin = originEngine
 }
 
 // repeatableWhen declares a once-write IDEMPOTENT for the calls whose
@@ -862,12 +902,16 @@ func (o op[A, R]) byEngine() op[A, R] {
 // over as an [opIdempotentWrite]; one without a key stays [opOnceWrite]. A
 // property of the ASKING side: the server runs it the same either way.
 func (o op[A, R]) repeatableWhen(keyed func(A) bool) op[A, R] {
-	if o.spec.class != opOnceWrite {
-		panic(fmt.Sprintf("estate: %s is not a once-write, so nothing about its "+
-			"arguments can make it repeatable", o.spec.name))
-	}
-	o.repeatable = keyed
+	o.spec.takesKeyedRepeat()
+	o.spec.repeatable = func(args any) bool { return keyed(args.(A)) }
 	return o
+}
+
+func (s *opSpec) takesKeyedRepeat() {
+	if s.class != opOnceWrite {
+		panic(fmt.Sprintf("estate: %s is not a once-write, so nothing about its "+
+			"arguments can make it repeatable", s.name))
+	}
 }
 
 // keyedBy declares that the operation is asked of the data nodes in the
@@ -877,7 +921,7 @@ func (o op[A, R]) repeatableWhen(keyed func(A) bool) op[A, R] {
 // key are refused before any node is asked, since "no node preferred" would
 // spread one repository's pushes over as many committers as there are askers.
 func (o op[A, R]) keyedBy(key func(A) string) op[A, R] {
-	o.key = key
+	o.spec.key = func(args any) string { return key(args.(A)) }
 	return o
 }
 
@@ -894,14 +938,17 @@ func (o op[A, R]) keyedBy(key func(A) string) op[A, R] {
 // none says so at once, so an unheld repository costs one download, not one
 // per Gitlet node. The walk sets it on every attempt, so no caller chooses it.
 func (o op[A, R]) keyedOnGit(key func(A) string, home func(A, bool) A) op[A, R] {
-	if o.spec.domain != GitCopy {
+	o.spec.readsGit()
+	o.spec.home = func(args any, here bool) any { return home(args.(A), here) }
+	return o.keyedBy(key)
+}
+
+func (s *opSpec) readsGit() {
+	if s.domain != GitCopy {
 		panic(fmt.Sprintf("estate: %s is keyed on the Gitlet nodes, and reads the %q copy rather than %q",
-			o.spec.name, o.spec.domain, GitCopy))
+			s.name, s.domain, GitCopy))
 	}
-	o.spec.git = true
-	o.key = key
-	o.home = home
-	return o
+	s.git = true
 }
 
 // judgesGrant declares an operation that JUDGES A GRANT from the serving
