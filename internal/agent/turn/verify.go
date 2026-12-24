@@ -389,6 +389,11 @@ const (
 	// is the honest end of this turn or a round that gave up early.
 	OutcomeBlocked Outcome = "blocked"
 
+	// OutcomeHandedOver — another run of the seat takes what the turn was
+	// asked ([Work.HandedTo]) and owes the answer. NO REVIEW: the turn answers
+	// for nothing any more, and that run's own review judges the work.
+	OutcomeHandedOver Outcome = "handed_over"
+
 	// OutcomeIncomplete is ENGINE-SYNTHESISED when the executor never
 	// submitted anything at all.
 	//
@@ -708,6 +713,9 @@ type Verdict struct {
 	// happened.
 	Skip bool
 
+	// HandOver ends the turn with its work another run's ([Work.HandedTo]).
+	HandOver bool
+
 	// Correction is an engine instruction for the next round. Non-empty
 	// means this round loops back without spending a review call.
 	Correction string
@@ -715,7 +723,7 @@ type Verdict struct {
 
 // Check judges the executor's own account of a round against the record.
 //
-// BEFORE the reviewer, and cheaply: two of the three answers cost no model
+// BEFORE the reviewer, and cheaply: three of the four answers cost no model
 // call at all. What it cannot do is judge whether the work was any GOOD —
 // that is the reviewer's, and everything this returns without a correction
 // goes there.
@@ -738,10 +746,22 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 	delivered := DeliveredTo(record, s, reply)
 
 	// A rescue never takes any fast path. The engine wrote the outcome,
-	// so there is nothing here anybody committed to. Nor is a meet's
-	// answer corrected ([ReplyMeet]): the live submission refused its
-	// no_action, and a silent turn is the engine's to tell the meet of.
-	if w.Rescued || reply.Kind == ReplyMeet {
+	// so there is nothing here anybody committed to.
+	if w.Rescued {
+		return Verdict{}
+	}
+
+	// A HAND-OVER ENDS THE TURN WHATEVER IT OWES, a meet's answer it read on
+	// the way included: the live submission held it to a run that could take
+	// the work, and what that run leaves unanswered runs as its own turn.
+	if w.Outcome == OutcomeHandedOver {
+		return Verdict{HandOver: true}
+	}
+
+	// Nor is a meet's answer corrected ([ReplyMeet]): the live submission
+	// refused its no_action, and a silent turn is the engine's to tell the
+	// meet of.
+	if reply.Kind == ReplyMeet {
 		return Verdict{}
 	}
 

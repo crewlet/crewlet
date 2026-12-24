@@ -568,7 +568,7 @@ describe("presentation rules", () => {
     // every rescue path in the turn engine turns on telling those apart. So
     // its label says no report came, which no word the model chooses says.
     expect(decisionLabel("execute", "incomplete")).toBe("incomplete, no report");
-    for (const word of ["delivered", "no_action", "blocked"]) {
+    for (const word of ["delivered", "no_action", "blocked", "handed_over"]) {
       expect(decisionLabel("execute", word), word).not.toContain("no report");
     }
   });

@@ -76,6 +76,8 @@ type wakeSealBody struct {
 	On           string             `json:"on" untrusted:"name"`
 	Unplaced     bool               `json:"unplaced"`
 	Given        bool               `json:"given"`
+	HandedOver   bool               `json:"handed_over"`
+	Brief        string             `json:"brief"`
 	Text         string             `json:"text" untrusted:"fence"`
 	Cut          int                `json:"cut"`
 	Relation     steer.Relation     `json:"relation"`
@@ -120,7 +122,7 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			ByKind: string(w.ByKind), WorkingFor: w.WorkingFor, Conversation: w.Conversation,
 			Partition: w.Partition, Label: w.Label, OwesAnswer: w.OwesAnswer, At: w.At.UTC(),
 			Owes: w.Owes, Seen: w.Seen, Title: w.Title, On: w.On, Unplaced: w.Unplaced, Given: w.Given,
-			Text: w.Text, Cut: w.Cut, Relation: w.Relation,
+			HandedOver: w.HandedOver, Brief: w.Brief, Text: w.Text, Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
 			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, Happened: w.Happened,
@@ -176,7 +178,7 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		ByKind: iam.ActorKind(body.ByKind), WorkingFor: body.WorkingFor, Conversation: body.Conversation,
 		Partition: body.Partition, Label: body.Label, OwesAnswer: body.OwesAnswer, At: body.At,
 		Owes: body.Owes, Seen: body.Seen, Title: body.Title, On: body.On, Unplaced: body.Unplaced,
-		Given: body.Given, Text: body.Text, Cut: body.Cut,
+		Given: body.Given, HandedOver: body.HandedOver, Brief: body.Brief, Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
 		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, Happened: body.Happened,
@@ -248,10 +250,11 @@ func roomOfWake(w steer.Wake) sandbox.WakeRoom {
 }
 
 // redirects reports whether w is the word of whom its run works for or of who
-// leads its seat, which is shown before anybody else's. AN EVENT NEVER IS, whoever
-// caused it: one push can fail ten checks.
+// leads its seat, or work another run gave this one, which is shown before anybody
+// else's. AN EVENT NEVER IS, whoever caused it: one push can fail ten checks.
 func redirects(w steer.Wake) bool {
-	return w.Happened == nil && (w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead)
+	return w.HandedOver ||
+		w.Happened == nil && (w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead)
 }
 
 // maxWakeItemUnits is the most UTF-16 units one wake item's message may take
@@ -674,10 +677,11 @@ func (s *runSteers) served(ctx context.Context, run sandbox.PendingRun) []string
 	return out
 }
 
-// given is the conversation of each message run's seat gave it ([steer.Wake.Given])
-// that waits on its record for the job it works as: once a step reads it, it is one
-// run served ([runSteers.served]). gaveBack is the conversation of each message run
-// handed back, whatever tied the message to it.
+// given is the conversation of each message run's seat gave it ([steer.Wake.Given]),
+// or another run of the seat did ([steer.Wake.HandedOver]), that waits on its record
+// for the job it works as: once a step reads it, it is one run served
+// ([runSteers.served]). gaveBack is the conversation of each message run handed back,
+// whatever tied the message to it.
 func (s *runSteers) given(run sandbox.PendingRun) (given, gaveBack []string) {
 	if s == nil {
 		return nil, nil
@@ -688,7 +692,7 @@ func (s *runSteers) given(run sandbox.PendingRun) (given, gaveBack []string) {
 			case w.Conversation == "":
 			case w.HandedBack:
 				gaveBack = append(gaveBack, w.Conversation)
-			case w.Given && n.Waiting() && n.For == run.LaunchID:
+			case (w.Given || w.HandedOver) && n.Waiting() && n.For == run.LaunchID:
 				given = append(given, w.Conversation)
 			}
 		}

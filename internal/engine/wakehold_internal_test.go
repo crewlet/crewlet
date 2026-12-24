@@ -223,11 +223,13 @@ func TestOnlyACapOrAHoldKeepsAWakeAboutItsWorkFromARun(t *testing.T) {
 // A RUN'S CAP LEAVES THE REST TO TURNS OF THEIR OWN, AND ITS KEPT ROOM TO WHOM IT
 // WORKS FOR: of one colleague's message more than a job's record holds for them,
 // the record holds every one it may, the oldest first, and the one left is
-// counted as the cap's; the requester's and a lead's after it still join.
+// counted as the cap's; the requester's and a lead's after it still join, and what
+// another run of the seat gave this one, whoever wrote it.
 //
 // Mutation: drop the newest item for the next message, count the one left as
 // matching no rule, or file every writer's into the kept room or none, an
-// event's as its writer's or a meet's among them, and this goes red.
+// event's as its writer's, given work by its writer or a meet's among them, and
+// this goes red.
 func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	t.Parallel()
 	r := newChartRig(t)
@@ -278,6 +280,10 @@ func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	spoken := steer.Wake{ID: "mw-1", By: "ceo", Relation: steer.RelationColleague, Text: "ready"}
 	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); !errors.Is(err, sandbox.ErrWakesSpent) {
 		t.Fatalf("a colleague's message past their room = %v, want ErrWakesSpent", err)
+	}
+	given := steer.Wake{ID: "gw-1", By: "ceo", Relation: steer.RelationColleague, Text: "fix the export", HandedOver: true}
+	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, given); err != nil {
+		t.Errorf("a colleague's message another run gave this one = %v, want it filed in the kept room", err)
 	}
 	spoken.Meet = "meet-1"
 	if err := r.runs.fileWake(t.Context(), "run-1", run.LaunchID, spoken); err != nil {

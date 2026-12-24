@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -428,6 +429,70 @@ func TestAGivenMessageSaysItsSeatJudgedItAndHowItIsHandedBack(t *testing.T) {
 		for why, w := range map[string]steer.Wake{"handed back": back, "the run's by what it names": own} {
 			if msg := WakeMessage(w, token, "chat:C1"); strings.Contains(msg, "this seat judged") {
 				t.Errorf("%s %s says its seat gave it:\n%s", name, why, msg)
+			}
+		}
+	}
+}
+
+// A MESSAGE ANOTHER RUN OF THE SEAT GAVE THIS ONE NAMES THAT RUN AND IS THIS ONE'S TO
+// ANSWER, whoever wrote it: it is no news of the work to weigh, nor written while the
+// work was under way, and that run may have acted on it already. One the engine brought
+// carries what the engine asks with it as the engine's own words. A run it came to
+// earlier is told of as that, and one handed back is no longer owed.
+//
+// Mutations: tell it as any other writer's word, and the run weighs it against a task it
+// is not of; leave out who had it, or what the engine asks, and it does the work twice or
+// not at all; tell the last run twice, or say that one handed back is owed.
+func TestAMessageAnotherRunGaveSaysWhoseItWasAndThatItIsOwedNow(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	const (
+		gave = "Your run `turn-g` was working on this and gave it to this run. It may already have acted on it."
+		owes = "This run now owes what it asks for, beside its own task"
+		back = "Where this run is not to do it, hand it back with `hand_back_message`, and it runs on its own."
+	)
+	message := steer.Wake{ID: "w-1", By: "ceo", Relation: steer.RelationColleague, Conversation: "chat:C2",
+		OwesAnswer: true, Text: "the sign-in page still breaks", HandedOver: true,
+		Earlier: []steer.EarlierRun{{Turn: "turn-g", Outcome: executorkeep.OutcomeCompleted, GaveTo: "turn-t"}},
+		Label:   provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
+	fire := message
+	fire.By, fire.Relation, fire.Text, fire.Conversation = "", steer.RelationEngine, "", "schedule:standup"
+	fire.Happened, fire.Brief = &types.NotificationEvent{Did: "A schedule of this seat came due."}, "Post the standup."
+	closed := message
+	closed.Happened = &types.NotificationEvent{Did: "An issue you are assigned to was CLOSED."}
+	unnamed, handedBack, chain := message, message, message
+	unnamed.Earlier, handedBack.HandedBack = nil, true
+	chain.Earlier = []steer.EarlierRun{{Turn: "turn-a", Outcome: executorkeep.OutcomeCompleted, GaveTo: "turn-g"},
+		message.Earlier[0]}
+	for name, tc := range map[string]struct {
+		w         steer.Wake
+		says, not []string
+	}{
+		"a colleague's message": {message, []string{"ceo wrote this in another conversation, chat:C2. ", gave,
+			owes + ": answer it, where it asks, where it was written. " + back}, nil},
+		"what the engine brought": {fire, []string{WakeHeadOpen + "the engine" + WakeHeadClose +
+			"\nA schedule of this seat came due.\n", gave, owes + ". " + back, "\n\nPost the standup."},
+			[]string{"It asks for an answer or an act"}},
+		"an event that asks": {closed, []string{gave, owes + ". " + back,
+			"It asks for an answer or an act where it happened: give it there."}, nil},
+		"from a run nobody names": {unnamed, []string{"Another run of this seat was working on this", owes}, nil},
+		"one the run handed back": {handedBack, []string{gave, "This run handed it back"}, []string{owes, back}},
+		"given on": {chain, []string{gave, "Your earlier turn turn-a gave this message to your run turn-g as it " +
+			"ended"}, nil},
+	} {
+		msg := WakeMessage(tc.w, token, "chat:C1")
+		outside := msg
+		for _, f := range provenance.Fences(msg, token) {
+			outside = strings.Replace(outside, f, "", 1)
+		}
+		for _, want := range tc.says {
+			if !strings.Contains(outside, want) {
+				t.Errorf("%s does not say %q outside its fence:\n%s", name, want, msg)
+			}
+		}
+		for _, not := range append(tc.not, "under way", "weigh it", "Your earlier turn turn-g") {
+			if strings.Contains(outside, not) {
+				t.Errorf("%s says %q:\n%s", name, not, msg)
 			}
 		}
 	}

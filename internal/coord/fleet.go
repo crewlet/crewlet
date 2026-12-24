@@ -1265,10 +1265,10 @@ const (
 	// for a later brief to a session that may lack its own. Written by one
 	// compare-and-swap BEFORE the record's write; relaunches keep it.
 	RunLeads RunPart = "leads"
-	// RunDropped is a copy of each delivery the seat's inbox dropped because a
-	// step of the run had read it, sealed: what the run's ending publishes where
-	// the run ends without answering it. Whole events, which the record has no
-	// room for.
+	// RunDropped is a copy of each delivery the seat's inbox dropped as the run's,
+	// sealed: those that started its turn, and each a step of it had read. What the
+	// run's ending publishes where the run ends without answering it, or gives its
+	// work to another run. Whole events, which the record has no room for.
 	RunDropped RunPart = "drops"
 	// RunResult is what the box of the run's collected job was read to hold,
 	// kept where that box was reclaimed for a relaunch that got none, so the

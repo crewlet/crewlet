@@ -740,7 +740,8 @@ turn_completed             # the record that ends a turn; its `turn` tally
                            # moved; comments, answers to asks and chat posts
                            # are words) and `tokens` (its model spend,
                            # `gapped` counting the executor runs whose
-                           # spend was not read whole)
+                           # spend was not read whole). `handed_to` is the
+                           # run of its seat it gave its work to, by turn id
 skill_used                 # a seat loaded a tool skill, naming the page it
                            # was read from (`source_page_id`,
                            # `source_container`)

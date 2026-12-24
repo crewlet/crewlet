@@ -7803,8 +7803,11 @@ page handed out. Also served as the `executor_sessions` query.
   turn runs, or when its end was lost and the engine has yet to record it `lost`
   (a day after its last record). `outcome` is `completed`, `failed`, `stopped` or
   `lost`. The rest is sent only where the ending establishes it:
-  - `decision`: the reviewer's. `completed_work`: the reviewer's. `blocked_on`:
-    the executor's.
+  - `decision`: the reviewer's, or `skipped` or `handed_over` for a turn that
+    ended with no review. `completed_work`: the reviewer's. `blocked_on`: the
+    executor's.
+  - `handed_to`: the turn id of the seat's run that took over what the turn was
+    asked, beside `handed_over`.
   - `delivered`: whether the reply reached every party waiting; `delivered_to`:
     the surface it was owed on (sent whether or not it went); `delivered_also`:
     each further surface it was owed on, where it owed several writers.

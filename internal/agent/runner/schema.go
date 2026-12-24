@@ -23,11 +23,12 @@ var workSchema = map[string]any{
 	"properties": map[string]any{
 		"outcome": map[string]any{
 			"type": "string",
-			"enum": []any{"delivered", "no_action", "blocked"},
+			"enum": []any{"delivered", "no_action", "blocked", "handed_over"},
 			"description": "delivered: the work is done, and what it had to deliver through a tool was " +
 				"sent. blocked: you cannot go on; say why in `evidence`. no_action: nobody asked you " +
 				"for anything and you changed nothing outside the engine, so the turn ends silently. " +
-				"Declining, asking a colleague or reacting is `delivered`.",
+				"Declining, asking a colleague or reacting is `delivered`. handed_over: another run of " +
+				"your seat, `handed_to`, takes over what you were asked and owes the answer.",
 		},
 		"summary": map[string]any{
 			"type":        "string",
@@ -46,6 +47,12 @@ var workSchema = map[string]any{
 		"open_questions": map[string]any{
 			"type":        "string",
 			"description": "What the reviewer or the next round should know that the summary leaves out.",
+		},
+		"handed_to": map[string]any{
+			"type": "string",
+			"description": "Only with handed_over: the turn id of the run that takes over, or its name in " +
+				"a meet. It gets what started your run and what you read and left unanswered, as it " +
+				"came, and nothing you found or did.",
 		},
 	},
 	"required": []any{"summary"},
@@ -122,6 +129,7 @@ var reviewSchema = map[string]any{
 // answer was delivered, which is settled before the reviewer runs
 // (TestTheReviewContractNeverAsksWhetherTheAnswerWasDelivered).
 const (
-	submitWorkDescription   = "Report what you did and end the turn, once the work is finished or you are blocked."
+	submitWorkDescription = "Report what you did and end the turn, once the work is finished, you are " +
+		"blocked, or another run of your seat takes it over."
 	submitReviewDescription = "Submit your decision and end the review."
 )
