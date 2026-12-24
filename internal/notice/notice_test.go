@@ -306,3 +306,30 @@ func TestANoticeNamesTheFindingWhoseFixEndsIt(t *testing.T) {
 		t.Errorf("an alarm's notice names %+v, want its own finding f-2", got[2].Finding)
 	}
 }
+
+// THE NOTICE OF TOOL SERVERS THAT ARE DOWN NAMES A FINDING ONLY WHERE THERE IS ONE: with two
+// down, either's would be read as the way to end both.
+//
+// Mutations: name the first of several; name another alarm's of the same server.
+func TestANoticeOfSeveralToolServersNamesNoOnesFinding(t *testing.T) {
+	t.Parallel()
+	const down, slow = string(statelog.KindMCPServerFailing), string(statelog.KindMCPServerWaitingLong)
+	of := func(id, kind, server string) notice.Listed {
+		return notice.Listed{ID: id, Finding: advisor.Finding{Class: advisor.ClassEngineAlarm, Focus: kind,
+			Subject: advisor.Subject{Kind: advisor.SubjectToolServer, Name: server}}}
+	}
+	for name, tc := range map[string]struct {
+		listed []notice.Listed
+		want   string
+	}{
+		"one":               {[]notice.Listed{of("f-1", down, "linear"), of("f-2", slow, "linear")}, "f-1"},
+		"two":               {[]notice.Listed{of("f-1", down, "linear"), of("f-3", down, "github")}, ""},
+		"another alarm's":   {[]notice.Listed{of("f-2", slow, "linear")}, ""},
+		"none found as yet": {nil, ""},
+	} {
+		got := notice.WithFindings([]notice.Notice{alarm(down, t0, "node-a")}, tc.listed)[0].Finding
+		if (got == nil) != (tc.want == "") || got != nil && got.ID != tc.want {
+			t.Errorf("%s: the notice names %+v, want %q", name, got, tc.want)
+		}
+	}
+}

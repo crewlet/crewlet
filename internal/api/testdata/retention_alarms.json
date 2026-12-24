@@ -5,20 +5,12 @@
         "kind": "backup_age",
         "title": "No recent backup",
         "person": "Without a recent verified backup, data logs are not cleaned up and grow until they refuse changes. Take one now, then see why none ran.",
-        "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 2100 record(s) older than its 24h replay window",
+        "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 1950 record(s) older than its 24h replay window",
         "remedy": "Run `crewlet backup` against any node, whatever its roles; for a log re-anchored since, against one that stands at the log's present generation. Then find why none ran: a data node backs itself up unless `backup.enabled` is false, and its log says why it did not (`backup_schedule_skipped`, `backup_schedule_failed`), most often a disk without the room. Under `backup_floor: operator`, acknowledge each named log's off-host copy with `crewlet retention ack -stream \u003cits stream\u003e -position \u003cn\u003e -taken-at \u003ct\u003e`, n being the sequence the copy reaches and t the instant the copy was taken. The trim does not advance a log past a backup older than the policy, and does not advance it at all until there is one.",
         "domains": [
           {
             "domains": [
               "tracker"
-            ],
-            "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 2100 record(s) older than its 24h replay window",
-            "term": "backup_floor",
-            "since": "2031-03-31T05:14:00Z"
-          },
-          {
-            "domains": [
-              "vectors"
             ],
             "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 1950 record(s) older than its 24h replay window",
             "term": "backup_floor",
@@ -128,20 +120,12 @@
         "kind": "backup_age",
         "title": "No recent backup",
         "person": "Without a recent verified backup, data logs are not cleaned up and grow until they refuse changes. Take one now, then see why none ran.",
-        "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 2100 record(s) older than its 24h replay window",
+        "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 1950 record(s) older than its 24h replay window",
         "remedy": "Run `crewlet backup` against any node, whatever its roles; for a log re-anchored since, against one that stands at the log's present generation. Then find why none ran: a data node backs itself up unless `backup.enabled` is false, and its log says why it did not (`backup_schedule_skipped`, `backup_schedule_failed`), most often a disk without the room. Under `backup_floor: operator`, acknowledge each named log's off-host copy with `crewlet retention ack -stream \u003cits stream\u003e -position \u003cn\u003e -taken-at \u003ct\u003e`, n being the sequence the copy reaches and t the instant the copy was taken. The trim does not advance a log past a backup older than the policy, and does not advance it at all until there is one.",
         "domains": [
           {
             "domains": [
               "tracker"
-            ],
-            "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 2100 record(s) older than its 24h replay window",
-            "term": "backup_floor",
-            "since": "2031-03-31T05:14:00Z"
-          },
-          {
-            "domains": [
-              "vectors"
             ],
             "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 1950 record(s) older than its 24h replay window",
             "term": "backup_floor",
@@ -149,9 +133,9 @@
           },
           {
             "domains": [
-              "iam"
+              "pages"
             ],
-            "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 1650 record(s) older than its 24h replay window",
+            "detail": "no verified backup has been recorded, and the policy asks for one every 24h; the trim has not advanced for 46h, and the log is keeping up to 1800 record(s) older than its 24h replay window",
             "term": "backup_floor",
             "since": "2031-03-31T05:14:00Z"
           },
@@ -241,14 +225,14 @@
         "kind": "trim_blocked",
         "title": "Log cleanup is stuck",
         "person": "A data log's cleanup has stalled, so the log keeps growing toward its size limit. Fix what is holding it.",
-        "detail": "the trim has not advanced for 46h, and the log is keeping up to 1800 record(s) older than its 24h replay window",
+        "detail": "the trim has not advanced for 46h, and the log is keeping up to 1650 record(s) older than its 24h replay window",
         "remedy": "The term holding each log names what to fix, and `crewlet retention status` prints it with what it has and what it wants. Until it is fixed the log grows toward its ceiling by a day of records every day.",
         "domains": [
           {
             "domains": [
-              "pages"
+              "iam"
             ],
-            "detail": "the trim has not advanced for 46h, and the log is keeping up to 1800 record(s) older than its 24h replay window",
+            "detail": "the trim has not advanced for 46h, and the log is keeping up to 1650 record(s) older than its 24h replay window",
             "term": "applied",
             "since": "2031-03-31T05:14:00Z"
           }
@@ -266,7 +250,6 @@
           {
             "domains": [
               "tracker",
-              "vectors",
               "pages",
               "iam",
               "usage",

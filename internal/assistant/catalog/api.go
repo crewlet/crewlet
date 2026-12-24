@@ -692,20 +692,11 @@ func (g generic) request(args Args, reading bool) (exec.Request, Route, error) {
 		return exec.Request{}, Route{}, fmt.Errorf("a setup setting is proposed as a setup plan's "+
 			"step: start the plan with %s and propose the step with %s", StartSetupPlanTool, DoSetupStepTool)
 	}
-	if body, given := args["body"]; given {
-		if reading {
-			return exec.Request{}, Route{}, errors.New("a read sends no body")
-		}
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return exec.Request{}, Route{}, fmt.Errorf("the body does not encode: %w", err)
-		}
-		if len(encoded) > GenericBodyBytes {
-			return exec.Request{}, Route{}, fmt.Errorf("the body is %d bytes and the most "+
-				"a change through the API carries is %d; send a narrower change", len(encoded),
-				GenericBodyBytes)
-		}
-		req.Body = encoded
+	if _, given := args["body"]; given && reading {
+		return exec.Request{}, Route{}, errors.New("a read sends no body")
+	}
+	if req.Body, err = bodyOf(args); err != nil {
+		return exec.Request{}, Route{}, err
 	}
 	if !reading && route.Pattern == ActRoute {
 		// A CALL IS ITS TOOL'S ARGUMENTS, in the one shape the act route

@@ -192,7 +192,7 @@ func TestEveryNodeNamesTheSameNodeOfTwoThatReachAsFar(t *testing.T) {
 // A LOG EACH DATA NODE KEEPS ITS OWN COPY OF is re-anchored on each: sent to the one
 // node chosen for the restore, an operator would leave every other copy refused.
 //
-// Mutation: say one node for every log, and the vectors' line says it too.
+// Mutation: say one node for every log, and the usage log's line says it too.
 func TestALogEachNodeKeepsItselfIsReanchoredOnEach(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, anonymousProbe{})

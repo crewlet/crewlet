@@ -26,8 +26,8 @@
  *
  * # Why the person's session sends it
  *
- * The engine never sends a fix (ADR-0115). The change goes from this session,
- * under the route's own authority, after its dry run, with the `If-Match` of
+ * The engine never sends a change (ADR-0115): it goes from this session, under
+ * the route's own authority, after its dry run, with the `If-Match` of
  * the exact revision the re-check read: a target that moved between the
  * re-check and the send is refused (412) rather than overwritten, and the
  * finding is re-checked again and shown. The engine is then told what the

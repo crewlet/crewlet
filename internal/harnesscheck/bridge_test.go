@@ -9,30 +9,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// bridge is a real tool bridge with one run's session open on it: one tool of
-// the seat's, and, where the run is to be told one, a person's note waiting from
-// its start.
+// bridge is a real tool bridge with one run's session open on it: a tool of the
+// seat's own and its real wait in a meet, and, where the run is to be told them, a
+// person's note and a colleague's message waiting from its start.
 type bridge struct {
 	endpoint string
 	tool     *checkTool
 	inbox    *noteInbox
 }
 
-// serveBridge opens a session for a run of harness, with a note waiting for it
-// where told says so.
+// serveBridge opens a session for a run of harness, with the note and the message
+// waiting for it where told says so.
 func serveBridge(t *testing.T, harness string, told bool) *bridge {
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
@@ -52,12 +60,17 @@ func serveBridge(t *testing.T, harness string, told bool) *bridge {
 	if err = registry.Register(b.tool, tools.OriginBuiltin); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
+	for _, entry := range builtin.NewMeetTools(meetDesk{}) {
+		if err = registry.RegisterWith(entry.Tool, entry.Origin, entry.Annotations); err != nil {
+			t.Fatalf("Register: %v", err)
+		}
+	}
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "dev"}
 	turn := &turnctx.Turn{RunID: checkRun, Seat: seat,
 		Org: &org.Organization{Name: "Nimbus", Roles: []*org.Role{seat}}}
 	b.endpoint = served.Open(t.Context(), &mcpbridge.Session{
 		RunID: checkRun, Launch: checkLaunch, Handle: "dev", Role: "Engineer",
-		Surface: tools.NewSurface("execute", registry.Snapshot(), []string{checkToolName}).ForTurn(turn),
+		Surface: tools.NewSurface("execute", registry.Snapshot(), checkTools).ForTurn(turn),
 		Ledger:  ledger{}, Steer: b.inbox,
 	})
 	if b.endpoint == "" {
@@ -76,14 +89,49 @@ const (
 func (b *bridge) wire(req sandbox.RunRequest) sandbox.RunRequest {
 	req.MCPServers = map[string]sandbox.MCPServer{config.ToolServerName: {
 		Name: config.ToolServerName, Transport: sandbox.TransportHTTP, URL: b.endpoint,
-		AlwaysLoaded: true, Tools: []string{checkToolName}, CallTimeout: time.Minute,
+		AlwaysLoaded: true, Tools: checkTools, CallTimeout: time.Minute,
 	}}
 	req.Steer = sandbox.SteerWiring{Server: config.ToolServerName, Tool: mcpbridge.SteerTool,
 		URL: mcpbridge.SteerURL(b.endpoint)}
 	return req
 }
 
-// checkTool is the seat's one tool, whose answer is a word the model was never
+// checkTools is what the seat's server offers a run: a tool of the check's own, and
+// the engine's wait in a meet.
+var checkTools = []string{checkToolName, toolname.WaitInMeet}
+
+const (
+	checkMeet = "0193f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c7a"
+	meetWord  = "ruff-in-the-meet"
+	spokeWord = "sanderling-in-the-message"
+)
+
+// saidWords is what lead says in the meet, word in it, and saidLines how the transcript
+// of a run that heard it first shows it, its empty line too.
+func saidWords(word string) string { return "Keep the flag.\n\nThe word is " + word + "." }
+
+func saidLines(word string) string {
+	return "[heard 1 lead] Keep the flag.\n[heard 1 lead]\n[heard 1 lead] The word is " + word + "."
+}
+
+// meetDesk is a meet in which lead has spoken by the time the run waits in it.
+type meetDesk struct{ builtin.MeetDesk }
+
+func (meetDesk) Wait(context.Context, *turnctx.Turn, string, uuid.UUID, bool, time.Duration) (builtin.MeetHeard, error) {
+	return builtin.MeetHeard{Ended: builtin.MeetHeardMessages, Messages: []builtin.MeetMessage{
+		{Seq: 2, From: "lead", Text: saidWords(meetWord), At: time.Now().UTC()}}}, nil
+}
+
+// spokeText is what lead says in the meet to the run at work, as the engine hands a
+// message over.
+var spokeText = prompts.WakeMessage(steer.Wake{ID: spokeID, By: "lead", ByKind: iam.ActorAgent, Name: "Lead",
+	Relation: steer.RelationColleague, Meet: checkMeet, Seq: 3, Label: provenance.Label{
+		Source: provenance.SourceMeetMessage, Trust: provenance.TrustColleague,
+		Authors: []provenance.Author{{Kind: iam.ActorAgent, Seat: "lead"}}},
+	At: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC), Text: saidWords(spokeWord)},
+	provenance.NewBoundary(), "")
+
+// checkTool is a tool of the seat's, whose answer is a word the model was never
 // told, so a request holding it is one the call reached the tool and came back.
 type checkTool struct {
 	mu    sync.Mutex
@@ -114,9 +162,9 @@ func (c *checkTool) called() int {
 	return c.calls
 }
 
-// noteInbox is a run's inbox holding one note, or none, handed the way its
-// harness takes one: in the answer to the first hook that asks, or to the poll
-// of its plugin.
+// noteInbox is a run's inbox holding a person's note and lead's message, or
+// nothing, handed the way its harness takes one: in the answer to the first hook
+// that asks, or to the poll of its plugin.
 type noteInbox struct {
 	harness string
 	empty   bool
@@ -130,6 +178,7 @@ type noteInbox struct {
 
 const (
 	noteID   = "6f1f4c1e-6f0a-4f0e-9d3b-2f7a3c5d8e10"
+	spokeID  = "6f1f4c1e-6f0a-4f0e-9d3b-2f7a3c5d8e11"
 	noteTake = "5e2d1c0b-9a87-4f65-b432-10fedcba9876"
 	noteWord = "plover-in-the-note"
 	noteText = "## A note from ada, sent while this turn was running\n\nThe word is " + noteWord + "."
@@ -141,7 +190,8 @@ func (i *noteInbox) Take(_ context.Context, event string, _ *sandbox.NoteCall) s
 	if i.empty || i.take != nil {
 		return ""
 	}
-	answer := executor.HookAnswer(i.harness, event, noteTake, []executor.HookNote{{By: "ada", Message: noteText}})
+	answer := executor.HookAnswer(i.harness, event, noteTake, []executor.HookNote{{By: "ada", Message: noteText},
+		{Writers: []string{"Lead"}, Message: spokeText}})
 	if answer == "" {
 		return ""
 	}
@@ -167,7 +217,8 @@ func (i *noteInbox) Wait(_ context.Context, after int) ([]mcpbridge.SteerNote, <
 	}
 	inbox := executor.InboxID(i.harness, checkLaunch, noteID)
 	i.serve(sandbox.AskedTake{Take: inbox, Boundary: types.SteerBoundaryStep, Digest: executor.ItemDigest(noteText)})
-	return []mcpbridge.SteerNote{{Seq: 1, ID: noteID, Message: noteText, Inbox: inbox}}, make(chan struct{})
+	return []mcpbridge.SteerNote{{Seq: 1, ID: noteID, Message: noteText, Inbox: inbox},
+		{Seq: 2, ID: spokeID, Message: spokeText, Inbox: executor.InboxID(i.harness, checkLaunch, spokeID)}}, make(chan struct{})
 }
 
 func (i *noteInbox) Read(_ context.Context, ids []string, _ map[string]time.Time) error {

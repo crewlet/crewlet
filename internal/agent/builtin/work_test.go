@@ -67,21 +67,16 @@ type fakeTracker struct {
 	// inside the create's own snapshot.
 	defaultAssignee string
 
-	// searched is every text the ranked search was asked for, and ranked
-	// what it answers with.
-	searched  []string
-	ranked    []worklet.Ranked
-	searchErr error
-	// searchModes is every mode a search asked for, partialSearch makes
-	// the fake answer over part of the corpus, and searchDegraded makes it
-	// answer as a company with nothing to rank by meaning does: a hybrid
-	// search served by the words, a semantic one served nothing.
-	searchModes    []knowledge.Mode
-	partialSearch  bool
-	searchDegraded knowledge.Degradation
-	patched        []worklet.TaskPatch
-	ifMatch        []uint64
-	notified       []*worklet.Notify
+	// searched is every text the ranked search was asked for, ranked what it
+	// answers with, and searchCovered what it says it covered: nil is all of
+	// the company's work.
+	searched      []string
+	ranked        []worklet.Ranked
+	searchErr     error
+	searchCovered *knowledge.Coverage
+	patched       []worklet.TaskPatch
+	ifMatch       []uint64
+	notified      []*worklet.Notify
 
 	// kinds is what each write said it WAS, which is a different fact
 	// from whether it notified anybody (see [worklet.MutationRecord.Kind]).
@@ -362,23 +357,12 @@ func (f *fakeTracker) Search(_ context.Context,
 	q worklet.SearchQuery) (worklet.SearchAnswer, error) {
 
 	f.searched = append(f.searched, q.Text)
-	f.searchModes = append(f.searchModes, q.Mode)
 	if f.searchErr != nil {
 		return worklet.SearchAnswer{}, f.searchErr
 	}
-	answer := worklet.SearchAnswer{}
-	answer.ServedMode = q.Mode.Resolved()
-	answer.Coverage.Complete = true
-	if f.partialSearch {
-		answer.Coverage = knowledge.Coverage{BucketsMissing: 21}
-	}
-	if f.searchDegraded != knowledge.NotDegraded {
-		answer.Degraded = f.searchDegraded
-		answer.ServedMode = knowledge.ModeKeyword
-		if q.Mode.Resolved() == knowledge.ModeSemantic {
-			answer.ServedMode = ""
-			return answer, nil
-		}
+	answer := worklet.SearchAnswer{Coverage: knowledge.Coverage{Complete: true}}
+	if f.searchCovered != nil {
+		answer.Coverage = *f.searchCovered
 	}
 	if q.Limit <= 0 || q.Limit > len(f.ranked) {
 		answer.Hits = f.ranked

@@ -79,7 +79,7 @@ vi.mock("../api.ts", async (actual) => ({
   restartServer: vi.fn(async () => ({
     kind: "ok",
     status: 202,
-    value: { server: "linear", seat: "pm", at: "2026-11-01T12:00:00Z", node: "node-a" },
+    value: { server: "linear", seat: "", at: "2026-11-01T12:00:00Z", node: "node-a" },
   })),
   setEnabled: vi.fn(async () => ({
     kind: "saved",
@@ -296,14 +296,18 @@ test("the waiting calls are rows under the dialog's title, not cards titled agai
   expect(within(dialog).queryByText(/waiting for your approval/i)).toBeNull();
 });
 
-// A RESTART NAMING AN AGENT restarts that agent's instance alone, as the
-// alarm's fix asked.
-test("a restart for one agent asks the engine for that agent's instance", async () => {
-  mountAt("#/settings/mcp-tools?flow=restart&server=linear&seat=pm");
-  expect(screen.getByText("Restart Linear for Product Manager?")).toBeDefined();
+// A RESTART ASKS FIRST, since it ends the sessions that work: the dialog says so, and nothing
+// is asked of the engine before its button is pressed.
+// Mutation: restart as the dialog opens, and this is red.
+test("a restart says what it ends before it is asked for", async () => {
+  mountAt("#/settings/mcp-tools?flow=restart&server=linear");
+  expect(screen.getByText("Restart Linear?")).toBeDefined();
+  expect(screen.getByText(/A call in flight when its session ends is refused/)).toBeDefined();
+  await settle();
+  expect(restartServer).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Restart" }));
   await settle();
-  expect(restartServer).toHaveBeenCalledWith("linear", "pm");
+  expect(restartServer).toHaveBeenCalledWith("linear");
 });
 
 // A TEST RUNS ONCE, ON OPEN, and says where it stopped in the words of the

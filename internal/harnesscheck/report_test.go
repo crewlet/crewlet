@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -70,18 +71,64 @@ func (f *fact) ended(r ran, answer string) {
 // charged holds what a run is charged to what its model answered it used.
 func (f *fact) charged(r ran) {
 	f.t.Helper()
+	if r.SpendGapWhy == types.SpendWhyLostUnread {
+		f.declined("%s", r.SpendGapWhy)
+	} else if wrong := r.mischarged(); wrong != "" {
+		f.broke("%s", wrong)
+	}
+}
+
+// mischarged is how r's charge differs from what its model answered, "" where it does
+// not. A REPLY ITS HARNESS DROPPED IS CHARGED NOWHERE, as r says: told of the repository
+// it cloned while a reply is out, a harness may drop that one for the message
+// (executor's kimi_driver.js), and whether one is out then is a race. So r is charged
+// every reply but it, or every one where its request never reached the model.
+func (r ran) mischarged() string {
 	in, out := 0, 0
 	for _, a := range r.asked {
 		in, out = in+a.Reply.In, out+a.Reply.Out
 	}
+	allBut := func(a wiretest.Asked) bool {
+		return r.InputTokens == in-a.Reply.In && r.OutputTokens == out-a.Reply.Out
+	}
+	dropped := r.SpendGapWhy == types.SpendWhyReplyDropped
 	switch {
-	case r.SpendGapWhy == types.SpendWhyLostUnread:
-		f.declined("%s", r.SpendGapWhy)
-	case r.SpendGap != "":
-		f.broke("the run's spend could not be read whole (%s, %s)", r.SpendGap, r.SpendGapWhy)
-	case r.InputTokens != in || r.OutputTokens != out:
-		f.broke("the run is charged %d tokens in and %d out, and its model answered %d requests of %d in and %d out",
-			r.InputTokens, r.OutputTokens, len(r.asked), in, out)
+	case r.SpendGap != "" && !dropped:
+		return fmt.Sprintf("the run's spend could not be read whole (%s, %s)", r.SpendGap, r.SpendGapWhy)
+	case allBut(wiretest.Asked{}), dropped && slices.ContainsFunc(r.asked, allBut):
+		return ""
+	}
+	return fmt.Sprintf("the run is charged %d tokens in and %d out, and its model answered %d requests of %d in and %d out",
+		r.InputTokens, r.OutputTokens, len(r.asked), in, out)
+}
+
+// A RUN IS CHARGED EVERY REPLY OF ITS MODEL'S BUT ONE IT SAYS ITS HARNESS DROPPED: a
+// charge short of a reply the run says nothing of, or of two, breaks the fact, and so
+// does a spend it could not read for any other reason.
+//
+// Mutations, each red: take a charge short of a reply whatever the run says of it; take
+// any charge of a run that dropped one; refuse the drop.
+func TestARunIsChargedEveryReplyButOneItSaysItDropped(t *testing.T) {
+	t.Parallel()
+	asked := []wiretest.Asked{{Reply: called(wiretest.Call{})}, {Reply: called(wiretest.Call{})}, {Reply: answered("")}}
+	for name, tc := range map[string]struct {
+		in, out int
+		gap     types.SpendGap
+		why     types.SpendGapWhy
+		held    bool
+	}{
+		"every reply":             {19000, 190, "", "", true},
+		"short of one, unsaid":    {10000, 100, "", "", false},
+		"one dropped":             {10000, 100, types.SpendCut, types.SpendWhyReplyDropped, true},
+		"one dropped before sent": {19000, 190, types.SpendCut, types.SpendWhyReplyDropped, true},
+		"two dropped":             {5000, 50, types.SpendCut, types.SpendWhyReplyDropped, false},
+		"killed":                  {19000, 190, types.SpendCut, types.SpendWhyJobKilled, false},
+	} {
+		wrong := ran{asked: asked, Result: sandbox.Result{InputTokens: tc.in, OutputTokens: tc.out,
+			SpendGap: tc.gap, SpendGapWhy: tc.why}}.mischarged()
+		if (wrong == "") != tc.held {
+			t.Errorf("%s: a charge of %d in and %d out reads %q, want it held: %v", name, tc.in, tc.out, wrong, tc.held)
+		}
 	}
 }
 

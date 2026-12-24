@@ -60,9 +60,12 @@ type ChatHit struct {
 
 	// Snippet is what the message says, cut from the transcript row when
 	// the hit was read, its whitespace collapsed: the whole message when it
-	// fits [ChatSnippetBytes], otherwise the window around the first query
-	// term it carries, marked where it was cut.
+	// fits [ChatSnippetBytes], otherwise the window that shows the most of the
+	// query ([textindex.Show]), marked where it was cut.
 	Snippet string
+
+	// Matched is what of the message the query matched, as it is written.
+	Matched []string
 
 	// CreatedAt is when the message was posted — the broker's stored
 	// instant, in UTC, decoded here at the edge where the row is read.
@@ -141,7 +144,7 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 	if len(q.Channels) == 0 {
 		return nil, ErrNoViewer
 	}
-	terms := textindex.Terms(q.Text)
+	terms := textindex.QueryTerms(q.Text)
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -168,7 +171,7 @@ func (x *ChatIndexer) SearchMessages(ctx context.Context, q ChatQuery) ([]ChatHi
 			return err
 		}
 		for _, term := range terms {
-			docs, err := x.termDocs(ctx, tx, term, rooms, chunk)
+			docs, err := x.termDocs(ctx, tx, term.Term, rooms, chunk)
 			if err != nil {
 				return err
 			}
@@ -244,9 +247,10 @@ func (x *ChatIndexer) termDocs(ctx context.Context, tx *sql.Tx, term string,
 // newest of the first chunks. That needs a viewer who may read more rooms than
 // one statement binds, tens of thousands ([chatRoomChunk]), against at most a
 // thousand live rooms.
-func (x *ChatIndexer) chatPostings(ctx context.Context, tx *sql.Tx, term string,
+func (x *ChatIndexer) chatPostings(ctx context.Context, tx *sql.Tx, asked textindex.QueryTerm,
 	rooms []string, author string, chunk int) ([]textindex.Posting, error) {
 
+	term := asked.Term
 	var postings []textindex.Posting
 	budget := maxPostingScan
 	for part := range slices.Chunk(rooms, chunk) {
@@ -267,10 +271,12 @@ func (x *ChatIndexer) chatPostings(ctx context.Context, tx *sql.Tx, term string,
 		}
 		for rows.Next() {
 			var p textindex.Posting
-			if err := rows.Scan(&p.DocID, &p.Freq, &p.Length); err != nil {
+			var forms string
+			if err := rows.Scan(&p.DocID, &p.Freq, &forms, &p.Length); err != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("search: scan a chat posting for %q: %w", term, err)
 			}
+			p.Typed = asked.Typed(p.Freq, forms)
 			postings = append(postings, p)
 			budget--
 		}
@@ -298,15 +304,16 @@ func chatTermDocsStatement(n int) string {
 }
 
 // chatPostingScanStatement is one term's postings in n rooms, narrowed to one
-// speaker when narrowed is set.
+// speaker when narrowed is set. CROSS JOIN keeps the term's list first: joined
+// plainly, one room and one speaker make the planner walk the whole room.
 func chatPostingScanStatement(n int, narrowed bool) string {
 	speaker := ""
 	if narrowed {
 		speaker = ` AND d.author = ?`
 	}
-	return `SELECT p.doc_id, p.freq, d.length
+	return `SELECT p.doc_id, p.freq, p.forms, d.length
 		  FROM chat_postings p
-		  JOIN chat_docs d ON d.id = p.doc_id
+		  CROSS JOIN chat_docs d ON d.id = p.doc_id
 		 WHERE p.term = ? AND d.channel_id IN (` + binds(n) + `)` + speaker + `
 		 ORDER BY p.doc_id DESC
 		 LIMIT ?`
@@ -330,7 +337,7 @@ func chatHydrateStatement(n int) string {
 // raised: that is the ordinary window before the index follows a prune, erase
 // or tombstone, and failing there would turn seconds of catch-up into an outage.
 func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64,
-	terms []string, limit int) ([]ChatHit, error) {
+	query []textindex.QueryTerm, limit int) ([]ChatHit, error) {
 
 	top := topN(scores, limit)
 	chunk := max(1, x.estate.Caps().MaxVariables)
@@ -338,7 +345,7 @@ func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64
 	err := x.estate.Read(ctx, func(tx *sql.Tx) error {
 		clear(found)
 		for part := range slices.Chunk(top, chunk) {
-			if err := hydrateChunk(ctx, tx, part, terms, found); err != nil {
+			if err := hydrateChunk(ctx, tx, part, query, found); err != nil {
 				return err
 			}
 		}
@@ -359,7 +366,7 @@ func (x *ChatIndexer) hydrateChat(ctx context.Context, scores map[string]float64
 
 // hydrateChunk reads one chunk of hits into found, leaving out every message
 // tombstoned since it was indexed.
-func hydrateChunk(ctx context.Context, tx *sql.Tx, ids, terms []string,
+func hydrateChunk(ctx context.Context, tx *sql.Tx, ids []string, query []textindex.QueryTerm,
 	found map[string]ChatHit) error {
 
 	rows, err := tx.QueryContext(ctx, chatHydrateStatement(len(ids)), anys(ids)...)
@@ -380,7 +387,8 @@ func hydrateChunk(ctx context.Context, tx *sql.Tx, ids, terms []string,
 			continue
 		}
 		hit.CreatedAt = store.DecodeTime(createdAt)
-		hit.Snippet = textindex.Snippet(body, terms, ChatSnippetBytes)
+		shown := textindex.Show("", body, query, ChatSnippetBytes)
+		hit.Snippet, hit.Matched = shown.Snippet, shown.Matched
 		found[hit.MessageID] = hit
 	}
 	return rows.Err()

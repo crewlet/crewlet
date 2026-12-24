@@ -13,11 +13,8 @@ import (
 // and every surface taking one, the dashboard's `SEARCH_QUERY_MAX` included:
 // spelled per surface it drifts until one cuts. Chat shares only the bound
 // (its corpus is its own, ADR-0071). FOUR HUNDRED BYTES is a long sentence and
-// several keywords; past that it is a pasted thread. REFUSED, NOT CUT,
-// unlike a long page: a search on a query's first part is a different search
-// the asker would read as theirs. So the vector is the whole query's: one
-// input on every model this build knows (each takes at least 2 032 bytes),
-// pooled pieces on a narrower stated one (internal/search's queryEmbedding).
+// several keywords; past that it is a pasted thread. REFUSED, NOT CUT: a search
+// on a query's first part is a different search the asker would read as theirs.
 const MaxQueryBytes = 400
 
 // ErrQueryTooLong is a search whose text is past [MaxQueryBytes].

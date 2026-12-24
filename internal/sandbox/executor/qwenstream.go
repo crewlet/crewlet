@@ -306,9 +306,7 @@ func (d *qwenEvents) Line(line []byte) {
 			d.noted = &qwenNoted{answer: d.answer.String(), dropped: d.dropped}
 		}
 		d.resetAnswer()
-		if l := firstLine(looseString(ev.Message), transcriptDetailLimit); l != "" {
-			d.transcript.add(activityline.Words(activityline.TagSteer, l))
-		}
+		d.transcript.handed(looseString(ev.Message))
 	case qwenWindowEvent:
 		if n := looseInt(ev.ContextWindow); n > 0 && (d.window == 0 || n < d.window) {
 			d.window = n
@@ -324,9 +322,7 @@ func (d *qwenEvents) Line(line []byte) {
 		}
 	case qwenSaidEvent:
 		d.fresh = true
-		if l := firstLine(looseString(ev.Message), transcriptDetailLimit); l != "" {
-			d.transcript.add(activityline.Words(activityline.TagSteer, l))
-		}
+		d.transcript.handed(looseString(ev.Message))
 	case qwenCrossedEvent:
 		var folded, dropped []string
 		_ = json.Unmarshal(ev.Folded, &folded)
@@ -478,6 +474,9 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 			}
 			code, printed := qwenExit(u.RawOutput)
 			d.transcript.exited(call.seq, code, printed, qwenTook(meta.DurationMs))
+			if meetToolOf(call.tool).hears {
+				d.transcript.answeredInMeet(qwenContentText(u.Content))
+			}
 		case "failed":
 			d.flushSaid()
 			d.opened(call, nil)

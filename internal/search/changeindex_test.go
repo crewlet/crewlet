@@ -997,9 +997,10 @@ func TestTheFirstBuildBeginsBelowARetainedRecord(t *testing.T) {
 	}
 }
 
-// distinctWords is n words of width letters and digits, the from-th onwards, each its own term.
+// distinctWords is n words of width letters and digits, the from-th onwards, each its own term: those a case
+// asks for begin with a digit, where two of plain letters may share a stem.
 func distinctWords(from, n, width int) string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 	out := make([]string, n)
 	for k := range out {
 		word := make([]byte, width)
@@ -1143,8 +1144,15 @@ func (f *changeFixture) sweepAll() int {
 	return total
 }
 
+// holding is the index's answer to q, whose Terms are words as a case writes them: each is made a term here,
+// as the index's caller makes them.
 func (f *changeFixture) holding(q search.ChangeQuery) search.ChangeHeld {
 	f.t.Helper()
+	terms := make([]string, len(q.Terms))
+	for i, word := range q.Terms {
+		terms[i] = textindex.Terms(word)[0]
+	}
+	q.Terms = terms
 	held, err := f.x.Holding(f.ctx, q)
 	if err != nil {
 		f.t.Fatalf("Holding(%+v): %v", q, err)
@@ -1282,13 +1290,12 @@ func (f *changeFixture) assertDoc(id string, d indexedDoc, ok bool, row changeFi
 		f.t.Errorf("change %s has no document", id)
 		return
 	}
-	terms := map[string]int{}
-	maps.Copy(terms, textindex.Analyze(row.title))
-	maps.Copy(terms, textindex.Analyze(row.body))
+	terms := textindex.Terms(row.title + " " + row.body)
+	slices.Sort(terms)
 	if held := f.slotTerms(d.doc); d.repo != row.repo || d.owner != row.owner || d.state != row.state ||
-		!slices.Equal(held, slices.Sorted(maps.Keys(terms))) {
+		!slices.Equal(held, terms) {
 		f.t.Errorf("change %s's document is %+v holding %v, want %s/%s/%s %v", id, d, held, row.repo,
-			row.owner, row.state, slices.Sorted(maps.Keys(terms)))
+			row.owner, row.state, terms)
 	}
 }
 

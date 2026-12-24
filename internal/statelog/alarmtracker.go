@@ -474,6 +474,27 @@ func (t *Tracker) Marks() (marks []coord.AlarmMark, lapsed []coord.AlarmLapse, e
 	return marks, lapsed, true
 }
 
+// EntryRun is one configured entry's run of a per-entry alarm ([PerEntryKinds]): one that
+// stands, or one that had settled and cleared less than [RelapseWindow] ago, so that a raise
+// would be the same run.
+type EntryRun struct {
+	Kind Kind
+	// Entry is the model entry's key, or the MCP server's name.
+	Entry string
+	// Stands is whether it is up, and Settled whether its run has [lasted].
+	Stands, Settled bool
+}
+
+// EntryRuns is every per-entry alarm the latest evaluation left standing or only just
+// cleared, by kind and entry, and false before an evaluation has run. FOR THIS NODE'S OWN
+// READERS: every data node judges every entry off one listing of the fleet's records, so no
+// peer has more to say of one, and the heartbeat carries the kinds alone ([Tracker.Marks]).
+func (t *Tracker) EntryRuns() ([]EntryRun, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.said.entries), t.observed
+}
+
 // stood is what the latest evaluation left standing, by kind.
 type stood struct {
 	// kinds is each kind firing, the longest-standing first, and since when each
@@ -488,6 +509,8 @@ type stood struct {
 	// inside the relapse window included: a condition that moves from one log to the
 	// next, or comes and goes, is one that stays.
 	settled map[Kind]bool
+	// entries is each per-entry instance's own run, sorted.
+	entries []EntryRun
 }
 
 // stands is what an evaluation at now leaves standing, order being the kinds it
@@ -502,20 +525,30 @@ func (t *Tracker) stands(order []Kind, now time.Time) stood {
 		if at, seen := out.since[key.kind]; !seen || f.run.Before(at) {
 			out.since[key.kind] = f.run
 		}
-		if lasted(key.kind, f.run, now) {
+		stays := lasted(key.kind, f.run, now)
+		if stays {
 			out.settled[key.kind] = true
+		}
+		if key.entry != "" {
+			out.entries = append(out.entries, EntryRun{Kind: key.kind, Entry: key.entry, Stands: true, Settled: stays})
 		}
 	}
 	for key, l := range t.lapsed {
 		ago := now.Sub(l.cleared)
 		if ago < RelapseWindow && lasted(key.kind, l.run, l.cleared) {
 			out.settled[key.kind] = true
+			if key.entry != "" {
+				out.entries = append(out.entries, EntryRun{Kind: key.kind, Entry: key.entry, Settled: true})
+			}
 		}
 		if ago < ExplainsFor && !slices.Contains(order, key.kind) && !slices.Contains(out.lapsed, key.kind) {
 			out.lapsed = append(out.lapsed, key.kind)
 		}
 	}
 	slices.Sort(out.lapsed)
+	slices.SortFunc(out.entries, func(a, b EntryRun) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Entry, b.Entry))
+	})
 	slices.SortStableFunc(out.kinds, func(a, b Kind) int {
 		return out.since[a].Compare(out.since[b])
 	})

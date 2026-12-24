@@ -11,12 +11,13 @@ import type { ModelSittingOut } from "~/protocol/models.ts";
 import { apiKeyEntry, modelsData } from "~/routes/settings/models/fixtures.ts";
 import { RetryDialog } from "./RetryDialog.tsx";
 
-const retryModel = vi.hoisted(() => vi.fn());
-vi.mock("../api.ts", () => ({ retryModel }));
+const { retryModel, clearModel } = vi.hoisted(() => ({ retryModel: vi.fn(), clearModel: vi.fn() }));
+vi.mock("../api.ts", () => ({ retryModel, clearModel }));
 
 afterEach(() => {
   cleanup();
   retryModel.mockReset();
+  clearModel.mockReset();
 });
 
 const BENCH: ModelSittingOut = {
@@ -62,23 +63,19 @@ const press = async (name: string) => {
 
 test("Retry now asks every model on the plan, the model first, and a cleared plan closes the dialog", async () => {
   retryModel
-    .mockResolvedValueOnce(ok({ cleared: true, mode: "probe", node: "node-1", still: null }))
+    .mockResolvedValueOnce(ok({ cleared: true, node: "node-1", still: null }))
     .mockResolvedValueOnce(refused("not_sitting_out", "Nothing to retry; test it instead."));
   const { onClose, onDone } = open();
   expect(screen.getByText(/The models default and aux share one plan/)).toBeDefined();
   await press("Retry now");
-  expect(retryModel.mock.calls.map((c) => [c[0], c[1]])).toEqual([
-    ["default", "probe"],
-    ["aux", "probe"],
-  ]);
+  expect(retryModel.mock.calls.map((c) => c[0])).toEqual(["default", "aux"]);
+  expect(clearModel).not.toHaveBeenCalled();
   expect(onClose).toHaveBeenCalled();
   expect(onDone).toHaveBeenCalled();
 });
 
 test("a limit that still holds says until when, and the dialog stays", async () => {
-  retryModel.mockResolvedValueOnce(
-    ok({ cleared: false, mode: "probe", node: "node-1", still: { ...BENCH } }),
-  );
+  retryModel.mockResolvedValueOnce(ok({ cleared: false, node: "node-1", still: { ...BENCH } }));
   const { onClose } = open();
   await press("Retry now");
   expect(screen.getByText("Still limited")).toBeDefined();
@@ -91,7 +88,6 @@ test("a probe that failed for another reason clears nothing and says why", async
   retryModel.mockResolvedValueOnce(
     ok({
       cleared: false,
-      mode: "probe",
       node: "node-1",
       still: null,
       failed: "the harness timed out",
@@ -107,12 +103,13 @@ test("a probe that failed for another reason clears nothing and says why", async
 });
 
 test("a model no longer sitting out has nothing to retry", async () => {
-  retryModel.mockResolvedValueOnce(
+  clearModel.mockResolvedValueOnce(
     refused("not_sitting_out", "Nothing to retry; test it instead."),
   );
   open();
   await press("Clear sit-out");
-  expect(retryModel).toHaveBeenCalledWith("default", "clear");
+  expect(clearModel).toHaveBeenCalledWith("default");
+  expect(retryModel).not.toHaveBeenCalled();
   expect(screen.getByText("Nothing to retry")).toBeDefined();
   expect(screen.getByText("Nothing to retry; test it instead.")).toBeDefined();
 });

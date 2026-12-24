@@ -1198,7 +1198,7 @@ launch of the same turn, in any box on any node, continues it, and so a later
 turn on the same conversation can — is stored as **one sealed object per capture in the fleet's object store**
 (ADR-0026), under a key the store mints, and is named by **one row per
 (seat handle, turn)** of the `executor` state-log domain on
-`CREWLET_EXECUTOR_LOG`, the tenth domain of the register. Every record about a
+`CREWLET_EXECUTOR_LOG`, a domain of the register. Every record about a
 turn is **arbitrated on its conversation** (the seat's handle and a digest of
 the conversation's key, or of the turn's own id for a turn with none) and
 declares the conversation, or the whole seat, as its scope, so every rule over

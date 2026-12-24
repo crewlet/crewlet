@@ -360,8 +360,9 @@ const (
 	// RetriedNow is a server that was down since before the request: its
 	// supervisor was asked for an attempt now, its schedule started again.
 	RetriedNow RestartOutcome = "retried"
-	// RestartCurrent is a server whose session began, or which went down, at
-	// or after the request: it is already what the request asked for.
+	// RestartCurrent is a server already what the request asked for: one
+	// whose session began, or which went down, at or after it, and one
+	// serving where only what is down was to be tried.
 	RestartCurrent RestartOutcome = "current"
 	// RestartAbsent is a name the bridge does not supervise, or one being
 	// stopped.
@@ -370,28 +371,33 @@ const (
 
 // restartBefore restarts the server if its current state began before
 // before: a serving server's session is ended so its supervisor starts a
-// fresh one at once, and a down server's supervisor is asked to try now. The
-// schedule starts again either way. cause is what the end is told as.
+// fresh one at once, and a down server is tried now ([server.retryBefore]).
+// The schedule starts again either way. cause is what the end is told as.
 func (s *server) restartBefore(before time.Time, cause string) RestartOutcome {
+	s.mu.Lock()
+	if s.stopped || s.client == nil || s.client.gone() || !s.upSince.Before(before) {
+		s.mu.Unlock()
+		return s.retryBefore(before)
+	}
+	c := s.client
+	s.attempt, s.requested = 0, cause
+	s.mu.Unlock()
+	// ENDED THE WAY A DEATH IS, so the one supervisor that owns the server
+	// takes it down and brings it back: a restart made here beside it would be
+	// a second loop over one child.
+	c.markEnded(cause)
+	return RestartedNow
+}
+
+// retryBefore asks the supervisor of a server that went down before before to
+// try now, its schedule starting again, and leaves a serving one alone.
+func (s *server) retryBefore(before time.Time) RestartOutcome {
 	s.mu.Lock()
 	switch {
 	case s.stopped:
 		s.mu.Unlock()
 		return RestartAbsent
-	case s.client != nil && !s.client.gone():
-		if !s.upSince.Before(before) {
-			s.mu.Unlock()
-			return RestartCurrent
-		}
-		c := s.client
-		s.attempt, s.requested = 0, cause
-		s.mu.Unlock()
-		// ENDED THE WAY A DEATH IS, so the one supervisor that owns the
-		// server takes it down and brings it back: a restart made here
-		// beside it would be a second loop over one child.
-		c.markEnded(cause)
-		return RestartedNow
-	case s.down != nil && !s.down.since.Before(before):
+	case s.client != nil && !s.client.gone(), s.down != nil && !s.down.since.Before(before):
 		s.mu.Unlock()
 		return RestartCurrent
 	}

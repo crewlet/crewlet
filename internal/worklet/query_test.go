@@ -186,17 +186,13 @@ func TestCustomFieldsAreCollectedInAStableOrder(t *testing.T) {
 	}
 }
 
-// A MODE WITHOUT TEXT IS REFUSED NAMING THE MISSING KEY.
-//
-// Ignoring it answers an unfiltered list, which reads as a search that matched
-// everything. There is NO search mode on this grammar: `mode` is refused as an
-// unknown key. `q` is a substring of a key or a title; ranked search over what
-// an item says is the search index's (`search_work_items`, `work_search`).
-func TestThereIsNoSearchModeOnTheTaskGrammar(t *testing.T) {
+// THE TASK GRAMMAR REFUSES A KEY IT DOES NOT KNOW: ignored, a misspelled one
+// would answer every item as if it had narrowed them.
+func TestTheTaskGrammarRefusesAKeyItDoesNotKnow(t *testing.T) {
 	t.Parallel()
-	_, err := parse(t, map[string]any{"q": "auth", "mode": "semantic"})
+	_, err := parse(t, map[string]any{"q": "auth", "asignee": "cto"})
 	if err == nil {
-		t.Fatal("a search mode was accepted on a grammar with no ranker")
+		t.Fatal("a misspelled key was accepted")
 	}
 	if !strings.Contains(err.Error(), "not a query parameter") {
 		t.Fatalf("the refusal is %q and does not say the key is unknown", err)

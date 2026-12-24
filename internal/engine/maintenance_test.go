@@ -202,9 +202,8 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		"tracker_ops",
 		"tracker_respread",
 		"tracker_unblocked",
-		// Not `vectors_*` or `usage_*`: compacted domains keep no ledger,
-		// and a job named for one would report itself working while
-		// purging nothing.
+		// Not `usage_*`: the compacted log keeps no ledger, and a job
+		// named for one would report itself working while purging nothing.
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("swept tables:\n got %v\nwant %v", got, want)

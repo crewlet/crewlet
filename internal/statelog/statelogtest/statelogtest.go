@@ -1,10 +1,10 @@
 // Package statelogtest is the contract suite every statelog domain must pass.
 //
-// One suite, every domain: Worklet, the compacted vector domain, anything a
-// later build registers. A domain the suite has not
-// certified does not exist as far as the framework is concerned, and a
-// divergence between two domains becomes a failing test here rather than a
-// production-only surprise on the one node that happens to run the other.
+// One suite, every domain: Worklet, the compacted usage domain, anything a
+// later build registers. A domain the suite has not certified does not exist
+// as far as the framework is concerned, and a divergence between two domains
+// becomes a failing test here rather than a production-only surprise on the one
+// node that happens to run the other.
 //
 // The cases are named for the invariant they defend, and the names are the
 // documentation: the table that must carry a class, the stream whose settings

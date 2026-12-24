@@ -114,6 +114,14 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				checkToolName, run.bridge.tool.called(), c.model.why(toolWord))
 		}
 	})
+	c.fact(t, "meet", func(f *fact) {
+		switch heard := saidLines(meetWord); {
+		case run.printed(meetWord) == "":
+			f.broke("the model asked to wait in a meet and never read what was said there: %s", c.model.why(meetWord))
+		case !strings.Contains(run.Transcript, heard):
+			f.broke("the run heard a colleague in a meet and its transcript does not say %q: %.2000s", heard, run.Transcript)
+		}
+	})
 	c.fact(t, "spend", func(f *fact) { f.charged(run) })
 
 	taken := c.take(t, first, run)
@@ -131,13 +139,14 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		c.continued(t, taken)
 	}
 
+	var told ran
 	c.fact(t, "note", func(f *fact) {
 		if !c.runner.ReadsNotes() {
 			f.declined("its runner takes no notes")
 			return
 		}
 		box := c.box(t)
-		told := c.run(t, box, "note", sandbox.RunRequest{Brief: noteBrief}, withNote)
+		told = c.run(t, box, "note", sandbox.RunRequest{Brief: noteBrief}, withNote)
 		f.ended(told, noteAnswer)
 		switch take, read := told.bridge.inbox.handed(); {
 		case take == nil:
@@ -146,6 +155,21 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("the harness was handed the note and no later request held it")
 		case !read:
 			f.confirmed(box, told, *take, taken.resumeRead)
+		}
+	})
+
+	c.fact(t, "message", func(f *fact) {
+		switch heard := saidLines(spokeWord); {
+		case !c.runner.ReadsNotes():
+			f.declined("its runner takes no messages")
+		case !told.held(spokeWord):
+			f.broke("the harness was handed a colleague's message and no later request held it")
+		case strings.Contains(told.Transcript, heard):
+		case c.rig.handsUnseen:
+			f.declined("its stream says nothing of a message handed to a run at work, so the run's transcript cannot")
+		default:
+			f.broke("the run was handed a colleague's message and its transcript does not say %q: %.2000s", heard,
+				told.Transcript)
 		}
 	})
 

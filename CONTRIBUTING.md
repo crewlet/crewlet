@@ -994,8 +994,8 @@ the statement. `storetest.Decorrelated` is the one check for it: the
 `ephemeral_subquery_` index a FROM-clause subquery is joined through, held to
 the driver in both directions, so a driver bump that renames or stops the
 rewrite fails there before it blinds a gate. The tracker's and the knowledge
-base's index gates, search's vector and lexical gates and the chat prune's room
-read each refuse what `Decorrelated` flags.
+base's index gates, search's lexical gates and the chat prune's room read each
+refuse what `Decorrelated` flags.
 
 `Decorrelated` sits beside the one vocabulary every plan gate reads a plan
 through, over either estate's handle (`Handle`: the node's own file or the

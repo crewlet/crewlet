@@ -2,11 +2,10 @@ package search_test
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/search"
@@ -74,9 +73,10 @@ func TestASearchScansOnlyItsAssignedBuckets(t *testing.T) {
 			"whatever the fan-out says", half, len(part), want)
 	}
 	for _, hit := range part {
-		if got := search.ShardOf(hit.Source, hit.ID); got >= half {
+		source, id, _ := strings.Cut(hit.Key, ":")
+		if got := search.ShardOf(source, id); got >= half {
 			t.Errorf("%s is in bucket %d and was returned by an assignment of "+
-				"[0,%d)", hit.ID, got, half)
+				"[0,%d)", hit.Key, got, half)
 		}
 	}
 
@@ -136,8 +136,8 @@ func TestSearchShardsAreEvenAndStable(t *testing.T) {
 
 	// STABLE ACROSS EVERYTHING THAT IS NOT THE IDENTITY. A document's
 	// bucket is a function of its source kind and its id, so moving it
-	// between containers, re-filing it, re-embedding it or changing its
-	// title cannot move it — none of those are inputs.
+	// between containers, re-filing it or changing its title cannot move it
+	// — none of those are inputs.
 	const id = "b1b2b3b4-0000-4000-8000-000000000001"
 	first := search.ShardOf("page", id)
 	for range 100 {
@@ -198,20 +198,16 @@ func TestOneReplicaScansEverythingExactlyAsToday(t *testing.T) {
 	// AND IN THE SAME ORDER. A predicate that changed the ranking would be
 	// a search that answers differently depending on how the fleet is
 	// divided, which is the one thing a fan-out must never do.
-	for i := range unassigned {
-		if unassigned[i].ID != whole[i].ID {
-			t.Fatalf("rank %d is %s unassigned and %s over every bucket — the "+
-				"predicate moved the ranking", i, unassigned[i].ID, whole[i].ID)
-		}
+	if !slices.Equal(unassigned, whole) {
+		t.Fatalf("unassigned ranks\n  %v\nand every bucket ranks\n  %v — the "+
+			"predicate moved the ranking", unassigned, whole)
 	}
 }
 
-// EVERY INDEXED DOCUMENT CARRIES ITS OWN BUCKET, in both estates.
-//
-// The lexical row and the vector rows are written by different writers into
-// different databases, and a document whose two shards disagreed would be
-// scanned in one bucket and reranked in another — found by neither.
-func TestBothEstatesAgreeOnADocumentsBucket(t *testing.T) {
+// EVERY INDEXED DOCUMENT CARRIES ITS OWN BUCKET. A row whose shard drifted from
+// its id is scanned in one bucket and looked for in another, and found in
+// neither.
+func TestAnIndexedDocumentCarriesItsOwnBucket(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
 	x := search.NewIndexer(db, db.Replicated().Reader())
@@ -234,198 +230,6 @@ func TestBothEstatesAgreeOnADocumentsBucket(t *testing.T) {
 	}
 }
 
-// THE CANDIDATE POOL IS NARROWED TOO.
-//
-// The vector scan is a SEPARATE statement in a separate estate, and it is the
-// one the fan-out exists for: the lexical index is a node's own, while the
-// vectors are replicated, so every data node holds every vector and stage one
-// reads all of them. A predicate the lexical half has and this half does not is
-// a fan-out that divides the cheap scan and leaves the expensive one whole.
-func TestTheCandidatePoolIsNarrowedByTheAssignment(t *testing.T) {
-	t.Parallel()
-	db, dim, model := seedVectors(t, 300)
-	rng := rand.New(rand.NewPCG(21, 21))
-	query := randomEmbedding(rng, dim)
-
-	scan := func(a search.Assignment) []search.SemanticHit {
-		t.Helper()
-		var hits []search.SemanticHit
-		if err := db.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
-			var err error
-			hits, _, err = search.Semantic(t.Context(), tx, search.SemanticQuery{
-				Vector: query, Model: model, Dim: dim,
-				Limit: 500, Candidates: 500, Shards: a,
-			})
-			return err
-		}); err != nil {
-			t.Fatalf("semantic scan: %v", err)
-		}
-		return hits
-	}
-
-	whole := scan(search.Everything())
-	if len(whole) != 300 {
-		t.Fatalf("the unassigned scan returned %d of 300 vectors — the zero "+
-			"assignment must be EVERY bucket", len(whole))
-	}
-
-	half := search.SearchShards / 2
-	low := scan(search.Assignment{From: 0, To: half})
-	high := scan(search.Assignment{From: half, To: search.SearchShards})
-	if len(low)+len(high) != len(whole) {
-		t.Fatalf("two halves of the candidate pool returned %d + %d vectors and "+
-			"the whole pool is %d — a rerank that loses a candidate loses it "+
-			"silently", len(low), len(high), len(whole))
-	}
-	if len(low) == 0 || len(high) == 0 || len(low) == len(whole) {
-		t.Fatalf("a half of the bucket range returned %d of %d vectors — the "+
-			"predicate is not reaching the narrow table", len(low), len(whole))
-	}
-	for _, h := range low {
-		if got := search.ShardOf(string(h.Source), h.ID); got >= half {
-			t.Errorf("%s/%s is in bucket %d and was returned by an assignment "+
-				"of [0,%d)", h.Source, h.ID, got, half)
-		}
-	}
-
-	// AND THE RANKING WITHIN AN ASSIGNMENT IS THE RANKING THE WHOLE SCAN
-	// GAVE THOSE SAME DOCUMENTS. A predicate that reordered its survivors
-	// would make a hit's rank depend on how the fleet is divided.
-	var wantOrder []string
-	for _, h := range whole {
-		if search.ShardOf(string(h.Source), h.ID) < half {
-			wantOrder = append(wantOrder, search.Key(h.Source, h.ID))
-		}
-	}
-	var gotOrder []string
-	for _, h := range low {
-		gotOrder = append(gotOrder, search.Key(h.Source, h.ID))
-	}
-	if !slices.Equal(gotOrder, wantOrder) {
-		t.Fatalf("the assigned scan ranked\n  %v\nand the whole scan ranks those "+
-			"same documents\n  %v", gotOrder, wantOrder)
-	}
-}
-
-// A DOCUMENT'S TWO ROWS CARRY ONE BUCKET.
-//
-// The narrow row is what stage one scans and the wide row is what the rerank
-// reads, and they are written by one applier into one transaction. A shard
-// that differed between them would put a candidate in one bucket and its
-// vector in another, so the assignment holding the candidate could not rerank
-// it and the assignment holding the vector never proposed it.
-func TestTheVectorsTwoRowsCarryOneBucket(t *testing.T) {
-	t.Parallel()
-	db, _, _ := seedVectors(t, 20)
-	if err := db.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(t.Context(),
-			`SELECT v.source, v.source_id, v.search_shard, b.search_shard
-			   FROM kb_vectors v JOIN kb_vectors_bin b
-			     ON b.source = v.source AND b.source_id = v.source_id`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		seen := 0
-		for rows.Next() {
-			var source, id string
-			var wide, narrow int
-			if err := rows.Scan(&source, &id, &wide, &narrow); err != nil {
-				return err
-			}
-			seen++
-			want := search.ShardOf(source, id)
-			if wide != want || narrow != want {
-				return fmt.Errorf("%s/%s is bucket %d wide, %d narrow, and the "+
-					"function says %d", source, id, wide, narrow, want)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if seen != 20 {
-			return fmt.Errorf("%d of 20 documents have both rows", seen)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A LEXICAL QUERY IS NOT A DEGRADED ONE, AND A FAILED SEMANTIC SCAN IS.
-//
-// `search_degraded` is a fraction of the answers, so what counts toward it
-// decides whether the alarm reports anything. A company that has configured no
-// embeddings provider asks for one half by design; counting those would put
-// the alarm at 100% for the life of the deployment, and an alarm that is
-// always red is an alarm nobody reads.
-func TestALexicalQueryIsNotADegradedOne(t *testing.T) {
-	t.Parallel()
-	db := openStore(t)
-	x := search.NewIndexer(db, db.Replicated().Reader())
-	page(t, db, "p.1", "ENG", "Doc", "the migration plan is here", 1)
-	indexAll(t, x)
-	scanner := search.NodeScanner{Index: x}
-
-	asked, err := scanner.Scan(t.Context(),
-		search.FanQuery{Text: "migration plan", Methods: []search.Method{search.MethodLexical}},
-		search.Everything())
-	if err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-	if asked.SemanticSkipped {
-		t.Fatal("a query carrying no vector reported a skipped semantic half " +
-			"— every search a company without an embeddings provider runs " +
-			"would count as degraded, which is an alarm that is red for the " +
-			"life of the deployment")
-	}
-	if len(asked.Lexical) != 1 {
-		t.Fatalf("the lexical half returned %d hits", len(asked.Lexical))
-	}
-
-	// AND A SCAN THAT WAS MEANT TO RUN AND DID NOT *IS* A DEGRADATION.
-	// The width is wrong for every stored vector, which is what a model
-	// change or a corrupt query embedding looks like from here.
-	failed, err := scanner.Scan(t.Context(), search.FanQuery{
-		Text: "migration plan", Vector: []byte{1, 2, 3}, Model: "m", Dim: 999,
-		Methods: []search.Method{search.MethodLexical, search.MethodSemantic},
-	}, search.Everything())
-	if err != nil {
-		t.Fatalf("a failed semantic half must not fail the scan: %v", err)
-	}
-	if !failed.SemanticSkipped {
-		t.Fatal("a semantic scan that was asked for and did not run reported " +
-			"no degradation — what was lost is exactly the class the semantic " +
-			"half exists for, and nothing would say so")
-	}
-	if len(failed.Lexical) != 1 {
-		t.Fatalf("the lexical half lost its hits to the semantic half's "+
-			"failure: %d", len(failed.Lexical))
-	}
-}
-
-// A QUERY NAMING NO RANKER IS REFUSED, never scanned.
-//
-// A participant that ran nothing would answer its range with nothing in it,
-// and the coordinator could not tell that from a range that matched nothing —
-// a short answer counted as complete coverage. [search.FanOut.Search] always
-// names the rankers it resolved, so a query naming none is malformed, and the
-// refusal is what the coordinator counts as a missing assignment.
-func TestAQueryNamingNoRankerIsRefused(t *testing.T) {
-	t.Parallel()
-	db := openStore(t)
-	x := search.NewIndexer(db, db.Replicated().Reader())
-	page(t, db, "p.1", "ENG", "Doc", "the migration plan is here", 1)
-	indexAll(t, x)
-	scanner := search.NodeScanner{Index: x}
-	got, err := scanner.Scan(t.Context(), search.FanQuery{Text: "migration plan"},
-		search.Everything())
-	if !errors.Is(err, search.ErrNoMethods) {
-		t.Fatalf("a query naming no ranker was answered %+v (%v), want it "+
-			"refused as naming none", got, err)
-	}
-}
-
 // THE SCAN IS BUCKET-LIMITED AND THE STATISTICS ARE GLOBAL.
 //
 // The fan-out rests on this. BM25 weights a term by corpus rarity and
@@ -434,7 +238,7 @@ func TestAQueryNamingNoRankerIsRefused(t *testing.T) {
 // divided, and no merge could put it back. Every data node holds the whole
 // corpus, so the statistics come off its complete tables whatever range the
 // scan read.
-func TestTheLexicalStatisticsAreGlobalWhateverWasScanned(t *testing.T) {
+func TestTheStatisticsAreGlobalWhateverWasScanned(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
 	x := search.NewIndexer(db, db.Replicated().Reader())
@@ -471,7 +275,7 @@ func TestTheLexicalStatisticsAreGlobalWhateverWasScanned(t *testing.T) {
 			t.Fatalf("search: %v", err)
 		}
 		for _, hit := range hits {
-			if hit.ID == target {
+			if hit.Key == "page:"+target {
 				return hit.Score
 			}
 		}

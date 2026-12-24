@@ -5,6 +5,7 @@
  * the tool peek). See `app/lazyScreen.ts`.
  */
 
+export { AdvisorSettings } from "./Advisor.tsx";
 export { AskCrewletSettings } from "./AskCrewlet.tsx";
 export { Audit } from "./Audit.tsx";
 export { Backups } from "./Backups.tsx";

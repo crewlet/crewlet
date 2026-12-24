@@ -1,7 +1,6 @@
 package textindex
 
 import (
-	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -15,14 +14,14 @@ const maxEscape = 12
 // each stretch as FindIn reads a piece, from its first byte.
 //
 // IT CARRIES A WORD IN PROGRESS AND, FOR [JSON], AN ESCAPE IN PROGRESS, never the text: at most
-// [MaxTermLength] bytes and a rune of the word, since a word's term is decided once that many are read, and
-// the 11 bytes of an escape not yet whole. A Finder of two terms allocates 672 bytes once, its struct
+// [MaxTermLength] bytes and a rune of the word, since a word is decided once that many are read, and
+// the 11 bytes of an escape not yet whole. A Finder of two terms allocates 576 bytes once, its struct
 // among them, and nothing as it reads, whatever the text (TestAFinderHoldsItsTermsAndNothingItReads).
 type Finder struct {
 	r Reading
-	// index numbers each term to find, nil where the finder finds nothing; seen marks the ones seen, and
+	// asked is the terms to find, none where the finder finds nothing; seen marks the ones seen, and
 	// order holds them in the order seen, which a rewind takes back.
-	index map[string]int
+	asked wanted
 	seen  []bool
 	order []int
 	s     finderState
@@ -38,12 +37,7 @@ type finderState struct {
 	off, first, found int
 	pend              [maxEscape]byte
 	pendLen           int
-	// The word in progress: inWord says there is one, begun at wordAt, word[:wordLen] its folded bytes, and
-	// decided says its term was decided once it ran past MaxTermLength, so the rest of it is passed.
-	inWord          bool
-	decided         bool
-	wordAt, wordLen int
-	word            [MaxTermLength + utf8.UTFMax]byte
+	words             wordReader
 }
 
 // Finder is a [Finder] of terms in a text r reads, as [Reading.FindIn] finds them. With no terms, or under
@@ -53,14 +47,9 @@ func (r Reading) Finder(terms []string) *Finder {
 	if len(terms) == 0 || !r.Valid() {
 		return f
 	}
-	f.index = make(map[string]int, len(terms))
-	for _, term := range terms {
-		if _, ok := f.index[term]; !ok {
-			f.index[term] = len(f.index)
-		}
-	}
-	f.seen = make([]bool, len(f.index))
-	f.order = make([]int, 0, len(f.index))
+	f.asked = want(terms)
+	f.seen = make([]bool, len(f.asked.terms))
+	f.order = make([]int, 0, len(f.asked.terms))
 	return f
 }
 
@@ -96,23 +85,23 @@ func (f *Finder) Write(p []byte) (int, error) {
 // stands: where the earliest of the terms begins, -1 where none does, and whether every one is held. A
 // hit that begins before [Finder.Settled] stays whatever is written next; one at or past it may not.
 func (f *Finder) Found() (first int, all bool) {
-	if f.index == nil {
+	if len(f.seen) == 0 {
 		return -1, false
 	}
 	saved := f.s
 	f.endStretch()
-	first, all = f.s.first, f.s.found == len(f.index)
+	first, all = f.s.first, f.s.found == len(f.seen)
 	f.restore(saved)
 	return first, all
 }
 
 // Settled is the offset before which every hit is decided: no byte written next takes back a hit
-// [Finder.Found] answers before it, or adds one. It is where the word in progress begins, while its term
-// is undecided, else where the next character to read begins; so a reader that keeps the text around the
+// [Finder.Found] answers before it, or adds one. It is where the word in progress begins, while that is
+// undecided, else where the next character to read begins; so a reader that keeps the text around the
 // first hit (a window) keeps it from Settled until Found answers a hit before it.
 func (f *Finder) Settled() int {
-	if f.s.inWord && !f.s.decided {
-		return f.s.wordAt
+	if w := &f.s.words; w.kind != gap && !w.decided {
+		return w.at
 	}
 	return f.s.off
 }
@@ -152,7 +141,7 @@ func (f *Finder) restore(st finderState) {
 
 // done reports whether nothing more can be found: there is nothing to find, or every term is seen.
 func (f *Finder) done() bool {
-	return f.index == nil || f.s.found == len(f.index)
+	return f.s.found == len(f.seen)
 }
 
 // endStretch reads the stretch to its end: the held bytes as the last it has, and the word they end.
@@ -161,7 +150,7 @@ func (f *Finder) endStretch() {
 		f.s.pendLen = 0
 		f.read(f.s.pend[:n], true)
 	}
-	f.endWord()
+	f.s.words.end(f.word)
 }
 
 // read reads b, the stretch's bytes from off on, a character at a time as far as each is whole, and all of
@@ -174,11 +163,7 @@ func (f *Finder) read(b []byte, final bool) int {
 		if n == 0 {
 			break
 		}
-		if isWordChar(c) {
-			f.inWord(c, f.s.off+i)
-		} else {
-			f.endWord()
-		}
+		f.s.words.read(c, f.s.off+i, f.word)
 		i += n
 	}
 	if f.done() {
@@ -231,37 +216,12 @@ func uOpening(b []byte) bool {
 	return true
 }
 
-// inWord reads c, a word's character at the byte offset at: it begins a word or goes on with one, and
-// decides the word's term once it runs past MaxTermLength, where [truncateTerm] cuts it.
-func (f *Finder) inWord(c rune, at int) {
-	s := &f.s
-	if !s.inWord {
-		s.inWord, s.decided, s.wordAt, s.wordLen = true, false, at, 0
-	}
-	if s.decided {
-		return
-	}
-	s.wordLen += utf8.EncodeRune(s.word[s.wordLen:], unicode.ToLower(c))
-	if s.wordLen > MaxTermLength {
-		f.term(truncateTerm(s.word[:s.wordLen]), s.wordAt)
-		s.decided = true
-	}
-}
-
-// endWord ends the word in progress, whose term, where it is one and undecided, is its whole.
-func (f *Finder) endWord() {
-	s := &f.s
-	if s.inWord && !s.decided && s.wordLen >= MinTermLength {
-		f.term(s.word[:s.wordLen], s.wordAt)
-	}
-	s.inWord = false
-}
-
-// term finds t, a term of the text beginning at the byte offset at, where it is one to find.
-func (f *Finder) term(t []byte, at int) {
-	i, wanted := f.index[string(t)]
-	if !wanted {
-		return
+// word finds form, a word of the text beginning at the byte offset at, where it is of a term to find. It
+// always asks for the next.
+func (f *Finder) word(form []byte, at int) bool {
+	i := f.asked.find(form)
+	if i < 0 {
+		return true
 	}
 	if f.s.first < 0 {
 		f.s.first = at
@@ -271,4 +231,5 @@ func (f *Finder) term(t []byte, at int) {
 		f.order = append(f.order, i)
 		f.s.found++
 	}
+	return true
 }

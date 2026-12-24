@@ -94,8 +94,9 @@ type Notice struct {
 	Title  string `json:"title,omitempty"`
 	Person string `json:"person,omitempty"`
 	// Finding is the Advisor's finding whose fix ends the notice, nil where
-	// none stands: an alarm of a model entry's or a tool server's, whose own page
-	// has the step that ends it, or a held conversation.
+	// none stands (a held conversation, an alarm whose own words say all there is
+	// to know of it) and for an alarm that stands on several models or tool
+	// servers, each of which has a finding of its own.
 	Finding *FindingRef `json:"finding"`
 	// Redirect is an [ClassOAuthRedirectMoved] notice's new URI and stale
 	// clients; nil on every other notice.
@@ -116,18 +117,34 @@ type Listed struct {
 	Finding advisor.Finding
 }
 
-// WithFindings is notices with each one's finding named, where a listed
-// finding has its class and subject.
+// WithFindings is notices with each one's finding named: the first listed of its
+// class and subject, or the one finding of its alarm.
 func WithFindings(notices []Notice, listed []Listed) []Notice {
 	for i := range notices {
-		for _, l := range listed {
-			if string(l.Finding.Class) == notices[i].Class && l.Finding.Subject == notices[i].Subject {
-				notices[i].Finding = &FindingRef{ID: l.ID, Title: l.Finding.Title, Fix: l.Finding.Fix.Sentence}
-				break
-			}
-		}
+		notices[i].Finding = findingOf(notices[i], listed)
 	}
 	return notices
+}
+
+// findingOf is n's finding among listed, nil where it has none or several.
+func findingOf(n Notice, listed []Listed) *FindingRef {
+	ref := func(l Listed) *FindingRef {
+		return &FindingRef{ID: l.ID, Title: l.Finding.Title, Fix: l.Finding.Fix.Sentence}
+	}
+	var each []Listed
+	for _, l := range listed {
+		switch f := l.Finding; {
+		case string(f.Class) != n.Class:
+		case f.Subject == n.Subject:
+			return ref(l)
+		case advisor.AlarmOf(f) != "" && advisor.AlarmOf(f) == n.Subject.Name:
+			each = append(each, l)
+		}
+	}
+	if len(each) != 1 {
+		return nil
+	}
+	return ref(each[0])
 }
 
 // key is what makes two notices one.

@@ -1,3 +1,11 @@
+advisordomain.Act.code
+advisordomain.Act.did
+advisordomain.Act.episode
+advisordomain.Act.method
+advisordomain.Act.n
+advisordomain.Act.path
+advisordomain.Act.run
+advisordomain.Act.status
 advisordomain.Actor engine
 advisordomain.Actor owner
 advisordomain.AlarmClear.cleared_at
@@ -16,6 +24,7 @@ advisordomain.CloseReason fixed_elsewhere
 advisordomain.CloseReason not_confirmed
 advisordomain.CloseReason replaced
 advisordomain.CloseReason subject_gone
+advisordomain.Event acted
 advisordomain.Event applied
 advisordomain.Event closed
 advisordomain.Event explained
@@ -55,6 +64,7 @@ advisordomain.Look.severity
 advisordomain.Look.verdict_digest
 advisordomain.LookOutcome bug
 advisordomain.LookOutcome by_hand
+advisordomain.LookOutcome fixed
 advisordomain.LookOutcome passed
 advisordomain.LookOutcome setting
 advisordomain.LookOutcome unclear

@@ -30,6 +30,10 @@ var fieldsRead = map[string][]string{
 		"Expiry.RunsFor: mutation.runs_for",
 		"Hold.For: mutation.hold.for",
 		"Hold.ForGood: mutation.hold.for_good",
+		"Look.EffectDueAt: (look) mutation.effect_due_at",
+		"Look.FixDigest: (look) mutation.fix_digest",
+		"Look.Fixes: (look) mutation.fixes",
+		"Op act: op=act",
 		"Op begin: op=begin",
 		"Op look: op=look",
 		"Op measure: op=measure",
@@ -232,10 +236,6 @@ var fieldsRead = map[string][]string{
 		"Tokens.Gapped: tokens.gapped",
 		"Turns.BusyMS: turns.busy_ms",
 		"Turns.WorkingMS: turns.working_ms",
-	},
-	"vectors": {
-		"MeasureRecord.Name: measure.name",
-		"ReassignRecord.Name: reassign.name",
 	},
 }
 

@@ -16,7 +16,7 @@ import (
 // A FAULT IN A DOMAIN NO SEAT DEPENDS ON SHEDS NO SEAT AND WITHHOLDS NO CLAIM —
 // even on a node whose view of the fleet cannot name a peer — while a fault in
 // one a seat does still makes the node's seats depend on that view (ADR-0079).
-// A wrong vectors copy takes out the vectors alone; a wrong tracker copy takes
+// A wrong usage copy takes out the usage days alone; a wrong tracker copy takes
 // the seat copy with it, so a node that cannot name a peer gives its seats up,
 // while its sound knowledge base keeps serving its own operations.
 func TestAFaultInADomainThatGatesNoSeatShedsNone(t *testing.T) {
@@ -24,7 +24,7 @@ func TestAFaultInADomainThatGatesNoSeatShedsNone(t *testing.T) {
 	view, now := staleView(t)
 	var verdict atomic.Pointer[copyVerdict]
 	set := func(v copyVerdict) { verdict.Store(&v) }
-	set(wrongOn(vectorsName))
+	set(wrongOn(usageName))
 	e := dataNodeOver(t, view, now, func(context.Context, *core) copyVerdict {
 		return *verdict.Load()
 	})
@@ -42,18 +42,18 @@ func TestAFaultInADomainThatGatesNoSeatShedsNone(t *testing.T) {
 	rejudge()
 
 	if ok, reason := e.serviceable(t.Context(), now()); !ok {
-		t.Fatalf("a wrong vectors copy shed the node's seats over a stale view: %s", reason)
+		t.Fatalf("a wrong usage copy shed the node's seats over a stale view: %s", reason)
 	}
 	if !e.StateLogHydrated(t.Context()) {
-		t.Fatal("a wrong vectors copy withheld the node's seat claims over a stale view")
+		t.Fatal("a wrong usage copy withheld the node's seat claims over a stale view")
 	}
 	switch {
-	case serves(vectorsName):
-		t.Fatal("a wrong vectors copy is still served")
+	case serves(usageName):
+		t.Fatal("a wrong usage copy is still served")
 	case !serves(trackerName) || !serves(pagesName):
-		t.Fatal("a wrong vectors copy took the tracker's or the knowledge base's out of service")
+		t.Fatal("a wrong usage copy took the tracker's or the knowledge base's out of service")
 	case !serves(estate.SeatCopy):
-		t.Fatal("a wrong vectors copy took the seat copy out of service")
+		t.Fatal("a wrong usage copy took the seat copy out of service")
 	}
 
 	// A DOMAIN A SEAT DEPENDS ON: the seat copy goes with it, and the stale
@@ -184,7 +184,7 @@ func TestABlipOnOneDomainKeepsOnlyThatDomainsVerdict(t *testing.T) {
 func TestOnlyANewlyWrongCopyIsAnnounced(t *testing.T) {
 	t.Parallel()
 	below, evicted := statelog.RefuseBelowFloor, statelog.RefuseEvicted
-	mixed := faultyOn(evicted, vectorsName)
+	mixed := faultyOn(evicted, usageName)
 	d := mixed.domains[trackerName]
 	d.wrong, d.why = true, below
 	mixed.domains[trackerName] = d
@@ -195,9 +195,9 @@ func TestOnlyANewlyWrongCopyIsAnnounced(t *testing.T) {
 		want  []wentOut
 	}{
 		"nothing held": {now: mixed,
-			want: []wentOut{{trackerName, below}, {vectorsName, evicted}}},
+			want: []wentOut{{trackerName, below}, {usageName, evicted}}},
 		"one already out": {held: wrongOn(trackerName), known: true,
-			now: mixed, want: []wentOut{{vectorsName, evicted}}},
+			now: mixed, want: []wentOut{{usageName, evicted}}},
 		"none new":    {held: wrongOn(trackerName), known: true, now: wrongOn(trackerName)},
 		"a shut file": {held: soundCopy(), known: true, now: copyVerdict{shut: true}, want: []wentOut{{domain: shutEstate}}},
 		"still shut":  {held: copyVerdict{shut: true}, known: true, now: copyVerdict{shut: true}},

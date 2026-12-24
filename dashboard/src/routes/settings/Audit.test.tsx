@@ -453,6 +453,11 @@ test("writerOf: a login is a person's, a seat is the chart's, and the engine is 
     as: "system",
     name: "node-a",
   });
+  // THE ADVISOR IN WORDS, never by the login its own requests are recorded under.
+  expect(writerOf({ actor: "engine:advisor", actorKind: "system" }, seatOf)).toEqual({
+    as: "system",
+    name: "the Advisor",
+  });
   expect(writerOf({ actor: "", actorKind: "" }, seatOf)).toEqual({ as: "engine" });
   // THE IDENTITY TRAIL'S PRINCIPAL KINDS read the same way: a machine is a
   // login, the engine the system, and a person their seat only where the
@@ -761,6 +766,41 @@ test("a repository config trust is an Access row naming the repository", async (
   );
   expect(within(row).getByText("Access")).toBeTruthy();
   expect(runtimeWhere({ type: "repo_config_trust_acted", tags: { repo: "web" } })).toBe("access");
+});
+
+// A REPAIR OF THE DAMAGED REPOSITORY COPIES IS A GITLET ROW that says how many
+// were being repaired and names no repository, the Advisor's own among them,
+// since every damaged copy is asked for at once.
+//
+// Mutation: map it to another Where in runtimeWhere, or leave its empty cell
+// saying "Not recorded", and the row is not this one.
+test("a repair of the damaged repository copies is a Gitlet row", async () => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-repair",
+          type: "code_repair_requested",
+          actor: "engine:advisor",
+          failed: false,
+          summary: "engine:advisor had 2 damaged repository copies repaired",
+          tags: { node: "node-a", actor_kind: "system", operator_id: "engine:advisor" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() =>
+    expect(screen.getByText("Had 2 damaged repository copies repaired.")).toBeTruthy(),
+  );
+  const row = screen
+    .getByText("repository repair")
+    .closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(row).getByText("Every damaged copy")).toBeTruthy();
+  expect(within(row).getByText("Gitlet")).toBeTruthy();
+  expect(runtimeWhere({ type: "code_repair_requested", tags: {} })).toBe("gitlet");
 });
 
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every

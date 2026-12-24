@@ -1473,7 +1473,9 @@ func (r *Runner) PassedUnread() {
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
-	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.besides, p.unasked = waits, "", "", failures{} })
+	r.updatePassed(func(p *passedGeneration) {
+		p.waits, p.kept, p.besides, p.unasked, p.coming = waits, "", "", failures{}, time.Time{}
+	})
 }
 
 // SnapshotKeptOut records that this node adopts no snapshot, since one replaces
@@ -1482,7 +1484,7 @@ func (r *Runner) SnapshotAsked(waits StopCause) {
 func (r *Runner) SnapshotKeptOut(kept []LostRows, unread []string) {
 	said, besides := LostRowsSaid(kept), UnreadSaid(unread)
 	r.updatePassed(func(p *passedGeneration) {
-		p.waits, p.kept, p.besides, p.unasked = StopUndecided, said, besides, failures{}
+		p.waits, p.kept, p.besides, p.unasked, p.coming = StopUndecided, said, besides, failures{}, time.Time{}
 	})
 }
 
@@ -1494,11 +1496,21 @@ func (r *Runner) SnapshotUnasked() {
 }
 
 // SnapshotFound records that a node offers a snapshot this one can use, before it
-// is fetched, or will have one with nobody acting. A snapshot this node could not
-// install is not installed by finding it again, so [StopNotInstalled] stands:
-// clearing it would raise the alarm afresh on every ask.
-func (r *Runner) SnapshotFound() {
+// is fetched, however long that takes.
+func (r *Runner) SnapshotFound() { r.snapshotDue(time.Time{}) }
+
+// SnapshotComing records that a node says it will have a snapshot this one can use with
+// nobody acting, which is taken at its word for [SnapshotAwaited].
+func (r *Runner) SnapshotComing() { r.snapshotDue(r.now()) }
+
+// snapshotDue records that a snapshot is offered, or, since at, said to be coming. One
+// this node could not install is not installed by another ask, so [StopNotInstalled]
+// stands: clearing it would raise the alarm afresh on every one.
+func (r *Runner) snapshotDue(at time.Time) {
 	r.updatePassed(func(p *passedGeneration) {
+		if at.IsZero() || p.coming.IsZero() {
+			p.coming = at
+		}
 		p.unasked = failures{}
 		if p.waits == StopNoDonor || p.waits == StopUndecided {
 			p.waits, p.kept, p.besides = "", "", ""

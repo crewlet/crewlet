@@ -167,6 +167,41 @@ type Look struct {
 	// this look, so a condition that comes and goes is not looked into each
 	// time. A span, as [Hold]'s is: the applier sets its end on the log's clock.
 	For time.Duration `json:"for,omitzero"`
+
+	// THE THREE OF A LOOK THAT SAYS IT ENDED THE EPISODE ([LookFixed]), and of no
+	// other: FixDigest is the fix an open episode is then applied with
+	// ([FixByLook]), EffectDueAt when that is checked, as a [Move]'s is, and Fixes
+	// how many looks in a row said so, this one the last.
+	FixDigest   string             `json:"fix_digest,omitempty"`
+	EffectDueAt fleettime.Deadline `json:"effect_due_at,omitzero"`
+	Fixes       int                `json:"fixes,omitempty"`
+}
+
+// FixByLook is the fix, by its digest, that a look which ended an episode by itself applied:
+// one for every such look, since what each did is on the episode's history ([Act]) and none is
+// a change anybody is offered. So a key's list of what did not help names it once.
+const FixByLook = "d6bcfa37a9daa978090b1e6a5667afa331bc300fa507ace00570eaef9e2615fd"
+
+// Act is one request the Advisor sends by itself for an episode it looks into (op `act`,
+// ADR-3361): written before it is sent, so nothing it does goes untold whatever becomes of the
+// node that sends it, and again once it was answered. The episode's history keeps the two as
+// one line ([HistoryRow.Act]).
+type Act struct {
+	// Episode is the episode it is for, closed since or not, Run the look that sends it, and N
+	// which of that look's it is, from 1: the two that join its records.
+	Episode string `json:"episode"`
+	Run     string `json:"run"`
+	N       int    `json:"n"`
+
+	// Did is what it does, in the engine's words, and Method and Path the request.
+	Did    string `json:"did"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+
+	// Status is the answer's, and Code the error's own name where it was refused. Both are
+	// empty until it is answered; a Code alone is one nothing answered.
+	Status int    `json:"status,omitempty"`
+	Code   string `json:"code,omitempty"`
 }
 
 // Release lifts a key's hold (op `release`): a person's reopen. It carries
@@ -400,6 +435,8 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[Release](rec)
 	case k == KindFinding && op == OpLook:
 		return decodePayload[Look](rec)
+	case k == KindFinding && op == OpAct:
+		return decodePayload[Act](rec)
 	case k == KindRun && op == OpRequest:
 		return decodePayload[RunRequest](rec)
 	case k == KindRun && op == OpBegin:

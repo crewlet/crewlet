@@ -801,8 +801,8 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 			force = fs.Bool("force", false,
 				"re-anchor although this node may not be the most caught-up "+
 					"on the stream its rows came from, the positions "+
-					"register cannot be read, or the vectors' or usage log no "+
-					"longer holds records these rows lack. It overrides a peer that "+
+					"register cannot be read, or the usage log no longer "+
+					"holds records these rows lack. It overrides a peer that "+
 					"has already re-anchored the stream, or another one, only where the "+
 					"refusal says so (that log was built again and has lost its first "+
 					"records since). Otherwise that peer's rows are the fleet's history "+

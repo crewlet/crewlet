@@ -19,17 +19,16 @@ import (
 //
 // An apply REPLACES: a record is its object's whole current value, so it deletes
 // the object's rows and writes the record's (inserting would count a day's
-// morning again). The guard is the POSITION, as for the vector domain, so a
-// replay is a no-op: a seat's head row in `usage_turns`, a unit repository's day
-// row in `usage_repo_read_days`, a node-day's in `usage_meter_days`, else the
-// newest version among a schedule's or person's rows. Rows older than the
-// record's day minus [History] go too, a pure function of the record, so no
-// local sweep writes this estate; a node-day's meters never go ([MeterTotals]).
+// morning again). The guard is the POSITION, so a replay is a no-op: a seat's
+// head row in `usage_turns`, a unit repository's day row in
+// `usage_repo_read_days`, a node-day's in `usage_meter_days`, else the newest
+// version among a schedule's or person's rows. Rows older than the record's day
+// minus [History] go too, a pure function of the record, so no local sweep writes
+// this estate; a node-day's meters never go ([MeterTotals]).
 type Applier struct{}
 
-// NewApplier builds the usage applier. It takes nothing, for the vector
-// applier's reason: an applier that needed a node id would write rows that
-// depend on which node ran it.
+// NewApplier builds the usage applier. It takes nothing: an applier that needed
+// a node id would write rows that depend on which node ran it.
 func NewApplier() Applier { return Applier{} }
 
 // The statements the apply reads an object's guard and clears its rows with,

@@ -181,7 +181,13 @@ func (g *Guard) Resolve(w http.ResponseWriter, r *http.Request) (
 func (g *Guard) resolve(w http.ResponseWriter, r *http.Request, open bool) (
 	*http.Request, *Refusal) {
 
-	// THE DEVELOPMENT PRINCIPAL FIRST, and only for a request that
+	// THE ENGINE'S OWN REQUEST, which [EngineRequests.Do] alone can mark and
+	// nothing off the wire can: it presents no credential, so it is asked
+	// before every arm that reads one (enginerequests.go).
+	if own, ok := engineRequestOf(r.Context()); ok {
+		return r.WithContext(iam.WithPrincipal(r.Context(), own)), nil
+	}
+	// THE DEVELOPMENT PRINCIPAL NEXT, and only for a request that
 	// presented nothing. It is nil on every build that did not ask for it
 	// and on every posture that refused it at construction, so this is a
 	// nil check on an ordinary run. See devprincipal.go.

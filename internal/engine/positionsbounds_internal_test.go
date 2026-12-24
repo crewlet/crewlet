@@ -14,7 +14,7 @@ import (
 // coord.MaxTrimTerms terms, so a domain the register gains moves those bounds
 // here rather than refusing every node's row once it ships.
 //
-// Mutation: lower coord.MaxLogDomains below fourteen, or coord.MaxTrimTerms
+// Mutation: lower coord.MaxLogDomains below thirteen, or coord.MaxTrimTerms
 // below six, and this is red.
 func TestEveryLogThisBuildRunsFitsWhatAPositionsRecordNames(t *testing.T) {
 	t.Parallel()

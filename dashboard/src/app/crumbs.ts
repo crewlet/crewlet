@@ -569,6 +569,8 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
       return sectionPage(where.screen);
     case "code-settings":
       return sectionPage("gitlet");
+    case "advisor-settings":
+      return sectionPage("advisor");
     case "mcp-tools": {
       const tools = section("mcp-tools");
       if (where.server) {

@@ -17,17 +17,16 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 )
 
-// "RESTART" ON AN MCP SERVER'S PAGE, FLEET-WIDE. Each node runs its own
-// instances, so a restart asked of one node is a [coord.MCPRestart] record per
-// server or restarted seat, watched by every node like the model retries
-// (modelretry.go). On an ask it has not applied, a node restarts every instance
+// "RESTART" AND "TRY AGAIN" ON AN MCP SERVER, FLEET-WIDE. Each node runs its
+// own instances, so what is asked of one node is a [coord.MCPRestart] record per
+// server or seat, watched by every node like the model retries
+// (modelretry.go). On an ask it has not applied, a node acts on every instance
 // it runs whose state began BEFORE the ask ([Engine.applyMCPRestart] dates it):
-// a serving session ends and its supervisor starts anew; a down instance is
-// tried now, its schedule restarted; a seat's child whose first start failed
-// (no bridge keeps it) gets a pass now. Only a node that proves it holds a
-// record's seat acts on it (mcpsupervise.go). A record heard late or after a
-// node restart restarts what it would have on time and nothing started since;
-// the apply removing its server or seat deletes it
+// a serving session ends and starts anew, on a restart alone
+// ([coord.MCPRestartAll]); a down instance is tried now, its schedule started
+// again; a seat's child whose first start failed (no bridge keeps it) gets a
+// pass now. Only a node that proves it holds a record's seat acts on it
+// (mcpsupervise.go). The apply removing its server or seat deletes a record
 // ([Engine.clearRemovedMCPRestarts]).
 
 // The refusals of a restart request, each naming what the person can change.
@@ -149,17 +148,26 @@ func (e *Engine) applyMCPRestart(ctx context.Context, r coord.MCPRestart) {
 		age = r.StoredAt.Age(storeNow)
 	}
 	asked := heard.Add(-age)
-	cause := "restarted at the request of " + r.By
+	start := func(b *mcp.Bridge, instance string) mcp.RestartOutcome {
+		return b.RestartBefore(instance, asked, "restarted at the request of "+r.By)
+	}
+	detail := "a restart of this server was asked for: every instance this node " +
+		"runs whose state began before the request was restarted, or tried now if it was down"
+	if r.Mode == coord.MCPRestartDown {
+		start = func(b *mcp.Bridge, instance string) mcp.RestartOutcome { return b.RetryBefore(instance, asked) }
+		detail = "another try of this server was asked for: every instance of it that was down here " +
+			"before the request was tried now, and those serving were left alone"
+	}
 	var done []mcp.RestartOutcome
 	if held == nil {
 		if e.mcp != nil {
-			done = append(done, e.mcp.RestartBefore(r.Server, asked, cause))
+			done = append(done, start(e.mcp, r.Server))
 		}
 		for _, s := range e.heldSeatChildren() {
-			done = append(done, e.restartSeatChild(s, r.Server, asked, cause))
+			done = append(done, e.restartSeatChild(s, r.Server, asked, start))
 		}
 	} else {
-		done = append(done, e.restartSeatChild(held, r.Server, asked, cause))
+		done = append(done, e.restartSeatChild(held, r.Server, asked, start))
 	}
 	restarted := slices.ContainsFunc(done, func(o mcp.RestartOutcome) bool {
 		return o == mcp.RestartedNow || o == mcp.RetriedNow
@@ -167,12 +175,10 @@ func (e *Engine) applyMCPRestart(ctx context.Context, r coord.MCPRestart) {
 	if !restarted {
 		return
 	}
-	attrs := []any{"server", r.Server, "ask", r.Ask.String(), "asked", asked.UTC().Format(time.RFC3339),
-		"age", age.String(), "by", r.By,
+	attrs := []any{"server", r.Server, "mode", string(r.Mode), "ask", r.Ask.String(),
+		"asked", asked.UTC().Format(time.RFC3339), "age", age.String(), "by", r.By,
 		"by_kind", string(r.ByKind), "restarted", count(done, mcp.RestartedNow),
-		"retried", count(done, mcp.RetriedNow),
-		"detail", "a person asked for this server to be restarted: every instance this node " +
-			"runs whose state began before the request was restarted, or tried now if it was down"}
+		"retried", count(done, mcp.RetriedNow), "detail", detail}
 	if r.Seat != uuid.Nil {
 		attrs = append(attrs, "seat_id", r.Seat.String())
 	}
@@ -218,14 +224,16 @@ func (e *Engine) seatChildrenOf(seat uuid.UUID) *seatChildren {
 	return e.seatMCP[role.Handle()]
 }
 
-// restartSeatChild restarts one seat's child of server, if its state began
-// before asked: on the seat's bridge where the bridge keeps it, and otherwise
-// (a first start that failed, which the seat's runner retries) with a pass now
-// that starts a new retry series.
-func (e *Engine) restartSeatChild(s *seatChildren, server string, asked time.Time, cause string) mcp.RestartOutcome {
+// restartSeatChild does what was asked of one seat's child of server, if its
+// state began before asked: start on the seat's bridge where the bridge keeps
+// it, and otherwise (a first start that failed, which the seat's runner retries)
+// a pass now that starts a new retry series.
+func (e *Engine) restartSeatChild(s *seatChildren, server string, asked time.Time,
+	start func(*mcp.Bridge, string) mcp.RestartOutcome) mcp.RestartOutcome {
+
 	for _, instance := range s.bridge.Servers() {
 		if mcp.ServerName(instance) == server {
-			return s.bridge.RestartBefore(instance, asked, cause)
+			return start(s.bridge, instance)
 		}
 	}
 	e.mcpMu.Lock()
@@ -243,16 +251,19 @@ func (e *Engine) restartSeatChild(s *seatChildren, server string, asked time.Tim
 	return mcp.RetriedNow
 }
 
-// RestartMCPServer asks every node to restart the server name now: every
+// RestartMCPServer asks every node to start the server name again now: every
 // instance of it, or with seat (a handle) that seat's instance on the node
-// holding the seat. It writes the request and returns; each node restarts what
-// it runs as it hears it ([Engine.applyMCPRestart]), this one included.
+// holding the seat, those serving too or only those that are down (mode). It
+// writes the request and returns; each node acts on what it runs as it hears it
+// ([Engine.applyMCPRestart]), this one included.
 //
 // [ErrNoMCPServer] for a server the active configuration does not declare,
 // [ErrMCPServerOff] for one it turns off, and with a seat [ErrMCPSeatOnShared],
 // [ErrNoAgentSeat] or [ErrMCPSeatNotGranted]. Any other error is a store that
 // could not be written.
-func (e *Engine) RestartMCPServer(ctx context.Context, name, seat string, by iam.Actor) (MCPRestartResult, error) {
+func (e *Engine) RestartMCPServer(ctx context.Context, name, seat string, mode coord.MCPRestartMode,
+	by iam.Actor) (MCPRestartResult, error) {
+
 	c := e.Company()
 	if c == nil || c.Config == nil {
 		return MCPRestartResult{}, fmt.Errorf("%w: %q", ErrNoMCPServer, name)
@@ -287,7 +298,7 @@ func (e *Engine) RestartMCPServer(ctx context.Context, name, seat string, by iam
 		return MCPRestartResult{}, errors.New("engine: this node has no coordination store to tell the fleet")
 	}
 	stored, err := e.backends.Fleet.PutMCPRestart(ctx, coord.MCPRestart{
-		Server: name, Seat: target, At: e.now(), Ask: uuid.New(), By: by.Name, ByKind: by.Kind,
+		Server: name, Seat: target, Mode: mode, At: e.now(), Ask: uuid.New(), By: by.Name, ByKind: by.Kind,
 		OperatorID: by.OperatorID,
 	})
 	if err != nil {

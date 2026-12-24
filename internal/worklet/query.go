@@ -905,8 +905,6 @@ func (q *Query) parseBools(p Params) {
 // nothing more. RANKED SEARCH over what the work says is [Searcher]'s
 // (`search_work_items`, `work_search` on the API); this grammar is a filter
 // composed into the board query, which a ranking cannot be (see search.go).
-// So there is no `mode`: a knob whose values cannot differ would answer a
-// caller asking for `semantic` with a substring match.
 func (q *Query) parseText(p Params) error {
 	q.Text = strings.TrimSpace(p.String("q"))
 	if len(q.Text) > MaxQueryText {

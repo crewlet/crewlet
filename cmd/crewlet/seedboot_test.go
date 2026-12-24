@@ -24,18 +24,15 @@ import (
 // decision `crewlet run` takes, the engine it starts from it, and the seed and
 // first reconcile that follow — composed as runEngine composes them.
 
-// liveRevisionDoc is a company changed live: one seat, and an embedding model
-// three thousand dimensions wide.
+// liveRevisionDoc is a company changed live: one seat, on Worklet and Doclet.
 const liveRevisionDoc = `{"name":"Live",` +
 	`"providers":{"sandbox":{"fake":true},"llm":{"primary":{"model":"claude-sonnet-5",` +
-	`"auth":{"mode":"api-key","api_key":"${ANTHROPIC_API_KEY}"}}},` +
-	`"embeddings":{"type":"openai","model":"text-embedding-3-large",` +
-	`"api_key":"${OPENAI_API_KEY}","dimensions":3072}},` +
+	`"auth":{"mode":"api-key","api_key":"${ANTHROPIC_API_KEY}"}}}},` +
 	`"roles":[{"name":"CEO","handle":"ceo","llm":"primary"}]}`
 
 // staleCompanyYAML is the month-old file beside it: the seat deleted live is
-// still there, so is the narrower embedding model the live change replaced, and
-// so are the tracker and the knowledge base the company had not yet taken up.
+// still there, and the tracker and the knowledge base are the ones the company
+// had not yet taken up.
 const staleCompanyYAML = `
 name: Stale File
 tracker:
@@ -48,11 +45,6 @@ providers:
     primary:
       model: claude-sonnet-5
       auth: {mode: api-key, api_key: "${ANTHROPIC_API_KEY}"}
-  embeddings:
-    type: openai
-    model: text-embedding-3-small
-    api_key: ${OPENAI_API_KEY}
-    dimensions: 1536
 roles:
   - name: CEO
     handle: ceo

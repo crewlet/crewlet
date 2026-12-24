@@ -261,8 +261,8 @@ func TestAnEvictionPastTheReserveIsSentToSetCapacity(t *testing.T) {
 // Both read the running logs the engine built, so this is what an operator's
 // `crewlet retention status` and a collector's graph show: on the tracker and
 // pages logs the reserve beside the ceiling and a headroom that reaches zero
-// where ordinary writes start being refused, and on the vector changelog —
-// which keeps no reserve — neither. Either surface measuring against the
+// where ordinary writes start being refused, and on the usage log — which
+// keeps no reserve — neither. Either surface measuring against the
 // broker's ceiling would show room on a log refusing every write.
 func TestTheReportAndTheGaugeMeasureHeadroomAgainstTheOrdinaryCeiling(t *testing.T) {
 	t.Parallel()

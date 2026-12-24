@@ -313,10 +313,10 @@
 // what the turn was asked, the conversation it served, and its ending's prose
 // ([Reader.Search]) — in one read of the node that holds the rows, which
 // answers its hits alone, so no row is shipped to be filtered and no object is
-// opened. Every term is matched whole, as internal/textindex's analyzer makes
-// it, against what the row's one redaction leaves ([Session.Redacted]), a page
-// at a time. A transcript is searched one session at a time, by a read of that
-// session.
+// opened. Every word is matched whole, in any form internal/textindex reads as
+// one, against what the row's one redaction leaves
+// ([Session.Redacted]), a page at a time. A transcript is searched one session
+// at a time, by a read of that session.
 //
 // # A seat's follow-ups
 //

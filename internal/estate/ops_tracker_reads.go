@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -365,10 +364,6 @@ func project(ctx context.Context, b Backend, _ *Actor, q worklet.ProjectDetailQu
 type workSearchArgs struct {
 	Text  string
 	Limit int
-
-	// Mode is how to rank. Empty is hybrid — what a caller that names no
-	// mode (a seat's search_work tool) sends.
-	Mode knowledge.Mode
 }
 
 // THE RANKED SEARCH READS THE INDEX OVER THE TRACKER'S ROWS, so it runs only on
@@ -380,7 +375,7 @@ var opWorkSearch = define("tracker.search", opRead, trackerDomain, false,
 		if b.WorkSearch == nil {
 			return worklet.SearchAnswer{}, errNoHalf
 		}
-		return b.WorkSearch.Search(ctx, worklet.SearchQuery{Text: a.Text, Limit: a.Limit, Mode: a.Mode})
+		return b.WorkSearch.Search(ctx, worklet.SearchQuery{Text: a.Text, Limit: a.Limit})
 	}).oneAnswer().floorless()
 
 type workloadArgs struct {

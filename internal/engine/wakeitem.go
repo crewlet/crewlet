@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -259,6 +260,11 @@ func redirects(w steer.Wake) bool {
 const maxWakeItemUnits = maxLateItemUnits
 
 var _ = [1]struct{}{}[maxWakeItemUnits-sandbox.MaxWakeItemUnits]
+
+// A MEET'S WHOLE BUDGET FITS ONE RUN'S RECORD, every message at its widest, which
+// this holds as it compiles: a message the record has no room for reaches its run no
+// other way.
+var _ [sandbox.MaxMeetWakeBytes - meet.MessageBudget*sandbox.MaxWakeItemBytes]struct{}
 
 // wakeUnits is how long w is as the run's model is shown it, the longer of the
 // two ways its heading places it: in the turn's conversation, or another.

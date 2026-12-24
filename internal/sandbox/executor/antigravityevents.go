@@ -362,6 +362,9 @@ func (d *agyEvents) tool(s *agyStep) {
 		if s.State == agyDone {
 			code, printed := agyExit(name, s.Tool.Output)
 			d.transcript.exited(call.seq, code, printed, activityline.Took{})
+			if meetToolOf(call.tool).hears {
+				d.transcript.answeredInMeet(s.Tool.Output)
+			}
 			return
 		}
 		why := "the call failed"

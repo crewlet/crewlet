@@ -21,50 +21,31 @@ type itemRanker struct {
 	index *search.Indexer
 }
 
-// Candidates implements [worklet.Ranker]: each method the query's mode runs,
-// its top candidates over this node's corpus of work items, the item behind
-// each with the index's excerpt, and what the ranking did.
+// Candidates implements [worklet.Ranker]: the work items the index ranks for
+// the query, best first, each with what it says around the query's words, and
+// what the ranking covered.
 //
 // PARTIAL IS NOT REFUSED, as in the knowledge search: an answer over part of
-// the corpus beats none. The coverage rides in the answer's outcome to the
-// surface that asked, where a person or a seat can act on it.
+// the corpus beats none. The coverage rides in the answer to the surface that
+// asked, where a person or a seat can act on it.
 func (r itemRanker) Candidates(ctx context.Context, q worklet.SearchQuery) (worklet.RankedCandidates, error) {
-	if r.fan == nil || r.index == nil {
-		return worklet.RankedCandidates{}, nil
-	}
-	if strings.TrimSpace(q.Text) == "" {
-		// THE PROBE: nothing runs or is read, but the answer says which modes this
-		// node serves and how the asked one would degrade, so a screen can offer
-		// the modes honestly before anybody types.
-		return worklet.RankedCandidates{Outcome: knowledge.Outcome{
-			Modes:    r.fan.Modes(),
-			Degraded: r.fan.ProbeDegradation(q.Mode),
-			Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}},
-		}}, nil
+	if r.fan == nil || r.index == nil || strings.TrimSpace(q.Text) == "" {
+		return worklet.RankedCandidates{Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}}}, nil
 	}
 	answer, err := r.fan.Search(ctx, search.FanQuery{
 		Text:    q.Text,
 		Sources: []string{string(search.SourceTask)},
-		Mode:    q.Mode,
-		// NOT THE CALLER'S LIMIT: this answers each method's top FuseN
-		// candidates; the fan-out's fused cut is not read here.
-		Limit: search.FuseN,
 	})
 	if err != nil {
 		return worklet.RankedCandidates{}, err
 	}
-	out := worklet.RankedCandidates{Candidates: answer.Candidates, Outcome: answer.Outcome()}
-	keys := answer.Candidates.Keys()
-	if len(keys) == 0 {
-		return out, nil
-	}
-	hits, err := r.index.Hydrate(ctx, keys, q.Text)
+	hits, err := r.index.Hydrate(ctx, answer.Keys, q.Text, q.Limit, nil)
 	if err != nil {
 		return worklet.RankedCandidates{}, err
 	}
-	out.Docs = make(map[string]worklet.RankedDoc, len(hits))
+	out := worklet.RankedCandidates{Docs: make([]worklet.RankedDoc, 0, len(hits)), Coverage: answer.Coverage()}
 	for _, hit := range hits {
-		out.Docs[hit.Key] = worklet.RankedDoc{ID: hit.ID, Snippet: hit.Snippet}
+		out.Docs = append(out.Docs, worklet.RankedDoc{ID: hit.ID, Snippet: hit.Snippet})
 	}
 	return out, nil
 }

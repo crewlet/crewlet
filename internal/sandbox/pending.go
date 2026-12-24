@@ -159,6 +159,11 @@ type Release struct {
 	// ([LaunchRecord.Published]).
 	Published bool
 
+	// BoxGone says the box the row names was reclaimed for a relaunch given back
+	// whose own write did not say so ([PendingStore.WithdrawLaunch]), so it goes
+	// off the row here.
+	BoxGone bool
+
 	// CollectFailedAt, when set, is when a collection could not read the box
 	// back: the release counts it onto [LaunchRecord.CollectFailures], dating
 	// the run of failures from the first. Zero otherwise.
@@ -315,6 +320,28 @@ type License struct {
 	// then not deleted while it holds a recorded answer ([ErrAnswerOwed]), and
 	// every other ending deletes one a turn took, since it has been used.
 	Unused bool
+
+	// GiveBack is the answer the opening of a job that never started took off the
+	// row ([launchOpening.givesBack]): put back on it as one no turn took, in the
+	// write that decides the ending, so it goes back to the seat as any such does.
+	GiveBack *RecordedAnswer
+}
+
+// Withdrawal is a reserved job taken off its claim ([PendingStore.WithdrawLaunch]).
+type Withdrawal struct {
+	// Launch is the job, and Fence the lease it is withdrawn under.
+	Launch string
+	Fence  Fence
+
+	// Unheard says the launch gave up, so what the claim took for the job to tell
+	// is the run's again. IN THIS WRITE, not the release after the turn has
+	// unwound: in between the answer would read as used to the seat's next
+	// holder. Unset for a person's stop, whose turn ends with what it took.
+	Unheard bool
+
+	// BoxGone says the box the row names was reclaimed for the job, so it goes
+	// off the row with its room.
+	BoxGone bool
 }
 
 // EveryLaunch licenses an ending whatever job its run holds — see
@@ -1096,6 +1123,19 @@ type PendingRun struct {
 	// node ([BoxBudget]), which every reader of the run shows; zero where it
 	// waits for none, and once it is admitted.
 	RoomWaitSince time.Time `json:"room_wait_since,omitzero"`
+
+	// Relaunch names the job this claimed run is about to start, from its
+	// launch's first write to the one that opens the job ([RunRelaunch]); nil
+	// for every other run.
+	Relaunch *RunRelaunch `json:"relaunch,omitempty"`
+
+	// Reserved and Box are TRANSIENT, on the row a relaunch hands
+	// [PendingStore.BeginLaunch]: the job reserved on the claim
+	// ([PendingStore.ReserveLaunch]), which the write opens under that name, and
+	// the box made for it, which the same write names. Empty and nil for a
+	// launch that reserved none.
+	Reserved string  `json:"-"`
+	Box      *BoxRef `json:"-"`
 
 	// Placement is which configured backend holds this run's box.
 	//
@@ -2351,6 +2391,32 @@ type PendingStore interface {
 	// are the job's own; notes, base and leads are KEPT, the brief's notes recorded READ BY THE JOB in this write.
 	BeginLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, error)
 
+	// ReserveLaunch names a relaunch's job on the CLAIM it is made under and
+	// changes nothing else of the row, so a relaunch that gets no box gives the
+	// claim back as it took it. It answers the row as [PendingStore.BeginLaunch]
+	// would open it ([PendingRun.Prior] and [PendingRun.OpenedAfter] included),
+	// dated now for the box ([PendingRun.LaunchOpened]), refuses what that
+	// refuses, and reports false, writing nothing, for a run that is no claim.
+	// BeginLaunch then opens the job on the row as it stands, the row handed it
+	// naming the job ([PendingRun.Reserved]) and its box ([PendingRun.Box]), in
+	// one write; asked again after a write nobody answered it goes on from the
+	// one that landed. [ErrLaunchWithdrawn] where the claim names another job.
+	ReserveLaunch(ctx context.Context, run PendingRun, fence Fence) (PendingRun, bool, error)
+
+	// WithdrawLaunch takes a job reserved and never opened off the claim it was
+	// reserved on, in one write with what that says of the claim ([Withdrawal]).
+	// False for a row that does not name the job, left as it stands;
+	// [ErrSeatNotHeld] for one a newer lease owns, whose holder reads by the job
+	// whether the answer was heard.
+	WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error)
+
+	// KeepOutcome keeps what the box of run's collected job was read to hold,
+	// beside the row, for a claim given back after that box was reclaimed for a
+	// relaunch that got none; Outcome reads it, false where none of run's job is
+	// kept.
+	KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error
+	Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error)
+
 	Get(ctx context.Context, turnID string) (PendingRun, bool, error)
 
 	// RowCrossing is how long a change of a run's row or a part beside it, at its
@@ -2710,10 +2776,10 @@ type PendingStore interface {
 	MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error
 	ReleaseBox(ctx context.Context, turnID string) error
 
-	// MarkRoomWait stamps a launching run as waiting, since at, for room on
-	// its node ([PendingRun.RoomWaitSince]), a zero at as waiting no more; a run
-	// past launching is left as it stands. The attach naming its box clears it
-	// too, for a clear that did not land.
+	// MarkRoomWait stamps a launching run, or a claim that reserved a job, as
+	// waiting, since at, for room on its node ([PendingRun.RoomWaitSince]), a
+	// zero at as waiting no more; a run past launching is left as it stands. The
+	// attach naming its box clears it too, for a clear that did not land.
 	MarkRoomWait(ctx context.Context, turnID string, at time.Time) error
 
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE
@@ -3165,12 +3231,11 @@ type PendingStore interface {
 	// FileWake files a wake for the job a filing names as a wake item
 	// ([RunNote.Wake]), the store's alone to file, and answers the item holding
 	// it: only while the record names that job, launching or running, its
-	// ending undecided, else [ErrWakeClosed]. It joins the job's newest item
-	// while that waits served to nobody, within [MaxItemWakes],
-	// [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one, past what its
-	// [WakeRoom] may fill of [MaxJobWakes] or [MaxTurnWakes] [ErrWakesSpent]; one
-	// past [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is
-	// [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// ending undecided, else [ErrWakeClosed]. It joins the job's newest item of its
+	// kind ([WakeItem.Meet]) while that waits served to nobody, within
+	// [MaxItemWakes], [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one,
+	// past what its [WakeRoom] may fill [ErrWakesSpent]; one past
+	// [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
 	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
 	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
@@ -3179,8 +3244,8 @@ type PendingStore interface {
 	// ([SealedWake.HandedBack]) and answers every item holding one: only while
 	// the record names that job, launching or running, its ending undecided,
 	// else [ErrWakeClosed]. All or nothing: a wake of an item not filed for
-	// that job or never served to it refuses the whole with [*WakeRefused].
-	// One already handed back is left as it is. No
+	// that job or never served to it, or of a meet's ([HandBackInAMeet]), refuses
+	// the whole with [*WakeRefused]. One already handed back is left as it is. No
 	// fence. The engine records the hand-back on its ledger FIRST, having read
 	// the rule ahead ([PendingRun.HandBackRefused]), and runs its delivery as
 	// its writer's own turn, though a step read it.
@@ -3886,6 +3951,12 @@ type BoxRef struct {
 
 // PriorBox is the box a relaunch found on its run's row ([PendingRun.Prior]).
 type PriorBox struct {
+	// Job is the job the box was used by ([PendingRun.LaunchID]).
+	Job string
+	// Answer is the person's answer the row held, which the reset took off it; nil
+	// for none, and for a reply too large to be one ([PendingRun.Refused]).
+	Answer *RecordedAnswer
+
 	SandboxID string
 	Placement string
 	Harness   string

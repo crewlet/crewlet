@@ -2771,7 +2771,7 @@ func TestOnlyAPeerAtALaterGenerationHasReanchoredTheStream(t *testing.T) {
 			"tracker": {Generation: 4, AppliedThrough: 0},
 		}},
 		{NodeID: "runs-another-domain", Domains: map[string]coord.DomainPosition{
-			"vectors": {Generation: 9, AppliedThrough: 900},
+			"usage": {Generation: 9, AppliedThrough: 900},
 		}},
 	}
 	got, _ := reanchoredPeers(rows, "tracker", pastRows{own: 3}, nil, "self", nil)

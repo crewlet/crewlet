@@ -3,6 +3,7 @@ package advisor_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 )
@@ -58,6 +59,28 @@ func TestApplyRechecksAndAnswersHoldsChangedResolvedOrNotApplicable(t *testing.T
 	applied.State = advisor.StateApplied
 	if _, _, err := advisor.Recheck(applied, nil, run); err == nil {
 		t.Error("an applied finding was re-checked for applying again")
+	}
+}
+
+// A FINDING IS CHECKED ONCE WHAT IT IS READ FROM COULD HAVE LET IT GO, and no later: an alarm
+// and the setup within the hour, an error once the last hour's lines are quiet, and a pattern
+// over the week, the model's among them, a week on. Mutation: leave a class to the week, and a
+// fix that did not help stands as applied for days.
+func TestAnEffectIsCheckedOnceItsConditionCouldHaveGone(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		f    advisor.Finding
+		want time.Duration
+	}{
+		{advisor.Finding{Class: advisor.ClassEngineAlarm, Source: advisor.SourceEvidence}, time.Hour},
+		{advisor.Finding{Class: advisor.ClassConfigAdvisory, Source: advisor.SourceStatic}, time.Hour},
+		{advisor.Finding{Class: advisor.ClassEngineError, Source: advisor.SourceEvidence}, 2 * time.Hour},
+		{roundCap("dev", 3), 7 * 24 * time.Hour},
+		{advisor.Finding{Class: advisor.ClassModel, Source: advisor.SourceModel}, 7 * 24 * time.Hour},
+	} {
+		if got := advisor.EffectHorizon(c.f); got != c.want {
+			t.Errorf("%s: checked after %s, want %s", c.f.Class, got, c.want)
+		}
 	}
 }
 

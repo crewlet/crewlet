@@ -596,11 +596,21 @@ func TestARefusedReplyWhoseRoundWasCarriedOnFromItsRefusalIsSpent(t *testing.T) 
 	}
 }
 
-// refusedAndClaimed records a reply too large for t1 as its question's refusal,
-// the inline attempt failing so it is owed and its delivery kept, then claims
-// the run for its resume and has its turn take the refusal, as the seat's
-// holder does the instant before it stops.
+// refusedAndClaimed is [refusalTaken] on a node that then stops, as the seat's
+// holder does the instant after its turn took the refusal.
 func refusedAndClaimed(t *testing.T, rig *coordRig) Reply {
+	t.Helper()
+	reply := refusalTaken(t, rig)
+	// THE NODE STOPS: none of its retries run again, and nothing it held in
+	// memory survives.
+	rig.coordinator.Stop()
+	return reply
+}
+
+// refusalTaken records a reply too large for t1 as its question's refusal, the
+// inline attempt failing so it is owed and its delivery kept, then claims the run
+// for its resume and has its turn take the refusal.
+func refusalTaken(t *testing.T, rig *coordRig) Reply {
 	t.Helper()
 	parkOnAQuestion(t, rig)
 	rig.resumer.failWith(errors.New("transient"))
@@ -615,9 +625,6 @@ func refusedAndClaimed(t *testing.T, rig *coordRig) Reply {
 	if ok, err := rig.pending.TakeAnswer(t.Context(), "t1", launch, rigLease); err != nil || !ok {
 		t.Fatalf("the dying node's turn taking the refusal = %v, %v", ok, err)
 	}
-	// THE NODE STOPS: none of its retries run again, and nothing it held in
-	// memory survives.
-	rig.coordinator.Stop()
 	return reply
 }
 

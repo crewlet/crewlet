@@ -811,10 +811,10 @@ func (in ReanchorInputs) further() []GivenUp {
 // The two fleet guards (a peer already re-anchored, a peer further along)
 // apply only to a domain that claims identity: two independent reanchors keep
 // two prefixes of a history no log holds, so two nodes at one checkpoint
-// would hold different rows. Without the claim (the vectors), coverage
+// would hold different rows. Without the claim (the usage days), coverage
 // differs per node by construction, each node re-anchoring its own copy is
 // the recovery, and the refusal's remedy (adopting a peer's snapshot) would
-// replace every domain's rows to repair one derived index.
+// replace every domain's rows to repair one log's.
 func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error) {
 	live := ConfirmationOf(in.StreamCreatedAt)
 	switch {
@@ -975,8 +975,8 @@ func (f GenerationFacts) Author() (iam.Actor, bool) {
 // GenerationEncoder is the one step of a reanchor only the targeted domain can
 // take: saying, in its own record format, that the transition happened.
 // Declared here because the transition is the caller. Required of every
-// domain: "keeps no record" is a claim the domain makes (the vectors and the
-// usage log do), not something a nil leaves unsaid.
+// domain: "keeps no record" is a claim the domain makes (the usage log does),
+// not something a nil leaves unsaid.
 type GenerationEncoder interface {
 	// GenerationRecord encodes the record, and reports false for a domain
 	// that keeps none.

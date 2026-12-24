@@ -39,6 +39,7 @@ import { href } from "~/app/router.tsx";
 import { fmtDate, fmtDateTime, fmtTime, humanize, relTime } from "~/lib/format.ts";
 import { useClock } from "~/lib/clock.ts";
 import type { FeedRow } from "~/protocol/index.ts";
+import { calledAuthor } from "~/lib/attribution.ts";
 import { withoutActor } from "~/lib/words.ts";
 import { delegatedRuleOf } from "~/lib/delegation.ts";
 import { DelegatedMark } from "./Delegation.tsx";
@@ -105,7 +106,7 @@ const TimeCell: CellOf = memo(function TimeCell({ event }) {
 });
 
 const ActorCell: CellOf = memo(function ActorCell({ event }) {
-  return <TableTextCell>{eventActor(event)}</TableTextCell>;
+  return <TableTextCell>{calledAuthor(eventActor(event))}</TableTextCell>;
 });
 
 const WhatCell: CellOf = memo(function WhatCell({ event }) {

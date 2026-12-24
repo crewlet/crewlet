@@ -308,8 +308,6 @@ var classified = map[string]struct {
 	"doclet.SearcherOptions.Roster": {seamNone, "the live data nodes"},
 	"doclet.SearcherOptions.Report": {seamNone, "the node's instruments"},
 	"doclet.SearcherOptions.Enter":  {seamNone, "the count of scans in flight"},
-	"doclet.SearcherOptions.Vectors": {seamValue, "a query's embedding, by the embeddings " +
-		"provider and model of the serving node's epoch"},
 	"doclet.SearcherOptions.SkillsContainer": {seamValue, "the tool-skills container every " +
 		"result leaves out, read live from the epoch's knowledge.skills_container"},
 	"doclet.SearcherOptions.Copies": {seamNone, "this node's verdict on the copies it scans"},
@@ -391,8 +389,6 @@ var classified = map[string]struct {
 	"search.FanOut.Peers":  {seamNone, "the fleet half of the fan-out"},
 	"search.FanOut.Roster": {seamNone, "the live data nodes"},
 	"search.FanOut.Corpus": {seamNone, "how many documents this node's index holds"},
-	"search.FanOut.Vectors": {seamValue, "a query's embedding, by the embeddings provider " +
-		"and model of the serving node's epoch"},
 	"search.FanOut.Budget": {seamNone, "the wait for the peers' assignments"},
 	"search.FanOut.Report": {seamNone, "the node's instruments"},
 	"search.FanOut.Enter":  {seamNone, "the count of scans in flight"},

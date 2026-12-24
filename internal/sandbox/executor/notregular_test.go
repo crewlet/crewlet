@@ -62,6 +62,7 @@ func TestAPieceThatIsNotARegularFileDegradesOnlyItself(t *testing.T) {
 				p.Findings(): "Fixed the race.",
 				p.Err():      "a warning",
 				p.ExitCode(): "0",
+				p.MeetTold(): toldOf("Which flag?"),
 			} {
 				if err := box.WriteFile(t.Context(), path, []byte(content)); err != nil {
 					t.Fatalf("write %s: %v", path, err)
@@ -98,6 +99,10 @@ func TestAPieceThatIsNotARegularFileDegradesOnlyItself(t *testing.T) {
 			}
 			if want := tc.what + " (" + target + ") is a named pipe, not a regular file"; !strings.Contains(res.Error, want) {
 				t.Errorf("the failure = %q; want it to say %q", res.Error, want)
+			}
+			if !strings.HasPrefix(res.Transcript, "[heard 1 lead] Which flag?\n") {
+				t.Errorf("the transcript opens %.200q; want what its brief told of a meet, whatever could not be read",
+					res.Transcript)
 			}
 			// THE SPEND IS STILL CHARGED: what a collection answering an
 			// error would lose with the record.

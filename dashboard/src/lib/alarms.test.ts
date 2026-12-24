@@ -31,11 +31,8 @@ describe("an alarm kind is read as words", () => {
     ["deferred_old", "Deferred old"],
     ["floor_unknown", "Floor unknown"],
     ["search_slow", "Search slow"],
-    ["search_degraded", "Search degraded"],
     ["search_scoped", "Search scoped"],
     ["history_partial", "History partial"],
-    ["recall_below_floor", "Recall below floor"],
-    ["ivf_recall_below_floor", "IVF recall below floor"],
     ["records_gated", "Records gated"],
     ["feed_unreadable", "Feed unreadable"],
     ["feed_dead_lettered", "Feed dead lettered"],
@@ -115,7 +112,7 @@ describe("the logs an alarm stands on", () => {
           since: "2031-04-02T01:00:00Z",
         },
         {
-          domains: ["vectors"],
+          domains: ["chat"],
           detail: kept(40),
           term: "backup_floor",
           since: "2031-04-01T22:00:00Z",
@@ -131,13 +128,13 @@ describe("the logs an alarm stands on", () => {
     expect(lines).toEqual([
       {
         term: "backup_floor",
-        domains: ["tracker", "vectors", "pages"],
+        domains: ["tracker", "chat", "pages"],
         since: "2031-04-01T22:00:00Z",
         // EACH LOG KEEPS ITS OWN MEASUREMENT on the shared line, in the
         // report's order: what it keeps past its window is no date's to say.
         logs: [
           { domain: "tracker", detail: kept(1200) },
-          { domain: "vectors", detail: kept(40) },
+          { domain: "chat", detail: kept(40) },
           { domain: "pages", detail: kept(7) },
         ],
       },
@@ -169,12 +166,12 @@ describe("the logs an alarm stands on", () => {
     expect(
       alarmLogLines({
         domains: [
-          { domains: ["vectors"], detail: "3% of the log's byte ceiling is left" },
+          { domains: ["chat"], detail: "3% of the log's byte ceiling is left" },
           { domains: ["usage"], detail: "8% of the log's byte ceiling is left" },
         ],
       }),
     ).toEqual([
-      { domains: ["vectors"], detail: "3% of the log's byte ceiling is left" },
+      { domains: ["chat"], detail: "3% of the log's byte ceiling is left" },
       { domains: ["usage"], detail: "8% of the log's byte ceiling is left" },
     ]);
     // A node-wide alarm stands on no log at all.

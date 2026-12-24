@@ -276,9 +276,9 @@ func (s *snapshotTap) drain(t *testing.T) []statelog.OfferRequest {
 
 // EVERY REGISTERED DOMAIN REPORTS A ROW, including one that does not gate seat
 // admission. Admission asks whether a seat's tools would answer wrongly, which
-// the vector domain declines (stale embeddings make search worse, not the
-// tracker wrong); the fleet view asks how far each copy is, and a domain
-// missing from it is one an operator cannot watch fall behind.
+// the usage domain declines (a stale spend history makes no tool wrong); the
+// fleet view asks how far each copy is, and a domain missing from it is one an
+// operator cannot watch fall behind.
 func TestEveryDomainReportsItsOwnReplicationRow(t *testing.T) {
 	t.Parallel()
 	e := newEngine(t, engine.Options{})
@@ -295,18 +295,13 @@ func TestEveryDomainReportsItsOwnReplicationRow(t *testing.T) {
 	if _, held := byName[worklet.Domain{}.Name()]; !held {
 		t.Errorf("no row for the tracker's own log; rows = %+v", rows)
 	}
-	// AND THE VECTOR DOMAIN'S, whose health does not.
-	if _, held := byName["vectors"]; !held {
-		t.Errorf("no row for the vector domain, so an operator cannot see the "+
-			"company's embeddings fall behind; rows = %+v", rows)
-	}
 	// AND THE KNOWLEDGE BASE'S, a domain's row like every other.
 	if _, held := byName["pages"]; !held {
 		t.Errorf("no row for the pages domain; rows = %+v", rows)
 	}
-	// AND THE USAGE DOMAIN'S, whose gap is a coverage number too — a node
-	// whose spend history stopped replicating is one the fleet view has to
-	// be able to name.
+	// AND THE USAGE DOMAIN'S, whose health does not: a node whose spend
+	// history stopped replicating is one the fleet view has to be able to
+	// name.
 	if _, held := byName["usage"]; !held {
 		t.Errorf("no row for the usage domain, so an operator cannot see a "+
 			"node's spend history fall behind; rows = %+v", rows)

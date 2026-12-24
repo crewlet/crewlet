@@ -408,8 +408,8 @@
 // content names the take's token ([threadLine.HookTakes]), then the
 // `hook_additional_context` of the same firing at E after it. A firing is keyed
 // by the digest of its `toolUseID` and E, never the string, so what the reading
-// keeps is fixed in size whatever the thread wrote: per asked take (at most 64,
-// [unreadTakes]) the firing's digest, its event as one of two constants, the
+// keeps is fixed in size whatever the thread wrote: per asked take (at most
+// [maxAskedTakes]) the firing's digest, its event as one of two constants, the
 // two records' handles, the system message's line, and the firing of the first
 // success whose stdout names the take. A context before its system message
 // pairs nothing. The success's stdout is the hook's whole answer, so it is
@@ -436,8 +436,8 @@
 // the whole thread to the small path.
 //
 // No walk is made for takes on a release whose resume was not read, where
-// none can be held and so none absent, nor for more than 64, which a hook
-// record's masks cannot name ([unreadTakes]): each is undecided.
+// none can be held and so none absent, nor for more than one hook record's
+// masks name ([maxAskedTakes], [unreadTakes]): each is undecided.
 //
 // ABSENT only where the thread proves it: its harness ended its own run, it
 // was read to its end with no refused line and no torn last piece, it never
@@ -1543,6 +1543,10 @@ func (p Paths) FreshBrief() string { return p.WorkDir() + "/brief-fresh.md" }
 // ([sandbox.RunRequest.RefusedBrief]): its script hands it in [Paths.FreshBrief]'s
 // place on that verdict alone.
 func (p Paths) RefusedBrief() string { return p.WorkDir() + "/brief-refused.md" }
+
+// MeetTold is where [Runner.Start] writes what its run's brief tells of a meet
+// ([meetTold]), for the run's transcript to open with ([transcriptLines.opens]).
+func (p Paths) MeetTold() string { return p.WorkDir() + "/meet-told.md" }
 
 // System is where a run's standing instructions ([sandbox.RunRequest.System])
 // are written for its harness to add to its own system prompt: named on Claude

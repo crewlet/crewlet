@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/search"
 )
 
@@ -97,17 +99,21 @@ func BenchmarkAChangeSearchAtItsScanBound(b *testing.B) {
 	rows := make([]changeFixtureRow, 2*search.MaxChangeTextScan)
 	for i := range rows {
 		rows[i] = changeFixtureRow{id: changeUUID(i + 1), repo: "repo-a", owner: "ada", state: "open",
-			title: "fix the flaky login", body: "the cache drops a token under load"}
+			title: "fix the flaky login", body: "the cache drops a token under load " + sharedWords(24)}
 	}
 	f.writeAll(rows)
 	f.sweepAll()
+	eight := strings.Fields("fix flaky login cache drops token under load")
 	for _, arm := range []struct {
 		name string
 		q    search.ChangeQuery
 	}{
 		{"one word", search.ChangeQuery{Terms: []string{"login"}, Limit: 1_000}},
-		{"eight words in a repository", search.ChangeQuery{Terms: []string{"fix", "flaky", "login", "cache",
-			"drops", "token", "under", "load"}, RepoID: "repo-a", State: "open", Owner: "ada", Limit: 1_000}},
+		{"eight words in a repository", search.ChangeQuery{Terms: eight, RepoID: "repo-a", State: "open",
+			Owner: "ada", Limit: 1_000}},
+		{"as many words as a search takes", search.ChangeQuery{Terms: slices.Concat(eight,
+			strings.Fields(sharedWords(gitlet.MaxChangeTextTerms-len(eight)))), RepoID: "repo-a", State: "open",
+			Owner: "ada", Limit: 1_000}},
 	} {
 		b.Run(arm.name, func(b *testing.B) {
 			for b.Loop() {

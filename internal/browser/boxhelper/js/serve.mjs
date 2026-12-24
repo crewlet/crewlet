@@ -84,7 +84,8 @@ export function mcpConfig(launch) {
 // config Playwright MCP's; onModel(job) is told a model connection's job as it
 // is accepted, undefined as it closes; onTabs(job, action, answer) each
 // browser_tabs call that moved the current tab; gate(job, call) is asked of
-// each call of an allowed tool; onFlight(job, n) told how many are in flight.
+// each call of an allowed tool; onFlight(job, n, call, failed) told how many are
+// in flight, and the one answered, whose answer waits for what it answers.
 export async function serve(o) {
   await fsp.rm(o.socket, { force: true })
   const connections = new Set()
@@ -132,7 +133,7 @@ async function accept(o, sock, said, box) {
     log: o.log,
     onTabs: (action, answer) => o.onTabs(said.job, action, answer),
     gate: (call) => o.gate(said.job, call),
-    onFlight: (n) => box.model === current && o.onFlight(said.job, n),
+    onFlight: (n, call, failed) => (box.model === current ? o.onFlight(said.job, n, call, failed) : undefined),
   })
   const transport = new ModelTransport(sock, said.rest, edits, o.log)
   const current = {
@@ -273,10 +274,13 @@ const OWN_REASON = "the box's own call passed its bound"
 // answer) is told each browser_tabs call of TAB_MOVES the server answered
 // without error, with its result as the server gave it, before any edit;
 // gate(call) is asked of each call of an allowed tool, before the table takes
-// it, call.fence(text) putting a page's words inside the connection's own
-// fence, and a text it answers is the call's answer in the server's place;
-// and onFlight(n) is told the calls in the table each time their number
-// changes.
+// it, call.tool with call.args, call.fence(text) putting a page's words inside
+// the connection's own fence, and a text it answers is the call's answer in the
+// server's place; and onFlight(n, call, failed) is told the calls in the table
+// each time their number changes, with the call gate was asked of where the
+// server's answer took it out, and whether that is an error: a call that ran out
+// of time may still act, as may one cut off or cancelled. A promise it answers,
+// which never rejects, is what that answer waits for (after).
 export class Edits {
   constructor({
     boundary = newBoundary(),
@@ -293,8 +297,9 @@ export class Edits {
     this.gate = gate
     this.onFlight = onFlight
     // pending is each request of the model's handed to the server and not
-    // yet answered, by id, as {method}, and a tools/call's {tool, action};
-    // owned each call of what attaches, apart (own).
+    // yet answered, by id, as {method}, and a tools/call's {tool, action,
+    // asked}, asked what gate was asked of; owned each call of what attaches,
+    // apart (own).
     this.pending = new Map()
     this.owned = new Map()
     // flying is the number of calls in the table onFlight was told last.
@@ -332,13 +337,15 @@ export class Edits {
         }
         // What attaches may answer the call in the server's place: the
         // engine speaking, so it is never fenced, never handed on.
-        const said = this.gate({ fence: (text) => fence(this.boundary, text) })
+        const asked = { tool: name, args: m.params.arguments, fence: (text) => fence(this.boundary, text) }
+        const said = this.gate(asked)
         if (typeof said === "string") {
           this.log("call_gated", {})
           return this.answerInstead(m, { result: { content: [{ type: "text", text: said }], isError: true } })
         }
         const action = isObject(m.params.arguments) ? m.params.arguments.action : undefined
         call.tool = name
+        call.asked = asked
         if (typeof action === "string") call.action = action
       }
       this.pending.set(m.id, call)
@@ -387,12 +394,13 @@ export class Edits {
     return { message: { jsonrpc: "2.0", id, method: "tools/call", params: { name: tool, arguments: args } }, cancel }
   }
 
-  // flown tells onFlight the calls in flight, where their number changed.
-  flown() {
+  // flown tells onFlight the calls in flight, where their number changed, and
+  // the one the server answered, failed or not, and answers what it answered.
+  flown(answered, failed) {
     const n = this.inFlight.length
-    if (n === this.flying) return
+    if (n === this.flying) return undefined
     this.flying = n
-    this.onFlight(n)
+    return this.onFlight(n, answered, failed)
   }
 
   // answerInstead is the one place a request of the model's is answered in
@@ -403,7 +411,9 @@ export class Edits {
   }
 
   // fromServer is what becomes of a message from the server: {toModel,
-  // toServer}, the lines toward the model and the messages back.
+  // toServer, after}, the lines toward the model, the messages back, and what
+  // the lines wait for, if anything. The call is out of the table by then, so
+  // a cut answers it no second time.
   fromServer(m) {
     const none = { toModel: [], toServer: [] }
     const k = kind(m)
@@ -425,15 +435,16 @@ export class Edits {
       }
       const call = this.pending.get(m.id)
       const method = call.method
+      const failed = !("result" in m) || m.result?.isError === true
       this.pending.delete(m.id)
-      this.flown()
-      if (call.tool === "browser_tabs" && TAB_MOVES.has(call.action) && "result" in m && m.result?.isError !== true) {
+      const after = this.flown(call.asked, failed)
+      if (call.tool === "browser_tabs" && TAB_MOVES.has(call.action) && !failed) {
         this.onTabs(call.action, m.result)
       }
       let out = m
       if (method === "tools/call") out = "error" in m ? this.callError(m) : this.fenced(m)
       else if (method === "tools/list" && "result" in m) out = this.listed(m)
-      return { toModel: this.lines(out, method), toServer: [] }
+      return { toModel: this.lines(out, method), toServer: [], after }
     }
     if (k === "request") {
       if (m.method === "roots/list" || m.method === "ping") return { toModel: this.lines(m), toServer: [] }
@@ -633,12 +644,14 @@ export class ModelTransport {
     })
   }
 
-  // send is the server's message on its way to the model, through the edits;
-  // an answer the edits give the server instead reaches it on a later tick,
-  // never inside the send that asked.
+  // send is the server's message on its way to the model, through the edits,
+  // once what it waits for is done, any other going ahead of it; an answer the
+  // edits give the server instead reaches it on a later tick, never inside the
+  // send that asked.
   async send(message) {
     const out = this.edits.fromServer(message)
     for (const m of out.toServer) queueMicrotask(() => this.onmessage?.(m))
+    if (out.after !== undefined) await out.after
     for (const l of out.toModel) await this.write(l)
   }
 

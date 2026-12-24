@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -102,7 +101,7 @@ func TestNoWriteAuthorityFailsTheBootCheck(t *testing.T) {
 	}
 }
 
-// TestABarrierDecisionIsExplicit: granting no linearizable read (the vectors)
+// TestABarrierDecisionIsExplicit: granting no linearizable read (the usage log)
 // is a legitimate declaration that must be told from an author who never
 // decided, so stating neither is a boot failure, and so is stating both.
 func TestABarrierDecisionIsExplicit(t *testing.T) {
@@ -119,7 +118,6 @@ func TestABarrierDecisionIsExplicit(t *testing.T) {
 		worklet.Domain{}.Name():   true,
 		doclet.Domain{}.Name():    true,
 		iamdomain.Domain{}.Name(): true,
-		search.Domain{}.Name():    false,
 		usage.Domain{}.Name():     false,
 		gitlet.Domain{}.Name():    true,
 
@@ -166,7 +164,7 @@ func TestABarrierDecisionIsExplicit(t *testing.T) {
 			"so a domain could lose its linearizable read with nothing to read off the source")
 	}
 	both := register()
-	both[1].Barrier = worklet.EncodeBarrier
+	both[slices.IndexFunc(both, func(r registration) bool { return r.NoBarrier })].Barrier = worklet.EncodeBarrier
 	if err := checkRegister(both); err == nil {
 		t.Error("an entry that states both a barrier and NoBarrier passed the boot check")
 	}
@@ -189,7 +187,6 @@ func TestEveryBarrierDeclaresItsReadModel(t *testing.T) {
 		worklet.Domain{}.Name():   new(125),
 		doclet.Domain{}.Name():    new(125),
 		iamdomain.Domain{}.Name(): new(0),
-		search.Domain{}.Name():    nil,
 		usage.Domain{}.Name():     nil,
 
 		artifactsdomain.Domain{}.Name(): new(125),
@@ -242,8 +239,14 @@ func TestEveryBarrierDeclaresItsReadModel(t *testing.T) {
 	}{
 		{name: "a barrier with no read model", names: worklet.Domain{}.Name(),
 			bend: func(e []registration) { e[0].Reads = nil }},
-		{name: "a read model beside NoBarrier", names: search.Domain{}.Name(),
-			bend: func(e []registration) { e[1].Reads = &statelog.ReadModel{} }},
+		{name: "a read model beside NoBarrier", names: usageName,
+			bend: func(e []registration) {
+				for i := range e {
+					if e[i].NoBarrier {
+						e[i].Reads = &statelog.ReadModel{}
+					}
+				}
+			}},
 		{name: "a negative rate", names: worklet.Domain{}.Name(),
 			bend: func(e []registration) { e[0].Reads = &statelog.ReadModel{PerSeatDay: -1} }},
 	} {
@@ -261,7 +264,7 @@ func TestEveryBarrierDeclaresItsReadModel(t *testing.T) {
 //
 // A reanchor opens a generation with the domain's own record, so without one a
 // log a restored broker left behind could never be re-anchored. A domain that
-// keeps none says so through its own encoder, as the vectors do.
+// keeps none says so through its own encoder, as the usage log does.
 func TestADomainWithNoGenerationRecordFailsTheBootCheck(t *testing.T) {
 	for _, entry := range register() {
 		if entry.Generation == nil {
@@ -320,12 +323,12 @@ func TestEveryIdentityLogHasANodeGateWriter(t *testing.T) {
 	}
 	extra := register()
 	for i := range extra {
-		if extra[i].Domain.Name() == (search.Domain{}).Name() {
+		if extra[i].Domain.Name() == usageName {
 			extra[i].NewGate = register()[0].NewGate
 		}
 	}
 	if err := checkRegister(extra); err == nil ||
-		!strings.Contains(err.Error(), search.Domain{}.Name()) {
+		!strings.Contains(err.Error(), usageName) {
 		t.Errorf("a gate writer on a log that counts nobody answered %v, want a refusal", err)
 	}
 }
@@ -365,8 +368,8 @@ func TestAGenerationRecordIsKeptExactlyWhereIdentityIsClaimed(t *testing.T) {
 		record statelog.GenerationEncoder
 		want   string
 	}{
-		{iamdomain.Domain{}.Name(), search.GenerationRecord{}, "keeps no record"},
-		{search.Domain{}.Name(), worklet.GenerationRecord{}, "keeps a generation record"},
+		{iamdomain.Domain{}.Name(), usage.GenerationRecord{}, "keeps no record"},
+		{usageName, worklet.GenerationRecord{}, "keeps a generation record"},
 	} {
 		entries := register()
 		for i := range entries {
@@ -447,7 +450,7 @@ func TestAFeedThatDisagreesWithItsDeclarationFailsTheBootCheck(t *testing.T) {
 	}{
 		{"a declared feed nobody runs", doclet.Domain{}.Name(),
 			func(r *registration) { r.Feed = nil }, "runs none"},
-		{"a feed nobody declared", search.Domain{}.Name(),
+		{"a feed nobody declared", usageName,
 			func(r *registration) { r.Feed = trackerFeed }, "declares no wake feed"},
 		{"a feed under another domain's group", doclet.Domain{}.Name(),
 			func(r *registration) { r.Feed = trackerFeed }, "its feed runs as"},
@@ -564,7 +567,6 @@ func TestEveryRegisteredDomainHasACeilingCase(t *testing.T) {
 func TestTheRegisteredOrderIsTheDeclaredOrder(t *testing.T) {
 	want := []string{
 		worklet.Domain{}.Name(),
-		search.Domain{}.Name(),
 		doclet.Domain{}.Name(),
 		iamdomain.Domain{}.Name(),
 		usage.Domain{}.Name(),
@@ -660,7 +662,7 @@ func (unregisteredDomain) ClaimsIdentity() bool { return false }
 // constructs fine and fails on the first append. A STRICT domain needs its
 // eviction reader too: readiness asks it whether this node was evicted, and
 // without it reads are served from rows the fleet abandoned. Only a compacted
-// log, whose values a re-embed replaces, may omit it.
+// log, whose values a republish replaces, may omit it.
 func TestEveryRegisteredDomainsSeamsAreComplete(t *testing.T) {
 	t.Parallel()
 	s := seamsStateLog(t)
@@ -893,9 +895,9 @@ func TestTheIdentityLedgersSessionRowsGoInAnHour(t *testing.T) {
 // A LEDGER HORIZON IS DECLARED EXACTLY WHERE A LEDGER IS KEPT.
 //
 // Every domain keeping an operation ledger states a horizon for it, and the
-// two compacted logs, which keep none, state none. A ledger with no horizon
-// grows for ever; a horizon with no ledger sweeps a table that does not exist
-// (`vectors_ops`).
+// compacted log, which keeps none, states none. A ledger with no horizon grows
+// for ever; a horizon with no ledger sweeps a table that does not exist
+// (`usage_ops`).
 func TestALedgerHorizonIsDeclaredExactlyWhereALedgerIsKept(t *testing.T) {
 	for _, entry := range register() {
 		name, ledger := entry.Domain.Name(), entry.Domain.OpsTable()

@@ -700,16 +700,28 @@ func worstRow(t *testing.T) PendingRun {
 	// [MaxWakeItemBytes] and as long as one answer shows, for a job, under the widest item id ([wakeItemID]),
 	// served as often as a wake is ([MaxWakeServes]) and read, as every one a
 	// relaunch keeps is ([openNotes]), and each handed back by its job.
-	for range MaxTurnWakes {
+	wakeItem := func(sealed int, meet bool) RunNote {
 		job := uuid.NewString()
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
-			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				Units: MaxWakeItemUnits, At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}, Answered: true}
+			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(sealed / MaxItemWakes)),
+				Units: MaxWakeItemUnits, At: worstAt, Answered: true}
+			if !meet {
+				wakes[i].HandedBack = &WakeHandBack{At: worstAt, Launch: uuid.NewString()}
+			}
 		}
-		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
+		return RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
-			PollServes: MaxWakeServes, Read: read(), Wake: &WakeItem{Wakes: wakes}})
+			PollServes: MaxWakeServes, Read: read(), Wake: &WakeItem{Wakes: wakes, Meet: meet}}
+	}
+	for range MaxTurnWakes {
+		notes = append(notes, wakeItem(MaxWakeItemBytes, false))
+	}
+	// AND ITS MEETS', as many as it holds ([MaxMeetWakes]), sealed at an even share
+	// of what theirs take together ([MaxMeetWakeBytes]); none handed back, since a
+	// meet's message never is ([HandBackInAMeet]).
+	for range MaxMeetWakes {
+		notes = append(notes, wakeItem(MaxMeetWakeBytes/MaxMeetWakes, true))
 	}
 	// AND THE TELLINGS, as many as the row holds ([MaxCallTellings]), each of
 	// a round and a job at their widest ids, every number at its widest, a
@@ -1185,6 +1197,7 @@ func worstRow(t *testing.T) PendingRun {
 		// THE ROOM ITS BOX HOLDS on its node, and when its launch began waiting
 		// for it.
 		BoxRoom: BoxRoom{Memory: math.MaxInt64, CPU: math.MaxInt64}, RoomWaitSince: worstAt,
+		Relaunch: &RunRelaunch{Launch: uuid.NewString(), Continues: true},
 		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
 		// time counts its park from.
 		ParkedAt: worstAt, ClaimedAt: worstAt,
@@ -1378,12 +1391,20 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if ExecuteStateBytes+RestBytes != RowBytes {
 		t.Error("the row's two shares do not add up to its budget")
 	}
-	withoutWakes := run
-	withoutWakes.Steer.Notes = slices.DeleteFunc(slices.Clone(run.Steer.Notes), func(n RunNote) bool {
-		return n.Wake != nil
-	})
-	if wakes := whole - encoded(t, withoutWakes); wakes == 0 || wakes > wakeRowBytes {
-		t.Errorf("the turn's wake items weigh %d, past their figure %d or none", wakes, wakeRowBytes)
+	wakesOf := func(meet bool) int {
+		without := run
+		without.Steer.Notes = slices.DeleteFunc(slices.Clone(run.Steer.Notes), func(n RunNote) bool {
+			return n.Wake != nil && n.Wake.Meet == meet
+		})
+		return whole - encoded(t, without)
+	}
+	if wakes := wakesOf(false); wakes == 0 || wakes > wakeRowBytes {
+		t.Errorf("the turn's wake items but its meets' weigh %d, past their figure %d or none", wakes, wakeRowBytes)
+	}
+	if meets := wakesOf(true); meets < MaxMeetWakeBytes*4/3 {
+		t.Errorf("the meets' wake items weigh %d, short of the %d their seals alone may", meets, MaxMeetWakeBytes*4/3)
+	} else {
+		t.Logf("the meets' wake items weigh %d", meets)
 	}
 	withoutKeys := run
 	withoutKeys.WroteKeys = nil
@@ -1476,8 +1497,8 @@ var zeroInTheWorstRow = func() map[string]string {
 			"call and no digest (PendingStore.ServeNotes, ServeHook), and the call, which the worst row's serves " +
 			"keep at its widest, weighs more",
 		"Steer.Notes[0].Wake": "the walk reads the first note, a person's, which hands no job a wake " +
-			"(RunNote.Wake); the worst row's wake items, as many as it holds (MaxTurnWakes), each carry theirs " +
-			"at their bound",
+			"(RunNote.Wake); the worst row's wake items, as many as it holds (MaxTurnWakes, and its meets' " +
+			"MaxMeetWakes), each carry theirs at their bound",
 		"WaitsFor": "a wait is the job's one question, never beside a held call (RecordAsk takes one per job, " +
 			"and a wait holds no call), and the held call, which the worst row sets, weighs more",
 		"MeetWait": "a wait in a meet is the job's one question, never beside a held call (RecordAsk takes one " +

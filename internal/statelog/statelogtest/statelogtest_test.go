@@ -37,8 +37,8 @@ func TestTheCompactedControlPasses(t *testing.T) {
 }
 
 // compacted is the control under the compacted protocol: no arbitration, so no
-// anchor and no trimmed record — and, like the engine's compacted logs, no
-// read index, so no barrier.
+// anchor and no trimmed record — and, like the engine's usage log, no read
+// index, so no barrier.
 func compacted() statelogtest.Candidate {
 	c := control()
 	c.Domain = compactedControl{}

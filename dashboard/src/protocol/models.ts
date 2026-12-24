@@ -339,10 +339,9 @@ export interface CredentialStored {
   limited: CredentialLimited | null;
 }
 
-/** `POST /llm/providers/{key}/retry`. */
+/** `POST /llm/providers/{key}/retry`, and `/clear`. */
 export interface RetryAnswer {
   cleared: boolean;
-  mode: "probe" | "clear";
   node: string;
   still: CredentialLimited | null;
   /** Why a probe failed for a reason other than a limit: nothing was cleared. */

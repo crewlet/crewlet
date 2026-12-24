@@ -39,14 +39,13 @@ func mcpEvaluation() []statelog.Alarm {
 }
 
 // THE MCP ANSWER CARRIES THE EVALUATION'S MCP ALARMS AND NOTHING ELSE, in the
-// table's order, each server with the gesture that fixes it: a server nothing
-// serves restarted whole, a partial one only where its failure is (one agent's
-// instance, or every node's where a shared server's is down), a wait at the
-// integration minting the agent's credential, a refused name in the
-// configuration. An instant the condition does not carry is null.
+// table's order, each server with the gesture that fixes it: what is down of
+// one tried again wherever it is, though its entry names one agent alone, a
+// wait at the integration minting the agent's credential, a refused name in
+// the configuration. An instant the condition does not carry is null.
 //
-// Mutation: restart a failing server's one agent, restart a partial one whole,
-// carry a node-wide or a model kind, or send a zero instant, and this fails.
+// Mutation: try again only the agent an entry names, carry a node-wide or a
+// model kind, or send a zero instant, and this fails.
 func TestTheMCPAnswerCarriesItsAlarmsWithTheGestureThatFixesEach(t *testing.T) {
 	t.Parallel()
 	src := mcpSources(t, mcpFleet(t))
@@ -73,10 +72,9 @@ func TestTheMCPAnswerCarriesItsAlarmsWithTheGestureThatFixesEach(t *testing.T) {
 		}
 	}
 	if want := []fixed{
-		{statelog.KindMCPServerFailing, "github", queries.MCPFix{Kind: queries.MCPFixRestart, Server: "github"}},
-		{statelog.KindMCPServerPartial, "docs", queries.MCPFix{Kind: queries.MCPFixRestart, Server: "docs"}},
-		{statelog.KindMCPServerPartial, "jira", queries.MCPFix{Kind: queries.MCPFixRestart, Server: "jira",
-			Seat: "backend-dev"}},
+		{statelog.KindMCPServerFailing, "github", queries.MCPFix{Kind: queries.MCPFixRetry, Server: "github"}},
+		{statelog.KindMCPServerPartial, "docs", queries.MCPFix{Kind: queries.MCPFixRetry, Server: "docs"}},
+		{statelog.KindMCPServerPartial, "jira", queries.MCPFix{Kind: queries.MCPFixRetry, Server: "jira"}},
 		{statelog.KindMCPServerWaitingLong, "github", queries.MCPFix{Kind: queries.MCPFixIntegration,
 			Server: "github", Seat: "backend-dev"}},
 		{statelog.KindMCPToolsRefused, "linear", queries.MCPFix{Kind: queries.MCPFixEdit, Server: "linear"}},

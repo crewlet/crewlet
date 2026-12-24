@@ -38,6 +38,13 @@ type SessionRestore interface {
 	// [ErrTurnRowNotFound] where the log holds no row for the turn.
 	Session(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error)
 
+	// CopiedSession is Session off a copy of the log as it stands
+	// (executordomain.LookRead), which may lack what the log took last. It writes
+	// the log nothing, where every Session writes it a record: for a reader that
+	// looks at many rows again and again, and asks Session before it acts on what
+	// the copy lacks ([Coordinator.WatchKept]).
+	CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error)
+
 	// Open streams the sealed object row names, every chunk authenticated
 	// against the row's associated data before a byte is handed out
 	// (executordomain.SessionStore.Open). WHAT IT HANDS OUT IS PROVISIONAL

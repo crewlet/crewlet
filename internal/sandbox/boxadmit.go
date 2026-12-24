@@ -250,4 +250,9 @@ func (r PendingRun) jobAtWork() bool {
 }
 
 // boxGone gives back the room box held, killed by a teardown.
-func (c *Coordinator) boxGone(box string) { c.boxBudget.Release(box) }
+func (c *Coordinator) boxGone(box string) {
+	c.boxBudget.Release(box)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.unfit, box)
+}

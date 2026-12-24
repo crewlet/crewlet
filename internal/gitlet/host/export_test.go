@@ -433,6 +433,17 @@ func GitTook(s *Server, args ...string) func() (time.Duration, int) {
 // request: every request's goroutine reads it.
 func SetClock(s *Server, now func() time.Time) { s.now = now }
 
+// SetRepairAgain has s's repair of its damaged copies, where the node has no
+// place for one, ask again as again answers in place of after BusyRetryAfter:
+// it is called at every refusal. Set before s's first RepairDamaged, whose
+// goroutine reads it.
+func SetRepairAgain(s *Server, again func() <-chan time.Time) {
+	s.repairAgain = func() (<-chan time.Time, func()) { return again(), func() {} }
+}
+
+// SaidCopies is saidCopies.
+func SaidCopies(damaged []cache.DamagedCopy) string { return saidCopies(damaged) }
+
 // SetKeepaliveTicks has every push session of s take its keepalive's ticks
 // from ticks in place of a Timing.Keepalive ticker: one stderr line a tick,
 // written before the session takes the next. Set before s's first push: every

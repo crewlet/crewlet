@@ -54,6 +54,7 @@ type fixedCode struct {
 	readers  builtin.ReadersDeps
 	logs     queries.CheckLogs
 	search   queries.CodeSearcher
+	repairer api.CodeRepairer
 	why      error
 	boxes    *host.BoxTokens
 	checks   *host.CheckTokens
@@ -110,6 +111,13 @@ func (f fixedCode) CodeSearcher() (queries.CodeSearcher, error) {
 	return f.search, nil
 }
 
+func (f fixedCode) CodeRepairer() (api.CodeRepairer, error) {
+	if f.repairer == nil {
+		return nil, f.unserved()
+	}
+	return f.repairer, nil
+}
+
 func (f fixedCode) RepoReaders() (builtin.ReadersDeps, error) {
 	if f.readers.Readers == nil {
 		return builtin.ReadersDeps{}, f.unserved()
@@ -157,6 +165,13 @@ func (s *switchedCode) CodeSearcher() (queries.CodeSearcher, error) {
 		return nil, engine.ErrCodeNotHosted
 	}
 	return s.fixedCode.CodeSearcher()
+}
+
+func (s *switchedCode) CodeRepairer() (api.CodeRepairer, error) {
+	if !s.present.Load() {
+		return nil, engine.ErrCodeNotHosted
+	}
+	return s.fixedCode.CodeRepairer()
 }
 
 func (s *switchedCode) GitReads() (api.GitReader, error) {
@@ -452,17 +467,17 @@ func TestGitRoutesAreMountedOnlyOnAGitletNode(t *testing.T) {
 }
 
 // EACH CODE READ HAS ONE PATH, AND IT IS A QUESTION'S. Gitlet's rows (the
-// repositories, one repository in detail, its push history, who read a unit's
-// repository) are registry questions served through the named routes, so a
-// person, a script, the CLI and a screen reading its own write back are
-// answered by one implementation: each code question is named by exactly one
-// route, at its path; every route an app mounts under /gitlet/, on a node of
-// every role and on one without gitlet, is one of those or, where git is
-// served, the verify and its read (operations on this node's copy, not reads of
-// the rows); and a request on each path is the question's own answer.
-// Mutation: mount a code read beside the questions again (mountCode serving
-// `GET /gitlet/repos/{name}/readers` from a handler of its own) and the walk
-// names it; drop a question's named route and it has no path.
+// repositories, one of them in detail, its push history, who read a unit's) are
+// registry questions served through the named routes, so a person, a script, the
+// CLI and a screen reading its own write back are answered by one
+// implementation: each code question is named by exactly one route, at its path;
+// every route mounted under /gitlet/, on a node of every role and on one without
+// gitlet, is one of those or an operation on the servers' copies (the repair of
+// the damaged ones and, where git is served, the verify and its read); and a
+// request on each path is the question's own answer. Mutation: mount a code read
+// beside the questions again (mountCode serving `GET /gitlet/repos/{name}/readers`
+// from a handler of its own) and the walk names it; drop a question's named route
+// and it has no path.
 func TestTheCodeReadsHaveOnePathEach(t *testing.T) {
 	t.Parallel()
 	held := func(what string) bool {
@@ -521,7 +536,7 @@ func TestTheCodeReadsHaveOnePathEach(t *testing.T) {
 					t.Errorf("this node answers the code question %q, which no path here holds", what)
 				}
 			}
-			want, mounted := []string{codeSearchQuestion.route}, []string(nil)
+			want, mounted := []string{codeSearchQuestion.route, "POST /gitlet/repair"}, []string(nil)
 			for _, q := range codeQuestions {
 				want = append(want, q.route)
 			}

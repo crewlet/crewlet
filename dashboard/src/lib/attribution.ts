@@ -53,7 +53,7 @@
 import type { SetBy } from "~/app/frame/ObjectHeader.tsx";
 import type { WorkChange } from "~/protocol/index.ts";
 import { CHANGE_FIELDS } from "~/contract/attribution.ts";
-import { ASSIST_CREDENTIAL_PREFIX } from "~/contract/identity.ts";
+import { ADVISOR_LOGIN, ASSIST_CREDENTIAL_PREFIX } from "~/contract/identity.ts";
 import { tierATokenOf } from "~/lib/login.ts";
 
 /** The author kinds the wire carries, as `SetBy` spells them. */
@@ -127,6 +127,14 @@ const ASSISTANT = "Ask Crewlet";
  */
 export function assisted(operatorId: string | null | undefined): boolean {
   return !!operatorId && operatorId.startsWith(ASSIST_CREDENTIAL_PREFIX);
+}
+
+/**
+ * What a recorded author is called: the Advisor where it acted with nobody asked, whose
+ * login (`engine:advisor`) a reader has never seen, and any other as it is recorded.
+ */
+export function calledAuthor(author: string): string {
+  return author === ADVISOR_LOGIN ? "the Advisor" : author;
 }
 
 /**

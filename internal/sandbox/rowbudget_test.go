@@ -282,8 +282,8 @@ func TestEveryWriteOfARunsRowIsGivenTheRowsCrossingBesideItsReason(t *testing.T)
 			name: "an abandoned launch's ending", write: "DecideEnding",
 			want: []time.Duration{discardGrace + crossing},
 			path: func(ctx context.Context, c *Coordinator, run PendingRun) {
-				c.abandon(ctx, c.mgr(), LaunchRequest{
-					Turn: TurnRef{TurnID: run.TurnID, AgentHandle: run.AgentHandle}}, fenceOf(run), "")
+				c.abandon(ctx, &launchOpening{c: c, m: c.mgr(), fence: fenceOf(run), req: LaunchRequest{
+					Turn: TurnRef{TurnID: run.TurnID, AgentHandle: run.AgentHandle}}})
 			},
 		},
 		{

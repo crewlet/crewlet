@@ -44,6 +44,7 @@ vi.mock("./api.ts", async (actual) => {
     storeCredential: vi.fn(pending),
     checkModel: vi.fn(pending),
     retryModel: vi.fn(pending),
+    clearModel: vi.fn(pending),
     checkHostLogin: vi.fn(pending),
     startDeviceSignIn: vi.fn(pending),
     cancelDeviceSignIn: vi.fn(pending),

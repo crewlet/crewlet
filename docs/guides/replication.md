@@ -2,11 +2,11 @@
 
 Worklet and Doclet, Crewlet's identity directory, its artifacts, artifact
 datastores, Ask Crewlet conversations, chat, the seats' executor sessions,
-[Gitlet](../concepts/gitlet.md) and the seats' access history are **replicated
-state machines**: twelve
-domains on one framework, the embeddings and each data node's usage history
+[Gitlet](../concepts/gitlet.md), the seats' access history, the
+[atlas](../concepts/atlas.md) and the Advisor's findings are **replicated state
+machines**: thirteen domains on one framework, each data node's usage history
 riding it as
-[compacted domains](#two-compacted-domains-the-embeddings-and-each-data-nodes-day).
+[a compacted domain](#the-compacted-domain-each-data-nodes-day).
 One ordered stream per domain is the write-ahead log; every data node applies it
 into its own SQL database; the checkpoint commits in the same transaction as the
 rows it covers, so a node's position and its rows can never disagree.
@@ -438,7 +438,7 @@ later, is logged as `jetstream_domain_consumer_rebuilt`, naming the `drift`:
 
 | `drift` | What it means | What it would have cost |
 |---|---|---|
-| `acknowledged_past_checkpoint` (a `WARN`) | The broker was told records past the checkpoint were applied, so this node's replicated database is older than its reader (deleted, or restored from a backup). | The node never hydrates, and every write on the missing objects refuses `behind`. On the vector log, where nothing checks for gaps, the skipped records' rows are just missing. |
+| `acknowledged_past_checkpoint` (a `WARN`) | The broker was told records past the checkpoint were applied, so this node's replicated database is older than its reader (deleted, or restored from a backup). | The node never hydrates, and every write on the missing objects refuses `behind`. On the usage log, where nothing checks for gaps, the skipped records' rows are just missing. |
 | `delivered_past_checkpoint` | Records past the checkpoint were handed to a process that has since stopped, or dropped with a fetch that failed. | The node stays behind until the 30-second ack window returns them. |
 | `in_flight_for_a_gone_reader` | Deliveries at or below the checkpoint are held for a process that has since stopped, or were dropped with a fetch that failed. | Each holds a slot of the in-flight ceiling for 30 seconds; when they fill it, nothing new arrives. |
 | `behind_checkpoint` | The rows moved without the reader, as when adopting a snapshot at boot. | Every record in between is delivered only to be dropped. |
@@ -452,8 +452,8 @@ fetch fails, each time the applier starts again, and when the log's end is read 
 what the node held. The broker may count as delivered
 a record the node never received, as when the connection dropped or the reader's leader
 moved while it was on its way, and sends it again only after the ack window. Until then
-the node's rows would stand still; on the vector and usage logs, which keep one record a
-subject and so have gaps, it would arrive behind newer ones, be taken for a copy, and its
+the node's rows would stand still; on the usage log, which keeps one record a
+subject and so has gaps, it would arrive behind newer ones, be taken for a copy, and its
 row never be written. A reader standing at the checkpoint with nothing in flight is left
 alone, and so is one past it by records the log no longer holds (below). Any other is moved
 back there by the consumer's own leader, logged as
@@ -470,14 +470,14 @@ never arrived, or the reader was made anew behind the node. `statelog_apply_retr
 names the failure.
 
 The broker also moves a reader past records the log no longer holds, and counts them
-as read: those the trim removed, for a node below the trim floor, and on the vector and
-usage logs those a newer record on the same subject replaced, also while the node is
+as read: those the trim removed, for a node below the trim floor, and on the usage
+log those a newer record on the same subject replaced, also while the node is
 down. So a node asks which record the log still holds first past the lower of the two
 positions, and a reader with none between it and the checkpoint is kept. If the node
 cannot read that, it judges the positions alone and rebuilds, and the
 `acknowledged_past_checkpoint` warning then says so, as it may be either case. It does not
 say so where the broker answered "no message found", which it also does when its own store
-fails. On the vector and usage logs a database restored from a backup gets no warning once
+fails. On the usage log a database restored from a backup gets no warning once
 every record it lacks has been replaced, as nothing is missing then: the node reads the
 newer ones. The other logs still warn.
 
@@ -803,25 +803,23 @@ applies anything new. It happens once per change, on every data node; the
 `statelog_rederived` log line names the domain, the rule versions it moved
 between and how many rows it wrote.
 
-## Two compacted domains: the embeddings and each data node's day
+## The compacted domain: each data node's day
 
-Two domains keep no history. Their streams keep **one message per subject** (a
-keyed table, not a log), so a node that joins replays the current value of each
-object and nothing before it, a gap is a coverage number rather than a fault,
-and neither gates a node's seats or claims that two nodes hold identical rows.
-Each copy is still judged: one that is wrong rather than behind (its applier
-stopped, its rows below its log) goes out of service on its own, with nothing
-else on the node. The spend and activity screens a wrong usage copy would have
-drawn are answered from a peer's, and a search ranks without the vectors a wrong
-vectors copy holds, saying so. A peer's answer to a long window arrives in pages
-of about 2 MiB, each cut only between two records, so a screen over ninety days
-is never one message; a node whose own usage copy serves reads the window whole,
+One domain, `usage`, keeps no history. Its stream keeps **one message per
+subject** (a keyed table, not a log), so a node that joins replays the current
+value of each object and nothing before it, a gap is a coverage number rather
+than a fault, and it neither gates a node's seats nor claims that two nodes hold
+identical rows. Each copy is still judged: one that is wrong rather than behind
+(its applier stopped, its rows below its log) goes out of service on its own,
+with nothing else on the node, and the spend and activity screens it would have
+drawn are answered from a peer's. A peer's answer to a long window arrives in
+pages of about 2 MiB, each cut only between two records, so a screen over ninety
+days is never one message; a node whose own copy serves reads the window whole,
 in one transaction. Either way each statement reads one company day (or, for a
 page's readers, one page), so a page costs its own rows and not the window's.
 
 | Domain | Stream | One subject per | Written by | Kept for |
 |---|---|---|---|---|
-| **vectors** | `CREWLET_TRACKER_VECTORS` | embedded source | the fleet's one embedding duty | 90 days per message; the rows until the source is forgotten |
 | **usage** | `CREWLET_USAGE_LOG` | (node, company day, seat, schedule or person), and (node, company day) for the day's meters | **every data node, for its own days only** | 181 days per message and row; a day's meters row for ever |
 
 **`usage` is what makes history fleet-wide.** Each data node derives its own
@@ -958,27 +956,23 @@ The decision is [ADR-0020](https://github.com/crewlet/crewlet/blob/main/adr/0020
    JetStream comes up, measured once. **Divide it when more than one engine
    shares a filesystem**: free space bounds their sum, not each of them.
 2. **Each log's byte ceiling**: `stream.tracker_log_max_bytes`,
-   `stream.tracker_vectors_max_bytes`, `stream.pages_log_max_bytes`,
-   `stream.code_log_max_bytes`, `stream.artifacts_log_max_bytes`,
-   `stream.artifact_data_log_max_bytes`, `stream.iam_log_max_bytes`,
-   `stream.usage_log_max_bytes`, `stream.assistant_log_max_bytes`,
-   `stream.chat_log_max_bytes`, `stream.executor_log_max_bytes`,
-   `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes` and
-   `stream.advisor_log_max_bytes`, sized together as
-   [below](#how-the-byte-ceilings-are-sized). The identity, usage, Ask
-   Crewlet, executor, access, atlas and advisor logs' are **not derived from
-   the disk**, since a volume has no opinion on what drives them (sign-ins,
-   node-days held, how many people ask, the turns the seats run, what seats are
-   told and the SSH they use, what people record about what the company runs
-   on, what the Advisor records and how many nodes there are); each takes a flat
-   default and its own floor.
-   A full log **refuses** appends rather than shedding old records; see
-   [Retention](retention.md). On every log that claims identity (the
-   tracker's, the knowledge base's, Gitlet's, the identity estate's, the
-   artifacts log's, the artifact datastore's, Ask Crewlet's, chat's and the
-   executor log's), ordinary writes are refused short of it, the top being
-   [kept for gate records](retention.md#the-gate-reserve) so that an eviction
-   can still unpin a full log.
+   `stream.pages_log_max_bytes`, `stream.code_log_max_bytes`,
+   `stream.artifacts_log_max_bytes`, `stream.artifact_data_log_max_bytes`,
+   `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`,
+   `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes`,
+   `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`,
+   `stream.atlas_log_max_bytes` and `stream.advisor_log_max_bytes`, sized
+   together as [below](#how-the-byte-ceilings-are-sized). The identity, usage,
+   Ask Crewlet, executor, access, atlas and advisor logs' are **not derived
+   from the disk**, since a volume has no opinion on what drives them
+   (sign-ins, node-days held, how many people ask, the turns the seats run,
+   what seats are told and the SSH they use, what people record about what the
+   company runs on, what the Advisor records and how many nodes there are);
+   each takes a flat default and its own floor. A full log **refuses** appends
+   rather than shedding old records; see [Retention](retention.md). On every
+   log but the usage log, ordinary writes are refused short of it, the top
+   being [kept for gate records](retention.md#the-gate-reserve) so that an
+   eviction can still unpin a full log.
 3. **The trim floor** — how far back the log can be replayed from, which bounds
    how long a node may be away.
 4. **The store's own size** — every data node is a full replica, so the corpus
@@ -998,7 +992,7 @@ A byte ceiling is a **reservation**. The broker grants it in full when it
 creates the stream, before a single record is written, and refuses to create a
 stream whose ceiling it could not honour. So the state logs compete for one
 number, and a node sizes them together, once, when it creates their streams:
-**all fourteen** this build registers (the tracker's, the vectors', the
+**all thirteen** this build registers (the tracker's, the
 knowledge base's, the identity estate's, the usage log, the artifacts log, the
 artifact datastore's log, Ask Crewlet's log, chat's, the executor log, Gitlet's,
 the access log, the atlas log and the advisor log). Every data node runs every
@@ -1009,50 +1003,47 @@ keeps:
 | Step | What happens |
 |---|---|
 | **What the broker can grant** | Read from the broker itself. An embedded broker's limit is `stream.store_max_bytes` where set, otherwise three quarters of the free space on the volume holding `stream.store_dir`, counting what its own streams and [this node's own backups](backup.md#every-data-node-backs-itself-up) already hold there; an external one's is the NATS account's JetStream limit. What counts against it is the ceilings already granted, not the bytes stored. |
-| **The logs' share** | Five eighths of that, with the ceilings the logs' own streams already hold counted as theirs, so a restart divides the same share the first boot did. Where the broker states no limit, three quarters of the stream volume's free space stands in for it (the cap a NATS server running its defaults gives itself, which the engine cannot read; the whole free space overstated it by a third). The share is then five eighths of that stand-in less what the broker has already reserved for other streams (the `nats` object bucket's reservation, say), and nothing is added for the logs: a reservation never spends free space, so that figure already contains what the logs hold. Where the broker's budget cannot be read at all, the share is five eighths of the same three quarters. The other three eighths are for everything that reserves nothing: every mailbox, every coordination bucket and the snapshot a joining node reads. Five eighths because a re-embedding of the reference company's fifth-year corpus has to leave the vector changelog clear of its headroom alarm beside the other logs' asks on a 100 GiB volume with the `nats` bucket reserved, which half does not; and no more than two thirds, which would leave the mailboxes and coordination less than the `nats` bucket's quarter. |
+| **The logs' share** | Five eighths of that, with the ceilings the logs' own streams already hold counted as theirs, so a restart divides the same share the first boot did. Where the broker states no limit, three quarters of the stream volume's free space stands in for it (the cap a NATS server running its defaults gives itself, which the engine cannot read; the whole free space overstated it by a third). The share is then five eighths of that stand-in less what the broker has already reserved for other streams (the `nats` object bucket's reservation, say), and nothing is added for the logs: a reservation never spends free space, so that figure already contains what the logs hold. Where the broker's budget cannot be read at all, the share is five eighths of the same three quarters. The other three eighths are for everything that reserves nothing: every mailbox, every coordination bucket and the snapshot a joining node reads. They need at least what the `nats` bucket takes, a quarter, so the logs' share may be two thirds at most, and five eighths is the largest eighth inside that: a longer log is a longer blocked trim survived. |
 | **Each log's ask** | Its Tier A field when you set one. Unset: the mutation log asks for a quarter of the stream volume's free space (4..64 GiB). The knowledge base's log asks for a quarter of the mutation log's ceiling (the one you set, or the one it derived) because both hold a trailing window of records and the knowledge base's grows at about a quarter of the
 rate (1..16 GiB from a volume alone); the artifacts log (`stream.artifacts_log_max_bytes`, 1..256 GiB) for the same quarter, for the same reason: a publish is a human-scale event whose records are a version's manifest, not its bytes, which the object store keeps; the artifact datastore's
-log (`stream.artifact_data_log_max_bytes`, 1..512 GiB) for the same quarter (1..16 GiB from a volume alone), the largest share the pool can give it beside a vector changelog that holds a model change, although its records carry the rows themselves, every cell an artifact page or a seat writes, and a busy sheet writes at the tracker's rate or above it: a company whose pages write heavily sets the field, which accepts twice the artifacts log's bound for that reason; the vector changelog for the same quarter of the volume the mutation log derives, whatever the mutation log is set to, because its peak is the whole corpus rather than a window of it; the code
+log (`stream.artifact_data_log_max_bytes`, 1..512 GiB) for the same quarter (1..16 GiB from a volume alone), although its records carry the rows themselves, every cell an artifact page or a seat writes, and a busy sheet writes at the tracker's rate or above it: every node reserves the log whether or not a page ever writes, and a larger share would shorten every other log's window, so a company whose pages write heavily sets the field, which accepts twice the artifacts log's bound for that reason; the code
 log (`stream.code_log_max_bytes`) for two thirds of the mutation log's ceiling, set or derived (2⅔..42⅔ GiB from a volume alone), because it too holds a trailing window of records, at a share weighed against what it costs the other logs, since every node reserves it whether or not the company hosts code — and that is below what a company whose seats work through changes writes to it: a company's push records (1 694 bytes a seat's push from its coding box, measured), the records that compact their packs and sweep what each compaction retired (152 bytes a push, measured) and publish their layers, the barriers its git clients' reads append (170 bytes a read) and the records of its changes (each change's open, reviews, comments and merge, every revision's facts and mergeability its home records, and its queue's and its checks' records where they run, all measured
 — take nearly twice to about eight times what its tracker writes and its seats' reads take a day, so a company whose seats open changes sizes the code log for them in two steps, which [What the code log's reservation costs](#what-the-code-logs-reservation-costs) gives — a push record never carries its pack, so how large the repositories grow is the object store's to hold, not this
-log's; the chat log for 8 GiB (`stream.chat_log_max_bytes`, 1..256 GiB), the excursion a completely blocked trim may spend, rather than a ratio to the mutation log's, because chat grows faster than the tracker and following it would make chat the largest ask here; it is capped at a sixteenth of the free space, so the whole of it is asked from 128 GiB free; flat asks: the identity estate's log 512 MiB (`stream.iam_log_max_bytes`, 64 MiB..16 GiB); Ask Crewlet's log 512 MiB (`stream.assistant_log_max_bytes`, 64 MiB..64 GiB); the executor log 512 MiB (`stream.executor_log_max_bytes`, 64 MiB..64 GiB); the access log 128 MiB (`stream.access_log_max_bytes`, 64 MiB..64 GiB); the atlas log 128 MiB (`stream.atlas_log_max_bytes`, 64 MiB..64 GiB); the advisor log 512 MiB (`stream.advisor_log_max_bytes`, 64 MiB..64 GiB); the usage log 1 GiB (`stream.usage_log_max_bytes`, 64 MiB..64 GiB). Ask Crewlet's, the executor, access, atlas and advisor logs give way down to the 64 MiB floor where the broker is short. None of these seven grows with anything the volume has a say in (the usage log is a count of node-days, which more disk does not grow). The code log asks whether or not the company hosts any code, and below about 654 GiB free its ask is room the others give up in the fit below (the figures are under [What the code log's reservation costs](#what-the-code-logs-reservation-costs)); a company that hosts no code and is short of broker room sets `stream.code_log_max_bytes: 1073741824`, its floor, **before the first boot**. |
+log's; the chat log for 8 GiB (`stream.chat_log_max_bytes`, 1..256 GiB), the excursion a completely blocked trim may spend, rather than a ratio to the mutation log's, because chat grows faster than the tracker and following it would make chat the largest ask here; flat asks: the identity estate's log 512 MiB (`stream.iam_log_max_bytes`, 64 MiB..16 GiB); Ask Crewlet's log 512 MiB (`stream.assistant_log_max_bytes`, 64 MiB..64 GiB); the executor log 512 MiB (`stream.executor_log_max_bytes`, 64 MiB..64 GiB); the access log 128 MiB (`stream.access_log_max_bytes`, 64 MiB..64 GiB); the atlas log 128 MiB (`stream.atlas_log_max_bytes`, 64 MiB..64 GiB); the advisor log 512 MiB (`stream.advisor_log_max_bytes`, 64 MiB..64 GiB); the usage log 1 GiB (`stream.usage_log_max_bytes`, 64 MiB..64 GiB). Ask Crewlet's, the executor, access, atlas and advisor logs give way down to the 64 MiB floor where the broker is short. None of these seven grows with anything the volume has a say in (the usage log is a count of node-days, which more disk does not grow). The code log asks whether or not the company hosts any code, and below about 472 GiB free its ask is room the others give up in the fit below (the figures are under [What the code log's reservation costs](#what-the-code-logs-reservation-costs)); a company that hosts no code and is short of broker room sets `stream.code_log_max_bytes: 1073741824`, its floor, **before the first boot**. |
 | **The fit** | A log whose stream already exists takes the ceiling it **holds** off the logs' share first, whatever its field says now. A ceiling you set for a log being created comes off next, and is never scaled. The unset ones being created share what is left in proportion to what each asked for; none goes below 1 GiB but Ask Crewlet's, the executor log's, the access log's, the atlas log's and the advisor log's, which give way down to their fields' 64 MiB floor, and none is created above what it would get if no log existed yet, the figure every later boot reports its stream against. The 1 GiB is a floor on scaling DOWN, never a raise: any other unset ask already below it, the identity log's, is held at exactly what it asked for, whatever the pool. |
 
 #### What the code log's reservation costs
 
 The code log asks on every node that runs a state log, whether or not the
-company hosts any code, and on a first boot with less than about 654 GiB free
-the fourteen asks are more than the logs' share of it — five eighths of what an
+company hosts any code, and on a first boot with less than about 472 GiB free
+the thirteen asks are more than the logs' share of it — five eighths of what an
 embedded broker can grant once the object store's `nats` bucket has
 taken its quarter of the broker's limit, about 35 % of the free space —
 so its share
 comes out of the others'. The ceilings a first boot creates with every field unset,
 without the code log and with it:
 
-| Free on the stream volume | Mutation log and vector changelog, each | Knowledge base's log, artifacts log and artifact datastore's log, each | Code log |
+| Free on the stream volume | Mutation log | Knowledge base's log, artifacts log and artifact datastore's log, each | Code log |
 |---|---|---|---|
-| 50 GiB | 5.1 → 4.2 GiB | 1.3 → 1.1 GiB | 2.8 GiB |
-| 100 GiB | 11.0 → 9.0 GiB | 2.7 → 2.2 GiB | 6.0 GiB |
-| 256 GiB | 30.5 → 24.8 GiB | 7.6 → 6.2 GiB | 16.5 GiB |
-| 400 GiB | 47.9 → 39.0 GiB | 12.0 → 9.7 GiB | 26.0 GiB |
-| 600 GiB | 64 → 58.7 GiB | 16 → 14.7 GiB | 39.1 GiB |
-| 654 GiB and up | 64 GiB | 16 GiB | 42⅔ GiB |
+| 50 GiB | 6.4 → 5.0 GiB | 1.6 → 1.3 GiB | 3.3 GiB |
+| 100 GiB | 15.7 → 12.0 GiB | 3.9 → 3.0 GiB | 8.0 GiB |
+| 256 GiB | 46.5 → 34.4 GiB | 11.6 → 8.6 GiB | 23.0 GiB |
+| 400 GiB | 64 → 54.2 GiB | 16 → 13.5 GiB | 36.1 GiB |
+| 472 GiB and up | 64 GiB | 16 GiB | 42⅔ GiB |
 
-A shorter mutation log is a shorter blocked trim survived before it refuses appends: on a first boot with 50 GiB free or more, about a fifth shorter (17.6 % at 50 GiB free, 17.9 % at 100 GiB free and 18.7 % at about 268 GiB free, the most). Past that the mutation log's own ask is at its 64 GiB clamp and the code log costs it less and less, until nothing is scaled at all.
+A shorter mutation log is a shorter blocked trim survived before it refuses appends: on a first boot with 50 GiB free or more, a fifth to a quarter shorter (21.0 % at 50 GiB free, 23.8 % at 100 GiB free and 26.0 % at about 350 GiB free, the most). Past that the mutation log's own ask is at its 64 GiB clamp and the code log costs it less and less, until nothing is scaled at all.
 
-A smaller vector changelog is less room for a full re-embedding, which republishes the whole corpus at once — 8.46 GB at the reference company's fifth year. The changelog is created at 9.0 GiB on 100 GiB free, where it would be 11.0 GiB without the code log: that re-embedding then leaves 12 % of it free, where without the code log it leaves about 28 %. It raises `log_headroom`, which fires within a tenth of a ceiling, on any first boot below about 98 GiB free, where the line would be about 82 GiB without the code log, and it does not fit below about 89 GiB (about 74 GiB without the code log) ([the designed excursions](retention.md#the-storage-forecast)).
+A company that hosts no code and is short of broker room sets `stream.code_log_max_bytes: 1073741824` before the first boot: a ceiling you set comes off the logs' share whole and is never scaled, so the others divide all but that gibibyte (at 100 GiB free, the mutation log is created at 15.3 GiB). Once the streams exist they keep their ceilings, and the same trade is two [`crewlet retention set-capacity`](retention.md#changing-a-logs-ceiling) calls: the code log's lowered, then the log you want longer raised.
 
-A company that hosts no code and is short of broker room sets `stream.code_log_max_bytes: 1073741824` before the first boot: a ceiling you set comes off the logs' share whole and is never scaled, so the others divide all but that gibibyte (at 100 GiB free, the mutation log and the vector changelog are each created at 10.6 GiB, which a year-five re-embedding leaves about 26 % free, and the line below which it alarms moves to about 84 GiB). Once the streams exist they keep their ceilings, and the same trade is two [`crewlet retention set-capacity`](retention.md#changing-a-logs-ceiling) calls: the code log's lowered, then the log you want longer raised.
-
-**The code log's share is two thirds because every node reserves it**, before the company document says whether the company hosts any code, not because that is what the code log writes. Below about 654 GiB free it is room the other logs give up: a first boot's mutation log about a fifth shorter, and a year-five re-embedding still fits the vector changelog at 100 GiB free with 12 % of it to spare. A share at the code log's byte rate would cost every company far more, codeless ones included: at twice the mutation log's ceiling a first boot on 100 GiB free creates the mutation log about 40 % shorter than without the code log, and at three times about 50 % shorter, and the vector changelog beside it too small for a year-five re-embedding. So the share stays two thirds, and a company whose seats work through changes sets its own, as below.
+**The code log's share is two thirds because every node reserves it**, before the company document says whether the company hosts any code, not because that is what the code log writes. Below about 472 GiB free it is room the other logs give up: a first boot's mutation log about a quarter shorter. A share at the code log's byte rate would cost every company at least twice as much, codeless ones included: at twice the mutation log's ceiling a first boot on 100 GiB free creates the mutation log about 48 % shorter than without the code log, and at three times about 58 % shorter. So the share stays two thirds, and a company whose seats work through changes sets its own, as below.
 
 The code log's share, two thirds of the mutation log's ceiling, is **below what a company whose seats work through changes writes to it**. At the reference company — 3 000 pushes a day, every one a seat's, priced as its coding box's, 1 694 bytes alone in its record, and 300 [changes](../concepts/gitlet.md#changes) a day, ten pushes each — the code log takes 22.9–100.6 MB a day against the 12.0 MB its tracker writes and its seats' reads take: nearly twice to about eight times what its tracker writes and its seats' reads take a day. Its pushes are 5.1 MB of that, the records that [compact](../concepts/gitlet.md#compaction) their packs, publish their layers and sweep what each compaction retired 0.6–4.0 MB, its git clients' barriers 2.3–4.8 MB, and its changes' records 14.8–86.7 MB: each change's open, its ask of a reviewer, a review asking for changes with two findings and the answer to them, two comments and a thread resolved, an approving review and its merge, and every revision's facts and mergeability, routed to nobody until the refresh that turns the change ready (which goes to whoever may merge it); after the ask only the readiness is kept, at their measured sizes (an open 3 180 bytes, a review asking for changes with two findings 5 100, an approving review 2 410, a comment 1 950, a merge 2 060, a revision's facts 1 490, its mergeability 1 030). The most adds a queue entry per change, which its home's [merge queue](../concepts/gitlet.md#the-merge-queue) tests in a train of its own: three checks queued on the train's candidate, claimed, boxes named and ended, and lands (a train 1 290 bytes, a candidate's check queued 1 010, a landing 1 530), a recheck of every change at each of its home's ten-minute passes over a working day while its target moves (recording only what moved); three checks of every revision, queued in one dispatch record, each claimed, boxed and ended, plus the refreshes their endings drive and a moved target's checks file read again dispatching no head; and a check of every change's landing on its tip (three checks queued, claimed, boxed, ended, and the target's green row moved onto it). So under a blocked trim a code log at two thirds of the mutation log's ceiling fills **in a little over a third of the mutation log's time where its seats open changes, and in under a tenth where its checks run and its targets move**.
 
-**A company whose seats will work through changes sizes the code log in two steps.** Before the first boot neither log exists, so the company has no day of its own to measure and the reference company's is the figure there is: set `stream.code_log_max_bytes` at twice the mutation log's ceiling, that day's least — a company whose checks run and whose targets move writes up to about eight times it, which its own day then shows. A ceiling you set comes off the logs' share whole, so the derived logs pay for it, as the paragraph above on a share at the byte rate says: at 100 GiB free a code log set at twice the mutation log beside it is 13.3 GiB, and the mutation log and the vector changelog are each created at 6.6 GiB, too small for a year-five re-embedding, until a larger stream volume buys that room back. Once the streams exist, read the two logs' `bytes_per_day` in `crewlet retention status` — [`crewlet.statelog.log.bytes_per_day`](../reference/metrics.md) whose `domain` is `code` against the one whose `domain` is `tracker`, which count every record each log takes — and move the code log to that ratio of the mutation log's ceiling with [`crewlet retention set-capacity`](retention.md#changing-a-logs-ceiling).
+**A company whose seats will work through changes sizes the code log in two steps.** Before the first boot neither log exists, so the company has no day of its own to measure and the reference company's is the figure there is: set `stream.code_log_max_bytes` at twice the mutation log's ceiling, that day's least — a company whose checks run and whose targets move writes up to about eight times it, which its own day then shows. A ceiling you set comes off the logs' share whole, so the derived logs pay for it, as the paragraph above on a share at the byte rate says: at 100 GiB free a code log set at twice the mutation log beside it is 16.2 GiB, and the mutation log is created at 8.1 GiB, until a larger stream volume buys that room back. Once the streams exist, read the two logs' `bytes_per_day` in `crewlet retention status` — [`crewlet.statelog.log.bytes_per_day`](../reference/metrics.md) whose `domain` is `code` against the one whose `domain` is `tracker`, which count every record each log takes — and move the code log to that ratio of the mutation log's ceiling with [`crewlet retention set-capacity`](retention.md#changing-a-logs-ceiling).
 
 **A half suffices while the code log takes at most half of what the mutation log takes a day**, the same two `bytes_per_day` side by side, so a code log at half the mutation log's ceiling fills no sooner while a trim is blocked. That is only ever a company whose seats open no changes: at the reference company the changes' records alone, 14.8 MB a day at their least, are more than the mutation log's whole day.
 
-**The half is of the ceiling the mutation log is created with, never of what it asks for.** A ceiling you set comes off the logs' share whole and is never scaled, while the derived ones are scaled together into what it leaves, so on any first boot below about 624 GiB free, half the mutation log's ask is more than half of what that log is created with beside it — at 100 GiB free, 12½ GiB beside a mutation log of 6.9 GiB. Before the first boot, set `stream.code_log_max_bytes` from the table above: about 53 % of the mutation log's figure for your volume — a little more than half, because the room the code log gives back lengthens the mutation log too — and no more than 32 GiB, half the 64 GiB it asks for at most (at 100 GiB free, 4.7 GiB, beside which the mutation log is created at 9.4 GiB rather than 9.0). Where you set `stream.tracker_log_max_bytes`, the mutation log is created at exactly that, and the half is of it. Once the streams exist, the half is of the ceiling the mutation log holds — [`crewlet.statelog.log.max_bytes`](../reference/metrics.md) whose `domain` is `tracker`, its `max_bytes` in [`crewlet retention status`](retention.md#the-one-number-to-watch) — and a [`crewlet retention set-capacity`](retention.md#changing-a-logs-ceiling) call lowers the code log to it; a second raises the log you want longer with the room that gives back, and where that log is the mutation log, the half is of the ceiling you raise it to.
+**The half is of the ceiling the mutation log is created with, never of what it asks for.** A ceiling you set comes off the logs' share whole and is never scaled, while the derived ones are scaled together into what it leaves, so on any first boot below about 442 GiB free, half the mutation log's ask is more than half of what that log is created with beside it — at 100 GiB free, 12½ GiB beside a mutation log of 9.9 GiB. Before the first boot, set `stream.code_log_max_bytes` from the table above: about 54 % of the mutation log's figure for your volume — a little more than half, because the room the code log gives back lengthens the mutation log too — and no more than 32 GiB, half the 64 GiB it asks for at most (at 100 GiB free, 6.4 GiB, beside which the mutation log is created at 12.7 GiB rather than 12.0). Where you set `stream.tracker_log_max_bytes`, the mutation log is created at exactly that, and the half is of it. Once the streams exist, the half is of the ceiling the mutation log holds — [`crewlet.statelog.log.max_bytes`](../reference/metrics.md) whose `domain` is `tracker`, its `max_bytes` in [`crewlet retention status`](retention.md#the-one-number-to-watch) — and a [`crewlet retention set-capacity`](retention.md#changing-a-logs-ceiling) call lowers the code log to it; a second raises the log you want longer with the room that gives back, and where that log is the mutation log, the half is of the ceiling you raise it to.
 
 **A stream that already exists keeps its ceiling.** Sizing decides only what a missing stream is created with: a booting node never rewrites a running stream's configuration, and the broker never re-checks a granted reservation. A log created larger than today's sizing would make it boots as it is, and the node logs `jetstream_stream_capacity_differs` with both numbers — its ceiling, and what this sizing would create it with if no log existed yet. This is harmless. To reclaim it (or to raise any log), use [`crewlet retention set-capacity`](retention.md#changing-a-logs-ceiling).
 
@@ -1073,19 +1064,19 @@ there.
 stream.pages_log_max_bytes is unset, so the ceiling was derived and scaled
 into what the state logs that already exist leave of their share of the
 broker, and it goes no lower than 1073741824 bytes. Give the broker more room;
-a fresh node of this configuration reserves at least 12616466431 bytes of the
-broker: 9462349824 for the state logs at their floors and 3154116607 for the
+a fresh node of this configuration reserves at least 11184810666 bytes of the
+broker: 8388608000 for the state logs at their floors and 2796202666 for the
 nats object bucket, a quarter of the broker's limit unless
 store.objects.nats_max_bytes sets it; the state logs that already exist keep
 the ceilings they were created with, and no Tier A setting changes them: …
 ```
 
-The Tier A sentence says which of three things the ceiling was: **set** (`… sets the ceiling`, with what would have fitted), **derived** from the volume and scaled, or the log's own **fixed default** — the identity log's and the usage log's, which do not follow the volume. Ask Crewlet's, the executor, access, atlas and advisor logs are fixed defaults that are also **scaled**: where the broker is short each gives way down to its field's 64 MiB floor, so a company that never turns Ask Crewlet on does not need room for it, and a fresh node on a small volume boots with every one of them.
+The Tier A sentence says which of three things the ceiling was: **set** (`… sets the ceiling`, with what would have fitted), **derived** from the volume and scaled, or the log's own **fixed default** — the identity log's and the usage log's, which do not follow the volume. The chat log's, Ask Crewlet's, the executor, access, atlas and advisor logs' are fixed defaults that are also **scaled**: where the broker is short each gives way down to its field's floor (1 GiB for the chat log, 64 MiB for the others), so a company that never turns Ask Crewlet on does not need room for it, and a fresh node on a small volume boots with every one of them.
 
 Remedies:
 
 - Give the broker more room: raise `stream.store_max_bytes` where you set one, or free space on the volume, which the broker measures again at the next start. The refusal quotes how much a fresh node reserves; [Deployment](deployment.md#the-minimum-room-for-a-fresh-node) breaks that down and names the settings that lower it on a small host (`store.objects.nats_max_bytes` above all).
-- Where the refused log's ceiling is above the smallest value its own field accepts, set that field smaller. The refusal offers it only then, and names the floor: 1 GiB for the tracker's, the vectors', the knowledge base's, Gitlet's, the artifacts log's, the artifact datastore's and the chat log's fields; 64 MiB for `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`, `stream.assistant_log_max_bytes`, `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes` and `stream.advisor_log_max_bytes`. So a refused identity log at its 512 MiB default, or a refused usage log at its 1 GiB, is offered a smaller one.
+- Where the refused log's ceiling is above the smallest value its own field accepts, set that field smaller. The refusal offers it only then, and names the floor: 1 GiB for the tracker's, the knowledge base's, Gitlet's, the artifacts log's, the artifact datastore's and the chat log's fields; 64 MiB for `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`, `stream.assistant_log_max_bytes`, `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes` and `stream.advisor_log_max_bytes`. So a refused identity log at its 512 MiB default, or a refused usage log at its 1 GiB, is offered a smaller one.
 
 A log that already exists cannot be shrunk from here. Its ceiling changes only through `crewlet retention set-capacity`, which runs on a node whose state logs are up, and every mode starts them, `maintenance` and `seal` included: a node refused here cannot run it.
 
@@ -1102,14 +1093,14 @@ Every line the state log writes about its own work carries `component=statelog`,
 | `statelog_rows_past_this_build` | `ERROR` | The node opened rows of the `domain` that were applied from records needing fields this build does not read (`unread`): it was started on an older build over a newer one's database. What the newer build wrote for them stays, and this one does not keep it current. Start the node on a build that reads them again. Written at each start. |
 | `statelog_applier_stopped` | `ERROR` | The applier stopped for good (a gate this build cannot read, a hole that will not close, a recreated stream, a record from a generation this node never entered), naming the stream, the position its rows froze at and why. Every read of that domain refuses and the node takes its copy out of service: its operations go to the other data nodes, its seats stay; a domain that gates seat admission (the tracker, the knowledge base, chat) admits a new seat only on a data node whose copies of each are sound. Resumed by a build that can read what this one could not, at its next boot; for a recreated stream by [`crewlet retention reanchor`](retention.md#re-anchoring-a-recreated-or-restored-log) of that stream, in place with no restart; for a log a peer re-anchored by the snapshot this node [adopts on its own](retention.md#a-node-a-peer-re-anchored-past). No command ends a stop at a record that fails its signature under a key this node holds the right material for, at one whose envelope no build can read, or at one the broker lost: every restart and every other data node meets it again, and deleting the log loses everything written after it. Written once per stop. Every stop raises the `log_stopped` [alarm](../reference/alarms.md), which says what to check first, but two this node repairs itself: a log a peer re-anchored, unless the snapshot this node asks for [needs somebody](retention.md#a-node-a-peer-re-anchored-past), and a recreated stream while no heartbeat has confirmed it (a confirmed one waits for that reanchor). |
 | `statelog_adopted` | `INFO` | The node replaced its replicated database with a peer's snapshot, naming the donor, the artefact's `sha256` (the donor's `statelog_snapshot_sent` carries the same) and when it was taken (`taken_at`), which is how old the installed history is. |
-| `statelog_copy_placed` | `WARN` | Beside `statelog_adopted`, for each log each node follows from its own rows (the vectors' and the usage log) that was restored from an older copy after the snapshot was made: the log (`domain`), the snapshot's own checkpoint on it (`copy_seq`), and the checkpoint and generation the node follows it from instead (`cursor`, `generation`), one below the first record written since the restore. |
+| `statelog_copy_placed` | `WARN` | Beside `statelog_adopted`, for each log each node follows from its own rows (the usage log) that was restored from an older copy after the snapshot was made: the log (`domain`), the snapshot's own checkpoint on it (`copy_seq`), and the checkpoint and generation the node follows it from instead (`cursor`, `generation`), one below the first record written since the restore. |
 | `statelog_offer_unweighed` | `WARN` | A log or its trim floor could not be read within the 41 s a join holds its offers against the logs before the first transfer. Nothing is refused for it: the same is asked again once the snapshot has arrived, and then one still unread refuses it. |
 | `statelog_record_gated` | `WARN` | A durable record this node's applier **dropped**: it applies on no node, and this line is its only witness. Each data node's applier writes it once per record, when the dropping transaction commits. Names the `domain`, the record's `position` and `kind`, its publisher (`writer`, empty if none) and the `gate`. The domain's gates: `evicted` (the `writer` was [evicted](retention.md#eviction) below this position and not readmitted); `deleted` (the record is about a task, its turns included, a page or a repository a purge destroyed, whose marker holds every writer's record on it for ever). The framework's: `abandoned` (written in a generation a reanchor skipped: only an evicted peer held it, [retention](retention.md#a-node-a-peer-re-anchored-past), or another node opened it where a restore had taken the re-anchored node's own, [retention](retention.md#re-anchoring-a-recreated-or-restored-log)) and `overtaken` (written by a node in the old generation after a restored reanchor's own record, before it learned of the move, and never an eviction or a readmission; [retention](retention.md#re-anchoring-a-recreated-or-restored-log)). A record held by several gates is logged under the first the applier asks (the framework's two, the writer's eviction, the object's marker), so a refused write can name another (`statelog_write_gated` names the current holder). Counted by `crewlet.statelog.records_gated` under the same `gate`, which the `records_gated` alarm reads. |
 | `statelog_write_gated` | `WARN` | A write **refused** because what it appended applies nowhere. Names the `domain`, `subject`, `op_id`, the `gate`, a `position` and a `writer`. When `writer` is another node, the record at `position` is *that* node's copy of the operation, which this append collapsed onto (not a record this node published), and under every gate but `deleted` the refusal is about that node and names it ([above](#who-a-refusal-names)). When `writer` is this node, `dropped` says which record `position` names: `true`, this write's own, dropped by the gate; `false`, another operation's (the newest on the subject when the write's answer was lost), at which the gate holds this node, so whatever the write appended lies below it and applies nowhere, if it landed. A `false` position may be a healthy peer's record that applied everywhere; only `dropped=true` names a record of the write. The gate is the one holding the record now, which can differ from the applier's: once a task or page is purged, a record an eviction dropped on it is refused `deleted`. A refusal, counted under `crewlet.statelog.publish.refusals` by reason, not a second drop: the drop is the `statelog_record_gated` line, which `crewlet.statelog.records_gated` and the `records_gated` alarm count. |
 | `statelog_publish_unknown` | `WARN` | A write could not tell whether its record landed. The operation id is in the line; retry under that id, never a fresh one. |
 | `statelog_resolve_copy_unvouched` | `WARN` | A write collapsed onto another node's copy of its operation was answered `unknown`, not `pending`, because that copy's `writer` could not be shown to stand at the copy's `position`: this node's rows hold it under a gate (the whole answer once this node has applied the copy, the case where a read after the wait failed), or, before it has applied it, the last record on the writer's eviction subject evicts it below the copy, or that record is above both the copy and this node's rows and what held at the copy cannot be read. `why` says which, or names the failed read. Names the `domain`, `subject` and `op_id`; retry under that id once this node has applied the copy, and the writer's own gate answers it. |
 | `statelog_write_unvouched` | `WARN` | A write was answered `unknown` rather than published or refused (a `refusal` field says what the decision refused), because its operation was minted (`minted_at`) before this node's operation ledger may have lost rows to its thirty-day sweep, and the ledger cannot say whether it landed. Retrying here answers the same; a node whose ledger lost nothing that far back can answer it, and the operation's record, if it landed, is on the log. |
-| `statelog_reanchor_started`, `statelog_reanchored` | `WARN` | A generation transition of ONE domain. Both name `domain`, the one `stream` it moved, the new generation, the stream's live creation instant (`stream_created_at`), the case (`case`: `recreated`, followed from its first surviving record; `restored`, from its end, or on the vectors' and the usage log from the first record written since the restore; `abandoned`, from this node's own checkpoint with the records of the generation an evicted peer held void; `repeated`, from this node's own checkpoint too, for a reanchor that a restore undid) and the new checkpoint (`cursor`). The start also names the instant the rows were keyed to (`keyed_to`), this node's checkpoint (`position`), where the log ends (`last_seq`) and the generation its rows stood at (`from_generation`; every generation strictly between it and the new one is abandoned); the completion gives the stream's high-water mark before the reanchor (`prev_last_seq_seen`). A restored or repeated reanchor run with `-discard` names, on the start as `discarding` and the completion as `discarded`, the sequence of the newest record it applied on no node (0 if none), and as `gone` the range of records the trim had taken that its rows never had (empty if none). No other domain's checkpoint moves, and the applier resumes without a restart. |
+| `statelog_reanchor_started`, `statelog_reanchored` | `WARN` | A generation transition of ONE domain. Both name `domain`, the one `stream` it moved, the new generation, the stream's live creation instant (`stream_created_at`), the case (`case`: `recreated`, followed from its first surviving record; `restored`, from its end, or on the usage log from the first record written since the restore; `abandoned`, from this node's own checkpoint with the records of the generation an evicted peer held void; `repeated`, from this node's own checkpoint too, for a reanchor that a restore undid) and the new checkpoint (`cursor`). The start also names the instant the rows were keyed to (`keyed_to`), this node's checkpoint (`position`), where the log ends (`last_seq`) and the generation its rows stood at (`from_generation`; every generation strictly between it and the new one is abandoned); the completion gives the stream's high-water mark before the reanchor (`prev_last_seq_seen`). A restored or repeated reanchor run with `-discard` names, on the start as `discarding` and the completion as `discarded`, the sequence of the newest record it applied on no node (0 if none), and as `gone` the range of records the trim had taken that its rows never had (empty if none). No other domain's checkpoint moves, and the applier resumes without a restart. |
 
 The snapshotter, the donor and the adopter write under the same component. The lines the engine writes *around* those loops — `statelog_stream_recreated` and `statelog_below_the_floor` among them — carry `component=engine`, because the component names the code that wrote a line.
 

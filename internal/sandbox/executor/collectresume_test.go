@@ -54,8 +54,17 @@ func TestACollectionGoesOnFromItsReadingAsFromTheFirstByte(t *testing.T) {
 		t.Run(h.Name(), func(t *testing.T) {
 			t.Parallel()
 			whole := stream(40)
-			runner, b := reportedRun(t, h, whole)
+			// WITH WHAT ITS BRIEF TOLD OF A MEET, which opens either transcript once.
+			ran := func() (*executor.Runner, *sandbox.FakeSandbox) {
+				runner, b := reportedRun(t, h, whole)
+				b.Put(paths(b).MeetTold(), toldOf("Which flag?"))
+				return runner, b
+			}
+			runner, b := ran()
 			want, fresh := collectedFrom(t, runner, b, nil)
+			if strings.Count(want.Transcript, "[heard 1 lead] Which flag?") != 1 {
+				t.Errorf("the transcript from the first byte opens %.200q", want.Transcript)
+			}
 			half := strings.IndexByte(whole[len(whole)/2:], '\n') + len(whole)/2 + 1
 			for name, cut := range map[string]int{
 				"inside its first line": 5,
@@ -64,7 +73,7 @@ func TestACollectionGoesOnFromItsReadingAsFromTheFirstByte(t *testing.T) {
 				"inside its last line":  len(whole) - 3,
 				"the whole stream":      len(whole),
 			} {
-				runner, b := reportedRun(t, h, whole)
+				runner, b := ran()
 				out := h.Output(executor.PathsFor(b))
 				b.TruncateInPlace(out.Stdout, cut)
 				reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))

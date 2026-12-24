@@ -114,6 +114,14 @@ export const CREDENTIAL_CLASSES = ["pat:", "session:"] as const;
 export const ASSIST_CREDENTIAL_PREFIX = "assist:";
 
 /**
+ * The login the engine records for what the Advisor did with nobody asked
+ * (`queries.AdvisorPrincipal`), which a screen says as "the Advisor"
+ * (`lib/attribution.ts`). Held by
+ * `internal/api/queries.TestTheDashboardKnowsTheAdvisorsLogin`.
+ */
+export const ADVISOR_LOGIN = "engine:advisor";
+
+/**
  * How long a machine token lives when its mint names no lifetime, in days
  * (`credential.DefaultTokenLifetime`), and the most it may be minted for
  * (`credential.MaxTokenLifetime`) — held by

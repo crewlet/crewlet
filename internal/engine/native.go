@@ -34,7 +34,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/gitlet/query"
-	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
@@ -197,6 +196,9 @@ type native struct {
 	// withdrawCodeSearch withdraws this node as an answerer of the code search
 	// scatter (codesearch.go).
 	withdrawCodeSearch queue.Unsubscribe
+	// withdrawCodeRepair withdraws this node as an answerer of the fleet's ask
+	// to repair its damaged copies (coderepair.go).
+	withdrawCodeRepair queue.Unsubscribe
 
 	// chatIndex is the chat corpus's own keyword index, separate from
 	// [native.indexer] for ADR-0071's reason: chat is in neither half of the
@@ -429,6 +431,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 			n.mergePreviews = parts.previews
 			n.compactor, n.home, n.mirrors, n.checkRunner = parts.compactor, parts.home, parts.mirrors, parts.checks
 			n.withdrawCodeStatus, n.withdrawCodeSearch = parts.withdrawStatus, parts.withdrawSearch
+			n.withdrawCodeRepair = parts.withdrawRepair
 			git, n.gitletMemory = &parts.memory, parts.memory
 		}
 	}
@@ -438,15 +441,10 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	}
 	// THE LEXICAL INDEX COVERS BOTH CORPORA, so it is built under EITHER backend,
 	// BEFORE the wiki block whose searcher takes it: gated on the wiki, a
-	// Worklet-and-Confluence company indexed none of its work items while still
-	// paying the embedding duty for them. It derives backlinks from the same
-	// bodies ([search.Backlinks]).
+	// Worklet-and-Confluence company would index none of its work items. It
+	// derives backlinks from the same bodies ([search.Backlinks]).
 	n.indexer = search.NewIndexerOver(e.backends.Store, e.domainEstate(),
 		lexicalSources(runTracker, wiki)).WithLinks(doclet.Links)
-	// ONE QUERY-VECTOR CACHE FOR BOTH SEARCHES, so a phrase embedded for one is a
-	// hit for the other. Read through [Engine.queryModel] per query: an apply can
-	// replace the provider or turn `knowledge.vectors` off.
-	vectors := search.NewQueryVectors(e.queryModel)
 	// EVERY SCAN ASKS ITS COPIES' VERDICT FIRST, this node's range and every
 	// peer's slice alike (ADR-0079): a copy out of service is counted missing,
 	// never answered from.
@@ -463,14 +461,13 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 		n.itemSearch = worklet.NewSearcher(e.domainEstate(), itemRanker{
 			index: n.indexer,
 			fan: &search.FanOut{
-				Self:    nodeID,
-				Local:   search.NodeScanner{Index: n.indexer, Copies: copies},
-				Peers:   e.searchPeers(),
-				Roster:  e.dataRoster,
-				Corpus:  n.indexer.Corpus,
-				Report:  e.reportSearch,
-				Enter:   e.enterSearch,
-				Vectors: vectors,
+				Self:   nodeID,
+				Local:  search.NodeScanner{Index: n.indexer, Copies: copies},
+				Peers:  e.searchPeers(),
+				Roster: e.dataRoster,
+				Corpus: n.indexer.Corpus,
+				Report: e.reportSearch,
+				Enter:  e.enterSearch,
 			},
 		})
 	}
@@ -509,13 +506,12 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 		// LIVE off the epoch, as the store's Reserved above.
 		n.searcher = doclet.NewSearcher(doclet.SearcherOptions{
 			Index: n.indexer, SkillsContainer: e.skillsContainer,
-			Node:    nodeID,
-			Peers:   e.searchPeers(),
-			Roster:  e.dataRoster,
-			Report:  e.reportSearch,
-			Enter:   e.enterSearch,
-			Vectors: vectors,
-			Copies:  copies,
+			Node:   nodeID,
+			Peers:  e.searchPeers(),
+			Roster: e.dataRoster,
+			Report: e.reportSearch,
+			Enter:  e.enterSearch,
+			Copies: copies,
 		})
 	}
 
@@ -679,21 +675,18 @@ func (e *Engine) startCollectorOver(ctx context.Context, n *native) error {
 	return e.startObjectCollector(ctx, refs)
 }
 
-// startNativeDuties arms the native half's fleet-singleton duties: the vector
-// domain's one writer, the trash reaper ([Engine.startTrashReaper]), chat's
-// horizon ([Engine.startChatRetention]) and, where the half hosts code, the
-// purge of deleted repositories ([Engine.startCodeRetention]); and, where it
-// serves git, this node's own COMPACTOR and HOME'S CHANGE WORK, which no lease
-// decides. ONE CALL FOR BOTH CALLERS, [New] and [Engine.startNativeFor]. The
-// core's duties are [Engine.startCoreDuties]'.
+// startNativeDuties arms the native half's fleet-singleton duties: the trash
+// reaper ([Engine.startTrashReaper]), chat's horizon
+// ([Engine.startChatRetention]) and, where the half hosts code, the purge of
+// deleted repositories ([Engine.startCodeRetention]); and, where it serves git,
+// this node's own COMPACTOR and HOME'S CHANGE WORK, which no lease decides. ONE
+// CALL FOR BOTH CALLERS, [New] and [Engine.startNativeFor]. The core's duties
+// are [Engine.startCoreDuties]'.
 func (e *Engine) startNativeDuties(ctx context.Context) {
 	c, n := e.core.Load(), e.native.Load()
 	if n == nil || c == nil {
 		return
 	}
-	// Without it semantic search runs over an empty corpus, which reports as a
-	// healthy domain rather than a missing one.
-	e.startEmbedding(ctx, c.log)
 	e.startTrashReaper(ctx)
 	// THE CHAT DOMAIN'S HORIZON: retention cannot be a per-node sweep (each clock
 	// would delete a different set of replicated messages).
@@ -2415,58 +2408,25 @@ func (e *Engine) LiveNodes(ctx context.Context) (int, error) {
 }
 
 // reportSearch counts what one answer covered, and what its scan cost. Without
-// it `search_slow`, `search_degraded` and `search_scoped` would be permanently
-// silent, which looks like nothing wrong.
+// it `search_slow` and `search_scoped` would be permanently silent, which looks
+// like nothing wrong.
 func (e *Engine) reportSearch(answer search.Answer, took time.Duration) {
 	if e.metrics == nil {
 		return
 	}
-	e.metrics.Observe(metrics.TrackerSearchScanDuration, took,
-		metrics.Attrs{"rung": searchRung(answer)})
+	e.metrics.Observe(metrics.TrackerSearchScanDuration, took, nil)
 	coverage := "complete"
 	if answer.Partial() {
 		coverage = "scoped"
 	}
-	e.metrics.Add(metrics.TrackerSearchAnswers, 1,
-		metrics.Attrs{"coverage": coverage, "semantic": semanticState(answer)})
-}
-
-// searchRung is the ranking a scan actually ran, for the duration histogram.
-//
-// THE SERVED MODE, never a constant, so keyword-only scans do not hide a slow
-// semantic half in the figure the interactive target reads.
-func searchRung(answer search.Answer) string {
-	if answer.Served == "" {
-		return "none"
-	}
-	return string(answer.Served)
-}
-
-// semanticState is whether the meaning half ran, as the degraded-search alarm
-// counts it.
-//
-// THREE VALUES: a half ASKED FOR that did not run (a failed vector scan, an
-// uncomputable query vector) is `skipped`, the numerator of `search_degraded`.
-// A half nobody asked for (a keyword search, no embeddings provider) is `off`;
-// counting it as skipped would hold the alarm red for the deployment's life.
-func semanticState(answer search.Answer) string {
-	switch {
-	case answer.SemanticSkipped,
-		answer.Degraded == knowledge.DegradedEmbeddingFailed,
-		answer.Degraded == knowledge.DegradedSemanticPartial:
-		return "skipped"
-	case !answer.Served.Semantic() || answer.Served == "":
-		return "off"
-	}
-	return "full"
+	e.metrics.Add(metrics.TrackerSearchAnswers, 1, metrics.Attrs{"coverage": coverage})
 }
 
 // enterSearch counts one scan in, and its return counts it out.
 //
-// The concurrency level no histogram can show: the supported-corpus table has a
-// row per concurrency ([search.SemanticScanBudget]), nine at once is past the
-// last, and a duration histogram records what scans cost, not how many competed
-// for the disk.
+// The concurrency level no histogram can show: a duration histogram records
+// what scans cost ([search.ScanBudget] is the target it is read against), not
+// how many competed for the cores and the disk.
 //
 // SET RATHER THAN ADDED, on both edges, because it is a gauge: the day's peak
 // is the busiest this node got.

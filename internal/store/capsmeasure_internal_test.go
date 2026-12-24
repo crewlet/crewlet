@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +36,9 @@ func TestADriverMeasuredOnceIsNotAskedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an answer from the measurement reported %v", err)
 	}
-	if got.MaxVariables != 7 || got.VectorFunctions {
-		t.Errorf("a measured driver was probed again: MaxVariables=%d VectorFunctions=%v, "+
-			"want the measurement's 7 and false", got.MaxVariables, got.VectorFunctions)
+	if !reflect.DeepEqual(got, *m.caps) {
+		t.Errorf("a measured driver was probed again: answered %+v, want the "+
+			"measurement's %+v", got, *m.caps)
 	}
 	got.Gated[0] = "rewritten"
 	if m.caps.Gated[0] != "sentinel" {
@@ -49,10 +50,9 @@ func TestADriverMeasuredOnceIsNotAskedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a wrapped pool's own probe: %v", err)
 	}
-	if own.MaxVariables == 7 || !own.VectorFunctions {
+	if own.MaxVariables == 7 || slices.Contains(own.Gated, "sentinel") {
 		t.Errorf("a pool on a wrapped driver was answered from the measurement "+
-			"(MaxVariables=%d VectorFunctions=%v) rather than by its own driver",
-			own.MaxVariables, own.VectorFunctions)
+			"(%+v) rather than by its own driver", own)
 	}
 }
 
@@ -159,12 +159,12 @@ func TestARefusalIsTheDriversAnswerAndAFailureIsNot(t *testing.T) {
 // fixture actually uses.
 //
 // The process's measurement is filled first, by a plain open, so the wrapped
-// open below has one to take; its wrapper answers the vector functions' probe
-// with the refusal a driver without them gives, which only its own probe can
+// open below has one to take; its wrapper refuses a statement of more than 2,000
+// parameters the way a driver with that limit does, which only its own probe can
 // hear.
 //
 // Mutation: answer every pool from the measurement, and the wrapped store
-// reports vector functions its driver refused.
+// reports a limit its driver refuses.
 func TestAStoreOnAWrappedDriverProbesForItself(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -173,15 +173,15 @@ func TestAStoreOnAWrappedDriverProbesForItself(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	defer func() { _ = plain.Close() }()
-	if !plain.Caps().VectorFunctions {
-		t.Fatal("the pinned driver reports no vector functions, so this case cannot " +
-			"tell a wrapped driver's answer from the measurement")
+	const limit = 2_000
+	if got := plain.Caps().MaxVariables; got <= limit {
+		t.Fatalf("the pinned driver reports %d parameters a statement, so this case "+
+			"cannot tell a wrapped driver's answer from the measurement", got)
 	}
 
-	refuse := &driverHooks{query: func(q string) error {
-		if strings.Contains(q, "vector_distance_cos") {
-			return fmt.Errorf("%w: Parse error: no such function: vector_distance_cos",
-				turso.ErrTursoGeneric)
+	refuse := &driverHooks{prepare: func(q string) error {
+		if strings.Count(q, "?") > limit {
+			return fmt.Errorf("%w: Parse error: too many parameters", turso.ErrTursoGeneric)
 		}
 		return nil
 	}}
@@ -191,9 +191,9 @@ func TestAStoreOnAWrappedDriverProbesForItself(t *testing.T) {
 		t.Fatalf("open on a wrapped driver: %v", err)
 	}
 	defer func() { _ = wrapped.Close() }()
-	if wrapped.Caps().VectorFunctions {
-		t.Error("a store on a driver that refuses the vector functions reports them: " +
-			"it was answered from the process's measurement of another driver")
+	if got := wrapped.Caps().MaxVariables; got != limit {
+		t.Errorf("a store on a driver that takes %d parameters a statement reports %d: "+
+			"it was answered from the process's measurement of another driver", limit, got)
 	}
 }
 

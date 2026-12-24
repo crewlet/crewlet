@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -21,8 +22,15 @@ func readAlarms(t *testing.T, alarms advisor.FleetAlarms) advisor.Answer {
 // stays is kind, staying on nodes, as the alarm table words it.
 func stays(kind string, nodes ...string) advisor.FleetAlarm {
 	title, person, _ := statelog.PersonWords(statelog.Kind(kind))
-	return advisor.FleetAlarm{Kind: kind, Title: title, Person: person, Halts: statelog.Halts(statelog.Kind(kind)),
-		Nodes: nodes}
+	return advisor.FleetAlarm{AlarmID: advisor.AlarmID{Kind: kind}, Title: title, Person: person,
+		Halts: statelog.Halts(statelog.Kind(kind)), Nodes: nodes}
+}
+
+// staysFor is kind, staying for one model or tool server.
+func staysFor(kind string, of advisor.SubjectKind, name string) advisor.FleetAlarm {
+	a := stays(kind)
+	a.Of = advisor.Subject{Kind: of, Name: name}
+	return a
 }
 
 // alarmsFound is the kind of each alarm answer finds.
@@ -124,7 +132,7 @@ func TestAnAlarmThatComesAndGoesKeepsItsFinding(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	held := readAlarms(t, advisor.FleetAlarms{Lapsed: []string{low},
+	held := readAlarms(t, advisor.FleetAlarms{Lapsed: []advisor.AlarmID{{Kind: low}},
 		Settled: []advisor.FleetAlarm{stays(newer, "data-1")}})
 	if got := alarmsFound(held); len(got) != 0 {
 		t.Errorf("an alarm that cleared and one with no words are found as %q", got)
@@ -144,6 +152,94 @@ func TestAnAlarmThatComesAndGoesKeepsItsFinding(t *testing.T) {
 	}
 }
 
+// EACH MODEL AND EACH TOOL SERVER IN TROUBLE IS A FINDING OF ITS OWN, about the thing itself,
+// in the alarm table's words and led by its name: each is mended on its own, and what a
+// person dismissed of one says nothing of the next. Two alarms of one server are two
+// findings about it.
+//
+// Mutations: find the kind once for all of them; key two alarms of one server alike; say it
+// of the servers it stands on; name a model a tool server.
+func TestAnAlarmOfAModelOrAToolServerIsFoundOfIt(t *testing.T) {
+	t.Parallel()
+	const down, slow, refused = string(statelog.KindMCPServerFailing), string(statelog.KindMCPServerWaitingLong),
+		string(statelog.KindLLMSignInRefused)
+	answer := readAlarms(t, advisor.FleetAlarms{Settled: []advisor.FleetAlarm{
+		staysFor(refused, advisor.SubjectModel, "claude"), staysFor(down, advisor.SubjectToolServer, "github"),
+		staysFor(down, advisor.SubjectToolServer, "linear"), staysFor(slow, advisor.SubjectToolServer, "linear")}})
+	got, keys := []string{}, map[string]bool{}
+	for _, f := range answer.Findings {
+		if f.Class != advisor.ClassEngineAlarm {
+			continue
+		}
+		kind := advisor.AlarmOf(f)
+		got, keys[advisor.Key(f)] = append(got, kind+" "+string(f.Subject.Kind)+" "+f.Subject.Name), true
+		title, person, _ := statelog.PersonWords(statelog.Kind(kind))
+		if f.Title != title+"." || f.Why != person || f.Item != f.Subject.Name || len(f.Evidence) != 0 ||
+			f.Headline != title+": "+f.Subject.Name+"." {
+			t.Errorf("%s of %s is found as %q, %q (%q, %+v), led by %q", kind, f.Subject.Name, f.Title, f.Why, f.Item,
+				f.Evidence, f.Headline)
+		}
+		thing := map[advisor.SubjectKind]string{advisor.SubjectModel: "the model `", advisor.SubjectToolServer: "the tool server `"}
+		if f.Fix.Kind != advisor.FixAskCrewlet || !strings.Contains(f.Fix.Prompt, "`"+kind+"`") ||
+			!strings.Contains(f.Fix.Prompt, thing[f.Subject.Kind]+f.Subject.Name+"`") {
+			t.Errorf("%s of %s asks %q, which does not name both", kind, f.Subject.Name, f.Fix.Prompt)
+		}
+	}
+	slices.Sort(got)
+	want := []string{refused + " model claude", down + " tool_server github", down + " tool_server linear",
+		slow + " tool_server linear"}
+	if slices.Sort(want); !slices.Equal(got, want) || len(keys) != len(want) {
+		t.Errorf("found %q under %d keys, want %q, each its own", got, len(keys), want)
+	}
+}
+
+// A FINDING OF ONE TOOL SERVER WAITS FOR THAT SERVER ALONE: while its alarm has only just
+// cleared, or was raised a moment ago where this run looks (another node found it, and this
+// one has just started), it stays. Another server's closes meanwhile, and so does one the
+// company no longer has, whatever its alarm does.
+//
+// Mutations: hold the kind for every server; close on an alarm that has not settled here;
+// keep a finding about a server that is gone.
+func TestAToolServersFindingWaitsForItsOwnAlarm(t *testing.T) {
+	t.Parallel()
+	const down = string(statelog.KindMCPServerFailing)
+	of := func(name string) advisor.FleetAlarm { return staysFor(down, advisor.SubjectToolServer, name) }
+	var stored []advisor.Stored
+	for _, f := range readAlarms(t, advisor.FleetAlarms{Settled: []advisor.FleetAlarm{of("github"), of("linear"),
+		of("sentry"), of("gone")}}).Findings {
+		if f.Class == advisor.ClassEngineAlarm {
+			stored = append(stored, storedAs(t, observed(f), advisor.StateOpen))
+		}
+	}
+	answer := readAlarms(t, advisor.FleetAlarms{Lapsed: []advisor.AlarmID{of("linear").AlarmID},
+		Begun: []advisor.AlarmID{of("sentry").AlarmID, of("gone").AlarmID}})
+	c := company(t, stallShape)
+	c.MCPServers = []config.MCPServer{{Name: "github"}, {Name: "linear"}, {Name: "sentry"}}
+	r := evidenceRun()
+	r.Cuts, r.Held = answer.Partial, func(s advisor.Subject) bool { return advisor.SubjectHeld(c, s) }
+	closed := map[string]advisor.CloseReason{}
+	for _, s := range advisor.Reconcile(stored, nil, r) {
+		if s.Step == advisor.StepClose {
+			closed[s.Stored.Observation.Finding.Subject.Name] = s.Reason
+		}
+	}
+	if len(stored) != 4 || len(closed) != 2 || closed["github"] != advisor.ReasonConditionCleared ||
+		closed["gone"] != advisor.ReasonSubjectGone {
+		t.Errorf("of %d findings the run closes %v, want github's as over and the removed server's as gone", len(stored), closed)
+	}
+	said := ""
+	for _, s := range answer.Silent {
+		if s.Class == advisor.ClassEngineAlarm {
+			said += s.Reason
+		}
+	}
+	for _, name := range []string{"linear", "sentry"} {
+		if !strings.Contains(said, down+" ("+name+")") {
+			t.Errorf("the run says %q of the alarms, want why it waits for %s's", said, name)
+		}
+	}
+}
+
 // ALARMS THAT COULD NOT BE READ ARE NOT NONE, and nothing is found from what part of them
 // was.
 //
@@ -152,8 +248,7 @@ func TestAlarmsThatCouldNotBeReadAreUnread(t *testing.T) {
 	t.Parallel()
 	answer := advisor.ReadWithEvidence(advisor.Inputs{Company: company(t, stallShape), Revision: "r1",
 		Integrations: []integration.State{}}, advisor.Evidence{Until: monday, FleetAlarmsUnread: true,
-		Alarms: advisor.FleetAlarms{Settled: []advisor.FleetAlarm{{Kind: "volume_low",
-			Title: "A server is running out of disk", Nodes: []string{"data-1"}}}}})
+		Alarms: advisor.FleetAlarms{Settled: []advisor.FleetAlarm{stays("volume_low", "data-1")}}})
 	for _, f := range answer.Findings {
 		if f.Class == advisor.ClassEngineAlarm {
 			t.Errorf("a fleet that was not read raises %+v", f)
@@ -235,7 +330,7 @@ func TestAServerAwayForAMomentTakesNothingBack(t *testing.T) {
 		a := advisor.ReadWithEvidence(in, advisor.Evidence{Until: monday,
 			Gone: []advisor.GoneNode{{Node: "data-1", Silent: away, Logs: 14}}})
 		for _, class := range waits {
-			held := slices.ContainsFunc(a.Partial, func(c advisor.Cut) bool { return c.Class == class && c.Name == "" })
+			held := slices.ContainsFunc(a.Partial, func(c advisor.Cut) bool { return c.Class == class })
 			said := slices.ContainsFunc(a.Silent, func(s advisor.Silence) bool {
 				return s.Class == class && strings.Contains(s.Reason, "data-1")
 			})

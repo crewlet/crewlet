@@ -98,6 +98,9 @@ func TestASearchFindsTheSectionThatAnswers(t *testing.T) {
 		got[0].Path != "adr/0001-a-grant-is-a-time-box.md" {
 		t.Errorf("a decision record's title does not find it: %+v", got)
 	}
+	if got := index(t).Search("requesting", 1); len(got) != 1 || got[0].Where() != "docs/guides/access.md#asking-for-one" {
+		t.Errorf("a word in another form finds %+v, want the section that calls request_access", got)
+	}
 	if got := index(t).Search("", 5); len(got) != 0 {
 		t.Errorf("a query with no term found %d sections", len(got))
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -100,6 +101,29 @@ func titles(hits []search.LexicalHit) []string {
 	return out
 }
 
+// find ranks q and reads its hits back, as every reader of the index does: the
+// search answers keys and scores, and the documents behind them are a read of
+// their own.
+func find(t testing.TB, x *search.Indexer, q search.LexicalQuery) []search.LexicalHit {
+	t.Helper()
+	ranked, err := x.Search(t.Context(), q)
+	if err != nil {
+		t.Fatalf("search %q: %v", q.Text, err)
+	}
+	keys := make([]string, len(ranked))
+	for i, hit := range ranked {
+		keys[i] = hit.Key
+	}
+	hits, err := x.Hydrate(t.Context(), keys, q.Text, len(keys), nil)
+	if err != nil {
+		t.Fatalf("read back the hits of %q: %v", q.Text, err)
+	}
+	if len(hits) != len(ranked) {
+		t.Fatalf("%q ranked %v and read back %v", q.Text, keys, titles(hits))
+	}
+	return hits
+}
+
 // THE RANKING PROPERTY A PERSON NOTICES: the short page that is ABOUT the
 // subject comes above the long runbook that mentions it in passing. Without
 // length normalisation the runbook wins every broad query, which is the
@@ -116,10 +140,7 @@ func TestTheShortAnswerBeatsTheLongRunbook(t *testing.T) {
 			"Rollback is mentioned once here.", 1)
 	indexAll(t, x)
 
-	hits, err := x.Search(t.Context(), search.LexicalQuery{Text: "rollback"})
-	if err != nil {
-		t.Fatalf("search: %v", err)
-	}
+	hits := find(t, x, search.LexicalQuery{Text: "rollback"})
 	if len(hits) != 2 {
 		t.Fatalf("hits = %v, want both pages", titles(hits))
 	}
@@ -146,12 +167,149 @@ func TestATitleMatchOutranksABodyMention(t *testing.T) {
 		"We talked about incident response and then about incident response again.", 1)
 	indexAll(t, x)
 
-	hits, err := x.Search(t.Context(), search.LexicalQuery{Text: "incident response"})
-	if err != nil {
-		t.Fatalf("search: %v", err)
-	}
+	hits := find(t, x, search.LexicalQuery{Text: "incident response"})
 	if len(hits) == 0 || hits[0].Title != "Incident Response" {
 		t.Errorf("ranked %v, want the page named for the query first", titles(hits))
+	}
+}
+
+// A PAGE IS FOUND IN ANY FORM OF ITS WORDS, the one that writes a word as it was typed first; by a word inside
+// text written without spaces; and without the accents it writes. The two that differ only in the form they
+// write are otherwise alike, so nothing else can order them.
+//
+// Mutation: ask the index for words as they are typed, or count every form alike, and this goes red.
+func TestAPageIsFoundInAnyFormOfItsWords(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	writePages(t, db,
+		appliedPage{id: "p.other", container: "ENG", title: "Night shift",
+			body: "Once deployed it takes an hour of quiet.", version: 1},
+		appliedPage{id: "p.typed", container: "ENG", title: "Release train",
+			body: "Once deploying it takes an hour of quiet.", version: 1},
+		appliedPage{id: "p.zh", container: "OPS", title: "运维手册",
+			body: "升级前请先重启集群管理器，再检查日志。", version: 1},
+		appliedPage{id: "p.accent", container: "OPS", title: "Überwachung", body: "Søren hält den Dienst.", version: 1})
+	indexAll(t, x)
+
+	for query, want := range map[string][]string{
+		"deploying":         {"Release train", "Night shift"},
+		"deployed":          {"Night shift", "Release train"},
+		"集群":                {"运维手册"},
+		"重启集群":              {"运维手册"},
+		"uberwachung soren": {"Überwachung"},
+		"employment":        {},
+	} {
+		hits := find(t, x, search.LexicalQuery{Text: query})
+		if got := titles(hits); !slices.Equal(got, want) {
+			t.Errorf("%q finds %q, want %q", query, got, want)
+		}
+		if len(hits) == 2 && !strings.Contains(hits[1].Snippet, "deploy") {
+			t.Errorf("%q: the snippet of the page in another form does not show it: %q", query, hits[1].Snippet)
+		}
+	}
+}
+
+// A NAME TYPED WHOLE FINDS THE PAGE THAT WRITES IT WHOLE FIRST, however long that page and however often others repeat
+// the name's words; and a page that writes the words apart is still found.
+//
+// Mutation: rank a query by its words alone, and the long table falls behind both notes.
+func TestANameTypedWholeFindsThePageThatWritesIt(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	var table strings.Builder
+	for _, of := range []string{"queue", "store", "broker", "search", "chat", "budget", "lease", "alarm", "seat", "turn"} {
+		for _, what := range []string{"depth", "wait", "errors", "bytes", "age", "transitions"} {
+			fmt.Fprintf(&table, "| `crewlet.%s.%s` | what a node counts of its %s, and how it is read |\n", of, what, of)
+		}
+	}
+	writePages(t, db,
+		appliedPage{id: "p.table", container: "REF", title: "Metrics", body: table.String(), version: 1},
+		appliedPage{id: "p.apart", container: "ENG", title: "Alarm transitions",
+			body: "An alarm has transitions. Crewlet sends each alarm's transitions once.", version: 1},
+		appliedPage{id: "p.notes", container: "ENG", title: "Crewlet alarm notes",
+			body: "The alarm rang; two transitions of the alarm later it stopped.", version: 1})
+	indexAll(t, x)
+
+	hits := find(t, x, search.LexicalQuery{Text: "crewlet.alarm.transitions"})
+	if len(hits) != 3 || hits[0].Title != "Metrics" {
+		t.Errorf("the name finds %q, want all three pages and the one that writes it first", titles(hits))
+	}
+}
+
+// A HIT SHOWS WHERE ITS DOCUMENT HOLDS THE QUERY, wherever in it that is and as the document stands now, and says
+// what it matched there in the forms written. A page found by its title alone shows its opening.
+//
+// Mutation: cut the snippet from the opening of the body, or read the document from what the index was built of, and
+// a check goes red.
+func TestAHitShowsWhereItsDocumentHoldsTheQuery(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	opening := "## Before you start\n\n" + strings.Repeat("Read the whole of this page first. ", 80)
+	writePages(t, db,
+		appliedPage{id: "p.deep", container: "ENG", title: "Night shift",
+			body: opening + "\n\n- Deploying is undone from the **release** page.\n", version: 1},
+		appliedPage{id: "p.named", container: "ENG", title: "Deploys", body: opening, version: 1})
+	indexAll(t, x)
+
+	shown := map[string]search.LexicalHit{}
+	for _, hit := range find(t, x, search.LexicalQuery{Text: "deploy"}) {
+		shown[hit.ID] = hit
+	}
+	if deep := shown["p.deep"]; !strings.Contains(deep.Snippet, "first. Deploying is undone from the **release** page.") ||
+		!slices.Equal(deep.Matched, []string{"Deploying"}) {
+		t.Errorf("a match at the end of a long page shows %q and says it matched %q", deep.Snippet, deep.Matched)
+	}
+	if named := shown["p.named"]; !strings.HasPrefix(named.Snippet, "Before you start Read the whole") ||
+		!slices.Equal(named.Matched, []string{"Deploys"}) {
+		t.Errorf("a page found by its title shows %q and says it matched %q", named.Snippet, named.Matched)
+	}
+
+	// AN EDIT THE INDEX HAS NOT READ YET is what a reader opens, so it is what the hit shows.
+	page(t, db, "p.deep", "ENG", "Day shift", "A deploy is undone by the desk on duty.", 2)
+	hits, err := x.Hydrate(t.Context(), []string{"page:p.deep"}, "deploy", 1, nil)
+	if err != nil || len(hits) != 1 || hits[0].Title != "Day shift" ||
+		hits[0].Snippet != "A deploy is undone by the desk on duty." || !slices.Equal(hits[0].Matched, []string{"deploy"}) {
+		t.Errorf("an edited page reads back as %+v, %v, want the page as it stands", hits, err)
+	}
+}
+
+// A DOCUMENT AN ANSWER CANNOT HOLD COSTS IT NO PLACE: one trashed since it was indexed, one its caller leaves out by
+// its container, and a key no source writes are walked past, and the ranking's next takes the place. The answer holds
+// what it was asked for and no more, in the ranking's order, from every source.
+//
+// Mutation: read the first limit keys alone, or answer past the limit, and this goes red.
+func TestADocumentLeftOutOfAnAnswerCostsItNoPlace(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	x := search.NewIndexer(db, db.Replicated().Reader())
+	for _, id := range []string{"p.gone", "p.first", "p.second", "p.third"} {
+		page(t, db, id, "ENG", "The page "+id, "How a release is rolled back.", 1)
+	}
+	page(t, db, "p.hidden", "SKILLS", "Hidden", "How a release is rolled back.", 1)
+	item(t, db, "t.one", "ENG", "Roll back the release", "It is failing.", 1)
+	if _, err := storetest.ReplicatedDB(t, db.Replicated()).SQL().ExecContext(t.Context(),
+		`UPDATE pages_heads SET status = 'trashed' WHERE id = 'p.gone'`); err != nil {
+		t.Fatalf("trash a page: %v", err)
+	}
+	ranked := []string{"page:p.gone", "page:p.hidden", "page:p.first", "nobody:x", "task:t.one", "page:p.second",
+		"page:p.third"}
+	for limit, want := range map[int][]string{
+		0: nil, 1: {"p.first"}, 3: {"p.first", "t.one", "p.second"}, 50: {"p.first", "t.one", "p.second", "p.third"},
+	} {
+		hits, err := x.Hydrate(t.Context(), ranked, "release", limit, func(container string) bool { return container == "SKILLS" })
+		if err != nil {
+			t.Fatalf("read back %d of the ranking: %v", limit, err)
+		}
+		var got []string
+		for _, hit := range hits {
+			got = append(got, hit.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("an answer of %d holds %q, want %q", limit, got, want)
+		}
 	}
 }
 
@@ -165,16 +323,16 @@ func TestAnEditRemovesTheTermsItRemoved(t *testing.T) {
 
 	page(t, db, "p.edited", "ENG", "Deploy Notes", "we use kubernetes for this", 1)
 	indexAll(t, x)
-	if hits, _ := x.Search(t.Context(), search.LexicalQuery{Text: "kubernetes"}); len(hits) != 1 {
-		t.Fatalf("the term never indexed: %v", hits)
+	if hits := find(t, x, search.LexicalQuery{Text: "kubernetes"}); len(hits) != 1 {
+		t.Fatalf("the term never indexed: %v", titles(hits))
 	}
 
 	page(t, db, "p.edited", "ENG", "Deploy Notes", "we use nomad for this", 2)
 	indexAll(t, x)
-	if hits, _ := x.Search(t.Context(), search.LexicalQuery{Text: "kubernetes"}); len(hits) != 0 {
+	if hits := find(t, x, search.LexicalQuery{Text: "kubernetes"}); len(hits) != 0 {
 		t.Errorf("the removed word still matches: %v", titles(hits))
 	}
-	if hits, _ := x.Search(t.Context(), search.LexicalQuery{Text: "nomad"}); len(hits) != 1 {
+	if hits := find(t, x, search.LexicalQuery{Text: "nomad"}); len(hits) != 1 {
 		t.Errorf("the new word does not match: %v", titles(hits))
 	}
 }
@@ -203,10 +361,7 @@ func TestOnlyPublishedPagesAreIndexed(t *testing.T) {
 	}
 	indexAll(t, x)
 
-	hits, err := x.Search(t.Context(), search.LexicalQuery{Text: "migration plan"})
-	if err != nil {
-		t.Fatalf("search: %v", err)
-	}
+	hits := find(t, x, search.LexicalQuery{Text: "migration plan"})
 	if len(hits) != 1 || hits[0].ID != "p.live" {
 		t.Errorf("search returned %v, want only the published page", titles(hits))
 	}
@@ -222,7 +377,7 @@ func TestOnlyPublishedPagesAreIndexed(t *testing.T) {
 	// test that removed the row itself would pass with no orphan pass at
 	// all.
 	indexAll(t, x)
-	if hits, _ := x.Search(t.Context(), search.LexicalQuery{Text: "migration plan"}); len(hits) != 0 {
+	if hits := find(t, x, search.LexicalQuery{Text: "migration plan"}); len(hits) != 0 {
 		t.Errorf("an unpublished page is still findable: %v", titles(hits))
 	}
 }
@@ -319,10 +474,7 @@ func TestALapOverAQuietCorpusReadsNoBodies(t *testing.T) {
 	// sorts: the cursor wrapped, so there is no id it is already past.
 	page(t, db, "p.zzz", "ENG", "Late", "a distinctive marmalade phrase", 1)
 	indexAll(t, x)
-	hits, err := x.Search(t.Context(), search.LexicalQuery{Text: "marmalade"})
-	if err != nil {
-		t.Fatalf("search: %v", err)
-	}
+	hits := find(t, x, search.LexicalQuery{Text: "marmalade"})
 	if len(hits) != 1 || hits[0].ID != "p.zzz" {
 		t.Errorf("the page saved after the build is not findable: %v", titles(hits))
 	}
@@ -440,26 +592,20 @@ func TestAScopeNarrowsResultsWithoutChangingTheRanking(t *testing.T) {
 		t.Fatalf("search: %v", err)
 	}
 	if len(all) != 2 {
-		t.Fatalf("unscoped search returned %v", titles(all))
+		t.Fatalf("unscoped search returned %v", all)
 	}
 	scoped, err := x.Search(t.Context(), search.LexicalQuery{
 		Text: "deploy pipeline", Containers: []string{"ENG"}})
 	if err != nil {
 		t.Fatalf("scoped search: %v", err)
 	}
-	if len(scoped) != 1 || scoped[0].ID != "p.eng" {
-		t.Fatalf("scoped search returned %v", titles(scoped))
+	if len(scoped) != 1 || scoped[0].Key != "page:p.eng" {
+		t.Fatalf("scoped search returned %v", scoped)
 	}
 	// The SAME document scores the same either way, which is the property.
-	var unscopedScore float64
-	for _, h := range all {
-		if h.ID == "p.eng" {
-			unscopedScore = h.Score
-		}
-	}
-	if scoped[0].Score != unscopedScore {
-		t.Errorf("p.eng scored %v scoped and %v unscoped — the weights moved with the filter",
-			scoped[0].Score, unscopedScore)
+	if !slices.Contains(all, scoped[0]) {
+		t.Errorf("p.eng scored %v scoped, and unscoped the ranking is %v — the weights "+
+			"moved with the filter", scoped[0].Score, all)
 	}
 }
 
@@ -484,11 +630,9 @@ func TestTheSameQueryRanksTheSameWay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i := range first {
-			if again[i].ID != first[i].ID {
-				t.Fatalf("run 2 ranked %v, run 1 ranked %v — ties are not broken stably",
-					ids(again), ids(first))
-			}
+		if !slices.Equal(again, first) {
+			t.Fatalf("a later run ranked %v and the first %v — ties are not broken stably",
+				again, first)
 		}
 	}
 }
@@ -508,17 +652,9 @@ func TestAnEmptyQueryMatchesNothing(t *testing.T) {
 			t.Errorf("query %q errored: %v", text, err)
 		}
 		if len(hits) != 0 {
-			t.Errorf("query %q returned %v", text, titles(hits))
+			t.Errorf("query %q returned %v", text, hits)
 		}
 	}
-}
-
-func ids(hits []search.LexicalHit) []string {
-	out := make([]string, len(hits))
-	for i, h := range hits {
-		out[i] = h.ID
-	}
-	return out
 }
 
 // openStore brings up one node's estates for the index tests.
@@ -600,30 +736,21 @@ func TestAReadThatFailsPartWayThroughIsNotAShortAnswer(t *testing.T) {
 	if len(broken) != 0 {
 		t.Errorf("a failed read returned %d hits beside its error", len(broken))
 	}
-	// AND IT NAMES THE READ THAT FAILED — the posting scan, which is the
-	// first result set of this query wide enough to fail during
-	// iteration. Without this the case would hold while any ONE of the
-	// checks downstream survived, and would only go red when the last of
-	// them went: measured, dropping both this scan's rows.Err() and the
-	// hydration's returns 2 hits and no error at all.
+	// AND IT NAMES THE READ THAT FAILED — the posting scan, the one result
+	// set of this query wide enough to fail during iteration.
 	if !strings.Contains(err.Error(), "read postings") {
 		t.Errorf("the failure is reported as %q — the posting scan is the read "+
-			"that failed, and an error naming a later one means this scan "+
-			"returned a short list somebody downstream tripped over", err)
+			"that failed", err)
 	}
 
-	// AND THE HYDRATION IS ITS OWN READ, reached directly because it
-	// cannot be reached through Search: the posting scan is always the
-	// wider result set, so any fault that fails the hydration has already
-	// failed the scan above it. The fan-out calls this one on its own —
-	// it fuses keys and reads the rows here — so a dropped rows.Err()
-	// would turn a partial answer into a short list of hits with no error
-	// anywhere.
+	// AND THE HYDRATION IS ITS OWN READ: the fan-out merges keys, and a
+	// caller reads their rows here, so a dropped rows.Err() would turn a
+	// partial answer into a short list of hits with no error anywhere.
 	if _, err := x.Hydrate(t.Context(), []string{
 		"page:p.00", "page:p.01", "page:p.02", "page:p.03", "page:p.04",
-	}, "migration plan"); err == nil {
+	}, "migration plan", 5, nil); err == nil {
 		t.Error("hydrating five keys through a result set that fails after 2 " +
-			"rows returned no error — the fused answer would be silently short")
+			"rows returned no error — the answer would be silently short")
 	}
 
 	// AND THE SAME HANDLE RECOVERS, so the failure was the fault rather
@@ -659,17 +786,9 @@ func item(t testing.TB, db *store.DB, id, project, title, body string, version i
 	}
 }
 
-// A WORK ITEM IS FINDABLE BY ITS OWN WORDS, and until this it was findable by
-// none of them.
-//
-// The engine already EMBEDS every task — [TaskCorpus] is registered on the
-// fleet-singleton duty, so a company pays a provider bill per item and stores
-// a replicated, snapshotted, backed-up vector for each — while the lexical
-// half had never heard of the tracker: the walk selected from `pages_heads`,
-// the orphan sweep and the readiness gate spelled `source = 'page'` into their
-// own predicates, and the one ranked reader asked for pages only. A seat's
-// whole vocabulary for finding an item it half remembered was a substring of
-// the key or the title.
+// A WORK ITEM IS FINDABLE BY ITS OWN WORDS, its description's as much as its
+// title's: a seat that half remembers an item has no other way to it, since
+// every filter the tracker offers reads the item's fields.
 func TestAWorkItemIsFoundByItsOwnWords(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -681,10 +800,7 @@ func TestAWorkItemIsFoundByItsOwnWords(t *testing.T) {
 		"pager rotation, escalation, and who to call at night", 1)
 	indexAll(t, x)
 
-	hits, err := x.Search(t.Context(), search.LexicalQuery{Text: "backoff gateway"})
-	if err != nil {
-		t.Fatalf("search: %v", err)
-	}
+	hits := find(t, x, search.LexicalQuery{Text: "backoff gateway"})
 	if len(hits) != 1 || hits[0].ID != "i.retry" {
 		t.Fatalf("search returned %v, and the words are in a work item's "+
 			"DESCRIPTION — which no filter this engine offers can reach",
@@ -702,7 +818,7 @@ func TestAWorkItemIsFoundByItsOwnWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	indexAll(t, x)
-	if hits, _ := x.Search(t.Context(), search.LexicalQuery{Text: "backoff gateway"}); len(hits) != 0 {
+	if hits := find(t, x, search.LexicalQuery{Text: "backoff gateway"}); len(hits) != 0 {
 		t.Errorf("a removed item is still findable: %v", titles(hits))
 	}
 }
@@ -767,29 +883,16 @@ func (unreachableSource) Live(context.Context, *sql.Tx, []string) (map[string]bo
 
 func (unreachableSource) Count(context.Context, *sql.Tx) (int, error) { return 0, nil }
 
-// TestAFusedHitCarriesNoScore is a type-level claim, and it is the point of
-// [search.FusedHit] existing at all. Hydrate returned [search.LexicalHit] and
-// never set its Score, so every hit the two ranked readers in this tree render
-// carried a confident zero — and a zero that is not a value is exactly what a
-// type must refuse rather than document.
+// A HIT READ BACK CARRIES NO SCORE: [search.Indexer.Hydrate] is handed keys, so
+// a Score on what it answers would be a confident zero on every hit.
 //
-// It is asserted by REFLECTION rather than by reading a field, because the
-// claim is that the field is ABSENT: a test that read `hit.Score` and expected
-// zero would pass on the very shape this change removed.
-func TestAFusedHitCarriesNoScore(t *testing.T) {
+// Asserted by REFLECTION, because the claim is that the field is ABSENT: a test
+// that read `hit.Score` and expected zero would pass on the shape this refuses.
+func TestAHitReadBackCarriesNoScore(t *testing.T) {
 	t.Parallel()
-	if _, held := reflect.TypeFor[search.FusedHit]().FieldByName("Score"); held {
-		t.Fatal("a fused hit carries a Score — the fused number is a sum of " +
-			"reciprocal placements across two rankers and disjoint slices, " +
-			"so it is not comparable with a BM25 score and a caller reading " +
-			"it is reading a number that means nothing")
-	}
-	// AND THE RANKED ONE STILL DOES, or the split would have moved the
-	// problem rather than fixed it: a per-ranker BM25 score is exactly
-	// what the fan-out merges its own slices on.
-	if _, held := reflect.TypeFor[search.LexicalHit]().FieldByName("Score"); !held {
-		t.Fatal("a ranked hit lost its Score, which is what a slice merge " +
-			"orders on")
+	if _, held := reflect.TypeFor[search.LexicalHit]().FieldByName("Score"); held {
+		t.Fatal("a hit read back by its key carries a Score, which nothing sets — " +
+			"a reader of it reads a zero that is not one")
 	}
 }
 
@@ -937,10 +1040,7 @@ func TestAFailedIndexStepDoesNotSkipItsWindow(t *testing.T) {
 	// And the corpus really does become findable, which is the property the
 	// cursor exists to serve rather than a restatement of the assertion.
 	indexAll(t, x)
-	hits, err := x.Search(t.Context(), search.LexicalQuery{Text: "rollback deploy"})
-	if err != nil {
-		t.Fatalf("search: %v", err)
-	}
+	hits := find(t, x, search.LexicalQuery{Text: "rollback deploy"})
 	if len(hits) != 3 {
 		t.Errorf("found %d of 3 pages after a failed step: %v", len(hits), titles(hits))
 	}
@@ -984,8 +1084,7 @@ func TestAScanOverAnUnbuiltIndexSaysItCoveredNothing(t *testing.T) {
 	x := search.NewIndexerOver(db, db.Replicated().Reader(), []search.LexicalSource{search.PageSource{}})
 	scanner := search.NodeScanner{Index: x}
 
-	got, err := scanner.Scan(t.Context(), search.FanQuery{Text: "rollback", Methods: []search.Method{search.MethodLexical}},
-		search.Everything())
+	got, err := scanner.Scan(t.Context(), search.FanQuery{Text: "rollback"}, search.Everything())
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
@@ -993,14 +1092,13 @@ func TestAScanOverAnUnbuiltIndexSaysItCoveredNothing(t *testing.T) {
 		t.Fatal("a scan before the index's first lap reported a covered range, " +
 			"so its near-empty answer merges under complete coverage")
 	}
-	if len(got.Lexical) != 0 {
+	if len(got.Hits) != 0 {
 		t.Errorf("a slice that says it covered nothing carried %d hits — a range "+
-			"cannot be both scanned and unscanned", len(got.Lexical))
+			"cannot be both scanned and unscanned", len(got.Hits))
 	}
 
 	indexAll(t, x)
-	got, err = scanner.Scan(t.Context(), search.FanQuery{Text: "rollback", Methods: []search.Method{search.MethodLexical}},
-		search.Everything())
+	got, err = scanner.Scan(t.Context(), search.FanQuery{Text: "rollback"}, search.Everything())
 	if err != nil {
 		t.Fatalf("scan after the build: %v", err)
 	}
@@ -1008,8 +1106,8 @@ func TestAScanOverAnUnbuiltIndexSaysItCoveredNothing(t *testing.T) {
 		t.Fatal("a built index still reports itself building, which would make " +
 			"every search in the company permanently scoped")
 	}
-	if len(got.Lexical) != 1 {
-		t.Errorf("the built index answered with %d hits", len(got.Lexical))
+	if len(got.Hits) != 1 {
+		t.Errorf("the built index answered with %d hits", len(got.Hits))
 	}
 }
 

@@ -16,10 +16,10 @@ import (
 // Never one verdict for the node: each domain is its own log and applier, so a
 // fault is always one log's. An operation's routing and floors are its own
 // domain's, so no fault in rows it never reads routes it away, nor may a
-// domain no seat depends on go unjudged. A read crossing into a second domain asks that domain's verdict
-// too: a declared one runs only where both copies serve (a page's backlinks),
-// and a search's semantic half is best effort, skipped rather than moving the
-// search ([searchCopies]).
+// domain no seat depends on go unjudged. A read crossing into a second domain
+// asks that domain's verdict too: a declared one runs only where both copies
+// serve (a page's backlinks), and a search asks each source's
+// ([searchCopies]).
 type copyVerdict struct {
 	// shut is a copy whose FILE is not open: no log is to blame, and every
 	// domain's copy is out of service at once.

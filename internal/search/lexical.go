@@ -13,7 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/textindex"
 )
 
@@ -135,15 +134,16 @@ type Indexer struct {
 // IndexDerivation is what the indexer derives from a document's text, as a
 // number a row records beside the source version it was built from.
 //
-// BUMPED WHEN THE DERIVATION CHANGES and the text did not. A node's index is
-// its own and survives the upgrade that changes the derivation, and a row it
-// indexed under the one before still matches its source's version — so the
-// version walk alone would never look at it again, and nothing the new
-// derivation adds would ever reach a document that did not move. A row below
-// this is stale exactly as a moved source is, and the next ordinary lap
-// re-derives it: that is the whole backfill. Derivation 1 is the backlinks,
-// 2 the excerpt read as text.
-const IndexDerivation = 2
+// BUMPED WHEN THE DERIVATION CHANGES and the text did not. A row this node
+// indexed under the one before still matches its source's version, so the
+// version walk alone would never look at it again. A row below this is stale
+// as a moved source is, and the next ordinary lap derives it again: the whole
+// backfill. 1 is the backlinks, 2 the excerpt read as text, 3 a word under the
+// term its forms share, 4 a name under itself. A change to what the analyzer
+// reads is one, and owes chat's index, and the changes' where a word is read
+// otherwise, a node migration that empties it, as 0094 did: they walk only what
+// moved.
+const IndexDerivation = 4
 
 // WithLinks has this index derive the backlinks from every body it indexes,
 // through the grammar given (`doclet.Links`). Called once, at construction,
@@ -214,28 +214,11 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	// the effect a boost was reaching for, expressed in the arithmetic that
 	// is already there.
 	text := doc.Title + "\n" + doc.Title + "\n" + doc.Title + "\n" + doc.Body
-	terms := textindex.Analyze(text)
-
-	// THE POSTINGS ARE COLLECTED INTO A SLICE rather than written straight
-	// out of the map, because the multi-row insert below binds them by
-	// index and a map has no indexes. The ORDER within that slice is
-	// whatever the map yielded and is deliberately not sorted: the rows are
-	// a set, the key is (term, doc_id) and the terms of one document are
-	// unique by construction, so no two rows of one statement can collide
-	// and there is no conflict clause whose last-write-wins would make the
-	// order observable. See the insert for what that would cost if a
-	// conflict clause were ever added.
-	postings := make([]posting, 0, len(terms))
-	length := 0
-	for term, n := range terms {
-		postings = append(postings, posting{term: term, freq: n})
-		length += n
-	}
+	entries, length := textindex.Analyze(text)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO kb_docs (id, source, source_id, search_shard, container,
-		                     title, excerpt, length, source_rev, derivation,
-		                     indexed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                     length, source_rev, derivation, indexed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		-- THE SHARD IS NOT RE-STAMPED, and that is the invariant rather
 		-- than an omission: the id column is derived from the same two
 		-- source columns the bucket is, so a row's bucket cannot change
@@ -248,15 +231,12 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 		-- one, it is a corpus nobody can reason about.
 		ON CONFLICT (id) DO UPDATE SET
 			container  = excluded.container,
-			title      = excluded.title,
-			excerpt    = excluded.excerpt,
 			length     = excluded.length,
 			source_rev = excluded.source_rev,
 			derivation = excluded.derivation,
 			indexed_at = excluded.indexed_at`,
 		id, doc.Source, doc.ID, ShardOf(doc.Source, doc.ID), doc.Container,
-		doc.Title, excerptOf(doc.Title, doc.Body), length, int64(doc.Version),
-		IndexDerivation, now); err != nil {
+		length, int64(doc.Version), IndexDerivation, now); err != nil {
 		return fmt.Errorf("search: index %s: %w", id, err)
 	}
 	if err := x.writeLinks(ctx, tx, doc, id, maxVariables); err != nil {
@@ -273,21 +253,21 @@ func (x *Indexer) upsertOne(ctx context.Context, tx *sql.Tx, doc Doc, now int64,
 	// slowest of the three.
 	//
 	// NO CONFLICT CLAUSE, exactly as before: the DELETE above cleared this
-	// document's list, and (term, doc_id) is unique within it because
-	// `terms` is keyed on the term. A duplicate here would be the index
+	// document's list, and (term, doc_id) is unique within it because a
+	// document has one entry a term. A duplicate here would be the index
 	// contradicting itself rather than something to absorb, and the primary
 	// key says so.
 	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO kb_postings (term, doc_id, freq) VALUES`, `(?, ?, ?)`, "",
-		len(postings), func(i int) []any {
-			return []any{postings[i].term, id, postings[i].freq}
+		`INSERT INTO kb_postings (term, doc_id, freq, forms) VALUES`, `(?, ?, ?, ?)`, "",
+		len(entries), func(i int) []any {
+			return []any{entries[i].Term, id, entries[i].Freq, entries[i].Forms}
 		}); err != nil {
 		// THE DOCUMENT RATHER THAN THE TERM. A chunk carries hundreds of
 		// terms and the engine names the offending one in its own error,
 		// which %w carries; naming the first term of the chunk here would
 		// be a guess that reads as a fact.
 		return fmt.Errorf("search: write %d postings for %s: %w",
-			len(postings), id, err)
+			len(entries), id, err)
 	}
 	return nil
 }
@@ -350,66 +330,41 @@ func lexicalHeldStatement(n int) string {
 		binds(n) + `)`
 }
 
-// posting is one row of the inverted list, held while a document's terms are
-// turned from a map into something a multi-row insert can index into.
-type posting struct {
-	term string
-	freq int
-}
-
-// excerptLimit bounds the stored excerpt, in bytes.
-//
-// Six hundred: enough for a snippet window wherever the query terms fall in
-// the opening, and small enough that the index does not become a second copy
-// of every body. A hit whose terms are deeper in the document gets its
-// snippet cut from the excerpt, which is why this is not [knowledge.SnippetLimit].
-const excerptLimit = 600
-
-// excerptOf keeps the opening of a body for snippet rendering.
-//
-// Whitespace is collapsed first, so a markdown body's blank lines do not
-// spend the budget, and the cut goes through [textcut.Within] — a plain slice
-// splits a multi-byte rune, and the invalid UTF-8 that produces is
-// substituted by the JSON encoder and read by a model as a replacement
-// character.
-//
-// MARKED WHERE IT WAS CUT, inside the budget: a snippet marks only the end IT
-// cut, so a window reaching the end of an unmarked excerpt would end as though
-// the document did. The marker is part of the snippet's input.
-func excerptOf(title, body string) string {
-	return textcut.Within(strings.Join(strings.Fields(readingText(title, body)), " "), excerptLimit)
-}
-
 var (
 	// markdownBlockMark is what opens a line of a heading, a quote or a list.
 	markdownBlockMark = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)`)
 	})
 	// markdownRule is a line of marks alone: a thematic break or a table's rule.
+	// One `^` before both: with one in each, Go tries them at every byte of a line.
 	markdownRule = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$|^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$`)
+		return regexp.MustCompile(`^\s*(?:(?:[-*_]\s*){3,}|\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?)$`)
 	})
 )
 
 // readingText is a Markdown body's block marks taken off, line by line.
 //
 // LINE BY LINE, BEFORE ANYTHING COLLAPSES THE WHITESPACE. A mark means what it
-// means only at the start of a line, so a flattened excerpt showed "## Why this
-// matters" as words, and no reader downstream can tell it from text somebody
-// wrote. A first line that only repeats the title goes too: every surface draws
-// the excerpt under the title. Inline marks stay, for a reader that renders them.
+// means only at the start of a line, so a snippet cut from the body as it stands
+// showed "## Why this matters" as words, and no reader downstream can tell it
+// from text somebody wrote. A first line that only repeats the title goes too:
+// every surface draws the snippet under the title. Inline marks stay, for a
+// reader that renders them.
 func readingText(title, body string) string {
 	var out strings.Builder
+	out.Grow(len(body) + 1)
 	first := true
 	for line := range strings.SplitSeq(body, "\n") {
 		if markdownRule().MatchString(line) || isCodeFence(line) {
 			continue
 		}
-		line = markdownBlockMark().ReplaceAllString(line, "")
-		if strings.HasPrefix(strings.TrimSpace(line), "|") {
-			line = strings.ReplaceAll(line, "|", " ")
+		if mark := markdownBlockMark().FindStringIndex(line); mark != nil {
+			line = line[mark[1]:]
 		}
 		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "|") {
+			text = strings.TrimSpace(strings.ReplaceAll(text, "|", " "))
+		}
 		if text == "" {
 			continue
 		}
@@ -777,8 +732,8 @@ func (x *Indexer) Ready() bool { return x.ReadyFor() }
 // one of them must not be held back by the other's lap. A name this index does
 // not cover is ignored rather than refused: the source filter crosses the
 // broker, and a peer running a build that knows a corpus this one does not
-// must narrow to what it can answer — the reasoning [sourcesOf] states for the
-// same value.
+// must narrow to what it can answer, or a rolling upgrade would turn a fleet's
+// every answer partial.
 func (x *Indexer) ReadyFor(sources ...string) bool {
 	if x == nil {
 		return false

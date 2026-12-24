@@ -9,16 +9,16 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// THE DEEP RUN READS ONLY ITS ALLOWLIST: every read it may ask is a registered
-// question everybody, an administrator or an app holder may read (none decided
+// THE DEEP RUN AND A LOOK READ ONLY THEIR ALLOWLISTS: every read either may ask is a
+// registered question everybody, an administrator or an app holder may read (none decided
 // record by record), and none is about identity, sessions, credentials or
 // conversations. Mutation: add a question
 // that answers sessions, or one nobody registers, and a check fails.
-func TestTheDeepRunReadsOnlyItsAllowlist(t *testing.T) {
+func TestTheAdvisorReadsOnlyItsAllowlists(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
 	queries.Register(r, everySeam(t))
-	for _, name := range queries.AdvisorReadNames() {
+	for _, name := range slices.Concat(queries.AdvisorReadNames(), queries.LookReadNames()) {
 		posture := r.PostureOf(name)
 		if !slices.Contains(r.Names(), name) || (!posture.IsEverybody() && posture.Grant() == "") {
 			t.Errorf("%s is on the allowlist with posture %s, want a registered read everybody, an "+

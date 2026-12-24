@@ -136,8 +136,9 @@ type runningLog struct {
 	signer   *recordseal.Signer
 
 	// reader is this domain's read authority. Nil for a domain with no
-	// barrier encoder, whose reads make no freshness claim: vectors are
-	// derived and compacted, so "as of a position" has no answer about them.
+	// barrier encoder, whose reads make no freshness claim: usage days are
+	// compacted, one writer each, so "as of a position" has no answer about
+	// them.
 	reader *statelog.Reader
 
 	// lagNanos is how far behind the log this applier is, sampled on the
@@ -1143,10 +1144,10 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 
 // publisherFor builds one domain's write authority. The fence and gates come
 // off the domain's register entry: the tracker's fence reads its eviction rows
-// and its gates a deletion marker, while the vector domain declares both open
-// (a derived value has no history to protect; the fleet singleton's lease
-// stops an evicted node writing). It also returns the domain's eviction
-// reader, so readiness asks the write path's question of the same row.
+// and its gates a deletion marker, while the usage domain declares both open
+// (each subject has one writer, and what an evicted node's seats did still
+// counts). It also returns the domain's eviction reader, so readiness asks the
+// write path's question of the same row.
 func (s *stateLog) publisherFor(domain statelog.Domain, spec statelog.StreamSpec,
 	appendTo *jetstream.DomainLog, runner *statelog.Runner,
 	reserve *statelog.Reserve) (*statelog.Publisher, func(context.Context) (bool, error), error) {
@@ -1254,7 +1255,7 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 // barrierEncoder is how a domain writes the framework's barrier as a record on
 // its own log, or nil for a domain that has none. A domain without one gets no
 // read index and so no `linearizable`, correct for reads that make no freshness
-// claim (the derived, compacted vectors). [checkRegister] refuses an entry that
+// claim (the compacted usage days). [checkRegister] refuses an entry that
 // states neither ([registration.Barrier]).
 func barrierEncoder(domain statelog.Domain) func(statelog.Envelope) ([]byte, error) {
 	entry, _ := registrationFor(domain.Name())
@@ -1263,7 +1264,7 @@ func barrierEncoder(domain statelog.Domain) func(statelog.Envelope) ([]byte, err
 
 // trimmedEncoder is how a domain writes the trim's trimmed record (ADR-0080) on
 // its own log, or nil for a domain whose log writes no anchor (the compacted
-// vectors and usage) ([registration.Trimmed]). [checkRegister] refuses an
+// usage) ([registration.Trimmed]). [checkRegister] refuses an
 // encoder that disagrees with [statelog.WritesAnchors], and
 // TestEveryLogThatWritesAnchorsHasATrimmedRecord holds every domain to it, so
 // anchors with no encoder fail rather than growing an anchor per subject.
@@ -1563,12 +1564,25 @@ func floorFor(row coord.TrimFloor, found bool, domain string, generation uint32)
 	case !found, row.Generation < generation:
 		return 0, nil
 	case row.Generation > generation:
-		return 0, fmt.Errorf("engine: the published floor for %s is at generation "+
-			"%d and this node is on %d — this node's positions name a sequence "+
-			"space the fleet has left, so nothing it holds can be compared "+
-			"against the floor", domain, row.Generation, generation)
+		return 0, &floorAheadError{domain: domain, floor: row.Generation, node: generation}
 	}
 	return row.Floor, nil
+}
+
+// floorAheadError is a floor published at a later generation of domain's log than
+// this node's rows are at: the fleet re-anchored the log and this node did not. Its
+// own type, since `log_stopped` judges that ([floorWatch.unread]) and never a key
+// that could not be read.
+type floorAheadError struct {
+	domain      string
+	floor, node uint32
+}
+
+func (e *floorAheadError) Error() string {
+	return fmt.Sprintf("engine: the published floor for %s is at generation "+
+		"%d and this node is on %d — this node's positions name a sequence "+
+		"space the fleet has left, so nothing it holds can be compared "+
+		"against the floor", e.domain, e.floor, e.node)
 }
 
 // logEndsOf is a domain log's two ends as the write fences read them beside
@@ -2017,8 +2031,20 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 // again, which a reanchor may have moved to another stream since.
 func floored(health statelog.Health, domain statelog.Domain, floors publishedFloors) (statelog.Health, error) {
 	at := health.Position
+	// A LATER GENERATION'S FLOOR BOUNDS NOTHING once this health says the rows are of
+	// another history than the log: zero, as an older one's is ([floorFor]). The reads then
+	// refuse `wrong_stream`, which `log_stopped` judges ([statelog.Runner.NamedBy]). As an
+	// error they would refuse `broker_unreachable`, raising `read_refusals` over an ordinary
+	// reanchor.
+	bounds := func(err error) error {
+		var ahead *floorAheadError
+		if errors.As(err, &ahead) && (health.GenerationPassed || health.StreamRecreated || health.LogDiverged) {
+			return nil
+		}
+		return err
+	}
 	floor, err := floors.floor(domain, at.Generation, health.KeyedTo)
-	if err != nil {
+	if err = bounds(err); err != nil {
 		return health, err
 	}
 	last := uint64(0)
@@ -2026,7 +2052,7 @@ func floored(health statelog.Health, domain statelog.Domain, floors publishedFlo
 		last = *health.LastSeq
 	}
 	reach, err := floors.reach(domain, at.Generation, health.KeyedTo, last)
-	if err != nil {
+	if err = bounds(err); err != nil {
 		return health, err
 	}
 	first := uint64(0)
@@ -2293,8 +2319,9 @@ func (o joinOutcome) waits() statelog.StopCause {
 
 // unanswered is the outcome of a join that found no snapshot to install, by what
 // the donors answered. BY THEIR ANSWERS, never by how long this node has asked: a
-// peer that has just re-anchored copies its estate for as long as that takes,
-// and one that is gone answers nothing from the first ask on.
+// peer that has just re-anchored copies its estate first, and one that is gone answers
+// nothing from the first ask on. An answer no snapshot follows is the runner's to stop
+// believing ([statelog.SnapshotAwaited]).
 func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
 	switch {
 	case none.Busy || slices.ContainsFunc(none.Unready, n.donates):
@@ -2327,7 +2354,9 @@ func (n joinNeed) donates(node string) bool {
 	// Empty is a node that has not concluded since its reanchor
 	// ([stateLog.forgetSkip]).
 	switch statelog.SkipReason(n.rows[i].SnapshotSkip) {
-	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging:
+	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging,
+		// Of a later reanchor, which this node is about to learn of: it adopts too.
+		statelog.SkipGenerationPassed:
 		return true
 	}
 	// It waits for somebody (another of its logs ends below its rows, or holds
@@ -2514,7 +2543,7 @@ func (s *stateLog) snapshotAsked(outcome joinOutcome, need joinNeed) {
 			continue
 		}
 		if outcome == joinDonorUnready {
-			running.runner.SnapshotFound()
+			running.runner.SnapshotComing()
 			continue
 		}
 		running.runner.SnapshotAsked(outcome.waits())

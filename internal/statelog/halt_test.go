@@ -125,6 +125,13 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotUnasked()
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "`statelog_rejoin_deferred`"},
+		// ITS PEER IS ALIVE, so the line says to look there and wait, never to evict it.
+		{statelog.StopNotOffered, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotComing()
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, "nothing is lost by waiting"},
 		{statelog.StopUndecided, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -147,7 +154,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
 			h := tc.stop(t)
-			halt, stands := h.runner.Halted(afterGrace())
+			halt, stands := h.runner.Halted(afterGrace().Add(statelog.SnapshotAwaited))
 			if !stands || halt.Cause != tc.cause || halt.At.Stream != probeStream {
 				t.Fatalf("Halted = %+v (%v), want %s on %s", halt, stands, tc.cause, probeStream)
 			}
@@ -181,7 +188,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			explained := statelog.RefuseStalled
 			switch tc.cause {
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
-				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked,
+				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked, statelog.StopNotOffered,
 				statelog.StopUndecided, statelog.StopUndecidedRebuilt:
 				explained = statelog.RefuseWrongStream
 			}
@@ -497,6 +504,33 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		}
 		if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopPassed {
 			t.Errorf("Halted = %+v (%v) once only evicted nodes hold it, want %s", halt, stands, statelog.StopPassed)
+		}
+	})
+
+	// A PEER THAT SAYS A SNAPSHOT IS COMING IS BELIEVED FOR AN HOUR, however often it says
+	// so: one whose copy never ends answers like one that has just begun, and no other
+	// alarm speaks of the log. An offer ends the hour, and its transfer takes what it takes.
+	//
+	// Mutation: believe it for good, start the hour again on every answer, or let an offer
+	// leave it running, and this fails.
+	t.Run("a log a peer re-anchored, whose snapshot never comes", func(t *testing.T) {
+		t.Parallel()
+		h := appliedThrough(t, 1)
+		passByPeer(t, h)
+		before := time.Now()
+		h.runner.SnapshotComing()
+		first := time.Now()
+		h.runner.SnapshotComing()
+		if halt, stands := h.runner.Halted(before.Add(statelog.SnapshotAwaited)); stands {
+			t.Errorf("Halted = %+v inside the hour, want none", halt)
+		}
+		if halt, stands := h.runner.Halted(first.Add(statelog.SnapshotAwaited + 1)); !stands ||
+			halt.Cause != statelog.StopNotOffered {
+			t.Errorf("Halted = %+v (%v) once the hour is over, want %s", halt, stands, statelog.StopNotOffered)
+		}
+		h.runner.SnapshotFound()
+		if halt, stands := h.runner.Halted(first.Add(24 * statelog.SnapshotAwaited)); stands {
+			t.Errorf("Halted = %+v as an offered snapshot transfers, want none", halt)
 		}
 	})
 

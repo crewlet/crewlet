@@ -86,13 +86,11 @@ type looking struct{ summary any }
 
 func (looking) Assigned() bool { return true }
 
-func (l looking) Look(_ context.Context, _ time.Time, findings []advisor.Lookable,
-	answered func(advisor.Looked)) (any, error) {
-
+func (l looking) Look(_ context.Context, _ time.Time, findings []advisor.Lookable, keep duty.Keep) (any, error) {
 	for _, f := range findings {
 		out := f.Unclear([]string{"the engine's errors"})
 		out.Outcome, out.Cause, out.Advice = advisor.LookByHand, "The disk is full.", "Free room on it."
-		answered(out)
+		keep.Answered(out)
 	}
 	return l.summary, nil
 }

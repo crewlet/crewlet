@@ -182,7 +182,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// a halted one, raised or held off, and one that ends below this node's rows,
 		// from its first reading. The worst of the rest, because the reading describes
 		// one NODE: averaging would hide the one log that is behind.
-		_, judged := running.runner.Judged()
+		refuses, judged := running.runner.Judged()
 		if halt, halted := running.runner.Halted(now); halted {
 			d.Stopped = &halt
 		} else if rewind, rewound := running.runner.Rewound(now); rewound {
@@ -196,7 +196,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
 		// than taken, because its age is an interval between observations —
 		// one taken per poll would make it whatever the poll rate is.
-		d.FloorUnknownFor, d.FloorUnknownCause = r.floors.of(name)
+		d.FloorUnknownFor, d.FloorUnknownCause = r.floors.unread(name, refuses == statelog.RefuseWrongStream)
 		d.FeedDeadLetters = feedLetters[name]
 		// AT THE CEILING THE STREAM READ ABOVE FOUND IT HOLDING: a log whose
 		// census counts readers of its own and whose stream this pass could
@@ -551,19 +551,18 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	if r.alarms != nil {
 		out.Up, _ = r.alarms.Standing()
 	}
-	out.SemanticCoverage = r.semanticCoverage()
 	// THE INBOUND GROUP'S UNHANDLED DELIVERIES, beside the feeds' dead
 	// letters the domains' rows read (feeddeadletters.go): node-wide, since
 	// the group is the fleet's one.
 	out.InboundDeadLetters = r.feedLetters.readInbound(ctx, now)
-	if r.index != nil {
-		r.index(ctx, &out)
-	}
 	if r.objects != nil {
 		r.objects(now, &out)
 	}
 	if r.shortCopies != nil {
 		r.shortCopies(now, &out)
+	}
+	if r.stoppedWrites != nil {
+		r.stoppedWrites(&out)
 	}
 	if r.waiting != nil {
 		r.waiting(now, &out)
@@ -660,19 +659,18 @@ func (r *retention) observed(out *statelog.Reading, window []metrics.Snapshot) {
 	// [metrics.Recorder.Read]'s cumulative series.
 	//
 	// The alarms below apply a threshold, and a threshold against a counter
-	// that only grows LATCHES: `search_degraded` fires on a fraction being
-	// above zero, so one degraded search after boot lights it for the life
-	// of the process and it can never go out; `search_slow` and
-	// `barrier_slow` take a maximum, so one slow observation ever is
-	// permanent. `crewlet retention status` derives its exit code from
-	// these, so a cron watching it then fires for ever too. That is what
-	// [metrics.Window] was written for, and reading Read() here is what
-	// left it with no caller at all.
+	// that only grows LATCHES: `search_scoped` fires on a fraction being above
+	// zero, so one scoped search after boot lights it for the life of the
+	// process and it can never go out; `search_slow` and `barrier_slow` take a
+	// maximum, so one slow observation ever is permanent. `crewlet retention
+	// status` derives its exit code from these, so a cron watching it then
+	// fires for ever too. That is what [metrics.Window] was written for, and
+	// reading Read() here is what left it with no caller at all.
 
-	// THE ANSWER COUNTERS FIRST, because two alarms are FRACTIONS of them
-	// and a fraction needs its denominator before either numerator means
+	// THE ANSWER COUNTERS FIRST, because `search_scoped` is a FRACTION of
+	// them and a fraction needs its denominator before its numerator means
 	// anything.
-	var answers, scoped, degraded uint64
+	var answers, scoped uint64
 	for _, snapshot := range window {
 		if snapshot.Name != metrics.TrackerSearchAnswers {
 			continue
@@ -681,13 +679,9 @@ func (r *retention) observed(out *statelog.Reading, window []metrics.Snapshot) {
 		if snapshot.Attrs["coverage"] == "scoped" {
 			scoped += snapshot.Total
 		}
-		if snapshot.Attrs["semantic"] == "skipped" {
-			degraded += snapshot.Total
-		}
 	}
 	if answers > 0 {
 		out.SearchScopedFraction = float64(scoped) / float64(answers)
-		out.SearchDegradedFraction = float64(degraded) / float64(answers)
 	}
 
 	// AND THE FLEET'S HISTORY READS, the same fraction over a different

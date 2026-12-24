@@ -23,10 +23,12 @@ const (
 	// SettingSignIn is the company's sign-in policy, answered on
 	// `sign_in_policy`.
 	SettingSignIn SettingGroup = "sign_in"
+	// SettingAdvisor is the Advisor's: what its model may do with nobody asked.
+	SettingAdvisor SettingGroup = "advisor"
 )
 
 // SettingGroups are every group.
-var SettingGroups = []SettingGroup{SettingCompany, SettingCode, SettingKnowledge, SettingSignIn}
+var SettingGroups = []SettingGroup{SettingCompany, SettingCode, SettingKnowledge, SettingSignIn, SettingAdvisor}
 
 // SettingKind is what a setting's value is, and so how a screen types it.
 type SettingKind string
@@ -69,9 +71,7 @@ type SettingRow struct {
 	// Value is what the engine applies: a string for text, a zone or a
 	// container, a list of strings for containers, a bool for a switch.
 	Value any `json:"value"`
-	// Default is what it applies where the document writes nothing. Where
-	// the engine derives it from the rest of the document (search by meaning,
-	// from providers.embeddings), what it derives for this company.
+	// Default is what it applies where the document writes nothing.
 	Default any `json:"default"`
 	// Set is whether the company document writes Key.
 	Set bool `json:"set"`
@@ -127,6 +127,13 @@ var settings = []setting{
 			return c.Location().String(), c.Timezone != ""
 		},
 		unset: func(c *config.Company) { c.Timezone = "" }},
+	// WHATEVER MODEL THE ADVISOR HAS, or none yet: what it may do is decided
+	// before it can do anything.
+	{key: "advisor.acts_alone", group: SettingAdvisor, kind: SettingSwitch, applies: always,
+		read: func(c *config.Company) (any, bool) {
+			return c.Advisor.MayActAlone(), c.Advisor.ActsAlone != nil
+		},
+		unset: func(c *config.Company) { c.Advisor.ActsAlone = nil }},
 	{key: "code.identity_domain", group: SettingCode, kind: SettingText, applies: hostsCode,
 		read: func(c *config.Company) (any, bool) {
 			return c.Code.IdentityDomainResolved(), c.Code.IdentityDomain != ""
@@ -151,11 +158,6 @@ var settings = []setting{
 			return scope, len(scope) > 0
 		},
 		unset: func(c *config.Company) { c.Knowledge.KnowledgeScope = nil }},
-	{key: "knowledge.vectors", group: SettingKnowledge, kind: SettingSwitch, applies: hasKnowledge,
-		read: func(c *config.Company) (any, bool) {
-			return c.VectorsEnabled(), c.Knowledge.Vectors != nil
-		},
-		unset: func(c *config.Company) { c.Knowledge.Vectors = nil }},
 }
 
 // settingsAnswer is every row that applies to c, beside its defaults.
@@ -167,9 +169,9 @@ func settingsAnswer(c *config.Company) SettingsAnswer {
 		}
 		value, set := s.read(c)
 		// A COPY WITH THE KEY UNWRITTEN, so a default the engine derives
-		// from the rest of the document is derived from this company's
-		// (vectors follow its embeddings provider). Shallow is enough: each
-		// unset assigns a field of a value struct, never through a pointer.
+		// from the rest of the document is derived from this company's.
+		// Shallow is enough: each unset assigns a field of a value struct,
+		// never through a pointer.
 		d := *c
 		s.unset(&d)
 		def, _ := s.read(&d)

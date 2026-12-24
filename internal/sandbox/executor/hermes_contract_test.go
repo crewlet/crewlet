@@ -221,16 +221,19 @@ spec.loader.exec_module(m)
 hooks = {}
 class Ctx:
     def register_hook(self, name, fn, **kw):
-        hooks[name] = fn
+        hooks.setdefault(name, []).append(fn)
 m.register(Ctx())
+def fire(name, **kw):
+    for fn in hooks[name]:
+        fn(**kw)
 seen = []
-hooks["pre_llm_call"](session_id="run", parent_session_id="")
-hooks["pre_llm_call"](session_id="sub", parent_session_id="run")
-hooks["pre_llm_call"](session_id="other", parent_session_id="")
+fire("pre_llm_call", session_id="run", parent_session_id="")
+fire("pre_llm_call", session_id="sub", parent_session_id="run")
+fire("pre_llm_call", session_id="other", parent_session_id="")
 seen.append(dict(m._turn))
-hooks["post_llm_call"](session_id="sub")
+fire("post_llm_call", session_id="sub")
 seen.append(dict(m._turn))
-hooks["post_llm_call"](session_id="run")
+fire("post_llm_call", session_id="run")
 seen.append(dict(m._turn))
 print(json.dumps(seen))
 `
@@ -282,15 +285,10 @@ func TestADelegatedSubagentsTurnIsNoTurnOfTheHermesRuns(t *testing.T) {
 	}
 }
 
-// hermesRotationProbe runs the plugin, afresh in a home of its own, against
-// three stores and fires the turn hooks as 0.23.3 fires them where
-// compression.in_place is false (measured): the run's turn starts, a
-// compaction rotates it mid-turn, the turn ends under the child, and the next
-// turn starts under the child, each with parent_session_id empty. In the
-// first store a compaction ended the run and a branch's end comes first; in
-// the second the run never ended "compression"; in the third the child is a
-// tool's. It prints the plugin's turn after each of the last three hooks.
-const hermesRotationProbe = `import importlib.util, json, os, sqlite3, sys
+// hermesTurnProbe runs the plugin over one of the stores (argv[4]), in a
+// process of its own as a run's gateway is, and fires the hooks argv[5] lists.
+// It prints after each the plugin's turn and whether it marks a request open.
+const hermesTurnProbe = `import importlib.util, json, os, sqlite3, sys
 os.environ["CREWLET_HERMES_PLUGIN"] = sys.argv[2]
 stores = {
     "rotated": [("run", None, "cli", "{}", "compression"), ("child", "run", "cli", "{}", None),
@@ -300,36 +298,80 @@ stores = {
     "a tool's child": [("run", None, "cli", "{}", "compression"), ("child", "run", "tool", "{}", None),
                        ("branch", "run", "tool", "{}", None)],
 }
-out = {}
-for name, rows in stores.items():
-    home = os.path.join(sys.argv[3], str(len(out)))
-    os.makedirs(home)
-    os.environ["HERMES_HOME"] = home
-    db = sqlite3.connect(os.path.join(home, "state.db"))
-    db.execute("create table sessions (id text primary key, parent_session_id text, source text, model_config text, "
-               "end_reason text)")
-    db.executemany("insert into sessions values (?, ?, ?, ?, ?)", rows)
-    db.commit()
-    db.close()
-    spec = importlib.util.spec_from_file_location("crewlet_plugin_%d" % len(out), sys.argv[1])
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    hooks = {}
-    class Ctx:
-        def register_hook(self, hook, fn, **kw):
-            hooks[hook] = fn
-    m.register(Ctx())
-    seen = []
-    hooks["pre_llm_call"](session_id="run", parent_session_id="")
-    hooks["post_llm_call"](session_id="branch")
-    seen.append(dict(m._turn))
-    hooks["post_llm_call"](session_id="child")
-    seen.append(dict(m._turn))
-    hooks["pre_llm_call"](session_id="child", parent_session_id="")
-    seen.append(dict(m._turn))
-    out[name] = seen
-print(json.dumps(out))
+home = os.environ["HERMES_HOME"] = sys.argv[3]
+db = sqlite3.connect(os.path.join(home, "state.db"))
+db.execute("create table sessions (id text primary key, parent_session_id text, source text, model_config text, "
+           "end_reason text)")
+db.executemany("insert into sessions values (?, ?, ?, ?, ?)", stores[sys.argv[4]])
+db.commit()
+db.close()
+spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+hooks = {}
+class Ctx:
+    def register_hook(self, hook, fn, **kw):
+        hooks.setdefault(hook, []).append(fn)
+m.register(Ctx())
+seen = []
+for step in json.loads(sys.argv[5]):
+    for fn in hooks[step["hook"]]:
+        fn(session_id=step["session"], parent_session_id="", api_request_id=step["request"], tool_name="terminal",
+           result="x")
+    with open(json.load(open(sys.argv[2]))["open"], encoding="utf-8") as f:
+        seen.append({"running": m._turn["running"], "session": m._turn["session"], "open": bool(f.read())})
+print(json.dumps(seen))
 `
+
+// hermesTurn is the plugin's own account of the run's turn, and whether it marks
+// a model request open.
+type hermesTurn struct {
+	Running bool   `json:"running"`
+	Session string `json:"session"`
+	Open    bool   `json:"open"`
+}
+
+// hermesHook is one hook Hermes fires, for a session and a request of it.
+type hermesHook struct {
+	Hook    string `json:"hook"`
+	Session string `json:"session"`
+	Request string `json:"request"`
+}
+
+// hermesTurns is the plugin's turn after each of the hooks fired over store
+// ([hermesTurnProbe]).
+func hermesTurns(t *testing.T, store string, fired ...hermesHook) []hermesTurn {
+	t.Helper()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's plugin", "install python3")
+	plugin, settings := hermesPluginOf(t, sandbox.RunRequest{})
+	dir := t.TempDir()
+	settings["record"], settings["open"] = filepath.Join(dir, "record.jsonl"), filepath.Join(dir, "open")
+	// A hand its launch turned off: its hook is registered, and hands nothing.
+	settings["checkouts"] = map[string]any{"config": filepath.Join(dir, "config")}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{"open": nil, "nested-off": nil, "settings.json": raw} {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps, err := json.Marshal(fired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(python, "-I", "-c", hermesTurnProbe, plugin, filepath.Join(dir, "settings.json"), t.TempDir(),
+		store, string(steps)).Output()
+	if err != nil {
+		t.Fatalf("the probe: %v", err)
+	}
+	var seen []hermesTurn
+	if err := json.Unmarshal(out, &seen); err != nil {
+		t.Fatalf("the probe printed %q: %v", out, err)
+	}
+	return seen
+}
 
 // A HERMES RUN'S NOTES FOLLOW ITS SESSION INTO A COMPACTION'S CHILD: where
 // the box's compression.in_place is false, 0.23.3 rotates the run's session
@@ -345,37 +387,57 @@ print(json.dumps(out))
 // and a row goes red.
 func TestAHermesRunsNotesFollowItsSessionIntoACompactionsChild(t *testing.T) {
 	t.Parallel()
-	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's plugin", "install python3")
-	plugin, settings := hermesPluginOf(t, sandbox.RunRequest{})
-	settings["record"] = filepath.Join(t.TempDir(), "record.jsonl")
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(file, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command(python, "-I", "-c", hermesRotationProbe, plugin, file, t.TempDir()).Output()
-	if err != nil {
-		t.Fatalf("the probe: %v", err)
-	}
-	type turn struct {
-		Running bool   `json:"running"`
-		Session string `json:"session"`
-	}
-	var seen map[string][]turn
-	if err := json.Unmarshal(out, &seen); err != nil {
-		t.Fatalf("the probe printed %q: %v", out, err)
-	}
-	unmoved := []turn{{true, "run"}, {true, "run"}, {true, "run"}}
-	for store, want := range map[string][]turn{
-		"rotated":                       {{true, "run"}, {false, "child"}, {true, "child"}},
-		"run not ended by a compaction": unmoved,
-		"a tool's child":                unmoved,
+	of := func(session string) hermesTurn { return hermesTurn{Running: true, Session: session} }
+	for store, want := range map[string][]hermesTurn{
+		"rotated":                       {of("run"), of("run"), {Session: "child"}, of("child")},
+		"run not ended by a compaction": {of("run"), of("run"), of("run"), of("run")},
+		"a tool's child":                {of("run"), of("run"), of("run"), of("run")},
 	} {
-		if !slices.Equal(seen[store], want) {
-			t.Errorf("%s: after each of the last three hooks the plugin's turn is %+v, want %+v", store, seen[store], want)
+		seen := hermesTurns(t, store, hermesHook{Hook: "pre_llm_call", Session: "run"},
+			hermesHook{Hook: "post_llm_call", Session: "branch"}, hermesHook{Hook: "post_llm_call", Session: "child"},
+			hermesHook{Hook: "pre_llm_call", Session: "child"})
+		if !slices.Equal(seen, want) {
+			t.Errorf("%s: after each hook the plugin's turn is %+v, want %+v", store, seen, want)
+		}
+	}
+}
+
+// A HOOK HERMES FIRED INTO NOTHING COSTS THE RUN NO TURN AND LEAVES NO REQUEST
+// OPEN: a reload empties Hermes's hooks before it loads the plugins again. The
+// next hook of a session the gateway turns for starts the turn; a subagent's, a
+// branch's or an unknown one's never does, nor a request sent once the turn has
+// ended, as a background review's is under the run's own session. A session's
+// next request, or its turn's end, says its last is over; another's stays open.
+//
+// Mutation: drop missed from any hook or the store's word on whose a session is,
+// start a known session's turn again, or drop either way a request is over, and
+// a row goes red.
+func TestAHookHermesFiredIntoNothingCostsTheRunNoTurn(t *testing.T) {
+	t.Parallel()
+	const start, end, sent, answered, result = "pre_llm_call", "post_llm_call", "pre_api_request", "post_api_request", "transform_tool_result"
+	running, open, over := hermesTurn{Running: true, Session: "run"}, hermesTurn{Running: true, Session: "run", Open: true}, hermesTurn{Session: "run"}
+	const plain = "run not ended by a compaction"
+	for name, c := range map[string]struct {
+		store string
+		fired []hermesHook
+		want  []hermesTurn
+	}{
+		"a request starts it":          {plain, []hermesHook{{sent, "run", "1"}, {answered, "run", "1"}}, []hermesTurn{open, running}},
+		"an answer starts it":          {plain, []hermesHook{{answered, "run", "1"}}, []hermesTurn{running}},
+		"a tool's result starts it":    {plain, []hermesHook{{result, "run", ""}}, []hermesTurn{running}},
+		"a compaction's child does":    {"rotated", []hermesHook{{answered, "child", "1"}}, []hermesTurn{{Running: true, Session: "child"}}},
+		"a subagent does not":          {plain, []hermesHook{{answered, "child", "1"}, {result, "run", ""}}, []hermesTurn{{}, running}},
+		"a branch does not":            {"rotated", []hermesHook{{answered, "branch", "1"}}, []hermesTurn{{}}},
+		"a tool's child does not":      {"a tool's child", []hermesHook{{answered, "child", "1"}}, []hermesTurn{{}}},
+		"an unknown session does not":  {plain, []hermesHook{{answered, "other", "1"}}, []hermesTurn{{}}},
+		"a review past an end alone":   {plain, []hermesHook{{end, "run", ""}, {answered, "run", "2"}}, []hermesTurn{over, over}},
+		"a review past a whole turn":   {plain, []hermesHook{{start, "run", ""}, {end, "run", ""}, {answered, "run", "2"}}, []hermesTurn{running, over, over}},
+		"the next request ends one":    {plain, []hermesHook{{sent, "run", "1"}, {sent, "run", "2"}, {answered, "run", "2"}}, []hermesTurn{open, open, running}},
+		"the turn's end ends one":      {plain, []hermesHook{{sent, "run", "1"}, {end, "run", ""}}, []hermesTurn{open, over}},
+		"a subagent's stays past both": {plain, []hermesHook{{start, "run", ""}, {sent, "child", "1"}, {sent, "run", "2"}, {answered, "run", "2"}, {end, "run", ""}}, []hermesTurn{running, open, open, open, {Session: "run", Open: true}}},
+	} {
+		if seen := hermesTurns(t, c.store, c.fired...); !slices.Equal(seen, c.want) {
+			t.Errorf("%s: after each hook the plugin's turn is %+v, want %+v", name, seen, c.want)
 		}
 	}
 }
@@ -429,15 +491,92 @@ for pause in json.loads(sys.argv[4]):
 print(json.dumps({"results": out, "rendering": sorted(m._renders), "outlasted": outlasted}))
 `
 
+// hermesReloadProbe loads the plugin argv[1] three times in one process, the first
+// two at once, under the settings argv[2], and prints what is there once: the notes' polls, the marks in
+// the record for one lost request, and the open file argv[3] after a request the
+// first load's hooks saw sent and the last's saw answered.
+const hermesReloadProbe = `import importlib.util, json, logging, os, sys, threading
+os.environ["CREWLET_HERMES_PLUGIN"] = sys.argv[2]
+both = threading.Barrier(2)
+def meet(settings):
+    try:
+        both.wait(1)
+    except threading.BrokenBarrierError:
+        pass
+    return settings()
+def load():
+    hooks = {}
+    class Ctx:
+        def register_hook(self, name, fn, **kw):
+            hooks.setdefault(name, []).append(fn)
+    spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    settings = m._settings
+    m._settings = lambda: meet(settings)
+    m.register(Ctx())
+    return hooks
+def fire(hooks, name, **kw):
+    for fn in hooks[name]:
+        fn(**kw)
+loads = []
+at_once = [threading.Thread(target=lambda: loads.append(load())) for _ in range(2)]
+for t in at_once:
+    t.start()
+for t in at_once:
+    t.join()
+first = loads[0]
+fire(first, "pre_api_request", api_request_id="r1")
+last = load()
+logging.getLogger("agent.stream_diag").warning("Stream drop on attempt 1/3")
+lost = open(json.load(open(sys.argv[2]))["record"]).read().count('"crewlet.request_lost"')
+fire(last, "post_api_request", api_request_id="r1", usage={}, response={})
+print(json.dumps({"polls": sum(t.name == "crewlet-notes" for t in threading.enumerate()), "lost": lost,
+                  "open": open(sys.argv[3]).read(), "hooks": {n: len(f) for n, f in last.items()} ==
+                  {n: len(f) for n, f in first.items()}}))
+sys.stdout.flush()
+os._exit(0)
+`
+
+// A PLUGIN HERMES LOADS AGAIN IN A RUNNING GATEWAY GOES ON AS ONE: its notes are
+// polled once, a lost request is marked once, and a request sent before the load
+// and answered after it is no longer open.
+//
+// Mutation: make the hooks anew at each load, and all three go red; register none
+// at a later load, and the open request stays; let two loads in at once, and the
+// notes are polled twice.
+func TestAHermesPluginLoadedAgainGoesOnAsOne(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's plugin", "install python3")
+	plugin, _ := hermesPluginOf(t, sandbox.RunRequest{})
+	dir := t.TempDir()
+	open := filepath.Join(dir, "open")
+	settings, err := json.Marshal(map[string]any{"record": filepath.Join(dir, "record"), "open": open,
+		"notes_url_file": filepath.Join(dir, "none")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(python, "-I", "-c", hermesReloadProbe, plugin, filepath.Join(dir, "settings.json"), open).Output()
+	if err != nil {
+		t.Fatalf("the plugin loaded again: %v", err)
+	}
+	if got, want := strings.TrimSpace(string(out)), `{"polls": 1, "lost": 1, "open": "", "hooks": true}`; got != want {
+		t.Errorf("a plugin loaded three times does %s, want %s", got, want)
+	}
+}
+
 // HERMES'S RENDER OF A LATER CHECKOUT IS BOUNDED, NEVER STARTED TWICE, AND
 // SAID ONCE IT KEEPS FAILING: every firing finding a render running (a
 // parallel batch's too) waits on it within its bound; a late result serves a
 // later firing unless what it read changed (then rendered again), its claim
 // taking the home's names of then; a render fails once per bound it outlives,
-// once where it raised, and an answer clears the count; at three the checkout
-// is claimed as left out, said with the last error, else as late; no render
-// starts without the render's reserve, no claim without its own; no firing
-// outlasts the hook bound, a slow stamp or name read included (plugin's _gate).
+// once where it raised, and an answer clears the count; the third alone renders
+// each part apart; at three the checkout is claimed as left out, said with the
+// last error, else as late; no render starts without the render's reserve, no
+// claim without its own; no firing outlasts the hook bound (plugin's _gate).
 //
 // Mutation: undo any of these (a failure per firing finding a render running,
 // a late raise counted twice, an error forgotten), and a row goes red.
@@ -454,6 +593,7 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 		want                                []string // each firing's result, "" for none
 		starts                              int
 		said, unsaid                        string // in the gate the last claim read
+		renders                             string // each render, s whole and a its parts apart, "" unread
 	}{
 		{name: "in time", render: "pass", pauses: "[0]", reserve: 1, want: []string{"cloned\n\nHANDED"}, starts: 1},
 		{name: "a parallel batch waits on one render", render: "time.sleep(0.5)", pauses: "[0]", width: 4, reserve: 1,
@@ -470,7 +610,7 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 		{name: "late at three firings", render: "time.sleep(60)", pauses: "[0, 0, 0]", reserve: 1,
 			want: []string{"", "", "cloned\n\nHANDED"}, starts: 1, said: late},
 		{name: "failing at three firings", render: "raise RuntimeError('boom')", pauses: "[0, 0, 0]", reserve: 1,
-			want: []string{"", "", "cloned\n\nHANDED"}, starts: 3, said: failed},
+			want: []string{"", "", "cloned\n\nHANDED"}, starts: 3, said: failed, renders: "ssa"},
 		{name: "late, then raising, fails once", pauses: "[0, 1.5, 0]", reserve: 1,
 			render: "if len(open(STARTS).read()) == 1:\n        time.sleep(2.5)\n    raise RuntimeError('boom')",
 			want:   []string{"", "", "cloned\n\nHANDED"}, starts: 3, said: failed},
@@ -488,7 +628,7 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 		{name: "an answer clears the failures before it", pauses: "[0, 0, 0, 0]", reserve: 1,
 			render: "n = len(open(STARTS).read())\n    if n == 3:\n        open(STAMP, 'w').write('v2')\n" +
 				"    if n != 3:\n        raise RuntimeError('boom')",
-			want: []string{"", "", "cloned\n\nHANDED", ""}, starts: 4},
+			want: []string{"", "", "cloned\n\nHANDED", ""}, starts: 4, renders: "ssas"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -506,9 +646,9 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 				"def _read(path):\n    try:\n        return open(path).read()\n    except OSError:\n        return \"\"\n" +
 				"def skill_names():\n    " + names + "\n    return {\"home\": _read(TAKEN)}\n" +
 				"def checkout_stamp(root):\n    s = _read(STAMP)\n    if s == \"slow\":\n        time.sleep(5)\n    return s\n" +
-				"def checkout_gate(roots, window):\n    taken = {\"home\": _read(TAKEN)}\n" +
-				"    open(STARTS, \"a\").write(\"s\")\n    " + c.render +
-				"\n    return {\"checkouts\": {roots[0]: {\"text\": \"T\"}}, \"taken\": taken}\n"
+				"def checkout_gate(roots, window, apart=False):\n    taken = {\"home\": _read(TAKEN)}\n" +
+				"    open(STARTS, \"a\").write(\"a\" if apart else \"s\")\n    " + c.render +
+				"\n    return {\"checkouts\": {roots[0]: {\"text\": \"T\", \"skills\": [\"/r/s\"]}}, \"taken\": taken}\n"
 			settings, _ := json.Marshal(map[string]any{"checkouts": map[string]any{"helper": filepath.Join(dir, "helper"),
 				"config": filepath.Join(dir, "nested.json"), "carry": filepath.Join(dir, "carry.py"), "margin": 1,
 				"render_reserve": c.reserve, "claim_reserve": c.reserve / 2}})
@@ -546,6 +686,9 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 			starts, _ := os.ReadFile(filepath.Join(dir, "starts"))
 			if len(starts) != c.starts {
 				t.Errorf("Hermes was asked to render %d times, want %d", len(starts), c.starts)
+			}
+			if c.renders != "" && string(starts) != c.renders {
+				t.Errorf("the renders were %q, want %q", starts, c.renders)
 			}
 			gate, _ := os.ReadFile(filepath.Join(dir, "gate.json"))
 			if c.said != "" && !strings.Contains(string(gate), c.said) {

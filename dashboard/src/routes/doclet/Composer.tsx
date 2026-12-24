@@ -64,7 +64,6 @@ import {
 } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { shownImage } from "~/lib/markdown.ts";
-import { resolveSearchMode } from "~/lib/search.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useQuiet } from "~/lib/useQuiet.ts";
@@ -166,13 +165,11 @@ export function Composer() {
     (p) => p.title.toLowerCase() === name.toLowerCase(),
   );
 
-  // SIMILAR PAGES: the knowledge search on the title, in the mode the engine
-  // serves by default.
-  const probe = useSearchQuery("knowledge", { q: "", mode: "semantic" });
+  // SIMILAR PAGES: the knowledge search on the title.
   const similar = useSearchQuery(
     "knowledge",
-    { q: quietTitle, mode: resolveSearchMode(null, probe.data) },
-    { enabled: quietTitle.length >= 3 && probe.data !== null },
+    { q: quietTitle },
+    { enabled: quietTitle.length >= 3 },
   );
 
   const titleBudget = textBudget(title, PAGE_TITLE_MAX_BYTES, "a page's title");
@@ -478,6 +475,11 @@ export function Composer() {
             </h2>
             {quietTitle.length < 3 ? (
               <p className="knowledge-note">Similar pages appear as you type.</p>
+            ) : similar.error ? (
+              <p className="knowledge-note">Page search did not run.</p>
+            ) : similar.data?.available === false ? (
+              // DOCLET'S SEARCH IS UNAVAILABLE only while this node's index builds.
+              <p className="knowledge-note">Still indexing. Try again shortly.</p>
             ) : similar.data && similar.data.hits.length === 0 ? (
               <p className="knowledge-note">Nothing similar yet.</p>
             ) : similar.data ? (

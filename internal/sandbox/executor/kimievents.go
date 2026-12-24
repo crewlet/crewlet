@@ -682,7 +682,7 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 		d.transcript.said(text)
 	case "user_message":
 		if strings.HasPrefix(it.ItemID, kimiNotePrefix) {
-			d.transcript.add(activityline.Words(activityline.TagSteer, firstLine(it.Text, transcriptDetailLimit)))
+			d.transcript.handed(it.Text)
 		}
 	case "tool_call":
 		d.completed(it)
@@ -723,6 +723,9 @@ func (d *kimiEvents) completed(it kimiItem) {
 			return
 		}
 		d.transcript.ok(seq, activityline.Took{})
+		if meetToolOf(it.Name).hears {
+			d.transcript.answeredInMeet(looseString(it.Output))
+		}
 		return
 	}
 	why := firstNonBlank(errorText(it.Error), looseString(it.Output))

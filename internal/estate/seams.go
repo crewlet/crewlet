@@ -233,11 +233,7 @@ func (w Work) CarriedProject(ctx context.Context, q worklet.ProjectDetailQuery) 
 // search no node could run is an error, never an empty answer: "nothing
 // matched" would send the seat off to file what it was looking for.
 func (w Work) Search(ctx context.Context, q worklet.SearchQuery) (worklet.SearchAnswer, error) {
-	if !q.Mode.Valid() {
-		return worklet.SearchAnswer{}, fmt.Errorf("worklet: unknown search mode %q; "+
-			"the modes are hybrid, keyword and semantic", q.Mode)
-	}
-	return call(ctx, w.r, opWorkSearch, nil, workSearchArgs{Text: q.Text, Limit: q.Limit, Mode: q.Mode})
+	return call(ctx, w.r, opWorkSearch, nil, workSearchArgs{Text: q.Text, Limit: q.Limit})
 }
 
 // Workload answers a unit's workload, its days cut on loc.
@@ -1186,7 +1182,7 @@ func (Knowledge) CanSearch(*org.Role, *org.Organization) bool { return true }
 // told the company wrote nothing down would write a duplicate of a page that
 // exists.
 func (k Knowledge) Search(ctx context.Context, q knowledge.Query) knowledge.Result {
-	args := knowledgeArgs{Text: q.Text, Limit: q.Limit, Mode: q.Mode, Scoped: q.Org != nil}
+	args := knowledgeArgs{Text: q.Text, Limit: q.Limit, Scoped: q.Org != nil}
 	if q.Seat != nil {
 		args.Seat = q.Seat.Handle()
 	}
@@ -1200,14 +1196,12 @@ func (k Knowledge) Search(ctx context.Context, q knowledge.Query) knowledge.Resu
 	return result
 }
 
-// notSearched is the answer to a knowledge search no data node ran: no hits,
-// no mode served and every bucket missing, which every reader renders as
-// "could not be searched".
+// notSearched is the answer to a knowledge search no data node ran: no hits and
+// every bucket missing, which every reader renders as "could not be searched"
+// ([knowledge.Coverage.Searched]).
 func notSearched() knowledge.Result {
-	return knowledge.Result{Outcome: knowledge.Outcome{
-		Coverage: knowledge.Coverage{
-			Nodes: []knowledge.NodeCoverage{}, BucketsMissing: search.SearchShards,
-		},
+	return knowledge.Result{Coverage: knowledge.Coverage{
+		Nodes: []knowledge.NodeCoverage{}, BucketsMissing: search.SearchShards,
 	}}
 }
 

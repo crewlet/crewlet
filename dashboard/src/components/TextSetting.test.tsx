@@ -51,7 +51,13 @@ const SKILLS = row({
   has_off: true,
 });
 const SCOPE = row({ key: "knowledge.scope", kind: "containers", value: [], default: [] });
-const VECTORS = row({ key: "knowledge.vectors", kind: "switch", value: true, default: true });
+const ALONE = row({
+  key: "advisor.acts_alone",
+  group: "advisor",
+  kind: "switch",
+  value: true,
+  default: true,
+});
 const ZONE = row({ key: "timezone", group: "company", kind: "zone", value: "UTC", default: "UTC" });
 
 async function show(
@@ -169,23 +175,23 @@ test("a list of spaces is written whole, and an empty one is the default", async
   });
 });
 
-// A SWITCH HAS THREE SETTINGS: the default the engine derives (said with its
-// value), On and Off. Mutation: write false for the default and a company
-// that adds an embeddings provider later never gets search by meaning.
-test("a switch writes On and Off, and removes the key for the default it derives", async () => {
-  const calls = engine({ ...DOC, knowledge: { vectors: false } } as unknown as CompanyDocument);
-  await show({ ...VECTORS, value: false, set: true }, "Search by meaning");
-  const drawn = screen.getByRole("row", { name: /Search by meaning/ });
+// A SWITCH HAS THREE SETTINGS: the engine's default (said with its value), On
+// and Off. Mutation: write true for the default, and a company that went back
+// to it keeps today's value under a later build's default.
+test("a switch writes On and Off, and removes the key for the default", async () => {
+  const calls = engine({ ...DOC, advisor: { acts_alone: false } } as unknown as CompanyDocument);
+  await show({ ...ALONE, value: false, set: true }, "Acts by itself", { area: "Advisor" });
+  const drawn = screen.getByRole("row", { name: /Acts by itself/ });
   expect(within(drawn).getByText("Off")).toBeTruthy();
   // The source says provenance alone; the editor names the default.
   expect(within(drawn).getByText("Changed")).toBeTruthy();
-  await press("Change Search by meaning");
+  await press("Change Acts by itself");
   const back = screen.getByRole("radio", { name: "Default (On)" });
   fireEvent.click(back);
   await submit(back);
   expect(saved(calls)!.body).toEqual({
-    knowledge: { vectors: null },
-    _summary: "Doclet: Search by meaning back to the default (knowledge.vectors)",
+    advisor: { acts_alone: null },
+    _summary: "Advisor: Acts by itself back to the default (advisor.acts_alone)",
   });
 });
 

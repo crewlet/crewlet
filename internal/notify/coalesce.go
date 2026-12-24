@@ -220,8 +220,7 @@ func rawBody(ev types.ExternalNotification) string {
 //
 // Webhook sources re-emit unchanged state on every event — a code host sends
 // the whole pull-request description each time a label moves — and rendering N
-// identical copies buries the one actionable line and pollutes the merged text
-// the turn's relevance judgements embed and read.
+// identical copies buries the one actionable line of the text the turn reads.
 //
 // SAME SENDER and byte-identical, both required. The later copy still renders,
 // in the digest or in full as the latest, so nothing is lost; and two
@@ -249,9 +248,9 @@ func laterDuplicates(prompt Prompt, ordered []constituent) map[int]bool {
 // mergedSalient is the sender-attributed raw text of the whole conversation.
 //
 // What the turn it wakes is judged against: the engine's turn ask
-// (prefetch.Request.Ask) is a notification's subject and this, so the turn's
-// one vector embeds it and the turn records it as asked. So it carries the same supersede rule the
-// digest does — a body the source superseded contributes nothing here either.
+// (prefetch.Request.Ask) is a notification's subject and this, which the turn
+// records as asked. So it carries the same supersede rule the digest does — a
+// body the source superseded contributes nothing here either.
 // It is a POINTER because the field distinguishes nil from empty: a merge
 // always produces a salient body, even an empty one, and letting it read as
 // nil would send a worker back to the scaffolding-laden digest.

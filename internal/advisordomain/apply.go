@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -150,6 +151,8 @@ func applyFinding(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 		written, err = applyRelease(ctx, tx, c, k)
 	case Look:
 		written, err = applyLook(ctx, tx, c, k, p)
+	case Act:
+		written, err = applyAct(ctx, tx, c, p)
 	default:
 		return 0, fmt.Errorf("advisordomain: the finding record at %s carries a %T", c.position, payload)
 	}
@@ -168,14 +171,22 @@ func applyFinding(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 func history(ctx context.Context, tx *sql.Tx, c applyContext, finding string, event Event,
 	moved []byte) (int, error) {
 
+	return historyLine(ctx, tx, c, finding, event, moved, "")
+}
+
+// historyLine is [history] with what the Advisor did by itself, as its record carried it, on a
+// line that says so.
+func historyLine(ctx context.Context, tx *sql.Tx, c applyContext, finding string, event Event,
+	moved []byte, act string) (int, error) {
+
 	if len(strings.TrimSpace(string(moved))) == 0 {
 		moved = []byte("[]")
 	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO advisor_finding_history (finding_id, position, at, event, by_kind, by_name, moved)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO advisor_finding_history (finding_id, position, at, event, by_kind, by_name, moved, act)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (finding_id, position) DO NOTHING`,
-		finding, c.packed, c.at(), string(event), string(c.record.ActorKind), c.record.Actor, string(moved))
+		finding, c.packed, c.at(), string(event), string(c.record.ActorKind), c.record.Actor, string(moved), act)
 	if err != nil {
 		return 0, fmt.Errorf("advisordomain: record %s's %s at %s: %w", finding, event, c.position, err)
 	}
@@ -299,10 +310,7 @@ func applyMove(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, m Mo
 	)
 	switch m.Event {
 	case EventApplied:
-		statement = `state = ?, applied_fix = ?, applied_at = ?, applied_by = ?, effect_due_at = ?,
-			snoozed_until = 0`
-		args = []any{string(StateApplied), m.FixDigest, c.at(), c.record.Actor,
-			encodeOptional(m.EffectDueAt.Shown())}
+		statement, args = applied(c, m.FixDigest, m.EffectDueAt)
 	case EventIneffective:
 		statement = `state = ?, ineffective_fix = ?, ineffective_at = ?, effect_due_at = 0`
 		args = []any{string(StateOpen), m.FixDigest, c.at()}
@@ -370,15 +378,22 @@ func applyExplain(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, x
 }
 
 // applyLook keeps what the model found on the episode it looked into, closed
-// since or not, and until when an episode of the key opens with it.
+// since or not, and until when an episode of the key opens with it. ONE THAT SAYS IT
+// ENDED THE EPISODE APPLIES IT, where it is still open: a person's change made
+// meanwhile stands, and is the one whose effect is checked.
 func applyLook(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, l Look) (int, error) {
 	e, err := loadEpisode(ctx, tx, l.Episode)
 	if err != nil || !k.found || !e.found || e.keyID != c.record.Subject.ID {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `
-		UPDATE advisor_findings SET look = ?, looked_at = ?, position = ? WHERE id = ?`,
-		string(c.record.Mutation), c.at(), c.packed, l.Episode)
+	statement, args := `look = ?, looked_at = ?`, []any{string(c.record.Mutation), c.at()}
+	event := EventLooked
+	if l.FixDigest != "" && legalFrom(EventApplied, e.state) {
+		set, fix := applied(c, l.FixDigest, l.EffectDueAt)
+		statement, args, event = statement+", "+set, append(args, fix...), EventApplied
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE advisor_findings SET `+statement+`, position = ? WHERE id = ?`,
+		append(args, c.packed, l.Episode)...)
 	if err != nil {
 		return 0, fmt.Errorf("advisordomain: keep the look into episode %s at %s: %w", l.Episode, c.position, err)
 	}
@@ -389,8 +404,25 @@ func applyLook(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, l Lo
 		return 0, fmt.Errorf("advisordomain: keep key %s's look at %s: %w", c.record.Subject.ID, c.position, err)
 	}
 	written += affected(res)
-	n, err := history(ctx, tx, c, l.Episode, EventLooked, nil)
+	n, err := history(ctx, tx, c, l.Episode, event, nil)
 	return written + n, err
+}
+
+// applied is what an episode's row holds once fix was applied to it at this record, and is
+// checked at due.
+func applied(c applyContext, fix string, due fleettime.Deadline) (statement string, args []any) {
+	return `state = ?, applied_fix = ?, applied_at = ?, applied_by = ?, effect_due_at = ?, snoozed_until = 0`,
+		[]any{string(StateApplied), fix, c.at(), c.record.Actor, encodeOptional(due.Shown())}
+}
+
+// applyAct writes what the Advisor did by itself on the history of the episode it was for,
+// closed since or not. It moves nothing else: what it came to is the look's to say.
+func applyAct(ctx context.Context, tx *sql.Tx, c applyContext, a Act) (int, error) {
+	e, err := loadEpisode(ctx, tx, a.Episode)
+	if err != nil || !e.found || e.keyID != c.record.Subject.ID {
+		return 0, err
+	}
+	return historyLine(ctx, tx, c, a.Episode, EventActed, nil, string(c.record.Mutation))
 }
 
 // applyRelease lifts the key's hold, with a line in the history of the

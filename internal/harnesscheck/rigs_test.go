@@ -54,6 +54,9 @@ type rig struct {
 	// receiptsByResume is a harness whose session shows a note only as this
 	// build knows its release to rebuild one ([takenSession.resumeRead]).
 	receiptsByResume bool
+	// handsUnseen is a harness whose stream shows nothing of what it is handed at
+	// work, so a run's transcript has none of a message a colleague sent it there.
+	handsUnseen bool
 }
 
 // spentAccounts is how the vendor of each API refuses a request of an account
@@ -105,6 +108,7 @@ var rigs = map[string]rig{
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
 		hostArgs: []string{"-c", `model_provider="standin"`, "-c",
 			`model_providers.standin={name="standin",base_url="{URL}/v1",wire_api="responses"}`},
+		handsUnseen: true,
 	},
 	executor.QwenCodeName: {
 		model: "stand-in",
@@ -112,9 +116,10 @@ var rigs = map[string]rig{
 		env:   map[string]string{"OPENAI_BASE_URL": "{URL}/v1"},
 	},
 	executor.OpenCodeName: {
-		model:     "standin/stand-in",
-		home:      map[string]string{".config/opencode/opencode.json": openCodeProvider},
-		hostSeeds: map[string]string{".crewlet-config/opencode.json": openCodeProvider},
+		model:       "standin/stand-in",
+		home:        map[string]string{".config/opencode/opencode.json": openCodeProvider},
+		hostSeeds:   map[string]string{".crewlet-config/opencode.json": openCodeProvider},
+		handsUnseen: true,
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",
@@ -127,6 +132,7 @@ var rigs = map[string]rig{
 		env:   map[string]string{"GROK_XAI_API_BASE_URL": "{URL}/v1", "GROK_MODELS_BASE_URL": "{URL}/v1"},
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"code":"Some resource has been exhausted",` +
 			`"error":"Your team has used all available credits or reached its monthly spending limit."}`},
+		handsUnseen: true,
 	},
 	executor.MuseName: {
 		model:      "stand-in",
@@ -139,6 +145,7 @@ var rigs = map[string]rig{
 				`","api_base_url":"{URL}","api_key":"` + key + `","expires_at":4102444800,"mechanism":"oauth",` +
 				`"obtained_via":"device_code","refresh_token":"` + key + `","subs_active":false}}}`,
 		},
+		handsUnseen: true,
 	},
 	executor.KimiName: {
 		model: "stand-in",
@@ -160,7 +167,8 @@ var rigs = map[string]rig{
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
 			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
-		hostSeeds: map[string]string{".hermes/config.yaml": hermesProvider},
+		hostSeeds:   map[string]string{".hermes/config.yaml": hermesProvider},
+		handsUnseen: true,
 	},
 	executor.PiName: {
 		model: "standin/stand-in",
@@ -169,8 +177,9 @@ var rigs = map[string]rig{
 			`"contextWindow":100000,"maxTokens":8000,"cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0}}]}}}`},
 	},
 	executor.AntigravityCLIName: {
-		auth: harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
-		env:  map[string]string{"GOOGLE_GEMINI_BASE_URL": "{URL}"},
+		auth:        harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		env:         map[string]string{"GOOGLE_GEMINI_BASE_URL": "{URL}"},
+		handsUnseen: true,
 	},
 }
 

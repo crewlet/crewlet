@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -720,19 +719,16 @@ func changeTextHash(title, body string) []byte {
 	return sum[:]
 }
 
-// changeTerms is a change's terms, the union of its title's and its description's, sorted. More than
+// changeTerms is a change's terms, its title's and its description's, sorted. More than
 // [ChangeDocTermSlots] fails the batch, naming the change, rather than lose a word.
 func changeTerms(doc changeDoc) ([]string, error) {
-	set := textindex.Analyze(doc.title)
-	if set == nil {
-		set = map[string]int{}
-	}
-	maps.Copy(set, textindex.Analyze(doc.body))
-	if len(set) > ChangeDocTermSlots {
+	terms := textindex.Terms(doc.title + "\n" + doc.body) // no word runs across a line break
+	if len(terms) > ChangeDocTermSlots {
 		return nil, fmt.Errorf("search: change %s holds %d terms, past the %d one document has room for",
-			doc.id, len(set), ChangeDocTermSlots)
+			doc.id, len(terms), ChangeDocTermSlots)
 	}
-	return slices.Sorted(maps.Keys(set)), nil
+	slices.Sort(terms)
+	return terms, nil
 }
 
 // followPurges drops, in one step of a rotation over the repositories this index holds documents

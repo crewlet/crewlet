@@ -361,6 +361,10 @@ type passedGeneration struct {
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
 	waits StopCause
 
+	// coming is since when every ask that was answered was told a snapshot is coming, and
+	// zero where the last one was not ([Runner.SnapshotComing]).
+	coming time.Time
+
 	// kept is what [StopUndecided] waits over, as an operator reads it
 	// ([Runner.SnapshotKeptOut]), and besides which logs could not be asked. Said
 	// already, so two verdicts stay comparable.
@@ -400,6 +404,13 @@ func (f failures) lasting(now time.Time) bool {
 	return f.count > 1 && now.Sub(f.since) > StallGrace
 }
 
+// SnapshotAwaited is how long peers may answer that a snapshot is coming, and offer none,
+// before somebody is told ([StopNotOffered]). A JUDGEMENT, not derived: nothing bounds how
+// long a peer may take to copy its estate. It rests on this node asking every five minutes
+// at the widest, so an hour is about a dozen answers in a row without an offer. Too short
+// for a very large estate costs an alarm that says to wait.
+const SnapshotAwaited = time.Hour
+
 // waitsOver is what a node a peer re-anchored past waits for somebody over, and
 // empty while nobody has to act at now.
 //
@@ -411,6 +422,8 @@ func (p passedGeneration) waitsOver(now time.Time) StopCause {
 		return StopNoDonor
 	case p.waits == "" && (p.unasked.lasting(now) || p.unread.lasting(now)):
 		return StopNotAsked
+	case p.waits == "" && !p.coming.IsZero() && now.Sub(p.coming) > SnapshotAwaited:
+		return StopNotOffered
 	}
 	return p.waits
 }

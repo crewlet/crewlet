@@ -349,6 +349,15 @@ type runSpender interface {
 	runSpend() (runSpend, bool)
 }
 
+// unheardSpender is a decoder whose run's spend it filled in from its harness's
+// own store, where what it reads itself missed a response: Hermes's
+// ([hermesRecord.hold]).
+type unheardSpender interface {
+	// unheardSpend is the responses filled in and what they spent, 0 for none,
+	// and whether the store could not be held against what was heard.
+	unheardSpend() (n int, spent runSpend, behind bool)
+}
+
 // contextReader is a decoder that reads off its run's stream what the newest
 // request of the session the run worked in carried, for the measure of the copy
 // the job's box holds as the job ends ([sandbox.Result.LastRequest]): Claude
@@ -733,7 +742,7 @@ var clearGlobs = append([]string{saveFiles, packStagingFiles, holdEndedTemps, op
 // the box last ran.
 func (r *Runner) launchClears(p Paths) []string {
 	out := r.harness.Output(p)
-	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
+	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.MeetTold(), p.System(),
 		p.BaseResult(),
 		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
@@ -1007,6 +1016,12 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 			if err = box.WriteFile(ctx, paths.RefusedBrief(), []byte(refused)); err != nil {
 				return sandbox.RunHandle{}, fmt.Errorf("executor: writing the brief a refused session's run is handed: %w", err)
 			}
+		}
+	}
+
+	if told := meetTold(req.Brief); told != "" {
+		if err = box.WriteFile(ctx, paths.MeetTold(), []byte(told)); err != nil {
+			return sandbox.RunHandle{}, fmt.Errorf("executor: writing what the brief tells of a meet: %w", err)
 		}
 	}
 
@@ -1637,6 +1652,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		lost      lostSigns
 		// noneAnswered is [decodedStream.noneAnswered].
 		noneAnswered bool
+		// told is [decodedStream.told].
+		told string
+		// storeBehind is [decodedStream.storeBehind].
+		storeBehind bool
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
@@ -1666,7 +1685,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		requests, main = streamed.requests, streamed.main
 		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
-		noneAnswered = streamed.noneAnswered
+		noneAnswered, told, storeBehind = streamed.noneAnswered, streamed.told, streamed.storeBehind
+		if n, s := streamed.unheard, streamed.unheardSpent; n > 0 {
+			log.InfoContext(ctx, "harness_spend_unheard", "harness", r.harness.Name(), "requests", n, "input_tokens", s.input,
+				"output_tokens", s.output, "cache_read_tokens", s.cacheRead, "cache_write_tokens", s.cacheWrite)
+		}
 		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
@@ -1937,6 +1960,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// a record that replaced the stream's figure states none of it either.
 	started := recorded != "" || recordRefusal != ""
 	result = lostShort(result, lostOn(r.harness.Name(), result, started, lost))
+	// A HARNESS'S STORE BEHIND WHAT WAS HEARD speaks only where nothing else says
+	// why the run is short: a kill leaves it so too, and names itself.
+	if storeBehind && result.SpendGap == "" {
+		result = lostShort(result, types.SpendWhyUsageTotalUnread)
+	}
 
 	// The transcript is the observability surface of an agent with no
 	// telemetry: the parser's from streamed events, else the error stream's
@@ -1953,6 +1981,13 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			return sandbox.Result{}, tailErr
 		}
 		result.Transcript = tail.transcript()
+	}
+	// UNDER WHAT ITS BRIEF TOLD OF A MEET, which no entry of its harness's opened.
+	if told != "" {
+		opening, elidedLines, elidedBytes := openingOf(told)
+		result.Transcript = strings.TrimSpace(opening + "\n" + result.Transcript)
+		result.TranscriptElidedLines += elidedLines
+		result.TranscriptElidedBytes += elidedBytes
 	}
 	// AND WHAT THE CLEAR BEFORE ITS LAUNCH COULD NOT TAKE OUT of a harness's
 	// home ([homeLeftNotes]), first, as the launch found it.
@@ -2459,9 +2494,14 @@ func unreadNote(unread int64, none bool) string {
 func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, keepLast bool) (decodedStream, string,
 	error) {
 	stream := pieces.stream
+	// REFUSED, it is on what the collection gave up, and the transcript has none.
+	told, _, err := pieces.told.text()
+	if err != nil {
+		return decodedStream{}, "", err
+	}
 	if stream.refusal != "" {
 		return decodedStream{subagents: types.SubagentUnknown, request: contextRead{why: "the run's event stream was not read: " +
-			stream.refusal}, gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamRefused}, stream.refusal, nil
+			stream.refusal}, gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamRefused, told: told}, stream.refusal, nil
 	}
 	if !keepLast {
 		// Kept open where its last line may be read again ([streamLast]),
@@ -2470,6 +2510,7 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 	}
 	read := readStream(ctx, stream)
 	events, outcome := r.newEventReading(keepLast), "none"
+	events.transcript().opens(told)
 	switch {
 	case pieces.resumed != nil:
 		events, outcome = *pieces.resumed.read, "resumed"
@@ -2478,7 +2519,7 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 		events.transcript().unwatch()
 		// THE LAST LINE BEFORE THE CHECKPOINT is all an open from it reads
 		// again ([checkpoint.start]).
-		if _, err := io.CopyN(io.Discard, read, events.lines.taken-stream.from); err != nil {
+		if _, err = io.CopyN(io.Discard, read, events.lines.taken-stream.from); err != nil {
 			return decodedStream{}, "", fmt.Errorf("executor: reading the event stream: %w", err)
 		}
 	case pieces.handed:
@@ -2496,7 +2537,7 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 		refusal := stream.withhold(sandbox.WithheldChanged, changedPiece(stream.path, stream.what,
 			stream.from+read.read, stream.size))
 		return decodedStream{subagents: types.SubagentUnknown, request: contextRead{why: "the run's event stream was not read: " + refusal},
-			gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamChanged}, refusal, nil
+			gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamChanged, told: told}, refusal, nil
 	case !read.whole():
 		decoded.result.Transcript = strings.TrimSpace(unendedNote() + "\n" + decoded.result.Transcript)
 		if !decoded.ended {
@@ -2657,6 +2698,15 @@ type decodedStream struct {
 	// noneAnswered is whether it said that none of its requests was answered
 	// ([noneAnswerer]).
 	noneAnswered bool
+	// told is what its transcript was to open with, where its harness gave it no entry
+	// to open before ([transcriptLines.opens]).
+	told string
+	// unheard is the responses only the harness's own store held, and
+	// unheardSpent what they spent ([unheardSpender]).
+	// storeBehind says the store could not be held against the stream.
+	unheard      int
+	unheardSpent runSpend
+	storeBehind  bool
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

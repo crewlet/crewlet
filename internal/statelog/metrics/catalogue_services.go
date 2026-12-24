@@ -8,43 +8,25 @@ func serviceInstruments() []Instrument {
 		// ---- search ---------------------------------------------------
 		{
 			Name: TrackerSearchScanDuration, Kind: KindHistogram, Unit: UnitMilliseconds,
-			Attributes: []string{"rung"},
+			Attributes: nil,
 			Shows: "One search's scan, recorded by the node that coordinated " +
-				"it, split by the ranking it actually served (`rung`: hybrid, " +
-				"keyword, semantic, or none), each held to a second at p95 " +
-				"(`search_slow`). A keyword scan is a fraction of a fused " +
-				"one's cost, so reading rungs as one series hides a slow " +
-				"meaning half.",
+				"it and held to a second at p95 (`search_slow`).",
 		},
 		{
 			Name: TrackerSearchConcurrency, Kind: KindGauge, Unit: UnitCount,
 			Attributes: nil,
-			Shows: "Searches in flight, which is the row of the " +
-				"supported-corpus table this node is actually on: inside the " +
-				"one-second budget, about 345 000 sources with one running " +
-				"and about 136 000 with eight through the full scan, and " +
-				"about 545 000 and 183 000 through an index probing half " +
-				"its lists.",
+			Shows: "Searches this node is coordinating at once. Each one's " +
+				"scan competes for the same cores and disk, so read it beside " +
+				"the scan's duration.",
 		},
 		{
 			Name: TrackerSearchAnswers, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"coverage", "semantic"},
+			Attributes: []string{"coverage"},
 			Shows: "What each answer actually covered: whether every bucket " +
-				"of the corpus was scanned, and whether the semantic half " +
-				"ran (`full`), was asked for and lost (`skipped`), or was " +
-				"never asked for (`off` — a keyword search, or a company " +
-				"with no embeddings). Both alarms below it are a FRACTION " +
-				"of this counter, and a short answer is indistinguishable " +
-				"from a short corpus without it.",
-		},
-		{
-			Name: TrackerVectorCoverage, Kind: KindGauge, Unit: UnitCount,
-			Attributes: nil,
-			Shows: "The fraction of sources carrying a current vector. It is " +
-				"how a stalled embedding backlog is reported, since it never " +
-				"drops a seat. Absent where the company configures no " +
-				"embeddings and while the corpus cannot be measured — an " +
-				"unreadable corpus is neither covered nor uncovered.",
+				"of the corpus was scanned (`complete`) or some were not " +
+				"(`scoped`). `search_scoped` is a FRACTION of this counter, " +
+				"and a short answer is indistinguishable from a short corpus " +
+				"without it.",
 		},
 
 		// ---- the change feed ------------------------------------------
@@ -792,7 +774,7 @@ func serviceInstruments() []Instrument {
 			Name: SignedaskIDsHeld, Kind: KindGauge, Unit: UnitCount,
 			Attributes: []string{"channel"},
 			Shows: "Ids of signed requests this node holds to refuse a replay, by " +
-				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
+				"`channel` (`estate`, `code.search`, `code.repair`, `mcp.check`, `live.relay`, " +
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
 				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
 				"`browser.view`, `browser.input`, `sandbox.box_read`, " +

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,19 +19,30 @@ import (
 // and the nightly investigation all go on beside it: what it answers is kept a finding at a
 // time, and nothing waits for it.
 //
-// ITS RUN IS WRITTEN BEFORE IT SPENDS, and the log is the one record of what looks have
-// cost. A look whose holder stopped is closed as interrupted by whoever holds the lease next,
-// and counts as one that failed. What it found is paid for, so an answer the log did not say
-// it took is written again until it does, and no other look starts before.
+// ITS RUN IS WRITTEN BEFORE IT SPENDS, and each request it sends by itself before it is sent
+// (ADR-3361): the log is the one record of what looks have cost and done. A look whose holder
+// stopped is closed as interrupted by whoever holds the lease next, and counts as one that
+// failed. What it found is paid for, so an answer the log did not say it took is written again
+// until it does, and no other look starts before.
 
 // LookPass is the look into findings, nil where none runs on this node.
 type LookPass interface {
 	// Assigned reports whether the company assigns the Advisor a model.
 	Assigned() bool
-	// Look looks into findings at now, telling answered what each came to as soon as it is
-	// known, and answers its record as a run keeps it. An error is a look that ended without
-	// all its answers, which are asked for again.
-	Look(ctx context.Context, now time.Time, findings []advisor.Lookable, answered func(advisor.Looked)) (any, error)
+	// Look looks into findings at now, giving keep what each came to and what it does by
+	// itself as it goes, and answers its record as a run keeps it. An error is a look that
+	// ended without all its answers, which are asked for again.
+	Look(ctx context.Context, now time.Time, findings []advisor.Lookable, keep Keep) (any, error)
+}
+
+// Keep is what a look gives the duty to keep as it goes.
+type Keep struct {
+	// Answered takes what the look came to for one finding, as soon as it is known.
+	Answered func(advisor.Looked)
+	// Acted writes a, which the look does by itself, on each finding it is for: before it is
+	// sent, and again once it was answered. An error the first time is an act that one of them
+	// would not tell of, so it must not be sent.
+	Acted func(ctx context.Context, into []advisor.Lookable, a advisor.Act) error
 }
 
 // LookEvery is how often the holder asks what is to be looked into where no run ended
@@ -212,12 +224,23 @@ func (d *Duty) runLook(ctx context.Context, now time.Time, started fleettime.Sta
 	findings []advisor.Lookable) Run {
 
 	run := Run{ID: id, Trigger: TriggerEvent, StartedAt: started, Status: RunDone, Kind: advisordomain.RunKindLook}
-	summary, err := d.Look.Look(ctx, now, findings, func(l advisor.Looked) {
+	summary, err := d.Look.Look(ctx, now, findings, Keep{Answered: func(l advisor.Looked) {
 		l.Run = id
+		if at := slices.IndexFunc(findings, func(f advisor.Lookable) bool { return f.ID == l.ID }); at >= 0 &&
+			l.Outcome == advisor.LookFixed {
+			l.EffectDueAt = findings[at].EffectDueOn(d.Fleet)
+		}
 		if kerr := d.keepLook(ctx, answer{given: d.Now().UTC(), looked: l}); kerr != nil {
 			log.WarnContext(ctx, "advisor_look_answer_not_recorded", "finding", l.ID, "error", kerr.Error())
 		}
-	})
+	}, Acted: func(ctx context.Context, into []advisor.Lookable, a advisor.Act) error {
+		a.Run = id
+		kerr := d.keepAct(ctx, into, a)
+		if kerr != nil {
+			log.WarnContext(ctx, "advisor_look_act_not_recorded", "run", id, "did", a.Did, "error", kerr.Error())
+		}
+		return kerr
+	}})
 	run.Model = summary
 	if err != nil {
 		log.WarnContext(ctx, "advisor_look_failed", "run", id, "error", err.Error())
@@ -248,6 +271,43 @@ func (d *Duty) keepLook(ctx context.Context, a answer) error {
 		d.look.waiting = append(d.look.waiting, a)
 	}
 	return err
+}
+
+// keepAct writes a, which a look does by itself, on each finding it is for. BEFORE IT IS SENT
+// EVERY ONE OF THEM TELLS OF IT, while this holder's claim stands: where the log does not say
+// it took one, nothing is sent, and what stands on the others by then says so. HOW IT ENDED is
+// written whatever ended the look, its minutes or its lease: nobody else knows it.
+func (d *Duty) keepAct(ctx context.Context, into []advisor.Lookable, a advisor.Act) error {
+	if a.Answered() {
+		return d.tellAct(ctx, into, a)
+	}
+	writes, done := d.leased(ctx)
+	defer done()
+	for i, f := range into {
+		err := context.Cause(writes)
+		if err == nil {
+			err = d.Log.KeepAct(writes, f, a)
+		}
+		if err != nil {
+			a.Code = advisor.ActNotSent
+			return errors.Join(fmt.Errorf("keep what is to be done for finding %s: %w", f.ID, err),
+				d.tellAct(ctx, into[:i+1], a))
+		}
+	}
+	return nil
+}
+
+// tellAct writes how a ended on each of told.
+func (d *Duty) tellAct(ctx context.Context, told []advisor.Lookable, a advisor.Act) error {
+	writes, done := context.WithTimeout(context.WithoutCancel(ctx), LeaseTTL)
+	defer done()
+	var errs []error
+	for _, f := range told {
+		if err := d.Log.KeepAct(writes, f, a); err != nil {
+			errs = append(errs, fmt.Errorf("keep how what was done for finding %s ended: %w", f.ID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // keepWaiting writes again each answer that waits for the log.

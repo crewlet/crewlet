@@ -204,10 +204,11 @@ test("an id neither the record nor the log holds is one not-found state", async 
   );
 });
 
-// EVERY SEAT'S TRANSCRIPT IS ONE PRESS AWAY, the caller's included: a meet
+// EVERY SEAT'S TRANSCRIPT IS ONE PRESS FROM ITS NAME, the caller's included: a meet
 // carries what its seats said to each other, and what each one's model wrote
-// and did is its own turn's. Mutation: link the turn's page with no tab, or
-// leave the caller's row reading "optional", and a case fails.
+// and did is its own turn's. Mutation: link the turn's page with no tab, put the link
+// in a column of its own, or leave the caller's row reading "optional", and a case
+// fails.
 test("each seat links the transcript of the turn it met in", async () => {
   const joined = meet().participants[0]!;
   mount({
@@ -227,9 +228,33 @@ test("each seat links the transcript of the turn it met in", async () => {
     ["pm’s transcript", "#/live/turns/t-1?tab=transcript"],
     ["swe’s transcript", "#/live/turns/t-2?tab=transcript"],
   ]);
+  const cells = links.map((a) => a.closest("[role=cell]")?.textContent);
+  expect(cells.map((text) => /pm|swe/.exec(text ?? "")?.[0])).toEqual(["pm", "swe"]);
   expect(screen.getByText("called it")).toBeTruthy();
   expect(screen.getByText("started for it")).toBeTruthy();
   expect(screen.queryByText("optional")).toBeNull();
+});
+
+// EACH MESSAGE LEADS TO THE TRANSCRIPT OF THE TURN THAT WROTE IT, where what its writer
+// did before it is. Crewlet's own word has no turn. Mutation: link the participant's
+// turn in place of the message's own, or link a message with none.
+test("each message links the transcript of the turn that wrote it", async () => {
+  mount({
+    meet: () =>
+      answer({
+        meet: null,
+        messages: [
+          { ...message(1, "Friday?"), turn_id: "t-1" },
+          { ...message(2, "Yes."), turn_id: "t-7" },
+          { ...message(3, "swe left the meet."), from: "", turn_id: "" },
+        ],
+      }),
+  });
+  const links = await screen.findAllByRole("link", { name: /transcript/i });
+  expect(links.map((a) => [a.getAttribute("aria-label"), a.getAttribute("href")])).toEqual([
+    ["pm’s transcript, message 1", "#/live/turns/t-1?tab=transcript"],
+    ["swe’s transcript, message 2", "#/live/turns/t-7?tab=transcript"],
+  ]);
 });
 
 // A DECLINE SAYS WHY, in a person's words. Mutation: draw `p.reason` raw, and

@@ -13,7 +13,7 @@
 | `statelog` | The replicated state-log framework: one ordered stream per domain is the write-ahead log every data node derives identical SQL rows from, with its write authority, read levels, retention, recovery and alarm table. |
 | `textindex` | The engine's own lexical search: the analyzer that turns a document into terms, BM25 ranking over the inverted list, and term search of a single text; pure functions, the SQL is `search`'s. |
 | `keyset` | A row's place in an order as the per-depth ARMS that read the rows after or before it, each one index seek, so a later page costs what the first does; NULL is a position, last in both directions |
-| `search` | Knowledge search: the BM25 lexical index, the 1-bit semantic first stage (an IVF index replicated on the vector log) with exact rerank and rank fusion, the chat and change indexes, and the cross-node fan-out. |
+| `search` | Search by keyword: the BM25 index over pages, work items and the engine's docs, the chat and change indexes, and the fan-out that divides a large corpus over the data nodes. |
 | `events` | The event envelope and the typed-payload registry that reconstructs events off the wire, with the event-type catalogue and its feed and rate rules. |
 | `org` | The organization model: the hierarchy, the seats that hold it, and the derived seat identity every node shares. |
 | `seatname` | The one name Crewlet suggests or creates for an agent seat's identity at any vendor, held to each vendor's rule (ADR-0179). |
@@ -31,8 +31,8 @@
 | `atlas/collect` | The atlas-collect duty (ADR-0129): reads each connected integration's vendor on an interval and records on the atlas log only what moved. |
 | `atlas/codescan` | Reads a Gitlet or forge repository's deploy and dependency files into LIKELY atlas claims by exact keys only, in the repository's own voice (ADR-0133, ADR-0136). |
 | `atlaswake` | Wakes the agent seat that owns an atlas entry when it drifts, at most once a UTC day, bounded by a coordination record claimed before the publish. |
-| `atlasdomain` | The state log's thirteenth domain: what people, agents and integrations' reads tell the engine about what the company runs on, as claims on one subject an entry (ADR-0126). |
-| `advisordomain` | The state log's fourteenth domain: what the Advisor found and what became of it (each finding key's episodes, runs, weekly reports, alarm episodes), and what each node's machine did. |
+| `atlasdomain` | The atlas's state-log domain: what people, agents and integrations' reads tell the engine about what the company runs on, as claims on one subject an entry (ADR-0126). |
+| `advisordomain` | The Advisor's state-log domain: what the Advisor found and what became of it (each finding key's episodes, runs, weekly reports, alarm episodes), and what each node's machine did. |
 | `configplane` | The control plane: how a fleet agrees which company configuration it runs, via an append-only activation pointer and per-node apply status, and the posture a node takes when it lacks the current one. |
 | `seat` | Which seats this node runs: its part of a fleet spread by load, claimed and given away by lease, a freshness-based admission gate, the heartbeat, and the watchdog. |
 | `estate` | Routes every node's reads and writes of the replicated estate, signed, to the one data node (or, for git work, the Gitlet node) whose copy serves it, with read-your-writes floors and a failover rule per operation. |
@@ -118,14 +118,14 @@
 | `routing` | Who a committed record concerns and which of them it wakes: the one rule every native domain routes by (one reason per handle, ordered fallback chain, roster-filtered wake, delivery states). |
 | `pickup` | The WORK PICKUP (ADR-0112): the one wake derived from state rather than from a change, so an item a turn did not act on is handed to its holder again. |
 | `alarmwake` | Turns a node's alarm transitions into wakes (ADR-0095) for every agent seat whose role carries `health_tools`: the notify spine's parser and prompt for the inbound source `alarms`. |
-| `doclet` | Doclet, the engine's own knowledge base (containers, pages, revisions, change record) and `statelog`'s third domain; a drop-in for Confluence through the `knowledge` seam. |
-| `iamdomain` | The company's identity estate: people, their logins and addresses, credentials, invitations and sessions, as `statelog`'s fourth domain over the `iam` values leaf. |
+| `doclet` | Doclet, the engine's own knowledge base (containers, pages, revisions, change record), a `statelog` domain; a drop-in for Confluence through the `knowledge` seam. |
+| `iamdomain` | The company's identity estate: people, their logins and addresses, credentials, invitations and sessions, as a `statelog` domain over the `iam` values leaf. |
 | `iam/credential` | What somebody proves themselves with: argon2id passwords, TOTP second factors, recovery codes, machine tokens, one-time password links, and the sign-in throttle. Stores verifiers, never secrets. |
 | `iam/session` | The signed session cookie a browser holds, and the tables that resolve it to a person and a seat, answering 503 and never 401 on a node that is behind. |
 | `iam/authevents` | The one trail authentication facts reach: verified facts publish as events, failed attempts only count per source and publish one `iam_login_failures` per closed minute. |
 | `usage` | What each node's seats, schedules and people did each company day, and who read unit-private repositories: one record per node and day, replicated by `statelog` (ADR-0020), summed by the reader. |
 | `gitlet` | The code domain of Gitlet, the engine's own git host: repositories, their changes, reviews and merge queue as records on the `CREWLET_CODE_LOG` state log, with the packs' bytes in the object store. |
-| `chatlet` | Chatlet, the engine's own chat and `statelog`'s ninth domain: channels, rooms, DMs, threads, messages, reactions, retention, erase and prune, with the routing snapshot a wake derives from. |
+| `chatlet` | Chatlet, the engine's own chat, a `statelog` domain: channels, rooms, DMs, threads, messages, reactions, retention, erase and prune, with the routing snapshot a wake derives from. |
 | `knowledge` | The backend-neutral seam through which `search_knowledge` searches the one team knowledge base, best effort, plus the one bound on ranked-search query text. |
 | `providers/llm` | The model contract a harness implements: a conversation in, an answer and usage out, and for a seat at work the phase's tools as a `ToolHost` the harness calls natively |
 | `providers/llm/chain` | The seat's model fallback: an `llm.Provider` over its entries tried in order, per call, with a per-launch `Pick` for executors and `Unready`/`KnownLimit` to answer without a call |
@@ -134,7 +134,6 @@
 | `providers/llm/wiretest` | TEST-ONLY: a stand-in model provider over HTTP, answering each API a harness asks a model in from one script, so a real harness runs with no vendor and no key. |
 | `providers/llm/harness` | The only model backend: drives a vendor's own harness as a process, with a seat home per call, the seat's tools served as one MCP server, and a spent sign-in benched on this node. |
 | `providers/llm/harness/harnessprofile` | The harness profile table (`profiles.yaml`): what each harness accepts, the merge of an entry's `overrides` and the rules a merged profile is held to; a leaf so `config` can judge entries against it. |
-| `providers/embeddings` | The vector backend: the one place a text becomes a vector for the knowledge corpus and knowledge search queries, enforcing each model's input limits. |
 | `speech` | Dictation's speech-to-text: a local streaming recognizer (sherpa-onnx, embedded per platform, in a re-executed worker process) behind the `Streamer` interface, its pinned model table and the `Fake`. |
 | `sandbox` | The executor runtime: every agent seat's executor is its harness's own run in a box, launched detached, collected and resumed by the engine, its session kept between boxes; the in-box runners are `sandbox/executor`'s. |
 | `sandbox/homecache` | A node's cache of provisioned container box homes: a seat's setup run once per key, a new box's home copied from it, no credential ever kept. |
@@ -264,7 +263,7 @@
 | `fleetsecrets` | The company's credential store on the coordination KV: this package owns the sealing key, coordination owns the bytes; an operator view and a separate engine view over one bucket. |
 | `vaultkeyring`, `vaultkeyring/vaultkeyringtest` | Opens a keyring kept as Vault transit ciphertext (`secrets.vault`) at start, one login and one decrypt per entry, the token dropped; and a recorded fake of those two calls. |
 | `textcut` | Shortening text with one marker for every cut: a payload named by size and digest, a long text kept at both ends, a rune-boundary cut last |
-| `activityline` | The executor activity transcript's line grammar: a numbered call, its whole input where cut, its timed result; written by `sandbox/executor`, read by `assistant` and the dashboard. |
+| `activityline` | The executor activity transcript's line grammar: a numbered call, its whole input where cut, its timed result; written by `sandbox/executor`, read by the dashboard. |
 | `runstep` | What went wrong in a run's own steps: its calls that failed or were made over and over, counted by `sandbox/executor` and told to the round's reviewer. |
 | `tabular` | CSV and XLSX downloads of a table, one implementation of each, escaping formula-like cells and refusing what a format cannot hold, shared by the datastore export and the assistant's table cards |
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
@@ -310,6 +309,7 @@
 | `vendortext` | The one form of the words a person follows at a vendor: plain words, the vendor's own UI names and menu paths, and each page linked on the words that name it. |
 | `outside` | Each integration's vendor roots (a host and the company's values) a path extends, and shortcuts: what setup steps link and Ask Crewlet offers as a vendor page card. |
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
+| `stoppedwrites` | Tells which streams the embedded broker no longer writes, after a disk error it doesn't recover from without a restart. |
 | `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes the stream's lead off it and reports it until it is whole. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |

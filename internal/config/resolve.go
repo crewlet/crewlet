@@ -191,9 +191,9 @@ func (r *Resolver) Trying(values map[string]string) *Resolver {
 //
 // For the handful of callers that read a variable directly rather than
 // expanding a reference — a provider's conventional-key fallback
-// (OPENAI_API_KEY, ANTHROPIC_API_KEY). Without this they would answer
+// (ANTHROPIC_API_KEY, CODEX_API_KEY). Without this they would answer
 // "unset" for a credential the operator deliberately stored, so
-// `crewlet secrets set OPENAI_API_KEY` would work through a config
+// `crewlet secrets set ANTHROPIC_API_KEY` would work through a config
 // reference but not through the fallback.
 func (r *Resolver) LookupOK(name string) (string, bool) {
 	if r == nil {

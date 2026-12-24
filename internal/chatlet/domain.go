@@ -27,9 +27,9 @@ func (Domain) Name() string { return "chat" }
 
 // ChatLogMaxBytes is the ceiling this domain declares for its log. A node sizes
 // the real stream from Tier A (`stream.chat_log_max_bytes`); unset asks for
-// THIS, capped by the volume (`config.DerivedChatLogDivisor`), scaled with the
-// other ceilings. A full log REFUSES an append rather than dropping the oldest
-// record; the last sixteenth is the gate reserve ([statelog.Reservation]).
+// THIS, scaled with the other ceilings. A full log REFUSES an append rather than
+// dropping the oldest record; the last sixteenth is the gate reserve
+// ([statelog.Reservation]).
 //
 // EIGHT GIBIBYTES, an EXCURSION BUDGET, not a ratio to the tracker's: about
 // 32 MB a day at the census ([ChatMessagesPerDay], [LinearizableReadsPerSeatDay])

@@ -114,6 +114,9 @@ func (l *applyLog) Explain(context.Context, advisordomain.Call, string, advisord
 func (*applyLog) Look(context.Context, advisordomain.Call, string, advisordomain.Look) (statelog.Result, error) {
 	return statelog.Result{}, nil
 }
+func (*applyLog) Act(context.Context, advisordomain.Call, string, advisordomain.Act) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
 func (*applyLog) BeginRun(context.Context, advisordomain.Call, advisordomain.RunBegun) (statelog.Result, error) {
 	return statelog.Result{}, nil
 }

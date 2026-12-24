@@ -42,6 +42,10 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Op begin", Path: []string{"op"}, Equals: string(OpBegin)},
 	{Name: "RunKind look", Op: string(OpRecord), Path: []string{"mutation", "run_kind"},
 		Equals: string(RunKindLook)},
+	{Name: "Op act", Path: []string{"op"}, Equals: string(OpAct)},
+	{Name: "Look.FixDigest", Op: string(OpLook), Path: []string{"mutation", "fix_digest"}},
+	{Name: "Look.EffectDueAt", Op: string(OpLook), Path: []string{"mutation", "effect_due_at"}},
+	{Name: "Look.Fixes", Op: string(OpLook), Path: []string{"mutation", "fixes"}},
 	statelog.GatesField(string(OpGeneration)),
 }
 
@@ -110,13 +114,17 @@ const (
 
 	// OpBegin is the begin of a run that looks into findings ([RunBegun]).
 	OpBegin OpKind = "begin"
+
+	// OpAct is a request the Advisor sends by itself for an episode, before it is sent and
+	// again once it was answered ([Act]).
+	OpAct OpKind = "act"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpOpen, OpRevise, OpRefresh, OpMove, OpExplain, OpRelease, OpRequest, OpRecord, OpWrite,
 	OpRaise, OpClear, OpExpire, OpEviction, OpGeneration, OpBarrier, OpTrimmed, OpProgress,
-	OpMeasure, OpLook, OpBegin,
+	OpMeasure, OpLook, OpBegin, OpAct,
 }
 
 // Valid reports whether an op off the wire is one this build knows.

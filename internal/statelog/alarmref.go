@@ -10,10 +10,10 @@ import (
 
 // AlarmReference renders the part of docs/reference/alarms.md that changes when
 // an alarm does: the table, then which alarms are about a log, a model, an MCP
-// server or a node without `data`, which halt work, and which explain errors. The
-// page commits the rest as prose around a marker (internal/reference), so adding an
-// alarm touches no file two changes share;
-// TestTheCommittedAlarmProseStatesTheConstants holds its cadences.
+// server or a node without `data`, which halt work, which say all there is to
+// know, and which explain errors. The page commits the rest as prose around a
+// marker (internal/reference), so adding an alarm touches no file two changes
+// share; TestTheCommittedAlarmProseStatesTheConstants holds its cadences.
 //
 // THE TABLE COMES FIRST, under the page's own "Every alarm" heading, which is
 // where the links into the page land.
@@ -42,6 +42,7 @@ func AlarmReference() string {
 	}
 	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
 	fmt.Fprintf(&b, haltsNote, saidKinds(kindsWhere(func(r rule) bool { return r.halts })))
+	fmt.Fprintf(&b, knownNote, saidKinds(kindsWhere(func(r rule) bool { return r.known })))
 	fmt.Fprintf(&b, explainsNote, saidKinds(EnvironmentKinds()))
 	for _, r := range table {
 		if len(r.explains) > 0 {
@@ -75,15 +76,16 @@ var alarmMeaning = map[Kind]string{
 		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
 		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
 		"where that needs somebody: the peer is gone, its own snapshots are held " +
-		"up or do not fit this node, or this node could not install one, or it has failed for " +
+		"up or do not fit this node, peers have said for an hour that one is coming " +
+		"and offered none, or this node could not install one, or it has failed for " +
 		"more than a minute to find out whether one is coming.",
 	KindLogTruncated: "A log has ended below rows a data node holds for more than " +
 		"a minute, as after a broker restored from an older copy. No rows were " +
 		"deleted. A node with such rows refuses the log's reads and writes, every " +
 		"other data node its writes, and each raises this, naming the node whose rows " +
-		"reach furthest, until somebody chooses which history to keep. On the vectors' " +
-		"and the usage days' logs, where each node keeps its own copy, only a node with " +
-		"such rows does. A node that also stopped " +
+		"reach furthest, until somebody chooses which history to keep. On the usage " +
+		"days' log, where each node keeps its own copy, only a node with such rows " +
+		"does. A node that also stopped " +
 		"applying the log raises `log_stopped` instead.",
 	KindReadRefusals: "Reads are being refused for something other than " +
 		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
@@ -129,25 +131,17 @@ var alarmMeaning = map[Kind]string{
 	KindFloorUnknown: "This node has been unable to read a log's trim floor " +
 		"for four heartbeats, so every read of that log here refuses. One " +
 		"alarm names every such log, which is every log at once when " +
-		"coordination is what cannot be reached.",
+		"coordination is what cannot be reached. A log a peer re-anchored is " +
+		"left out while `log_stopped` judges it, raised or not, unless its " +
+		"floor cannot be read at all.",
 	KindSearchSlow: "Interactive search is over its target. The corpus has " +
 		"outgrown what one node's share of it can scan in the budget.",
-	KindSearchDegraded: "Searches are being answered without their semantic " +
-		"half: the embeddings provider or the vector domain is failing, or a " +
-		"node's copy of the vectors is out of service.",
 	KindSearchScoped: "Searches are being answered over part of the corpus " +
 		"because a node did not answer its bucket range, or its copy of what it " +
 		"scans is out of service.",
 	KindHistoryPartial: "Fleet history reads (turns, traces, the event log) " +
 		"are being answered without every data node, because one did not " +
 		"answer inside the fleet read budget.",
-	KindRecallBelowFloor: "Less of the corpus has current vectors than " +
-		"semantic recall claims to cover.",
-	KindIVFRecallBelowFloor: "The latest measurement of the " +
-		"semantic index found recall against the exact scan below the floor, " +
-		"in a query shape a search is issued in, even probing every list, " +
-		"which is the full scan's own candidate pool, so the first stage is " +
-		"below the floor on this corpus with or without the index.",
 	KindRecordsGated: "An apply gate dropped a record. A gated record is " +
 		"recoverable by nothing.",
 	KindFeedUnreadable: "A change record no build on this node can read. It is " +
@@ -281,6 +275,12 @@ var alarmMeaning = map[Kind]string{
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
 		"names the stream missing the most, how many messages and who holds them, and stands " +
 		"until the copy holds as much again. An external cluster's copies are its operator's, and raise nothing.",
+	KindStreamWritesStopped: "This node's embedded broker no longer writes a stream, or its copy of one. After a " +
+		"file it could not write or make, the broker refuses every later write to that stream until it " +
+		"starts again, and goes on answering reads. The alarm names the stream, says whether other " +
+		"members still write it, and also covers a consumer's position, the broker's list of streams, and " +
+		"a broker that switched all its streams off. It clears after the restart. While the broker can't " +
+		"say, what it last said stands. An external cluster raises nothing: watch its servers' `/healthz`.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +
 		"broker member leading the coordination store's position register, and the alarm " +
@@ -369,6 +369,13 @@ var alarmMeaning = map[Kind]string{
 		"asks it for each mirror. A mirror whose attempt waits behind " +
 		"others for one of the node's two slots, or is still running, is " +
 		"not level either, and is counted all the same.",
+	KindCodeCopyDamaged: "This Gitlet node's copy of a repository is damaged and no " +
+		"repair has ended it: the rebuild that git's failure asked for failed or " +
+		"changed nothing, a damaged pack could not be downloaded again, or a check " +
+		"left what it found. The line names the first three copies, each with why " +
+		"and whether it is being repaired now. Damage that a repair ends raises " +
+		"nothing. Raised by the node that holds the copy, from its own memory: one " +
+		"that restarts says nothing of it until git fails in the copy again.",
 	KindExecutorResumeBlocked: "A seat's executor finished its job, but the " +
 		"resume of the turn it belongs to keeps failing on a condition only " +
 		"an operator clears: the disk of the node holding the seat full, " +
@@ -507,6 +514,17 @@ const haltsNote = `
 
 Work stands still under each until a person ends what holds it, so none waits to
 be told.
+`
+
+// knownNote says which alarms leave nothing to find out, from the table's own rows.
+const knownNote = `
+### Alarms whose own words say it all
+
+%s.
+
+Each names the one step that ends it, which only a person takes, or needs none. So
+it is told as it is, and the Advisor lists no finding of it. Any other alarm that
+stays has a cause somebody has to look for, and is found.
 `
 
 // explainsNote says which errors an alarm accounts for, from the table's own rows;

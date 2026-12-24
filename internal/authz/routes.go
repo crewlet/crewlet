@@ -317,6 +317,12 @@ func ContextGuard(chart Chart, clock fleettime.Clock) Guard {
 		if assistedRead(principal) && !readMethod(r.Method) && !check {
 			return Decision{Reason: ReasonAssistScope}
 		}
+		// THE ENGINE'S OWN REQUEST sends a write's method only on a verb it may
+		// take alone: a POST decided by a verb that reads still does something.
+		if alone, _ := AloneOf(p.Action); principal.Kind == iam.KindEngine &&
+			!readMethod(r.Method) && !alone {
+			return Decision{Reason: ReasonNotAlone}
+		}
 		var object Object
 		if p.Object != nil {
 			object = p.Object(r)

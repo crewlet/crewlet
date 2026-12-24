@@ -26,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -223,7 +222,7 @@ func TestOnlyAPeerHoldingHistoryTheLogDoesNotCountsAsAhead(t *testing.T) {
 func TestAReanchorOfAStreamThatCannotBeReadRefuses(t *testing.T) {
 	t.Parallel()
 	e, js := aRunningNode(t)
-	stream := search.Domain{}.Stream().Name
+	stream := usage.Domain{}.Stream().Name
 	if err := js.DeleteStream(t.Context(), stream); err != nil {
 		t.Fatalf("delete the stream: %v", err)
 	}
@@ -398,8 +397,8 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 		runner := e3.core.Load().log.Domain(name).runner
 		// THE CHECKPOINT ITS OWN ROW HOLDS: the barrier the first boot put
 		// on each log that takes one, plus any framework records after it,
-		// and zero for a log nothing was written to (the vector and usage
-		// logs: the company boots with no activation and computes no vector).
+		// and zero for a log nothing was written to (the usage log: the
+		// company boots with no activation).
 		//
 		// The row is READ AGAIN AT EVERY LOOK: this node's collector pins the
 		// tracker's and the code log at boot ([notReanchored]), so a row read

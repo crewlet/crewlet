@@ -250,15 +250,13 @@ replies out of every count.
 
 ## Search
 
-Chatlet has its own keyword index, separate from Doclet's, and **no semantic
-search at all**
+Chatlet has its own keyword index, separate from Doclet's though it [reads words
+alike](../guides/search.md#how-words-match)
 ([ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md)).
 
 Why: a message is a remark about work, not a statement of it (the argument that
 keeps a work item's comments out of the knowledge index), so mixing corpora would
-let one busy conversation outrank every page written on purpose. And embedding a
-year of chat needs several times the entire supported vector corpus, against a
-budget shared with every other corpus.
+let one busy conversation outrank every page written on purpose.
 
 The index is tuned for a bimodal corpus, one-line acknowledgements beside pasted
 blocks; Doclet's length normalisation would hand every query to whoever typed the

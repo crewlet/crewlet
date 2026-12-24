@@ -13,8 +13,8 @@ Gitlet is not exclusive: the [GitHub](../integrations/github.md) and
 
 ## What it is
 
-A repository is **rows on the code log** (`CREWLET_CODE_LOG`), the state
-log's eleventh domain (see [Replication](../guides/replication.md)): every change is one record on that ordered log, arbitrated at the broker, and every data node applies it into its own identical copy. There is no primary repository: no node's disk holds "the" repository and no node's loss loses one.
+A repository is **rows on the code log** (`CREWLET_CODE_LOG`), one of the
+engine's state logs (see [Replication](../guides/replication.md)): every change is one record on that ordered log, arbitrated at the broker, and every data node applies it into its own identical copy. There is no primary repository: no node's disk holds "the" repository and no node's loss loses one.
 
 The **bytes are not rows.** Every push stores **one object**: its pack with the index and reverse index the receiving node's git wrote, back to back, named by a `code_packs` row. A node catching up reads one object a push and indexes nothing; backup, collector and audit treat a repository's packs like a project's files: a required reference, kept while a live row names it (see
 [One object per upload](object-store.md#one-object-per-upload)).
@@ -955,11 +955,11 @@ repositories and one repository's detail answer each one's counts and their card
 
 A listing of changes takes **words** (`text=`): it keeps the changes in whose
 title or description every word appears, one word in the title and another in
-the description included. A word is a run of two or more letters or digits, case
-folded and cut at 64 bytes, with no stemming and no prefix: `deploy` does not
-find `deploys`. A search takes 1 to 8 words and at most 400 bytes. Results keep
-the listing's own order and are never ranked; words alone name a listing, newest
-opened first.
+the description included, each [in any of its
+forms](../guides/search.md#how-words-match). A search takes 1 to 32 words, of
+which text written without spaces holds one for each two neighbouring
+characters, and at most 400 bytes. Results keep the listing's own order and are
+never ranked; words alone name a listing, newest opened first.
 
 With no reviewer, need, work item or readiness bucket, **each data node's own
 index of changes' words leads**. It reads the newest 5 000 changes of the
@@ -2417,6 +2417,25 @@ have the same way. A lost pack, or one the store holds damaged, fails the sync
 at once naming the pack, with nothing fetched again, and the collector's daily
 audit raises the [`objects_missing`](object-store.md#alarms) alarm for the same
 object.
+
+**A copy that stays damaged.** The node keeps why the last repair of a copy did
+not end its damage: the object store could not be read, it no longer holds a pack
+or holds it damaged, the copy was built again and is damaged still, the node has
+too little memory to check it, a check found damage it was not asked to repair,
+or the repair failed another way. While any copy stands so, the node raises the
+[`code_copy_damaged`](../reference/alarms.md#every-alarm) alarm, naming three of
+them with their reasons.
+
+What stopped a repair often ends (a store comes back, a disk is cleared) long
+before the wait above does. So one request, [`POST
+/gitlet/repair`](../reference/api-endpoints.md#post-gitletrepair), has every
+Gitlet node repair every copy it knows is damaged, whatever the wait. It names no
+repository, so it can name none wrong, and it touches no copy that is whole. Each
+node repairs its copies one after another, as an operator's repair of one does
+(below), since each may read and download a whole repository. The request is
+answered as soon as they are taken up, and the alarm says what became of them. A
+person sends it from Settings › Gitlet, and the Advisor may [send it by
+itself](../guides/advisor.md#what-it-does-by-itself).
 
 **Checking a copy.** An operator asks a Gitlet node to check its copy of a
 repository against the rows and, asked to, to repair what it finds ([`POST
@@ -4956,6 +4975,12 @@ revised is one click from the terminal that pushed it.
 | `code_git_unparsed` | `ERROR` | Under the component `gitlet.query`: a [history](#a-paths-history) or [blame](#who-changed-a-line) read got output that does not read as git writes it (a record past its fields, an id that is no id, a porcelain line out of place; `kind`, `error`). The read fails and none of that page is answered: a bug in the reader, or a git writing what this build does not read; never a message's doing, since every field ends in a byte no message holds. |
 | `code_git_reads_stop_unfinished` | `WARN` | Under the component `gitlet.query`: stopping Gitlet, the node cut its [server-side reads](#server-side-reads) in flight (each answered unready, so its asker went to the next Gitlet node) and some had not returned when the stop's wait ended. A read of a `visibility: unit` repository answering after this line is recorded after Gitlet's stop, so after the node's stop has flushed what [who read it](#who-read-it) is kept from. |
 | `code_status_answerer_not_withdrawn` | `WARN` | Stopping Gitlet, the node could not finish withdrawing its answers to the fleet's code-status question (`crewlet.code.status`), which it stops answering first so no peer is told of a cache that is going: the broker refused to drop its subscription, or in-flight answers outlasted the stop's wait (`error` says which). Either way no answer starts after this line, and Gitlet's stop proceeds. |
+| `code_repair_answerer_not_withdrawn` | `WARN` | The same of its answers to the fleet's asks to repair damaged copies (`crewlet.code.repair`). |
+| `code_answerers_not_withdrawn` | `WARN` | The same of its answers to code status and to code searches, given back at a start that could not register the one to repairs. |
+| `code_repair_refused` | `ERROR` | An ask to repair this node's damaged copies was not signed under the fleet's keyring, so nothing was repaired: something besides Crewlet publishes on the broker, or a node runs with other keys. |
+| `code_repair_reply_refused` | `WARN` | An answer to such an ask did not verify and was not read, so the node it came from counts as one that did not answer. |
+| `code_repair_not_asked` | `ERROR` | [`POST /gitlet/repair`](../reference/api-endpoints.md#post-gitletrepair) reached this node and it could not ask the Gitlet nodes (`error`): the caller was answered `503`. |
+| `code_copy_repair_refused` | `WARN` | A damaged copy (`repo`, and `why` it was) that the node had taken up to repair could not be checked, for `error`, so it stays damaged and the node goes on to the next. |
 | `code_verify_finished` | `INFO` | A check of this node's copy of a repository ended: `packs` checked, files the sync before it found damaged and `repaired_by_sync` in place, `problems` found, and how a repair fixed it: `repaired_in_place` (its own directory read whole in place) and `rebuilt` (a new copy); both means a rebuild of what the in-place read left. Its report is read at `GET /gitlet/repos/{name}/verify/{id}` for an hour after. |
 | `code_verify_failed` | `WARN` | A check could not end (a stop cut it short, a pack the object store lacks stopped its repair), with what the sync before it had `repaired_by_sync` and the `problems` found by then. |
 A Gitlet node's [cache](#the-cache-on-a-gitlet-node) logs under the component `gitlet.cache`. Every line at `INFO` and above is here; `DEBUG` lines (each sync, each background index written, a run stopped from outside) are left out.

@@ -129,7 +129,7 @@ func (b *transcriptBuilder) refusedName(name string) bool {
 func boundedReads() []personRead {
 	person, seat := TranscriptReadBounds(), SeatTranscriptBounds()
 	calls := TranscriptFilter{Kinds: []EntryKind{EntryToolCall, EntryToolResult}}
-	terms := TranscriptFilter{Terms: []string{"words"}}
+	terms := TranscriptFilter{Terms: []string{"word"}}
 	return []personRead{{bounds: person, valueMax: TranscriptValueMaxBytes}, {bounds: person, valueMax: 1 << 10},
 		{bounds: seat, valueMax: 1 << 10, from: 2, filter: calls},
 		{bounds: person, valueMax: 1 << 10, filter: terms},

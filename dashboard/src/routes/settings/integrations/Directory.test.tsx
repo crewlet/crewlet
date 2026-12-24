@@ -1155,7 +1155,6 @@ test("Doclet's settings are the engine's rows, each beside its default, and chan
             set: true,
           }),
           knowledge("knowledge.scope", "containers", ["ENG", "PROD"], [], { set: true }),
-          knowledge("knowledge.vectors", "switch", true, true),
         ],
       },
     },
@@ -1171,9 +1170,7 @@ test("Doclet's settings are the engine's rows, each beside its default, and chan
   expect(within(skills).getByText("Changed")).toBeTruthy();
   const reach = screen.getByRole("row", { name: /Search reaches/ });
   expect(within(reach).getByText("ENG, PROD")).toBeTruthy();
-  const meaning = screen.getByRole("row", { name: /Search by meaning/ });
-  expect(within(meaning).getByText("On")).toBeTruthy();
-  for (const label of ["Company pages", "Tool skills", "Search reaches", "Search by meaning"]) {
+  for (const label of ["Company pages", "Tool skills", "Search reaches"]) {
     expect(screen.getByRole("button", { name: `Change ${label}` })).toBeTruthy();
   }
 });

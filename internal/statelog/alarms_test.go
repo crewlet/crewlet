@@ -111,11 +111,6 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{SearchP95: 3 * time.Second},
 			"interactive search",
 		},
-		"search without its semantic half": {
-			statelog.KindSearchDegraded,
-			statelog.Reading{SearchDegradedFraction: 0.2},
-			"semantic half",
-		},
 		"search over part of the corpus": {
 			statelog.KindSearchScoped,
 			statelog.Reading{SearchScopedFraction: 0.1},
@@ -125,17 +120,6 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindHistoryPartial,
 			statelog.Reading{HistoryPartialFraction: 0.25},
 			"25% of fleet history reads",
-		},
-		"recall below its floor": {
-			statelog.KindRecallBelowFloor,
-			statelog.Reading{SemanticCoverage: statelog.Frac(0.5)},
-			"current vectors",
-		},
-		"an index measured below its floor": {
-			statelog.KindIVFRecallBelowFloor,
-			statelog.Reading{IVFRecall: statelog.Frac(0.91), IVFRecallFloor: 0.98,
-				IVFMeasuredOn: 20_000, IVFShape: "source:page"},
-			"0.9100 against the exact scan in the source:page shape over 20000 sources",
 		},
 		"a gated record": {
 			statelog.KindRecordsGated,
@@ -311,6 +295,15 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"1 mirror(s) of repositories this node is home to have not been brought level for longer than " +
 				"their refresh (the longest: web, 40m)",
 		},
+		// ONE copy fires it: the cache judged it at the repair that ended
+		// nothing, so the rule fires at any count (ADR-0015).
+		"a repository copy no repair made whole": {
+			statelog.KindCodeCopyDamaged,
+			statelog.Reading{CodeCopiesDamaged: 1,
+				CodeCopiesDamagedSaid: "web (the object store could not be read; being repaired now)"},
+			"1 repository copy(ies) on this node are damaged and not repaired: web (the object store could " +
+				"not be read; being repaired now)",
+		},
 		// ONE run fires it: the sandbox judged its failure at the
 		// classification the give-up reads, so the rule fires at any count.
 		"a finished job's resume waiting for an operator": {
@@ -363,6 +356,29 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				ShortCopyMember: "node-b", ShortCopyFor: 7 * time.Minute},
 			"holds fewer messages of 2 stream(s) than another member's: KV_crewlet_leases lacks 69 " +
 				"that node-b holds, for 7m",
+		},
+		"a stream of one copy this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 3, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 1},
+			"no longer writes stream KV_crewlet_leases, and no other member has a copy: every write to it is " +
+				"refused, and 2 more",
+		},
+		"a copy of a stream this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 3},
+			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written",
+		},
+		"a consumer's position this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesConsumer: "c", StoppedWritesCopies: 3},
+			"its copy of where consumer c of stream S stands",
+		},
+		"a broker whose list of streams is no longer written": {
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1}, "its copy of the list of streams",
+		},
+		"a broker that switched its streams off": {
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true},
+			"switched all its streams off",
 		},
 		"a clock further from the fleet's than the deletions assume": {
 			statelog.KindClockSkew,
@@ -492,12 +508,9 @@ func TestAZeroReadingRaisesNothing(t *testing.T) {
 	// at its log are different facts, and a plain float64 gave them one
 	// representation — the alarming one, on every node that measured
 	// nothing.
-	measured := statelog.Reading{
-		HeadroomFraction: statelog.Frac(0), SemanticCoverage: statelog.Frac(0),
-	}
-	got := statelog.Evaluate(measured)
-	if len(got) != 2 {
-		t.Errorf("a measured zero raised %v, want both fraction alarms", kindsOf(got))
+	got := statelog.Evaluate(statelog.Reading{HeadroomFraction: statelog.Frac(0)})
+	if len(got) != 1 || got[0].Kind != statelog.KindLogHeadroom {
+		t.Errorf("a measured zero raised %v, want the headroom alarm", kindsOf(got))
 	}
 }
 
@@ -690,37 +703,6 @@ func TestABlockedTrimAlarmsOnlyOnceItHasKeptARecordPastTheWindow(t *testing.T) {
 				t.Errorf("fired = %v, want %v", fired, tc.want)
 			}
 		})
-	}
-}
-
-// THE INDEX RECALL ALARM FIRES AT THE EVALUATION'S FLOOR, NOT BELOW A NUMBER OF
-// ITS OWN (ADR-0015).
-//
-// The floor is the curve `crewlet search eval` judges a corpus against, at the
-// size the training measured, handed in by the engine because the curve is the
-// search package's. A recall AT the floor passes that evaluation, so it must
-// not alarm; an index nobody trained measured nothing and must not alarm
-// either — zero recall is the alarm, not the absence.
-func TestTheIndexRecallAlarmFiresAtTheEvaluationsFloor(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		reading statelog.Reading
-		fires   bool
-	}{
-		"a recall at the floor": {statelog.Reading{
-			IVFRecall: statelog.Frac(0.93), IVFRecallFloor: 0.93}, false},
-		"a recall above it": {statelog.Reading{
-			IVFRecall: statelog.Frac(0.99), IVFRecallFloor: 0.93}, false},
-		"a recall a hair below it": {statelog.Reading{
-			IVFRecall: statelog.Frac(0.9299), IVFRecallFloor: 0.93}, true},
-		"a measured zero": {statelog.Reading{
-			IVFRecall: statelog.Frac(0), IVFRecallFloor: 0.93}, true},
-		"nothing measured": {statelog.Reading{IVFRecallFloor: 0.93}, false},
-	} {
-		_, fired := find(statelog.Evaluate(c.reading), statelog.KindIVFRecallBelowFloor)
-		if fired != c.fires {
-			t.Errorf("%s: fired %v, want %v", name, fired, c.fires)
-		}
 	}
 }
 

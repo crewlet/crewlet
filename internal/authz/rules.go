@@ -435,32 +435,55 @@ const (
 	// own verb because it asks for no step-up: a status an operator cannot see
 	// without re-proving who they are is one they stop checking.
 	ActionFleetRead Action = "fleet.read"
+	// ActionCodeRepair has every Gitlet server repair the copies it knows are
+	// damaged (`POST /gitlet/repair`): a check and repair of each, which the
+	// server would make by itself hours later. A verb apart from
+	// `fleet.operate`, which a verify of one repository's copy asks: it names no
+	// copy, and repairs none that is sound, so nothing is there to choose wrong.
+	ActionCodeRepair Action = "code.repair"
 	// ActionModelsCheck runs a model's checks on the answering node: the
 	// doctor (`POST /llm/providers/{key}/check`, a few tokens of a real call,
 	// charged to no seat) and a host login's status read. ActionModelsRetry
-	// clears a model's sit-out on every node, or probes it first. Both change
-	// RUNTIME state the company already reaches, never config or a credential,
-	// so they are admin's at any recency and an assistant's on approval; a
-	// credential's write and a device sign-in are `secrets.write`.
+	// asks a sitting-out model's vendor once, and only its answer clears the
+	// sit-out on every node (`POST /llm/providers/{key}/retry`);
+	// ActionModelsClear clears it on the caller's word (`…/clear`), which
+	// sends every waiting call to a vendor that may still refuse it, so it is a
+	// verb apart. Each changes RUNTIME state the company already reaches, never
+	// config or a credential, so they are admin's at any recency and an
+	// assistant's on approval; a credential's write and a device sign-in are
+	// `secrets.write`.
 	ActionModelsCheck Action = "models.check"
 	ActionModelsRetry Action = "models.retry"
+	ActionModelsClear Action = "models.clear"
 	// ActionAdvisorRun asks the Advisor to run now, or records a person's
 	// decision on a finding: records the company keeps, never config or a
 	// credential, which a fix's own route writes (ADR-0164).
 	ActionAdvisorRun Action = "advisor.run"
-	// ActionToolsRetry restarts an MCP server now (`POST
-	// /mcp-servers/{name}/retry`). Like a model's retry it changes RUNTIME
-	// state only, from the spec it runs.
-	ActionToolsRetry Action = "tools.retry"
-	// ActionToolsCheck tests an MCP server where it runs, never calling a tool
-	// (`POST /mcp-servers/{name}/check`), or checks an address before a server
-	// is added (`POST /mcp-probe`). Like a restart it changes no config or
-	// credential: a test brings up a connection of its own and closes it. A
-	// test of a DRAFT (`POST /mcp-checks`) runs what a write would, so it is
-	// decided as that write, `config.write` and `secrets.write` on top, and an
-	// address check as the write that would make the engine dial it,
-	// `config.write` on top (internal/api/mcpapi).
+	// ActionAdvisorAlone changes whether the Advisor may act with nobody asked
+	// (`advisor.acts_alone` in the company document), asked beside the write
+	// that carries it (internal/api/configapi). A verb apart from
+	// `config.write`, because what Crewlet's own AI may do unasked is a person's
+	// to say, never a pipeline's token's or Ask Crewlet's (ADR-3361).
+	ActionAdvisorAlone Action = "advisor.alone"
+	// ActionToolsRetry tries now what is DOWN of an MCP server, as its own
+	// restart schedule would later (`POST /mcp-servers/{name}/retry`).
+	// ActionToolsRestart restarts it (`…/restart`): every serving session ends
+	// with the calls in flight on it, so it is a verb apart. Like a model's
+	// retry each changes RUNTIME state only, from the spec the server runs.
+	ActionToolsRetry   Action = "tools.retry"
+	ActionToolsRestart Action = "tools.restart"
+	// ActionToolsCheck tests an MCP server the company runs, where it runs,
+	// never calling a tool (`POST /mcp-servers/{name}/check`). Like a restart it
+	// changes no config or credential: a test brings up a connection of its own
+	// and closes it.
 	ActionToolsCheck Action = "tools.check"
+	// ActionToolsDraft tests what NO document names yet: a draft entry
+	// (`POST /mcp-checks`), which runs what a write would and so is decided as
+	// that write, `config.write` and `secrets.write` on top, or an address before
+	// a server is added (`POST /mcp-probe`), `config.write` on top
+	// (internal/api/mcpapi). A verb apart from [ActionToolsCheck], because what
+	// it runs is the caller's to choose, where a test's is the company's.
+	ActionToolsDraft Action = "tools.draft"
 	// ActionToolsApprove answers a call an agent's run made to a tool at Needs
 	// approval, parked on the answer (`POST /mcp-approvals/{id}`, ADR-0077):
 	// allow once, allow always, or deny. An administrator's, or a lead of the
@@ -1011,6 +1034,17 @@ type rule struct {
 	// reason; [Decide] reads a zero as [AssistNever], so a missed row fails
 	// closed.
 	assist AssistClass
+
+	// alone marks a verb the ENGINE'S OWN principal ([iam.KindEngine], the
+	// Advisor) takes with nobody asked (ADR-3361, [engineBar]).
+	//
+	// FOR AN ACT NO CHOICE OF WHEN OR ON WHAT CAN MAKE HARMFUL: it writes no
+	// document and no credential, ends nothing that serves, and only tests or
+	// tries again what the company's own document sets up. The row is the gate
+	// and never the model's instructions, because the model has read words
+	// strangers wrote. THE ZERO IS NO, the safe direction, and a walk pins the
+	// whole list.
+	alone bool
 }
 
 // rules is THE authority table: every verb this engine knows, and how it is
@@ -1691,23 +1725,40 @@ var rules = map[Action]rule{
 	// anybody who may not act in it now ([ActionFleetHealthRead]). Everybody's,
 	// as the overview is: the grant decides what is read, this row for whom.
 	ActionFleetHealthRead: {class: ClassEverybody, recency: iam.RecencyAny, assist: AssistRead},
-	// A MODEL'S CHECKS AND ITS RETRY are admin's with no step-up: neither
-	// writes the company or a credential, and the person reaching for them is
-	// watching a model refuse right now. The assistant proposes each, since a
-	// check spends tokens and a retry moves every node.
-	ActionModelsCheck: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
-	ActionModelsRetry: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	// A MODEL'S CHECKS, ITS RETRY AND ITS CLEAR are admin's with no step-up:
+	// none writes the company or a credential, and the person reaching for them
+	// is watching a model refuse right now. The assistant proposes each, since a
+	// check and a retry spend tokens and a clear moves every node. The Advisor
+	// takes the check and the retry alone, each a call the vendor itself answers;
+	// a clear takes the caller's word against the vendor's, which is a person's.
+	ActionModelsCheck: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove, alone: true},
+	ActionModelsRetry: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove, alone: true},
+	ActionModelsClear: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	// THE REPAIR OF THE DAMAGED COPIES is admin's with no step-up, for a model
+	// retry's reason: whoever reaches for it is watching a copy stand damaged,
+	// and it changes no repository. The assistant proposes it, since each repair
+	// may download a whole repository again; the Advisor takes it alone.
+	ActionCodeRepair: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove, alone: true},
 	// THE ANALYST'S RUN is admin's with no step-up, for a model check's reason;
 	// the assistant proposes a run, since it spends tokens.
 	ActionAdvisorRun: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
-	// AN MCP SERVER'S RESTART is admin's with no step-up, for a model retry's
-	// reason; the assistant proposes it, since it ends every instance's session
-	// on every node it names.
-	ActionToolsRetry: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	// WHAT THE ADVISOR MAY DO UNASKED is changed as a raise of an agent's access
+	// is: an administrator's at the step-up, present and never through a machine
+	// token, and no agent's. The human-only list keeps Ask Crewlet from it too.
+	ActionAdvisorAlone: {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp,
+		presence: PresenceRequired, assist: AssistApprove},
+	// AN MCP SERVER'S RETRY AND ITS RESTART are admin's with no step-up, for a
+	// model retry's reason; the assistant proposes each, since a retry starts a
+	// process or dials an address on every node and a restart also ends every
+	// session it names, which is why the Advisor takes only the retry alone.
+	ActionToolsRetry:   {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove, alone: true},
+	ActionToolsRestart: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
 	// AN MCP SERVER'S TEST is admin's with no step-up, for the restart's
 	// reason; the assistant proposes it, since it starts a process or dials an
-	// address on every node it names.
-	ActionToolsCheck: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	// address on every node it names. The Advisor takes it alone, and never a
+	// draft's, whose program and address are the caller's.
+	ActionToolsCheck: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove, alone: true},
+	ActionToolsDraft: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
 	// A HELD TOOL CALL'S ANSWER is the seat's lead's or an administrator's, as
 	// answering the run's own question is, and a person's alone: the level
 	// holds the call for a person, so an agent answering would be an agent
@@ -2118,6 +2169,16 @@ func assistOf(a Action, r rule) AssistClass {
 	return r.assist
 }
 
+// AloneOf reports whether the engine's own principal takes a verb with nobody
+// asked (see [rule.alone]), and whether the table knows the verb at all.
+//
+// EXPORTED FOR THE WALKS, and for what hands the Advisor its acts, which are the
+// routes mounted on these verbs. Use [Decide].
+func AloneOf(a Action) (bool, bool) {
+	r, ok := ruleOf(a)
+	return r.alone, ok
+}
+
 // AssistNeverReason is why the Dashboard Assistant never takes a verb, as a
 // reviewer reads it, and whether the human-only list names the verb at all:
 // for the walk that holds the list to the set it is meant to be.
@@ -2157,6 +2218,8 @@ const (
 	tellFrame = "An artifact's page opens from the artifact itself: open it from Artifacts."
 	tellOwn   = "Ask Crewlet never approves, declines or reads its own conversations: that " +
 		"stays with you."
+	tellAlone = "What the Advisor may do without asking is yours to decide, so this stays with " +
+		"you: use Advisor in Settings."
 	tellSeat     = "Only an agent does this, as part of its own work."
 	tellReady    = "Only an open artifact reports that it has finished drawing."
 	tellApproval = "A call an agent waits on is approved by a person, so this stays with " +
@@ -2176,7 +2239,8 @@ const (
 // SIX KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
 // which: a sign-in or session ceremony; an answer or body carrying a
 // credential in clear (it would sit in a model's context and stored
-// proposal); the assistant's own decisions; a gesture whose effect a grant
+// proposal); Crewlet's own AI deciding about itself (the assistant's own verbs,
+// and what the Advisor may do unasked); a gesture whose effect a grant
 // would falsify (spend outside the turn's meter, a render or check result only
 // its source reports, a hold of an agent's browser in a person's own hands);
 // an agent seat's own verb, which no person takes; a person's approval of an
@@ -2207,6 +2271,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 		ActionAssistantDecline:          {"the assistant never decides its own proposal", tellOwn},
 		ActionAssistantAuditRead: {"a compliance read of somebody's conversations is the " +
 			"administrator's own, recorded beside their name", tellOwn},
+		ActionAdvisorAlone: {"what the Advisor may do with nobody asked is a person's to say, and the " +
+			"assistant changing it would be Crewlet's own AI widening what its AI does unasked", tellAlone},
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
 			"so its report would falsify the service objective", tellReady},
 		ActionMeetCall: {"an agent seat's own verb: a person is asked on the work, and calls no meet",

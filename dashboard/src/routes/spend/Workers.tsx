@@ -9,9 +9,6 @@
  * the row of the seat — or the person — it was made for, under the Auxiliary
  * band. Said separately because no other card can say WHICH machinery spent
  * it, and that is the question a reader of a large auxiliary share has.
- *
- * Embedding calls are not here: they are metered nowhere, by design — see
- * docs/guides/budgets-and-spend.md.
  */
 
 import { BarList, Card, DATA_COLORS, EmptyState, Skeleton } from "@crewlethq/ui";

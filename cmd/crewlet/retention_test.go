@@ -454,7 +454,7 @@ func TestRetentionStatusPrintsTheLogsAnAlarmStandsOn(t *testing.T) {
 			Kind:    statelog.KindLogHeadroom,
 			Detail:  "3% of the log's byte ceiling for ordinary writes is left",
 			Remedy:  "Raise the log's ceiling.",
-			Domains: []statelog.AlarmDomain{{Domains: []string{"vectors"}, Detail: "3% of the log's byte ceiling for ordinary writes is left"}},
+			Domains: []statelog.AlarmDomain{{Domains: []string{"usage"}, Detail: "3% of the log's byte ceiling for ordinary writes is left"}},
 		},
 	}
 	node.report = report
@@ -469,7 +469,7 @@ func TestRetentionStatusPrintsTheLogsAnAlarmStandsOn(t *testing.T) {
 		"keeping up to 1200 record(s)",
 		"  pages (backup_floor): the newest verified backup is 46h old",
 		"keeping up to 7 record(s)",
-		"log_headroom on vectors: 3% of the log's byte ceiling for ordinary writes is left",
+		"log_headroom on usage: 3% of the log's byte ceiling for ordinary writes is left",
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr never says %q:\n%s", want, stderr)
@@ -1516,7 +1516,7 @@ func TestRetentionStatusPrintsEachLogsDailyIntake(t *testing.T) {
 	idle.Domain, idle.Stream, idle.BytesPerDay = "pages", "CREWLET_PAGES_LOG", &nothing
 	unmeasured := tracked
 	unmeasured.Domain, unmeasured.Stream, unmeasured.BytesPerDay =
-		"vectors", "CREWLET_VECTORS_LOG", nil
+		"usage", "CREWLET_USAGE_LOG", nil
 	report.Domains = []statelog.DomainReport{tracked, idle, unmeasured}
 	node.report = report
 
@@ -1525,7 +1525,7 @@ func TestRetentionStatusPrintsEachLogsDailyIntake(t *testing.T) {
 		t.Fatalf("the domain table has no daily intake column:\n%s", stdout)
 	}
 	for domain, want := range map[string]string{
-		"tracker": "3.0 MiB", "pages": "0 B", "vectors": " - ",
+		"tracker": "3.0 MiB", "pages": "0 B", "usage": " - ",
 	} {
 		row := lineStarting(stdout, domain+" ")
 		if !strings.Contains(row, want) {
@@ -1534,7 +1534,7 @@ func TestRetentionStatusPrintsEachLogsDailyIntake(t *testing.T) {
 	}
 	// AND THE DASH IS THE ONLY THING THE UNMEASURED LOG SAYS: a row that
 	// printed `0 B` beside another column's dash would still carry one.
-	if row := lineStarting(stdout, "vectors "); strings.Contains(row, "0 B") {
+	if row := lineStarting(stdout, "usage "); strings.Contains(row, "0 B") {
 		t.Errorf("the unmeasured log's row claims a measured zero: %q", row)
 	}
 }

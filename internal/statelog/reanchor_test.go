@@ -429,7 +429,7 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 // A DOMAIN THAT CLAIMS NO IDENTITY IS NOT HELD TO THE FLEET GUARDS.
 //
 // Both guards protect the claim that two nodes at one checkpoint hold the same
-// rows, and the vectors make no such claim: every node re-anchoring its own
+// rows, and the usage log makes no such claim: every node re-anchoring its own
 // copy is the recovery, and refusing the second one would strand it on a
 // stream it can neither read nor write. The confirmation still binds — running
 // the verb on the wrong estate is a mistake whatever the domain claims.
@@ -1499,8 +1499,8 @@ func TestAnEvictedNodeCannotReanchor(t *testing.T) {
 	}
 }
 
-// A DOMAIN THAT KEEPS NO GENERATION RECORD STILL MOVES: the vectors declare
-// none, and a recreated vector log is recovered by the same checkpoint move.
+// A DOMAIN THAT KEEPS NO GENERATION RECORD STILL MOVES: the usage log declares
+// none, and is recovered by the same checkpoint move once recreated.
 func TestADomainKeepingNoGenerationRecordStillMoves(t *testing.T) {
 	t.Parallel()
 	f := newReanchorFixture(t)
@@ -1881,7 +1881,7 @@ func reanchorTheRunner(t *testing.T, h *applyHarness, born, rebuilt time.Time) {
 }
 
 // anonymousProbe is the probe domain claiming no identity, which is what the
-// vectors are: their nodes re-anchor their own copies one at a time.
+// usage log is: its nodes re-anchor their own copies one at a time.
 type anonymousProbe struct{ probeDomain }
 
 func (anonymousProbe) ClaimsIdentity() bool { return false }

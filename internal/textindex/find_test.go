@@ -10,9 +10,10 @@ import (
 )
 
 // FIND NAMES EVERY TERM AND THE FIRST, AS THE ANALYZER READS THE TEXT. A text
-// holds a query's terms only as whole terms the analyzer makes of it — case
-// folded, split on anything that is not a letter or a digit, a word cut where
-// the analyzer cuts it — never as a piece of a longer word; it holds them all
+// holds a query's terms only as whole words the analyzer makes of it — case
+// folded, in any of the term's forms, split on anything that is not a letter or
+// a digit, a word cut where the analyzer cuts it, a script without spaces in
+// pairs — never as a piece of a longer word; it holds them all
 // or it does not; and the first is the byte offset where the earliest of them
 // begins, whichever the query named first. Over every case, what Find says
 // agrees with Analyze: every term holds where Analyze counts every one, the
@@ -38,6 +39,14 @@ func TestFindNamesEveryTermAndTheFirst(t *testing.T) {
 		{"a long word cut as the analyzer cuts it", "see " + long + " here", long, 4, true},
 		{"a one-letter word is no term", "a b deploy", "a deploy", 4, true},
 		{"a term written twice is found at its first", "ship it, then ship more", "ship", 0, true},
+		{"a term in another form", "we deployed it", "deploys", 3, true},
+		{"one word typed in two forms is one term", "a deployment", "deploy deploys", 2, true},
+		{"an accent the query leaves out", "in São Paulo", "sao", 3, true},
+		{"a word inside a run written without spaces", "管理集群的", "集群", len("管理"), true},
+		{"a longer one, every pair of it", "重启集群管理器", "集群管理", len("重启"), true},
+		{"one of its pairs missing", "集群 管理", "集群管理", 0, false},
+		{"one character, inside a run", "集群", "群", -1, false},
+		{"and standing alone", "群 集群", "群", 0, true},
 		{"nothing to find", "deploy", "", -1, false},
 	} {
 		terms := textindex.Terms(c.query)
@@ -46,7 +55,7 @@ func TestFindNamesEveryTermAndTheFirst(t *testing.T) {
 			t.Errorf("%s: Find(%q, %q) = (%d, %v), want (%d, %v)", c.name, c.text, terms, first, all,
 				c.first, c.all)
 		}
-		analyzed := textindex.Analyze(c.text)
+		analyzed := counted(c.text)
 		every := len(terms) > 0 && !slices.ContainsFunc(terms, func(term string) bool { return analyzed[term] == 0 })
 		if all != every {
 			t.Errorf("%s: Find says every term is held: %v, and Analyze counts %v of %q", c.name, all,
@@ -58,7 +67,7 @@ func TestFindNamesEveryTermAndTheFirst(t *testing.T) {
 		if at := textindex.Terms(c.text[first:]); len(at) == 0 || !slices.Contains(terms, at[0]) {
 			t.Errorf("%s: the text at %d reads %q, want one of %q there", c.name, first, at, terms)
 		}
-		before := textindex.Analyze(c.text[:first])
+		before := counted(c.text[:first])
 		if slices.ContainsFunc(terms, func(term string) bool { return before[term] > 0 }) {
 			t.Errorf("%s: Analyze finds one of %q before %d: %v", c.name, terms, first, before)
 		}
@@ -88,6 +97,9 @@ func TestATextMayHoldWhatAnyStretchOfItFinds(t *testing.T) {
 		{"a piece at a word's end", "ghp_Q7wErTy9deploy", "deploy", true},
 		{"a piece past where a word is cut", long + "deploy now", "deploy", true},
 		{"case folded", "DEPLOYghp now", "deploy", true},
+		{"another form, cut from a longer word", "deploysghp now", "deploying", true},
+		{"a pair a stretch can end", "重启集群管理器", "集群", true},
+		{"one character a stretch can leave alone", "集群", "群", true},
 		{"in no word", "deploy now", "rollback", false},
 		{"every term, not one", "deployghp only", "deploy rollback", false},
 		{"across two words is in neither", "de ploy", "deploy", false},
@@ -109,43 +121,6 @@ func TestATextMayHoldWhatAnyStretchOfItFinds(t *testing.T) {
 					c.text, term)
 			}
 		}
-	}
-}
-
-// A SNIPPET IS CENTRED ON THE WORD ITS CALLER FINDS. SnippetFrom hands its
-// caller the body as the snippet is cut from it, its whitespace folded, and
-// centres on the offset the caller answers, a third of the window before it,
-// as Snippet places its own; where the caller finds nothing, or answers past
-// the body's end, the snippet is the body's opening. And Snippet is
-// SnippetFrom centred on the first whole term Find finds.
-//
-// Mutation: hand the caller the body before its whitespace is folded, centre
-// on an offset past the body's end, or centre Snippet anywhere but where Find
-// finds its term, and a check goes red.
-func TestASnippetIsCentredOnTheWordItsCallerFinds(t *testing.T) {
-	t.Parallel()
-	body := "token [REDACTED:github-token]" + strings.Repeat(" \n   filler", 40) + " and the token was rotated"
-	folded := strings.Join(strings.Fields(body), " ")
-	own := strings.LastIndex(folded, "token was")
-	got := textindex.SnippetFrom(body, 120, func(text string) int {
-		if text != folded {
-			t.Errorf("the caller is handed %q, want the body folded as the snippet is cut from it", text)
-		}
-		return own
-	})
-	if !strings.Contains(got, "the token was rotated") || !strings.HasPrefix(got, "…") {
-		t.Errorf("the snippet centred on the caller's word reads %q, want the window around it", got)
-	}
-	opening := textindex.SnippetFrom(body, 120, func(string) int { return -1 })
-	if !strings.HasPrefix(opening, "token [REDACTED:github-token]") {
-		t.Errorf("the snippet the caller finds nothing for reads %q, want the body's opening", opening)
-	}
-	if past := textindex.SnippetFrom(body, 120, func(text string) int { return len(text) + 100 }); past != opening {
-		t.Errorf("the snippet a caller answers past the body's end for reads %q, want the body's opening", past)
-	}
-	if whole, want := textindex.Snippet(body, []string{"rotated"}, 120), textindex.SnippetFrom(body, 120,
-		func(text string) int { return strings.Index(text, "rotated") }); whole != want {
-		t.Errorf("Snippet reads %q, and SnippetFrom centred where Find finds the term %q", whole, want)
 	}
 }
 

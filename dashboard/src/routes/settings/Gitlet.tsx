@@ -12,7 +12,9 @@
  * - Gitlet's ALARMS on every node, from the FLEET's node rows (each
  *   node's own table, the longest-standing first) — the kinds the engine
  *   names Gitlet's (`CODE_ALARM_KINDS`), never every alarm the node
- *   has, which Nodes lists;
+ *   has, which Nodes lists — and, where a copy of a repository stands damaged,
+ *   the one thing a person does about it here: have every such copy repaired
+ *   (`POST /gitlet/repair`);
  * - the scratch policy as the engine's own rows (`limits`, group `code`):
  *   `code.scratch.idle_days` and `code.scratch.max_per_seat`, each value
  *   beside the engine's default and changed in place by the field Settings ›
@@ -34,17 +36,26 @@
  */
 
 import { useState } from "react";
-import { Button, Card, Disclosure, EmptyState, InlineCode, SettingsTable } from "@crewlethq/ui";
+import {
+  Button,
+  Card,
+  Disclosure,
+  EmptyState,
+  InlineCode,
+  SettingsTable,
+  useToast,
+} from "@crewlethq/ui";
 import { BellGlyph, GitBranchGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { alarmTitle } from "~/lib/alarms.ts";
 import { PageFailed, QueryState } from "~/components/common.tsx";
-import { CODE_ALARM_KINDS } from "~/contract/code.ts";
+import { CODE_ALARM_KINDS, type CodeRepairAnswer } from "~/contract/code.ts";
 import { LimitSetting } from "~/components/LimitSetting.tsx";
 import { TextSetting } from "~/components/TextSetting.tsx";
 import { useNow } from "~/lib/clock.ts";
-import { plural } from "~/lib/format.ts";
+import { listed, plural } from "~/lib/format.ts";
 import { gateLine, pushRuleLine, ruleSourceLine } from "~/lib/protection.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { codeRest, useCodeQuery } from "~/lib/useCodeQuery.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -57,6 +68,7 @@ import type {
   FleetAnswer,
   RetentionDomain,
 } from "~/protocol/index.ts";
+import { rest, RestError } from "~/protocol/rest.ts";
 import { FLEET_POLL_MS } from "./Fleet.tsx";
 import { LogRow } from "./Retention.tsx";
 import { useRetentionReport } from "./retentionReport.ts";
@@ -332,7 +344,57 @@ export function quietWords(silent: readonly string[]): string {
     : "No code alarm is firing on the nodes that have reported.";
 }
 
-function CodeAlarms({ fleet }: { fleet: FleetAnswer }) {
+/** The alarm of a damaged repository copy, one of [CODE_ALARM_KINDS]. */
+const COPY_DAMAGED: (typeof CODE_ALARM_KINDS)[number] = "code_copy_damaged";
+
+/**
+ * Has every damaged copy of a repository repaired. ONE BUTTON HOWEVER MANY
+ * SERVERS HOLD ONE, since the engine asks them all at once, and PRESSED, NOT
+ * ASKED ABOUT FIRST: a repair leaves alone every copy that is sound. The engine
+ * answers what began; how it ended is the alarm's to say.
+ */
+function RepairCopies() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const repair = async () => {
+    setBusy(true);
+    try {
+      const answer = await rest.request("POST", "/gitlet/repair", { body: {} });
+      const began = answer.body as CodeRepairAnswer;
+      const silent = began.coverage.nodes.filter((n) => !n.answered).map((n) => n.id);
+      toast.show({
+        variant: silent.length > 0 ? "warning" : "success",
+        title: `Repairing ${plural(began.repairing, "damaged copy", "damaged copies")}`,
+        message:
+          silent.length > 0
+            ? `${listed(silent)} did not answer and may hold more. Press it again in a while.`
+            : "The alarm clears once every copy is whole again.",
+      });
+    } catch (err) {
+      if (err instanceof RestError && !err.unanswered && err.code === "nothing_damaged") {
+        // GOOD NEWS, not a failure: the alarm is as old as its node's last beat.
+        toast.show({
+          variant: "success",
+          title: "No copy is damaged any more",
+          message: "The alarm clears at the server's next report.",
+        });
+      } else {
+        toast.failed(refusalText(err), { title: "No repair was started" });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div>
+      <Button size="small" variant="secondary" loading={busy} onClick={() => void repair()}>
+        Repair damaged copies
+      </Button>
+    </div>
+  );
+}
+
+export function CodeAlarms({ fleet }: { fleet: FleetAnswer }) {
   const now = useNow();
   const { firing, silent } = codeAlarmsOf(fleet);
   return (
@@ -369,6 +431,7 @@ function CodeAlarms({ fleet }: { fleet: FleetAnswer }) {
             ))}
           </ul>
         )}
+        {firing.some((a) => a.kind === COPY_DAMAGED) && <RepairCopies />}
         {silent.length > 0 && (
           <span className="t-caption">
             {silent.length === 1 ? "One node has" : `${silent.length} nodes have`} evaluated no

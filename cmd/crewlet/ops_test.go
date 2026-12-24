@@ -625,7 +625,6 @@ func TestOfflineStoreCommandsRefuseAScratchStore(t *testing.T) {
 	for _, args := range [][]string{
 		{"migrate", "-config", cfg},
 		{"config", "show", "-config", cfg},
-		{"search", "eval", "-config", cfg},
 	} {
 		_, _, err := cli(t, args...)
 		if err == nil || !strings.Contains(err.Error(), "store.scratch") {

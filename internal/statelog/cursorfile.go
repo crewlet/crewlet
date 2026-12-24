@@ -160,12 +160,6 @@ type Checkpoint struct {
 	// newer was written after the log was restored from an older copy.
 	NewestAt time.Time
 
-	// FollowedFrom is the first sequence read after a reanchor, or an adoption, last
-	// placed the checkpoint, zero for unknown. Only the vectors' log reads it, and there
-	// these rows consumed or retained every record below it. On a log that claims an
-	// identity a reanchor may have discarded some of them.
-	FollowedFrom uint64
-
 	// Opener is the generation record the reanchor that placed this checkpoint
 	// appended, while the rows have not consumed it; zero for none.
 	Opener Opener
@@ -214,13 +208,13 @@ func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint
 // reanchoredCheckpoint is [CheckpointOf] with the reanchors the rows stand after, from one
 // read.
 func reanchoredCheckpoint(ctx context.Context, db ReadEstate, stream string) (Checkpoint, reanchorRows, bool, error) {
-	var generation, seq, created, storedAt, newest, followed int64
+	var generation, seq, created, storedAt, newest int64
 	var reanchors reanchorRows
 	err := db.Read(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `
-			SELECT generation, seq, stream_created_at, stored_at, newest_stored_at, followed_from
+			SELECT generation, seq, stream_created_at, stored_at, newest_stored_at
 			FROM statelog_cursor WHERE stream = ?`,
-			stream).Scan(&generation, &seq, &created, &storedAt, &newest, &followed)
+			stream).Scan(&generation, &seq, &created, &storedAt, &newest)
 		if err != nil {
 			return err
 		}
@@ -238,8 +232,6 @@ func reanchoredCheckpoint(ctx context.Context, db ReadEstate, stream string) (Ch
 		KeyedTo:  store.DecodeTime(created),
 		StoredAt: decodeInstant(storedAt),
 		NewestAt: decodeInstant(newest),
-
-		FollowedFrom: uint64(followed),
-		Opener:       reanchors.opener(uint64(seq)),
+		Opener:   reanchors.opener(uint64(seq)),
 	}, reanchors, true, nil
 }

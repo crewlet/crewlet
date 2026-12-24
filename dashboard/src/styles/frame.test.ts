@@ -1260,12 +1260,12 @@ test("a card's name block is out of the shrink beside a subtitle alone", () => {
   expect(m![1]).toMatch(/max-width:\s*100%/);
 });
 
-// WORK › SEARCH'S PHRASE KEEPS THE WIDTH A PHRASE IS READ AT. The field, the
-// three modes and Search shared one row that could not wrap, so at 390px the
-// field was what gave way — measured at 20px, a magnifier with no phrase in
-// it. The form wraps by what it holds, and the field's floor is what decides
-// when: it takes a line of its own rather than going under 18rem.
-test("the work search form wraps before its phrase field goes under a readable width", () => {
+// A SEARCH'S PHRASE KEEPS THE WIDTH A PHRASE IS READ AT. On one row that could
+// not wrap, the field was what gave way at 390px — measured at 20px, a magnifier
+// with no phrase in it. The form wraps by what it holds, and the field's floor
+// is what decides when: it takes a line of its own rather than going under
+// 18rem.
+test("a search form wraps before its phrase field goes under a readable width", () => {
   const css = sheet("screens.css");
   expect(block(css, ".work-search-form")).toMatch(/flex-wrap:\s*wrap/);
   const phrase = block(css, ".work-search-phrase");
