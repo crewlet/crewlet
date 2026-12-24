@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,6 +187,23 @@ type LimitMarker struct {
 
 	// Reset reads the reset instant out of the matched line, where named.
 	Reset ResetReading `yaml:",inline"`
+}
+
+// LimitLog has the harness write its log to a file of the run's own, read as the
+// run goes: the first line that is a Refusal and carries a [LimitMarker] ends the
+// run as a spent plan. Antigravity CLI 1.6.4 asks nine times over some 150 s for a
+// spent day, and until the last says so nowhere else (measured).
+//
+// A log that is not written, or whose words changed, ends nothing: the run goes
+// as one without it.
+type LimitLog struct {
+	// Args is the flag naming the file, through `{log_file}`.
+	Args []string `yaml:"args,omitempty"`
+
+	// Refusal is a regular expression, from the line's start, of what the harness
+	// writes of a request of its own that was refused, so that no other line
+	// quoting a marker is one.
+	Refusal string `yaml:"refusal,omitempty"`
 }
 
 // ResetReading says where a vendor's limit report names the instant the limit
@@ -1167,6 +1185,10 @@ type Profile struct {
 	// LimitMarkers recognise a spent subscription by the vendor's words.
 	LimitMarkers []LimitMarker `yaml:"limit_markers,omitempty"`
 
+	// LimitLog is the harness's own log of a run, for one that says of a spent
+	// plan only there while it goes on asking ([LimitLog]). Nil reads none.
+	LimitLog *LimitLog `yaml:"limit_log,omitempty"`
+
 	// AuthMarkers recognise an expired login.
 	AuthMarkers []AuthMarker `yaml:"auth_markers,omitempty"`
 
@@ -1883,6 +1905,7 @@ func (p *Profile) problems() []string {
 		}
 		m.Reset.validate(fmt.Sprintf("limit_markers[%d]", i), add)
 	}
+	p.validateLimitLog(add)
 	p.validateLimitEvents(add)
 	p.validatePlanRead(add)
 	p.validateModelRead(add)
@@ -2671,6 +2694,29 @@ func (p *Profile) validateEventMarkers(add func(string, ...any)) {
 				"sentinel is compared with the whole failure class, so there is no text "+
 				"after it to read a reset from", i, MarkerScopeEvents)
 		}
+	}
+}
+
+// validateLimitLog holds a [LimitLog] to one that can end a run, and only on the
+// harness's own refusal.
+func (p *Profile) validateLimitLog(add func(string, ...any)) {
+	l := p.LimitLog
+	if l == nil {
+		return
+	}
+	if !hasPlaceholder(l.Args, "{log_file}") {
+		add("limit_log.args carries no {log_file} placeholder — there is nothing to " +
+			`substitute the path into, e.g. ["--log-file", "{log_file}"]`)
+	}
+	if _, err := regexp.Compile(l.Refusal); err != nil {
+		add("limit_log.refusal is no regular expression: %v", err)
+	} else if !strings.HasPrefix(l.Refusal, "^") {
+		add("limit_log.refusal %q does not start with ^ — unanchored, a line that quotes "+
+			"a refusal is taken for one", l.Refusal)
+	}
+	if len(p.LimitMarkers) == 0 || p.EffectiveMarkerScope() == MarkerScopeEvents {
+		add("limit_log is set, but no limit_markers are looked for in a line's words " +
+			"(none declared, or marker_scope: " + string(MarkerScopeEvents) + "), so no line of it says the plan is spent")
 	}
 }
 

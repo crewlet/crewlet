@@ -66,6 +66,9 @@ func (p *Provider) toolCompletion(
 		events = joinDetail("it never listed the seat's tools", events)
 	}
 
+	if hit, ok := p.spentPlan(res.spentLine); ok {
+		return nil, p.classified(ctx, hit, hit.Said)
+	}
 	switch {
 	case res.failureMarker != "":
 		return nil, p.confinementFailed(res.failureMarker, res.stderr)
