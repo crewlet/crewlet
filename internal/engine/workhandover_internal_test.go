@@ -136,20 +136,26 @@ func (g *gaveRig) starts(t *testing.T, id, requester, conversation string, evs .
 }
 
 // twoAsks is two messages of ceo's in chat:C2, WHOM NOTHING TIES TO ANOTHER RUN, as the
-// seat's lead would be to its only one. The first is a reply in a thread there, whose chat
-// key a run that reads it records.
+// seat's lead would be to its only one. The first is a reply in a thread there.
 func twoAsks(t *testing.T) []*events.Event {
 	t.Helper()
-	first := chatletIn("ceo", "chat:C2", "fix the export", 7)
-	n, ok := events.DataAs[*types.ExternalNotification](first)
+	return []*events.Event{replyIn(t, "msg-1", "fix the export", 7), messageIn("ceo", "chat:C2", "and its docs", 8, true)}
+}
+
+// replyIn is ceo's message id in a thread of chat:C2, whose chat key a run that reads it
+// records.
+func replyIn(t *testing.T, id, words string, seq uint64) *events.Event {
+	t.Helper()
+	ev := chatletIn("ceo", "chat:C2", words, seq)
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
 	if !ok {
 		t.Fatal("the message is no notification")
 	}
-	n.Metadata[notify.ThreadField] = "msg-0"
-	if len(deliveryKeys(first)) < 2 {
+	n.Metadata[notify.ThreadField], n.Metadata[notify.MessageIDField] = "msg-0", id
+	if len(deliveryKeys(ev)) < 2 {
 		t.Fatal("the message has no chat key, so a run's read of it hides it from no other")
 	}
-	return []*events.Event{first, messageIn("ceo", "chat:C2", "and its docs", 8, true)}
+	return ev
 }
 
 // gaveTo is the end owed for a turn whose run gave its work to to.
@@ -376,8 +382,7 @@ func TestAGiftThatCannotBeReadIsReadAgain(t *testing.T) {
 // Mutations: settle a message for good as it is given, or as the run named reads it,
 // and it is lost; keep it tied to a run that handed it back or has left, and it is lost
 // or waits for ever; leave the gift out of the facts, or what a run in between did, and
-// the turn is told less than happened; let a hand-back by the run named be refused for
-// the giver's own marks, and the run cannot.
+// the turn is told less than happened.
 func TestGivenWorkItsRunDoesNotAnswerRunsATurnOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const completed = `{"outcome":"completed"}`
@@ -436,6 +441,35 @@ func TestGivenWorkItsRunDoesNotAnswerRunsATurnOfItsOwn(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A RUN MAY HAND BACK WHAT ITS GIVER HAD READ, though the message's chat key is the
+// giver's: the giver waited for a person, so the inbox dropped the delivery for it, and
+// what run-1 was given is a copy, which nobody but run-1 read.
+//
+// Mutation: refuse a hand-back for the marks of the run that gave the message, and run-1
+// can let go of none of them.
+func TestARunMayHandBackWhatItsGiverHadRead(t *testing.T) {
+	t.Parallel()
+	g := newGaveRig(t, 3)
+	g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
+	if err := g.q.Publish(t.Context(), g.subject, replyIn(t, "msg-2", "by Friday, please", 9)); err != nil {
+		t.Fatal(err)
+	}
+	readBy(t, g.routerRig, "giver")
+	g.park(t, "giver", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
+	g.recount(t, "giver")
+	g.ends(t, "giver", gaveTo("run-1"))
+	given := wakeIDsOf(g.out.landed())
+	if len(given) != 3 {
+		t.Fatalf("copies of %v were given, want one of each of the giver's three messages", given)
+	}
+	readBy(t, g.routerRig, "run-1")
+	if err := g.runs.handBack(t.Context(), "run-1", g.job, given); err != nil {
+		t.Fatalf("handing them back: %v", err)
+	}
+	g.ranOnce(t, "handed back", []prompts.EarlierRun{
+		{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"}}, given...)
 }
 
 // A MESSAGE A RUN READ IS THAT RUN'S WHILE IT WAITS FOR A PERSON, though it holds no
