@@ -69,6 +69,8 @@ func piPersonVariants() []string {
 		note(blocks(text(h.note+"in blocks"), text("more"))), note(blocks(text(h.words), `5`)),
 		note(blocks(`{"text":` + q(h.words) + `,"type":"text"}`)), note(`null`), note(`{"a":1}`),
 		`{"type":"custom_message","customType":"other","content":"not ours"}`,
+		`{"type":"custom_message","id":"n2",` + stamp + `,"customType":"` + piHoldType + `","content":` + q("work still runs") +
+			`,"details":{"said":1}}`,
 		`{"type":"compaction",` + stamp + `,"summary":"the summary"}`,
 		`{"type":"compaction","summary":` + q(h.words) + `}`, `{"type":"compaction","summary":` + q(h.blank) + `}`,
 		`{"type":"compaction","summary":5}`, `{"type":"message","message":"x"}`,

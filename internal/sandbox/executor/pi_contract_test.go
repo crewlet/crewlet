@@ -44,13 +44,16 @@ func piReachesTheBridgesRoute(t *testing.T) {
 	}, executor.Session{}, p); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
 	}
-	extension, err := box.ReadFile(t.Context(), p.PiExtension())
-	if err != nil || extension == nil {
-		t.Fatalf("the run was written no extension (%v)", err)
-	}
-	file := filepath.Join(t.TempDir(), "extension.mjs")
-	if err := os.WriteFile(file, extension, 0o600); err != nil {
-		t.Fatal(err)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "extension.mjs")
+	for _, at := range []string{p.PiExtension(), p.PiHold(), p.PiHoldClient()} {
+		body, err := box.ReadFile(t.Context(), at)
+		if err != nil || body == nil {
+			t.Fatalf("the run was written no %s (%v)", at, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(at)), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	probe, err := filepath.Abs(executor.PiProbe)
 	if err != nil {
