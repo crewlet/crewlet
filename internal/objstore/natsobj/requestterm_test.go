@@ -48,8 +48,8 @@ func crossing(messages int) time.Duration {
 // fit it and two do not, so one crosses at a time whichever way it goes; and
 // a member's own client keeps [natsobj.MemberWindow] messages.
 //
-// Mutation: open a bucket across a link on a window of its own, and this goes
-// red.
+// Mutation: open a bucket across a link on a window of its own, or at a
+// member's timing, and this goes red.
 func TestAWindowAcrossALinkCrossesWithinARequestsTerm(t *testing.T) {
 	t.Parallel()
 	if natsobj.MessageCrossing != crossing(1) {
@@ -78,6 +78,15 @@ func TestAWindowAcrossALinkCrossesWithinARequestsTerm(t *testing.T) {
 		one != 1 || natsobj.PieceTake(member, natsobj.MessageBytes) != 1 {
 		t.Errorf("a bucket opened on a member's own client has a window of %d and a message takes %d of "+
 			"it, want %d messages, one a message whatever its size", got, one, natsobj.MemberWindow)
+	}
+	// A READ'S CONSUMER IS NOT TAKEN FOR LOST while its reply may still cross
+	// behind that window ([jsapi.Across]). The broker is asked as a fleet's is.
+	cfg.Clustered = true
+	fleets := openWith(t, c, natsobj.Config{MaxBytes: testCeiling, Replicas: 1, Clustered: true})
+	if own, linked := natsobj.OwnTerm(fleets), natsobj.OwnTerm(openWith(t, c, cfg)); own != jsprovision.ReadTerm ||
+		linked != jsapi.RequestTerm {
+		t.Errorf("a read asks for another consumer after %v on a member and %v across a link, want %v and %v",
+			own, linked, jsprovision.ReadTerm, jsapi.RequestTerm)
 	}
 	for _, bad := range []natsobj.Config{
 		{MaxBytes: testCeiling, Replicas: 1, AcrossLink: true},
