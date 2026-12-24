@@ -56,9 +56,6 @@ type museHook struct {
 	slot      int
 }
 
-// museHookKey is how the session's record names a run of plugin's hook h.
-func museHookKey(plugin string, h museHook) string { return "plugin:" + plugin + ":" + h.id }
-
 // museHookTimeout is how long Muse Code waits on one of the run's hooks
 // before killing it and going on with nothing from it: Claude Code's ten
 // seconds ([ClaudeHookTimeout]) for its reason, the bridge answering a take

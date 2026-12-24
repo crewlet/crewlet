@@ -136,13 +136,16 @@ func TestAPersonsReadOfAMuseSessionIsItsWholeLineRead(t *testing.T) {
 	}
 }
 
+// museHookKey is how the session's record names a run of the plugin's hook h.
+func museHookKey(h museHook) string { return "plugin:" + museNotesPlugin + ":" + h.id }
+
 // museNoteRun is the lines of a hook's answer to a call a record holds:
 // the call's terminal effect, the run of the plugin's first note hook naming
 // token in its stderr, and the block the run awaits.
 func museNoteRun(call, token string) string {
 	return `{"payload_type":"tool_batch.effect.terminal","payload":{"record":{"call_id":` + boundedQuoted(call) +
 		`,"kind":"terminal"}}}` + "\n" + museEventLine(`{"effects":["context"],"event":"PostToolUse","hook_key":"`+
-		museHookKey(museNotesPlugin, museNoteHooks[0])+`","kind":"hook_run_terminal","origin":{"source_digest":"`+museHooksDigest+
+		museHookKey(museNoteHooks[0])+`","kind":"hook_run_terminal","origin":{"source_digest":"`+museHooksDigest+
 		`"},"status":"completed","stderr":`+boundedQuoted("a line\n"+token+"\n"+token+"\n")+`}`) + "\n" +
 		museEventLine(`{"id":`+boundedQuoted("hook:post_tool_use:"+call+":0")+`,"kind":"context_block_updated",`+
 			`"source":"runtime_hook"}`)
@@ -164,7 +167,7 @@ func TestACollectionsReadOfAMuseSessionIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	ev := museEventLine
 	run := func(stderr, more string) string {
-		return ev(`{"effects":["context"],"event":"PostToolUse","hook_key":"` + museHookKey(museNotesPlugin, museNoteHooks[0]) +
+		return ev(`{"effects":["context"],"event":"PostToolUse","hook_key":"` + museHookKey(museNoteHooks[0]) +
 			`","kind":"hook_run_terminal","origin":{"source_digest":"` + museHooksDigest + `"},"status":"completed",` +
 			`"stderr":` + boundedQuoted(stderr) + more + `}`)
 	}
@@ -191,7 +194,7 @@ func TestACollectionsReadOfAMuseSessionIsItsWholeLineRead(t *testing.T) {
 		`{"payload_type":"tool_batch.effect.terminal","payload":{"record":{"call_id":"c2","kind":"other"}}}`,
 		`{"payload_type":"session.started","payload":{"kind":"x"}}`, ev(`{"kind":"context_compaction_installed"}`),
 		ev(`{"kind":"hook_run_terminal","event":"Stop","status":"blocked","effects":["blocked"],"hook_key":"`+
-			museHookKey(museNotesPlugin, museNoteHooks[3])+`","origin":{"source_digest":"`+museHooksDigest+`"},"stderr":`+
+			museHookKey(museNoteHooks[3])+`","origin":{"source_digest":"`+museHooksDigest+`"},"stderr":`+
 			boundedQuoted(museToken("7"))+`}`),
 		ev(`{"id":"hook:stop:stop:0","kind":"context_block_updated","source":"runtime_hook"}`), completed,
 		`{"payload_type":"runtime.session","payload":5}`, `{"payload_type":7}`, `null`, `7`)
