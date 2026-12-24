@@ -14,7 +14,12 @@
  * writes what never arrived.
  */
 
-import { managedSentence, unsettledSentence, type ConfigRefusal } from "~/protocol/configAnswer.ts";
+import {
+  managedSentence,
+  notServingSentence,
+  unsettledSentence,
+  type ConfigRefusal,
+} from "~/protocol/configAnswer.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
 import { partName, type CharterPart, type PartProblems } from "./charter.ts";
 import type { SaveOutcome } from "./save.ts";
@@ -49,6 +54,8 @@ function refusalWords(refusal: ConfigRefusal, name: string): string {
       return `This node is draining and stored nothing${refusal.detail ? `: ${sentence(refusal.detail)}` : "."} Save again once another node answers.`;
     case "starting":
       return "This node is still starting and stored nothing. Save again in a moment.";
+    case "engine_failed":
+      return `${notServingSentence(refusal)} Save again once it runs, or on another node.`;
     case "unavailable":
       return refusal.detail;
     case "unsettled":

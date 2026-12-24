@@ -37,6 +37,7 @@
  * reader_changed` before it runs, which hands the tab over ([noteSession]).
  */
 
+import type { EngineFailed } from "../contract/health.ts";
 import {
   confirmStepUp,
   needSession,
@@ -224,6 +225,20 @@ export class RestError extends Error {
       detail: this.detail || null,
       retryAfter: hint,
     };
+  }
+
+  /**
+   * The server's engine that can't run, where that is what refused this, or
+   * null: what stands in for an engine answers so until it starts the next one.
+   */
+  get engineFailed(): EngineFailed | null {
+    const said = this.body.failed;
+    if (this.unanswered || this.code !== "engine_failed") return null;
+    if (typeof said !== "object" || said === null) return null;
+    const { tries, since, next_try } = said as Record<string, unknown>;
+    return typeof tries === "number" && typeof since === "string" && typeof next_try === "string"
+      ? { tries, since, next_try }
+      : null;
   }
 
   /**
@@ -455,16 +470,6 @@ export function streamRefusal(status: number, envelope: Record<string, unknown>)
   const refusal = refusalOf(status, envelope, null, true);
   noteSession(refusal);
   return refusal;
-}
-
-/**
- * [RestError.retryHint] for a refused response read outside this module's
- * paths: the socket's plain-HTTP re-ask of a refused handshake (`socket.ts`),
- * which drives the socket's loop itself. Read as every refusal is
- * ([readRefusal]), which consumes the body.
- */
-export async function retryHintOf(response: Response): Promise<number | null> {
-  return (await readRefusal(response)).retryHint;
 }
 
 /**
