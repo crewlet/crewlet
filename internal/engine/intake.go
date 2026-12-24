@@ -179,7 +179,7 @@ func (e *Engine) weighIntake(ctx context.Context, company *Company, handle strin
 	// ONE THAT WAITS NO LONGER starts unasked with no run to give it to.
 	due := step == intakeDue
 	given := slices.ContainsFunc(takers, func(t intakeTaker) bool { return t.takes })
-	if due && !(given && e.intakes.asks(handle, working)) {
+	if due && (!given || !e.intakes.asks(handle, working)) {
 		return besideAnswer{Rule: ruleIntakeDue}
 	}
 	in := e.workIntake(ctx, company, handle, evs, runs)
