@@ -9,6 +9,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { themeRegistry } from "@crewlethq/tokens";
 import { ToastProvider } from "@crewlethq/ui";
 
 import { CommandPalette } from "./Palette.tsx";
@@ -1098,9 +1099,9 @@ describe("the theme step", () => {
     const active = document.getElementById(p.input.getAttribute("aria-activedescendant")!);
     expect(active?.textContent).toContain("Crewlet");
     expect(root().hasAttribute("data-palette")).toBe(false);
-    // Every theme, under its group.
+    // Every theme the kit ships, under its group.
     expect(screen.getByRole("group", { name: "High contrast" })).toBeTruthy();
-    expect(labels()).toHaveLength(10);
+    expect(labels().sort()).toEqual(themeRegistry.map((theme) => theme.name).sort());
   });
 
   test("the highlight previews, a query narrows by group, and Enter applies and closes with Undo", async () => {

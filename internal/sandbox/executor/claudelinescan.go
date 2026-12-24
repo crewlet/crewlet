@@ -171,8 +171,8 @@ func (t *threadReader) Summarizing(s *summaryText) { t.summary = s }
 func (t *threadReader) Estimating() { t.estimating = true }
 
 // Asking makes every line t reads from here on name which of tokens, take
-// tokens ([claudeTakeToken]), a hook's words hold ([threadLine.HookTakes]):
-// bit i for tokens[i]. Called before the first [threadReader.Next];
+// tokens ([claudeTakeToken]), a hook's words hold ([threadLine.HookTakes]),
+// each by its place among them. Called before the first [threadReader.Next];
 // [threadReader.Reset] clears it. Past [maxAskedTakes] tokens it asks nothing
 // and answers [errAskedPastMasks]: the ask comes off a row, which a peer with
 // wider bounds may have written, so its caller decides nothing of them.
@@ -1511,7 +1511,7 @@ func (d *lineDecoder) attachment(scan *jsonscan.Scanner, k jsonscan.Kind, a *att
 				a.contentTokens, err = d.takes(scan, k)
 				break
 			}
-			a.contentTokens = 0
+			a.contentTokens = takeSet{}
 			strs, objs := true, true
 			var list bool
 			list, err = d.elements(scan, k, func(k jsonscan.Kind) error {
@@ -1555,10 +1555,10 @@ func (d *lineDecoder) attachment(scan *jsonscan.Scanner, k jsonscan.Kind, a *att
 	// hook_success's, by its last type, which may come after them.
 	typ, typErr := wireRequiredString("type", a.typ)
 	if typErr != nil || !strings.HasPrefix(typ, hookRecordPrefix) {
-		a.contentTokens = 0
+		a.contentTokens = takeSet{}
 	}
 	if typErr != nil || typ != hookSuccess {
-		a.stdoutTokens = 0
+		a.stdoutTokens = takeSet{}
 	}
 	return err
 }
@@ -1567,23 +1567,23 @@ func (d *lineDecoder) attachment(scan *jsonscan.Scanner, k jsonscan.Kind, a *att
 // of kind k, names where it is a string ([textTakes]), its decoded text read
 // a piece at a time until every asked token is met, the rest left to the
 // scanner's next call; none, the value passed over, for any other value or
-// where nothing is asked. Bit i for asked[i].
-func (d *lineDecoder) takes(scan *jsonscan.Scanner, k jsonscan.Kind) (uint64, error) {
+// where nothing is asked.
+func (d *lineDecoder) takes(scan *jsonscan.Scanner, k jsonscan.Kind) (takeSet, error) {
 	if k != jsonscan.String || len(d.asked) == 0 {
-		return 0, scan.Skip()
+		return takeSet{}, scan.Skip()
 	}
 	takes := textTakes{asked: d.asked}
-	for all := ^uint64(0) >> (64 - len(d.asked)); takes.bits != all; {
+	for !takes.all() {
 		n, err := scan.Read(d.text[:])
 		takes.write(d.text[:n])
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return 0, err
+			return takeSet{}, err
 		}
 	}
-	return takes.bits, nil
+	return takes.named, nil
 }
 
 // skillNames reads a skill listing's `names`, whose first token, k, the

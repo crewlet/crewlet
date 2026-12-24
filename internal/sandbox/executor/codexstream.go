@@ -91,8 +91,11 @@ type codexItem struct {
 	Server    string          `json:"server"`
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments"`
-	Error     *codexError     `json:"error"`
-	Changes   []struct {
+	Result    struct {
+		Content json.RawMessage `json:"content"`
+	} `json:"result"`
+	Error   *codexError `json:"error"`
+	Changes []struct {
 		Path string `json:"path"`
 		Kind string `json:"kind"`
 	} `json:"changes"`
@@ -328,6 +331,9 @@ func (d *codexEvents) itemCompleted(item *codexItem) {
 			return
 		}
 		d.transcript.ok(seq, activityline.Took{})
+		if meetToolOf(codexToolName(item)).hears {
+			d.transcript.answeredInMeet(claudeResultText(item.Result.Content))
+		}
 	}
 }
 

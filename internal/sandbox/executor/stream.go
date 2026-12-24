@@ -387,6 +387,11 @@ type transcriptLines struct {
 	// answered is whether the lines tell the model's own words or any call
 	// ([sandbox.Result.ModelAnswered]).
 	answered bool
+	// messages counts those the run heard in a meet ([transcriptLines.heard]).
+	messages int
+	// opening is what the transcript opens with ([transcriptLines.opens]), until its
+	// first entry.
+	opening string
 	// behind is the calls whose command's end is still to be told, by the id it
 	// will be told under ([transcriptLines.left], [transcriptLines.unfinished]).
 	behind peakMap[string, behindCall]
@@ -399,14 +404,18 @@ type behindCall struct {
 	shown activityline.Tag
 }
 
-// call adds the lines of the call numbered seq, of tool with subject, and counts
-// it among the run's steps, told from another call by input, the whole of what it
-// was given ([whatGiven]). A live reading, which counts requests alone, counts no
-// step.
+// call adds the lines of the call numbered seq, of tool with subject (what the run
+// said where it speaks in a meet, [saidInMeet]), and counts it among the run's
+// steps, told from another call by input, the whole of what it was given
+// ([whatGiven]). A live reading, which counts requests alone, counts no step.
 func (t *transcriptLines) call(seq int, tool, subject string, input []byte) {
 	t.answered = true
 	given := activityline.Redact(subject)
-	for _, l := range activityline.Call(seq, tool, given) {
+	shown := given
+	if words := saidInMeet(tool, input); words != "" {
+		shown = activityline.Redact(words)
+	}
+	for _, l := range activityline.Call(seq, tool, shown) {
 		t.add(l)
 	}
 	if !t.live {
@@ -548,6 +557,7 @@ func (t *transcriptLines) add(entry string) {
 }
 
 func (t *transcriptLines) push(entry string) {
+	t.open()
 	switch {
 	case t.stream != nil:
 	case t.live || t.out.view == nil && t.held+len(entry)+1 <= cmp.Or(t.hold, transcriptHoldBytes):
@@ -629,10 +639,13 @@ func (t *transcriptLines) flushSkipped() {
 	if t.skipped == 0 {
 		return
 	}
-	t.push(activityline.Words(activityline.TagNote, fmt.Sprintf("%d line(s) of output, %s, "+
+	note := activityline.Words(activityline.TagNote, fmt.Sprintf("%d line(s) of output, %s, "+
 		"not read: past the %s one line of a run's output may hold", t.skipped, humanSize(t.skippedBytes),
-		humanSize(int64(t.skippedBound)))))
+		humanSize(int64(t.skippedBound))))
+	// SAID BEFORE IT IS PUSHED: as the first entry, it has the opening added first
+	// ([transcriptLines.open]), whose entries would say it again.
 	t.skipped, t.skippedBytes = 0, 0
+	t.push(note)
 }
 
 // result is what the record keeps of the transcript's redaction and how much

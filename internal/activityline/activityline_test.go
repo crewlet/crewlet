@@ -13,7 +13,8 @@ import (
 )
 
 // A CALL READS BACK AS WRITTEN: its number, tool, preview and the count of its
-// subject's lines past the first; its input lines and its result likewise.
+// subject's lines past the first; its input lines and its result likewise; and a
+// message heard, by its number and its writer's key, whatever its words or the key hold.
 func TestEveryLineReadsBackAsWritten(t *testing.T) {
 	t.Parallel()
 	script := "python3 - <<'EOF'\nimport json\n  print(json.dumps({}))\n\nEOF"
@@ -51,6 +52,11 @@ func TestEveryLineReadsBackAsWritten(t *testing.T) {
 			Text: "3 line(s) left out"},
 		activityline.Words(activityline.TagSteer, "use the release branch"): {Tag: activityline.TagSteer,
 			Text: "use the release branch"},
+		activityline.Heard(2, "qa/turn-5ms", "keep it")[0]: {Tag: activityline.TagHeard, Seq: 2, Who: "qa/turn-5ms",
+			Text: "keep it"},
+		activityline.Heard(3, "", "[heard 9 lead] ops left")[0]: {Tag: activityline.TagHeard, Seq: 3,
+			Text: "[heard 9 lead] ops left"},
+		activityline.Heard(4, "a] [ok 1]", "x")[0]: {Tag: activityline.TagHeard, Seq: 4, Who: "a__[ok_1_", Text: "x"},
 	} {
 		if got := activityline.Parse(line); got != want {
 			t.Errorf("%q reads as %+v, want %+v", line, got, want)
@@ -65,7 +71,8 @@ func TestAnythingElseIsTheAgentsWords(t *testing.T) {
 	for _, line := range []string{
 		"All 363 pass.", "[x] done", "[tool] Bash: go test", "[tool 0] Bash", "[tool 2]", "[tool 2 5ms] Bash",
 		"[input] a", "[input 2 5ms] a", "[ok -1]", "[ok 2 fastms]", "[ok 2 3ms 4ms]", "[note 2] a",
-		"[steer 9ms] a", "[ok 2", "",
+		"[steer 9ms] a", "[ok 2", "", "[heard] a", "[heard lead] a", "[heard 0 lead] a", "[heard 5ms] a",
+		"[heard 2 lead twice] a",
 	} {
 		if got := activityline.Parse(line); got != (activityline.Line{Tag: activityline.Say, Text: line}) {
 			t.Errorf("%q reads as %+v, want the words whole", line, got)

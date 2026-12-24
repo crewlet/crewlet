@@ -3165,12 +3165,11 @@ type PendingStore interface {
 	// FileWake files a wake for the job a filing names as a wake item
 	// ([RunNote.Wake]), the store's alone to file, and answers the item holding
 	// it: only while the record names that job, launching or running, its
-	// ending undecided, else [ErrWakeClosed]. It joins the job's newest item
-	// while that waits served to nobody, within [MaxItemWakes],
-	// [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one, past what its
-	// [WakeRoom] may fill of [MaxJobWakes] or [MaxTurnWakes] [ErrWakesSpent]; one
-	// past [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is
-	// [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// ending undecided, else [ErrWakeClosed]. It joins the job's newest item of its
+	// kind ([WakeItem.Meet]) while that waits served to nobody, within
+	// [MaxItemWakes], [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one,
+	// past what its [WakeRoom] may fill [ErrWakesSpent]; one past
+	// [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
 	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
 	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
@@ -3179,8 +3178,8 @@ type PendingStore interface {
 	// ([SealedWake.HandedBack]) and answers every item holding one: only while
 	// the record names that job, launching or running, its ending undecided,
 	// else [ErrWakeClosed]. All or nothing: a wake of an item not filed for
-	// that job or never served to it refuses the whole with [*WakeRefused].
-	// One already handed back is left as it is. No
+	// that job or never served to it, or of a meet's ([HandBackInAMeet]), refuses
+	// the whole with [*WakeRefused]. One already handed back is left as it is. No
 	// fence. The engine records the hand-back on its ledger FIRST, having read
 	// the rule ahead ([PendingRun.HandBackRefused]), and runs its delivery as
 	// its writer's own turn, though a step read it.

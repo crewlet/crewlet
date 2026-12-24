@@ -1497,7 +1497,7 @@ An `env` or `headers` mapping is named by its keys alone, never its values. An e
 
 **Its cap is held** by Hermes's own `--max-turns` and by the engine's count of the responses its session store holds, never an auxiliary call ([Each runner's cap](#each-runners-cap)): after N tool-calling responses Hermes asks once more for a final answer and exits 1, ending its answer with "the maximum tool-iteration limit was reached before a final answer" (or answering "I reached the iteration limit and couldn't generate a summary." where that request called a tool); a run whose Nth response is its answer completes. The run reads the cap only where Hermes said so **and** the plugin's record of the main agent's last turn holds the cap's tool rounds, a delegate's not among them.
 
-**Its answer is the `result` event's text**, its transcript the stream's text, `tool_use` and `tool_result` events. The stream cuts a command's answer at 5,000 characters, before the exit code, and calls a command that failed again one that went well, so a long command's result is corrected from the plugin's record once the run is over. A failure is Hermes's own words (its `error`, else its answer), where the profile's sign-in and limit markers read them. **Its tokens and window are the plugin's record**: one line per response (`post_api_request`), the prompt without its cached part beside its cache reads and writes, and the window Hermes held the model to, and one per auxiliary call (`post_auxiliary_call`: a compression's summary, a session title, a plugin's side question), which Hermes makes outside its loop and reports to no other hook; the `result` event's counts are the gateway's running total and are not read. **A summary asked for at a step limit states no usage**, the main agent's at the run's cap or a delegate's at its own (`delegation.max_iterations`): no hook and no row of the session store holds it, so the run's spend is marked `cut` (measured on 0.23.3: at a cap of 2, 100,021 tokens of the 311,200 the run's requests read were the summary's). Hermes keeps no plan limits on disk, so a run reports none; a spent plan is read from Hermes's failure sentence. A request it [lost](../guides/budgets-and-spend.md#requests-a-harness-lost-and-sent-again) is read off its warnings, where a port that refused the connection reads as one that broke, so that is marked too.
+**Its answer is the `result` event's text**, its transcript the stream's text, `tool_use` and `tool_result` events. The stream cuts a command's answer at 5,000 characters, before the exit code, and calls a command that failed again one that went well, so a long command's result is corrected from the plugin's record once the run is over; what a run heard in a meet past that is a note in its transcript. A failure is Hermes's own words (its `error`, else its answer), where the profile's sign-in and limit markers read them. **Its tokens and window are the plugin's record**: one line per response (`post_api_request`), the prompt without its cached part beside its cache reads and writes, and the window Hermes held the model to, and one per auxiliary call (`post_auxiliary_call`: a compression's summary, a session title, a plugin's side question), which Hermes makes outside its loop and reports to no other hook; the `result` event's counts are the gateway's running total and are not read. **A summary asked for at a step limit states no usage**, the main agent's at the run's cap or a delegate's at its own (`delegation.max_iterations`): no hook and no row of the session store holds it, so the run's spend is marked `cut` (measured on 0.23.3: at a cap of 2, 100,021 tokens of the 311,200 the run's requests read were the summary's). Hermes keeps no plan limits on disk, so a run reports none; a spent plan is read from Hermes's failure sentence. A request it [lost](../guides/budgets-and-spend.md#requests-a-harness-lost-and-sent-again) is read off its warnings, where a port that refused the connection reads as one that broke, so that is marked too.
 
 **A Hermes run's own skills** are written at its launch as `<home>/.hermes/skills/crewlet:<name>/SKILL.md` beside the box's, [held for the run](#skills-in-a-directory-of-the-homes), and the plugin reports a load when `skill_view` returns that file as the runner wrote it (by its SHA-256), never a file the model rewrote.
 
@@ -1758,14 +1758,15 @@ The harness's standing instructions tell it that it is *not* the last step, so i
 The runner also reconstructs an **activity transcript** from each harness's event stream (OpenCode's line-flushed `--format json` events, Claude Code's `stream-json` messages) in one shape, the grammar `internal/activityline` declares:
 
 - what the agent said, untagged;
-- each tool call numbered in its run with its tool and a preview of its subject (`[tool 3] Bash: go test ./...`); where the preview cuts the subject, the whole of it follows a line at a time (`[input 3] ...`, redacted with the preview and held to 8 KiB in whole lines); a tool with no subject field of its own, an MCP server's, is named by its arguments as compact JSON;
+- each tool call numbered in its run with its tool and a preview of its subject (`[tool 3] Bash: go test ./...`); where the preview cuts the subject, the whole of it follows a line at a time (`[input 3] ...`, redacted with the preview and held to 8 KiB in whole lines); a tool with no subject field of its own, an MCP server's, is named by its arguments as compact JSON, and a call that speaks in a [meet](meets.md) by what the run says there, the rest of its arguments after it;
 - its result (`[ok 3 2400ms]`, or `[failed 3 35ms]` with the first line of its error), timed where the harness's stream says when the call began and ended; a shell command the stream says exited with any code but zero failed, whatever the harness calls it, its exit code first (`[failed 3 35ms] exit code 1: --- FAIL: TestRetry (+12 more line(s))`);
 - a command its call left running in the background has its result once it ends (`[failed 3] exit code 1`), read off the harness's own record where its stream leaves that out, and none where the agent stopped it, where it still ran as the run ended, or where nothing told the run how it ended (Hermes Agent says so only to an agent that asks);
-- a person's note as the run's hook handed it over (`[steer]`);
+- whose note or message reached the run as it worked, in the words of what handed it over (`[steer]`);
+- what others said to it in a meet, a line at a time and redacted: each message under its number among those the run heard and its writer's key (`[heard 2 lead] Keep the flag.`; no key for Crewlet's own word). What the launch's prompt tells of a meet opens the transcript, so a run that a call started opens with what it was asked; the rest is read off the answer of the call that waited for it, or off a message handed to the run as it worked where the harness's stream shows one (Claude Code, GitHub Copilot CLI, Kimi Code, Pi and Qwen Code);
 - the engine's own notes (`[note]`, lines not read or a middle left out);
 - how a run that did not succeed ended (`[error]`).
 
-The dashboard draws it as rows of calls, results and narration. It holds **never a tool's output** (a successful result's body is a whole file or everything a command printed; the transcript summarises it), nor the model's thinking, nor a message type the build does not know. The error stream is the transcript only where the event stream says nothing, such as a harness that failed before it could stream.
+The dashboard draws it as rows of calls, results and narration, and a meet as a script: each speaker's words under their name, set as the agent's own are. Beside what was said in a meet it holds **never a tool's output** (a successful result's body is a whole file or everything a command printed; the transcript summarises it), nor the model's thinking, nor a message type the build does not know. The error stream is the transcript, under what the prompt told of a meet, only where the event stream says nothing, such as a harness that failed before it could stream.
 
 **The run's failed and repeated steps go to its reviewer.** From the same stream the runner lists every call that failed and every call made ten times or more, one call being a tool given the same thing again (another edit of a file is another call; a command is the same one run in the same place, whatever the agent called it): the tool, the first line of what it was given, how often it was made and how often it failed, how late in the run the last to fail was made, whether one made after it worked, and the first and last line of why, secrets removed. Of a long output a harness hands over only a part; where that is the start alone, the last line says that the rest was cut. The list is the run's newest 20 within 7 KiB, the older counted, and is read off the whole stream, so the transcript's left-out middle hides no step. The steps of a round's jobs are kept together on the run's record (`round_steps`) until the round is reviewed, and the reviewer reads them under `## Steps that failed or repeated`, [fenced](agent-runtime.md#text-somebody-else-wrote) since a command prints anybody's words. It is told that a failed step is by itself no reason to send the work back, and that a step missing from the list proves nothing.
 
@@ -2501,7 +2502,7 @@ The head's session is restored into a box of the next turn's own, and that box i
 **Gone at the earliest of:**
 
 - its seven-day age;
-- the release of the session it was kept for: the node's watch reads each kept box's row every five minutes and at each launch, and reclaims the box once the row no longer names a session (a seat's budget, the retention, an absorption, the seat's removal);
+- the release of the session it was kept for: the node's watch looks at each kept box's row in a copy of the executor log every five minutes and at each launch, which writes the log nothing, and reclaims the box once the log itself no longer names a session (a seat's budget, the retention, an absorption, the seat's removal);
 - a launch of its seat whose setup key no longer matches (a revision changed its image or setup);
 - its home leaving the node's disk, found by the watch or the take;
 - an eviction: the node's kept boxes, with the boxes of its runs [parked on a question](#answering-a-parked-run) or settled and not kept yet, hold at most `providers.sandbox.local.kept_boxes_max_bytes` together (0 keeps none), each counted as its home plus a container's writable layer, and the kept box idle longest goes first when a new keep or a park would pass it or when the box disk has less than 5 GiB free, room for one more box of the largest measured size (a Go build's, 4.08 GB), so kept boxes never keep a new box from starting. An evicted box is [sealed to move](#a-box-sealed-to-move) where the company's objects are in a bucket, and deleted otherwise. A parked box is measured at its park (again after a restart) and counted until its run resumes or its pause ends; it is never evicted and never refused, so parked boxes past the budget alone leave no box kept. A settled run's box counts the same way until its ending has kept it.
@@ -3512,7 +3513,8 @@ it:
     a compaction folded and for the notes a plugin gave up), which a plugin
     inside the harness polls: a poll is
     held for up to **ten seconds** while no note waits, and answered at once
-    when one arrives. Once the node is stopping, or the session's opening has
+    when one arrives, with at most 128 KiB of notes, the next poll taking the
+    rest. Once the node is stopping, or the session's opening has
     ended, a held poll is let go and every later one turned away with a `503`
     and a `Retry-After` — never an empty answer a poller would ask again at
     once — and its notes wait on the record for the session's next opening, on
@@ -3531,8 +3533,8 @@ it:
     plugin's cursor moves past every note it is answered — and they wait for the
     next poll.
     A read names the notes
-    (one to twenty-four: a turn's ten notes and up to fourteen items meant for the
-    job alone, ten late calls and four wakes)
+    (one to eighty-eight: a turn's ten notes and up to seventy-eight items meant
+    for the job alone, ten late calls, four wakes and its meets' sixty-four)
     the harness put in front of its model, and is recorded read at the
     run's next step. A read the session's end overtakes on its way to the notes is
     turned away to ask again too, never answered done with nothing recorded: the
@@ -3769,7 +3771,10 @@ can rewrite whose words it carries or whether it asks for an answer. Wakes filed
 the job's steps join its newest item while nothing has served it, at most four
 an item, 8 KiB of seals and what one answer shows whole beside a person's widest
 note, since a read claims every wake of its item; a job holds at most four items
-and a turn eight, and a wake past either is left to a turn of its own. A Claude Code hook serves
+and a turn eight, and a wake past either is left to a turn of its own. The messages of a run's
+[meets](meets.md) are items apart, in room of their own: at most sixty-four a turn and 128 KiB of
+seals together, a whole meet's at their longest or four of ordinary ones. No other mail fills that
+room, since a meet's message the record has no room for reaches its run no other way. A Claude Code hook serves
 an item **once**, after a batch or at the finish, where it may change the run's
 report, and OpenCode at its next poll; one answer carries a person's notes
 first, then wakes, those of the run's requester and the seat's leads before
@@ -3790,7 +3795,7 @@ turn is held to the answer it owes as to its own trigger's, by the delivery
 check and the review, each writer's beside
 the rest, one per surface or item (the row keeps the first under `reply`, read
 by every build, and the rest under `reply_also`, which an older build carries
-unread; a launch owing more than the 43 its sources can, `MaxOwedAnswers`, is
+unread; a launch owing more than the 33 its sources can, `MaxOwedAnswers`, is
 refused for good, never written short, and its trigger is abandoned and
 recorded rather than retried); and it publishes
 `agent_turn_joined` `delivered`. The read speaks for that wake alone: it moves no
@@ -4030,7 +4035,7 @@ authority of their own then runs as their turn.
 | `rule` | Why | What becomes of the message |
 |---|---|---|
 | `record_closed` | The job had ended, or the turn's ending was decided | A turn of its own |
-| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the words of the run's requester and the seat's leads, never for an event, and, while the run is in a [meet](meets.md), part for the meet's messages | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
+| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the words of the run's requester and the seat's leads, never for an event. A meet's message is held to its meets' own room alone | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
 
@@ -4154,11 +4159,13 @@ pin of what a resume loads](#a-claude-code-runs-session) in an `env` block. The 
   a system reminder in a user message for all three. Each is headed
   `PostToolBatch hook additional context:` or `Stop hook additional context:`.
   The hook's line never reaches a request: the run's stream shows it live as
-  `[steer] a note from ada reached the run`.
+  `[steer] a note from ada reached the run`. Under it the line carries the words
+  of each message said in a meet, whole within the hook's budget, for the run's
+  transcript (`[heard]`).
 - **How a person's transcript shows it.** Each note, late call or message a hook
   handed the model reads once, off its firing's `hook_additional_context`
-  record, behind the hook's line, read off the firing's `hook_system_message`
-  record in the main thread less its take's token. The copies 2.1.310, 2.1.322
+  record, behind the first of the hook's lines, read off the firing's
+  `hook_system_message` record in the main thread. The copies 2.1.310, 2.1.322
   and 2.1.330 write beside it (the record's rendered form, the request's blob,
   the hook's stdout and, at `Stop`, its summary) read as nothing.
 - **How the session shows a note taken.** The hook's transcript line ends in its
@@ -4808,7 +4815,7 @@ A run's record and its tool log are each **one value** in the coordination store
 | The tool log | Its calls in flight: `in_flight` | 1,048,576 (1 MiB) | 256 entries, each its call's identity and the id its harness gave it, at most 4 KiB |
 | The tool log | Everything else: the tool names of the turn's earlier rounds, the records the run wrote (128 at most), the log's own fields, and room for what a later version adds | 1,833,898 (1.75 MiB) | each field's own bound |
 | The record | The parked turn's state (`execute_state`) | 2,097,152 (2 MiB) | the park, which condenses it to fit and refuses it past that |
-| The record | Everything else, the turn's wake items within 105 KiB, and 4,608 bytes for fields a later version adds | 4,193,194 (4 MiB less 1,110 bytes) | each field's own bound, held by the write that puts it on the record |
+| The record | Everything else, the turn's wake items within 105 KiB, its meets' in what the rest leaves, and 4,608 bytes for fields a later version adds | 4,193,194 (4 MiB less 1,110 bytes) | each field's own bound, held by the write that puts it on the record |
 
 The sealed set of secrets beside them is the third value, a fraction of the same budget: at most 80 KiB before sealing. The turn's leads beside them are the fourth: at most 512 KiB of them and at most 2,048, the oldest dropped first and counted, beside a few fields of their own, within the same budget.
 

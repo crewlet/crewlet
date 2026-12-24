@@ -130,10 +130,11 @@ const (
 	// over.
 	memoryRowBytes = 28 << 10
 
-	// wakeRowBytes is the turn's wake items' figure, moved out of the room a
-	// later build adds keys in: [MaxTurnWakes] items at their bound, each wake
-	// handed back ([SealedWake.HandedBack]), 105 KiB, which the 106,800 bytes
-	// TestTheWholeRowFitsItsBudget weighs them at leave a little over.
+	// wakeRowBytes is the figure of the turn's wake items but its meets', moved out
+	// of the room a later build adds keys in: [MaxTurnWakes] items at their bound,
+	// each wake handed back ([SealedWake.HandedBack]), 105 KiB, which the 106,800
+	// bytes TestTheWholeRowFitsItsBudget weighs them at leave a little over. The
+	// meets' are not of that room: they take what the rest leaves of its share.
 	wakeRowBytes = 105 << 10
 
 	// wroteRowBytes is the figure of the keys of what the turn's calls wrote
@@ -270,12 +271,10 @@ const (
 	MaxCallTellings = 2 * MaxJobItems
 
 	// MaxJobWakes bounds the wake items one job holds ([RunNote.Wake]), apart
-	// from a person's notes and late calls, held by [PendingStore.FileWake].
-	// FOUR, the most beside the notes' and items' serves that one read of a
-	// job's session can ask about: its hook record's masks are sixty-four takes
-	// wide (internal/sandbox/executor's maxAskedTakes, a compile-time check),
-	// and twenty notes and items at [MaxNoteServes] ask sixty. Wakes between
-	// two steps join one item ([MaxItemWakes]), so four items carry a burst.
+	// from a person's notes, late calls and its meets' ([MaxMeetWakes]), held by
+	// [PendingStore.FileWake]. FOUR: wakes between two steps join one item
+	// ([MaxItemWakes]), so four carry a burst, and past them a wake runs as a
+	// turn of its own.
 	MaxJobWakes = 4
 
 	// MaxTurnWakes bounds the wake items the row holds for the whole turn: a
@@ -293,13 +292,20 @@ const (
 	KeptJobWakes  = 1
 	KeptTurnWakes = 2 * KeptJobWakes
 
-	// MeetJobWakes and MeetTurnWakes are what of the rest is a meet's while
-	// the run is in one ([RoomMeet]): ONE of a job's, so a busy thread leaves
-	// the meet room, and never the last kept one, which a meet of up to
-	// sixteen messages would otherwise fill. A meet's message past it is told
-	// to its writer as not delivered.
-	MeetJobWakes  = 1
-	MeetTurnWakes = 2 * MeetJobWakes
+	// MaxMeetWakes bounds the wake items of meets' messages the row holds for the
+	// turn ([WakeItem.Meet]), all of them one job's where it was handed them all.
+	// ROOM OF THEIR OWN: an item is held for as long as its job runs, read or not,
+	// and no turn of its own ever carries a meet's message, so one refused is lost
+	// to its run. SIXTY-FOUR, four meets' whole budgets (internal/meet's
+	// MessageBudget), is as many as one read of a job's session can ask about beside
+	// the rest (internal/sandbox/executor's maxAskedTakes, a compile-time check).
+	MaxMeetWakes = 64
+
+	// MaxMeetWakeBytes bounds those items' seals together, raw: 128 KIB, one meet's
+	// whole budget of messages at their widest ([MaxWakeItemBytes], which
+	// internal/engine holds it to as it compiles) or sixty-four of an ordinary two
+	// KiB. The row holds no more beside the rest (TestTheWholeRowFitsItsBudget).
+	MaxMeetWakeBytes = 128 << 10
 
 	// MaxWakeServes bounds the serves of one wake item to one job's hooks: ONE.
 	// A serve its harness lost leaves the wake unread, and an unread wake runs

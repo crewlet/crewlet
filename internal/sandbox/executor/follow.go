@@ -263,8 +263,9 @@ type liveStream struct {
 	br      *bufio.Reader
 }
 
-// begin starts reading the version of the stream id names, from its first byte.
-func (s *liveStream) begin(id sandbox.FileIdentity) {
+// begin starts reading the version of the stream id names, from its first byte,
+// an event stream's transcript opening with told ([transcriptLines.opens]).
+func (s *liveStream) begin(id sandbox.FileIdentity, told string) {
 	s.mark = -1
 	if s.began {
 		s.versions++
@@ -276,6 +277,7 @@ func (s *liveStream) begin(id sandbox.FileIdentity) {
 	}
 	s.decoded = s.events.newEventReading(s.keepLast)
 	s.decoded.transcript().watch(sandbox.LiveHoldBytes)
+	s.decoded.transcript().opens(told)
 	if s.br == nil {
 		s.br = bufio.NewReaderSize(nil, lineChunkBytes)
 	}
@@ -552,13 +554,33 @@ func (s *liveStream) open(ctx context.Context, box sandbox.Sandbox, path string)
 		s.id = id
 		return body, size, nil
 	}
-	// ANOTHER VERSION, or the first: read from its first byte.
-	s.begin(id)
+	// ANOTHER VERSION, or the first: read from its first byte. What an event
+	// stream's transcript opens with is read before it begins, so no version is
+	// read without it.
+	var told string
+	if s.events != nil {
+		if told, err = readTold(ctx, box); err != nil {
+			_ = body.Close()
+			return nil, 0, err
+		}
+	}
+	s.begin(id, told)
 	if at == 0 {
 		return body, size, nil
 	}
 	_ = body.Close()
 	return s.openAt(ctx, box, path)
+}
+
+// readTold is what the brief of the run in box told of a meet; "" where the box
+// refuses it, which its collection says.
+func readTold(ctx context.Context, box sandbox.Sandbox) (string, error) {
+	p, err := openTold(ctx, box, PathsFor(box))
+	if err != nil {
+		return "", err
+	}
+	told, _, err := p.text()
+	return told, err
 }
 
 // openAt opens the stream at the reading's place, the file named.
@@ -727,6 +749,7 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 			out.subagents = types.SubagentUnknown
 		}
 	}
+	out.told = e.transcript().opening
 	out.shells, out.shellsMore = out.result.ShellsStopped, out.result.ShellsStoppedMore
 	if shells, ok := events.(shellsStopper); ok {
 		out.shells, out.shellsMore = sandbox.BoundShells(shells.shellsStopped())

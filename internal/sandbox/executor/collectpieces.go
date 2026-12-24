@@ -16,7 +16,7 @@ import (
 // ([queue.AnswerBudget]), and only then reads, from the same opens, each no
 // further than the size it was weighed at (internal/queue's package doc, "The
 // node's answer budget"). A collection waiting for the budget holds its opens:
-// at most ten, across the node's turns and its peers' reads (executor.NodeWork's
+// at most eleven, across the node's turns and its peers' reads (executor.NodeWork's
 // Turns and PeerReads).
 
 // collectHeldMultiple is what a collection holds at once over the bytes its
@@ -194,6 +194,26 @@ func openWhole(ctx context.Context, box sandbox.Sandbox, path, what string) (*pi
 	return &piece{path: path, what: what, body: body, size: size, kind: kind}, nil
 }
 
+// meetToldMax is the most [Paths.MeetTold] is read at, past all any brief tells of
+// meets: a message, those its record keeps ([sandbox.MaxMeetWakeBytes]) and the leads
+// told again ([sandbox.MaxKeptLeadBytes]). At the box-read floor it is a second's read,
+// so [sandbox.CollectWholePieces], each piece of which is the box's to grow to the
+// whole-read cap, counts no room for it.
+const meetToldMax = 1 << 20
+
+// openTold opens what the run's brief told of a meet, refused past [meetToldMax].
+func openTold(ctx context.Context, box sandbox.Sandbox, paths Paths) (*piece, error) {
+	p, err := openWhole(ctx, box, paths.MeetTold(), "what its brief told of a meet")
+	if err != nil || p.size <= meetToldMax {
+		return p, err
+	}
+	p.close()
+	p.refusal = fmt.Sprintf("%s (%s) is %s, past the %s the engine writes of it, so it was not read", p.what, p.path,
+		humanSize(p.size), humanSize(meetToldMax))
+	p.reason = sandbox.WithheldTooLarge
+	return p, nil
+}
+
 // openStream opens an event stream, decoded a line at a time and never read
 // whole: as it stood when opened, its size from that open. From a checkpoint
 // it opens where the checkpoint can go on ([checkpoint.start]), and keeps it
@@ -221,10 +241,10 @@ func openStream(ctx context.Context, box sandbox.Sandbox, path string, cp *check
 }
 
 // collectionPieces is every piece one collection reads, opened before its
-// weight is taken: at most ten opens a collection waiting for the budget holds.
+// weight is taken: at most eleven opens a collection waiting for the budget holds.
 type collectionPieces struct {
-	stream, result, record, base, stderr, exitCode, ended, findings *piece
-	memory                                                          [2]*piece
+	stream, told, result, record, base, stderr, exitCode, ended, findings *piece
+	memory                                                                [2]*piece
 	// keep is how much of the error stream's redacted end its read keeps
 	// ([Runner.failureBound]); last the most the event stream's last line,
 	// read again to stand in for the result file, holds ([Output.keepsLast]),
@@ -242,7 +262,7 @@ type collectionPieces struct {
 
 // all is every piece, absent ones nil.
 func (c *collectionPieces) all() []*piece {
-	return []*piece{c.stream, c.result, c.record, c.base, c.stderr, c.exitCode, c.ended, c.findings,
+	return []*piece{c.stream, c.told, c.result, c.record, c.base, c.stderr, c.exitCode, c.ended, c.findings,
 		c.memory[0], c.memory[1]}
 }
 
@@ -293,6 +313,9 @@ func (r *Runner) openCollection(ctx context.Context, box sandbox.Sandbox, paths 
 		}
 		if out.keepsLast() {
 			c.last = min(c.stream.weight(), int64(r.lineBound))
+		}
+		if c.told, err = openTold(ctx, box, paths); err != nil {
+			return nil, err
 		}
 	}
 	if out.Result != "" {

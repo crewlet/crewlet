@@ -25,7 +25,8 @@ var wakeItemCases = []struct {
 	{"AWakeIsFiledOnceHoweverOftenItIsAsked", testAWakeIsFiledOnceHoweverOftenItIsAsked},
 	{"AJobsAndATurnsWakeItemsStopAtTheirBounds", testAJobsAndATurnsWakeItemsStopAtTheirBounds},
 	{"PartOfTheRoomIsKeptFromEverybodyElse", testPartOfTheRoomIsKeptFromEverybodyElse},
-	{"AMeetHasAnItemOfItsOwnAndNeverTheLastKeptOne", testAMeetHasAnItemOfItsOwnAndNeverTheLastKeptOne},
+	{"AMeetsMessagesHaveRoomOfTheirOwn", testAMeetsMessagesHaveRoomOfTheirOwn},
+	{"TheMeetsRoomStopsAtItsBounds", testTheMeetsRoomStopsAtItsBounds},
 	{"AWakeJoinsAnItemOnlyWhileAllOfItCanBeShown", testAWakeJoinsAnItemOnlyWhileAllOfItCanBeShown},
 	{"AWakeItemIsServedToAHookOnce", testAWakeItemIsServedToAHookOnce},
 	{"AWakeItemIsReadOnlyOnceItsSessionShowsIt", testAWakeItemIsReadOnlyOnceItsSessionShowsIt},
@@ -34,6 +35,7 @@ var wakeItemCases = []struct {
 	{"AJobsWakesCrowdOutNoLateCall", testAJobsWakesCrowdOutNoLateCall},
 	{"APersonCannotFileAWake", testAPersonCannotFileAWake},
 	{"AJobHandsBackOnlyAWakeItWasServed", testAJobHandsBackOnlyAWakeItWasServed},
+	{"AMeetsMessageIsNeverHandedBack", testAMeetsMessageIsNeverHandedBack},
 	{"AMeetsMessageMovesTheRunsMeetsInItsOwnWrite", testAMeetsMessageMovesTheRunsMeetsInItsOwnWrite},
 	{"ARunJoinsAMeetOnceAndNoPastItsBound", testARunJoinsAMeetOnceAndNoPastItsBound},
 }
@@ -215,10 +217,9 @@ func testAWakeIsFiledOnceHoweverOftenItIsAsked(t *testing.T, s sandbox.PendingSt
 }
 
 // A JOB'S AND A TURN'S WAKE ITEMS STOP AT THEIR BOUNDS: a job holds at most
-// [sandbox.MaxJobWakes] items, so one hook record's takes stay within its
-// masks, and the turn at most [sandbox.MaxTurnWakes], the read ones every
-// relaunch keeps counted; a wake past either is refused, left to a turn of its
-// own.
+// [sandbox.MaxJobWakes] items and the turn at most [sandbox.MaxTurnWakes], the
+// read ones every relaunch keeps counted; a wake past either is refused, left to
+// a turn of its own.
 //
 // Mutation: count the job's items alone (no-turn-bound), and a third job is
 // handed a fifth item of a full turn.
@@ -318,63 +319,106 @@ func testPartOfTheRoomIsKeptFromEverybodyElse(t *testing.T, s sandbox.PendingSto
 	}
 }
 
-// A MEET'S MESSAGES HAVE AN ITEM OF THEIR OWN AND NEVER THE LAST KEPT ONE: while a run
-// is in a meet, everybody else's wakes leave its messages an item, and however
-// many it sends, the requester's word still finds room behind them. A run in no
-// meet leaves that item to everybody.
+// A MEET'S MESSAGES HAVE ROOM OF THEIR OWN: a job holding every other wake it may
+// still takes a meet's whole budget at its widest, and one holding every meet's
+// message it may still takes the requester's word and everybody else's. Neither
+// kind joins an item of the other's, whichever was filed last.
 //
-// Mutation: let a meet fill the kept item, leave it no item behind a busy thread,
-// or keep one for a meet the run is not in, and this goes red.
-func testAMeetHasAnItemOfItsOwnAndNeverTheLastKeptOne(t *testing.T, s sandbox.PendingStore) {
+// Mutation: count the two kinds together, join the newest item whatever its kind,
+// or leave a meet's item unmarked, and this goes red.
+func testAMeetsMessagesHaveRoomOfTheirOwn(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
-	for name, c := range map[string]struct{ others, meets int }{
-		"a meet alone":         {0, sandbox.MaxJobWakes - sandbox.KeptJobWakes},
-		"behind a busy thread": {sandbox.MaxJobWakes - sandbox.KeptJobWakes - sandbox.MeetJobWakes, sandbox.MeetJobWakes},
+	widest := sandbox.MaxMeetWakeBytes / sandbox.MaxWakeItemBytes
+	for name, first := range map[string]sandbox.WakeRoom{
+		"a meet's behind everybody's": sandbox.RoomKept,
+		"everybody's behind a meet's": sandbox.RoomMeet,
 	} {
-		turn := "t-wake-meet-" + strings.ReplaceAll(name, " ", "-")
+		turn := "t-wake-meet-" + string(first)
 		job := mustLaunched(t, s, run(turn))
-		files := func(id string, room sandbox.WakeRoom, move sandbox.MeetMove) error {
-			_, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Room: room, Meet: move,
-				Wake: sealedWake(id, sandbox.MaxWakeItemBytes)})
-			return err
-		}
-		meet := uuid.New()
-		for i := range c.others {
-			if err := files("o-"+strings.Repeat("x", i), sandbox.RoomShared, sandbox.MeetMove{}); err != nil {
-				t.Fatalf("%s: another's wake %d: %v", name, i+1, err)
+		files := func(room sandbox.WakeRoom) int {
+			for i := 0; ; i++ {
+				_, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Room: room,
+					Wake: sealedWake(string(room)+"-"+strconv.Itoa(i), sandbox.MaxWakeItemBytes)})
+				if errors.Is(err, sandbox.ErrWakesSpent) {
+					return i
+				}
+				if err != nil || i > sandbox.MaxMeetWakes {
+					t.Fatalf("%s: wake %d of room %q: %v", name, i+1, room, err)
+				}
 			}
 		}
-		for i := range c.meets {
-			if err := files("m-"+strings.Repeat("x", i), sandbox.RoomMeet,
-				sandbox.MeetMove{ID: meet, Join: i == 0}); err != nil {
-				t.Fatalf("%s: the meet's message %d: %v", name, i+1, err)
-			}
+		want := map[sandbox.WakeRoom]int{sandbox.RoomMeet: widest, sandbox.RoomKept: sandbox.MaxJobWakes}
+		second := sandbox.RoomMeet
+		if first == sandbox.RoomMeet {
+			second = sandbox.RoomKept
 		}
-		for _, room := range []sandbox.WakeRoom{sandbox.RoomShared, sandbox.RoomMeet} {
-			if err := files("past-"+string(room), room, sandbox.MeetMove{}); !errors.Is(err, sandbox.ErrWakesSpent) {
-				t.Errorf("%s: a wake of room %q into the last kept item = %v, want ErrWakesSpent", name, room, err)
+		for _, room := range []sandbox.WakeRoom{first, second} {
+			if got := files(room); got != want[room] {
+				t.Errorf("%s: the record takes %d wakes of room %q at their widest, want %d", name, got, room, want[room])
 			}
-		}
-		if err := files("stop", sandbox.RoomKept, sandbox.MeetMove{}); err != nil {
-			t.Errorf("%s: the requester's word behind the meet's = %v, want it filed", name, err)
 		}
 	}
-	const busy = "t-wake-in-a-meet"
-	job := mustLaunched(t, s, run(busy))
-	fileMeet := sandbox.WakeFiling{Launch: job, Wake: sealedWake("m-1", sandbox.MaxWakeItemBytes),
-		Room: sandbox.RoomMeet, Meet: sandbox.MeetMove{ID: uuid.New(), Join: true}}
-	if _, err := s.FileWake(ctx, busy, fileMeet); err != nil {
-		t.Fatal(err)
+	const turn = "t-wake-kinds"
+	job := mustLaunched(t, s, run(turn))
+	for _, w := range []struct {
+		id   string
+		room sandbox.WakeRoom
+	}{{"o-1", sandbox.RoomShared}, {"m-1", sandbox.RoomMeet}, {"o-2", sandbox.RoomShared}, {"m-2", sandbox.RoomMeet}} {
+		item, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Room: w.room, Wake: sealedWake(w.id, 64)})
+		if err != nil || item.Wake.Meet != (w.room == sandbox.RoomMeet) {
+			t.Fatalf("FileWake %s = %+v, %v, want it on an item marked by its kind", w.id, item.Wake, err)
+		}
 	}
-	shared := func(id string) error {
-		_, err := s.FileWake(ctx, busy, sandbox.WakeFiling{Launch: job, Wake: sealedWake(id, sandbox.MaxWakeItemBytes)})
+	if got := wakesIn(t, s, turn); !slices.Equal(got, []string{"o-1,o-2", "m-1,m-2"}) {
+		t.Errorf("the record holds %v, want each kind joined to its own item", got)
+	}
+}
+
+// THE MEETS' ROOM STOPS AT ITS BOUNDS: the turn holds at most
+// [sandbox.MaxMeetWakes] items of meets' messages, the read ones every relaunch
+// keeps counted, whichever of its jobs they were filed for, and at most
+// [sandbox.MaxMeetWakeBytes] of their seals; one past either is refused.
+//
+// Mutation: count the job's items alone, or the unread ones, or hold no sum of the
+// seals, and this goes red.
+func testTheMeetsRoomStopsAtItsBounds(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	// AS LONG AS ONE ANSWER SHOWS, so that none joins the one before it.
+	alone := func(id string, size int) sandbox.SealedWake {
+		w := sealedWake(id, size)
+		w.Units = sandbox.MaxWakeItemUnits
+		return w
+	}
+	files := func(turn, job string, w sandbox.SealedWake) error {
+		_, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Room: sandbox.RoomMeet, Wake: w})
 		return err
 	}
-	if err := shared("o-1"); err != nil {
-		t.Fatalf("another's wake beside the meet's = %v, want it filed", err)
-	}
-	if err := shared("o-2"); !errors.Is(err, sandbox.ErrWakesSpent) {
-		t.Errorf("another's wake into the item kept for the meet = %v, want ErrWakesSpent", err)
+	for name, size := range map[string]int{"items": 64, "bytes": 2 * sandbox.MaxMeetWakeBytes / sandbox.MaxMeetWakes} {
+		turn, held := "t-wake-meets-"+name, min(sandbox.MaxMeetWakes, sandbox.MaxMeetWakeBytes/size)
+		job := mustLaunched(t, s, run(turn))
+		for i := range held {
+			if i == held/2 {
+				var read []string
+				for _, n := range mustGet(t, s, turn).Steer.Notes {
+					read = append(read, n.ID)
+				}
+				if taken, err := s.TakeNotes(ctx, turn, sandbox.NoteTake{IDs: read, Launch: job,
+					Statuses: sandbox.ItemStatuses, Confirms: true, Read: sandbox.NoteRead{Phase: "execute",
+						Boundary: "step", Launch: job, Take: "take-1"}}); err != nil || len(taken) != len(read) {
+					t.Fatalf("%s: TakeNotes = %d of %d, %v", name, len(taken), len(read), err)
+				}
+				job = carryRoundOn(t, s, turn)
+			}
+			if err := files(turn, job, alone("m-"+strconv.Itoa(i), size)); err != nil {
+				t.Fatalf("%s: a meet's message %d of the %d a turn may hold: %v", name, i+1, held, err)
+			}
+		}
+		if err := files(turn, job, alone("m-past", size)); !errors.Is(err, sandbox.ErrWakesSpent) {
+			t.Errorf("%s: a meet's message past the turn's %d = %v, want ErrWakesSpent", name, held, err)
+		}
+		if got := len(wakesIn(t, s, turn)); got != held {
+			t.Errorf("%s: the record holds %d meets' messages, want %d", name, got, held)
+		}
 	}
 }
 
@@ -658,6 +702,38 @@ func testAJobHandsBackOnlyAWakeItWasServed(t *testing.T, s sandbox.PendingStore)
 	if err := mustGet(t, s, turn).HandBackRefused(opened.LaunchID, []string{"w-served"}); !errors.Is(err,
 		sandbox.ErrWakeClosed) {
 		t.Errorf("the read refuses a hand-back once the ending is decided with %v, want ErrWakeClosed", err)
+	}
+}
+
+// A MEET'S MESSAGE IS NEVER HANDED BACK, though its job was served it: its meet
+// settled the delivery as the run took it, so no turn of its own would run it. It
+// refuses the whole hand-back, in the read as in the write.
+//
+// Mutation: hold a meet's item to the rule of the others, and this goes red.
+func testAMeetsMessageIsNeverHandedBack(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-wake-hand-back-meet"
+	ctx := t.Context()
+	job := mustLaunched(t, s, run(turn))
+	other := fileWake(t, s, turn, job, sealedWake("w-other", 64))
+	said, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sealedWake("w-meet", 64),
+		Room: sandbox.RoomMeet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ServeHook(ctx, turn, hookServeOf(t, s, turn, job, "take-1", other.ID, said.ID)); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"w-other", "w-meet"}
+	_, written := s.HandBackWakes(ctx, turn, job, ids)
+	for name, err := range map[string]error{"the write": written, "the read": mustGet(t, s, turn).HandBackRefused(job, ids)} {
+		var refused *sandbox.WakeRefused
+		if !errors.As(err, &refused) || len(refused.Wakes) != 1 || refused.Wakes["w-meet"] != sandbox.HandBackInAMeet {
+			t.Errorf("%s of a hand-back naming a meet's message = %v, want that one refused as %s", name, err,
+				sandbox.HandBackInAMeet)
+		}
+	}
+	if handedBack(t, s, turn, "w-other") != nil {
+		t.Error("a hand-back refused for a meet's message marked the wake beside it")
 	}
 }
 

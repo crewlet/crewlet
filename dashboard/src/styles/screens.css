@@ -277,6 +277,17 @@
   gap: var(--spacing-1);
   min-width: 0;
 }
+/* A MEET'S MESSAGES (`Transcript` in Meets.tsx): each says its own place, so the
+   list draws no number, and no indent for one, which a phone has no room for. */
+.meet-words {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
 /* A marked step's command and its error are one unbroken token as often as not:
    a path, a URL, a digest. */
 .step-mark {

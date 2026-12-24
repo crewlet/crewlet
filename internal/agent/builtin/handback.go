@@ -23,7 +23,7 @@ const HandBackTool = toolname.HandBack
 
 // MaxHandBack is the most messages one hand-back names: every wake the run's
 // record may hold for its turn ([sandbox.MaxTurnWakes] items of
-// [sandbox.MaxItemWakes]).
+// [sandbox.MaxItemWakes]) but its meets', which are never handed back.
 const MaxHandBack = sandbox.MaxTurnWakes * sandbox.MaxItemWakes
 
 // HandBackDesk is where a run's hand-back is recorded: the engine's run

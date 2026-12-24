@@ -1,5 +1,6 @@
 // Package activityline is the grammar of an executor's activity transcript: a
-// tagged line per tool call, input line and result, the agent's words untagged.
+// tagged line per tool call, input line and result, and per line of what the run
+// heard in a meet, the agent's words untagged.
 // A call's last result is its result: a harness may show a command as gone well
 // whose record says, once the run is over, that it failed.
 // The executor writes it and every reader parses it here; the dashboard copies [Tags].
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -32,8 +34,12 @@ const (
 	TagOK Tag = "ok"
 	// TagFailed is a call's result where it failed, with the first line of why.
 	TagFailed Tag = "failed"
-	// TagSteer is a note a person sent the run, as its hook handed it over.
+	// TagSteer is what its harness says as it hands the run a person's note or a
+	// message while it works.
 	TagSteer Tag = "steer"
+	// TagHeard is one line of a message the run was given in a meet: its number
+	// among those the run heard, and the key of who wrote it, none for Crewlet's.
+	TagHeard Tag = "heard"
 	// TagError is how a run that did not succeed ended.
 	TagError Tag = "error"
 	// TagNote is the engine's own word about the transcript: lines it did
@@ -42,7 +48,7 @@ const (
 )
 
 // Tags is every tag, in the order the dashboard's ACTIVITY_TAGS lists them.
-var Tags = []Tag{TagCall, TagInput, TagOK, TagFailed, TagSteer, TagError, TagNote}
+var Tags = []Tag{TagCall, TagInput, TagOK, TagFailed, TagSteer, TagHeard, TagError, TagNote}
 
 // Valid reports whether this build writes t.
 func (t Tag) Valid() bool {
@@ -60,7 +66,8 @@ const DetailLimit = 160
 
 // InputLimit bounds a call's whole subject as [TagInput] lines carry it, in
 // bytes: a script of some two hundred lines, so the record's 256 KiB still
-// holds dozens of such calls besides the rest.
+// holds dozens of such calls besides the rest. A message's words are held to it
+// too, twice the most one said in a meet weighs.
 const InputLimit = 8 << 10
 
 // Took is how long a call ran, where its harness says.
@@ -73,10 +80,13 @@ type Took struct {
 type Line struct {
 	Tag Tag
 	// Seq is the call's number in its run, from 1, on a call, an input and
-	// a result; 0 on a result whose call is not known.
+	// a result, 0 on a result whose call is not known; and a message's among
+	// those the run heard, from 1.
 	Seq int
 	// Tool is a call's tool, as its harness names it.
 	Tool string
+	// Who is the key of a heard message's writer, "" for Crewlet.
+	Who string
 	// Text is a call's preview, an input line, a failure's first line, or
 	// the words of any other line.
 	Text string
@@ -119,23 +129,44 @@ func Call(seq int, tool string, given Redacted) []string {
 // call's own where its header holds it cut ([Call]), and by themselves where a
 // harness says what a call was given only once it is over.
 func Input(seq int, given Redacted) []string {
-	subject := string(given)
-	if subject == "" {
+	return under(tag(TagInput, seq, Took{}), given)
+}
+
+// Heard is the lines of the seq-th message the run heard in a meet, whole within
+// [InputLimit]: who is its writer's key, "" for Crewlet's own word.
+func Heard(seq int, who string, said Redacted) []string {
+	opening := "[" + string(TagHeard) + " " + strconv.Itoa(seq)
+	if who != "" {
+		opening += " " + strings.Map(func(r rune) rune {
+			if r == ']' || unicode.IsSpace(r) {
+				return '_'
+			}
+			return r
+		}, who)
+	}
+	return under(opening+"]", said)
+}
+
+// under is text's lines within [InputLimit], each opened by opening; none for no
+// text.
+func under(opening string, text Redacted) []string {
+	whole := string(text)
+	if whole == "" {
 		return nil
 	}
-	held := subject
+	held := whole
 	if len(held) > InputLimit {
 		// WHOLE LINES: a line cut part way would read as all of it.
-		held = textcut.Bytes(subject, InputLimit)
+		held = textcut.Bytes(whole, InputLimit)
 		if end := strings.LastIndexByte(held, '\n'); end > 0 {
 			held = held[:end]
 		} else {
-			held = textcut.Within(subject, InputLimit)
+			held = textcut.Within(whole, InputLimit)
 		}
 	}
 	var lines []string
 	for _, l := range strings.Split(held, "\n") {
-		lines = append(lines, tag(TagInput, seq, Took{})+" "+l)
+		lines = append(lines, opening+" "+l)
 	}
 	return lines
 }
@@ -199,6 +230,11 @@ func Parse(line string) Line {
 	}
 	out := Line{Tag: Tag(fields[0]), Text: strings.TrimPrefix(line[end+1:], " ")}
 	args := fields[1:]
+	// A HEARD LINE NAMES ITS WRITER where another says how long it took, and a key
+	// may end in "ms" as a duration does.
+	if out.Tag == TagHeard && len(args) == 2 {
+		out.Who, args = args[1], args[:1]
+	}
 	if len(args) > 0 && !strings.HasSuffix(args[0], "ms") {
 		n, err := strconv.Atoi(args[0])
 		if err != nil || n <= 0 {
@@ -221,7 +257,7 @@ func Parse(line string) Line {
 		if out.Seq != 0 || out.Took.Known {
 			return words
 		}
-	case TagInput:
+	case TagInput, TagHeard:
 		if out.Seq == 0 || out.Took.Known {
 			return words
 		}

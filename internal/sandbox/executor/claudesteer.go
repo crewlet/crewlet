@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -168,8 +169,9 @@ type claudeHookOutput struct {
 // hookAnswer is the answer to a Claude Code hook at event handing its
 // model notes, wakes and late calls: their messages joined as additional
 // context, and a transcript line naming the notes' senders, the wakes' writers
-// and how many late calls, in that order, ending in take's token
-// ([claudeTakeToken]), which the live line leaves out. Empty for none.
+// and how many late calls, in that order, a meet's words under it
+// ([hookMeetWords]), ending in take's token ([claudeTakeToken]), which the live
+// line leaves out. Empty for none.
 //
 // NEVER A DECISION: no `decision`, `continue` or `reason`, so it can never stop
 // the loop or block a step; at the finish the model continues its turn, whose
@@ -235,6 +237,9 @@ func (ClaudeCode) hookAnswer(event, take string, notes []HookNote) string {
 	if event == claudeEventFinish {
 		line += " as it was finishing"
 	}
+	// THE TOKEN LAST, WHATEVER THE WORDS BEFORE IT: a take whose token was lost is one
+	// the job's session never confirms, so its notes would be handed over again.
+	line += hookMeetWords(notes, ClaudeContextBudget-UTF16Len(line)-1-claudeTakeTokenLen)
 	line += " " + claudeTakeToken(take)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -249,6 +254,26 @@ func (ClaudeCode) hookAnswer(event, take string, notes []HookNote) string {
 		return ""
 	}
 	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// hookMeetWords is what a hook's line holds under its first for the run's transcript
+// ([transcriptLines.handed]): a line and each fence of a meet's words in the wakes
+// among notes, as many as room, in UTF-16 units, holds. The stream shows nothing
+// else of what a hook hands its model.
+func hookMeetWords(notes []HookNote, room int) string {
+	var under strings.Builder
+	for _, n := range notes {
+		if len(n.Writers) == 0 {
+			continue
+		}
+		for _, p := range provenance.Passages(n.Message, provenance.SourceMeetMessage) {
+			if room -= 1 + UTF16Len(p.Fence); room < 0 {
+				return under.String()
+			}
+			under.WriteString("\n" + p.Fence)
+		}
+	}
+	return under.String()
 }
 
 // The hook's line names the late calls it hands over in these words: one, or

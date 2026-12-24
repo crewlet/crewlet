@@ -809,6 +809,26 @@ What this doesn't cover:
 - **A single node.** Nobody holds a second copy.
 - **An external cluster.** Its copies are its operator's, and nothing is compared.
 
+#### A stream that is no longer written
+
+When a write to one of a stream's files fails (a volume that is full, read-only or failing), the broker on that node writes the stream no more until the node restarts, even with the disk well again. It goes on answering reads, and a refused write gets no answer: whoever wrote waits for a deadline that names the wait, not the disk.
+
+The node reads its broker's own health check for this, and raises [`stream_writes_stopped`](../reference/alarms.md) within about fifteen seconds, naming the stream. Its log has the broker's words on `broker_writes_stopped`. On a disk that hangs rather than fails, that check waits with it: the log then says `broker_check_unanswered`, the alarm shows what the last answer found, and nothing newer is known until `broker_check_answered`.
+
+- **A stream with one copy**, as every stream on a single node, takes no writes at all from then on.
+- **A stream with three copies** goes on without the one that failed. A second one that fails ends its writes, and the member that is still well raises nothing.
+
+What to do: look at the volume under `stream.store_dir`, and once it is well, restart that node. With several members, restart one at a time, each once the one before it raises no [`stream_copy_short`](#a-member-whose-copy-is-short).
+
+**Where to look when it's the leases.** The stream that fails may be the one that holds the leases (`KV_crewlet_leases`), on a single node or once two of three copies have failed. Then no heartbeat gets out, and each node drops its agents within `coordination.lease_ttl_seconds`, logged as `seat_dropped_unrenewable`. The alarm still stands wherever a node speaks for itself:
+
+- its own `/health`, as `worst`, and its row of `/fleet` where it is the node that answers;
+- the dashboard's retention page and `crewlet retention status`, with the stream's name;
+- the gauge `crewlet.alarm.active` and the log line `alarm_raised`;
+- an administrator's notice in the Inbox, on a page that node serves.
+
+What goes quiet is what other nodes know of it. A peer's `/fleet` and its notices repeat the last heartbeat, with the alarms of that moment, and `expires_in` stands at `0`. So ask each node for its own `/health`.
+
 ### Reaching an embedded fleet's broker with the nats tool
 
 A few broker gestures have no engine verb, above all resizing every stream and bucket before a raised `stream.replicas` lets a node start ([Replica count](#replica-count)). Make them with the [`nats` tool](https://github.com/nats-io/natscli) on a member's own host, through its loopback client listener, with the operator key:
@@ -883,6 +903,8 @@ engine: stream: connect nats: jetstream: an external NATS server must run 2.14.1
 ```
 
 A pre-release counts as older than the release it names, so `2.15.3-RC.1` is refused.
+
+**Watch every server's `/healthz`.** A NATS server that fails to write one of a stream's files writes that stream no more until it restarts, and answers reads as before ([above](#a-stream-that-is-no-longer-written)). On an external server the engine can't see that: only the server's own health check says so, and a client can't ask for it. So probe `http://<server>:8222/healthz?details=true` on each server's monitoring port (`http_port`) and alert on any answer but `200`; `write error` or `apply error` in it means that the server's volume needs a look, and then the server a restart. A probe that gets no answer at all can mean the same: the check waits on a disk that hangs. Leave out `js-enabled-only` and `js-server-only`, which end the check before it reaches the streams.
 
 The refusal judges only the server a connection is on when its dial completes, which is the leaf node where one stands in front of the cluster. An older server met any other way is logged and not refused, as `jetstream_server_release_unsupported` at `ERROR` with its name and version: one a node reconnects to, once per connection, and one that leads an event stream or a state log when a node starts. A server that leads none of them at that moment is not seen.
 

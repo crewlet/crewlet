@@ -431,6 +431,14 @@ func RelaunchRead() statelog.Freshness { return statelog.Freshness{Level: statel
 // capture, which this node's copy may not have applied yet.
 func BindRead() statelog.Freshness { return statelog.Freshness{Level: statelog.ReadLinearizable} }
 
+// LookRead is the level a node's watch looks at the rows of the boxes it keeps
+// at (internal/sandbox's WatchKept): `consistent_prefix`, a copy as it stands. A
+// read at [RelaunchRead]'s level writes the log a record, and the watch looks at
+// every kept box, pass after pass; it asks the log itself only of a row the copy
+// would let a box go for. So [LinearizableReadsPerSeatDay] counts none of its
+// looks.
+func LookRead() statelog.Freshness { return statelog.Freshness{Level: statelog.ReadConsistentPrefix} }
+
 // NotKept is why the row names no session's object, in a reader's words, ""
 // where it names one. Told apart off the row alone, it is one of four: a launch
 // spent the session ([Session.RetiredBy]); nothing was captured (yet, on a live

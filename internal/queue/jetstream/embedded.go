@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/shortcopy"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -159,6 +160,9 @@ type embeddedServer struct {
 	// copies compares this member's copies with the others'; nil on a leaf
 	// and on a member with no metadata group ([embeddedServer.watchCopies]).
 	copies *shortcopy.Watch
+	// stopped is which streams this member no longer writes; nil on a leaf, which
+	// holds none.
+	stopped *stoppedwrites.Watch
 }
 
 // LeaseAccount is the local account a leaf's LEASE LINK binds: the second leaf
@@ -402,6 +406,15 @@ func (q *Queue) RefillShortCopies(ctx context.Context) {
 	if q.embedded != nil {
 		q.embedded.copies.Refill(ctx)
 	}
+}
+
+// StoppedWrites is what this node's embedded broker no longer writes, the widest
+// first (internal/stoppedwrites). None on a leaf and an external cluster.
+func (q *Queue) StoppedWrites() []stoppedwrites.Stop {
+	if q.embedded == nil {
+		return nil
+	}
+	return q.embedded.stopped.Stops()
 }
 
 // LeadsStream reports whether this member believes, right now, that it leads
@@ -928,6 +941,9 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	}
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
+	}
+	if !leaf {
+		e.stopped = stoppedwrites.For(ns)
 	}
 	if err := e.watchCopies(ctx); err != nil {
 		e.shutdown()

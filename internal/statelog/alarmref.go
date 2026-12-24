@@ -283,6 +283,12 @@ var alarmMeaning = map[Kind]string{
 		"and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
 		"as much again. Stop or restart no other member meanwhile. An external cluster's copies are " +
 		"its operator's, and raise nothing.",
+	KindStreamWritesStopped: "This node's embedded broker no longer writes a stream, or its copy of one. After a " +
+		"file it could not write or make, the broker refuses every later write to that stream until it " +
+		"starts again, and goes on answering reads. The alarm names the stream, says whether other " +
+		"members still write it, and also covers a consumer's position, the broker's list of streams, and " +
+		"a broker that switched all its streams off. It clears after the restart. While the broker can't " +
+		"say, what it last said stands. An external cluster raises nothing: watch its servers' `/healthz`.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +
 		"broker member leading the coordination store's position register, and the alarm " +

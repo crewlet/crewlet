@@ -46,9 +46,9 @@ const routeBackstop = 2 * time.Minute
 // measure again from `meet_closed` durations.
 const routeMeetBackstop = 10 * time.Second
 
-// routeReadLimit is the most mail one read of a held inbox takes. A job holds
-// at most [sandbox.MaxJobWakes] wake items, and a follow-up deeper than 64
-// messages behind a run is on a seat so far behind that it waits its turn;
+// routeReadLimit is the most mail one read of a held inbox takes. A job holds at
+// most [sandbox.MaxJobWakes] wake items beside its meets', and a follow-up deeper
+// than 64 messages behind a run is on a seat so far behind that it waits its turn;
 // 64 keeps a read to one JetStream fetch page and its decode to a few MB.
 const routeReadLimit = 64
 

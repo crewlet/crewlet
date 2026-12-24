@@ -540,8 +540,11 @@ describe("an executor round's launches", () => {
   });
 
   test("the round's card holds its launch's report and activity", () => {
+    const store = new Store();
     render(
-      <PhaseCard record={phase({ harness: "claude-code" })} launches={[LAUNCH]} defaultOpen />,
+      <ClientContext.Provider value={{ store, socket: new LiveSocket(store) }}>
+        <PhaseCard record={phase({ harness: "claude-code" })} launches={[LAUNCH]} defaultOpen />
+      </ClientContext.Provider>,
     );
     expect(screen.getByText("Report")).toBeDefined();
     expect(screen.getByText(/Fixed the flake/)).toBeDefined();

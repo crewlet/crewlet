@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -921,16 +922,21 @@ func TestAnAskForASecondAdmissionIsGatedLikeAReadAndAnswersIDsAlone(t *testing.T
 }
 
 // A READ NAMING EVERYTHING ONE JOB CAN BE OWED IS TAKEN: a turn's notes and
-// the job's own items, its late calls and its wakes. OpenCode's plugin
-// confirms every note it owes in one read and sends that read again on every
-// retry, so a read refused for its count would confirm nothing more for the
-// rest of the run. One more is refused before the inbox is asked.
+// the job's own items, its late calls, its wakes and its meets', each under an id
+// as long as one gets and with when it was seen. OpenCode's plugin confirms every
+// note it owes in one read and sends that read again on every retry, so a read
+// refused for its count or its size would confirm nothing more for the rest of the
+// run. One more is refused before the inbox is asked.
 func TestAReadNamingEveryNoteAndItemOneJobCanOweIsTaken(t *testing.T) {
 	t.Parallel()
 	f := newSteerFixture(t, time.Minute)
 	url := mcpbridge.SteerURL(f.url) + "/read"
 	post := func(ids []string) int {
-		body, err := json.Marshal(map[string][]string{"ids": ids})
+		seen := make(map[string]int64, len(ids))
+		for _, id := range ids {
+			seen[id] = 24 * time.Hour.Milliseconds()
+		}
+		body, err := json.Marshal(map[string]any{"ids": ids, "seen_ago_ms": seen})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -941,10 +947,10 @@ func TestAReadNamingEveryNoteAndItemOneJobCanOweIsTaken(t *testing.T) {
 		_ = res.Body.Close()
 		return res.StatusCode
 	}
-	owed := steer.MaxTurnNotes + sandbox.MaxJobItems + sandbox.MaxJobWakes
+	owed := steer.MaxTurnNotes + sandbox.MaxJobItems + sandbox.MaxJobWakes + sandbox.MaxMeetWakes
 	ids := make([]string, owed+1)
 	for i := range ids {
-		ids[i] = "n-" + strconv.Itoa(i+1)
+		ids[i] = "wake:" + strings.Repeat("j", 36) + ":" + fmt.Sprintf("%0*d", sandbox.MaxWakeIDBytes, i+1)
 	}
 	if got := post(ids); got != http.StatusBadRequest {
 		t.Errorf("a read naming %d notes, one past what a job can be owed, answered %d, want 400", len(ids), got)
