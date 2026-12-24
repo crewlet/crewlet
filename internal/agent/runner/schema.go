@@ -35,9 +35,8 @@ var workSchema = map[string]any{
 				"no_action: report it as delivered, as you report anything you " +
 				"changed outside the engine — asking a colleague, reacting to a " +
 				"message, publishing an artifact. " +
-				"handed_over: another run of your seat, named in `handed_to`, takes " +
-				"what this run was asked and owes the answer from here. This run " +
-				"ends at once, and nobody waits on it any more.",
+				"handed_over: the run of your seat named in `handed_to` takes what " +
+				"this run was asked and owes the answer. This run ends at once.",
 		},
 		"summary": map[string]any{
 			"type": "string",
@@ -69,8 +68,8 @@ var workSchema = map[string]any{
 			"type": "string",
 			"description": "Only with handed_over: the turn id of the run that takes " +
 				"the work, or its name in a meet. It is handed what started this run " +
-				"and each message this run read and has not answered, in the words " +
-				"they came in, and nothing of what this run found or did.",
+				"and each message this run read and did not answer, as they came, " +
+				"and nothing this run found or did.",
 		},
 	},
 	"required": []any{"summary"},
