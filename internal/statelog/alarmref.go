@@ -379,6 +379,13 @@ var alarmMeaning = map[Kind]string{
 		"asks it for each mirror. A mirror whose attempt waits behind " +
 		"others for one of the node's two slots, or is still running, is " +
 		"not level either, and is counted all the same.",
+	KindCodeCopyDamaged: "This Gitlet node's copy of a repository is damaged and no " +
+		"repair has ended it: the rebuild that git's failure asked for failed or " +
+		"changed nothing, a damaged pack could not be downloaded again, or a check " +
+		"left what it found. The line names the first three copies, each with why " +
+		"and whether it is being repaired now. Damage that a repair ends raises " +
+		"nothing. Raised by the node that holds the copy, from its own memory: one " +
+		"that restarts says nothing of it until git fails in the copy again.",
 	KindExecutorResumeBlocked: "A seat's executor finished its job, but the " +
 		"resume of the turn it belongs to keeps failing on a condition only " +
 		"an operator clears: the disk of the node holding the seat full, " +
