@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2385,5 +2386,71 @@ func TestALoginThatCannotBeTakenOutStaysAndIsSaidSo(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A LOGIN IS ON RECORD BEFORE ANY IS TAKEN OUT, one that then cannot be among them; and
+// where the record refuses, none is, whatever could be. The scan covers what stayed.
+//
+// Mutations, each red: name what went alone; take the logins out before they are named;
+// go on past a record that refuses.
+func TestALoginThatStaysIsNamedBeforeAnyIsTakenOut(t *testing.T) {
+	if os.Geteuid() == 0 {
+		return // root is refused nothing in a directory
+	}
+	const second, theirs = ".second/auth.json", `{"account":"b","token":"theirs"}`
+	for name, refused := range map[string]error{"recorded": nil, "not recorded": errUnrecorded} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			local, dir := newDirect(t), t.TempDir()
+			files, rules := map[string]string{}, map[string]harnessprofile.FileRule{}
+			for rel, token := range map[string]string{loginRel: "first", second: "second"} {
+				files[rel] = filepath.Join(dir, filepath.Base(rel))
+				rules[rel] = harnessprofile.FileRule{RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
+				writeFile(t, files[rel], `{"account":"a","token":"`+token+`"}`)
+			}
+			b := loginBox{local: local, Sandbox: mustCreate(t, local,
+				Spec{TurnID: "t1", Placement: Direct, CredentialFiles: files, CredentialRules: rules})}
+			layout, err := local.layout(b.ID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = writeRecord(layout, setupRecord, []byte("setup")); err != nil {
+				t.Fatal(err)
+			}
+			writeHome(t, b, loginRel, theirs)
+			shut := filepath.Join(b.Home(), ".claude")
+			if err = setDirMode(shut, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = setDirMode(shut, 0o700) })
+			var named []string
+			b.Sandbox.(loginHolder).TellLogins(func(_ context.Context, values []string) error {
+				if named = append(named, values...); !inHome(b, second) {
+					t.Error("a login is out of the box before it is named")
+				}
+				return refused
+			})
+			held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), files, rules, rules)
+			if !errors.Is(err, refused) || !slices.Contains(named, "theirs") || !slices.Contains(named, "second") {
+				t.Fatalf("HoldSeeded: %+v, %v, named %q; want both logins named", held, err, named)
+			}
+			if got := readOr(t, filepath.Join(b.Home(), loginRel)); got != theirs || inHome(b, second) != (refused != nil) {
+				t.Errorf("the box holds %q, and the other login %v; want that one gone only once recorded", got, inHome(b, second))
+			}
+			if refused != nil {
+				if record, err := seededLogins(layout); err != nil || len(record) != 2 {
+					t.Errorf("the box's record of its logins is %v (%v), want it left", record, err)
+				}
+				return
+			}
+			b = b.restarted(t)
+			if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != theirs {
+				t.Errorf("a session is scrubbed of %q (%v), want the login that stayed", found, err)
+			}
+			if _, err = b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+				t.Error("the box is kept with a login that stayed")
+			}
+		})
 	}
 }

@@ -582,3 +582,93 @@ func TestEveryVariableThatSignsClaudeCodeInKeepsTheSignInUnsaid(t *testing.T) {
 		}
 	})
 }
+
+// diskBox writes what a launch writes to this host's own disk.
+type diskBox struct{ releaseBox }
+
+func (b *diskBox) WriteFile(_ context.Context, at string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(at, content, 0o600)
+}
+
+// A RUN OVER A LINKED DIRECTORY THAT ENDS WITH A SUB-AGENT AT WORK IS ASKED ABOUT IT, as
+// one in the home is: its plugin starts, the Stop hook that asks runs in the directory
+// the harness runs in, the script ends the harness by that hook's mark, and the run ended
+// well, its result kept. What asks lies in the run's work directory, nothing of it in the
+// linked one.
+//
+// Mutations, each red: start no plugin; keep it, or the mark, in the linked directory;
+// end the harness by another mark than the hook's.
+func TestAClaudeRunOverALinkedDirectoryIsAskedAboutWorkItLeaves(t *testing.T) {
+	t.Parallel()
+	for name, inHome := range map[string]bool{"linked": false, "in the home": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			paths, linked := linkedClaudeHome(t, nil)
+			dir := paths.ClaudeRunConfig()
+			if inHome {
+				if dir = paths.ClaudeConfigDir(); os.Remove(dir) != nil || os.Mkdir(dir, 0o700) != nil {
+					t.Fatal("the home's own directory could not be made")
+				}
+			}
+			req := claudeHeldRequest()
+			if err := writeClaudeHold(t.Context(), &diskBox{releaseBox{home: paths.Home}}, req, Session{ID: "s"}, paths); err != nil {
+				t.Fatal(err)
+			}
+			req.MCPServers = nil // nothing here serves one, which the run would be ended for
+			program := func(at, does string) {
+				put(t, "/", at, "#!/bin/sh\n"+does)
+				if err := os.Chmod(at, 0o700); err != nil { //nolint:gosec // the stand-in runs
+					t.Fatal(err)
+				}
+			}
+			program(paths.ClaudeNoteHelper(), `[ "$2" = claude-hook ] || exit 0
+printf '%s\n' "$CLAUDE_CONFIG_DIR" > "$HOME/asked"; cat >> "$HOME/asked"
+while [ $# -gt 0 ]; do [ "$1" != -ended ] || echo '1 0a' > "$2"; shift; done
+`)
+			bin := t.TempDir()
+			program(bin+"/claude", `[ "$1" != --version ] || { echo '2.1.330 (Claude Code)'; exit 0; }
+trap 'exit 143' TERM
+cat > /dev/null
+printf '%s\n' '`+claudeAsked+`' '`+claudeAgents+`' '`+claudeDone+`'
+while [ $# -gt 0 ]; do
+  if [ "$1" = --plugin-dir ] && [ -e "$2/hooks/hooks.json" ]; then
+    asks=$(sed -n 's/^ *"command": "\(.*claude-hook.*\)",*$/\1/p' "$2/hooks/hooks.json")
+    [ -z "$asks" ] || echo at-its-stop | sh -c "$asks"
+  fi
+  shift
+done
+i=0; while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+`)
+			stream, err := os.Create(paths.Stream())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stream.Close() }()
+			var said strings.Builder
+			cmd := exec.Command("sh", scriptFile(t, claudeScript(req, Session{ID: "s"}, paths, "", sandbox.JobStopGrace))) //nolint:gosec // the script under test
+			cmd.Env, cmd.Stdin = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + paths.Home,
+				"CLAUDE_CONFIG_DIR=" + paths.ClaudeConfigDir()}, strings.NewReader("x") // as every run is pinned to ([ClaudeCode.Pins])
+			cmd.Stdout, cmd.Stderr = stream, &said
+			if err = cmd.Run(); err != nil {
+				t.Errorf("the run ended with %v: %s", err, said.String())
+			}
+			if got := readAt(paths.Home + "/asked"); got != dir+"\nat-its-stop\n" {
+				t.Errorf("the hook that asks ran as %q, want once, in %s", got, dir)
+			}
+			if out := readAt(paths.Stream()); !strings.Contains(out, `{"type":"`+claudeOverEvent+`","result":`+claudeDone+"}") {
+				t.Errorf("the run's stream ends with no result of the run the engine ended: %s", out)
+			}
+			if inHome {
+				return
+			}
+			for _, entry := range namesIn(t, linked) {
+				if !slices.Contains(claudeMadeDirs, entry) {
+					t.Errorf("the run left %s in the linked directory", entry)
+				}
+			}
+		})
+	}
+}
