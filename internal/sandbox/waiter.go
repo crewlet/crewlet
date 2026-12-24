@@ -1390,7 +1390,7 @@ func (w *Waiter) reapOne(ctx context.Context, manager *Manager, run PendingRun) 
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_pause_reap_no_backend",
 			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
-	} else if err := provider.Kill(killCtx, sandboxID); err != nil {
+	} else if err := EndBox(killCtx, provider, sandboxID); err != nil {
 		// THE ROW IS RELEASED EITHER WAY: the box keeps the record of its run,
 		// which no row names now, so its host's sweep tries again.
 		log.WarnContext(ctx, "sandbox_pause_reap_kill_failed",

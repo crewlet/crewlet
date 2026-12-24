@@ -467,19 +467,24 @@ func TestAnUnansweredOpeningIsAskedAgain(t *testing.T) {
 // A BOX WHOSE SIGN-IN A LAUNCH CHANGED IS NOT KEPT FOR THE TURN'S NEXT ONE, wherever
 // that launch stops, and NEITHER IS IT TAKEN FOR GONE where its kill is refused: the
 // row goes on naming it, and the next launch reclaims it and starts in a fresh one.
+// One that ended with files left ([ErrBoxFilesLeft]) is gone.
 //
-// Mutations, each red: keep the box; take a refused kill for one that worked; forget
-// the box, and the next launch continues in it.
+// Mutations, each red: keep the box; take a refused kill for one that worked, or one
+// that left files for one refused; forget the box, and the next launch continues in it.
 func TestABoxWhoseSignInChangedIsNotKeptForTheNextLaunch(t *testing.T) {
 	t.Parallel()
-	for name, refused := range map[string]bool{"its kill works": false, "its kill is refused": true} {
+	for name, refused := range map[string]bool{"its kill works": false, "its kill leaves files": false,
+		"its kill is refused": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rig, cause := newCoordRig(t), errors.New("no")
 			claim := claimedRun(t, rig, true)
 			rig.provider.Box(claim.SandboxID).ScriptLogin(FakeLogin{Values: []string{"the login before"}})
-			if refused {
+			switch name {
+			case "its kill is refused":
 				rig.provider.KillFunc = func(context.Context, string) error { return cause }
+			case "its kill leaves files":
+				rig.provider.KillErr = errFilesLeft
 			}
 			inner := rig.coordinator.pending
 			rig.coordinator.pending = &refusingStore{inner: inner, refuse: []string{"MarkRelaunchBox"}}

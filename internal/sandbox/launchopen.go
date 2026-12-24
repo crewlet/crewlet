@@ -488,7 +488,7 @@ func (c *Coordinator) killLaunched(ctx context.Context, m *Manager, req LaunchRe
 			"sandbox_id", sandboxID, "placement", string(req.Spec.Placement), "error", err.Error())
 		return false
 	}
-	if err := provider.Kill(killCtx, sandboxID); err != nil {
+	if err := EndBox(killCtx, provider, sandboxID); err != nil {
 		log.WarnContext(ctx, "sandbox_launch_reclaim_failed", "sandbox_id", sandboxID, "error", err.Error())
 		return false
 	}

@@ -104,17 +104,17 @@ func (l *Local) provisionHome(ctx context.Context, spec Spec, steps []SetupStep,
 		Owner: seat, Runtime: filepath.Base(l.cli.path), ImageID: image, Env: env,
 		Steps: cachedSteps(steps), Withheld: withheld(spec.Env, env), Secrets: spec.Secrets,
 	}
-	var roots []string
+	var builds []boxLayout
 	build := func(ctx context.Context, built []homecache.Step) (homecache.Built, error) {
-		b, root, berr := l.buildHome(ctx, env, steps[:len(built)])
-		if root != "" {
-			roots = append(roots, root)
+		b, box, berr := l.buildHome(ctx, env, steps[:len(built)])
+		if box.root != "" {
+			builds = append(builds, box)
 		}
 		return b, berr
 	}
 	res, err := cache.Provision(ctx, in, build, home)
-	for _, root := range roots {
-		_ = os.RemoveAll(root) // its home renamed into the cache, or removed with a cut
+	for _, box := range builds {
+		discardBox(box) // its home renamed into the cache, or removed with a cut, or a failed step's
 	}
 	for _, cut := range res.Cuts {
 		l.sayCut(seat, cut)
@@ -163,14 +163,14 @@ func (l *Local) sayCut(seat string, cut homecache.Cut) {
 // once the cache has taken the home. After each step the container's changes
 // outside the home and /tmp are read: the first step with any ends the build
 // ([homecache.Built.Escaped]).
-func (l *Local) buildHome(ctx context.Context, env map[string]string, steps []SetupStep) (homecache.Built, string, error) {
+func (l *Local) buildHome(ctx context.Context, env map[string]string, steps []SetupStep) (homecache.Built, boxLayout, error) {
 	made, err := l.create(ctx, Spec{Placement: Container, Env: env}, createOptions{build: true})
 	if err != nil {
-		return homecache.Built{}, "", err
+		return homecache.Built{}, boxLayout{}, err
 	}
 	box, ok := made.(*containerBox)
 	if !ok {
-		return homecache.Built{}, "", fmt.Errorf("sandbox: a build box is a container's, not a %T", made)
+		return homecache.Built{}, boxLayout{}, fmt.Errorf("sandbox: a build box is a container's, not a %T", made)
 	}
 	stop := keepProvisioning(ctx, box)
 	built, err := l.runBuild(ctx, box, env, steps)
@@ -179,10 +179,10 @@ func (l *Local) buildHome(ctx context.Context, env map[string]string, steps []Se
 		err = rerr
 	}
 	if err != nil {
-		return homecache.Built{}, box.layout.root, err
+		return homecache.Built{}, box.layout, err
 	}
 	built.Home = box.layout.home()
-	return built, box.layout.root, nil
+	return built, box.layout, nil
 }
 
 func (l *Local) runBuild(ctx context.Context, box *containerBox, env map[string]string, steps []SetupStep) (homecache.Built, error) {
@@ -345,17 +345,23 @@ func keepStamped(layout boxLayout) (stop func()) {
 }
 
 // emptyHome removes what a failed copy left in home, but the box's own
-// directories, so the box starts as if nothing were cached.
+// directories, so the box starts as if nothing were cached: a directory the
+// cached home holds without write permission too ([removeTree]).
 func emptyHome(home string) error {
 	entries, err := os.ReadDir(home)
+	var root *os.Root
+	if err == nil {
+		root, err = os.OpenRoot(home)
+	}
 	if err != nil {
 		return fmt.Errorf("sandbox: clearing a box's home after its cached copy failed: %w", err)
 	}
+	defer func() { _ = root.Close() }()
 	for _, e := range entries {
 		if slices.Contains(homeCacheExclude, e.Name()) {
 			continue
 		}
-		if err = os.RemoveAll(filepath.Join(home, e.Name())); err != nil {
+		if err = removeTree(root, e.Name()); err != nil {
 			return fmt.Errorf("sandbox: clearing a box's home after its cached copy failed: %w", err)
 		}
 	}

@@ -455,7 +455,7 @@ func (c *Coordinator) dropRestored(ctx context.Context, m *Manager, placement Pl
 	defer cancel()
 	provider, err := m.Provider(placement)
 	if err == nil {
-		err = provider.Kill(kill, box)
+		err = EndBox(kill, provider, box)
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_restored_unreclaimed", "sandbox_id", box, "error", err.Error())
