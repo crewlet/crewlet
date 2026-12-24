@@ -81,7 +81,7 @@ func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 	}
 	turn := func(files ...executorkeep.FileChange) executordomain.HarnessTurn {
 		t := turnOf(newTurnID(), files...)
-		t.Beside = executorkeep.SkillFilesBeside(nil, files)
+		t.Beside = executorkeep.FilesBeside(nil, files, nil)
 		return t
 	}
 	// At a file's bound alone, and past it with any entry another added.
@@ -310,8 +310,8 @@ func TestAStateFileThatCrowdsItsRecordHoldsNoRemoval(t *testing.T) {
 }
 
 // FILES BESIDE A CAPTURE'S CHANGES ARE HELD TO WHAT A CAPTURE NAMES THERE: at
-// most a set's files, each at a path, with a digest, in a skill the capture
-// changes and not one of its changes. Mutation: drop any of the checks.
+// most a set's files, each at a path, with a digest, in a skill or with a store the
+// capture changes and not one of its changes. Mutation: drop any of the checks.
 func TestFilesBesideACaptureAreHeldToWhatACaptureNames(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -328,8 +328,10 @@ func TestFilesBesideACaptureAreHeldToWhatACaptureNames(t *testing.T) {
 		"at no path":          {"skills/deploy/" + strings.Repeat("p", executorkeep.HarnessPathMaxBytes): digest},
 		"of another skill":    {"skills/review/SKILL.md": digest},
 		"among its changes":   {page: digest},
-		"that are no skill's": {"memory/x.md": digest}} {
+		"that are no skill's": {"memory/x.md": digest},
+		"of a store it left":  {"of/x.md": digest}} {
 		turn := turnOf(newTurnID(), skillFile(page, nil, some("page")))
+		turn.Together = []executorkeep.Together{{Path: "memory/state.sqlite", With: []string{"of"}}}
 		turn.Beside = given
 		if _, err := w.ApplyHarnessTurn(t.Context(), engineCall(), turn); !errors.Is(err, executordomain.ErrInvalid) {
 			t.Errorf("a capture naming files beside it %s answered %v; want it refused", name, err)
@@ -406,7 +408,7 @@ func TestAStandingSkillOfNoReadableNameKeepsEveryRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := leaving(turnOf(newTurnID(), usage(both, some(usageOf(1, "review")))), page, executorkeep.LeftNeverCarried)
-	last.Beside = executorkeep.SkillFilesBeside(nil, last.Files)
+	last.Beside = executorkeep.FilesBeside(nil, last.Files, nil)
 	applyTurn(t, w, last)
 	for _, f := range harnessSet(t, n).Files {
 		if f.Path == "skills/.usage.json" && f.Content != *both {

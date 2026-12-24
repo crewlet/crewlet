@@ -578,11 +578,39 @@ func TestALateTurnMakesRoomAsInOrder(t *testing.T) {
 	}
 }
 
+// WHAT A LATE TURN BROUGHT IS AS OLD AS ITS TURN: the next to need room in a full set
+// takes the late one's before what was written since, though that landed first.
+//
+// Mutation, red: go by when a file landed.
+func TestALateTurnsFileGoesBeforeWhatWasWrittenSince(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	note := func(path string) executorkeep.FileChange { return unloadedOf(memory(path, nil, some("said"))) }
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/first.md", nil, some("said"))))
+	taken := takenNow(t, n)
+	var newer []executorkeep.FileChange
+	for i := range executorkeep.HarnessSetMaxFiles - 2 {
+		newer = append(newer, note(fmt.Sprintf("notes/a-%03d.md", i)))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), newer...))
+	if res := applyTurn(t, w, filedAt(turnOf(newTurnID(), note("notes/late.md")), taken)); !res.LeftOut.Empty() {
+		t.Fatalf("the premise: the late turn left out %+v", res.LeftOut)
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), memory("memory/next.md", nil, some("said"))))
+	if len(res.LeftOut.Files) != 1 || res.LeftOut.Files[0].Path != "notes/late.md" ||
+		res.LeftOut.Files[0].Why != executorkeep.LeftEvicted {
+		t.Errorf("the next turn's note pushed out %+v, want the late turn's file alone", res.LeftOut.Files)
+	}
+}
+
 // TURNS THAT WAITED LEAVE THE SET THEY HAD LEFT IN ORDER, over random histories that
 // fill it: files a harness loads, files it never does and, in every second one, files
 // it writes again, which later runs rewrite. All waiting and applied in order, the set
 // is the same, file by file. One of them passed and applied last, every file stands
-// that did in order but those of its own its harness never loads.
+// that did in order but those of its own its harness never loads. After every turn the
+// set is within its bounds.
 //
 // Mutations, each red: an unloaded file pushes out what is newer; a loaded one does
 // not; take one landed since for one written since.
@@ -606,6 +634,11 @@ func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 					w := harnessWriter(t, n, objects)
 					applyTurn(t, w, first)
 					return n, w, takenNow(t, n)
+				}
+				land := func(n *writeNode, w *executordomain.Writer, turn executordomain.HarnessTurn) executordomain.HarnessResult {
+					res := applyTurn(t, w, turn)
+					setWithinBounds(t, n, "ana")
+					return res
 				}
 				holds := func(n *writeNode) map[string]string {
 					out := map[string]string{}
@@ -641,7 +674,7 @@ func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 					}
 					turn.Together = []executorkeep.Together{{Path: store, Digest: kept.Digest, With: []string{"of"}, Again: []string{"of"}}}
 					ran = append(ran, turn)
-					for _, f := range applyTurn(t, w, turn).LeftOut.Files {
+					for _, f := range land(n, w, turn).LeftOut.Files {
 						if f.Why == executorkeep.LeftEvicted {
 							pushed[strings.Split(f.Path, "/")[0]] = true
 						}
@@ -657,7 +690,7 @@ func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 
 				n, w, taken := start()
 				for i, turn := range ran {
-					applyTurn(t, w, filedAt(turn, taken.Add(time.Duration(i+1)*time.Microsecond)))
+					land(n, w, filedAt(turn, taken.Add(time.Duration(i+1)*time.Microsecond)))
 				}
 				if waited := holds(n); !maps.Equal(waited, inOrder) {
 					t.Errorf("waited and applied in order the set holds\n%v\nwant what it held in order\n%v",
@@ -676,7 +709,7 @@ func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 					} else if i >= passed {
 						at++
 					}
-					applyTurn(t, w, filedAt(turn, taken.Add(time.Duration(at)*time.Microsecond)))
+					land(n, w, filedAt(turn, taken.Add(time.Duration(at)*time.Microsecond)))
 				}
 				last := holds(n)
 				for path := range inOrder {

@@ -279,12 +279,14 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	if waits {
 		ahead, behind = w.pending.before(applying, c)
 	}
-	// NEVER ON THE TIME KEPT TO APPLY OR FILE THE REST, which a slow store would cost
-	// c with its database.
-	sealing, sealed := applying, context.CancelFunc(func() {})
-	if behind == nil {
-		sealing, sealed = withoutLast(applying, harnessPendingWrite)
+	// NEVER ON THE TIME KEPT TO APPLY THE REST, OR TO MAKE ITS ROOM TO WAIT, which a
+	// slow store would cost c with its database: a write's, or half of what is left
+	// where that is less, so a prompt store is still asked.
+	keep := harnessPendingWrite
+	if by, ok := applying.Deadline(); ok {
+		keep = min(keep, time.Until(by)/2)
 	}
+	sealing, sealed := withoutLast(applying, keep)
 	c = w.sealStores(sealing, c, ahead)
 	sealed()
 	if behind == nil {
@@ -374,8 +376,9 @@ func harnessTurnOf(c sandbox.MemoryCapture, changes []executorkeep.FileChange, f
 
 // sealStores is c with each store it changed sealed into its object. One that
 // cannot be is left out as [executorkeep.LeftNoRoom], since a store without its
-// object would read as one the run removed; one whose path an earlier capture
-// among ahead still changes is left out as [executorkeep.LeftChangedMeanwhile]:
+// object would read as one the run removed. One whose path a capture among ahead
+// still changes is kept where it was made from the newest of those, which its
+// launch laid ([madeFrom]), and else left out as [executorkeep.LeftChangedMeanwhile]:
 // kept whole, it was made on a copy that one replaces. What means nothing without
 // it goes on, and is judged where the set is ([executordomain.HarnessTurn]'s
 // Together). Beside then holds the base of each left out, the copy the box was
@@ -386,11 +389,15 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 	if !slices.ContainsFunc(c.Changes, func(f executorkeep.FileChange) bool { return f.Binary }) {
 		return c
 	}
-	waiting := map[string]bool{}
+	newest := map[string]coord.HarnessPendingDatabase{} // by path; ahead is oldest first
 	for _, h := range ahead {
 		for _, d := range h.Databases {
-			waiting[d.Path] = true
+			newest[d.Path] = d
 		}
+	}
+	replaced := func(f executorkeep.FileChange) bool {
+		d, waits := newest[f.Path]
+		return waits && !madeFrom(f.Base, d)
 	}
 	objects, objectsErr := w.objects()
 	given := maps.Clone(c.Beside)
@@ -406,7 +413,7 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 	}
 	for _, f := range c.Changes {
 		switch {
-		case f.Binary && waiting[f.Path]:
+		case f.Binary && replaced(f):
 			leave(f, executorkeep.LeftChangedMeanwhile)
 			continue
 		case f.Binary && f.Digest != "" && f.Object == nil:
@@ -421,11 +428,17 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 		}
 		kept = append(kept, f)
 	}
-	if given != nil {
-		given = executorkeep.SkillFilesBeside(given, kept)
-	}
-	c.Changes, c.LeftOut, c.Beside = kept, left, given
+	c.Changes, c.LeftOut, c.Beside = kept, left, executorkeep.StillBeside(given, kept, c.Together)
 	return c
+}
+
+// madeFrom reports whether base, what a run was given of a database, is what the
+// waiting change d leaves of it: its copy, or none where d removes it.
+func madeFrom(base *executorkeep.FileBase, d coord.HarnessPendingDatabase) bool {
+	if base == nil {
+		return d.Removed
+	}
+	return base.Digest == d.Digest // none where d removes it, which no base's is
 }
 
 // fit is c's changes as the request carries them: inline, smallest first,

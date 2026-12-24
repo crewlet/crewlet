@@ -55,10 +55,11 @@ func takeThreads(t *testing.T, r *Runner, box sandbox.Sandbox, room sandbox.Memo
 }
 
 // threadsRefused fails t unless take keeps the note it changed and nothing made
-// from the database, saying why, with exactly left named, by path and reason.
+// from the database, saying why, with exactly left named, by path and reason, and no
+// file of the database's still named beside a change of it, which a writer refuses.
 func threadsRefused(t *testing.T, take sandbox.MemoryTake, why string, left map[string]executorkeep.LeftOutReason) {
 	t.Helper()
-	if len(take.Changes) != 1 || take.Changes[0].Path != threadsNote || len(take.Stores) != 0 ||
+	if len(take.Changes) != 1 || take.Changes[0].Path != threadsNote || len(take.Stores) != 0 || len(take.Beside) != 0 ||
 		!strings.Contains(take.Unheard, why) {
 		t.Errorf("the take came to %+v, want the note alone, saying %q", take, why)
 	}
@@ -273,7 +274,7 @@ func TestALaunchHandsItsRunTheThreadsItsMemoryIsOf(t *testing.T) {
 // Mutations, each red: judge an earlier run's consolidation, or pass over one cut
 // or failed; count a thread past its age, by the run's own use of it, by a limit not
 // in force, past Codex's most or with no row; take a new one's choice for a handed
-// one's; or keep a lost database's files.
+// one's; keep a lost database's files; or name them beside no change of it, or none.
 func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 	t.Parallel()
 	const thread, ended = 1796112000, 1796112100 // the thread's last time, and the consolidation the launch restored
@@ -342,6 +343,9 @@ func TestAMemoryItsHarnessEmptiedIsNotKept(t *testing.T) {
 			if c.why == "" {
 				if len(take.Changes) != changes || take.Unheard != "" {
 					t.Errorf("the take came to %+v, want the run's %d changes", take, changes)
+				}
+				if _, said := take.Beside[codexSummariesDir+"/a.md"]; said == c.gone {
+					t.Errorf("beside the database's change are %v, want the summary the run left: %v", take.Beside, !c.gone)
 				}
 				for _, f := range take.Changes {
 					if f.Path == codexMemoryDatabase && take.Together[0].Digest != f.Digest {

@@ -22,33 +22,40 @@ import (
 // filed since an earlier take's waits. A take that waited is of an entry version
 // a build that would drop the field leaves waiting.
 //
-// Mutations, each red: leave it off the apply, out of the waiting record, or off
+// What the turn left of the store's files goes with the store's change, and is named
+// no more where that is left out: a writer refuses a file beside no change.
+//
+// Mutations, each red: name it still where the store is not sealed, or where its
+// object is gone; leave it off the apply, out of the waiting record, or off
 // what a record opens to; or file it under version 1.
 func TestTheStoreATakeIsKeptWithReachesTheWriter(t *testing.T) {
 	t.Parallel()
 	const at, content = "db/state.sqlite", "a store's bytes"
-	kept := []executorkeep.Together{{Path: at, Digest: executorkeep.FileDigest(content), With: []string{"t1.md"}},
+	kept := []executorkeep.Together{{Path: at, Digest: executorkeep.FileDigest(content), With: []string{"t1.md", "left.md"}},
 		{Path: "db/other.sqlite", With: []string{"other"}}}
-	take := func(r *pendingRig, turn string) sandbox.MemoryCapture {
+	take := func(r *pendingRig, turn, content string, base *executorkeep.FileBase) sandbox.MemoryCapture {
 		c := r.run(turn)
 		digest := executorkeep.FileDigest(content)
-		c.Changes = append(c.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory,
+		c.Changes = append(c.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory, Base: base,
 			Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content)), Binary: true})
-		c.Together = kept
+		c.Together, c.Beside = kept, map[string]string{"left.md": "d"} // which the turn was given and left
 		c.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: digest,
 			Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }}}
 		return c
 	}
 	for name, c := range map[string]struct {
 		refuse, lost error // the store's sealing, and its object once it waited
-		waits, ahead bool
+		waits        bool
+		ahead        string                     // what an earlier take left of the store, "" for none
+		given        string                     // the copy this take was made from, "" for none
 		why          executorkeep.LeftOutReason // the store's, "" where it is applied
 	}{
 		"applied at once":        {},
 		"its store not sealed":   {refuse: errors.New("the object store is full"), why: executorkeep.LeftNoRoom},
 		"waited":                 {waits: true},
 		"waited, its store gone": {waits: true, lost: executordomain.ErrUnreadable, why: executorkeep.LeftUnapplied},
-		"behind another's":       {waits: true, ahead: true, why: executorkeep.LeftChangedMeanwhile},
+		"behind another's":       {waits: true, ahead: "one", why: executorkeep.LeftChangedMeanwhile},
+		"made from another's":    {waits: true, ahead: "one", given: "one"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -59,10 +66,14 @@ func TestTheStoreATakeIsKeptWithReachesTheWriter(t *testing.T) {
 			if c.waits {
 				r.log.err = errNoNodeServes
 			}
-			if c.ahead {
-				r.take(take(r, "t0"))
+			if c.ahead != "" {
+				r.take(take(r, "t0", c.ahead, nil))
 			}
-			r.take(take(r, "t1"))
+			var base *executorkeep.FileBase
+			if c.given != "" {
+				base = &executorkeep.FileBase{Digest: executorkeep.FileDigest(c.given)}
+			}
+			r.take(take(r, "t1", content, base))
 			if c.waits {
 				for _, h := range r.heads() {
 					if h.V != coord.HarnessPendingVersion || h.V < 2 {
@@ -83,6 +94,10 @@ func TestTheStoreATakeIsKeptWithReachesTheWriter(t *testing.T) {
 			turn := r.log.turns[len(r.log.turns)-1]
 			if !reflect.DeepEqual(turn.Together, kept) {
 				t.Errorf("the writer is told the turn is kept with %+v, want %+v", turn.Together, kept)
+			}
+			if want := map[string]string{"left.md": "d"}; c.why == "" && !maps.Equal(turn.Beside, want) ||
+				c.why != "" && len(turn.Beside) != 0 {
+				t.Errorf("the writer is told %v beside its changes, want %v with its store and none without", turn.Beside, want)
 			}
 			files, left := map[string]bool{}, map[string]executorkeep.LeftOutReason{}
 			for _, f := range turn.Files {

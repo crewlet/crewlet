@@ -104,12 +104,14 @@ func (t Together) Valid() bool {
 		!slices.ContainsFunc(t.Again, func(at string) bool { return !ValidHarnessPath(at) || !t.Holds(at) })
 }
 
-// SkillFilesBeside is each file of given, what a turn's box was given by path
-// and digest, in a skill changes changes and that changes does not name: with
-// changes, all the turn knew of those skills, so an apply judges each whole. Nil
-// where changes changes no file of a skill's, and else never nil, though none is
-// beside them: an apply reads nil as a build that does not say.
-func SkillFilesBeside(given map[string]string, changes []FileChange) map[string]string {
+// FilesBeside is each file of given, what a turn's box was given by path and
+// digest, that changes does not name and an apply judges them by: those of a skill
+// they change, and those kept with a store of kept they change ([Together]'s With).
+// With changes it is all the turn knew of each, which is judged whole. Nil where
+// they change neither, and else never nil, though none is beside them: an apply
+// reads nil as a build that does not say. A FILE GIVEN IS NAMED ONCE, here or among
+// the changes, where it costs more, so the widest turn is one naming none here.
+func FilesBeside(given map[string]string, changes []FileChange, kept []Together) map[string]string {
 	changed := map[string]bool{}
 	for _, c := range changes {
 		changed[c.Path] = true
@@ -126,12 +128,30 @@ func SkillFilesBeside(given map[string]string, changes []FileChange) map[string]
 			skills[dir] = true
 		}
 	}
+	stores := slices.DeleteFunc(slices.Clone(kept), func(t Together) bool { return !changed[t.Path] })
+	if out == nil && len(stores) > 0 {
+		out = map[string]string{}
+	}
 	for p, digest := range given {
-		if dir, ok := SkillDir(p, holds); ok && skills[dir] && !changed[p] {
+		if changed[p] {
+			continue
+		}
+		dir, ok := SkillDir(p, holds)
+		if ok && skills[dir] || slices.ContainsFunc(stores, func(t Together) bool { return t.Holds(p) }) {
 			out[p] = digest
 		}
 	}
 	return out
+}
+
+// StillBeside is beside, a turn's ([FilesBeside]), once changes is what is left of
+// its own: the files kept with a store no longer among them are named no more, which
+// an apply would refuse. Nil stays nil, a build that does not say.
+func StillBeside(beside map[string]string, changes []FileChange, kept []Together) map[string]string {
+	if beside == nil {
+		return nil
+	}
+	return FilesBeside(beside, changes, kept)
 }
 
 // THE BOUNDS ON A SEAT'S HARNESS FILES, declared here because the sandbox
@@ -609,8 +629,8 @@ const (
 	// that waited, after: what was applied first stands, a delete too, and this
 	// change is named ([ChangedMeanwhile]). So is a file such a capture lost an
 	// entry of, one it removed whose index line another wrote after its filing,
-	// and a store's second change while its first still waits, whose stored copy
-	// is neither's yet.
+	// and a store changed while an earlier change of it waits, where it was made
+	// from another copy than that one's.
 	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
 
 	// LeftRemovalHeld is a file the turn removed, or one it took entries out

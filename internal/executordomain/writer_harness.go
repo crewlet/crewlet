@@ -63,9 +63,10 @@ type HarnessTurn struct {
 	Files      []executorkeep.FileChange
 	LeftOut    executorkeep.LeftOuts
 
-	// Beside is what else the turn's box was given of each skill Files changes,
-	// by path and digest ([executorkeep.SkillFilesBeside]): with it a skill is
-	// judged whole ([harnessPlanner.splitSkills]). NIL AND EMPTY DIFFER: empty
+	// Beside is what else the turn's box was given of each skill Files changes and
+	// with each store, by path and digest ([executorkeep.FilesBeside]): with it a
+	// skill is judged whole ([harnessPlanner.splitSkills]), and a store with what is
+	// kept with it ([harnessPlanner.splitStores]). NIL AND EMPTY DIFFER: empty
 	// says the box was given nothing else of them, nil, which the wire leaves
 	// off, is an older build's, whose files are judged one by one. For the
 	// decision alone: no record carries it.
@@ -331,18 +332,18 @@ func (w harnessPlans) checkKnown(t HarnessTurn) error {
 }
 
 // checkBeside refuses files beside a capture's changes that no capture names:
-// more than a set holds, one at no path or with no digest, and one of no skill
-// the capture changes or that its changes name too.
+// more than a set holds, one at no path or with no digest, and one of no skill and
+// with no store the capture changes, or that its changes name too.
 func checkBeside(t HarnessTurn) error {
 	if len(t.Beside) > executorkeep.HarnessSetMaxFiles {
 		return invalid("the capture names %d files beside its changes, past the %d a set holds", len(t.Beside),
 			executorkeep.HarnessSetMaxFiles)
 	}
-	beside := executorkeep.SkillFilesBeside(t.Beside, t.Files)
+	beside := executorkeep.FilesBeside(t.Beside, t.Files, t.Together)
 	for path, digest := range t.Beside {
 		if _, ok := beside[path]; !ok || !executorkeep.ValidHarnessPath(path) {
-			return invalid("file %q beside the capture's changes is at no path or in no skill they change, or is "+
-				"one of them", path)
+			return invalid("file %q beside the capture's changes is at no path, in no skill and with no store "+
+				"they change, or is one of them", path)
 		}
 		if !(executorkeep.FileBase{Digest: digest}).Within() {
 			return invalid("file %q beside the capture's changes names digest %q, which is none", path, digest)
@@ -1309,6 +1310,46 @@ func (p *harnessPlanner) splitSkills(t HarnessTurn) map[string]bool {
 	return out
 }
 
+// splitStores is every store t changed whose files ([HarnessTurn.Together]) the set
+// does not hold as t's box was given them or as t left them: another turn or a
+// person changed one, removed it or made one anew meanwhile. The store was written
+// with the others, so that change stands and the store's is left out, judged as a
+// skill is ([harnessPlanner.splitSkills]). None where t does not say what its box
+// was given. ONE GONE THAT ITS HARNESS WRITES AGAIN from the store splits nothing:
+// a full set pushes those out.
+func (p *harnessPlanner) splitStores(t HarnessTurn) map[string]bool {
+	out := map[string]bool{}
+	if t.Beside == nil {
+		return out
+	}
+	given, left := maps.Clone(t.Beside), maps.Clone(t.Beside)
+	for _, f := range t.Files {
+		given[f.Path], left[f.Path] = "", f.Digest
+		if f.Base != nil {
+			given[f.Path] = f.Base.Digest
+		}
+	}
+	for _, at := range t.Together {
+		if _, changed := given[at.Path]; !changed {
+			continue
+		}
+		met := func(path, stored string) {
+			if at.Holds(path) && stored != given[path] && stored != left[path] {
+				out[at.Path] = true
+			}
+		}
+		for path := range given {
+			if p.stored(path) == nil && !executorkeep.WrittenAgain(t.Together, path) {
+				met(path, "")
+			}
+		}
+		for _, f := range p.snap.set.Files {
+			met(f.Path, f.Digest)
+		}
+	}
+	return out
+}
+
 // together leaves out every change of t's to files that mean nothing without a
 // store the set, this plan applied, would not hold as the turn left it
 // ([HarnessTurn.Together]): it was changed or deleted meanwhile, by a turn or a
@@ -1672,6 +1713,21 @@ func (p *harnessPlanner) since(path string) executorkeep.Since {
 	}
 }
 
+// wroteAt is the instant f's newest entry is as of: its writer's, never when that
+// landed, which for one that waited is later. Its landing where a turn's is not known
+// or no turn wrote it.
+func (p *harnessPlanner) wroteAt(f *HarnessFile) int64 {
+	at, known := int64(math.MinInt64), len(f.Entries) > 0
+	for _, e := range f.Entries {
+		of, ok := p.snap.basis.turns[e.Turn]
+		at, known = max(at, of), known && ok
+	}
+	if !known {
+		return store.EncodeTime(f.WrittenAt)
+	}
+	return at
+}
+
 // linedSince is every file an index's line names that was written after a late
 // turn was filed, none for one in order. The turn never saw the line, so a file it
 // removed that one names stands with it: a newer run keeps it. A line that says
@@ -1740,7 +1796,7 @@ func (p *harnessPlanner) overtaken(f executorkeep.FileChange, m executorkeep.Mer
 // the capture already left out.
 func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	p.stand(t)
-	split := p.splitSkills(t)
+	split, apart := p.splitSkills(t), p.splitStores(t)
 	p.leftOut.Join(t.LeftOut)
 	for _, f := range t.LeftOut.Files {
 		if p.stored(f.Path) == nil {
@@ -1772,6 +1828,9 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			continue
 		case lined[f.Path] && f.Removed() && f.Base != nil && p.stored(f.Path) != nil:
 			p.lose(f, executorkeep.LeftChangedMeanwhile, p.stored(f.Path).Size)
+			continue
+		case f.Binary && apart[f.Path] && p.storeMoves(f):
+			p.loseWith(f, executorkeep.LeftChangedMeanwhile)
 			continue
 		case f.Binary:
 			p.applyStore(t, f)
@@ -1900,6 +1959,19 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 		return
 	}
 	p.puts = append(p.puts, put)
+}
+
+// storeMoves reports whether f, a store's change, would leave another copy than the
+// one stored, or none.
+func (p *harnessPlanner) storeMoves(f executorkeep.FileChange) bool {
+	stored, base := "", ""
+	if was := p.stored(f.Path); was != nil {
+		stored = was.Digest
+	}
+	if f.Base != nil {
+		base = f.Base.Digest
+	}
+	return f.Digest != base && f.Digest != stored
 }
 
 // removeFile plans one file's removal, or a skill directory's: every file
@@ -2086,28 +2158,22 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 // KEEPS ITS STORED COPY'S ROOM until its own place, or a new file before it takes it
 // and the change is lost for a file with no room itself. Turn is the turn's changes.
 func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
-	kept, stores, files, keyed := int64(0), int64(0), 0, 0
 	removed := map[string]bool{}
 	for _, path := range p.removes {
 		removed[path] = true
 	}
-	planned := map[string]bool{}
+	planned := map[string]setRoom{}
 	for _, put := range p.puts {
-		planned[put.path] = true
+		planned[put.path] = put.room()
 	}
 	changes, heldRemoval := map[string]executorkeep.FileChange{}, map[string]bool{}
 	for _, f := range turn {
 		changes[f.Path], heldRemoval[f.Path] = f, f.Removed() && p.losses.holds
 	}
-	// room counts f, stored, toward the set's bounds, or where by is -1 no more.
-	room := func(f *HarnessFile, by int) {
-		files += by
-		if f.Binary {
-			stores += int64(by) * f.Size
-			return
-		}
-		kept, keyed = kept+int64(by)*f.KeptBytes, keyed+by*keyedOf(f.Entries)
-	}
+	// taken is what the set holds, and holds what each stored file has of it until its
+	// change's place. ONE THE TURN MADE NO LARGER HAS ITS NEW ROOM FROM THE START: it
+	// always fits, and what it frees is there for a file placed before it.
+	taken, holds := setRoom{}, map[string]setRoom{}
 	again := func(path string) bool { return executorkeep.WrittenAgain(p.kept, path) }
 	// since reports whether a turn filed after a late one wrote f, or a person did: BY
 	// ITS WRITER, never by when it landed, which for one that waited too is later.
@@ -2121,13 +2187,18 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		if removed[f.Path] {
 			continue
 		}
-		room(&f, 1)
+		change, changed := planned[f.Path]
+		holds[f.Path] = f.room()
+		if changed && change.within(holds[f.Path]) {
+			holds[f.Path] = change
+		}
+		taken = taken.plus(holds[f.Path], 1)
 		switch {
 		case f.Binary, p.pins[f.Path], heldRemoval[f.Path]:
 			// A STORE IS NEVER EVICTED: its harness loads it.
-		case planned[f.Path] && again(f.Path) && !f.Unloaded:
+		case changed && again(f.Path) && !f.Unloaded:
 			changedAgain = append(changedAgain, f)
-		case planned[f.Path]:
+		case changed:
 		case f.Unloaded && since(&f):
 			newer = append(newer, f)
 		case f.Unloaded:
@@ -2137,7 +2208,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		}
 	}
 	oldest := func(a, b HarnessFile) int {
-		return cmp.Or(a.WrittenAt.Compare(b.WrittenAt), strings.Compare(a.Path, b.Path))
+		return cmp.Or(cmp.Compare(p.wroteAt(&a), p.wroteAt(&b)), strings.Compare(a.Path, b.Path))
 	}
 	slices.SortStableFunc(evictable, oldest)
 	slices.SortStableFunc(newer, oldest)
@@ -2149,39 +2220,27 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		return executorkeep.FileRank(a.store != nil, again(a.path), a.unloaded) -
 			executorkeep.FileRank(b.store != nil, again(b.path), b.unloaded)
 	})
-	// over reports whether a file of cost and n keyed entries is past the
-	// set's bounds once displaced have gone: a store's cost against the stores'
-	// bound, a text file's against the text's.
-	over := func(cost int64, n int, displaced []HarnessFile, store bool) bool {
-		b, f, k := kept, files, keyed
+	// over reports whether need is past the set's bounds once displaced have gone: a
+	// store's against the stores' bound, a text file's against the text's.
+	over := func(need setRoom, displaced []HarnessFile, store bool) bool {
+		with := taken.plus(need, 1)
 		for _, e := range displaced {
-			b, f, k = b-e.KeptBytes, f-1, k-keyedOf(e.Entries)
+			with = with.plus(holds[e.Path], -1)
 		}
 		if store {
-			return stores+cost > executorkeep.HarnessStoresMaxBytes || f+1 > executorkeep.HarnessSetMaxFiles
+			return with.stores > executorkeep.HarnessStoresMaxBytes || with.files > executorkeep.HarnessSetMaxFiles
 		}
-		return b+cost > executorkeep.HarnessSetMaxBytes || f+1 > executorkeep.HarnessSetMaxFiles ||
-			k+n > executorkeep.HarnessSetMaxEntries
+		return with.text > executorkeep.HarnessSetMaxBytes || with.files > executorkeep.HarnessSetMaxFiles ||
+			with.keyed > executorkeep.HarnessSetMaxEntries
 	}
 	left := map[string]bool{}
 	for _, put := range ranked {
 		if left[put.path] {
-			continue // its room went to a file ranked before it
+			continue // PUSHED OUT by one ranked before it, which gave its room back: once, there
 		}
-		cost, store := put.cost(), put.store != nil
-		n := 0
-		for _, g := range put.entries {
-			for _, k := range g.Keys {
-				if k != "" {
-					n++
-				}
-			}
-		}
-		was := p.stored(put.path)
-		if was != nil {
-			room(was, -1)
-		}
-		if over(cost, n, nil, store) {
+		need, store := planned[put.path], put.store != nil
+		taken = taken.plus(holds[put.path], -1)
+		if over(need, nil, store) {
 			// EVICTED ONLY WHERE THAT MAKES ROOM: a file past what every one
 			// it may displace frees stays out, and they all stay.
 			displaced := slices.Clone(evictable)
@@ -2193,12 +2252,12 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 			}
 			displaced = slices.DeleteFunc(displaced, func(f HarnessFile) bool { return left[f.Path] })
 			at := 1
-			for at < len(displaced) && over(cost, n, displaced[:at], store) {
+			for at < len(displaced) && over(need, displaced[:at], store) {
 				at++
 			}
-			if at <= len(displaced) && !over(cost, n, displaced[:at], store) {
+			if at <= len(displaced) && !over(need, displaced[:at], store) {
 				for _, f := range displaced[:at] {
-					room(&f, -1)
+					taken = taken.plus(holds[f.Path], -1)
 					p.removes = append(p.removes, f.Path)
 					p.goneMark(f.Path)
 					p.leave(f.Path, executorkeep.LeftEvicted)
@@ -2206,28 +2265,62 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 				}
 			}
 		}
-		if over(cost, n, nil, store) {
-			if was != nil {
-				room(was, 1)
+		if over(need, nil, store) {
+			if _, counted := holds[put.path]; counted {
+				taken = taken.plus(p.stored(put.path).room(), 1)
 			}
-			size := int64(0)
-			if store {
-				size = cost
-			}
-			p.lose(changes[put.path], executorkeep.LeftOverSet, size)
+			p.lose(changes[put.path], executorkeep.LeftOverSet, need.stores)
 			left[put.path] = true
 			if store {
 				break // PLANNED AGAIN without it and what goes with it, whose room others have then
 			}
 			continue
 		}
-		if store {
-			stores, files = stores+cost, files+1
-		} else {
-			kept, files, keyed = kept+cost, files+1, keyed+n
-		}
+		taken = taken.plus(need, 1)
 	}
 	p.puts = slices.DeleteFunc(p.puts, func(put plannedPut) bool { return left[put.path] })
+}
+
+// setRoom is what files take of a set's bounds: text as a record keeps it, stores
+// apart from it.
+type setRoom struct {
+	text, stores int64
+	files, keyed int
+}
+
+// plus is r and o by times.
+func (r setRoom) plus(o setRoom, by int) setRoom {
+	return setRoom{text: r.text + int64(by)*o.text, stores: r.stores + int64(by)*o.stores,
+		files: r.files + by*o.files, keyed: r.keyed + by*o.keyed}
+}
+
+// within reports whether r takes no more than o of any bound.
+func (r setRoom) within(o setRoom) bool {
+	return r.text <= o.text && r.stores <= o.stores && r.files <= o.files && r.keyed <= o.keyed
+}
+
+// room is what f takes as it is stored.
+func (f *HarnessFile) room() setRoom {
+	if f.Binary {
+		return setRoom{stores: f.Size, files: 1}
+	}
+	return setRoom{text: f.KeptBytes, files: 1, keyed: keyedOf(f.Entries)}
+}
+
+// room is what the put would take.
+func (put plannedPut) room() setRoom {
+	if put.store != nil {
+		return setRoom{stores: put.cost(), files: 1}
+	}
+	r := setRoom{text: put.cost(), files: 1}
+	for _, g := range put.entries {
+		for _, k := range g.Keys {
+			if k != "" {
+				r.keyed++
+			}
+		}
+	}
+	return r
 }
 
 // keyedOf is how many of a file's entries are keyed: what the set's entry

@@ -997,32 +997,86 @@ func TestALaunchIsGivenWhatWaitedAndTheJobEndsTheRest(t *testing.T) {
 	}
 }
 
-// A DATABASE'S SECOND CHANGE BEHIND A WAITING FIRST IS NAMED, NEVER KEPT: it was
-// made on a copy the first replaces. The take's text still waits. Mutation:
-// seal and file it.
-func TestADatabasesSecondWaitingChangeIsNamed(t *testing.T) {
+// A DATABASE WAITS BEHIND A WAITING CHANGE OF IT ONLY WHERE IT WAS MADE FROM THAT
+// ONE'S COPY, and is applied after it. Made from any other, the stored one or an
+// older waiting one, it would undo the newest, so it is named at once. The take's
+// text waits either way.
+//
+// Mutations, each red: keep any; keep none; judge by the oldest waiting change;
+// read no copy given as any.
+func TestADatabaseWaitsBehindTheCopyItWasMadeFrom(t *testing.T) {
 	t.Parallel()
-	r := newPendingRig(t)
-	r.log.err = errNoNodeServes
-	database := func(content string) (executorkeep.FileChange, map[string]*sandbox.HarnessStore) {
-		f := executorkeep.FileChange{Path: "db.sqlite", Binary: true, Digest: executorkeep.FileDigest(content),
-			Size: int64(len(content))}
-		return f, map[string]*sandbox.HarnessStore{f.Path: {Size: f.Size, Digest: f.Digest,
-			Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }}}
-	}
-	for i, turn := range []string{"t1", "t2"} {
-		c := r.run(turn)
-		change, stores := database(fmt.Sprintf("copy %d", i))
-		c.Changes, c.Stores = append(c.Changes, change), stores
-		r.take(c)
-	}
-	first, second := r.says("t1"), r.says("t2")
-	if first["db.sqlite"] != executorkeep.LeftPending || second["db.sqlite"] != executorkeep.LeftChangedMeanwhile ||
-		second["t2.md"] != executorkeep.LeftPending {
-		t.Errorf("the runs say %v and %v, want the first's to wait and the second's named", first, second)
-	}
-	if heads := r.heads(); len(heads) != 2 || len(heads[1].Databases) != 0 || r.seals.stores["db.sqlite"] != "copy 0" {
-		t.Errorf("%d wait and %q was sealed, want two and the first's copy alone", len(heads), r.seals.stores["db.sqlite"])
+	const at, gone = "db.sqlite", "" // gone is no copy: none given, or a removal
+	for name, c := range map[string]struct {
+		copies []string // what each run leaves, oldest first
+		given  string   // what the last run was given
+		named  bool
+	}{
+		"the waiting copy":            {copies: []string{"one", "two"}, given: "one"},
+		"the stored copy":             {copies: []string{"one", "two"}, given: "stored", named: true},
+		"no copy":                     {copies: []string{"one", "two"}, given: gone, named: true},
+		"the newest waiting":          {copies: []string{"one", "two", "three"}, given: "two"},
+		"an older waiting":            {copies: []string{"one", "two", "three"}, given: "one", named: true},
+		"the waiting copy, removed":   {copies: []string{"one", gone}, given: "one"},
+		"the stored copy, removed":    {copies: []string{"one", gone}, given: "stored", named: true},
+		"none, after a removal":       {copies: []string{gone, "two"}, given: gone},
+		"a copy, before its removal":  {copies: []string{gone, "two"}, given: "stored", named: true},
+		"a copy older than a removal": {copies: []string{"one", gone, "three"}, given: "one", named: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			r.log.err = errNoNodeServes
+			given := "stored"
+			for i, content := range c.copies {
+				if i == len(c.copies)-1 {
+					given = c.given
+				}
+				take := r.run(fmt.Sprintf("t%d", i))
+				f := executorkeep.FileChange{Path: at, Binary: true}
+				if given != gone {
+					f.Base = &executorkeep.FileBase{Digest: executorkeep.FileDigest(given)}
+				}
+				if content != gone {
+					f.Digest, f.Size = executorkeep.FileDigest(content), int64(len(content))
+					take.Stores = map[string]*sandbox.HarnessStore{at: {Size: f.Size, Digest: f.Digest,
+						Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }}}
+				}
+				take.Changes = append(take.Changes, f)
+				r.take(take)
+				given = content
+			}
+			last := fmt.Sprintf("t%d", len(c.copies)-1)
+			want := map[string]executorkeep.LeftOutReason{last + ".md": executorkeep.LeftPending, at: executorkeep.LeftPending}
+			kept := c.copies
+			if c.named {
+				want[at], kept = executorkeep.LeftChangedMeanwhile, c.copies[:len(c.copies)-1]
+			}
+			if said := r.says(last); !maps.Equal(said, want) || len(r.heads()) != len(c.copies) {
+				t.Errorf("the last run says %v and %d wait, want %v and %d", said, len(r.heads()), want, len(c.copies))
+			}
+			r.log.err, r.log.turns = nil, nil
+			if err := r.drains(); err != nil {
+				t.Fatal(err)
+			}
+			var got, digests []string
+			for _, turn := range r.log.turns {
+				for _, f := range turn.Files {
+					if f.Path == at {
+						got = append(got, f.Digest)
+					}
+				}
+			}
+			for _, content := range kept {
+				if content != gone {
+					content = executorkeep.FileDigest(content)
+				}
+				digests = append(digests, content)
+			}
+			if !slices.Equal(got, digests) {
+				t.Errorf("the log was handed the copies %q, want %q in that order", got, digests)
+			}
+		})
 	}
 }
 

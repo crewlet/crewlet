@@ -363,12 +363,13 @@ func (p harnessPending) before(ctx context.Context, c sandbox.MemoryCapture) ([]
 	if err != nil {
 		return nil, err
 	}
-	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it. Nor is a
-	// lost one, which the drain passes.
-	own, lost := p.writes.OpID(c), p.lostNow(listing)
+	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it. Nor is one
+	// no live node opens, HOWEVER NEW: no launch lays it, and if none ever opens it c's
+	// changes stand on what is stored. If one does, first, the log judges them.
+	own, unopened := p.writes.OpID(c), p.unopened(listing)
 	return slices.DeleteFunc(ahead, func(h coord.HarnessPendingHead) bool {
-		gone, err := lost(h)
-		return h.ID.OpID == own || err == nil && gone
+		shut, err := unopened(h)
+		return h.ID.OpID == own || err == nil && shut
 	}), behind
 }
 
@@ -400,7 +401,7 @@ type pendingEnd struct {
 // taken, and answers the operation of each it ended. IT STOPS AT THE FIRST THAT
 // CANNOT BE ENDED, answering why, EXCEPT THAT IT PASSES A LOST ONE
 // ([harnessPending.lostNow]), which goes on waiting for its key: applied after a
-// later one it takes nothing from it (internal/executordomain's
+// later one it takes no change from it (internal/executordomain's
 // TestATurnLosesNothingToAnEarlierOneAppliedAfterIt), only its own changes of what
 // both changed. One that some node may still apply is waited for, so that those are
 // kept. An ended one still filed, its run's row not marked yet
@@ -565,13 +566,14 @@ func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPendi
 			f.Object = &fresh
 			now := c
 			now.LeftOut, now.Changes = left, slices.Concat(kept, []executorkeep.FileChange{f}, c.Changes[i+1:])
+			now.Beside = executorkeep.StillBeside(c.Beside, now.Changes, c.Together)
 			if err = p.rewrite(ctx, entry, now); err != nil {
 				return c, err
 			}
 		}
 		kept = append(kept, f)
 	}
-	c.Changes, c.LeftOut = kept, left
+	c.Changes, c.LeftOut, c.Beside = kept, left, executorkeep.StillBeside(c.Beside, kept, c.Together)
 	return c, nil
 }
 

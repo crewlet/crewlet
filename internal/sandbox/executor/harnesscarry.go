@@ -177,7 +177,7 @@ type memoryLaunch struct {
 	// Skipped is each stored file of a skill the launch did not restore, its
 	// own standing at that path or the file not restored, by the stored copy's
 	// digest: a take names it beside its skill's changes, so the apply does
-	// not read it as another run's ([executorkeep.SkillFilesBeside]).
+	// not read it as another run's ([executorkeep.FilesBeside]).
 	Skipped map[string]string `json:"skipped,omitempty"`
 
 	// Unread is a launch, of a row with a shared scope, whose read of the
@@ -2861,7 +2861,7 @@ func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryT
 		sandbox.LeaveOut(&take.LeftOut, c, executorkeep.LeftOverSet, take.Together)
 		delete(take.Stores, c.Path)
 	}
-	take.Beside = executorkeep.SkillFilesBeside(given, take.Changes)
+	take.Beside = executorkeep.FilesBeside(given, take.Changes, take.Together)
 	return take
 }
 
