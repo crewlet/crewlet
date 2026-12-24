@@ -5,11 +5,14 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/queue"
 )
 
 // resumedOnce is a turn that relaunches once with req and ends with what that
@@ -181,9 +184,11 @@ func TestWhatEndsALaunchEndsItsPreparation(t *testing.T) {
 }
 
 // A LAUNCH THAT IS OVER AS ITS BOX IS READY OPENS NO JOB, whatever ended it: the end
-// is asked for once more right before the write, not only every second before it.
+// is asked for once more right before the write, not only every second before it. Its
+// turn's cap is no such end: the job opens, for its poll to end as the cap's.
 //
-// Mutation: open it on the last tick's word, and a job starts that nobody wants.
+// Mutations, each red: open it on the last tick's word, and a job starts that nobody
+// wants; refuse one past its cap, and the turn is told of a launch that failed.
 func TestALaunchOverAsItsBoxIsReadyOpensNoJob(t *testing.T) {
 	t.Parallel()
 	moved := errors.New("the seat moved")
@@ -192,7 +197,7 @@ func TestALaunchOverAsItsBoxIsReadyOpensNoJob(t *testing.T) {
 		want error
 	}{
 		"a moved seat":         {func(_ *coordRig, over *error) { *over = moved }, moved},
-		"a turn past its hour": {func(rig *coordRig, _ *error) { rig.now = rig.now.Add(2 * time.Hour) }, context.DeadlineExceeded},
+		"a turn past its hour": {func(rig *coordRig, _ *error) { rig.now = rig.now.Add(2 * time.Hour) }, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -207,7 +212,13 @@ func TestALaunchOverAsItsBoxIsReadyOpensNoJob(t *testing.T) {
 				if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, c.want) {
 					t.Fatalf("Launch = %v, want %v", err, c.want)
 				}
-				if now := rig.get("t1"); now.Status != StatusResumed || now.LaunchID != claim.LaunchID || now.Answer == nil ||
+				if now := rig.get("t1"); c.want == nil {
+					if now.LaunchID == claim.LaunchID || !now.PastDeadline(rig.coordinator.fleet()) ||
+						len(rig.runner.Started()) != 1 {
+						t.Errorf("the row is job %q's until %v, %d jobs started; want the next job's, past its cap",
+							now.LaunchID, now.Deadline.Shown(), len(rig.runner.Started()))
+					}
+				} else if now.Status != StatusResumed || now.LaunchID != claim.LaunchID || now.Answer == nil ||
 					now.Relaunch != nil || len(rig.runner.Started()) != 0 {
 					t.Errorf("the row = %q of job %q relaunching %+v, %d jobs started; want the claim and none", now.Status,
 						now.LaunchID, now.Relaunch, len(rig.runner.Started()))
@@ -217,22 +228,69 @@ func TestALaunchOverAsItsBoxIsReadyOpensNoJob(t *testing.T) {
 	}
 }
 
+// A COMPLETION WHOSE RELAUNCH FOUND ITS SEAT LET GO IS HANDED TO THE SEAT'S HOLDER,
+// though the turn's fence says so before the store refused anything: deferred, at no
+// cost to the delivery.
+//
+// Mutation: answer the fence's error alone, and the delivery is NAK'd as a failure.
+func TestARelaunchFencedOffALostSeatIsHandedToItsHolder(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		letGo bool
+		want  queue.Outcome
+	}{
+		"the seat let go":              {letGo: true, want: queue.OutcomeDefer},
+		"the seat held, by this lease": {want: queue.OutcomeNak},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			moved := errors.New("the seat moved")
+			var closed atomic.Bool
+			var rig *coordRig
+			rig = newCoordRigWith(t, func(o *CoordinatorOptions) {
+				o.Lease = func(string) (Fence, bool) { return rigLease, !c.letGo || !closed.Load() }
+				o.Resume = resumedOnce(&rig, func() LaunchRequest {
+					req := relaunchReq()
+					req.Fence = func() error {
+						if closed.Load() {
+							return moved
+						}
+						return nil
+					}
+					return req
+				})
+			})
+			rig.launch("t1")
+			rig.runner.Prepare = func(context.Context) error { closed.Store(true); return nil }
+			_, ev := rig.completion("t1")
+			err := rig.coordinator.OnEvent(t.Context(), ev)
+			if got := controlResult(err); !errors.Is(err, moved) || got.Outcome != c.want {
+				t.Errorf("the completion came to %v, left %v; want the seat's move, left %v", err, got.Outcome, c.want)
+			}
+		})
+	}
+}
+
 // AN OPENING THE STORE DOES NOT ANSWER IS ASKED ONLY WHILE THE LAUNCH MAY GO ON: a
 // moved seat, the turn's deadline and a drain end it, and what the write may have
-// opened is ended or, where it never landed, given back.
+// opened is ended or, where it never landed, given back. The turn is told which.
 //
-// Mutation: ask while the store is silent whatever ends the launch.
+// Mutations, each red: ask while the store is silent whatever ends the launch; answer
+// the store's silence alone.
 func TestWhatEndsALaunchEndsItsUnansweredOpening(t *testing.T) {
 	t.Parallel()
 	over := errors.New("over")
 	for name, ends := range map[string]func(req *LaunchRequest, over func() error){
 		"a moved seat": func(req *LaunchRequest, over func() error) { req.Fence = over },
 		"a drain":      func(req *LaunchRequest, over func() error) { req.Draining = over },
+		"the turn's cap": func(req *LaunchRequest, _ func() error) {
+			req.Turn.Deadline = fleetOf(time.Now)().DeadlineIn(30 * time.Second)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				rig := newCoordRig(t)
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Fleet = fleetOf(time.Now) })
 				claimedRun(t, rig, true)
 				runs := &outageRuns{fleetRuns: rig.pending.runs, lasts: 10 * time.Minute}
 				rig.pending.runs = runs
@@ -240,14 +298,85 @@ func TestWhatEndsALaunchEndsItsUnansweredOpening(t *testing.T) {
 				began := time.Now()
 				ends(&req, overFrom(began.Add(30*time.Second), over))
 				rig.runner.Prepare = runs.opens
-				if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err == nil {
-					t.Fatal("the launch opened its job through a silent store")
+				want := over
+				if !req.Turn.Deadline.IsZero() {
+					want = context.DeadlineExceeded
+				}
+				if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, want) ||
+					errors.Is(err, turn.ErrPermanent) {
+					t.Fatalf("Launch through a silent store = %v, want %v, the claim's to go on", err, want)
 				}
 				if took := time.Since(began); took < 30*time.Second || took > 3*time.Minute {
 					t.Errorf("the launch gave up after %v, want once it was over at 30s", took)
 				}
 				if n := len(rig.runner.Started()); n != 0 {
 					t.Errorf("%d jobs started, want none", n)
+				}
+			})
+		})
+	}
+}
+
+// A TURN WHOSE CAP PASSES AS ITS LAUNCH WAITS FOR THE STORE ENDS AS ONE PAST ITS CAP, and
+// is not run again: a relaunch's run is announced so, its completion spent, and a first
+// launch is refused for good.
+//
+// Mutations, each red: ask past the cap; answer the first launch's as a failure like
+// any other, and its trigger starts the turn again on a new cap.
+func TestATurnWhoseCapPassesInASilentStoreEndsAsPastIt(t *testing.T) {
+	t.Parallel()
+	const capped = 30 * time.Second
+	onTheBubble := func(o *CoordinatorOptions) { o.Fleet = fleetOf(time.Now) }
+	t.Run("a first launch", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			rig := newCoordRigWith(t, onTheBubble)
+			runs := &outageRuns{fleetRuns: rig.pending.runs, lasts: 10 * time.Minute}
+			rig.pending.runs = runs
+			rig.runner.Prepare = runs.opens
+			req := launchReq("t1")
+			req.Turn.Deadline = rig.coordinator.fleet().DeadlineIn(capped)
+			_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if _, abandoned := turn.Abandon(turn.Result{}, err); !abandoned || !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("Launch = %v, abandoned %v; want the cap's end, never retried", err, abandoned)
+			}
+		})
+	})
+	for name, lands := range map[string]bool{"a relaunch": false, "a relaunch whose opening landed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var rig *coordRig
+				resumed, deadline := 0, time.Now().Add(capped)
+				rig = newCoordRigWith(t, func(o *CoordinatorOptions) {
+					onTheBubble(o)
+					o.Resume = resumedOnce(&rig, func() LaunchRequest {
+						resumed++
+						req := relaunchReq()
+						req.Turn.Deadline = rig.get("t1").Deadline
+						return req
+					})
+				})
+				rig.launchUntil("t1", deadline)
+				rig.runner.Finish(Result{Success: true, Text: "checked the monitors"})
+				runs := &outageRuns{fleetRuns: rig.pending.runs, lands: lands, lasts: 2 * time.Minute}
+				rig.pending.runs = runs
+				rig.runner.Prepare = runs.opens
+				_, ev := rig.completion("t1")
+				if err := rig.coordinator.OnEvent(t.Context(), ev); controlResult(err).Outcome != queue.OutcomeAck {
+					t.Errorf("the completion came to %v, want it spent", err)
+				}
+				for range 20 {
+					time.Sleep(answerRetryCeiling)
+					rig.fireRetries()
+					synctest.Wait()
+				}
+				if !rig.gone("t1") || resumed != 1 || len(rig.failures()) != 1 {
+					t.Errorf("the run is gone %v after %d resumes, announced %+v; want it ended once, resumed once",
+						rig.gone("t1"), resumed, rig.failures())
+				}
+				if !lands && !rig.endedWith("t1", types.ExecutorFailureDeadline) {
+					t.Errorf("the run was announced ended %+v, want past its cap", rig.failures())
 				}
 			})
 		})

@@ -1168,7 +1168,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// [LaunchRequest.Fence]. Refused, the launch is over before any box
 	// exists, and the error is the fence's own, so the turn reads it as the
 	// stop or the move it is.
-	if err = req.fenced(); err != nil {
+	if err = c.fencedOff(req); err != nil {
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
@@ -1960,6 +1960,21 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 	return true
 }
 
+// fencedOff is what the launch's fence refuses it with, nil while it may go on. A
+// seat this node's lease is gone from is [ErrSeatNotHeld] too, as the store would
+// refuse the write: by it a resumed relaunch's delivery is handed to the seat's
+// holder ([Coordinator.lost]), which the fence's own error says to nobody here.
+func (c *Coordinator) fencedOff(req LaunchRequest) error {
+	err := req.fenced()
+	if err == nil || errors.Is(err, ErrSeatNotHeld) {
+		return err
+	}
+	if _, held := c.leaseOf(req.Turn.AgentHandle); !held {
+		return fmt.Errorf("%w: %w", err, ErrSeatNotHeld)
+	}
+	return err
+}
+
 // launchOver is why a launch that has waited goes no further, nil where it
 // does: a stop decided on its run meanwhile, its turn's own fence, or its
 // caller's end, LAST, since a stop may end the caller too and is told as the
@@ -1973,7 +1988,7 @@ func (c *Coordinator) launchOver(ctx context.Context, req LaunchRequest) error {
 	if stopped {
 		return fmt.Errorf("sandbox: a person stopped the run before its job started: %w", ErrRunEnding)
 	}
-	if err := req.fenced(); err != nil {
+	if err := c.fencedOff(req); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

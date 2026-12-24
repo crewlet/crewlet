@@ -2041,7 +2041,7 @@ A launch that ends before that write (no box, no memory, a box that could not be
 - **If the node dies or loses the seat first**, the seat's next holder gives the claim back: an answer counted as a lost claim, a finished round as a [failed resume](#a-give-up-timed-on-the-runs-record) (`sandbox_round_revived`). What the old holder still writes is refused. A finished round whose launch still waited is in its old box, on the dead node: once that node has been away for the host grace, it goes on as a [lost job](#failure-modes) does, without its last report. It is charged once.
 - **A person's stop ends the launch within a second**, in its wait or in the preparation, and the run with it. A drain ends the wait for room. A preparation under way goes on: its steps are bounded, and cut short it would cost the box.
 
-If the store does not answer the opening write, it is asked again for as long as the launch may go on: until a stop, the turn's deadline, a drain or the seat's lease running out. What is still lost is a job that may have started. The run then ends and says so:
+If the store does not answer the opening write, it is asked again for as long as the launch may go on: until a stop, the turn's deadline, a drain or the seat's lease running out. A turn whose deadline passes in that wait ends as one past its cap, and isn't started again. What is still lost is a job that may have started. The run then ends and says so:
 
 - **The write landed and the node stopped, or lost the seat, before the process started.** The seat's next holder ends the run ([`abandoned_tail`](#failure-modes)): the record can't say whether the job ran.
 - **The process itself did not start.** The run ends as [`relaunch_failed`](#failure-modes).

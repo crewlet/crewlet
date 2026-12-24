@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -144,9 +145,10 @@ var (
 )
 
 // over is why the launch opens no job any more, nil while it may: a stop, its
-// turn's fence or its caller's end ([Coordinator.launchOver]), or its turn's
-// wall-clock cap; and, where it waits for the store, its node draining too
-// ([Coordinator.waitOver]), which cuts no other part short: the rest is bounded.
+// turn's fence or its caller's end ([Coordinator.launchOver]); and, where it waits
+// for the store, its node draining ([Coordinator.waitOver]) or its turn's
+// wall-clock cap, which cut no other part short: the rest is bounded, and a job
+// opened past the cap is ended by its poll as the cap's, not as a failed launch.
 func (o *launchOpening) over(ctx context.Context, waiting bool) error {
 	ends := o.c.launchOver
 	if waiting {
@@ -155,8 +157,15 @@ func (o *launchOpening) over(ctx context.Context, waiting bool) error {
 	if err := ends(ctx, o.req); err != nil {
 		return err
 	}
-	if o.row.PastDeadline(o.c.fleet()) {
-		return fmt.Errorf("sandbox: the turn is past its wall-clock cap: %w", context.DeadlineExceeded)
+	if waiting && o.row.PastDeadline(o.c.fleet()) {
+		past := fmt.Errorf("sandbox: the turn is past its wall-clock cap: %w", context.DeadlineExceeded)
+		if o.claim.LaunchID == "" {
+			// A FIRST LAUNCH'S TURN IS OVER WITH IT: run again from its trigger, it would
+			// begin on a cap of its own. A relaunch's claim is ended by its deadline
+			// ([Coordinator.endAtDeadline]).
+			past = fmt.Errorf("%w: %w", past, turn.ErrPermanent)
+		}
+		return past
 	}
 	return nil
 }
@@ -233,9 +242,12 @@ func (o *launchOpening) attach(ctx context.Context, opened PendingRun, box BoxRe
 			case <-ctx.Done():
 			case <-time.After(backoff.Doubling(attempt, o.c.sessionRetry, openRetryWait)):
 			}
-			if o.over(ctx, true) == nil {
+			why := o.over(ctx, true)
+			if why == nil {
 				continue
 			}
+			// BY WHAT ENDED THE WAIT the turn is answered, not the store's silence alone.
+			err = fmt.Errorf("%w: %w", why, err)
 		}
 		if maybe {
 			err = unopened(opened.LaunchID, err)
