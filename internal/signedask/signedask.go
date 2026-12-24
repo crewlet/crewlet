@@ -63,6 +63,10 @@
 //     node reads the repositories a request assigns it AS THE ASKER IT NAMES,
 //     judging that asker's grant to each — so unsigned, anybody on the broker
 //     could read any repository as any seat or person in the company;
+//   - a REPAIR OF THE DAMAGED REPOSITORY COPIES (internal/engine,
+//     `code.repair`): every Gitlet node reads each copy it knows is damaged
+//     whole and downloads its packs again, so unsigned, anybody on the broker
+//     could keep a node at it for as long as a copy stays damaged;
 //   - a WATCH OF A SEAT'S BROWSER (internal/browser/screen): the node holding
 //     the seat has the box's browser show its screen to the fleet and lists
 //     the people watching it, on the asking node's word. So unsigned, anybody

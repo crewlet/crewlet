@@ -20,7 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// WHAT THE ADVISOR MAY SEND BY ITSELF IS THESE FIVE REQUESTS, of all a node serves, each on the
+// WHAT THE ADVISOR MAY SEND BY ITSELF IS THESE SIX REQUESTS, of all a node serves, each on the
 // verb that says so. PINNED ROUTE BY ROUTE: a route mounted on one of those verbs joins the
 // list in a reviewed diff here, with what a wrong moment for it could do. Mutation: mount a
 // draft's test on `tools.check`, and the engine may run a server nobody saved.
@@ -33,6 +33,7 @@ func TestWhatTheAdvisorMaySendIsExactlyTheIntendedSet(t *testing.T) {
 		"POST /llm/providers/{key}/retry":            authz.ActionModelsRetry,
 		"POST /mcp-servers/{name}/check":             authz.ActionToolsCheck,
 		"POST /mcp-servers/{name}/retry":             authz.ActionToolsRetry,
+		"POST /gitlet/repair":                        authz.ActionCodeRepair,
 	}
 	alone, err := catalog.NewAlone(app.AssistantRoutes())
 	if err != nil {

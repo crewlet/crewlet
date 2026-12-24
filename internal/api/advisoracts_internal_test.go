@@ -53,8 +53,11 @@ func actingFor(t *testing.T, doc func() (string, error), h http.HandlerFunc) *ad
 	var routes []catalog.Route
 	for pattern := range aloneAnswers {
 		action := authz.ActionToolsRetry
-		if strings.Contains(pattern, "/llm/") {
+		switch {
+		case strings.Contains(pattern, "/llm/"):
 			action = authz.ActionModelsRetry
+		case strings.Contains(pattern, "/gitlet/"):
+			action = authz.ActionCodeRepair
 		}
 		routes = append(routes, catalog.Route{Pattern: pattern, Action: action, Effect: authz.EffectRewrites})
 	}
@@ -69,13 +72,24 @@ func always(doc string) func() (string, error) { return func() (string, error) {
 // NOTHING BUT WHAT THE COMPANY HAS IS NAMED IN WHAT THE ADVISOR DOES BY ITSELF, since a finding
 // says it in the engine's words: one of its models, one of its tool servers, one of its agents.
 // A name of the model's own making, a person's handle among them, is refused with those there
-// are, and nothing is sent. Every route's every wildcard is held to that. Mutation: take what
-// the model names, and its words stand in a finding as Crewlet's.
+// are, and nothing is sent. Every route's every wildcard is held to that, and one that names
+// nothing is said whole and takes no name. Mutation: take what the model names, and its words
+// stand in a finding as Crewlet's.
 func TestTheAdvisorNamesOnlyWhatTheCompanyHas(t *testing.T) {
 	t.Parallel()
 	acts := actingFor(t, always(actsCompany), func(_ http.ResponseWriter, r *http.Request) { t.Errorf("%s was sent", r.URL.Path) })
 	has := map[string]string{"key": "fast", "name": "linear"}
 	for pattern := range aloneAnswers {
+		if !strings.Contains(pattern, "{") {
+			got, err := acts.Name(t.Context(), map[string]any{"route": pattern})
+			if err != nil || got.Did == "" || strings.Contains(got.Did, "%") || pattern != got.Method+" "+got.Path {
+				t.Errorf("%s is named %+v (%v), want it said in words as it stands", pattern, got, err)
+			}
+			if got, err := acts.Name(t.Context(), map[string]any{"route": pattern, "path": map[string]any{"name": "linear"}}); err == nil {
+				t.Errorf("%s, which names nothing, is taken for one name as %+v", pattern, got)
+			}
+			continue
+		}
 		wildcard := pattern[strings.Index(pattern, "{")+1 : strings.Index(pattern, "}")]
 		if strings.Count(pattern, "{") != 1 || has[wildcard] == "" {
 			t.Fatalf("%s: premise: this case knows a value for its every wildcard", pattern)
@@ -192,8 +206,8 @@ func asJSON(t *testing.T, v any) string {
 func TestNoRowHandsOverAPersonOrAnAccount(t *testing.T) {
 	t.Parallel()
 	for pattern, row := range aloneAnswers {
-		if len(row.told) == 0 || row.names == nil {
-			t.Errorf("%s says nothing of its answer or its names", pattern)
+		if len(row.told) == 0 || (row.names != nil) != strings.Contains(pattern, "{") {
+			t.Errorf("%s says nothing of its answer, or not where the names of its path are from", pattern)
 		}
 		for _, private := range []string{"by", "account", "running", "command"} {
 			if slices.Contains(row.told, private) {

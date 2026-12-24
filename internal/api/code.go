@@ -116,6 +116,11 @@ type CodeSurface interface {
 	// CodeReads' terms.
 	CodeSearcher() (queries.CodeSearcher, error)
 
+	// CodeRepairer has every Gitlet node repair the copies it knows are damaged
+	// (engine.Engine.RepairCode), or why this node serves none, on CodeReads'
+	// terms.
+	CodeRepairer() (CodeRepairer, error)
+
 	// GitReads is the code domain's reads of a repository by object id,
 	// routed to its home Gitlet node (estate.CodeSeam's GitRead) — what a
 	// check's box's reads of its commit are answered from (boxcode.go) — or

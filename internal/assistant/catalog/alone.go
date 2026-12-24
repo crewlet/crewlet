@@ -107,8 +107,8 @@ func (a *Alone) Name(args Args) (AloneRequest, error) {
 		return AloneRequest{}, err
 	}
 	res, _ := resourceOf(r)
-	return AloneRequest{Request: req, Route: r.Pattern, Path: path,
-		Did: fmt.Sprintf(res.Done, phrased(res.Noun, addressValue(path)))}, nil
+	did := strings.ReplaceAll(res.Done, "%s", phrased(res.Noun, addressValue(path)))
+	return AloneRequest{Request: req, Route: r.Pattern, Path: path, Did: did}, nil
 }
 
 // bodyOf is a call's body as it is sent, nil where the call names none.

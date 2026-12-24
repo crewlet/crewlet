@@ -1277,6 +1277,10 @@ const (
 	// with the other repair setting. 409, the running one carried beside it; one
 	// asking with the same setting is handed the running check.
 	CodeVerifyRunning Code = "verify_running"
+	// CodeNothingDamaged is a repair of the damaged copies where every Gitlet
+	// server answered and none knows of one. 409, so nobody reads it as a repair
+	// made.
+	CodeNothingDamaged Code = "nothing_damaged"
 	// CodeNotPermitted is a code read the asker's grant on the repository does not
 	// cover (ADR-0088): the word a refused push prints, so one refusal has one
 	// spelling everywhere. 403, the detail naming who asked, the repository and
@@ -1769,6 +1773,8 @@ var codes = map[Code]string{
 	CodeVerifyRunning: "A check of this repository with the other repair " +
 		"setting is already running on this node. Wait for it to end, then " +
 		"ask again.",
+	CodeNothingDamaged: "No Gitlet server knows of a damaged copy of a repository, " +
+		"so there was nothing to repair.",
 	CodeNotPermitted: "Your access to this repository doesn't cover that. The " +
 		"detail says what you hold and what would admit you.",
 	// --- the Dashboard Assistant ---

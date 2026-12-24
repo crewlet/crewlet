@@ -52,7 +52,9 @@ test("what the Advisor may do by itself is said, and turned off as one key", asy
   mountSettings(<AdvisorSettings />, { settings: SETTINGS }, { hash: "#/settings/advisor" });
   await act(afterMicrotasks);
   expect(
-    screen.getByText(/test a model or a tool server, ask a model's vendor again, and try again/),
+    screen.getByText(
+      /test a model or a tool server, ask a model's vendor again, try again .* and repair damaged copies/,
+    ),
   ).toBeDefined();
   const row = within(screen.getByRole("table", { name: "Without asking" })).getByRole("row", {
     name: /What it may do by itself/,

@@ -435,6 +435,12 @@ const (
 	// own verb because it asks for no step-up: a status an operator cannot see
 	// without re-proving who they are is one they stop checking.
 	ActionFleetRead Action = "fleet.read"
+	// ActionCodeRepair has every Gitlet server repair the copies it knows are
+	// damaged (`POST /gitlet/repair`): a check and repair of each, which the
+	// server would make by itself hours later. A verb apart from
+	// `fleet.operate`, which a verify of one repository's copy asks: it names no
+	// copy, and repairs none that is sound, so nothing is there to choose wrong.
+	ActionCodeRepair Action = "code.repair"
 	// ActionModelsCheck runs a model's checks on the answering node: the
 	// doctor (`POST /llm/providers/{key}/check`, a few tokens of a real call,
 	// charged to no seat) and a host login's status read. ActionModelsRetry
@@ -1728,6 +1734,11 @@ var rules = map[Action]rule{
 	ActionModelsCheck: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove, alone: true},
 	ActionModelsRetry: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove, alone: true},
 	ActionModelsClear: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},
+	// THE REPAIR OF THE DAMAGED COPIES is admin's with no step-up, for a model
+	// retry's reason: whoever reaches for it is watching a copy stand damaged,
+	// and it changes no repository. The assistant proposes it, since each repair
+	// may download a whole repository again; the Advisor takes it alone.
+	ActionCodeRepair: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove, alone: true},
 	// THE ANALYST'S RUN is admin's with no step-up, for a model check's reason;
 	// the assistant proposes a run, since it spends tokens.
 	ActionAdvisorRun: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistApprove},

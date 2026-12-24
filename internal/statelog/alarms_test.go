@@ -311,6 +311,15 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"1 mirror(s) of repositories this node is home to have not been brought level for longer than " +
 				"their refresh (the longest: web, 40m)",
 		},
+		// ONE copy fires it: the cache judged it at the repair that ended
+		// nothing, so the rule fires at any count (ADR-0015).
+		"a repository copy no repair made whole": {
+			statelog.KindCodeCopyDamaged,
+			statelog.Reading{CodeCopiesDamaged: 1,
+				CodeCopiesDamagedSaid: "web (the object store could not be read; being repaired now)"},
+			"1 repository copy(ies) on this node are damaged and not repaired: web (the object store could " +
+				"not be read; being repaired now)",
+		},
 		// ONE run fires it: the sandbox judged its failure at the
 		// classification the give-up reads, so the rule fires at any count.
 		"a finished job's resume waiting for an operator": {

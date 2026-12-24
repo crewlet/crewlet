@@ -51,6 +51,8 @@ var answerDecls = map[string]answerDecl{
 	"internal/engine|topics.MCPCheck": {kind: "AnswerMCPCheck", in: "internal/engine"},
 	"internal/engine|topics.CodeStatus": {small: "a node's cache status and its cache.HotRepos hottest " +
 		"repositories (host.CodeStatus)"},
+	"internal/engine|topics.CodeRepair": {small: "the copies a node is repairing (codeRepairReply): a count, " +
+		"and at most codeCopiesNamed of them, a name, a node and a reason each, under 16 KiB"},
 	"internal/engine|boxArchiveSubject(e.id)": {small: "one ask's verdict: a code, an object key, a " +
 		"size and a sentence held to boxArchiveDetailMax (sandbox.BoxArchiveReply), under 2 KiB"},
 	"internal/engine|topics.HeldPark": {small: "whether a park holds a seat's inbox (heldParkReply), " +

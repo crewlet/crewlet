@@ -361,6 +361,7 @@ const (
 	KindCodeChecksBacklog      Kind = "code_checks_backlog"
 	KindCodeMergeRateOver      Kind = "code_merge_rate_over_capacity"
 	KindCodeRefsNearLimit      Kind = "code_refs_near_limit"
+	KindCodeCopyDamaged        Kind = "code_copy_damaged"
 
 	// The model kinds, each about ONE model entry ([PerEntryKinds]).
 	KindLLMCredentialExpiring    Kind = "llm_credential_expiring"
@@ -847,6 +848,15 @@ type Reading struct {
 	CodeMirrorFailing     int
 	CodeMirrorFailingRepo string
 	CodeMirrorFailingFor  time.Duration
+
+	// CodeCopiesDamaged is how many repository copies this Gitlet node holds
+	// damaged after a repair ended nothing, or a check left what it found
+	// (internal/gitlet/cache's DamagedCopies). ...Said names the first of them,
+	// each with why and whether it is being repaired now, and counts the rest.
+	// Judged by the cache at each repair (ADR-0015); raised by the node whose
+	// copies they are.
+	CodeCopiesDamaged     int
+	CodeCopiesDamagedSaid string
 
 	// ExecutorResumesBlocked is how many seats' runs, across the fleet, finished
 	// their executor's job and failed their last resume on a condition only an
@@ -2702,6 +2712,38 @@ var table = []rule{
 			"falls behind, and more Gitlet nodes spread the repositories' homes. " +
 			"See docs/concepts/gitlet.md, " +
 			"\"Mirrors and imports\".",
+	},
+	{
+		// A copy no repair made whole: the cache judged each at its repair, so the
+		// rule fires at any count (ADR-0015). The repository's own packs are in
+		// the object store and every other Gitlet node has a copy of its own, so
+		// this is the node's that holds the damaged one, and halts nothing. It
+		// explains code_pack_checksum_mismatch: a pack damaged in the object store
+		// too stops the repair, and each request the copy cannot serve logs it.
+		kind:     KindCodeCopyDamaged,
+		explains: []string{"code_pack_checksum_mismatch"},
+		title:    "A server's copy of a repository is damaged",
+		person: "A server's copy of a repository is damaged, so git may fail there. " +
+			"Fix the cause in its details, then repair it in Gitlet's settings.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d repository copy(ies) on this node are damaged and not repaired: %s",
+					r.CodeCopiesDamaged, r.CodeCopiesDamagedSaid),
+				r.CodeCopiesDamaged > 0
+		},
+		remedy: "Nothing pushed is lost: the packs are in the object store, and a copy is only " +
+			"what this node serves git from. What the copy cannot serve fails here, while " +
+			"the other Gitlet nodes serve the repository from copies of their own. End what " +
+			"stopped each repair first, which the line says: an object store this node could " +
+			"not read (its health, and this node's way to it); a pack the store no longer " +
+			"holds, or holds damaged, which no repair brings back, so restore it from a " +
+			"backup (docs/guides/backup.md); too little memory to check the copy, so give " +
+			"the node more. A copy that was built again and is still damaged points at this " +
+			"node's own disk: its `code_cache_rebuild_refused` line names the repository and " +
+			"what git met. Then press Repair damaged copies under Settings › Gitlet, or " +
+			"repair one with `crewlet gitlet verify -repo <name> -repair` on " +
+			"this node: left alone, a repair that failed is tried again only once git fails " +
+			"in the copy again, and up to a day later. The alarm clears once a check has " +
+			"seen the copy whole. See docs/guides/gitlet.md, \"Status and verify\".",
 	},
 	{
 		// A seat's run whose finished job cannot be resumed until an operator

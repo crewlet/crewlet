@@ -720,8 +720,13 @@ type refused struct {
 // refusal is a rebuild of e's repository, named name, refused by rule now;
 // e.mu is held. Logged at most once a RebuildCooldown a repository: every
 // failing request asks again, and a line a request would bury the one that
-// says what to do.
+// says what to do. The copy, which git has just failed in again, stands damaged
+// from here on (unrepaired.go), for whatever the last attempt ended in where
+// that is known.
 func (c *Cache) refusal(e *entry, name string, reason RebuildReason, rule refusalRule, now time.Time) refused {
+	if standsDamaged(e.current) == "" {
+		leaveDamaged(e.current, UnrepairedRebuilt)
+	}
 	f := refused{repo: e.id, name: name, rule: rule, reason: reason, since: now.Sub(e.lastRebuild).Round(time.Second)}
 	if f.logIt = e.refusedLogged.IsZero() || now.Sub(e.refusedLogged) >= RebuildCooldown; f.logIt {
 		e.refusedLogged = now
@@ -961,9 +966,11 @@ func (c *Cache) rebuilt(reason RebuildReason) {
 // inc stays current, one attempt further along its line, and unmoved when the
 // failure was the rows' or the stored bytes' own answer, which asking again
 // reads the same; one that may not recur (store or estate unreachable, the
-// cache stopping) can be retried once the window passes.
+// cache stopping) can be retried once the window passes. Until then it stands
+// damaged for that failure.
 func failedRebuild(inc *incarnation, err error) {
 	inc.rebuilds++
+	leaveDamaged(inc, unrepairedBy(err))
 	var missing *ErrPackMissing
 	var corrupt *ErrCorruptPack
 	if errors.As(err, &missing) || errors.As(err, &corrupt) || errors.Is(err, ErrBadSnapshot) {

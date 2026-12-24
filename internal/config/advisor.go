@@ -16,7 +16,7 @@ type Advisor struct {
 	// ActsAlone is whether the Advisor may act with nobody asked, absent for
 	// yes ([Advisor.MayActAlone]). A PERSON'S TO CHANGE on every write that
 	// carries it (authz.ActionAdvisorAlone): it says what an AI does unasked.
-	ActsAlone *bool `yaml:"acts_alone,omitempty" json:"acts_alone,omitempty" desc:"Whether the Advisor's model may do by itself, while it looks into a finding, the few things that change no setting and stop nothing that works: check a model or a tool server, ask a model's vendor again, and try again what is down of a tool server. It proposes everything else, and a person decides. Absent: true. Only an administrator signed in as themselves can change it."`
+	ActsAlone *bool `yaml:"acts_alone,omitempty" json:"acts_alone,omitempty" desc:"Whether the Advisor's model may do by itself, while it looks into a finding, the few things that change no setting and stop nothing that works: check a model or a tool server, ask a model's vendor again, try again what is down of a tool server, and repair damaged copies of repositories. It proposes everything else, and a person decides. Absent: true. Only an administrator signed in as themselves can change it."`
 }
 
 // MayActAlone reports whether the Advisor may act with nobody asked: yes unless

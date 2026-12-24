@@ -1348,6 +1348,16 @@ crewlet gitlet verify -api https://git-1.internal.example.com:8080
 crewlet gitlet verify -api https://git-1.internal.example.com:8080 -repo web -repair
 ```
 
+**When a copy stays damaged.** A node repairs a damaged copy by itself, and
+raises the [`code_copy_damaged`](../reference/alarms.md#every-alarm) alarm where
+that did not work, naming the repository and what stopped it: the object store,
+for instance, or the node's disk. Once that has ended, an administrator presses
+**Repair damaged copies** under **Settings › Gitlet**: every Gitlet node repairs
+all of its damaged copies, one after another, and the alarm clears as they come
+back whole. Left alone, a node tries again only once git fails in the copy again,
+and up to a day later. The [Advisor](advisor.md#what-it-does-by-itself) may do it
+for you.
+
 Verify is a deployment control, like a backup: the token must carry
 **`admin`**, else it is refused naming it before anything is checked. The check
 runs on the node, reading every byte of the copy (about nine seconds a

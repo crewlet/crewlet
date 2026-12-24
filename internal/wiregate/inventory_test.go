@@ -133,6 +133,7 @@ var omittedInventory = map[string][]string{
 		"BackupRequested.streams", "CoalescedMessage.addressed", "CodeCheckFinished.duration_ms",
 		"CodeCheckFinished.required", "CodeImported.mirrored", "CodeMirrorPushed.deleted_count",
 		"CodeMirrorPushed.updated_count", "CodeMirrorPushed.waiting_count",
+		"CodeRepairRequested.copies", "CodeRepairRequested.failed",
 		"CodeTargetBroken.number", "DeadChange.draft", "ElidedCalls.failed",
 		"ExecutorAnswerGiven.delegated_rule", "ExecutorAnswered.answer_bytes",
 		"ExecutorAnswered.answer_max_bytes", "ExecutorAnswered.delegated_rule",

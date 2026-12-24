@@ -197,6 +197,9 @@ type native struct {
 	// withdrawCodeSearch withdraws this node as an answerer of the code search
 	// scatter (codesearch.go).
 	withdrawCodeSearch queue.Unsubscribe
+	// withdrawCodeRepair withdraws this node as an answerer of the fleet's ask
+	// to repair its damaged copies (coderepair.go).
+	withdrawCodeRepair queue.Unsubscribe
 
 	// chatIndex is the chat corpus's own keyword index, separate from
 	// [native.indexer] for ADR-0071's reason: chat is in neither half of the
@@ -429,6 +432,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 			n.mergePreviews = parts.previews
 			n.compactor, n.home, n.mirrors, n.checkRunner = parts.compactor, parts.home, parts.mirrors, parts.checks
 			n.withdrawCodeStatus, n.withdrawCodeSearch = parts.withdrawStatus, parts.withdrawSearch
+			n.withdrawCodeRepair = parts.withdrawRepair
 			git, n.gitletMemory = &parts.memory, parts.memory
 		}
 	}

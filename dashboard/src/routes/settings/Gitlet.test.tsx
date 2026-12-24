@@ -4,12 +4,14 @@
  * alarms it lists are Gitlet's kinds and no other, the longest-standing
  * first, and a node that evaluated no table is named apart rather than read
  * as quiet; an unset policy field is drawn as the default it reads as,
- * said to be the default, never as blank; the Branch protection card asks the
- * engine for the protected repositories a page at a time, never one page of
- * every repository filtered here; and a repository's fold reads its gates
- * only once it is opened, once, asked for by name.
+ * said to be the default, never as blank; a damaged copy's alarm offers its
+ * repair, once for every server, and says what began; the Branch protection
+ * card asks the engine for the protected repositories a page at a time, never
+ * one page of every repository filtered here; and a repository's fold reads its
+ * gates only once it is opened, once, asked for by name.
  */
 
+import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -25,11 +27,13 @@ import {
   type FleetNode,
   type OrgProjection,
 } from "~/protocol/index.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { withDerived } from "~/test/org.ts";
 import { settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import {
   BranchProtection,
+  CodeAlarms,
   RepoProtection,
   codeAlarmsOf,
   quietWords,
@@ -89,6 +93,85 @@ test("the alarms are Gitlet's kinds, oldest first, and a node that said nothing 
 test("nothing firing is said of the nodes it is true of", () => {
   expect(quietWords([])).toBe("No code alarm is firing on any node.");
   expect(quietWords(["booting"])).toBe("No code alarm is firing on the nodes that have reported.");
+});
+
+const DAMAGED = { kind: "code_copy_damaged", since: "2026-10-31T09:00:00Z" };
+
+/** The alarms card over `nodes`, `POST /gitlet/repair` answered with `status` and `body`. */
+function mountAlarms(nodes: FleetNode[], status = 500, body: unknown = {}) {
+  const sent: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`);
+      return engineJson(body, status);
+    }),
+  );
+  render(
+    <LayerHost>
+      <ToastProvider>
+        <CodeAlarms fleet={fleet(nodes)} />
+      </ToastProvider>
+    </LayerHost>,
+  );
+  return sent;
+}
+
+const covered = (...silent: string[]) => ({
+  nodes: ["git-1", "git-2"].map((id) => ({
+    id,
+    answered: !silent.includes(id),
+    error: silent.includes(id) ? "did not answer inside 5s" : "",
+  })),
+  complete: silent.length === 0,
+});
+
+// A DAMAGED COPY'S ALARM OFFERS ITS REPAIR, ONCE FOR EVERY SERVER THAT HAS ONE,
+// and what the press says is what began: how many copies, and a server that did
+// not answer, whose copies nobody is repairing. No other alarm of Gitlet's
+// offers it. Mutations, each red: a button a row; offer it for every code alarm;
+// leave the silent server out.
+test("a damaged copy's alarm has every server's copies repaired by one press", async () => {
+  const sent = mountAlarms([node("git-1", [DAMAGED]), node("git-2", [DAMAGED])], 202, {
+    repairing: 3,
+    copies: [{ repository: "web", node: "git-1", why: "store_unread" }],
+    coverage: covered(),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Repair damaged copies" }));
+  expect(await screen.findByText("Repairing 3 damaged copies")).toBeTruthy();
+  expect(sent).toEqual(["POST /gitlet/repair"]);
+
+  cleanup();
+  mountAlarms([node("git-1", [DAMAGED])], 202, {
+    repairing: 1,
+    copies: [{ repository: "web", node: "git-1", why: "failed" }],
+    coverage: covered("git-2"),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Repair damaged copies" }));
+  expect(await screen.findByText("Repairing 1 damaged copy")).toBeTruthy();
+  expect(screen.getByText(/^git-2 did not answer and may hold more/)).toBeTruthy();
+
+  cleanup();
+  mountAlarms([node("git-1", [{ ...DAMAGED, kind: "code_commit_busy" }])]);
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+// NOTHING DAMAGED ANY MORE IS GOOD NEWS, since the alarm is as old as its
+// server's last report, and every other refusal says the engine's own words.
+// Mutation: read every refusal alike, and the first is told as a failure.
+test("a repair with nothing left to repair is not told as a failure", async () => {
+  mountAlarms([node("git-1", [DAMAGED])], 409, { error: "nothing_damaged" });
+  fireEvent.click(screen.getByRole("button", { name: "Repair damaged copies" }));
+  expect(await screen.findByText("No copy is damaged any more")).toBeTruthy();
+
+  cleanup();
+  mountAlarms([node("git-1", [DAMAGED])], 503, {
+    error: "unavailable",
+    detail: "no Gitlet server is running to repair its copies",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Repair damaged copies" }));
+  expect(await screen.findByText("No repair was started")).toBeTruthy();
+  expect(screen.getByText(/^No Gitlet server is running/)).toBeTruthy();
 });
 
 // THE GATE PER PATTERN: each rule says what a merge into it must meet, read

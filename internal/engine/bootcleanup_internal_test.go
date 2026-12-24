@@ -186,14 +186,15 @@ func TestAFailedBootStopsEverythingItAlreadyStarted(t *testing.T) {
 	}
 }
 
-// A FAILED BOOT WITHDRAWS GITLET'S STATUS ANSWERER TOO: it registers beside
-// Gitlet inside the native start (codestatus.go), so a boot dying after it
-// must not leave the node answering the fleet's code status for a host its
-// unwind stopped. The same company hosting code, on an every-role node.
+// A FAILED BOOT WITHDRAWS GITLET'S OWN ANSWERERS TOO, the fleet's code status
+// (codestatus.go) and its repairs (coderepair.go): they register beside Gitlet
+// inside the native start, so a boot dying after it must not leave the node
+// answering for a host its unwind stopped. The same company hosting code, on an
+// every-role node.
 //
-// Mutation: withdraw nothing in native.stopGitletHost, and the answerer is left
-// registered.
-func TestAFailedBootWithdrawsItsGitletStatus(t *testing.T) {
+// Mutation: withdraw either from nothing in native.stopGitletHost, and it is
+// left registered.
+func TestAFailedBootWithdrawsItsGitletAnswerers(t *testing.T) {
 	t.Parallel()
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
@@ -223,9 +224,11 @@ func TestAFailedBootWithdrawsItsGitletStatus(t *testing.T) {
 			"needs a boot that fails AFTER the native start built Gitlet")
 	}
 	served, withdrawn := watched.tallies()
-	if served[topics.CodeStatus] != 1 || withdrawn[topics.CodeStatus] != 1 {
-		t.Fatalf("the boot failed after building Gitlet, and its status answerer was registered %d "+
-			"time(s) and withdrawn %d, want once each", served[topics.CodeStatus], withdrawn[topics.CodeStatus])
+	for _, topic := range []string{topics.CodeStatus, topics.CodeRepair} {
+		if served[topic] != 1 || withdrawn[topic] != 1 {
+			t.Errorf("the boot failed after building Gitlet, and its answerer of %s was registered %d "+
+				"time(s) and withdrawn %d, want once each", topic, served[topic], withdrawn[topic])
+		}
 	}
 }
 
