@@ -31,7 +31,7 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 	if err != nil {
 		return Result{}, err
 	}
-	if !gates.alone() {
+	if !gates.alone() && !gates.readmits(p.nodeID) {
 		if err = p.checkEvicted(ctx); err != nil {
 			return Result{}, err
 		}

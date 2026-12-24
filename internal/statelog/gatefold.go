@@ -304,6 +304,13 @@ func (f foldedGates) said(e gateEvent, events []gateEvent) gateView {
 	return view
 }
 
+// readmits is whether the log itself says that node counts. On one built again that is later
+// than any eviction in rows of the deleted log, whoever had yet to re-anchor.
+func (f foldedGates) readmits(node string) bool {
+	word, said := f.standing[f.reader.subject(node)]
+	return f.whole && said && !word.evicts
+}
+
 // brought is what a generation record's writer says of an eviction of node that its rows hold
 // from sequence from on: whether the log lost its record since, and whether it is of a log
 // deleted before this one ([CarriedEviction]). settled is what those rows read.

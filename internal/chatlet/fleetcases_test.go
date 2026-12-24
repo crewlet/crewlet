@@ -1793,3 +1793,22 @@ func TestAPeersRecordAtTheRowsOwnSequenceIsUnread(t *testing.T) {
 	d.staysOut(false)
 	w.agrees()
 }
+
+// A READMISSION ON THE NEW LOG COUNTS BEFORE ANYBODY RE-ANCHORED IT, for the node it readmits
+// too, whose rows are of the deleted one and hold it evicted: that is the way back it is told.
+func TestANodeReadmittedOnTheNewLogReanchorsIt(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	a.takes("c", false)
+	c.sync()
+	w.deleted()
+	c.staysOut(false, "removed from the fleet")
+	c.refusedGate("z1", statelog.ReasonEvicted)
+	a.takes("c", true)
+	c.takes("z1", false)
+	c.goesOn(false)
+	c.reads()
+	a.adoptsFrom("c")
+	b.adoptsFrom("c")
+	w.agrees()
+}

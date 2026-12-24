@@ -94,7 +94,9 @@ func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates, forced boo
 	if gates.opened > 0 {
 		return carried, nil
 	}
-	if err := d.rowsStand(ctx); err != nil {
+	if gates.readmits(d.NodeID) {
+		// SINCE THE EVICTION ITS ROWS HOLD, which is of the deleted log.
+	} else if err := d.rowsStand(ctx); err != nil {
 		var no *Unavailable
 		switch out := errors.As(err, &no) && no.Reason == ReasonEvicted; {
 		case !out || gates.whole:
