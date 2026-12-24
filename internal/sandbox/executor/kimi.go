@@ -515,7 +515,11 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if sides[agents] == homeInside {
 		err = box.WriteFile(ctx, agents+"/"+kimiProfileDir+"/"+name+".md", profile)
 	} else {
-		err = kimiLeasedProfile(paths).write(ctx, box, "crewlet-run-"+strings.TrimPrefix(name, "crewlet-")+".md", profile)
+		own := kimiLeasedProfile(paths)
+		if err = own.lookOver(ctx, box); err != nil {
+			return "", err
+		}
+		err = own.write(ctx, box, "crewlet-run-"+strings.TrimPrefix(name, "crewlet-")+".md", profile)
 	}
 	if err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)

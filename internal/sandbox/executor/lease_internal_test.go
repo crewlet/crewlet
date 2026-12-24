@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // leasedBoxes is two boxes whose homes' dir is a link to one directory, and it.
@@ -87,36 +89,78 @@ func TestAKimiRunsLinkedProfileOutlivesAnotherBoxsLaunch(t *testing.T) {
 	stand("with neither")
 }
 
-// A DEAD RUN'S FILE GOES BY ITS LEASE AND NO OTHER: another box's look removes one
-// untouched for a lease, never one touched since, one that is no file, or a file no
-// run's name matches however old.
+// A DEAD RUN'S FILE GOES BY ITS LEASE AND NO OTHER, under every shell a box may have:
+// a launch's look removes one untouched for a lease, and never one touched since, one a
+// run touches between its two looks (a machine's runs that slept past the lease wake
+// together, the launch looking first), a link, or a file no run's name matches however
+// old. With none lapsed it looks once.
 //
-// Mutations, each red: drop the look, turn its comparison about, or widen the names.
+// Mutations, each red: drop the look, turn its comparison about, widen the names, or
+// remove at the first look.
 func TestADeadRunsLeasedFileGoesByItsLease(t *testing.T) {
 	t.Parallel()
-	first, _, shared := leasedBoxes(t, Paths.KimiHome)
-	agents := shared + "/agents"
 	const live, dead, linked = "crewlet-run-00000000000a.md", "crewlet-run-00000000000b.md", "crewlet-run-00000000000c.md"
-	for name, age := range map[string]time.Duration{live: (heldLapseSeconds - 30) * time.Second, dead: heldLapseSeconds * time.Second,
-		"crewlet-run-notes.md": time.Hour, "crewlet-run-00000000000B.md": time.Hour, "reviewer.md": time.Hour} {
-		put(t, agents, name, "x")
-		aged(t, agents+"/"+name, age)
-	}
-	link(t, agents+"/"+dead, agents+"/"+linked)
-	if _, err := NewClaudeCode().ClearArtifacts(t.Context(), first); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"crewlet-run-00000000000B.md", live, linked, "crewlet-run-notes.md", "reviewer.md"}
-	entries, err := os.ReadDir(agents)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := make([]string, len(entries))
-	for i, e := range entries {
-		got[i] = e.Name()
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("after the look the agents hold %q, want %q", got, want)
+	const wakes = "crewlet-run-00000000000d.md"
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for _, c := range []struct {
+			name  string
+			ages  map[string]time.Duration
+			waits string
+			goes  []string
+		}{
+			{"none lapsed", map[string]time.Duration{live: 0, wakes: (heldLapseSeconds - 60) * time.Second}, "", nil},
+			{"one dead, one that wakes", map[string]time.Duration{live: 0, dead: (heldLapseSeconds + 60) * time.Second, wakes: time.Hour},
+				"5\n", []string{dead}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				p, bin := Paths{Home: t.TempDir()}, t.TempDir()
+				at := p.KimiAgents() + "/"
+				writeHostProgram(t, bin+"/sleep", []byte("#!/bin/sh\necho \"$1\" >> "+shellword.Quote(bin+"/calls-sleep")+
+					"\ntouch "+shellword.Quote(at+wakes)+"\n"), 0o700)
+				ages := maps.Clone(c.ages)
+				ages["crewlet-run-notes.md"], ages["crewlet-run-00000000000B.md"], ages["reviewer.md"] = time.Hour, time.Hour, time.Hour
+				for name, age := range ages {
+					putAt(t, at+name, "x")
+					aged(t, at+name, age)
+				}
+				link(t, at+"reviewer.md", at+linked)
+				if code, _, said := saidUnder(t, argv, bin, kimiLeasedProfile(p).look()); code != 0 || said != "" {
+					t.Fatalf("the look ended %d saying %q", code, said)
+				}
+				want := append(slices.Collect(maps.Keys(ages)), linked)
+				want = slices.DeleteFunc(want, func(f string) bool { return slices.Contains(c.goes, f) })
+				entries, err := os.ReadDir(at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := make([]string, len(entries))
+				for i, e := range entries {
+					got[i] = e.Name()
+				}
+				if slices.Sort(want); !slices.Equal(got, want) {
+					t.Errorf("after the look the agents hold %q, want %q", got, want)
+				}
+				if waited := readAt(bin + "/calls-sleep"); waited != c.waits {
+					t.Errorf("the look waited %q, want %q", waited, c.waits)
+				}
+			})
+		}
+	})
+}
+
+// A LAUNCH LOOKS OVER THE DIRECTORY IT WRITES IN: a dead run's profile is gone once
+// another box launched there, the person's stay.
+//
+// Mutation, red: drop the look from the launch.
+func TestAKimiLaunchLooksOverItsAgents(t *testing.T) {
+	t.Parallel()
+	first, second, shared := leasedBoxes(t, Paths.KimiHome)
+	dead := shared + "/agents/crewlet-run-" + strings.TrimPrefix(kimiLaunched(t, first).Profile, "crewlet-") + ".md"
+	aged(t, dead, time.Hour)
+	kimiLaunched(t, second)
+	if _, err := os.Lstat(dead); !os.IsNotExist(err) {
+		t.Errorf("the dead run's profile stands after another launch: %v", err)
 	}
 }
 

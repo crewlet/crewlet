@@ -16,9 +16,14 @@ import (
 // ([holdHomeAt]). Its box removes it by the record of it, as the run ends and before
 // every launch. One whose box never launches again is told by its time, which the
 // run's script renews as it does its staging's ([stagingRecord], [heldRefresh]):
-// untouched for a lease, it is a dead run's and the next look removes it. THE PRICE is a
-// shared hold's ([heldLeaseReapKept]): a run whose machine slept past the lease may
-// lose it.
+// untouched for a lease, it is a dead run's, and the next launch of that harness over
+// the directory removes it ([leased.look]).
+
+// leaseSecondLookSeconds is how long after its first look a launch looks again at a
+// file whose lease lapsed. A run whose machine slept renews within the first second it
+// is awake ([heldRefresh]); five leave a busy one room, and only a launch that finds a
+// dead run's file waits them.
+const leaseSecondLookSeconds = 5
 
 // leased is such a file: record, the file of the work directory naming it, whose name
 // ends in [stagingRecord]; dir, the harness's directory it is in; and names, the glob
@@ -39,16 +44,31 @@ func (l leased) write(ctx context.Context, box sandbox.Sandbox, name string, con
 }
 
 // release is the shell removing the box's own file, where its record names one of
-// l.names in l.dir, since the run could write the record too; the record; and every
-// other whose lease lapsed, now being read where the first of them is met ([heldNow]).
-// A time that cannot be read removes nothing.
+// l.names in l.dir, since the run could write the record too, and the record.
 func (l leased) release() string {
-	q := shellword.Quote
-	return strings.NewReplacer("RECORD", q(l.record), "DIR", q(l.dir), "NAMES", l.names,
-		"NOW", heldNow(q(l.dir)+"/.crewlet-now.$$"), "TIME", heldTime(`"$lsf"`), "AGE", heldAge,
-		"LAPSE", strconv.Itoa(heldLapseSeconds)).Replace(
+	return strings.NewReplacer("RECORD", shellword.Quote(l.record), "DIR", shellword.Quote(l.dir), "NAMES", l.names).Replace(
 		`( if [ -f RECORD ] && [ ! -L RECORD ]; then lsr=$(cat RECORD); for lsf in DIR/NAMES; do ` +
-			`[ "$lsf" != "$lsr" ] || rm -f "$lsf"; done; fi; rm -rf RECORD; hrw=; for lsf in DIR/NAMES; do ` +
-			`[ -f "$lsf" ] && [ ! -L "$lsf" ] || continue; [ -n "$hrw" ] || { NOW; }; TIME; AGE; ` +
-			`[ "$hrg" -lt LAPSE ] || rm -f "$lsf"; done; : )`)
+			`[ "$lsf" != "$lsr" ] || rm -f "$lsf"; done; fi; rm -rf RECORD )`)
+}
+
+// look is the shell removing every run's file in l.dir whose lease lapsed, now read
+// where the first is met ([heldNow]); a time that cannot be read removes nothing. IT
+// LOOKS TWICE ([leaseSecondLookSeconds]) and removes what lapsed at both: where one
+// machine's runs slept past the lease and wake together, a launch may look before the
+// live run's next touch. A run stopped alone past the lease (a paused container) loses
+// its file.
+func (l leased) look() string {
+	dir := shellword.Quote(l.dir)
+	return strings.NewReplacer("DIR", dir, "NAMES", l.names, "NOW", heldNow(dir+"/.crewlet-now.$$"),
+		"TIME", heldTime(`"$lsf"`), "AGE", heldAge, "LAPSE", strconv.Itoa(heldLapseSeconds),
+		"AGAIN", strconv.Itoa(leaseSecondLookSeconds)).Replace(
+		`( lapsed() { hrw=; for lsf in DIR/NAMES; do [ -f "$lsf" ] && [ ! -L "$lsf" ] || continue; ` +
+			`[ -n "$hrw" ] || { NOW; }; TIME; AGE; [ "$hrg" -lt "$1" ] || "$2" "$lsf"; done; }; ` +
+			`lsfound() { lsd=1; }; lsgone() { rm -f "$1"; }; lsd=; lapsed LAPSE lsfound; ` +
+			`[ -z "$lsd" ] || ! sleep AGAIN || lapsed $((LAPSE + AGAIN)) lsgone; : )`)
+}
+
+// lookOver removes the dead runs' files from l.dir ([leased.look]).
+func (l leased) lookOver(ctx context.Context, box sandbox.Sandbox) error {
+	return execOK(ctx, box, l.look(), "looking over "+l.dir+" for what dead runs left")
 }
