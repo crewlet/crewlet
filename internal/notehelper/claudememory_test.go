@@ -336,14 +336,15 @@ func TestANoteIsAskedForAtMostThreeTimes(t *testing.T) {
 
 // WHO DELETED A NOTE DECIDES WHAT ITS AGENT IS TOLD: a person's delete stands and the
 // note is not to come back unasked; another run may have moved what it said. A text an
-// earlier run left of a note that is gone says so too, one whose note is there does not.
+// earlier run left of a note that is gone says so too, one whose note is there does not,
+// and none that nobody merged it: the engine may have kept it past its merge.
 // WHAT IT MOVED INTO A NOTE A PERSON DELETED it is told to write elsewhere, whether or not
 // another run has written that note anew: no engine can tell those words from the rest.
 //
 // ITS COPY OF THAT NOTE IT IS TO DELETE THEN: while it is there, a note waits.
 //
 // Mutations, each red: tell both deletes alike; call every earlier run's note there; say
-// nothing of what it moved, of either; say nothing of its copy.
+// nothing of what it moved, of either; say nothing of its copy; say nobody merged a kept text.
 func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
 	for name, tc := range map[string]struct {
 		deleted   int64
@@ -386,8 +387,13 @@ func TestTheAgentIsToldWhoDeletedANote(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := memoryState{Texts: []memoryText{{Path: "a.md", Digest: "d1", File: file, Kept: true, Gone: gone}}}
-		if told := m.tell(&s, nil); strings.Contains(told, "another run deleted the note") != gone {
+		if told := m.tell(&s, nil); strings.Contains(told, "another run deleted the note") != gone ||
+			strings.Contains(told, "may not be merged yet") == gone {
 			t.Errorf("of a note gone (%t) the agent was told %q", gone, told)
+		}
+		s = memoryState{Texts: []memoryText{{Path: memoryIndexName, Digest: "d1", File: file, Kept: true, Lines: true}}}
+		if told := m.tell(&s, nil); !strings.Contains(told, "may not be merged yet") {
+			t.Errorf("of an index's lines the agent was told %q", told)
 		}
 	}
 }
@@ -708,7 +714,8 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 //
 // Mutations, each red: forget the text once merged; forget the drafts, of a text merged or
 // of one written over; name them while the note still waits, or where another's stands;
-// name them again at every save after; name them only with a note that changed.
+// name them again at every save after; name them only with a note that changed; leave none
+// for the run's end to name again; have it name one refused since.
 func TestWhatANoteHoldsIsNamedOnceNoNoteWaits(t *testing.T) {
 	theirs, ours := memoryPast{Path: "a.md", Digest: "abcdef0123"}, memoryPast{Path: "a.md", Digest: "of ours"}
 	for name, tc := range map[string]struct {
@@ -752,7 +759,8 @@ func TestWhatANoteHoldsIsNamedOnceNoNoteWaits(t *testing.T) {
 			}
 			r.note("b.md", strings.Repeat("b", memoryFileBytes+1))
 			stands = ""
-			if last := save("a.md", "ours, and theirs"); !last.Waits || last.Handed["a.md"].Merged != tc.merges {
+			if last := save("a.md", "ours, and theirs"); !last.Waits || last.Handed["a.md"].Merged != tc.merges ||
+				len(last.Past) != 0 { // nor the run's own draft: its words may have moved into the one that waits
 				t.Fatalf("the note went as %+v", last)
 			}
 			if tc.again {
@@ -777,6 +785,21 @@ func TestWhatANoteHoldsIsNamedOnceNoNoteWaits(t *testing.T) {
 			}
 			if last = save("c.md", "another, longer"); len(last.Past) != 0 {
 				t.Errorf("the save after says %+v is over again", last.Past)
+			}
+			var kept []memoryPast
+			for _, over := range r.state().Over {
+				if over.Said == tc.again {
+					t.Errorf("the run's end is to say %+v, said by a save: %t", over, over.Said)
+				}
+				kept = append(kept, over.memoryPast)
+			}
+			slices.SortFunc(kept, func(a, b memoryPast) int { return strings.Compare(a.Digest, b.Digest) })
+			want := tc.want
+			if tc.again { // its own is refused anew, and the run's end is not to say it is over
+				want = []memoryPast{theirs}
+			}
+			if !slices.Equal(kept, want) {
+				t.Errorf("the run's end is to say %+v is over, want %+v", kept, want)
 			}
 		})
 	}
@@ -835,6 +858,16 @@ func TestAMergeIsOverWithItsNote(t *testing.T) {
 		r.batch()
 		r.batch()
 		check(t, r, []int{0}, 1)
+	})
+	t.Run("another is too large", func(t *testing.T) {
+		r, merge := rig(t)
+		r.note("team/b.md", "both")
+		r.note("a.md", strings.Repeat("x", memoryFileBytes+1))
+		merge()
+		r.batch()
+		r.note("a.md", "short")
+		r.batch()
+		check(t, r, []int{0, 1}, 0)
 	})
 	t.Run("behind a link", func(t *testing.T) {
 		r, merge := rig(t)

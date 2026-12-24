@@ -249,7 +249,7 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	}
 	untold := strings.Replace(string(raw), `"texts":[`, `"texts":[{"path":"a.md","digest":"d4","file":"9-a.md","kept":true},
 		{"path":"MEMORY.md","digest":"d5","wrote":"w5","told":true,"merged":true},`, 1)
-	untold = strings.Replace(untold, `{`, `{"over":[{"path":"waited.md","digest":"d6"}],`, 1)
+	untold = strings.Replace(untold, `{`, `{"over":[{"path":"waited.md","digest":"d6","said":true}],`, 1)
 	if err = box.WriteFile(t.Context(), p.memorySavesState(), []byte(untold)); err != nil || untold == string(raw) {
 		t.Fatalf("add a text to the state %s: %v", raw, err)
 	}

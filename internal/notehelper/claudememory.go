@@ -159,9 +159,9 @@ type memoryState struct {
 	Known  map[string]int64 `json:"known,omitempty"`
 	Unkept map[string]bool  `json:"unkept,omitempty"`
 
-	// Over is each text the notes hold that the engine keeps still, since a note waited as
-	// they were saved: a save says so once none does.
-	Over []memoryPast `json:"over,omitempty"`
+	// Over is each text the notes were saved to hold. A save says so once no note waits, and
+	// the run's end again: the engine may keep one for a note it alone knows it lost.
+	Over []memoryHeld `json:"over,omitempty"`
 
 	Saves int       `json:"saves,omitempty"`
 	Slow  int       `json:"slow,omitempty"`
@@ -192,6 +192,10 @@ type (
 	memoryPast struct {
 		Path   string `json:"path"`
 		Digest string `json:"digest"`
+	}
+	memoryHeld struct {
+		memoryPast
+		Said bool `json:"said,omitempty"`
 	}
 	memorySaved struct {
 		Standing []memoryStanding `json:"standing"`
@@ -425,7 +429,7 @@ func (m memorySaver) save(ctx context.Context, dir, event string, now map[string
 		}
 	}
 	maps.DeleteFunc(changed, func(p string, _ bool) bool { return behind[p] })
-	if len(changed)+len(merged) == 0 && (waits || len(s.Over) == 0) ||
+	if len(changed)+len(merged) == 0 && (waits || !slices.ContainsFunc(s.Over, memoryHeld.unsaid)) ||
 		event != claudeFinishEvent && m.now().Before(s.Next) {
 		return nil
 	}
@@ -622,7 +626,7 @@ func (s *memoryState) request(dir string, changed, asIs map[string]bool, merged 
 			was, had := s.Files[t.Path]
 			f, still := now[t.Path]
 			if done && (sends || had == still && was == f && !behindLink(t.Path, unread)) &&
-				(still && !t.Gone || !waits) && !nowhere && !s.stands(t.Path, merged) {
+				!waits && !nowhere && !s.stands(t.Path, merged) {
 				req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: t.Digest})
 			}
 			continue
@@ -631,7 +635,7 @@ func (s *memoryState) request(dir string, changed, asIs map[string]bool, merged 
 			continue
 		}
 		req.Handed[t.Path] = memoryHanded{Digest: t.Digest, Merged: done || t.Digest == ""}
-		if t.Wrote != "" && t.Deleted == 0 && !nowhere { // of a deleted one it is kept nowhere
+		if t.Wrote != "" && t.Deleted == 0 && !nowhere && !waits { // of a deleted one it is kept nowhere
 			// ITS OWN EARLIER TEXT, kept while the other stood: the note holds it now.
 			for _, digest := range append(t.Before, t.Wrote) {
 				req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: digest})
@@ -639,8 +643,8 @@ func (s *memoryState) request(dir string, changed, asIs map[string]bool, merged 
 		}
 	}
 	for _, t := range s.Over {
-		if !waits && !nowhere && !s.stands(t.Path, merged) {
-			req.Past = append(req.Past, t)
+		if !t.Said && !waits && !nowhere && !s.stands(t.Path, merged) {
+			req.Past = append(req.Past, t.memoryPast)
 		}
 	}
 	for _, f := range req.Files {
@@ -675,7 +679,7 @@ func (s *memoryState) took(sent map[string]memoryFile, later []string) {
 // a file of the save waits, no text but one handed in its note's place is over: the
 // merge may be in that file, and the engine keeps the text too. One merged into a note
 // another's stands in the place of is over at the run's end. WHILE A NOTE WAITS the engine
-// keeps each text that is over, so Over says it again once none does.
+// keeps each text that is over, so Over names it once none does.
 func (s *memoryState) settle(req memorySave, answer memorySaved, now map[string]memoryFile) {
 	left := func(p string) bool {
 		return slices.Contains(answer.Later, p) ||
@@ -700,16 +704,21 @@ func (s *memoryState) settle(req memorySave, answer memorySaved, now map[string]
 	}
 	s.leave(func(t memoryText) bool { return req.ends(t) && left(t.Path) && !again(t) })
 	held := req.Waits || len(answer.Later) > 0 || s.nowhere(now)
-	s.Over = slices.DeleteFunc(s.Over, func(t memoryPast) bool {
-		return !held && !left(t.Path) && slices.Contains(req.Past, t)
-	})
+	for i, t := range s.Over {
+		s.Over[i].Said = t.Said || !held && !left(t.Path) && slices.Contains(req.Past, t.memoryPast)
+	}
 	over := func(p string, digests ...string) {
 		for _, digest := range digests {
-			if t := (memoryPast{Path: p, Digest: digest}); held && digest != "" && !slices.Contains(s.Over, t) {
-				s.Over = append(s.Over, t)
+			if digest == "" {
+				continue
+			}
+			s.notOver(p, digest)
+			s.Over = append(s.Over, memoryHeld{memoryPast: memoryPast{Path: p, Digest: digest}, Said: !held})
+			if len(s.Over) > memoryDrafts { // the oldest that was said, or the oldest
+				at := max(0, slices.IndexFunc(s.Over, func(t memoryHeld) bool { return t.Said }))
+				s.Over = slices.Delete(s.Over, at, at+1)
 			}
 		}
-		s.Over = s.Over[max(0, len(s.Over)-memoryDrafts):]
 	}
 	s.Texts = slices.DeleteFunc(s.Texts, func(t memoryText) bool {
 		h, handed := req.Handed[t.Path]
@@ -735,6 +744,13 @@ func (s *memoryState) settle(req memorySave, answer memorySaved, now map[string]
 	}
 }
 
+func (t memoryHeld) unsaid() bool { return !t.Said }
+
+// notOver forgets that the notes hold each text of digests of the note at p.
+func (s *memoryState) notOver(p string, digests ...string) {
+	s.Over = slices.DeleteFunc(s.Over, func(t memoryHeld) bool { return t.Path == p && slices.Contains(digests, t.Digest) })
+}
+
 // wrote is t with digest for its note's own text, the one before kept in Before.
 func (t memoryText) wrote(digest string) memoryText {
 	if t.Wrote != "" && t.Wrote != digest {
@@ -752,6 +768,7 @@ func (t memoryText) wrote(digest string) memoryText {
 func (m memorySaver) stand(s *memoryState, answer memorySaved) error {
 	var errs []error
 	for _, at := range answer.Standing {
+		s.notOver(at.Path, at.Wrote, at.Stored) // each is a text to merge again
 		i := slices.IndexFunc(s.Texts, func(t memoryText) bool { return t.Path == at.Path && !t.Kept })
 		deleted := at.Deleted
 		if at.Lines {
@@ -827,7 +844,7 @@ func (m memorySaver) tell(s *memoryState, now map[string]memoryFile) string {
 			}
 			who := "Another run of yours changed your note `%s` while you worked, and that text stands."
 			if t.Kept {
-				who = "An earlier run of yours wrote your note `%s` as another run changed it, and nobody merged its text."
+				who = "An earlier run of yours wrote your note `%s` as another run changed it, and its text may not be merged yet."
 			}
 			do := "Write the note so it holds what both say, then delete that file. If it adds nothing to yours, just " +
 				"delete the file."
@@ -854,7 +871,7 @@ func (m memorySaver) tell(s *memoryState, now map[string]memoryFile) string {
 					who = "A person deleted an entry of your index `%s` while you worked, and what is left stands."
 				}
 				if t.Kept {
-					who = "An earlier run of yours left lines of your index `%s` that nobody merged."
+					who = "An earlier run of yours left lines of your index `%s` that may not be merged yet."
 				}
 				has = " The lines yours lacks, each of a note that is there, are in `%s`. "
 				do = "Put each into your index, unless you mean to remove its note, then delete that file."

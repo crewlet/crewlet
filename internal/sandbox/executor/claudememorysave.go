@@ -168,8 +168,8 @@ func claudeMemorySavesRoute(req sandbox.RunRequest, session Session, paths Paths
 // directory they are in reads at all. Of a note a run deleted meanwhile there is no
 // file, and only one that is no longer as the save sent it was written again: the box
 // still holds it, and said to be, it would undo the delete. Of one a person deleted
-// the helper says whether it was (Knows). What was merged while a note waited it names
-// too (Over). A state that does not read says nothing, and
+// the helper says whether it was (Knows). What it merged before it names again (Over): the
+// set may have kept one for a note a person deleted, which no save knew. A state that does not read says nothing, and
 // each text waits for the seat's next run.
 func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths, dir string,
 	take *sandbox.MemoryTake) error {
