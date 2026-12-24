@@ -815,9 +815,14 @@ func (b *Backend) Usage(ctx context.Context) (objstore.Usage, error) {
 // of room: nothing changed, and the bucket keeps the reservation it held.
 var ErrNoRoom = errors.New("natsobj: the broker cannot reserve the raised byte ceiling")
 
+// ErrSealed is a raise asked of a bucket [Backend.Seal] closed for good.
+var ErrSealed = errors.New("natsobj: the bucket is sealed, so its reservation is never " +
+	"raised: its files moved to another store")
+
 // Raise lifts the bucket's reservation to maxBytes in one update of the stream's
 // configuration as its leader holds it, only MaxBytes changed, and answers the
-// one it holds after. It never lowers one; a broker refusal is [ErrNoRoom].
+// one it holds after. It never lowers one. A refusal is [ErrNoRoom] or
+// [ErrSealed]; any other error leaves the outcome unknown.
 func (b *Backend) Raise(ctx context.Context, maxBytes int64) (int64, error) {
 	info, err := b.info(ctx)
 	if err != nil {
@@ -829,8 +834,7 @@ func (b *Backend) Raise(ctx context.Context, maxBytes int64) (int64, error) {
 	case held <= 0 || held >= maxBytes:
 		return held, nil
 	case cfg.Sealed:
-		return held, fmt.Errorf("natsobj: the %s bucket is sealed, so its reservation "+
-			"is never raised: its files moved to another store", Bucket)
+		return held, ErrSealed
 	}
 	cfg.MaxBytes = maxBytes
 	var stream jetstream.Stream

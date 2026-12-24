@@ -237,6 +237,15 @@ const (
 	// run on in its own box. Sooner, every call at Needs approval would raise
 	// it. Held to the TTL by a test (internal/engine).
 	MCPApprovalGrace = 10 * time.Minute
+
+	// ObjectsRaiseGrace is how long a data node may be unable to ask the broker
+	// for its bucket's raise before a person is told: ten minutes. What passes
+	// by itself is shorter: an election takes seconds, a restarted broker a
+	// minute or two, and the lease of a node that died raising lapses after
+	// twice a raise's budget, four minutes on a clustered broker (held under
+	// this by a test in internal/engine). Until then nothing is lost but room
+	// the bucket did not have before.
+	ObjectsRaiseGrace = 10 * time.Minute
 )
 
 // ReadModel is what one domain DECLARES about the linearizable reads its log
@@ -650,9 +659,13 @@ type Reading struct {
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
-	// ObjectsBucketWhy why; zero where no raise was refused.
+	// ObjectsBucketWhy why; zero where no raise is owed. ...Unasked is a raise
+	// the node could not ask for rather than one the broker refused, still being
+	// asked for after ...UnaskedFor: what the bucket kept is not known then.
 	ObjectsBucketWanted, ObjectsBucketKept int64
 	ObjectsBucketWhy                       string
+	ObjectsBucketUnasked                   bool
+	ObjectsBucketUnaskedFor                time.Duration
 
 	// ObjectiveBurns is every service objective this node is spending the error
 	// budget of too fast, each over the fastest pair of windows that fires
@@ -2015,15 +2028,25 @@ var table = []rule{
 	{
 		kind:  KindObjectsBucketRaiseRefused,
 		title: "File storage could not grow",
-		person: "File storage could not grow to its configured size, so uploads are held to its old limit. " +
-			"Give the message broker more room.",
+		person: "Uploads are still held to the old storage limit. " +
+			"Give the message broker more room, or bring it back if it does not answer.",
 		fires: func(r Reading) (string, bool) {
+			if r.ObjectsBucketUnasked {
+				return fmt.Sprintf("store.objects.nats_max_bytes asks for %s, and for %s this node has "+
+						"not been able to ask the broker for it, so the nats object bucket keeps the "+
+						"reservation it has: %s. The node goes on asking by itself",
+						bytesHuman(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
+					r.ObjectsBucketUnaskedFor >= ObjectsRaiseGrace
+			}
 			return fmt.Sprintf("store.objects.nats_max_bytes asks for %s and the nats object "+
 					"bucket keeps its %s reservation: %s", bytesHuman(r.ObjectsBucketWanted),
 					bytesHuman(r.ObjectsBucketKept), r.ObjectsBucketWhy),
 				r.ObjectsBucketWanted > 0
 		},
-		remedy: "A data node raises the bucket at boot once the broker can grant the difference " +
+		remedy: "Where the detail says the node has not been able to ask, it goes on asking by " +
+			"itself and needs no restart: see why the broker or the coordination store does not " +
+			"answer it. Where the broker refused, a data node raises the bucket at its next " +
+			"boot once the broker can grant the difference " +
 			"and still keep 1 GiB for the coordination records. Give the broker more room " +
 			"(raise `stream.store_max_bytes`, or free the volume holding `stream.store_dir`), " +
 			"or lower `store.objects.nats_max_bytes` to what the detail says fits, and restart " +

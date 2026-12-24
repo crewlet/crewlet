@@ -366,6 +366,14 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"asks for 10.0 GiB and the nats object bucket keeps its 1.0 GiB reservation: " +
 				"the broker states no limit this node can read",
 		},
+		"an object bucket raise a node has not been able to ask for": {
+			statelog.KindObjectsBucketRaiseRefused,
+			statelog.Reading{ObjectsBucketWanted: 10 << 30, ObjectsBucketWhy: "the broker's room could not be read",
+				ObjectsBucketUnasked: true, ObjectsBucketUnaskedFor: 12 * time.Minute},
+			"asks for 10.0 GiB, and for 12m this node has not been able to ask the broker for it, so the nats " +
+				"object bucket keeps the reservation it has: the broker's room could not be read. The node goes " +
+				"on asking by itself",
+		},
 		"streams whose copy here holds fewer messages than another member's": {
 			statelog.KindStreamCopyShort,
 			statelog.Reading{ShortCopies: 2, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
