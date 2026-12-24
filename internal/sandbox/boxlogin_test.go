@@ -806,6 +806,34 @@ func TestABoxWhoseLoginCannotBeSettledIsNotContinuedIn(t *testing.T) {
 	}
 }
 
+// A LAUNCH ENDED SINCE ITS BOX'S LOGIN COULD NOT BE RECORDED PAUSES THE BOX AGAIN, which
+// reattaching it resumed, and leaves it its turn's.
+//
+// Mutation: answer the error without the box.
+func TestALaunchEndedByAnUnrecordedLoginPausesItsBox(t *testing.T) {
+	t.Parallel()
+	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
+	rig := newCoordRig(t)
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, loginLaunch(entrys, false)); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	ran := rig.get("t1")
+	box := rig.provider.Box(ran.SandboxID)
+	box.ScriptLogin(FakeLogin{Refuse: errUnrecorded})
+	rig.suspend("t1")
+	if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(ran.LaunchID), rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	rig.coordinator.frameBegins("t1")
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, loginLaunch(entrys, true)); !errors.Is(err, errUnrecorded) {
+		t.Fatalf("relaunch = %v, want it ended by the write", err)
+	}
+	if !box.Paused() || slices.Contains(rig.provider.KilledIDs(), box.ID()) || rig.get("t1").SandboxID != box.ID() {
+		t.Errorf("the box is paused: %v, killed: %v, the row names %s; want it paused and its turn's", box.Paused(),
+			rig.provider.KilledIDs(), rig.get("t1").SandboxID)
+	}
+}
+
 // A CONTINUED SESSION IS SCRUBBED OF WHAT A LOGIN TAKEN OUT OF ITS BOX HELD, for
 // good, and of nothing where that could not be read: no capture of the job is kept.
 //

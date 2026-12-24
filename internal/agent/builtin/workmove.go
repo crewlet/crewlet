@@ -39,12 +39,8 @@ var _ tools.SeatCallable = (*moveWorkItem)(nil)
 func (t *moveWorkItem) Name() string { return worklet.MoveWorkItemTool }
 
 func (t *moveWorkItem) Description() string {
-	return "Move a work item to another project, with everything under it. " +
-		"Only a top-level item moves: its subtasks follow, each re-keyed in " +
-		"the new project (ENG-7 becomes OPS-3) with its old key still " +
-		"resolving. The lead of the item's project decides this. " +
-		"An item in the trash anywhere in the subtree refuses the move until " +
-		"it is restored."
+	return "Move a top-level work item and its subtasks to another project, where each gets a " +
+		"new key; the old ones still resolve. The lead of its project decides this."
 }
 
 func (t *moveWorkItem) Parameters() map[string]any {
@@ -53,11 +49,11 @@ func (t *moveWorkItem) Parameters() map[string]any {
 		"properties": map[string]any{
 			"item": map[string]any{
 				"type":        "string",
-				"description": "The top-level item to move. " + itemRef,
+				"description": "The top-level item. " + itemRef,
 			},
 			"project": map[string]any{
 				"type":        "string",
-				"description": "The key of the project it moves to.",
+				"description": "A key.",
 			},
 		},
 		"required": []any{"item", "project"},

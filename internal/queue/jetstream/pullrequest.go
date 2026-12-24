@@ -632,6 +632,22 @@ func (p *puller) drained() []*nats.Msg {
 	return out
 }
 
+// drainedOf is drained for the records at stream sequence seq alone.
+func (p *puller) drainedOf(seq uint64) []*nats.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []*nats.Msg
+	p.buffered = slices.DeleteFunc(p.buffered, func(msg *nats.Msg) bool {
+		md, err := msg.Metadata()
+		if err != nil || md.Sequence.Stream != seq {
+			return false
+		}
+		out = append(out, msg)
+		return true
+	})
+	return out
+}
+
 // wakeAt is when a fetch waiting at now has to look again without being woken:
 // its deadline, or the instant the oldest standing request is presumed gone,
 // whichever is first, and past the deadline always the latter. Held under

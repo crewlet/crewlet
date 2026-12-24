@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -85,5 +86,52 @@ func TestALaunchCountsTheToolsOfTheServersItsBoxIsHanded(t *testing.T) {
 	}
 	if got := boxServersListed(surface, nil); got != 0 {
 		t.Errorf("a launch handing its box no server says its servers list %d tools, want none", got)
+	}
+}
+
+// A JOB'S OPENING NAMES THE TOKEN EVERY ONE OF ITS ADDRESSES HOLDS, the other wiring's of
+// its own, so a launch keeps both for the scrub of the box it hands them.
+//
+// Mutation: leave the token off the opening, or name the address whole.
+func TestAJobsOpeningNamesTheTokenItsAddressesHold(t *testing.T) {
+	t.Parallel()
+	session := &mcpbridge.Session{RunID: "run-1", Handle: "swe",
+		Surface: tools.NewSurface("execute", tools.NewRegistry().Snapshot(), nil)}
+	for _, token := range []string{"one-token", "another-token"} {
+		opening := bridgeOpening("https://engine.example.com"+mcpbridge.PathPrefix+token, session, true, 0)
+		if opening.Token != token {
+			t.Errorf("the opening names the token %q, want %q", opening.Token, token)
+		}
+		if !strings.Contains(opening.Steer.URL, token) {
+			t.Errorf("the premise: the notes' address %q does not hold it", opening.Steer.URL)
+		}
+	}
+	if got := bridgeOpening("", session, false, 0).Token; got != "" {
+		t.Errorf("an opening with no endpoint names the token %q", got)
+	}
+}
+
+// WHAT A BOX WAS HANDED OPENS FOR THAT BOX ALONE, whichever turn asks: launches of several
+// turns add to one box's set, and a set moved to another box's record is no record of it.
+//
+// Mutation: seal it bound to nothing, or as a turn's own set is.
+func TestWhatABoxWasHandedOpensForThatBoxAlone(t *testing.T) {
+	t.Parallel()
+	keep := executorKeep{engine: &Engine{cipher: valueRing(t, "k1")}}
+	sealed, err := keep.SealBoxHanded("box-1", []byte("the set"))
+	if err != nil {
+		t.Fatalf("SealBoxHanded: %v", err)
+	}
+	if got, openErr := keep.OpenBoxHanded("box-1", sealed); openErr != nil || string(got) != "the set" {
+		t.Errorf("its own box opens it as %q, %v", got, openErr)
+	}
+	if _, openErr := keep.OpenBoxHanded("box-2", sealed); openErr == nil {
+		t.Error("another box's record opened it")
+	}
+	if _, openErr := keep.OpenHanded("box-1", sealed); openErr == nil {
+		t.Error("a turn of the box's name opened it")
+	}
+	if _, err = (executorKeep{engine: &Engine{}}).SealBoxHanded("box-1", []byte("the set")); err == nil {
+		t.Error("a node with no keyring sealed it")
 	}
 }

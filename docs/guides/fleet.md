@@ -666,7 +666,10 @@ the same quorum arithmetic as the logs (three members at three replicas keep
 writing files with one down; two members at two replicas cannot write with
 either down), and a returning member is caught up by the broker. On `s3` no node
 holds an object. So between one data node and the next, wait for what the logs
-need and nothing more.
+need, and on an embedded broker of several members for its copies too: two
+minutes, and until no node raises `stream_copy_short`. `/ready` doesn't show a
+short copy, so nothing else holds the rollout back (see
+[A member whose copy is short](deployment.md#a-member-whose-copy-is-short)).
 
 ### Restarting or draining a node
 

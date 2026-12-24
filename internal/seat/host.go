@@ -711,28 +711,6 @@ func (h *Host) EpochFor(handle string) (int64, bool) {
 	return held.lease.Epoch, true
 }
 
-// NoteDeliveryDeferred records that this seat's consumer stopped for want of
-// proof.
-//
-// Called by whoever acted on a MayStart refusal by DEFERRING a delivery,
-// which quiesces the attachment (see queue.OutcomeDefer). Without this the
-// seat is PERMANENTLY DEAF: a store blip or late pass leaves the last renew
-// older than the admission window, a batch defers, and nothing resumes the
-// queue: the admission signal is edge-triggered and the deferral never
-// entered the set, so the next renew reports "still admitted" and never
-// calls the resume hook. Not inside MayStart: a waiting answer's resume and a
-// meet's call ask that too, where a refusal stops no consumer. No hook fires
-// here; this records the edge so the RESUME fires on the next renew.
-func (h *Host) NoteDeliveryDeferred(handle string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	_, held := h.held[handle]
-	_, dead := h.undead[handle]
-	if held || dead {
-		h.unprovenAdmission[handle] = struct{}{}
-	}
-}
-
 // TTL is the lease TTL THIS host is running — the EFFECTIVE one, which is
 // whatever [New] resolved: a value adopted from a lease bucket a peer created,
 // the deployment's own configuration, or [SeatLeaseTTL] when it set none.
@@ -1210,7 +1188,7 @@ func (h *Host) closeForItsTurns(ctx context.Context, handle string, reason Relea
 		log.InfoContext(ctx, "seat_leaves_after_its_turn", "seat", handle, "reason", reason.String(),
 			"hint", "a turn of this agent is at work here: the node starts no other, and gives "+
 				"the seat up once that one is over")
-		h.noteAdmission(ctx, entry.seat, false)
+		h.admissionLost(ctx, entry.seat)
 	}
 	return true
 }
@@ -1449,39 +1427,73 @@ func (h *Host) notifyRelease(ctx context.Context, seat placement.Seat, lease coo
 	return callHook("on_release", seat.Handle, func() error { return h.hooks.OnRelease(ctx, seat, lease, reason) })
 }
 
-// noteAdmission reports a change in whether this seat's ownership is
-// provable.
+// admissionLost stops a seat's consumer: its ownership cannot be proven, or
+// this node is giving the seat up.
 //
-// Edge-triggered: a store that is unreachable for an hour produces one call,
-// not one per heartbeat, so the consumer is stopped once and resumed once. A
-// hook failure is logged and swallowed — it cannot be allowed to abort the
-// heartbeat, which is what keeps every OTHER seat on this node alive.
-//
-// NO RENEW READMITS A SEAT THIS NODE IS GIVING UP ([heldSeat.leaving]).
-func (h *Host) noteAdmission(ctx context.Context, seat placement.Seat, admitted bool) {
-	handle := seat.Handle
+// Edge-triggered: a store unreachable for an hour is one call, not one per
+// heartbeat ([Host.admissionProven] ends the stretch).
+func (h *Host) admissionLost(ctx context.Context, seat placement.Seat) {
 	h.mu.Lock()
-	_, wasUnproven := h.unprovenAdmission[handle]
-	held := h.held[handle]
-	leaving := held != nil && held.leaving != ""
-	switch {
-	case admitted && (!wasUnproven || leaving), !admitted && wasUnproven:
-		h.mu.Unlock()
+	_, already := h.unprovenAdmission[seat.Handle]
+	h.unprovenAdmission[seat.Handle] = struct{}{}
+	h.mu.Unlock()
+	if already {
 		return
-	case admitted:
-		delete(h.unprovenAdmission, handle)
-	default:
-		h.unprovenAdmission[handle] = struct{}{}
+	}
+	log.InfoContext(ctx, "seat_admission_changed", "seat", seat.Handle, "admitted", false)
+	h.tellAdmission(ctx, seat, false)
+}
+
+// admissionProven has the consumer of a seat this node keeps read again, behind
+// EVERY renew that succeeded: the queue stops one by itself when a delivery is
+// deferred (queue.OutcomeDefer), after the handler returned, so a note taken
+// while the handler ran could be cleared by a renew before the stop it stood
+// for, and the seat then read nothing for the life of the process (#3434).
+//
+// NOT ONE THIS NODE CLOSED ([Host.keepsLocked]), asked again after the hook: whoever
+// closes a seat says so before stopping its consumer, so one closed while the
+// hook ran is either seen here and stopped again, or stopped after this.
+func (h *Host) admissionProven(ctx context.Context, seat placement.Seat) {
+	h.mu.Lock()
+	keeps := h.keepsLocked(seat.Handle)
+	_, wasLost := h.unprovenAdmission[seat.Handle]
+	if keeps {
+		delete(h.unprovenAdmission, seat.Handle)
 	}
 	h.mu.Unlock()
+	if !keeps {
+		return
+	}
+	if wasLost {
+		log.InfoContext(ctx, "seat_admission_changed", "seat", seat.Handle, "admitted", true)
+	}
+	h.tellAdmission(ctx, seat, true)
 
-	log.InfoContext(ctx, "seat_admission_changed", "seat", handle, "admitted", admitted)
+	h.mu.Lock()
+	keeps = h.keepsLocked(seat.Handle)
+	h.mu.Unlock()
+	if !keeps {
+		h.tellAdmission(ctx, seat, false)
+	}
+}
+
+// keepsLocked reports whether this node takes work for a seat it holds: not
+// while it gives the seat up ([heldSeat.leaving]) nor once it drains, which
+// stops every consumer and must stay so ([Host.BeginDrain]). Under h.mu.
+func (h *Host) keepsLocked(handle string) bool {
+	held := h.held[handle]
+	return held != nil && held.leaving == "" && !h.draining
+}
+
+// tellAdmission calls the admission hook. A failure is logged and swallowed: it
+// may not abort the heartbeat, which keeps every OTHER seat on this node alive.
+func (h *Host) tellAdmission(ctx context.Context, seat placement.Seat, admitted bool) {
 	if h.hooks == nil {
 		return
 	}
-	err := callHook("on_admission", handle, func() error { return h.hooks.OnAdmission(ctx, seat, admitted) })
+	err := callHook("on_admission", seat.Handle, func() error { return h.hooks.OnAdmission(ctx, seat, admitted) })
 	if err != nil {
-		log.ErrorContext(ctx, "seat_admission_hook_failed", "seat", handle, "admitted", admitted, "error", err)
+		log.ErrorContext(ctx, "seat_admission_hook_failed", "seat", seat.Handle, "admitted", admitted, "error", err)
 	}
 }
 

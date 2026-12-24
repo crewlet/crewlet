@@ -929,6 +929,15 @@ func (b *Bridge) FreshEndpoint(s *Session) string {
 	return base + PathPrefix + opened.other
 }
 
+// TokenOf is the token of endpoint, a job's ([Bridge.Open], [Bridge.FreshEndpoint]),
+// which every address beneath it holds; "" for no endpoint.
+func TokenOf(endpoint string) string {
+	if i := strings.LastIndex(endpoint, PathPrefix); i >= 0 {
+		return endpoint[i+len(PathPrefix):]
+	}
+	return ""
+}
+
 // Reaches is the base URL a box dials this bridge at — this node's own
 // listener for a box on its host where it has one ([Options.HostURL]), and
 // [BaseURLVar]'s address otherwise — or "" where it has none to dial.

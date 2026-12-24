@@ -542,6 +542,10 @@ are judged only by the tests that reported a result, not by a test that
 started and never finished because its binary died under it — so `go test -run X` on a package that declares entries passes when
 everything it ran passed.
 
+A data race is printed at `=== RACE`, above the tests it failed. Its two stacks
+are the cause; a test that failed with `race detected during execution of test`
+was only running when it was found.
+
 Adding an entry is the decision, so it lands in a reviewed diff. First check
 the case is covered somewhere: the two defects this gate was written after ran
 NOWHERE and looked like ordinary capability skips. `go test` prints nothing
@@ -1471,10 +1475,10 @@ vet`, `sign-off`,
 and a matrix leg's name carries its matrix values
 (`cross-compile the release targets (linux, amd64)`), so each leg is required by
 its full name. A required check that never reports blocks every pull request, so
-renaming a job is a change to the rule too. `test (race)` and `end-to-end gates`
-are aggregates over the `test (race) I/N` and `end-to-end gates I/N` legs; the
-rule names the aggregates, never a shard, whose name changes with the shard
-count.
+renaming a job is a change to the rule too. `test (race)`, `end-to-end gates`,
+`dashboard` and `golangci-lint` are aggregates over legs of their own
+(`test (race) I/N`, `golangci-lint I/N`); the rule names the aggregates, never a
+leg, whose name changes with the count.
 
 The job runs only when Dependabot is both the pull request's author *and* the
 actor that triggered the run, so the workflow never approves a commit a person

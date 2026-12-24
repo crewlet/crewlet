@@ -2,7 +2,6 @@ package engine
 
 import (
 	"cmp"
-	"context"
 	"slices"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
-	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -271,35 +269,6 @@ func TestRunInMeetMatchesEachParticipantToItsOwnRun(t *testing.T) {
 	} {
 		if got := runInMeet(tc.run, m, tc.key); got != tc.want {
 			t.Errorf("run %s is %s's in the meet: %v, want %v", tc.run.TurnID, tc.key, got, tc.want)
-		}
-	}
-}
-
-// A MEET'S DEFERRAL IS TOLD TO THE SEAT HOST: it quiesces the seat's consumer,
-// which only the next lease renew resumes, and only for a deferral it was told
-// of; one it settles stops nothing.
-//
-// Mutation: return the meet's deferral without telling the host, and this
-// goes red.
-func TestAMeetsDeferralIsToldToTheSeatHost(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		result queue.Result
-		told   int
-	}{{queue.Defer(queue.DeferExecutorHolds, "this node may not decide the seat's mail"), 1}, {queue.Ack(), 0}} {
-		var told []string
-		d := &Dispatcher{
-			NoteDeferred: func(handle string) { told = append(told, handle) },
-			Meet: func(context.Context, string, []*events.Event, inbox.Conditions, inbox.Screening) (
-				*sandbox.RoomClaim, queue.Result, bool) {
-				return nil, tc.result, true
-			},
-		}
-		got := d.Dispatch(t.Context(), "swe", []*events.Event{
-			events.New(types.MeetMessage{Seq: 1, From: "lead", Text: "x"}, events.TraceContext{})})
-		if got.Outcome != tc.result.Outcome || len(told) != tc.told {
-			t.Errorf("a meet's %v came back %v and told the host %d times, want %d", tc.result.Outcome,
-				got.Outcome, len(told), tc.told)
 		}
 	}
 }

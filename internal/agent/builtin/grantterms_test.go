@@ -1,6 +1,7 @@
 package builtin_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,30 +12,21 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// THE TOOL SPEAKS EVERY GRANT LANE'S OWN WORDS: its description names each
-// lane's refusal and what a grant there names, so an agent refused at any of
-// them knows to ask, and in what terms. Mutation: write one vendor's words
-// into the description and the others go unnamed.
-func TestRequestAccessNamesEveryGrantLanesRefusalAndPermission(t *testing.T) {
+// EVERY LANE THAT TAKES GRANTS CAN BE ASKED FOR: a seat refused at one the
+// schema leaves out has no way to name it. Mutation: offer the first lane
+// alone and the other three go missing.
+func TestRequestAccessOffersEveryGrantLane(t *testing.T) {
 	t.Parallel()
 	entry, ok := workRegistry(t, grantDeps(newFakeTracker(), newGrantDesk())).Lookup(builtin.RequestAccessTool)
 	if !ok {
 		t.Fatal("request_access is not registered")
 	}
-	desc := entry.Tool.Description()
-	params := entry.Tool.Parameters()["properties"].(map[string]any)
-	permission := params["permission"].(map[string]any)["description"].(string)
-	for _, lane := range seataccess.GrantLanes() {
-		terms := seataccess.GrantTermsOf(lane)
-		if !strings.Contains(desc, terms.Refusal) {
-			t.Errorf("the description names no %s refusal (%s)", lane, terms.Refusal)
+	offered, _ := entry.Tool.Parameters()["properties"].(map[string]any)["integration"].(map[string]any)["enum"].([]string)
+	for _, lane := range []seataccess.Lane{seataccess.LaneCloudflare, seataccess.LaneScaleway,
+		seataccess.LaneAWS, seataccess.LaneGoogleCloud} {
+		if !slices.Contains(offered, string(lane)) {
+			t.Errorf("`integration` offers %v, not %s", offered, lane)
 		}
-		if !strings.Contains(permission, terms.Permission) {
-			t.Errorf("`permission` does not say what a %s grant names (%s)", lane, terms.Permission)
-		}
-	}
-	if len(seataccess.GrantLanes()) < 4 {
-		t.Fatalf("grant lanes %v, want Cloudflare, Scaleway, AWS and Google Cloud", seataccess.GrantLanes())
 	}
 }
 

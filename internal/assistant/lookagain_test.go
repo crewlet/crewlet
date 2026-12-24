@@ -99,7 +99,7 @@ func TestAnActAfterACancelledActWaitsForARead(t *testing.T) {
 	f.Follow(retry.TurnID, 0)
 	told := requestsText(f.Model.Requests()[asked])
 	if !strings.Contains(told, "1 sent and never confirmed, so it may have been taken") ||
-		!strings.Contains(told, "never repeated on a guess") {
+		!strings.Contains(told, "Never repeat on a guess") {
 		t.Errorf("the retry was not told the last run's unconfirmed act:\n%s", told)
 	}
 	lead, fenced, found := strings.Cut(told, "Crewlet recorded the last run's acts")

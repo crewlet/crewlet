@@ -186,6 +186,10 @@ type homeOnlyCell struct {
 
 func (*homeOnlyCell) KeepsHomeOnly() {}
 
+func (c *homeOnlyCell) ScrubHome(ctx context.Context, _ Sandbox, secrets []string) error {
+	return c.ScrubTaken(ctx, KeptBox{}, secrets)
+}
+
 // A KEPT HOME TAKEN INTO A NEW BOX IS TOLD WHAT WENT WITH THE OLD ONE: the next
 // turn of a cell keeping only the home continues in it, handed the lead of a
 // box made again over its home (what it wrote outside `$HOME` is gone), never

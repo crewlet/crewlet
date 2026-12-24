@@ -256,7 +256,9 @@ arrived, and about four copies of it were carried in four times its crossing.
 The store's consumer beats at the pass's quiet for what it watches, so the same
 records arrived once, at 20.5 and 25.6 seconds. The cost is a lost consumer
 noticed after up to twice that quiet: six minutes for a run's watch across a
-link, ten seconds in process. The marker sweep's consumer carries headers
+link, ten seconds in process. One lost before it was made, with a broker member
+that left, costs
+[two seconds](../guides/deployment.md#a-clustered-node-is-given-longer-to-create-them). The marker sweep's consumer carries headers
 alone, which cross in milliseconds, and beats every five seconds. The pass of
 the sandbox runs' **standing** carries headers alone too: the seat, the
 handle's SHA-256 and the lease epoch a run's writer states as headers in the

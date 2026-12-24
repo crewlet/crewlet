@@ -295,10 +295,10 @@ func (t *codeBranchWrite) Name() string {
 func (t *codeBranchWrite) Description() string {
 	switch t.kind {
 	case gitlet.WriteCommitFiles:
-		return "Commit a small change to a branch's files, built on the server as one push — anything to build " +
-			"or test belongs in a checkout. `files`, one operation a path: `put` (`content`, or `blob_oid` of a " +
-			"file the repository holds; `mode` 100755 executable, 120000 a link to `content`), `edit` (`old`, " +
-			"which must occur exactly once, and `new`), `delete`, `move` (`to`), `mode`."
+		return "Commit a small change to a branch's files as one push. What you must build or test belongs in a " +
+			"checkout. `files` holds one operation a path: `put` (`content`, or `blob_oid` of a file the " +
+			"repository holds; `mode` 100755 is executable, 120000 a link to `content`), `edit` (`old`, which " +
+			"must occur exactly once, and `new`), `delete`, `move` (`to`), `mode`."
 	case gitlet.WriteRevert:
 		return "Commit the revert of one commit onto a branch. On a conflict nothing is committed, and each " +
 			"path's stages are answered by id for " + CodeReadTool + "."
@@ -670,7 +670,7 @@ func (t *codeRepoWrite) Name() string { return t.tool }
 func (t *codeRepoWrite) Description() string {
 	switch t.tool {
 	case CodeCreateRepoTool:
-		return "Create a repository: a project a unit owns, or your own scratch repository for an experiment, " +
+		return "Create a repository: a project a unit owns, or your own scratch repository, " +
 			"`<your handle>.<name>`, which expires once it sits idle."
 	case CodeUpdateRepoTool:
 		return "Change a repository, one thing a call: its settings, or `archived` (read-only, and back), or " +
@@ -680,9 +680,9 @@ func (t *codeRepoWrite) Description() string {
 	case CodeRestoreRepoTool:
 		return "Restore a deleted repository as it was."
 	}
-	return "Set the protection of the branches or tags a pattern names, or take it away (`remove`). Each " +
-		"field changes that field alone, the rest of the rule kept (a new rule: direct_push persons, no " +
-		"force or delete, no gate); `remove_gate` drops the merge gate."
+	return "Set the protection of the branches or tags a pattern names, or `remove` it. A field you leave out " +
+		"keeps its value; in a new rule, direct_push is persons, with no force, delete or merge gate. " +
+		"`remove_gate` drops the merge gate."
 }
 
 // ownerShape is how an owner argument is spelled, as the read tools answer
@@ -714,11 +714,6 @@ func (t *codeRepoWrite) Parameters() map[string]any {
 		props["path_owners"] = map[string]any{"type": "object",
 			"description": "Globs given to or taken from a project's owners: {\"add\": [{\"owner\": …, " +
 				"\"paths\": [glob]}], \"remove\": [the same]}."}
-		props["mirror_from"] = map[string]any{"type": "object",
-			"description": "A person's: the pull mirror, {\"url\", \"credential\": \"${VAR}\"}; {} removes it."}
-		props["mirror_to"] = map[string]any{"type": "object",
-			"description": "A person's: the push mirror, {\"url\", \"credential\", \"as\": a handle, \"refs\"}; " +
-				"{} removes it."}
 		props["archived"] = map[string]any{"type": "boolean"}
 		props["rename_to"] = map[string]any{"type": "string"}
 	case CodeDeleteRepoTool:
@@ -736,7 +731,16 @@ func (t *codeRepoWrite) Parameters() map[string]any {
 		props["remove_gate"] = map[string]any{"type": "boolean"}
 		required = []string{"repo", "pattern"}
 	}
-	return t.deps.ops.param(map[string]any{"type": "object", "properties": props, "required": required})
+	schema := map[string]any{"type": "object", "properties": props, "required": required}
+	if t.tool == CodeUpdateRepoTool {
+		schema = t.deps.ops.forPeople(schema, map[string]any{
+			"mirror_from": map[string]any{"type": "object",
+				"description": "The pull mirror, {\"url\", \"credential\": \"${VAR}\"}; {} removes it."},
+			"mirror_to": map[string]any{"type": "object",
+				"description": "The push mirror, {\"url\", \"credential\", \"as\": a handle, \"refs\"}; {} removes it."},
+		})
+	}
+	return t.deps.ops.param(schema)
 }
 
 // gateParams puts a branch rule's merge gate fields in a protect call's
@@ -990,8 +994,9 @@ func updateRequest(tool string, args map[string]any) (gitlet.LifecycleRequest, *
 		change.PathOwners = &owners
 	}
 	// THE MIRRORS, each set whole or removed by {} ([gitlet.RepoChange.MirrorFrom]),
-	// are a person's alone (U49 a): the deciding data node refuses an agent's
-	// call as not_permitted, so this tool never filters it.
+	// are a person's alone (U49 a), so only their surface offers them
+	// ([operations.forPeople]), and the deciding data node refuses an agent's
+	// call as not_permitted whatever offered it.
 	if raw, ok := args["mirror_from"]; ok {
 		var from gitlet.MirrorSource
 		if err := decodeArg(raw, &from); err != nil {
@@ -1020,10 +1025,8 @@ func updateRequest(tool string, args map[string]any) (gitlet.LifecycleRequest, *
 		}
 	}
 	if asked != 1 {
-		r := failed(fmt.Sprintf("%s changes ONE thing a call: its settings (any of `description`, "+
-			"`default_branch`, `visibility`, `search`, `owner`, `path_owners`, `mirror_from`, `mirror_to`), "+
-			"`archived`, or `rename_to` — "+
-			"each is a record of its own.", tool))
+		r := failed(fmt.Sprintf("%s changes ONE thing a call: `archived`, `rename_to`, or its settings, which are "+
+			"any of its other arguments together. Each is a record of its own.", tool))
 		return gitlet.LifecycleRequest{}, &r
 	}
 	switch {

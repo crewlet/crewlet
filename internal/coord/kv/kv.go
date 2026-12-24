@@ -775,7 +775,7 @@ func readBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.Ke
 	return bucketFacts{
 		stream:   info.Config.Name,
 		age:      info.Config.MaxAge,
-		replicas: info.Config.Replicas,
+		replicas: jsprovision.Copies(info.Config.Replicas, info.Config.Metadata),
 	}, nil
 }
 

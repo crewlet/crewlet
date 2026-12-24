@@ -97,11 +97,8 @@ var _ tools.SeatCallable = (*resetSessionPlans)(nil)
 func (t *resetSessionPlans) Name() string { return ResetSessionPlansTool }
 
 func (t *resetSessionPlans) Description() string {
-	return "Reset the plans and task lists an agent seat's conversation carries: the next " +
-		"launch continuing it, on any node, starts without them, while its transcript is " +
-		"kept. Name the conversation by one of its turns. A job running now keeps what its " +
-		"harness holds until it ends. Only a harness keeping its plans as files beside its " +
-		"session can be reset; any other is refused, saying why."
+	return "Reset the plans and task lists an agent's conversation carries: the next launch continuing " +
+		"it starts without them, its transcript kept. A job running now keeps what it holds until it ends."
 }
 
 func (t *resetSessionPlans) Parameters() map[string]any {
@@ -110,7 +107,7 @@ func (t *resetSessionPlans) Parameters() map[string]any {
 		"properties": map[string]any{
 			"handle": map[string]any{
 				"type":        "string",
-				"description": "The handle of the agent seat whose conversation it is.",
+				"description": "The agent seat whose conversation it is.",
 			},
 			"turn_id": map[string]any{
 				"type":        "string",

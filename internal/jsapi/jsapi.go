@@ -184,6 +184,15 @@ const RequestTerm = 5 * time.Second
 // term, never a lease's heartbeat (the package doc, "A window across a link").
 const WindowCrossing = RequestTerm - jsprovision.ReadTerm
 
+// Across is t for requests that cross a link: a consumer its maker alone reads
+// ([jsprovision.MakeOwn]) is taken for lost only after [RequestTerm], inside
+// which its reply crosses behind all the link's window holds out
+// ([WindowCrossing]).
+func Across(t jsprovision.Timing) jsprovision.Timing {
+	t.OwnTerm = max(t.OwnTerm, RequestTerm)
+	return t
+}
+
 // Client is a JetStream client over nc that speaks this API, its every
 // request held to [RequestTerm] where its caller set no deadline.
 func (a API) Client(nc *nats.Conn) (jetstream.JetStream, error) {

@@ -89,3 +89,19 @@ func TestWhatTheRowsHoldThatTheLogLost(t *testing.T) {
 		})
 	}
 }
+
+// LOST RECORDS ARE NAMED AS THEY LIE: a run by its ends, and one the log still holds others
+// among by its count too, so nobody looks for a record that is there.
+func TestLostRowsAreNamedAsTheyLie(t *testing.T) {
+	t.Parallel()
+	for want, l := range map[string]statelog.LostRows{
+		"record 7 of S":              {Stream: "S", From: 7, To: 7, Count: 1},
+		"records 5 to 6 of S":        {Stream: "S", From: 5, To: 6, Count: 2},
+		"3 records of S from 5 to 9": {Stream: "S", From: 5, To: 9, Count: 3},
+		"records of S up to 9":       {Stream: "S", To: 9},
+	} {
+		if got := l.String(); got != want {
+			t.Errorf("%+v says %q, want %q", l, got, want)
+		}
+	}
+}

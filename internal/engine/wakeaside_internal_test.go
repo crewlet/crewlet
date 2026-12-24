@@ -61,9 +61,8 @@ func newBesideDispatcher(conds inbox.Conditions,
 			b.holds++
 			return full()
 		},
-		HoldSandbox:  func(context.Context, string) { b.sandboxHolds++ },
-		NoteDeferred: func(string) {},
-		Now:          time.Now,
+		HoldSandbox: func(context.Context, string) { b.sandboxHolds++ },
+		Now:         time.Now,
 	}
 	return b
 }
@@ -420,7 +419,7 @@ func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispa
 	var mu sync.Mutex
 	var ran [][]string
 	d := &Dispatcher{
-		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now, NoteDeferred: func(string) {},
+		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now,
 		Turn: func(_ context.Context, req Request) (turn.Result, error) {
 			mu.Lock()
 			defer mu.Unlock()

@@ -1,10 +1,13 @@
 package brokertest
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -19,6 +22,81 @@ import (
 func Unopenable(t testing.TB, storeDir, stream string) (mend func()) {
 	t.Helper()
 	return loop(t, messageDir(t, storeDir, stream))
+}
+
+// UnopenableLog is [Unopenable] for the raft log of the one replicated stream that broker
+// keeps, for a broker that has no file of it open ([LogFiles]): it closes the log at the next
+// entry. One that has a file open goes on writing to it, and never notices.
+func UnopenableLog(t testing.TB, storeDir string) (mend func()) {
+	t.Helper()
+	return loop(t, logDir(t, storeDir))
+}
+
+// UnopenableSnapshots is [Unopenable] for the snapshots of that log. A broker stopped
+// meanwhile takes none, so its log keeps every entry since the last one, as after a kill.
+func UnopenableSnapshots(t testing.TB, storeDir string) (mend func()) {
+	t.Helper()
+	return loop(t, filepath.Join(filepath.Dir(logDir(t, storeDir)), "snapshots"))
+}
+
+// LogFiles is the files of that log and how long each is. A broker that starts opens none of
+// them to write before the first entry, unless the log holds nothing after its last snapshot:
+// then it begins a new file at once, and has that open (nats-server, setupLastSnapshot and
+// purgeLocked). A stop takes a snapshot of all that was applied, so the log it leaves is empty
+// wherever the member had applied the last entry. Where the files are the same after a start
+// as while the broker was stopped, it has none open.
+func LogFiles(t testing.TB, storeDir string) map[string]int64 {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(logDir(t, storeDir), "*.blk"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("brokertest: the stream's log is in %q (%v), want one file at least", files, err)
+	}
+	sizes := make(map[string]int64, len(files))
+	for _, file := range files {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatalf("brokertest: read the stream's log: %v", err)
+		}
+		sizes[filepath.Base(file)] = info.Size()
+	}
+	return sizes
+}
+
+// LogEmptied is whether the log of a raft group that a stopped broker keeps under storeDir
+// holds no entry. What is left of an emptied one is a mark of 30 bytes, a record's head and
+// checksum; an entry has a content too.
+func LogEmptied(t testing.TB, storeDir, group string) bool {
+	t.Helper()
+	const mark = 30
+	pattern := filepath.Join(filepath.Dir(filepath.Dir(logDirs(storeDir))), group, "msgs", "*.blk")
+	files, err := filepath.Glob(pattern)
+	if err != nil || len(files) == 0 {
+		t.Fatalf("brokertest: %s names %v (%v), want one file at least", pattern, files, err)
+	}
+	return !slices.ContainsFunc(files, func(file string) bool {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatalf("brokertest: read a stream's log: %v", err)
+		}
+		return info.Size() > mark
+	})
+}
+
+// logDirs is the pattern of where a broker keeps its replicated streams' raft logs.
+func logDirs(storeDir string) string {
+	return filepath.Join(storeDir, "jetstream", "$SYS", "_js_", "S-*", "msgs")
+}
+
+// logDir is where the broker with its store under storeDir keeps the raft log of its one
+// replicated stream.
+func logDir(t testing.TB, storeDir string) string {
+	t.Helper()
+	pattern := logDirs(storeDir)
+	found, err := filepath.Glob(pattern)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("brokertest: %s names %v (%v), want the log of one stream", pattern, found, err)
+	}
+	return found[0]
 }
 
 // UnopenableBlock is [Unopenable] for one file of stream's messages, its block'th
@@ -36,6 +114,16 @@ func LoseBlock(t testing.TB, storeDir, stream string, block int) {
 		t.Fatalf("brokertest: lose a message file: %v", err)
 	}
 	runtime.GC()
+}
+
+// HasBlock is whether stream's messages have their block'th file from 1.
+func HasBlock(t testing.TB, storeDir, stream string, block int) bool {
+	t.Helper()
+	_, err := os.Stat(blockFile(t, storeDir, stream, block))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("brokertest: look for a message file: %v", err)
+	}
+	return err == nil
 }
 
 // DamageBlock overwrites a page in the middle of one file of stream's messages, its

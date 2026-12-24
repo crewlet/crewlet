@@ -29,24 +29,18 @@ const PlacesRoute = "GET /setup/integrations/{kind}/places"
 func outsideTools() []Tool {
 	return []Tool{{
 		Name: OpenOutsideTool, Kind: KindOutside, Tier: TierRead, Phrase: "open a vendor's page",
-		Description: "Offer the person a page at an integration's vendor as a card they open in a new " +
-			"tab. Every page at a vendor that you mention is a link: call this rather than describing " +
-			"menus, tabs or clicks. Name the integration and either one of its shortcuts (place), or " +
-			"one of its roots and the page's path under it, as the vendor's own address spells it " +
-			"(letters, digits and . _ ~ -, at most " + fmt.Sprint(outside.MaxSegments) + " segments; " +
-			"never a host, query or value). The engine fills the root from the company's settings; " +
-			"never write an address yourself. Where the company holds several of what a root takes " +
-			"(repositories, developer accounts, apps, zones, projects), name which one. Roots, with " +
-			"shortcuts' paths as examples, not as the limit: " + rootsSaid() + ".",
+		Description: "Offer the person a page at an integration's vendor, as a card they open in " +
+			"a new tab, rather than describing how to reach it. Name one of its shortcuts " +
+			"(place), or a root and the page's path under it, never an address. A wrong one is " +
+			"refused with the vendor's own list.",
 		schema: object([]string{"integration"}, map[string]*schema{
-			"integration": oneOf("The integration whose vendor the page is at.", outside.Kinds()...),
-			"place":       oneOf("A shortcut: one of the integration's declared pages.", outside.PlaceIDs()...),
-			"root": oneOf("Where the page's path starts; home is the vendor's console and takes no path.",
+			"integration": oneOf("", outside.Kinds()...),
+			"place":       oneOf("A shortcut.", outside.PlaceIDs()...),
+			"root": oneOf("Where the path starts; home takes none.",
 				outside.RootIDs()...),
-			"path": text("The page's path under root, segments joined by /, as the vendor's own address "+
-				"spells it (settings/variables/actions/new).", outside.MaxPathBytes),
-			"which": text("Which of the company's repositories, developer accounts, apps, zones or projects, "+
-				"where the root takes one.", nameBytes),
+			"path": text("The page's path under root: settings/variables/actions/new.", outside.MaxPathBytes),
+			"which": text("Which repository, account, app, zone or project, where the company "+
+				"has several.", nameBytes),
 		}),
 		Routes: []string{PlacesRoute},
 		Build: func(a map[string]any) (exec.Request, error) {
@@ -57,33 +51,6 @@ func outsideTools() []Tool {
 			return get(PlacesRoute, map[string]string{"kind": v.Kind}, nil)
 		},
 	}}
-}
-
-// rootsSaid is each integration's roots and their shortcuts' paths, as the
-// tool's description lists them.
-func rootsSaid() string {
-	parts := make([]string, 0, len(outside.Vendors()))
-	for _, v := range outside.Vendors() {
-		var roots []string
-		for _, r := range v.Roots {
-			said := r.ID
-			var tails []string
-			for _, p := range v.Places {
-				if p.Root == r.ID && p.Tail != "" && !strings.Contains(p.Tail, "?") {
-					tails = append(tails, p.ID+"="+p.Tail)
-				}
-			}
-			if !r.Tail {
-				said += " (no path)"
-			}
-			if len(tails) > 0 {
-				said += " [" + strings.Join(tails, ", ") + "]"
-			}
-			roots = append(roots, said)
-		}
-		parts = append(parts, v.Kind+": "+strings.Join(roots, ", "))
-	}
-	return strings.Join(parts, "; ")
 }
 
 // OutsideCall is the vendor, target and pick an open_outside call names, held

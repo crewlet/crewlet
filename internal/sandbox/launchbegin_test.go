@@ -130,31 +130,33 @@ func TestWhatEndsALaunchEndsItsPreparation(t *testing.T) {
 	t.Parallel()
 	moved := errors.New("the seat moved")
 	for name, c := range map[string]struct {
-		end  func(t *testing.T, rig *coordRig, over *error)
+		end  func(t *testing.T, rig *coordRig, moves func())
 		want error
 	}{
-		"a stop": {func(t *testing.T, rig *coordRig, _ *error) {
+		"a stop": {func(t *testing.T, rig *coordRig, _ func()) {
 			if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "Ada"}); err != nil {
 				t.Errorf("StopSeat: %v", err)
 			}
 		}, ErrRunEnding},
-		"a moved seat": {func(_ *testing.T, _ *coordRig, over *error) { *over = moved }, moved},
-		"a drain":      {func(*testing.T, *coordRig, *error) {}, nil},
+		"a moved seat": {func(_ *testing.T, _ *coordRig, moves func()) { moves() }, moved},
+		"a drain":      {func(*testing.T, *coordRig, func()) {}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				rig := newCoordRig(t)
 				claimedRun(t, rig, true)
-				var over error
+				var moves, drains func()
 				req := relaunchReq()
-				req.Fence = func() error { return over }
-				var draining error
-				req.Draining = func() error { return draining }
+				req.Fence, moves = overOnce(moved)
+				req.Draining, drains = overOnce(errors.New("the node drains"))
 				rig.runner.Prepare = func(ctx context.Context) error {
-					c.end(t, rig, &over)
+					// THE ASKING HAS BEGUN, and waits: what it shares with the case unguarded is
+					// then a race in every run, not in some.
+					synctest.Wait()
+					c.end(t, rig, moves)
 					if c.want == nil {
-						draining = errors.New("the node drains")
+						drains()
 					}
 					select {
 					case <-ctx.Done():
@@ -193,22 +195,22 @@ func TestALaunchOverAsItsBoxIsReadyOpensNoJob(t *testing.T) {
 	t.Parallel()
 	moved := errors.New("the seat moved")
 	for name, c := range map[string]struct {
-		end  func(rig *coordRig, over *error)
+		end  func(rig *coordRig, moves func())
 		want error
 	}{
-		"a moved seat":         {func(_ *coordRig, over *error) { *over = moved }, moved},
-		"a turn past its hour": {func(rig *coordRig, _ *error) { rig.now = rig.now.Add(2 * time.Hour) }, nil},
+		"a moved seat":         {func(_ *coordRig, moves func()) { moves() }, moved},
+		"a turn past its hour": {func(rig *coordRig, _ func()) { rig.now = rig.now.Add(2 * time.Hour) }, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) { // No second passes before the write.
 				rig := newCoordRig(t)
 				claim := claimedRun(t, rig, true)
-				var over error
+				var moves func()
 				req := relaunchReq()
-				req.Fence = func() error { return over }
+				req.Fence, moves = overOnce(moved)
 				req.Turn.Deadline = rig.coordinator.fleet().DeadlineIn(time.Hour)
-				rig.runner.Prepare = func(context.Context) error { c.end(rig, &over); return nil }
+				rig.runner.Prepare = func(context.Context) error { c.end(rig, moves); return nil }
 				if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, c.want) {
 					t.Fatalf("Launch = %v, want %v", err, c.want)
 				}
@@ -381,6 +383,18 @@ func TestATurnWhoseCapPassesInASilentStoreEndsAsPastIt(t *testing.T) {
 			})
 		})
 	}
+}
+
+// overOnce answers err once over is called, whichever goroutine asks: a launch asks its
+// fence and its drain from one of its own too ([LaunchRequest.Fence]).
+func overOnce(err error) (asked func() error, over func()) {
+	var is atomic.Bool
+	return func() error {
+		if is.Load() {
+			return err
+		}
+		return nil
+	}, func() { is.Store(true) }
 }
 
 // overFrom answers err from when on.

@@ -2,15 +2,16 @@ package seataccess
 
 // GrantTerms is how an agent reads one lane's grants, in the vendor's own
 // terms: what the vendor answers a call the credential lacks a permission for,
-// what a grant names, and what its scope entries are. The request tool and a
-// seat's access note are written from it, so neither names a vendor itself.
+// what a grant names, and what its scope entries are. A seat's access note and
+// the question a request asks a person are written from it, so neither names a
+// vendor itself.
 type GrantTerms struct {
 	// Refusal is the vendor's answer to a missing permission, as an agent
 	// meets it: `403 "request is not authorized"`.
 	Refusal string
 
 	// Permission is what a grant names, with an example: "a permission
-	// group's API name, such as `Origin Write`".
+	// group, such as `Origin Write`".
 	Permission string
 
 	// Scope is what a scope entry is and what none means; empty where a

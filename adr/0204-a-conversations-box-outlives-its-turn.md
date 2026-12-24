@@ -6,6 +6,11 @@
   - `internal/sandbox.TestAConversationsNextTurnContinuesInTheBoxItsLastTurnLeft`
   - `internal/sandbox.TestABoxIsKeptOnlyForANextTurnThatCanContinueInIt`
   - `internal/sandbox.TestAKeptBoxHoldsNoCredentialItWasHanded`
+  - `internal/sandbox.TestEveryValueIsRecordedBeforeItIsInTheBox`
+  - `internal/sandbox.TestABoxTakenAgainIsScrubbedOfItsUnfinishedLaunchFirst`
+  - `internal/sandbox.TestALaunchInItsTurnsBoxRecordsWhatItHandsItFirst`
+  - `internal/sandbox.TestABoxOfAnUnknownHomeIsNeitherTakenNorSealed`
+  - `internal/sandbox.TestEveryFieldALaunchHandsItsBoxIsAccountedFor`
   - `internal/sandbox.TestNoSweepReclaimsAKeptBox`
   - `internal/sandbox.TestTheWatchReleasesAKeptBoxNoNextTurnCanTake`
   - `internal/sandbox.TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst`
@@ -214,7 +219,12 @@ refusing, withdrawing or gone.
 removed at the stop, and the box's home is scanned for every value the run was
 handed by the home cache's own scan (`homecache.Scrub`); a path holding one is
 removed and named to the next turn. The take writes the launch's own
-credentials again. **The session is always restored from its kept copy**, into
+credentials again. **A taken box's record says what it was handed**
+(`KeptBox.Handed`, sealed for that box), each value written there before it is
+in the box and gone from there only once a scan has read the home whole, so
+whoever has the box next scans for all of it first. A launch that goes on in its
+own turn's box does the same, in the run's set too. A box with such a set is
+never sealed. **The session is always restored from its kept copy**, into
 a kept box too, over the box's own copy, so a turn continued in place and one
 restored elsewhere start from the same scrubbed, possibly trimmed, session.
 

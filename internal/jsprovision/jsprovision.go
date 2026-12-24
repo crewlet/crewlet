@@ -84,7 +84,9 @@
 // every read only a leader answers, because a member that still believes in a
 // lost leader stays silent. A WRITE's reply is held until the object has a
 // leader and its repeat is a second fact, so [Timing.Ask] waits [Timing.AskTerm]
-// and abandons the one request before asking again. A read is never asked past
+// and abandons the one request before asking again. A consumer its maker ALONE
+// READS is a write whose reply nothing holds and whose repeat is no second fact:
+// it is asked for as a read is ([MakeOwn]). A read is never asked past
 // [LookupBudget], and nothing is asked again once its deadline has passed,
 // whether or not its context says so yet: a timer runs late on a stalled
 // process, and a request re-sent past the bound is one its caller gave up on.
@@ -315,6 +317,9 @@ type Timing struct {
 	// dropped and the next is sent beside it — every request of a
 	// read-back and of [ReadWith] — see [ReadTerm].
 	ReadTerm time.Duration
+	// OwnTerm is how long a consumer its maker alone reads is waited for
+	// before another is asked for beside it — see [OwnTerm] and [MakeOwn].
+	OwnTerm time.Duration
 	// PlacementRetry is how often an answered refusal is asked again — see
 	// [PlacementRetry].
 	PlacementRetry time.Duration
@@ -340,6 +345,7 @@ func (c Clustered) Timing() Timing {
 		ReAsk:          ReAsk,
 		ReadBack:       ReadBack,
 		ReadTerm:       ReadTerm,
+		OwnTerm:        OwnTerm(bool(c)),
 		PlacementRetry: PlacementRetry,
 	}
 }
@@ -358,7 +364,8 @@ func (t Timing) Unset() error {
 	if err := refuseUnset(span{"Budget", t.Budget}, span{"Sequence", t.Sequence},
 		span{"Lookup", t.Lookup}, span{"AskTerm", t.AskTerm},
 		span{"ReAsk", t.ReAsk}, span{"ReadBack", t.ReadBack},
-		span{"ReadTerm", t.ReadTerm}, span{"PlacementRetry", t.PlacementRetry}); err != nil {
+		span{"ReadTerm", t.ReadTerm}, span{"OwnTerm", t.OwnTerm},
+		span{"PlacementRetry", t.PlacementRetry}); err != nil {
 		return err
 	}
 	return t.unfollowed()
@@ -511,6 +518,19 @@ func heard(absent, unanswered error) error {
 // [AskTerm]: a solo broker drops no read. The test holds that two hung asks
 // fit inside [ReadBack], not a count.
 const ReadTerm = time.Second
+
+// OwnTerm is how long a consumer its maker alone reads ([MakeOwn]) is waited
+// for before another is asked for beside it. CLUSTERED, A READ'S TERM: a group
+// that can make one does in a round trip or two, no election holds its reply,
+// and one nobody answers was lost with a member. SOLO, ALL THE TIME IT IS GIVEN
+// ([AskTerm]), so it is asked for once: there is no member to lose it with, and
+// an unanswered one is the file store still working, which a second loads more.
+func OwnTerm(clustered bool) time.Duration {
+	if clustered {
+		return ReadTerm
+	}
+	return AskTerm(clustered)
+}
 
 // Place runs create until the cluster stops refusing to place the object, or a
 // consumer of its name stops closing ([ConsumerClosing]), while ctx allows.

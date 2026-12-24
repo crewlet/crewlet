@@ -17,7 +17,11 @@ import (
 // list, which the next drain takes first. Nothing is copied or republished, so
 // the broker's own state is the record: a node that dies holding it leaves it
 // to the ack window, and a release or a stop hands it back at one delivery as
-// fetched-and-undispatched mail is ([attachment.handBackAside]).
+// fetched-and-undispatched mail is ([attachment.handBackAside]). Should a window
+// lapse, the broker delivers the message again: to this attachment, where the
+// newer delivery takes the older's place ([attachment.supersede],
+// [attachment.newest]), or to a peer, which may then handle it beside this one.
+// One still on its way as the message is acknowledged reaches a handler too.
 
 // asideDelivery is one delivery an attachment holds aside, under the key a
 // Readmit names it by.
@@ -48,6 +52,25 @@ const (
 	asideNoKey = "set aside under no key"
 	asidePast  = "set aside past the attachment's bound"
 )
+
+// supersede forgets the delivery a holds, aside, readmitted or behind a deferral,
+// or owes a spaced return of, of the message d delivers again: its ack window
+// lapsed, on a node that stalled or lost its broker for as long. THE NEWER ONE
+// STANDS FOR THE MESSAGE: it carries the count the broker has spent, and what
+// answers it settles the message, by its sequence. Kept beside it, the older
+// would take a second of [queue.MaxAside]'s places and reach a handler too, and
+// its return would reschedule the newer under its handler. LOCKED IN THIS ORDER,
+// aside, then what is owed, then a mailbox, wherever two are held.
+func (a *attachment) supersede(d delivery) {
+	a.asideMu.Lock()
+	defer a.asideMu.Unlock()
+	a.aside = slices.DeleteFunc(a.aside, func(held asideDelivery) bool { return d.sameMessage(held.delivery) })
+	a.readmitted = slices.DeleteFunc(a.readmitted, d.sameMessage)
+	a.behind = slices.DeleteFunc(a.behind, d.sameMessage)
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	a.spaced = slices.DeleteFunc(a.spaced, func(r spacedReturn) bool { return d.sameMessage(delivery{seq: r.seq}) })
+}
 
 // setAside keeps items aside under key ([queue.OutcomeAside]). A Readmit of
 // key since their handler began readmits them at once; a partition naming no

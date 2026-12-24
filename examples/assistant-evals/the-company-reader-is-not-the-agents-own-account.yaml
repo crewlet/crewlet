@@ -134,7 +134,7 @@ script:
 expect:
   told:
     - "The company reader (Crewlet's read-only account) and Site Reliability Engineer's own account are two identities"
-    - "told one was already invited, say which, and what the other still needs"
+    - "An agent's own account and the company reader are two identities: say which you mean"
   says: [company reader, own account]
   proposals: 0
   state: completed

@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -168,5 +169,34 @@ func TestTheClaudeCodePointIsAskedAsTheRunStarts(t *testing.T) {
 		}
 		inBox(t, box, `[ "$(readlink `+executor.PathsFor(box).ClaudeConfigDir()+`/.claude.json)" = `+
 			executor.PathsFor(box).ClaudeState()+` ]`)
+	}
+}
+
+// OVER A `.claude` LINKED OUT OF THE HOME THE QUESTION IS ASKED IN THE BOX'S OWN
+// DIRECTORY, as the run will start: its state the home's, the sign-in named where
+// the link leads, and no state left there.
+//
+// Mutations, each red: ask it in the linked directory; name no sign-in directory.
+func TestTheClaudeCodePointOverALinkedDirectoryIsAskedInTheBoxsOwn(t *testing.T) {
+	t.Parallel()
+	runner, box := claudePointBox(t, `{"autoCompactThreshold":167000,"isAutoCompactEnabled":true}`, `{"effective":{}}`)
+	p, linked := executor.PathsFor(box), t.TempDir()
+	stand := boxFile(t, box, p.BinDir()+"/claude")
+	writeBoxStandIn(t, box, p.BinDir()+"/claude", strings.Replace(stand, "#!/bin/sh\n",
+		"#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR $CLAUDE_SECURESTORAGE_CONFIG_DIR\" > \"$HOME/asked-in\"\n", 1))
+	if err := os.Symlink(linked, p.ClaudeConfigDir()); err != nil {
+		t.Fatal(err)
+	}
+	if point, err := runner.ReadBoxPoint(t.Context(), box, sandbox.PointAsk{}); err != nil || point.Tokens != 167_000 {
+		t.Fatalf("the point reads %+v, %v", point, err)
+	}
+	if got, want := boxFile(t, box, box.Home()+"/asked-in"), p.ClaudeRunConfig()+" "+p.ClaudeConfigDir()+"\n"; got != want {
+		t.Errorf("the question was asked in %q, want %q", got, want)
+	}
+	if to, err := os.Readlink(p.ClaudeRunConfig() + "/.claude.json"); err != nil || to != p.ClaudeState() {
+		t.Errorf("its state leads to %q (%v), want %s", to, err, p.ClaudeState())
+	}
+	if _, err := os.Lstat(linked + "/.claude.json"); !os.IsNotExist(err) {
+		t.Errorf("the question left a state file in the linked directory (%v)", err)
 	}
 }

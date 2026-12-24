@@ -47,18 +47,17 @@ while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/
 // what it laid for the box's later runs. in is the one of `container` and `kubernetes`
 // whose case links it inside the home, the other's out of it ([linkedEntry.inside]);
 // `direct` links it both ways. apart is own as a run leaves it in the home of a box
-// that is no person's, "" where every box leaves it as it is. refusedOut says no run
-// starts with it linked out of the home, so every case links it inside.
+// that is no person's, "" where every box leaves it as it is.
 type linkedEntry struct {
 	entry, file, own, lands string
 	apart                   string
 	in                      string
 	engine, stays           bool
-	unwritten, refusedOut   bool
+	unwritten               bool
 }
 
 // inside reports whether backend's case of e links it inside the home.
-func (e linkedEntry) inside(backend string) bool { return e.refusedOut || e.in == backend }
+func (e linkedEntry) inside(backend string) bool { return e.in == backend }
 
 // linkedRunner is one runner's rows: its harness stood in, filing record (a
 // fixture under testdata) as the session a run of theirs works in, and what
@@ -125,16 +124,17 @@ const linkedStartName = "abacus"
 var linkedRunners = map[string]linkedRunner{
 	executor.ClaudeCodeName: {
 		runner: executor.NewClaudeCode,
+		// It reads each entry of `.claude` through its configuration directory, as
+		// Claude Code does, which need not be the home's.
 		stand: standIns(map[string]string{"claude": `#!/bin/sh
 case "$1" in --version) echo '2.1.322 (Claude Code)'; exit 0;; esac
-` + linkedStart + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
+` + strings.Replace(linkedStart, `cp -RL "$HOME/$e"`, `case $e in .claude) e=$CLAUDE_CONFIG_DIR;; .claude/*) e=$CLAUDE_CONFIG_DIR/${e#.claude/};; *) e=$HOME/$e;; esac; cp -RL "$e"`, 1) + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
 p=$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME; mkdir -p "$p" && cp "$c/record" "$p/$s.jsonl"
 printf '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s"}\n' "$s"
 `}),
 		record: "claude/2.1.322/holdings/s1/projects/crewlet/5e55100a-0000-4000-8000-000000000113.jsonl", summary: "PROBE SU",
 		entries: []linkedEntry{
-			// Linked out: TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome.
-			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", refusedOut: true},
+			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", in: "container"},
 			{entry: ".claude/CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", in: "container"},
 			{entry: ".claude/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
 			{entry: ".claude/projects", file: "mine.txt", own: "Mine.\n", in: "container"},
@@ -626,7 +626,7 @@ func TestEveryLinkedEntryLeadsBothWaysInABoxApart(t *testing.T) {
 		kinds := map[bool][]linkedEntry{}
 		for _, e := range r.entries {
 			kinds[e.file == ""] = append(kinds[e.file == ""], e)
-			if !e.refusedOut && e.inside("container") == e.inside("kubernetes") {
+			if e.inside("container") == e.inside("kubernetes") {
 				t.Errorf("%s: %s is linked inside the home on container %v and on kubernetes %v, want one of them", name,
 					e.entry, e.inside("container"), e.inside("kubernetes"))
 			}
@@ -722,7 +722,7 @@ func linkedEntries(t *testing.T, runner string) {
 				for i, e := range group {
 					names[i] = strings.ReplaceAll(e.entry, "/", "_")
 				}
-				in, out := func(linkedEntry) bool { return true }, func(e linkedEntry) bool { return e.refusedOut }
+				in, out := func(linkedEntry) bool { return true }, func(linkedEntry) bool { return false }
 				cases := map[string]func(linkedEntry) bool{" in the home": in, " out of the home": out}
 				if b.name != "direct" { // ONE CASE, half its entries each way: the other backend's has them swapped
 					cases = map[string]func(linkedEntry) bool{" split": func(e linkedEntry) bool { return e.inside(b.name) }}

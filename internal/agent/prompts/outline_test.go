@@ -36,7 +36,7 @@ func outlineCorpus() []outlined {
 				"behavioral_guidelines", "unit", "policies", KeyAccess, "team", "human_colleagues",
 				"your_turn", "escalation", KeyMeet, KeyUntrustedText, KeyYourMemory,
 				KeyThreadContext, KeyOpenAsks, KeySystems,
-				KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging,
+				KeyCode,
 			},
 			nested: map[string][]string{
 				KeyThreadContext: {"## not a heading of ours"},

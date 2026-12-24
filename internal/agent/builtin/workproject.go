@@ -55,46 +55,32 @@ func (t *writeProject) Name() string { return worklet.WriteProjectTool }
 func (t *writeProject) Description() string { return t.DescriptionAmong(nil) }
 
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the create that refuses an undeclared tag, and the read a field set is sent
-// back from, each named where the reader holds it (ADR-0214).
+// the read a field set is sent back from, named where the reader holds it
+// (ADR-0214).
 func (t *writeProject) DescriptionAmong(offered []string) string {
-	return "Change a project's own settings. `tags` is the one part any seat " +
-		"may add to — declare a label before filing work under it, because " +
-		"work is refused a tag its project does not have" + ifOffered(offered, worklet.CreateWorkItemTool,
-		" ("+worklet.CreateWorkItemTool+")") + ". Renaming or " +
-		"archiving a tag, declaring project fields, setting the default " +
-		"assignee, the target date and the stuck window are the project lead's; archiving " +
-		"the project itself takes a person. A project's name, purpose and " +
-		"owning unit come from the org chart and are not writable here." + ifOffered(offered,
-		worklet.DescribeProjectTool, " Read the project's fields with "+worklet.DescribeProjectTool+
-			" before sending `fields`.")
+	return "Change a project's settings. Any seat may add tags; the rest is the project lead's. Its name, " +
+		"purpose and unit come from the org chart." + ifOffered(offered, worklet.DescribeProjectTool,
+		" Read its fields with "+worklet.DescribeProjectTool+" before sending `fields`.")
 }
 
 func (t *writeProject) Parameters() map[string]any {
-	return map[string]any{
+	return t.deps.ops.forPeople(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"project": map[string]any{
-				"type": "string",
-				"description": "The project key, e.g. ENG. Defaults to your " +
-					"own unit's project.",
+				"type":        "string",
+				"description": "A key. Your own unit's by default.",
 			},
 			"tags_add": map[string]any{
 				"type": "array",
-				"description": "Declare these tags. Naming one that already " +
-					"exists is not an error. Any seat may do this.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"slug": map[string]any{
-							"type": "string",
-							"description": "Lower-case letters, digits and " +
-								"hyphens; what a task's `labels` holds.",
-						},
-						"label": map[string]any{
 							"type":        "string",
-							"description": "What a person reads. Defaults to the slug.",
+							"description": "Lower-case letters, digits and hyphens.",
 						},
+						"label":       map[string]any{"type": "string"},
 						"color":       map[string]any{"type": "string"},
 						"description": map[string]any{"type": "string"},
 					},
@@ -102,58 +88,41 @@ func (t *writeProject) Parameters() map[string]any {
 				},
 			},
 			"tags_rename": map[string]any{
-				"type": "object",
-				"description": "Slug to new LABEL. The slug never changes — " +
-					"it is what every task already filed under it holds. " +
-					"The project lead's.",
+				"type":                 "object",
+				"description":          "Slug to its new label.",
 				"additionalProperties": map[string]any{"type": "string"},
 			},
 			"tags_archive": map[string]any{
-				"type": "array",
-				"description": "Slugs that take no new work. One-way, and the " +
-					"tasks already under them keep them. The project lead's.",
-				"items": map[string]any{"type": "string"},
+				"type":        "array",
+				"description": "Slugs that take no new work; one-way.",
+				"items":       map[string]any{"type": "string"},
 			},
 			"fields": map[string]any{
 				"type": "array",
-				"description": "REPLACES this project's own field " +
-					"declarations — send the whole set as it reads now, with your change in it. " +
-					"These sit beside the workspace's, they do not " +
-					"replace them. Each declaration is whole too: a key left " +
-					"out is cleared, `config` and its options included. The " +
-					"project lead's.",
+				"description": "Replaces the project's own field declarations: send the whole " +
+					"set, each whole.",
 				"items": fieldDeclarationSchema(),
 			},
 			"default_assignee": map[string]any{
-				"type": "string",
-				"description": "Who unassigned work lands on. Empty means " +
-					"triage. The project lead's.",
+				"type":        "string",
+				"description": "Who unassigned work goes to; empty means its lead routes it.",
 			},
 			"target_date": map[string]any{
-				"type": []string{"string", "null"},
-				"description": "When the project is meant to be finished: " +
-					"a date (2026-12-18), or an instant, which is stored as " +
-					"the day it falls on on the company's clock. Empty or " +
-					"null clears it. The project lead's.",
-			},
-			"archived": map[string]any{
-				"type": "boolean",
-				"description": "Stops the project taking new work. The " +
-					"project lead's, and a person's own gesture: an agent " +
-					"is refused it even where it leads the project.",
+				"type":        []string{"string", "null"},
+				"description": "A date (2026-12-18); null clears it.",
 			},
 			"stuck_after_hours": map[string]any{
 				"type":    []string{"integer", "null"},
 				"minimum": 0,
 				"maximum": worklet.MaxStuckAfterHours,
-				"description": fmt.Sprintf("How many hours an item in progress "+
-					"here may go unchanged before it reads stuck: %d to %d. "+
-					"Null or 0 restores the default of %d. The project lead's.",
-					worklet.MinStuckAfterHours, worklet.MaxStuckAfterHours,
+				"description": fmt.Sprintf("Hours in progress with no change before an item reads stuck, %d to %d; null "+
+					"restores %d.", worklet.MinStuckAfterHours, worklet.MaxStuckAfterHours,
 					worklet.DefaultStuckAfterHours),
 			},
 		},
-	}
+	}, map[string]any{
+		"archived": map[string]any{"type": "boolean", "description": "Takes no new work. The project lead's."},
+	})
 }
 
 func (t *writeProject) Call(ctx context.Context, args map[string]any) (tools.Result, error) {

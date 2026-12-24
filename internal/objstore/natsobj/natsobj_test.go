@@ -287,17 +287,7 @@ func TestAListingEndsPastMetadataItCannotRead(t *testing.T) {
 	}
 	// AND IT LEAVES NO CONSUMER BEHIND for the broker to reap later: a
 	// collection lists the bucket every hour.
-	stream, err := client.Stream(t.Context(), natsobj.Stream)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := stream.Info(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.State.Consumers != 0 {
-		t.Fatalf("a finished listing left %d consumers on %s", info.State.Consumers, natsobj.Stream)
-	}
+	leavesNoConsumer(t, client, "a finished listing")
 }
 
 // A DELETE LEAVES NOT ONE MESSAGE — no delete marker in the metadata's place —
@@ -327,9 +317,7 @@ func TestADeleteLeavesNoMessage(t *testing.T) {
 	if got := messages(t, client); got != 0 {
 		t.Fatalf("a deleted object left %d messages in %s", got, natsobj.Stream)
 	}
-	if got := consumers(t, client); got != 0 {
-		t.Fatalf("a closed get left %d consumers on %s", got, natsobj.Stream)
-	}
+	leavesNoConsumer(t, client, "a closed get")
 }
 
 // A DELETE REMOVES NOTHING WRITTEN AFTER THE METADATA IT READ: its purge is
@@ -573,9 +561,7 @@ func TestARangeIsFoundByTheMessagesOwnSizes(t *testing.T) {
 			t.Fatalf("Get(%d, %d) = %q, %v; want %q", c.off, c.n, got, err, data[c.off:end])
 		}
 	}
-	if got := consumers(t, client); got != 0 {
-		t.Fatalf("ranged gets left %d consumers", got)
-	}
+	leavesNoConsumer(t, client, "the ranged gets")
 }
 
 // AN OBJECT WHOSE PIECES ARE GONE ENDS BEFORE IT BEGINS — which the store
@@ -680,9 +666,7 @@ func TestAListingWhoseConsumerIsLostFinishesOnItsReplacement(t *testing.T) {
 		t.Fatalf("the listing's last names came from %v, and its consumer %v was deleted "+
 			"under the tenth: nothing stages the replacement this case is for", last, deleted)
 	}
-	if got := consumers(t, client); got != 0 {
-		t.Fatalf("a listing that replaced its consumer left %d behind", got)
-	}
+	leavesNoConsumer(t, client, "a listing that replaced its consumer")
 }
 
 // lostConsumerBound is the most a consumer lost under a read may cost it: the
@@ -851,9 +835,7 @@ func TestAReadWhoseFirstPullNeverArrivedRemakesItsConsumer(t *testing.T) {
 				t.Fatalf("the read made %d consumers, want its own %d and the deaf one's remake",
 					made, c.makes)
 			}
-			if left := consumers(t, client); left != 0 {
-				t.Fatalf("the read left %d consumers behind, the deaf one among them", left)
-			}
+			leavesNoConsumer(t, client, "the read whose first pull never arrived")
 		})
 	}
 }
@@ -883,9 +865,7 @@ func TestAReadRemakesAnUnpulledConsumerOnlySoOften(t *testing.T) {
 		t.Fatalf("the get made %d consumers in %v, want %d: the first and %d remakes",
 			made, wait, want, natsobj.FirstPullRemakes)
 	}
-	if left := consumers(t, client); left != 0 {
-		t.Fatalf("the get left %d consumers behind", left)
-	}
+	leavesNoConsumer(t, client, "the get")
 }
 
 // A READ WHOSE CLIENT SKIPPED A PULL GOES ON A SECOND LATER, not two
@@ -920,9 +900,7 @@ func TestAReadWhoseClientSkippedAPullGoesOn(t *testing.T) {
 	if skipped := skip.skipped.Load(); skipped != 1 {
 		t.Fatalf("%d waits were spent hearing nothing, want the one this case is for", skipped)
 	}
-	if left := consumers(t, client); left != 0 {
-		t.Fatalf("the read left %d consumers behind", left)
-	}
+	leavesNoConsumer(t, client, "the read")
 }
 
 // A READ ON A REPLICA BEHIND THE STREAM'S LEADER READS WHAT THE LEADER HOLDS.
@@ -974,9 +952,7 @@ func TestAReadOnAReplicaBehindTheLeaderReadsWhatTheLeaderHolds(t *testing.T) {
 				t.Fatalf("the read made %d consumers, want %d: the one behind the leader and "+
 					"what read on past it", made, c.makes)
 			}
-			if left := consumers(t, client); left != 0 {
-				t.Fatalf("the read left %d consumers behind", left)
-			}
+			leavesNoConsumer(t, client, "the read")
 		})
 	}
 }
@@ -1042,9 +1018,7 @@ func TestAListingOnAReplicaBehindTheLeaderNamesWhatTheLeaderHeld(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Pending over a listing behind the leader: %v", err)
 			}
-			if left := consumers(t, client); left != 0 {
-				t.Fatalf("the listings left %d consumers behind", left)
-			}
+			leavesNoConsumer(t, client, "the listings")
 		})
 	}
 }
@@ -1073,9 +1047,7 @@ func TestAReadThatStaysBehindTheLeaderAsksAgainOnlySoOften(t *testing.T) {
 		t.Fatalf("the get made %d consumers in %d quiet seconds, want the first, one at once "+
 			"and one a quiet second apart: %d at most", made, pauses, most)
 	}
-	if left := consumers(t, client); left != 0 {
-		t.Fatalf("the get left %d consumers behind", left)
-	}
+	leavesNoConsumer(t, client, "the get")
 }
 
 // lastSeq is the newest sequence the bucket's stream has stored.
@@ -1425,18 +1397,30 @@ func replacedBy(t *testing.T, client jetstream.JetStream, deleted []string) {
 		"from no replacement", now, deleted)
 }
 
-// consumers is how many consumers the bucket's stream has.
-func consumers(t *testing.T, client jetstream.JetStream) int {
+// leavesNoConsumer waits for the bucket's stream to have none: a read has its own
+// removed and waits for no answer ([jsapi.API.Discard]), and the broker takes a
+// removal and a question about the stream off two queues. One it was not asked to
+// remove stays for minutes, well past the wait.
+func leavesNoConsumer(t *testing.T, client jetstream.JetStream, what string) {
 	t.Helper()
 	stream, err := client.Stream(t.Context(), natsobj.Stream)
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := stream.Info(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		info, err := stream.Info(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.State.Consumers == 0 {
+			return
+		}
+		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
+			t.Fatalf("%s left %d consumers on %s", what, info.State.Consumers, natsobj.Stream)
+		}
+		time.Sleep(5 * time.Millisecond) //fixedwait:liveness
 	}
-	return info.State.Consumers
 }
 
 // deadline is a context fit for a read.
@@ -1995,6 +1979,20 @@ func TestABucketReplicatedBelowThisNodeIsRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "stream.replicas") {
 		t.Fatalf("a node configured for three copies opened a bucket kept at "+
 			"one: %v — want a refusal naming stream.replicas", err)
+	}
+
+	// One lowered for as long as a short copy is refilled goes back to three.
+	s, err := c.Stream(t.Context(), natsobj.Stream)
+	if err != nil {
+		t.Fatalf("read the bucket's stream: %v", err)
+	}
+	lowered := s.CachedInfo().Config
+	lowered.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
+	if _, err := c.UpdateStream(t.Context(), lowered); err != nil {
+		t.Fatalf("mark the stream: %v", err)
+	}
+	if _, err := natsobj.Open(t.Context(), c, natsobj.Config{MaxBytes: testCeiling, Replicas: 3}); err != nil {
+		t.Errorf("a bucket that goes back to three copies was refused: %v", err)
 	}
 }
 

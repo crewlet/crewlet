@@ -390,7 +390,7 @@ func TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes(t *testing.T) {
 		Downloads: []string{"AuthKey_DEF456.p8"}}, nil)
 	answer, _ := lastToolAnswer(f, "b1")
 	at := strings.Index(answer.Content, "“Private key” field")
-	saved := strings.Index(answer.Content, "saved to the person's Downloads folder")
+	saved := strings.Index(answer.Content, "is in the person's Downloads folder")
 	fence := strings.LastIndex(answer.Content, "source="+string(provenance.SourceBrowserPage))
 	switch {
 	case at < 0 || !strings.Contains(answer.Content[at:], "AuthKey_ABC123.p8"):
@@ -592,7 +592,7 @@ func TestAStepTheAppDeniesIsToldAsAHandOffCue(t *testing.T) {
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed, &wire.BrowserReport{Code: wire.BrowserDenied}, nil)
 	answer, _ := lastToolAnswer(f, "b1")
 	for _, want := range []string{"would have left the allowed sites", catalog.BrowserHandoffTool,
-		"Do not take it again", "saying why", "no address taken from the page's text"} {
+		"Don't take it again", "saying why", "no address the page wrote"} {
 		if !strings.Contains(answer.Content, want) {
 			t.Errorf("a denied step was told %q, want %q in it", answer.Content, want)
 		}

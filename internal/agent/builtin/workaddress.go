@@ -21,14 +21,10 @@ import "github.com/crewlet/crewlet/internal/worklet"
 // (TestEveryArgumentOfferingAKeySaysWhenToUseTheID).
 const (
 	// itemRef ends the description of an argument naming ONE task.
-	itemRef = "Its key (ENG-42) or its id — and ALWAYS its id when the row " +
-		"or answer you read it from carries `key_collision`: that key opens " +
-		"a different task, the one that claimed it first."
+	itemRef = "Its key (ENG-42), or its id where its row says `key_collision`."
 
 	// itemRefs ends the description of an argument naming SEVERAL.
-	itemRefs = "Each is a key or an id — and the id for any item whose row " +
-		"carries `key_collision`: that key opens a different task, the one " +
-		"that claimed it first."
+	itemRefs = "Each by key, or by id where its row says `key_collision`."
 )
 
 // receiptItem names on a receipt the task it is about: `item`, the address

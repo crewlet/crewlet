@@ -54,7 +54,7 @@ func runOpenCodeNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr
 // <path>", as the launch's sections are; then its skills listed by path
 // ([skillsListing]), since OpenCode lists no skill added after it started
 // (measured); then what the firing left out ([skippedListing]), the listings
-// within one firing's bound ([listingBudget.listings], the left out first).
+// within one firing's bound ([listingBudget.listings]).
 // "" where they hand nothing.
 func openCodeNestedText(handed []handedCheckout, skipped []string) string {
 	var blocks []string

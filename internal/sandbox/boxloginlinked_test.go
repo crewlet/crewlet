@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,7 +159,7 @@ func newLinkedLaunch(t *testing.T, cell Placement, link linkedLogin) *linkedLaun
 		req.Model, req.Spec.Placement, req.Spec.CredentialFiles = "stub/model", cell, files
 		req.Spec.CredentialRules, req.Spec.LoginPaths = testRules(files), wholeFiles(loginRel)
 		req.Given = gives(Given{SignInID: linkedSignIn, Setup: []SetupStep{{Name: "step", EveryBox: true,
-			Commands: []string{seen + " OUT=" + shellword.Quote(l.outside) + `; cd "$HOME" && ` + link.step}}}})
+			Commands: []string{seen + " OUT=" + shellword.Quote(l.outside) + `; cd "$HOME" && ` + l.link.step}}}})
 		return req
 	}
 	return l
@@ -256,14 +257,7 @@ func (l *linkedLaunch) relaunch(t *testing.T, rig *coordRig, change func(*Launch
 func (l *linkedLaunch) relaunched(t *testing.T, rig *coordRig, change func(*LaunchRequest)) (before, now string) {
 	t.Helper()
 	ran := rig.get("t1")
-	rig.suspend("t1")
-	if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(ran.LaunchID), rigLease); err != nil || !won {
-		t.Fatalf("ClaimForResume = %v, %v", won, err)
-	}
-	req := l.spec(launchReq("t1"))
-	req.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox, Told: toldBySavePoint,
-		Summarized: summarizedSameBox, SummarizedTold: toldAsSummary,
-		Count: &ResumedCount{Tokens: 100000}, CountAnchor: "stub"}
+	req := l.again(t, ranIn{rig: rig, turn: "t1"})
 	if change != nil {
 		change(&req)
 	}
@@ -2024,7 +2018,7 @@ func TestALoginIsNotRemovedThroughALink(t *testing.T) {
 	b := newLoginBox(t, newDirect(t), true)
 	theirs := linkOut(t, filepath.Dir(b.boxs), filepath.Base(b.boxs))
 	for _, stepped := range []bool{true, false} {
-		if err := removeLoginFiles(b.layout, []string{loginRel}, stepped); (err == nil) != stepped {
+		if err := removeLoginFiles(b.layout, []string{loginRel}, stepped, map[string]error{}); (err == nil) != stepped {
 			t.Errorf("removeLoginFiles, setup steps just ran %v: %v", stepped, err)
 		}
 	}
@@ -2273,5 +2267,190 @@ func TestAContainerMadeAgainIsAskedForItsVolumes(t *testing.T) {
 	var unplaced *unplacedLoginError
 	if at, placeErr := b.layout.loginPlace(home, loginRel); !errors.As(placeErr, &unplaced) {
 		t.Errorf("the login lies at %q (%v), want it in no place of the home's", at, placeErr)
+	}
+}
+
+// A LOGIN THE BOX'S USER CANNOT TAKE OUT DOES NOT END THE LAUNCH whose steps left it so:
+// the company's, if the launch brings one, is not put in, and the log names the file, why
+// and the way out, one for a step's login and one for an older of the entry's own, and
+// never says that it went. A launch that ran no steps is refused. AND IT IS NEVER THE
+// ENTRY'S AFTER THAT: no record names it, a refresh in it reaches no shared login, the box
+// is neither kept nor continued in, and its session is scrubbed of it.
+//
+// Mutations, each red: end the launch over the file, or over one it takes the login out
+// of; put the company's in over it; tell either login as the other; keep its record; say
+// that it was taken out.
+func TestALoginThatCannotBeTakenOutStaysAndIsSaidSo(t *testing.T) {
+	if os.Geteuid() == 0 {
+		return // root is refused nothing in a directory
+	}
+	const seed, theirs = `{"account":"a","token":"first"}`, `{"account":"b","token":"theirs"}`
+	const noFiles, sharedGone = "the launch brings none", "the shared login is gone"
+	const anothers, older = "the login there cannot be taken out: ", "an older sign-in of this entry stays there, since its directory cannot be written: "
+	whole := harnessprofile.FileRule{RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
+	mixed := harnessprofile.FileRule{LoginKeys: []string{"token", "account"}, RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
+	for name, tc := range map[string]struct {
+		dir, step, holds, why string
+		rule                  harnessprofile.FileRule
+	}{
+		"a step's":                              {".claude", `printf %s "$OUT" > ` + loginRel, theirs, anothers, whole},
+		"a step's behind a link":                {"ro", `mkdir ro && printf %s "$OUT" > ro/x.json && ln -sf ../ro/x.json ` + loginRel, theirs, anothers, whole},
+		"a step's beside settings":              {".claude", `printf '{"theme":"dark",%s' "${OUT#?}" > ` + loginRel, `{"theme":"dark",` + theirs[1:], anothers, mixed},
+		"the entry's older one":                 {".claude", "true", seed, older, whole},
+		"the entry's older one behind a link":   {"ro", `mkdir ro && mv ` + loginRel + ` ro/x.json && ln -s ../ro/x.json ` + loginRel, seed, older, whole},
+		"the entry's, the launch bringing none": {".claude", "true", seed, noFiles, whole},
+		"the entry's, the shared one gone":      {".claude", "true", seed, sharedGone, whole},
+	} {
+		for _, stepped := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, setup steps just ran %v", name, stepped), func(t *testing.T) {
+				logs, local, shared := captureLogs(t), newDirect(t), filepath.Join(t.TempDir(), "credentials.json")
+				writeFile(t, shared, seed)
+				files, rules := map[string]string{loginRel: shared}, map[string]harnessprofile.FileRule{loginRel: tc.rule}
+				b := loginBox{local: local, Sandbox: mustCreate(t, local,
+					Spec{TurnID: "t1", Placement: Direct, CredentialFiles: files, CredentialRules: rules})}
+				layout, err := local.layout(b.ID())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = writeRecord(layout, setupRecord, []byte("setup")); err != nil {
+					t.Fatal(err)
+				}
+				b.inHomeOf(t, theirs, tc.step)
+				shut := filepath.Join(b.Home(), tc.dir)
+				if err = setDirMode(shut, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = setDirMode(shut, 0o700) })
+				now := seed
+				brought, keptOut := files, loginRel
+				switch tc.why {
+				case older: // the entry was signed in anew since
+					now = `{"account":"c","token":"anew"}`
+					writeFile(t, shared, now)
+				case noFiles:
+					brought, keptOut = nil, ""
+				case sharedGone:
+					now, keptOut = "", ""
+					if err = os.Remove(shared); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !stepped {
+					if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), brought, rules, rules, false); !errors.Is(err, fs.ErrPermission) {
+						t.Errorf("a launch that ran no steps ends with %v, want why the login cannot be taken out", err)
+					}
+					return
+				}
+				held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), brought, rules, rules)
+				if err != nil || held.keptOut != keptOut {
+					t.Fatalf("HoldSeeded: %+v, %v, want the launch to go on, its login kept out for %q", held, err, keptOut)
+				}
+				if got := readOr(t, filepath.Join(b.Home(), loginRel)); got != tc.holds {
+					t.Errorf("the path holds %q, want it as the steps left it", got)
+				}
+				said := logs.String()
+				if !strings.Contains(said, "msg=local_sandbox_credential_passed_by") || strings.Contains(said, "msg=local_sandbox_login_replaced") {
+					t.Errorf("the log says %q, want that the login stays, and never that it was taken out", said)
+				}
+				if strings.Contains(said, "msg=local_sandbox_login_not_put_in") != (keptOut != "") || strings.Contains(said, tc.why) != (keptOut != "") ||
+					strings.Contains(said, "role.sandbox.env") != (tc.why == anothers) ||
+					strings.Contains(said, "leave its directory one the box's user can write") != (tc.why == older) {
+					t.Errorf("the log says %q, want the file, why and the way out", said)
+				}
+				if record, err := seededLogins(layout); err != nil || len(record) != 0 {
+					t.Errorf("the box's record of its entry's logins is %v (%v), want none", record, err)
+				}
+				b = b.restarted(t)
+				if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != tc.holds {
+					t.Errorf("a session is scrubbed of %q (%v), want the login that stayed", found, err)
+				}
+				if _, err = b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+					t.Error("the box is kept with a login the entry does not sign in by")
+				}
+				if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), brought, rules, rules, false); err == nil {
+					t.Error("a next launch continues in the box")
+				}
+				if err = setDirMode(shut, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				at := loginRel
+				if tc.dir == "ro" {
+					at = "ro/x.json"
+				}
+				writeHome(t, b, at, strings.NewReplacer("first", "rotated", "theirs", "rotated").Replace(tc.holds))
+				if err = b.local.Kill(t.Context(), b.ID()); err != nil {
+					t.Fatalf("Kill: %v", err)
+				}
+				if got := readOr(t, shared); got != now {
+					t.Errorf("the shared login = %q, want %q: the box's is not the entry's", got, now)
+				}
+			})
+		}
+	}
+}
+
+// A LOGIN IS ON RECORD BEFORE ANY IS TAKEN OUT, one that then cannot be among them; and
+// where the record refuses, none is, whatever could be. The scan covers what stayed.
+//
+// Mutations, each red: name what went alone; take the logins out before they are named;
+// go on past a record that refuses.
+func TestALoginThatStaysIsNamedBeforeAnyIsTakenOut(t *testing.T) {
+	if os.Geteuid() == 0 {
+		return // root is refused nothing in a directory
+	}
+	const second, theirs = ".second/auth.json", `{"account":"b","token":"theirs"}`
+	for name, refused := range map[string]error{"recorded": nil, "not recorded": errUnrecorded} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			local, dir := newDirect(t), t.TempDir()
+			files, rules := map[string]string{}, map[string]harnessprofile.FileRule{}
+			for rel, token := range map[string]string{loginRel: "first", second: "second"} {
+				files[rel] = filepath.Join(dir, filepath.Base(rel))
+				rules[rel] = harnessprofile.FileRule{RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
+				writeFile(t, files[rel], `{"account":"a","token":"`+token+`"}`)
+			}
+			b := loginBox{local: local, Sandbox: mustCreate(t, local,
+				Spec{TurnID: "t1", Placement: Direct, CredentialFiles: files, CredentialRules: rules})}
+			layout, err := local.layout(b.ID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = writeRecord(layout, setupRecord, []byte("setup")); err != nil {
+				t.Fatal(err)
+			}
+			writeHome(t, b, loginRel, theirs)
+			shut := filepath.Join(b.Home(), ".claude")
+			if err = setDirMode(shut, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = setDirMode(shut, 0o700) })
+			var named []string
+			b.Sandbox.(loginHolder).TellLogins(func(_ context.Context, values []string) error {
+				if named = append(named, values...); !inHome(b, second) {
+					t.Error("a login is out of the box before it is named")
+				}
+				return refused
+			})
+			held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), files, rules, rules)
+			if !errors.Is(err, refused) || !slices.Contains(named, "theirs") || !slices.Contains(named, "second") {
+				t.Fatalf("HoldSeeded: %+v, %v, named %q; want both logins named", held, err, named)
+			}
+			if got := readOr(t, filepath.Join(b.Home(), loginRel)); got != theirs || inHome(b, second) != (refused != nil) {
+				t.Errorf("the box holds %q, and the other login %v; want that one gone only once recorded", got, inHome(b, second))
+			}
+			if refused != nil {
+				if record, err := seededLogins(layout); err != nil || len(record) != 2 {
+					t.Errorf("the box's record of its logins is %v (%v), want it left", record, err)
+				}
+				return
+			}
+			b = b.restarted(t)
+			if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != theirs {
+				t.Errorf("a session is scrubbed of %q (%v), want the login that stayed", found, err)
+			}
+			if _, err = b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+				t.Error("the box is kept with a login that stayed")
+			}
+		})
 	}
 }

@@ -48,7 +48,7 @@
 //
 // The prompt is built in cache order (prompt.go): rules stamped
 // [PromptVersion], provenance.StandingInstruction, the company clock, the
-// person and the writes they may propose, the company's and the person's
+// person and the apps they hold, the company's and the person's
 // instructions on how to write, fenced below every rule as their writers'
 // (they shape tone, length and layout, never what a turn may do), the history
 // window with cards as one-line summaries, then the ledger and the question

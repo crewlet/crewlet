@@ -442,6 +442,7 @@ func TestADrainedNodeGoesOnceTheFleetCanSpareIt(t *testing.T) {
 				mustTake(t, e, restart)
 				if tc.meanwhile != nil {
 					tc.meanwhile(t, f, e)
+					synctest.Wait() // a node goes on the record beside what it does
 				}
 				e.Drain(t.Context())
 				goes := make(chan struct{})

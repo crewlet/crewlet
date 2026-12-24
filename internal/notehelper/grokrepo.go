@@ -73,8 +73,8 @@ func runGrokNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr
 // checkouts first in order, and every other named by its files' paths to
 // read; then each one's skills listed by path ([skillsListing]), since Grok
 // lists a copy only some 2 s after it lands (measured, rows w and w2); then
-// what the firing left out ([skippedListing]), taken first, the skills'
-// listings cut where the bound falls. "" where it hands nothing.
+// what the firing left out ([skippedListing]), cut for the skills
+// ([listingBudget.listings]). "" where it hands nothing.
 func grokNestedContext(handed []handedCheckout, skipped []string) string {
 	var whole, named []string
 	for _, h := range handed {
@@ -92,16 +92,17 @@ func grokNestedContext(handed []handedCheckout, skipped []string) string {
 		}
 		whole = append(whole, "for `"+h.name+"` with root "+h.root+"\n\n"+strings.Join(files, "\n\n"))
 	}
-	// EVERY CHECKOUT NAMED FIRST, then what the firing left out held room
-	// for, then each made whole in order while the bound holds: one too big
-	// for it never keeps a later one from being named, nor a left-out line.
+	// EVERY CHECKOUT NAMED FIRST, then the skills copied and what the firing left
+	// out held room for, then each made whole in order while the bound holds: one
+	// too big for it never keeps a later one, a skill or a left-out line from being named.
 	used := 0
 	for _, n := range named {
 		used += units(n) + 2
 	}
-	held := 0
-	if leftOut := skippedListing(skipped); leftOut != "" {
-		held = units(leftOut) + 2
+	all := grokListings(math.MaxInt)
+	held := all.cost(skippedListing(skipped))
+	for _, h := range handed {
+		held += all.cost(skillsListing(h))
 	}
 	blocks := make([]string, len(named))
 	copy(blocks, named)
@@ -110,21 +111,19 @@ func grokNestedContext(handed []handedCheckout, skipped []string) string {
 			blocks[i], used = whole[i], used+grow
 		}
 	}
-	room := &unitBudget{left: grokNestedChars - used}
 	if used > grokNestedChars {
-		room.left, blocks = grokNestedChars, nil
+		names := grokListings(grokNestedChars)
+		used, blocks = grokNestedChars, nil
 		for _, n := range named {
-			if b := room.take(n); b != "" {
-				blocks = append(blocks, b)
-			}
+			blocks = appendNonEmpty(blocks, names.take(n))
 		}
 	}
-	left := room.take(skippedListing(skipped)) // first, as [listingBudget.listings] takes it
-	for _, h := range handed {
-		blocks = appendNonEmpty(blocks, room.take(skillsListing(h)))
-	}
-	return strings.Join(appendNonEmpty(blocks, left), "\n\n")
+	skills, left := grokListings(grokNestedChars-used).listings(handed, skipped)
+	return strings.Join(appendNonEmpty(appendNonEmpty(blocks, skills...), left), "\n\n")
 }
+
+// grokListings is a budget of bound code points for an answer's listings.
+func grokListings(bound int) *listingBudget { return newListingBudgetOf(bound, units, grokListingCut) }
 
 // grokNamed is a claimed checkout's block where its files do not fit whole:
 // the paths to read them at.
@@ -147,46 +146,10 @@ func grokNamed(name, root string, parts []instructionPart) string {
 func grokFiring() *firingBound {
 	return &firingBound{left: math.MaxInt, count: units, unitBytes: utf8.UTFMax, readCap: grokNestedChars,
 		nameCount: units,
-		names:     grokNestedChars - units(skippedListing([]string{""})) - len("\n\n"),
+		names:     grokListings(grokNestedChars).namesWithin(),
 		nameCost:  func(name, root string, parts []instructionPart) int { return units(grokNamed(name, root, parts)) + 2 },
 		namesCap:  true}
 }
 
 // units is s's length as Grok counts it: code points.
 func units(s string) int { return utf8.RuneCountInString(s) }
-
-// unitBudget is what is left of an answer's bound in code points, and
-// whether a block was cut.
-type unitBudget struct {
-	left int
-	cut  bool
-}
-
-// take is block within what is left of b, apart from the one before by a
-// blank line: whole where it fits, else cut after its last line that does
-// with [grokListingCut], once; "" for an empty block and every block after a
-// cut.
-func (b *unitBudget) take(block string) string {
-	if block == "" || b.cut {
-		return ""
-	}
-	if n := units(block) + 2; n <= b.left {
-		b.left -= n
-		return block
-	}
-	b.cut = true
-	room := b.left - 2 - units(grokListingCut)
-	if room < 0 {
-		return ""
-	}
-	var kept []string
-	for _, line := range strings.Split(block, "\n") {
-		n := units(line) + 1
-		if n > room {
-			break
-		}
-		room -= n
-		kept = append(kept, line)
-	}
-	return strings.Join(append(kept, grokListingCut), "\n")
-}
