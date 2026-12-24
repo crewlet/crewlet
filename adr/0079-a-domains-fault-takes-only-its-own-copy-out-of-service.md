@@ -41,9 +41,8 @@ with it, so admission is answered by a peer and the node's seats need its view
 of the fleet to be routed; a fault in any other domain never does either.
 
 A search fan-out participant asks the same verdict: a range over a copy that
-is out of service is counted missing, and a vectors copy out of service skips
-the semantic half. A node that answers either — the coordinator itself
-included — is given no range for that kind of search for a while, since every
+is out of service is counted missing. A node that answers so — the coordinator
+itself included — is given no range for a while, since every
 node holds the whole corpus: a copy out of service costs one search a slice,
 never every search. A coordinator given no range still scans whatever range
 its peers then leave uncovered, so a broker that fails never empties a search
@@ -53,11 +52,9 @@ A fleet-singleton duty that decides from a domain's rows asks the same verdict
 before it claims, and a node whose copy of any domain the duty decides from is
 out of service declines it, so a node whose copies serve takes it: the trim
 (the evictions the identity-claiming logs' rows hold, and the anchors the logs
-that write them hold — ADR-0080), the embedding duty (the
-vectors, and the tracker's and the knowledge base's rows it embeds and
-withdraws for) and the object collector (the rows that name objects).
-Declining is not claiming — the conservative direction for each: nothing
-withdrawn, purged or deleted — and a node that declines a duty it holds gives
+that write them hold — ADR-0080) and the object collector (the rows that name
+objects). Declining is not claiming — the conservative direction for each:
+nothing purged or deleted — and a node that declines a duty it holds gives
 its lease back, so a node whose copies serve takes it at its own next tick
 rather than once the lease lapses: the trim's lease is 45 minutes, and the
 fault that made its holder decline does not heal on its own.
@@ -74,8 +71,7 @@ the whole copy is the one place that rule was broken. The reads that cross into
 a second domain's rows ask its verdict too, and wait on no floor of it, since
 each reads an index no log position describes: an operation that reads another
 domain's rows declares it and runs only where every copy it reads serves (a
-page's backlinks, which name the tasks linking to it), and a search's semantic
-half, over the vectors, is best effort and degrades rather than routes.
+page's backlinks, which name the tasks linking to it).
 
 The second obvious alternative is to keep a per-domain declaration and ask a
 second question of it: does this domain want its copy judged? That is the same

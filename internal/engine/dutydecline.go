@@ -43,9 +43,6 @@ type declinable struct {
 
 // The duties that decide from a domain's rows.
 var (
-	embedDecline = declinable{event: "embed_duty", duty: "the embedding duty",
-		hazard: "deciding from it would withdraw or re-embed the fleet's vectors from " +
-			"rows the node has stopped serving"}
 	retentionDecline = declinable{event: "retention_duty", duty: "the trim",
 		hazard: "deciding from it would count the evictions in rows the node has " +
 			"stopped serving, and could purge past the position of a node that is back"}

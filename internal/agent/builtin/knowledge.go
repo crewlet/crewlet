@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // SearchKnowledgeTool is the tool's wire name.
@@ -78,17 +77,9 @@ func (t *searchKnowledge) Parameters() map[string]any {
 				"description": "2-8 keywords or key phrases describing what you " +
 					"are looking for. Keep identifiers verbatim — error codes, " +
 					"ticket keys, service and function names. Not a question, " +
-					"and not the whole task.",
-			},
-			"mode": map[string]any{
-				"type": "string",
-				"enum": []any{string(knowledge.ModeHybrid), string(knowledge.ModeKeyword),
-					string(knowledge.ModeSemantic)},
-				"description": "How to rank. `hybrid` (the default) ranks by the " +
-					"words and by meaning together. `keyword` ranks by the words " +
-					"alone — for an exact identifier, error code or name. " +
-					"`semantic` ranks by meaning alone — to find a page that says " +
-					"the same thing in other words.",
+					"and not the whole task. A page is found by its words, in any " +
+					"of their forms, so where one word finds nothing, try another " +
+					"name for the same thing.",
 			},
 		},
 		"required": []any{"query"},
@@ -120,13 +111,6 @@ func (t *searchKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"most %d — send 2-8 keywords or key phrases, identifiers verbatim, not the "+
 			"task or a pasted thread.", len(query), knowledge.MaxQueryBytes)), nil
 	}
-	// An unknown mode is refused, not defaulted: a fallback answers a
-	// different question from the one asked.
-	mode, err := knowledge.ParseMode(argString(args, "mode"))
-	if err != nil {
-		return refusedBy(tools.RefusalInvalid, err, unknownMode(SearchKnowledgeTool,
-			argString(args, "mode"))), nil
-	}
 	// The turn's org, or the wiring's on the operator surface, which has no
 	// turn ([searchKnowledge.org]).
 	var seat *org.Role
@@ -151,26 +135,20 @@ func (t *searchKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 
 	result := t.search.Search(ctx, knowledge.Query{
-		Text: query, Seat: seat, Org: company, Limit: searchHits, Mode: mode,
+		Text: query, Seat: seat, Org: company, Limit: searchHits,
 	})
 	if result.VendorStatus != 0 {
 		return t.vendorRefused(ctx, turn, result), nil
 	}
 	hits := result.Hits
-	degraded := degradedNote(mode, result.Outcome)
-	if len(hits) == 0 && result.ServedMode == "" {
+	if len(hits) == 0 && !result.Coverage.Searched() {
 		// Nothing ran, which is not "nothing matched": a seat told nothing
-		// is written down writes a duplicate of a page that exists. A ranking
-		// the backend cannot serve says which, so the seat asks another way.
-		if degraded != "" {
-			return tools.Result{Output: "Nothing was searched, so this says " +
-				"nothing about whether a page exists." + degraded}, nil
-		}
+		// is written down writes a duplicate of a page that exists.
 		return tools.Result{Output: "The knowledge base could not be searched just " +
 			"now, so this says nothing about whether a page exists. Try again " +
 			"shortly, or work from what you have."}, nil
 	}
-	partial := partialNote(result.Coverage) + degraded
+	partial := partialNote(result.Coverage)
 	// The echoed query is the seat's own words, only neutralised, so a query
 	// spelling the turn's token or a marker opens no fence beside the hits'.
 	fence := turn.FenceBoundary()
@@ -201,47 +179,6 @@ func (t *searchKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		"knowledge-base tools.")
 	b.WriteString(partial)
 	return tools.Result{Output: b.String()}, nil
-}
-
-// unknownMode is the refusal of an unknown `mode`, naming the known ones:
-// composed here because the parser's error opens with "knowledge: ", which
-// reads oddly after the tool's own name.
-func unknownMode(tool, asked string) string {
-	names := make([]string, len(knowledge.Modes))
-	for i, m := range knowledge.Modes {
-		names[i] = string(m)
-	}
-	return fmt.Sprintf("%s does not search in mode %q. It takes `mode` as one of %s.",
-		tool, strings.TrimSpace(asked), words.Or(names))
-}
-
-// degradedNote is the sentence a search that ranked other than asked owes the
-// seat, or nothing when it served the mode asked for. Said to the model for
-// [partialNote]'s reason: a keyword answer read as a hybrid one has a seat
-// conclude no page means what it typed. The rule is internal/knowledge's mode
-// doc: a search never serves another ranking without saying so.
-func degradedNote(asked knowledge.Mode, o knowledge.Outcome) string {
-	switch o.Degraded {
-	case knowledge.NotDegraded:
-		return ""
-	case knowledge.DegradedSemanticPartial:
-		return "\n\nMeaning was ranked over only part of the knowledge base — " +
-			"some of the fleet could not compare by meaning — so a page that " +
-			"says this in other words may be missing here."
-	}
-	why := "this knowledge base has no ranking by meaning"
-	switch o.Degraded {
-	case knowledge.DegradedNoEmbeddings:
-		why = "this company has no embeddings provider, so nothing ranks by meaning"
-	case knowledge.DegradedEmbeddingFailed:
-		why = "the query's meaning could not be computed just now; asking again may " +
-			"rank by it"
-	}
-	if asked.Resolved() == knowledge.ModeSemantic {
-		return "\n\nNo search by meaning ran: " + why + ". Search with mode " +
-			"`keyword` to rank by the words instead."
-	}
-	return "\n\nRanked by the words alone: " + why + "."
 }
 
 // partialNote is the sentence a search over part of the knowledge base owes

@@ -314,10 +314,6 @@ type knowledgeArgs struct {
 	Seat  string
 	Limit int
 
-	// Mode is how to rank. Empty is hybrid — what a caller that names no
-	// mode (a seat's search_knowledge tool) sends.
-	Mode knowledge.Mode
-
 	// Scoped says the caller searched with an org, which is what supplies
 	// the read scope; false searches as nobody.
 	Scoped bool
@@ -326,7 +322,7 @@ type knowledgeArgs struct {
 // query is the search a request names, against the serving node's own chart:
 // the seat's role and the org whose read scope applies.
 func (a knowledgeArgs) query(b Backend) knowledge.Query {
-	q := knowledge.Query{Text: a.Text, Limit: a.Limit, Mode: a.Mode}
+	q := knowledge.Query{Text: a.Text, Limit: a.Limit}
 	if b.Seat != nil {
 		seat, o := b.Seat(a.Seat)
 		if a.Seat != "" {

@@ -2077,7 +2077,7 @@ func (f *askedJS) ResetConsumerToSequence(ctx context.Context, stream, consumer 
 
 // A NODE'S READER ON A LOG WITH GAPS IS JUDGED BY WHAT THE LOG STILL HOLDS, on a real broker.
 //
-// The usage and vector logs keep one record a subject, and the broker counts a record that a
+// The usage log keeps one record a subject, and the broker counts a record that a
 // newer one replaced as handled, also while the node is down. So a floor past the checkpoint is
 // what a restored database leaves, or what any restart does: the first is warned of, the
 // second is not, and a reader that already stands in the right place is not made anew.

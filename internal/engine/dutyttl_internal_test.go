@@ -33,7 +33,6 @@ var dutyTTLs = map[string]struct {
 }{
 	"maintenanceDutyTTL":    {maintenanceDutyTTL, true},
 	"retentionDutyTTL":      {retentionDutyTTL, true},
-	"embedDutyTTL":          {embedDutyTTL, true},
 	"collectorDutyTTL":      {collectorDutyTTL, true},
 	"storageCountTTL":       {storageCountTTL, true},
 	"codeRetentionDutyTTL":  {codeRetentionDutyTTL, true},

@@ -47,38 +47,29 @@ const DefaultSearchLimit = 25
 // `building` rather than an error, because nothing is wrong — this node joined
 // recently and the company's work is simply not all searchable from here yet.
 // Reported as an empty result with a reason, exactly as `knowledge` reports
-// its own four unavailable states, so a screen says "try again in a moment"
+// its own unavailable states, so a screen says "try again in a moment"
 // instead of "nothing matches" — which a reader acts on by filing a duplicate.
 //
-// THE SAME THREE MODES AS `knowledge`, and the same four outcome fields —
-// `served_mode`, `modes`, `coverage`, `degraded` — so one screen control
-// drives both searches and says the same thing about each.
+// THE SAME `coverage` AS `knowledge`, so a screen says the same thing about
+// both searches.
 func (s Sources) workSearch(ctx context.Context, p Params) (any, error) {
-	// NO PHRASE IS THE PROBE, not a malformed search: the outcome says which modes
-	// this company serves as asked, which is what the mode control is drawn from.
 	text := strings.TrimSpace(p.String("q"))
-	mode, err := knowledge.ParseMode(p.String("mode"))
-	if err != nil {
-		return nil, badParams("mode", p.String("mode"), modeNames())
-	}
-	if err = searchTextRefusal(text); err != nil {
+	if err := searchTextRefusal(text); err != nil {
 		return nil, err
 	}
 	answer, err := s.WorkSearch.Search(ctx, worklet.SearchQuery{
-		Text: text, Limit: p.Int("limit", DefaultSearchLimit), Mode: mode,
+		Text: text, Limit: p.Int("limit", DefaultSearchLimit),
 	})
 	switch {
 	case errors.Is(err, worklet.ErrIndexBuilding):
-		out := map[string]any{
+		return map[string]any{
 			"hits":      []worklet.Ranked{},
-			"mode":      string(mode),
 			"available": false,
 			"reason":    "building",
 			"note": "this node joined recently and is still indexing the company's work, " +
 				"so items that exist are simply not findable from here yet",
-		}
-		outcome(out, knowledge.Outcome{})
-		return out, nil
+			"coverage": covered(knowledge.Coverage{}),
+		}, nil
 	case err != nil:
 		return nil, err
 	}
@@ -88,9 +79,7 @@ func (s Sources) workSearch(ctx context.Context, p Params) (any, error) {
 		// on the answer should not have to guard the field as well.
 		hits = []worklet.Ranked{}
 	}
-	out := map[string]any{"hits": hits, "mode": string(mode), "available": true}
-	outcome(out, answer.Outcome)
-	return out, nil
+	return map[string]any{"hits": hits, "available": true, "coverage": covered(answer.Coverage)}, nil
 }
 
 // workRouting answers who one change woke, and under which reason.

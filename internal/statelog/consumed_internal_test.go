@@ -203,18 +203,27 @@ func TestANameTakesItsMeasuredBytes(t *testing.T) {
 		}
 		return held.Size()
 	}
-	before := size()
-	for from := uint64(1_000_000); from < 1_000_000+names; from += batch {
+	next := uint64(1_000_000)
+	name := func() {
 		records := make([]Record, batch)
 		for i := range records {
-			seq := from + uint64(i)
-			records[i] = Record{Position: Position{Stream: stream, Generation: 1, Seq: seq}, StoredAt: consumedInstant(seq)}
+			records[i] = Record{Position: Position{Stream: stream, Generation: 1, Seq: next}, StoredAt: consumedInstant(next)}
+			next++
 		}
 		if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
 			return tables{stream: stream}.writeConsumed(t.Context(), tx, records, db.Caps().MaxVariables)
 		}); err != nil {
 			t.Fatalf("name the records: %v", err)
 		}
+	}
+	// THE PAGES A MIGRATION'S DROPPED TABLES LEFT ARE FILLED FIRST: a name written
+	// into one grows the file by nothing.
+	for empty := size(); size() == empty; {
+		name()
+	}
+	before := size()
+	for range names / batch {
+		name()
 	}
 	if each := float64(size()-before) / names; each < 73 || each > 81 {
 		t.Errorf("a name takes %.1f bytes, where docs/guides/retention.md says about 77", each)

@@ -61,8 +61,8 @@ nobody.
 over a repository's merged history is hundreds of empty pages, each read with its descriptions.
 
 **Admitting changes to the knowledge base's index.** A change is its repository's content, held to
-its repository's grant and visibility and listed by the listing's filters; and a corpus in the
-lexical half and not the semantic one is the asymmetry ADR-0071 refuses.
+its repository's grant and visibility and listed by the listing's filters, and its words would
+move the statistics every page and work item is ranked by (ADR-0071).
 
 **Trusting the index's answer, as a chat search trusts its own.** Every push to a change's branch
 moves its row, so in a busy company something has always moved past the watermark: a readiness

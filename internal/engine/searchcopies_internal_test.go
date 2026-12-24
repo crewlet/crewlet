@@ -43,15 +43,6 @@ func sliceOf(t *testing.T, e *Engine, q search.FanQuery) search.Slice {
 	return slices[0]
 }
 
-// semanticQuery is a query that runs both halves, over a 4-wide space no
-// vector this node holds is in — so the semantic half, run, finds nothing and
-// fails nothing.
-func semanticQuery(sources ...string) search.FanQuery {
-	return search.FanQuery{Text: "anything", Sources: sources,
-		Vector: make([]byte, 16), Model: "probe", Dim: 4,
-		Methods: []search.Method{search.MethodLexical, search.MethodSemantic}}
-}
-
 // indexed waits for the node's index to finish its first lap over both
 // corpora, so a slice is answered rather than reported building.
 func indexed(t *testing.T, e *Engine) {
@@ -60,31 +51,6 @@ func indexed(t *testing.T, e *Engine) {
 	waitUntil(t, 20*time.Second, "the index's first lap", func() bool {
 		return n.indexer.ReadyFor(string(search.SourcePage), string(search.SourceTask))
 	})
-}
-
-// A WRONG VECTORS COPY GIVES UP THE SEMANTIC HALF OF EVERY SLICE THE NODE
-// SERVES ITS PEERS, and says why, on a real node through the answerer the
-// engine registers (ADR-0079): a range's lexical half is still covered from
-// copies that serve, and its semantic half is never read from vectors the node
-// has stopped serving.
-func TestAWrongVectorsCopyGivesUpTheSemanticHalfOfEverySlice(t *testing.T) {
-	t.Parallel()
-	e, _, _ := bootRejoinNode(t)
-	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
-	indexed(t, e)
-	if got := sliceOf(t, e, semanticQuery()); got.SemanticSkipped || got.OutOfService {
-		t.Fatalf("the premise: a sound node's slice of a semantic query = %+v", got)
-	}
-
-	wrongCopyOf(t, e, vectorsName)
-	got := sliceOf(t, e, semanticQuery())
-	switch {
-	case got.OutOfService || got.Building:
-		t.Fatalf("a wrong vectors copy left the range uncovered: %+v", got)
-	case !got.SemanticSkipped || !got.VectorsOutOfService:
-		t.Fatalf("a slice over a wrong vectors copy = %+v — its semantic half was read "+
-			"from vectors the node stopped serving", got)
-	}
 }
 
 // A WRONG KNOWLEDGE-BASE COPY COVERS NONE OF A KNOWLEDGE SEARCH, NOR OF A PEER'S
@@ -99,11 +65,11 @@ func TestAWrongPagesCopyCoversNoneOfAKnowledgeSearch(t *testing.T) {
 	wrongCopyOf(t, e, pagesName)
 
 	result, err := e.DocletSearcher().Answer(t.Context(),
-		knowledge.Query{Text: "anything", Mode: knowledge.ModeKeyword})
+		knowledge.Query{Text: "anything"})
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
-	coverage := result.Outcome.Coverage
+	coverage := result.Coverage
 	if coverage.Complete || coverage.BucketsMissing != search.SearchShards {
 		t.Fatalf("a knowledge search over a pages copy out of service covered %+v — its "+
 			"range answered from rows the node stopped serving", coverage)
@@ -116,15 +82,14 @@ func TestAWrongPagesCopyCoversNoneOfAKnowledgeSearch(t *testing.T) {
 		t.Fatalf("the coverage %+v does not name the copy out of service", coverage.Nodes)
 	}
 
-	lexical := []search.Method{search.MethodLexical}
 	pagesSlice := sliceOf(t, e, search.FanQuery{Text: "anything",
-		Sources: []string{string(search.SourcePage)}, Methods: lexical})
+		Sources: []string{string(search.SourcePage)}})
 	if !pagesSlice.OutOfService {
 		t.Fatalf("a peer's slice over a pages copy out of service = %+v, want nothing "+
 			"covered, said so", pagesSlice)
 	}
 	tasksSlice := sliceOf(t, e, search.FanQuery{Text: "anything",
-		Sources: []string{string(search.SourceTask)}, Methods: lexical})
+		Sources: []string{string(search.SourceTask)}})
 	if tasksSlice.OutOfService || tasksSlice.Building {
 		t.Fatalf("a peer's slice over the tasks alone = %+v — refused over the pages' copy",
 			tasksSlice)
@@ -156,9 +121,7 @@ func TestAWrongTrackerCopyCoversNoneOfItsSearchRange(t *testing.T) {
 		_, serves := e.local.For(t.Context(), trackerName)
 		return !serves
 	})
-	answer, err := n.itemSearch.Search(t.Context(), worklet.SearchQuery{
-		Text: "anything", Mode: knowledge.ModeKeyword,
-	})
+	answer, err := n.itemSearch.Search(t.Context(), worklet.SearchQuery{Text: "anything"})
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}

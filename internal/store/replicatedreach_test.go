@@ -124,8 +124,6 @@ var allowedReplicatedReach = []struct{ prefix, why string }{
 	{"cmd/crewlet/ops.go", "`crewlet migrate` opens the replicated estate beside " +
 		"the node's own file on a stopped node, which is how an operator's " +
 		"migration reaches it."},
-	{"cmd/crewlet/search.go", "`crewlet search eval` reads the replicated " +
-		"estate's FILE on a stopped node, offline, as an operator's tool."},
 }
 
 // reachAllowanceFor reports which entry covers a file; the longest prefix

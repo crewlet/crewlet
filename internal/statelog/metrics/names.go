@@ -153,7 +153,6 @@ const (
 	TrackerSearchAnswers             = "crewlet.tracker.search.answers"
 	TrackerSearchConcurrency         = "crewlet.tracker.search.concurrency"
 	TrackerSearchScanDuration        = "crewlet.tracker.search.scan.duration"
-	TrackerVectorCoverage            = "crewlet.tracker.vector.coverage"
 )
 
 // THE ARTIFACTS INSTRUMENTS, named before their recording sites exist. Each is

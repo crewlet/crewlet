@@ -16,10 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// THE CHAT DOMAIN IS CERTIFIED BY THE FRAMEWORK'S OWN SUITE, and it is the
-// NINTH domain to run it — the seventh STRICT one.
+// THE CHAT DOMAIN IS CERTIFIED BY THE FRAMEWORK'S OWN SUITE.
 //
-// What it exercises that the eight before it could not is a log carrying TWO
+// What it exercises that a tracker's or a wiki's cannot is a log carrying TWO
 // ARBITRATION DISCIPLINES: the first two records the suite publishes contend
 // on their own subjects, and the third is sequenced, on a subject that
 // arbitrates nothing and whose apply mints a number from log order. A domain

@@ -9,8 +9,8 @@ import (
 )
 
 // searchCopies is this node's per-domain verdict as a search participant asks
-// it (ADR-0079): a source's rows are its own domain's (a page's the knowledge
-// base's, a task's the tracker's) and the vectors are theirs.
+// it (ADR-0079): a source's rows are its own domain's, a page's the knowledge
+// base's and a task's the tracker's.
 //
 // A search slice is no estate operation, so the router's gate never sees it:
 // without this verdict a node whose copy is out of service answers its bucket
@@ -29,11 +29,6 @@ var sourceDomains = map[search.Source]string{
 func (c searchCopies) Serves(ctx context.Context, src search.Source) bool {
 	domain, known := sourceDomains[src]
 	return known && c.local.serves(ctx, domain)
-}
-
-// VectorsServe reports whether this node's copy of the vectors is in service.
-func (c searchCopies) VectorsServe(ctx context.Context) bool {
-	return c.local.serves(ctx, search.Domain{}.Name())
 }
 
 // copies is this node's verdict as a search participant reads it — nil, never

@@ -71,9 +71,7 @@ type SettingRow struct {
 	// Value is what the engine applies: a string for text, a zone or a
 	// container, a list of strings for containers, a bool for a switch.
 	Value any `json:"value"`
-	// Default is what it applies where the document writes nothing. Where
-	// the engine derives it from the rest of the document (search by meaning,
-	// from providers.embeddings), what it derives for this company.
+	// Default is what it applies where the document writes nothing.
 	Default any `json:"default"`
 	// Set is whether the company document writes Key.
 	Set bool `json:"set"`
@@ -160,11 +158,6 @@ var settings = []setting{
 			return scope, len(scope) > 0
 		},
 		unset: func(c *config.Company) { c.Knowledge.KnowledgeScope = nil }},
-	{key: "knowledge.vectors", group: SettingKnowledge, kind: SettingSwitch, applies: hasKnowledge,
-		read: func(c *config.Company) (any, bool) {
-			return c.VectorsEnabled(), c.Knowledge.Vectors != nil
-		},
-		unset: func(c *config.Company) { c.Knowledge.Vectors = nil }},
 }
 
 // settingsAnswer is every row that applies to c, beside its defaults.
@@ -176,9 +169,9 @@ func settingsAnswer(c *config.Company) SettingsAnswer {
 		}
 		value, set := s.read(c)
 		// A COPY WITH THE KEY UNWRITTEN, so a default the engine derives
-		// from the rest of the document is derived from this company's
-		// (vectors follow its embeddings provider). Shallow is enough: each
-		// unset assigns a field of a value struct, never through a pointer.
+		// from the rest of the document is derived from this company's.
+		// Shallow is enough: each unset assigns a field of a value struct,
+		// never through a pointer.
 		d := *c
 		s.unset(&d)
 		def, _ := s.read(&d)

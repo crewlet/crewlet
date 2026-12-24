@@ -13,8 +13,7 @@
 // checkpoint in the same transaction as the rows.
 //
 // That shape is ADR-0002 and [github.com/crewlet/crewlet/internal/statelog] is
-// the record's authority. It is the framework's NINTH domain, and what is
-// particular to a conversation is below.
+// the record's authority. What is particular to a conversation is below.
 //
 // # Why one log carries two arbitration disciplines
 //
@@ -91,8 +90,8 @@
 //     not a fact a fleet has to agree on. On an ordered, identity-claiming log
 //     it would be one record per screenful of scrolling, replayed by every
 //     node from zero, for ever.
-//   - IT DOES NOT SEARCH. Chat's keyword index is `search`'s ChatIndexer,
-//     with no vectors, because chat is a keyword corpus only (ADR-0071).
+//   - IT DOES NOT SEARCH. Chat's keyword index is `search`'s ChatIndexer, apart
+//     from the pages' and the work items' (ADR-0071).
 //
 // # Who may speak, and who judges
 //

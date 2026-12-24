@@ -121,14 +121,6 @@ var allowed = []Allowance{
 	// -----------------------------------------------------------------
 	{
 		Package: "internal/store",
-		Test:    "TestCapabilityMatrix/VectorIndex",
-		When:    Always,
-		Why: "Turso has no reachable ANN vector index from Go; `USING vector`/`USING diskann` " +
-			"answer `unknown module name` even behind experimental=index_method. Recall is a " +
-			"scan behind the per-agent index, which internal/search is written against.",
-	},
-	{
-		Package: "internal/store",
 		Test:    "TestCapabilityMatrix/FullTextSearch",
 		When:    Always,
 		Why: "Turso has no fts5 and no `fts` index method, which is the whole reason " +

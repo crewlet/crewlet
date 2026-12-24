@@ -77,12 +77,7 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"providers.llm.sub.run_in", ErrUnknownValue,
 		},
 
-		// embeddings + sandbox
-		{
-			"embeddings with no model",
-			"name: Acme\nproviders:\n  embeddings:\n    type: openai\n",
-			"providers.embeddings.model", ErrMissing,
-		},
+		// sandbox
 		{
 			// A CATALOGUE IS A CHOICE, and every default is wrong in a
 			// way nobody sees: `local` runs the harness on this
@@ -420,18 +415,6 @@ integrations:
 		}
 	})
 
-	// Vectors derive from whether there is anything to compute them with.
-	t.Run("vectors follow the embeddings provider", func(t *testing.T) {
-		t.Parallel()
-		bare := mustCompany(t, "name: Acme\n")
-		if bare.VectorsEnabled() {
-			t.Error("a company with no embeddings provider enabled vectors")
-		}
-		if err := rejects(t, "name: Acme\nknowledge:\n  vectors: true\n",
-			"knowledge.vectors"); !errors.Is(err, ErrConflict) {
-			t.Fatalf("want ErrConflict for vectors with no provider, got %v", err)
-		}
-	})
 }
 
 // The org model's own rules are reached through the built hierarchy, so a

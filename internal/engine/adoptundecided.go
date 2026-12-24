@@ -28,9 +28,9 @@ import (
 // operator can give up, and holding the newest record on each log a peer did pass, for the
 // donors to answer for. An unread log or estate is an error: unread is not "nothing is lost".
 //
-// The other two logs keep nothing waiting, for what they lose can be made again: a usage
-// day is published again after an adoption (internal/usage, republish.go) while its node is
-// up and its event log holds it, and a vector is computed again from its page.
+// The usage log keeps nothing waiting, for what it loses can be made again: a usage day is
+// published again after an adoption (internal/usage, republish.go) while its node is up and
+// its event log holds it.
 //
 // From the ends the join has just read, and every log at once ([askEveryLog]). Kept is what
 // the logs that answered in time say, enough to keep the node out, and unread the streams

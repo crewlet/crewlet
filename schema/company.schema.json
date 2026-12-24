@@ -2004,85 +2004,6 @@
         "null"
       ]
     },
-    "EmbeddingProvider": {
-      "additionalProperties": false,
-      "properties": {
-        "api_key": {
-          "description": "API key or ${VAR} reference.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "base_url": {
-          "description": "Endpoint for an openai-compatible embedding service.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "dimensions": {
-          "description": "Vector width; 0 takes the named model's own width. 64..4096 to override, and it must match what the model produces.",
-          "maximum": 4096,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_batch_inputs": {
-          "description": "Most inputs one request may carry; 0 takes the named model's documented limit. Required where none is documented; may only lower a documented one.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_batch_tokens": {
-          "description": "Most tokens one request may carry, summed over its inputs; 0 takes the named model's documented limit. Required where none is documented; may only lower a documented one.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_input_tokens": {
-          "description": "Most tokens one input may hold; 0 takes the named model's documented window. Required for a model this build does not know; may only lower a documented one.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "model": {
-          "description": "Embedding model id.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "type": {
-          "description": "openai (default) or openai-compatible.",
-          "enum": [
-            "openai",
-            "openai-compatible",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Expo": {
       "additionalProperties": false,
       "properties": {
@@ -3178,15 +3099,6 @@
             "boolean",
             "null"
           ]
-        },
-        "vectors": {
-          "description": "Fuse semantic recall into knowledge and work search; false also stops embedding the corpus. Unset derives from providers.embeddings.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
         }
       },
       "type": [
@@ -4228,10 +4140,6 @@
     "Providers": {
       "additionalProperties": false,
       "properties": {
-        "embeddings": {
-          "$ref": "#/$defs/EmbeddingProvider",
-          "description": "Embedding provider for semantic knowledge and work search."
-        },
         "llm": {
           "additionalProperties": {
             "$ref": "#/$defs/LLMProvider"

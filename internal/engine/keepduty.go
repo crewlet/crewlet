@@ -12,10 +12,10 @@ import (
 )
 
 // A fleet duty KEPT while its work runs. A duty is claimed once a turn, but
-// some turns outlast its TTL (the embedding duty's training, the object
-// collector's audit), and a lease renewed only between turns lapses mid-work,
-// so two nodes run the singleton at once. So the work renews the lease while
-// it runs ([dutyRenewal.keep]) and is ENDED once it cannot say it holds it.
+// some turns outlast its TTL (the object collector's audit), and a lease
+// renewed only between turns lapses mid-work, so two nodes run the singleton at
+// once. So the work renews the lease while it runs ([dutyRenewal.keep]) and is
+// ENDED once it cannot say it holds it.
 //
 // Three answers, three outcomes (ADR-0005): HELD extends the window the work
 // may run in; NOT HELD ends it at once; NO ANSWER (an error, or a call the

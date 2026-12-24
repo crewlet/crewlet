@@ -86,7 +86,7 @@ func TestEveryRaisedAlarmCarriesItsKindsWords(t *testing.T) {
 		MCPServers: []statelog.MCPServerCondition{{Server: "linear", Started: 1,
 			Refused: []string{"lin_a"}, RefusedCount: 1}},
 	})...)
-	full := healthyDomain("vectors", false)
+	full := healthyDomain("usage", false)
 	full.Bytes, full.MaxBytes = 97, 100
 	raised = append(raised, statelog.NewReport(statelog.ReportInputs{
 		NodeID: "node-1", At: reportAt, Domains: []statelog.DomainInputs{full},
