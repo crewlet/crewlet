@@ -32,8 +32,10 @@ func (w *waitsKept) sleep(_ context.Context, d time.Duration) bool {
 }
 
 // throughFront is `crewlet gitlet import source web -local` against h's node as
-// front serves it, by git, ready to run: what it prints goes to said.
-func (h gitletHost) throughFront(t *testing.T, front http.Handler, git, source string, said *bytes.Buffer) *importer {
+// front serves it, by git, ready to run, printing to out and said (its stderr).
+func (h gitletHost) throughFront(t *testing.T, front http.Handler, git, source string,
+	out, said *bytes.Buffer) *importer {
+
 	t.Helper()
 	server := httptest.NewServer(front)
 	t.Cleanup(server.Close)
@@ -42,7 +44,7 @@ func (h gitletHost) throughFront(t *testing.T, front http.Handler, git, source s
 	if err != nil {
 		t.Fatalf("read the import's command line: %v\n%s", err, said)
 	}
-	imp, err := call.importer(t.Context(), said, said)
+	imp, err := call.importer(t.Context(), out, said)
 	if err != nil {
 		t.Fatalf("prepare the import: %v", err)
 	}
@@ -89,7 +91,7 @@ func clientGits(t *testing.T, more string) map[string]string {
 // git and the oldest a client may have. A push cut off with no answer is no
 // refusal: that import ends there and waits for nothing.
 //
-// Mutation: end the import at a step's first 503, wait a time of the import's
+// Mutation: say the wait on stdout, end the import at a step's first 503, wait a time of the import's
 // own, or ask again after any failure.
 func TestAnImportWaitsOutANodeThatRefusesItForNow(t *testing.T) {
 	t.Parallel()
@@ -108,7 +110,7 @@ func TestAnImportWaitsOutANodeThatRefusesItForNow(t *testing.T) {
 			panic(http.ErrAbortHandler)
 		}
 		behind.ServeHTTP(w, r)
-	}), gits["pinned"], source, &said)
+	}), gits["pinned"], source, &said, &said)
 	imp.sleep = waits.sleep
 	if err := imp.run(t.Context(), false); err == nil ||
 		!strings.Contains(err.Error(), "the import stopped at step 1") || len(waits.asked) != 0 {
@@ -120,6 +122,7 @@ func TestAnImportWaitsOutANodeThatRefusesItForNow(t *testing.T) {
 		tip = hist.commit("refs/heads/main", tip, map[string]string{name + ".txt": name})
 		git, source, bare := hist.load(t)
 		var (
+			out     bytes.Buffer
 			said    bytes.Buffer
 			waits   waitsKept
 			mu      sync.Mutex
@@ -146,10 +149,10 @@ func TestAnImportWaitsOutANodeThatRefusesItForNow(t *testing.T) {
 				return
 			}
 			behind.ServeHTTP(w, r)
-		}), gits[name], source, &said)
+		}), gits[name], source, &out, &said)
 		imp.sleep = waits.sleep
 		if err := imp.run(t.Context(), false); err != nil {
-			t.Fatalf("%s git: an import the node refused for now: %v\n%s", name, err, &said)
+			t.Fatalf("%s git: an import the node refused for now: %v\n%s%s", name, err, &out, &said)
 		}
 		want := []time.Duration{2 * time.Second, 2 * time.Second, 3 * time.Second, 3 * time.Second,
 			10 * time.Second, 10 * time.Second}
@@ -158,7 +161,7 @@ func TestAnImportWaitsOutANodeThatRefusesItForNow(t *testing.T) {
 		}
 		line := "step 1: the node cannot take it right now (503) and asks for 10s: asking again then\n"
 		if strings.Count(said.String(), line) != 2 {
-			t.Errorf("%s git: the import does not say each wait of step 1 as %q:\n%s", name, line, &said)
+			t.Errorf("%s git: the import does not say each wait of step 1 on stderr as %q:\n%s", name, line, &said)
 		}
 		if n := h.pushes(t); n != pushes+1 {
 			t.Errorf("%s git: web records %d pushes, want %d: one step an import", name, n, pushes+1)
@@ -201,7 +204,7 @@ func TestAnImportAskingAgainKeepsWhatLandedSince(t *testing.T) {
 		said  bytes.Buffer
 		waits waitsKept
 	)
-	imp := h.throughFront(t, landedUnsaid(), hermeticGit(t), source, &said)
+	imp := h.throughFront(t, landedUnsaid(), hermeticGit(t), source, &said, &said)
 	imp.sleep = waits.sleep
 	if err := imp.run(t.Context(), false); err != nil || len(waits.asked) != 1 {
 		t.Fatalf("an import whose step landed under a 503 = %v after waits %v, want it done after one\n%s", err,
@@ -215,7 +218,7 @@ func TestAnImportAskingAgainKeepsWhatLandedSince(t *testing.T) {
 	hist.commit("refs/heads/main", tip, map[string]string{"more.txt": "more\n"})
 	_, source, _ = hist.load(t)
 	said.Reset()
-	imp = h.throughFront(t, landedUnsaid(), hermeticGit(t), source, &said)
+	imp = h.throughFront(t, landedUnsaid(), hermeticGit(t), source, &said, &said)
 	waiting, pushed, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	imp.sleep = func(context.Context, time.Duration) bool {
 		waiting <- struct{}{}
