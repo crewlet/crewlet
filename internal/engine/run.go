@@ -2617,6 +2617,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And the object store's collector, behind the same gate: each pass pins the
 	// estate with a barrier, which a capacity window refuses.
 	e.startNativeCollector(ctx)
+	// And the refill of a broker copy that lost messages, behind it too.
+	e.startCopyRefills(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.

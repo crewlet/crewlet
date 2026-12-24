@@ -6,8 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,7 +14,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // A MEMBER WHOSE COPY LOST MESSAGES DOESN'T KEEP A STREAM'S LEAD. It rejoins with the last
@@ -31,7 +32,7 @@ import (
 // lead.
 func TestAMemberWhoseCopyIsShortGivesUpTheLead(t *testing.T) {
 	const bucket, stream, claims = "short_claims", "KV_short_claims", 50
-	c := StartCluster(t, 3, js.Config{})
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	conn, api := memberAPI(t, c, 0)
 	kv := bucketOfClaims(t, api, bucket, claims)
 	elected := make(chan string, 64)
@@ -50,9 +51,7 @@ func TestAMemberWhoseCopyIsShortGivesUpTheLead(t *testing.T) {
 		short = 2
 	}
 	name := c.Configs[short].ServerName
-	c.StopMember(short)
-	loseFirstBlock(t, c, short, stream)
-	c.restartServer(t, short)
+	restartShort(t, c, api, short, stream)
 
 	// Asked again until it wins: the group elects it only once it has caught up.
 	deadline := time.After(time.Minute)           //fixedwait:liveness
@@ -91,11 +90,11 @@ func TestAMemberWhoseCopyIsShortGivesUpTheLead(t *testing.T) {
 //
 // NOT PARALLEL, as the case above.
 //
-// Mutation: find nobody unheard in shortcopy's record, and the first round fails; keep the
-// limit through a member's restart, and the second.
+// Mutation: ask the other members once a minute only, in shortcopy's due and announced, and
+// the first round fails; keep the limit through a member's restart, and the second.
 func TestAWholeMemberThatComesBackGetsTheLead(t *testing.T) {
 	const bucket, stream, whole, claims, tries = "returned_claims", "KV_returned_claims", 0, 75, 25
-	c := StartCluster(t, 3, js.Config{})
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	conn, api := memberAPI(t, c, whole)
 	bucketOfClaims(t, api, bucket, claims)
 	await := func(what string, every time.Duration, ok func() bool) {
@@ -113,9 +112,7 @@ func TestAWholeMemberThatComesBackGetsTheLead(t *testing.T) {
 	}
 	leads := func(member int) bool { return c.Servers[member].LeadsStream(stream) }
 	for _, short := range []int{2, 1} {
-		c.StopMember(short)
-		loseFirstBlock(t, c, short, stream)
-		c.restartServer(t, short)
+		restartShort(t, c, api, short, stream)
 		// The member spoiled next may lead by now, as whole as this one.
 		await("the whole member to lead", 500*time.Millisecond, func() bool {
 			if !leads(whole) {
@@ -125,7 +122,7 @@ func TestAWholeMemberThatComesBackGetsTheLead(t *testing.T) {
 		})
 	}
 	_, api = memberAPI(t, c, 1)
-	kv, err := api.KeyValue(t.Context(), bucket)
+	kv, err := jsprovision.LookupBucket(t.Context(), api, bucket)
 	if err != nil {
 		t.Fatalf("open the bucket on a short member: %v", err)
 	}
@@ -133,7 +130,12 @@ func TestAWholeMemberThatComesBackGetsTheLead(t *testing.T) {
 	// taken is whether a create over the next held claim was let through.
 	taken := func() bool {
 		if next == claims {
-			t.Fatal("every claim was tried")
+			s, err := api.Stream(t.Context(), stream)
+			if err != nil {
+				t.Fatalf("every claim was tried, and the leader doesn't say what it holds: %v", err)
+			}
+			info := s.CachedInfo()
+			t.Fatalf("every claim was tried, and %s leads with %d messages from %d on", info.Cluster.Leader, info.State.Msgs, info.State.FirstSeq)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
@@ -184,15 +186,85 @@ func bucketOfClaims(t *testing.T, api jetstream.JetStream, bucket string, claims
 	return kv
 }
 
-// loseFirstBlock removes the first block file of a stopped member's copy of stream.
-func loseFirstBlock(t *testing.T, c *Cluster, member int, stream string) {
+// restartShort restarts a member whose copies of the streams lose their first block file.
+//
+// ONLY A STOP THAT EMPTIED THEIR RAFT LOGS WILL DO. A server that starts with entries after a
+// snapshot cuts the copy back to it and fills it from the log (nats-server,
+// prepareStreamRecovery), so one last snapshotted as its stream was made comes back whole. And
+// a member with no snapshot takes one as it is elected, after which a whole member that was
+// away is given the short one's state.
+func restartShort(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
 	t.Helper()
-	blocks, err := filepath.Glob(filepath.Join(c.Configs[member].StoreDir, "jetstream", "*", "streams", stream, "msgs", "1.blk"))
-	if err != nil || len(blocks) != 1 {
-		t.Fatalf("member %d's first block of %s is %q (%v), want one file", member, stream, blocks, err)
+	dir := c.Configs[member].StoreDir
+	stopEmptied(t, c, api, member, streams...)
+	for _, stream := range streams {
+		brokertest.LoseBlock(t, dir, stream, 1)
 	}
-	if err := os.Remove(blocks[0]); err != nil {
-		t.Fatal(err)
+	c.restartServer(t, member)
+	settle(t, c, api, member, streams...)
+	for _, stream := range streams {
+		if brokertest.HasBlock(t, dir, stream, 1) {
+			t.Fatalf("member %d has the first block of %s again, so its copy was refilled as it started", member, stream)
+		}
+	}
+}
+
+// stopEmptied stops a member with nothing in the raft logs of the streams but their last
+// snapshot. It starts it and stops it again until they are empty: one stop in ten here leaves
+// entries, where a log closes before its stream's last snapshot. Another stream's log says
+// nothing: that of an empty one can keep an entry through every stop.
+func stopEmptied(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
+	t.Helper()
+	groups := make([]string, len(streams))
+	for i, stream := range streams {
+		s, err := api.Stream(t.Context(), stream)
+		if err != nil {
+			t.Fatalf("look up %s: %v", stream, err)
+		}
+		groups[i] = s.CachedInfo().Cluster.RaftGroup
+	}
+	holdsEntries := func(group string) bool {
+		return !brokertest.LogEmptied(t, c.Configs[member].StoreDir, group)
+	}
+	settle(t, c, api, member, streams...)
+	c.StopMember(member)
+	for tries := 1; slices.ContainsFunc(groups, holdsEntries); tries++ {
+		if tries == 20 {
+			t.Fatalf("%d stops of member %d, and a raft log of %q holds entries after every one", tries, member, streams)
+		}
+		c.restartServer(t, member)
+		settle(t, c, api, member, streams...)
+		c.StopMember(member)
+	}
+}
+
+// settle waits until a member [follows] the leader of each stream.
+func settle(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
+	t.Helper()
+	for _, stream := range streams {
+		eventually(t, time.Minute, fmt.Sprintf("member %d to follow the leader of %s", member, stream), follows(t, c, api, member, stream))
+	}
+}
+
+// follows is whether a member leads stream, or its leader has heard the member since it was
+// asked last, and the member's own copy goes as far as the leader's.
+func follows(t *testing.T, c *Cluster, api jetstream.JetStream, member int, stream string) func() bool {
+	quiet := time.Duration(0)
+	return func() bool {
+		s, err := api.Stream(t.Context(), stream)
+		if err != nil {
+			return false
+		}
+		info, name := s.CachedInfo(), c.Configs[member].ServerName
+		heard := info.Cluster.Leader == name
+		for _, p := range info.Cluster.Replicas {
+			if p.Name == name {
+				heard = p.Current && p.Active < quiet
+				quiet = p.Active
+			}
+		}
+		through, err := c.Servers[member].StoredThrough(stream)
+		return err == nil && heard && through >= info.State.LastSeq
 	}
 }
 

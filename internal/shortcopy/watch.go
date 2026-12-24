@@ -10,8 +10,10 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 const (
@@ -35,13 +37,23 @@ const (
 	handOverWait = 2 * time.Second
 )
 
+// ownServer is what the watch asks of this member's own server.
+type ownServer interface {
+	Name() string
+	Jsz(*server.JSzOptions) (*server.JSInfo, error)
+}
+
 // Watch compares this member's copies with the other members'.
 type Watch struct {
-	ns *server.Server
-	// system asks the members, engine moves a stream's lead: a stream's API is
-	// its own account's. The watch owns both.
+	ns ownServer
+	// system asks the members, engine moves a lead and changes a group: a
+	// stream's API is its own account's. The watch owns both.
 	system, engine *nats.Conn
+	streams        jetstream.JetStream
 	answers        string
+	// storeDir is where the member keeps its streams, and beside them the blocks
+	// set aside.
+	storeDir string
 	// wake asks everyone at once, ahead of the next tick.
 	wake chan struct{}
 
@@ -50,20 +62,29 @@ type Watch struct {
 
 	stop context.CancelFunc
 	done chan struct{}
+
+	// refill starts the mending once ([Watch.Refill]), and stopMending ends it; stopped
+	// is what this member's broker no longer writes.
+	refill      sync.Once
+	stopped     func() ([]stoppedwrites.Stop, error)
+	stopMending context.CancelFunc
+	mending     sync.WaitGroup
 }
 
-// Start begins comparing ns's copies, over a connection to its system account and
-// one to the engine's, both of which it closes: at [Watch.Close], or here where
-// it fails.
-func Start(ctx context.Context, ns *server.Server, system, engine *nats.Conn) (*Watch, error) {
-	w := &Watch{ns: ns, system: system, engine: engine, answers: system.NewInbox(),
+// Start begins comparing the copies ns keeps under storeDir, over a connection to
+// its system account and one to the engine's, both of which it closes: at
+// [Watch.Close], or here where it fails.
+func Start(ctx context.Context, ns *server.Server, storeDir string, system, engine *nats.Conn) (*Watch, error) {
+	w := &Watch{ns: ns, storeDir: storeDir, system: system, engine: engine, answers: system.NewInbox(),
 		wake: make(chan struct{}, 1), record: newRecord(ns.Name()), done: make(chan struct{})}
 	var err error
-	for subject, handle := range map[string]nats.MsgHandler{w.answers: w.answered, announcements: w.announced,
-		server.JSAdvisoryStreamLeaderElectedPre + ".*":     w.elected,
-		server.JSAdvisoryConsumerLeaderElectedPre + ".*.*": w.consumerElected} {
-		if _, err = system.Subscribe(subject, handle); err != nil {
-			break
+	if w.streams, err = jetstream.New(engine); err == nil {
+		for subject, handle := range map[string]nats.MsgHandler{w.answers: w.answered, announcements: w.announced,
+			server.JSAdvisoryStreamLeaderElectedPre + ".*":     w.elected,
+			server.JSAdvisoryConsumerLeaderElectedPre + ".*.*": w.consumerElected} {
+			if _, err = system.Subscribe(subject, handle); err != nil {
+				break
+			}
 		}
 	}
 	if err == nil {
@@ -86,6 +107,11 @@ func (w *Watch) Close() {
 	}
 	w.stop()
 	<-w.done
+	w.refill.Do(func() {}) // No mending begins from here on.
+	if w.stopMending != nil {
+		w.stopMending()
+	}
+	w.mending.Wait()
 	w.closeConns()
 }
 
@@ -211,11 +237,16 @@ func (w *Watch) announced(m *nats.Msg) {
 	}
 }
 
+// fromAnother is whether resp is another server's answer.
+func fromAnother(resp server.ServerAPIJszResponse, self string) bool {
+	return resp.Server != nil && resp.Data != nil && resp.Server.Name != self
+}
+
 // answered judges this member's copies by one other member's answer. The own half
 // is read after it came in, so a lead handed over since is seen as gone.
 func (w *Watch) answered(m *nats.Msg) {
 	var resp server.ServerAPIJszResponse
-	if json.Unmarshal(m.Data, &resp) != nil || resp.Server == nil || resp.Data == nil || resp.Server.Name == w.ns.Name() {
+	if json.Unmarshal(m.Data, &resp) != nil || !fromAnother(resp, w.ns.Name()) {
 		return
 	}
 	opts := asked
@@ -223,9 +254,15 @@ func (w *Watch) answered(m *nats.Msg) {
 	if err != nil {
 		return
 	}
-	now, theirs := time.Now(), copiesIn(resp.Data, resp.Server.Name)
+	now, own, theirs := time.Now(), copiesIn(info, w.ns.Name()), copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
-	hand, again := w.record.look(copiesIn(info, w.ns.Name()), theirs, now)
+	if resp.Data.Disabled {
+		w.record.hearsOff(resp.Server.Name, resp.Server.ID, own, now)
+		w.mu.Unlock()
+		return
+	}
+	w.record.hears(resp.Server.Name, resp.Server.ID, theirs, now)
+	hand, again := w.record.look(own, theirs, now)
 	giveUp := w.record.giveUp(now)
 	w.mu.Unlock()
 	for _, h := range hand {
