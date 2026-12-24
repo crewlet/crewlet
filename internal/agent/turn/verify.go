@@ -88,8 +88,8 @@ const (
 	// answer only exists if a tool put it there.
 	ReplyTool ReplyKind = "tool"
 
-	// ReplyMeet — a colleague in a meet waits on this seat: the meet started
-	// the turn, or a colleague's message in it asks the seat for an answer.
+	// ReplyMeet — a member of a meet waits on this seat: the meet started
+	// the turn, or a member's message in it asks the seat for an answer.
 	// The seat answers IN THE MEET, with a meet tool that puts its words
 	// there ([meetAnswers]). Awaited, so the turn may not end as no_action,
 	// and never corrected ([Check], [OverrideDone]): the engine tells the
