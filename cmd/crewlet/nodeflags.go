@@ -7,10 +7,14 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // nodeFlags is the command line of `crewlet run`, which its engine and what stands in for
@@ -19,7 +23,7 @@ type nodeFlags struct {
 	set                          *flag.FlagSet
 	cfg                          configFlags
 	logLevel, logFormat, logFile *string
-	debug                        *bool
+	debug, check                 *bool
 	roles, mode, apiHost         *string
 	apiPort                      *int
 	importCompany, devPrincipal  *string
@@ -60,6 +64,9 @@ func parseNodeFlags(command string, args []string, stderr io.Writer) (*nodeFlags
 		"Development only: treat every request without a token as this "+
 			"login, with every app (and admin when api.auth.admin is "+
 			"serve). Only works on a development build bound to loopback")
+	f.check = fs.Bool(engineparent.CheckFlag, false,
+		"start nothing: say whether the node's files, its flags and its keyring let it start, "+
+			"and exit 0 where they do. Its store, its log file and its ports are left alone")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -76,7 +83,7 @@ func parseNodeFlags(command string, args []string, stderr io.Writer) (*nodeFlags
 			"[-company <company.yaml> | -import-company <company.yaml>] "+
 			"[-log-level …] [-log-format …] [-log-file …] [-debug] "+
 			"[-roles …] [-mode …] [-api-host …] [-api-port …] "+
-			"[-dev-principal …]")
+			"[-dev-principal …] [-check]")
 		return nil, errors.New("name at most one config document")
 	}
 	if file != "" {
@@ -129,6 +136,43 @@ func (f *nodeFlags) fold(boot *config.Bootstrap) error {
 		return err
 	}
 	return validateFolded(boot, f.set)
+}
+
+// startPlan is what a start of the node comes to.
+type startPlan struct {
+	nodeID string
+	mode   statelog.MaintenanceMode
+	dev    *auth.DevPrincipal
+}
+
+// plan folds the flags over boot and is what the two come to. ALL THEY CAN BE REFUSED FOR
+// IS REFUSED HERE, before a start touches anything of the node's, so a check ([checkStart])
+// finds what the start would.
+func (f *nodeFlags) plan(boot *config.Bootstrap) (startPlan, error) {
+	if err := f.fold(boot); err != nil {
+		return startPlan{}, err
+	}
+	// After the overrides, because the loopback refusal reads `api.host`: built before,
+	// it would judge the file's bind on a run that moved it, permitting the flag where
+	// -api-host opened the node to the network.
+	dev, err := auth.NewDevPrincipal(*f.devPrincipal, boot)
+	if err != nil {
+		return startPlan{}, err
+	}
+	// The mode is a flag, never a config field: it is a property of this run (every node
+	// restarts into and out of it over one capacity change), and a file carrying it would
+	// leave a node refusing to publish after an unrelated restart.
+	mode := statelog.MaintenanceMode(strings.TrimSpace(*f.mode))
+	if !mode.Valid() {
+		return startPlan{}, fmt.Errorf("-mode %q is not one of %s: the two maintenance modes "+
+			"start no publisher, so a typo here would be a node that boots, "+
+			"reports healthy and runs nothing", *f.mode, words.Or(statelog.MaintenanceModes))
+	}
+	nodeID, err := config.ResolveNodeID(boot, nil)
+	if err != nil {
+		return startPlan{}, err
+	}
+	return startPlan{nodeID: nodeID, mode: mode, dev: dev}, nil
 }
 
 // importCompanyFlag names the flag that makes a file the company, once.

@@ -9566,7 +9566,7 @@ Tell any node through any other. [Restarting or draining a node](../guides/fleet
 | `confirm` | The node id again |
 | `mode` | What a restart's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Left out, what its command line says |
 | `now` | Don't wait: turns still running are ended, and run again by the next holder of each seat |
-| `force` | Go although another node is away, or the broker needs this one, or neither could be read |
+| `force` | Go although another node is away, the broker needs this one, or it wouldn't start again, or although none of that could be told |
 
 Asked again of a node that does it already, an order changes `mode`, `now` and `force` and nothing else. A drained node can be told to restart.
 
@@ -9579,11 +9579,12 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `404` | `node_not_running` | No process answers for the node |
 | `409` | `nodes_away` | Another node is restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks |
+| `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
 | `409` | `node_starting` | The node has not finished starting |
 | `409` | `node_restarting` | A drain of a node that is restarting |
 | `409` | `node_stopping` | The node's own machine is stopping it |
 | `409` | `node_restarted` | The node restarted while it was asked: nothing was done |
-| `503` | `node_undecided` | Who else is away, or what the broker needs, could not be read: nothing was done |
+| `503` | `node_undecided` | Who else is away, what the broker needs, or whether the node would start again could not be told: nothing was done |
 | `503` | `node_not_asked` | The order did not reach the node, or the node did not take it: nothing was done |
 | `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |

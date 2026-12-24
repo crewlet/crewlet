@@ -36,7 +36,7 @@ subcommand below is served by it.
 | `crewlet gitlet import <source-url> <name> -local [config] [-git PATH] [-dry-run]` | Push another host's repository (GitHub, GitLab, any URL your git clones) into an existing one, as you, in steps each within `code.limits.max_push_bytes`; your git clones and pushes, the engine dials nothing. Refuses up front what it sees in the source (a blob past the blob limit, a history already past the repository limit as one pack), stops before a step that would pass that limit, skips a forge's pull refs, and **resumes** a failed run when rerun |
 | `crewlet gitlet purge-unreachable <name> [config] [-op-id ID]` | Ask a repository's maintainer to drop every object no branch or tag reaches (a force-pushed secret, a deleted branch's leftovers), with no grace. **A person's alone**, through your token; answered once the request is recorded, with the serving node and what still holds the objects |
 | `crewlet gitlet credential [-token-env NAME] get` | git's credential helper for Gitlet: answers with the API token in `$CREWLET_API_TOKEN` as password, over HTTPS (or plain http to this machine) only, storing nothing |
-| `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away or the broker needs this one, unless `-force`. Token takes `admin` |
+| `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one or it wouldn't start again, unless `-force`. Token takes `admin` |
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
@@ -254,9 +254,9 @@ Reads Tier A bootstrap and starts the agent engine.
 [`crewlet engine`](#crewlet-engine), with the same flags and stays beside it for
 as long as the node runs. It reads no configuration, opens no port and logs
 nothing, so all a node says is its engine's, and the memory it holds is the
-node's [parent process](memory.md#every-line) line. It ends as its engine ended and
-starts none again that failed: whatever runs the node does. It starts the next where
-the engine was [told to restart](#crewlet-fleet-restart-and-crewlet-fleet-drain).
+node's [parent process](memory.md#every-line) line. It starts the next engine where one
+was [told to restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) or
+[failed](#when-the-engine-fails), and otherwise ends as its engine ended.
 
 **Tier B is not read from a file at runtime.** A running node serves the
 revision the fleet's [activation pointer](../concepts/control-plane.md) names,
@@ -357,6 +357,7 @@ publishes](../concepts/control-plane.md#what-a-booting-node-publishes).
 | `-api-port PORT` | Bind port, overriding `api.port`. With the `ingress` role it carries the whole HTTP surface (less the routes `api.public.port` moves to its own listener); without it, only the [probes](api-endpoints.md#probes-on-a-node-without-ingress) `/health` and `/ready`, since an executor run's tool calls reach a seat on such a node through an `ingress` node's bridge. `0` serves **no HTTP at all** (no dashboard, REST, webhook endpoint or probe), so every integration goes deaf and no orchestrator can probe the node; leaving the flag off is not the same as `0`. Any other port is bound as the node starts, before it opens its store, so a port somebody holds fails the run at once; until the node serves, it answers what a [starting node](api-endpoints.md#while-a-node-is-starting) answers. Either flag is refused when it contradicts the file's other listeners: `0` beneath an `api.public.port`, or a port another listener binds on the same address. Also refused: a port on an ingress node whose file has no `api:` block (a node serving the API must state `api.external_url`, `api.auth.admin` and a token). |
 | `-mode MODE` | `maintenance` or `seal`: boot for a [capacity window](../guides/retention.md#changing-a-logs-ceiling) rather than for service. Both start the broker and **no publisher**: no seats, duties, schedulers, writer on any surface, or barrier (a `linearizable` read is refused `maintenance`), no object collection or audit (each pins the estate with a barrier), and no eviction, readmission or reanchor. The node keeps its presence lease. `maintenance` may write stream configuration and `seal` may not, which is what makes a `seal`-mode acknowledgement evidence. Leave it off for a node in service; a node in either mode refuses to run a company. A [restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) ordered with a mode overrides it for that one start. |
 | `-roles ROLE[,ROLE...]` | What this node runs, overriding `node.roles`: `data` (hold the company's durable state), `gitlet` (serve the company's git repositories where it sets `code.backend: gitlet`; needs `ingress`), `ingress` (serve the HTTP API and its webhooks), `seats` (claim seat leases and run agents), `workers` (the company-wide singleton duties). Default: all five, one process running a whole company. An unknown name is **rejected rather than dropped** (a typo would give a node that runs nothing and reports itself healthy). The flag applies after the file validates, so what the roles require of the file is checked again: dropping `data` from a node whose store is not `store.scratch` is refused, naming the setting. Roles decide what a node serves and which duties it holds; `data` alone decides which state logs it applies: every data node applies every state log (identity directory, chat and code log included), and a node without `data` applies none and reaches the estate through one that does; see [what a satellite holds](../guides/satellite-nodes.md#what-a-satellite-holds). See [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data). |
+| `-check` | Start nothing, and say whether this start would be one: [Checking a start](#checking-a-start) |
 | `-dev-principal LOGIN` | **Development only.** Resolve every request that presents no credential to `dev:LOGIN`, carrying every app, and `admin` only where `api.auth.admin` is `serve`. It is what `api.auth.disabled` should have been, and it is **refused** unless *both* hold: `api.host` binds a loopback address, and the binary is a development build. See below. |
 
 The logging flags override the Tier A `logging:` block **only when actually
@@ -416,6 +417,27 @@ These end `crewlet run`, for whatever runs the node to decide:
 - **An engine that dies**: killed, crashed, or ended with `69` or `75`. What it left
   running goes only with the unit or the container.
 - **A second copy of a node that runs already.**
+
+### Checking a start
+
+```sh
+crewlet run crewlet.yaml -check
+```
+
+With `-check`, `crewlet run` (or `crewlet engine`) starts nothing. It reads the node's
+files, its flags and its keyring (from Vault too, where it is kept there) as that very
+start would, and ends with status `0` where they let the node start, or with `1` and what
+is wrong. Ask it of a new release before you put it in service, or after you edited a file.
+
+**It can be asked while the node runs.** It opens neither the store nor the log file, takes
+no port, and leaves the node as it is. What those three would keep a start from is that
+start's to find. So are the rules of a company file whose credentials are masked, since what
+they stand for is in the store.
+
+A node that is [told to restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) asks this
+of the program installed by then, by itself, in the environment it was started with. What
+only its next start would be given, as a variable from a Secret changed since, it doesn't
+know: force such a restart.
 
 ### Every start says what its Tier A is worth knowing
 
@@ -1849,7 +1871,7 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 |---|---|
 | `-mode MODE` | What the node's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Without it, what its command line says |
 | `-now` | Don't wait for the work it runs: each turn is ended, and run again by the next holder of its seat |
-| `-force` | Go although another node is away, or the broker needs this one |
+| `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
 With `-wait` the command fails where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.

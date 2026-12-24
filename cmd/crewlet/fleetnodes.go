@@ -81,7 +81,8 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 		}
 		now = fs.Bool("now", false, "don't wait for the work it runs: each turn is ended where it is "+
 			"and run again by the seat's next holder")
-		force = fs.Bool("force", false, "go although another node is away, or the fleet's broker needs this one")
+		force = fs.Bool("force", false, "go although another node is away, the fleet's broker needs this "+
+			"one, or it wouldn't start again")
 		wait = fs.Bool("wait", false, until)
 	})
 	if err != nil {
