@@ -108,7 +108,9 @@ _wake = threading.Event()
 
 
 class _LostRequests(logging.Handler):
-    """Writes _REQUEST_LOST in record for each warning that says a request was lost, and none of its words."""
+    """Writes _REQUEST_LOST in record for each warning that says a request was lost, and none of its words. ONE LOST
+    WHILE HERMES LOADS ITS PLUGINS AGAIN IS MARKED TOO: a reload empties Hermes's hooks, not Python's loggers, which
+    this hangs on once a process (register)."""
 
     def __init__(self, record):
         super().__init__(logging.WARNING)

@@ -53,7 +53,8 @@ print(" ".join(json.loads(line)["type"].removeprefix("crewlet.request_lost") or 
 // looked up is not heard, and a no is for good, since a loss may have gone by.
 //
 // Mutation: take either warning's words, the attempts', a level, a filter or the
-// way up as given; say it once a request; or take back a no, and a row goes red.
+// way up as given; say it once a request; take back a no; or listen anew at each
+// load, and a row goes red.
 func TestAHermesRunSaysWhetherItHearsALostRequest(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "Hermes's plugin runs on it", "install python3")
@@ -90,6 +91,11 @@ def log_api_error_attempt(retry, most, kind):
 		"off between, then on": {stream, call, `lg = logging.getLogger("agent.stream_diag"); lg.disabled = True
 fire("pre_api_request", api_request_id="r3")
 lg.disabled = False`, "_heard _unread lost lost"},
+		"lost as the plugins load again": {stream, call, `hooks.clear()
+importlib.import_module("agent.stream_diag").log_stream_retry("drop", 1, 3)
+plugin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(plugin)
+plugin.register(Ctx())`, "_heard lost lost lost"},
 	} {
 		dir := t.TempDir()
 		if err := os.Mkdir(filepath.Join(dir, "agent"), 0o700); err != nil {
