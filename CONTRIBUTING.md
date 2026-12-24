@@ -542,6 +542,10 @@ are judged only by the tests that reported a result, not by a test that
 started and never finished because its binary died under it — so `go test -run X` on a package that declares entries passes when
 everything it ran passed.
 
+A data race is printed at `=== RACE`, above the tests it failed. Its two stacks
+are the cause; a test that failed with `race detected during execution of test`
+was only running when it was found.
+
 Adding an entry is the decision, so it lands in a reviewed diff. First check
 the case is covered somewhere: the two defects this gate was written after ran
 NOWHERE and looked like ordinary capability skips. `go test` prints nothing

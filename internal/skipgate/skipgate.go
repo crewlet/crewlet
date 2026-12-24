@@ -90,6 +90,13 @@
 // `go test -run X ./internal/store` with every test that ran green, because a
 // package that ran was taken to have run every entry declared in it.
 //
+// # What the runtime says is no test's
+//
+// A test's output is printed when that test fails. A race report and a dying
+// binary's last words name no test, and go test files each line under whichever
+// spoke last, so they are read from the package's whole stream and printed
+// whole, wherever they were filed (runtimeReports).
+//
 // # The timings a run leaves behind
 //
 //	go run ./internal/skipgate -timings FILE -- go test -json <packages>
@@ -494,6 +501,10 @@ type report struct {
 	// anything at all.
 	orphaned int
 
+	// races is how many data races the race detector reported, each printed
+	// whole ([runtimeReports]).
+	races int
+
 	// tests is how many NAMED tests reported a result — passed, failed or
 	// skipped.
 	//
@@ -567,6 +578,7 @@ func (r *report) add(o report, narrowed bool) {
 	r.failedPkgs = append(r.failedPkgs, o.failedPkgs...)
 	r.timed = append(r.timed, o.timed...)
 	r.orphaned += o.orphaned
+	r.races += o.races
 	r.tests += o.tests
 	maps.Copy(r.measuredSeen, o.measuredSeen)
 	maps.Copy(r.ran, o.ran)
@@ -729,8 +741,8 @@ func (r report) passed() map[string]bool {
 // NOT the whole stream. `-json` implies verbose, so echoing every Output field
 // would make a CI log tens of times longer, and a gate like that gets taken
 // back out. Per-test output is BUFFERED and flushed only when that test fails,
-// as `go test` without -v does; package-level records (the `ok  pkg  1.234s`
-// lines) are printed as they come.
+// as `go test` without -v does; package-level records are printed as they come.
+// What the runtime said is no test's and is read apart ([runtimeReports]).
 //
 // A line that is not JSON is passed through rather than rejected: `go test`
 // writes build errors and toolchain chatter around the stream, and a gate that
@@ -742,6 +754,7 @@ func read(in *bufio.Scanner, out io.Writer) report {
 	buffered := map[string][]string{}
 	spans := map[string]*span{}
 	nodes := map[string][]node{}
+	runtimes := map[string]*runtimeReports{}
 
 	for in.Scan() {
 		line := in.Bytes()
@@ -756,6 +769,21 @@ func read(in *bufio.Scanner, out io.Writer) report {
 		}
 		if e.Package != "" {
 			r.ran[short(e.Package)] = true
+		}
+		key := e.Package + "\x00" + e.Test
+		said := runtimes[e.Package]
+		if said == nil {
+			said = &runtimeReports{}
+			runtimes[e.Package] = said
+		}
+		if e.Output != "" {
+			raced, ended := said.output(out, e.Package, key, e.Output, buffered)
+			if ended {
+				r.races++
+			}
+			if raced {
+				continue
+			}
 		}
 
 		// Test == "" is the PACKAGE-level record, and it is the one that
@@ -779,9 +807,13 @@ func read(in *bufio.Scanner, out io.Writer) report {
 					}
 				}
 				delete(nodes, e.Package)
+				delete(runtimes, e.Package)
 			}
 			if e.Action == "fail" {
 				r.failedPkgs = append(r.failedPkgs, short(e.Package))
+				if said.end(out, e.Package, buffered) {
+					r.races++
+				}
 				// AND WHATEVER ITS TESTS WERE SAYING WHEN IT DIED.
 				//
 				// Per-test output is buffered and flushed on that test's own
@@ -796,7 +828,6 @@ func read(in *bufio.Scanner, out io.Writer) report {
 			continue
 		}
 
-		key := e.Package + "\x00" + e.Test
 		elapsed := e.Elapsed
 		if !e.Time.IsZero() {
 			switch e.Action {
@@ -854,6 +885,7 @@ func read(in *bufio.Scanner, out io.Writer) report {
 		}
 		switch e.Action {
 		case "skip":
+			said.quiet(key)
 			r.skipped = append(r.skipped, Skip{Package: short(e.Package), Test: e.Test})
 			delete(buffered, key)
 		case "pass":
@@ -863,6 +895,7 @@ func read(in *bufio.Scanner, out io.Writer) report {
 			if measurement(short(e.Package), e.Test) != nil {
 				fmt.Fprint(out, strings.Join(buffered[key], ""))
 			}
+			said.quiet(key)
 			delete(buffered, key)
 		case "fail":
 			r.failed = append(r.failed, short(e.Package)+" "+e.Test)
@@ -878,6 +911,11 @@ func read(in *bufio.Scanner, out io.Writer) report {
 	// last test's output is the only evidence of where it got to. On a run
 	// where every test reported there is nothing left here, so this costs a
 	// green log nothing.
+	for _, pkg := range slices.Sorted(maps.Keys(runtimes)) {
+		if runtimes[pkg].end(out, pkg, buffered) {
+			r.races++
+		}
+	}
 	for pkg := range r.ran {
 		r.orphaned += flush(out, buffered, "github.com/crewlet/crewlet/"+pkg)
 	}
@@ -1233,6 +1271,9 @@ func Verdict(r report, producer error, declarationsBroken bool) (int, string) {
 		// and not which, in a stream covering 120 of them.
 		note := fmt.Sprintf("\nskipgate: %d test(s) failed in %d package(s): %s",
 			len(r.failed), len(r.failedPkgs), strings.Join(r.failedPkgs, ", "))
+		if r.races > 0 {
+			note += fmt.Sprintf("\n%d data race(s) reported, each printed whole above at `=== RACE`.", r.races)
+		}
 		if len(r.failed) == 0 {
 			// A PACKAGE FAILED WITH NO FAILING TEST, which is three
 			// different things and the reader has to be told which to look
