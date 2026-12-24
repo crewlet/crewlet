@@ -71,6 +71,7 @@ import { PageFailed, QueryState, TryAgain } from "~/components/common.tsx";
 import { conversationLabel } from "~/lib/conversationKey.ts";
 import { fmtBytes, fmtDateTime, fmtExact, relTime } from "~/lib/format.ts";
 import { plainText } from "~/lib/markdownText.ts";
+import { decisionWord } from "~/lib/phases.ts";
 import { lossWords } from "~/lib/sessionLoss.ts";
 import { reveal } from "~/lib/scroller.ts";
 import { useClient } from "~/lib/store-hooks.ts";
@@ -809,7 +810,9 @@ export function SessionAccount({ row }: { row: ExecutorSessionRow }) {
         ) : (
           <Tag appearance="outline">not ended</Tag>
         )}
-        {ending?.decision && <Tag appearance="outline">{ending.decision}</Tag>}
+        {ending?.decision && (
+          <Tag appearance="outline">{decisionWord("review", ending.decision)}</Tag>
+        )}
         <span className="spacer" />
         <a className="t-link mono t-caption" href={href(["live", "turns", row.turn_id])}>
           turn
@@ -838,12 +841,26 @@ export function SessionAccount({ row }: { row: ExecutorSessionRow }) {
       {ending && !ending.delivered && ending.delivery_unknown && (
         <p className="t-caption">Whether its reply reached anybody is not known.</p>
       )}
-      {ending && !ending.delivered && !ending.delivery_unknown && owedOn.length > 0 && (
+      {ending?.handed_to && (
         <p className="t-caption">
-          Its reply did not reach {owedOn.length > 1 ? "each party" : "the party"} waiting on{" "}
-          {andList(owedOn)}.
+          It gave its work to turn{" "}
+          <a className="t-link mono prose-link" href={href(["live", "turns", ending.handed_to])}>
+            {ending.handed_to}
+          </a>
+          , which owed the answer from there.
         </p>
       )}
+      {/* A REPLY ANOTHER RUN OWED is not one this turn failed to send. */}
+      {ending &&
+        !ending.delivered &&
+        !ending.delivery_unknown &&
+        !ending.handed_to &&
+        owedOn.length > 0 && (
+          <p className="t-caption">
+            Its reply did not reach {owedOn.length > 1 ? "each party" : "the party"} waiting on{" "}
+            {andList(owedOn)}.
+          </p>
+        )}
       {ending?.unkept && !note && (
         <p className="t-caption">
           {`Its newest session was not kept: ${lossWords(ending.unkept.loss)}${unkept ? `; ${unkept}` : ""}.`}

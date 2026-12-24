@@ -44,8 +44,8 @@ type interrupts struct {
 	cancel context.CancelFunc
 
 	// stoppedItself is whether the node stopped with nobody asking it to
-	// ([interrupts.stopItself]).
-	stoppedItself atomic.Bool
+	// ([interrupts.stopItself]), and asked whether somebody has.
+	stoppedItself, asked atomic.Bool
 
 	handBackOnce sync.Once
 	endOnce      sync.Once
@@ -109,6 +109,7 @@ func (i *interrupts) watch() {
 // here and as its own signal, and that one handed back would end it undrained.
 // But a node that stopped itself had no press, and this is the operator's first.
 func (i *interrupts) told() {
+	i.asked.Store(true)
 	if i.stoppedItself.Load() {
 		i.caught(syscall.SIGTERM)
 		return
@@ -124,6 +125,7 @@ func (i *interrupts) told() {
 // back, or, for a SIGINT the process inherited ignored, which has no default
 // to go back to, by exiting with [interruptedStatus].
 func (i *interrupts) caught(s os.Signal) {
+	i.asked.Store(true)
 	if i.handBack() {
 		return
 	}
@@ -132,6 +134,10 @@ func (i *interrupts) caught(s os.Signal) {
 	}
 	raise(s)
 }
+
+// toldToStop reports whether somebody asked this process to stop: the parent process, or a
+// signal. Nobody has asked one that holds no signal yet.
+func (i *interrupts) toldToStop() bool { return i != nil && i.asked.Load() }
 
 // stopItself is a node that stops with nobody asking it to
 // ([engine.Engine.Fatal]), as its drain starts: it hands the signals back,

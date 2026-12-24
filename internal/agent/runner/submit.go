@@ -150,6 +150,10 @@ type workPayload struct {
 	Deliveries    []string `json:"deliveries"`
 	Evidence      string   `json:"evidence"`
 	OpenQuestions string   `json:"open_questions"`
+
+	// HandedTo names the run a handed_over gives the turn's work to, as the
+	// model spelled it ([Runner.taker]).
+	HandedTo string `json:"handed_to"`
 }
 
 // decodeWork validates a submission against the engine's own record of the
@@ -169,7 +173,7 @@ func decodeWork(reply turn.Reply, called func() []ledger.Call, surface func() tu
 			return w, err
 		}
 		switch turn.Outcome(w.Outcome) {
-		case turn.OutcomeDelivered, turn.OutcomeNoAction, turn.OutcomeBlocked:
+		case turn.OutcomeDelivered, turn.OutcomeNoAction, turn.OutcomeBlocked, turn.OutcomeHandedOver:
 		case "":
 			// Absent is `delivered`: the claim is checked against the
 			// record either way, so a forgotten field costs a correction
@@ -177,10 +181,17 @@ func decodeWork(reply turn.Reply, called func() []ledger.Call, surface func() tu
 			w.Outcome = string(turn.OutcomeDelivered)
 		default:
 			return w, fmt.Errorf(
-				"outcome must be one of delivered, no_action or blocked, got %q", w.Outcome)
+				"outcome must be one of delivered, no_action, blocked or handed_over, got %q", w.Outcome)
 		}
 		if strings.TrimSpace(w.Summary) == "" {
 			return w, fmt.Errorf("summary is required: say what you did")
+		}
+		if w.HandedTo = strings.TrimSpace(w.HandedTo); w.HandedTo != "" &&
+			turn.Outcome(w.Outcome) != turn.OutcomeHandedOver {
+			// A RUN THAT NAMES A TAKER BELIEVES IT GAVE ITS WORK AWAY, and any
+			// other outcome keeps it.
+			return w, fmt.Errorf("handed_to names a run that takes this work over, and %s keeps it "+
+				"with this one: submit handed_over to give it away, or leave handed_to out", w.Outcome)
 		}
 		switch turn.Outcome(w.Outcome) {
 		case turn.OutcomeNoAction:
@@ -196,6 +207,11 @@ func decodeWork(reply turn.Reply, called func() []ledger.Call, surface func() tu
 			if strings.TrimSpace(w.Evidence) == "" {
 				return w, fmt.Errorf("blocked needs evidence: what did you try, and what " +
 					"stopped you")
+			}
+		case turn.OutcomeHandedOver:
+			if w.HandedTo == "" {
+				return w, fmt.Errorf("handed_over needs handed_to: the turn id of the run of your " +
+					"seat that takes this work over")
 			}
 		case turn.OutcomeDelivered:
 			if err := citations(w.Deliveries, reply, called(), surface()); err != nil {
@@ -398,8 +414,9 @@ func decodeReview(args map[string]any) (reviewPayload, error) {
 	r.Marks = args[marksArg]
 	// AGAINST [phase.ReviewDecisions], never a spelling of it, so a rename or
 	// an addition reaches this and the schema's enum ([reviewDecisionEnum])
-	// together. phase.Skipped is absent on purpose: a skip is the ENGINE's
-	// reading of a round nobody waited on ([turn.Check]).
+	// together. phase.Skipped and phase.HandedOver are absent on purpose: each
+	// is the ENGINE's reading of a round no reviewer is asked about
+	// ([turn.Check]).
 	switch {
 	case r.Decision == "":
 		// Absent is `done`: self_iterate would spend a round on a forgotten

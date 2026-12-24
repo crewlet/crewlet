@@ -20,10 +20,9 @@ import (
 // GrokSteerInstruction is the standing instruction about notes a Grok Build run
 // is given, saying where its harness puts one (measured on 2.0.15).
 const GrokSteerInstruction = steerInstructionHead +
-	"Grok Build adds it to the conversation as a system reminder of its own: after the results of a " +
-	"step's tool calls, under \"Context from PostToolUse hook\", and, as you are about to finish, " +
-	"under \"Stop hook feedback\". It ends with a token of Crewlet's own in square brackets, which is " +
-	"no part of the note. " + steerInstructionTail
+	"Grok Build adds each as a system reminder: under \"Context from PostToolUse hook\" after a step's " +
+	"tool calls, and \"Stop hook feedback\" as you are about to finish. The token in square brackets that " +
+	"ends it is Crewlet's, no part of it. " + steerInstructionTail
 
 // NoteInstruction is a Grok Build run's instruction about notes ([noteReader]).
 func (Grok) NoteInstruction() string { return GrokSteerInstruction }

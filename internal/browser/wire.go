@@ -944,8 +944,7 @@ const (
 )
 
 // The words that close every refusal of a call while a person holds the
-// browser, which the brief a run with a browser is given repeats, so what it
-// is promised is what it is told: true of every hold, however it ends.
+// browser, the one place a run is told them: true of every hold, however it ends.
 const (
 	// OtherWorkWords tells the model what to do while a person holds it: its
 	// other work, or the wait its run's surface offers a browser seat.

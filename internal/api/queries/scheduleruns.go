@@ -20,6 +20,7 @@ import (
 //
 // Fifty fires is a fortnight of a twice-daily schedule and two days of an
 // hourly one, which is the span somebody debugging a schedule actually reads.
+// Fires skipped in a row are one of the fifty ([usage.ScheduleHistory]).
 const MaxScheduleRuns = 50
 
 // scheduleRuns answers one schedule's recent fires.
@@ -44,7 +45,7 @@ func (s Sources) scheduleRuns(ctx context.Context, p Params) (any, error) {
 	}
 
 	limit := Clamp(p.Int("limit", 0), MaxScheduleRuns, MaxScheduleRuns)
-	runs, more, err := s.Usage.ScheduleRuns(ctx, usage.ScheduleRunsQuery{
+	runs, more, err := s.Usage.ScheduleHistory(ctx, usage.ScheduleHistoryQuery{
 		ScopeType: string(scope), ScopeID: scopeID, Name: name, Limit: limit,
 	})
 	if err != nil {
@@ -76,7 +77,7 @@ func (s Sources) recentRuns(ctx context.Context) []map[string]any {
 	if s.Usage == nil {
 		return []map[string]any{}
 	}
-	runs, _, err := s.Usage.ScheduleRuns(ctx, usage.ScheduleRunsQuery{Limit: RecentRunsLimit})
+	runs, _, err := s.Usage.ScheduleHistory(ctx, usage.ScheduleHistoryQuery{Limit: RecentRunsLimit})
 	if err != nil {
 		log.WarnContext(ctx, "schedule_history_unreadable", "error", err)
 		return []map[string]any{}
@@ -89,10 +90,10 @@ func (s Sources) recentRuns(ctx context.Context) []map[string]any {
 // ONE SHAPE for the company's recent runs and one schedule's history, because
 // the screen draws both with one row and joins the first onto its schedules by
 // the identity the second is asked by.
-func scheduleRunRows(names scopeNames, runs []usage.ScheduleRun) []map[string]any {
+func scheduleRunRows(names scopeNames, runs []usage.ScheduleHistoryRow) []map[string]any {
 	out := make([]map[string]any, 0, len(runs))
 	for _, run := range runs {
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"scope_type":    run.ScopeType,
 			"scope_id":      run.ScopeID,
 			"scope_name":    names.of(types.ScheduleScope(run.ScopeType), run.ScopeID),
@@ -109,7 +110,13 @@ func scheduleRunRows(names scopeNames, runs []usage.ScheduleRun) []map[string]an
 			// a later fire of the schedule ran in its place.
 			"outcome":  run.Outcome,
 			"trace_id": run.TraceID,
-		})
+		}
+		// FIRES SKIPPED IN A ROW, which the fields above name the last of:
+		// how many, and when the first was due. A fire of its own has neither.
+		if run.Count > 1 {
+			row["count"], row["since"] = run.Count, isoOrEmpty(run.Since)
+		}
+		out = append(out, row)
 	}
 	return out
 }

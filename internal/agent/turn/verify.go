@@ -350,10 +350,9 @@ func (r Reply) WithAlso(also []string) Reply {
 // PickupUntyped is the correction of a pickup's turn that has put nothing typed
 // on its item: what [Check], [OverrideDone] and the submission check all say,
 // naming the five typed answers (ADR-0122).
-const PickupUntyped = "this turn answers a work pickup, and nothing typed is on the item " +
-	"you were handed yet: a comment alone, or words in your report, records nothing the " +
-	"engine can act on, so the item would sit with you unanswered. Answer it with one of " +
-	"these five, on the item itself:\n" + types.PickupAnswers + "\nThen report what you did"
+const PickupUntyped = "nothing typed is on the item you were handed yet, and a comment or your report " +
+	"alone records nothing the engine can act on. Answer it with one of these five, on the item itself:\n" +
+	types.PickupAnswers + "\nThen report what you did"
 
 // UntypedPickup reports a pickup's turn whose record shows no typed answer on
 // its item while the item is still the seat's: the one condition the three
@@ -388,6 +387,11 @@ const (
 	// It still reaches the reviewer, which decides whether being blocked
 	// is the honest end of this turn or a round that gave up early.
 	OutcomeBlocked Outcome = "blocked"
+
+	// OutcomeHandedOver — another run of the seat takes what the turn was
+	// asked ([Work.HandedTo]) and owes the answer. NO REVIEW: the turn answers
+	// for nothing any more, and that run's own review judges the work.
+	OutcomeHandedOver Outcome = "handed_over"
 
 	// OutcomeIncomplete is ENGINE-SYNTHESISED when the executor never
 	// submitted anything at all.
@@ -434,10 +438,10 @@ func Delivered(calls []ledger.Call, s Surface) bool {
 //
 // FOR SAYING WHERE A TURN WROTE, NEVER FOR JUDGING WHETHER IT DELIVERED. The
 // delivery check counts a presumed write, and must; but a correction that
-// tells a turn it filed its work somewhere else, or reached somebody, says so
-// only of a write it knows of. Told so after it only searched through a tool
-// that no hint marks as a read or as a write, a model goes looking for a
-// write it never made and argues with the correction.
+// tells a turn it did act, or reached somebody, says so only of a write it
+// knows of. Told so after it only searched through a tool that no hint marks
+// as a read or as a write, a model goes looking for a write it never made and
+// argues with the correction.
 func KnownDelivered(calls []ledger.Call, s Surface) bool {
 	for _, c := range calls {
 		if !c.Failed && Deliverable(c.Name, s) && !slices.Contains(s.PresumedWrites, c.Name) {
@@ -556,7 +560,7 @@ func (w Work) Called() []ledger.Call {
 func Remedy(s Surface, reply Reply) string {
 	on := reply.Surface
 	if on == "" || !s.Reaches(on) {
-		return "Call the tool that delivers on the surface the request came from."
+		return "Reply with the tool for where the request came from."
 	}
 	var held []string
 	for name, surface := range s.Deliveries {
@@ -565,8 +569,7 @@ func Remedy(s Surface, reply Reply) string {
 		}
 	}
 	slices.Sort(held)
-	return "Deliver on `" + on + "` with one of the tools on your tool list: " +
-		strings.Join(held, ", ") + "."
+	return "Deliver on `" + on + "` with " + words.Or(held) + "."
 }
 
 // DeliverersFor names the tools on this surface that reach the waiting party,
@@ -708,6 +711,9 @@ type Verdict struct {
 	// happened.
 	Skip bool
 
+	// HandOver ends the turn with its work another run's ([Work.HandedTo]).
+	HandOver bool
+
 	// Correction is an engine instruction for the next round. Non-empty
 	// means this round loops back without spending a review call.
 	Correction string
@@ -715,7 +721,7 @@ type Verdict struct {
 
 // Check judges the executor's own account of a round against the record.
 //
-// BEFORE the reviewer, and cheaply: two of the three answers cost no model
+// BEFORE the reviewer, and cheaply: three of the four answers cost no model
 // call at all. What it cannot do is judge whether the work was any GOOD —
 // that is the reviewer's, and everything this returns without a correction
 // goes there.
@@ -738,10 +744,22 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 	delivered := DeliveredTo(record, s, reply)
 
 	// A rescue never takes any fast path. The engine wrote the outcome,
-	// so there is nothing here anybody committed to. Nor is a meet's
-	// answer corrected ([ReplyMeet]): the live submission refused its
-	// no_action, and a silent turn is the engine's to tell the meet of.
-	if w.Rescued || reply.Kind == ReplyMeet {
+	// so there is nothing here anybody committed to.
+	if w.Rescued {
+		return Verdict{}
+	}
+
+	// A HAND-OVER ENDS THE TURN WHATEVER IT OWES, a meet's answer it read on
+	// the way included: the live submission held it to a run that could take
+	// the work, and what that run leaves unanswered runs as its own turn.
+	if w.Outcome == OutcomeHandedOver {
+		return Verdict{HandOver: true}
+	}
+
+	// Nor is a meet's answer corrected ([ReplyMeet]): the live submission
+	// refused its no_action, and a silent turn is the engine's to tell the
+	// meet of.
+	if reply.Kind == ReplyMeet {
 		return Verdict{}
 	}
 
@@ -758,10 +776,8 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 			// The one class the engine can prove: somebody asked. A turn
 			// that answers silence to a direct request looks to the
 			// requester exactly like a message that was lost.
-			return Verdict{Correction: "You reported no_action, but this turn was asked " +
-				"for directly and somebody is waiting on it. If you are declining, say " +
-				"so where you were asked — a brief reply is a delivery. If you are not, " +
-				"do the work and report what you did."}
+			return Verdict{Correction: "You reported no_action, but somebody asked for this and is " +
+				"waiting. To decline, say so where you were asked: a brief reply is a delivery."}
 		case acted:
 			// Something already reached the outside world, or may have
 			// through a call the engine cannot tell from a write. Ending the
@@ -802,11 +818,8 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 			// else" said to a turn that only asked a colleague, or only
 			// searched through a tool that no hint marks as a read or as a
 			// write, is false too.
-			return Verdict{Correction: "You reported the work as delivered, and you " +
-				"did act — but nothing was delivered on `" + on + "`, which is where " +
-				"this was asked. Filing the work somewhere else does not tell the " +
-				"person waiting. " + Remedy(s, reply) + " If you cannot, report " +
-				"honestly what is blocking you."}
+			return Verdict{Correction: "You reported the work as delivered, and you did act, but " +
+				"nothing was delivered on `" + on + "`, where this was asked. " + Remedy(s, reply) + orBlocked}
 		case acted:
 			// ACTED, AND DELIVERED NOTHING THE ENGINE KNOWS OF: an ask, a
 			// reaction, a publish, or a call it only presumes wrote,
@@ -816,20 +829,20 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 			// is told what it called, which is true of both.
 			where := ""
 			if named {
-				where = " on `" + on + "`, which is where this was asked"
+				where = " on `" + on + "`, where this was asked"
 			}
 			return Verdict{Correction: "You reported the work as delivered, and you called " +
 				ActedWith(record, s) + ", but none of it delivered anything to the person waiting" +
-				where + ". " + Remedy(s, reply) + " If you cannot, report honestly what is " +
-				"blocking you."}
+				where + ". " + Remedy(s, reply) + orBlocked}
 		}
-		return Verdict{Correction: "You reported the work as delivered, but no tool " +
-			"that acts outside the engine was called in this turn: writing about an " +
-			"action does not perform it. " + Remedy(s, reply) + " If you cannot, " +
-			"report honestly what is blocking you."}
+		return Verdict{Correction: "You reported the work as delivered, but this turn called no tool that acts " +
+			"outside the engine. " + Remedy(s, reply) + orBlocked}
 	}
 	return Verdict{}
 }
+
+// orBlocked ends a refused claim of delivery with the honest way out.
+const orBlocked = " If you cannot, report what is blocking you."
 
 // OverrideDone reports whether a reviewer's `done` has to be overturned.
 //
@@ -863,31 +876,27 @@ func OverrideDone(w Work, earlier []ledger.Iteration, reply Reply, s Surface,
 		// correction saying "no tool was called" would read as false to a
 		// model looking at its own successful write, and it would submit
 		// the same citation again.
-		return true, "This turn reached somebody, but not the person waiting for it: " +
-			"nothing was delivered on `" + on + "`, which is where this was asked. " +
-			Remedy(s, reply)
+		return true, "This turn reached somebody, but not the person waiting: nothing was delivered on `" + on +
+			"`, where this was asked. " + Remedy(s, reply)
 	case named && acted != "":
 		// NAMED WHAT IT DID CALL: an ask, a reaction or a publish reached
 		// somebody, just nobody waiting there — or a call the engine only
 		// presumes wrote did, if it wrote at all, which is why this says
 		// only that the turn called it.
-		return true, "Nothing in this turn reached the person waiting for it: it called " + acted +
-			", but nothing was delivered on `" + on + "`, which is where this was asked. " +
-			Remedy(s, reply)
+		return true, "Nothing in this turn reached the person waiting: it called " + acted +
+			", but nothing was delivered on `" + on + "`, where this was asked. " + Remedy(s, reply)
 	case named:
 		// AND ONLY THEN. Saying "this turn reached somebody" to a turn that
 		// reached nobody is the same false statement pointed the other way,
 		// and a model told it has written somewhere goes looking for where.
-		return true, "Nothing in this turn reached the person waiting for it: " +
-			"nothing was delivered on `" + on + "`, which is where this was asked. " +
-			Remedy(s, reply)
+		return true, "Nothing in this turn reached the person waiting: nothing was delivered on `" + on +
+			"`, where this was asked. " + Remedy(s, reply)
 	case acted != "":
-		return true, "This turn produced an answer as text, and it called " + acted + ", but " +
-			"none of that delivers an answer: the requester will never see it. " + Remedy(s, reply)
+		return true, "The requester will never see this turn's answer: it is text, and nothing the turn called (" +
+			acted + ") delivers one. " + Remedy(s, reply)
 	default:
-		return true, "This turn produced an answer as text, but no tool that acts " +
-			"outside the engine was called: the requester will never see it. " +
-			Remedy(s, reply)
+		return true, "The requester will never see this turn's answer: it is text, and the turn called no tool " +
+			"that acts outside the engine. " + Remedy(s, reply)
 	}
 }
 

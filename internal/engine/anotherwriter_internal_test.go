@@ -305,6 +305,15 @@ func (h *recordingHub) awaitLine(t *testing.T, line string) []string {
 // be drawn.
 func (r *routerRig) postChatlet(t *testing.T, seat, conversation, words string, seq uint64) *events.Event {
 	t.Helper()
+	ev := chatletIn(seat, conversation, words, seq)
+	if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
+		t.Fatal(err)
+	}
+	return ev
+}
+
+// chatletIn is the message [routerRig.postChatlet] publishes.
+func chatletIn(seat, conversation, words string, seq uint64) *events.Event {
 	meta := map[string]string{notify.TransportField: chatlet.Source, notify.ChannelField: "room-1",
 		notify.MessageIDField: "msg-1", notify.ThreadField: "",
 		notify.FollowReasonField: string(chatlet.ReasonMention)}
@@ -314,8 +323,5 @@ func (r *routerRig) postChatlet(t *testing.T, seat, conversation, words string, 
 		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: seat}}, events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation,
 		notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: seq}.String()}
-	if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
-		t.Fatal(err)
-	}
 	return ev
 }

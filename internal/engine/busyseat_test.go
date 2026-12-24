@@ -137,7 +137,6 @@ func runBusySeat(t *testing.T, q queue.EventQueue) {
 			}
 			return nil
 		},
-		NoteDeferred: func(string) {},
 	}
 	// THE SEAT TAKEN, as a node's acquisition takes it: recovered for the
 	// attachment of its inbox before the attach, which every hold names.

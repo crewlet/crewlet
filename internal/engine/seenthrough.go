@@ -37,6 +37,9 @@ const (
 	skipAbsorbed
 	// skipJoined: a running turn's run read it as a wake ([joinedKey]).
 	skipJoined
+	// skipTaken: a run that waits for a person read it after another gave it back,
+	// and has a copy of it ([droppedCopies.keepTaken]).
+	skipTaken
 )
 
 // absorbed reports whether ev is at or below its seat's mark for its

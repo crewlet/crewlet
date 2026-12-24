@@ -45,6 +45,62 @@ crol=$(readlink "$crof" && echo .) || return 2; crol=${crol%?.}
 case $crol in /*) crof=$crol ;; *) crof=${crof%/*}/$crol ;; esac; done; crinhome "$crof"; }
 `
 
+// linkPlaceShell defines crgone, which removes what stands at $1, where the run's
+// own home of a harness has a link into the home it stands for, and says so on
+// the run's error stream where that held anything: a file put in the link's place
+// may be an agent's work, which nothing else keeps. A link or an empty directory
+// goes without a word.
+const linkPlaceShell = `crgone() { crgo=; [ -L "$1" ] || [ ! -e "$1" ] || rmdir "$1" 2> /dev/null || crgo=1
+rm -rf "$1" || return 1; [ -z "$crgo" ] || echo "crewlet: $1 stood in the place of a link, so it was removed with what it held" >&2; }
+`
+
+// uncheckedShell defines unchecked, which says $1 on the run's error stream and
+// keeps it in $unc for the session record's `unchecked` line ([sessionRecord]):
+// nobody reads the error stream of a run that succeeds.
+const uncheckedShell = "unc=\nunchecked() { printf 'crewlet: %s\\n' \"$1\" >&2; unc=\"$unc${unc:+; }$1\"; }\n"
+
+// signInKept is what a run says that signs in with what its harness's directory,
+// named as a person knows it and linked out of the box, holds in place of the
+// login the company set ([sandbox.RunRequest.Logins]).
+func signInKept(directory string) string {
+	return "this box's " + directory + " is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
+}
+
+// loginsBelow is those of files, a login's by their paths in the box's home, whose
+// place is below dir, a directory of it.
+func loginsBelow(files []string, paths Paths, dir string) []string {
+	return slices.DeleteFunc(slices.Clone(files),
+		func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, dir+"/") })
+}
+
+// loginLinksSaid is the shell that says ([uncheckedShell], [homeFileShell]), where a
+// file of the company's login whose place is below dir is a link there, each login
+// file the run was not given, what is there, and what harness makes of it. All are
+// written or none, so it names those the box lacks too, and a link that is a
+// settings file alone ([sandbox.RunRequest.LoginFiles]) as the reason. A FILE THAT
+// IS THERE IS NOT NAMED: the seed may have written it before a setup step made the
+// link. NEVER WHOSE SIGN-IN WINS, which the files decide.
+func loginLinksSaid(req sandbox.RunRequest, paths Paths, dir, harness string) string {
+	logins, beside := loginsBelow(req.Logins, paths, dir), ""
+	if settings := slices.DeleteFunc(loginsBelow(req.LoginFiles, paths, dir), func(rel string) bool {
+		return slices.Contains(logins, rel)
+	}); len(settings) > 0 {
+		beside = strings.NewReplacer("%BOX%", shellword.Quote(paths.Home), "%SETTINGS%", shellQuoteAll(settings)).Replace(
+			`  [ -n "$lgl" ] || [ -z "$lgk" ] || for lgf in %SETTINGS%; do
+    if [ -L %BOX%/"$lgf" ] || ! crocin %BOX%/"$lgf"; then lgl="${lgk#, }, since $lgf is a link that leads elsewhere and a login's files are given whole or not at all" lgk=; break; fi
+  done
+`)
+	}
+	return strings.NewReplacer("%BOX%", shellword.Quote(paths.Home), "%LOGINS%", shellQuoteAll(logins), "%HARNESS%", harness,
+		"%BESIDE%", beside).Replace(`lgl= lgk=
+  for lgf in %LOGINS%; do
+    if [ -L %BOX%/"$lgf" ] || ! crocin %BOX%/"$lgf"; then lgl="$lgl${lgl:+, }$lgf (a link there leads elsewhere, and %HARNESS% finds what stands where it leads)"
+    elif [ ! -e %BOX%/"$lgf" ]; then lgk="$lgk, $lgf (not in this box)"; fi
+  done
+%BESIDE%  [ -z "$lgl" ] || unchecked "not given to the run, of the login the company set for the seat: $lgl$lgk"
+`)
+}
+
 // homeSides is the [homeSide] of each of dirs, a directory of box by a name the
 // caller gives it ([homeInsideShell]); one inside is not named.
 func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[string]string) (map[string]homeSide, error) {

@@ -7,6 +7,7 @@
   - `internal/engineparent.TestAStopReachesTheEngineOnceAndIsWaitedFor`
   - `internal/engineparent.TestAnEngineWhoseParentDiesStops`
   - `internal/engineparent.TestAnEngineThatAskedIsStartedAgain`
+  - `internal/engineparent.TestAnEngineSaysWhatTheNextIsStartedWith`
   - `cmd/crewlet.TestARunDrainsTheEngineBelowIt`
 - **Measured:** a release build on linux/amd64. The parent holds 8.4 to 8.7 MiB of anonymous memory over three runs. An engine whose parent was killed had drained and ended 598 ms later.
 - **Tag-status:** unreleased
@@ -20,6 +21,10 @@ is anything that has to happen while no engine runs.
 Two pipes tie them. The engine runs for as long as its parent holds the first,
 and says on the second what it needs of its parent. A node ends as its engine
 ended.
+
+An engine that is to be started again says what with. It alone knows which of
+its flags were meant for one start: `-import-company` given again by a restart
+would put an old file back over the company.
 
 Where something else already starts the engine again whenever it ends, the
 engine runs alone, as `crewlet engine`. On Kubernetes that is the kubelet.
@@ -58,4 +63,5 @@ command.
 ## What this does not decide
 
 What asks for a restart, and who may. What a node does while its engine can't
-start. How a release is replaced.
+start ([ADR-3451](3451-a-node-whose-engine-cannot-run-says-so-and-tries-again.md)).
+How a release is replaced.

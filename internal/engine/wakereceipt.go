@@ -70,7 +70,7 @@ func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 	case len(triggers) == 0, took.as == chatlet.TakenStopped:
 	case took.as == chatlet.TakenHandedBack:
 		e.intakes.handBack(handle, triggers)
-		if slices.ContainsFunc(took.wakes, func(w steer.Wake) bool { return w.Given }) {
+		if slices.ContainsFunc(took.wakes, func(w steer.Wake) bool { return w.Given || w.HandedOver }) {
 			e.weighGivenBack(ctx, handle, took.turn)
 		}
 	default:

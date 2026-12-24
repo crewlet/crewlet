@@ -448,6 +448,28 @@ describe("connection state", () => {
     expect(store.state.everConnected).toBe(true);
   });
 
+  // A PROBE'S ANSWER CAN LAND AFTER THE SOCKET IS BACK, and what it says is then
+  // about the engine before this one. Mutation: keep what it says while connected.
+  test("an engine that can't run is said while the socket is down, and no longer", () => {
+    const failed = { tries: 2, since: "2026-11-02T10:00:00Z", next_try: "2026-11-02T10:05:00Z" };
+    const store = new Store();
+    let told = 0;
+    store.subscribe(["health"], () => (told += 1));
+    store.setConnected(false);
+    told = 0;
+    store.setEngineFailed(failed);
+    expect(store.state.engineFailed).toEqual(failed);
+    // The same failure said again wakes nobody, and the next one does.
+    store.setEngineFailed({ ...failed });
+    expect(told).toBe(1);
+    store.setEngineFailed({ ...failed, tries: 3, next_try: "2026-11-02T10:10:00Z" });
+    expect(told).toBe(2);
+    store.setConnected(true);
+    expect(store.state.engineFailed).toBeNull();
+    store.setEngineFailed(failed);
+    expect(store.state.engineFailed).toBeNull();
+  });
+
   test("refused and unreachable are different facts", () => {
     // The repair differs and the reader cannot guess which they are looking
     // at: a stopped engine comes back on its own, a rejected token never does.

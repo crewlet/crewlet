@@ -94,14 +94,10 @@ const (
 // answer nobody owes them. The rules are internal/chatlet's routing
 // (`Resolve`), which a person's message reaches through the same write the
 // chat screen makes.
-var chatWakes = fmt.Sprintf("Who a message wakes: an agent it names with @handle, "+
-	"everybody in a direct message, every agent in the room for a person's @channel (up "+
-	"to %d), whoever started a thread and, as news, the others in it, and members who "+
-	"follow every message. A person's message that names nobody and wakes no other agent "+
-	"wakes one agent to answer it (a unit's lead in its room, otherwise the room's most "+
-	"senior agent member), and one that names a person wakes no agent. An agent that is "+
-	"not woken never reads the message later, and each person's message says which "+
-	"agents it reached and which have answered.", chatChannelWakes)
+var chatWakes = fmt.Sprintf("It wakes each agent it names with @handle, or all of them for "+
+	"@channel (up to %d); naming only people wakes no agent. If it names nobody, it wakes "+
+	"whoever follows the whole room and, where that is no agent, one to answer: the unit's "+
+	"lead or the most senior. An agent it did not wake never reads it later.", chatChannelWakes)
 
 // roomName is the name ref gives a room as people write it, normalised as the
 // room's questions read it (without its "#", in lower case: internal/chatlet's
@@ -134,29 +130,22 @@ func roomWhere(ref string, o cards.Options) string {
 // chatWrites are the chat writes, in the order a model meets them: what the
 // person says, then what they change about a room.
 func chatWrites() []Tool {
-	room := text("The room, by its name as people write it (#launch) or by its id.", nameBytes)
-	links := linkList(fmt.Sprintf("Up to %d links the message points at.", chatLinks))
+	room := text("By its name (#launch) or its id.", nameBytes)
+	links := linkList(fmt.Sprintf("Up to %d.", chatLinks))
 	members := chatWrite("set_chat_room_members", authz.ActionChatMembers, true,
 		"change who is in a chat room",
-		"Propose a chat room's whole membership. Read the room first with "+ReadAPITool+
-			" (GET /chatlet/channels/{channel_id}) and send everybody who stays as well as "+
-			"anybody new: a member left out is removed, so name each one the person asked "+
-			"to remove in removes. A unit's own room and a direct conversation cannot be "+
-			"changed this way.",
+		"Propose a chat room's whole membership. Read the room first (GET "+
+			"/chatlet/channels/{channel_id}) and send everybody who stays as well as anybody new.",
 		object([]string{"channel", "members"}, map[string]*schema{
 			"channel": room,
-			"members": {kind: "array", description: "Everybody in the room after the " +
-				"change, the members who stay included, each {\"handle\": ...} naming a " +
-				"seat by its handle or its name. A member given without follow_all keeps " +
-				"how they follow the room.", maxItems: chatMembers,
+			"members": {kind: "array", description: "Everybody in the room after the change. One " +
+				"given without follow_all keeps how they follow it.", maxItems: chatMembers,
 				items: object([]string{"handle"}, map[string]*schema{
-					"handle": text("A seat's handle or name.", nameBytes),
-					"follow_all": flag("Every message in the room reaches them, " +
-						"named or not."),
+					"handle":     text("A seat's handle or name.", nameBytes),
+					"follow_all": flag("Every message reaches them, named or not."),
 				})},
-			RemovesArgument: names("The members the change takes out, each by handle or "+
-				"name. Only these leave: anybody else left out of members refuses the "+
-				"change. The person sees every removal at the top of the card.", chatMembers),
+			RemovesArgument: names("Whom the person asked to take out, by handle or name. "+
+				"Anybody else left out of members refuses the change.", chatMembers),
 		}))
 	// A MEMBERSHIP NAMES WHO THE ROOM HOLDS, which may be a seat the chart no
 	// longer lists: kept as written, for the preview to decide against the
@@ -173,73 +162,63 @@ func chatWrites() []Tool {
 	}
 	direct := chatWrite("send_direct_message", authz.ActionChatDirect, false,
 		"send direct messages",
-		"Propose a direct message, opening the conversation if it is not open yet. The "+
-			"person sees who it goes to before anything is sent.",
+		"Propose a direct message, opening the conversation if it is not open yet.",
 		object([]string{"to", "body"}, map[string]*schema{
-			"to": names(fmt.Sprintf("The people it goes to, each a seat's handle or name, "+
-				"up to %d. The person is in the conversation too.", chatDirectOthers),
+			"to": names(fmt.Sprintf("Handles or names, up to %d.", chatDirectOthers),
 				chatDirectOthers),
-			"body":  text("The message, in Markdown.", chatBodyBytes),
+			"body":  text("Markdown.", chatBodyBytes),
 			"links": links,
 		}))
 	direct.Names = map[string]Directory{"to": DirSeat}
 	return []Tool{
 		chatWrite("post_chat_message", authz.ActionChatPost, false, "post in chat rooms",
-			"Propose a message in a chat room. The person sees the room and who can read it "+
-				"before anything is posted. To answer a message, reply in its thread with "+
-				"reply_in_chat_thread. "+chatWakes,
+			"Propose a message in a chat room; answer one with reply_in_chat_thread. "+chatWakes,
 			object([]string{"channel", "body"}, map[string]*schema{
 				"channel": room,
-				"body": text("The message, in Markdown. Name somebody with @handle to "+
-					"tell them.", chatBodyBytes),
-				"links": links,
+				"body":    text("Markdown. @handle tells somebody.", chatBodyBytes),
+				"links":   links,
 			})),
 		chatWrite("reply_in_chat_thread", authz.ActionChatReply, false, "reply in chat threads",
-			"Propose a reply to a chat message, in its thread. The person sees the message "+
-				"it answers and who can read it before anything is posted.",
+			"Propose a reply to a chat message, in its thread. It wakes each agent it names with "+
+				"@handle; if it names nobody, whoever started the thread and, as news, the "+
+				"others in it.",
 			object([]string{"channel", "reply_to", "body"}, map[string]*schema{
-				"channel": room,
-				"reply_to": text("The id of the message this answers. A reply to a reply "+
-					"joins the same thread.", nameBytes),
-				"body": text("The reply, in Markdown. Name somebody with @handle to tell "+
-					"them.", chatBodyBytes),
-				"links": links,
+				"channel":  room,
+				"reply_to": text("The id of the message it answers.", nameBytes),
+				"body":     text("Markdown. @handle tells somebody.", chatBodyBytes),
+				"links":    links,
 			})),
 		direct,
 		chatWrite("edit_chat_message", authz.ActionChatEdit, true, "edit chat messages",
-			"Propose new words for a chat message the person wrote. The person sees the old "+
-				"words beside the new ones before anything changes.",
+			"Propose new words for a chat message the person wrote. Only somebody they newly "+
+				"name is told.",
 			object([]string{"channel", "message_id", "body"}, map[string]*schema{
 				"channel":    room,
-				"message_id": text("The id of the message to rewrite.", nameBytes),
-				"body":       text("The whole new message, replacing the old words.", chatBodyBytes),
-				"links": linkList("The message's links, replacing them. An empty list " +
-					"removes them; leave it out to keep them."),
+				"message_id": text("", nameBytes),
+				"body":       text("The whole new message, in Markdown.", chatBodyBytes),
+				"links":      linkList("The whole new list: empty removes them, left out keeps them."),
 			})),
 		chatWrite("delete_chat_message", authz.ActionChatDelete, true, "delete chat messages",
-			"Propose taking a chat message back. Its words go and its place stays, so a "+
-				"thread under it keeps its first message. The person sees the words it takes "+
-				"down, so it must be a message in a room they can read.",
+			"Propose taking a chat message back, for good. Its words go; its place in the thread "+
+				"stays.",
 			object([]string{"channel", "message_id"}, map[string]*schema{
 				"channel":    room,
-				"message_id": text("The id of the message to take back.", nameBytes),
+				"message_id": text("", nameBytes),
 			})),
 		chatWrite("update_chat_room", authz.ActionChatUpdate, true, "change chat rooms",
-			"Propose a chat room's new topic or purpose, or archiving it or opening it again. "+
-				"Only what you name changes. Archiving is for the room's creator, its team's "+
-				"lead or an administrator.",
+			"Propose a chat room's new topic or purpose, or archiving or reopening it.",
 			object([]string{"channel"}, map[string]*schema{
 				"channel": room,
-				"topic": chars("What is being discussed now. An empty string clears it.",
+				"topic": chars("What is discussed now; empty clears it.",
 					chatTopicChars),
-				"purpose": chars("What the room is for. An empty string clears it.",
+				"purpose": chars("What the room is for; empty clears it.",
 					chatPurposeChars),
-				"archived": flag("True closes the room to new messages; false opens it again."),
+				"archived": flag("true closes it to new messages, false reopens it."),
 			})),
 		members,
 		chatWrite("leave_chat_room", authz.ActionChatLeave, false, "leave chat rooms",
-			"Propose taking the person out of a chat room. Leaving a private room ends their "+
-				"access to it until a member adds them back.",
+			"Propose taking the person out of a chat room. Only a member can add them back to a "+
+				"private one.",
 			object([]string{"channel"}, map[string]*schema{"channel": room})),
 	}
 }
@@ -258,8 +237,7 @@ func linkList(description string) *schema {
 // any other only when the approved write reaches it, so this is where the
 // model learns the rule before a person sees the card. internal/agent/builtin's
 // catalogue walk holds it to that set.
-const chatLinkShape = "Each is an absolute http://, https:// or mailto: address " +
-	"written whole, as https://example.com/page or mailto:name@example.com."
+const chatLinkShape = "Each a whole absolute address: http://, https:// or mailto:."
 
 // chatWrite is a chat write: a write on the act route whose preview names who
 // reads the result, since every chat write lands in front of the room's

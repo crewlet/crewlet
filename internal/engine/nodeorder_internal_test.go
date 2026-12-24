@@ -1,0 +1,586 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodestart"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// toldFleet is a fleet of engines on the in-memory twins, each with only what being
+// told something and draining for it take.
+type toldFleet struct {
+	broker *memory.Broker
+	leases *coordmem.Backend
+	record *coordmem.Fleet
+	// seats is every seat of the company its nodes run.
+	seats   []placement.Seat
+	engines map[string]*Engine
+}
+
+func newToldFleet() *toldFleet {
+	return &toldFleet{broker: memory.NewBroker(), leases: coordmem.New(), record: coordmem.NewFleet(),
+		engines: map[string]*Engine{}}
+}
+
+// orderRing is the keyring every node of an order case's fleet holds.
+var orderRing = recordseal.OneKey("k1", "the node order cases' fleet key material")
+
+// node is one node as its process called boot runs it, started and with its presence
+// up, whose embedded broker says member (nil for a node that runs none).
+func (f *toldFleet) node(t *testing.T, id, boot string, member brokerMembership) *Engine {
+	t.Helper()
+	ctx := t.Context()
+	q := f.broker.Client()
+	if err := q.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
+	wire, err := newNodeOrderWire(orderRing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := placement.NodeProfile{ID: id, Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerMember}
+	e := &Engine{id: id, incarnation: id + ":" + boot, profile: profile, nodeWire: wire, orders: newNodeOrders(),
+		leaseTTL: awayTTL, starts: nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")),
+		backends: &Backends{Queue: q, Coord: f.leases, Fleet: f.record, broker: member, streams: &listedStreams{}}}
+	n, err := node.New(node.Config{Queue: q, Coord: f.leases, NodeID: id, Owner: e.incarnation, Profile: profile,
+		Seats:    func() []placement.Seat { return f.seats },
+		Turn:     func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() },
+		LeaseTTL: awayTTL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.node, f.engines[id] = n, e
+	if err := e.answerForNode(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.Stop(context.WithoutCancel(ctx)) })
+	t.Cleanup(func() { e.away.halt() })
+	t.Cleanup(func() { e.stopServingNodeOrders(context.WithoutCancel(ctx)) })
+	// A case that failed may leave a drain that waits for a turn nobody ends.
+	t.Cleanup(e.orders.hurry.say)
+	return e
+}
+
+// started is [toldFleet.node] once its engine has started.
+func (f *toldFleet) started(t *testing.T, id string, member brokerMembership) *Engine {
+	t.Helper()
+	e := f.node(t, id, "1", member)
+	e.takeOrders(t.Context())
+	return e
+}
+
+// working is [toldFleet.started] with a turn running on the company's one seat, which ends
+// once it is cut.
+func (f *toldFleet) working(t *testing.T, id string) (*Engine, context.Context) {
+	t.Helper()
+	f.seats = []placement.Seat{{ID: uuid.New(), Handle: "ceo"}}
+	e := f.started(t, id, nil)
+	turn, release, err := e.node.AdmitTurn(t.Context(), "ceo", "")
+	for errors.Is(err, node.ErrSeatNotOwned) { // until the node has taken the seat
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+		turn, release, err = e.node.AdmitTurn(t.Context(), "ceo", "")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		<-turn.Done()
+		release()
+	}()
+	return e, turn
+}
+
+// says is what the record says of node, false where it holds nobody up.
+func (f *toldFleet) says(t *testing.T, node string) (coord.NodeAway, bool) {
+	t.Helper()
+	return standsAs(t, f.record, node)
+}
+
+// needed is an embedded broker that can't spare any of its members.
+func needed() *fakeMember {
+	group := groupOf("node-a", "node-b", "node-c")
+	for i, p := range group.Peers {
+		group.Peers[i].Self, group.Peers[i].Offline = p.Name == "node-a", p.Name == "node-c"
+	}
+	return &fakeMember{group: group}
+}
+
+var (
+	ada     = iam.Actor{Name: "ada", Kind: iam.ActorHuman, OperatorID: "op-1"}
+	restart = NodeOrder{Op: NodeRestart, By: ada}
+	drain   = NodeOrder{Op: NodeDrain, By: ada}
+)
+
+// A NODE JUDGES WHAT IT IS TOLD BY WHAT IT IS DOING: a restart takes over a drain, no
+// order takes a restart or a stop back, and one node goes at a time unless it is forced.
+//
+// Mutation: take any of these orders, refuse the ones a node takes, or judge one it does
+// already.
+func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
+	t.Parallel()
+	with := func(o NodeOrder, change func(*NodeOrder)) NodeOrder {
+		change(&o)
+		return o
+	}
+	forced := func(o NodeOrder) NodeOrder { return with(o, func(o *NodeOrder) { o.Force = true }) }
+	otherAway := func(t *testing.T, f *toldFleet, _ *Engine) {
+		f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
+		synctest.Wait()
+	}
+	for name, tc := range map[string]struct {
+		first func(*testing.T, *toldFleet, *Engine)
+		order NodeOrder
+		// refused is the error the order is answered with, nil where the node does it.
+		refused error
+		// doing is what the node says it does once it has answered.
+		doing coord.AwayReason
+	}{
+		"a restart of a node at work": {nil, restart, nil, coord.AwayRestart},
+		"a drain of a node at work":   {nil, drain, nil, coord.AwayDrain},
+		"a restart of a drained node": {func(t *testing.T, _ *toldFleet, e *Engine) { mustTake(t, e, drain) }, restart, nil, coord.AwayRestart},
+		"a drain of a node that restarts": {func(t *testing.T, _ *toldFleet, e *Engine) { mustTake(t, e, restart) }, drain,
+			ErrNodeRestarting, coord.AwayRestart},
+		"a restart told again": {func(t *testing.T, _ *toldFleet, e *Engine) { mustTake(t, e, restart) }, restart, nil,
+			coord.AwayRestart},
+		// It goes already, so nobody has to spare it a second time.
+		"a forced restart told again beside one": {func(t *testing.T, f *toldFleet, e *Engine) {
+			otherAway(t, f, e)
+			mustTake(t, e, forced(restart))
+		}, restart, nil, coord.AwayRestart},
+		"a restart of a node that is stopped": {func(_ *testing.T, _ *toldFleet, e *Engine) { e.StopInstead() }, restart,
+			ErrNodeStopping, ""},
+		"a restart of a node that drains for a stop": {func(t *testing.T, _ *toldFleet, e *Engine) { e.Drain(t.Context()) },
+			restart, ErrNodeStopping, coord.AwayStop},
+		"a restart beside a drained node": {otherAway, restart, &OthersAway{}, ""},
+		"a drain beside a drained node":   {otherAway, drain, &OthersAway{}, ""},
+		"a forced restart beside one":     {otherAway, forced(restart), nil, coord.AwayRestart},
+		"a mode nobody knows":             {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
+		"a drain in a mode":               {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }), ErrInvalidNodeOrder, ""},
+		"no order at all":                 {nil, NodeOrder{Op: "explode"}, ErrInvalidNodeOrder, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				e := f.started(t, "node-a", nil)
+				if tc.first != nil {
+					tc.first(t, f, e)
+				}
+				_, err := e.orderSelf(t.Context(), tc.order, "node-a")
+				away, isAway := errors.AsType[*OthersAway](err)
+				_, wantsAway := errors.AsType[*OthersAway](tc.refused)
+				switch {
+				case wantsAway && (!isAway || away.Nodes[0].Node != "node-b"):
+					t.Errorf("answered %v, want node-b named as away", err)
+				case !wantsAway && !errors.Is(err, tc.refused):
+					t.Errorf("answered %v, want %v", err, tc.refused)
+				}
+				entry, on := f.says(t, "node-a")
+				if on != (tc.doing != "") || entry.Reason != tc.doing {
+					t.Errorf("the node says %+v (standing: %v), want it to %q", entry, on, tc.doing)
+				}
+				if told := e.orders.restart.is(); told != (tc.doing == coord.AwayRestart) {
+					t.Errorf("the node is to restart: %v", told)
+				}
+			})
+		})
+	}
+}
+
+// mustTake has e take order.
+func mustTake(t *testing.T, e *Engine, order NodeOrder) {
+	t.Helper()
+	if _, err := e.orderSelf(t.Context(), order, "node-a"); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Wait()
+}
+
+// A NODE THAT HASN'T STARTED IS TOLD NOTHING, or the start would take the order for its
+// own: its mode is forgotten and its entry ended as the node comes up.
+//
+// Mutation: take orders from the first moment.
+func TestANodeThatStartsTakesNoOrder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e := f.node(t, "node-a", "1", nil)
+		if _, err := e.orderSelf(t.Context(), restart, "node-a"); !errors.Is(err, ErrNodeStarting) {
+			t.Fatalf("a node that is starting answered %v", err)
+		}
+		e.takeOrders(t.Context())
+		mustTake(t, e, restart)
+	})
+}
+
+// A NODE HAS RUN ONCE AN ENGINE OF IT HAS STARTED, and not as that one begins: a node that
+// has run goes on trying where its engine can't start, and a new one ends.
+//
+// Mutation: don't record it, or record it as the engine is built.
+func TestANodeThatStartedIsOneThatHasRun(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newToldFleet().node(t, "node-a", "1", nil)
+		if ran, err := e.starts.HasRun(); err != nil || ran {
+			t.Errorf("before it has started, it says that it has run: %t (%v)", ran, err)
+		}
+		e.takeOrders(t.Context())
+		if ran, err := e.starts.HasRun(); err != nil || !ran {
+			t.Errorf("once it has started, it says that it has run: %t (%v)", ran, err)
+		}
+	})
+}
+
+// A RESTART THE BROKER CAN'T SPARE THE NODE FOR IS REFUSED, NOTHING DONE, and forced it
+// goes. A drain takes nothing from the broker, so it is never judged by it.
+//
+// Mutation: put the node on the record before the broker is asked, or ask it for a drain.
+func TestARestartTheBrokerCannotSpareIsRefused(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e := f.started(t, "node-a", needed())
+		_, err := e.orderSelf(t.Context(), NodeOrder{Op: NodeRestart, Mode: statelog.ModeSeal, By: ada}, "node-a")
+		if needs, is := errors.AsType[*BrokerNeedsNode](err); !is || needs.Down[0] != "node-c" {
+			t.Fatalf("answered %v, want node-c named as down", err)
+		}
+		if entry, on := f.says(t, "node-a"); on || e.orders.restart.is() {
+			t.Fatalf("a refused order left %+v (standing: %v) and a node to restart: %v", entry, on, e.orders.restart.is())
+		}
+		if mode, err := e.starts.AskedMode(); err != nil || mode != "" {
+			t.Fatalf("a refused order left the next start the mode %q (%v)", mode, err)
+		}
+		mustTake(t, e, drain)
+		mustTake(t, e, NodeOrder{Op: NodeRestart, Force: true, By: ada})
+		// And what forced it is what it goes by: it doesn't wait for the broker either.
+		e.AwaitSpared(t.Context())
+	})
+}
+
+// NOBODY GOES ON A GUESS: where who is away or what the broker needs can't be read, the
+// order is refused as undecided, never as spared.
+//
+// Mutation: go on a failed read.
+func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		breaks func(*Engine)
+		order  NodeOrder
+	}{
+		"who is away": {func(e *Engine) {
+			e.away.records = unreachableFor{e.away.records, func() bool { return true }}
+		}, drain},
+		"what the broker needs": {func(e *Engine) {
+			e.backends.broker = &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
+			e.backends.streams = &listedStreams{fail: errStoreDown}
+		}, restart},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := newToldFleet().started(t, "node-a", nil)
+				tc.breaks(e)
+				if _, err := e.orderSelf(t.Context(), tc.order, "node-a"); !errors.Is(err, ErrNodeUndecided) ||
+					!errors.Is(err, errStoreDown) {
+					t.Errorf("answered %v, want undecided, naming what failed", err)
+				}
+				if e.ShuttingDown() || e.orders.restart.is() {
+					t.Error("the node goes all the same")
+				}
+			})
+		})
+	}
+}
+
+// unlistedFor is a broker whose streams can't be listed for as long as down says.
+type unlistedFor struct {
+	streamLister
+	down func() bool
+}
+
+func (u unlistedFor) Streams(ctx context.Context, visit func(jsapi.Stream) error) error {
+	if u.down() {
+		return errStoreDown
+	}
+	return u.streamLister.Streams(ctx, visit)
+}
+
+// NOR DOES A DRAINED NODE GO ON A GUESS: while who is away or what the broker needs can't
+// be read it waits, and goes once both can be and nothing holds it.
+//
+// Mutation: read a failed read as nobody away, or go on one.
+func TestADrainedNodeWaitsWhileNobodyCouldJudge(t *testing.T) {
+	t.Parallel()
+	for name, breaks := range map[string]func(*Engine, func() bool){
+		"who is away": func(e *Engine, down func() bool) {
+			e.away.records = unreachableFor{e.away.records, down}
+		},
+		"what the broker needs": func(e *Engine, down func() bool) {
+			e.backends.streams = unlistedFor{e.backends.streams, down}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := newToldFleet().started(t, "node-a", &fakeMember{group: groupOf("node-a", "node-b", "node-c")})
+				from := time.Now().Add(time.Minute)
+				back := from.Add(10 * time.Minute)
+				breaks(e, func() bool { return !time.Now().Before(from) && time.Now().Before(back) })
+				mustTake(t, e, restart)
+				e.Drain(t.Context())
+				time.Sleep(time.Until(from))
+				e.AwaitSpared(t.Context())
+				if went := time.Since(back); went < 0 || went > time.Minute {
+					t.Errorf("the node went %v after it could be judged again", went)
+				}
+			})
+		})
+	}
+}
+
+// THE NEXT START'S MODE IS KEPT BEFORE THE NODE IS TOLD TO GO, and where it can't be
+// kept the node stays as it was: gone without it, it would come back at work where
+// somebody asked for maintenance.
+//
+// Mutation: say the restart first, or go on without the mode.
+func TestARestartGoesOnlyWithItsModeKept(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e := f.started(t, "node-a", nil)
+		dir := t.TempDir()
+		sealed := NodeOrder{Op: NodeRestart, Mode: statelog.ModeSeal, By: ada}
+
+		// A FOLDER THAT IS A FILE, which refuses root's write too.
+		file := filepath.Join(dir, "file")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.starts = nodestart.Beside(filepath.Join(file, "crewlet.db"))
+		if _, err := e.orderSelf(t.Context(), sealed, "node-a"); err == nil {
+			t.Fatal("a restart whose mode couldn't be kept was taken")
+		}
+		if entry, on := f.says(t, "node-a"); on || e.orders.restart.is() {
+			t.Fatalf("it left %+v (standing: %v) and a node to restart: %v", entry, on, e.orders.restart.is())
+		}
+		e.starts = nodestart.Beside(filepath.Join(dir, "crewlet.db"))
+
+		asked := func(want statelog.MaintenanceMode) {
+			t.Helper()
+			if mode, err := e.starts.AskedMode(); err != nil || mode != want {
+				t.Errorf("the next start was asked for %q (%v), want %q", mode, err, want)
+			}
+			if entry, _ := f.says(t, "node-a"); entry.Mode != string(want) {
+				t.Errorf("the record says the next start runs as %q, want %q", entry.Mode, want)
+			}
+		}
+		mustTake(t, e, sealed)
+		asked(statelog.ModeSeal)
+		// THE NEWEST ORDER'S MODE, a restart as usual included.
+		mustTake(t, e, restart)
+		asked("")
+	})
+}
+
+// A DRAINED NODE GOES ONCE THE FLEET CAN SPARE IT, judged again as it goes: a drain can
+// take longer than whatever was well at the order stays well. It is told not to wait by
+// a person, by whatever runs it, and by an order that is forced; a node that only
+// drained holds nobody up.
+//
+// Mutation: judge at the order alone; wait for a drained node; wait through a stop.
+func TestADrainedNodeGoesOnceTheFleetCanSpareIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// meanwhile is what happens while the node drains, and ends what ends its wait,
+		// nil where there is none.
+		meanwhile, ends func(*testing.T, *toldFleet, *Engine)
+		// waits is what the record says it waits for.
+		waits string
+	}{
+		"nothing changed": {nil, nil, ""},
+		"another node stops": {
+			func(t *testing.T, f *toldFleet, _ *Engine) { f.started(t, "node-b", nil).Drain(t.Context()) },
+			func(t *testing.T, f *toldFleet, _ *Engine) { f.engines["node-b"].leaveAway(t.Context()) },
+			"node-b is stopping"},
+		"another node drains": {
+			func(t *testing.T, f *toldFleet, _ *Engine) {
+				f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
+			},
+			nil, ""},
+		"a member goes down and comes back": {
+			func(_ *testing.T, _ *toldFleet, e *Engine) { e.backends.broker = needed() },
+			func(_ *testing.T, _ *toldFleet, e *Engine) {
+				broker := e.backends.broker.(*fakeMember)
+				broker.mu.Lock()
+				defer broker.mu.Unlock()
+				broker.group = groupOf("node-a", "node-b", "node-c")
+			}, `"node-c" isn't running`},
+		"told not to wait": {
+			func(_ *testing.T, _ *toldFleet, e *Engine) { e.backends.broker = needed() },
+			func(t *testing.T, _ *toldFleet, e *Engine) {
+				mustTake(t, e, NodeOrder{Op: NodeRestart, Now: true, By: ada})
+			}, `"node-c" isn't running`},
+		"forced after all": {
+			func(_ *testing.T, _ *toldFleet, e *Engine) { e.backends.broker = needed() },
+			func(t *testing.T, _ *toldFleet, e *Engine) {
+				mustTake(t, e, NodeOrder{Op: NodeRestart, Force: true, By: ada})
+			}, `"node-c" isn't running`},
+		"stopped by what runs it": {
+			func(_ *testing.T, _ *toldFleet, e *Engine) { e.backends.broker = needed() },
+			func(_ *testing.T, _ *toldFleet, e *Engine) { e.StopInstead() }, `"node-c" isn't running`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				e := f.started(t, "node-a", &fakeMember{group: groupOf("node-a", "node-b", "node-c")})
+				mustTake(t, e, restart)
+				if tc.meanwhile != nil {
+					tc.meanwhile(t, f, e)
+					synctest.Wait() // a node goes on the record beside what it does
+				}
+				e.Drain(t.Context())
+				goes := make(chan struct{})
+				go func() {
+					defer close(goes)
+					e.AwaitSpared(t.Context())
+				}()
+				time.Sleep(10 * time.Minute)
+				select {
+				case <-goes:
+					if tc.waits != "" {
+						t.Fatalf("the node went although %s", tc.waits)
+					}
+					return
+				default:
+				}
+				if tc.waits == "" {
+					t.Fatal("the node waits with nothing to wait for")
+				}
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayWaiting || entry.Waits != tc.waits {
+					t.Errorf("the record says %q, waiting for %q, want it waiting: %s", entry.State, entry.Waits, tc.waits)
+				}
+				tc.ends(t, f, e)
+				select {
+				case <-goes:
+				case <-time.After(time.Minute):
+					t.Error("the node still waits")
+				}
+			})
+		})
+	}
+}
+
+// A STOP THAT NOBODY TOLD THE FLEET ABOUT WAITS FOR NOBODY: a node its machine stops
+// comes down whatever the broker needs.
+//
+// Mutation: have every stop wait to be spared.
+func TestAStopIsNotHeldUpByTheFleet(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := newToldFleet().started(t, "node-a", needed())
+		e.Drain(t.Context())
+		before := time.Now()
+		bound, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		e.AwaitSpared(bound)
+		if waited := time.Since(before); waited != 0 {
+			t.Errorf("a stop waited %v for the fleet to spare the node", waited)
+		}
+	})
+}
+
+// A NODE TOLD NOT TO WAIT ENDS THE WORK IT RUNS, whether it is told so with the order or
+// once it drains, and waits for it as long as nobody says so.
+//
+// Mutation: leave the drain to the context it began on, or cut every ordered drain.
+func TestANodeToldNotToWaitEndsTheWorkItRuns(t *testing.T) {
+	t.Parallel()
+	hurried := drain
+	hurried.Now = true
+	for name, orders := range map[string][]NodeOrder{
+		"with the order":  {hurried},
+		"while it drains": {drain, hurried},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				e, turn := f.working(t, "node-a")
+				for _, order := range orders[:len(orders)-1] {
+					mustTake(t, e, order)
+					time.Sleep(time.Hour)
+					entry, _ := f.says(t, "node-a")
+					if entry.State != coord.AwayDraining || entry.InFlight != 1 || turn.Err() != nil {
+						t.Fatalf("an hour on the record says %+v and the turn ended with %v, want it waited for",
+							entry, turn.Err())
+					}
+				}
+				mustTake(t, e, orders[len(orders)-1])
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayDrained || turn.Err() == nil {
+					t.Errorf("the record says %q and the turn ended with %v, want it ended and the node drained",
+						entry.State, turn.Err())
+				}
+			})
+		})
+	}
+}
+
+// WHOEVER STOPS A NODE THAT DRAINS BY AN ORDER BOUNDS THAT DRAIN TOO: an ordered drain has
+// no bound of its own, and a stop that waited for it beyond its own would never end.
+//
+// ON THE MACHINE'S CLOCK: the stop waits for the drain that runs in a [sync.Once], and a
+// bubble's clock stands still while anything waits on a lock.
+//
+// Mutation: wait for the drain that runs without giving it this call's end.
+func TestAStopBoundsTheDrainItFindsRunning(t *testing.T) {
+	t.Parallel()
+	e, turn := newToldFleet().working(t, "node-a")
+	if _, err := e.orderSelf(t.Context(), drain, "node-a"); err != nil {
+		t.Fatal(err)
+	}
+	for !e.ShuttingDown() { // until the drain runs, or the stop's own would
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	if turn.Err() != nil {
+		t.Fatalf("the drain ended the turn it was to wait for: %v", context.Cause(turn))
+	}
+	over, end := context.WithCancel(t.Context())
+	end()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		e.Drain(over)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatal("a stop whose time is up still waits for the drain it found running")
+	}
+	if turn.Err() == nil {
+		t.Error("the stop went on with the turn still running")
+	}
+}

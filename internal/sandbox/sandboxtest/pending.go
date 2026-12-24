@@ -230,6 +230,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"RaiseCodeFloorRaisesTheCurrentLaunchOnly", testRaiseCodeFloorRaisesTheCurrentLaunchOnly},
 		{"ACheckoutIsGrantedToTheRunningJobOnly", testACheckoutIsGrantedToTheRunningJobOnly},
 		{"ARunWorksForOneRequester", testARunWorksForOneRequester},
+		{"AJobsSetGrowsForItsJobAlone", func(t *testing.T, s sandbox.PendingStore) { AJobsSetGrowsForItsJobAlone(t, s) }},
 	}
 	cases = append(cases, noteCases...)
 	cases = append(cases, askCases...)

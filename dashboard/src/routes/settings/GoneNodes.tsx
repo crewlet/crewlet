@@ -16,19 +16,24 @@ import { peekHref } from "~/app/frame/peekAddress.ts";
 import { QueryState } from "~/components/common.tsx";
 import { fmtCount } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import type { AwayNode } from "~/contract/fleet.ts";
 import type { MachineHistoriesAnswer } from "~/protocol/index.ts";
 import { HISTORY_POLL_MS, HistoryCard, useMachineHistory } from "./MachineHistory.tsx";
+import { AwayNote, AwayTag } from "./NodeOrders.tsx";
 
 type Kept = MachineHistoriesAnswer["nodes"][number];
 
-/** The nodes that are gone, where any is: every one with a history but those in `live`. */
-export function GoneNodes({ live, now }: { live: readonly { id: string }[]; now: number }) {
+/**
+ * The nodes that are gone, where any is: every one with a history but those in `known`,
+ * the live ones and those the fleet's record says are away.
+ */
+export function GoneNodes({ known, now }: { known: readonly { id: string }[]; now: number }) {
   const { data, error, refusal } = useQuery("machine_histories", undefined, {
     pollMs: HISTORY_POLL_MS,
   });
   const gone = useMemo(
-    () => (data?.nodes ?? []).filter((n) => !live.some((l) => l.id === n.node)),
-    [data, live],
+    () => (data?.nodes ?? []).filter((n) => !known.some((k) => k.id === n.node)),
+    [data, known],
   );
   if (error && !data) return <QueryState error={error} refusal={refusal} loading={false} />;
   if (gone.length === 0) return null;
@@ -75,14 +80,25 @@ export function GoneNodes({ live, now }: { live: readonly { id: string }[]; now:
 }
 
 /**
- * One node that holds no lease: what is kept of its machine, or `none` where nothing
- * is. IT IS OPENED ON ITS LAST HOUR, since why it went is what is asked of it, and is
- * asked for by its own name: the list has a bound, and an address may be older.
+ * One node that holds no lease: what it is doing where the fleet's record says it is away,
+ * and what is kept of its machine; `none` where there is neither. ITS HISTORY IS OPENED ON
+ * ITS LAST HOUR, since why it went is what is asked of it, and is asked for by its own
+ * name: the list has a bound, and an address may be older.
  */
-export function GoneNode({ id, now, none }: { id: string; now: number; none: React.ReactNode }) {
+export function GoneNode({
+  id,
+  away,
+  now,
+  none,
+}: {
+  id: string;
+  away: AwayNode | undefined;
+  now: number;
+  none: React.ReactNode;
+}) {
   const history = useMachineHistory(id, "hour");
   const { data, loading, error, refusal } = history;
-  if (!data) {
+  if (!data && !away) {
     if (loading) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
       <>
@@ -97,13 +113,24 @@ export function GoneNode({ id, now, none }: { id: string; now: number; none: Rea
         kind="Node"
         icon="server"
         title={id}
-        status={<Tag variant="neutral">gone</Tag>}
-        facts={[
-          { label: "Last heard of", value: <TableDateCell value={data.kept.until} now={now} /> },
-          { label: "History from", value: <TableDateCell value={data.kept.from} now={now} /> },
-        ]}
+        status={away ? <AwayTag away={away} /> : <Tag variant="neutral">gone</Tag>}
+        facts={
+          data
+            ? [
+                {
+                  label: "Last heard of",
+                  value: <TableDateCell value={data.kept.until} now={now} />,
+                },
+                {
+                  label: "History from",
+                  value: <TableDateCell value={data.kept.from} now={now} />,
+                },
+              ]
+            : undefined
+        }
       />
-      <HistoryCard {...history} />
+      {away && <AwayNote away={away} now={now} />}
+      {data && <HistoryCard {...history} />}
     </>
   );
 }

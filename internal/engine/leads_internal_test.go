@@ -327,7 +327,7 @@ func TestAChainOfCutOffSessionsOutlivesAReadOfItsLeadsThatFailed(t *testing.T) {
 				SessionID: "sess-ask", BoxKept: true}}, nil, nil, testLeads()))
 	// THE ROW COUNTS THE FIRST JOB'S ANSWER AND ITS FRESH TASK, each said
 	// as not kept.
-	notKept := "(+2 earlier such messages, which are not kept to tell again.)"
+	notKept := "(+2 earlier messages, not kept to tell again.)"
 	if told := strings.Index(second.Continue.Brief, leadsHeading); told < 0 ||
 		!strings.Contains(second.Continue.Brief[told:], notKept) ||
 		strings.Contains(second.Continue.Brief, "use the release branch") {

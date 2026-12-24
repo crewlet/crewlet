@@ -47,30 +47,15 @@ var ErrRoundLost = errors.New("the executor's round was lost with its host too o
 // brief: that a run before it was cut off, why, and where to look for what it
 // left.
 //
-// It promises nothing the launch decides: whether this run is in the kept box
-// is known only at launch, so the text says where to look either way. And the
-// lost job's tool calls did happen; repeating them repeats their effects.
+// It promises nothing the launch decides ([workLeft]). And the lost job's tool
+// calls did happen; repeating them repeats their effects.
 func (l Lost) Reseed() string {
-	var b strings.Builder
-	b.WriteString("## A run before you on this task was cut off\n\n")
-	b.WriteString("It was working on this task when " + l.why() + ", so it stopped mid-step, " +
-		"before it finished, and did not get to report.\n\n")
-	if l.BoxKept {
-		b.WriteString("Its box was kept. If this is that box, its working tree is in front of you " +
-			"as it left it, changes it had not committed included: read `git status`, `git diff` " +
-			"and `git log` before anything else, and carry on from there. If what is in front of " +
-			"you is a fresh checkout instead, look for a work-in-progress branch it may have " +
-			"pushed and carry on from that.\n\n")
-	} else {
-		b.WriteString("Its box went with it, so you are on a FRESH machine and anything it had not " +
-			"pushed is gone. Look for a work-in-progress branch it may have pushed, and carry on " +
-			"from that if there is one.\n\n")
-	}
-	b.WriteString("What it did through your tools before it stopped — a comment posted, a work " +
-		"item updated, a file published — did happen: check before doing any of it again. Then " +
-		"finish the task as it asks.")
-	return b.String()
+	return cutOff + "It was working on this task when " + l.why() + ", and did not get to report. " + happened +
+		"\n\n" + workLeft(l.BoxKept, "")
 }
+
+// cutOff heads what a run is told of the one before it, which did not finish.
+const cutOff = "## A run before you on this task was cut off\n\n"
 
 // why is the loss as a clause, a general one where the coordinator gave none.
 func (l Lost) why() string {
@@ -85,10 +70,8 @@ func (l Lost) why() string {
 // happen. What came after the capture is added beside it (continued.go).
 func (l Lost) Continuation() string {
 	return "## Your previous segment was cut off\n\n" +
-		"You were working on this task when " + l.why() + ", so you stopped mid-step, before you " +
-		"finished, and did not get to report. What you did through your tools before you were cut " +
-		"off — a comment posted, a work item updated, a file published — did happen: check before " +
-		"doing any of it again. Then finish the task as it asks."
+		"You were working on this task when " + l.why() + ", and did not get to report. What you did through " +
+		"your tools did happen: check before doing any of it again. Then finish the task."
 }
 
 // carried is a run whose round a resume carries on rather than collects: one

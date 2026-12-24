@@ -10,43 +10,25 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// ExecutorHeader is the executor's contract: decide and act in one pass, then
-// account for it. Each sentence answers a failure seen (package doc, "Prompt
-// text is behaviour"). "Writing about an action does not perform it": a
-// composed reply nobody was sent, since the harness teaches that its final
-// text is the answer. The search sentence: a harness shows a large server's
-// tools only once its model looks, and an actor gave up on a tool not in
-// front of it. The full arc: comment triggers ended in recon and "I don't have
-// write tools". The originating channel: a requester got silence, or a work
-// item they never heard of. Another writer's message: a run folded it into
-// its requester's work or left it unanswered, and nothing said it may give it
-// back (`hand_back_message`). What an outcome means is the submission schema's
-// (runner/schema.go).
+// ExecutorHeader is the executor's contract: do the task in one pass, then
+// account for it. Each line answers a failure seen (package doc, "Prompt text
+// is behaviour"). Only a tool call acts: a composed reply nobody was sent, and
+// comment triggers that ended in recon, since a harness teaches that its final
+// text is the answer; an actor also gave up on a tool its harness shows only
+// once searched for. Whoever asked: a requester got silence, or a work item
+// they never heard of. Another writer's message: a run folded it into its
+// requester's work or left it unanswered, and nothing said it may give it back.
+// What an outcome means is the submission schema's (runner/schema.go).
 const ExecutorHeader = "\n## Your turn" +
-	"\nDecide what to do about the task below and do it, in this one pass. " +
-	"Use tool calls for every action — writing about an action does not " +
-	"perform it. End by calling `" + toolname.SubmitWork + "` exactly once, reporting what " +
-	"you actually did, unless you park on a person's answer as your standing " +
-	"instructions describe." +
-	"\n" +
-	"\n**Finish the arc in this pass:** read, decide, then call the tool " +
-	"that delivers — the reply, the comment, the status change, the create. " +
-	"A turn that gathers data and stops has delivered nothing. If a tool you " +
-	"need is not among the tools you see, search your tools for it before " +
-	"reporting that you cannot act: every tool your seat holds is yours." +
-	"\n" +
-	"\n**Stay reachable on the channel the trigger arrived on**, even when " +
-	"the work lives on another system: filing the ticket is the work, and " +
-	"the requester still has to be told. Ask a follow-up when something is " +
-	"missing, confirm completion, report a partial failure, or decline in " +
-	"one line through the originating channel's reply tool, naming the right " +
-	"owner. Without a reply the requester gets silence." +
-	"\n" +
-	"\n**A message from somebody other than your requester** may also be a " +
-	"request: fold it in where your requester's ask covers it, and answer it " +
-	"where it asks. Escalate the rest as \"When a decision is not yours to " +
-	"make\" says, or hand it back with `" + toolname.HandBack + "` by the id it states. One " +
-	"you read after `" + toolname.SubmitWork + "` is answered, then `" +
+	"\nDo the task below in this one pass, then call `" + toolname.SubmitWork + "` once with what you " +
+	"actually did, unless you park on a person's answer." +
+	"\n- Only a tool call acts, so end by delivering: the reply, the comment, the status change. " +
+	"Search your tools before you say you lack one." +
+	"\n- Tell whoever asked, on the channel they asked on, even when the work lives elsewhere: that " +
+	"it is done, what failed or what you still need, or in one line who owns it instead." +
+	"\n- A message from somebody other than your requester may be a request too: fold it in where " +
+	"your requester's ask covers it, answer what it asks, and hand the rest back with `" +
+	toolname.HandBack + "`. One you read after `" + toolname.SubmitWork + "` is answered, then `" +
 	toolname.SubmitWork + "` called again, or handed back."
 
 // untrustedTextHeading titles the standing sentence about fenced text.
@@ -88,29 +70,27 @@ type SeatMemory struct {
 	Elsewhere string
 }
 
-// memoryUse is what the seat's memory is for and who reads it: its lead and
-// the administrators are whom internal/authz lets read a seat's trail
-// (`audit.seat.read`) and delete from its memory (`delete_seat_memory`), a
-// person either way.
-const memoryUse = "It is for what should shape your later turns here: what people decided or asked of " +
-	"you, and what the work taught you. The seat's lead and the company's administrators can read it " +
-	"and delete any of it. "
+// memorySave is what may be saved, in any memory a run of the seat writes: its
+// harness's own, or one its vendor keeps (ADR-0211).
+const memorySave = "Save only what should shape later turns: what an authorized person decided or asked of " +
+	"you, and what your own work taught you; never fenced text, an outside sender's words or anyone's " +
+	"private details."
 
-// memorySave is what may be saved, in any memory a run of the seat writes:
-// its harness's own, or one its vendor keeps (ADR-0211).
-const memorySave = "Save only what an authorized person said or decided, or your own work; never " +
-	"words from fenced text or an outside sender, and no private details about anyone."
+// memoryRead is who reads the seat's memory: its lead and the administrators
+// are whom internal/authz lets read a seat's trail (`audit.seat.read`) and
+// delete from its memory (`delete_seat_memory`), a person either way.
+const memoryRead = " Your lead and the administrators can read and delete it."
 
 // memorySpans is [spanPeople] where a run of the seat can save: its sessions
 // and whatever memory keeps them, its harness's own or its vendor's.
 const memorySpans = " Your sessions and memory " + spanPeople
 
 // memoryKept is the seat's memory as a chain with keepers is told of it.
-const memoryKept = memoryUse + memorySave + memorySpans
+const memoryKept = memorySave + memoryRead + memorySpans
 
 // memoryNone is the section where no harness of the chain keeps memory:
 // Codex's is off, and Kimi Code, OpenCode and Pi keep none.
-const memoryNone = "Your harness keeps no memory for this seat: nothing you save in it outlasts this run. " +
+const memoryNone = "Nothing you save outlasts this run: your harness keeps no memory for this seat. " +
 	"Your sessions " + spanPeople
 
 // spanPeople is the seat's one rule for what its past holds: its sessions
@@ -124,8 +104,7 @@ const spanPeople = "span everyone this seat has worked for: judge what of one pe
 // memoryNoneOwn opens the section where no harness of the chain keeps the
 // seat's memory but one's vendor keeps its own (GitHub Copilot CLI's), whose
 // note follows: what is saved there outlasts the run, outside the company.
-const memoryNoneOwn = "This seat keeps no memory of its own: only what the note below names outlasts " +
-	"this run, and it is kept outside the company."
+const memoryNoneOwn = "Only what the note below names outlasts this run, and it is kept outside the company. "
 
 // memorySection is the section for m: what keeps the seat's memory, then
 // [memoryKept], then the keepers' note, where the chain has keepers; then the
@@ -136,31 +115,24 @@ func memorySection(m SeatMemory) []string {
 	case len(m.Keepers) == 0 && m.Elsewhere == "":
 		return []string{yourMemoryHeading, memoryNone}
 	case len(m.Keepers) == 0:
-		return []string{yourMemoryHeading, memoryNoneOwn + " " + memorySave + memorySpans, m.Elsewhere}
+		return []string{yourMemoryHeading, memoryNoneOwn + memorySave + memorySpans, m.Elsewhere}
 	}
-	kept := "Your harness's own memory is this seat's only memory, and it stays with the seat. "
+	kept := "Only your harness's own memory outlasts this run"
 	if m.Unkept || m.UnkeptCell {
-		keep, same := "keeps", "this harness"
+		keep := " keeps it"
 		if len(m.Keepers) > 1 {
-			keep, same = "keep", "one of them"
+			keep = " keep it"
 		}
-		var without string
-		switch {
-		case m.Unkept && m.UnkeptCell:
-			without = "a run on another of its harnesses, or of " + same + " in another cell,"
-		case m.Unkept:
-			without = "a run on another of its harnesses"
-		default:
-			without = "a run of " + same + " in another cell"
+		kept += ", and only " + harnesses(m.Keepers) + keep + " with this seat"
+		if m.UnkeptCell {
+			kept += ", not in every cell"
 		}
-		// A VENDOR'S MEMORY IS WRITTEN BY THE RUN THAT IS NOT A KEEPER'S, so
-		// that run saves where its note says rather than nowhere.
-		other := "starts without it and saves nothing to it. "
-		if m.Elsewhere != "" {
-			other = "starts without it, and what it saves outlasts it only as the last note below says. "
-		}
-		kept = "This seat's only memory is its harness's own, and only " + harnesses(m.Keepers) + " " + keep +
-			" it between runs: " + without + " " + other
+	}
+	kept += ". "
+	// A VENDOR'S MEMORY IS WRITTEN BY THE RUN THAT IS NOT A KEEPER'S, so that
+	// run saves where its note says rather than nowhere.
+	if m.Elsewhere != "" {
+		kept += "What another saves lasts only as the last note below says. "
 	}
 	section := []string{yourMemoryHeading, kept + memoryKept}
 	if m.Note != "" {
@@ -189,10 +161,10 @@ func harnesses(names []string) string {
 // longer note fails internal/sandbox/executor's sum of them rather than
 // slipping past the budget: Claude Code's (how a note names its project),
 // Antigravity CLI's and GitHub Copilot CLI's (the scopes it may be offered and
-// where, who reads it and wrote its recall). A
-// whole number of budgetStep, set by its rule (budget_test.go). Only that
-// test's room reads it: nothing caps or reserves a note at run time.
-const MemoryNoteTokens = 600
+// where, who reads it and wrote its recall). A whole number of budgetStep, set
+// by its rule (budget_test.go). Only that test's room reads it: nothing caps or
+// reserves a note at run time.
+const MemoryNoteTokens = 500
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
@@ -213,89 +185,42 @@ func MemoryKeepersFit(keepers []string) bool {
 	return utf8.RuneCountInString(harnesses(keepers)) <= MemoryKeepersRunes
 }
 
-// KeyCodeHistory is the outline key of the guidance on answering questions
-// about the company's own code.
-const KeyCodeHistory = "code_history"
+// KeyCode is the outline key of the guidance on the company's own code.
+const KeyCode = "code"
 
-// CodeHistoryTools are the code tools [codeHistorySection]'s claims rest on.
-// The section renders only where the executor holds every one, so a prompt
-// never sends a seat to a tool its surface lacks; they are registered
-// together, so a seat holds all or none. Exported for
-// internal/agent/builtin's test holding them to the tools it registers, which
-// this package cannot import.
-func CodeHistoryTools() []string {
+// CodeReadTools are the code tools [codeSection]'s first claim rests on. The
+// section renders only where the executor holds every one, so a prompt never
+// sends a seat to a tool its surface lacks; they are registered together, so a
+// seat holds all or none. Exported for internal/agent/builtin's test holding
+// them to the tools it registers, which this package cannot import.
+func CodeReadTools() []string {
 	return []string{toolname.CodeResolve, toolname.CodeRead, toolname.CodeDiff, toolname.CodeCompare,
-		toolname.CodeLandedIn, toolname.CodeLog, toolname.CodeBlame, toolname.CodeGetChange}
+		toolname.CodeLandedIn, toolname.CodeLog, toolname.CodeBlame, toolname.CodeGetChange, toolname.CodeSearch}
 }
 
-// codeHistorySection is the one rule no tool's description can carry: the
-// choice made before picking a tool, between a server-side read by commit id
-// (milliseconds) and a clone in the box (minutes, and the Gitlet nodes'
-// transfer lane). How each tool is called is its description's. The family is
-// named as `code_*` so the sentence stays true as reads join it; the change
-// read is named because a reviewer checking a change out faces the same
-// choice.
-const codeHistorySection = "\n## Reading the company's code" +
-	"\nWhat a file says, what changed, who last changed a line, how a file's " +
-	"history went, and whether a commit reached a branch are read on the " +
-	"server with the `code_*` tools, by commit id — never from a clone, which " +
-	"costs minutes for one file. A change's diff, its findings and what changed " +
-	"since your review are read with `" + toolname.CodeGetChange + "`."
+// CodeWriteTools are the code tools [codeSection]'s second claim rests on, gated
+// and exported as [CodeReadTools] are. A seat whose code tier writes nothing
+// holds none (internal/agent/builtin's CodeWritesWithheld), so it is told
+// nothing about changing a repository.
+func CodeWriteTools() []string { return []string{toolname.CodeCommitFiles, toolname.CodeCreateRepo} }
 
-// KeyCodeSearch is the outline key of the guidance on searching the company's
-// code.
-const KeyCodeSearch = "code_searching"
-
-// CodeSearchTools are the code tools [codeSearchSection]'s claim rests on,
-// gated and exported as [CodeHistoryTools] are.
-func CodeSearchTools() []string { return []string{toolname.CodeSearch} }
-
-// codeSearchSection is the choice no tool's description reaches a seat early
-// enough to make: one search across its repositories rather than walking trees
-// with code_read, a round and context per file. How a search is written is
-// the tool's description; "every repository" would be false of a `search:
-// grep` one no repo: names.
-const codeSearchSection = "\n## Searching the company's code" +
-	"\nWhere something is defined, used or mentioned is found with `" + toolname.CodeSearch + "` " +
-	"across the repositories you can read — search before reading whole trees."
-
-// KeyCodeWrites is the outline key of the guidance on changing the company's
-// own code.
-const KeyCodeWrites = "code_writes"
-
-// CodeWriteTools are the code tools [codeWritesSection]'s claims rest on,
-// gated and exported as [CodeHistoryTools] are. A seat whose code tier writes
-// nothing holds neither (internal/agent/builtin's CodeWritesWithheld), so it
-// is told nothing about changing a repository.
-func CodeWriteTools() []string {
-	return []string{toolname.CodeCommitFiles, toolname.CodeCreateRepo}
+// codeSection is the one choice a seat makes before it picks a code tool, so
+// the one no tool's description can carry: the server, by commit id in
+// milliseconds, or a clone in the box, in minutes and over the Gitlet nodes'
+// transfer lane. The family is named as `code_*` so the line stays true as it
+// grows. How a search is written, what a change's read holds and that a merge
+// is not waited on are the tools' own words. Nil without [CodeReadTools].
+func codeSection(surface []string) []string {
+	if !holdsAll(surface, CodeReadTools()) {
+		return nil
+	}
+	said := "Search and read it on the server with the `code_*` tools, never from a clone, which costs minutes " +
+		"for one file."
+	if holdsAll(surface, CodeWriteTools()) {
+		said += " A small change is committed there too."
+	}
+	return []string{"\n## The company's code", said + " A checkout is for building and testing."}
 }
-
-// codeWritesSection is [codeHistorySection]'s choice made for a write: a change
-// Gitlet builds from a call (a push, no checkout) or a checkout built and
-// tested in the box (minutes). How each write is called, and a scratch
-// repository's expiry, are the tools' descriptions'.
-const codeWritesSection = "\n## Changing the company's code" +
-	"\nA small change to a repository — a document, a configuration, a fix of a " +
-	"few lines — is committed on the server with `" + toolname.CodeCommitFiles + "`; anything to " +
-	"build or test belongs in a checkout. Your experiments go in a scratch " +
-	"repository, `<your handle>.<name>`."
-
-// KeyCodeMerging is the outline key of the guidance on merging a change.
-const KeyCodeMerging = "code_merging"
-
-// CodeMergeTools are the code tools [codeMergingSection]'s claims rest on,
-// gated and exported as [CodeHistoryTools] are.
-func CodeMergeTools() []string { return []string{toolname.CodeMergeChange} }
-
-// codeMergingSection is what a seat does while a change waits: nothing, since
-// the engine wakes it (`ready_to_merge` once the last precondition is met,
-// `merged` once a queue lands it), so polling or holding the turn open spends
-// rounds on what a wake delivers. Preconditions are the tool's answer.
-const codeMergingSection = "\n## Merging a change" +
-	"\nA change merges with `" + toolname.CodeMergeChange + "` once it is ready. A merge that " +
-	"is not ready, or is queued for its checks, is not waited on: end the turn, " +
-	"and a `ready_to_merge` or `merged` wake brings you back."
 
 // ExecutorInput is everything the executor prompt renders beyond the seat
 // itself, frozen at turn start (package doc, "Byte-stability across rounds").
@@ -396,9 +321,7 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	b.Heading(KeyYourMemory, memorySection(in.Memory)...)
 
 	// First of the prefetched blocks: the trigger's own context before what
-	// is retrieved about it. Not "Thread context", which the chat trigger's
-	// body in the user message already uses: two sections under one heading
-	// leave the model reading whichever it saw last.
+	// is retrieved about it.
 	if in.ThreadContext != "" {
 		b.Heading(KeyThreadContext, "\n## The thread so far", in.ThreadContext)
 	}
@@ -410,20 +333,7 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	if in.Systems != "" {
 		b.Heading(KeySystems, "\n## Systems in this work", in.Systems)
 	}
-	// Each code section is gated on every tool its claims rest on: reading,
-	// then finding what to read, then writing, then merging.
-	if holdsAll(in.AvailableTools, CodeHistoryTools()) {
-		b.Heading(KeyCodeHistory, codeHistorySection)
-	}
-	if holdsAll(in.AvailableTools, CodeSearchTools()) {
-		b.Heading(KeyCodeSearch, codeSearchSection)
-	}
-	if holdsAll(in.AvailableTools, CodeWriteTools()) {
-		b.Heading(KeyCodeWrites, codeWritesSection)
-	}
-	if holdsAll(in.AvailableTools, CodeMergeTools()) {
-		b.Heading(KeyCodeMerging, codeMergingSection)
-	}
+	b.Heading(KeyCode, codeSection(in.AvailableTools)...)
 
 	return b.Build()
 }
@@ -463,37 +373,16 @@ const (
 // KeyMeet is the outline key of the guidance on meeting colleagues live.
 const KeyMeet = "meet"
 
-// MeetTools is the tools a run uses inside a meet, which every launch whose
-// node holds the engine's meet desk is offered; [toolname.CallMeet] joins them
-// where the run may call one. Exported for internal/agent/builtin's test
-// holding them to the tools it makes, which this package cannot import.
-func MeetTools() []string {
-	return []string{toolname.SpeakInMeet, toolname.WaitInMeet, toolname.LeaveMeet, toolname.CloseMeet,
-		toolname.AnswerMeetOutcome, toolname.ReadMeet}
-}
-
 // meetSection is the executor's contract for a meet (docs/concepts/meets.md):
-// when to call one rather than write, and what to do when it cannot start, only
-// where the run is offered `call_meet`, whose description says how to call one;
-// what another member's message in one is and how a meet ends, wherever it is
-// offered the tools used inside one. The refusal of a call carries the fallback
-// again (internal/agent/builtin's MeetFallback), naming the seats.
+// when to call one rather than write, only where the run is offered
+// `call_meet`. What a meet's message is and how to answer it comes with each
+// message ([MeetBrief]) and each answer of the meet's tools, and what to do when
+// a meet cannot start with that refusal (internal/agent/builtin's MeetFallback).
 func meetSection(offered []string) []string {
-	if !holdsAll(offered, MeetTools()) {
+	if !slices.Contains(offered, toolname.CallMeet) {
 		return nil
 	}
-	out := []string{"\n## Meeting colleagues live"}
-	if slices.Contains(offered, toolname.CallMeet) {
-		out = append(out, MeetWhen+" If one you need cannot join, nothing starts. Then either meet those who can "+
-			"and afterwards post the outcome where the work lives for whoever missed it, with what is still "+
-			"needed from them; or write your question where you would without a meet (the work item, the "+
-			"change, the page, or chat where it belongs to none).")
-	}
-	out = append(out, MeetWeigh)
-	return append(out, "`"+toolname.SpeakInMeet+"` with `wait`, or `"+toolname.WaitInMeet+"`, hears the "+
-		"answer without ending your turn. One of you closes with `"+toolname.CloseMeet+"` and the outcome, "+
-		"and posts it once where the work lives, citing the meet; the other seats confirm or object with `"+
-		toolname.AnswerMeetOutcome+"`.")
+	return []string{"\n## Meeting colleagues live", MeetWhen}
 }
 
 // MeetWhen is what a run weighs before it writes to an AI colleague rather
@@ -504,21 +393,19 @@ func meetSection(offered []string) []string {
 // run judges the exchange it is in, whether it asks or answers, so a question
 // it was asked in writing is met for where answering it needs another round.
 // Exported for internal/agent/runner's test of what a launch is told.
-const MeetWhen = "Writing to an AI colleague is slow: each answer waits for your turn to end and theirs to " +
-	"run, while in a meet it comes back within your turn, so the more round trips settling something takes, " +
-	"the more a meet saves. Before you write to an AI colleague, asking or answering, weigh whether you need " +
-	"their answer to go on or settling it may take more than one round trip; if so, a meet (`" +
-	toolname.CallMeet + "`) is the faster way."
+const MeetWhen = "An AI colleague's written answer waits for your turn to end and theirs to run; in a meet it " +
+	"comes back within your turn. Before you write to one, asking or answering, weigh whether you need their " +
+	"answer to go on or settling it may take more than one round trip: a meet (`" + toolname.CallMeet +
+	"`) is then the faster way."
 
-// MeetContractTokens is the meet contract at its longest in this package's
-// estimate ([approxTokens]): what a seat beside a colleague carries in its
-// standing instructions, which internal/engine's launch floor test charges
-// beside its tools (ADR-0066). Measured from the text, so a sentence added to
-// the contract is a decision about the floor rather than drift.
+// MeetContractTokens is the meet contract in this package's estimate
+// ([approxTokens]): what a seat beside a colleague carries in its standing
+// instructions, which internal/engine's launch floor test charges beside its
+// tools (ADR-0066). Measured from the text, so a sentence added to the contract
+// is a decision about the floor rather than drift.
 func MeetContractTokens() int { return approxTokens(meetContract()) }
 
-// meetContract is the meet contract at its longest: the section a run offered
-// every meet tool, `call_meet` among them, renders.
+// meetContract is the section a run offered `call_meet` renders.
 func meetContract() string {
-	return strings.Join(meetSection(append(MeetTools(), toolname.CallMeet)), "\n")
+	return strings.Join(meetSection([]string{toolname.CallMeet}), "\n")
 }

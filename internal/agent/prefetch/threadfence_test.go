@@ -49,7 +49,7 @@ func TestTheThreadBlockIsFencedAndCannotBeClosedByAMessage(t *testing.T) {
 			t.Fatalf("%q is outside the fence:\n%s", said, text)
 		}
 	}
-	if !strings.HasPrefix(text, "The chat thread this turn was woken in") {
+	if !strings.HasPrefix(text, "The chat thread that woke this turn") {
 		t.Fatalf("the engine's preamble moved inside the fence or vanished:\n%s", text)
 	}
 	opening := text[open : open+strings.Index(text[open:], "\n")]

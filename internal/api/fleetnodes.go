@@ -1,0 +1,181 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	apiOperator "github.com/crewlet/crewlet/internal/api/operator"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// A NODE TOLD WHAT TO DO WITH ITSELF, through whichever node takes the request
+// ([engine.FleetNodes]); `crewlet fleet restart` and `drain` are clients.
+//
+//   - POST /fleet/restart/{node}?confirm={node} has the node finish its work, go down
+//     and be started again, in `mode=` for that start alone.
+//   - POST /fleet/drain/{node}?confirm={node} has it finish its work, take no more and
+//     go on serving, until it is restarted.
+//
+// `now=true` has it not wait for its work, and `force=true` has it go although another
+// node is away or the fleet's broker needs it. Each answers 202 with what the node says
+// of itself as soon as it has judged the order; GET /fleet's `away` says how far it is.
+
+// FleetNodeControl tells the fleet's nodes what to do and says which take no work — see
+// [engine.FleetNodes]. Every engine has one, so it is required like the broker's seam.
+type FleetNodeControl interface {
+	Order(ctx context.Context, node string, order engine.NodeOrder) (engine.AwayNode, error)
+	Away(ctx context.Context) ([]engine.AwayNode, error)
+}
+
+// mountFleetNodes registers the two orders, through the mount [App.mountDeployment]
+// hands it, which decides the grant. ONE POST A VERB: a drain is taken back by a restart,
+// and a restart by the start that follows it.
+func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)) {
+	for _, op := range engine.NodeOps {
+		mount("POST "+fleetNodePath(op)+"{node}", authz.EffectRewrites,
+			func(w http.ResponseWriter, r *http.Request) { a.serveNodeOrder(w, r, op) })
+	}
+}
+
+// fleetNodePath is what precedes the node id in the route of op.
+func fleetNodePath(op engine.NodeOp) string { return "/fleet/" + string(op) + "/" }
+
+// ordersANode reports whether path is one of the two orders', which the drain gate
+// serves.
+func ordersANode(path string) bool {
+	return slices.ContainsFunc(engine.NodeOps, func(op engine.NodeOp) bool {
+		return strings.HasPrefix(path, fleetNodePath(op))
+	})
+}
+
+// serveNodeOrder answers both routes.
+func (a *App) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.NodeOp) {
+	node, asked := r.PathValue("node"), r.URL.Query()
+	if !config.ValidNodeID(node) {
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, httpjson.Detail{
+			"detail": node + " is not a node id",
+			"hint":   "name the node by the id GET /fleet lists it under"})
+		return
+	}
+	if asked.Get("confirm") != node {
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeConfirmRequired, httpjson.Detail{
+			"detail": "the node id was not repeated: the node hands back every seat it holds",
+			"hint":   "repeat the node id in ?confirm="})
+		return
+	}
+	caller, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	order := engine.NodeOrder{Op: op, Mode: statelog.MaintenanceMode(asked.Get("mode")),
+		Now: asked.Get("now") == "true", Force: asked.Get("force") == "true", By: iam.ActorFor(caller)}
+	// WithoutCancel: an order half given is one nobody was told of, and it is bounded
+	// ([engine.NodeOrderWait]).
+	says, err := a.fleetNodes.Order(context.WithoutCancel(r.Context()), node, order)
+	refusal, known := RenderNodeRefusal(err)
+	a.auditNodeOrder(r, node, order, err, refusal)
+	switch {
+	case err == nil:
+		log.WarnContext(r.Context(), "api_node_ordered", "by", order.By.Name, "operator", order.By.OperatorID,
+			"node", node, "op", op, "mode", order.Mode, "now", order.Now, "force", order.Force)
+		writeJSON(w, http.StatusAccepted, says)
+		return
+	case !known:
+		refusal = FleetRefusal{Status: http.StatusInternalServerError, Code: httpjson.CodeNodeOrderFailed,
+			Fields: httpjson.Detail{"detail": err.Error(), "hint": "look at how the node is before asking again"}}
+	}
+	log.WarnContext(r.Context(), "api_node_order_refused", "by", order.By.Name, "operator", order.By.OperatorID,
+		"node", node, "op", op, "mode", order.Mode, "now", order.Now, "force", order.Force,
+		"code", refusal.Code, "error", err)
+	refusal.Write(w)
+}
+
+// auditNodeOrder publishes the runtime audit record of one order, by what came of it: a
+// node that gave no answer may be doing it.
+func (a *App) auditNodeOrder(r *http.Request, node string, order engine.NodeOrder, err error, refusal FleetRefusal) {
+	record := types.NodeOrdered{ActorName: order.By.Name, ActorKind: string(order.By.Kind),
+		OperatorID: order.By.OperatorID, Ordered: node, Action: string(order.Op), Mode: string(order.Mode),
+		Now: order.Now, Force: order.Force, Remote: a.guard.Client(r)}
+	switch {
+	case err == nil:
+		record.Outcome = types.AuditApplied
+	case errors.Is(err, engine.ErrNodeUnanswered):
+		record.Outcome = types.AuditUnknown
+	case refusal.Code != "":
+		record.Outcome, record.Refusal = types.AuditRefused, string(refusal.Code)
+	default:
+		record.Outcome = types.AuditFailed
+	}
+	apiOperator.Audit(r.Context(), a.audit, types.NewNodeOrdered(record))
+}
+
+// RenderNodeRefusal renders err if it is one of an order's refusals, reporting false for
+// anything else, which the route answers `500 node_order_failed`.
+//
+// EACH HAS ITS OWN CODE because each asks something else of the person: a name to put
+// right, a node to wait for, one to force past, or an answer to read before asking
+// again. The two 503s wait an election ([statelog.ElectionRetryHint]): what couldn't be
+// read or reached is the broker's, or behind it.
+func RenderNodeRefusal(err error) (FleetRefusal, bool) {
+	refuse := func(status int, code httpjson.Code, detail, hint string) (FleetRefusal, bool) {
+		out := FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"detail": detail, "hint": hint}}
+		if status == http.StatusServiceUnavailable {
+			out.RetryAfter = httpjson.RetrySeconds(statelog.ElectionRetryHint)
+		}
+		return out, true
+	}
+	// WHAT FORCING GETS PAST says so in `actions`, as a gate's refusal does
+	// ([statelog.GateAction]): each surface offers it in its own way.
+	forceable := func(status int, code httpjson.Code, detail, hint string) (FleetRefusal, bool) {
+		out, known := refuse(status, code, detail, hint)
+		out.Fields["actions"] = []statelog.GateAction{statelog.GateWait, statelog.GateForce}
+		return out, known
+	}
+	const forced = "wait for it, or force the order to go all the same"
+	var away *engine.OthersAway
+	var needs *engine.BrokerNeedsNode
+	switch {
+	case err == nil:
+		return FleetRefusal{}, false
+	case errors.As(err, &away):
+		return forceable(http.StatusConflict, httpjson.CodeNodesAway, away.Why(), forced)
+	case errors.As(err, &needs):
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), forced)
+	case errors.Is(err, engine.ErrInvalidNodeOrder):
+		return refuse(http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, err.Error(),
+			"a restart takes a mode the node runs in, and a drain takes none")
+	case errors.Is(err, engine.ErrNodeNotRunning):
+		return refuse(http.StatusNotFound, httpjson.CodeNodeNotRunning, err.Error(),
+			"name a node that runs")
+	case errors.Is(err, engine.ErrNodeStarting):
+		return refuse(http.StatusConflict, httpjson.CodeNodeStarting, err.Error(), "ask again once it has started")
+	case errors.Is(err, engine.ErrNodeRestarting):
+		return refuse(http.StatusConflict, httpjson.CodeNodeRestarting, err.Error(), "ask again once it is back")
+	case errors.Is(err, engine.ErrNodeStopping):
+		return refuse(http.StatusConflict, httpjson.CodeNodeStopping, err.Error(),
+			"what runs the node is stopping it, and starts it again")
+	case errors.Is(err, engine.ErrNodeRestarted):
+		return refuse(http.StatusConflict, httpjson.CodeNodeRestarted, err.Error(),
+			"look at how it is now, and ask again if you still want it")
+	case errors.Is(err, engine.ErrNodeUndecided):
+		return forceable(http.StatusServiceUnavailable, httpjson.CodeNodeUndecided, err.Error(),
+			"ask again, or force the order to go without knowing")
+	case errors.Is(err, engine.ErrNodeNotAsked):
+		return refuse(http.StatusServiceUnavailable, httpjson.CodeNodeNotAsked, err.Error(),
+			"ask again, or ask the node itself at its own address")
+	case errors.Is(err, engine.ErrNodeUnanswered):
+		return refuse(http.StatusGatewayTimeout, httpjson.CodeNodeUnanswered, err.Error(),
+			"look at how it is before asking again: it may be doing it")
+	}
+	return FleetRefusal{}, false
+}

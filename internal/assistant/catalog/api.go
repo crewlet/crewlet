@@ -436,20 +436,15 @@ type generic struct {
 
 // The arguments every generic call names a request by.
 var (
-	routeArgument = text("The route exactly as describe_api lists it, its method and its "+
-		"path pattern: \"GET /worklet/{id}\", \"PATCH /config\".", 160)
-	pathArgument = &schema{kind: "object", payload: true, description: "Each `{name}` in " +
-		"the route's path, by name, as its value: {\"id\": \"ENG-42\"}. A `{name...}` " +
-		"value may hold slashes."}
-	queryArgument = &schema{kind: "object", payload: true, description: "The query " +
-		"parameters, each a string or a list of strings: {\"limit\": \"20\"}."}
-	bodyArgument = &schema{kind: "object", payload: true, description: "The JSON request " +
-		"body the route takes, exactly as its documentation states it."}
-	summaryArgument = text("One line for the configuration's history saying what the "+
-		"change does, in plain words: \"Add a QA Engineer seat to Product and "+
-		"Engineering\". A route that keeps a history gets it as its revision summary "+
-		"(you never send X-Summary or _summary yourself), and the person sees it on the "+
-		"card.", lineBytes)
+	routeArgument = text("As describe_api lists it: \"GET /worklet/{id}\", \"PATCH /config\".", 160)
+	pathArgument  = &schema{kind: "object", payload: true, description: "A value for each " +
+		"`{name}` in the route: {\"id\": \"ENG-42\"}. A `{name...}` value may hold slashes."}
+	queryArgument = &schema{kind: "object", payload: true, description: "Each a string or a list " +
+		"of strings: {\"limit\": \"20\"}."}
+	bodyArgument = &schema{kind: "object", payload: true, description: "As the route's " +
+		"documentation states it."}
+	summaryArgument = text("What the change does, in plain words, for the card and the history: "+
+		"\"Add a QA Engineer seat to Product and Engineering\".", lineBytes)
 )
 
 // SummaryKey is the body key a [Route.Summary] write reads its revision summary
@@ -457,24 +452,19 @@ var (
 const SummaryKey = "_summary"
 
 func (g generic) describe() Tool {
+	arguments := map[string]*schema{
+		"query": text("Words in a route's path or documentation.", lineBytes),
+		"route": text("\"METHOD /path\", to read its documentation.", 160),
+	}
+	if domains := g.domains(); len(domains) > 0 {
+		arguments["domain"] = oneOf("", domains...)
+	}
 	return Tool{
 		Name: DescribeAPITool, Kind: KindDocs, Tier: TierRead,
 		Phrase: "look up the API",
-		Description: "Find the routes this person can use, or read one route's " +
-			"documentation. With a domain, it lists that domain's routes; with query, the " +
-			"routes whose path or documentation holds those words; each with what it is " +
-			"for, its query parameters and what it answers. With a route, it answers that " +
-			"route's documentation from the engine's API reference. Look a route up here " +
-			"before read_api or propose_api_change rather than guessing it. The domains " +
-			"this person can read, with the routes each starts with:\n" + g.domainMap(),
-		schema: object(nil, map[string]*schema{
-			"domain": text("One domain from the list, as it is written there: \"worklet\", "+
-				"\"agents\".", nameBytes),
-			"query": text("Words to find routes by, matched against each route's path and "+
-				"documentation.", lineBytes),
-			"route": text("One route to read the documentation of, \"METHOD /path\" "+
-				"as the list names it.", 160),
-		}),
+		Description: "Find the routes this person can use, by domain or by words in them, or " +
+			"read one route's documentation. Look a route up here before you use it.",
+		schema: object(nil, arguments),
 		// IN THE PERSON'S WORDS: what is being looked up is the engine's
 		// own reference, which a step never names by its route.
 		Label: func(a map[string]any) string {
@@ -493,12 +483,10 @@ func (g generic) read() Tool {
 		// THE ENGINE'S OWN RECORDS, by the one rule for a surface the engine
 		// hosts; TrustOf reads the route a call named.
 		Source: provenance.SourceAPIAnswer, Trust: provenance.TrustForHosted("", nil, false),
-		Description: "Read anything this person can read in the engine: a GET on any route " +
-			"describe_api lists, with its path values and query parameters. The answer is the " +
-			"route's own JSON, cut to what one step reads, so narrow it with the route's own " +
-			"filters and name the fields you need in select. A list route that pages by limit " +
-			"is read 25 rows at a time unless you name a limit; read on with the cursor it " +
-			"answers.",
+		Description: "Read anything this person can read: a GET on a route describe_api lists. " +
+			"The answer is the route's own JSON, cut to what one step reads, so narrow it with " +
+			"the route's filters and with select. A list comes 25 rows at a time unless you name " +
+			"a limit.",
 		schema: object([]string{"route"}, map[string]*schema{
 			"route": routeArgument, "path": pathArgument, "query": queryArgument,
 			SelectArgument: selectArgument,
@@ -549,18 +537,10 @@ func (g generic) change() Tool {
 		Name: ProposeAPIChangeTool, Kind: KindWrite, Routed: true,
 		Tier:   TierConsequential,
 		Phrase: "change something through the API",
-		Description: "Propose any change this person can make in the engine's API: a " +
-			"POST, PUT, PATCH or DELETE on any route describe_api lists, with its path " +
-			"values, query parameters and JSON body exactly as the route's documentation " +
-			"states them. Nothing is sent until the person approves: they are shown, in " +
-			"plain words, what the change does to the resource as it is now. " +
-			"Use a dedicated write tool whenever one makes the change (filing or updating a " +
-			"task, a page, a share, the principles, a chat message or room), since its " +
-			"preview is shaped for it: a call on the act route one of them makes is refused " +
-			"here. Use this for everything else. Read the resource first, and send its whole " +
-			"new value where the route replaces it (a PUT): every field it holds now that " +
-			"should stay. A field the body leaves out is removed, so a removal the person did " +
-			"not ask for is refused unless `removes` names it. The body is at most 64 KiB.",
+		Description: "Propose a change no dedicated write tool makes: a POST, PUT, PATCH or " +
+			"DELETE on a route describe_api lists, as its documentation states it. Read the " +
+			"resource first; a PUT sends its whole new value. The person sees what it does and " +
+			"approves it before it is sent.",
 		schema: object([]string{"route"}, map[string]*schema{
 			"route": routeArgument, "path": pathArgument, "query": queryArgument,
 			"body": bodyArgument, "summary": summaryArgument, RemovesArgument: removesArgument,

@@ -25,10 +25,9 @@ import (
 // AgySteerInstruction is the standing instruction about notes an Antigravity
 // CLI run is given, saying where its harness puts one (measured on 1.5.30).
 const AgySteerInstruction = steerInstructionHead +
-	"Antigravity CLI adds it to the conversation as a system message: before your next step, after the " +
-	"results of your tool calls, and, as you are about to finish, after \"Stop hook blocked " +
-	"termination:\". It ends with a token of Crewlet's own in square brackets, which is no part of the " +
-	"note. " + steerInstructionTail
+	"Antigravity CLI adds each as a system message, after a step's tool results or, as you are about to " +
+	"finish, after \"Stop hook blocked termination:\". The token in square brackets that ends it is " +
+	"Crewlet's, no part of it. " + steerInstructionTail
 
 // NoteInstruction is a run's instruction about notes ([noteReader]).
 func (AntigravityCLI) NoteInstruction() string { return AgySteerInstruction }

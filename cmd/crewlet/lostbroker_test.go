@@ -2,15 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 
@@ -19,19 +16,18 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
-// A NODE WHOSE BROKER CONNECTION IS CLOSED FOR GOOD STOPS, AND SAYS WHY.
+// A NODE WHOSE BROKER CONNECTION IS CLOSED FOR GOOD SAYS WHY, AND COMES BACK BY ITSELF.
 //
-// `crewlet run` as a supervisor sees it: a real process pointed at an operator's
-// NATS server that then refuses it (credentials rotated), so the client closes
-// the connection for good, and the lease connection with it. The process used
-// to stay up with nothing to do. It must stop by a signal's shutdown (drain,
-// then teardown) and EXIT NON-ZERO through main, naming the cause and the
-// setting to change.
-// Mutation: wait on the signal context alone in runEngine and it never exits;
-// return nil after the shutdown and the status is 0; skip the
-// shutdown, the order row is red. The drain line's choice is
-// TestTheDrainLineSaysWhatTheLostConnectionDecides's.
-func TestANodeWhoseBrokerConnectionIsClosedForGoodExitsNamingIt(t *testing.T) {
+// A real process pointed at an operator's NATS server that then refuses it
+// (credentials rotated), so the client closes the connection for good, and the
+// lease connection with it. Its engine must stop by a signal's shutdown (drain,
+// then teardown), naming the cause and the setting to change, and another starts
+// once the server admits the node again, with nobody touching it.
+//
+// Mutation: wait on the signal context alone in runEngine, or return nil after the
+// shutdown, and no engine follows; skip the shutdown, and the order row is red. The
+// drain line's choice is TestTheDrainLineSaysWhatTheLostConnectionDecides's.
+func TestANodeThatLosesItsBrokerForGoodSaysWhyAndComesBack(t *testing.T) {
 	// Not parallel, for the drain probe's reason: a whole node in a second
 	// process.
 	const token = "the-one-this-node-holds"
@@ -66,52 +62,17 @@ backup:
 	// THE TEMPORARY DIRECTORY, so the default -company path names nothing
 	// this package's own directory might hold.
 	node.Dir = dir
-	if err := node.Start(); err != nil {
-		t.Fatalf("starting the node: %v", err)
-	}
-	exited := make(chan struct{})
-	var waitErr error
-	go func() {
-		defer close(exited)
-		waitErr = node.Wait()
-	}()
-	t.Cleanup(func() {
-		_ = node.Process.Kill()
-		<-exited
-		if t.Failed() {
-			t.Logf("the node's output:\n%s", output.String())
-		}
-	})
-	alive := func() bool {
-		select {
-		case <-exited:
-			return false
-		default:
-			return true
-		}
-	}
-
-	eventually(t, "the node to start", alive, func() bool {
-		return logOrder(output.String(), "engine_started")[0] >= 0
-	})
+	alive, stop := startedNode(t, node, &output)
+	logged := func(message string) int { return strings.Count(output.String(), `"msg":"`+message+`"`) }
+	eventually(t, "the node to start", alive, func() bool { return logged("engine_started") == 1 })
 
 	// THE OPERATOR'S GESTURE: the server's credentials rotated under the
-	// running node, which it then no longer admits.
+	// running node, which it then no longer admits, and put back.
 	srv.RestartAs(func(o *server.Options) { o.Authorization = "rotated" })
-
-	select {
-	case <-exited:
-	case <-time.After(drainProbeBudget):
-		t.Fatalf("the node is still running %s after its broker connection was "+
-			"closed for good", drainProbeBudget)
-	}
-
-	// NON-ZERO: 1 is what main exits with on an error, and 0 what a run() that
-	// returned nil reaches.
-	var exit *exec.ExitError
-	if !errors.As(waitErr, &exit) || exit.ExitCode() != 1 {
-		t.Fatalf("the node ended with %v, want status 1 for the error run returned", waitErr)
-	}
+	eventually(t, "the engine to stop itself", alive, func() bool { return logged("engine_retry_scheduled") == 1 })
+	srv.RestartAs(func(o *server.Options) { o.Authorization = token })
+	eventually(t, "the next engine to start", alive, func() bool { return logged("engine_started") == 2 })
+	stop()
 
 	// THE SENTENCE, on main's own line: what closed, why, and what to change.
 	var said string
@@ -121,7 +82,7 @@ backup:
 		}
 	}
 	if said == "" {
-		t.Fatal("the node exited without main's `crewlet: ` line naming why")
+		t.Fatal("the engine ended without main's `crewlet: ` line naming why")
 	}
 	for _, want := range []string{"the node stopped itself", "stream",
 		"closed this node's connection for good", "Authorization Violation",

@@ -2,11 +2,13 @@ package engineparent_test
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,7 +21,8 @@ import (
 // A PARENT AND ITS ENGINE ARE PROCESSES, and what is said of them here (who a signal
 // reaches, how one ends, who outlives whom) can only be seen from a third. So a case
 // starts this binary again as `run`, a parent, which starts it as `engine`, a
-// stand-in that plays the part its arguments name.
+// stand-in that plays the part its arguments name, and as `caretaker`, one that says
+// what it was told.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -27,14 +30,34 @@ func TestMain(m *testing.M) {
 			playParent()
 		case engineparent.Command:
 			playEngine(os.Args[2:])
+		case engineparent.Caretaker:
+			playCaretaker(os.Args[2:])
 		}
 	}
 	os.Exit(m.Run())
 }
 
-// playParent ends as `crewlet run` does. It never returns.
+// playParent ends as `crewlet run` does, by the case's clock: what it waits for is due
+// once the case says so ([parent.due]), and a caretaker that stays has a second to end in,
+// where another has longer than its case lasts. It never returns.
 func playParent() {
-	err := engineparent.Run()
+	due := make(chan os.Signal, 1)
+	signal.Notify(due, syscall.SIGUSR1)
+	grace := within
+	if slices.Contains(os.Args, "stays") {
+		grace = time.Second
+	}
+	err := engineparent.RunBy(func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(ctx)
+		go func() {
+			select {
+			case <-due:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		return ctx, cancel
+	}, grace)
 	if ended, ok := errors.AsType[*engineparent.Ended](err); ok {
 		os.Exit(ended.Status)
 	}
@@ -54,8 +77,8 @@ const (
 	second    = 93
 )
 
-// startedVar names the file a node's first engine makes, by which another knows that
-// it isn't the first.
+// startedVar names the file every engine of a node adds a byte to, by which each knows
+// how many there were before it.
 const startedVar = "CREWLET_ENGINEPARENT_TEST_STARTED"
 
 // engine is a stand-in's one part. The case talks to it: what it prints is a line
@@ -64,7 +87,8 @@ type engine struct {
 	parent engineparent.Parent
 	in     *bufio.Reader
 	args   []string
-	first  bool
+	// nth is which engine of its node this is, from 1.
+	nth int
 }
 
 // say prints one line for the case to read.
@@ -87,37 +111,43 @@ func playEngine(args []string) {
 	}
 	// One that a failing case left waits for a stop nobody will send.
 	time.AfterFunc(2*within, func() { os.Exit(abandoned) }) //fixedwait:liveness
-	e := &engine{parent: parent, in: bufio.NewReader(os.Stdin), args: args[1:], first: isFirst()}
+	e := &engine{parent: parent, in: bufio.NewReader(os.Stdin), args: args[1:], nth: nth()}
 	parts := map[string]func(*engine) int{
 		"status": (*engine).status, "die": (*engine).die, "drain": (*engine).drain,
-		"stuck": (*engine).stuck, "again": (*engine).again, "leave": (*engine).leave,
-		"look": (*engine).look,
+		"stuck": (*engine).stuck, "again": (*engine).again, "asks": (*engine).asks,
+		"leave": (*engine).leave, "look": (*engine).look, "fails": (*engine).fails,
+		"ran": (*engine).ran,
 	}
 	play, ok := parts[args[0]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "no part is called %q\n", args[0])
 		os.Exit(noPart)
 	}
-	if !e.first && args[0] != "again" {
+	if e.nth > 1 && !slices.Contains([]string{"again", "asks", "fails", "ran"}, args[0]) {
 		fmt.Fprintln(os.Stderr, "an engine that hadn't asked for it was started again")
+		// Or a parent that starts every engine again would go on until the case's end.
+		_ = syscall.Kill(os.Getppid(), syscall.SIGTERM)
 		os.Exit(second)
 	}
 	os.Exit(play(e))
 }
 
-// isFirst is whether no engine of this node was started before this one.
-func isFirst() bool {
+// nth is which engine of its node this process is, from 1.
+func nth() int {
 	name := os.Getenv(startedVar)
 	if name == "" {
-		return true // an engine on its own
+		return 1 // an engine on its own
 	}
-	made, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil && !errors.Is(err, os.ErrExist) {
+	before, err := os.ReadFile(name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(noPart)
 	}
-	_ = made.Close()
-	return err == nil
+	if err := os.WriteFile(name, append(before, '.'), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(noPart)
+	}
+	return len(before) + 1
 }
 
 // status ends with the status it was given.
@@ -165,7 +195,7 @@ func (e *engine) stuck() int {
 // again asks to be started again, and ends with the status it is given once the case
 // lets it. Started again, it plays drain.
 func (e *engine) again() int {
-	if !e.first {
+	if e.nth > 1 {
 		return e.drain()
 	}
 	if err := e.parent.Again(); err != nil {
@@ -179,6 +209,96 @@ func (e *engine) again() int {
 	}()
 	e.goOn()
 	return e.status()
+}
+
+// asks says what it was started with. The first asks for an engine started with less,
+// the second for one without a word of what with, and the third for none.
+func (e *engine) asks() int {
+	say("engine %d: %s.", e.nth, strings.Join(e.args, ","))
+	var err error
+	switch e.nth {
+	case 1:
+		err = e.parent.Again("asks", "always")
+	case 2:
+		err = e.parent.Again()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return noPart
+	}
+	return 0
+}
+
+// failing is what a stand-in that failed ends with.
+const failing = 3
+
+// fails couldn't start, twice, and says so with whether its node has run before, as its
+// first argument has it. The first leaves out the last of its arguments for the next.
+// The third plays drain.
+func (e *engine) fails() int {
+	next := append([]string{"fails"}, e.args...)
+	switch e.nth {
+	case 1:
+		next = next[:len(next)-1]
+	case 2:
+		next = nil
+	default:
+		return e.drain()
+	}
+	return e.failed(engineparent.Failure{Error: fmt.Sprintf("broker %d is away", e.nth),
+		Version: fmt.Sprintf("v%d", e.nth), Ran: e.args[0] == "old"}, next...)
+}
+
+// ran is an engine that ran and asked for another, which couldn't start and didn't know
+// that its node had run. The third ran too, until it couldn't go on. The fourth plays
+// drain.
+func (e *engine) ran() int {
+	switch e.nth {
+	case 1:
+		if err := e.parent.Again(); err != nil {
+			return noPart
+		}
+		return 0
+	case 2:
+		return e.failed(engineparent.Failure{Error: "no such file"})
+	case 3:
+		return e.failed(engineparent.Failure{Error: "broker lost", Started: true, Ran: true})
+	}
+	return e.drain()
+}
+
+// failed ends as an engine that couldn't start or go on.
+func (e *engine) failed(why engineparent.Failure, next ...string) int {
+	if err := e.parent.Failed(why, next...); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return noPart
+	}
+	return failing
+}
+
+// playCaretaker says what it was told and stands in until it is let go, unless the engine
+// it stands in for was told that it stays. It never returns.
+func playCaretaker(args []string) {
+	parent, err := engineparent.Of()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(noEngine)
+	}
+	time.AfterFunc(2*within, func() { os.Exit(abandoned) }) //fixedwait:liveness
+	w, err := engineparent.Told(os.Stdin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(noPart)
+	}
+	say("caretaker %d below %d", os.Getpid(), os.Getppid())
+	say("%s: %s [%s], tried %d.", strings.Join(args, ","), w.Error, w.Version, w.Tries)
+	say("since %d next %d", w.Since.UnixNano(), w.Next.UnixNano())
+	<-parent.Stopped()
+	if slices.Contains(args, "stays") {
+		select {}
+	}
+	say("let go")
+	os.Exit(0)
 }
 
 // leave ends with a process it started still there, which says what it was told of

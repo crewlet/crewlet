@@ -300,7 +300,7 @@ func TestAHomeNoLongerThisTakesIsNotGivenBack(t *testing.T) {
 			f := newKeptKube(t)
 			homes := f.homes(t, "f1eet/node-1")
 			_, record := keepOne(t, f, homes)
-			if _, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil {
+			if _, err := homes.KeptRecords().Take(t.Context(), sandbox.KeptBox{Box: record.Box, Turn: record.Turn}, "t2", ""); err != nil {
 				t.Fatal(err)
 			}
 			record.TakenBy = "t2"

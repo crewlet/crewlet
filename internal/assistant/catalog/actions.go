@@ -82,6 +82,9 @@ type resource struct {
 	Done string
 	// Summary and Note, where set, are said of every change on the route.
 	Summary, Note string
+	// Says, where set, is the summary in Summary's place where it turns on what the
+	// change sends: a restart that waits for nothing is another thing to approve.
+	Says func(s subject) wire.Phrase
 	// Singleton is a resource there is one of, titled by its noun alone:
 	// the company configuration is not "company configuration Acme".
 	Singleton bool
@@ -175,6 +178,12 @@ var resources = []resource{
 	// say what they do or to what ([acted]).
 	{Path: "/config/revisions/{id}/revert", Action: "revert the configuration to"},
 	{Path: "/fleet/broker/remove-peer/{peer}", Action: "remove"},
+	{Path: "/fleet/restart/{node}", Says: nodeOrderSays("then goes down and starts again.",
+		"It goes although another node is away or the fleet's broker needs this one, which can "+
+			"leave the company unable to write until enough nodes are back, or lose for good the "+
+			"messages that only this node's copy holds.")},
+	{Path: "/fleet/drain/{node}", Says: nodeOrderSays("and takes no work until it is restarted.",
+		"It does so although another node is away, which leaves fewer to do the work.")},
 	{Path: "/llm/providers/{key}/check", Action: "test", Noun: "model", Done: "Tested %s"},
 	{Path: "/llm/providers/{key}/host-login/check", Action: "check the sign-in of", Noun: "model",
 		Done: "Checked the sign-in of %s"},
@@ -211,6 +220,24 @@ var resources = []resource{
 	{Path: "/artifacts/{id}/data/undo", Action: "undo a change to the data of",
 		Noun: "artifact"},
 	{Path: "/artifacts/{id}/data/state", Action: "save your view of", Noun: "artifact"},
+}
+
+// nodeOrderSays is what a node told to restart or to drain does, ending as then says, and
+// what forcing the order goes in spite of. Whether it waits for its turns, and whether it is
+// forced, are in the query.
+func nodeOrderSays(then, forced string) func(s subject) wire.Phrase {
+	return func(s subject) wire.Phrase {
+		words := "It finishes the turns it runs, hands its seats to the other nodes, "
+		if s.query.Get("now") == "true" {
+			words = "It ends the turns it runs where they are, hands its seats to the other nodes, " +
+				"which run those turns again, "
+		}
+		words += then
+		if s.query.Get("force") == "true" {
+			words += " " + forced
+		}
+		return wire.Plain(words)
+	}
 }
 
 // chatRoom is the room a chat destruction is about, as its card says it: its
@@ -482,6 +509,9 @@ func describe(route Route, req string, creates bool, before, after any, s subjec
 	}
 	d.ApproveLabel = "Approve and " + verb
 	d.Summary = wire.Plain(res.Summary)
+	if res.Says != nil {
+		d.Summary = res.Says(s)
+	}
 	if res.Note != "" {
 		d.Note = wire.Plain(res.Note)
 	}

@@ -208,16 +208,6 @@ type Screening struct {
 	// headroom, stops offering once the rest must be kept for the ordinary
 	// route (sandbox.AnswerDeliveryReserve).
 	OfferAsSandboxAnswer bool
-
-	// NoteDeferred asks the seat host to record that this consumer stopped,
-	// so the next successful renew resumes it.
-	//
-	// Load-bearing on every defer path. Ownership freshness refuses inside
-	// an ordinary heartbeat window on a perfectly healthy node — nothing
-	// detaches, nothing changes hands, so nothing else would ever
-	// un-quiesce the consumer. Without this the seat goes deaf for the life
-	// of the process the first time a batch lands in that window.
-	NoteDeferred bool
 }
 
 // Result converts a screening to the queue's own disposition, for the actions
@@ -245,7 +235,7 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 	// machinery's republish edges can put two copies of one event in a drain,
 	// identical by construction. The parking cases REPUBLISH, so deduping after
 	// them would multiply the copies across shed and sandbox cycles.
-	evs = dedupe(evs)
+	evs = Distinct(evs)
 	if len(evs) == 0 {
 		return Screening{Action: ActionDrop, Reason: "empty"}
 	}
@@ -253,12 +243,12 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 	case !c.Owned:
 		// Defers rather than requeues, for the reason on ActionDefer.
 		return Screening{Action: ActionDefer, Cause: queue.DeferSeatMoved,
-			Reason: "seat is not owned here", NoteDeferred: true}
+			Reason: "seat is not owned here"}
 	case c.PauseUnknown:
 		// A node that has not read the fleet's pauses cannot say whether
 		// somebody stopped this seat, and a turn it runs cannot be taken back.
 		return Screening{
-			Action: ActionDefer, Cause: queue.DeferPauseUnread, NoteDeferred: true,
+			Action: ActionDefer, Cause: queue.DeferPauseUnread,
 			Reason: "this node has not yet read whether the seat is paused",
 		}
 	case c.Paused:
@@ -296,7 +286,7 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 		// answer waits on the inbox with the rest of its mail — offered
 		// first when the executor stops holding the seat. See sandbox.SeatHold.
 		return Screening{
-			Action: ActionHoldAndDefer, Hold: HoldSandbox, NoteDeferred: true,
+			Action: ActionHoldAndDefer, Hold: HoldSandbox,
 			Cause: queue.DeferExecutorHolds, Reason: "the seat's executor holds it from its box",
 		}
 	case !c.AdmitsTriggers:
@@ -306,7 +296,7 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 		// lands on a topic this node still attaches to and is shed again for
 		// ever. Deferring cannot spin: the consumer stops after the first one.
 		return Screening{Action: ActionDefer, Cause: queue.DeferShedding,
-			Reason: "config posture refuses new work", NoteDeferred: true}
+			Reason: "config posture refuses new work"}
 	}
 	return Screening{
 		Action: ActionProceed, Events: evs,
@@ -314,12 +304,14 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 	}
 }
 
-// dedupe drops repeat ids, preserving first-seen order.
+// Distinct is evs without its repeat ids, in first-seen order: what every step that
+// decides a delivery counts its messages by. [Screen] reads its events through it, and
+// a step that decides before the screening acts is handed the same list.
 //
 // Order matters because the surviving list is a CONVERSATION: the events are
 // one key-partition and the turn reads them in sequence. Sorting or set-ifying
 // here would reorder a thread.
-func dedupe(evs []*events.Event) []*events.Event {
+func Distinct(evs []*events.Event) []*events.Event {
 	out := make([]*events.Event, 0, len(evs))
 	seen := make(map[string]bool, len(evs))
 	for _, e := range evs {
@@ -425,7 +417,7 @@ func WorkSinceFor(evs []*events.Event, ledgered func(string) bool) time.Time {
 // order is the point — a requeue failure must NAK the partition before any
 // work has run, so a completed turn is never replayed by a later event's
 // failure. A partially-requeued tail can leave same-id copies behind after the
-// NAK; the dedupe in [Screen] collapses them on the next drain.
+// NAK; [Distinct] in [Screen] collapses them on the next drain.
 //
 // The head's work key is the HEAD'S ALONE, not the partition's: only the head
 // ran, and recording the partition's key would mark the tail worked while its

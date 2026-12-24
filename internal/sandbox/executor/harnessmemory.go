@@ -404,13 +404,13 @@ type memoryScope struct {
 
 // memoryPlace is where a placed scope lies in a box, a directory under its
 // row's root, or why a launch neither restores nor takes it; Abs is the
-// directory as its harness names it, absolute, where known, and Chosen whether
-// a setting of the person's or the box's named it, not the harness's default.
+// directory as its harness names it, absolute, where known, and By the setting of
+// the person's or the box's that named it, "" for the harness's default.
 type memoryPlace struct {
-	Dir    string
-	Left   executorkeep.LeftOutReason
-	Abs    string
-	Chosen bool
+	Dir  string
+	Left executorkeep.LeftOutReason
+	Abs  string
+	By   string
 }
 
 // memoryKeyToken is what a stored set names a keyed scope's directory.
@@ -559,14 +559,12 @@ func copilotProvidersFileModel(model string, env map[string]string) bool {
 // run's sign-in, its entry's unless the seat's env signs in (entryEnv).
 // Measured, testdata/copilot/1.0.129/memory/measured.txt; read, GitHub's
 // copilot-memory and `copilot help config`.
-const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company, " +
-	"as a \"user\" preference (\"repository\", offered only to a run started inside a checkout of a github.com " +
-	"repository or one mirrored there, is kept for everyone who can read that GitHub repository). A preference " +
-	"sits on the GitHub account a Copilot run signs in as, usually its model entry's and so shared with other " +
-	"seats: every seat and person on that account recalls it, the account deletes it at github.com/settings/copilot/memory, and on Copilot Business " +
-	"or Enterprise its organization's or enterprise's admins can see, export and delete it. What Copilot " +
-	"recalls under <memories> was written by anyone on that account, not only this seat. Choose what to save " +
-	"with that in mind."
+const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company. " +
+	"A \"user\" preference belongs to the GitHub account a Copilot run signs in as, usually shared with other " +
+	"seats: every seat and person on that account recalls it, and its organization's admins can read it. A " +
+	"\"repository\" one, offered only to a run started inside a checkout of a github.com repository or one " +
+	"mirrored there, is kept for everyone who can read that GitHub repository. What Copilot recalls under " +
+	"<memories> was written by anyone on that account, not only this seat."
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
@@ -595,11 +593,11 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "always-on rules inlined up to agy's rules budget, 20,000 tokens (14 of 40 rules of 4 KB, " +
 			"the rest named by path; one rule past it loads none of its body); skills listed by name and " +
 			"description up to a context budget (55 of 150 with 1 KB descriptions), bodies read on demand",
-		Told: "Antigravity CLI keeps across turns only a rule, `~/.gemini/config/rules/<name>.md` opening " +
-			"with the frontmatter `trigger: always_on`, loaded into every turn (about 20,000 tokens of rules " +
-			"in all; past that a rule is only named), and a skill, `~/.gemini/config/skills/<name>/SKILL.md` " +
-			"with `name` and `description` frontmatter, listed by its description. Nothing else an Antigravity " +
-			"CLI run writes outlasts its turn.",
+		Told: "Antigravity CLI keeps only two things across turns: a rule, " +
+			"`~/.gemini/config/rules/<name>.md` opening with the frontmatter `trigger: always_on`, loaded into " +
+			"every turn up to about 20,000 tokens of rules; and a skill, " +
+			"`~/.gemini/config/skills/<name>/SKILL.md` with `name` and `description` frontmatter, listed by its " +
+			"description.",
 		Why: "measured on 1.5.30 under the run's --agent (testdata/agy/1.5.30/memory): it offers no memory " +
 			"tool and makes no model call of its own for rules or skills; a rule is one file and a skill one " +
 			"directory, neither indexed, and a home holding only the two directories loads both. Of two skills " +
@@ -624,13 +622,11 @@ var harnessMemory = map[string]memoryStore{
 		// What a write of Claude Code's own leaves where it was killed: the file it
 		// moves over a note, and the one it rebuilds an index in (2.1.357).
 		Never: []string{"**/*.md.tmp.*", "**/.*.backfill-*.tmp"},
-		Told: "A Claude Code note about one project alone, whatever its `type`, names it: `project: <name>` under " +
-			"`metadata:` in its header, a list for several, and `[<name>]` after the dash of its `MEMORY.md` " +
-			"line, by the name the run's brief gives. Leave both out of any other note: it holds everywhere. " +
-			"Each launch sorts `MEMORY.md` itself, wherever a line stood: notes of no project, the run's, the " +
-			"others', each the last changed first. What has no room is in `MEMORY-more.md` beside it: search it " +
-			"too. Keep one line per note and nothing between them, or it is not sorted. To drop a note, delete " +
-			"its file: its line goes with it.",
+		Told: "A Claude Code note about one project alone names it, by the name the run's brief gives: " +
+			"`project: <name>` under `metadata:` in its header (a list for several) and `[<name>]` after the dash " +
+			"of its `MEMORY.md` line. Any other note leaves both out and holds everywhere. Each launch sorts " +
+			"`MEMORY.md`, so keep it one line per note with nothing between; what has no room there is in " +
+			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +

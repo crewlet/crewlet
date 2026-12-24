@@ -62,6 +62,7 @@ func TestASessionsRowIsShownRedacted(t *testing.T) {
 		RetiredBy:   "0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f6", RetiredLoss: executorkeep.LossRequestRefused,
 		EndedAt: at.Add(time.Minute), EndedAtPosition: statelog.Position{Stream: stream, Generation: 1, Seq: 9},
 		Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeStopped, Decision: "done",
+			HandedTo:  "0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7",
 			Delivered: true, DeliveredTo: "chatlet", DeliveredAlso: []string{"jira"},
 			DeliveryUnknown: true, CompletedWork: said, BlockedOn: said, StoppedBy: "ana.diaz", StopReason: said, Failure: said,
 			Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 4, Reason: said}, WentOn: true,

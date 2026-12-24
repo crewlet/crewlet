@@ -180,7 +180,7 @@ func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
 	}
 	refused := map[string]sandbox.HandBackWhy{}
 	for _, w := range wakes {
-		if !w.HandedBack && dropped(by, past[w.ID], w) {
+		if !w.HandedBack && dropped(by, past[w.ID], w, ident.turn.TurnID) {
 			refused[w.ID] = sandbox.HandBackDeliveryGone
 		}
 	}
@@ -198,13 +198,19 @@ func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
 // with another was there before it, and its drop left no record. So is one whose
 // conversation a completed turn read past, joined or not: dispatch may have
 // absorbed it before the run's read was confirmed, and records nothing of it here.
-func dropped(by map[string]string, past bool, w steer.Wake) bool {
+// BUT ONE A RUN BEFORE GAVE BACK, not run's turn, which hands it back now, dispatch
+// drops for none of that: only once its own turn ran ([handedBackWorkedKey]).
+func dropped(by map[string]string, past bool, w steer.Wake, run string) bool {
 	for _, t := range w.Triggers {
 		joinedBy, joined := by[joinedKey(t)]
 		another := func(key string) bool { turn, ok := by[key]; return ok && (!joined || turn != joinedBy) }
 		worked, ranOwn := by[handedBackWorkedKey(t)]
+		giver, givenBack := by[handedBackKey(t)]
 		switch {
-		case by[handedBackKey(t)] == droppedAsJoined, ranOwn && worked == "", past,
+		case ranOwn && worked == "":
+			return true
+		case givenBack && giver != droppedAsJoined && giver != run:
+		case giver == droppedAsJoined, past,
 			another(workkey.Derive([]string{t})),
 			slices.ContainsFunc(w.Keys, another):
 			return true
@@ -292,8 +298,10 @@ func (s *runSteers) settleHandedBack(ctx context.Context, ident runIdentity, tri
 // and delivered the answer w is owed, where it is owed one, as its end marked it
 // ([steer.Wake.Answered]). NEVER BY THE ENDING'S Delivered, which says the turn's
 // surface was answered and not whether before w was read or after. Nor a turn
-// that ended any other way, whatever it had answered.
+// that ended any other way, whatever it had answered; and one that gave its work to
+// another run answered only what it is marked to have, since that run is to know of
+// the rest too.
 func answeredBy(end executorkeep.Ending, w steer.Wake) bool {
 	return end.Outcome == executorkeep.OutcomeCompleted &&
-		(w.Answered || !turn.ParseReply(w.Owes).Awaited())
+		(w.Answered || end.HandedTo == "" && !turn.ParseReply(w.Owes).Awaited())
 }

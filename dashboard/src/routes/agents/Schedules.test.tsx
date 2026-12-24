@@ -672,6 +672,42 @@ test("a fire's tick is drawn on its schedule's clock, with the zone named", asyn
   expect(runs.textContent).toContain("fired · run now");
 });
 
+// FIRES SKIPPED IN A ROW ARE ONE ROW THAT SAYS HOW MANY AND FROM WHEN TO WHEN,
+// under the run that came after them, though they were recorded after it. One
+// alone reads as any fire. Mutation: sort the grid by when a fire was recorded,
+// or draw the row's last tick alone.
+test("fires skipped in a row say how many and over what time, below the run after them", async () => {
+  const runs = [
+    fire({ scheduled_at: "2026-06-15T00:00:00Z", fired_at: "2026-06-15T00:00:01Z" }),
+    fire({
+      outcome: "skipped_catchup",
+      target_handle: "",
+      fire_label: "20260615T0855",
+      fired_at: "2026-06-15T00:00:09Z",
+      scheduled_at: "2026-06-14T23:55:00Z",
+      count: 571,
+      since: "2026-06-13T00:20:00Z",
+    }),
+    fire({
+      outcome: "skipped_paused",
+      fire_label: "20260612T0900",
+      fired_at: "2026-06-12T00:00:01Z",
+      scheduled_at: "2026-06-12T00:00:00Z",
+    }),
+  ];
+  for (const scope of [undefined, ["role", "pm", "standup"]]) {
+    const { container } = await mountScreen(scope, { runs });
+    const said = gridWith(container, "For the tick").textContent ?? "";
+    expect(said).toContain("skipped · missed ×571");
+    expect(said).toMatch(/Sat, Jun 13, 09:20 to Mon, Jun 15, 08:55 GMT\+9/);
+    expect(said).not.toMatch(/paused ×/);
+    const order = ["skipped · missed", "skipped · paused"].map((word) => said.indexOf(word));
+    expect(said.lastIndexOf("fired", order[0])).toBeGreaterThan(-1);
+    expect(order[0]).toBeLessThan(order[1]!);
+    cleanup();
+  }
+});
+
 // THE SCHEDULE'S CONTROLS ARE DRAWN FOR EVERYBODY, each held with its reason
 // where it cannot act: New schedule on the list, and Run now, Edit, Pause and
 // Delete on a schedule's own page.

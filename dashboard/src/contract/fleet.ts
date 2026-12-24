@@ -1,15 +1,17 @@
 /**
- * The fleet's broker and object store, as the engine bounds them: the kinds
- * a node's broker can be and the disagreements named between the two records
- * of its membership, how long a removal may take, the states of the object
- * store's report, and what its audit finds of a file; what a node keeps on its
+ * The fleet's broker, its object store and the nodes that take no work, as the
+ * engine bounds them: the kinds a node's broker can be and the disagreements
+ * named between the two records of its membership, how long a removal may take,
+ * why a node is away and how far it has got, the states of the object store's
+ * report, and what its audit finds of a file; what a node keeps on its
  * machine's volumes, and how far back its history is read at once.
  *
  * Each is a COPY of something the engine owns, because this is a separate
  * build that cannot import a Go identifier — held to the engine's in both
  * directions by `internal/api`'s `broker_client_test.go`, `objects_test.go` and
- * `fleetreference_test.go`. What is done with them is behaviour, and lives in
- * `protocol/broker.ts` and the Settings screens.
+ * `fleetreference_test.go`, and by `internal/api/queries`. What is done with
+ * them is behaviour, and lives in `protocol/broker.ts` and the Settings
+ * screens.
  */
 
 /**
@@ -41,6 +43,62 @@ export const BROKER_FINDING_KINDS = ["dead_member", "not_in_group", "unknown_kin
  * failed.
  */
 export const BROKER_REMOVE_TIMEOUT_MS = 185_000;
+
+/** What a node can be told, `engine.NodeOps`: each is its route's own word. */
+export const NODE_OPS = ["restart", "drain"] as const;
+
+/**
+ * What a node can run as, `statelog.MaintenanceModes`: a restart may name the one its
+ * next start runs as, for that start alone.
+ */
+export const NODE_MODES = ["normal", "maintenance", "seal"] as const;
+
+/**
+ * How long an order to a node may take before the dialog gives up on it: past
+ * `engine.NodeOrderWait`, which bounds what the node answering spends on it, by the
+ * command line's own margin. One that gave up first would report an order the node
+ * went on to follow as unanswered.
+ */
+export const NODE_ORDER_TIMEOUT_MS = 32_000;
+
+/**
+ * Why a node takes no work now, `coord.AwayReasons`: it was told to go down and
+ * be started again, it was told to take none and go on serving, or it was
+ * stopped by what runs it and owes no return.
+ */
+export const AWAY_REASONS = ["restart", "drain", "stop"] as const;
+
+/**
+ * How far it has got, `coord.AwayStates`, in the order a restart passes them:
+ * its work finishes, it runs nothing, it waits until the fleet can spare it, its
+ * process has ended, and its next one is starting.
+ */
+export const AWAY_STATES = ["draining", "drained", "waiting", "gone", "starting"] as const;
+
+/** One such node, `engine.AwayNode`. */
+export interface AwayNode {
+  node: string;
+  /** What the fleet's broker counts it by where it is a voter. */
+  peer: string;
+  /** One of [AWAY_REASONS], a string so that a newer node's is still shown. */
+  reason: string;
+  /** One of [AWAY_STATES], likewise. */
+  state: string;
+  /** What a restart's next start runs as, where it was asked to run as anything. */
+  mode?: string;
+  /** Who asked, absent where nobody did: what runs the node stopped it. */
+  by?: string;
+  by_kind?: string;
+  operator_id?: string;
+  /** When it was told. */
+  since: string;
+  /** How much work a draining node still runs. */
+  in_flight: number;
+  /** What a drained one waits for, in the engine's words. */
+  waits?: string;
+  /** It was to be back by now, and holds nobody up any longer. */
+  overdue: boolean;
+}
 
 /**
  * Which of the three things the object collector's record was when the fleet

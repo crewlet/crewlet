@@ -71,8 +71,7 @@ func TestAReviewerIsHandedTheRoundsRefusedReplies(t *testing.T) {
 	}
 	system := prov.requestsFor("review")[0].Messages[0].Content
 	for _, want := range []string{"## Replies the agent did not get",
-		"- a reply of 2 messages, 3.0 MiB as the engine records an answer, past the 512 KiB",
-		"the agent was given none of it"} {
+		"- a reply of 2 messages, 3.0 MiB: past the 512 KiB", "it got none of it"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the reviewer is not told %q:\n%s", want, system)
 		}

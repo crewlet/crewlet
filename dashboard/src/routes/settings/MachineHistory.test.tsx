@@ -204,13 +204,13 @@ describe("a node's history", () => {
   // Mutation: list every node with a history, or none.
   test("lists the nodes that are gone, each by when it was last heard of", async () => {
     const answers = { machine_histories: () => Promise.resolve({ nodes: kept, total: 2 }) };
-    const { container } = mount(<GoneNodes live={[{ id: "core-1" }]} now={now} />, answers);
+    const { container } = mount(<GoneNodes known={[{ id: "core-1" }]} now={now} />, answers);
     expect(await screen.findByText("gone-1")).toBeDefined();
     expect(screen.queryByText("core-1")).toBeNull();
     const link = container.querySelector<HTMLAnchorElement>('a[href*="gone-1"]');
     expect(link?.getAttribute("href")).toBe("#/settings/nodes/gone-1");
     cleanup();
-    const all = mount(<GoneNodes live={kept.map((n) => ({ id: n.node }))} now={now} />, answers);
+    const all = mount(<GoneNodes known={kept.map((n) => ({ id: n.node }))} now={now} />, answers);
     await afterMicrotasks();
     expect(all.asked).toHaveLength(1);
     expect(all.container.textContent).toBe("");
@@ -221,7 +221,7 @@ describe("a node's history", () => {
   // one there is none of.
   test("is all there is of a node that is gone, opened on its last hour", async () => {
     const none = <p>no such node</p>;
-    const gone = mount(<GoneNode id="gone-1" now={now} none={none} />, {
+    const gone = mount(<GoneNode id="gone-1" away={undefined} now={now} none={none} />, {
       machine_history: () => Promise.resolve({ ...history, node: "gone-1" }),
     });
     expect(await screen.findByText("Up to 4 of 8 cores")).toBeDefined();
@@ -231,13 +231,13 @@ describe("a node's history", () => {
     expect(screen.getByText("gone")).toBeDefined();
     expect(screen.queryByText("no such node")).toBeNull();
     cleanup();
-    const never = mount(<GoneNode id="never-1" now={now} none={none} />, {
+    const never = mount(<GoneNode id="never-1" away={undefined} now={now} none={none} />, {
       machine_history: refuse("not_found"),
     });
     expect(await screen.findByText("no such node")).toBeDefined();
     expect(never.container.textContent).toBe("no such node");
     cleanup();
-    const unread = mount(<GoneNode id="gone-1" now={now} none={none} />, {
+    const unread = mount(<GoneNode id="gone-1" away={undefined} now={now} none={none} />, {
       machine_history: refuse("unavailable"),
     });
     expect(await screen.findByText("no such node")).toBeDefined();

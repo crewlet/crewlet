@@ -16,8 +16,8 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 )
 
-// `crewlet fleet broker` — the fleet broker's membership, and the removal of a
-// member that is gone for good.
+// `crewlet fleet broker`: the fleet broker's membership, and the removal of a member
+// that is gone for good. `crewlet fleet restart` and `drain` are fleetnodes.go's.
 //
 // It goes through a running node: the metadata group is read and changed from
 // inside a MEMBER, and a removal only through its system account, which nothing
@@ -41,7 +41,10 @@ func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) er
 	switch sub {
 	case "broker":
 		return runFleetBroker(environ, rest, stdout, stderr)
+	case string(engine.NodeRestart), string(engine.NodeDrain):
+		return fleetOrder(environ, engine.NodeOp(sub), rest, stdout, stderr)
 	case "", "help":
+		fmt.Fprintln(stderr, fleetNodesUsage)
 		fmt.Fprintln(stderr, fleetBrokerUsage)
 		return flag.ErrHelp
 	default:
@@ -97,6 +100,8 @@ type brokerView struct {
 		Peer   string `json:"peer"`
 		Detail string `json:"detail"`
 	} `json:"findings"`
+	// Away is the nodes that take no work now.
+	Away []awayNodeView `json:"away"`
 }
 
 type brokerGroupView struct {
@@ -191,12 +196,21 @@ func renderBroker(w io.Writer, v brokerView) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	// A VOTER WHOSE NODE IS AWAY is in neither column's trouble: its broker still
+	// runs, or is on its way back, and the group is right to count it.
+	fmt.Fprintln(w)
+	each := "Every member"
+	for _, a := range v.Away {
+		if !a.Overdue && !live[a.Peer] && voterOf(v.Group, a.Peer) >= 0 {
+			each = "Every other member"
+			fmt.Fprintf(w, "AWAY %s: it %s. The group goes on counting it, and there is nothing to remove.\n",
+				a.Node, a.doing())
+		}
+	}
 	if len(v.Findings) == 0 {
-		_, err := fmt.Fprintln(w, "\nEvery member the group counts is live, and every live "+
-			"member is counted.")
+		_, err := fmt.Fprintln(w, each+" the group counts is live, and every live member is counted.")
 		return err
 	}
-	fmt.Fprintln(w)
 	for _, f := range v.Findings {
 		switch f.Kind {
 		case string(engine.BrokerDeadMember):

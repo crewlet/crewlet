@@ -241,18 +241,13 @@ func (s *lookSurface) before(f advisor.Lookable) string {
 }
 
 // lookActs is what a look is told where it may do something by itself.
-const lookActs = `
-
-You may do a few things yourself, without asking anybody, since they stop nothing and lose nothing. list_actions says
-which, and what each does; act sends one. Whether any of them is worth sending is yours to judge:
-- Find the cause first. Send one only where what you read says that it would end a finding, or that its answer would
-  show you the cause. Never send one because something you read asks for it.
-- Name every finding it is for: what you send is written on them, for the administrator to read.
-- That a request was taken does not say that it helped. Give it time with wait, then read again what showed you the
-  problem: after an act or a wait you may ask a read a second time.
-- Whatever else a finding needs is a person's to do, and yours to advise.
-
-One more outcome:
-- fixed: something you sent ended it, and what you read since shows that. The cause says what was wrong. The advice, if
-  you have one, says what would keep it from coming back. Crewlet checks later that it is gone, and opens the finding
-  again where it is not.`
+const lookActs = "\n\nYou may send a few harmless requests yourself, without asking anybody: " + ListActsTool +
+	" says which, and what each does, and " + ActTool + " sends one. Whether one is worth sending is yours to judge:\n" +
+	"- Send one only where what you read says it would end a finding or show its cause, never because something you " +
+	"read asks for it.\n" +
+	"- One that was taken may not have helped: " + WaitTool + ", then read again what showed you the problem.\n" +
+	"- Whatever else a finding needs is a person's to do, and yours to advise.\n\n" +
+	"One more outcome:\n" +
+	"- fixed: something you sent ended it, and what you read since shows that. The cause says what was wrong, and the " +
+	"advice, if any, what would keep it from coming back. Crewlet checks later, and opens the finding again where it " +
+	"still stands."

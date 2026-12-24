@@ -30,6 +30,10 @@
 //     unsigned, anybody on the broker could change the quorum every election
 //     runs on, past the grant, the step-up and the live-member refusal the
 //     operator's route puts in front of it;
+//   - an ORDER TO A NODE (internal/engine, `fleet.node`): the node gives its
+//     seats back and restarts, on the asking node's word that an admin told it
+//     to — so unsigned, anybody on the broker could take any node out of the
+//     fleet, past the grant, the step-up and the rule on which may go;
 //   - a NOTE TO A RUNNING TURN (internal/agent/steer): the running node offers
 //     a person's note to the turn AS THAT PERSON, on the asking node's word
 //     that they may steer it — so unsigned, anybody on the broker could put

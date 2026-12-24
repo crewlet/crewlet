@@ -52,8 +52,11 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a hold of a run's skills":         holdRunSkills([]runSkill{{name: "crewlet:a", file: []byte("a")}}, p.MuseSkills(), p.MuseSkillHeld, p),
 		"a look for dead runs' skills":     dropDeadSkills(p.MuseSkills()),
 		"the helper's lock of the copies":  copyLockShell(), "the helper's lock of Copilot's config": copilotTrustLock(heldWhileRead),
-		"a run's end with the copies":   releaseCopies("/home/user/s", "/home/user/r", "box"),
-		"a run held for Codex's memory": codexPasses(p, codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet})}
+		"a look for dead runs' extensions": copilotLeasedExtension(p).look(`rm -rf "$1"`),
+		"a look for dead runs' plugins":    museLeasedPlugin(p).look(museUnplug(p)),
+		"a run's end with its extension":   copilotLeasedExtension(p).release(),
+		"a run's end with the copies":      releaseCopies("/home/user/s", "/home/user/r", "box"),
+		"a run held for Codex's memory":    codexPasses(p, codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet})}
 	point, err := copilotPointScript(t.Context(), p, sandbox.PointAsk{Model: "m"}, copilotPointWait)
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +105,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true,
+		"kimicarry.go": true, "lease.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true,
 		"pi.go": true, "planshed.go": true, "qwen.go": true, "qwenrecall.go": true, "qwenusage.go": true, "releaserule.go": true, "runskills.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")

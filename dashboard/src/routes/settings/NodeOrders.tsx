@@ -1,0 +1,392 @@
+/**
+ * Telling a node to restart or to drain (`POST /fleet/restart/{node}`, `POST
+ * /fleet/drain/{node}`), and how far each node that takes no work has got.
+ *
+ * THE ENGINE JUDGES AN ORDER, never this screen: whether another node is away, or the
+ * broker needs this one, is asked as the order is given. Where forcing gets past what it
+ * refused, the refusal says so (`actions`), and only then is forcing offered, beside the
+ * reason.
+ *
+ * AN ANSWER IS THE FIRST STEP, not the last: the node answers what it is doing as soon
+ * as it has judged the order, and `GET /fleet`'s `away` says the rest, from whichever
+ * node serves the page.
+ */
+
+import { useState } from "react";
+import {
+  Button,
+  Callout,
+  Card,
+  FormField,
+  Select,
+  TableDateCell,
+  TableKeyCell,
+  Tag,
+  useToast,
+  type ConsequenceItem,
+} from "@crewlethq/ui";
+
+import { DataGrid } from "~/app/frame/DataGrid.tsx";
+import { href } from "~/app/router.tsx";
+import { ConfirmModal } from "~/components/Modal.tsx";
+import { NODE_MODES, NODE_OPS, NODE_ORDER_TIMEOUT_MS, type AwayNode } from "~/contract/fleet.ts";
+import { authorLabel, calledAuthor } from "~/lib/attribution.ts";
+import { relTime } from "~/lib/format.ts";
+import { awaySentence, awayWord, drainEnded, notNow, type NodeOp } from "~/lib/nodeAway.ts";
+import { engineWords, refusalText } from "~/lib/refusal.ts";
+import { pathSegment, rest, RestError } from "~/protocol/index.ts";
+import type { FleetAnswer, FleetNode } from "~/protocol/index.ts";
+
+const VERB: Record<NodeOp, string> = { restart: "Restart", drain: "Drain" };
+
+/** What a restart's next start can run as, in the words of the guide's own table. */
+const MODE_WORDS: Record<(typeof NODE_MODES)[number], { label: string; description: string }> = {
+  normal: { label: "Normal", description: "Out of a mode its command line names." },
+  maintenance: {
+    label: "Maintenance",
+    description: "Runs no agent and writes nothing, so a log’s limits can change.",
+  },
+  seal: {
+    label: "Seal",
+    description: "Maintenance that can’t change a limit either: the second restart of a window.",
+  },
+};
+
+/** The mode of a restart that names none. */
+const AS_USUAL = "";
+
+const MODES = [
+  { value: AS_USUAL, label: "As usual" },
+  ...NODE_MODES.map((mode) => ({ value: mode, ...MODE_WORDS[mode] })),
+];
+
+/** What a restart can cost where the fleet can't spare the node (`engine.BrokerNeedsNode`). */
+const UNSPARED =
+  "The broker may stop writing until enough of its members are back, and messages that only this node’s copy holds may be lost for good.";
+
+/** What the last order came back with, where the node didn't take it. */
+interface Refused {
+  words: string;
+  hint: string;
+  /** Forcing gets past it, by the engine's own word. */
+  forceable: boolean;
+}
+
+function refusedBy(err: unknown): Refused {
+  if (!(err instanceof RestError) || err.fault) {
+    return { words: refusalText(err), hint: "", forceable: false };
+  }
+  // NOT THE ENGINE'S ANSWER, or none at all: the order may have reached the node.
+  if (err.unanswered) {
+    return {
+      words: refusalText(err),
+      hint: "The node may be doing it: look at the list of nodes before asking again.",
+      forceable: false,
+    };
+  }
+  const { actions } = err.body;
+  return {
+    words: engineWords(err),
+    hint: err.hint,
+    forceable: Array.isArray(actions) && actions.includes("force"),
+  };
+}
+
+/** How an order is to be followed, beside what it is. */
+interface How {
+  mode: string;
+  now: boolean;
+  force: boolean;
+}
+
+/** Gives the order, and answers what the node says of itself. */
+async function tell(op: NodeOp, node: string, how: How): Promise<AwayNode> {
+  const options = {
+    body: {},
+    query: {
+      confirm: node,
+      mode: how.mode || undefined,
+      now: how.now ? "true" : undefined,
+      force: how.force ? "true" : undefined,
+    },
+    timeoutMs: NODE_ORDER_TIMEOUT_MS,
+  };
+  // EACH ROUTE WRITTEN OUT, so the dev proxy's gate reads its path.
+  const answer = await (op === "restart"
+    ? rest.request("POST", `/fleet/restart/${pathSegment(node)}`, options)
+    : rest.request("POST", `/fleet/drain/${pathSegment(node)}`, options));
+  return answer.body as AwayNode;
+}
+
+/** What following the order means for the company, for the node it is given to. */
+export function orderWords(op: NodeOp, node: FleetNode, answer: FleetAnswer): string {
+  const own = answer.away.find((a) => a.node === node.id);
+  // IT HAS NO SEAT TO HAND OVER: it runs none, or a drain took them already.
+  if (!node.roles.includes("seats") || (own && drainEnded(own))) {
+    return op === "restart"
+      ? "It goes down and starts again."
+      : "It stays up and takes no work until it’s restarted.";
+  }
+  const away = new Set(answer.away.map((a) => a.node));
+  const others = answer.nodes.some(
+    (n) => n.id !== node.id && n.roles.includes("seats") && !away.has(n.id),
+  );
+  const first = others
+    ? "It finishes the turns it runs and hands its seats to the other nodes."
+    : "It finishes the turns it runs. No other node can take its seats, so no agent works until it’s back.";
+  return op === "restart"
+    ? `${first} Then it goes down and starts again.`
+    : `${first} It stays up and takes no work until it’s restarted.`;
+}
+
+/** Restart and Drain, for a node that is live, each opening its dialog. */
+export function NodeOrders({
+  node,
+  answer,
+  onTold,
+}: {
+  node: FleetNode;
+  answer: FleetAnswer;
+  /** The node took an order, and this is what it says of itself. */
+  onTold: (says: AwayNode) => void;
+}) {
+  const [asking, setAsking] = useState<NodeOp | null>(null);
+  const away = answer.away.find((a) => a.node === node.id);
+  return (
+    <>
+      {NODE_OPS.map((op) => {
+        const held = notNow(op, away) || undefined;
+        return (
+          <Button
+            key={op}
+            variant="secondary"
+            size="small"
+            disabledReason={held}
+            title={held}
+            onClick={() => setAsking(op)}
+          >
+            {VERB[op]}
+          </Button>
+        );
+      })}
+      {asking && (
+        <NodeOrderDialog
+          op={asking}
+          node={node}
+          answer={answer}
+          onTold={onTold}
+          onClose={() => setAsking(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * One order, asked before it is given. A node that follows it already is asked again by
+ * the same dialog, which is how it is told not to wait any longer.
+ */
+export function NodeOrderDialog({
+  op,
+  node,
+  answer,
+  onTold,
+  onClose,
+}: {
+  op: NodeOp;
+  node: FleetNode;
+  answer: FleetAnswer;
+  onTold: (says: AwayNode) => void;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const [how, setHow] = useState<How>({ mode: AS_USUAL, now: false, force: false });
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<Refused | null>(null);
+  const following = answer.away.find((a) => a.node === node.id && a.reason === op);
+
+  async function give() {
+    setBusy(true);
+    try {
+      const says = await tell(op, node.id, how);
+      toast.show({
+        variant: "success",
+        title: `${node.id} is ${awayWord(says)}`,
+        message: awaySentence(says),
+      });
+      onTold(says);
+      onClose();
+    } catch (err) {
+      setRefused(refusedBy(err));
+      setHow((was) => ({ ...was, force: false }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const items: ConsequenceItem[] = [];
+  if (op === "restart" && node.id === answer.this_node) {
+    items.push({
+      kind: "fact",
+      key: "here",
+      tone: "info",
+      text: "It serves this page, which comes back with it.",
+    });
+  }
+  // WHAT THERE IS TO WAIT FOR: its work, where the node says it has any or doesn't say,
+  // and for one that waits to go down, what it told of.
+  if (following?.state === "waiting") {
+    items.push({
+      kind: "choice",
+      key: "now",
+      label: "Go down without waiting",
+      description: UNSPARED,
+      tone: "danger",
+      checked: how.now,
+      onCheckedChange: (now) => setHow({ ...how, now }),
+      disabled: busy,
+    });
+  } else if (node.in_flight !== 0) {
+    items.push({
+      kind: "choice",
+      key: "now",
+      label: "Don’t wait for its turns",
+      description:
+        "They end where they are, and run again on whichever node takes each seat. What a turn did outside Crewlet may be done twice.",
+      checked: how.now,
+      onCheckedChange: (now) => setHow({ ...how, now }),
+      disabled: busy,
+    });
+  }
+  if (refused?.forceable) {
+    items.push({
+      kind: "choice",
+      key: "force",
+      label: `${VERB[op]} it all the same`,
+      description: op === "restart" ? UNSPARED : "Fewer nodes are left to do the work.",
+      tone: "danger",
+      checked: how.force,
+      onCheckedChange: (force) => setHow({ ...how, force }),
+      disabled: busy,
+    });
+  }
+
+  return (
+    <ConfirmModal
+      open
+      title={`${VERB[op]} ${node.id}?`}
+      message={following ? awaySentence(following) : orderWords(op, node, answer)}
+      moveTo={
+        op === "restart" ? (
+          <FormField label="Start it">
+            {(field) => (
+              <Select
+                id={field.id}
+                value={how.mode}
+                options={MODES}
+                onChange={(mode) => setHow({ ...how, mode: String(mode) })}
+                disabled={busy}
+              />
+            )}
+          </FormField>
+        ) : undefined
+      }
+      consequences={items}
+      confirmLabel={VERB[op]}
+      confirmVariant={how.force ? "danger" : "primary"}
+      submitting={busy}
+      busyReason="Waiting for the node to answer."
+      onConfirm={give}
+      onClose={onClose}
+    >
+      {refused && (
+        <Callout variant={refused.forceable ? "warning" : "danger"} role="alert">
+          <span className="col" style={{ gap: 6 }}>
+            <span>{refused.words}</span>
+            {refused.hint && <span className="t-caption">{refused.hint}</span>}
+          </span>
+        </Callout>
+      )}
+    </ConfirmModal>
+  );
+}
+
+/** Who sent a node away and when, or that what runs it did. */
+function askedBy(a: AwayNode, now: number): string {
+  const when = relTime(a.since, now);
+  return a.by
+    ? `Asked by ${authorLabel(a.by, a.operator_id, calledAuthor(a.by))}, ${when}.`
+    : `By what runs it, ${when}.`;
+}
+
+/** The tag a node that takes no work wears, on every surface that names it. */
+export function AwayTag({ away }: { away: AwayNode }) {
+  return away.overdue ? (
+    <Tag variant="danger">not back</Tag>
+  ) : (
+    <Tag variant="warning">{awayWord(away)}</Tag>
+  );
+}
+
+/** On a node's own page: how far it has got, and who sent it. */
+export function AwayNote({ away, now }: { away: AwayNode; now: number }) {
+  return (
+    <Callout variant={away.overdue ? "warning" : "neutral"} role="status">
+      <span className="col" style={{ gap: 6 }}>
+        <span>{awaySentence(away)}</span>
+        <span className="t-caption">{askedBy(away, now)}</span>
+      </span>
+    </Callout>
+  );
+}
+
+/**
+ * The nodes that take no work, in the order they were told, or nothing where every node
+ * works. ITS OWN LIST, because one that is down holds no lease and is in no other.
+ */
+export function AwayNodes({ away, now }: { away: AwayNode[]; now: number }) {
+  if (away.length === 0) return null;
+  return (
+    <Card padding="none">
+      <Card.Header count={away.length}>
+        <Card.Title>Taking no work</Card.Title>
+      </Card.Header>
+      <DataGrid<AwayNode>
+        name="away-nodes"
+        rows={away}
+        rowKey={(a) => a.node}
+        defaultSort="since"
+        columns={[
+          {
+            key: "node",
+            header: "Node",
+            width: "max-content",
+            sortValue: (a) => a.node,
+            cell: (a) => <TableKeyCell value={a.node} href={href(["settings", "nodes", a.node])} />,
+          },
+          {
+            key: "doing",
+            header: "Doing",
+            shrink: true,
+            sortValue: (a) => awayWord(a),
+            cell: (a) => <AwayTag away={a} />,
+          },
+          {
+            key: "far",
+            header: "How far",
+            overflow: "wrap",
+            cell: (a) => <span>{awaySentence(a)}</span>,
+          },
+          {
+            key: "since",
+            header: "Since",
+            align: "right",
+            shrink: true,
+            sortValue: (a) => Date.parse(a.since),
+            cell: (a) => <TableDateCell value={a.since} now={now} />,
+          },
+        ]}
+      />
+    </Card>
+  );
+}

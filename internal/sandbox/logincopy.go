@@ -276,7 +276,7 @@ func (l boxLayout) leave(home *os.Root, rel, was string, rec seededCredential, d
 		return fmt.Errorf("sandbox: marking box %s for what lies where its login lay: %w", l.id, err)
 	}
 	localLog.Warn("local_sandbox_credential_passed_by", "sandbox_id", l.id, "file", rel, "at", f.at,
-		"detail", "the login lay there before, and what is there now may be one, and is none the engine knows: it "+
+		"detail", "the login lay there before, and what is there now may be one, and is none the engine knows or can take out: it "+
 			"stays, a refresh in it is not written back, and the box is not kept for a next turn or launch")
 	return nil
 }

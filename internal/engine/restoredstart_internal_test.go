@@ -631,6 +631,7 @@ func TestARecordLandingWithinABeatIsNoRestore(t *testing.T) {
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	at := running.runner.Committed()
+	holdHeartbeat(t, s)
 	running.lacksSince.Store(true)
 	if !s.observeLacking(ended, running, at, stats) {
 		t.Fatal("a checkpoint past the end asked nothing: the premise fails")

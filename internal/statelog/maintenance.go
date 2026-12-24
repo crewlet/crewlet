@@ -440,7 +440,7 @@ func BlockedDetail(op coord.MaintenanceOperation, acks []coord.MaintenanceAck,
 			restarted = "have restarted"
 		}
 		return said + fmt.Sprintf(" It closes at the ceiling the log has once %s "+
-			"%s with `crewlet run -mode seal` and %s runs again.",
+			"%s with `-mode seal` and %s runs again.",
 			words.And(waiting), restarted, setCapacity)
 	case coord.BlockUnsealed:
 		target, observed := bytesHuman(int64(op.TargetMaxBytes)),
@@ -448,8 +448,8 @@ func BlockedDetail(op coord.MaintenanceOperation, acks []coord.MaintenanceAck,
 		return fmt.Sprintf("Crewlet stopped after %d attempts at %s, because the "+
 			"broker still reports %s, and it won't send the change again. To close "+
 			"the window at %s, abandon it with `crewlet retention maintenance "+
-			"abandon -stream %s -confirm %s`, then run %s from a node started with "+
-			"`crewlet run -mode seal`. If the log still needs %s, find out why the "+
+			"abandon -stream %s -confirm %s`, then run %s from a node running with "+
+			"`-mode seal`. If the log still needs %s, find out why the "+
 			"broker won't take it, then open a new window for it.",
 			ControlRaiseAttempts, target, observed, observed, op.Stream,
 			op.OperationID, setCapacity, target)
@@ -487,8 +487,8 @@ func BlockedDetail(op coord.MaintenanceOperation, acks []coord.MaintenanceAck,
 	case coord.BlockJournalFull:
 		return fmt.Sprintf("Crewlet didn't send this window's next request, because %d earlier "+
 			"requests are still unresolved and a window keeps at most %d. Restart every node with "+
-			"`crewlet run -mode seal` so its seal retires them, then run %s again; or abandon the "+
-			"window with `crewlet retention maintenance abandon -stream %s -confirm %s`.",
+			"`crewlet fleet restart <node> -mode seal` so its seal retires them, then run %s again; or "+
+			"abandon the window with `crewlet retention maintenance abandon -stream %s -confirm %s`.",
 			coord.MaxMaintenanceJournal, coord.MaxMaintenanceJournal, setCapacity, op.Stream,
 			op.OperationID)
 	}
