@@ -398,17 +398,10 @@ func (a *attachment) close() {
 	}
 }
 
-// stop is close, and the end of the outstanding fetch as well — the half only
-// [Queue.Stop] may take.
-//
-// THE CONNECTION IS CLOSED NEXT whatever happens here, and closing it ends the
-// broker's interest in every pull request on it: a message in flight to one
-// is lost to the same ack window either way, so ending the fetch first loses
-// nothing a stop was not already losing. What it removes is the wait. A loop
-// parked in a fetch noticed its cancellation only when the fetch ran out — a
-// second at the shipped poll — so every stop of a queue with an idle
-// attachment spent the whole [stopGrace] waiting for loops it then abandoned
-// anyway.
+// stop is close, and the end of the outstanding fetch as well: the half only
+// [Queue.Stop] may take ([Queue.endLoops]). A loop parked in a fetch notices its
+// cancellation only when the fetch runs out, a second at the shipped poll, which
+// every stop of a queue with an idle attachment would spend.
 func (a *attachment) stop() {
 	a.close()
 	if a.abandon != nil {
@@ -435,18 +428,50 @@ func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, er
 	return answered, err
 }
 
-// wait blocks until the consume loop has exited, or the deadline passes.
+// endLoops ends loops at q's stop, each handing back what it holds as it returns.
 //
-// Used by Stop, where the caller has already drained in-flight handlers and
-// wants the goroutines actually gone. Bounded, because a handler that never
-// returns must not turn shutdown into a hang — the process is leaving
-// anyway.
-func (a *attachment) wait(d time.Duration) {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-a.done:
-	case <-t.C:
+// ITS LAST FETCH RUNS OUT where another server may lead the mailbox
+// ([Config.Clustered]): the broker cannot be told to forget a request, and what it
+// hands one crosses servers that drop it once this client's inbox is gone. The
+// request's own end comes behind everything handed to it. This process's own broker
+// drops nothing that way, so there the fetch is ended at once ([Queue.endPull]).
+//
+// A LOOP KEEPING A DEAD LETTER is waited for as long as the keep takes, and then
+// again: the rest of what it holds goes back behind it.
+func (q *Queue) endLoops(ctx context.Context, loops []*attachment) {
+	for _, a := range loops {
+		a.close()
+	}
+	if q.cfg.Clustered() {
+		q.awaitLoops(ctx, loops, waitForFetches, q.fetchWait()+lateEnd)
+	}
+	for _, a := range loops {
+		a.stop()
+	}
+	// The grace is every loop's, however little the stop's own allowance has left.
+	grace := context.WithoutCancel(ctx)
+	q.awaitLoops(grace, loops, waitForLoops, stopGrace)
+	for q.awaitKeeps(ctx) {
+		q.awaitLoops(grace, loops, waitForLoops, stopGrace)
+	}
+}
+
+// awaitLoops waits until every one of loops has returned, for d at most and no
+// longer than ctx: a handler that never does must not turn a stop into a hang, with
+// the process leaving anyway.
+func (q *Queue) awaitLoops(ctx context.Context, loops []*attachment, what stopWait, d time.Duration) {
+	if len(loops) == 0 {
+		return
+	}
+	q.waitsFor(what)
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	for _, a := range loops {
+		select {
+		case <-a.done:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 

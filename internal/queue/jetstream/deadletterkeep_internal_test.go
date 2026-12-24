@@ -390,7 +390,7 @@ func TestABackendsOwnHandBackIsInFlightUntilSettled(t *testing.T) {
 // ending the loops cut that keep. So the connection closes only once no keep is
 // in flight: here a keep is held at its termination while the queue stops.
 //
-// The witness is the stop's own report that it waits ([Queue.keepsAwaited]),
+// The witness is the stop's own report that it waits ([Queue.stopWaits]),
 // raced against its return, never the clock or a goroutine dump (#1958).
 //
 // Mutation: close the connection without waiting for the keeps (awaitKeeps),
@@ -415,7 +415,11 @@ func TestAStopWaitsForADeadLetterBeingKept(t *testing.T) {
 	<-terming
 
 	waiting := make(chan struct{})
-	q.keepsAwaited = func() { close(waiting) }
+	q.stopWaits = func(what stopWait) {
+		if what == waitForKeeps {
+			close(waiting)
+		}
+	}
 	stopped := make(chan error, 1)
 	go func() { stopped <- q.Stop(context.WithoutCancel(t.Context())) }()
 	select {
