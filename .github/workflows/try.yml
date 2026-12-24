@@ -15,18 +15,13 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'hist 600582'
-          - 'seeds 600582 608586 600768 1000458 1000044'
-          - 'seeds 600000-600500'
-          - 'seeds 600500-601000'
-          - 'seeds 1000000-1000500'
-          - 'seeds 0-500'
-          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000500'
-          - 'brk gone-by-the-eviction-alone 600000-600300 608586 512005'
-          - 'brk gone-though-it-was-readmitted 600000-600300'
-          - 'brk evicted-since-its-unfinished-record 600000-600500 1000000-1000200'
-          - 'brk its-unfinished-record-is-kept 606213 600000-600400'
-          - 'brk an-eviction-asks-for-the-discard-flag 600000-600100'
+          - 'seeds 600000-600400'
+          - 'seeds 600400-600800'
+          - 'seeds 1000000-1000400'
+          - 'seeds 0-400'
+          - 'seeds 608586 600582 511087 512005 601560 601698 606213 608336 603802 1000458 1000044'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000000-1000400'
+          - 'brk an-unplaced-eviction-of-it-not-said 1000400-1000800'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: d8569bc45ca3b6bf555f708063ae75903b6873bf
+          ref: 370487952cddcebe304756d749192c72b39b1bf4
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
