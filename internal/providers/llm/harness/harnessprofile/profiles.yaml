@@ -5086,10 +5086,18 @@ antigravity-cli:
   passthrough_env: ["GOOGLE_CLOUD_PROJECT"]
   login_args: []
   # A daily quota's QuotaFailure names a quota id per day per project per
-  # model (measured, exit 3 at once); a per-minute 429 agy retries itself and
-  # is no spent plan.
+  # model; a per-minute 429 agy retries itself and is no spent plan. It asks
+  # again for the daily one too, nine times over some 150 s on 1.6.4 before
+  # it exits 3, and until then only its log names the quota, from the first
+  # refusal on, in the same words on 1.5.30. A prompt's, an answer's, a tool
+  # call's and a tool server's words were in no line of that log on 1.6.4
+  # (all measured). A file for each run: two that start in one second in one
+  # home share agy's own.
   limit_markers:
     - sentinel: "PerDayPerProjectPerModel"
+  limit_log:
+    args: ["--log-file", "{log_file}"]
+    refusal: '^[IWEF]\d{4} [\d:.]+ +\d+ \S+\] Run: attempt \d+ failed \(Error 429, '
   auth_markers:
     - sentinel: "API key not valid"
     - sentinel: "authentication required"

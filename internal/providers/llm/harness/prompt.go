@@ -323,6 +323,10 @@ const promptFileName = "crewlet-prompt.txt"
 // this package, so it is one more thing a call must not leave behind.
 const usageFileName = "crewlet-usage.json"
 
+// limitLogName is where the log a [harnessprofile.LimitLog] names lands, of this
+// run alone, as the call's directory is.
+const limitLogName = "crewlet-harness.log"
+
 // promptArgs renders a file-mode profile's prompt argv, writing the text to a
 // private file in the per-call working directory.
 //
