@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -285,7 +286,7 @@ func TestRunLogsTheAdvisoriesOfTheDocumentItApplies(t *testing.T) {
 
 	err := runEngine([]string{"-config", boot,
 		"-company", companyFile(t, dir, "company.yaml", nil),
-		"-debug", "-log-format", "json", "-log-file", logFile}, io.Discard, nil)
+		"-debug", "-log-format", "json", "-log-file", logFile}, io.Discard, nil, engineparent.Parent{})
 	if err == nil || !strings.Contains(err.Error(), "node.id") {
 		t.Fatalf("runEngine = %v, want the refusal of %s", err, config.NodeIDEnvVar)
 	}
@@ -334,7 +335,7 @@ func TestRunLogsNoAdvisoryBesideARefusalItsFlagsDraw(t *testing.T) {
 
 	err := runEngine([]string{"-config", boot,
 		"-company", companyFile(t, dir, "company.yaml", nil),
-		"-api-port", "8080", "-log-format", "json", "-log-file", logFile}, io.Discard, nil)
+		"-api-port", "8080", "-log-format", "json", "-log-file", logFile}, io.Discard, nil, engineparent.Parent{})
 	if err == nil || !strings.Contains(err.Error(), "api.external_url") ||
 		!strings.Contains(err.Error(), "-api-port") {
 		t.Fatalf("runEngine = %v, want the api.external_url refusal naming -api-port", err)

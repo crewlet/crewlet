@@ -1,0 +1,188 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/childpipe"
+	"github.com/crewlet/crewlet/internal/engineparent"
+	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+)
+
+// caseVar names the pipe a case holds for as long as the program it started may run
+// ([runProgram]).
+const caseVar = "CREWLET_MAIN_PROBE_CASE"
+
+// runProgram is this binary as main() runs it, with args and out for all it and
+// what it starts print. Its Wait returns once the engine below it is gone too, which
+// holds the other end of out.
+//
+// ITS LIFE IS THE CASE'S, held by the kernel for [parentDeathFD]'s reason, and an
+// engine's below it is its own. By a pipe only it takes: that engine's third
+// descriptor is another.
+func runProgram(t *testing.T, out *lockedBuffer, args ...string) *exec.Cmd {
+	t.Helper()
+	theirs, hold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = theirs.Close(), hold.Close() })
+	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+	cmd.Env = append(os.Environ(), mainProbeEnv+"=1",
+		procgrouptest.GORACE+"="+procgrouptest.StandInRaceOptions())
+	if err := childpipe.Give(cmd, caseVar, theirs); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, out, drainProbeBudget
+	return cmd
+}
+
+// endWithTheCase ends this process, a program [runProgram] started, once its case is
+// gone. Nothing for one started some other way.
+func endWithTheCase() {
+	pipes, err := childpipe.Take(caseVar)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "probe:", err)
+		os.Exit(5)
+	}
+	for _, held := range pipes {
+		go func() {
+			_, _ = io.Copy(io.Discard, held)
+			os.Exit(6)
+		}()
+	}
+}
+
+// `crewlet run` IS A PARENT WITH THE ENGINE BELOW IT, whole, and `crewlet engine` that
+// engine alone: either takes the run's flags, drains on one stop and ends well, the
+// first though the parent alone was told, and all a node says is its engine's log. Only
+// the first counts a parent in its memory.
+//
+// Mutation: start the engine without the run's flags, dispatch it under another name,
+// say a line of the parent's own, answer the parent's word by dying, or tell every
+// engine, or none, that it has a parent.
+func TestARunDrainsTheEngineBelowIt(t *testing.T) {
+	// Not parallel, as every case that boots a whole node here.
+	outside := map[string]int64{}
+	for _, command := range []string{"run", engineparent.Command} {
+		t.Run(command, func(t *testing.T) {
+			outside[command] = drainedNode(t, command)
+		})
+	}
+	if held := outside["run"] - outside[engineparent.Command]; held != engineparent.Memory {
+		t.Errorf("a run holds %d bytes more outside its engine's runtime than an engine alone, want its parent's %d",
+			held, engineparent.Memory)
+	}
+}
+
+// drainedNode starts a node with command, stops it by one signal once its engine
+// runs, and is what it said it holds outside the engine's runtime.
+func drainedNode(t *testing.T, command string) (outside int64) {
+	var out lockedBuffer
+	dir := brokertest.TempDir(t)
+	// With a company, which is when an engine sizes its memory, and without seats or
+	// Gitlet: each keeps for itself what the other lines leave, the parent's among them,
+	// so what the node holds outside would be the same with that line and without.
+	node := runProgram(t, &out, command, "-config", bootstrapForStore(t, dir), "-company",
+		companyFile(t, dir, "company.yaml", nil), "-log-format", "json", "-roles", "data,ingress,workers")
+	// Stated, so that the engine says what it would have set, and sets nothing.
+	node.Env = append(node.Env, "GOMEMLIMIT=off")
+	if err := node.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	var ended error
+	go func() { ended = node.Wait(); close(exited) }()
+	t.Cleanup(func() {
+		_ = node.Process.Kill()
+		<-exited
+		if t.Failed() {
+			t.Logf("the node said:\n%s", out.String())
+		}
+	})
+	eventually(t, "the engine to start", func() bool {
+		select {
+		case <-exited:
+			return false
+		default:
+			return true
+		}
+	}, func() bool { return logOrder(out.String(), "engine_started")[0] >= 0 })
+	if err := node.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	<-exited
+	if ended != nil {
+		t.Errorf("the node ended with %v, want status 0", ended)
+	}
+	order := logOrder(out.String(), "engine_started", "engine_draining", "engine_stopped")
+	if slices.Contains(order, -1) || !slices.IsSorted(order) {
+		t.Errorf("the engine started, drained and stopped at lines %v of what the node said, want all three in order", order)
+	}
+	said := false
+	for line := range strings.Lines(out.String()) {
+		var record struct {
+			Msg     string `json:"msg"`
+			Outside int64  `json:"outside"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Errorf("the node said %q beside its engine's log", line)
+		}
+		if record.Msg == "engine_memory_limit_explicit" {
+			outside, said = record.Outside, true
+		}
+	}
+	if !said {
+		t.Error("the engine didn't say what it holds outside its runtime")
+	}
+	return outside
+}
+
+// WHAT KEEPS AN ENGINE FROM STARTING IS SAID ONCE, by the engine, whose status the node
+// ends with: a run says what its engine alone says, but for the command's own name.
+//
+// Mutation: have the parent say its engine failed, end with another status, or name
+// every usage `run`.
+func TestARunThatCannotStartSaysWhatItsEngineSays(t *testing.T) {
+	t.Parallel()
+	said := func(t *testing.T, args ...string) (string, int) {
+		t.Helper()
+		var out lockedBuffer
+		err := runProgram(t, &out, args...).Run()
+		exit, ok := errors.AsType[*exec.ExitError](err)
+		if !ok {
+			t.Fatalf("crewlet %s ended with %v, want a status", strings.Join(args, " "), err)
+		}
+		return out.String(), exit.ExitCode()
+	}
+	for want, args := range map[string][]string{
+		"/no/such/crewlet.yaml": {"-config", "/no/such/crewlet.yaml"},
+		"Usage of run:":         {"-no-such-flag"},
+		"usage: crewlet run ":   {"a.yaml", "b.yaml"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			run, status := said(t, append([]string{"run"}, args...)...)
+			alone, alonesStatus := said(t, append([]string{engineparent.Command}, args...)...)
+			if status != 1 || alonesStatus != 1 {
+				t.Errorf("a run ended with status %d and an engine alone with %d, want 1", status, alonesStatus)
+			}
+			named := strings.NewReplacer("crewlet engine ", "crewlet run ", "Usage of engine:", "Usage of run:")
+			if alone == named.Replace(alone) && strings.Contains(want, "run") {
+				t.Errorf("an engine alone doesn't say its own name:\n%s", alone)
+			}
+			if !strings.Contains(run, want) || run != named.Replace(alone) {
+				t.Errorf("a run said\n%s\nand an engine alone\n%s\nwant %q, and the same of both", run, alone, want)
+			}
+		})
+	}
+}

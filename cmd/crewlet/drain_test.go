@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -146,7 +147,7 @@ func runDrainProbe() {
 		}
 		return bindTCP(ctx, addr)
 	}
-	if err := runEngine(args, os.Stderr, bind); err != nil {
+	if err := runEngine(args, os.Stderr, bind, engineparent.Parent{}); err != nil {
 		fmt.Fprintln(os.Stderr, "probe: run:", err)
 		os.Exit(4)
 	}

@@ -78,7 +78,7 @@ func TestARunWhoseVaultKeyringDoesNotOpenStartsNothing(t *testing.T) {
 	v.Role = "company-a-engine-revoked"
 
 	var out, errs bytes.Buffer
-	err := run([]string{"run", "-config", cfg}, &out, &errs)
+	err := run([]string{"engine", "-config", cfg}, &out, &errs)
 	if err == nil || !strings.Contains(err.Error(), `"company-a-engine"`) {
 		t.Fatalf("a refused login answered %v, want the run refused naming its role", err)
 	}

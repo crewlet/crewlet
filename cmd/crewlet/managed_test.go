@@ -124,7 +124,7 @@ func TestImportCompanyIsRefusedOnAManagedDeployment(t *testing.T) {
 	managed := managedBootstrap(t, dir)
 	company := companyFile(t, dir, "company.yaml", nil)
 	var out, errOut bytes.Buffer
-	err := run([]string{"run", "-config", managed, "-import-company", company}, &out, &errOut)
+	err := run([]string{"engine", "-config", managed, "-import-company", company}, &out, &errOut)
 	if err == nil {
 		t.Fatal("-import-company on a managed deployment was accepted")
 	}

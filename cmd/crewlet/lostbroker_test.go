@@ -26,9 +26,9 @@ import (
 // the connection for good, and the lease connection with it. The process used
 // to stay up with nothing to do. It must stop by a signal's shutdown (drain,
 // then teardown) and EXIT NON-ZERO through main, naming the cause and the
-// setting to change. In a CHILD, as the drain probe: main exits the process.
+// setting to change.
 // Mutation: wait on the signal context alone in runEngine and it never exits;
-// return nil after the shutdown and the status is the probe's own; skip the
+// return nil after the shutdown and the status is 0; skip the
 // shutdown, the order row is red. The drain line's choice is
 // TestTheDrainLineSaysWhatTheLostConnectionDecides's.
 func TestANodeWhoseBrokerConnectionIsClosedForGoodExitsNamingIt(t *testing.T) {
@@ -61,41 +61,22 @@ backup:
   enabled: false
 `, filepath.Join(dir, "crewlet.db"), srv.URL(), token, testKeyMaterial(t)))
 
-	args, err := json.Marshal([]string{"-config", boot, "-log-format", "json"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	child := exec.CommandContext(t.Context(), os.Args[0],
-		"-test.run=^TestANodeWhoseBrokerConnectionIsClosedForGoodExitsNamingIt$")
+	var output lockedBuffer
+	node := runProgram(t, &output, "run", "-config", boot, "-log-format", "json")
 	// THE TEMPORARY DIRECTORY, so the default -company path names nothing
 	// this package's own directory might hold.
-	child.Dir = dir
-	child.Env = append(os.Environ(),
-		lostBrokerProbeEnv+"=1",
-		drainProbeArgsEnv+"="+string(args))
-	var output lockedBuffer
-	child.Stdout, child.Stderr = &output, &output
-	death, hold, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("parent-death pipe: %v", err)
-	}
-	child.ExtraFiles = []*os.File{death}
-	child.WaitDelay = 5 * time.Second
-	if err := child.Start(); err != nil {
-		_ = death.Close()
-		_ = hold.Close()
+	node.Dir = dir
+	if err := node.Start(); err != nil {
 		t.Fatalf("starting the node: %v", err)
 	}
-	_ = death.Close()
-	t.Cleanup(func() { _ = hold.Close() })
 	exited := make(chan struct{})
 	var waitErr error
 	go func() {
 		defer close(exited)
-		waitErr = child.Wait()
+		waitErr = node.Wait()
 	}()
 	t.Cleanup(func() {
-		_ = child.Process.Kill()
+		_ = node.Process.Kill()
 		<-exited
 		if t.Failed() {
 			t.Logf("the node's output:\n%s", output.String())
@@ -125,12 +106,11 @@ backup:
 			"closed for good", drainProbeBudget)
 	}
 
-	// NON-ZERO, AND main's OWN: 1 is what main exits with on an error, and
-	// the probe's code is what a run() that returned nil reaches.
+	// NON-ZERO: 1 is what main exits with on an error, and 0 what a run() that
+	// returned nil reaches.
 	var exit *exec.ExitError
 	if !errors.As(waitErr, &exit) || exit.ExitCode() != 1 {
-		t.Fatalf("the node ended with %v, want main to exit 1 on the error run "+
-			"returned (the probe exits %d when run returns nil)", waitErr, lostBrokerProbeExit)
+		t.Fatalf("the node ended with %v, want status 1 for the error run returned", waitErr)
 	}
 
 	// THE SENTENCE, on main's own line: what closed, why, and what to change.
@@ -212,32 +192,6 @@ backup:
 		t.Errorf("config_advisory and engine_starting logged at lines %v, want the "+
 			"advisory first", order)
 	}
-}
-
-const (
-	// lostBrokerProbeEnv selects the child of the case above, which runs
-	// main with the arguments drainProbeArgsEnv carries.
-	lostBrokerProbeEnv = "CREWLET_RUN_LOST_BROKER_PROBE"
-
-	// lostBrokerProbeExit is what the child exits with if main RETURNS,
-	// which it does only when run returned nil: distinct from main's own 1
-	// and from a test binary's 0, 1 and 2, as drainProbeExit is.
-	lostBrokerProbeExit = 8
-)
-
-// runLostBrokerProbe is the child. It never returns.
-func runLostBrokerProbe() {
-	exitWithTheParent()
-	var args []string
-	if err := json.Unmarshal([]byte(os.Getenv(drainProbeArgsEnv)), &args); err != nil {
-		fmt.Fprintln(os.Stderr, "probe: args:", err)
-		os.Exit(3)
-	}
-	// MAIN ITSELF, rather than run: the exit status a supervisor reads is
-	// main's, and it is half of what the case asserts.
-	os.Args = append([]string{"crewlet", "run"}, args...)
-	main()
-	os.Exit(lostBrokerProbeExit)
 }
 
 // THE DRAIN LINE SAYS WHAT THE LOST CONNECTION DECIDES: with the queue's own
