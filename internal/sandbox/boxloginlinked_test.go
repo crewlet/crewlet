@@ -1475,6 +1475,41 @@ func TestAnotherHarnesssLinkedLogin(t *testing.T) {
 	}
 }
 
+// A LAUNCH THAT ENDS OVER AN ADDRESS SAYS WHAT TO DO: which file it is, what may have made
+// it so, and what to change, each in the launch's own words, whatever its cause names.
+//
+// Mutations, each red: leave the file to the cause; leave out what may have made it so, or
+// what to change.
+func TestALaunchThatEndsOverAnAddressSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	rule := profile.FileRule(".env")
+	addresses := slices.Sorted(slices.Values(rule.Addresses["OPENAI_API_KEY"]))
+	if len(addresses) == 0 {
+		t.Fatal("the premise: the profile names no address of the key")
+	}
+	local, rig := newDirect(t), newCoordRig(t)
+	(&linkedLaunch{cell: Direct}).over(t, rig, local)
+	req := launchReq("t1")
+	req.Spec.Placement, req.Spec.LoginPaths = Direct, map[string]harnessprofile.FileRule{envRel: rule}
+	req.Given = gives(Given{EntryVars: []string{"OPENAI_API_KEY"},
+		Setup: []SetupStep{{Name: "step", EveryBox: true, Commands: []string{`mkdir -p "$HOME/` + envRel + `"`}}}})
+	_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+	if err == nil || len(rig.runner.Started()) > 0 {
+		t.Fatalf("Launch: %v, and %d jobs started; want it ended before its job", err, len(rig.runner.Started()))
+	}
+	for what, part := range map[string]string{
+		"the file":              strconv.Quote(envRel) + " in box ",
+		"what may have made it": "something in the box, such as a setup step, made it",
+		"what the steps change": "Have the setup steps leave it a file that user can read and write, or a link to one, or remove it",
+		"what the entry sets":   "set " + strings.Join(addresses, ", ") + " at the entry (providers.llm",
+	} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("the launch ends with %q, which does not say %s: want %q", err, what, part)
+		}
+	}
+}
+
 // VOLUMES THAT CANNOT BE ASKED END NO LAUNCH: it is said, and the login is judged as in
 // a box with none.
 //
