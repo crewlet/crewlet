@@ -27,7 +27,8 @@ func realContainer(t *testing.T, image string, volumes ...string) *Local {
 	var args, made []string
 	for _, at := range volumes {
 		if in, is := strings.CutPrefix(at, "tmpfs:"); is {
-			args = append(args, "--tmpfs", DefaultHome+"/"+in)
+			// OPEN TO THE BOX'S USER, as one a harness is to use: it is root's.
+			args = append(args, "--tmpfs", DefaultHome+"/"+in+":mode=1777")
 			continue
 		}
 		name := "crewlet-test-" + uuid.NewString()
