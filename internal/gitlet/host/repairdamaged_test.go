@@ -133,17 +133,25 @@ func (r *repairs) push(p *gitlettest.Person, n gitlettest.Node, name, branch str
 }
 
 // ended stops the host, which returns once nothing it began still runs, and
-// holds how many repairs of each repository it began, however they ended.
+// holds how many repairs of each repository it began, however they ended, and
+// that it began no other.
 func (r *repairs) ended(want map[string]int) {
 	r.t.Helper()
 	r.host.Stop(r.c.Ctx)
+	began := func(of ...string) int {
+		of = append(of, `"repair":true`)
+		return r.log.count("code_verify_finished", of...) + r.log.count("code_verify_failed", of...)
+	}
+	said := strings.Join(r.log.lines("code_verify_finished"), "\n")
+	all := 0
 	for name, n := range want {
-		began := r.log.count("code_verify_finished", `"repo":"`+name+`"`, `"repair":true`) +
-			r.log.count("code_verify_failed", `"repo":"`+name+`"`, `"repair":true`)
-		if began != n {
-			r.t.Errorf("%s was repaired %d times, want %d:\n%s", name, began, n,
-				strings.Join(r.log.lines("code_verify_finished"), "\n"))
+		all += n
+		if got := began(`"repo":"` + name + `"`); got != n {
+			r.t.Errorf("%s was repaired %d times, want %d:\n%s", name, got, n, said)
 		}
+	}
+	if got := began(); got != all {
+		r.t.Errorf("the node began %d repairs, want %d:\n%s", got, all, said)
 	}
 }
 
@@ -274,16 +282,18 @@ func TestARepairNeverRepeatsWhatAnotherIsDoing(t *testing.T) {
 		r.ended(map[string]int{gitlettest.RepoName: 1})
 	})
 	t.Run("a copy was repaired before its turn", func(t *testing.T) {
-		r := newRepairs(t, gitlettest.SoloOptions{MaxProcesses: 8}, gitlettest.RepoName, "second")
-		first := r.checks.hold(r.ids[0])
+		r := newRepairs(t, gitlettest.SoloOptions{MaxProcesses: 8}, gitlettest.RepoName, "second", "third")
+		first, third := r.checks.hold(r.ids[0]), r.checks.hold(r.ids[2])
 		r.ask()
 		await(t, first.reached, "the first repair never began")
 		if v := verified(t, r.host, "second", true); v.State != host.VerifyDone || !v.Report.Rebuilt {
 			t.Fatalf("the operator's repair of the second ended %+v, want it built again", v)
 		}
 		first.free()
+		await(t, third.reached, "the third repair never began, so the second's turn never passed")
+		third.free()
 		awaitWhole(t, r.node)
-		r.ended(map[string]int{gitlettest.RepoName: 1, "second": 1})
+		r.ended(map[string]int{gitlettest.RepoName: 1, "second": 1, "third": 1})
 	})
 }
 
