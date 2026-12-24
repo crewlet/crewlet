@@ -130,10 +130,8 @@ func TestACapturesNoteCursorStopsAtAWakeItsHookServed(t *testing.T) {
 // A RELAUNCH KEEPS THE WAKES ITS JOB READ, AND REMOVES THE REST WITH THE JOB. A
 // wake read is the turn's, its delivery worked, so every later launch tells it;
 // one never read is the job's alone, whose delivery runs as a turn of its own,
-// so the next job is handed none of it: it stays, for whoever ends a launch that
-// was cut off to report, until that job's start is recorded
-// ([TestTheWakesAReplacedJobNeverReadGoAsTheNextStarts]). A late call's item goes
-// with its job as before.
+// so the next job is handed none of it. A late call's item goes with its job
+// as before.
 //
 // Mutation: keep every wake item (wakes-outlive-their-job) or remove the read
 // ones too, and this goes red.
@@ -153,11 +151,11 @@ func TestARelaunchKeepsTheWakesItsJobReadAndRemovesTheRest(t *testing.T) {
 	}
 	steer := RunSteer{Notes: notes, Reads: 1}
 	openNotes(&steer, PendingRun{}, "job-2", incarnation.Instant{At: at, Clock: rigClock})
-	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"w-read", "w-served", "w-unread"}) {
-		t.Errorf("the next job's record holds %v, want the wakes alone until it starts", got)
+	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"w-read"}) {
+		t.Errorf("the next job's record holds %v, want the read wake alone", got)
 	}
-	if slices.ContainsFunc(steer.Notes, func(n RunNote) bool { return n.IsFor("job-2") }) {
-		t.Error("a wake of the job before is handed to the next job")
+	if steer.Notes[0].IsFor("job-2") {
+		t.Error("the read wake is handed to the next job")
 	}
 }
 

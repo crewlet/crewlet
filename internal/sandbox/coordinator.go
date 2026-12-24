@@ -569,9 +569,9 @@ type CoordinatorOptions struct {
 	SteersConfirmed func(ctx context.Context, run PendingRun, notes []RunNote)
 
 	// WakesEnded reports the wake items of a job a relaunch replaced that no
-	// step read ([PriorBox.Wakes]): each unconfirmed or unread, its delivery left
-	// to a turn of its own. Called once the next job started, as the row is about
-	// to drop them, never on the launch's path to fail it: the engine publishes off it,
+	// step read, which its write removed ([PriorBox.Wakes]): each unconfirmed
+	// or unread, its delivery left to a turn of its own. Called once the write
+	// landed, never on the launch's path to fail it: the engine publishes off it,
 	// under an id from the turn and the wake. Nil reports nothing.
 	WakesEnded func(ctx context.Context, run PendingRun, wakes []RunNote)
 
@@ -5133,6 +5133,11 @@ type ending struct {
 	// holds it ([License.GiveBack]).
 	giveBack *RecordedAnswer
 
+	// wakes are those the job before a relaunch's never read, which the opening
+	// that went unanswered took off the row: reported once the end is decided,
+	// by this call or the retry that keeps it.
+	wakes []RunNote
+
 	// reclaim is whether the box is reclaimed after the decision, by whichever
 	// attempt finishes it: every ending not having reclaimed its own box, the
 	// store's fence check deciding whether this call may kill it
@@ -5236,6 +5241,8 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	c.reportStopped(ctx, decided)
 	c.clearAnswerAttempts(decided.AgentHandle, decided.TurnID)
 	c.noteLaunchStop(decided)
+	c.reportWakes(ctx, decided, e.wakes)
+	e.wakes = nil // Said: an ending kept from here says them no second time.
 	ending := *decided.Ending
 	finished, err := c.finishOnce(ctx, decided, e.fence, mayAsk, e.counted)
 	switch {

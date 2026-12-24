@@ -76,7 +76,7 @@ func (o *launchOpening) begin(ctx context.Context) (PendingRun, error) {
 
 // open opens the job on its row, and tells what waits on it: the record holds
 // the turn's notes from here ([LaunchRequest.Recorded]), and the job this one
-// replaced is over.
+// replaced is over, with the wakes it never read.
 func (o *launchOpening) open(ctx context.Context) (PendingRun, error) {
 	c, turn := o.c, o.req.Turn.TurnID
 	opened, err := c.openLaunch(ctx, o.row, o.from, o.fence)
@@ -93,6 +93,7 @@ func (o *launchOpening) open(ctx context.Context) (PendingRun, error) {
 	if opened.Prior.Job == "" {
 		opened.Prior = o.prior // An earlier ask opened it.
 	}
+	c.reportWakes(ctx, opened, opened.Prior.Wakes)
 	c.keepOnlyStopOf(turn, opened.LaunchID)
 	// NOR IS A CLOCK ON THE STORE OF THE LAST JOB'S HOST this job's, nor a
 	// re-fire's announcement of it this node still owes: that job's run settled
@@ -366,6 +367,9 @@ func (o *launchOpening) ending(launch string, counted bool) (PendingRun, ending)
 	}
 	e := ending{fence: o.fence, whileIn: Active, launch: launch, reclaim: true, note: o.lost(),
 		giveBack: o.givesBack(), counted: counted}
+	if o.reserved { // Else reported as the job opened ([launchOpening.open]).
+		e.wakes = o.prior.Wakes
+	}
 	return run, e
 }
 

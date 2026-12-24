@@ -1603,10 +1603,6 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, fmt.Errorf("sandbox: starting the harness: %w", err)
 	}
 	sessionsSearched := searched.started(handle)
-	// THE JOB BEFORE IS REPLACED, with the wakes it never read. Before the write
-	// below, which takes them off the row: one that fails ends the run, which
-	// reports what the row still holds under the same ids.
-	c.reportWakes(ctx, opened, opened.Prior.Wakes)
 
 	// The command id is written SECOND, once the job exists: a row naming a
 	// command that was never started would have the waiter poll for a

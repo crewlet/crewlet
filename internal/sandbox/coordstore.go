@@ -2392,12 +2392,6 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 		// the attach before the job names no command and unsays nothing.
 		if box.CommandID != "" {
 			run.Launch.Started = true
-			// THE WAKES THE JOB BEFORE NEVER READ go now, reported already: kept
-			// until this job started, so whoever ends a run whose launch was cut off
-			// reports them.
-			run.Steer.Notes = slices.DeleteFunc(slices.Clone(run.Steer.Notes), func(held RunNote) bool {
-				return held.IsWake() && held.Read == nil && !held.IsFor(run.LaunchID)
-			})
 			// WHAT THE JOB WAS HANDED, named for the job: what a capture of its
 			// box scrubs out, written beside the row once this write lands
 			// ([CoordStore.Handed]).

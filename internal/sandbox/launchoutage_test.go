@@ -436,42 +436,38 @@ func heldReply(t *testing.T, rig *coordRig, taken bool) {
 	rig.runner.Finish(Result{Text: "surveyed", Success: true, HoldSaid: said})
 }
 
-// THE WAKES A REPLACED JOB NEVER READ ARE REPORTED BY WHOEVER SEES IT REPLACED, and
-// stay on the row until then: as the next job starts, else by the end of its run,
-// this launch's or the seat's next holder's. Where the next job never opened they are
-// the claim's still, reported by nobody.
+// THE WAKES A REPLACED JOB NEVER READ ARE REPORTED ENDED ONCE, however long the store
+// is silent as the next job is opened, and not at all where that write never landed:
+// they are the claim's still.
 //
-// Mutations, each red: take them off as the job is opened, and a run cut off there
-// ends without them; leave them on a started job's row; report them as the job is
-// opened, and a claim given back has lost them.
-func TestTheWakesAReplacedJobNeverReadGoAsTheNextStarts(t *testing.T) {
+// Mutations, each red: report them only where this launch decides the end; let the
+// retry that decides it report nothing, or every retry report them; report them with
+// the end unconfirmed; report them with the end of a job whose opening did.
+func TestTheWakesALostRelaunchTookOffAreReportedOnce(t *testing.T) {
 	t.Parallel()
-	const starts, ends, kept = "as the next job starts", "by the run's end", "by nobody"
 	for name, c := range map[string]struct {
-		lands, fails, stops bool
-		lasts               time.Duration
-		reported            string
+		lands, fails bool
+		lasts        time.Duration
+		want         []string
 	}{
-		"the job starts":              {reported: starts},
-		"after an outage":             {lands: true, lasts: 4 * time.Second, reported: starts},
-		"its node drained unanswered": {lands: true, lasts: time.Minute, reported: ends},
-		"never written":               {lasts: time.Minute, reported: kept},
-		"its process fails":           {fails: true, reported: ends},
-		"its node stops":              {stops: true, reported: ends},
+		"the job starts":              {want: []string{"w-1"}},
+		"after an outage":             {lands: true, lasts: 4 * time.Second, want: []string{"w-1"}},
+		"its node drained unanswered": {lands: true, lasts: time.Minute, want: []string{"w-1"}},
+		"drained, never written":      {lasts: time.Minute},
+		"opened, never started":       {fails: true, want: []string{"w-1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				started, over := 0, 0
+				var ended []string
 				rig := newCoordRigWith(t, func(o *CoordinatorOptions) {
-					o.WakesEnded = func(_ context.Context, _ PendingRun, wakes []RunNote) { started += len(wakes) }
-					o.SteersEnded = func(_ context.Context, run PendingRun) error {
-						over = len(unreadWakes(run.Steer.Notes))
-						return nil
+					o.WakesEnded = func(_ context.Context, _ PendingRun, wakes []RunNote) {
+						for _, w := range wakes {
+							ended = append(ended, w.ID)
+						}
 					}
 				})
-				claim := claimedRun(t, rig, true)
-				unreadWake(t, rig, claim.LaunchID)
+				unreadWake(t, rig, claimedRun(t, rig, true).LaunchID)
 				runs := &outageRuns{fleetRuns: rig.pending.runs, lands: c.lands, lasts: c.lasts}
 				rig.pending.runs = runs
 				req := relaunchReq()
@@ -482,37 +478,20 @@ func TestTheWakesAReplacedJobNeverReadGoAsTheNextStarts(t *testing.T) {
 				if c.fails {
 					rig.runner.ProcessErr = errors.New("the harness does not start")
 				}
-				if c.stops {
-					claim = rig.get("t1")
-					rig.coordinator.frameEnds("t1")
-					held, reserved, err := rig.pending.ReserveLaunch(t.Context(), claim, rigLease)
-					if err != nil || !reserved {
-						t.Fatalf("ReserveLaunch = %v, %v", reserved, err)
-					}
-					claim.Reserved, claim.Box = held.LaunchID, &BoxRef{SandboxID: "box-next", Since: held.LaunchOpened}
-					if _, err := rig.pending.BeginLaunch(t.Context(), claim, rigLease); err != nil {
-						t.Fatalf("BeginLaunch: %v", err)
-					}
-					rig.coordinator.reapTail(t.Context(), rig.get("t1"), "node-b:1", rigLease.Epoch+1)
-				} else {
-					_, _ = rig.coordinator.Launch(t.Context(), rig.manager, req) // Which the case decides.
-					rig.coordinator.frameEnds("t1")
-				}
+				_, _ = rig.coordinator.Launch(t.Context(), rig.manager, req) // Which the case decides.
+				rig.coordinator.frameEnds("t1")
 				for range 20 {
 					time.Sleep(answerRetryCeiling)
 					rig.fireRetries()
 					synctest.Wait()
 				}
-				onRow := 0
+				if !slices.Equal(ended, c.want) {
+					t.Errorf("reported ended: %v, want %v", ended, c.want)
+				}
 				if run, found, err := rig.pending.Get(t.Context(), "t1"); err != nil {
 					t.Fatal(err)
-				} else if found {
-					onRow = len(unreadWakes(run.Steer.Notes))
-				}
-				want := map[string][3]int{starts: {1, 0, 0}, ends: {0, 1, 0}, kept: {0, 0, 1}}[c.reported]
-				if got := [3]int{started, over, onRow}; got != want {
-					t.Errorf("reported %d as a job started, %d by the run's end, %d still on the row; want %s", started,
-						over, onRow, c.reported)
+				} else if kept := found && len(unreadWakes(run.Steer.Notes)) == 1; kept != (c.want == nil) {
+					t.Errorf("on the row still: %v, want so only where no job was opened", kept)
 				}
 			})
 		})

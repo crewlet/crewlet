@@ -513,13 +513,11 @@ func testAWakeItemIsReadOnlyOnceItsSessionShowsIt(t *testing.T, s sandbox.Pendin
 
 // A RELAUNCH KEEPS THE WAKES ITS JOB READ AND HANDS BACK THE REST. A wake read is
 // the turn's, its delivery worked, so the next job's record keeps it, its own
-// job's alone; every wake the job never read, served or not, is handed to the
-// relaunch to report, and stays on the record until the next job's start is
-// recorded.
+// job's alone; every wake the job never read, served or not, goes with the
+// job, and the relaunch is handed each for its ending to report.
 //
-// Mutations, each red: hand back none (no-prior-wakes), and a job's unread wakes go
-// unreported; take them off as the job is opened, and a launch cut off there loses
-// them; leave them on a started job's record.
+// Mutation: hand back nothing the reset removed (no-prior-wakes), and a job's
+// unread wakes go unreported.
 func testARelaunchKeepsTheWakesItsJobReadAndHandsBackTheRest(t *testing.T, s sandbox.PendingStore) {
 	const turn = "t-wake-relaunch"
 	ctx := t.Context()
@@ -548,22 +546,12 @@ func testARelaunchKeepsTheWakesItsJobReadAndHandsBackTheRest(t *testing.T, s san
 	if want := []string{served.ID, unread.ID}; !slices.Equal(handed, want) {
 		t.Errorf("the relaunch was handed wakes %v to report, want the job's unread ones %v", handed, want)
 	}
+	if got := wakesIn(t, s, turn); !slices.Equal(got, []string{"w-read"}) {
+		t.Errorf("the next job's record holds wakes %v, want the one its job read", got)
+	}
 	for _, n := range mustGet(t, s, turn).Steer.Notes {
 		if n.IsWake() && n.IsFor(opened.LaunchID) {
-			t.Errorf("the wake %s of the job before is handed to the next job", n.ID)
-		}
-	}
-	for _, started := range []struct {
-		command string
-		want    []string
-	}{{"", []string{"w-read", "w-served", "w-unread"}}, {"1234", []string{"w-read"}}} {
-		if err := s.AttachSandbox(ctx, turn, sandbox.BoxRef{SandboxID: "box-2", CommandID: started.command},
-			sandbox.Fence{}); err != nil {
-			t.Fatalf("AttachSandbox: %v", err)
-		}
-		if got := wakesIn(t, s, turn); !slices.Equal(got, started.want) {
-			t.Errorf("the next job's command %q recorded, its record holds wakes %v, want %v", started.command, got,
-				started.want)
+			t.Errorf("the read wake %s is handed to the next job", n.ID)
 		}
 	}
 }

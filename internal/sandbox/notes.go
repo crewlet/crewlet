@@ -1757,9 +1757,8 @@ func (s *CoordStore) WatchNotes(ctx context.Context, turnID string) (<-chan Note
 
 // openNotes is the write a launch makes of the turn's notes on the record it
 // opens ([PendingStore.BeginLaunch]), in order: every item for one job removed,
-// but a wake item: read, its delivery is the turn's work and every later launch
-// tells it ([RunNote.Wake]); unread, it goes as the job's start is recorded
-// ([CoordStore.AttachSandbox]); the brief's notes ([PendingRun.BriefNotes]) recorded
+// but a wake item read, whose delivery the turn worked and every later launch
+// tells ([RunNote.Wake]); the brief's notes ([PendingRun.BriefNotes]) recorded
 // read by the job; the notes it tells again ([PendingRun.RetoldNotes])
 // recorded read, told again; then the notes the first segment's box held
 // ([PendingRun.HandedNotes]) filed waiting, whatever the turn's bounds say,
@@ -1767,7 +1766,7 @@ func (s *CoordStore) WatchNotes(ctx context.Context, turnID string) (<-chan Note
 func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.Instant) {
 	at := seen.At
 	steer.Notes = slices.DeleteFunc(steer.Notes, func(held RunNote) bool {
-		return held.For != "" && !held.IsWake()
+		return held.For != "" && (!held.IsWake() || held.Read == nil)
 	})
 	order := steer.Reads + 1
 	for _, note := range run.BriefNotes {
