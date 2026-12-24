@@ -3,6 +3,7 @@ package modelpass
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -23,10 +24,10 @@ import (
 )
 
 // THE LOOK: a run on the Advisor's model that finds what causes a few findings the rules
-// have no change for. It is read-only and bounded as the deep run is, starts from what the
-// engine read for it, and answers each finding by itself, which is kept as soon as it is
-// given. What it reads can quote anybody, so its words pass [advisor.Shown.Check] before
-// anybody reads them.
+// have no change for, and ends it where one of the few things it may do by itself does
+// (acts.go). It is bounded as the deep run is, starts from what the engine read for it, and
+// answers each finding by itself, which is kept as soon as it is given. What it reads can
+// quote anybody, so its words pass [advisor.Shown.Check] before anybody reads them.
 
 // Docs is Crewlet's own documentation, answered as Ask Crewlet's two tools answer it. A read
 // answers the section's title too, as its page gives it.
@@ -55,6 +56,8 @@ type LookData struct {
 	// has no public source.
 	Docs   Docs
 	Source Source
+	// Acts is nil where the company lets the Advisor do nothing by itself.
+	Acts Acts
 }
 
 // FirstRead is one read asked before a look begins.
@@ -94,12 +97,13 @@ const (
 	DoneTool         = "done"
 )
 
-// RunLook looks into d's findings within b, telling answered what each came to. A finding
-// left without an answer where the run ended by itself is told as unclear, so no finding is
-// paid for twice; where it failed nothing is said of those, and they are looked into again.
-func RunLook(ctx context.Context, deps Deps, d LookData, b DeepBounds, answered func(advisor.Looked)) LookRun {
+// RunLook looks into d's findings within b, giving keep what each came to and what it does by
+// itself. A finding left without an answer where the run ended by itself is told as unclear, so
+// no finding is paid for twice; where it failed nothing is said of those, and they are looked
+// into again.
+func RunLook(ctx context.Context, deps Deps, d LookData, b DeepBounds, keep duty.Keep) LookRun {
 	out := LookRun{Status: advisor.PassDone, Model: deps.ProviderKey, Ceiling: b.Tokens, Findings: len(d.Findings)}
-	surf := newLookSurface(d, newPace(deps, b), answered)
+	surf := newLookSurface(d, newPace(deps, b), keep)
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(b.Minutes)*time.Minute)
 	defer cancel()
 	res, err := ran(runCtx, toolloop.Config{
@@ -108,7 +112,7 @@ func RunLook(ctx context.Context, deps Deps, d LookData, b DeepBounds, answered 
 		TerminateAfter: []string{DoneTool}, Budget: surf.pace.meter, Now: deps.Now,
 		LastRoundNote: "This is your last round: give every finding that has no answer one now, unclear where you " +
 			"do not know.",
-		// NO SEAT TO FENCE: it reads only through Reads, as the Advisor.
+		// NO SEAT TO FENCE: it reads through Reads and sends through Acts, as the Advisor.
 		Fence: nil,
 	})
 	out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
@@ -134,17 +138,17 @@ func RunLook(ctx context.Context, deps Deps, d LookData, b DeepBounds, answered 
 	}
 	read := surf.said()
 	for _, f := range left {
-		answered(f.Unclear(read))
+		keep.Answered(f.Unclear(read))
 	}
 	return out
 }
 
 // lookSurface serves a look's reads and takes its answers.
 type lookSurface struct {
-	data     LookData
-	reading  *reading
-	pace     *pace
-	answered func(advisor.Looked)
+	data    LookData
+	reading *reading
+	pace    *pace
+	keep    duty.Keep
 
 	mu sync.Mutex
 	// shown is what the run was shown, taken under mu as the rest is.
@@ -155,13 +159,17 @@ type lookSurface struct {
 	// pages is each page of the documentation it read, as it is said, and files each file
 	// of the engine's source.
 	pages, files []string
+	// acted is how many requests it sent by itself, and took each finding that one of those
+	// was for and was taken.
+	acted int
+	took  map[string]bool
 }
 
 var _ toolloop.Surface = (*lookSurface)(nil)
 
-func newLookSurface(d LookData, p *pace, answered func(advisor.Looked)) *lookSurface {
-	s := &lookSurface{data: d, pace: p, answered: answered, given: map[string]bool{}, sent: map[string]int{},
-		shown: advisor.NewShown(d.Company, d.Servers, d.Findings)}
+func newLookSurface(d LookData, p *pace, keep duty.Keep) *lookSurface {
+	s := &lookSurface{data: d, pace: p, keep: keep, given: map[string]bool{}, sent: map[string]int{},
+		took: map[string]bool{}, shown: advisor.NewShown(d.Company, d.Servers, d.Findings)}
 	s.reading = newReading(d.Reads, subjectsOf(d.Company, d.Servers), func(Progress) {}, func() {})
 	return s
 }
@@ -186,7 +194,7 @@ func (s *lookSurface) ToolDefs() []llm.ToolDef {
 			"what to do about it.",
 			Parameters: toolschema.Object(map[string]any{
 				"finding": map[string]any{"enum": ids},
-				"outcome": map[string]any{"enum": advisor.LookOutcomes()},
+				"outcome": map[string]any{"enum": s.outcomes()},
 				"cause": map[string]any{"type": "string", "maxLength": advisor.MaxCauseBytes,
 					"description": "One to three plain sentences. Leave it out only with unclear."},
 				"advice": map[string]any{"type": "string", "maxLength": advisor.MaxAdviceBytes,
@@ -220,12 +228,18 @@ func (s *lookSurface) ToolDefs() []llm.ToolDef {
 						"or a directory."),
 					"from": map[string]any{"type": "integer", "description": "The line to read from instead."}}, "path")})
 	}
+	if s.data.Acts != nil {
+		defs = append(defs, actDefs(ids)...)
+	}
 	return defs
 }
 
 func (s *lookSurface) AnnotationsOf(name string) mcp.Annotations {
-	if name == AnswerTool || name == DoneTool {
+	switch name {
+	case AnswerTool, DoneTool, WaitTool:
 		return mcp.Annotations{}
+	case ActTool:
+		return mcp.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
 	}
 	return mcp.Annotations{ReadOnly: mcp.Yes}
 }
@@ -259,6 +273,10 @@ func (s *lookSurface) Admit(name string, _ map[string]any) toolloop.Admitted {
 		case SearchSourceTool, ReadSourceTool:
 			if s.data.Source != nil {
 				return s.source(ctx, name, call.Arguments), nil
+			}
+		case ListActsTool, ActTool, WaitTool:
+			if s.data.Acts != nil {
+				return s.acts(ctx, name, call.Arguments)
 			}
 		}
 		return toolloop.ToolResult{Output: fmt.Sprintf("there is no tool %q", name), Failed: true,
@@ -335,8 +353,8 @@ func (s *lookSurface) source(ctx context.Context, name string, args map[string]a
 // outcome is kept.
 const maxSentBack = 2
 
-// readNamed is a read as only the run knows it.
-var readNamed = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bread_\d+\b`) })
+// readNamed is a read or a request as only the run knows it.
+var readNamed = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b(?:read|act)_\d+\b`) })
 
 // answer takes what one finding comes to, or answers why it cannot.
 func (s *lookSurface) answer(args map[string]any) toolloop.ToolResult {
@@ -350,8 +368,8 @@ func (s *lookSurface) answer(args map[string]any) toolloop.ToolResult {
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalNotFound,
 			Output: fmt.Sprintf("%q is none of the findings you were given", id)}
 	}
-	read := s.said()
-	looked := s.data.Findings[at].Unclear(read)
+	f := s.data.Findings[at]
+	looked := f.Unclear(s.said())
 	looked.Outcome, looked.Cause, looked.Advice = advisor.LookOutcome(arg("outcome")), arg("cause"), arg("advice")
 	s.mu.Lock()
 	if s.given[id] {
@@ -364,6 +382,15 @@ func (s *lookSurface) answer(args map[string]any) toolloop.ToolResult {
 	if name := readNamed().FindString(looked.Cause + " " + looked.Advice); name != "" {
 		err = fmt.Errorf("nobody but you knows what %s is: say what you read instead", name)
 	}
+	if looked.Outcome == advisor.LookFixed {
+		looked.Fixes = 1
+		if f.Before != nil {
+			looked.Fixes += f.Before.Fixes
+		}
+		if why := s.notFixed(f); why != "" {
+			err = errors.New(why)
+		}
+	}
 	if err != nil && s.sent[id] < maxSentBack {
 		s.sent[id]++
 		s.mu.Unlock()
@@ -371,17 +398,17 @@ func (s *lookSurface) answer(args map[string]any) toolloop.ToolResult {
 			Output: "Write this answer again: " + strings.ReplaceAll(err.Error(), advisor.ErrUngrounded.Error()+": ", "")}
 	}
 	if err != nil {
-		// ITS WORDS ARE NOT KEPT, and what it found it to be is, where it is one of the
-		// outcomes.
+		// ITS WORDS ARE NOT KEPT, and what it found it to be is, where it is an outcome it may
+		// give.
 		looked.Cause, looked.Advice = "", ""
-		if !looked.Outcome.Valid() {
-			looked.Outcome = advisor.LookUnclear
+		if !looked.Outcome.Valid() || looked.Outcome == advisor.LookFixed && s.notFixed(f) != "" {
+			looked.Outcome, looked.Fixes = advisor.LookUnclear, 0
 		}
 	}
 	s.given[id] = true
 	left := len(s.data.Findings) - len(s.given)
 	s.mu.Unlock()
-	s.answered(looked)
+	s.keep.Answered(looked)
 	if left == 0 {
 		return toolloop.ToolResult{Output: "Kept. Every finding has its answer: call done."}
 	}
@@ -441,7 +468,7 @@ func (s *lookSurface) opening(ctx context.Context, b DeepBounds) []llm.Message {
 		if f.Source == advisor.SourceModel {
 			said = fenced(s.reading.boundary, said).Output
 		}
-		text.WriteString(said + "\n")
+		text.WriteString(said + "\n" + s.before(f))
 	}
 	for _, first := range s.data.First {
 		res, err := s.read(ctx, map[string]any{"name": first.Name, "params": first.Params})
@@ -454,6 +481,9 @@ func (s *lookSurface) opening(ctx context.Context, b DeepBounds) []llm.Message {
 	system := lookSystem
 	if s.data.Source != nil {
 		system += lookSource
+	}
+	if s.data.Acts != nil {
+		system += lookActs
 	}
 	return []llm.Message{{Role: llm.RoleSystem, Content: system}, {Role: llm.RoleUser, Content: text.String()}}
 }
@@ -518,11 +548,10 @@ var _ duty.LookPass = (*LookService)(nil)
 // Assigned reports whether the company assigns the Advisor a model.
 func (s *LookService) Assigned() bool { return s.Models.Assigned() }
 
-// Look is one look into findings at now, telling answered what each came to; its error is
-// why it ended without its answers. Its reads before the loop have [duty.ObserveFor], and
-// its loop its minutes.
-func (s *LookService) Look(ctx context.Context, now time.Time, findings []advisor.Lookable,
-	answered func(advisor.Looked)) (any, error) {
+// Look is one look into findings at now, giving keep what each came to and what it does by
+// itself; its error is why it ended without its answers. Its reads before the loop have
+// [duty.ObserveFor], and its loop its minutes.
+func (s *LookService) Look(ctx context.Context, now time.Time, findings []advisor.Lookable, keep duty.Keep) (any, error) {
 	failed := func(reason string, err error) (any, error) {
 		return LookRun{Status: advisor.PassFailed, Findings: len(findings), Reason: cut(reason+err.Error(), keptReasonByte)},
 			fmt.Errorf("modelpass: %s%w", reason, err)
@@ -542,7 +571,7 @@ func (s *LookService) Look(ctx context.Context, now time.Time, findings []adviso
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	run := RunLook(ctx, deps, d, s.Bounds(d.Company), answered)
+	run := RunLook(ctx, deps, d, s.Bounds(d.Company), keep)
 	run.Model, run.Reason = cut(run.Model, keptWordBytes), cut(run.Reason, keptReasonByte)
 	if run.Status == advisor.PassFailed {
 		return run, fmt.Errorf("modelpass: %s", run.Reason)

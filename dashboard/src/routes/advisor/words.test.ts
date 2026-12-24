@@ -1,9 +1,11 @@
 /**
- * The Advisor's words for a fact's number and a report's week.
+ * The Advisor's words for a fact's number, a report's week and what became of
+ * a request it sent by itself.
  */
 
 import { expect, test } from "vitest";
-import { factValue, reportSubject, weekSpan, weekWords } from "./words.ts";
+import type { AdvisorAct } from "~/protocol/advisorFindings.ts";
+import { actResult, factValue, reportSubject, weekSpan, weekWords } from "./words.ts";
 
 test("a count is the number alone, and a unit this build does not know keeps its word", () => {
   expect(factValue(0, "count")).toBe("0");
@@ -30,4 +32,22 @@ test("a subject that is the only one of its kind reads in words", () => {
   expect(reportSubject("atlas")).toBe("The atlas");
   expect(reportSubject("alarm")).toBe("An alarm");
   expect(reportSubject("Agent CEO")).toBe("Agent CEO");
+});
+
+// WHAT BECAME OF A REQUEST THE ADVISOR SENT IS SAID AS IT IS: one that was never sent was not
+// done, one nobody answered may have been, and a result only a newer engine knows is not called
+// done.
+//
+// Mutations, each red: leave a result to the last line; call one this build does not know done.
+test("a request the Advisor sent by itself says what became of it", () => {
+  const became = (result: AdvisorAct["result"], refusal: string | null = null) =>
+    actResult({ run: "run-1", did: "", method: "POST", path: "/", result, refusal });
+  expect(became("taken")).toBe("done");
+  expect(became("sent")).toBe("waiting for its answer");
+  expect(became("refused", "conflict")).toBe("refused (conflict)");
+  expect(became("refused")).toBe("refused");
+  expect(became("not_sent")).toBe("not sent");
+  for (const result of ["unanswered", "a_newer_one"]) {
+    expect(became(result), result).toBe("no answer, so it may not have been done");
+  }
 });

@@ -1170,7 +1170,9 @@ the engine's.
   **Change its prefix** (the tool prefix, in the edit wizard, for names no agent
   is offered) or **Answer it** (the calls the server's tools hold for
   approval). A server that stays down also links [the Advisor's finding of
-  it](advisor.md#what-it-lists), with the cause once its model has looked. Four
+  it](advisor.md#what-it-lists), with the cause once its model has looked, and
+  the model may [test it or try it again](advisor.md#what-it-does-by-itself) by
+  itself. Four
   figures follow (servers, running, MCP tools, and for an administrator the
   calls and changed tools waiting on them), then a row per server: how it
   connects, its state, tool count, the agents the engine grants it, and what

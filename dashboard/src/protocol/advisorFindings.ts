@@ -111,8 +111,8 @@ export interface AdvisorKeptFinding {
   look: AdvisorLook | null;
   state: AdvisorState;
   close_reason: AdvisorCloseReason | null;
-  /** A fix that was applied and did not clear it, never offered again. */
-  ineffective: { fix_digest: string; applied_at: string } | null;
+  /** The fix last applied, where it did not clear an open finding, never offered again. */
+  ineffective: { fix_digest: string; applied_at: string; alone: boolean } | null;
   /** Set while a person's snooze holds it off the list. */
   snoozed_until: string | null;
   opened_at: string;
@@ -121,6 +121,11 @@ export interface AdvisorKeptFinding {
   closed_at: string | null;
   /** When an applied fix's effect is checked. */
   effect_due_at: string | null;
+  /**
+   * What it is applied with, or was fixed by, is the Advisor's own doing, with nobody asked:
+   * false for a person's change, and for a finding with neither.
+   */
+  alone: boolean;
   /** `stale` once its class has not run for three of its intervals. */
   confirmed: "fresh" | "stale";
   revision: number;
@@ -152,8 +157,10 @@ export interface AdvisorKeptFinding {
  * engine kept none; `read` is in the engine's.
  */
 export interface AdvisorLook {
+  /** The look's own id, which each thing it did by itself names (`AdvisorAct.run`). */
+  run: string;
   at: string;
-  outcome: "setting" | "by_hand" | "passed" | "bug" | "unclear" | (string & {});
+  outcome: "fixed" | "setting" | "by_hand" | "passed" | "bug" | "unclear" | (string & {});
   cause: string;
   advice: string;
   read: string[];
@@ -347,10 +354,27 @@ export interface AdvisorHistoryEntry {
     | "closed"
     | "explained"
     | "looked"
+    | "acted"
     | "released"
     | (string & {});
   by: { kind: "engine" | "person" | (string & {}); handle: string };
   moved: AdvisorMoved[];
+  /** What the Advisor did by itself, on the line that says so and null on every other. */
+  act: AdvisorAct | null;
+}
+
+/** One request the Advisor sent by itself for a finding (`queries.AdvisorAct`), in the engine's words. */
+export interface AdvisorAct {
+  /** The look that sent it (`AdvisorLook.run`). */
+  run: string;
+  /** What it does: "Tested MCP server linear". */
+  did: string;
+  method: string;
+  path: string;
+  /** `taken` is one the route did as asked, whatever that ended; `sent` has no answer yet. */
+  result: "sent" | "taken" | "refused" | "unanswered" | "not_sent" | (string & {});
+  /** The error's own name where it was refused. */
+  refusal: string | null;
 }
 
 /** `GET /advisor/findings/{id}`: one finding, its history and its key's earlier episodes. */
@@ -363,6 +387,8 @@ export interface AdvisorFindingDetail extends AdvisorKeptFinding {
     opened_at: string;
     closed_at: string | null;
     close_reason: AdvisorCloseReason;
+    /** What fixed it was the Advisor's own doing (`AdvisorKeptFinding.alone`). */
+    alone: boolean;
   }[];
 }
 
@@ -509,6 +535,9 @@ export interface AdvisorReportSummary {
   written_at: string;
   opened: number;
   resolved: number;
+  /** How many of the resolved the Advisor ended by itself. */
+  ended_alone: number;
+  /** How many a person applied a change to. */
   applied: number;
   dismissed: number;
   /** The week's headline numbers (turns, turns that committed nothing, tokens, hours work waited), each beside the week before's. */

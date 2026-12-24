@@ -44,10 +44,12 @@ var advisorReads = []modelpass.Question{
 	{Name: "work_projects", Params: "{limit}", About: "the projects with their task counts", Words: "the projects"},
 }
 
-// advisorPrincipal is the Advisor as it asks the engine's questions: the
-// engine itself, holding an administrator's reads, never a person's grant and
-// never a credential presented over a socket.
-func advisorPrincipal() iam.Principal {
+// AdvisorPrincipal is the Advisor as it asks the engine's questions and as it
+// sends what it may do by itself: the engine itself, holding an
+// administrator's reads, never a person's grant and never a credential
+// presented over a socket. Of an administrator's writes it has those the
+// authority table marks as the engine's alone (authz.AloneOf).
+func AdvisorPrincipal() iam.Principal {
 	return iam.Principal{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet/advisor")), Login: "engine:advisor",
 		Kind: iam.KindEngine, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}}
 }
@@ -66,7 +68,7 @@ func (r advisorAsks) Answer(ctx context.Context, name string, params map[string]
 	if r.ask == nil {
 		return nil, errors.New("queries: this node asks no questions for the Advisor")
 	}
-	answer, err := r.ask(iam.WithPrincipal(ctx, advisorPrincipal()), name, FromMap(params))
+	answer, err := r.ask(iam.WithPrincipal(ctx, AdvisorPrincipal()), name, FromMap(params))
 	if errors.Is(err, ErrBadParams) {
 		// A REFUSED READ SAYS ITS OWN SENTENCE, the one its step shows as why,
 		// without the class's package text.

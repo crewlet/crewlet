@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/authz"
 )
 
@@ -71,3 +72,9 @@ func (a *App) ThroughDrainGate(next http.Handler) http.Handler { return a.drainG
 // SetGitExchangeGap scales [gitExchangeGap] on one app, so the drain's wait
 // for an exchange's next request is a case's to measure in milliseconds.
 func SetGitExchangeGap(a *App, gap time.Duration) { a.gitGap = gap }
+
+// AdvisorLook is the look this app's Advisor makes, over the sources and the
+// routes the app wired it to.
+func AdvisorLook(a *App) *modelpass.LookService {
+	return a.advisorDuty.Look.(*modelpass.LookService)
+}

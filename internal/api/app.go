@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor/duty"
+	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/api/assistantapi"
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
@@ -80,6 +81,9 @@ type App struct {
 	advisorDuty    *duty.Duty
 	advisorFinding func(ctx context.Context, id string) (queries.AdvisorFinding, error)
 	advisorConfig  AdvisorConfig
+	// advisorActs is what the Advisor does by itself, through this app's own
+	// routes; nil where it serves no company configuration.
+	advisorActs *advisorActs
 	// advisorWork is the work items a reassignment's re-check reads, nil
 	// where this node reads none.
 	advisorWork AdvisorWork
@@ -1117,11 +1121,21 @@ func New(opts Options) (*App, error) {
 	// THE ADVISOR'S DUTY AND ITS FINDING READS take sources by value, so
 	// they are built from the sources as complete as the questions are.
 	if a.advisor != nil {
+		// WHAT IT DOES BY ITSELF goes to this app's own routes, once they are
+		// mounted (below). A nil source leaves it nothing to do, never a nil
+		// pointer behind an interface.
+		var acts modelpass.Acts
+		if sources.Config != nil {
+			if a.advisorActs, err = newAdvisorActs(sources.Config.FleetCompany); err != nil {
+				return nil, err
+			}
+			acts = a.advisorActs
+		}
 		// ITS DEEP RUN ASKS THE REGISTRY built below, at the time it asks.
 		a.advisorDuty = sources.AdvisorDuty(duty.LogOf(a.advisor, a.advisor, time.Now), advisorRT.AdvisorClaim(),
 			func(ctx context.Context, what string, p queries.Params) (any, error) {
 				return a.queries.AnswerWith(ctx, what, p)
-			})
+			}, acts)
 		a.advisorFinding = sources.AdvisorFindingOf
 		if sources.Config != nil {
 			a.advisorConfig = sources.Config
@@ -1378,6 +1392,11 @@ func New(opts Options) (*App, error) {
 	// --- the Dashboard Assistant's dispatcher (WP1) ---
 	if err := bindDispatcher(opts.Dispatcher, a.handler); err != nil {
 		return nil, err
+	}
+	if a.advisorActs != nil {
+		if err := a.advisorActs.open(a.AssistantRoutes(), a.handler); err != nil {
+			return nil, err
+		}
 	}
 	a.chatLive.AttachSockets()
 	return a, nil

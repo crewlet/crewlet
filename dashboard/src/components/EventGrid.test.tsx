@@ -109,6 +109,21 @@ test("what happened is said without the actor its column already names", () => {
   expect(container.textContent?.match(/Agent PM/g)).toHaveLength(1);
 });
 
+// WHAT THE ADVISOR DID BY ITSELF is said to be its own in words, never under the login its
+// requests are recorded under. Mutation: draw the actor as it comes.
+test("what the Advisor did by itself names the Advisor", () => {
+  const { container } = grid([
+    row({
+      actor: "engine:advisor",
+      source: "node-a",
+      summary: "engine:advisor tested MCP server linear",
+    }),
+  ]);
+  expect(container.textContent).toContain("the Advisor");
+  expect(container.textContent).toContain("ested MCP server linear");
+  expect(container.textContent).not.toContain("engine:advisor");
+});
+
 // AN ANSWER A DELEGATE GAVE IS MARKED WITH ITS RULE (ADR-0125), off the live
 // row's payload (`EventEnvelope`); a person's answer is not. Mutation: drop
 // the mark, or draw it off any answer.

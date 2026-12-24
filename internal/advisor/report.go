@@ -62,13 +62,15 @@ type Day struct {
 	Tokens       int64  `json:"tokens"`
 }
 
-// Tally is how many findings a week opened, resolved, had a fix applied to,
-// and dismissed.
+// Tally is how many findings a week opened, resolved, had a fix applied to by
+// a person, and dismissed; EndedAlone is how many of the resolved the Advisor
+// ended by itself (ADR-3361).
 type Tally struct {
-	Opened    int `json:"opened"`
-	Resolved  int `json:"resolved"`
-	Applied   int `json:"applied"`
-	Dismissed int `json:"dismissed"`
+	Opened     int `json:"opened"`
+	Resolved   int `json:"resolved"`
+	EndedAlone int `json:"ended_alone"`
+	Applied    int `json:"applied"`
+	Dismissed  int `json:"dismissed"`
 }
 
 // Metric is one number of a week, with the week before's beside it where that

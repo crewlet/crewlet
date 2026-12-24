@@ -54,6 +54,7 @@ var fold = map[Reason]foldClass{
 	ReasonTokenRefused:  foldBar,
 	ReasonAssistRefused: foldBar,
 	ReasonAssistScope:   foldBar,
+	ReasonNotAlone:      foldBar,
 	ReasonNotGranted:    foldBar,
 	ReasonCeiling:       foldBar,
 
@@ -74,7 +75,8 @@ var fold = map[Reason]foldClass{
 // THE DASHBOARD ASSISTANT'S TWO sit after a machine token's ([assistBar]), a
 // verb it never takes before one its grant's scope does not reach: approval
 // lifts the second and only the person's own gesture lifts the first, so a
-// gesture meeting both is told the one no approval would clear.
+// gesture meeting both is told the one no approval would clear. THE ENGINE'S
+// OWN REQUEST follows ([engineBar]): no principal meets its bar and theirs.
 //
 // AN AGENT'S ROLE GRANT sits after them, once every bar has passed
 // ([decideSeatGrant]). No permission or proof lifts it (the remedy is the
@@ -82,7 +84,7 @@ var fold = map[Reason]foldClass{
 var barOrder = []Reason{
 	ReasonStage, ReasonUnknownAction, ReasonSeatRefused, ReasonSeatOnly,
 	ReasonUnseated, ReasonTokenRefused, ReasonAssistRefused, ReasonAssistScope,
-	ReasonNotGranted, ReasonCeiling,
+	ReasonNotAlone, ReasonNotGranted, ReasonCeiling,
 }
 
 // Admits reports a reason a rule ADMITS by — a permission held, the caller's

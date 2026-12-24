@@ -226,6 +226,15 @@
     "Advisor": {
       "additionalProperties": false,
       "properties": {
+        "acts_alone": {
+          "description": "Whether the Advisor's model may do by itself, while it looks into a finding, the few things that change no setting and stop nothing that works: check a model or a tool server, ask a model's vendor again, and try again what is down of a tool server. It proposes everything else, and a person decides. Absent: true. Only an administrator signed in as themselves can change it.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
         "deep": {
           "$ref": "#/$defs/AdvisorDeep",
           "description": "What one investigation by the Advisor's model may spend. It runs nightly, early on Monday before the weekly report, and when an administrator asks. A look into what causes a finding may spend a quarter of its tokens and half its minutes, up to 6 times a day."

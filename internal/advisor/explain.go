@@ -113,7 +113,7 @@ func GroundSummary(text string, r Report) error {
 			allowed = append(allowed, spellings(*m.Was)...)
 		}
 	}
-	for _, n := range []int{r.Opened, r.Resolved, r.Applied, r.Dismissed, len(r.Top)} {
+	for _, n := range []int{r.Opened, r.Resolved, r.EndedAlone, r.Applied, r.Dismissed, len(r.Top)} {
 		allowed = append(allowed, spellings(int64(n))...)
 	}
 	records := []string{}

@@ -1240,6 +1240,18 @@ export const WORKSPACES: WorkspaceRow[] = [
         group: "Company",
       },
       {
+        // AN ADMINISTRATOR'S, as the Advisor's own page is: what Crewlet's AI
+        // may do about the company with nobody asked.
+        key: "advisor",
+        label: "Advisor",
+        icon: "list-checks",
+        path: ["settings", "advisor"],
+        hint: "What the Advisor may do by itself, without asking anybody",
+        keywords: ["advisor", "by itself", "automatic", "autonomy", "fixes", "permission"],
+        group: "Company",
+        grants: ["admin"],
+      },
+      {
         key: "models",
         label: "Models & Fleets",
         icon: "cpu",

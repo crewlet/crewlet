@@ -977,6 +977,10 @@ func TestADraftIsCheckedOnlyByWhoMayWriteIt(t *testing.T) {
 	}
 	assistant := person(time.Minute)
 	assistant.Via, assistant.AssistScope = iam.AssistName(uuid.New()), iam.AssistScopeExec
+	// THE ADVISOR CHECKS A MODEL WITH NOBODY ASKED (ADR-3361), and a draft is one its own
+	// model wrote, after reading whatever a vendor said.
+	engine := person(time.Minute)
+	engine.Login, engine.Kind = "engine:advisor", iam.KindEngine
 
 	for _, tc := range []struct {
 		name   string
@@ -985,6 +989,7 @@ func TestADraftIsCheckedOnlyByWhoMayWriteIt(t *testing.T) {
 	}{
 		{"a stale proof", person(2 * time.Hour), "step_up_required"},
 		{"the assistant", assistant, ""},
+		{"the engine itself", engine, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1007,8 +1012,8 @@ func TestADraftIsCheckedOnlyByWhoMayWriteIt(t *testing.T) {
 	}
 
 	// THE ENTRY THE COMPANY RUNS stays models.check's, for the same stale
-	// proof and for the assistant on approval.
-	for _, caller := range []iam.Principal{person(2 * time.Hour), assistant} {
+	// proof, for the assistant on approval and for the engine alone.
+	for _, caller := range []iam.Principal{person(2 * time.Hour), assistant, engine} {
 		r := newRigAs(t, caller)
 		if code, body := r.do(t, http.MethodPost, "/llm/providers/default/check", `{"smoke": false}`, nil); code != http.StatusOK {
 			t.Errorf("a saved entry's check as %s = %d %v, want 200", caller.Login, code, body)

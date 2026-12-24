@@ -13,7 +13,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
+	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // lookSummary is a look's record as these tests' log reads it.
@@ -44,12 +46,14 @@ type fakeLook struct {
 	spent bool
 	// answer is what it says of a finding, nil for an answer with a cause.
 	answer func(advisor.Lookable) advisor.Looked
+	// does is what it does by itself before it answers, nil for nothing.
+	does func(ctx context.Context, findings []advisor.Lookable, keep duty.Keep)
 }
 
 func (f *fakeLook) Assigned() bool { return !f.unassigned }
 
 func (f *fakeLook) Look(ctx context.Context, now time.Time, findings []advisor.Lookable,
-	answered func(advisor.Looked)) (any, error) {
+	keep duty.Keep) (any, error) {
 
 	ids := []string{}
 	for _, l := range findings {
@@ -60,6 +64,9 @@ func (f *fakeLook) Look(ctx context.Context, now time.Time, findings []advisor.L
 	f.mu.Unlock()
 	if f.err != nil {
 		return lookSummary{spent: f.spent}, f.err
+	}
+	if f.does != nil {
+		f.does(ctx, findings, keep)
 	}
 	for _, l := range findings {
 		if f.release != nil {
@@ -77,7 +84,7 @@ func (f *fakeLook) Look(ctx context.Context, now time.Time, findings []advisor.L
 		if f.answer != nil {
 			out = f.answer(l)
 		}
-		answered(out)
+		keep.Answered(out)
 		if f.gave != nil {
 			f.gave <- struct{}{}
 		}
@@ -479,6 +486,123 @@ func TestAnAnswerTheLogRefusesKeepsItsOutcome(t *testing.T) {
 	}
 }
 
+// WHAT A LOOK DOES BY ITSELF IS ON EVERY FINDING IT IS FOR BEFORE IT IS SENT, and then how it
+// ended, under the look's own id. WHERE ONE OF THEM CANNOT TELL OF IT, nothing is sent, and
+// those told by then say so. Mutations: write it once it was answered; ask one finding alone;
+// answer no error where one could not be told; leave the others saying that it was sent.
+func TestWhatALookDoesByItselfIsOnItsFindingsBeforeItIsSent(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		refused string
+		want    []string
+		sent    bool
+	}{
+		"every one of them tells of it": {"", []string{"first 1 before", "second 1 before", "first 1 200", "second 1 200"}, true},
+		"the second cannot":             {"second", []string{"first 1 before", "first 1 not_sent"}, false},
+	} {
+		c := &clock{now: start}
+		l := &fakeLog{live: []advisor.Stored{unanswered("first", advisor.SeverityBlocks, start, time.Minute),
+			unanswered("second", advisor.SeverityBlocks, start, 0)}}
+		l.actErr = func(f advisor.Lookable, _ advisor.Act) error {
+			if f.ID == tc.refused {
+				return errors.New("statelog: no answer from the broker")
+			}
+			return nil
+		}
+		sent := false
+		p := &fakeLook{does: func(ctx context.Context, findings []advisor.Lookable, keep duty.Keep) {
+			act := advisor.Act{N: 1, Did: "Tried the model again", Method: "POST", Path: "/llm/providers/m/retry"}
+			if keep.Acted(ctx, findings, act) != nil {
+				return
+			}
+			sent = true
+			act.Status = 200
+			if err := keep.Acted(ctx, findings, act); err != nil {
+				t.Errorf("%s: how it ended was not kept: %v", name, err)
+			}
+		}}
+		d := lookingDuty(l, p, c)
+		step(t, d)
+		d.WaitLook()
+		if !slices.Equal(l.acts, tc.want) || sent != tc.sent {
+			t.Errorf("%s: kept %q and sent %t, want %q and %t", name, l.acts, sent, tc.want, tc.sent)
+		}
+		for _, run := range l.actRuns {
+			if run != l.looks[0].ID {
+				t.Errorf("%s: kept under %q, want the look's own id %q", name, run, l.looks[0].ID)
+			}
+		}
+	}
+}
+
+// A HOLDER WHOSE CLAIM RAN OUT DOES NOTHING BY ITSELF: a peer may hold the lease and be doing
+// the same. HOW A REQUEST ENDED IS WRITTEN ALL THE SAME, whatever ended the look meanwhile:
+// nobody else knows it. Mutations: send whatever the claim; write how it ended on the look's
+// own context alone.
+func TestAHolderPastItsLeaseDoesNothingByItself(t *testing.T) {
+	t.Parallel()
+	c := &clock{now: start}
+	l := &fakeLog{live: []advisor.Stored{unanswered("f", advisor.SeverityBlocks, start, 0)}}
+	var late error
+	p := &fakeLook{does: func(ctx context.Context, findings []advisor.Lookable, keep duty.Keep) {
+		act := advisor.Act{N: 1, Did: "Tried the model again"}
+		if err := keep.Acted(ctx, findings, act); err != nil {
+			t.Errorf("within its claim: %v", err)
+		}
+		c.now = start.Add(duty.LeaseTTL)
+		ended, end := context.WithCancel(ctx)
+		end()
+		act.Status = 200
+		if err := keep.Acted(ended, findings, act); err != nil {
+			t.Errorf("how it ended was not kept: %v", err)
+		}
+		late = keep.Acted(ctx, findings, advisor.Act{N: 2, Did: "Tried the model again"})
+	}}
+	d := lookingDuty(l, p, c)
+	d.Claim = func(context.Context) (bool, error) { return true, nil }
+	step(t, d)
+	d.WaitLook()
+	if late == nil {
+		t.Error("past its claim it may act all the same")
+	}
+	if want := []string{"f 1 before", "f 1 200", "f 2 not_sent"}; !slices.Equal(l.acts, want) {
+		t.Errorf("kept %q, want %q", l.acts, want)
+	}
+}
+
+// WHAT A LOOK SAYS IT ENDED IS CHECKED WHEN A CHANGE A PERSON APPLIED WOULD BE, by what the
+// finding is: two hours on for an error, which is read from the last hour's lines. Any other
+// answer is checked by nobody. Mutations: check none; check every answer; check each after a
+// week.
+func TestWhatALookSaysItEndedIsCheckedInItsFindingsOwnTime(t *testing.T) {
+	t.Parallel()
+	c := &clock{now: start}
+	l := &fakeLog{live: []advisor.Stored{unanswered("ended", advisor.SeverityBlocks, start, time.Minute),
+		unanswered("told", advisor.SeverityBlocks, start, 0)}}
+	p := &fakeLook{answer: func(f advisor.Lookable) advisor.Looked {
+		out := f.Unclear(nil)
+		out.Outcome, out.Cause = advisor.LookByHand, "The disk is full."
+		if f.ID == "ended" {
+			out.Outcome, out.Fixes = advisor.LookFixed, 1
+		}
+		return out
+	}}
+	d := lookingDuty(l, p, c)
+	step(t, d)
+	d.WaitLook()
+	if len(l.looked) != 2 {
+		t.Fatalf("kept %+v, want both answers", l.looked)
+	}
+	var none fleettime.Deadline
+	want := advisor.EffectDueOn(d.Fleet, advisor.Finding{Class: advisor.ClassEngineError, Source: advisor.SourceEvidence})
+	if got := l.looked[0].EffectDueAt; got != want || got == none {
+		t.Errorf("what it ended is checked at %v, want %v", got, want)
+	}
+	if got := l.looked[1].EffectDueAt; got != none {
+		t.Errorf("what it did not end is checked at %v, want never", got)
+	}
+}
+
 // NOTHING IS LOOKED INTO WITHOUT A MODEL, nor beside the investigation, which reads more
 // than a look would. Mutation: leave either out.
 func TestNoLookWithoutAModelOrBesideADeepRun(t *testing.T) {
@@ -551,6 +675,9 @@ func TestTheLogKeepsWhateverALookMaySay(t *testing.T) {
 	if advisor.MaxCauseBytes > advisordomain.MaxExplanationBytes || advisor.MaxAdviceBytes > advisordomain.MaxExplanationBytes {
 		t.Errorf("a cause of %d or an advice of %d bytes is past the %d the log keeps", advisor.MaxCauseBytes,
 			advisor.MaxAdviceBytes, advisordomain.MaxExplanationBytes)
+	}
+	if modelpass.MaxActs > advisordomain.MaxActs {
+		t.Errorf("one look does %d things by itself, the log keeps %d", modelpass.MaxActs, advisordomain.MaxActs)
 	}
 	if advisor.MaxLookedInto > advisordomain.MaxLookFindings {
 		t.Errorf("one look takes %d findings, the log %d", advisor.MaxLookedInto, advisordomain.MaxLookFindings)

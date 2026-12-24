@@ -792,7 +792,7 @@ func TestTheDispatcherSendsOnlyWhatItBuilds(t *testing.T) {
 		t.Errorf("a grant of other delegations was sent: %v", err)
 	}
 	unbound := auth.NewDispatcher(r.d)
-	if _, err := unbound.Do(t.Context(), read, get("/agents")); !errors.Is(err, auth.ErrDispatcherUnbound) {
+	if _, err := unbound.Do(t.Context(), read, get("/agents")); !errors.Is(err, auth.ErrUnbound) {
 		t.Errorf("an unbound dispatcher answered %v", err)
 	}
 	if err := rig.disp.Bind(rig.handler); err == nil {

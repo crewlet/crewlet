@@ -155,7 +155,8 @@ type Stored struct {
 	// EffectDueAt is when an applied finding's effect is checked, on the
 	// fleet's time: its fix is never found ineffective early.
 	EffectDueAt fleettime.Deadline
-	// AppliedFix is the option an applied finding's person sent, by its digest.
+	// AppliedFix is what an applied finding was applied with, by its digest: the option
+	// its person sent, or the one name of whatever a look did by itself.
 	AppliedFix string
 	// Ineffective are the options applied for its key that did not clear
 	// it, by digest: never offered again ([WithoutIneffective]).

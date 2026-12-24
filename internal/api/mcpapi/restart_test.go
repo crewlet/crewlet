@@ -253,10 +253,11 @@ func TestARestartAndARetryAreAskedOfTheFleetAndAuditedRefusalsIncluded(t *testin
 // EVERY ROUTE IS DECIDED ON ITS OWN VERB: the catalogue and the detail are
 // `tools.read`, everybody's in two readings, a restart is `tools.restart` and
 // a retry, which ends nothing that serves, `tools.retry`, each declared as
-// acting on the server its path names and keeping it, and the tests are
-// `tools.check`: a saved server's recording its latest test, a draft's and an
-// address's recording nothing. None of the tests that name no saved server
-// sits under /mcp-servers/{name}, where it would shadow a server of its name.
+// acting on the server its path names and keeping it, and a saved server's
+// test is `tools.check`, recording its latest. A draft's and an address's are
+// `tools.draft`, recording nothing: what they run is the caller's, so the verb
+// the Advisor may take alone never reaches them. Neither sits under
+// /mcp-servers/{name}, where it would shadow a server of its name.
 func TestEveryMCPRouteTakesItsVerb(t *testing.T) {
 	t.Parallel()
 	svc := restartSurface(t, &fakeRestarter{}, &recordedAudit{})
@@ -270,8 +271,8 @@ func TestEveryMCPRouteTakesItsVerb(t *testing.T) {
 		"POST /mcp-servers/{name}/retry":   authz.ActionToolsRetry,
 		"POST /mcp-servers/{name}/restart": authz.ActionToolsRestart,
 		"POST /mcp-servers/{name}/check":   authz.ActionToolsCheck,
-		"POST /mcp-checks":                 authz.ActionToolsCheck,
-		"POST /mcp-probe":                  authz.ActionToolsCheck,
+		"POST /mcp-checks":                 authz.ActionToolsDraft,
+		"POST /mcp-probe":                  authz.ActionToolsDraft,
 		// A STORED VALUE IS A CREDENTIAL, never the assistant's: its
 		// pointer's config.write is asked in the handler (values.go).
 		"PUT /mcp-servers/{name}/values/{key}": authz.ActionSecretWrite,
