@@ -400,7 +400,7 @@ func TestAStopEndsARelaunchsWaitForRoom(t *testing.T) {
 	for name, stopFirst := range map[string]bool{"the stop's write first": true, "the launch's write first": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			synctest.Test(t, func(t *testing.T) { stoppedInTheWait(t, stopFirst) })
+			stoppedInTheWait(t, stopFirst)
 		})
 	}
 }
@@ -427,51 +427,53 @@ func (s *withdrawOrder) WithdrawLaunch(ctx context.Context, turn, launch string,
 
 // stoppedInTheWait stops a relaunch waiting for room, inside a bubble.
 func stoppedInTheWait(t *testing.T, stopFirst bool) {
-	budget := NewBoxBudget(memoryRoom(4), nil)
-	rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-	claim := claimedRun(t, rig, true)
-	rig.coordinator.pending = &withdrawOrder{PendingStore: rig.coordinator.pending, stopFirst: stopFirst,
-		first: make(chan struct{})}
-	held, err := budget.Admit(t.Context(), memoryRoom(4), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held.Bind("box-other", "job-other")
-	budget.Recount(budget.Mark(), map[string]BoxHold{"box-other": {Launch: "job-other", Room: memoryRoom(4)}})
-	req := relaunchReq()
-	req.BoxRoom = memoryRoom(4)
-	done := make(chan error, 1)
-	go func() {
-		_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
-		done <- err
-	}()
-	synctest.Wait()
-	if now := rig.get("t1"); now.RoomWaitSince.IsZero() || now.Relaunch == nil {
-		t.Fatalf("the premise: a relaunch waiting for room; the row waits since %v, relaunching %+v",
-			now.RoomWaitSince, now.Relaunch)
-	}
-	by := RunStop{By: "Ada"}
-	if err := rig.coordinator.StopSeat(context.WithValue(t.Context(), byStop{}, true), "swe", by); err != nil {
-		t.Fatalf("StopSeat: %v", err)
-	}
-	time.Sleep(waitAsksEvery) // the bubble's clock: the wait asks after a stop on its tick
-	synctest.Wait()
-	select {
-	case err := <-done:
-		if !errors.Is(err, ErrRunEnding) {
-			t.Errorf("the stopped launch = %v, want ErrRunEnding", err)
+	synctest.Test(t, func(t *testing.T) {
+		budget := NewBoxBudget(memoryRoom(4), nil)
+		rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+		claim := claimedRun(t, rig, true)
+		rig.coordinator.pending = &withdrawOrder{PendingStore: rig.coordinator.pending, stopFirst: stopFirst,
+			first: make(chan struct{})}
+		held, err := budget.Admit(t.Context(), memoryRoom(4), nil, nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-	default:
-		t.Fatal("the launch still waits for room after its seat's work was stopped")
-	}
-	if stop, told := rig.coordinator.LaunchStopped("t1"); !told || stop.By != by.By {
-		t.Errorf("the launching frame is told of %+v, %v; want Ada's stop", stop, told)
-	}
-	if now := rig.get("t1"); now.LaunchID != claim.LaunchID || now.Relaunch != nil ||
-		!now.RoomWaitSince.IsZero() || now.Ending != nil {
-		t.Errorf("the stopped claim = job %q relaunching %+v waiting since %v ending %+v; want it left to its turn",
-			now.LaunchID, now.Relaunch, now.RoomWaitSince, now.Ending)
-	}
+		held.Bind("box-other", "job-other")
+		budget.Recount(budget.Mark(), map[string]BoxHold{"box-other": {Launch: "job-other", Room: memoryRoom(4)}})
+		req := relaunchReq()
+		req.BoxRoom = memoryRoom(4)
+		done := make(chan error, 1)
+		go func() {
+			_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			done <- err
+		}()
+		synctest.Wait()
+		if now := rig.get("t1"); now.RoomWaitSince.IsZero() || now.Relaunch == nil {
+			t.Fatalf("the premise: a relaunch waiting for room; the row waits since %v, relaunching %+v",
+				now.RoomWaitSince, now.Relaunch)
+		}
+		by := RunStop{By: "Ada"}
+		if err := rig.coordinator.StopSeat(context.WithValue(t.Context(), byStop{}, true), "swe", by); err != nil {
+			t.Fatalf("StopSeat: %v", err)
+		}
+		time.Sleep(waitAsksEvery) // The wait asks after its stop once a second.
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrRunEnding) {
+				t.Errorf("the stopped launch = %v, want ErrRunEnding", err)
+			}
+		default:
+			t.Fatal("the launch still waits for room after its seat's work was stopped")
+		}
+		if stop, told := rig.coordinator.LaunchStopped("t1"); !told || stop.By != by.By {
+			t.Errorf("the launching frame is told of %+v, %v; want Ada's stop", stop, told)
+		}
+		if now := rig.get("t1"); now.LaunchID != claim.LaunchID || now.Relaunch != nil ||
+			!now.RoomWaitSince.IsZero() || now.Ending != nil {
+			t.Errorf("the stopped claim = job %q relaunching %+v waiting since %v ending %+v; want it left to its turn",
+				now.LaunchID, now.Relaunch, now.RoomWaitSince, now.Ending)
+		}
+	})
 }
 
 // A NODE THAT DIES WITH A RELAUNCH RESERVED LEAVES ITS ANSWER UNHEARD, so the
