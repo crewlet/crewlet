@@ -229,8 +229,13 @@ func removeLoginFiles(layout boxLayout, names []string, stepped bool) error {
 		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
 	}
 	defer func() { _ = home.Close() }()
-	for _, rel := range slices.Concat(names, []string{GitAccessFile}) {
-		err = home.Remove(rel)
+	return removeFiles(layout, home, slices.Concat(names, []string{GitAccessFile}), stepped)
+}
+
+// removeFiles is [removeLoginFiles] of names alone, home being the box's.
+func removeFiles(layout boxLayout, home *os.Root, names []string, stepped bool) error {
+	for _, rel := range names {
+		err := home.Remove(rel)
 		if rel != GitAccessFile && stepped && movedSince(err) {
 			layout.saysUnplaced(rel, loginMoved(rel))
 		} else if err != nil && !absent(err) {
@@ -268,9 +273,14 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement, Seat: spec.Seat}); err != nil {
 		return nil, "", fmt.Errorf("sandbox: recording kept box %s's run: %w", kept.Box, err)
 	}
-	seeded := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
-	if err = recordCredentialMap(layout, seeded); err != nil {
-		localLog.Warn("local_sandbox_credential_map_unwritable", "sandbox_id", kept.Box, "error", err.Error())
+	// WHAT AN EARLIER TAKE PUT IN GOES FIRST, a launch of the turn having ended after it:
+	// the record written now names this launch's login alone.
+	if _, err = dropLogin(ctx, layout, nil, false); err != nil {
+		return nil, "", err
+	}
+	seeded, err := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
+	if err != nil {
+		return nil, "", err
 	}
 	touchAlive(layout)
 	if l.opts.Placement == Direct {

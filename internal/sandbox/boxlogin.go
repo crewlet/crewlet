@@ -85,10 +85,7 @@ func (l boxLayout) loginsElsewhere(seeded map[string]seededCredential) ([][]byte
 	}
 	var found [][]byte
 	for _, rel := range slices.Sorted(maps.Keys(held)) {
-		file := held[rel].beside
-		if c := held[rel]; c.moved {
-			file = &c.loginFile
-		}
+		file := held[rel].elsewhere()
 		switch {
 		case file == nil:
 		case file.err != nil:
@@ -97,7 +94,15 @@ func (l boxLayout) loginsElsewhere(seeded map[string]seededCredential) ([][]byte
 			found = append(found, file.content)
 		}
 	}
-	return found, nil
+	left, err := l.leftLogins()
+	if err != nil {
+		return nil, err
+	}
+	marked, err := l.contents(left)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: box %s: %w", l.id, err)
+	}
+	return append(found, marked...), nil
 }
 
 // LoginsElsewhere implements [loginHolder].
@@ -115,6 +120,9 @@ func (b *containerBox) LoginsElsewhere() ([][]byte, error) {
 // resumes may name a token that is now in neither the box nor the shared login.
 type droppedLogin struct {
 	values []string
+	// copies is what a copy of the login held that went from where the login lay before,
+	// the login itself staying ([boxLayout.stillAt]).
+	copies []string
 	// unread is why a file taken out could not be read, so the values are short.
 	unread error
 	// unrecorded is each file taken out that no record of the box's names.
@@ -235,6 +243,7 @@ const (
 	loginWrittenBack   = "written back"
 	loginLessened      = "lessened" // a file's settings are worked out, and not yet written
 	loginTakenOut      = "taken out"
+	loginLeft          = "left" // each place it lay at is clean, or the box marked
 	loginRecordRemoved = "record removed"
 	loginRecorded      = "recorded"
 	loginSeeded        = "seeded"
@@ -248,9 +257,10 @@ func (l boxLayout) loginStepped(step string) {
 
 // dropLogin takes out of the box at layout every login it was seeded with, and
 // every one at a path of kept, by its record's rule or kept's. In this order: its
-// logins' values read, what was refreshed written back, the files and then their
-// record removed. A box ended between any two writes back what its record says and
-// nothing else: no login is put in it while the record names the last one.
+// logins' values read, what was refreshed written back, the files taken out, each place
+// they lay at looked at ([boxLayout.leave]), and then their record removed. A box ended
+// between any two writes back what its record says and nothing else: no login is put in
+// it while the record names the last one.
 //
 // A path that leads out of the home is left alone ([boxLayout.loginPlace]). One in it
 // that the engine cannot get at FAILS THE DROP, since the home may hold a login still:
@@ -258,6 +268,11 @@ func (l boxLayout) loginStepped(step string) {
 // ran, they left it so, and it stays theirs. Which file is the login's, and which goes
 // beside it, is [boxLayout.copiesToDrop]'s to say.
 func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnessprofile.FileRule, stepped bool) (droppedLogin, error) {
+	if !stepped {
+		if err := layout.unmarked(); err != nil {
+			return droppedLogin{}, err
+		}
+	}
 	seeded, err := seededLogins(layout)
 	if err != nil {
 		return droppedLogin{}, fmt.Errorf("sandbox: reading which login box %s was seeded with: %w", layout.id, err)
@@ -277,7 +292,8 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 		return droppedLogin{}, err
 	}
 	lessSettingsAlone(home, places, seeded, by)
-	held, left, err := layout.copiesToDrop(home, places, seeded, stepped)
+	lay := maps.Clone(places)
+	held, left, err := layout.copiesToDrop(ctx, home, places, seeded, stepped)
 	if err != nil {
 		return droppedLogin{}, err
 	}
@@ -286,11 +302,11 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 		return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, err)
 	}
 	layout.loginStepped(loginWrittenBack)
-	whole, err := takeOutMixed(ctx, layout, home, places, seeded, by, stepped)
+	whole, lessened, err := takeOutMixed(ctx, layout, home, places, seeded, by, stepped)
 	if err != nil {
 		return droppedLogin{}, err
 	}
-	old, err := takeOutMixed(ctx, layout, home, left, seeded, by, stepped)
+	old, alsoLessened, err := takeOutMixed(ctx, layout, home, left, seeded, by, stepped)
 	if err != nil {
 		return droppedLogin{}, err
 	}
@@ -298,6 +314,15 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 		return droppedLogin{}, err
 	}
 	layout.loginStepped(loginTakenOut)
+	done := slices.Concat(lessened, alsoLessened) // what those hold yet is another service's
+	for _, rel := range slices.Sorted(maps.Keys(seeded)) {
+		for _, was := range slices.Compact([]string{seeded[rel].At, lay[rel]}) {
+			if err = layout.leave(home, rel, was, seeded[rel], done, stepped); err != nil {
+				return droppedLogin{}, err
+			}
+		}
+	}
+	layout.loginStepped(loginLeft)
 	if err = removeLoginRecord(layout); err != nil {
 		return droppedLogin{}, err
 	}
@@ -333,12 +358,13 @@ func broughtTo(seeded map[string]seededCredential, rel string) *harnessprofile.B
 
 // takeOutMixed takes the login, and the settings it came with, out of each file at
 // places that holds more ([harnessprofile.FileRule.Without]), and answers where those
-// lie that are to go whole: every other, and one that does not read in its format. One
-// whose place changed since is an error, but where stepped left ([dropLogin]).
+// lie that are to go whole, every other and one that does not read in its format, and
+// where those it took one out of. One whose place changed since is an error, but where
+// stepped left ([dropLogin]).
 func takeOutMixed(ctx context.Context, layout boxLayout, home *os.Root, places map[string]string,
-	seeded map[string]seededCredential, rules map[string]harnessprofile.FileRule, stepped bool) ([]string, error) {
+	seeded map[string]seededCredential, rules map[string]harnessprofile.FileRule, stepped bool) ([]string, []string, error) {
 
-	var whole []string
+	var whole, lessened []string
 	for _, rel := range slices.Sorted(maps.Keys(places)) {
 		at := places[rel]
 		content, present, err := readBoxFile(home, at)
@@ -354,7 +380,7 @@ func takeOutMixed(ctx context.Context, layout boxLayout, home *os.Root, places m
 			layout.saysUnplaced(rel, loginMoved(rel))
 			continue
 		case movedSince(err):
-			return nil, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, loginMoved(rel))
+			return nil, nil, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, loginMoved(rel))
 		case err != nil || rest == nil:
 			whole = append(whole, at)
 			continue
@@ -363,10 +389,12 @@ func takeOutMixed(ctx context.Context, layout boxLayout, home *os.Root, places m
 		if err = writeBoxFile(home, at, rest); movedSince(err) && stepped {
 			layout.saysUnplaced(rel, loginMoved(rel))
 		} else if err != nil {
-			return nil, fmt.Errorf("sandbox: taking the login out of %s in box %s: %w", rel, layout.id, err)
+			return nil, nil, fmt.Errorf("sandbox: taking the login out of %s in box %s: %w", rel, layout.id, err)
+		} else {
+			lessened = append(lessened, at)
 		}
 	}
-	return whole, nil
+	return whole, lessened, nil
 }
 
 // addressTakenOut says that names, each the address of a sign-in, were commented out
@@ -420,8 +448,14 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 	if err != nil {
 		return nil, droppedLogin{}, fmt.Errorf("sandbox: reading which login box %s was seeded with: %w", layout.id, err)
 	}
+	if !stepped {
+		if err = layout.unmarked(); err != nil {
+			return seeded, droppedLogin{}, err
+		}
+	}
 	if !another && loginCurrent(ctx, layout, seeded, files) {
-		return seeded, droppedLogin{}, layout.stillAt(seeded)
+		copies, stillErr := layout.stillAt(ctx, seeded, stepped)
+		return seeded, droppedLogin{copies: copies}, stillErr
 	}
 	var dropped droppedLogin
 	replaced := len(seeded) > 0
@@ -449,14 +483,15 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 // stillAt records where the files of seeded lie as a launch goes on with them, since a
 // setup step or the last run may have moved one behind a link: a harness that writes a
 // file in the link's place leaves the one it led to, which only the record then names
-// ([boxCopy]).
-func (l boxLayout) stillAt(seeded map[string]seededCredential) error {
+// ([boxCopy]). So a place it names no more is settled first: a known copy there goes
+// ([boxLayout.known]), its values answered, and anything else is [boxLayout.leave]'s.
+func (l boxLayout) stillAt(ctx context.Context, seeded map[string]seededCredential, stepped bool) ([]string, error) {
 	if len(seeded) == 0 {
-		return nil
+		return nil, nil
 	}
 	home, err := l.openHome()
 	if err != nil {
-		return fmt.Errorf("sandbox: opening box %s's home: %w", l.id, err)
+		return nil, fmt.Errorf("sandbox: opening box %s's home: %w", l.id, err)
 	}
 	defer func() { _ = home.Close() }()
 	places := map[string]string{}
@@ -466,17 +501,53 @@ func (l boxLayout) stillAt(seeded map[string]seededCredential) error {
 		if errors.As(placeErr, &unplaced) {
 			continue // ITS OLD PLACE STAYS ON RECORD, and the others' new ones go there
 		} else if placeErr != nil {
-			return fmt.Errorf("sandbox: looking where box %s's login lies: %w", l.id, placeErr)
+			return nil, fmt.Errorf("sandbox: looking where box %s's login lies: %w", l.id, placeErr)
 		}
 		places[rel] = at
 	}
-	if !nowAt(seeded, places) {
-		return nil
+	var gone []string
+	moved, taken := map[string]string{}, slices.Collect(maps.Values(places))
+	for _, rel := range slices.Sorted(maps.Keys(places)) {
+		rec, done := seeded[rel], taken
+		if rec.At == places[rel] {
+			continue
+		}
+		c := l.copyOf(home, rel, places[rel], rec, taken)
+		if old := c.elsewhere(); old != nil && l.known(ctx, *old, rec, c) {
+			values, lessened, takeErr := takeOutCopy(ctx, l, home, rel, old.at, seeded, stepped)
+			if takeErr != nil {
+				return gone, takeErr
+			}
+			gone, done = append(gone, values...), slices.Concat(taken, lessened)
+		}
+		if err = l.leave(home, rel, rec.At, rec, done, stepped); err != nil {
+			return gone, err
+		}
+		moved[rel] = places[rel]
 	}
+	if len(moved) == 0 {
+		return nil, nil
+	}
+	l.loginStepped(loginLeft)
+	nowAt(seeded, moved)
 	if err = recordCredentialMap(l, seeded); err != nil {
-		return fmt.Errorf("sandbox: recording where box %s's login lies: %w", l.id, err)
+		return gone, fmt.Errorf("sandbox: recording where box %s's login lies: %w", l.id, err)
 	}
-	return nil
+	return gone, nil
+}
+
+// takeOutCopy takes the copy of rel's login at at out of the box, as [dropLogin] does the
+// login, and answers the values it held, and at where the file holds more and stays.
+func takeOutCopy(ctx context.Context, layout boxLayout, home *os.Root, rel, at string,
+	seeded map[string]seededCredential, stepped bool) (values, lessened []string, err error) {
+
+	place, rules := map[string]string{rel: at}, map[string]harnessprofile.FileRule{rel: seeded[rel].Rule}
+	values = readLogins(home, seeded, rules, place).values
+	whole, lessened, err := takeOutMixed(ctx, layout, home, place, seeded, rules, stepped)
+	if err == nil {
+		err = removeFiles(layout, home, whole, stepped)
+	}
+	return values, lessened, err
 }
 
 // sourcesOf is the shared file each of seeded came from, by its path in the home.
@@ -600,7 +671,10 @@ func seedLoginless(ctx context.Context, layout boxLayout, files map[string]strin
 	if err != nil {
 		return nil, "", fmt.Errorf("sandbox: looking where box %s's login goes: %w", layout.id, err)
 	}
-	nowAt(seeded, places)
+	for _, seed := range seeds {
+		nowAt(seed.record, places)
+		maps.Copy(seeded, seed.record)
+	}
 	if err = recordCredentialMap(layout, seeded); err != nil {
 		return nil, "", fmt.Errorf("sandbox: recording the login box %s is seeded with: %w", layout.id, err)
 	}

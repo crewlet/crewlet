@@ -3471,10 +3471,10 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 			values = append(values, loginValuesOf(onHost)...)
 		}
 	}
-	if holder, holds := Inner(box).(loginHolder); holds && len(handed.Logins) > 0 {
+	if holder, holds := Inner(box).(loginHolder); holds {
 		elsewhere, err := holder.LoginsElsewhere()
 		if err != nil {
-			return nil, fmt.Errorf("%w: the login the box was seeded with could not be read again in the box: %w",
+			return nil, fmt.Errorf("%w: a login the box holds away from its path could not be read: %w",
 				ErrHandedUnknown, err)
 		}
 		for _, login := range elsewhere {

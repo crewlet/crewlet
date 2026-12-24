@@ -398,7 +398,7 @@ func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map
 	if !c.capturing() && !c.takesMemory(req.Spec.Harness) {
 		return ""
 	}
-	for _, value := range dropped.values {
+	for _, value := range slices.Concat(dropped.values, dropped.copies) {
 		renewed.record(value, time.Time{})
 	}
 	handed := handedSecrets(req, env).union(renewed)

@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -478,8 +477,11 @@ func TestABoxGivenNoneOfItsLoginAnswersThat(t *testing.T) {
 		if err = os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		seeded := seedCredentials(t.Context(), layout, b.files, b.rules)
-		if err = errors.Join(removeLoginRecord(layout), recordCredentialMap(layout, seeded)); err != nil {
+		if err = removeLoginRecord(layout); err != nil {
+			t.Fatal(err)
+		}
+		seeded, err := seedCredentials(t.Context(), layout, b.files, b.rules)
+		if err != nil {
 			t.Fatal(err)
 		}
 		box := &directBox{layout: layout, credentials: seeded}
@@ -505,7 +507,11 @@ func TestABoxGivenNoneOfItsLoginAnswersThat(t *testing.T) {
 		"nobody signed in":       {map[string]string{authRel: filepath.Join(t.TempDir(), "auth.json")}, ""},
 		"an entry with no files": {nil, ""},
 	} {
-		box := &directBox{layout: layout, credentials: seedCredentials(t.Context(), layout, tc.files, b.rules)}
+		seeded, err := seedCredentials(t.Context(), layout, tc.files, b.rules)
+		if err != nil {
+			t.Fatal(err)
+		}
+		box := &directBox{layout: layout, credentials: seeded}
 		dropped, err := box.HoldSeeded(t.Context(), tc.files, b.rules, nil)
 		if err != nil || dropped.keptOut != tc.want {
 			t.Errorf("%s: the login is answered as kept out for %q (%v), want %q", name, dropped.keptOut, err, tc.want)
