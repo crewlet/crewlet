@@ -133,7 +133,8 @@ engine's suite never runs.
 **The floor Node.** A box brings its own Node and npm, and the box helper
 supports Node `internal/browser/boxhelper.MinNodeMajor` (22) or newer with the
 npm that major bundles (`MinNPMMajor`, 10), so a case of the helper runs on
-that floor's newest release and its npm as well as on your own
+that floor's newest release and its npm as well as on your own, and a case of
+the Kimi Code run's driver on its Node
 (`internal/browser/boxhelper/boxhelpertest`'s `Floor`, `FloorNPM`, `Node` and
 `NPM`). Every make target that runs the whole suite depends on `make node`,
 which fetches the release [`scripts/node-pin.env`](scripts/node-pin.env) pins,
