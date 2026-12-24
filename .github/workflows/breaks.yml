@@ -1,0 +1,43 @@
+name: breaks
+on:
+  push:
+    branches: [tmp/agy-spent2]
+permissions:
+  contents: read
+jobs:
+  agy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, path: rig}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, path: tree, ref: 5e918bd5cc3d8a667a883d884b70bbaa2701f855}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: tree/go.mod, cache: false}
+      - name: compile the check
+        working-directory: tree
+        run: |
+          go run ./scripts/notehelper -out check -digest-file "$RUNNER_TEMP/digest"
+          go test -c -vet=off -o check/harnesscheck.test -ldflags "-X github.com/crewlet/crewlet/internal/notehelper/helpersource.digest=$(cat "$RUNNER_TEMP/digest")" ./internal/harnesscheck
+          tar --mode=a+rX -cf "$RUNNER_TEMP/check.tar" check
+          tar --mode=a+rX -C ../rig -cf "$RUNNER_TEMP/rig.tar" trace
+      - name: a user of its own for the vendor's code
+        run: |
+          chmod o= "$HOME"; mkdir "$RUNNER_TEMP/skel"
+          sudo useradd --create-home --skel "$RUNNER_TEMP/skel" --shell /bin/bash vendor
+          sudo tar -xf "$RUNNER_TEMP/check.tar" -C ~vendor --no-same-owner
+          sudo tar -xf "$RUNNER_TEMP/rig.tar" -C ~vendor --no-same-owner --transform 's/^trace/rig/'
+          V=$(echo ~vendor); printf '#!/bin/sh\ncd %s && exec sudo --user=vendor env -i HOME=%s USER=vendor LANG=C.UTF-8 PATH=%s/.local/bin:/usr/local/bin:/usr/bin:/bin "$@"\n' "$V" "$V" "$V" > "$RUNNER_TEMP/as-vendor"
+          chmod +x "$RUNNER_TEMP/as-vendor"
+      - name: install the newest release
+        run: |
+          "$RUNNER_TEMP/as-vendor" bash -o pipefail -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' </dev/null
+          "$RUNNER_TEMP/as-vendor" sh -c 'ls -la .local/bin; mv .local/bin/agy .local/bin/agy.real; install -m 755 rig/agy .local/bin/agy; agy --version'
+      - name: hold it to what the engine reads of it
+        run: |
+          "$RUNNER_TEMP/as-vendor" CREWLET_CHECK_HARNESS=antigravity-cli CREWLET_CHECK_HARNESS=antigravity-cli sh -c 'CREWLET_CHECK_KEEP=$HOME/k CREWLET_CHECK_REPORT=$HOME/report.txt timeout --kill-after=10 1200 check/harnesscheck.test -test.v -test.timeout=0 -test.run="^TestTheHarnessOnPathDoesWhatThisBuildReads$" >check.log 2>&1 </dev/null' || true
+          sudo pkill -KILL -u vendor || true
+          "$RUNNER_TEMP/as-vendor" cat report.txt || true
+          "$RUNNER_TEMP/as-vendor" bash -c 'for d in $(grep -lrE "429|RESOURCE_EXHAUSTED" trace | xargs -n1 dirname | sort -u); do echo "##### $d"; for f in args env status out err; do echo "=== $f"; head -c 14000 $d/$f; echo; done; done'
+          "$RUNNER_TEMP/as-vendor" bash -c 'for f in $(grep -lrE "429|RESOURCE_EXHAUSTED" k --include="*.log" --include="cli-*" 2>/dev/null | head -4); do echo "##### $f"; grep -nE "429|retry|Retry|attempt|quota" $f | cut -c1-400 | head -40; done' || true
