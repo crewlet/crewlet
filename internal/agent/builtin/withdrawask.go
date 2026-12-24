@@ -84,30 +84,20 @@ func (t *withdrawAsk) Description() string { return t.DescriptionAmong(nil) }
 // question on a work item, and asking again with the comment tool only where
 // offered holds it.
 func (t *withdrawAsk) DescriptionAmong(offered []string) string {
-	what, named, covered := "a question you asked that is still open, or a call your executor "+
-		"holds for a person's approval", "Name a question on a work item with `item` and `ask` "+
-		"(the question's comment id), or a question or held call your executor waits on with "+
-		"`run` (its turn id).", "name that work in `replaced_by`"
+	what := "a question you asked (`item` and `ask`), or a call or question your executor waits on (`run`)"
 	switch {
 	case !t.deps.tracker():
-		what, named, covered = "a question your executor asked a person that is still open, or a "+
-			"call it holds for a person's approval", "Name it with `run`, the turn id of the run "+
-			"that waits on it.", "say in `reason` what covers it"
+		what = "a question or a held call your executor waits on a person for (`run`)"
 	case t.deps.Desk == nil:
-		what, named = "a question you asked on a work item that is still open", "Name it with "+
-			"`item` and `ask` (the question's comment id)."
+		what = "a question you asked on a work item (`item` and `ask`)"
 	}
-	again := "withdraw it and ask again"
+	again := "ask again"
 	if slices.Contains(offered, toolname.CommentOnWorkItem) {
-		again += " with `" + toolname.CommentOnWorkItem + "`"
+		again += " with " + toolname.CommentOnWorkItem
 	}
-	return "Withdraw " + what + ", when it no longer fits: your access changed, the work moved " +
-		"on, or other work now covers it. " + named + " `reason` is required and is what the " +
-		"person reads in their Inbox: say why, in one or two sentences. When you record work that " +
-		"covers a question you asked (a pull request that now runs what you asked a person to " +
-		"run, another work item), withdraw the question in the same step and " + covered + ", so " +
-		"the person is not left answering what no longer needs them. A question's options never " +
-		"change once asked, so to re-word a question or change its options, " + again + "."
+	return "Withdraw " + what + ", as soon as it no longer fits or other work covers it, so nobody " +
+		"answers what is no longer needed. A question's options never change: to reword one, withdraw it " +
+		"and " + again + "."
 }
 
 // Parameters is the arguments of each half the tool is wired with: a question
@@ -116,7 +106,7 @@ func (t *withdrawAsk) Parameters() map[string]any {
 	properties := map[string]any{
 		"reason": map[string]any{
 			"type":        "string",
-			"description": "Why you withdraw it, as the person who reads it should hear it.",
+			"description": "Why, as the person reads it in their Inbox.",
 		},
 	}
 	if t.deps.tracker() {
@@ -126,17 +116,16 @@ func (t *withdrawAsk) Parameters() map[string]any {
 		}
 		properties["ask"] = map[string]any{
 			"type":        "string",
-			"description": "The question's comment id on that item. It must be yours and still open.",
+			"description": "The question's comment id.",
 		}
 		properties["replaced_by"] = map[string]any{
 			"type": "string",
-			"description": "What now covers the question, with `item` and `ask`: a link, " +
-				"such as a pull request's URL, or another work item. The person sees it " +
-				"beside your reason. For a work item: " + itemRef,
+			"description": "What covers the question now: a link, such as a pull request's URL, or a work item. " +
+				"For a work item: " + itemRef,
 		}
 	}
 	if t.deps.Desk != nil {
-		run := "The turn id of your executor run that waits on a person for a question or a held call."
+		run := "The turn id of the run that waits."
 		if t.deps.tracker() {
 			run += " Instead of `item` and `ask`."
 		}

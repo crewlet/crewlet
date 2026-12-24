@@ -37,12 +37,7 @@ var _ tools.SeatCallable = (*taskActivity)(nil)
 func (t *taskActivity) Name() string { return worklet.TaskActivityTool }
 
 func (t *taskActivity) Description() string {
-	return "What HAPPENED, in the order it happened: every change to one task " +
-		"or one project, with who made it and exactly which fields moved. A " +
-		"board says what is there now; this is the only way to ask what " +
-		"changed, and it answers at any age. Each change's text arrives " +
-		"fenced as text its maker wrote; the two fence lines are a label, " +
-		"not part of the change."
+	return "What changed on a task or a project, in order: who, when and which fields."
 }
 
 func (t *taskActivity) Parameters() map[string]any {
@@ -50,48 +45,38 @@ func (t *taskActivity) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"task": map[string]any{
-				"type": "string",
-				"description": "One task's whole history, by any key it " +
-					"has had or by its id. " + itemRef,
+				"type":        "string",
+				"description": itemRef,
 			},
 			"project": map[string]any{
-				"type": "string",
-				"description": "Everything that happened in one project. " +
-					"Beside `task` it is only checked: the task's whole history " +
-					"is answered, and a project the task is not in is refused.",
+				"type":        "string",
+				"description": "A key.",
 			},
 			"kinds": map[string]any{
-				"type": "string",
-				"description": "Comma-separated change kinds to keep, such as " +
-					"`status,assignee`, from: " + changeKindNames() +
-					". A kind that names a field (status, assignee, collaborators, " +
-					"watchers, tags, routed, relations) also keeps a change filed " +
-					"under another kind that moved that field. Omit for everything.",
+				"type":        "array",
+				"items":       map[string]any{"type": "string", "enum": spelled(worklet.ChangeKinds)},
+				"description": "Only these kinds of change.",
 			},
 			"actor": map[string]any{
-				"type": "string",
-				"description": "Who made the change — which is not the same " +
-					"question as whose work it is.",
+				"type":        "string",
+				"description": "Who made the change, by handle.",
 			},
 			"since": map[string]any{
-				"type": "string",
-				"description": "Resume from a position a previous answer's " +
-					"`next_cursor` carried, or an RFC3339 instant.",
+				"type":        "string",
+				"description": "An RFC 3339 instant, or an earlier answer's `next_cursor`.",
 			},
 			"q": map[string]any{
 				"type": "string",
-				"description": "Text to find in a change's own excerpt. It " +
-					"needs either `task`, or `project` with a `since` inside " +
-					"90 days — at company scope it would read every change " +
-					"ever made.",
+				"description": "Text in a change's excerpt. Needs `task`, or `project` with a " +
+					"`since` within 90 days.",
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"description": "At most 200, which is also the default.",
+				"description": "At most 200, the default.",
 			},
 			"cursor": map[string]any{
 				"type":        "string",
-				"description": "The `next_cursor` of the previous page.",
+				"description": "The previous page's `next_cursor`.",
 			},
 		},
 	}
@@ -126,10 +111,8 @@ func (t *taskActivity) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	// naming the set ([worklet.ErrBadQuery], which [readFailure] words as an
 	// argument to change); unchecked, a mistyped kind would answer an empty
 	// feed that reads like a project where nothing happened.
-	for _, kind := range strings.Split(argString(args, "kinds"), ",") {
-		if kind = strings.TrimSpace(kind); kind != "" {
-			q.Kinds = append(q.Kinds, worklet.ChangeKind(kind))
-		}
+	for _, kind := range argStrings(args, "kinds") {
+		q.Kinds = append(q.Kinds, worklet.ChangeKind(kind))
 	}
 	// NEITHER KEY NAMED IS THE SEAT'S OWN PROJECT, not the whole company: a
 	// company-wide feed is expensive and almost never what was meant.
@@ -179,16 +162,6 @@ func (t *taskActivity) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		"Ask for fewer with `limit`, or narrow with `kinds`, `actor` or `since`.")
 }
 
-// changeKindNames is every change kind, for the schema that offers them: the
-// set a model picks from is the one the read refuses anything outside of.
-func changeKindNames() string {
-	names := make([]string, len(worklet.ChangeKinds))
-	for i, kind := range worklet.ChangeKinds {
-		names[i] = "`" + string(kind) + "`"
-	}
-	return strings.Join(names, ", ")
-}
-
 type myWork struct{ deps WorkDeps }
 
 var (
@@ -207,16 +180,9 @@ func (t *myWork) Description() string { return t.DescriptionAmong(nil) }
 // comment tool it names, which a surface serving the reads alone is not
 // (ADR-0214).
 func (t *myWork) DescriptionAmong(offered []string) string {
-	return "Everything you are expected to look at, in one call: your " +
-		"priorities in the order somebody put them, the work you hold, the " +
-		"questions waiting on your answer" + ifOffered(offered, worklet.CommentOnWorkTool,
-		" with the call that answers each") + ", " +
-		"the checklist items you claimed on other people's tasks, what you " +
-		"were brought onto, what moved on what you follow, what just " +
-		"became workable, and the work you hold that others' work waits on, " +
-		"the most waited on first. Call this first. Each question arrives fenced as " +
-		"text its asker wrote; the two fence lines are a label, not part of " +
-		"the question. " + flowSentence
+	return "Everything you are expected to look at: your priorities, the work you hold, the questions " +
+		"waiting on you" + ifOffered(offered, worklet.CommentOnWorkTool, " with the call that answers each") +
+		", what moved and what waits on you. Call it first. " + flowSentence
 }
 
 func (t *myWork) Parameters() map[string]any {

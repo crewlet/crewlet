@@ -68,8 +68,7 @@ func (t *watchWorkItem) Parameters() map[string]any {
 			},
 			"until": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("When the item comes back regardless, as `due` on %s "+
-					"(2031-04-16, an instant, +3d); at most %d days ahead.",
+				"description": fmt.Sprintf("When it comes back regardless, spelled as `due` on %s; at most %d days ahead.",
 					UpdateWorkItemTool, int(watch.MaxDuration.Hours()/24)),
 			},
 			"wake_on": map[string]any{

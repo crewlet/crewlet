@@ -37,25 +37,12 @@ type ProjectReader interface {
 
 type listProjects struct{ deps WorkDeps }
 
-var (
-	_ tools.SeatCallable   = (*listProjects)(nil)
-	_ tools.DescribedAmong = (*listProjects)(nil)
-)
+var _ tools.SeatCallable = (*listProjects)(nil)
 
 func (t *listProjects) Name() string { return worklet.ListProjectsTool }
 
-// Description is [listProjects.DescriptionAmong] for a reader offered nothing
-// beside it.
-func (t *listProjects) Description() string { return t.DescriptionAmong(nil) }
-
-// DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the create that refuses any other project named where the reader holds it,
-// which a surface serving the reads alone does not (ADR-0214).
-func (t *listProjects) DescriptionAmong(offered []string) string {
-	return "The projects this company files work into, with how much work " +
-		"each holds — waiting (todo), started (active), done and closed — " +
-		"who leads it and when it is meant to be finished." + ifOffered(offered, worklet.CreateWorkItemTool,
-		" "+worklet.CreateWorkItemTool+" refuses a project that is not here.")
+func (t *listProjects) Description() string {
+	return "The projects work is filed into: each one's key, lead, target date, and how much work it holds."
 }
 
 func (t *listProjects) Parameters() map[string]any {
@@ -63,22 +50,18 @@ func (t *listProjects) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"q": map[string]any{
-				"type": "string",
-				"description": "Narrows by a word in the key, the name or the " +
-					"purpose. Omit for every project.",
+				"type":        "string",
+				"description": "A word in the key, the name or the purpose.",
 			},
 			"unit": map[string]any{
-				"type": "string",
-				"description": "Narrows to the projects one unit of the org " +
-					"chart owns, by that unit's id or its name.",
+				"type":        "string",
+				"description": "Only the projects one unit owns, by its id or name.",
 			},
 			"archived": map[string]any{
 				"type": "string",
 				"enum": worklet.ArchivedModeNames(),
-				"description": "Which set: `false` for the live projects, " +
-					"`only` for the retired ones alone, `true` for both. " +
-					"Default `false` — no new work is filed into a retired " +
-					"project.",
+				"description": "`only` lists just the retired projects, `true` both. Default " +
+					"`false`.",
 			},
 			"sort": map[string]any{
 				"type": "string",
@@ -86,19 +69,12 @@ func (t *listProjects) Parameters() map[string]any {
 				// is a refusal a model cannot act on. No `enum`: the
 				// leading `-` doubles the set, and fourteen entries teach
 				// less than the sentence.
-				"description": "Orders the whole company's projects before " +
-					"the page is taken, so `-active` is the most started work " +
-					"anywhere rather than the most of one page, and `target` " +
-					"the soonest target date (projects with none last). One of " +
-					words.Or(worklet.ProjectSortNames()) +
-					", each optionally with a leading `-` for descending. " +
+				"description": "One of " + words.Or(worklet.ProjectSortNames()) + ", with a leading `-` for descending. " +
 					"Default " + string(worklet.ProjectSortKey) + ".",
 			},
 			"limit": map[string]any{
-				"type": "integer",
-				"description": "At most 50, which is also the default. A " +
-					"company with more projects than that answers with " +
-					"`total` beside `truncated`: narrow with q or unit.",
+				"type":        "integer",
+				"description": "At most 50, the default.",
 			},
 		},
 	}
@@ -163,13 +139,9 @@ var _ tools.SeatCallable = (*describeProject)(nil)
 func (t *describeProject) Name() string { return worklet.DescribeProjectTool }
 
 func (t *describeProject) Description() string {
-	return "Everything one project expects of the work filed into it: the six " +
-		"statuses with what each means, the types it files, the custom fields " +
-		"grouped by which type they apply to (required ones first, with their " +
-		"options), its tags, its default assignee and its lead. Read this " +
-		"before filing into a project you have not " +
-		"used — a create refused for a missing required field is one round " +
-		"this call would have saved."
+	return "What one project expects of the work filed into it: its types, custom fields and " +
+		"which are required, tags, default assignee and lead. Read it before you file into a " +
+		"project you haven't used."
 }
 
 func (t *describeProject) Parameters() map[string]any {
@@ -177,15 +149,12 @@ func (t *describeProject) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"project": map[string]any{
-				"type": "string",
-				"description": "The project key, as " + worklet.ListProjectsTool + " reports it. " +
-					"Omit for your own.",
+				"type":        "string",
+				"description": "A key. Your own by default.",
 			},
 			"for_type": map[string]any{
-				"type": "string",
-				"description": "Narrows the fields to the ones that apply to " +
-					"one task type, plus the ones that apply to every type. " +
-					"Pass the type you are about to file.",
+				"type":        "string",
+				"description": "Only the fields that apply to this type.",
 			},
 		},
 	}

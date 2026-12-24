@@ -509,9 +509,9 @@ func (t *commentOnArtifact) Parameters() map[string]any {
 // artifactAsks is an artifact comment's: an ask wakes whom it names, or the
 // artifact's owner and the agents in the thread.
 var artifactAsks = asksSurface{
-	asked: "The agents you @-mention are woken and must answer; naming nobody, the " +
-		"artifact's owner, the assignees of its work items and the agents in the thread are.",
-	quiet: "the people it reaches are told.",
+	asked: " wakes the agents you @-mention, or with none the artifact's owner, its work " +
+		"items' assignees and the thread's agents",
+	quiet: "wakes no agent",
 }
 
 func (t *commentOnArtifact) Call(ctx context.Context, args map[string]any) (tools.Result, error) {

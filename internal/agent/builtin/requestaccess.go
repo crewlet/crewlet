@@ -36,18 +36,11 @@ var _ tools.SeatCallable = (*requestAccess)(nil)
 func (t *requestAccess) Name() string { return RequestAccessTool }
 
 func (t *requestAccess) Description() string {
-	return "Ask a person for one more kind of access your work needs, on the work item " +
-		"that needs it: " + accessList() + " with `access`; or, with `integration` and " +
-		"`permission`, one permission at an integration beside your level there, as its " +
-		"catalogue names it, on the entries in `scope` or its whole reach, granted for `hours` " +
-		"or for good. When an integration refuses you for a permission your credential lacks (" +
-		grantLaneTerms(func(w seataccess.GrantTerms) string { return w.Refusal }) + "), ask for " +
-		"that permission here; never ask a person to change your credential at the vendor by " +
-		"hand. Your access is your Crewlet grant, which an " +
-		"administrator sets in Crewlet, never at the vendor. The person sees the exact " +
-		"change to your access and decides; nothing changes until they apply it, and you " +
-		"are told your new access on your next turn. Ask an administrator, who can grant " +
-		"it, and say in `why` what you tried and what the access is for. " + outsideList
+	return "Ask an administrator for one access your work needs, on the work item that needs it: an " +
+		"`access`, or the `permission` an `integration` refused you. They see the exact change and " +
+		"decide; you are told on your next turn. Your access is set in Crewlet, so never ask anyone to " +
+		"change your credential at the vendor. Ask for a level or a scope in words, with " +
+		CommentOnWorkTool + "."
 }
 
 // outsideList is what a seat does for access neither form names.
@@ -64,33 +57,27 @@ func (t *requestAccess) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"item": map[string]any{"type": "string",
-				"description": "The work item that needs the access. " + itemRef},
+				"description": itemRef},
 			"ask": map[string]any{"type": "string",
-				"description": "The handle of the person to ask: an administrator."},
+				"description": "An administrator's handle."},
 			"access": map[string]any{"type": "string", "enum": keys,
-				"description": "The one access to ask for. Leave it out to ask for an integration's permission."},
-			"integration": map[string]any{"type": "string",
-				"description": "The integration whose permission you lack: one of " + grantLaneList() + "."},
+				"description": "`" + string(advisor.AccessHealth) + "` is to watch the engine's health and wake on its alarms; the " +
+					"rest are GitHub permissions."},
+			"integration": map[string]any{"type": "string", "enum": spelled(seataccess.GrantLanes())},
 			"permission": map[string]any{"type": "string",
-				"description": "The one permission to ask for at `integration`, as its catalogue names it: " +
-					grantLaneTerms(func(w seataccess.GrantTerms) string { return w.Permission }) + "."},
+				"description": "The one permission it refused you, named as Your access says."},
 			"scope": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Where the permission applies: " +
-					grantLaneTerms(func(w seataccess.GrantTerms) string { return w.Scope }) +
-					". Leave it out for the permission's whole reach."},
+				"description": "Where it applies, named as Your access says."},
 			"hours": map[string]any{"type": "integer", "minimum": seataccess.MinGrantHours,
 				"maximum": seataccess.MaxGrantHours,
-				"description": fmt.Sprintf("How long the change needs it, %d to %d hours; %d when left out. "+
-					"The person may grant it for good instead, except a permission granted for one change, "+
-					"which lasts %d hour when left out and never past its own bound.", seataccess.MinGrantHours,
-					seataccess.MaxGrantHours, seataccess.DefaultGrantHours, seataccess.MinGrantHours)},
+				"description": fmt.Sprintf("%d to %d, %d by default; %d for a permission granted for one change.",
+					seataccess.MinGrantHours, seataccess.MaxGrantHours, seataccess.DefaultGrantHours,
+					seataccess.MinGrantHours)},
 			"target": map[string]any{"type": "string",
-				"description": "What the one change you need it for changes, as the integration names it, " +
-					"such as a bucket's name. Required for a permission granted for one change; the person " +
-					"and your access are told it."},
+				"description": "What the one change is to, such as a bucket. Required for a " +
+					"permission granted for one change."},
 			"why": map[string]any{"type": "string",
-				"description": fmt.Sprintf("What you tried and what the access is for, in at "+
-					"most %d bytes. It is the person's reason to say yes.", MaxAccessReasonBytes)},
+				"description": fmt.Sprintf("What you tried and what it is for, at most %d bytes.", MaxAccessReasonBytes)},
 		},
 		"required": []any{"item", "ask", "why"},
 	}

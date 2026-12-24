@@ -33,42 +33,28 @@ func scheduleSchema(update bool) map[string]any {
 	}
 	out := map[string]any{
 		"due": map[string]any{
-			"type": nullable("string"),
-			"description": "When this is due: a date (2031-04-16), an instant, " +
-				"or one of the relative words `due=` filters on — today, " +
-				"tomorrow, eow (the week's end: midnight ending Sunday, " +
-				"since a week starts on Monday), eom (midnight ending the " +
-				"month), or an offset like +7d." + clears,
+			"type":        nullable("string"),
+			"description": "A date (2031-04-16), an instant, today, tomorrow, eow, eom or an offset like +7d." + clears,
 		},
 		"start": map[string]any{
-			"type": nullable("string"),
-			"description": "When work on this should start, in the same " +
-				"spellings as `due`." + clears,
+			"type":        nullable("string"),
+			"description": "Spelled as `due`." + clears,
 		},
-		"estimate_minutes": map[string]any{
-			"type": nullable("integer"),
-			"description": "How long this is expected to take, in minutes. " +
-				"The other half of the size, beside `points`." + clears,
-		},
+		"estimate_minutes": map[string]any{"type": nullable("integer")},
 		"points": map[string]any{
-			"type": nullable("number"),
-			"description": "How big this is on the team's own scale. The " +
-				"other half of the size above." + clears,
+			"type":        nullable("number"),
+			"description": "Its size on the team's own scale." + clears,
 		},
 	}
 	if update {
 		out["wait_until"] = map[string]any{
 			"type": nullable("string"),
-			"description": "Set the item aside until a real date, in the spellings of `due`: " +
-				"you are not handed it before then, and are handed it once when it comes. " +
-				"It is the item's `start`, with `wait_reason` beside it. null ends the wait. " +
-				"A wait on a person is an `ask` on " + CommentOnWorkTool + ", never a date: " +
-				"an agent's wait whose reason names a person it has not asked is refused.",
+			"description": "Set it aside until then, spelled as `due`; null ends the wait. To wait on a person, ask " +
+				"them with `ask` on " + CommentOnWorkTool + " instead.",
 		}
 		out["wait_reason"] = map[string]any{
-			"type": "string",
-			"description": "Required with `wait_until`: one line saying what the item " +
-				"waits for, shown beside the date.",
+			"type":        "string",
+			"description": "With `wait_until`, required: what it waits for, in one line.",
 		}
 	}
 	return out
