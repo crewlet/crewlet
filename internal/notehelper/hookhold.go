@@ -37,7 +37,8 @@ import (
 
 // hookHoldMargin is how long before the harness's limit on the hook the ask
 // gives up: a try in flight ends with its context at once, so this covers the
-// answer written, the beat started, and the hook started before this process.
+// answer written, the beat started, and the hook started before this process, as
+// well as a note's take under way and the last one, [onceBudget] each at most.
 const hookHoldMargin = time.Minute
 
 // hookFirstLook bounds the looks before one reads the run's work, and the
@@ -199,9 +200,10 @@ func owned(path string, mark []byte, outlived error) func() error {
 // or `none`, the last also for every failure, so the finish goes on as one
 // that asks nothing; or [doNote], a note that came meanwhile, or by the end of
 // the ask: with no `say` to hand over, this is the run's last step to read one,
-// so it takes once more, and an `end` it crossed is not marked. A hook given -asking asks, marks and hands on a note only
-// while it holds this firing's mark ([stopAsk.rest]): one its run outlived
-// would write the next job's tries, note and beat, and end that job's harness.
+// so it takes once more, and an `end` it crossed is not marked. A hook given
+// -asking asks, marks and hands on a note only while it holds this firing's mark
+// ([stopAsk.rest]): one its run outlived would write the next job's tries, note
+// and beat, and end that job's harness.
 func (a stopAsk) ask(ctx context.Context, f flags, cfg takeConfig, stderr io.Writer, name string, look hookLook,
 	left func(context.Context) (*int, error)) (holdWord, int) {
 	logger := log.New(stderr, "notehelper: ", 0)
