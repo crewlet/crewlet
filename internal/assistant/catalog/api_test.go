@@ -579,11 +579,11 @@ func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
 		{op: "restart", title: "Restart node node-b", query: map[string]any{"now": "true"},
 			says: []string{"ends the turns", "run those turns again"}, not: []string{"although"}},
 		{op: "restart", title: "Restart node node-b", query: map[string]any{"force": "true"},
-			says: []string{"although another node is away", "unable to write", "lose for good"}},
+			says: []string{"although another node is away", "unable to write", "lose for good", "leave this node down"}},
 		{op: "drain", title: "Drain node node-b", query: map[string]any{"force": "true"},
 			says: []string{"finishes the turns", "takes no work until it is restarted",
 				"although another node is away"},
-			not: []string{"goes down", "unable to write", "lose for good"}},
+			not: []string{"goes down", "unable to write", "lose for good", "this node down"}},
 	} {
 		query := map[string]any{"confirm": "node-b"}
 		maps.Copy(query, c.query)
