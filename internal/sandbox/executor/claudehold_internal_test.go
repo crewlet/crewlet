@@ -3,8 +3,11 @@ package executor
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -104,8 +107,8 @@ func claudeGate(t *testing.T, p Paths, release, env string) (args, shell, blocks
 // notes; the shells' bound is raised in both, and a value the box sets stands.
 //
 // Mutations, each red: a floor nothing is under; the settings unread; a refusal in
-// place of the line; the cap over a larger one of the box's; the shells' bound over
-// the box's own, or only with the plugin.
+// place of the line; the cap over a larger one of the box's, or over one past the
+// shell's integers; the shells' bound over the box's own, or only with the plugin.
 func TestABoxWhoseHookCannotAskStillStartsItsClaudeRun(t *testing.T) {
 	t.Parallel()
 	day := strconv.FormatInt(claudeShellMost.Milliseconds(), 10)
@@ -122,6 +125,7 @@ func TestABoxWhoseHookCannotAskStillStartsItsClaudeRun(t *testing.T) {
 		"its settings run no hook":      {release: "2.1.358", off: "disableAllHooks in /etc/x", shell: day, said: "disableAllHooks in /etc/x"},
 		"the box's own shell bound":     {release: "2.1.358", env: "export BASH_MAX_TIMEOUT_MS=60000", asks: true, shell: "60000", blocks: "1000"},
 		"the box's own larger cap":      {release: "2.1.358", env: "export CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=5000", asks: true, shell: day, blocks: "5000"},
+		"the box's own cap of any size": {release: "2.1.358", env: "export CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=100000000000000000000", asks: true, shell: day, blocks: "100000000000000000000"},
 		"the box's own smaller cap":     {release: "2.1.358", env: "export CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=3", asks: true, shell: day, blocks: "1000"},
 		"a cap of the box's, no number": {release: "2.1.358", env: "export CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=x", asks: true, shell: day, blocks: "1000"},
 	} {
@@ -248,11 +252,56 @@ func TestAClaudeRunItsShellsHoldIsLeftToTheHookThatAsks(t *testing.T) {
 				// The agent has a turn, and its result: counted afresh.
 				stream(claudeAsked, claudeShells, claudeDone, claudeAsked)+looks(1)+
 				stream(claudeAsked, claudeShells, claudeDone, claudeAsked, claudeDone)+looks(claudeHeldLooks)+
-				"echo then\n"+looks(1)+": > "+shellword.Quote(mark(p))+"\nhn=0\necho unmarked\n"+looks(1)))
+				"echo then\n"+looks(1)+": > "+shellword.Quote(mark(p))+"\nheldlooks=0\necho unmarked\n"+looks(1)))
 			if want := "then\nover 1\nunmarked\nover 1\n"; got != want {
 				t.Errorf("the run is over as\n%s\nwant\n%s", got, want)
 			}
 		})
+	}
+}
+
+// THE HOLD'S NAMES ARE ITS OWN: its parts run in the shell of the rest of the
+// script, so a name one of them sets that the rest sets or reads too is changed
+// under the other. The home's hold keeps the machine's name in `hn`, and a count
+// of looks named so read it for a number.
+//
+// Mutation: name the count of looks `hn`.
+func TestTheHoldsNamesAreNoneOfTheRestOfTheScripts(t *testing.T) {
+	t.Parallel()
+	p := museScriptHome(t, nil)
+	req, h := claudeHeldRequest(), ClaudeCode{}
+	const id, fresh = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	continued := Session{ID: id, Continues: true, Fresh: fresh, Replaces: true}
+	set := regexp.MustCompile(`(?:^|[\s;&|({!])([A-Za-z_][A-Za-z0-9_]*)(?:=|\(\) \{)|\bfor ([A-Za-z_][A-Za-z0-9_]*) in `)
+	names := func(parts ...string) map[string]bool {
+		found := map[string]bool{}
+		for _, m := range set.FindAllStringSubmatch(strings.Join(parts, "\n"), -1) {
+			found[m[1]+m[2]] = true
+		}
+		return found
+	}
+	watch, after := claudeEnds(p, true)
+	own := names(claudeHoldGate(req, p), claudeHoldRoute(req, continued, p), holdStops(p), watch, after)
+	// The watch and its stop take the place of those of a run that asks nothing.
+	for name := range names(claudeEnds(p, false)) {
+		delete(own, name)
+	}
+	for _, name := range []string{"claudeheld", "heldwhy", "holdstop", "hkp"} {
+		if !own[name] {
+			t.Fatalf("the hold's names are read as %v, without %s", slices.Sorted(maps.Keys(own)), name)
+		}
+	}
+	req.Hold = ""
+	rest := h.Script(req, h.Session(req), p, "/box/mcp.json")
+	req.Resume = id
+	rest += "\n" + h.Script(req, continued, p, "/box/mcp.json")
+	if !regexp.MustCompile(`\bhn\b`).MatchString(rest) {
+		t.Fatal("the rest of the script no longer names the machine `hn`: this case compares too little of it")
+	}
+	for _, name := range slices.Sorted(maps.Keys(own)) {
+		if regexp.MustCompile(`\b` + name + `\b`).MatchString(rest) {
+			t.Errorf("the hold sets %s, which the rest of the script names too", name)
+		}
 	}
 }
 

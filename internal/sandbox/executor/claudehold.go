@@ -133,15 +133,16 @@ func claudeHoldGate(req sandbox.RunRequest, paths Paths) string {
 	}
 	q := shellword.Quote
 	return fmt.Sprintf(`[ -n "${BASH_MAX_TIMEOUT_MS+set}" ] || export BASH_MAX_TIMEOUT_MS=%[1]d
-if ! at %[2]s; then hw="this box runs Claude Code $n, older than %[3]s, the oldest that asks"
-elif [ ! -x %[4]s ]; then hw='this box has no build of the program that asks'
-elif [ -s %[5]s ]; then hw=$(cat %[5]s)
-else hw=; set -- "$@" --plugin-dir %[6]s --include-hook-events
-  case ${CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-0} in *[!0-9]*) false;; *) [ "${CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-0}" -ge %[7]d ];; esac 2> /dev/null || export CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=%[7]d
+if ! at %[2]s; then heldwhy="this box runs Claude Code $n, older than %[3]s, the oldest that asks"
+elif [ ! -x %[4]s ]; then heldwhy='this box has no build of the program that asks'
+elif [ -s %[5]s ]; then heldwhy=$(cat %[5]s)
+else heldwhy=; set -- "$@" --plugin-dir %[6]s --include-hook-events
+  %[8]s || export CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=%[7]d
 fi
-[ -z "$hw" ] || printf 'crewlet: the run does not ask what to do with work it leaves running: %%s. Its sub-agents are waited for and its shells end with it\n' "$hw" >&2
+[ -z "$heldwhy" ] || printf 'crewlet: the run does not ask what to do with work it leaves running: %%s. Its sub-agents are waited for and its shells end with it\n' "$heldwhy" >&2
 `, claudeShellMost.Milliseconds(), floorArgs(claudeHoldFloor), claudeHoldFloor, q(paths.ClaudeNoteHelper()),
-		q(paths.ClaudeHooksOffBy()), q(paths.ClaudeHoldPlugin()), claudeBlockCap)
+		q(paths.ClaudeHooksOffBy()), q(paths.ClaudeHoldPlugin()), claudeBlockCap,
+		sizePast("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP", claudeBlockCap-1))
 }
 
 // claudeHoldRoute is the part of it, once the session is decided, that hands a
@@ -177,9 +178,9 @@ func claudeEnds(paths Paths, hold bool) (watch, after string) {
 	}
 	q := shellword.Quote
 	ended := "[ -s " + q(paths.HoldEnded()) + " ]"
-	watch, _ = overWatch(paths, fmt.Sprintf(`{ %s || { { %s || { hn=0; false; }; } && ! claudeheld; }; }`, ended, over),
+	watch, _ = overWatch(paths, fmt.Sprintf(`{ %s || { { %s || { heldlooks=0; false; }; } && ! claudeheld; }; }`, ended, over),
 		"if "+ended+`; then kill -TERM "$harness"; else kill -INT "$harness"; fi; `+overLeaves)
-	watch = fmt.Sprintf(`claudeheld() { { [ -s %s ] || [ -s %s ]; } && [ "${hn:-0}" -lt %d ] && hn=$((${hn:-0} + 1)); }
+	watch = fmt.Sprintf(`heldlooks=0; claudeheld() { { [ -s %s ] || [ -s %s ]; } && [ "$heldlooks" -lt %d ] && heldlooks=$((heldlooks + 1)); }
 `, q(paths.HoldAsking()), q(paths.HoldBeat()), claudeHeldLooks) + watch
 	after = fmt.Sprintf(`[ -z "${opid:-}" ] || { kill "$opid" 2> /dev/null; wait "$opid" 2> /dev/null; }
 opid= over=; if [ -e %s ] && [ -z "$endasked" ]; then
