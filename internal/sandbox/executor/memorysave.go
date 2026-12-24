@@ -57,6 +57,13 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		slices.Contains(slices.Concat(rec.Uncleared, rec.Unlisted, rec.InCheckout), dir) {
 		return take, nil
 	}
+	links, err := rec.setupLinksNow(ctx, box, paths)
+	if err != nil {
+		return sandbox.MemoryTake{}, err
+	}
+	if row.behindLinks(paths, places, links)[dir] {
+		return take, nil // the run put a link back where the setup had left one
+	}
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
 	}

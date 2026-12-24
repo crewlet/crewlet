@@ -1,0 +1,455 @@
+package executor
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// setupLinked is a box whose setup, a person's, left a link to target at the store's
+// directory, which it answers: where a launch places the scope is learned from one in the
+// same box, emptied after it, a placed scope's directory being named after the box's path.
+func (s linkedStore) setupLinked(t *testing.T, target string) (box sandbox.Sandbox, dir string) {
+	t.Helper()
+	box = storesBox(t)
+	launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+	dir = s.dir(t, box)
+	for _, gone := range []string{dir, PathsFor(box).memoryLaunchRecord()} {
+		if err := os.RemoveAll(gone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(t, target, dir)
+	return box, dir
+}
+
+// person is a directory of a person's own with notes named as the seat's files are.
+func (s linkedStore) person(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "theirs")
+	put(t, dir, theOwnFile, theOwnText)
+	put(t, dir, s.under(s.files[0]), "a person's of the same name\n")
+	return dir
+}
+
+// takes is a take of box's last launch, which must change the stored files changed alone,
+// remove none, and name the scope why.
+func (s linkedStore) takes(t *testing.T, box sandbox.Sandbox, when string, why executorkeep.LeftOutReason, changed ...string) {
+	t.Helper()
+	take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Sorted(maps.Keys(changesByPath(take)))
+	if left := leftByPath(take)[s.scope.stored()]; left != why || !slices.Equal(got, changed) ||
+		slices.ContainsFunc(take.Changes, executorkeep.FileChange.Removed) {
+		t.Errorf("%s: the take changes %v and names the scope %q, want %v, no removal, and %q", when, got, left, changed, why)
+	}
+}
+
+// leads fails the test unless dir is a link to target still.
+func leads(t *testing.T, when, dir, target string) {
+	t.Helper()
+	if got, err := os.Readlink(dir); err != nil || got != target {
+		t.Errorf("%s the memory directory leads to %q (%v), want %q still", when, got, err, target)
+	}
+}
+
+// A LINK THE BOX'S SETUP LEFT AT A MEMORY DIRECTORY STAYS, WHEREVER IT LEADS, AND COSTS
+// NOBODY A FILE: over every store of the harness memory table, two launches leave it and
+// what it leads to as they were, and a take reads nothing there and calls nothing
+// removed, so the seat's stored files stand and a box without the link gets them whole. A
+// harness with a variable for the directory keeps the seat's in one of the box's own.
+//
+// Mutations, each red: empty the scope at the link; close no scope to the restore, which
+// writes behind it; note nothing; carry the note to no later launch; move no memory.
+func TestALinkTheSetupLeftAtAMemoryDirectoryStays(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		for _, lead := range linkLeads {
+			t.Run(name+"/"+lead, func(t *testing.T) {
+				t.Parallel()
+				target := filepath.Join(t.TempDir(), "mem")
+				box, dir := s.setupLinked(t, target)
+				if lead == leadsHome {
+					target = leadTarget(t, box, lead)
+					if err := os.Remove(dir); err != nil {
+						t.Fatal(err)
+					}
+					link(t, target, dir)
+				}
+				if lead != leadsNowhere {
+					put(t, target, theOwnFile, theOwnText)
+					put(t, target, s.under(s.files[0]), "a person's of the same name\n")
+				}
+				before, open := treeOf(t, target), func() {}
+				if lead == leadsClosed {
+					open = closeDir(t, target)
+				}
+				src := sandbox.MemorySetup{Made: true}
+				for i := range 2 {
+					src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, s.memory(), src)}
+					leads(t, "after a launch", dir, target)
+					why, changed := executorkeep.LeftPlaceUnusable, []string(nil)
+					if moved, goes := s.movedDir(t, box); goes {
+						if why = ""; i == 0 && !s.holds(moved, s.memory()) {
+							t.Error("the launch did not restore the seat's files in the box's own directory")
+						}
+						put(t, moved, s.under(s.files[1]), "the second note, changed\n")
+						changed = []string{s.files[1]}
+					}
+					s.takes(t, box, "with the link", why, changed...)
+				}
+				open()
+				if after := treeOf(t, target); !maps.Equal(after, before) {
+					t.Errorf("behind the link two launches and takes left\n%v\nwant\n%v", after, before)
+				}
+				box = storesBox(t)
+				launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+				if !s.holds(s.dir(t, box), s.memory()) {
+					t.Error("a box without the link did not get the seat's files whole")
+				}
+			})
+		}
+	}
+}
+
+// THE NOTE SAYS THAT THE SETUP MADE A LINK HERE, NEVER WHERE IT LED: one a run points
+// elsewhere is read no more than the setup's own, and a directory a run puts in its place
+// is an ordinary one of the box's from the next launch on, restored and taken, until a
+// link stands there again.
+//
+// Mutations, each red: hold the link to where it led; keep leaving out a scope whose
+// link is gone; judge the take by the launch alone; list a shared scope there for the
+// setup, which leaves it unknown.
+func TestARunMayChangeWhatStandsWhereTheSetupLeftALink(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			theirs, others := s.person(t), s.person(t)
+			before := treeOf(t, theirs)
+			box, dir := s.setupLinked(t, theirs)
+			relink := func(target string) {
+				t.Helper()
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+				if target != "" {
+					link(t, target, dir)
+				}
+			}
+			leftOut := func() executorkeep.LeftOutReason {
+				if _, goes := s.movedDir(t, box); goes {
+					return ""
+				}
+				return executorkeep.LeftPlaceUnusable
+			}
+			last := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			relink(others)
+			s.takes(t, box, "with the link led elsewhere", leftOut())
+			last = launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: last})
+			leads(t, "after the next launch", dir, others)
+			s.takes(t, box, "after the next launch", leftOut())
+
+			relink("")
+			put(t, dir, s.under(s.files[1]), "a run's\n")
+			if !s.stands { // whole, as Hermes Agent is taken to have left a file in no skill's directory
+				put(t, dir, s.under(s.files[0]), s.memory().Files[0].Content+"a run's\n")
+			}
+			launched := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: last})
+			switch {
+			case s.stands: // no clear empties it, so what the run left there stands, and only that
+				if readBoxFile(dir, s.under(s.files[0])) != s.memory().Files[0].Content {
+					t.Error("the seat's file was not restored in the directory the run made")
+				}
+			case !s.holds(dir, s.memory()):
+				t.Error("the seat's files were not restored in the directory the run made")
+			}
+			put(t, dir, s.under(s.files[1]), "the second note, changed\n")
+			if !s.stands {
+				s.takes(t, box, "with a directory there", "", s.files[1])
+			}
+
+			relink(theirs)
+			s.takes(t, box, "with a link put back as the run worked", executorkeep.LeftPlaceUnusable)
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: launched})
+			leads(t, "after the launch that found it back", dir, theirs)
+			for _, person := range []string{theirs, others} {
+				if after := treeOf(t, person); !maps.Equal(after, before) {
+					t.Errorf("a person's directory holds\n%v\nwant\n%v", after, before)
+				}
+			}
+		})
+	}
+}
+
+// A TAKEN BOX KEEPS THE LINK ITS SETUP LEFT AND NONE A RUN DID: before the steps run
+// again a revert removes a run's, whose files the run moved are the box's no more, so the
+// launch after it notes the setup's alone; for a harness that shares no memory with the
+// setup too, which loses no box to a record it does not have.
+//
+// Mutations, each red: drop no link; drop the noted one.
+func TestATakenBoxKeepsItsSetupsLinkAlone(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			revert := func(box sandbox.Sandbox, from string) sandbox.MemorySetup {
+				t.Helper()
+				reverted, err := s.runner.RevertSetup(t.Context(), box, from)
+				if err != nil || len(reverted.Lost)+len(reverted.Unseen) != 0 {
+					t.Fatalf("the revert names %+v (%v), want nothing", reverted, err)
+				}
+				return sandbox.MemorySetup{Made: true, Reverted: reverted}
+			}
+			theirs := s.person(t)
+			before := treeOf(t, theirs)
+			box, dir := s.setupLinked(t, theirs)
+			src := revert(box, launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true}))
+			leads(t, "after the revert", dir, theirs)
+			launchMemory(t, s.runner, box, s.memory(), src)
+			leads(t, "after the taken box's launch", dir, theirs)
+			if after := treeOf(t, theirs); !maps.Equal(after, before) {
+				t.Errorf("the person's directory holds\n%v\nwant\n%v", after, before)
+			}
+
+			box = storesBox(t)
+			last := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			dir = s.dir(t, box)
+			moveBehindLink(t, dir, leadTarget(t, box, leadsHome))
+			launchMemory(t, s.runner, box, s.memory(), revert(box, last))
+			if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() || !s.holds(dir, s.memory()) {
+				t.Errorf("where a run left a link the next turn's launch left %v (%v), want a directory with the seat's files", fi, err)
+			}
+			s.takes(t, box, "in the taken box", "")
+			if !s.runner.RevertsSetup() {
+				revert(box, "")
+			}
+		})
+	}
+}
+
+// WHAT THE SETUP LEFT IS NOTED BY THE BOX'S FIRST JOB THOUGH IT READ NO MEMORY, so the
+// next one tells the setup's link from a run's; and where no record says whose a link is,
+// it is left alone.
+//
+// Mutations, each red: record no job that read no memory; note nothing in one; take a
+// link of no record for a run's.
+func TestALinkIsToldFromARunsWithoutTheFirstJobsMemory(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			theirs := s.person(t)
+			box, dir := s.setupLinked(t, theirs)
+			last := launchMemory(t, s.runner, box, nil, sandbox.MemorySetup{Made: true})
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: last})
+			leads(t, "after the first launch with the seat's memory", dir, theirs)
+
+			box, dir = s.setupLinked(t, theirs)
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+			last = launchMemory(t, s.runner, box, nil, sandbox.MemorySetup{Made: true})
+			link(t, theirs, dir) // the run's
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: last})
+			if fi, err := os.Lstat(dir); !s.stands && !s.scope.Shared && (err != nil || !fi.IsDir()) {
+				t.Errorf("a run's link is %v (%v) after the next launch, want a directory", fi, err)
+			}
+
+			box, dir = s.setupLinked(t, theirs)
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{})
+			leads(t, "after a launch no record speaks to", dir, theirs)
+			if got := readBoxFile(theirs, s.under(s.files[0])); got != "a person's of the same name\n" {
+				t.Errorf("the person's note reads %q", got)
+			}
+		})
+	}
+}
+
+// runEnds waits for the box's run to end.
+func runEnds(t *testing.T, paths Paths) {
+	t.Helper()
+	giveUp := time.After(30 * time.Second) //fixedwait:liveness
+	for {
+		if done, err := os.ReadFile(paths.Done()); err == nil && isDone(done) {
+			return
+		}
+		select {
+		case <-giveUp:
+			t.Fatal("the run did not end")
+		case <-time.After(20 * time.Millisecond): //fixedwait:liveness
+		}
+	}
+}
+
+// CLAUDE CODE'S NOTES GO ON IN THE BOX'S OWN DIRECTORY WHERE A PERSON LINKED ITS OWN,
+// through a whole launch, its take, a save as it works and the next launch: the run is
+// told where, and the person's MEMORY.md is byte for byte what it was.
+//
+// Mutations, each red: move only for a parent outside the home; save what a run reads
+// through a link put back at the directory.
+func TestClaudeCodesNotesGoOnBesideAPersonsLinkedMemory(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	paths, theirs := PathsFor(box), t.TempDir()
+	const index = "- [Theirs](theirs.md) — a person's own\n"
+	put(t, theirs, "MEMORY.md", index)
+	put(t, theirs, "theirs.md", theOwnText)
+	link(t, theirs, dir)
+	// The run writes a note where it is told to keep them, as Claude Code does.
+	writeHostProgram(t, filepath.Join(paths.BinDir(), "claude"), []byte(`#!/bin/sh
+[ "$1" != --version ] || { echo '2.1.330 (Claude Code)'; exit 0; }
+echo b > "${`+claudeMemoryOverride+`:-`+dir+`}/b.md"
+`), 0o700)
+	mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "MEMORY.md", Content: "- [A](a.md) — a\n"},
+		sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"})
+	own := filepath.Join(paths.Home, claudeMovedMemory)
+	src := sandbox.MemorySetup{Made: true}
+	for i := range 2 {
+		handle, err := r.Start(t.Context(), box, sandbox.RunRequest{Brief: "x", Memory: mem, MemorySetup: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = sandbox.MemorySetup{From: handle.MemoryLaunch}
+		runEnds(t, paths)
+		if readBoxFile(own, "a.md") != "a\n" || readBoxFile(own, "b.md") != "b\n" {
+			t.Fatalf("launch %d: the run found and left %v in the box's own directory", i, treeOf(t, own))
+		}
+		saved, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{Files: []sandbox.MemorySent{{Path: cm + "b.md", Content: "b\n"}}})
+		if err != nil || len(saved.Changes) != 1 {
+			t.Errorf("launch %d: the note a run saves as it works comes to %v (%v)", i, saved.Changes, err)
+		}
+		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
+		if got := takenPaths(take); err != nil || !slices.Equal(got, []string{cm + "b.md"}) || leftByPath(take)[claudeAutoMemoryStored] != "" {
+			t.Errorf("take %d hands back %v and leaves out %v (%v), want the run's note", i, got, take.LeftOut.Files, err)
+		}
+		if readBoxFile(theirs, "MEMORY.md") != index || len(treeOf(t, theirs)) != 3 {
+			t.Fatalf("launch %d changed the person's directory: %v", i, treeOf(t, theirs))
+		}
+		leads(t, "after a launch", dir, theirs)
+	}
+
+	// THE RUN PUTS A DIRECTORY THERE, and then the link back: nothing saved as it works.
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	launchMemory(t, r, box, mem, src)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	link(t, theirs, dir)
+	saved, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{Files: []sandbox.MemorySent{{Path: cm + "theirs.md", Content: theOwnText}}})
+	if err != nil || len(saved.Changes) != 0 {
+		t.Errorf("behind a link put back a save takes %v (%v), want nothing", saved.Changes, err)
+	}
+}
+
+// A REVERT REMOVES NO LINK THAT IS NOT THE BOX'S TO REMOVE: one in a directory outside
+// the home is a person's, whoever made it there, and one in a checkout the repository's.
+//
+// Mutations, each red: judge no parent; judge no checkout.
+func TestARevertRemovesNoLinkOutsideTheHomeOrInACheckout(t *testing.T) {
+	t.Parallel()
+	checked := 0
+	for name, s := range linkedStores(t) {
+		for _, in := range []string{"outside the home", "in a checkout"} {
+			if in == "in a checkout" && !s.scope.WorkspaceRepo {
+				continue
+			}
+			checked++
+			t.Run(name+"/"+in, func(t *testing.T) {
+				t.Parallel()
+				theirs := s.person(t)
+				box := storesBox(t)
+				last := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+				dir := s.dir(t, box)
+				if in == "in a checkout" {
+					put(t, filepath.Join(PathsFor(box).Home, sandbox.WorkspaceSubdir), ".git/HEAD", "ref: refs/heads/main\n")
+				} else {
+					s.linkParent(t, box, filepath.Join(t.TempDir(), "outside"), true)
+				}
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+				link(t, theirs, dir)
+				if _, err := s.runner.RevertSetup(t.Context(), box, last); err != nil {
+					t.Fatal(err)
+				}
+				leads(t, "after the revert", dir, theirs)
+			})
+		}
+	}
+	if checked <= len(linkedStores(t)) {
+		t.Error("no store lies in the workspace's checkout: the case holds nothing of one")
+	}
+}
+
+// ANOTHER BOX'S DEAD RUN KEEPS ITS SKILL BEHIND THE SETUP'S LINK, as in a directory
+// outside the home: a launch before its listing gives nothing there back.
+//
+// Mutation, red: let go of dead runs' skills behind the link.
+func TestADeadRunsHoldBehindTheSetupsLinkIsLetBe(t *testing.T) {
+	t.Parallel()
+	const name = "crewlet:deploy"
+	theirs := t.TempDir()
+	var boxes [2]sandbox.Sandbox
+	for i := range boxes {
+		_, box, home := hermesMemoryBox(t)
+		link(t, theirs, filepath.Join(home, hermesSkillsDir))
+		boxes[i] = homeFiles(box)
+	}
+	p := PathsFor(boxes[0])
+	if err := writeRunSkills(t.Context(), boxes[0], p, []runSkill{{name, []byte(hermesSkill("deploy"))}}, p.HermesSkills(), p.HermesSkillHeld); err != nil {
+		t.Fatal(err)
+	}
+	lapse(t, filepath.Join(theirs, name, "SKILL.md"+heldShared+".d", "*"))
+	before := treeOf(t, theirs)
+	launchMemory(t, NewHermes(), boxes[1], &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+	if after := treeOf(t, theirs); !maps.Equal(after, before) {
+		t.Errorf("the launch left\n%v\nbehind the setup's link, want\n%v", after, before)
+	}
+}
+
+// QWEN CODE'S OTHER KEYS BEHIND THE SETUP'S LINK ARE NOT READ: where its run kept its
+// notes is not looked for in a person's directory, so no name of one there is kept as the
+// box's own place, and the scope is left out.
+//
+// Mutation, red: look behind the link.
+func TestQwensOtherKeysBehindTheSetupsLinkAreNotRead(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	r, paths, theirs := NewQwenCode(), PathsFor(box), t.TempDir()
+	setQwenRelease(t, paths, qwenKeyUnread)
+	put(t, theirs, "-elsewhere/memory/first.md", theOwnText)
+	projects := filepath.Join(paths.Home, qwenProjects)
+	link(t, theirs, projects)
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}}
+	qwenLaunch(t, r, box, paths, req)
+	if err := os.Remove(projects); err != nil {
+		t.Fatal(err)
+	}
+	qwenLaunch(t, r, box, paths, req) // the run's own directory, or none, so the notes are not moved
+	if err := os.RemoveAll(projects); err != nil {
+		t.Fatal(err)
+	}
+	link(t, theirs, projects)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := qwenProjects + "/" + memoryKeyToken
+	if left := leftByPath(take); len(take.Changes) != 0 || left[stored] != executorkeep.LeftPlaceUnusable || len(left) != 1 {
+		t.Errorf("the take changes %v and leaves out %v, want nothing and %s alone", takenPaths(take), left, stored)
+	}
+	if kept := readBoxFile("/", paths.memoryStated(QwenCodeName)); kept != "" {
+		t.Errorf("the take kept %q as where the box's Qwen Code keeps its notes", kept)
+	}
+}

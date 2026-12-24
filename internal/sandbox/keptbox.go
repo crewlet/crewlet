@@ -1323,7 +1323,8 @@ func setUpTaken(ctx context.Context, box Sandbox, steps []SetupStep, env map[str
 // restored from its seal, back to the box's last setup before its steps run
 // again: each shared scope of its harness's memory to what the listing of the
 // launch whose record digest from names holds, judged by content and put back
-// from that launch's copy. It answers each scope it could not;
+// from that launch's copy. A link a run made at any memory directory goes too, so none
+// is taken for the setup's. It answers each scope it could not;
 // [ErrSetupUnknown] is a last listing not had, whose box is not taken.
 // RevertsSetup says whether the harness has such a scope, so a box naming no
 // record is refused before it is taken.

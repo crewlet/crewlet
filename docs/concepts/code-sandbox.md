@@ -2297,18 +2297,27 @@ Each launch logs `harness_memory_index_laid` per index: the project, whether it 
 
 A person who keeps `~/.claude` or `~/.hermes` behind a link to a directory outside the box's home keeps files of their own there, and another box may work in the same directory. Crewlet judges each memory directory by where the directory it stands in really lies, links followed and paths compared name by name, at every launch and again at the take. In the home, behind a relative or an absolute link that stays in it too, it is the box's own: **each launch empties it**, restores the seat's files and later takes them, so files a person moves in there are lost. A host directory mounted there through `run_args` is no link and counts as the box's own: mount one only where no memory directory lies in it.
 
-Outside the home, or behind a link that leads nowhere, Crewlet **empties, restores and takes nothing**, the files the box's setup left there included, and nothing there reads as deleted. The harness still reads and writes its memory there as it does for a person, so what one run saves the next in that directory finds, whichever seat's it is. The run's **Memory left out** and the seat's **Memory** name the directory (`place_unusable`; `unlisted` where the run itself left a link that leads nowhere), and the launch logs `harness_memory_left_alone` with the reason: outside the home, behind a link that leads nowhere, a directory the box could not empty, or a link standing at a shared directory no launch empties.
+Outside the home, or behind a link that leads nowhere, Crewlet **empties, restores and takes nothing**, the files the box's setup left there included, and nothing there reads as deleted. The harness still reads and writes its memory there as it does for a person, so what one run saves the next in that directory finds, whichever seat's it is. The run's **Memory left out** and the seat's **Memory** name the directory (`place_unusable`; `unlisted` where the run itself left a link that leads nowhere), and the launch logs `harness_memory_left_alone` with the reason: outside the home, behind a link that leads nowhere, a directory the box could not empty, a link the box's setup made (below), or a link standing at a shared directory no launch empties.
 
 A directory the box's setup may fill too, a harness's skills among them, that lay outside the home or was hidden when the setup was listed, or when a kept box was brought back to it, stays left alone while the box is kept, even once it lies in the home (`setup_unknown`): nothing there tells the setup's files, the seat's and a person's apart.
 
-Where a variable tells the harness to keep its memory elsewhere, the launch gives it a directory of the box's own instead, restored and taken as ever:
+**A link the box's setup made at a memory directory itself**, by a setup step or in the image, stays too, wherever it leads, the box's home included. What it leads to is a person's: Crewlet neither empties, restores nor takes it, and the seat's files are never put there. The box notes where its setup left such a link and keeps the note as long as it lives:
 
-| Harness | Memory | Outside the home |
+- **The run may change it.** A link it points elsewhere is read no more than the first. A directory it puts in the link's place is an ordinary one of the box's from the next launch on.
+- **A link a run made** at a memory directory its setup left none at is the run's: its files are taken through it, and the next launch replaces it with a directory (`harness_memory_link_replaced`), as does the next turn that takes the box.
+- **What is left out is not deleted.** The seat's stored memory stands, and a box without the link gets it whole.
+
+Where a variable tells the harness to keep its memory elsewhere, the launch gives it a directory of the box's own instead, in both cases, restored and taken as ever:
+
+| Harness | Memory | Outside the home, or at the setup's link |
 |---|---|---|
 | Claude Code | its auto memory | kept in `~/.crewlet-claude-memory/` (`CLAUDE_COWORK_MEMORY_PATH_OVERRIDE`), unless a setting of the person's or the box's chose the directory, which is then left alone and named |
 | Claude Code | its agent memories | left alone and named: no switch we know of moves them without moving the auto memory's default too |
 | Qwen Code | its user and project notes and its dream's state | kept in `~/.crewlet-qwen-memory/` (`QWEN_CODE_MEMORY_BASE_DIR`) |
-| Qwen Code's skills, and every other harness | all of it | left alone and named: no switch we know of |
+| Qwen Code | its skills, and its team's and local notes in the workspace | left alone and named: no switch we know of |
+| Hermes Agent, Antigravity CLI, Grok Build, Muse Code | all of it, their skills and rules included | left alone and named: no switch we know of |
+
+So a seat on one of the last starts each run without its stored memory while the link stands, and keeps nothing new of it. To have the seat's memory there, leave the directory to the box: make no link at it. Linking single files inside it is no way round: a launch empties a memory directory, such links with it (never what they lead to), and one the setup leaves in a directory it shares with the harness (Hermes Agent's and Qwen Code's skills, Antigravity CLI's rules and skills) leaves out every directory that harness shares (`setup_unknown`).
 
 ### Records in a directory two homes share
 
