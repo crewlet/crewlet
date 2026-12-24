@@ -710,7 +710,7 @@ func collectCopies(ctx context.Context, l boxLayout, seeded map[string]seededCre
 			switch outcome := got[relative]; outcome {
 			case writeBackWritten:
 				localLog.Info("local_sandbox_credential_refreshed", "sandbox_id", l.id, "file", relative)
-			case writeBackChanged, writeBackRemoved, writeBackOtherAccount, writeBackUnreadable:
+			case writeBackChanged, writeBackRemoved, writeBackOtherAccount, writeBackNoAccount, writeBackUnreadable:
 				// WARN: the one trace that a refresh the run made went nowhere;
 				// two in a row on one login are worth a look. It names the file,
 				// never what either copy holds.
@@ -734,6 +734,8 @@ var supersededDetail = map[writeBack]string{
 		"written back, and the shared one was kept",
 	writeBackOtherAccount: "the box's copy of this login names another account than the shared " +
 		"one in its account fields or named token, so it was not written back, and the shared one was kept",
+	writeBackNoAccount: "the file of this login that names its account lies where the engine reads none, so whose " +
+		"the box's copy is could not be told: it was not written back, and the shared one was kept",
 	writeBackChanged: "the run refreshed this login, but the shared one changed after the box " +
 		"was seeded — another seat's refresh, or a new crewlet llm login — so the shared one " +
 		"was kept, being the newer",
@@ -763,6 +765,9 @@ const (
 	// shared login ([harnessprofile.FileRule.SameAccount]), so it is no refresh of
 	// that login, and the shared one was kept.
 	writeBackOtherAccount writeBack = "other_account"
+	// writeBackNoAccount: every file of the box's copy that would name its account lies
+	// nowhere the engine reads ([boxCopy.nowhere]), so the shared one was kept.
+	writeBackNoAccount writeBack = "account_unread"
 )
 
 // writeBackLogin writes the files of one login the run CHANGED back over the
@@ -866,16 +871,26 @@ func writeBackLogin(
 	// written back ([harnessprofile.FileRule.SameAccount]): the whole login
 	// stays as it is. Asked of EVERY file of the box's copy, changed or not,
 	// against the login it was seeded with, which current is here; a file
-	// holding them that the box dropped names none.
+	// holding them that the box dropped names none. One that lies nowhere the
+	// engine reads is passed over where another names the account.
+	named, unread := false, false
 	for _, relative := range slices.Sorted(maps.Keys(login.files)) {
 		rec := seeded[relative]
 		if rec.Seed == "" || len(rec.Rule.IdentityKeys) == 0 {
 			continue
 		}
 		held := copies[relative]
+		if held.nowhere {
+			unread = true
+			continue
+		}
+		named = true
 		if !held.present || !rec.Rule.SameAccountOf(held.content, current[filepath.Base(login.files[relative])], rec.brought()) {
 			return verdict(writeBackOtherAccount), nil
 		}
+	}
+	if unread && !named {
+		return verdict(writeBackNoAccount), nil
 	}
 	err = commit(login.dir, names, next)
 	if !hostbox.Committed(err) {

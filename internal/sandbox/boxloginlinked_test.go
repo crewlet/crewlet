@@ -1035,6 +1035,55 @@ func TestARelaunchFindsTheLoginAtItsOldPlace(t *testing.T) {
 	}
 }
 
+// A REFRESH IS WRITTEN BACK ONLY WHERE ITS ACCOUNT IS KNOWN: the file that names it lies
+// out of the box, so another of the login's names it or the shared login stays, said for
+// that reason; a file the run removed names none, as ever.
+//
+// Mutations, each red: take a file without a place for one that names another account;
+// write the refresh back whatever names it.
+func TestARefreshWhoseAccountFileHasNoPlaceIsSaidSo(t *testing.T) {
+	const names, other = ".names/id.json", ".tokens/auth.json"
+	account := harnessprofile.FileRule{RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
+	for name, tc := range map[string]struct {
+		step    string
+		other   harnessprofile.FileRule
+		said    string
+		written bool
+	}{
+		"its file has no place": {step: `rm -r .names; ln -s "$OUT" .names`, said: "shared=account_unread",
+			other: harnessprofile.FileRule{RefreshKeys: []string{"token"}}},
+		"another names it too": {step: `rm -r .names; ln -s "$OUT" .names`, other: account, written: true},
+		"its file is gone": {step: `rm -r .names`, said: "shared=other_account",
+			other: harnessprofile.FileRule{RefreshKeys: []string{"token"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs, dir, local := captureLogs(t), t.TempDir(), newDirect(t)
+			files := map[string]string{names: filepath.Join(dir, "id.json"), other: filepath.Join(dir, "auth.json")}
+			seed, refreshed := `{"account":"a","token":"first"}`, `{"account":"a","token":"rotated"}`
+			for _, shared := range files {
+				writeFile(t, shared, seed)
+			}
+			b := loginBox{local: local, Sandbox: mustCreate(t, local, Spec{TurnID: "t1", Placement: Direct, CredentialFiles: files,
+				CredentialRules: map[string]harnessprofile.FileRule{names: account, other: tc.other}})}
+			writeHome(t, b, other, refreshed)
+			b.inHomeOf(t, t.TempDir(), tc.step)
+			if _, err := b.drop(t); err != nil {
+				t.Fatalf("DropLogin: %v", err)
+			}
+			want := seed
+			if tc.written {
+				want = refreshed
+			}
+			if got := readOr(t, files[other]); got != want {
+				t.Errorf("the shared login = %q, want %q", got, want)
+			}
+			if said := logs.String(); strings.Contains(said, "local_sandbox_credential_superseded") != (tc.said != "") || !strings.Contains(said, tc.said) {
+				t.Errorf("the log says %q, want %q", said, tc.said)
+			}
+		})
+	}
+}
+
 // refreshed launches, has the run refresh its login, and checks that after next the
 // shared one is that refresh.
 func (l *linkedLaunch) refreshed(t *testing.T, inPlace bool, next func(rig *coordRig, local *Local, box string)) {
