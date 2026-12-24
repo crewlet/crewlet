@@ -85,6 +85,8 @@ func catalogue() []events.Payload {
 		IAMSessionGenerationBumped{}, RecordUnverifiable{}, RecordTampered{},
 		// operator.go
 		OperatorActed{}, OwnRecordMarked{}, BackupRequested{}, ModelActed{},
+		// coderepair.go
+		CodeRepairRequested{},
 		// backup.go
 		ScheduledBackupEnded{}, BackupTested{},
 		// nodechanged.go
@@ -129,6 +131,7 @@ var wireTypes = []string{
 	"assistant_turn_completed",
 	"auxiliary_spend",
 	"backup_requested",
+	"code_repair_requested",
 	"backup_tested",
 	"node_changed",
 	"model_acted",
@@ -388,6 +391,7 @@ var wireTags = map[string][]string{
 	"operator_acted":            {"actor", "actor_kind", "assistant", "conversation_id", "count", "failed", "limits", "operator_id", "outcome", "position", "refusal", "remote", "repo", "request_id", "tool", "transport"},
 	"own_record_marked":         {"actor", "actor_kind", "assistant", "conversation_id", "count", "failed", "limits", "operator_id", "outcome", "position", "refusal", "remote", "repo", "request_id", "tool", "transport"},
 	"backup_requested":          {"actor", "actor_kind", "dir", "failed", "operator_id", "outcome", "remote", "streams"},
+	"code_repair_requested":     {"actor", "actor_kind", "copies", "failed", "operator_id", "outcome", "refusal"},
 	"scheduled_backup_ended":    {"dir", "error", "failed", "outcome", "streams"},
 	"backup_tested":             {"dir", "error", "error_kind", "failed", "outcome"},
 	"node_changed":              {"after", "before", "more", "name", "run_in", "what"},

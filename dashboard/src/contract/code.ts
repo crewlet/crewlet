@@ -5,6 +5,8 @@
  * EXACTLY THE ENGINE'S — each held by the gate its doc names.
  */
 
+import type { Coverage } from "./coverage.ts";
+
 /**
  * Where a repository is in its life, in the engine's order
  * (`gitlet.RepoStatuses`): what a listing's `status` filter takes, and what a
@@ -347,11 +349,31 @@ export const CODE_ALARM_KINDS = [
   "code_checks_backlog",
   "code_commit_busy",
   "code_compaction_behind",
+  "code_copy_damaged",
   "code_maintenance_refused",
   "code_merge_rate_over_capacity",
   "code_mirror_failing",
   "code_refs_near_limit",
 ] as const;
+
+/**
+ * What `POST /gitlet/repair` answers where a server is repairing a damaged copy
+ * of a repository: how many copies are being repaired, the first of them, and
+ * which servers answered. Held by
+ * `internal/api.TestTheRepairButtonReadsWhatTheRouteSends`.
+ */
+export interface CodeRepairAnswer {
+  repairing: number;
+  copies: CodeRepairCopy[];
+  coverage: Coverage;
+}
+
+/** One copy being repaired: whose it is, and what had stopped its repair. */
+interface CodeRepairCopy {
+  repository: string;
+  node: string;
+  why: string;
+}
 
 /**
  * The most lines one blame names, its whole range (`gitlet.MaxBlameLines`): the

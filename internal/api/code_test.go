@@ -54,6 +54,7 @@ type fixedCode struct {
 	readers  builtin.ReadersDeps
 	logs     queries.CheckLogs
 	search   queries.CodeSearcher
+	repairer api.CodeRepairer
 	why      error
 	boxes    *host.BoxTokens
 	checks   *host.CheckTokens
@@ -110,6 +111,13 @@ func (f fixedCode) CodeSearcher() (queries.CodeSearcher, error) {
 	return f.search, nil
 }
 
+func (f fixedCode) CodeRepairer() (api.CodeRepairer, error) {
+	if f.repairer == nil {
+		return nil, f.unserved()
+	}
+	return f.repairer, nil
+}
+
 func (f fixedCode) RepoReaders() (builtin.ReadersDeps, error) {
 	if f.readers.Readers == nil {
 		return builtin.ReadersDeps{}, f.unserved()
@@ -157,6 +165,13 @@ func (s *switchedCode) CodeSearcher() (queries.CodeSearcher, error) {
 		return nil, engine.ErrCodeNotHosted
 	}
 	return s.fixedCode.CodeSearcher()
+}
+
+func (s *switchedCode) CodeRepairer() (api.CodeRepairer, error) {
+	if !s.present.Load() {
+		return nil, engine.ErrCodeNotHosted
+	}
+	return s.fixedCode.CodeRepairer()
 }
 
 func (s *switchedCode) GitReads() (api.GitReader, error) {

@@ -117,6 +117,19 @@ func (c engineCode) CodeSearcher() (queries.CodeSearcher, error) {
 	return nil, why
 }
 
+// CodeRepairer is the engine's asking of the fleet's Gitlet nodes
+// ([engine.Engine.RepairCode]), on CodeSearcher's terms.
+func (c engineCode) CodeRepairer() (CodeRepairer, error) {
+	if _, ok := engine.OperatorCode(c.e); ok {
+		return c.e, nil
+	}
+	why := c.e.CodeUnserved()
+	if _, ok := engine.OperatorCode(c.e); ok {
+		return c.e, nil
+	}
+	return nil, why
+}
+
 // GitReads is the code domain's reads by object id through this node's estate
 // router — the repository's home Gitlet node first — on CodeReads' terms
 // ([engine.OperatorCode]): where this node's running runtime does not serve
