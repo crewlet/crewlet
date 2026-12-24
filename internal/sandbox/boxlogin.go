@@ -422,7 +422,7 @@ func takeOutMixed(ctx context.Context, layout boxLayout, home *os.Root, places m
 		case holdsNoLogin(err) && stepped:
 			shut[at] = err
 		case err != nil:
-			return nil, nil, fmt.Errorf("sandbox: taking the login out of %s in box %s: %w", rel, layout.id, err)
+			return nil, nil, refusedLogin(fmt.Errorf("sandbox: taking the login out of %s in box %s: %w", rel, layout.id, err))
 		default:
 			lessened = append(lessened, at)
 		}

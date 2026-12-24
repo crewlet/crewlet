@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -313,8 +314,19 @@ func (l boxLayout) leftLogins() (leftLogins, error) {
 	return left, nil
 }
 
-// errMarkedBox is a box marked not to be kept or continued in ([leftLogins]), for good.
-var errMarkedBox = errors.New("sandbox: the box is marked not to be kept or continued in")
+// errMarkedBox is a box not to be kept or continued in, for good: marked so
+// ([leftLogins]), or one whose own files refuse its login's removal ([refusedLogin]).
+var errMarkedBox = errors.New("sandbox: the box is not to be kept or continued in")
+
+// refusedLogin is err, what taking a login out of a box at rest came to, as [errMarkedBox]
+// where the box's own files refuse it: nothing runs there before a next turn's take, which
+// would be refused alike.
+func refusedLogin(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: %w", errMarkedBox, err)
+	}
+	return err
+}
 
 // unmarked is [errMarkedBox] where the box is marked.
 func (l boxLayout) unmarked() error {

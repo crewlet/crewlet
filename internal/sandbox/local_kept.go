@@ -249,7 +249,7 @@ func removeFiles(layout boxLayout, home *os.Root, names []string, stepped bool, 
 		case passed && holdsNoLogin(err):
 			shut[rel] = err
 		case err != nil && !absent(err):
-			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
+			return refusedLogin(fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err))
 		}
 	}
 	return nil
