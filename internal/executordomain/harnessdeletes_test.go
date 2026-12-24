@@ -408,6 +408,55 @@ func TestAnOlderDraftStaysWhereAPersonDeletedASavedNote(t *testing.T) {
 	}
 }
 
+// A TEXT KEPT AFTER THE JOB'S NOTE IS NOT OVER, though the job once saved that very text:
+// another run wrote over the note since, so what is beside the set is its only copy. One
+// from before the job's last save of the note is, its text put back unchanged included.
+//
+// Mutations, each red: judge the text by its digest alone; leave the saved copy as old as
+// the save before where the job puts it back.
+func TestATextKeptAfterTheJobsNoteIsNotOver(t *testing.T) {
+	t.Parallel()
+	const note = "memory/a.md"
+	for name, back := range map[string]bool{"written over": false, "put back": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			launched, ours, theirs := readAt(t, n), newTurnID(), newTurnID()
+			save := func(launch, turn string, running bool, text string, handed map[string]executordomain.HandedText,
+				past ...string) {
+				t.Helper()
+				ht := savedBy(launch, turn, running, memory(note, nil, some(text)))
+				ht.SetAt, ht.Job.Handed = launched, handed
+				ht.Job.Waits = running && launch == "l1" // so a text it merges is kept for now
+				for _, p := range past {
+					ht.Job.Past = append(ht.Job.Past,
+						executordomain.HarnessUnmergedText{Path: note, Digest: executorkeep.FileDigest(p)})
+				}
+				applyTurn(t, w, ht)
+			}
+			given := func(text string, merged bool) map[string]executordomain.HandedText {
+				return map[string]executordomain.HandedText{note: {Digest: executorkeep.FileDigest(text), Merged: merged}}
+			}
+			save("l1", ours, true, "ours", nil)
+			save("l2", theirs, true, "theirs", given("ours", back))
+			past, want := "ours", []string{"ours"}
+			if back {
+				save("l1", ours, true, "ours", given("theirs", true))
+				past, want = "theirs", nil
+			}
+			if got := unmergedTexts(t, n)[note]; !slices.Equal(got, []string{past}) {
+				t.Fatalf("before the run's end beside the set is %q, want %q", got, past)
+			}
+			save("l1", ours, false, "ours", nil, past)
+			if got := unmergedTexts(t, n)[note]; !slices.Equal(got, want) {
+				t.Errorf("beside the set is %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // THE LINE OF A NOTE A PERSON DELETED COMES BACK WITH THE NOTE ALONE: the job's index, saved
 // without the note, adds no line to it, and does once its agent writes the note again.
 //

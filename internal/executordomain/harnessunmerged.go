@@ -254,7 +254,7 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 			p.unmergedGone = append(p.unmergedGone, u.key())
 			continue
 		}
-		if p.landed(t, u.key()) {
+		if p.landed(t, u) {
 			p.unmergedLanded = append(p.unmergedLanded, u)
 			continue
 		}
@@ -394,13 +394,21 @@ func (p *harnessPlanner) standsFull(path string) {
 	p.lose(p.changes[path], executorkeep.LeftChangedMeanwhile, p.changes[path].Size)
 }
 
-// landed reports whether k is a text the capture holds in its own ([HarnessJob.Past])
+// landed reports whether u is a text the capture holds in its own ([HarnessJob.Past])
 // and that one is in the set after this plan. WHERE NO NOTE IS AT ITS PATH the text went
-// into another, which may be one the plan leaves out. And where the job's note there
-// stands refused, k may be that note's own words, whose only copy it is.
-func (p *harnessPlanner) landed(t HarnessTurn, k HarnessUnmergedText) bool {
-	if _, writes := p.changes[k.Path]; !writes && p.snap.saved[k.Path].Refused != "" {
-		return false
+// into another, which may be one the plan leaves out. Of a note the plan does not write,
+// u may be the only copy of its words: where the job's stands refused, and where u was
+// kept after the job's last save of it, by a run that wrote over the note since.
+func (p *harnessPlanner) landed(t HarnessTurn, u unmergedRow) bool {
+	k := u.key()
+	if _, writes := p.changes[k.Path]; !writes {
+		row, saved := p.snap.saved[k.Path]
+		if !saved {
+			row.version = t.SetAt
+		}
+		if row.Refused != "" || u.version > row.version {
+			return false
+		}
 	}
 	return t.Job != nil && slices.Contains(t.Job.Past, k) && !p.lostHere(k.Path) && !t.mayLack(k.Path) &&
 		(p.digestAfter(k.Path) != "" || !p.losses.holds)

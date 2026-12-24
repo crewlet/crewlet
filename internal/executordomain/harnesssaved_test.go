@@ -657,7 +657,7 @@ func TestAMergedTextStaysUntilItsNoteIsKept(t *testing.T) {
 				applyTurn(t, w, turnOf(newTurnID(), change))
 			}
 			take := savedBy("l1", newTurnID(), false, tc.files...)
-			take.LeftOut = tc.left
+			take.LeftOut, take.SetAt = tc.left, readAt(t, n)
 			take.Job.Past = []executordomain.HarnessUnmergedText{{Path: path, Digest: executorkeep.FileDigest("left")}}
 			applyTurn(t, w, take)
 			if got := len(unmergedOf(t, n)) == 1; got != tc.stays {

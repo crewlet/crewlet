@@ -1469,7 +1469,15 @@ func (p *harnessPlanner) digestAfter(path string) string {
 			return executorkeep.FileDigest(put.content)
 		}
 	}
-	if f := p.stored(path); f != nil && !slices.Contains(p.removes, path) {
+	if slices.Contains(p.removes, path) {
+		return ""
+	}
+	return p.digestNow(path)
+}
+
+// digestNow is the digest of the file at path before the plan, "" for none.
+func (p *harnessPlanner) digestNow(path string) string {
+	if f := p.stored(path); f != nil {
 		return f.Digest
 	}
 	return ""

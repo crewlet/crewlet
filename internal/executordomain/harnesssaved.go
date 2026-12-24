@@ -482,8 +482,8 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 			}
 			file.Base = &base
 		}
-		if saved && reflect.DeepEqual(row.HarnessSavedFile, file) {
-			continue
+		if saved && reflect.DeepEqual(row.HarnessSavedFile, file) && p.digestNow(path) == file.Stored {
+			continue // a copy put back over another's is as new as the record that does
 		}
 		out.Files = append(out.Files, file)
 	}
