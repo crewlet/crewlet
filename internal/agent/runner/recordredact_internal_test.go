@@ -253,30 +253,33 @@ func TestAPhasesRecordHoldsNoSecretWhereverItsCutFalls(t *testing.T) {
 			if i > 0 && (name == "the answer" || strings.Contains(name, "list")) {
 				continue
 			}
-			pub := &collector{}
-			quietEmitter(pub).completed(context.Background(), c.rec)
-			for j, ex := range c.rec.Result.Executions {
-				if ex.Output != row && ex.Output != big {
-					t.Errorf("%s in %s: call %d's answer was changed: the model's copy must stay as it came",
-						p.name, name, j)
+			t.Run(p.name+" in "+name, func(t *testing.T) {
+				t.Parallel()
+				pub := &collector{}
+				quietEmitter(pub).completed(context.Background(), c.rec)
+				for j, ex := range c.rec.Result.Executions {
+					if ex.Output != row && ex.Output != big {
+						t.Errorf("%s in %s: call %d's answer was changed: the model's copy must stay as it came",
+							p.name, name, j)
+					}
 				}
-			}
-			if n := c.rec.Result.Narration; len(n) == 2 && n[1].Content != prose {
-				t.Errorf("%s in %s: the prose was changed: the model's copy must stay as it came", p.name, name)
-			}
-			_, rec := encoded(t, pub)
-			got := c.field(rec)
-			if !strings.Contains(got, "not kept on") && !strings.Contains(got, "diagnostic truncated") {
-				t.Errorf("%s: %s was not cut, so no cut was tried", p.name, name)
-			}
-			holdsNone(t, p.name+" in "+name, got, p)
-			if c.whole == "" {
-				continue
-			}
-			if _, ok := recordTally.Opening(got, len(redact.Secrets(c.whole))); !ok {
-				t.Errorf("%s in %s: the cut does not state the redaction's size: …%q", p.name, name,
-					got[max(0, len(got)-80):])
-			}
+				if n := c.rec.Result.Narration; len(n) == 2 && n[1].Content != prose {
+					t.Errorf("%s in %s: the prose was changed: the model's copy must stay as it came", p.name, name)
+				}
+				_, rec := encoded(t, pub)
+				got := c.field(rec)
+				if !strings.Contains(got, "not kept on") && !strings.Contains(got, "diagnostic truncated") {
+					t.Errorf("%s: %s was not cut, so no cut was tried", p.name, name)
+				}
+				holdsNone(t, p.name+" in "+name, got, p)
+				if c.whole == "" {
+					return
+				}
+				if _, ok := recordTally.Opening(got, len(redact.Secrets(c.whole))); !ok {
+					t.Errorf("%s in %s: the cut does not state the redaction's size: …%q", p.name, name,
+						got[max(0, len(got)-80):])
+				}
+			})
 		}
 	}
 }
