@@ -362,15 +362,22 @@ func (imp *importer) run(ctx context.Context, dryRun bool) error {
 // ---- 1: the source's advertisement -----------------------------------------
 
 // shownURL is an address as the import prints it: without the user and password
-// it may carry (https://<token>@host/…, as a CI job writes one), which git leaves
-// out of its own messages too. An address that is no URL (git@host:path) has none.
+// it may carry (https://<token>@host/…, as a CI job writes one). An address with
+// no scheme (git@host:path) carries none.
+//
+// CUT, NEVER PARSED: url.Parse refuses passwords git takes (a ^, a % no two hex
+// digits follow), and an address it refused would be printed whole.
 func shownURL(address string) string {
-	u, err := url.Parse(address)
-	if err != nil || u.User == nil {
+	scheme, rest, ok := strings.Cut(address, "://")
+	if !ok {
 		return address
 	}
-	u.User = nil
-	return u.String()
+	host := len(rest)
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		host = end
+	}
+	// The last @, as a password may hold one of its own; none cuts nothing.
+	return scheme + "://" + rest[strings.LastIndex(rest[:host], "@")+1:]
 }
 
 // importKindOf classifies a source ref by the domain's own rule

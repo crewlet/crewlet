@@ -2083,13 +2083,20 @@ func TestImportRefusesTheFirstDivergedBranchInTheSourcesOrder(t *testing.T) {
 // carry a token, as a CI job writes one, and the import names the source in what
 // it prints and in its refusals.
 //
-// Mutation: print the source as it was given.
+// Mutation: print the source as it was given, or where url.Parse refuses it.
 func TestAnImportPrintsNoPasswordOfItsSource(t *testing.T) {
 	t.Parallel()
 	for given, want := range map[string]string{
 		"https://x-access-token:t0ken@example.com/acme/web.git": "https://example.com/acme/web.git",
 		"https://t0ken@example.com/acme/web.git":                "https://example.com/acme/web.git",
 		"https://example.com/acme/web.git":                      "https://example.com/acme/web.git",
+		"https://ana:p^w@example.com/acme/web.git":              "https://example.com/acme/web.git",
+		"https://ana:p%zz@example.com/acme/web.git":             "https://example.com/acme/web.git",
+		"https://ana:p w\"@example.com/acme/web.git":            "https://example.com/acme/web.git",
+		"https://ana:p@w@example.com/acme/web.git":              "https://example.com/acme/web.git",
+		"https://t0ken@example.com":                             "https://example.com",
+		"https://t0ken@example.com?at=a@b":                      "https://example.com?at=a@b",
+		"https://example.com/@acme/web.git":                     "https://example.com/@acme/web.git",
 		"git@example.com:acme/web.git":                          "git@example.com:acme/web.git",
 		"/srv/git/web.git":                                      "/srv/git/web.git",
 	} {
