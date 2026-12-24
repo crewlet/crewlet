@@ -453,8 +453,8 @@ func (r *Router) Await(ctx context.Context, at statelog.Position) error {
 	return r.session.Await(ctx, at)
 }
 
-// exchange is one operation's two halves in its caller's types, boxed so the
-// routing itself is not generic.
+// exchange is one operation's two halves, over boxed values: the routing itself
+// is not generic.
 type exchange struct {
 	// local runs the operation in-process on this node's copy.
 	local func(ctx context.Context, b Backend) (any, error)
@@ -462,7 +462,7 @@ type exchange struct {
 	// encoded is the arguments on the wire, encoded once.
 	encoded json.RawMessage
 
-	// decode is a remote answer's result, in the caller's type.
+	// decode is a remote answer's result, boxed ([opSpec.decodeAnswer]).
 	decode func(raw json.RawMessage) (any, error)
 
 	// unread is the keys a serving node of this build would refuse the encoded
@@ -530,7 +530,7 @@ func (x exchange) carrying(actor *Actor) func(keys []string) bool {
 
 // call runs one operation on a data node whose copy serves.
 func call[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, args A) (R, error) {
-	return callAs(ctx, r, o, actor, args, false)
+	return answered[R](callAs(ctx, r, o.spec, actor, args, false))
 }
 
 // callHere is [call] asked of THIS node's own copy first, even while it lags
@@ -542,27 +542,32 @@ func call[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, ar
 // lag, a round trip to a node that may lack the record. An out-of-service copy
 // is still passed over: lag is distance, and a wrong copy is never an answer.
 func callHere[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, args A) (R, error) {
-	return callAs(ctx, r, o, actor, args, true)
+	return answered[R](callAs(ctx, r, o.spec, actor, args, true))
 }
 
-// callAs is [call] and [callHere], here saying which.
-func callAs[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, args A,
-	here bool) (R, error) {
-	var zero R
-	spec := o.spec
+// answered is a boxed answer in its operation's own type, or that type's zero
+// where nothing answered.
+func answered[R any](answer any, err error) (R, error) {
+	out, _ := answer.(R)
+	return out, err
+}
+
+// callAs is [call] and [callHere], here saying which, over the operation's
+// boxed arguments and answer.
+func callAs(ctx context.Context, r *Router, spec *opSpec, actor *Actor, args any, here bool) (any, error) {
 	if spec.actor && actor != nil {
 		// AN ACTOR THAT MAY WRITE NOTHING IS REFUSED BEFORE IT IS ASKED ANYWHERE
 		// ([actorWrites]), here because [op.refusedBeforeAsking] sees only the
 		// arguments; a read that runs as an actor (tracker.view_prior) included.
 		if err := actorWrites(actor.Handle, iam.ActorKind(actor.Kind), actor.Provenance.WrittenFor); err != nil {
-			return zero, err
+			return nil, err
 		}
 	}
 	if spec.asked != nil {
 		// REFUSED BEFORE IT IS ASKED ANYWHERE ([op.refusedBeforeAsking]),
 		// in process as routed, so the answer is the same from every node.
 		if err := spec.asked(args); err != nil {
-			return zero, err
+			return nil, err
 		}
 	}
 	var written worklet.WriteLog
@@ -575,7 +580,7 @@ func callAs[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, 
 		asked.Records = true
 		actor = &asked
 	}
-	if o.repeatable != nil && o.repeatable(args) {
+	if spec.repeatable != nil && spec.repeatable(args) {
 		// A KEYED ONCE-WRITE is repeated as an idempotent write is: a copy
 		// of its spec, for this call alone ([op.repeatableWhen]).
 		keyed := *spec
@@ -583,53 +588,47 @@ func callAs[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, 
 		spec = &keyed
 	}
 	var key string
-	if o.key != nil {
-		if key = o.key(args); key == "" {
-			return zero, fmt.Errorf("estate: %s is asked of the node its key prefers, and "+
+	if spec.key != nil {
+		if key = spec.key(args); key == "" {
+			return nil, fmt.Errorf("estate: %s is asked of the node its key prefers, and "+
 				"its arguments name no key", spec.name)
 		}
 	}
-	x, err := exchangesOf(spec, o, actor, args, written, key)
+	x, err := exchangesOf(spec, actor, args, written, key)
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
 	x.here = here
-	answer, err := r.route(ctx, spec, actor, x)
-	if out, ok := answer.(R); ok {
-		return out, err
-	}
-	return zero, err
+	return r.route(ctx, spec, actor, x)
 }
 
-// exchangesOf is what one call of o over args asks: its exchange — and, for a
+// exchangesOf is what one call of spec over args asks: its exchange — and, for a
 // git operation, the same stamped as asked of the walk's effective home — each
 // with the attempt its arguments declare ([op.attemptBy]).
-func exchangesOf[A, R any](spec *opSpec, o op[A, R], actor *Actor, args A, written worklet.WriteLog,
-	key string) (exchange, error) {
-
+func exchangesOf(spec *opSpec, actor *Actor, args any, written worklet.WriteLog, key string) (exchange, error) {
 	var (
 		x   exchange
 		err error
 	)
-	if o.home == nil {
-		if x, err = exchangeOf(spec, o, actor, args, written, key); err != nil {
+	if spec.home == nil {
+		if x, err = exchangeOf(spec, actor, args, written, key); err != nil {
 			return exchange{}, err
 		}
 	} else {
 		// A GIT OPERATION IS STAMPED ON EVERY ATTEMPT: home for the walk's
 		// effective home, not for every node after it — whatever the
 		// caller set, since only the walk knows which node it asks first.
-		home, homeErr := exchangeOf(spec, o, actor, o.home(args, true), written, key)
+		home, homeErr := exchangeOf(spec, actor, spec.home(args, true), written, key)
 		if homeErr != nil {
 			return exchange{}, homeErr
 		}
-		if x, err = exchangeOf(spec, o, actor, o.home(args, false), written, key); err != nil {
+		if x, err = exchangeOf(spec, actor, spec.home(args, false), written, key); err != nil {
 			return exchange{}, err
 		}
 		x.home = &home
 	}
-	if o.attempt != nil {
-		x.attempt = func(t Timing) time.Duration { return o.attempt(args, t) }
+	if spec.attempt != nil {
+		x.attempt = func(t Timing) time.Duration { return spec.attempt(args, t) }
 		if x.home != nil {
 			x.home.attempt = x.attempt
 		}
@@ -637,12 +636,9 @@ func exchangesOf[A, R any](spec *opSpec, o op[A, R], actor *Actor, args A, writt
 	return x, nil
 }
 
-// exchangeOf is one operation's two halves over args, in its caller's types:
-// run in-process on a backend, or encoded once to be asked of another node and
-// its answer decoded.
-func exchangeOf[A, R any](spec *opSpec, o op[A, R], actor *Actor, args A, written worklet.WriteLog,
-	key string) (exchange, error) {
-
+// exchangeOf is one operation's two halves over args: run in-process on a
+// backend, or encoded once to be asked of another node and its answer decoded.
+func exchangeOf(spec *opSpec, actor *Actor, args any, written worklet.WriteLog, key string) (exchange, error) {
 	// UNDER THE WIRE'S RULE FOR AN OPERATION'S INPUTS ([encodeInput]): a
 	// field at its zero stays off, so a data node of a build that does not
 	// declare it serves a write that does not use it.
@@ -653,39 +649,41 @@ func exchangeOf[A, R any](spec *opSpec, o op[A, R], actor *Actor, args A, writte
 	return exchange{
 		key: key,
 		local: func(ctx context.Context, b Backend) (any, error) {
-			return o.serve(ctx, b, actor, args)
+			return spec.run(ctx, b, actor, args)
 		},
 		encoded: encoded,
-		decode: func(raw json.RawMessage) (any, error) {
-			var out R
-			if len(raw) == 0 {
-				return out, nil
-			}
-			if spec.whole {
-				// AN ANSWER A CALLER CARRIES INTO A WRITE is read whole
-				// or not at all ([op.answeredWhole]).
-				unknown, decodeErr := decodeInput(raw, &out)
-				switch {
-				case decodeErr != nil:
-					return out, decodeErr
-				case len(unknown) > 0:
-					var zero R
-					return zero, &ErrUnknownKeys{Op: spec.name, Keys: prefixed("result", unknown),
-						Answer: true}
-				}
-			} else if decodeErr := json.Unmarshal(raw, &out); decodeErr != nil {
-				return out, decodeErr
-			}
-			// A PEER'S CAVEATS, rebuilt at this one boundary: no caveat
-			// decodes from JSON anywhere else (internal/caveat's peer.go).
-			return out, caveat.RebuildFromPeer(raw, &out)
-		},
+		decode:  spec.decodeAnswer,
 		unread: func() ([]string, error) {
-			var in A
-			return decodeInput(encoded, &in)
+			return decodeInput(encoded, reflect.New(spec.args).Interface())
 		},
 		written: written,
 	}, nil
+}
+
+// decodeAnswer is a remote answer's result, in the operation's own type, boxed.
+func (s *opSpec) decodeAnswer(raw json.RawMessage) (any, error) {
+	into := reflect.New(s.result)
+	out := func() any { return into.Elem().Interface() }
+	if len(raw) == 0 {
+		return out(), nil
+	}
+	if s.whole {
+		// AN ANSWER A CALLER CARRIES INTO A WRITE is read whole or not at all
+		// ([op.answeredWhole]).
+		unknown, err := decodeInput(raw, into.Interface())
+		switch {
+		case err != nil:
+			return out(), err
+		case len(unknown) > 0:
+			return nil, &ErrUnknownKeys{Op: s.name, Keys: prefixed("result", unknown), Answer: true}
+		}
+	} else if err := json.Unmarshal(raw, into.Interface()); err != nil {
+		return out(), err
+	}
+	// A PEER'S CAVEATS, rebuilt at this one boundary: no caveat decodes from
+	// JSON anywhere else (internal/caveat's peer.go).
+	err := caveat.RebuildFromPeer(raw, into.Interface())
+	return out(), err
 }
 
 // unreadHere answers this node's own copy refusing an in-process request for

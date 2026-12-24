@@ -245,11 +245,11 @@ func TestEveryDatastoreOperationCrossesWhole(t *testing.T) {
 func TestADatastoreWriteIsRepeatableExactlyWhenKeyed(t *testing.T) {
 	t.Parallel()
 	keyed := artifactdata.Call{OpKey: statelog.NewOpID(time.Now(), "")}
-	if !opDataWrite.repeatable(dataWriteArgs{Call: keyed}) || !opDataUndo.repeatable(dataUndoArgs{Call: keyed}) ||
-		!opDataConfigure.repeatable(dataConfigureArgs{Call: keyed}) {
+	if !opDataWrite.spec.repeatable(dataWriteArgs{Call: keyed}) || !opDataUndo.spec.repeatable(dataUndoArgs{Call: keyed}) ||
+		!opDataConfigure.spec.repeatable(dataConfigureArgs{Call: keyed}) {
 		t.Error("a keyed datastore write is not repeatable")
 	}
-	if opDataWrite.repeatable(dataWriteArgs{}) {
+	if opDataWrite.spec.repeatable(dataWriteArgs{}) {
 		t.Error("an unkeyed datastore write is repeatable, so an unanswered one would write twice")
 	}
 	if opDataPurge.spec.class != opIdempotentWrite {
