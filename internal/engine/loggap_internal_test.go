@@ -101,6 +101,7 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 	running, at, last := loseRecords(t, e, q, 2)
 	s := e.core.Load().log
 	keyed := running.runner.KeyedTo()
+	holdHeartbeat(t, s)
 
 	for name, tc := range map[string]struct {
 		node  string
@@ -131,8 +132,6 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 			t.Fatalf("read the log: %v", err)
 		}
 		look := func() bool {
-			s.publishing.Lock()
-			defer s.publishing.Unlock()
 			lost, err := s.observeGap(t.Context(), running, running.runner.Stance(), stats, rows)
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
@@ -191,6 +190,7 @@ func TestTheGapIsMeasuredAgainAsASnapshotIsAskedForAndInstalled(t *testing.T) {
 		t.Errorf("a node no gap stopped refuses a snapshot that stops at one (before %v, after %v)", before, after)
 	}
 	// THE BEAT SAW ONE RECORD GONE, and the log has lost two more since.
+	holdHeartbeat(t, s)
 	running.gapThrough.Store(at.Seq + 1)
 	need, err := s.replayable(t.Context(), logs)
 	if err != nil {
@@ -390,6 +390,7 @@ func TestACopyCoversWhatALogLostSinceTheseRowsAppliedIt(t *testing.T) {
 		t.Errorf("a node that can read on asks for a copy: %+v", need)
 	}
 	// BELOW THE TRACKER'S FLOOR, as the heartbeat finds it: no gap stopped this node.
+	holdHeartbeat(t, s)
 	tracker.lacksSince.Store(true)
 	need := needs()
 	want := statelog.LostRows{Stream: other.spec.Name, From: lost, To: lost, Count: 1}
@@ -480,9 +481,16 @@ func TestCrossedLossesKeepTheRowsUntilAPeerHoldsBoth(t *testing.T) {
 		}
 		return outcome, need
 	}
-	running.gapThrough.Store(last - 1)
 
 	stands(lost - 1)
+	// FOUND BY THE HEARTBEAT, which runs on through the case: a gap written by hand is
+	// taken back by the first beat to meet this checkpoint, and nothing is asked then.
+	for range 2 {
+		s.publishPositions(t.Context())
+	}
+	if through := running.gapThrough.Load(); through != last-1 {
+		t.Fatalf("two beats found the records lost through %d, want %d", through, last-1)
+	}
 	outcome, need := joins()
 	if want := (statelog.LostRows{Stream: other.spec.Name, From: lost, To: lost, Count: 1}); outcome != joinKeptOut ||
 		!slices.Equal(need.kept, []statelog.LostRows{want}) {
