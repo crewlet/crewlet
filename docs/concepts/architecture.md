@@ -26,7 +26,7 @@ flowchart TB
         HUMANS["<b>Teammates</b><br/>colleagues, some of them<br/>holding seats in the org chart"]
     end
 
-    subgraph proc["<b>crewlet run</b> — one process, one binary"]
+    subgraph proc["<b>crewlet run</b> — one engine, one binary"]
         NODE["<b>A node</b><br/>data · git · ingress · seats · workers<br/><i>embedded event stream · local store file</i>"]
     end
 

@@ -56,15 +56,16 @@ func joinedRecords(p *pub) map[uuid.UUID]types.AgentTurnJoined {
 // coordination store can rewrite: so one sealed for another turn, another job
 // or another wake's id, one a note's seal holds, and one a node without its key
 // reads never opens; and a wake's seal never opens as a person's note. A
-// meet's message opens naming its meet and its place in the meet's order.
+// meet's message opens naming its meet and its place in the meet's order, and one
+// the run's seat gave it says so.
 //
 // Mutation: seal wakes in the note's domain, drop the job from openWake's
-// check (wake-any-job), or leave Seq out of the seal, and this goes red.
+// check (wake-any-job), or leave Seq or Given out of the seal, and this goes red.
 func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 	t.Parallel()
 	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	w := wakeAbout("w-1", "use staging, not production")
-	w.Meet, w.Seq = "meet-1", 3
+	w.Meet, w.Seq, w.Given = "meet-1", 3, true
 	sealed, err := runs.sealWake("run-1", "job-1", w)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +73,7 @@ func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 	got, ok := runs.openWake("run-1", "job-1", sealed)
 	if !ok || got.Text != w.Text || got.By != "bob" || !got.OwesAnswer || !slices.Equal(got.Keys, w.Keys) ||
 		got.Label.Source != provenance.SourceChatThread || got.Conversation != "chat:C1" ||
-		got.Meet != "meet-1" || got.Seq != 3 {
+		got.Meet != "meet-1" || got.Seq != 3 || !got.Given {
 		t.Fatalf("the wake opens as %+v, %v, want what was sealed", got, ok)
 	}
 	note, err := runs.seal("run-1", steer.Note{ID: "w-1", Text: "use staging, not production", By: "bob"})

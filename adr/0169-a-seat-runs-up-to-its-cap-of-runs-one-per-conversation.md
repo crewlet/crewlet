@@ -51,6 +51,17 @@
   - `internal/config.TestASeatThatDecidesForItselfIsHeldToNoNumberButItsOwn`
   - `internal/engine.TestASeatThatDecidesForItselfIsAdmittedPastEveryDefault`
   - `internal/engine.TestWorkNobodyDecidedOnGoesByTheCountOfTheSeatsRuns`
+  - `internal/engine.TestNewWorkASeatGivesToARunIsThatRuns`
+  - `internal/engine.TestWhatASeatGaveARunOutlivesARestart`
+  - `internal/engine.TestAGivenMessageItsRunHandsBackIsPutToTheSeatAgain`
+  - `internal/engine.TestWorkGivenToARunThatHasLeftIsPutToTheSeatAgain`
+  - `internal/engine.TestWorkThatWaitsNoLongerStartsOrIsARuns`
+  - `internal/engine.TestOnlyWhatARunCanBeHandedIsOfferedToOne`
+  - `internal/engine.TestAGiftIsOneRunsAndForgottenAsItLeaves`
+  - `internal/engine.TestACallASeatGivesToARunOfItsJoinsThatRun`
+  - `internal/sandbox.TestWhatWaitsOnARunIsHandedBackThoughItWorksOn`
+  - `internal/agent/prompts.TestAnIntakeNamesOnlyTheDecisionsItCanTake`
+  - `internal/agent/prompts.TestAGivenMessageSaysItsSeatJudgedItAndHowItIsHandedBack`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -135,3 +146,19 @@ A message about the work of one of the seat's runs joins that run whoever wrote 
 **At `fixed` the default stays two, and it stands for a decision nobody made.** Nothing asked whether another run is worth starting, and starting every one that fits would spend a launch on each message a node has room for. So a seat that names no number and whose model is down starts work beside one run. Beside two, the work waits for one of them to stop and is put to the seat again, and a meet's caller is told that Crewlet could not tell whether the seat can join. This supersedes "a decision nobody made starts the work, as `fixed` does" above, and the same of a call, past the seat's count.
 
 **Why not the obvious ways.** A larger default is still a number nobody chose: too few on a large node, and on a small one never the limit, which is room. Dropping the setting leaves nowhere to say "one at a time". Starting whatever nobody decided on was safe only while a number stood behind it.
+
+## Amendment: a seat that decides can give new work to a run already on it
+
+**Whether new work is one job with a run's is the seat's to say, where nothing it names does.** What ties a message to a run is an identity ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)), and two surfaces of one job can share none: a review names its pull request, never the task a run opened it for. Such a message was new work, and the seat was asked only whether it starts now or later. Either way a second run learned the job again, and two at once could undo each other's work, or meet to settle what one run would have known. So the decision takes one more answer, the name of a working run (`run_1`, `run_2`, in the order shown). The question says what two runs on one job cost, what the new work is on (its item, that item's title and the part a comment is on) and what each run works on. The engine compares nothing and suggests nothing, and the answer stays closed: one of the three words, or the name of a run.
+
+**What the seat gives a run is that run's as what it read is.** The conversation joins what the run works on, as the farthest of the relations a message is ranked by (`intake_same_work`), so the message goes the way of every other about the run's work: filed on its record as it works, set aside behind it, skipped once read, weighed again where it was not. What follows in the conversation goes there unasked, whoever writes it. The relation holds from the gift on, and by the run's record once the seat restarts or moves.
+
+**A wrong answer drops nothing.** The run is told that its seat judged the message part of its work and that nothing it names says so, and hands back one that is not. The seat is then asked again at once, that run not among the answers, since its word alone had made the message wait for it. A conversation is given to one run at a time and to none twice, so this ends. The run keeps its own requester's permissions and the engine says who wrote the message, as of any other.
+
+**Work that waits no longer is put to the seat once more, where a run may have it.** Every run it was first weighed beside has stopped, so it is not put off again: it starts, or is given to a run that began since. With none to give it to, or past the sixteen decisions, it starts unasked. This supersedes "It starts unasked once every run that was working when it was first weighed has left" above.
+
+**A meet's call takes the same answer.** The named run is called as one the engine finds on the caller's work is. One that takes no message by the claim answers busy on the work, and one that has left by then leaves the seat out: it never said that a new run joins.
+
+**Not offered**: a run whose ending is decided; what no run can be handed (a task, a schedule's fire, a delegated review, an event its source does not state); and a message still on a parked run's record, since one message is one run's.
+
+**Why not the obvious ways.** Tying a pull request to the task it was opened for covers one pair of surfaces, and calls every review of it the task's job, which only the seat can say. Asking of every message on a busy seat spends a model on what identity settles for nothing. Leaving two runs to find each other and meet spends a launch and a meet on what one answer says.

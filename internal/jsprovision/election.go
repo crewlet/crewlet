@@ -20,8 +20,9 @@ const Election = 9*time.Second + time.Second
 
 // Leaderless reports a broker ANSWERING that the group a request needs has no
 // leader: 503, err_code 10008, as the client decodes it (*jetstream.APIError;
-// internal/jsapi's raw reads hand theirs over so, jsapi.ClientError), or a
-// publish nobody heard to a stream its caller found there ([Unheard]). Not
+// internal/jsapi's raw reads hand theirs over so, jsapi.ClientError, and an
+// info that names no leader, jsapi.LeaderlessInfo), or a publish nobody
+// heard to a stream its caller found there ([Unheard]). Not
 // silence ([Unanswered]), which says nothing about who leads, and never a
 // stream that is not there ([StreamAbsent]).
 func Leaderless(err error) bool {

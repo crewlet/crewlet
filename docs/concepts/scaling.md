@@ -15,7 +15,7 @@ model underneath it.
 
 ## What a node is
 
-A node is one process that has declared what it will do. Its seats, duties and
+A node is one engine that has declared what it will do. Its seats, duties and
 config revision are discovered at runtime from shared state, never configured
 per node.
 

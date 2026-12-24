@@ -56,6 +56,10 @@ func TestTheMaintenanceRemedyGivesTheNodesOwnMemory(t *testing.T) {
 			t.Errorf("the remedy of a node hosting boxes does not say %q: %s", line, got)
 		}
 	}
+	sized.NodeMemory.Parent = 10 * mib
+	if got, line := remedy(sized), "10.0 MiB for the engine's parent process"; !strings.Contains(got, line) {
+		t.Errorf("the remedy of a node whose engine has a parent does not say %q: %s", line, got)
+	}
 	if reference := statelog.AlarmReference(); strings.Contains(reference, "When it started, this node had") {
 		t.Error("the alarm reference prints one node's memory")
 	}

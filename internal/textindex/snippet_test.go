@@ -176,7 +176,8 @@ func TestASnippetOfTextWithoutSpacesKeepsItsMatch(t *testing.T) {
 // words and no other: the forms of a word nobody typed, and never the start of a
 // longer word that only looks like it.
 //
-// Mutation: answer the terms, or the forms typed, and the first case goes red.
+// Mutations: answer the terms, or the forms typed, and the first case goes red;
+// tell two words apart by their lower case, and the Turkish one does.
 func TestAHitSaysWhatItMatchedAsItIsWritten(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -186,6 +187,7 @@ func TestAHitSaysWhatItMatchedAsItIsWritten(t *testing.T) {
 		{"the forms written, the title's first", "Deploying", "We deployed. Deploys run daily; a redeploy is no deploy.",
 			"deploy", []string{"Deploying", "deployed", "Deploys", "deploy"}},
 		{"once whatever the case", "", "Go, GO and go.", "go", []string{"Go"}},
+		{"in each case a screen tells apart", "İş planı", "Bu iş bitti. İŞ, iş.", "iş", []string{"İş", "iş"}},
 		{"an accent as it is written", "", "Café, cafe\u0301 and cafe.", "cafe", []string{"Café", "cafe\u0301", "cafe"}},
 		{"a name, and its words where they stand alone", "", "crewlet.queue.depth is the depth of a queue.",
 			"crewlet.queue.depth", []string{"crewlet.queue.depth", "depth", "queue"}},

@@ -488,8 +488,8 @@ agent seat and a model; reading and reviewing code on a code host is MCP.
 `role.sandbox` adds what one seat's box reads: `setup` steps, `env` (its
 code-host token), `optional_keys`, `mcp`, `pause_ttl_seconds`,
 `max_turns`, `hold_check_seconds`, `max_concurrent_runs`, `concurrency` (`auto`
-has the seat decide, while it works, whether to take new work on or finish
-first) and `browser`. See
+has the seat decide, while it works, whether to take new work on, finish first,
+or give it to a run whose work it is part of) and `browser`. See
 [Code sandbox](https://docs.crewlet.com/engine/latest/concepts/code-sandbox/).
 Where the company hosts its code on Gitlet, the engine's own git host (`code.backend: gitlet`),
 a seat's executors clone and push the company's repositories themselves:

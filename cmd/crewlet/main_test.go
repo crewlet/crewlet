@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -265,9 +266,9 @@ func TestRunRefusesABadConfigBeforeStartingAnything(t *testing.T) {
 	// validate makes, on the path that matters.
 	bad := strings.Replace(companyYAML, "llm: primary\n", "llm: nonexistent\n", 1)
 	var errOut bytes.Buffer
-	args := append([]string{"run"}, configPair(t, "", bad)...)
-	if err := run(args, &bytes.Buffer{}, &errOut); err == nil {
-		t.Fatal("run started on a company whose seat names no provider")
+	args := append([]string{engineparent.Command}, configPair(t, "", bad)...)
+	if err := run(args, &bytes.Buffer{}, &errOut); err == nil || !strings.Contains(err.Error(), "nonexistent") {
+		t.Fatalf("an engine on a company whose seat names no provider answered %v, want the provider named", err)
 	}
 }
 
@@ -1982,7 +1983,7 @@ func TestRunReadsTheConfigItWasGiven(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "not-here.yaml")
 	var out, errOut bytes.Buffer
-	err := run([]string{"run", missing}, &out, &errOut)
+	err := run([]string{"engine", missing}, &out, &errOut)
 	if err == nil {
 		t.Fatal("a missing config booted")
 	}
@@ -1996,7 +1997,7 @@ func TestRunReadsTheConfigItWasGiven(t *testing.T) {
 func TestRunRefusesTheConfigNamedTwice(t *testing.T) {
 	t.Parallel()
 	var out, errOut bytes.Buffer
-	err := run([]string{"run", "a.yaml", "-config", "b.yaml"}, &out, &errOut)
+	err := run([]string{"engine", "a.yaml", "-config", "b.yaml"}, &out, &errOut)
 	if err == nil {
 		t.Fatal("two config paths were accepted")
 	}
@@ -2036,7 +2037,7 @@ func TestAMissingDefaultNamesTheFileSittingBesideIt(t *testing.T) {
 func TestNamingBothTierBFlagsIsRefused(t *testing.T) {
 	t.Parallel()
 	var out, errOut bytes.Buffer
-	err := run([]string{"run", "-company", "a.yaml", "-import-company", "b.yaml"},
+	err := run([]string{"engine", "-company", "a.yaml", "-import-company", "b.yaml"},
 		&out, &errOut)
 	if err == nil {
 		t.Fatal("both Tier B flags were accepted")
@@ -2063,7 +2064,7 @@ func TestANamedTierBFileThatIsMissingIsRefused(t *testing.T) {
 		t.Run(flag, func(t *testing.T) {
 			t.Parallel()
 			var out, errOut bytes.Buffer
-			err := run([]string{"run", "-config", boot, flag,
+			err := run([]string{"engine", "-config", boot, flag,
 				filepath.Join(dir, "nope.yaml")}, &out, &errOut)
 			if err == nil {
 				t.Fatalf("%s named a missing file and was accepted", flag)
@@ -2279,12 +2280,11 @@ func TestRunsUsageSynopsisNamesEveryFlagItRegisters(t *testing.T) {
 					registered = append(registered, name)
 				}
 			}
-			// The synopsis is the concatenated literal handed to the
-			// Fprintln that starts "usage: crewlet run".
-			if sel.Sel.Name == "Fprintln" && len(call.Args) == 2 {
-				if text, ok := concatLiterals(call.Args[1]); ok &&
-					strings.HasPrefix(text, "usage: crewlet run") {
-					synopsis = text
+			// The synopsis is the concatenated literal the Fprintln that
+			// starts "usage: crewlet" ends with, the command's name between.
+			if sel.Sel.Name == "Fprintln" && len(call.Args) == 4 {
+				if text, ok := stringLiteral(call.Args[1]); ok && text == "usage: crewlet" {
+					synopsis, _ = concatLiterals(call.Args[3])
 				}
 			}
 			return true

@@ -4410,7 +4410,7 @@
               "type": "array"
             }
           ],
-          "description": "Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs or waits for one to finish."
+          "description": "Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs, waits for one to finish, or is part of what one of them is doing."
         },
         "llm_review": {
           "anyOf": [
@@ -5677,7 +5677,7 @@
           ]
         },
         "concurrency": {
-          "description": "How this seat takes on work beside the runs it has, up to max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision.",
+          "description": "How this seat takes on work beside the runs it has, up to max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now, finish first, or give it to a run whose work it is part of, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision.",
           "enum": [
             "fixed",
             "auto",

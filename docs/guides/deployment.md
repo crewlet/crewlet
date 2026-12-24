@@ -1327,9 +1327,9 @@ and its store is refused. Data is the private writable memory the kernel counts
 (`VmData`), so a rebuild's resident anonymous memory is always within it and
 its main thread's stack, which the kernel counts apart and holds to the 8 MiB
 `RLIMIT_STACK` the rebuild is started under: bounds the kernel enforces, both
-in the line. Its file pages (the engine's own binary and the driver's
-library, at most 147 MiB resident) are page cache the kernel can reclaim, and
-it maps nothing shared. The limit needs Linux 4.7 or later with the kernel's
+in the line. Its file pages (the engine's own binary and the driver's library)
+are page cache the kernel can reclaim, and it maps nothing shared. The limit
+needs Linux 4.7 or later with the kernel's
 `ignore_rlimit_data` unset: a rebuild that finds it unenforced refuses its
 store. macOS holds a process to no such limit, so on a macOS engine a rebuild
 runs with no bound on its memory, whatever cell its boxes run in (`direct`, or
@@ -1342,15 +1342,15 @@ The engine sets the Go runtime's memory limit (`GOMEMLIMIT`) as its runtime
 starts, to nine tenths of what its process may hold: the node's memory (the
 least of the machine's and every cgroup limit) less what the node holds outside
 the runtime. That is the store's [page cache](#the-page-cache), its
-[boxes' line](#the-boxes-line), on a node hosting boxes its session stores'
-rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a node serving
-Gitlet, a transfer's memory for each admitted git transfer, the background
-budget its maintenance may hold and its read lane's git processes. [Memory
-lines](../reference/memory.md#every-line) gives every line's figure. Near the
-limit the
-collector works harder rather than let the heap grow, so the executor's pools
-are kept at half again their live size, not twice it, and a Gitlet node keeps
-the same lines from its background work
+[boxes' line](#the-boxes-line), the engine's own
+[parent process](../reference/cli.md#crewlet-run), on a node hosting boxes its
+session stores' rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a
+node serving Gitlet, a transfer's memory for each admitted git transfer, the
+background budget its maintenance may hold and its read lane's git processes.
+[Memory lines](../reference/memory.md#every-line) gives every line's figure.
+Near the limit the collector works harder rather than let the heap grow, so
+the executor's pools are kept at half again their live size, not twice it, and
+a Gitlet node keeps the same lines from its background work
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)). The tenth it
 leaves is for what no line counts: native fragmentation. `engine_memory_limit`
 logs the limit, the memory and where it was read, what git holds, everything
@@ -1580,6 +1580,7 @@ image's `EXPOSE` documents):
 
 ```yaml
 # the engine container of any node — ingress, seats, satellite
+args: [engine]             # not `run`: the kubelet starts it again
 ports:
   - {name: http, containerPort: 8000}
 startupProbe:
@@ -1602,6 +1603,9 @@ readinessProbe:
   periodSeconds: 5
   timeoutSeconds: 5
 ```
+
+A pod runs [`crewlet engine`](../reference/cli.md#crewlet-engine), the engine with no
+process of Crewlet's own beside it, because the kubelet is that process.
 
 Liveness tolerates a minute because the engine ends a wedged process itself:
 the [watchdog](../concepts/seat-ownership.md#the-wedged-node-and-why-it-leaves)
