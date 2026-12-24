@@ -124,6 +124,8 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 		DB:       s.estate(),
 
 		PeerEvicted: running.evictedPeer(s),
+		Evictions:   running.evictionsOf(s),
+		Readers:     func(ctx context.Context) (statelog.LogReaders, error) { return e.readersOf(ctx, running) },
 		// The operator in the three columns every write carries, in the
 		// actor vocabulary every domain's generation record reads.
 		By: req.By.Name, ByKind: req.By.Kind, OperatorID: req.By.OperatorID,
@@ -204,6 +206,14 @@ func (r reanchorStream) Append(ctx context.Context, subject, msgID string,
 
 func (r reanchorStream) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
 	return r.log.LastSeq(ctx, subject)
+}
+
+func (r reanchorStream) Next(ctx context.Context, filter string, from uint64) (uint64, bool, error) {
+	return r.log.Next(ctx, filter, from)
+}
+
+func (r reanchorStream) Span(ctx context.Context) (created time.Time, first, last uint64, err error) {
+	return r.log.Span(ctx)
 }
 
 func (r reanchorStream) CreatedAt(ctx context.Context) (time.Time, error) {
@@ -353,6 +363,17 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			"are already open couldn't be read off its log, so the one this "+
 			"reanchor would open is unknown. Check the broker and re-run", stream)
 	}
+	rebuilt, err := c.log.rebuiltOf(ctx, running)
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "who counts on %s, which was built again, "+
+			"couldn't be read off it. Check the broker and re-run", stream)
+	}
+	in.Trimmed, in.Unplaced = rebuilt.Trimmed, rebuilt.Unplaced
+	for _, gen := range rebuilt.Dropped {
+		// OPENED BY NOBODY: no node applies the record, yet the number is taken.
+		delete(openers, gen)
+		in.Abandon(gen)
+	}
 	for _, writer := range openers {
 		if writer != "" && writer != self {
 			candidates = append(candidates, writer)
@@ -413,6 +434,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		}
 	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
+	passedAt(&in, rows, domain, openers)
 	if floorPast && evicted[floor.By] {
 		in.Abandon(floor.Generation)
 	}
@@ -431,6 +453,25 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		return statelog.ReanchorInputs{}, err
 	}
 	return in, nil
+}
+
+// passedAt fills in how far the peers that re-anchored the log stand, and with which rows
+// ([statelog.ReanchorInputs.PassedAt]).
+func passedAt(in *statelog.ReanchorInputs, rows []coord.NodePositions, domain string, openers map[uint32]string) {
+	for gen, writer := range openers {
+		if slices.Contains(in.ReanchoredPeers, writer) {
+			in.PassedAt = max(in.PassedAt, gen)
+		}
+	}
+	for _, row := range rows {
+		at, runs := row.Domains[domain]
+		if at = at.Judged(); runs && slices.Contains(in.ReanchoredPeers, row.NodeID) &&
+			sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
+			in.PassedAt = max(in.PassedAt, at.Generation)
+			in.Passed = append(in.Passed, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq,
+				StoredAt: at.CheckpointStoredAt})
+		}
+	}
 }
 
 // restoredTail fills in what a RESTORED or a REPEATED reanchor of an identity-claiming

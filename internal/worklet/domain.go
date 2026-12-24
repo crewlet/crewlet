@@ -134,21 +134,24 @@ func (Domain) EvictionSubject(node string) statelog.Subject {
 
 // Evicts decodes one record from a node's eviction subject: true for an
 // eviction, false for the readmission that inverts one.
-func (Domain) Evicts(payload []byte) (bool, error) {
+func (Domain) Evicts(payload []byte) (by string, evicts bool, err error) {
 	record, err := Decode(payload)
 	if err != nil {
-		return false, fmt.Errorf("worklet: decode a record from an eviction subject: %w", err)
+		return "", false, fmt.Errorf("worklet: decode a record from an eviction subject: %w", err)
 	}
 	if record.Subject.Kind != KindEviction {
-		return false, fmt.Errorf("worklet: the record on an eviction subject is a %s",
+		return "", false, fmt.Errorf("worklet: the record on an eviction subject is a %s",
 			record.Subject.Kind)
 	}
 	var eviction Eviction
 	if err := decodePayload(record.Mutation, &eviction); err != nil {
-		return false, fmt.Errorf("worklet: decode the eviction: %w", err)
+		return "", false, fmt.Errorf("worklet: decode the eviction: %w", err)
 	}
-	return !eviction.Readmitted, nil
+	return eviction.EvictedBy, !eviction.Readmitted, nil
 }
+
+// Generations is this log's reanchor record.
+func (Domain) Generations() statelog.GenerationEncoder { return GenerationRecord{} }
 
 // Tables is every durable table this domain writes, with its class.
 //

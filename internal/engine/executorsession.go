@@ -423,7 +423,7 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 		return read, "the position register could not be read", err
 	}
 	read.stamps, read.retired = nodes.CaptureStamps, nodes.Retirements
-	tombs, _ := logTombstones(room, e.backends.Store, executordomain.Domain{}, 0)
+	tombs, _ := logTombstones(room, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0)
 	// THE LOG'S CLOCK AGES ITS TOMBSTONES (ADR-0210); unread, it uncounts
 	// nobody, the side that holds a writer back.
 	var clock coord.LogReading

@@ -116,21 +116,32 @@ func (Domain) EvictionSubject(node string) statelog.Subject {
 
 // Evicts decodes one record from a node's eviction subject: true for an
 // eviction, false for the readmission that inverts one.
-func (Domain) Evicts(payload []byte) (bool, error) {
+func (Domain) Evicts(payload []byte) (by string, evicts bool, err error) {
 	record, err := Decode(payload)
 	if err != nil {
-		return false, fmt.Errorf("artifactdata: decode a record from an eviction subject: %w", err)
+		return "", false, fmt.Errorf("artifactdata: decode a record from an eviction subject: %w", err)
 	}
 	mutation, err := DecodeMutation(record)
 	if err != nil {
-		return false, fmt.Errorf("artifactdata: decode the eviction: %w", err)
+		return "", false, fmt.Errorf("artifactdata: decode the eviction: %w", err)
 	}
 	eviction, ok := mutation.(Eviction)
 	if !ok {
-		return false, fmt.Errorf("artifactdata: the record on an eviction subject carries a %T",
+		return "", false, fmt.Errorf("artifactdata: the record on an eviction subject carries a %T",
 			mutation)
 	}
-	return !eviction.Readmitted, nil
+	return eviction.EvictedBy, !eviction.Readmitted, nil
+}
+
+// Generations is this log's reanchor record.
+func (Domain) Generations() statelog.GenerationEncoder { return GenerationRecord{} }
+
+// evictions is the table [Applier] keeps this log's evictions in.
+var evictions = statelog.EvictionTable{Name: "artifactdata_evictions"}
+
+// ClearEvictions drops them, for a log deleted and built again ([statelog.EvictionProbe]).
+func (Domain) ClearEvictions(ctx context.Context, tx *sql.Tx, _ string) error {
+	return evictions.Clear(ctx, tx)
 }
 
 // Evictions is every eviction this log's applied rows hold, which the trim

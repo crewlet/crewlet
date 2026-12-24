@@ -1,6 +1,8 @@
 package statelog_test
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -16,18 +18,29 @@ import (
 // ([statelog.EvictionProbe]), as every identity-claiming domain has: a node's
 // standing is the last record on `evict.<node>`, an eviction where its body
 // says so and a readmission otherwise.
-type standingDomain struct{ probeDomain }
+type standingDomain struct {
+	probeDomain
+	probeGates
+}
+
+// probeGates is the half of an eviction probe the reanchor asks for, over the probe domain,
+// which keeps no rows of its evictions.
+type probeGates struct{}
+
+func (probeGates) Generations() statelog.GenerationEncoder { return probeGeneration{keeps: true} }
+
+func (probeGates) ClearEvictions(context.Context, *sql.Tx, string) error { return nil }
 
 func (standingDomain) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{Kind: "evict", ID: node}
 }
 
-func (standingDomain) Evicts(payload []byte) (bool, error) {
+func (standingDomain) Evicts(payload []byte) (string, bool, error) {
 	var record struct{ Body string }
 	if err := json.Unmarshal(payload, &record); err != nil {
-		return false, err
+		return "", false, err
 	}
-	return record.Body == "evict", nil
+	return "ops", record.Body == "evict", nil
 }
 
 // standOn lands, straight on the log, the operator's record of node's standing

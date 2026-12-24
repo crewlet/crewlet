@@ -50,7 +50,11 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 		if other == on || !other.domain.ClaimsIdentity() {
 			continue
 		}
-		peers, err := c.log.reanchorersOf(ctx, other, rows, created[other.domain.Name()])
+		rebuilt, err := c.log.rebuiltOf(ctx, other)
+		if err != nil {
+			return nil, unread(err, other)
+		}
+		peers, err := c.log.reanchorersOf(ctx, other, rows, created[other.domain.Name()], rebuilt.Dropped)
 		if err != nil {
 			return nil, unread(err, other)
 		}
@@ -62,7 +66,8 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 					"Check the broker and re-run", peer, on.spec.Name)
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
-				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted})
+				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,
+				Trimmed: rebuilt.Trimmed})
 		}
 	}
 	return out, nil
@@ -95,9 +100,10 @@ func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string, created map[
 type reanchorer struct{ level, deleted bool }
 
 // reanchorersOf is every live peer that opened, or stands in, a generation of
-// running past this node's rows ([pastRows]), and how. created is its live stream's.
+// running past this node's rows ([pastRows]), and how. created is its live stream's, and
+// dropped the generations whose record there applies nowhere.
 func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions,
-	created time.Time) (map[string]reanchorer, error) {
+	created time.Time, dropped []uint32) (map[string]reanchorer, error) {
 
 	domain := running.domain.Name()
 	own, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
@@ -118,6 +124,7 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 	if err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return slices.Contains(dropped, gen) })
 	reanchored, further := reanchoredPeers(rows, domain, past, openers, s.nodeID, nil)
 	candidates := slices.Clone(reanchored)
 	for _, peer := range further {

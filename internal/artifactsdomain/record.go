@@ -35,6 +35,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "RecordEnvelope.Op inbox_marks", Path: []string{"op"}, Equals: string(OpInboxMarks)},
 	{Name: "CommentNotify.WorkingFor.Grants",
 		Path: []string{"mutation", "notify", "working_for", "grants"}},
+	statelog.GatesField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

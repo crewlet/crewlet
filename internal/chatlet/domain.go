@@ -1,6 +1,8 @@
 package chatlet
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -158,21 +160,32 @@ func (Domain) EvictionSubject(node string) statelog.Subject {
 
 // Evicts decodes one record from a node's eviction subject: true for an
 // eviction, false for the readmission that inverts one.
-func (Domain) Evicts(payload []byte) (bool, error) {
+func (Domain) Evicts(payload []byte) (by string, evicts bool, err error) {
 	record, err := Decode(payload)
 	if err != nil {
-		return false, fmt.Errorf("chatlet: decode a record from an eviction subject: %w", err)
+		return "", false, fmt.Errorf("chatlet: decode a record from an eviction subject: %w", err)
 	}
 	mutation, err := DecodeMutation(record)
 	if err != nil {
-		return false, fmt.Errorf("chatlet: decode the eviction: %w", err)
+		return "", false, fmt.Errorf("chatlet: decode the eviction: %w", err)
 	}
 	eviction, ok := mutation.(Eviction)
 	if !ok {
-		return false, fmt.Errorf("chatlet: the record on an eviction subject carries a %T",
+		return "", false, fmt.Errorf("chatlet: the record on an eviction subject carries a %T",
 			mutation)
 	}
-	return !eviction.Readmitted, nil
+	return eviction.EvictedBy, !eviction.Readmitted, nil
+}
+
+// Generations is this log's reanchor record.
+func (Domain) Generations() statelog.GenerationEncoder { return GenerationRecord{} }
+
+// evictions is the table [Applier] keeps this log's evictions in.
+var evictions = statelog.EvictionTable{Name: "chat_evictions"}
+
+// ClearEvictions drops them, for a log deleted and built again ([statelog.EvictionProbe]).
+func (Domain) ClearEvictions(ctx context.Context, tx *sql.Tx, _ string) error {
+	return evictions.Clear(ctx, tx)
 }
 
 // DeferredTable is where a record this build cannot decode is retained.

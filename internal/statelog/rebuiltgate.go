@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 )
 
 // onRebuilt is whether err refused req because its log was built again under this node's
@@ -18,21 +17,23 @@ func (p *Publisher) onRebuilt(req Request, err error) bool {
 // this node's rows. Without it nobody can end the wait on a peer that re-anchored the log
 // and is gone: this node may not re-anchor while that peer counts.
 //
-// THE ROWS ANSWER ONLY FOR THIS NODE'S OWN EVICTION: their positions name the deleted
-// stream. What stands, and the expectation, come off the live log ([gateReader.fold]).
+// THE ROWS ANSWER ONLY FOR THIS NODE'S OWN EVICTION, and only until the live log answers
+// alone ([foldedGates.alone]): their positions name the deleted stream. What stands, and the
+// expectation, come off the live log ([gateReader.fold]).
 //
 // STAMPED GENERATION 0, never the rows' own: no reanchor of this log abandons 0, and a
 // deleted stream's number could fall among those a later one does.
 //
-// It answers [OutcomePending] ([Result.AfterReanchor]): this node applies the record once
-// it is re-anchored, and the reanchor's own guards read it off the log.
+// It answers [OutcomePending] ([Result.AfterReanchor]) until this node is re-anchored.
 func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error) (Result, error) {
-	if err := p.checkEvicted(ctx); err != nil {
-		return Result{}, err
-	}
-	gates, err := p.gateReader().fold(ctx)
+	gates, err := p.gateReader().fold(ctx, nil)
 	if err != nil {
 		return Result{}, err
+	}
+	if !gates.alone() {
+		if err = p.checkEvicted(ctx); err != nil {
+			return Result{}, err
+		}
 	}
 	subject := p.subjectOf(req.Subject)
 	word, held := gates.standing[subject]
@@ -42,7 +43,9 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 	if err = p.standsOnRebuilt(req, gates, rebuilt); err != nil {
 		return Result{}, err
 	}
-	if held && word.opID != req.OpID && p.decidedSince(req.OpID, word) {
+	if at := gates.landed(req.OpID); at > 0 && held && word.opID != req.OpID && word.seq > at {
+		// THE LOG KNOWS EVERY OPERATION ON IT, however long ago it came: past the broker's
+		// duplicate window a repeat would land again, over what was decided since.
 		return Result{}, p.supersededBy(req, word)
 	}
 
@@ -75,37 +78,26 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 // there, so every node on it would drop the record, or nobody can say. Force changes
 // neither.
 func (p *Publisher) standsOnRebuilt(req Request, gates foldedGates, rebuilt error) error {
-	const instead = "Run the same gesture on a node that isn't evicted there. If there's none, start a " +
-		"data node under another id with an empty database and run it there"
 	if self := gates.standing[p.gateReader().subject(p.nodeID)]; self.evicts {
 		return &Unavailable{
 			Reason: ReasonEvicted,
-			Detail: fmt.Sprintf("%s was built again, and %s evicted this node from it at sequence %d, so no "+
-				"node on it applies what this one writes. "+instead, p.stream, self.writer, self.seq),
+			Detail: fmt.Sprintf("%s was built again, and %s, so no node on it applies what this one writes. Run the "+
+				"same gesture on a node that isn't evicted there. If there's none, start a data node under "+
+				"another id with an empty database and run it there", p.stream, self.saidOf(p.stream)),
 			OpID: req.OpID, Cause: rebuilt,
 		}
 	}
 	if !gates.whole {
 		return &Unavailable{
 			Reason: ReasonWrongStream,
-			Detail: fmt.Sprintf("%s was built again and no longer holds its first records, so whether this "+
-				"node is evicted on it isn't known. "+instead, p.stream),
+			Detail: fmt.Sprintf("%s was built again and no longer holds its first records, so nobody could "+
+				"tell whether this node stood on it when it wrote this. Run the same gesture on a node at that "+
+				"log's newest generation. If there's none left, re-anchor the log here with `-force`, which gives "+
+				"up what only the nodes past this one hold", p.stream),
 			OpID: req.OpID, Cause: rebuilt,
 		}
 	}
 	return nil
-}
-
-// decidedSince is whether the gate that stands on the subject came after operation opID was
-// asked for, so that writing it now would undo a later decision.
-//
-// ONLY AN OPERATION OLDER THAN THE DUPLICATE WINDOW IS HELD TO THE CLOCK. Until then the
-// broker answers a repeat with the first record's sequence, and [Publisher.settleRebuilt]
-// sees whether another gate followed it. The window is also the margin for two clocks that
-// disagree, and a refusal it makes in error costs one new request.
-func (p *Publisher) decidedSince(opID string, word standingRecord) bool {
-	minted, _ := OpMintedAt(opID)
-	return time.Since(minted) > p.duplicates && word.at.After(minted.Add(-p.duplicates))
 }
 
 // settleRebuilt answers an append [Publisher.gateRebuilt] made, from the live log read
@@ -118,7 +110,7 @@ func (p *Publisher) settleRebuilt(ctx context.Context, req Request, seq uint64, 
 	detail string) (Result, error) {
 
 	unknown := Result{Outcome: OutcomeUnknown, OpID: req.OpID}
-	gates, err := p.gateReader().fold(ctx)
+	gates, err := p.gateReader().fold(ctx, nil)
 	if err != nil || !gates.whole {
 		p.logger.WarnContext(ctx, "statelog_publish_unknown",
 			"domain", p.domain.Name(), "subject", p.subjectOf(req.Subject), "op_id", req.OpID,
@@ -129,7 +121,7 @@ func (p *Publisher) settleRebuilt(ctx context.Context, req Request, seq uint64, 
 	switch {
 	case held && word.opID == req.OpID && gates.lasts(word):
 		return p.afterReanchor(req, word, duplicate || seq == 0), nil
-	case held && seq > 0 && word.seq > seq, held && f == faultRejected && word.opID != req.OpID:
+	case held && !word.carried && (seq > 0 && word.seq > seq || f == faultRejected && word.opID != req.OpID):
 		return Result{}, p.supersededBy(req, word)
 	case seq > 0:
 		return p.droppedOnRebuilt(ctx, req, seq)

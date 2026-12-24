@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -504,8 +505,14 @@ func (identityWithoutListing) ClaimsIdentity() bool { return true }
 func (identityWithoutListing) EvictionSubject(node string) statelog.Subject {
 	return worklet.Domain{}.EvictionSubject(node)
 }
-func (identityWithoutListing) Evicts(payload []byte) (bool, error) {
+func (identityWithoutListing) Evicts(payload []byte) (string, bool, error) {
 	return worklet.Domain{}.Evicts(payload)
+}
+func (identityWithoutListing) Generations() statelog.GenerationEncoder {
+	return worklet.GenerationRecord{}
+}
+func (identityWithoutListing) ClearEvictions(ctx context.Context, tx *sql.Tx, stream string) error {
+	return worklet.Domain{}.ClearEvictions(ctx, tx, stream)
 }
 
 // identityWithoutProbe lists its evictions and cannot be asked of its log.

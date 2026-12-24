@@ -78,6 +78,46 @@ func TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty(t *te
 	}
 }
 
+// A NODE OF AN OLDER BUILD WOULD STOP AT A RECORD THAT CARRIES EVICTIONS, so the reanchor that
+// writes one waits until that node is upgraded, evicted or given up on.
+//
+// Mutation: publish without asking who reads it.
+func TestAReanchorWaitsForANodeThatCantReadItsRecord(t *testing.T) {
+	t.Parallel()
+	b, cfg := leftOnARebuiltLog(t)
+	e, _ := bootNode(t, &b, cfg)
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	says := func(fields []string) {
+		t.Helper()
+		if err := e.backends.Fleet.PutRecordReads(t.Context(), coord.RecordReads{Log: running.domain.Name(),
+			NodeID: "node-old", Fields: fields, At: time.Now().UTC()}); err != nil {
+			t.Fatalf("record what node-old reads: %v", err)
+		}
+	}
+	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-old", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{running.domain.Name(): {}}}); err != nil {
+		t.Fatalf("publish node-old's row: %v", err)
+	}
+	reanchor := func() error {
+		view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
+		if err != nil {
+			t.Fatalf("ReanchorStatus: %v", err)
+		}
+		_, err = e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
+			Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+		return err
+	}
+	says([]string{})
+	if err := reanchor(); !errors.Is(err, statelog.ErrReanchorRefused) ||
+		!strings.Contains(toldOrError(err), "node-old runs an older build") {
+		t.Fatalf("over a node that can't read the record = %v, want a refusal naming it", err)
+	}
+	says(running.domain.RecordFields().Names())
+	if err := reanchor(); err != nil {
+		t.Fatalf("once node-old is upgraded: %v", err)
+	}
+}
+
 // leftOnARebuiltLog is a stopped node with a row of the tracker's, whose log was deleted since.
 func leftOnARebuiltLog(t *testing.T) (config.Bootstrap, *config.Company) {
 	t.Helper()
@@ -114,6 +154,7 @@ func opensAsALostPeer(t *testing.T, e *Engine, published bool) *runningLog {
 	}
 	record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
 		Generation: 1, Case: statelog.ReanchorRecreated, By: "ops-x", Writer: "node-x", At: time.Now().UTC(),
+		Gates:  statelog.DecidedGates{Evicted: []statelog.CarriedEviction{{Node: "node-before", By: "ops", At: time.Now().UTC()}}},
 		Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt},
 	})
 	if err != nil {

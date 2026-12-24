@@ -61,6 +61,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "TaskPatch.Verified", Path: []string{"mutation", "verified"}},
 	{Name: "TurnSpend.Gapped", Path: []string{"mutation", "spend", "gapped"}},
 	{Name: "WorkingFor.Grants", Path: []string{"working_for", "grants"}},
+	statelog.GatesField(string(OpGeneration)),
 }
 
 // DocumentVersion is the object shape this build writes.

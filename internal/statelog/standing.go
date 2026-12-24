@@ -1,10 +1,12 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -30,8 +32,17 @@ type EvictionProbe interface {
 	EvictionSubject(node string) Subject
 
 	// Evicts decodes one record from that subject, reporting true for an
-	// eviction and false for a readmission.
-	Evicts(payload []byte) (bool, error)
+	// eviction, with the operator who made it, and false for a readmission.
+	Evicts(payload []byte) (by string, evicts bool, err error)
+
+	// Generations is the log's generation record, which may carry evictions
+	// from a deleted one ([Decided.Evicted]).
+	Generations() GenerationEncoder
+
+	// ClearEvictions drops the evictions the rows hold on stream, in the
+	// transaction that re-anchors them on a log built again: they come back
+	// from that log, whose generation record carries them ([Reanchor]).
+	ClearEvictions(ctx context.Context, tx *sql.Tx, stream string) error
 }
 
 // LastReads is what the broker answers about the last record on a subject.
@@ -89,14 +100,19 @@ type standing struct {
 	StandingReads
 }
 
-// standingRecord is a record on a node's eviction subject.
+// standingRecord is what evicted or readmitted node: a record on its eviction subject, or an
+// eviction the generation record at seq carried from a deleted log, stored there at at.
 type standingRecord struct {
+	node   string
+	by     string
 	seq    uint64
 	at     time.Time
 	gen    uint32
 	writer string
 	opID   string
 	evicts bool
+
+	carried bool
 }
 
 // gateReader reads one domain's gate records off its log.
@@ -168,12 +184,13 @@ func (g gateReader) at(ctx context.Context, seq uint64) (rec standingRecord, sub
 		return standingRecord{}, "", false, fmt.Errorf("statelog: decode the envelope of the gate record "+
 			"at sequence %d of %s: %w", seq, g.stream, err)
 	}
-	evicts, err := g.probe.Evicts(payload)
+	by, evicts, err := g.probe.Evicts(payload)
 	if err != nil {
 		return standingRecord{}, "", false, fmt.Errorf("statelog: decode the gate record at sequence %d "+
 			"of %s: %w", seq, g.stream, err)
 	}
-	return standingRecord{seq: seq, at: stored, gen: env.Gen, writer: env.Writer, opID: env.OpID,
+	node := strings.TrimPrefix(subject, g.subject("")+".")
+	return standingRecord{node: node, by: by, seq: seq, at: stored, gen: env.Gen, writer: env.Writer, opID: env.OpID,
 		evicts: evicts}, subject, true, nil
 }
 
@@ -209,9 +226,24 @@ func GenerationOpeners(ctx context.Context, d Domain, spec StreamSpec, enc Gener
 // openedBelow is the node, neither this one nor an evicted one, whose record opened a
 // generation below gen on the log before the one at sequence before, and that generation:
 // empty where none did.
+//
+// EVICTED AS THE LOG STOOD BELOW THAT SEQUENCE: this node's own record is there, and makes the
+// other's generation void with every gate written in it, that node's own eviction among them.
 func openedBelow(ctx context.Context, d ReanchorDeps, spec StreamSpec, gen uint32, before uint64) (
 	string, uint32, error) {
 
+	evicted := d.PeerEvicted
+	if g, gated := gateReaderOf(d.Domain, spec, standing{VerifiedReader: d.Stream, StandingReads: d.Stream}); gated {
+		gates, err := g.fold(ctx, nil)
+		if err != nil {
+			return "", 0, err
+		}
+		until, _ := slices.BinarySearchFunc(gates.events, before, func(e gateEvent, seq uint64) int {
+			return cmp.Compare(e.seq, seq)
+		})
+		view := gates.replay(gates.events[:until], false)
+		evicted = func(_ context.Context, node string) (bool, error) { return view.standing[g.subject(node)].evicts, nil }
+	}
 	for below := uint32(1); below < gen; below++ {
 		rec, keeps, err := generationAt(ctx, d.Domain, spec, d.Record, d.Stream, below)
 		switch {
@@ -222,13 +254,13 @@ func openedBelow(ctx context.Context, d ReanchorDeps, spec StreamSpec, gen uint3
 		case rec.payload == nil || rec.seq > before || rec.writer == "" || rec.writer == d.NodeID:
 			continue
 		}
-		if d.PeerEvicted != nil {
-			evicted, err := d.PeerEvicted(ctx, rec.writer)
+		if evicted != nil {
+			out, err := evicted(ctx, rec.writer)
 			if err != nil {
 				return "", 0, fmt.Errorf("statelog: read whether %s, which opened generation %d of %s, is "+
 					"evicted: %w", rec.writer, below, spec.Name, err)
 			}
-			if evicted {
+			if out {
 				continue
 			}
 		}
@@ -289,7 +321,37 @@ type Decided struct {
 
 	// GivenUp is whose rows past the log it accepted losing ([ReanchorGuard.Force]).
 	GivenUp []GivenUp
+
+	// Gates is what it says of the node gates on the log.
+	Gates DecidedGates
 }
+
+// DecidedGates is what a reanchor decided about who is evicted: one field of each domain's
+// generation record, which a build that doesn't read it stops at ([VersionedField.Gate]).
+type DecidedGates struct {
+	// Above is the generation past which the re-anchored rows make every lower one void
+	// ([ReanchorPlan.From]), 0 on a log built again. From leaves such a one out, and one
+	// whose record the log lost, too.
+	Above uint32 `json:"above,omitempty"`
+
+	// Evicted is the evictions the re-anchored rows brought from the log that was deleted,
+	// for a log built again: in force from this record on for each node nothing on the new
+	// one has evicted or readmitted. IN THE RECORD, never as gates after it: a reanchor that
+	// stops in between would leave some of them out, and every node applies both at once.
+	Evicted []CarriedEviction `json:"evicted,omitempty"`
+}
+
+// gatesField is the name of each domain's row for it.
+const gatesField = "Generation.Gates"
+
+// GatesField is the row of a domain's field table for the gates its generation record, of op,
+// decides under "mutation".
+func GatesField(op string) VersionedField {
+	return VersionedField{Name: gatesField, Op: op, Path: []string{"mutation", "gates"}, Gate: true}
+}
+
+// IsZero is whether it says nothing, and its record then leaves it out.
+func (g DecidedGates) IsZero() bool { return g.Above == 0 && len(g.Evicted) == 0 }
 
 // GivenUp is one node's rows on one log, as the register had them when an operator
 // re-anchored it and accepted losing what they hold.

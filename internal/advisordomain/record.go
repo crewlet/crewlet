@@ -42,6 +42,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Op begin", Path: []string{"op"}, Equals: string(OpBegin)},
 	{Name: "RunKind look", Op: string(OpRecord), Path: []string{"mutation", "run_kind"},
 		Equals: string(RunKindLook)},
+	statelog.GatesField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

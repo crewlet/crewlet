@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -55,21 +56,33 @@ func (Domain) EvictionSubject(node string) statelog.Subject {
 // It takes the record's BODY, which a verified log hands back
 // ([statelog.VerifiedLog]): every record here is a signed frame, and decoding
 // the frame itself would read every record as unreadable.
-func (Domain) Evicts(payload []byte) (bool, error) {
+func (Domain) Evicts(payload []byte) (by string, evicts bool, err error) {
 	record, err := Decode(payload)
 	if err != nil {
-		return false, fmt.Errorf("iamdomain: decode a record from an eviction "+
+		return "", false, fmt.Errorf("iamdomain: decode a record from an eviction "+
 			"subject: %w", err)
 	}
 	if record.Subject.Kind != KindEviction || record.Op != OpEviction {
-		return false, fmt.Errorf("iamdomain: the record on an eviction subject "+
+		return "", false, fmt.Errorf("iamdomain: the record on an eviction subject "+
 			"is op %q on %s", record.Op, record.Subject)
 	}
 	eviction, err := DecodeEviction(record.Mutation)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	return !eviction.Readmit, nil
+	return eviction.By, !eviction.Readmit, nil
+}
+
+// Generations is this log's reanchor record.
+func (Domain) Generations() statelog.GenerationEncoder { return GenerationRecord{} }
+
+// evictions is the table [Applier] keeps this log's evictions in, its instants in this
+// estate's milliseconds.
+var evictions = statelog.EvictionTable{Name: "iam_evictions", Instant: time.Time.UnixMilli}
+
+// ClearEvictions drops them, for a log deleted and built again ([statelog.EvictionProbe]).
+func (Domain) ClearEvictions(ctx context.Context, tx *sql.Tx, _ string) error {
+	return evictions.Clear(ctx, tx)
 }
 
 // Evictions is every eviction this log's applied rows hold: the rows the trim
@@ -231,7 +244,7 @@ func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, err
 		return statelog.Decided{}, err
 	}
 	body, err := DecodeGeneration(rec.Mutation)
-	return statelog.Decided{From: body.From, GivenUp: body.GivenUp}, err
+	return statelog.Decided{From: body.From, GivenUp: body.GivenUp, Gates: body.Gates}, err
 }
 
 // GenerationRecord encodes the reanchor's record for the NEW generation,
@@ -254,6 +267,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		PrevLastSeqSeen:    f.Inputs.Highest,
 		From:               f.Inputs.Through,
 		GivenUp:            f.GivenUp,
+		Gates:              f.Gates,
 		NewStreamCreatedAt: f.Inputs.StreamCreatedAt.UTC(),
 		By:                 author,
 	})

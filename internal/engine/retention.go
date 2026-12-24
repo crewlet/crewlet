@@ -1500,14 +1500,29 @@ var (
 func (r *retention) tombstones(ctx context.Context, running *runningLog,
 	generation uint32) (tombs []statelog.Tombstone, read bool) {
 
-	return logTombstones(ctx, r.db, running.domain, generation)
+	return logTombstones(ctx, r.db, running.domain, running, generation)
+}
+
+// evictionsInForce is [statelog.Standings.InForce] of running's log over rows.
+func evictionsInForce(ctx context.Context, db *store.DB, running *runningLog,
+	rows []statelog.EvictionRow) ([]statelog.EvictionRow, error) {
+
+	standings, err := statelog.NewStandings(ctx, running.domain, running.spec, running.standing(), db.Replicated().Reader())
+	if err != nil {
+		return nil, err
+	}
+	return standings.InForce(ctx, rows)
 }
 
 // logTombstones is every eviction this node has applied on domain's log, each
 // stamped with generation — see [retention.tombstones], which the snapshot
 // loop's count reads through too ([Engine.counted]), so the two subtract one
 // set of tombstones.
-func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain,
+//
+// ON A LOG BUILT AGAIN under these rows, or re-anchored past them, the live log's
+// own gates are asked ([statelog.Standings.InForce]) off running, nil on a node
+// that runs none.
+func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, running *runningLog,
 	generation uint32) (tombs []statelog.Tombstone, read bool) {
 
 	if !domain.ClaimsIdentity() {
@@ -1530,6 +1545,12 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain,
 		return nil, false
 	}
 	rows, err := lister.Evictions(ctx, db.Replicated().Reader())
+	if err == nil && running != nil {
+		if gone := running.runner.StreamIdentity(); errors.Is(gone, statelog.ErrStreamRecreated) ||
+			errors.Is(gone, statelog.ErrGenerationPassed) {
+			rows, err = evictionsInForce(ctx, db, running, rows)
+		}
+	}
 	switch {
 	case errors.Is(err, store.ErrNoEstate) || errors.Is(err, context.Canceled):
 		// A STOP THIS PROCESS ASKED FOR IS NOT AN UNREADABLE TABLE. The

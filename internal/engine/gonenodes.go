@@ -85,7 +85,7 @@ func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (m
 			continue
 		}
 		carry++
-		tombs, read := logTombstones(ctx, e.backends.Store, domain, 0)
+		tombs, read := logTombstones(ctx, e.backends.Store, domain, e.runningOf(domain), 0)
 		if !read {
 			return nil, fmt.Errorf("engine: this node can't read whom the %s log has evicted", domain.Name())
 		}

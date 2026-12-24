@@ -15,16 +15,19 @@ import (
 )
 
 // fencedProbe is the probe domain whose evictions are gates and are read off its log.
-type fencedProbe struct{ gatingDomain }
+type fencedProbe struct {
+	gatingDomain
+	probeGates
+}
 
 func (fencedProbe) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{Kind: "eviction", ID: node}
 }
 
-func (fencedProbe) Evicts(payload []byte) (bool, error) {
+func (fencedProbe) Evicts(payload []byte) (string, bool, error) {
 	var record struct{ Body string }
 	err := json.Unmarshal(payload, &record)
-	return record.Body == "evict", err
+	return "ops", record.Body == "evict", err
 }
 
 // newOp is an operation id minted ago before now.
@@ -177,7 +180,7 @@ func TestANodeEvictedOnTheLiveLogWritesNoGateThere(t *testing.T) {
 	}
 	_, err = trimmed.evicts("node-x", newOp(0, "evict-x"))
 	trimmed.refused("a gate on a log that lost its beginning", err, statelog.ReasonWrongStream, 2,
-		"no longer holds its first records", elsewhere)
+		"no longer holds its first records", "at that log's newest generation", "`-force`")
 
 	rows := leftBehind(t)
 	rows.fence.mu.Lock()
@@ -217,10 +220,10 @@ func TestOfTwoNodesEvictingEachOtherTheFirstOnTheLogStands(t *testing.T) {
 // THE SAME REQUEST AGAIN IS THE SAME EVICTION, and never undoes what was decided after it.
 //
 // The broker answers a repeat inside its duplicate window with the first record, whatever
-// stands since; past the window it would store the request afresh, so only the clock tells.
+// stands since; past the window it would store the request afresh, so the log is asked for
+// the operation, and no clock: the operation's own can be anywhere.
 //
-// Mutations: answer a repeat with the first record whatever followed it; ask no clock of an
-// old operation; ask it of a fresh one, whose node's clock may be behind the broker's.
+// Mutations: answer a repeat with the first record whatever followed it; ask a clock.
 func TestAGateSentAgainOnALogBuiltAgain(t *testing.T) {
 	t.Parallel()
 	h := leftBehind(t)
@@ -237,11 +240,8 @@ func TestAGateSentAgainOnALogBuiltAgain(t *testing.T) {
 	h.refused("an eviction repeated after a readmission", err, statelog.ReasonSuperseded, 2,
 		"a readmission from node-c", "sequence 2", "fresh operation id")
 
-	// PAST THE WINDOW, the broker has let go of the id.
-	_, err = h.evicts("node-x", newOp(time.Hour, "evict-x-long-ago"))
-	h.refused("an old eviction after a readmission", err, statelog.ReasonSuperseded, 2, "node-c")
-	// AND A FRESH ONE is written whatever the clocks say of the two.
-	res, err = h.evicts("node-x", newOp(time.Minute, "evict-x-anew"))
+	// A FRESH ONE is written whatever the clocks say of the two.
+	res, err = h.evicts("node-x", newOp(time.Hour, "evict-x-anew"))
 	stands(t, "a fresh eviction after a readmission", res, err, 3)
 }
 

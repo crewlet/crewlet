@@ -471,33 +471,10 @@ func applyEviction(ctx context.Context, tx *sql.Tx, c applyContext, payload any)
 	if !ok || e.NodeID == "" {
 		return 0, fmt.Errorf("accessdomain: the eviction at %s names no node", c.position)
 	}
-	var (
-		res sql.Result
-		err error
-	)
 	if e.Readmitted {
-		res, err = tx.ExecContext(ctx, `
-			UPDATE access_evictions SET readmitted_position = ?, version = ?
-			WHERE node_id = ? AND version < ?`, c.packed, c.packed, e.NodeID, c.packed)
-	} else {
-		// A SECOND EVICTION CLEARS THE READMISSION, so the evicted,
-		// readmitted, evicted sequence reads as three facts.
-		res, err = tx.ExecContext(ctx, `
-			INSERT INTO access_evictions
-				(node_id, at, by, from_position, readmitted_position, version)
-			VALUES (?, ?, ?, ?, NULL, ?)
-			ON CONFLICT (node_id) DO UPDATE SET
-				at = excluded.at, by = excluded.by,
-				from_position = excluded.from_position,
-				readmitted_position = NULL, version = excluded.version
-			WHERE excluded.version > access_evictions.version`,
-			e.NodeID, c.at(), e.EvictedBy, c.packed, c.packed)
+		return evictions.Readmit(ctx, tx, c.position, e.NodeID, c.brokerAt)
 	}
-	if err != nil {
-		return 0, fmt.Errorf("accessdomain: apply the eviction of %s at %s: %w",
-			e.NodeID, c.position, err)
-	}
-	return affected(res), nil
+	return evictions.Evict(ctx, tx, c.position, e.NodeID, e.EvictedBy, c.brokerAt)
 }
 
 // applyGeneration writes a reanchor's audit row, create-only.
@@ -518,7 +495,8 @@ func applyGeneration(ctx context.Context, tx *sql.Tx, c applyContext, payload an
 		return 0, fmt.Errorf("accessdomain: record generation %d at %s: %w",
 			g.Generation, c.position, err)
 	}
-	return affected(res), nil
+	carried, err := evictions.Carry(ctx, tx, c.position, g.Gates.Evicted)
+	return affected(res) + carried, err
 }
 
 // affected is how many rows a statement wrote, the row budget's input.

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -21,7 +22,7 @@ import (
 // abandoning its records ([statelog.ReanchorInputs.Abandoned]). Eviction is
 // asked of the log first ([statelog.Standings]), as the peers it stranded
 // stopped applying before it; the rows answer where the trim removed the
-// record, which they keep, and where they settled it.
+// record or they settled it, but never once a log built again answers alone.
 
 // evictedOn reports which of nodes are evicted from one domain's log.
 //
@@ -67,6 +68,25 @@ func (s *stateLog) evictedOn(ctx context.Context, domain statelog.Domain,
 	return out, nil
 }
 
+// runningOf is domain's log as this node runs it, nil where it runs none.
+func (e *Engine) runningOf(domain statelog.Domain) *runningLog {
+	s, err := e.stateLogOf()
+	if err != nil {
+		return nil
+	}
+	return s.Domain(domain.Name())
+}
+
+// rebuiltOf is what running's log says of itself where it was built again under this node's
+// rows ([statelog.Standings.Rebuilt]).
+func (s *stateLog) rebuiltOf(ctx context.Context, running *runningLog) (statelog.Rebuilt, error) {
+	standings, err := statelog.NewStandings(ctx, running.domain, running.spec, running.standing(), s.estate().Reader())
+	if err != nil {
+		return statelog.Rebuilt{}, err
+	}
+	return standings.Rebuilt(ctx)
+}
+
 // evictedPeer is [stateLog.evictedOn] of one node, as a reanchor asks it of a record's
 // writer ([statelog.RepeatVoids.Evicted]).
 func (d *runningLog) evictedPeer(s *stateLog) func(context.Context, string) (bool, error) {
@@ -74,6 +94,59 @@ func (d *runningLog) evictedPeer(s *stateLog) func(context.Context, string) (boo
 		out, err := s.evictedOn(ctx, d.domain, d.spec, d.standing(), []string{node})
 		return out[node], err
 	}
+}
+
+// evictionsOf is the evictions s's rows of the log hold, as a reanchor carries them onto one
+// built again ([statelog.ReanchorDeps.Evictions]).
+func (d *runningLog) evictionsOf(s *stateLog) func(context.Context) ([]statelog.EvictionRow, error) {
+	return func(ctx context.Context) ([]statelog.EvictionRow, error) {
+		lister, ok := d.domain.(evictionLister)
+		if !ok {
+			return nil, fmt.Errorf("engine: %s lists no evictions", d.domain.Name())
+		}
+		return lister.Evictions(ctx, s.estate().Reader())
+	}
+}
+
+// readersOf is what every other node that counts on running's log says it reads there: each the
+// register holds or that is live, but for those evicted from it. Not the trim's counted set,
+// which goes on counting an evicted node for its fence window.
+func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.LogReaders, error) {
+	name := running.domain.Name()
+	held, err := e.backends.Coord.ListLive(ctx, coord.ClassNode)
+	if err != nil {
+		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
+	}
+	nodes, err := e.backends.Fleet.NodeRecords(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: read the position register: %w", err)
+	}
+	c := e.core.Load()
+	ids := map[string]bool{}
+	for _, row := range nodes.Positions {
+		if _, runs := row.Domains[name]; runs {
+			ids[row.NodeID] = true
+		}
+	}
+	for _, id := range dataNodesOf(held) {
+		ids[id] = true
+	}
+	delete(ids, c.nodeID)
+	out, err := c.log.evictedOn(ctx, running.domain, running.spec, running.standing(), slices.Sorted(maps.Keys(ids)))
+	if err != nil {
+		return nil, err
+	}
+	var counted []statelog.NodePosition
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
+		if !out[id] {
+			counted = append(counted, statelog.NodePosition{NodeID: id})
+		}
+	}
+	says, err := e.saidReads(ctx, name, counted)
+	if err != nil {
+		return nil, fmt.Errorf("engine: read what each node reads on %s: %w", running.spec.Name, err)
+	}
+	return statelog.Readers(counted, says), nil
 }
 
 // fleetGenerations is the generation the FLEET is on for each domain, for a

@@ -52,7 +52,10 @@ func TestAReanchoredCheckpointNamesItsGenerationRecord(t *testing.T) {
 			var want statelog.Opener
 			if tc.opened > 0 {
 				_, _, stored, _, _ := f.log.At(t.Context(), tc.opened)
-				want = statelog.Opener{Generation: 2, Seq: tc.opened, StoredAt: statelog.AppliedInstant(stored), From: 1, Restored: tc.restored}
+				want = statelog.Opener{Generation: 2, Seq: tc.opened, StoredAt: statelog.AppliedInstant(stored), Restored: tc.restored}
+				if tc.restored {
+					want.From = 1
+				}
 			}
 			cp, _, err := statelog.CheckpointOf(t.Context(), f.estate, probeStream)
 			if err != nil || cp.Opener != want {
@@ -474,22 +477,22 @@ func openedBy(t *testing.T, f *reanchorFixture, gen uint32, writer string) uint6
 	return f.log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
 }
 
-// WHAT AN EVICTED NODE WROTE ON A LOG BUILT AGAIN IS VOID AT ANY NUMBER, though these rows
-// stood at a higher one of the stream before. What was written there below its opener is
-// what everybody follows, and is kept.
+// WHAT WAS WRITTEN IN A GENERATION OF A LOG BUILT AGAIN IS VOID AT ANY NUMBER, though these
+// rows stood at a higher one of the stream before: they went through none of its. What was
+// written there in none is what everybody follows, and is kept.
 //
-// Mutations: void from these rows' own number on; from the evicted node's own; void what
-// stands below it too.
-func TestARecreatedReanchorVoidsWhatAnEvictedNodeWroteBelowItsOwnNumber(t *testing.T) {
+// Mutation: void from these rows' own number on.
+func TestARecreatedReanchorVoidsEveryGenerationOfTheNewLog(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		evicted    []uint32
-		from, next uint32
+		evicted []uint32
+		next    uint32
 	}{
-		"none":              {nil, 3, 4},
-		"below its own":     {[]uint32{2}, 1, 4},
-		"the lowest of two": {[]uint32{5, 2}, 1, 6},
-		"above its own":     {[]uint32{5}, 3, 6},
+		"none":            {nil, 4},
+		"below its own":   {[]uint32{2}, 4},
+		"on both sides":   {[]uint32{5, 2}, 6},
+		"above its own":   {[]uint32{5}, 6},
+		"the higher last": {[]uint32{5, 7}, 8},
 	} {
 		in := reanchorInputs()
 		in.Generation = 3
@@ -497,8 +500,8 @@ func TestARecreatedReanchorVoidsWhatAnEvictedNodeWroteBelowItsOwnNumber(t *testi
 			in.Abandon(gen)
 		}
 		plan, err := statelog.PermitReanchor(in, confirmed())
-		if err != nil || plan.Case != statelog.ReanchorRecreated || plan.From != tc.from || plan.Generation != tc.next {
-			t.Errorf("%s: %+v (%v), want generations past %d void and %d opened", name, plan, err, tc.from, tc.next)
+		if err != nil || plan.Case != statelog.ReanchorRecreated || plan.From != 0 || plan.Generation != tc.next {
+			t.Errorf("%s: %+v (%v), want every generation void and %d opened", name, plan, err, tc.next)
 		}
 	}
 }

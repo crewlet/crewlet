@@ -220,38 +220,10 @@ func (a *Applier) applyEviction(ctx context.Context, tx *sql.Tx, at applyContext
 		return 0, fmt.Errorf("gitlet: the eviction at %s names no node", at.position)
 	}
 	if e.Readmitted {
-		res, execErr := tx.ExecContext(ctx, readmitSQL, at.packed, at.packed, e.NodeID, at.packed)
-		if execErr != nil {
-			return 0, fmt.Errorf("gitlet: readmit node %s at %s: %w", e.NodeID, at.position, execErr)
-		}
-		n, _ := res.RowsAffected()
-		return int(n), nil
+		return evictions.Readmit(ctx, tx, at.position, e.NodeID, at.brokerAt)
 	}
-	// A SECOND EVICTION CLEARS THE READMISSION, so evicted-readmitted-evicted
-	// reads as three facts rather than one window with a hole in it.
-	res, err := tx.ExecContext(ctx, evictSQL,
-		e.NodeID, at.at(), e.EvictedBy, at.packed, at.packed)
-	if err != nil {
-		return 0, fmt.Errorf("gitlet: evict node %s at %s: %w", e.NodeID, at.position, err)
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	return evictions.Evict(ctx, tx, at.position, e.NodeID, e.EvictedBy, at.brokerAt)
 }
-
-// The eviction statements.
-const (
-	readmitSQL = `UPDATE code_evictions SET readmitted_position = ?, version = ?
-		WHERE node_id = ? AND version < ?`
-	evictSQL = `INSERT INTO code_evictions
-			(node_id, at, by, from_position, readmitted_position, version)
-		VALUES (?, ?, ?, ?, NULL, ?)
-		ON CONFLICT (node_id) DO UPDATE SET
-			at = excluded.at, by = excluded.by,
-			from_position = excluded.from_position,
-			readmitted_position = NULL,
-			version = excluded.version
-		WHERE excluded.version > code_evictions.version`
-)
 
 // applyGeneration writes a reanchor's audit row, CREATE-ONLY: two operators
 // deriving the same number race at the broker and exactly one wins, so a
@@ -272,7 +244,8 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, at applyConte
 		return 0, fmt.Errorf("gitlet: record generation %d at %s: %w", g.Generation, at.position, err)
 	}
 	n, _ := res.RowsAffected()
-	return int(n), nil
+	carried, err := evictions.Carry(ctx, tx, at.position, g.Gates.Evicted)
+	return int(n) + carried, err
 }
 
 // generationSQL is a reanchor's audit row.

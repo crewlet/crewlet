@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -73,7 +74,8 @@ func reanchorsAndEnds(t *testing.T, node *config.Bootstrap, cfg *config.Company,
 			Domain: running.domain, Spec: running.spec, Stream: reanchorStreamOf(running), Record: record,
 			Consumer: running.consumer, Runner: endsHere{}, Evicted: running.evicted, DB: s.estate(),
 			By: reanchorOperator.Name, ByKind: reanchorOperator.Kind, OperatorID: reanchorOperator.OperatorID,
-			NodeID: node.Node.ID, PeerEvicted: running.evictedPeer(s),
+			NodeID: node.Node.ID, PeerEvicted: running.evictedPeer(s), Evictions: running.evictionsOf(s),
+			Readers: func(ctx context.Context) (statelog.LogReaders, error) { return e.readersOf(ctx, running) },
 		}, in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Discard: true}); err != nil {
 			t.Fatalf("re-anchor %s: %v", running.spec.Name, err)
 		}

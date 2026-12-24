@@ -154,6 +154,11 @@ op turn_closed
 op turn_opened
 op turn_parked
 op turn_resumed
+statelog.CarriedEviction.at
+statelog.CarriedEviction.by
+statelog.CarriedEviction.node
+statelog.DecidedGates.above
+statelog.DecidedGates.evicted
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

@@ -1,6 +1,8 @@
 package statelogtest
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -217,11 +219,19 @@ func (b bent) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{}
 }
 
-func (b bent) Evicts(payload []byte) (bool, error) {
+func (b bent) Generations() statelog.GenerationEncoder {
+	return b.Domain.(statelog.EvictionProbe).Generations()
+}
+
+func (b bent) ClearEvictions(ctx context.Context, tx *sql.Tx, stream string) error {
+	return b.Domain.(statelog.EvictionProbe).ClearEvictions(ctx, tx, stream)
+}
+
+func (b bent) Evicts(payload []byte) (string, bool, error) {
 	if probe, ok := b.Domain.(statelog.EvictionProbe); ok {
 		return probe.Evicts(payload)
 	}
-	return false, fmt.Errorf("%s reads no node gate off its log", b.Name())
+	return "", false, fmt.Errorf("%s reads no node gate off its log", b.Name())
 }
 
 // applyGateAsNodeGate answers the node-gate question with the apply gate's

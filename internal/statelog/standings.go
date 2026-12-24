@@ -3,7 +3,11 @@ package statelog
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // Standings reads nodes' standing on one log beside this node's own rows of it, for one
@@ -11,12 +15,11 @@ import (
 //
 // THE ROWS ANSWER FOR A GATE THEY SETTLED: the last one on a node's subject can apply
 // nowhere, so where they read past it, or a reanchor of theirs voids it, found is false. One
-// they have not read is taken as it is, whatever its writer's standing: a node a peer
-// re-anchored past evicts that peer, whose last act may have been to evict it.
+// they have not read counts where its writer stood as it wrote it, in the log's order.
 //
-// ON A LOG BUILT AGAIN the rows know nothing: their positions, and what their reanchors void,
-// are the deleted stream's. The gates are read in the log's order there, and each that a node
-// evicted at it wrote is dropped, as every node on that log drops it ([gateReader.fold]).
+// ON A LOG BUILT AGAIN the rows know nothing, and the gates are read in the log's order
+// ([gateReader.fold]). Once a generation record stands on it, or on any other past what the
+// rows read, THAT LOG ALONE SAYS WHO IS EVICTED ([Standings.folded]).
 type Standings struct {
 	gates gateReader
 	gated bool
@@ -28,15 +31,29 @@ type Standings struct {
 	held      bool
 	rebuilt   bool
 
-	// fold is the gates of a log built again, nil until they are read.
-	fold *foldedGates
+	// fold is the log's gates in its order, nil until they are read. over is whether they are
+	// taken over the rows ([Standings.folded]), and asked whether that is known.
+	fold  *foldedGates
+	over  bool
+	asked bool
+
+	// rows lists the evictions these rows hold.
+	rows func(ctx context.Context) ([]EvictionRow, error)
+}
+
+// evictionLister is a domain that lists the evictions its rows hold, as each that keeps an
+// eviction gate does.
+type evictionLister interface {
+	Evictions(ctx context.Context, db store.ReplicatedReader) ([]EvictionRow, error)
 }
 
 // NewStandings reads what db's rows know of domain d's log, the one spec names and log
-// reads. db is nil for a reader with no rows of it, which takes the log's word.
-func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLog, db ReadEstate) (*Standings, error) {
+// reads. db is zero for a reader with no rows of it, which takes the log's word.
+func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLog,
+	db store.ReplicatedReader) (*Standings, error) {
+
 	s := &Standings{}
-	if s.gates, s.gated = gateReaderOf(d, spec, log); !s.gated || db == nil {
+	if s.gates, s.gated = gateReaderOf(d, spec, log); !s.gated || db.IsZero() {
 		return s, nil
 	}
 	var err error
@@ -48,19 +65,28 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 		return nil, fmt.Errorf("statelog: read which stream %s is: %w", spec.Name, err)
 	}
 	s.rebuilt = IdentityOf(s.cp.KeyedTo, created, true) == StreamRecreated
+	s.rows = func(ctx context.Context) ([]EvictionRow, error) {
+		lister, lists := d.(evictionLister)
+		if !lists {
+			return nil, fmt.Errorf("statelog: %s keeps an eviction gate and lists no evictions", d.Name())
+		}
+		return lister.Evictions(ctx, db)
+	}
 	return s, nil
 }
 
 // Evicted is node's standing on the log: true for an eviction and false for a readmission,
-// and found false where the rows answer instead: the log holds no word of node, or one the
-// rows settled, or the domain keeps no eviction gate.
+// or for a node that a log which answers alone says nothing of. found is false where the rows
+// answer instead: the log holds no word of node, or one the rows settled, or the domain keeps
+// no eviction gate.
 func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bool, err error) {
 	word, found, err := s.word(ctx, node)
 	return word.evicts, found, err
 }
 
 // EvictedAt is the broker's instant of the eviction of node that is the log's last word on
-// it, and zero where that is none or a readmission.
+// it, on the deleted log for one a generation record carries, and zero where that is none or
+// a readmission.
 func (s *Standings) EvictedAt(ctx context.Context, node string) (time.Time, error) {
 	word, found, err := s.word(ctx, node)
 	if err != nil || !found || !word.evicts {
@@ -69,32 +95,182 @@ func (s *Standings) EvictedAt(ctx context.Context, node string) (time.Time, erro
 	return word.at, nil
 }
 
+// InForce is the evictions in force on the log, where rows are what this node's hold: rows
+// themselves but where [Standings.word] takes the log's word over them.
+func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) ([]EvictionRow, error) {
+	gates, err := s.folded(ctx)
+	if err != nil || gates == nil {
+		return rows, err
+	}
+	held, nodes := map[string]EvictionRow{}, map[string]bool{}
+	for _, row := range rows {
+		held[row.NodeID], nodes[row.NodeID] = row, true
+	}
+	for _, e := range gates.events {
+		if !e.opens {
+			nodes[e.node] = true
+		}
+	}
+	for _, word := range gates.standing {
+		nodes[word.node] = true
+	}
+	var out []EvictionRow
+	for _, node := range slices.Sorted(maps.Keys(nodes)) {
+		word, found, err := s.word(ctx, node)
+		row, has := held[node]
+		switch {
+		case err != nil:
+			return nil, err
+		case found && word.evicts:
+			out = append(out, EvictionRow{NodeID: node, At: word.at, By: word.by,
+				From: uint64(Position{Stream: s.gates.stream, Generation: word.gen, Seq: word.seq}.Packed())})
+		case !found && has:
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// Rebuilt is what a log built again says of the generations opened on it and of the gates it
+// can no longer place.
+type Rebuilt struct {
+	// Dropped is the generations whose record applies nowhere, its writer evicted at it.
+	Dropped []uint32
+
+	// Trimmed is whether the log lost its beginning since, and Unplaced the nodes whose last
+	// eviction there is one a node left behind wrote, which then releases nobody.
+	Trimmed  bool
+	Unplaced []string
+}
+
+// Rebuilt is the zero value on a log that was not built again under these rows.
+func (s *Standings) Rebuilt(ctx context.Context) (Rebuilt, error) {
+	gates, err := s.folded(ctx)
+	if err != nil || gates == nil || !s.rebuilt {
+		return Rebuilt{}, err
+	}
+	return Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)), Trimmed: !gates.whole, Unplaced: slices.Sorted(maps.Keys(gates.unplaced))}, nil
+}
+
+// folded is the gates of a log built again, or of one that holds a generation record these
+// rows have not read, and nil on any other. THAT RECORD OVERRULES THEM: it carries the
+// evictions of a deleted log ([DecidedGates.Evicted]) and makes gates void, and the rows of a
+// node left behind, or of the one that wrote it and has yet to apply it, know of neither.
+func (s *Standings) folded(ctx context.Context) (*foldedGates, error) {
+	if !s.gated || !s.held {
+		return nil, nil
+	}
+	if !s.asked {
+		over := s.rebuilt
+		if !over {
+			unread, err := s.unreadOpener(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if unread {
+				gates, err := s.ordered(ctx)
+				if err != nil {
+					return nil, err
+				}
+				over = gates.opened >= s.cp.At.Generation && !s.settled(gates.opener)
+			}
+		}
+		s.over, s.asked = over, true
+	}
+	if !s.over {
+		return nil, nil
+	}
+	return s.ordered(ctx)
+}
+
+// ordered is the log's gates in its order, read once.
+func (s *Standings) ordered(ctx context.Context) (*foldedGates, error) {
+	if s.fold == nil {
+		var seed seedGates
+		if !s.rebuilt {
+			seed = s.seeds
+		}
+		fold, err := s.gates.fold(ctx, seed)
+		if err != nil {
+			return nil, err
+		}
+		s.fold = &fold
+	}
+	return s.fold, nil
+}
+
+// unreadOpener is whether the log holds a generation record the rows have not settled.
+func (s *Standings) unreadOpener(ctx context.Context) (bool, error) {
+	opener, keeps := s.gates.probe.Generations().GenerationSubject(1)
+	if !keeps {
+		return false, nil
+	}
+	filter := wireSubject(s.gates.prefix, Subject{Kind: opener.Kind, ID: ">"})
+	for from := uint64(1); ; {
+		seq, found, err := s.gates.log.Next(ctx, filter, from)
+		if err != nil || !found {
+			if err != nil {
+				err = fmt.Errorf("statelog: read %s's next generation record from %d: %w", s.gates.stream, from, err)
+			}
+			return false, err
+		}
+		event, _, held, err := s.gates.event(ctx, seq, true)
+		if err != nil || held && !s.settled(event.standingRecord) {
+			return err == nil, err
+		}
+		from = seq + 1
+	}
+}
+
+// seeds is the evictions these rows hold off records below first, which the log has trimmed.
+func (s *Standings) seeds(ctx context.Context, first uint64) ([]standingRecord, error) {
+	if first <= 1 {
+		return nil, nil
+	}
+	rows, err := s.rows(ctx)
+	var out []standingRecord
+	for _, row := range rows {
+		from, back := Unpack(s.gates.stream, int64(row.From)), Unpack(s.gates.stream, int64(row.Readmitted))
+		if from.Seq < first && (!row.Back || back.Seq >= first) {
+			out = append(out, standingRecord{node: row.NodeID, by: row.By, seq: from.Seq, at: row.At,
+				gen: from.Generation, evicts: true})
+		}
+	}
+	return out, err
+}
+
 // word is the gate record that says where node stands.
-//
-// A LOG BUILT AGAIN AND TRIMMED SINCE is no longer read in order: a gate it lost may have
-// evicted the writer of one it holds. Its last record on node's subject answers there.
 func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool, error) {
 	if !s.gated {
 		return standingRecord{}, false, nil
 	}
-	if s.rebuilt {
-		if s.fold == nil {
-			fold, err := s.gates.fold(ctx)
-			if err != nil {
-				return standingRecord{}, false, err
-			}
-			s.fold = &fold
-		}
-		if s.fold.whole {
-			word, found := s.fold.standing[s.gates.subject(node)]
-			return word, found, nil
-		}
-	}
-	last, found, err := s.gates.last(ctx, node)
-	if err != nil || !found || s.settled(last) {
+	gates, err := s.folded(ctx)
+	if err != nil {
 		return standingRecord{}, false, err
 	}
-	return last, true, nil
+	if s.rebuilt && gates != nil {
+		word, found := gates.standing[s.gates.subject(node)]
+		return word, found || gates.alone(), nil
+	}
+	last, found, err := s.gates.last(ctx, node)
+	switch {
+	case err != nil:
+		return standingRecord{}, false, err
+	case found && !s.settled(last):
+		if gates != nil || !s.held {
+			// WHATEVER ITS WRITER'S STANDING, past a peer's reanchor: a node left behind
+			// evicts that peer, whose last act may have been to evict it.
+			return last, true, nil
+		}
+		if gates, err = s.ordered(ctx); err != nil {
+			return standingRecord{}, false, err
+		}
+		word, said := gates.standing[s.gates.subject(node)]
+		return word, said && !s.settled(word), nil
+	case gates != nil:
+		return gates.standing[s.gates.subject(node)], true, nil
+	}
+	return standingRecord{}, false, nil
 }
 
 // settled is whether the rows know what became of gate: they read past it, or a reanchor of
@@ -103,7 +279,7 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 // READ PAST IT BY ITS INSTANT TOO: a log restored from an older copy gives the positions
 // these rows consumed to other records, and those are newer than any the rows read.
 func (s *Standings) settled(gate standingRecord) bool {
-	if !s.held || s.rebuilt {
+	if !s.held {
 		return false
 	}
 	if _, void := s.reanchors.voids(gate.gen, gate.seq, true); void {
@@ -111,72 +287,4 @@ func (s *Standings) settled(gate standingRecord) bool {
 	}
 	return gate.seq <= s.cp.At.Seq && !s.cp.NewestAt.IsZero() &&
 		!gate.at.Truncate(identityResolution).After(s.cp.NewestAt)
-}
-
-// foldedGates is one log's gates applied in order ([gateReader.fold]).
-type foldedGates struct {
-	// standing is the gate that says where each node stands, by its eviction subject.
-	standing map[string]standingRecord
-
-	// last is the last sequence on each eviction subject, whatever became of its record.
-	last map[string]uint64
-
-	// whole is whether the log still held its beginning.
-	whole bool
-
-	subject func(node string) string
-}
-
-// lasts is whether gate, which stands, goes on standing over a later reanchor. One written
-// in a generation goes with it where its writer, whose rows held it, is evicted since; no
-// reanchor abandons 0.
-func (f foldedGates) lasts(gate standingRecord) bool {
-	return gate.gen == 0 || !f.standing[f.subject(gate.writer)].evicts
-}
-
-// fold applies the log's gates in order as a node that followed it from its beginning did:
-// one whose writer stood evicted at it is dropped, so its writer's standing THERE counts and
-// not its last.
-//
-// A generation a reanchor on that log abandoned is not known here, since the rows say so and
-// the log does not. Its gates count.
-func (g gateReader) fold(ctx context.Context) (foldedGates, error) {
-	f := foldedGates{standing: map[string]standingRecord{}, last: map[string]uint64{}, whole: true,
-		subject: g.subject}
-	before, _, _, unread := g.log.Span(ctx)
-	if unread != nil {
-		return foldedGates{}, fmt.Errorf("statelog: read which stream %s is: %w", g.stream, unread)
-	}
-	every := wireSubject(g.prefix, Subject{Kind: g.probe.EvictionSubject("").Kind, ID: ">"})
-	for from := uint64(1); ; {
-		seq, found, err := g.log.Next(ctx, every, from)
-		if err != nil {
-			return foldedGates{}, fmt.Errorf("statelog: read %s's next gate record from %d: %w", g.stream, from, err)
-		}
-		if !found {
-			break
-		}
-		from = seq + 1
-		gate, subject, held, err := g.at(ctx, seq)
-		switch {
-		case err != nil:
-			return foldedGates{}, err
-		case !held:
-			f.whole = false
-			continue
-		case !f.standing[g.subject(gate.writer)].evicts:
-			f.standing[subject] = gate
-		}
-		f.last[subject] = seq
-	}
-	// THE BEGINNING IS ASKED ABOUT LAST, so a trim meanwhile is seen.
-	created, first, _, err := g.log.Span(ctx)
-	switch {
-	case err != nil:
-		return foldedGates{}, fmt.Errorf("statelog: read where %s begins: %w", g.stream, err)
-	case !created.Equal(before):
-		return foldedGates{}, fmt.Errorf("statelog: %s was built again while its gate records were read", g.stream)
-	}
-	f.whole = f.whole && first <= 1
-	return f, nil
 }

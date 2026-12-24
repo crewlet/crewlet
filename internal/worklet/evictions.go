@@ -57,3 +57,37 @@ func (Domain) Evictions(ctx context.Context, db store.ReplicatedReader) ([]state
 	}
 	return out, nil
 }
+
+// carryEvictions applies the evictions a generation record carries onto a log built again,
+// as [statelog.EvictionTable.Carry] does: this table is keyed by the log too, and keeps no
+// version beside its positions.
+func carryEvictions(ctx context.Context, tx *sql.Tx, c applyContext, carried []statelog.CarriedEviction) (int, error) {
+	rows := 0
+	for _, e := range carried {
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO tracker_evictions
+				(node_id, log_stream, from_position, at, by, readmitted_position,
+				 readmitted_at)
+			VALUES (?,?,?,?,?,NULL,NULL)
+			ON CONFLICT (node_id, log_stream) DO NOTHING`,
+			e.Node, c.position.Stream, c.packed, store.EncodeTime(e.At), e.By)
+		if err != nil {
+			return 0, fmt.Errorf("worklet: carry the eviction of node %s at %s: %w", e.Node, c.position, err)
+		}
+		n, err := affected(res)
+		if err != nil {
+			return 0, err
+		}
+		rows += n
+	}
+	return rows, nil
+}
+
+// ClearEvictions drops the evictions of a log deleted and built again
+// ([statelog.EvictionProbe]).
+func (Domain) ClearEvictions(ctx context.Context, tx *sql.Tx, stream string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tracker_evictions WHERE log_stream = ?`, stream); err != nil {
+		return fmt.Errorf("worklet: drop the evictions of a deleted log: %w", err)
+	}
+	return nil
+}
