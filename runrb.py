@@ -118,7 +118,9 @@ B('a-repeat-answers-for-one-that-went-on',G,'	if i < 0 || !gates.events[i].evict
 B('a-repeat-says-it-went-on-over-what-came-later',G,'	if !later {\n','	if true {\n',SP,CORE),
 B('open-below-its-own-unfinished-one',A,', in.PassedAt+1, in.OwnOpened)',', in.PassedAt+1)',CH+' '+SP,CASES+'|TestTheNextGenerationIsPastEveryOneThatCounts'),
 B('its-unfinished-record-is-kept',R,'		if back && !own.decided.Gates.Back {','		if false && back {',CH,CASES),
-B('evicted-since-its-unfinished-record',R,'	if held && back && guard.Force {','	if false {',CH,CASES),
+B('evicted-since-its-unfinished-record',R,'guard.Force && (self.evicts || untold) {','guard.Force && untold {',CH,CASES),
+B('evicted-since-by-one-nobody-can-place',R,'guard.Force && (self.evicts || untold) {','(untold || !untold) && guard.Force && self.evicts {',CH,CASES),
+B('stuck-where-another-node-has-to-evict',A,'	} else if in.offLog() {\n		mine =','	} else if false && in.offLog() {\n		mine =',CH,CASES),
 B('no-way-on-past-a-restored-log',A,'	return (in.Trimmed || in.offLog() ||','	return (in.Trimmed ||',CH+' '+SP,CASES+'|'+MODEL),
 B('another-log-a-restore-took-splits',A,'return !e.Trimmed && !e.OffLog })','return !e.Trimmed })',CH+' '+SP,CORE),
 B('told-to-evict-where-it-cant',A,'		gone = in.offLogRemedy(evict)\n','		_ = in.offLogRemedy(evict)\n',CH+' '+SP,CASES+'|'+CORE),
@@ -134,5 +136,4 @@ B('gone-though-its-row-vanished','internal/statelog/gone.go','	if further(row) |
 B('left-behind-by-another-log','internal/engine/reanchorwhole.go','	return sameStream(stance.KeyedTo, log.CreatedAt) &&\n','	return true &&\n','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
 B('left-behind-without-the-opener','internal/engine/reanchorwhole.go','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)','(stance.At.Seq > log.LastSeq || diverged)','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
 B('left-behind-though-it-diverged','internal/engine/reanchorwhole.go','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq)','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
-B('probe-evicted-since',R,'	if held && back && guard.Force {\n','	if held && back && guard.Force {\n		println("REACHED")\n'),
 ]

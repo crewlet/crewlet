@@ -14,8 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/fixedwait/... ./internal/commentgate ./internal/docsgate ./internal/words ./internal/adr ./internal/metaterm '
-          - 'suite ./internal/store ./internal/coord/... ./internal/engine -run Evict|Reanchor|Gate|Schema|Migrat|Snapshot'
+          - 'one TestAnAttemptThatDiedOnATrimmedLogBeforeItsNodeWasEvictedOpensTheNext TestAnAttemptThatDiedOnARestoredLogBeforeItsNodeWasEvictedOpensTheNext TestAnAttemptThatDiedBeforeItsNodeWasEvictedOpensTheNext'
+          - 'cases'
+          - 'suite ./internal/statelog'
+          - 'brkone evicted-since-its-unfinished-record TestAnAttempt'
+          - 'brkone evicted-since-by-one-nobody-can-place TestAnAttempt'
+          - 'brkone stuck-where-another-node-has-to-evict ^Test'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: ff8ccdbfec5df0e2e7cfce491cdcd99154e5740d
+          ref: 3e2517c2a9d3ae13c35e9f834cddc92af886ba6c
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
