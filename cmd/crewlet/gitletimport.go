@@ -534,11 +534,12 @@ func (imp *importer) checkPushAccess(ctx context.Context, probe string) error {
 		out  []byte
 		late bool
 	)
-	err := imp.askNode(ctx, "asking whether "+imp.name+" takes a push", func(env []string) error {
+	err := imp.askNode(ctx, "asking whether "+imp.name+" takes a push", func(node gitCall) error {
 		asking, cancel := context.WithTimeout(ctx, importProbeWait)
 		defer cancel()
 		var err error
-		out, err = imp.g.call(asking, gitCall{env: env, gitDir: probe, config: importPushConfig},
+		node.gitDir, node.config = probe, importPushConfig
+		out, err = imp.g.call(asking, node,
 			append(slices.Clone(importPushFlags), "--dry-run", imp.g.repoURL(imp.name), ":"+importProbeRef)...)
 		late = asking.Err() != nil
 		return err
@@ -1015,8 +1016,9 @@ func (imp *importer) targetRefs(ctx context.Context) (map[string]string, error) 
 		}
 		return nil
 	}}
-	if err := imp.askNode(ctx, "reading "+imp.name+"'s refs", func(env []string) error {
-		_, err := imp.g.call(ctx, gitCall{env: env, stdout: w}, "ls-remote", imp.g.repoURL(imp.name))
+	if err := imp.askNode(ctx, "reading "+imp.name+"'s refs", func(node gitCall) error {
+		node.stdout = w
+		_, err := imp.g.call(ctx, node, "ls-remote", imp.g.repoURL(imp.name))
 		return err
 	}); err != nil {
 		return nil, err
@@ -2286,10 +2288,11 @@ func (imp *importer) push(ctx context.Context, step *importStep, number int) ste
 		named[c.ref] = true
 	}
 	var out []byte
-	err := imp.askNode(ctx, fmt.Sprintf("step %d", number), func(env []string) error {
+	err := imp.askNode(ctx, fmt.Sprintf("step %d", number), func(node gitCall) error {
+		node.gitDir, node.live = step.repo, imp.live
+		node.config = append(slices.Clone(importSendConfig), importPushConfig...)
 		var err error
-		out, err = imp.g.call(ctx, gitCall{env: env, gitDir: step.repo,
-			config: append(slices.Clone(importSendConfig), importPushConfig...), live: imp.live}, args...)
+		out, err = imp.g.call(ctx, node, args...)
 		return err
 	})
 	lines := porcelainLines(out)
