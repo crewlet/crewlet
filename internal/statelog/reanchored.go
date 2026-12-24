@@ -3,6 +3,7 @@ package statelog
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -23,6 +24,16 @@ type reanchorRow struct {
 	// keeps none ([Opener]).
 	openerSeq uint64
 	openerAt  time.Time
+
+	// takenOver names the gate and generation records at or below the checkpoint it placed
+	// that the rows never consumed, and know what became of by it ([Standings.settled]).
+	takenOver []takenGate
+}
+
+// takenGate names one record a reanchor took unread, StoredAt as [encodeInstant] has it.
+type takenGate struct {
+	Seq      uint64 `json:"seq"`
+	StoredAt int64  `json:"stored_at"`
 }
 
 // reanchorRows are one log's, the newest first.
@@ -51,6 +62,18 @@ func (rows reanchorRows) voids(gen uint32, seq uint64, nodeGate bool) (Reason, b
 		}
 	}
 	return "", false
+}
+
+// tookOver is whether a reanchor took the record at seq, stored at the instant, unread.
+func (rows reanchorRows) tookOver(seq uint64, at time.Time) bool {
+	for _, r := range rows {
+		for _, gate := range r.takenOver {
+			if gate.Seq == seq && SameRecord(decodeInstant(gate.StoredAt), at) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // opener is the newest reanchor's [Opener] for rows at checkpoint seq: zero once they
@@ -106,7 +129,7 @@ func LostWith(ctx context.Context, log CheckpointLog, cp Checkpoint, earlier []O
 // readReanchors reads the reanchors the rows on stream stand after.
 func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT generation, from_generation, stale_after, opener_seq, opener_stored_at
+		SELECT generation, from_generation, stale_after, opener_seq, opener_stored_at, taken_over
 		FROM statelog_reanchored WHERE stream = ? ORDER BY generation DESC`, stream)
 	if err != nil {
 		return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
@@ -115,11 +138,17 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 	var out reanchorRows
 	for rows.Next() {
 		var opened, from, staleAfter, openerSeq, openerAt int64
-		if err := rows.Scan(&opened, &from, &staleAfter, &openerSeq, &openerAt); err != nil {
+		var takenOver string
+		if err := rows.Scan(&opened, &from, &staleAfter, &openerSeq, &openerAt, &takenOver); err != nil {
 			return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
 		}
-		out = append(out, reanchorRow{opened: uint32(opened), from: uint32(from), staleAfter: uint64(staleAfter),
-			openerSeq: uint64(openerSeq), openerAt: decodeInstant(openerAt)})
+		row := reanchorRow{opened: uint32(opened), from: uint32(from), staleAfter: uint64(staleAfter),
+			openerSeq: uint64(openerSeq), openerAt: decodeInstant(openerAt)}
+		if err := json.Unmarshal([]byte(takenOver), &row.takenOver); err != nil {
+			return nil, fmt.Errorf("statelog: decode the gates %s's reanchor into generation %d took over: %w",
+				stream, opened, err)
+		}
+		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
@@ -134,11 +163,26 @@ func (t tables) writeReanchor(ctx context.Context, tx *sql.Tx, r reanchorRow, ke
 		t.stream, int64(keeps)); err != nil {
 		return fmt.Errorf("statelog: drop the reanchors %s's generation %d replaces: %w", t.stream, r.opened, err)
 	}
+	unread := []takenGate{}
+	for _, gate := range r.takenOver {
+		read, err := t.consumedRecord(ctx, tx, r.opened, gate.Seq, decodeInstant(gate.StoredAt))
+		if err != nil {
+			return err
+		}
+		if !read {
+			unread = append(unread, gate)
+		}
+	}
+	takenOver, err := json.Marshal(unread)
+	if err != nil {
+		return fmt.Errorf("statelog: encode the gates %s's reanchor into generation %d takes over: %w", t.stream,
+			r.opened, err)
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_reanchored
-			(stream, generation, from_generation, stale_after, opener_seq, opener_stored_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, t.stream, int64(r.opened), int64(r.from), int64(r.staleAfter),
-		int64(r.openerSeq), encodeInstant(r.openerAt)); err != nil {
+			(stream, generation, from_generation, stale_after, opener_seq, opener_stored_at, taken_over)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, t.stream, int64(r.opened), int64(r.from), int64(r.staleAfter),
+		int64(r.openerSeq), encodeInstant(r.openerAt), string(takenOver)); err != nil {
 		return fmt.Errorf("statelog: write the reanchor of %s into generation %d: %w", t.stream, r.opened, err)
 	}
 	return nil

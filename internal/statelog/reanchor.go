@@ -1383,8 +1383,9 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// STILL COUNTED, over what landed below the record meanwhile: another node can have
 	// evicted this one since the log was read, and then no node applies the record.
 	var evicted []EvictionRow
+	var takenOver []takenGate
 	if keeps {
-		if evicted, err = stillStands(post, d, spec, plan, opened); err != nil {
+		if evicted, takenOver, err = stillStands(post, d, spec, plan, opened); err != nil {
 			return ReanchorPlan{}, err
 		}
 	}
@@ -1451,7 +1452,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 				return err
 			}
 		}
-		return t.reanchorCursor(post, tx, placed, plan.From, plan.keeps(), plan.StaleAfter, d.Now())
+		return t.reanchorCursor(post, tx, placed, plan.From, plan.keeps(), plan.StaleAfter, takenOver, d.Now())
 	}); err != nil {
 		return ReanchorPlan{}, fmt.Errorf("statelog: move %s's checkpoint into "+
 			"generation %d: %w", d.Domain.Name(), gen, err)

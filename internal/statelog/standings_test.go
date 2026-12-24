@@ -183,6 +183,33 @@ func TestAnEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 	}
 }
 
+// WHAT A REANCHOR TOOK OVER UNREAD IS NAMED BY THE ROWS, record by record, so that no clock
+// decides it: these stand past an eviction the broker stored after everything they read. The
+// list is part of the rows, so a node that takes them answers the same.
+//
+// Mutations: ask the broker's instant instead; take a record by its sequence alone; read an empty
+// list as one that isn't known.
+func TestWhatAReanchorTookOverIsReadAsTaken(t *testing.T) {
+	t.Parallel()
+	at := reanchorCreated.Add(2 * time.Second)
+	for name, tc := range map[string]struct{ list, want string }{
+		"named":                {list: fmt.Sprintf(`[{"seq":2,"stored_at":%d}]`, store.EncodeTime(at)), want: "the rows'"},
+		"another in its place": {list: fmt.Sprintf(`[{"seq":2,"stored_at":%d}]`, store.EncodeTime(at.Add(time.Second))), want: "evicted"},
+		"none taken over":      {list: `[]`, want: "evicted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			estate := rowsAt(t, 2, reanchorCreated, 1)
+			placeReanchor(t, estate, 3, 2, 0, statelog.Opener{})
+			placeCursor(t, estate, `UPDATE statelog_reanchored SET taken_over = ?`, tc.list)
+			log := gateLog(evictsNode("node-c", "node-a"), evictsNode("node-c", "node-b"))
+			if got := said(t, standingsOn(t, listingProbe{}, log, estate.Reader()), "node-b"); got != tc.want {
+				t.Errorf("node-b's standing is %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // holdingProbe is the evicting probe whose rows hold node-b evicted.
 type holdingProbe struct{ evictingProbe }
 

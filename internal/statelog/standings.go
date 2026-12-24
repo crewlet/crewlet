@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"maps"
 	"slices"
@@ -37,6 +38,10 @@ type Standings struct {
 	over  bool
 	asked bool
 
+	// db and tables read which records these rows consumed ([Standings.settled]).
+	db     ReadEstate
+	tables tables
+
 	// rows lists the evictions these rows hold.
 	rows func(ctx context.Context) ([]EvictionRow, error)
 }
@@ -65,6 +70,7 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 		return nil, fmt.Errorf("statelog: read which stream %s is: %w", spec.Name, err)
 	}
 	s.rebuilt = IdentityOf(s.cp.KeyedTo, created, true) == StreamRecreated
+	s.db, s.tables = db, tables{stream: spec.Name}
 	s.rows = func(ctx context.Context) ([]EvictionRow, error) {
 		lister, lists := d.(evictionLister)
 		if !lists {
@@ -191,7 +197,11 @@ func (s *Standings) folded(ctx context.Context) (*foldedGates, error) {
 				if err != nil {
 					return nil, err
 				}
-				over = gates.opened >= s.cp.At.Generation && !s.settled(gates.opener)
+				read, err := s.settled(ctx, gates.opener)
+				if err != nil {
+					return nil, err
+				}
+				over = gates.opened >= s.cp.At.Generation && !read
 			}
 		}
 		s.over, s.asked = over, true
@@ -234,8 +244,13 @@ func (s *Standings) unreadOpener(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		event, _, held, err := s.gates.event(ctx, seq, true)
-		if err != nil || held && !s.settled(event.standingRecord) {
-			return err == nil, err
+		if err != nil {
+			return false, err
+		}
+		if held {
+			if read, err := s.settled(ctx, event.standingRecord); err != nil || !read {
+				return err == nil, err
+			}
 		}
 		from = seq + 1
 	}
@@ -273,10 +288,19 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 		return word, found || gates.alone(), nil
 	}
 	last, found, err := s.gates.last(ctx, node)
-	switch {
-	case err != nil:
+	if err != nil {
 		return standingRecord{}, false, err
-	case found && !s.settled(last):
+	}
+	unread := false
+	if found {
+		read, err := s.settled(ctx, last)
+		if err != nil {
+			return standingRecord{}, false, err
+		}
+		unread = !read
+	}
+	switch {
+	case unread:
 		if !s.held {
 			return last, true, nil
 		}
@@ -285,8 +309,9 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 			if gates.opened > s.cp.At.Generation {
 				// NOT ONE THESE ROWS READ: the peers' reanchor ended that, and asking for a new
 				// eviction counts a node too many at worst.
-				if left := gates.leftWord(s.cp.At.Generation, subject); !s.settled(left) {
-					return left, true, nil
+				left := gates.leftWord(s.cp.At.Generation, subject)
+				if read, err := s.settled(ctx, left); err != nil || !read {
+					return left, true, err
 				}
 			}
 			return gates.standing[subject], true, nil
@@ -295,25 +320,48 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 			return standingRecord{}, false, err
 		}
 		word, said := gates.standing[s.gates.subject(node)]
-		return word, said && !s.settled(word), nil
+		if !said {
+			return word, false, nil
+		}
+		read, err := s.settled(ctx, word)
+		return word, !read, err
 	case gates != nil:
 		return gates.standing[s.gates.subject(node)], true, nil
 	}
 	return standingRecord{}, false, nil
 }
 
-// settled is whether the rows know what became of gate: they read past it, or a reanchor of
-// theirs makes it void whenever they do.
+// settled is whether the rows know what became of gate: they consumed that very record, a
+// reanchor of theirs took it over, or one makes it void whenever they come to it.
 //
-// READ PAST IT BY ITS INSTANT TOO: a log restored from an older copy gives the positions
-// these rows consumed to other records, and those are newer than any the rows read.
-func (s *Standings) settled(gate standingRecord) bool {
+// THE RECORD ITSELF, by its position and the broker's instant, since a log restored from an
+// older copy gives the positions these rows consumed to others. NEVER BY WHICH INSTANT IS
+// LATER: the restored broker's clock can be behind. Only below the oldest record the rows
+// still name, which the trim is about to remove, is there nothing else to go by.
+func (s *Standings) settled(ctx context.Context, gate standingRecord) (bool, error) {
 	if !s.held {
-		return false
+		return false, nil
 	}
 	if _, void := s.reanchors.voids(gate.gen, gate.seq, true); void {
-		return true
+		return true, nil
 	}
-	return gate.seq <= s.cp.At.Seq && !s.cp.NewestAt.IsZero() &&
-		!gate.at.Truncate(identityResolution).After(s.cp.NewestAt)
+	if gate.seq > s.cp.At.Seq {
+		return false, nil
+	}
+	if s.reanchors.tookOver(gate.seq, gate.at) {
+		return true, nil
+	}
+	var read, named bool
+	var since uint64
+	err := s.db.Read(ctx, func(tx *sql.Tx) (err error) {
+		if read, err = s.tables.consumedRecord(ctx, tx, s.cp.At.Generation, gate.seq, gate.at); err != nil || read {
+			return err
+		}
+		since, named, err = s.tables.consumedSince(ctx, tx)
+		return err
+	})
+	if err != nil || read || named && gate.seq >= since {
+		return read, err
+	}
+	return !s.cp.NewestAt.IsZero() && !gate.at.Truncate(identityResolution).After(s.cp.NewestAt), nil
 }

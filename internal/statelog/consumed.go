@@ -36,8 +36,9 @@ type AskedRecord struct {
 const (
 	newestConsumedSQL = `SELECT position, stored_at FROM statelog_consumed
 		WHERE stream = ? ORDER BY position DESC LIMIT 1`
-	consumedAtSQL    = `SELECT stored_at FROM statelog_consumed WHERE stream = ? AND position = ?`
-	consumedBelowSQL = `SELECT position FROM statelog_consumed
+	oldestConsumedSQL = `SELECT position FROM statelog_consumed WHERE stream = ? ORDER BY position LIMIT 1`
+	consumedAtSQL     = `SELECT stored_at FROM statelog_consumed WHERE stream = ? AND position = ?`
+	consumedBelowSQL  = `SELECT position FROM statelog_consumed
 		WHERE stream = ? AND position < ? ORDER BY position DESC LIMIT 1`
 	consumedInSQL = `SELECT 1 FROM statelog_consumed WHERE stream = ? AND position >= ? AND position < ? LIMIT 1`
 
@@ -85,6 +86,35 @@ func (t tables) consumedAt(ctx context.Context, tx *sql.Tx, p Position) (time.Ti
 		return time.Time{}, fmt.Errorf("statelog: read the record consumed at %s: %w", p, err)
 	}
 	return decodeInstant(stored), nil
+}
+
+// consumedRecord is whether the rows consumed the record at seq that the broker stored at the
+// instant, at whichever generation up to upTo they then stood.
+func (t tables) consumedRecord(ctx context.Context, tx *sql.Tx, upTo uint32, seq uint64, at time.Time) (bool, error) {
+	for gen := int64(upTo); gen >= 0; gen-- {
+		stored, err := t.consumedAt(ctx, tx, Position{Stream: t.stream, Generation: uint32(gen), Seq: seq})
+		if err != nil {
+			return false, err
+		}
+		if !stored.IsZero() && SameRecord(stored, at) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// consumedSince is the sequence of the oldest record the rows still name, false for none:
+// what they consumed below it was purged with the records the trim removed.
+func (t tables) consumedSince(ctx context.Context, tx *sql.Tx) (uint64, bool, error) {
+	var packed int64
+	err := tx.QueryRowContext(ctx, oldestConsumedSQL, t.stream).Scan(&packed)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, false, nil
+	case err != nil:
+		return 0, false, fmt.Errorf("statelog: read the oldest record named as consumed on %s: %w", t.stream, err)
+	}
+	return Unpack(t.stream, packed).Seq, true, nil
 }
 
 // consumedIn is whether the rows name a record consumed at generation gen.

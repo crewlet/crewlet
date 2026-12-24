@@ -1743,3 +1743,53 @@ func TestAPeerThatOpenedALowerGenerationMeanwhileIsEvicted(t *testing.T) {
 	d.goesOn(false)
 	w.agrees()
 }
+
+// A RESTORED BROKER'S CLOCK CAN BE BEHIND, and what it stores then looks older than what a node
+// read last. The node whose rows go on takes the gates over all the same, by the record itself,
+// and one that takes its rows answers as it does.
+func TestARestoredBrokersClockBehindLosesNoGate(t *testing.T) {
+	t.Parallel()
+	for name, skew := range map[string]time.Duration{"right": 0, "a second behind": -time.Second,
+		"three minutes behind": -3 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			c.takes("d", false)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			saved := len(w.log.recs)
+			for _, node := range []string{"z1", "z2", "z3"} {
+				a.takes(node, false)
+			}
+			w.log.skew = skew
+			w.restored(saved)
+			b.takes("c", false)
+			b.takes("d", true)
+			a.goesOn(false)
+			a.reads("c")
+			b.adoptsFrom("a")
+			b.reads("c")
+			w.agrees()
+		})
+	}
+}
+
+// NOR DOES A NODE TAKE A PEER'S GENERATION RECORD FOR ONE IT READ, which such a broker put on the
+// very sequence its rows stand at: it learns that it was passed, and that the record evicts it.
+func TestAPeersRecordAtTheRowsOwnSequenceIsUnread(t *testing.T) {
+	t.Parallel()
+	w, _, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	d.sync()
+	c.takes("d", false)
+	c.sync()
+	w.log.skew = -3 * time.Minute
+	w.restored(saved)
+	c.goesOn(false)
+	d.reads("d")
+	d.staysOut(false)
+	w.agrees()
+}

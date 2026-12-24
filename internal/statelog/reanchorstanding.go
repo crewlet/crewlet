@@ -135,7 +135,7 @@ func (d ReanchorDeps) stood(ctx context.Context, gates foldedGates, in ReanchorI
 	if err != nil {
 		return says, err
 	}
-	read := &Standings{gated: true}
+	read := &Standings{gated: true, db: d.DB, tables: tables{stream: g.stream}}
 	if read.cp, read.reanchors, read.held, err = reanchoredCheckpoint(ctx, d.DB, g.stream); err != nil {
 		return says, err
 	}
@@ -150,14 +150,24 @@ func (d ReanchorDeps) stood(ctx context.Context, gates foldedGates, in ReanchorI
 			continue
 		}
 		from := Unpack(g.stream, int64(row.From))
-		lost, older := gates.brought(row.NodeID, from.Seq, read.settled)
+		lost, older, err := gates.brought(ctx, row.NodeID, from.Seq, read.settled)
+		if err != nil {
+			return says, err
+		}
 		view.standing[g.subject(row.NodeID)] = standingRecord{node: row.NodeID, by: row.By, seq: from.Seq, at: row.At,
 			gen: from.Generation, evicts: true, carried: older, lost: restored && lost}
 	}
 	if restored {
 		void := passedBy(opening(d.NodeID, in, plan, says), gates.events)
 		for _, e := range gates.events {
-			if !e.opens && e.seq < says.Since && !void[e.gen] && !read.settled(e.standingRecord) {
+			if e.opens || e.seq >= says.Since || void[e.gen] {
+				continue
+			}
+			known, err := read.settled(ctx, e.standingRecord)
+			if err != nil {
+				return says, err
+			}
+			if !known {
 				g.apply(&view, e, true)
 			}
 		}
@@ -176,25 +186,25 @@ func (d ReanchorDeps) stood(ctx context.Context, gates foldedGates, in ReanchorI
 // opened at sequence opened then applies nowhere, or everything it writes after it. It
 // answers who stands evicted at that record, as every reader of the log will find it.
 func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan ReanchorPlan, opened uint64) (
-	[]EvictionRow, error) {
+	[]EvictionRow, []takenGate, error) {
 
 	g, gated := d.gates(spec)
 	if !gated {
-		return nil, nil
+		return nil, nil, nil
 	}
 	gates, err := g.fold(ctx, nil)
 	if err != nil {
-		return nil, stoppedReanchor(err, "%s's generation %d is open at sequence %d, and whether this node was "+
+		return nil, nil, stoppedReanchor(err, "%s's generation %d is open at sequence %d, and whether this node was "+
 			"evicted meanwhile couldn't be read. Nothing else is committed; re-run the reanchor",
 			d.Domain.Name(), plan.Generation, opened)
 	}
 	open := fmt.Sprintf(" This node's generation %d is open at sequence %d, and nothing else is committed.",
 		plan.Generation, opened)
 	if self := gates.standing[g.subject(d.NodeID)]; self.evicts {
-		return nil, evictedOnLog(d.NodeID, spec.Name, self, open)
+		return nil, nil, evictedOnLog(d.NodeID, spec.Name, self, open)
 	}
 	if _, out := gates.dropped[plan.Generation]; out {
-		return nil, refuseReanchor("this node was evicted from %s when its record opened generation %d at sequence "+
+		return nil, nil, refuseReanchor("this node was evicted from %s when its record opened generation %d at sequence "+
 			"%d, so every node drops that record, and readmitted since. Nothing else is committed; re-run the "+
 			"reanchor, which opens the next one", spec.Name, plan.Generation, opened)
 	}
@@ -209,8 +219,14 @@ func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan Rean
 				From: uint64(Position{Stream: g.stream, Generation: word.gen, Seq: word.seq}.Packed())})
 		}
 	}
+	var takenOver []takenGate
+	for _, e := range gates.events[:upTo] {
+		if e.seq <= plan.Cursor {
+			takenOver = append(takenOver, takenGate{Seq: e.seq, StoredAt: encodeInstant(e.at)})
+		}
+	}
 	slices.SortFunc(evicted, func(a, b EvictionRow) int { return strings.Compare(a.NodeID, b.NodeID) })
-	return evicted, nil
+	return evicted, takenOver, nil
 }
 
 // opens is whether node's record opening gen is among events.
