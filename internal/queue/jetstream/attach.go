@@ -316,9 +316,14 @@ func (a *attachment) settled(seq uint64) (mark uint64) {
 func (a *attachment) setQuiesced(v bool) { a.quiesced.Store(v) }
 func (a *attachment) setPaused(v bool)   { a.paused.Store(v) }
 
-// blocked reports whether this consumer may take new work.
+// blocked reports whether this consumer may take no new work.
+//
+// THE HOLDS FIRST. A detach and a stop drop the pair's holds, and shut this gate
+// under the same lock before they do ([Queue.shutLocked]): read ahead of the
+// holds, detached can be false and the hold gone a moment later, and a held inbox
+// starts a turn (#2874).
 func (a *attachment) blocked() bool {
-	return a.detached.Load() || a.quiesced.Load() || a.paused.Load() || a.q.held(a.key)
+	return a.q.held(a.key) || a.detached.Load() || a.quiesced.Load() || a.paused.Load()
 }
 
 // readGate is [attachment.blocked] read at a loop top, after the case's
@@ -439,9 +444,6 @@ func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, er
 // A LOOP KEEPING A DEAD LETTER is waited for as long as the keep takes, and then
 // again: the rest of what it holds goes back behind it.
 func (q *Queue) endLoops(ctx context.Context, loops []*attachment) {
-	for _, a := range loops {
-		a.close()
-	}
 	if q.cfg.Clustered() {
 		q.awaitLoops(ctx, loops, waitForFetches, q.fetchWait()+lateEnd)
 	}
@@ -796,12 +798,18 @@ func (a *attachment) run(ctx context.Context, loop func(context.Context, *attach
 	loop(ctx, a)
 }
 
-// retireLocked keeps the attachments this client has just let go of in
-// [Queue.Loops] until their loops return, each forgetting itself as it does
-// ([Queue.loopEnded]). A loop that has ended already is not kept: nothing
-// would forget it.
-func (q *Queue) retireLocked(atts []*attachment) {
+// shutLocked lets go of atts: each stops taking new work here, UNDER q.mu AND
+// BEFORE THE CALLER DROPS THEIR PAUSE HOLDS ([attachment.blocked]). Shut after
+// it, a held inbox had an open gate until then, and could start a turn on a
+// client no longer settling one (#2874). close takes no lock, and no loop holds
+// one of an attachment's or a pull's as it reads its gate, so q.mu nests nothing.
+//
+// [Queue.Loops] reports each until its loop returns and forgets itself
+// ([Queue.loopEnded]). One that has ended already is not kept: nothing would
+// forget it.
+func (q *Queue) shutLocked(atts []*attachment) {
 	for _, a := range atts {
+		a.close()
 		if !a.ended {
 			q.retired[a] = struct{}{}
 		}
@@ -991,8 +999,8 @@ func (a *attachment) logFetchErr(ctx context.Context, err error) {
 // readmitted says a Readmit handed it back ([queue.OutcomeAside]). The spaced
 // returns the loop owes go back first, behind msg ([attachment.sendSpaced]).
 func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool, h queue.Handler) {
-	a.sendSpaced()
 	held, ok := a.toDelivery(msg)
+	a.sendSpaced()
 	if !ok {
 		return
 	}
@@ -1148,6 +1156,7 @@ func runBatchHandler(ctx context.Context, log *slog.Logger, evs []*events.Event,
 
 // apply turns a handler outcome into broker operations.
 func (a *attachment) apply(ctx context.Context, held delivery, res queue.Result) {
+	held = a.newest([]delivery{held})[0]
 	msg, ev := held.msg, held.ev
 	queue.LogResult(ctx, a.log, a.key.topic, a.key.group, ev, res)
 	switch res.Outcome {
@@ -1331,16 +1340,22 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 			"detail", "the owed delivery's ack window restarts at the keeper's next renewal")
 	}
 	a.spacedMu.Lock()
-	a.spaced = append(a.spaced, spacedReturn{msg: msg, delay: delay})
+	owed := spacedReturn{msg: msg, delay: delay}
+	if md != nil {
+		owed.seq = md.Sequence.Stream
+	}
+	a.spaced = append(a.spaced, owed)
 	a.spacedMarked = false
 	a.spacedMu.Unlock()
 	return false
 }
 
 // spacedReturn is a failure's or a pass's return of msg at delay, which the
-// loop owes until [attachment.sendSpaced].
+// loop owes until [attachment.sendSpaced], and its stream sequence, as
+// [delivery] has it.
 type spacedReturn struct {
 	msg   mail
+	seq   uint64
 	delay time.Duration
 }
 
@@ -1392,9 +1407,10 @@ func (a *attachment) sendSpacedLocked() {
 //
 // LAPSED, AN OWED DELIVERY IS DELIVERED AGAIN, and the broker matches the owed
 // return to a message by its stream sequence alone, not by delivery: sent once
-// the loop holds that newer delivery, it reschedules it under its handler, and
+// a peer holds that newer delivery, it reschedules it under its handler, and
 // the broker hands it over again before the handler's settlement lands, a
 // delivery past the budget (TestAReturnOwedPastItsAckWindowIsKeptInProgress).
+// One this attachment took itself drops the return ([attachment.supersede]).
 func (a *attachment) keepHeld() {
 	t := time.NewTicker(a.q.ackWait() / 3)
 	defer t.Stop()
@@ -1598,16 +1614,10 @@ func (q *Queue) Detach(_ context.Context, topic, group string) (bool, error) {
 	}
 	atts := q.attachments[key]
 	delete(q.attachments, key)
+	q.shutLocked(atts)
 	delete(q.holds, key)
 	delete(q.current, key)
-	// Let go of, and still reported by Loops until each loop returns:
-	// Detach does not join a running handler, so a loop may outlive it.
-	q.retireLocked(atts)
 	q.mu.Unlock()
-
-	for _, a := range atts {
-		a.close()
-	}
 	return len(atts) > 0, nil
 }
 

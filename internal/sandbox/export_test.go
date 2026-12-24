@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -133,6 +134,15 @@ func (k KeptBox) KeyActivated() int64 { return k.activated }
 
 // ClaimName is the claim k's home is on, as its cell listed it.
 func (k KeptBox) ClaimName() string { return k.claim }
+
+// TookBox is whether records hold box's own record as turn's take left it.
+func TookBox(records []KeptBox, turn, box string) bool {
+	_, took := tookBox(records, turn, box)
+	return took
+}
+
+// LaterBuild reports whether err is a write refused over a later build's record.
+func LaterBuild(err error) bool { return errors.Is(err, errLaterBuild) }
 
 // WaitKubeHomesWithin sets a kept home's waits: a take's, a new claim's
 // provisioning and its look, and the sweep's for an orphaned claim.

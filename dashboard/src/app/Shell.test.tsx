@@ -1260,6 +1260,7 @@ describe("the page header", () => {
       duties: [],
       unplaceable: [],
       unmanned_roles: [],
+      away: [],
       this_node: "n1",
       target_epoch: 3,
       activation: { epoch: 3, revision_id: "r3", at: "", summary: "" },

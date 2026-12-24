@@ -33,9 +33,10 @@ func (e *Ended) Error() string { return fmt.Sprintf("the engine ended with statu
 // engine asked for that and nobody has asked the node to stop. Where a signal ended
 // the engine it doesn't return: this process ends by the same one.
 //
-// The engine's command line is this process's own, with [Command] in the place of
-// `run`. A process that wasn't started as a run is refused: what it started would be
-// some other program, or itself again.
+// The first engine's command line is this process's own, with [Command] in the place
+// of `run`, and a later one's is what the engine before it asked for. A process that
+// wasn't started as a run is refused: what it started would be some other program, or
+// itself again.
 func Run() error {
 	if len(os.Args) < 2 || os.Args[1] != parentCommand {
 		return fmt.Errorf("this process was not started as `crewlet %s`, so it has no engine to start as `crewlet %s`",
@@ -49,11 +50,14 @@ func Run() error {
 	signal.Notify(n.asked, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	defer signal.Stop(n.asked)
 	for {
-		end, again, err := n.once()
+		end, said, err := n.once()
 		if err != nil {
 			return err
 		}
-		if again && !n.toStop() {
+		if said.Again && !n.toStop() {
+			if len(said.Args) > 0 {
+				n.args = append([]string{Command}, said.Args...)
+			}
 			continue
 		}
 		return endAs(end)
@@ -70,18 +74,17 @@ type node struct {
 	stopping bool
 }
 
-// once runs one engine to its end: how it ended, and whether it asked to be started
-// again.
-func (n *node) once() (end syscall.WaitStatus, again bool, err error) {
+// once runs one engine to its end: how it ended, and what it said it needs.
+func (n *node) once() (end syscall.WaitStatus, said report, err error) {
 	lifeline, hold, err := os.Pipe()
 	if err != nil {
-		return 0, false, fmt.Errorf("a pipe to the engine: %w", err)
+		return 0, report{}, fmt.Errorf("a pipe to the engine: %w", err)
 	}
 	defer func() { _ = hold.Close() }()
 	reports, say, err := os.Pipe()
 	if err != nil {
 		_ = lifeline.Close()
-		return 0, false, fmt.Errorf("a pipe from the engine: %w", err)
+		return 0, report{}, fmt.Errorf("a pipe from the engine: %w", err)
 	}
 	defer func() { _ = reports.Close() }()
 
@@ -95,10 +98,10 @@ func (n *node) once() (end syscall.WaitStatus, again bool, err error) {
 	// never end.
 	_, _ = lifeline.Close(), say.Close()
 	if err != nil {
-		return 0, false, fmt.Errorf("starting the engine: %w", err)
+		return 0, report{}, fmt.Errorf("starting the engine: %w", err)
 	}
 
-	heard := make(chan bool, 1)
+	heard := make(chan report, 1)
 	go func() { heard <- hear(reports) }()
 	over := make(chan struct{})
 	go func() {
@@ -146,18 +149,18 @@ func (n *node) toStop() bool {
 // the same, or the engine would be held writing it.
 const reportMost = 64 << 10
 
-// hear reads what the engine reports to the end, and is whether it asked to be
-// started again. A line that is no report this build reads says nothing.
-func hear(reports io.Reader) (again bool) {
+// hear reads what the engine reports to the end, and is the last thing it said it
+// needs. A line that is no report this build reads says nothing.
+func hear(reports io.Reader) (said report) {
 	in := bufio.NewReaderSize(reports, reportMost)
 	for {
 		line, more, err := in.ReadLine()
 		if err != nil {
-			return again
+			return said
 		}
 		var r report
 		if !more && json.Unmarshal(line, &r) == nil && r.Again {
-			again = true
+			said = r
 		}
 		for more && err == nil {
 			_, more, err = in.ReadLine()

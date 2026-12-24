@@ -67,6 +67,9 @@ func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	}
 	// A CHAT'S WAKES ARE ALL MESSAGES, and an access review and an atlas drift
 	// each ask for work, which their parsers say.
+	// WHAT IS NO SOURCE'S IS LEFT OUT: the engine says what none stated of a message
+	// one run gives another.
+	maps.DeleteFunc(states, func(pkg string, _ bool) bool { return !parses[pkg] })
 	stating := map[string]bool{"alarmwake": true, "artifactsdomain": true, "confluence": true, "datadog": true,
 		"doclet": true, "github": true, "gitlab": true, "gitlet": true, "jira": true, "worklet": true}
 	if !maps.Equal(states, stating) {

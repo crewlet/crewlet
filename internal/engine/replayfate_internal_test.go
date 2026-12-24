@@ -28,6 +28,7 @@ type replayFate struct {
 var replayAfterRestart = map[string]replayFate{
 	"estate":              {addressed: "internal/estate.TestAWriteReplayedAfterItsNodeRestartsRunsOnce"},
 	"fleet.broker":        {addressed: "internal/engine.TestARemovalReplayedAfterTheMemberRestartsRemovesNothing"},
+	"fleet.node":          {addressed: "internal/engine.TestAnOrderReplayedAfterTheNodeRestartedDoesNothing"},
 	"sandbox.box_archive": {addressed: "internal/engine.TestAnArchiveAskReplayedAfterTheNodeRestartsSealsNothing"},
 	"assistant.stop":      {addressed: "internal/assistant/live.TestAStopReplayedAfterARestartStopsNothing"},
 	"browser.view":        {addressed: "internal/browser/screen.TestOnlyTheIncarnationTheSeatsLeaseNamesAnswersAView"},

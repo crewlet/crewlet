@@ -269,6 +269,10 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 		return evicted(errors.New(off))
 	case c.restore == nil:
 		return evicted(errors.New("this node reads no session row to name the box under"))
+	case r.newer():
+		return evicted(errors.New("a later build wrote its record"))
+	case r.Handed != "":
+		return evicted(errors.New("its home was not scrubbed of what a launch handed it"))
 	}
 	row, err := c.restore.Session(ctx, r.Handle, r.Turn)
 	switch {

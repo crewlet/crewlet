@@ -58,6 +58,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/speech"
+	"github.com/crewlet/crewlet/internal/startmode"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -310,6 +311,11 @@ Usage:
                               import a repository the node fetches (or -local, pushed
                               from this machine), export a bundle, purge-unreachable
                               (credential is git's helper)
+  crewlet fleet restart <node>  Have a node finish its work, go down and start again
+                              (-mode for that start alone, -now not to wait, -wait
+                              to follow it); one goes at a time, unless -force
+  crewlet fleet drain <node>  Have a node finish its work and take no more, still
+                              serving, until it is restarted
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -996,7 +1002,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		"bind port, overriding api.port; 0 serves no HTTP at all")
 	// On run's own set, not addConfigFlags: `validate` has nothing to
 	// override, and a flag that parses and means nothing is a defect.
-	importCompany := fs.String("import-company", "",
+	importCompany := fs.String(importCompanyFlag, "",
 		"Tier B config to make the active revision NOW, over whatever the "+
 			"fleet is running; -company only bootstraps a company that does "+
 			"not exist yet")
@@ -1128,6 +1134,17 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 			"start no publisher, so a typo here would be a node that boots, "+
 			"reports healthy and runs nothing", *mode, words.Or(statelog.MaintenanceModes))
 	}
+	// But for the one start a restart was asked to be in another ([startmode]).
+	asked, err := startmode.Beside(boot.Store.Path).Asked()
+	switch {
+	case err != nil:
+		log.Warn("start_mode_unread", "error", err.Error(), "mode", nodeMode,
+			"hint", "whether this start was asked to run in a mode of its own couldn't be read, so "+
+				"it runs as its command line says")
+	case asked != "":
+		log.Info("start_mode_asked", "mode", asked, "command_line", nodeMode)
+		nodeMode = asked
+	}
 	// Tier A's advisories ([logBootstrapAdvisories]), said on every start only
 	// here: after every refusal Tier A can draw ([validateFolded]), where a
 	// warning is noise; after the log file attaches; and after every flag
@@ -1221,6 +1238,9 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		}
 		return err
 	}
+	// WHAT RUNS THE NODE HAS THE LAST WORD: a restart it was told to do through the API
+	// ends as a stop once a signal or the parent process says so, however far it has got.
+	defer context.AfterFunc(ctx, e.StopInstead)()
 
 	// The company's chat presence hub, on every node: a seat raises its
 	// working indicator on whichever node its turn runs, so the hub is the
@@ -1329,18 +1349,30 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		go keepSweepingGrants(ctx, e, configSurface, log)
 	}
 
-	// A node stops for a signal or because the engine lost something it
+	// A node stops for a signal, because it was told to restart
+	// ([engine.Engine.RestartAsked]), or because the engine lost something it
 	// cannot run without, a broker connection NATS closed for good
-	// ([engine.Engine.Fatal]). Both take the one shutdown below, and a fatal
+	// ([engine.Engine.Fatal]). All take the one shutdown below, and a fatal
 	// RETURNS its cause so main exits non-zero and the supervisor restarts
 	// the node, rather than it running on healthy to a liveness probe with
 	// nothing to publish over.
 	var fatal error
+	press := "a second interrupt"
 	select {
 	case <-ctx.Done():
 		// The second interrupt the drain line promises works: a signal handed
 		// both back before it cancelled ([interrupts]), and where the parent
 		// process was told, its next one ends the engine.
+	case <-e.RestartAsked():
+		// ASKED NOW, not as this process ends: however it ends from here, the node is
+		// to be back. No signal arrived, so the operator's first interrupt is still
+		// theirs, to stop the node instead.
+		press = "an interrupt stops this node instead of restarting it, and a second one"
+		if err := parent.Again(startedAgain(fs, *cfg.bootstrap)...); err != nil {
+			log.ErrorContext(ctx, "restart_not_asked", "error", err.Error(),
+				"detail", "the process that starts the engine again couldn't be told to, so this "+
+					"node stops and doesn't come back by itself")
+		}
 	case <-e.Fatal():
 		fatal = e.FatalCause()
 		// No signal arrived, so the hold is still on its first tier: handed
@@ -1374,7 +1406,6 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// requests are waited for either way ([shutdown]). Which press ends it
 	// depends on the cause: after a signal the second interrupt, after a
 	// fatal the first.
-	press := "a second interrupt"
 	if fatal != nil {
 		press = "an interrupt"
 	}
@@ -1447,20 +1478,23 @@ func drainLine(inFlight int, c drainCase, finish, probes, press string) []any {
 // shutdown is the one order a node comes down in, whatever stopped it:
 //  1. DRAIN WITH THE LISTENER UP: /health and /ready keep answering while turns
 //     finish, and the drain gate refuses routes that would start new work.
-//  2. FINISH THE GIT REQUESTS ([api.App.DrainGit]), listener up: a clone or push
-//     a close cut restarts from nothing on a peer. Peers' upload RPCs are
-//     still served; the supervisor's grace is the wait's only bound.
-//  3. CLOSE THE LISTENER, not before: that fails liveness during a healthy drain.
-//  4. STOP THE CHAT HUB before the engine, whose appliers would announce into
-//     a hub that no longer drains; detached first, with the indicator driver.
-//  5. TEAR THE ENGINE DOWN: probes and git requests read the stores it closes.
+//  2. FINISH THE GIT REQUESTS ([api.App.DrainGit]), unless it is told not to wait:
+//     one a close cut starts over on a peer. Peers' upload RPCs are still served.
+//  3. WAIT FOR THE FLEET TO SPARE IT ([engine.Engine.AwaitSpared]), last of what is
+//     waited for: what was judged still holds as it goes.
+//  4. CLOSE THE LISTENER, not before: that fails liveness during a healthy drain.
+//  5. STOP THE CHAT HUB before the engine, whose appliers would announce into it.
+//  6. TEAR THE ENGINE DOWN: probes and git requests read the stores it closes.
 //
 // A nil surface or hub is skipped; [TestShutdownTakesANodeDownInOneOrder] pins it.
 func shutdown(ctx context.Context, e drainingEngine, surface listeners,
 	chatLive stoppingHub, log *slog.Logger) {
 
 	e.Drain(ctx)
-	surface.finishGit(ctx)
+	wait, waited := e.UntilHurried(ctx)
+	surface.finishGit(wait)
+	waited()
+	e.AwaitSpared(ctx)
 	surface.stop(ctx, log)
 	chatLive.Stop(ctx)
 	e.Stop(ctx)
@@ -1469,6 +1503,8 @@ func shutdown(ctx context.Context, e drainingEngine, surface listeners,
 // drainingEngine is the engine as [shutdown] takes it down.
 type drainingEngine interface {
 	Drain(ctx context.Context)
+	UntilHurried(ctx context.Context) (context.Context, context.CancelFunc)
+	AwaitSpared(ctx context.Context)
 	Stop(ctx context.Context)
 }
 
@@ -2231,6 +2267,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// for good through a member's system account, reachable only from
 		// inside a member.
 		FleetBroker: e.FleetBroker(),
+		FleetNodes:  e.FleetNodes(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim
 		// every node's expiry count reads, kept in the broker's dead-letter
@@ -3004,6 +3041,23 @@ func givenFlags(fs *flag.FlagSet, names ...string) []string {
 		}
 	}
 	return given
+}
+
+// importCompanyFlag names the flag that makes a file the company, once.
+const importCompanyFlag = "import-company"
+
+// startedAgain is what the engine after this one is started with: what this one was,
+// file the document it read, less the company it was told to import. The flag says NOW:
+// given again by a restart, weeks later, it would put that company back over all the
+// company has become.
+func startedAgain(fs *flag.FlagSet, file string) []string {
+	args := []string{"-config=" + file}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "config" && f.Name != importCompanyFlag {
+			args = append(args, "-"+f.Name+"="+f.Value.String())
+		}
+	})
+	return args
 }
 
 // splitRoles reads a comma-separated role list, ignoring blank entries so a

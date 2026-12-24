@@ -47,6 +47,9 @@ type mailbox interface {
 	// out; held is the same, left in.
 	late() []mail
 	held() []mail
+	// again is, of what late would take out, the deliveries of the message at
+	// stream sequence seq.
+	again(seq uint64) []mail
 	// lend starts the attachment's reading: a late answer past what one take
 	// hands over goes to handBack. release ends it: everything does. end, for
 	// a stop, tells the broker first that nobody reads on ([Queue.endPull]).
@@ -108,7 +111,11 @@ func (m inboxMail) Nak() error {
 		return err
 	}
 	// Respond, not Nak: nats.go refuses a second answer to one delivery.
-	return m.msg.Respond(server.AckNak)
+	if err := m.msg.Respond(server.AckNak); err != nil {
+		return err
+	}
+	m.answered.returned(m.key)
+	return nil
 }
 
 // standingMailbox is a standing pull q lent an attachment.
@@ -130,6 +137,7 @@ func (b standingMailbox) mails(msgs []*nats.Msg) []mail {
 }
 
 func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
+	b.q.awaitReturned(ctx, b.p.key)
 	msgs, answered, err := b.p.ask(ctx, n, wait, b.q.unansweredRead())
 	return b.mails(msgs), answered, err
 }
@@ -138,6 +146,7 @@ func (b standingMailbox) asked() uint64                  { return b.p.asked() }
 func (b standingMailbox) emptiedAfter(asked uint64) bool { return b.p.emptiedAfter(asked) }
 func (b standingMailbox) late() []mail                   { return b.mails(b.p.drained()) }
 func (b standingMailbox) held() []mail                   { return b.mails(b.p.held()) }
+func (b standingMailbox) again(seq uint64) []mail        { return b.mails(b.p.drainedOf(seq)) }
 
 func (b standingMailbox) lend(handBack func(mail)) {
 	b.p.mu.Lock()
@@ -310,12 +319,33 @@ func (a *attachment) lateMail() []delivery {
 	for _, box := range a.mailboxes() {
 		for _, m := range box.late() {
 			if d, ok := a.toDelivery(m); ok {
-				late = append(late, d)
+				late = inHand(late, d)
 			}
 		}
 	}
 	slices.SortStableFunc(late, func(x, y delivery) int { return cmp.Compare(x.seq, y.seq) })
 	return late
+}
+
+// newest is items as a handler's answer settles them: a message its broker
+// delivered again meanwhile, its ack window lapsed, by the delivery that waits
+// in a's mailboxes, taken out. The broker counts an answer to either for the
+// message (TestTheBrokerTakesAnAnswerToADeliveryItHasRepeated); the newer one's
+// spends the count the broker has, is what is set aside, and reaches no second
+// handler.
+func (a *attachment) newest(items []delivery) []delivery {
+	out := slices.Clone(items)
+	for i := range out {
+		if out[i].seq == 0 {
+			continue
+		}
+		for _, box := range a.mailboxes() {
+			for _, m := range box.again(out[i].seq) {
+				out[i].msg = m
+			}
+		}
+	}
+	return out
 }
 
 // setBackLate hands back what late answers left in a's mailboxes, for a loop

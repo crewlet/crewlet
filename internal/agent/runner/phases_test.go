@@ -337,6 +337,9 @@ type buildOpts struct {
 	// answer is the engine's read of a pickup's answer
 	// (runner.Config.PickupAnswer).
 	answer func(context.Context) (types.PickupAnswer, error)
+	// handOver answers whether a run can take the turn's work over
+	// ([runner.Config.HandOver]).
+	handOver func(ctx context.Context, to string) error
 	// left reads how the turn's task ended for its seat ([runner.Config.TaskLeft]).
 	left func(context.Context) (*prompts.TaskLeft, error)
 
@@ -428,6 +431,7 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Task:              task,
 		Reply:             waiting,
 		PickupAnswer:      opts.answer,
+		HandOver:          opts.handOver,
 		TaskLeft:          opts.left,
 		Launcher:          launcher,
 		Resume:            recordedJob(opts.resume),

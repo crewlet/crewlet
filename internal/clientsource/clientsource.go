@@ -128,10 +128,45 @@ import (
 // caller's package: a relative `../../dashboard/src` is right from exactly
 // one depth, so every gate one level deeper had to prepend another `..`
 // itself, and three packages kept a copy of the path to avoid it.
-func Tree(t testing.TB) string {
+//
+// ONE FOR THE PROCESS, since no test writes the checkout: a gate asks one
+// declaration at a time, and reading the whole tree for each took minutes.
+func Tree(t testing.TB) *Source {
 	t.Helper()
-	return filepath.Join(sourcetree.Root(t), "dashboard", "src")
+	src, err := dashboard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return src
 }
+
+var dashboard = sync.OnceValues(func() (*Source, error) {
+	root, err := sourcetree.ModuleRoot()
+	if err != nil {
+		return nil, err
+	}
+	return At(filepath.Join(root, "dashboard", "src")), nil
+})
+
+// Source is a directory of the client's source, which every reader reads
+// declarations from.
+//
+// READ ONCE, AT THE FIRST READER'S CALL, however many ask and however many at
+// once: every caller waits for the one walk and is handed its files or its
+// error, so a file that does not scan fails every read. A directory whose
+// files changed since is opened again with [At].
+type Source struct {
+	dir   string
+	files func() ([]file, error)
+}
+
+// At is the source under dir.
+func At(dir string) *Source {
+	return &Source{dir: dir, files: sync.OnceValues(func() ([]file, error) { return scan(dir) })}
+}
+
+// Dir is the directory itself, for a test that reads one file of it whole.
+func (s *Source) Dir() string { return s.dir }
 
 // Body is the inside of the one array or object literal a `const` is
 // initialised with: its tokens between the outermost brackets, scanned in the
@@ -168,7 +203,7 @@ type Member struct {
 // at any depth: a block-scope `const CATEGORIES` would let a gate validate the
 // module-scope one while the screen rendered the other. A SPREAD is refused:
 // its members are declared where this body does not show.
-func Literal(tree, name string) (Body, error) {
+func Literal(tree *Source, name string) (Body, error) {
 	if err := registered(name, ReadLiteral); err != nil {
 		return Body{}, err
 	}
@@ -231,7 +266,7 @@ func Literal(tree, name string) (Body, error) {
 // into something else, is a member no gate can compare, and skipping it would
 // report the union as smaller than it is. Comments between members are
 // comments, whatever they quote and wherever their semicolons fall.
-func Union(tree, name string) ([]string, error) {
+func Union(tree *Source, name string) ([]string, error) {
 	if err := registered(name, ReadUnion); err != nil {
 		return nil, err
 	}
@@ -291,7 +326,7 @@ func Union(tree, name string) ([]string, error) {
 // `as const` after the value. `200 * 2`, `LIMIT` and `limits.feed` are each a
 // value somewhere else, and reading the first token of an expression would
 // hand a gate the one part of the arithmetic it can see.
-func Scalar(tree, name string) (string, error) {
+func Scalar(tree *Source, name string) (string, error) {
 	if err := registered(name, ReadScalar); err != nil {
 		return "", err
 	}
@@ -374,7 +409,7 @@ func startsStatement(t token) bool {
 // a member it redeclares taking the redeclaration's optionality; an `extends`
 // with type arguments is refused, because which members a `Pick<…>` or an
 // `Omit<…>` leaves is a type computation, not something a declaration shows.
-func Interface(tree, name string) ([]Member, error) {
+func Interface(tree *Source, name string) ([]Member, error) {
 	if err := registered(name, ReadInterface); err != nil {
 		return nil, err
 	}
@@ -393,8 +428,8 @@ func Interface(tree, name string) ([]Member, error) {
 // the dirs is refused, as [Interface] refuses one. What a declaration extends
 // is the one of that name in its own file, else under the dirs, else the one
 // in the tree; a screen's own interface of a wire name is its own.
-func Interfaces(tree string, dirs ...string) (map[string][]Member, error) {
-	files, err := scan(tree)
+func Interfaces(tree *Source, dirs ...string) (map[string][]Member, error) {
+	files, err := tree.files()
 	if err != nil {
 		return nil, err
 	}
@@ -670,8 +705,8 @@ func startsName(t token) bool {
 // so a screen passing a kind through a variable is invisible here; the
 // dashboard's `app/source.test.ts` refuses that. It reads the same calls and
 // literals (quoted, or an unsubstituted template) as that test.
-func Calls(tree string, callees ...string) (map[string][]string, error) {
-	files, err := scan(tree)
+func Calls(tree *Source, callees ...string) (map[string][]string, error) {
+	files, err := tree.files()
 	if err != nil {
 		return nil, err
 	}
@@ -996,8 +1031,8 @@ const (
 // The error says which of the two failures happened, because they have
 // different remedies: none means the declaration was renamed or removed and
 // the gate now certifies nothing; two means a second copy exists and must go.
-func declaration(tree string, kind head, name string) (decl, error) {
-	files, err := scan(tree)
+func declaration(tree *Source, kind head, name string) (decl, error) {
+	files, err := tree.files()
 	if err != nil {
 		return decl{}, err
 	}
@@ -1023,7 +1058,7 @@ func declaration(tree string, kind head, name string) (decl, error) {
 		return decl{}, fmt.Errorf("clientsource: %d declarations of %s %s under "+
 			"%s %s, want exactly one — none is a gate certifying nothing, and two "+
 			"are two copies that can drift from each other as well as from the "+
-			"engine", len(hits), kind, name, tree, words.And(where))
+			"engine", len(hits), kind, name, tree.dir, words.And(where))
 	}
 	return hits[0], nil
 }
@@ -1098,7 +1133,7 @@ func scan(tree string) ([]file, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		src := string(source)
-		toks, err := lexed(rel, src, strings.HasSuffix(path, ".tsx"))
+		toks, err := lex(rel, src, strings.HasSuffix(path, ".tsx"))
 		if err != nil {
 			return err
 		}
@@ -1193,33 +1228,6 @@ func spreadIn(toks []token) int {
 	return -1
 }
 
-// lexed is [lex] for one file of the tree, remembered for the life of the
-// process.
-//
-// KEYED ON THE CONTENT, never on the path. Every reader scans the whole tree,
-// so without a cache each declaration read lexed the same megabytes again. A
-// path-keyed cache would answer a file's OLD tokens to a test that rewrote it;
-// a content-keyed one cannot be stale.
-//
-// ONE LEX PER KEY, EVEN AT ONCE: the entry is the lex itself, run by whichever
-// caller stores it first; every other caller waits and is handed its tokens or
-// its error, so a file that does not scan still fails every read of it. A
-// load-then-store cache let gates started together each lex the whole tree.
-func lexed(rel, src string, jsx bool) ([]token, error) {
-	key := lexKey{rel: rel, src: src, jsx: jsx}
-	entry, _ := lexCache.LoadOrStore(key, sync.OnceValues(func() ([]token, error) {
-		return lex(rel, src, jsx)
-	}))
-	return entry.(func() ([]token, error))()
-}
-
-type lexKey struct {
-	rel, src string
-	jsx      bool
-}
-
-var lexCache sync.Map // lexKey → func() ([]token, error), run once
-
 // exports is every name the source files under `tree` export, mapped to the
 // files (relative to the tree, slash-separated) that export it.
 //
@@ -1230,8 +1238,8 @@ var lexCache sync.Map // lexKey → func() ([]token, error), run once
 // could see would report a module as exporting less than it does, which is
 // the one failure the contract's "every export is a row" direction cannot
 // afford. `export` as an object key or a member name is not a statement.
-func exports(tree string) (map[string][]string, error) {
-	files, err := scan(tree)
+func exports(tree *Source) (map[string][]string, error) {
+	files, err := tree.files()
 	if err != nil {
 		return nil, err
 	}

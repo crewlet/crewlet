@@ -6,11 +6,12 @@ version: "2"
 # team disable the linter.
 
 run:
-  # A HANG DETECTOR, NOT A BUDGET, below ci.yml's bound on the lint job (THE
-  # TIMEOUTS there), which leaves it room to fire and report: twice the
-  # slowest cold lint, on the slowest runner seen, because a false red costs
-  # more than a late one. Measured on CI's runner on 2026-12-13, golangci-lint
-  # v2.16.0 (v2.15.0 the same), over 3.50M Go lines:
+  # A HANG DETECTOR, NOT A BUDGET, below ci.yml's bound on each half of the
+  # lint (THE TIMEOUTS there), which leaves it room to fire and report: twice
+  # the slowest cold lint of the whole module, on the slowest runner seen,
+  # because a false red costs more than a late one, and a cold half compiles
+  # nearly what the whole does. Measured on CI's runner on 2026-12-13,
+  # golangci-lint v2.16.0 (v2.15.0 the same), over 3.50M Go lines:
   #   - COLD, with neither the lint's build cache nor its analysis cache (an
   #     eviction can take both): 1055-1065 s, 710 s of it loading the packages
   #     and 341-352 s analysing them, at a peak RSS of 9.1-9.7 GB of the

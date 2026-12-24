@@ -24,7 +24,7 @@ var workerReads = regexp.MustCompile(`const \{ ([^}]*) \} = read\(event\.data\);
 // Mutation: a member added to the message, or left out of the worker's list.
 func TestTheWorkerShowsEveryMemberOfAMessage(t *testing.T) {
 	t.Parallel()
-	worker, err := os.ReadFile(filepath.Join(clientsource.Tree(t), "app", "sw.js"))
+	worker, err := os.ReadFile(filepath.Join(clientsource.Tree(t).Dir(), "app", "sw.js"))
 	if err != nil {
 		t.Fatal(err)
 	}

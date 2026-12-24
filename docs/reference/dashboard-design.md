@@ -2777,9 +2777,10 @@ More header rules:
   breach critical. Not on other tiles: a token count or elapsed time is no
   state, and tinting every tile spends the four status hues on decoration. The
   tile also names the **executor's** last word (`delivered` / `no_action` /
-  `blocked` / `incomplete`) beside the **reviewer's** decision, since a turn that
-  delivered nothing reads like one that delivered if only the reviewer's word is
-  shown.
+  `blocked` / `handed_over` / `incomplete`) beside the **reviewer's** decision,
+  since a turn that delivered nothing reads like one that delivered if only the
+  reviewer's word is shown. A turn that handed its work over links the run that
+  took it, where its answer is.
 - **The failure badge is derived from what failed, not from the phase
   records.** `phases.some(p => p.failed)` misses every turn the engine killed
   *between* phases (a refused charge, an exhausted chain, a guard that fired),

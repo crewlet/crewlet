@@ -225,7 +225,8 @@ func keptFor(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLog, 
 	}
 	finish(t, rig, turnID)
 	rig.coordinator.syncSeat(t.Context(), "swe")
-	r, ok, err := rig.coordinator.keptOf(t.Context(), turnID)
+	_, records := keeperAndRecordsIn(m, Placement(run.Placement))
+	r, ok, err := recordOf(t.Context(), records, turnID)
 	if err != nil || !ok {
 		t.Fatalf("no record keeps %s's box", turnID)
 	}

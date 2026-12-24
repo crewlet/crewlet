@@ -50,17 +50,27 @@ const (
 	copyLists  = copyShared + ".c"
 )
 
-// A copyList is what landed at a copy's name: its version sum ([listSum]), ""
-// for a [remainder]'s, and a line for each entry still there, `d <path>` a directory,
-// `f <SHA-256> <path>` a file and `x <SHA-256> <path>` one that runs, SKILL.md
-// first, so a removal, which goes by it, never leaves a skill listed in part.
-// It is written whole, by a rename under the lock and BEFORE what it names
-// lands, and goes after it, so a run killed anywhere leaves a line without its
-// file and never a file without its line.
+// A copyList is what landed at a copy's name: its version sum ([listSum]), "" for a
+// [remainder]'s, who held it (holder), and a line for each entry still there, `d
+// <path>` a directory, `f <SHA-256> <path>` a file and `x <SHA-256> <path>` one that
+// runs, SKILL.md first, so a removal, which goes by it, never leaves a skill listed in
+// part. It is written whole, by a rename under the lock and BEFORE what it names
+// lands, and goes after it, so a run killed anywhere leaves a line without its file
+// and never a file without its line.
 type copyList struct {
-	sum   string
-	lines []string
+	sum    string
+	holder string
+	lines  []string
 }
+
+// heldByMany is the holder of a copy more than one run ever used; one run's alone has
+// its entry's token there and the version it landed ([heldCopies.own]). The line goes
+// with what stays of the copy (the executor's copyGone), and never back to one run
+// while a file changed under it is in place: so a run that finds its own there, its
+// entry dropped while its machine slept, knows the changes for its own and keeps them
+// ([heldCopies.stands]). What says anything else, or nothing, is no such answer. An
+// edit nobody recorded counts as the run's, as it does while awake.
+const heldByMany = "shared"
 
 // errListDamaged is a list that is there and cannot be gone by.
 var errListDamaged = errors.New("the list of what was copied there is damaged, so all of it counts as a person's")
@@ -346,8 +356,9 @@ func (h *heldCopies) used(name string) (bool, error) {
 }
 
 // land gives the run the copy built, of list, as name: moved into place whole;
-// of the same version there already, joined, and first finished where a killed
-// landing left it in part; into a [remainder], entry by entry ([heldCopies.fill]).
+// of the same version there already, joined, that recorded first ([heldCopies.joined]),
+// and first finished where a killed landing left it in part; into a [remainder],
+// entry by entry ([heldCopies.fill]).
 // One of another version is taken out first, and a file changed since it landed
 // set aside, where no other live run uses the copy, so no name is ever listed at
 // two versions; where one does, the run's is left out.
@@ -381,6 +392,11 @@ func (h *heldCopies) land(ctx context.Context, built, name string, list copyList
 	if err != nil {
 		return err
 	}
+	if at.there == wholeCopy || at.there == partCopy {
+		if err = h.joined(name, list.sum); err != nil {
+			return err
+		}
+	}
 	had := slices.Contains(h.names, name)
 	if !had {
 		h.names = append(h.names, name)
@@ -391,6 +407,7 @@ func (h *heldCopies) land(ctx context.Context, built, name string, list copyList
 	}
 	switch at.there {
 	case noCopy:
+		list.holder = h.own(list.sum)
 		if err = h.writeList(name, list); err != nil {
 			break
 		}
@@ -415,6 +432,21 @@ func (h *heldCopies) land(ctx context.Context, built, name string, list copyList
 	return os.RemoveAll(built)
 }
 
+// own is the holder of a copy of the version sum only this run ever held.
+func (h *heldCopies) own(sum string) string { return h.entry + " " + sum }
+
+// joined records that the copy name, of the version sum, is not one run's alone,
+// where it is not this run's own. It stands before the run counts as one that uses
+// the copy, so a run killed between the two leaves the careful answer.
+func (h *heldCopies) joined(name, sum string) error {
+	was, err := h.readList(name)
+	if err != nil || was.holder == h.own(sum) || was.holder == heldByMany {
+		return err
+	}
+	was.holder = heldByMany
+	return h.writeList(name, was)
+}
+
 // standing is what stands at a copy's place.
 type standing string
 
@@ -432,8 +464,8 @@ const (
 
 // A place is what stands at a copy's name: there, how; todo, the lines still to
 // land, SKILL.md's last; and changed, the paths among them where a file of
-// another text stands, to be set aside first ([heldCopies.setAside]): one a run
-// changed since it landed, or one of its own that the repository tracks since.
+// another text stands, to be set aside first ([heldCopies.setAside]): one another
+// run changed since it landed, or one of its own that the repository tracks since.
 type place struct {
 	there         standing
 	todo, changed []string
@@ -441,7 +473,8 @@ type place struct {
 
 // stands is what stands at name where list's copy is to land. A person's
 // directory there, or an entry at a place the copy would take that is no file,
-// or cannot be read, is its error.
+// or cannot be read, is its error. A file changed in a copy only this run held is
+// the run's, so it counts as landed ([heldByMany]).
 func (h *heldCopies) stands(name string, list copyList) (place, error) {
 	final := filepath.Join(h.dir, name)
 	info, err := os.Lstat(final)
@@ -493,6 +526,7 @@ func (h *heldCopies) stands(name string, list copyList) (place, error) {
 		case unread != nil || strings.HasPrefix(now, "d "):
 			return place{}, fmt.Errorf("the home's skills hold %s, which no run copied there as it stands; "+
 				"once it is removed the skill is copied again", filepath.Join(name, rel))
+		case was.holder == h.own(list.sum) && !strings.HasPrefix(line, "d "): // the run's own change
 		default:
 			at.changed = append(at.changed, rel)
 			add(line)
@@ -510,8 +544,9 @@ func (h *heldCopies) stands(name string, list copyList) (place, error) {
 
 // fill lands at.todo, entries of built, at name one by one, replacing nothing,
 // its list written first ([copyList]), which goes on naming what a remainder's
-// did and the copy does not bring, and what somebody changed set aside. A
-// landing that fails and is alive to say so (a name taken half way) takes back
+// did and the copy does not bring, and what somebody changed set aside, the copy
+// the run's own once it is ([heldByMany]). A landing that fails and is alive to say
+// so (a name taken half way) takes back
 // what it landed itself, as long as it stands as it landed, and the list is
 // again what it was. Without the lock nothing is undone, the directory being
 // another run's to judge by that list.
@@ -524,17 +559,34 @@ func (h *heldCopies) fill(built, name string, list copyList, at place) error {
 	for _, line := range list.lines {
 		brings[listedPath(line)] = true
 	}
-	now := copyList{sum: list.sum, lines: slices.Clone(list.lines)}
+	now, own := copyList{sum: list.sum, holder: was.holder, lines: slices.Clone(list.lines)}, h.own(list.sum)
+	settled := own // the holder once nothing changed is in its place
 	for _, line := range was.lines {
 		if !brings[listedPath(line)] {
 			now.lines = append(now.lines, line)
+			if was.holder != own && !strings.HasPrefix(line, "d ") {
+				settled = heldByMany
+			}
 		}
+	}
+	switch {
+	case was.holder == own:
+	case len(at.changed) > 0:
+		now.holder = heldByMany
+	case at.there == remainder:
+		now.holder = settled
 	}
 	if err = h.writeList(name, now); err != nil {
 		return err
 	}
 	for _, rel := range at.changed {
 		if err = h.setAside(name, rel, brings); err != nil {
+			return errors.Join(err, h.writeList(name, was))
+		}
+	}
+	if len(at.changed) > 0 && now.holder != settled {
+		now.holder = settled
+		if err = h.writeList(name, now); err != nil {
 			return errors.Join(err, h.writeList(name, was))
 		}
 	}
@@ -727,19 +779,23 @@ func (h *heldCopies) writeList(name string, list copyList) error {
 	return os.Rename(tmp, h.listPath(name))
 }
 
-// text is the list as written: `copy <sum>`, `-` for none, its lines, and an
-// `end` that tells a whole one from one cut short.
+// text is the list as written: `copy <sum>`, `-` for none, `h <holder>` where one is
+// recorded, its lines, and an `end` that tells a whole one from one cut short.
 func (l copyList) text() string {
 	sum := l.sum
 	if sum == "" {
 		sum = "-"
 	}
-	return strings.Join(append(append([]string{"copy " + sum}, l.lines...), "end"), "\n") + "\n"
+	head := []string{"copy " + sum}
+	if l.holder != "" {
+		head = append(head, "h "+l.holder)
+	}
+	return strings.Join(append(append(head, l.lines...), "end"), "\n") + "\n"
 }
 
 // listForm is what each line of a list but its last reads as; the executor's
-// copyGone holds a list to the same.
-var listForm = regexp.MustCompile(`^(?s:copy (-|[0-9a-f]{64})|d .+|[fx] [0-9a-f]{64} .+)$`)
+// copyGone holds a list to the same. A holder of any form is one: it damages nothing.
+var listForm = regexp.MustCompile(`^(?s:copy (-|[0-9a-f]{64})|h .*|d .+|[fx] [0-9a-f]{64} .+)$`)
 
 // readList is the list at path, [errListDamaged] for one that is none.
 func readList(path string) (copyList, error) {
@@ -765,7 +821,19 @@ func readList(path string) (copyList, error) {
 	if sum == "-" {
 		sum = ""
 	}
-	return copyList{sum: sum, lines: lines[1:]}, nil
+	list := copyList{sum: sum}
+	for _, line := range lines[1:] {
+		holder, is := strings.CutPrefix(line, "h ")
+		switch {
+		case !is:
+			list.lines = append(list.lines, line)
+		case list.holder == "":
+			list.holder = holder
+		default: // two say nothing of one run
+			list.holder = heldByMany
+		}
+	}
+	return list, nil
 }
 
 // markCopy writes [copyMark] into the copy built, and is the copy's list.
@@ -949,10 +1017,13 @@ func (h *heldCopies) takeBack(ctx context.Context, state string, staging *copySt
 }
 
 // retake holds r again: joined where it stands whole, and otherwise made anew
-// as it was and landed ([heldCopies.land]).
+// as it was and landed ([heldCopies.land]), around what the run changed in it.
 func (h *heldCopies) retake(ctx context.Context, r copyRecord, staging string) error {
 	built := filepath.Join(staging, r.Name)
 	if at, err := h.stands(r.Name, r.list()); err == nil && at.there == wholeCopy {
+		if err = h.joined(r.Name, r.list().sum); err != nil {
+			return err
+		}
 		h.names = append(h.names, r.Name)
 		return h.write()
 	}

@@ -384,6 +384,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Delivered: true,
 				DeliveredTo: "slack", DeliveredAlso: []string{"jira"}}}
+	case "End.Ending.HandedTo":
+		// A TURN WHOSE WORK ANOTHER RUN OF ITS SEAT TOOK: an older build retains
+		// the end rather than tell the next turn it answered nobody.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: "handed_over",
+				HandedTo: "0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7"}}
 	case "RecordEnvelope.Op box_archive":
 		// A TURN'S BOX SEALED for its conversation's next turn: an older build
 		// retains the record rather than leave the object named by no row.

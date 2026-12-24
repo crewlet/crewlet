@@ -72,6 +72,14 @@ func (p *progress) observe(now time.Time, pos coord.DomainPosition, behind bool)
 	}
 }
 
+// stood reports that the last look found the checkpoint at seq too, with work
+// owed: it has not moved over a whole beat.
+func (p *progress) stood(seq uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.behind && p.committed == seq
+}
+
 // stalled reports a checkpoint frozen past [statelog.StallGrace] while it owed
 // work. False before the first observation: a refusal derived from no
 // measurement is a refusal derived from the zero value.

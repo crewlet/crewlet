@@ -372,7 +372,7 @@ func TestASeatStepsRunIsToldTheVendorsRefusalOnlyAsTheVendors(t *testing.T) {
 		t.Errorf("the vendor's refusal was fenced as %q, want an API answer at external trust", fences[vendor])
 	case strings.Count(told, "attacker") != 1:
 		t.Errorf("the run was told the vendor's words outside their fence:\n%s", told)
-	case !strings.Contains(told, "Google Play refused the agent's last sync in these words of its own"):
+	case !strings.Contains(told, "Google Play refused the agent's last sync, in its own words:"):
 		t.Errorf("the run was not told whose words the fence holds:\n%s", told)
 	}
 }

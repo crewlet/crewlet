@@ -218,6 +218,11 @@ type Config struct {
 	// redeliveries minutes apart.
 	NakCeiling time.Duration
 
+	// RefillSettled overrides how long the other members have to have been up before
+	// this one takes a short copy anew. Zero uses internal/shortcopy's own; a test
+	// that isn't about that wait shrinks it.
+	RefillSettled time.Duration
+
 	// Debug hands nats-server its own debug flag, which is what unlocks
 	// the broker's internal `Debugf` population.
 	//
@@ -1005,13 +1010,14 @@ func (q *Queue) observeStream(
 	// compared here directly. Below the configured factor REFUSES ADMISSION
 	// TO NORMAL SERVICE — an R3-configured node against an R1 stream is
 	// proving one copy while reporting healthy — and equal or higher is
-	// fine, so an R1 development node against an R3 stream starts.
-	if got.Replicas < want.Replicas {
+	// fine, so an R1 development node against an R3 stream starts. A stream
+	// lowered while a short copy is refilled keeps its promise.
+	if copies := jsprovision.Copies(got.Replicas, got.Metadata); copies < want.Replicas {
 		return fmt.Errorf(
 			"jetstream: the running stream %q is replicated %dx and this node "+
 				"is configured for %dx: an acknowledged publish would be "+
 				"proving fewer copies than stream.replicas promises",
-			spec.name, got.Replicas, want.Replicas)
+			spec.name, copies, want.Replicas)
 	}
 
 	// CAPACITY: reported, never applied.
@@ -2154,9 +2160,10 @@ func (q *Queue) Stop(ctx context.Context) error {
 	q.closed = true
 	atts := q.attachmentsLocked()
 	q.attachments = map[attachKey][]*attachment{}
-	// Reported by Loops until each loop returns, as on a Detach: the wait
-	// below is bounded, and a loop inside a handler outlasts it.
-	q.retireLocked(atts)
+	// EVERY GATE SHUT before the holds go, below. Reported by Loops until each
+	// loop returns, as on a Detach: the wait below is bounded, and a loop inside
+	// a handler outlasts it.
+	q.shutLocked(atts)
 	// EVERY LOOP THAT HAS NOT RETURNED, one a Detach let go of too: a drain
 	// detaches its seats moments before, and what such a loop holds goes back as
 	// it ends.

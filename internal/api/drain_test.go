@@ -164,6 +164,27 @@ func TestADrainRefusesEveryRequestThatWouldStartWork(t *testing.T) {
 	}
 }
 
+// A NODE TOLD TO DRAIN CAN BE TOLD TO COME BACK: it stays drained until somebody
+// restarts it, so the orders are served, and the sign-in and the recent proof one asks
+// for. The one such node of a company could only be brought back from its machine
+// otherwise.
+//
+// Mutation: drop either from the gate.
+func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
+	t.Parallel()
+	a := drainingApp(t, true)
+	for _, path := range []string{"/fleet/restart/node-a?confirm=node-a", "/fleet/drain/node-a?confirm=node-a&now=true"} {
+		if rec := send(t, a, http.MethodPost, path); rec.Code != http.StatusAccepted {
+			t.Errorf("POST %s answered %d %s on a drained node, want the order taken", path, rec.Code, rec.Body)
+		}
+	}
+	for _, path := range []string{"/auth/login", "/auth/step-up", "/auth/oidc/start"} {
+		if rec := send(t, a, http.MethodPost, path); refusedForDraining(t, rec) {
+			t.Errorf("POST %s was refused for draining, and an order asks for a recent proof", path)
+		}
+	}
+}
+
 func TestNothingIsRefusedForDrainingBeforeADrain(t *testing.T) {
 	t.Parallel()
 	// The counterfactual. Nothing above is refused for draining on a node
@@ -266,7 +287,7 @@ func TestADrainingNodeFinishesAFetchAndBeginsNoGitWork(t *testing.T) {
 			if strings.Contains(req.path, "/-/") {
 				what = "download"
 			}
-			sentence := "this node is draining for a shutdown and begins no new " + what + ": " +
+			sentence := "this node is draining and begins no new " + what + ": " +
 				"retry in 30 s, against another node or once it has restarted\n"
 			if got := rec.Body.String(); got != sentence {
 				t.Errorf("%s %s said %q, want %q", req.method, req.path, got, sentence)

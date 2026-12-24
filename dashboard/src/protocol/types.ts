@@ -56,6 +56,7 @@ import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type {
+  AwayNode,
   MACHINE_HOLDINGS,
   MACHINE_WINDOWS,
   OBJECT_FINDINGS,
@@ -3209,6 +3210,8 @@ export interface FleetAnswer {
   /** Agent seats no live node that runs seats may claim, with the constraint that rules them out. */
   unplaceable: { handle: string; placement?: FleetPlacement }[];
   unmanned_roles: string[];
+  /** The nodes that take no work now, in the order they were told. */
+  away: AwayNode[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which

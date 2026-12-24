@@ -94,7 +94,7 @@ func TestABigTaskBecomesATaskForAnAgentSeat(t *testing.T) {
 			}
 			f.Follow(accepted.TurnID, 0)
 			system := f.Model.Requests()[0].Messages[0].Content
-			if got := strings.Contains(system, "propose a task for one of the company's agent seats"); got != c.says {
+			if got := strings.Contains(system, "goes to one of the company's agents"); got != c.says {
 				t.Errorf("the prompt speaks of a seat's task: %v, want %v", got, c.says)
 			}
 			for _, tool := range offered(t, f) {

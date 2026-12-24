@@ -612,7 +612,7 @@ Every skip is published on the node's own register row, so a failed join has an 
 | `log_diverged` | the log holds, at this node's checkpoint, another record than the one it consumed there (a broker restored from an older copy and written past these rows), so they are a history the log does not continue |
 | `generation_passed` | a peer [re-anchored](#re-anchoring-a-recreated-or-restored-log) a log past this node's rows, so nobody could adopt a copy of them, and this node needs the room for that peer's snapshot |
 | `recreated` | a log was deleted and built again under this node's rows |
-| `recent` | the newest artefact is younger than `snapshot_interval` **and names every domain this node runs, at the generation this node is on**; a young artefact short of a domain is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)). And see below |
+| `recent` | the newest artefact is younger than `snapshot_interval` **and names every domain this node runs, at the generation this node is on**; a young artefact short of a domain is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)), and so is one a peer just asked for more than. And see below |
 | `failed` | the copy was attempted and errored; the engine log carries the error. A temporary directory the node can't write is one cause, and the error names the variable and the directory |
 
 `recent` is the one reason a healthy node reaches, so it is **not** published: a node whose newest artefact is inside the interval can donate, so its row carries the artefact and an empty reason. The column answers "why can this node not donate", and a skip answers that only when no current artefact stands behind it.
@@ -620,6 +620,8 @@ Every skip is published on the node's own register row, so a failed join has an 
 A node holding an older artefact it cannot refresh publishes **both**: the position it can still donate from and the reason it stopped refreshing. A skip never erases what is on disk.
 
 **A reanchor or an adoption refreshes it at once.** A joiner asks for an artefact at the generation each domain is on and refuses any other, so an artefact from before a [reanchor](#re-anchoring-a-recreated-or-restored-log) is one nobody can adopt however young. It does not count as `recent`. A completed reanchor or adoption wakes the loop, as does reopening a database a failed adoption left closed (the file it reopens may be the artefact that adoption installed), so the node takes a new artefact as soon as its gate allows, not up to `snapshot_interval` later while every peer the reanchor left behind has nothing to adopt.
+
+**So does a peer it is too old for.** A joiner names the position it needs each log from. A donor whose newest artefact stops short of one, and whose own rows cover them all, takes another at once (`asked_for` on the log line) instead of refusing that peer until the interval is up. The peer adopts it on a later ask.
 
 ### Sizing the snapshot volume
 
@@ -629,13 +631,14 @@ A node holding an older artefact it cannot refresh publishes **both**: the posit
 
 ## The join runbook
 
-A node that reports `below_floor` has lost its next record from the log. (One below the published floor whose missing records the log still holds reports `behind` instead, replays them and needs none of this.) When a node reports `below_floor`:
+A node that reports `below_floor` has lost its next record from the log. (One below the published floor whose missing records the log still holds reports `behind` instead, replays them and needs none of this.) A running node whose log lost records from [between two it still holds](replication.md#adopting-a-peers-copy) takes the same path, once a peer that applied them is found (`statelog_records_lost`). When a node reports `below_floor`:
 
 1. **`crewlet retention snapshots`**: does any peer hold one, and how old?
 2. If one does, the node fetches it on its own, at boot or the moment its heartbeat finds it below the log while running: it pauses its appliers, adopts, moves its consumers to the artefact's position and resumes, with no restart.
    - **Hold.** It first takes a **hold** on every domain's log, which pins the trim for the transfer and, once the snapshot is installed, until the node's own published position counts the tail it replays, so a join cannot race the trim that made it necessary. The hold is renewed every fifteen seconds; the trim reads past one it has watched go a minute unrenewed, at its second look at it.
    - **Offers.** It collects offers until every node that can donate has answered, or five seconds at most. That is every live data node (each runs a donor; one holding no artefact answers that it has none) and every node whose positions-register row the coordination store took within the last two hours and forty seconds, by the asking node's clock, and names an artefact. The second half is how a **draining** node is waited for: it gives up its presence as its drain begins, so peers stop counting it for seats, but it serves its donor until it stops, and in a rolling upgrade it is the likeliest holder of the newest artefact. The asking node counts itself only once its own donor is serving, which at boot it is not yet. A named node that never answers (one that stopped within those) costs the five seconds and no more. Liveness and the register are read while offers arrive, so a slow coordination store costs nothing past the five seconds, and one that cannot say leaves the five seconds to decide.
    - **No donor.** A running node that finds none stays as it is, refusing, and asks again on an interval doubling up to five minutes.
+   - **Only a copy that loses nothing.** Where another log has lost a record this node's rows applied, a snapshot that stops before it is refused ([Adopting a peer's copy](replication.md#adopting-a-peers-copy)). With no other on offer the node logs `statelog_adoption_undecided`, naming the records and how to choose whose rows go on.
    - **Stopped mid-join** (a signal during boot, or a shutdown while asking or fetching): the join is given up at once rather than waiting out the offer window, and never reported as a fleet with nothing to donate; the next start decides afresh.
    - **Losing the node's own database.** A join that loses it is not reported that way either: an install that failed and whose live file could not be reopened, or an artefact installed and then not opened. (A failed install deletes the artefact it fetched before reopening the live file, so the reopen never competes with it for room.) At boot the node stops, naming both failures. While running it logs `statelog_estate_lost` at error level, naming the file: the node answers no tracker, page, usage or search read from its own copy until the file opens; its seats stay, and read the estate from the other data nodes. It reopens the file on its next heartbeat, since reopening asks nobody, but asks the fleet again only on the doubling interval; a join that fetched an artefact before losing the file doubles it like any failed ask, so a failure the transfer itself causes, such as a full disk, never becomes a transfer every heartbeat. If the line repeats, its error names what to fix (the disk, the file's permissions) and the node reopens on the next heartbeat after that. The file it reopens may be the artefact the failed join installed, so the reopen re-keys every domain's applier to it and wakes the snapshot loop, as a completed adoption does. An applier whose log could not be read at that moment judges the file again when it resumes; if it still refuses rows keyed to the stream the broker serves, the next heartbeat notices and a join re-keys it (`statelog_runner_not_rekeyed` says it happened).
    - **A fault of the node's own before the install** (its disk refusing the copy, its store refusing a write, the coordination store refusing the hold) ends the join at that offer rather than fetching every other one to meet it again, and is never logged against a donor. The node logs `statelog_join_unable` at error naming the fault, comes up (or stays up) on the rows it has, and asks again on the doubling interval. Fix what the line names; the next ask then adopts.
@@ -993,21 +996,23 @@ A log's Tier A ceiling (`stream.tracker_log_max_bytes`, `stream.pages_log_max_by
 The window costs **three fleet-wide restarts** on the happy path, two more per retry:
 
 ```
-# 1. every node
-crewlet run -mode maintenance
+# 1. every node, one after another
+crewlet fleet restart <node> -mode maintenance -wait
 
-# 2. from any one of them
+# 2. once, through any node
 crewlet retention set-capacity CREWLET_TRACKER_LOG 8589934592 -confirm 8589934592
 
 # 3. every node
-crewlet run -mode seal
+crewlet fleet restart <node> -mode seal -wait
 
-# 4. from any one of them
+# 4. once, through any node
 crewlet retention set-capacity CREWLET_TRACKER_LOG 8589934592 -confirm 8589934592
 
 # 5. once every log's window is closed, every node, back to service
-crewlet run
+crewlet fleet restart <node> -wait
 ```
+
+[A restart](fleet.md#restarting-or-draining-a-node) is asked of any node that runs. One that doesn't run is started in the mode, with `crewlet run -mode maintenance` or `-mode seal`.
 
 For several logs, run step 2 for each log before the seal restart and step 4 for each after it. Each log has its own window and acknowledgements. A node won't start in service while any window is open, so the closing verb says to restart in service only once none is; otherwise it names each open window and the command that finishes it.
 
@@ -1106,11 +1111,11 @@ A mismatch at verify is a **numbered attempt**, not a re-apply: every node is in
 
 **A window that needs a person says why in words.** The operation carries a script code, `blocked` (`abandoned_by_operator`, `capacity_operation_unsealed`, `capacity_fleet_too_large`, `capacity_window_records_too_many` or `capacity_journal_full`), and every surface shows the sentence beside it, `blocked_detail`: what blocked it and what clears it, with every command as the CLI takes it. Who abandoned it is printed beside the sentence with their credential. A test holds each code's sentence.
 
-- An **abandoned** window closes at whatever ceiling the log has, by its seal: abandoning puts a window back at `sealing`, so the sentence reads the acknowledgements, not the phase. If the seal already holds (fleet still in `seal` mode), one `crewlet retention set-capacity <log> <target bytes> -confirm <target bytes>` closes it, no restart. Otherwise it names each node still to restart with `crewlet run -mode seal`.
+- An **abandoned** window closes at whatever ceiling the log has, by its seal: abandoning puts a window back at `sealing`, so the sentence reads the acknowledgements, not the phase. If the seal already holds (fleet still in `seal` mode), one `crewlet retention set-capacity <log> <target bytes> -confirm <target bytes>` closes it, no restart. Otherwise it names each node still to restart with `-mode seal`.
 - A window **out of attempts** gets no further request: after the third failed verify, `set-capacity` is blocked every time. It says what the broker still reports, and that abandoning it (`crewlet retention maintenance abandon -stream <log> -confirm <operation id>`) and then running `set-capacity` from a node in `seal` mode closes it at that ceiling. If the log still needs the target, find out why the broker won't take it before opening a new window. The verb's own refusal says the same.
 - A window whose **fleet outgrew it** (`capacity_fleet_too_large`: more than 16 nodes would take part in its next request, counted in `outgrown`) sends nothing more. Retire each node id among them that is gone for good, then run `set-capacity` again; otherwise abandon it. The verb's own refusal names each node counted only for its row. The node logs `capacity_request_blocked` at error.
 - A window that **records too many** (`capacity_window_records_too_many`: its next request would record more than 32 participants, counted in `outgrown`, though it counts no more than 16) sends nothing more. A participant stays recorded once a request names it, retired or not, so retiring a recorded one won't lower it: exclude retired participants (`status` prints them as `retired`) until it records no more than 32, then run `set-capacity` again; otherwise abandon it. Both sentences prescribe exclusions only where the window has room for as many as it takes (16 in all), and abandonment otherwise; the verb's own refusal also names the retired ones. Each exclusion, and each retirement, recounts `outgrown` as the next request would record it (a node with a row that no request recorded yet included), so the sentence counts what is left and, once enough are excluded, says `set-capacity` now sends.
-- A window with **eight unresolved requests** (`capacity_journal_full`) sends no ninth: restart every node with `crewlet run -mode seal` so its seal retires them, then run `set-capacity` again, or abandon it.
+- A window with **eight unresolved requests** (`capacity_journal_full`) sends no ninth: restart every node with `-mode seal` so its seal retires them, then run `set-capacity` again, or abandon it.
 - The seal lifts any of these three blocks as it retires the window's requests: the next attempt's request judges the fleet afresh and blocks again only if it still must.
 ## Re-anchoring a recreated or restored log
 

@@ -5,6 +5,8 @@
 - **Enforced-by:**
   - `internal/agent/builtin.TestEveryBuiltinsOwnWordsAreShort`
   - `internal/tools/toolschema/toolschematest.TestWordyNamesEachTextOverItsBound`
+  - `internal/assistant/catalog.TestEveryAssistantToolsOwnWordsAreShort`
+  - `internal/assistant/catalog.TestEveryToolConstructorIsSwept`
 - **Measured:** a seat offered every built-in tool was sent 166,112 bytes of definitions in each request, for 125 tools, the longest description 2,494 characters. Written this way they are 109,902. Its 22 tools for the work tracker were 58,760 of those bytes, and are 31,695 written this way. Claude Haiku, given the old texts or the new ones and the same situations to act in, chose the same tool in ten of ten. An earlier wording had cost it a required argument twice in thirty, because the text no longer opened by saying it was required.
 - **Cost-when-tried:** each text grew by a sentence whenever a call went wrong, and nothing compared the sentence with the ones beside it or with the refusal the tool gives anyway. `comment_on_work_item` came to say four times that an agent's question to a person offers options, and three times that an @-mention with `asks: true` wakes a colleague.
 - **Tag-status:** unreleased
@@ -19,7 +21,8 @@ A model is sent every tool it is offered in every request, so a sentence is paid
 for on each call the tool takes no part in. A refusal is paid for once, when it
 applies.
 
-The built-in tools are held to both bounds on every surface that serves one.
+The built-in tools are held to both bounds on every surface that serves one, and
+Ask Crewlet's tools in every turn that offers one.
 
 ## Why the obvious alternatives are wrong
 
@@ -36,4 +39,5 @@ time.
 ## What this does not decide
 
 What a tool of somebody else's MCP server says, which is its author's. How long a
-standing prompt is: `internal/agent/prompts` holds its own budgets.
+standing prompt is: `internal/agent/prompts` and `internal/assistant` hold their
+own budgets.
