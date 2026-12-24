@@ -1197,6 +1197,7 @@ func worstRow(t *testing.T) PendingRun {
 		// THE ROOM ITS BOX HOLDS on its node, and when its launch began waiting
 		// for it.
 		BoxRoom: BoxRoom{Memory: math.MaxInt64, CPU: math.MaxInt64}, RoomWaitSince: worstAt,
+		Relaunch: &RunRelaunch{Launch: uuid.NewString(), Continues: true},
 		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
 		// time counts its park from.
 		ParkedAt: worstAt, ClaimedAt: worstAt,

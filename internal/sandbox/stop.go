@@ -52,6 +52,12 @@ func (c *Coordinator) StopSeat(ctx context.Context, handle string, by RunStop) e
 	// row as it stands, or none.
 	movedOn := false
 	for _, run := range runs {
+		if run.Ending == nil && run.relaunching() {
+			var opened bool
+			if run, opened = c.stopRelaunch(ctx, handle, fence, by, run); !opened {
+				continue
+			}
+		}
 		if run.Ending != nil || !slices.Contains(Stoppable, run.Status) {
 			// A TURN OVER, OR RESUMED, WHOSE HARNESS STILL RUNS ITS PASSES in
 			// the box: they are stopped, the turn left to its own ending.
@@ -72,6 +78,57 @@ func (c *Coordinator) StopSeat(ctx context.Context, handle string, by RunStop) e
 		cancel()
 	}
 	return nil
+}
+
+// stopRelaunch stops a claimed run whose next job is waited for: the job goes
+// off the claim, so nothing opens it after ([ErrLaunchWithdrawn]), and the frame
+// launching it is told by whom ([Coordinator.LaunchStopped]) and ends its turn
+// as stopped. NOTHING IS ENDED HERE: the claim's job was collected and charged,
+// and what it holds is its turn's. A run whose job opened meanwhile, or whose
+// claim was handed back first, is answered as it stands, to be stopped as any
+// other; only a claim whose frame still unwinds keeps the word.
+func (c *Coordinator) stopRelaunch(ctx context.Context, handle string, fence Fence, by RunStop, run PendingRun,
+) (PendingRun, bool) {
+	c.keepLaunchStop(run.TurnID, launchStop{handle: handle, launch: run.Relaunch.Launch, stop: by})
+	stopCtx, done := detachedEnding(ctx)
+	defer done()
+	callCtx, callDone := c.endingCall(stopCtx)
+	defer callDone()
+	withdrew, err := c.pending.WithdrawLaunch(callCtx, run.TurnID,
+		Withdrawal{Launch: run.Relaunch.Launch, Fence: fence})
+	switch {
+	case err != nil:
+		log.WarnContext(ctx, "sandbox_stop_kept", "turn_id", run.TurnID, "seat", handle, "error", err.Error(),
+			"detail", "the job the run waits to start could not be taken off its row; its launch is told of "+
+				"the stop and goes no further once it next looks")
+		return run, false
+	case withdrew:
+		log.InfoContext(ctx, "executor_launch_withdrawn", "turn_id", run.TurnID, "seat", handle,
+			"launch_id", run.Relaunch.Launch, "by", by.By, "by_kind", by.ByKind, "operator_id", by.OperatorID)
+		return run, false
+	}
+	// ASKED BEFORE THE READ: a release under way now may land after it.
+	unwound := c.releasing(run.TurnID, run.LaunchID)
+	latest, found, err := c.pending.Get(callCtx, run.TurnID)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_stop_kept", "turn_id", run.TurnID, "seat", handle, "error", err.Error(),
+			"detail", "the job the run waited to start is off its claim, and whether it opened could not be read; "+
+				"its launch is told of the stop and goes no further once it next looks")
+		return run, false
+	}
+	if found && latest.LaunchID == run.LaunchID && latest.Status == StatusResumed && !unwound {
+		return latest, false // ITS FRAME LIVES, and asks as it unwinds.
+	}
+	c.forgetLaunchStop(run.TurnID)
+	return latest, found
+}
+
+// keepLaunchStop keeps a stop for the frame launching turn's run, whose waits ask
+// after it ([Coordinator.launchOver]).
+func (c *Coordinator) keepLaunchStop(turn string, stop launchStop) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.launchStops[turn] = stop
 }
 
 // stopRun stops one of the seat's runs [Coordinator.StopSeat] listed, as a
@@ -446,15 +503,13 @@ func (c *Coordinator) noteLaunchStop(decided PendingRun) {
 	if decided.Stop == nil || decided.Status != StatusLaunching {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.launchStops[decided.TurnID] = launchStop{handle: decided.AgentHandle, launch: decided.LaunchID,
-		stop: *decided.Stop}
+	c.keepLaunchStop(decided.TurnID, launchStop{handle: decided.AgentHandle, launch: decided.LaunchID,
+		stop: *decided.Stop})
 }
 
 // LaunchStopped TAKES the stop a person's pause decided on the turn's run while
-// it was still launching, reporting whether there was one: the frame launching
-// it asks when its launch or its park is refused under it.
+// it was still launching, or its claim waited to, reporting whether there was
+// one: the frame launching it asks when its launch or its park is refused.
 //
 // THE FRAME'S ANSWER CANNOT BE THE PAUSE, nor the row: the stop finishes in the
 // time a box takes to die, often before the turn unwinds, and deletes the row,

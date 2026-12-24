@@ -416,7 +416,8 @@ type LaunchRequest struct {
 	// ENDS the record, whose ending reports every one of them no job ran
 	// with ([PendingRun.EndedNotes]). A write whose answer was lost is told
 	// once the launch has ended a record that names the job
-	// ([UnopenedLaunchError]). A launch that fails before it wrote nothing,
+	// ([UnopenedLaunchError]), and never after the launch has returned, whose
+	// caller read by then what it was told. A launch that fails before it wrote nothing,
 	// and its notes are the caller's still. Nil tells nobody.
 	Recorded func(launchID string)
 
@@ -1128,13 +1129,16 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		CodeWorkingFor: req.CodeWorkingFor,
 		CreatedAt:      now(),
 	}
-	opened, err := c.openLaunch(ctx, row, from, fence)
+	// A RELAUNCH'S ROW STAYS THE CLAIM IT IS until its box is made: what the
+	// claim holds is given back where it gets none ([launchOpening]).
+	opening := &launchOpening{c: c, m: m, req: req, row: row, from: from, fence: fence}
+	opened, err := opening.begin(ctx)
 	if errors.Is(err, ErrPassesRunning) {
 		// THE TURN'S PREVIOUS JOB STILL RUNS ITS HARNESS'S PASSES in the box
 		// this job would take: its reservation settled, the frame waits for
 		// them and collects them, then opens again ([Coordinator.awaitPasses]).
 		if err = c.awaitPasses(ctx, m, req.Turn.TurnID); err == nil {
-			opened, err = c.openLaunch(ctx, row, from, fence)
+			opened, err = opening.begin(ctx)
 		}
 	}
 	if err != nil {
@@ -1145,39 +1149,17 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// counted nothing, so the ending moves no count and the seat is
 		// recounted from the store.
 		if unopened, ok := errors.AsType[*UnopenedLaunchError](err); ok &&
-			c.endLaunch(ctx, req, fence, unopened.LaunchID, false) && req.Recorded != nil {
+			c.endLaunch(ctx, opening, unopened.LaunchID, false) && req.Recorded != nil {
 			req.Recorded(unopened.LaunchID)
 		}
 		return LaunchResult{}, fmt.Errorf("sandbox: recording the run: %w", err)
 	}
-	// THE RECORD HOLDS THE TURN'S NOTES FROM HERE — see
-	// [LaunchRequest.Recorded]: told before anything below can fail, so the
-	// caller knows the record, and no longer itself, answers for them.
-	if req.Recorded != nil {
-		req.Recorded(opened.LaunchID)
-	}
-	// THE JOB THIS ONE REPLACED IS OVER, and the wakes it never read with it,
-	// which the write removed: reported once, the launch going on regardless.
-	if c.wakesEnded != nil && len(opened.Prior.Wakes) > 0 {
-		c.wakesEnded(ctx, opened, opened.Prior.Wakes)
-	}
-	// A STOP OF THE TURN'S LAST LAUNCH IS NOT THIS ONE'S: this job is new. One
-	// decided on this job since its row was written is kept.
-	// Nor is a clock on the store of the last job's host, nor a re-fire's
-	// announcement of it this node still owes: that job's run settled here,
-	// whatever it came to ([hostUnsettled], [refirePublish]).
-	c.mu.Lock()
-	if kept, ok := c.launchStops[req.Turn.TurnID]; ok && kept.launch != opened.LaunchID {
-		delete(c.launchStops, req.Turn.TurnID)
-	}
-	c.runSettledLocked(req.Turn.TurnID)
-	c.mu.Unlock()
 	// THE TURN'S FENCE AGAIN, now that a stop can find the row — see
 	// [LaunchRequest.Fence]. Refused, the launch is over before any box
 	// exists, and the error is the fence's own, so the turn reads it as the
 	// stop or the move it is.
 	if err = req.fenced(); err != nil {
-		c.abandon(ctx, m, req, fence, "")
+		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
 	// THE TURN'S FIRST READ, RECORDED ON THE EXECUTOR LOG once the record that
@@ -1224,7 +1206,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 		named, openErr := req.Opened(job)
 		if openErr != nil {
-			c.abandon(ctx, m, req, fence, "")
+			opening.fail(ctx, openErr)
 			return LaunchResult{}, fmt.Errorf("sandbox: naming the job to what serves its box: %w", openErr)
 		}
 		if f := named.Fresh; f != nil {
@@ -1253,7 +1235,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// box (boxadmit.go).
 	admission, err := c.admitBox(ctx, req)
 	if err != nil {
-		c.abandon(ctx, m, req, fence, "")
+		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
 	defer admission.Release()
@@ -1276,7 +1258,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// THE ROOM BEFORE THE ENDING, whose writes may take minutes: no box was
 		// made, and the launches behind need not wait for them.
 		admission.Release()
-		c.abandon(ctx, m, req, fence, "")
+		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
 	if fresh != nil {
@@ -1297,7 +1279,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// later is launched anew, with credentials of its own.
 	env, added, err := launchEnv(req, opened.LaunchID, m.EngineHost(req.Spec.Placement))
 	if err != nil {
-		c.abandon(ctx, m, req, fence, "")
+		opening.fail(ctx, err)
 		return LaunchResult{}, fmt.Errorf("sandbox: the run's environment: %w", err)
 	}
 	req.Spec.Env = env
@@ -1322,7 +1304,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// delete the box it took and what a person's work left in it.
 	if err = c.launchOver(ctx, req); err != nil {
 		admission.Release() // Before the ending, as above.
-		c.abandon(ctx, m, req, fence, "")
+		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
 	// THE BOX THE CONVERSATION'S LAST TURN LEFT, where it is kept here and this
@@ -1344,33 +1326,45 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	case took.box != nil:
 		box, runner = took.box, took.runner
 	default:
-		box, runner, reused, dropped, err = c.acquire(ctx, m, req, opened.Prior)
+		var got acquired
+		got, err = c.acquire(ctx, m, req, opened.Prior)
+		box, runner, reused, dropped = got.box, got.runner, got.reused, got.dropped
+		opening.priorGone = got.priorGone
 	}
+	// A BOX RESTORED FROM ITS ARCHIVE IS THIS LAUNCH'S OWN: the archive stays
+	// until the row names the box, and restores another.
+	opening.box, opening.reused, opening.kept = box, reused, reused || took.box != nil && took.sealed == nil
 	if err != nil {
-		// The row is open and this launch is over. Every failure past this
-		// point closes it: a run left LAUNCHING is polled by nothing and
-		// claimed by nothing, so it sits on its seat's busy count and its
-		// box until the seat happens to move to another node.
-		c.abandon(ctx, m, req, fence, "")
+		// THIS LAUNCH IS OVER, and every failure past this point closes it: a
+		// run left LAUNCHING is polled by nothing and claimed by nothing, so it
+		// sits on its seat's busy count and its box until the seat happens to
+		// move to another node, and a claim left reserved is given back.
+		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
 	settled, err := c.settleAddresses(ctx, req, box, !reused)
 	if err != nil {
-		c.abandon(ctx, m, req, fence, box.ID())
+		// NO JOB CONTINUES IN THIS BOX, a kept one too: left for the next launch,
+		// it would fail that one the same way.
+		opening.unfit = true
+		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
+	if !reused {
+		dropped = settled
+	}
+	// NOR WHERE THE LAUNCH CHANGED ITS SIGN-IN: such a box isn't kept for the
+	// turn's next launch.
+	opening.unfit = dropped.changed()
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
 	// as no step at launch clones from Gitlet ([SetupStep]). ONCE ITS LOGIN IS
 	// SETTLED, since a login taken out takes this file along ([removeLoginFiles]).
 	if gitAccess != "" {
 		if err = ApplySetup(ctx, box, []SetupStep{GitAccessStep(gitAccess)}, nil); err != nil {
-			c.abandon(ctx, m, req, fence, box.ID())
+			opening.fail(ctx, err)
 			return LaunchResult{}, fmt.Errorf("sandbox: writing the run's Gitlet credential into its box: %w", err)
 		}
-	}
-	if !reused {
-		dropped = settled
 	}
 	if dropped.keptOut != "" {
 		// NOT SIGNED IN BY ITS ENTRY, so neither its usage, its limits nor a refusal
@@ -1412,7 +1406,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			ProviderKey: req.ProviderKey, Harness: req.Spec.Harness, DeferAt: defersMCPAt(runner),
 			Bridged: bridgedTools, InBox: req.given.MCPTools})
 		if browserErr != nil {
-			c.abandon(ctx, m, req, fence, box.ID())
+			opening.fail(ctx, browserErr)
 			return LaunchResult{}, fmt.Errorf("sandbox: readying the seat's browser: %w", browserErr)
 		}
 		logBrowser(ctx, req, opened.LaunchID, outcome, time.Since(began))
@@ -1479,7 +1473,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// provisioning took would come off the job's own.
 	jobEnv, err := jobEnvFor(m, req, box, runner)
 	if err != nil {
-		c.abandon(ctx, m, req, fence, box.ID())
+		opening.fail(ctx, err)
 		return LaunchResult{}, fmt.Errorf("sandbox: the job's telemetry endpoint: %w", err)
 	}
 	// AND, FOR A RUN THAT CONTINUES A SESSION, HOW ITS BOX IS WIRED WHERE ITS
@@ -1492,7 +1486,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		freshWiring = fresh
 	}
 	// THE ROW NAMES THE BOX RIGHT BEFORE ITS JOB STARTS, once all that can
-	// fail of the box is done: until here it names the job before's. A node that
+	// fail of the box is done: until here it names the job before's, and a
+	// relaunch's is that job's claim, opened to this job in the same write
+	// ([launchOpening.attach]). A node that
 	// dies before leaves the box to its host, by the turn it records
 	// ([Waiter.sweep]). WITH ITS CELL, in the same write: a relaunch may run in
 	// another cell than the job before it, and the row is how every later reader
@@ -1500,8 +1496,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxRoom: admission.Holds()}
 	ref.Since = took.since
-	if err = store.AttachSandbox(ctx, req.Turn.TurnID, ref, fence); err != nil {
-		c.abandon(ctx, m, req, fence, box.ID())
+	if opened, err = opening.attach(ctx, opened, ref); err != nil {
+		opening.fail(ctx, err)
 		return LaunchResult{}, fmt.Errorf("sandbox: attaching the box: %w", err)
 	}
 	// THE BOX HOLDS THE ROOM FROM HERE, as its row now says.
@@ -1519,6 +1515,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	memoryRoom := memorySpool{c: c}
 	loginFiles, logins := loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules)
+	opening.started = true
 	handle, err := runner.Start(ctx, box, RunRequest{
 		System:       buildSystem(req, Workspace(box.Home()), browserOut),
 		Brief:        memory.noted(continued.brief),
@@ -1583,7 +1580,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	})
 	memoryRoom.release()
 	if err != nil {
-		c.abandon(ctx, m, req, fence, box.ID())
+		opening.fail(ctx, err)
 		return LaunchResult{}, fmt.Errorf("sandbox: starting the harness: %w", err)
 	}
 	sessionsSearched := searched.started(handle)
@@ -1661,7 +1658,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 				"detail", "the start of the job could not be recorded, so its launch is abandoned; what it "+
 					"changed of its harness's memory until then is not kept")
 		}
-		c.abandon(ctx, m, req, fence, box.ID())
+		opening.fail(ctx, err)
 		return LaunchResult{}, fmt.Errorf("sandbox: recording the job: %w", err)
 	}
 
@@ -1742,6 +1739,18 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}, nil
 }
 
+// acquired is the box a launch runs its job in ([Coordinator.acquire]).
+type acquired struct {
+	box    Sandbox
+	runner Runner
+	// reused says the box is the turn's previous one, dropped what the login taken
+	// out of it held ([Coordinator.settleLogin]).
+	reused  bool
+	dropped droppedLogin
+	// priorGone says the turn's previous box was reclaimed, said beside an error too.
+	priorGone bool
+}
+
 // acquire is the box a launch runs its job in: the turn's previous box where
 // the new job may continue in it, else a fresh one, never while the old one
 // is unaccounted for.
@@ -1754,8 +1763,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 // fresh box exists: the attach overwrites the row's reference, so nothing
 // else would name it. Its own cell: a fallback onto a member with another
 // run_in moves the run. An unreattachable box is reclaimed, then replaced.
-func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest, prior PriorBox) (_ Sandbox, _ Runner, reused bool, _ droppedLogin, err error) {
+func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest, prior PriorBox) (_ acquired, err error) {
 	defer origin.Stamp(&err)
+	gone := false
 	if prior.SandboxID != "" && !prior.ReachableFrom(c.node) {
 		// ANOTHER NODE'S HOST: the seat moved since the previous job
 		// launched, and its box is a process tree or a container there,
@@ -1780,9 +1790,10 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 		// NOTHING ELSE OF THIS NODE STILL WRITES IN IT (boxhold.go): a poll of
 		// its last job may. Refused, the launch ends here.
 		if heldErr := req.holds.wait(ctx, prior.SandboxID); heldErr != nil {
-			return nil, nil, false, droppedLogin{}, heldErr
+			return acquired{}, heldErr
 		}
-		if prior.ContinuesIn(req.Spec, now) {
+		unsettled := false
+		if prior.ContinuesIn(req.Spec, now) && !c.unfitBox(prior.SandboxID) {
 			box, runner, reconnectErr := m.Reconnect(ctx, req.Spec.Placement, prior.SandboxID, req.Spec.Harness)
 			detail := "the turn's previous box could not be reattached"
 			if reconnectErr == nil {
@@ -1791,21 +1802,23 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 				// back or put in is reclaimed, which tries the write-back again.
 				var dropped droppedLogin
 				if dropped, reconnectErr = c.settleLogin(ctx, req, prior, box); reconnectErr == nil {
-					return box, runner, true, dropped, nil
+					return acquired{box: box, runner: runner, reused: true, dropped: dropped}, nil
 				}
-				detail = "the login of the turn's previous box could not be settled for this job"
+				detail, unsettled = "the login of the turn's previous box could not be settled for this job", true
 			}
 			log.WarnContext(ctx, "sandbox_reuse_failed",
 				"turn_id", req.Turn.TurnID, "sandbox_id", prior.SandboxID, "error", reconnectErr.Error(),
 				"detail", detail+"; it is reclaimed and the job starts in a fresh one, from the pushed branch")
 		}
-		c.reclaimPrior(ctx, m, req, prior)
+		if gone = c.reclaimPrior(ctx, m, req, prior); !gone && unsettled {
+			c.leftUnfit(prior.SandboxID)
+		}
 	}
 	box, runner, err := m.Acquire(ctx, req.Spec, req.given.Setup)
 	if err != nil {
-		return nil, nil, false, droppedLogin{}, err
+		return acquired{priorGone: gone}, err
 	}
-	return box, runner, false, droppedLogin{}, nil
+	return acquired{box: box, runner: runner, priorGone: gone}, nil
 }
 
 // checkRepos refuses a launch whose repositories its row could not carry:
@@ -1886,7 +1899,8 @@ func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[strin
 	return out, added, nil
 }
 
-// reclaimPrior kills the turn's previous box through the cell that holds it.
+// reclaimPrior kills the turn's previous box through the cell that holds it,
+// reporting whether it is gone.
 //
 // THROUGH THE COORDINATOR'S CATALOGUE FIRST, then the launch's. The launch's
 // is the epoch its turn pinned, configuring the cells a NEW box may go to;
@@ -1896,7 +1910,7 @@ func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[strin
 // BEST EFFORT, the launch goes ahead whatever it answers: a failed kill
 // leaves the box for its host to reclaim, and refusing the launch would cost
 // the turn too. Under a context of its own ([Coordinator.abandon]).
-func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRequest, prior PriorBox) {
+func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRequest, prior PriorBox) bool {
 	killCtx, cancel := detached(ctx)
 	defer cancel()
 	provider, err := c.mgr().Provider(Placement(prior.Placement))
@@ -1907,13 +1921,13 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 		log.WarnContext(ctx, "sandbox_prior_reclaim_no_backend",
 			"turn_id", req.Turn.TurnID, "sandbox_id", prior.SandboxID,
 			"placement", prior.Placement, "error", err.Error())
-		return
+		return false
 	}
 	if err := provider.Kill(killCtx, prior.SandboxID); err != nil {
 		log.WarnContext(ctx, "sandbox_prior_reclaim_failed",
 			"turn_id", req.Turn.TurnID, "sandbox_id", prior.SandboxID,
 			"placement", prior.Placement, "error", err.Error())
-		return
+		return false
 	}
 	c.boxGone(prior.SandboxID)
 	// WITH THE BOX'S DATE, the one reason the line could not otherwise show:
@@ -1924,6 +1938,7 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 		"placement", prior.Placement, "harness", prior.Harness,
 		"box_since", prior.Since.Shown(),
 		"next_placement", string(req.Spec.Placement), "next_harness", req.Spec.Harness)
+	return true
 }
 
 // launchOver is why a launch that has waited goes no further, nil where it
@@ -1959,22 +1974,8 @@ func (c *Coordinator) launchOver(ctx context.Context, req LaunchRequest) error {
 // A context of its own, because the caller's expiring is often the failure:
 // one for the kill, within a box call's grace, one for the ending, whose row
 // writes get the row's crossing too ([detachedEnding]).
-func (c *Coordinator) abandon(ctx context.Context, m *Manager, req LaunchRequest, fence Fence, sandboxID string) {
-	if sandboxID != "" {
-		killCtx, cancel := detached(ctx)
-		provider, err := m.Provider(req.Spec.Placement)
-		if err != nil {
-			log.WarnContext(ctx, "sandbox_launch_reclaim_no_backend",
-				"sandbox_id", sandboxID, "placement", string(req.Spec.Placement),
-				"error", err.Error())
-		} else if err := provider.Kill(killCtx, sandboxID); err != nil {
-			log.WarnContext(ctx, "sandbox_launch_reclaim_failed",
-				"sandbox_id", sandboxID, "error", err.Error())
-		} else {
-			c.boxGone(sandboxID)
-		}
-		cancel()
-	}
+func (c *Coordinator) abandon(ctx context.Context, o *launchOpening) {
+	o.reclaimBox(ctx)
 	// Every live status and every job: this launch is abandoned whatever the
 	// row reached. Two boxes can be owed a reclaim: the launch's own is killed
 	// here, since it may never have been attached, and the box the row names is
@@ -1982,27 +1983,25 @@ func (c *Coordinator) abandon(ctx context.Context, m *Manager, req LaunchRequest
 	// killed twice, which every provider answers as done. The seat goes back as
 	// the delete lands, once ([ending.counted]); a row no longer this node's to
 	// end is recounted from the store. See the package doc, "Launching a run".
-	c.endLaunch(ctx, req, fence, EveryLaunch, true)
+	c.endLaunch(ctx, o, EveryLaunch, true)
 }
 
-// endLaunch ends the run of a launch that could not finish, licensed to launch
-// alone or to [EveryLaunch], under a context of its own ([detachedEnding]),
-// reporting whether an ending of the run under that license was decided: a row
-// that names another job is left as it stands. counted says the launch counted
-// the run as it opened the row ([ending.counted]); where it did not, or the
-// ending was not this node's to make, the seat is recounted from the store.
-func (c *Coordinator) endLaunch(ctx context.Context, req LaunchRequest, fence Fence, launch string,
-	counted bool) bool {
+// endLaunch ends the run of a launch that could not finish
+// ([launchOpening.ending]), licensed to launch alone or to [EveryLaunch], under a
+// context of its own ([detachedEnding]), reporting whether an ending of the run
+// under that license was decided: a row that names another job is left as it
+// stands. counted says the launch counted the run as it opened the row
+// ([ending.counted]); where it did not, or the ending was not this node's to
+// make, the seat is recounted from the store.
+func (c *Coordinator) endLaunch(ctx context.Context, o *launchOpening, launch string, counted bool) bool {
 	ctx, done := detachedEnding(ctx)
 	defer done()
-	run := PendingRun{TurnID: req.Turn.TurnID, AgentHandle: req.Turn.AgentHandle}
-	decided, err := c.endRecord(ctx, run, ending{
-		fence: fence, whileIn: Active, launch: launch, reclaim: true, counted: counted,
-	})
+	run, e := o.ending(launch, counted)
+	decided, err := c.endRecord(ctx, run, e)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_launch_finish_kept",
-			"turn_id", req.Turn.TurnID, "error", err.Error(),
+			"turn_id", run.TurnID, "error", err.Error(),
 			"detail", "the abandoned launch's record is not deleted yet; this node finishes "+
 				"the ending, and the seat's next recovery pass reaps the row if the seat "+
 				"moves first")
@@ -2011,7 +2010,7 @@ func (c *Coordinator) endLaunch(ctx context.Context, req LaunchRequest, fence Fe
 		// ([detached]): the ending's context bounds none of the steps it
 		// does not make itself.
 		recountCtx, cancel := detached(ctx)
-		c.syncSeat(recountCtx, req.Turn.AgentHandle)
+		c.syncSeat(recountCtx, run.AgentHandle)
 		cancel()
 	}
 	return decided != nil
