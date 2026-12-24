@@ -1943,7 +1943,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		}
 	}
 	setup.uncleared = append(setup.uncleared, links...)
-	logLeft(ctx, box, r.harness.Name(), links, "a link stands at the directory, and what it leads to is not the launch's: "+
+	logLeft(ctx, box, r.harness.Name(), links, nil, "a link stands at the directory, and what it leads to is not the launch's: "+
 		"nothing is restored behind it, and nothing is taken from it")
 	rec := memoryLaunch{Harness: r.harness.Name(), SetAt: mem.At, Delivered: map[string]string{},
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
