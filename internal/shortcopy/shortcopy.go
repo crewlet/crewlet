@@ -493,6 +493,9 @@ type record struct {
 	// compared again, and raft the raft group of each stream, as groups.
 	known map[string]known
 	raft  map[string]string
+	// mending is since when the looks have found a mailbox's copy whole that was short
+	// ([record.mends]).
+	mending map[pair]time.Time
 	// settled is how long the others have to have been up for a refill, and asked when the
 	// one that judges whether to take a copy anew last asked them all.
 	settled time.Duration
@@ -567,7 +570,7 @@ func newRecord(self string) *record {
 		groups: map[string][]string{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, moved: map[consumer]time.Time{}, said: map[string]report{}, held: map[string]string{}, filling: map[string]Short{},
 		halted: map[string]lacks{}, unled: map[string]time.Time{}, wholes: map[string][]string{},
-		known: map[string]known{}, raft: map[string]string{}, settled: settledFor}
+		known: map[string]known{}, raft: map[string]string{}, mending: map[pair]time.Time{}, settled: settledFor}
 }
 
 // handOver is a lead to give up.
@@ -603,10 +606,13 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 			}
 			continue
 		case v.missing == 0:
-			delete(r.differs, p)
-			r.compared(stream, p.member, mine.members)
+			if r.mends(p, mine.dropsOnAcks, now) {
+				delete(r.differs, p)
+				r.compared(stream, p.member, mine.members)
+			}
 			continue
 		}
+		delete(r.mending, p)
 		d, found := r.differs[p]
 		if k, was := r.known[stream]; !found && was {
 			d.since = k.Since // The restart in between made nothing whole.
@@ -635,6 +641,27 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	return hand, again
 }
 
+// mends is whether a copy that was short is whole again, now that a look at p found
+// nothing missing.
+//
+// A MAILBOX'S HAS TO BE FOR lookEvery, as it has to be short for that long. Measured with a
+// file lost and entries in its raft log: four starts of eight looked whole a second later,
+// and all eight were short in the end. Inferred: the log is played again, its letters first
+// and their acknowledgements after them.
+func (r *record) mends(p pair, mailbox bool, now time.Time) bool {
+	if _, known := r.known[p.stream]; mailbox && (known || r.differs[p].stands()) {
+		since, seen := r.mending[p]
+		if !seen {
+			r.mending[p] = now
+		}
+		if !seen || now.Sub(since) < lookEvery {
+			return false
+		}
+	}
+	delete(r.mending, p)
+	return true
+}
+
 // forget drops what was found of a stream this member no longer holds, or
 // against a server its group no longer counts.
 func (r *record) forget(own map[string]streamCopy) {
@@ -650,6 +677,7 @@ func (r *record) drop(gone func(stream string) bool) {
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.handed, func(p pair, _ handed) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.judged, func(p pair, _ bool) bool { return gone(p.stream) })
+	maps.DeleteFunc(r.mending, func(p pair, _ time.Time) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.asks, func(stream string, _ int) bool { return gone(stream) })
 	maps.DeleteFunc(r.fresh, func(stream string, _ time.Time) bool { return gone(stream) })
 	maps.DeleteFunc(r.held, func(stream string, _ string) bool { return gone(stream) })
