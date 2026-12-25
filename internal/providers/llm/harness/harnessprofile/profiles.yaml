@@ -767,21 +767,34 @@ codex:
   #     (state, logs, memories, goals, queue) in the call's own directory,
   #     removed with it, and none in the home.
   #
-  # THE TOOLS ARE WEB SEARCH AND APPLY_PATCH. Everything else is switched off:
-  # the shell (features.shell_tool=false; features.unified_exec=false is set
-  # beside it and changes nothing on its own), view_image, the goal tools,
-  # request_user_input and the multi-agent tools, each brought back by
-  # removing its switch. features.image_generation=false is set, its effect
-  # not observable on an API-key run of 0.171.0. A shell call the model makes
-  # is answered "unsupported call: exec_command" and runs nothing. apply_patch
-  # has no switch: codex offers it whenever the model's own catalogue entry
-  # names a patch format.
+  # THE TOOLS ARE WEB SEARCH, APPLY_PATCH AND EXEC. Everything else is
+  # switched off: the shell (features.shell_tool=false; features.unified_exec=false
+  # is set beside it and changes nothing on its own), view_image, the goal
+  # tools, request_user_input, the sub-agents and `sleep`, each brought back by
+  # removing its switch. agents.enabled=false removes the sub-agents of every
+  # model, and list_agent_models, where features.multi_agent=false leaves the
+  # models of codex's own list theirs (measured on 0.171.0 and 0.180.0; a
+  # spawn_agent there made a model request of its own).
+  # features.image_generation=false is set, its effect not observable on an
+  # API-key run of 0.171.0. A shell call the model makes is answered
+  # "unsupported call: exec_command" and runs nothing.
+  #
+  # The listed models get `exec`, a JavaScript program that calls every other
+  # tool, apply_patch and the web search (`web__run`) among them. No switch
+  # removes it, `wait` or send_message_to_user_async (features.code_mode,
+  # code_mode_only, code_mode_host and send_message_to_user_async change
+  # nothing on 0.180.0). It has no require, process, fetch or WebSocket, and
+  # `import` is refused. apply_patch has no switch either: codex offers it
+  # whenever the model's own catalogue entry names a patch format.
   #
   # --sandbox read-only makes apply_patch write nothing: a patch is "patch
   # rejected: writing is blocked by read-only sandbox", no file and no
   # file_change item. It still reads a file to check a patch against it, so a
   # patch naming a file outside the call is answered with whether that file
-  # exists and holds the patch's lines, never with its content. A filesystem
+  # exists and holds the patch's lines, never with its content. It matches
+  # whole lines, the spaces at their ends aside: a part of one, another case
+  # or a start of one is "not found", whether in a hunk or its header, and no
+  # answer says how much matched (measured on 0.180.0). A filesystem
   # permission profile reading only the call's directory (default_permissions)
   # would close that too, but codex then reads even the call's AGENTS.md
   # through its bubblewrap helper, which needs user namespaces: measured, on a
@@ -831,7 +844,9 @@ codex:
     - "-c"
     - "features.goals=false"
     - "-c"
-    - "features.multi_agent=false"
+    - "agents.enabled=false"
+    - "-c"
+    - "features.sleep_tool=false"
     - "-c"
     - "features.image_generation=false"
     - "-c"
@@ -890,7 +905,9 @@ codex:
       - "-c"
       - "features.goals=false"
       - "-c"
-      - "features.multi_agent=false"
+      - "agents.enabled=false"
+      - "-c"
+      - "features.sleep_tool=false"
       - "-c"
       - "features.image_generation=false"
       - "-c"
@@ -936,7 +953,9 @@ codex:
         - "-c"
         - "features.goals=false"
         - "-c"
-        - "features.multi_agent=false"
+        - "agents.enabled=false"
+        - "-c"
+        - "features.sleep_tool=false"
         - "-c"
         - "features.image_generation=false"
         - "-c"
@@ -1096,7 +1115,9 @@ codex:
       - "-c"
       - "features.goals=false"
       - "-c"
-      - "features.multi_agent=false"
+      - "agents.enabled=false"
+      - "-c"
+      - "features.sleep_tool=false"
       - "-c"
       - "features.image_generation=false"
       - "-c"
@@ -1415,7 +1436,7 @@ qwen-code:
   web_tools_note: "no web denial: removing web_fetch and web_search from the seeded allow list would be one, but it has not been measured against a qwen harness, so this profile cannot serve the assistant"
   seed_files:
     - path: .qwen/settings.json
-      content: '{"general":{"chatRecording":false,"enableAutoUpdate":false,"preventSystemSleep":false},"privacy":{"usageStatisticsEnabled":false},"memory":{"enableManagedAutoMemory":false,"enableManagedAutoDream":false,"enableAutoSkill":false},"model":{"openAILoggingDir":"~/.qwen/openai-logs","generationConfig":{"maxRetries":0}},"skills":{"disabledLevels":["project","user","extension","bundled"]},"disableAllHooks":true,"tools":{"core":["web_fetch","web_search"]},"permissions":{"allow":["web_fetch","web_search"],"deny":["advisor","agent","artifact","ask_user_question","autofix_pr","create_sub_session","cron_create","cron_delete","cron_list","display_image","edit","enter_plan_mode","enter_worktree","exec","exit_plan_mode","exit_worktree","get_goal","glob","grep_search","image_gen","list_agents","list_directory","loop_wakeup","lsp","manage_memory","monitor","notebook_edit","omni_caption_audio","omni_caption_image","omni_clip_audio","omni_clip_image","omni_clip_video","omni_convert_image","omni_downsample_audio","omni_downsample_image","omni_downscale_video","omni_extract_audio","omni_extract_keyframes","omni_ocr_image","omni_recall_media_memory","omni_transcribe_audio","omni_understand_video_segments","propose_goal","read_file","read_mcp_resource","record_artifact","record_source","report_findings","request_shutdown","run_shell_command","save_memory","search_memory","send_message","skill","structured_output","task_create","task_list","task_stop","task_update","team_create","team_delete","team_plan_approval","todo_write","tool_call","tool_search","update_goal","workflow","write_file","zoom_image"]}}'
+      content: '{"general":{"chatRecording":false,"enableAutoUpdate":false,"preventSystemSleep":false},"privacy":{"usageStatisticsEnabled":false},"memory":{"enableManagedAutoMemory":false,"enableManagedAutoDream":false,"enableAutoSkill":false},"model":{"openAILoggingDir":"~/.qwen/openai-logs","generationConfig":{"maxRetries":0}},"skills":{"disabledLevels":["project","user","extension","bundled"]},"disableAllHooks":true,"tools":{"core":["web_fetch","web_search"]},"permissions":{"allow":["web_fetch","web_search"],"deny":["advisor","agent","artifact","ask_user_question","autofix_pr","create_sub_session","cron_create","cron_delete","cron_list","display_image","edit","enter_plan_mode","enter_worktree","exec","exit_plan_mode","exit_worktree","get_goal","glob","grep_search","image_gen","list_agents","list_directory","loop_wakeup","lsp","manage_memory","monitor","notebook_edit","omni_caption_audio","omni_caption_image","omni_clip_audio","omni_clip_image","omni_clip_video","omni_convert_image","omni_downsample_audio","omni_downsample_image","omni_downscale_video","omni_extract_audio","omni_extract_keyframes","omni_ocr_image","omni_recall_media_memory","omni_transcribe_audio","omni_understand_video_segments","propose_goal","prune_tool_result","read_file","read_mcp_resource","record_artifact","record_source","report_findings","request_shutdown","run_shell_command","save_memory","search_memory","send_message","skill","structured_output","task_create","task_list","task_stop","task_update","team_create","team_delete","team_plan_approval","todo_write","tool_call","tool_search","update_goal","workflow","write_file","zoom_image"]}}'
     - path: .qwen/.env
       in: work
       content: "# This call's environment is the engine's; nothing above this directory is read.\n"
