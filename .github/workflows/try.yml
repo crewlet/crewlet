@@ -16,11 +16,10 @@ jobs:
         what:
           - 'cases'
           - 'seeds 6000000-6000350'
-          - 'seeds 6000350-6000700'
-          - 'seeds 4000000-4000150'
-          - 'seeds 7000000-7000300'
+          - 'seeds 2000000-2000300'
+          - 'seeds 1000000-1000300'
           - 'suite ./internal/statelog/... ./internal/engine'
-          - 'brkset z-floor-uncounted z-floor-evicted-only z-floor-of-any-log z-floor-unread-is-none z-floor-unread-opens z-floor-unread-opens-over z-repeat-at-the-end z-out-unsaid z-out-whole-log z-out-rebuilt-unsaid z-out-rebuilt-gate'
+          - 'brkset z-floor-uncounted z-floor-evicted-only z-floor-of-any-log z-floor-unread-is-none z-floor-unread-opens z-floor-unread-opens-over z-out-unsaid z-out-whole-log z-out-rebuilt-unsaid z-out-rebuilt-left z-out-came-back z-out-gate-applies-nowhere'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 2eac8f664b6df4cdf9686d4054f359f05e691722
+          ref: c111072ed64a4fcb7bdcab29a0d67a8737d2d0ab
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
