@@ -931,7 +931,7 @@
         ],
         "detail": "Couldn't judge whether node-4 can be counted again on tracker, because the fleet has re-anchored that log and this node hasn't applied it yet, so nothing was written.",
         "error": "readmission_unjudged",
-        "hint": "This node hasn't applied the fleet's re-anchor of tracker yet, so it can't judge the readmission of node-4 there and wrote nothing: ask a node that has applied it, or ask here again once this node has. Where no such node is left, evict those that are gone for good and re-anchor the log here first.",
+        "hint": "This node hasn't applied the fleet's re-anchor of tracker yet, so it can't judge the readmission of node-4 there and wrote nothing: ask a node that has applied it, or ask here again once this node has. node-4 can't be that node while it's evicted. Where no other is left, node-4 can't be counted again before you re-anchor the log here, and that gives up what was written since the re-anchor this node hasn't applied, node-4's records too.",
         "log": "tracker",
         "message": "This node could not read what a readmission is decided on, so nothing was written. The hint says how to go on.",
         "node": "node-4",
