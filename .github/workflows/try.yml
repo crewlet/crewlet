@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
+          - 'one TestARecordWrittenWhileANodeReanchorsIsAskedAbout TestANodePastItsOwnReanchorIsAskedWhatThatHolds'
           - 'cases'
-          - 'brkset r-abandon-whoever-opened r-own-left-out r-evicted-counted-with-the-others r-past-its-own-opener r-asks-in-the-restored-case-too r-from-the-deleted-logs-number r-a-stopped-count-is-whole r-steps-over-a-lost-record r-force-goes-past-it r-asks-before-the-peers r-old-rows-are-told-nothing-to-do r-old-rows-told-beside-a-peer r-plan-names-nothing-given-up'
-          - 'brkset r-counted-short-is-given-out r-plan-counts-no-evicted r-command-says-restored r-command-leaves-the-evicted-out r-api-leaves-the-evicted-out r-gate-asks-the-floor r-every-write-goes-past-it r-floor-ahead-names-no-way r-floor-ahead-before-the-log r-gate-cleared-without-the-log r-gate-expects-nothing r-blames-a-replaced-database r-record-leaves-the-reason-out'
-          - 'brkset r-counts-once-before r-reopens-uncounted r-meanwhile-goes-past-unasked r-meanwhile-everything-again r-meanwhile-leaves-one-out r-meanwhile-shorter-log r-meanwhile-past-its-own r-walk-faults-read-ahead r-walk-skips-one-a-window r-partial-count-says-whole r-empty-on-a-trimmed-log r-peer-blamed-for-own-opener r-key-not-named r-tampered-asked-again'
+          - 'brkset r-counts-once-before r-reopens-uncounted r-meanwhile-goes-past-unasked r-abandon-whoever-opened r-evicted-counted-with-the-others'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 1ed7d012087cddde1d80f91b1f1ebbc707885c7e
+          ref: 0c6b1211dc4c23ac879daf88224a011a5d56609f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
