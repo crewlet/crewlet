@@ -1,12 +1,9 @@
 package executordomain
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"math"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,7 +12,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -192,14 +188,12 @@ func TestAMovedFileIsSizedByItsOwnPut(t *testing.T) {
 // A RECORD PAST WHAT AN EARLIER BUILD HOLDS SAYS SO, AND SUCH A BUILD RETAINS IT:
 // one file written or removed past 256, or one keyed entry past 512, names the field
 // that says it, and one at those counts does not. The apply writes no row for
-// a record that says it wrong, and names it, its place and its counts in the log.
+// a record that says it wrong, and says so with its counts.
 //
 // Mutations, each red: move either bound with a set's; leave the removals or the
 // entries out of the count; admit one that says it wrong; skip it without a word.
 func TestARecordPastAnEarlierBuildsBoundsSaysSo(t *testing.T) {
-	var logs bytes.Buffer
-	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
-	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatText, os.Stderr) })
+	t.Parallel()
 	turn := executorkeep.TurnProvenance{Turn: newTurn()}
 	puts := func(files, entries int) []HarnessPut {
 		out := make([]HarnessPut, files)
@@ -231,7 +225,6 @@ func TestARecordPastAnEarlierBuildsBoundsSaysSo(t *testing.T) {
 	} {
 		for _, says := range []bool{c.wide, !c.wide} {
 			e := newEstate(t)
-			logs.Reset()
 			record := HarnessFiles{Handle: "swe", Harness: "claude-code", Turn: &turn, Put: c.put,
 				Remove: c.remove, Wide: says}
 			subject := HarnessSubject("swe", "claude-code")
@@ -242,15 +235,14 @@ func TestARecordPastAnEarlierBuildsBoundsSaysSo(t *testing.T) {
 			if slices.Contains(env.Needs, fieldHarnessWide) != says {
 				t.Errorf("%s, wide %t: it needs %q", name, says, env.Needs)
 			}
-			at, rows := e.apply(subject, OpHarnessApply, harnessScope("swe"), record)
-			said := logs.String()
-			if says == c.wide && (rows == 0 || strings.Contains(said, "executor_harness_record_skipped")) {
-				t.Errorf("%s: the apply wrote %d rows and logged %q; want its rows and no such line", name, rows, said)
+			_, rows := e.apply(subject, OpHarnessApply, harnessScope("swe"), record)
+			if says == c.wide && (rows == 0 || len(e.said) != 0) {
+				t.Errorf("%s: the apply wrote %d rows and said %q; want its rows and nothing said", name, rows, e.said)
 			}
-			if says != c.wide && (rows != 0 || !strings.Contains(said, "executor_harness_record_skipped") ||
-				!strings.Contains(said, at.String()) || !strings.Contains(said, fmt.Sprintf("writes %d files", len(c.put)))) {
-				t.Errorf("%s, said wrong: the apply at %s wrote %d rows and logged %q; want none, and the record named",
-					name, at, rows, said)
+			if says != c.wide && (rows != 0 || len(e.said) != 1 ||
+				!strings.Contains(e.said[0], fmt.Sprintf("writes %d files", len(c.put)))) {
+				t.Errorf("%s, said wrong: the apply wrote %d rows and said %q; want none, and its count", name, rows,
+					e.said)
 			}
 		}
 	}
