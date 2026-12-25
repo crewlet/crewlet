@@ -257,20 +257,19 @@ func TestADrainingNodeWaitsForNoPeersRead(t *testing.T) {
 	})
 }
 
-// slowHost is a host that reads for three seconds, then answers with result.
+// slowHost is a host that reads for as long as reading takes, then answers with result.
 type slowHost struct {
-	result Result
-	asked  chan BoxRead
+	result  Result
+	asked   chan BoxRead
+	reading func(ctx context.Context) error
 }
 
 func (h slowHost) ReadBox(ctx context.Context, _ PendingRun, read BoxRead) (Result, bool, error) {
 	h.asked <- read
-	select {
-	case <-time.After(3 * time.Second):
-		return h.result, false, nil
-	case <-ctx.Done():
-		return Result{}, false, fmt.Errorf("%w: node-a: %w", ErrBoxHostSilent, ctx.Err())
+	if err := h.reading(ctx); err != nil {
+		return Result{}, false, fmt.Errorf("%w: node-a: %w", ErrBoxHostSilent, err)
 	}
+	return h.result, false, nil
 }
 
 // A RELAUNCH'S FRAME READS ITS LAST JOB'S PASSES THROUGH A DRAIN: nobody asks for them
@@ -292,7 +291,15 @@ func TestADrainingNodesRelaunchReadsAPeersPassesOnce(t *testing.T) {
 				defer end()
 				rig := newCoordRig(t)
 				host := slowHost{asked: make(chan BoxRead, 1000),
-					result: Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2}}
+					result: Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2},
+					reading: func(ctx context.Context) error {
+						select {
+						case <-time.After(3 * time.Second):
+							return nil
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}}
 				rig.onNode(t, "node-b", host, nil)
 				run := rig.launchedBy("t1", "node-a")
 				inPassesOver(t, rig, run)

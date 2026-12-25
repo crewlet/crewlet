@@ -56,11 +56,12 @@ func TestAReadWaitsOnlyWhileItsHostHasItInHand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			went := time.Now().Add(16 * time.Minute)
+			there, goes := context.WithTimeout(t.Context(), 16*time.Minute+time.Second) // past the check at sixteen
+			t.Cleanup(goes)
 			serveChecks(t, q, "node-c", func(_ context.Context, raw []byte) ([]byte, error) {
 				check := host.heldWire.Admit(raw, host.heldTaken, time.Now()).Request
 				return host.heldWire.SealReply(boxReadHeldReply{Request: check.ID, Node: "node-c",
-					Held: !time.Now().After(went)})
+					Held: there.Err() == nil})
 			})
 		}, 16*time.Minute + spent, 16 * time.Minute},
 		"gone during it": {func(t *testing.T, q *queuemem.Queue, release <-chan struct{}) {
