@@ -2853,9 +2853,11 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun, files Handed
 			default:
 				// NONE FOR THE JOB (sealed none, or its write did not land) is
 				// MARKED as the job's, refusing every capture, so a late write
-				// of the launch's own set cannot land without this token.
-				held = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Incomplete: handedUnkept,
-					Files: files}
+				// of the launch's own set cannot land without this token. THE FILES AN
+				// EARLIER JOB'S RECORD NAMES STAY, never as the whole of them.
+				named := held.Files.with(files)
+				named.Whole = false
+				held = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Incomplete: handedUnkept, Files: named}
 			}
 			wrote = true
 			return json.Marshal(held)

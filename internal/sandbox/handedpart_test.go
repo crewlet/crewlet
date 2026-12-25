@@ -225,4 +225,18 @@ func TestATokenIsRecordedOnlyInTheSetOfTheJobItsRowHoldsRunning(t *testing.T) {
 		len(in.Digests) != 2 {
 		t.Errorf("the job's record names the files %+v, want the launch's and the poll's, the whole of them", in)
 	}
+
+	// WHERE THE JOB'S OWN RECORD IS MISSING, what an earlier job's names stays, and is
+	// no longer the whole.
+	bare := rig.launch("t4")
+	rig.pending.writeHanded(ctx, "t4", handedSet{Launch: "an-earlier-job", LaunchSeq: bare.LaunchSeq - 1, Files: handed})
+	if took, err := rig.pending.AddHanded(ctx, bare, polled, answer("", "")); err != nil || !took {
+		t.Fatalf("AddHanded = %v, %v", took, err)
+	}
+	if kept, err = rig.pending.readHanded(ctx, "t4"); err != nil {
+		t.Fatalf("readHanded: %v", err)
+	}
+	if in := kept.filesFor(bare.LaunchID); in.Whole || !in.names("polled", "a-token") || !in.names("handed", "a-token") {
+		t.Errorf("after a lost record the job's names the files %+v, want the earlier job's and the poll's, not the whole", in)
+	}
 }
