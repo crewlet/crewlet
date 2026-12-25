@@ -1044,11 +1044,25 @@ func (s *suite) runBatch(t *testing.T) {
 		// Both stops are cleared in place (Unquiesce, ResumeTopic), so the
 		// partition returns to a handler that can read its count.
 		newQueueWithAttempts := s.needAttempts(t)
+		hold := func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
+			if err := q.PauseTopic(ctx, topic, group, attachmentOf(ctx, t, q, topic, group), "queuetest-charged"); err != nil {
+				t.Errorf("PauseTopic: %v", err)
+			}
+		}
+		resume := func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
+			if err := q.ResumeTopic(ctx, topic, group, attachmentOf(ctx, t, q, topic, group), "queuetest-charged"); err != nil {
+				t.Errorf("ResumeTopic: %v", err)
+			}
+		}
 		for name, tc := range map[string]struct {
 			stop, lift func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string)
-			cost       int
+			// answer is the stopping turn's, an ack where unset, and again what
+			// is handled after it.
+			answer queue.Result
+			again  []string
+			cost   int
 		}{
-			"a_quiesce": {cost: 1,
+			"a_quiesce": {cost: 1, again: []string{"b"},
 				stop: func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
 					if _, err := q.Quiesce(ctx, topic, group); err != nil {
 						t.Errorf("Quiesce: %v", err)
@@ -1059,16 +1073,21 @@ func (s *suite) runBatch(t *testing.T) {
 						t.Errorf("Unquiesce: %v", err)
 					}
 				}},
-			"a_hold": {cost: 0,
-				stop: func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
-					if err := q.PauseTopic(ctx, topic, group, attachmentOf(ctx, t, q, topic, group), "queuetest-charged"); err != nil {
-						t.Errorf("PauseTopic: %v", err)
-					}
-				},
+			"a_hold": {cost: 0, again: []string{"b"}, stop: hold, lift: resume},
+			// As a turn that parks its seat does. Its own message comes back
+			// first, a deferral's place, and it alone has spent a delivery.
+			// Mutation: hand the rest back where the consumer is quiesced under
+			// its hold too, and it costs one.
+			"a_deferral_under_a_hold": {cost: 0, again: []string{"a", "b"}, stop: hold,
+				answer: queue.Defer(queue.DeferParked, "parked"),
 				lift: func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
-					if err := q.ResumeTopic(ctx, topic, group, attachmentOf(ctx, t, q, topic, group), "queuetest-charged"); err != nil {
-						t.Errorf("ResumeTopic: %v", err)
+					// THE RENEW COMES FIRST, the hold still on, as a parked seat's
+					// does.
+					if _, err := q.Unquiesce(ctx, topic, group); err != nil {
+						t.Errorf("Unquiesce: %v", err)
 					}
+					s.awaitParked(ctx, t, q, topic, group)
+					resume(ctx, t, q, topic, group)
 				}},
 		} {
 			t.Run(name, func(t *testing.T) {
@@ -1104,6 +1123,9 @@ func (s *suite) runBatch(t *testing.T) {
 							tc.stop(hctx, t, q, topic, group)
 						}
 						j.record(conv)
+						if stop && tc.answer.Outcome != queue.OutcomeAck {
+							return tc.answer
+						}
 						return queue.Ack()
 					}, queue.NewBatchOptions(lingerFor.Seconds(), 20))
 
@@ -1112,7 +1134,7 @@ func (s *suite) runBatch(t *testing.T) {
 				j.staysAt(ctx, t, 1, "the stop did not stop the batch")
 
 				tc.lift(ctx, t, q, topic, group)
-				j.awaitLabels(t, "the other partition to come back", "a", "b")
+				j.awaitLabels(t, "the other partition to come back", append([]string{"a"}, tc.again...)...)
 
 				mu.Lock()
 				defer mu.Unlock()

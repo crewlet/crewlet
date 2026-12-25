@@ -352,18 +352,19 @@ func (a *attachment) blockedBy() string {
 	switch {
 	case a.detached.Load():
 		return "detached"
-	case a.quiesced.Load():
-		return "quiesced"
 	case a.paused.Load():
 		return "paused"
 	case a.q.held(a.key):
 		return blockedByHold
+	case a.quiesced.Load():
+		return "quiesced"
 	}
 	return "blocked"
 }
 
-// blockedByHold is [attachment.blockedBy] where a hold alone blocks the consumer:
-// the one block what it had in hand waits out here ([attachment.setBack]).
+// blockedByHold is [attachment.blockedBy] where a hold blocks the consumer, one
+// a deferral stopped too included, as a turn that parks its seat leaves it: the
+// one block what it had in hand waits out here ([attachment.setBack]).
 const blockedByHold = "held"
 
 // handBackStopping is the reason a delivery is handed back with when the

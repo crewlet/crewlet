@@ -195,8 +195,9 @@ func blockedByLocked(m *consumer) string {
 	return "blocked"
 }
 
-// blockedByHold is [blockedByLocked] where a hold alone blocks the consumer: the
-// one block under which what a drain had taken is charged nothing
+// blockedByHold is [blockedByLocked] where a hold blocks the consumer, one a
+// deferral stopped too included, as a turn that parks its seat leaves it: the one
+// block under which what a drain had taken is charged nothing
 // ([Broker.restoreLocked]).
 const blockedByHold = "held"
 

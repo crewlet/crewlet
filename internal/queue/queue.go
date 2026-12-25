@@ -1257,15 +1257,14 @@ type EventQueue interface {
 	// PauseTopic pauses ONE subscription's delivery under a named reason, for
 	// the attachment at names, and refuses with ErrAttachmentGone, holding
 	// nothing, when at is not the pair's current attachment (the package doc
-	// says why). Holds are reason-scoped and keyed by the (topic, group) PAIR,
-	// so a second subsystem gating the same inbox cannot release the first one's
-	// hold by lifting its own, and a hold on one group does not gate every other
-	// group on a shared subject. IT SPENDS NOTHING of what a drain had in hand,
-	// which waits with the consumer, first in its next drain; mail that comes in
-	// after it may go back for a peer, never to a dead letter. The engine holds a seat's
-	// inbox under four, each lifted only by the subsystem that took it: a company
-	// with no turn engine, a person's pause, a spent budget window, and a detached
-	// executor holding the seat (or an answer's resume it owes).
+	// says why). Holds are scoped by reason and keyed by the (topic, group) PAIR,
+	// so lifting one subsystem's releases no other's and gates no other group. IT
+	// SPENDS NOTHING of what a drain had in hand, which waits with the consumer
+	// for its next drain, the turn that took the hold deferring or not; mail that
+	// comes in after it may go back for a peer, never to a dead letter. The engine
+	// holds a seat's inbox under four, each lifted only by the subsystem that took
+	// it: a company with no turn engine, a person's pause, a spent budget window,
+	// and a detached executor holding the seat (or an answer's resume it owes).
 	PauseTopic(ctx context.Context, topic, group string, at Attachment, reason string) error
 
 	// ResumeTopic releases one reason's hold on the attachment at names,

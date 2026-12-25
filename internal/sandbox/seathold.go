@@ -12,9 +12,10 @@ import (
 // The seat's inbox is held while its runs hold every slot of its cap, its mail
 // set aside fills what the inbox keeps, or an answer is owed: a pause hold under
 // one reason ([SeatHold]), lifted the moment none holds, at the transition
-// itself. Held, the mail waits on the broker in order at no cost, read by the
-// engine's router of the seat without being consumed (ADR-3065); a delivery
-// that reaches a held seat anyway is deferred. Below the cap a delivery waiting
+// itself. Held, the mail waits in order at no cost, on the broker but for what
+// this node had in hand ([queue.EventQueue.PauseTopic]), read by the engine's
+// router of the seat without being consumed (ADR-3065); a delivery that reaches a
+// held seat anyway is deferred. Below the cap a delivery waiting
 // on one of the runs waits aside, readmitted as the run leaves (seatcap.go). An
 // answer by turn travels on the control topic and its resume waits ([SeatFull],
 // [ConversationBusy]). This node's alone; each hold names its inbox attachment
