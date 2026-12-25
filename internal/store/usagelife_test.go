@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +24,12 @@ type lifeFile struct {
 
 func openLifeFile(t *testing.T, path string) *lifeFile {
 	t.Helper()
-	db := storetest.OpenNode(t, path, store.Options{})
+	return openLifeFileWith(t, path, store.Options{})
+}
+
+func openLifeFileWith(t *testing.T, path string, opts store.Options) *lifeFile {
+	t.Helper()
+	db := storetest.OpenNode(t, path, opts)
 	t.Cleanup(func() { _ = db.Close() })
 	return &lifeFile{DB: db, t: t, path: path}
 }
@@ -190,6 +196,54 @@ func TestACopyNeverPassesForTheFileThatRanLast(t *testing.T) {
 			back := openLifeFile(t, d.path)
 			back.start("node-a", at)
 			back.wantFrom("the copy in its place", 1, 2)
+		})
+	}
+}
+
+// A BACKUP COUNTS ITS ROWS WHERE THE FILE DOES, so one a life began under is made again, once:
+// a start begins no second one. One that a life begins under each time is no backup, and
+// leaves the file's start as it was.
+//
+// Mutations: take the copy as it is; make it again for ever.
+func TestABackupIsMadeAgainWhereALifeBeganUnderIt(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		begin, copies int
+		refused       bool
+	}{
+		"none begins": {0, 1, false}, "one begins": {1, 2, false}, "one begins under each": {5, 2, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			copies, begin := 0, 0
+			var d *lifeFile
+			hold := storetest.DuringCopies(func() {
+				if copies++; copies <= begin {
+					d.start("node-a", at)
+					d.decide(fmt.Sprintf("node-a~%d", copies))
+				}
+			})
+			dir := t.TempDir()
+			d = openLifeFileWith(t, filepath.Join(dir, "node.db"), store.Options{WrapDriver: hold.Wrap})
+			d.start("node-a", at)
+			d.row("before the copy", at)
+			copies, begin = 0, tc.begin
+			copied := filepath.Join(dir, "copy.db")
+			_, err := d.Backup(t.Context(), copied)
+			if refused := err != nil; refused != tc.refused || copies != tc.copies {
+				t.Fatalf("Backup made %d copies and answered %v, want %d and refused %v", copies, err, tc.copies, tc.refused)
+			}
+			if tc.refused {
+				if left, _ := filepath.Glob(copied + "*"); len(left) != 0 {
+					t.Errorf("the backup refused left %v", left)
+				}
+				return
+			}
+			back := openLifeFile(t, copied)
+			if got, want := back.lives(), d.lives(); !slices.Equal(got, want) {
+				t.Errorf("the backup holds the lives %v, want the file's %v", got, want)
+			}
 		})
 	}
 }

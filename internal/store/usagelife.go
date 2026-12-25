@@ -136,11 +136,18 @@ func LogUsageLife(ctx context.Context, to *slog.Logger, life, why string) {
 // THE STARTS UP TO THE COPY'S ARE DECIDED BY IT, for the life the file is in: the copy holds
 // some of their rows, so the file and a node brought up from the copy have to count them in
 // one place, and neither can ask the other.
-func (d *DB) startAfterCopy(ctx context.Context) error {
+//
+// life is the newest one as the copy began. FALSE, and nothing taken, where another began
+// since: the file counts this start's rows in that one, and the copy in the life before.
+func (d *DB) startAfterCopy(ctx context.Context, life string) (taken bool, err error) {
 	if d.estate != EstateNode {
-		return nil
+		return true, nil
 	}
 	if err := d.Tx(ctx, func(tx *sql.Tx) error {
+		newest, err := newestUsageLife(ctx, tx)
+		if taken = newest == life; err != nil || !taken {
+			return err
+		}
 		s, err := readUsageStart(ctx, tx)
 		if err != nil || s.number == 0 {
 			return err // no start: no row of the file names one
@@ -151,10 +158,30 @@ func (d *DB) startAfterCopy(ctx context.Context) error {
 		}
 		return d.putUsageStart(ctx, tx, s)
 	}); err != nil {
-		return fmt.Errorf("store: take a start of its own after the copy, for the usage days "+
+		return false, fmt.Errorf("store: take a start of its own after the copy, for the usage days "+
 			"it counts in: %w", err)
 	}
-	return nil
+	return taken, nil
+}
+
+// newestUsageLife names the life the file is in, "" where no start was taken.
+func (d *DB) newestUsageLife(ctx context.Context) (string, error) {
+	if d.estate != EstateNode {
+		return "", nil
+	}
+	life, err := newestUsageLife(ctx, d.sql)
+	if err != nil {
+		return "", fmt.Errorf("store: read which usage days this file's rows count in: %w", err)
+	}
+	return life, nil
+}
+
+func newestUsageLife(ctx context.Context, q querier) (string, error) {
+	lives, err := usageLives(ctx, q)
+	if err != nil || len(lives) == 0 {
+		return "", err
+	}
+	return lives[len(lives)-1].Key, nil
 }
 
 func readUsageStart(ctx context.Context, tx *sql.Tx) (usageStart, error) {
