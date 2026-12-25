@@ -88,11 +88,14 @@ export function GoneNodes({ known, now }: { known: readonly { id: string }[]; no
 export function GoneNode({
   id,
   away,
+  actions,
   now,
   none,
 }: {
   id: string;
   away: AwayNode | undefined;
+  /** What it can be told, where anything answers for it. */
+  actions?: React.ReactNode;
   now: number;
   none: React.ReactNode;
 }) {
@@ -114,6 +117,7 @@ export function GoneNode({
         icon="server"
         title={id}
         status={away ? <AwayTag away={away} /> : <Tag variant="neutral">gone</Tag>}
+        actions={actions}
         facts={
           data
             ? [

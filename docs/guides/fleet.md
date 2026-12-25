@@ -744,13 +744,27 @@ often it has failed and when it is tried again: on **Settings › Nodes**, on
 whoever waits for it with `crewlet fleet restart -wait`. It holds the other nodes up as
 one that restarts does.
 
+**Once you have put right what it fails at, start it at once**: its next try can be five
+minutes away. Press **Start now** on the node's page, or restart it through any other node:
+
+```sh
+crewlet fleet restart node-b -wait
+```
+
+The node is down already, so nothing holds this restart up or is checked first: the start
+itself says what is still wrong. Without `-mode` the node comes back in the mode it was
+last asked for. With no other node to ask, send the order to [the node's own
+address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), with a token from
+its own file.
+
 The node tells them itself, over the way to the fleet's broker that its own `stream`
 block gives. So they can't say it of a node whose machine is down, whose Tier A file
 can't be read, or that doesn't reach the broker. Ask [the node's own
 address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), or its log.
 
 Where something else starts the engine again (Kubernetes, systemd), each engine that
-fails says so as it ends, and no time is given for the next
+fails says so as it ends. No time is given for the next, and nothing there takes an order:
+have what runs the node start it
 ([ADR-3487](https://github.com/crewlet/crewlet/blob/main/adr/3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
 
 ### Removing a data node for good

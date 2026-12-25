@@ -151,18 +151,19 @@ func (n *node) engine() (syscall.WaitStatus, report, error) {
 	return end, <-c.said, nil
 }
 
-// wait has a caretaker stand in for the engine until the next one is due or this process
-// is asked to stop. One that can't be started, or ends too soon, leaves the wait as long
-// as it is: it is there to answer for the node, and not to decide.
+// wait has a caretaker stand in for the engine until the next one is due, this process is
+// asked to stop, or somebody has the node restarted, which that one was told. One that can't
+// be started, or ends without a word, leaves the wait as long as it is.
 func (n *node) wait(w Waiting) {
 	due, letGo := n.until(context.Background(), w.Next)
 	defer letGo()
-	if err := n.standIn(due, letGo, w); err != nil {
+	said, err := n.standIn(due, letGo, w)
+	if err != nil {
 		// The one line of this process's own: nobody else is left to say it.
 		fmt.Fprintf(os.Stderr, "crewlet: the engine failed (%s) and is started again at %s; starting what answers for it until then: %v\n",
 			w.Error, w.Next.Format(time.DateTime), err)
 	}
-	for !n.toStop() {
+	for !n.toStop() && !said.Again {
 		select {
 		case <-due.Done():
 			return
@@ -172,23 +173,23 @@ func (n *node) wait(w Waiting) {
 	}
 }
 
-// standIn runs a caretaker until due, or its end.
-func (n *node) standIn(due context.Context, letGo func(), w Waiting) error {
+// standIn runs a caretaker until due, or its end, and is what it said it needs.
+func (n *node) standIn(due context.Context, letGo func(), w Waiting) (report, error) {
 	cmd := exec.CommandContext(due, n.own, append([]string{Caretaker}, n.args...)...) //nolint:gosec // this program
 	cmd.Args[0], cmd.WaitDelay = n.program, n.grace
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	told, err := cmd.StdinPipe()
 	if err != nil {
-		return fmt.Errorf("a pipe to it: %w", err)
+		return report{}, fmt.Errorf("a pipe to it: %w", err)
 	}
 	c, err := start(cmd)
 	if err != nil {
-		return err
+		return report{}, err
 	}
 	// Ends with due, however the wait does.
 	go tell(due, told, w)
 	n.beside(c, letGo)
-	return nil
+	return <-c.said, nil
 }
 
 // tell tells a caretaker what it stands in for and, once due is over, what it is let go for.
@@ -285,7 +286,8 @@ func (n *node) toStop() bool {
 // the same, or the engine would be held writing it.
 const reportMost = 64 << 10
 
-// hear reads what an engine reports to the end, and is the last thing it said it needs.
+// hear reads what a process this one started reports to the end, and is the last thing it said
+// it needs.
 // A line that is no report this build reads says nothing.
 func hear(reports io.Reader) (said report) {
 	in := bufio.NewReaderSize(reports, reportMost)

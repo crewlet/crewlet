@@ -81,6 +81,10 @@
 // what it stands in for and, as it is let go, whether the engine is started now or the node is
 // stopped ([Told]): the lifeline closes for either.
 //
+// WHOEVER HAS PUT RIGHT WHAT WAS WRONG NEEDN'T WAIT FOR THE NEXT TRY: they have the node
+// restarted, which the caretaker is told, and it ends as an engine that is to come back does
+// ([Parent.Again]).
+//
 // # Before an engine goes
 //
 // AN ENGINE THAT IS TO COME BACK ASKS FIRST ([Check]): it has the program installed now,
@@ -211,8 +215,8 @@ func (p Parent) Beside() bool { return p.reports != nil }
 // Never, for an engine on its own.
 func (p Parent) Stopped() <-chan struct{} { return p.stopped }
 
-// Again asks for the engine to be started again once this process has ended,
-// however it ends, with args, or as this one was with none. THE ENGINE NAMES THEM: it
+// Again asks for the engine to be started again once this process, an engine or a caretaker,
+// has ended, however it ends, with args, or as this one was with none. THE ENGINE NAMES THEM: it
 // alone knows which of its flags were meant for one start, and what a person asked for
 // once would be done again at every restart. An engine on its own has nobody to ask:
 // what it runs under starts it again whenever it ends (`crewlet engine`).
