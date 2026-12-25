@@ -327,12 +327,12 @@ function list(items: string[]): string {
  * ever. A parameter with a default would have kept that silent at the one call
  * site that forgot it, so the type refuses one.
  *
- * WALKED IN UTC AND MATCHED ON THE LOCAL PROJECTION, which is the engine's own
- * direction and its whole DST design ([Expr.Next] states it): every UTC instant
- * has exactly one local reading, so a repeated local hour yields two fires and
- * a vanished one yields none, with nothing to invent. Constructing local times
- * instead — the obvious way to skip whole days — has to answer both of those
- * cases out of thin air.
+ * WALKED IN UTC AND MATCHED ON THE LOCAL PROJECTION, as the engine does
+ * (`internal/cron`'s package doc): every UTC instant has exactly one local
+ * reading, so an hour the clock skips holds no fire. Of two minutes it reads alike
+ * only the first is one where the expression names hours; one of every hour is an
+ * interval and goes on through both. Constructing local times instead — the obvious
+ * way to skip whole days — has to invent an answer for the skipped hour.
  *
  * Minute by minute, capped: cron's own resolution is a minute, and an
  * expression that fires once a year would otherwise walk half a million
@@ -358,10 +358,33 @@ export function nextFires(expression: string, from: Date, zone: string, count = 
   const local = new Date(0);
   for (let i = 0; i < limit && out.length < count; i++) {
     local.setTime(project(at));
-    if (matches(cron, local)) out.push(new Date(at));
+    if (matches(cron, local) && (cron.hour.length === 24 || !readBefore(at, zone))) {
+      out.push(new Date(at));
+    }
     at += 60_000;
   }
   return out;
+}
+
+/**
+ * How far apart two looks at a zone's offset may be, in milliseconds.
+ *
+ * Six hours because two offset changes inside one window would go unseen, and no
+ * zone in the modern database has two: the busiest is Morocco at four a year, whose
+ * closest pair is weeks apart. It is not a guess about how a zone behaves at a
+ * boundary — that is bisected to the minute — only about how often a government can
+ * move a clock.
+ */
+const PROBE = 6 * 3_600_000;
+
+/**
+ * Whether the zone's clock had read this instant's minute once already when it was
+ * turned back: the minute that read the same lies as far back as the clock was turned.
+ */
+function readBefore(at: number, zone: string): boolean {
+  const before = zoneOffset(at - PROBE, zone);
+  const back = before - zoneOffset(at, zone);
+  return back > 0 && zoneOffset(at - back, zone) === before;
 }
 
 /**
@@ -372,14 +395,8 @@ export function nextFires(expression: string, from: Date, zone: string, count = 
  * minutes costs seconds, and the horizon is walked in full by exactly the
  * expression a reader is most likely to have mistyped — `0 0 31 2 *` fires
  * never. A zone's offset is instead piecewise constant with a handful of
- * breakpoints a year, so this measures it once per PROBE window and finds the
+ * breakpoints a year, so this measures it once per [PROBE] window and finds the
  * breakpoint EXACTLY, by bisection, on the rare window that straddles one.
- *
- * Six hours is the window because two offset changes inside one would go
- * unseen, and no zone in the modern database has two: the busiest is Morocco
- * at four a year, whose closest pair is weeks apart. It is not a guess about
- * how a zone behaves at a boundary — that is bisected to the minute — only
- * about how often a government can move a clock.
  *
  * Returns a CLOSURE rather than a cache keyed on the zone, because the state
  * it holds is one walk's position and the next walk starts somewhere else.
@@ -391,7 +408,6 @@ function projector(zone: string): ((at: number) => number) | null {
   // it cannot read. Asked once a zone (`formatters.ts`), so a list of
   // schedules in it builds nothing a row.
   if (knownZone(zone) === null) return null;
-  const probe = 6 * 3_600_000;
   let offset = 0;
   // The offset is known to hold on [_, until). `-Infinity` makes the first
   // call measure, whatever instant the walk starts at.
@@ -399,7 +415,7 @@ function projector(zone: string): ((at: number) => number) | null {
   return (at) => {
     if (at >= until) {
       offset = zoneOffset(at, zone);
-      until = at + probe;
+      until = at + PROBE;
       if (zoneOffset(until, zone) !== offset) until = changeover(at, until, offset, zone);
     }
     return at + offset;

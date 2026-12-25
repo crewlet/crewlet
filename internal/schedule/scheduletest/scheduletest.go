@@ -428,21 +428,18 @@ var claimCases = []testCase{
 	}},
 
 	{"two_instants_sharing_a_fire_label_claim_once", func(h *harness) {
-		// DST fall-back. The evaluator reports both UTC instants of a
-		// repeated local minute, and the LABEL is what collapses them: two
-		// runs with different ScheduledAt and one FireLabel are one fire.
-		//
-		// This is the ledger's half of the split; the evaluator's half is
-		// TestARepeatedLocalHourYieldsTwoInstants.
-		first := aRun(aKey())
-		first.ScheduledAt = time.Date(2026, time.October, 25, 0, 30, 0, 0, time.UTC)
-		second := aRun(aKey())
-		second.ScheduledAt = time.Date(2026, time.October, 25, 1, 30, 0, 0, time.UTC)
+		// The LABEL is the identity, never the instant beside it: a person's
+		// ask sent again is due at a later one, under the ask's own label.
+		ask := aKey()
+		ask.FireLabel = schedule.ManualFireLabel("op-1")
+		first := aRun(ask)
+		again := aRun(ask)
+		again.ScheduledAt = first.ScheduledAt.Add(time.Minute)
 
 		h.claimed(first)
-		h.refused(second)
+		h.refused(again)
 		if got := len(h.rows()); got != 1 {
-			h.t.Fatalf("the ledger holds %d rows, want 1: one local minute is one fire", got)
+			h.t.Fatalf("the ledger holds %d rows, want 1: one ask is one fire", got)
 		}
 	}},
 

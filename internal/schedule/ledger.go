@@ -227,24 +227,11 @@ type Ledger interface {
 	Purge(ctx context.Context, before time.Time) (int, error)
 }
 
-// FireLabel names a fire's minute: in UTC (YYYYmmddTHHMMZ), and in an hour loc's
-// clock repeats, the FIRST of the two minutes that read alike. The evaluator
-// reports both (internal/cron's Expr.FireTimes); under one name the second loses
-// its claim, so a schedule at 02:30 fires once on a fall-back day.
+// FireLabel names a fire's minute, in UTC (YYYYmmddTHHMMZ).
 //
-// Never as the clock reads: a schedule moved to another clock would give a minute
-// it has fired a second name, and come back to names it has used.
-func FireLabel(fireUTC time.Time, loc *time.Location) string {
-	local := fireUTC.In(loc)
-	if turned, _ := local.ZoneBounds(); !turned.IsZero() {
-		_, before := turned.Add(-time.Second).In(loc).Zone()
-		_, since := local.Zone()
-		if back := time.Duration(before-since) * time.Second; fireUTC.Sub(turned) < back {
-			fireUTC = fireUTC.Add(-back)
-		}
-	}
-	return fireUTC.UTC().Format("20060102T1504Z")
-}
+// Never as its schedule's clock reads it: a schedule moved to another clock would
+// give a minute it has fired a second name, and come back to names it has used.
+func FireLabel(fire time.Time) string { return fire.UTC().Format("20060102T1504Z") }
 
 // ErrUnstamped is a [Run] handed to a ledger with no FiredAt.
 var ErrUnstamped = errors.New("schedule: a fire reached the dispatch ledger with no fired_at; " +
