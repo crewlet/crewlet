@@ -2132,9 +2132,11 @@ var table = []rule{
 			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
-			"everybody. Restart it even while another node raises stream_copy_short, a refill under way included, " +
-			"which may be waiting for just that; where that alarm names this node alone as holding a stream whole, " +
-			"copy stream.store_dir while the node is stopped. See docs/guides/deployment.md, A stream that is no " +
+			"everybody. Until then the node gives up the reading it leads on such a stream to one that still " +
+			"writes it (consumer_leads_handed_over), and no other copy is measured by this one. " +
+			"Restart it even while another node raises stream_copy_short, a refill under way included, " +
+			"which may be waiting for just that; where that alarm says to copy this node's stream.store_dir " +
+			"first, copy it while the node is stopped. See docs/guides/deployment.md, A stream that is no " +
 			"longer written.",
 	},
 	{
@@ -3220,7 +3222,7 @@ func (r Reading) stoppedWritesSaid() string {
 	var said string
 	switch {
 	case r.StoppedWritesAll:
-		return "this node's broker switched all its streams off: it writes and reads none of them"
+		said = "this node's broker switched all its streams off: it writes and reads none of them"
 	case r.StoppedWritesStream == "":
 		said = "this node's broker no longer writes its copy of the list of streams"
 	case r.StoppedWritesConsumer != "":
@@ -3238,10 +3240,10 @@ func (r Reading) stoppedWritesSaid() string {
 				"goes on while most copies are written", r.StoppedWritesStream, r.StoppedWritesCopies)
 		}
 	}
-	if r.StoppedWrites > 1 {
+	if r.StoppedWrites > 1 && !r.StoppedWritesAll {
 		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
 	}
-	return said
+	return said + "; it writes again only once this node is restarted, with its volume well"
 }
 
 // EvaluateLocal reports every [LocalKinds] alarm currently true, in the

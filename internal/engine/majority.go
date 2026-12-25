@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -32,10 +33,10 @@ type streamLister interface {
 	Streams(ctx context.Context, visit func(jsapi.Stream) error) error
 }
 
-// copyComparer says which other members' copies lack messages this node's hold: the
-// embedded broker ([jetstream.Queue.OthersLack]).
+// copyComparer says what the other members' copies lack of this node's: the embedded
+// broker ([jetstream.Queue.OthersLack]).
 type copyComparer interface {
-	OthersLack(ctx context.Context) (lacking map[string][]string, silent []string, err error)
+	OthersLack(ctx context.Context) (shortcopy.Others, error)
 }
 
 // BrokerNeedsNode is a node the fleet's broker cannot spare: without it something the
@@ -49,6 +50,10 @@ type BrokerNeedsNode struct {
 	// Behind are those still catching up, and Streams how many streams wait for them.
 	Behind  []string
 	Streams int
+	// Stopped are those that no longer write their copy until they are restarted, and
+	// StoppedStreams how many streams have no majority for that.
+	Stopped        []string
+	StoppedStreams int
 	// Moving is how many streams have a copy on its way to a member still.
 	Moving int
 	// Short are the members whose copies lack messages this node's hold, and
@@ -65,7 +70,7 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down) == 0 && len(b.Behind) == 0 && b.Moving == 0 && len(b.Short) == 0 && b.Unanswered == 0
+	return len(b.Down) == 0 && len(b.Behind) == 0 && len(b.Stopped) == 0 && b.Moving == 0 && len(b.Short) == 0 && b.Unanswered == 0
 }
 
 // namesSaid is how many members a sentence names before it counts the rest: past
@@ -81,6 +86,12 @@ func (b *BrokerNeedsNode) Why() string {
 	if len(b.Behind) > 0 {
 		why = append(why, words.Said(fmt.Sprintf("%s %s still catching up on %s", words.AndMore(b.Behind, namesSaid),
 			isOrAre(b.Behind), words.Count(b.Streams, "stream", "streams"))))
+	}
+	if len(b.Stopped) > 0 {
+		why = append(why, words.Said(words.AndMore(b.Stopped, namesSaid)+
+			oneOr(b.Stopped, " no longer writes its copy of ", " no longer write their copies of ")+
+			words.Count(b.StoppedStreams, "stream", "streams")+
+			oneOr(b.Stopped, " and has to be restarted first", " and have to be restarted first")))
 	}
 	if b.Moving > 0 {
 		why = append(why, words.Said("a copy of "+words.Count(b.Moving, "stream", "streams")+" is still being made"))
@@ -106,11 +117,12 @@ type others struct {
 	// size is how many copies it is kept in, this node's among them, and 0 where
 	// this node holds none.
 	size int
-	// up is how many of the others are running and level, down and behind name the
-	// members whose copies aren't, and moving is whether one is on its way to a member.
-	up           int
-	down, behind []string
-	moving       bool
+	// up is how many of the others are running and level, down, behind and stopped name the
+	// members whose copies aren't or are no longer written, and moving is whether one is on
+	// its way to a member.
+	up                    int
+	down, behind, stopped []string
+	moving                bool
 }
 
 // enough reports whether the others go on without this node's copy, or would stop
@@ -143,8 +155,9 @@ func othersInGroup(group jetstream.MetaGroup) others {
 // cannot say. A copy counts as level where its leader calls it so now, or did at an
 // earlier reading (level, by stream and member): on a stream that is written to all
 // the time a copy that keeps up is a few records behind at most readings, and one
-// that is catching up is behind at every one.
-func othersOfStream(self string, s jsapi.Stream, level map[[2]string]bool) (others, bool) {
+// that is catching up is behind at every one. stopped are the members that no longer
+// write theirs, by name or peer id, which the leader calls level all the same.
+func othersOfStream(self string, s jsapi.Stream, level map[[2]string]bool, stopped []string) (others, bool) {
 	if s.Unanswered {
 		return others{}, false
 	}
@@ -166,6 +179,8 @@ func othersOfStream(self string, s jsapi.Stream, level map[[2]string]bool) (othe
 			held = true
 		case p.Offline:
 			o.down = append(o.down, member)
+		case slices.Contains(stopped, p.Node) || slices.Contains(stopped, p.ID):
+			o.stopped = append(o.stopped, member)
 		case !level[[2]string{s.Name, member}]:
 			o.behind = append(o.behind, member)
 		default:
@@ -201,20 +216,26 @@ func (e *Engine) brokerSpares(ctx context.Context) error {
 	}
 	// BEFORE THE MAJORITY IS READ, whose word on who is running is then the later one: a
 	// member that went down meanwhile is among those it finds down.
-	var lacking map[string][]string
-	var silent []string
+	var copies shortcopy.Others
 	if b, ok := e.backends.Queue.(copyComparer); ok {
 		var err error
-		if lacking, silent, err = b.OthersLack(ctx); err != nil {
+		if copies, err = b.OthersLack(ctx); err != nil {
 			return fmt.Errorf("engine: compare the copies on the fleet's broker: %w", err)
 		}
 	}
-	needs, running, err := e.majorityNeeds(ctx, idle)
+	// ANOTHER NODE'S COPY THAT IS NO LONGER WRITTEN IS NONE OF A MAJORITY, as one that is
+	// down: without this node a single copy may be all that takes what comes, so that node
+	// goes first. One that has such a copy itself doesn't wait for it, or two of them would
+	// wait for each other for ever.
+	if idle.any() {
+		copies.Stopped = nil
+	}
+	needs, running, err := e.majorityNeeds(ctx, idle, copies.Stopped)
 	if err != nil || needs == nil {
 		return err
 	}
 	short := map[string]bool{}
-	for stream, members := range lacking {
+	for stream, members := range copies.Lacking {
 		if idle.streams[stream] {
 			continue
 		}
@@ -229,7 +250,7 @@ func (e *Engine) brokerSpares(ctx context.Context) error {
 	}
 	// What the copies of a member that is down hold is nobody's to read. One that runs and
 	// says nothing has said no yes.
-	silent = slices.DeleteFunc(silent, func(member string) bool { return !running[member] })
+	silent := slices.DeleteFunc(copies.Silent, func(member string) bool { return !running[member] })
 	if len(silent) > 0 {
 		return fmt.Errorf("engine: %s didn't say what the copies there hold", words.AndMore(silent, namesSaid))
 	}
@@ -239,10 +260,10 @@ func (e *Engine) brokerSpares(ctx context.Context) error {
 // majorityNeeds is what the others lack to be a majority without this node, read again
 // where a moment may bring it, and which of them are running. It is nil on a node whose
 // broker has no others.
-func (e *Engine) majorityNeeds(ctx context.Context, idle unwritten) (*BrokerNeedsNode, map[string]bool, error) {
+func (e *Engine) majorityNeeds(ctx context.Context, idle unwritten, stopped map[string][]string) (*BrokerNeedsNode, map[string]bool, error) {
 	level := map[[2]string]bool{}
 	for reading := 1; ; reading++ {
-		needs, running, err := e.brokerNeeds(ctx, level, idle)
+		needs, running, err := e.brokerNeeds(ctx, level, idle, stopped)
 		if err != nil || needs == nil || reading == spareReadings ||
 			len(needs.Behind)+needs.Moving+needs.Unanswered == 0 {
 			return needs, running, err
@@ -256,7 +277,7 @@ func (e *Engine) majorityNeeds(ctx context.Context, idle unwritten) (*BrokerNeed
 }
 
 // brokerNeeds is one reading of it.
-func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle unwritten) (*BrokerNeedsNode, map[string]bool, error) {
+func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle unwritten, stopped map[string][]string) (*BrokerNeedsNode, map[string]bool, error) {
 	group, err := e.backends.broker.MetaGroup()
 	switch {
 	case errors.Is(err, jetstream.ErrNoMetaGroup):
@@ -266,7 +287,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		return nil, nil, fmt.Errorf("engine: read which members the fleet's broker has: %w", err)
 	}
 	needs := &BrokerNeedsNode{Node: e.id}
-	down, behind := map[string]bool{}, map[string]bool{}
+	down, behind, still := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	missing := func(o others) {
 		if o.enough() {
 			return
@@ -276,6 +297,12 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		}
 		for _, member := range o.behind {
 			behind[member] = true
+		}
+		for _, member := range o.stopped {
+			still[member] = true
+		}
+		if len(o.stopped) > 0 {
+			needs.StoppedStreams++
 		}
 		switch {
 		case len(o.behind) > 0:
@@ -292,7 +319,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		if idle.streams[s.Name] {
 			return nil
 		}
-		o, said := othersOfStream(e.id, s, level)
+		o, said := othersOfStream(e.id, s, level, stopped[s.Name])
 		if !said {
 			needs.Unanswered++
 		}
@@ -301,7 +328,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 	}); err != nil {
 		return nil, nil, fmt.Errorf("engine: read how the copies on the fleet's broker stand: %w", err)
 	}
-	needs.Down, needs.Behind = slices.Sorted(maps.Keys(down)), slices.Sorted(maps.Keys(behind))
+	needs.Down, needs.Behind, needs.Stopped = slices.Sorted(maps.Keys(down)), slices.Sorted(maps.Keys(behind)), slices.Sorted(maps.Keys(still))
 	running := map[string]bool{}
 	for _, p := range group.Peers {
 		// By both, as the comparison calls one by its peer id where nobody told it the name.

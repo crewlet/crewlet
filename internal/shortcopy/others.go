@@ -22,16 +22,25 @@ const (
 	lacksWithin = 3 * lacksFor
 )
 
-// OthersLack is the streams another member of the cluster holds fewer messages of than
-// this one, each with the members that do, and the members of the streams held here that
-// gave no answer, both by name, or by peer id where nobody knows it: for whoever wants to
-// stop this member (package doc). It asks now and knows within four seconds. A nil watch has
-// no others to compare with.
-func (w *Watch) OthersLack(ctx context.Context) (lacking map[string][]string, silent []string, err error) {
+// Others is what whoever wants to stop this member has to know of the other members' copies
+// of the streams it writes, each member by its name, or by its peer id where nobody knows that.
+type Others struct {
+	// Lacking is the members whose copies hold fewer messages than this one's, by stream,
+	// and Stopped those that no longer write theirs.
+	Lacking, Stopped map[string][]string
+	// Silent is the members that didn't say what their copies hold, or whether they
+	// still write them.
+	Silent []string
+}
+
+// OthersLack is what the other members' copies lack of this one's, for whoever wants to stop
+// it (package doc). It asks now and knows within four seconds. A nil watch has no others to
+// compare with.
+func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	if w == nil {
-		return nil, nil, nil
+		return Others{}, nil
 	}
-	var quiet []peerID
+	var quiet, still []pair
 	found := map[pair]difference{}
 	w.mu.Lock()
 	seen := w.record.seenLacking()
@@ -40,14 +49,14 @@ func (w *Watch) OthersLack(ctx context.Context) (lacking map[string][]string, si
 		asked := w.hear(ctx)
 		own, unread := w.ownCopies()
 		if ctx.Err() != nil {
-			return nil, nil, fmt.Errorf("shortcopy: compare the other members' copies with this one's: %w", ctx.Err())
+			return Others{}, fmt.Errorf("shortcopy: compare the other members' copies with this one's: %w", ctx.Err())
 		}
 		if unread != nil {
-			return nil, nil, unread
+			return Others{}, unread
 		}
 		now := time.Now()
 		w.mu.Lock()
-		quiet = w.record.lookAtOthers(found, seen, own, asked, now)
+		quiet, still = w.record.lookAtOthers(found, seen, own, asked, now)
 		w.mu.Unlock()
 		undecided := slices.ContainsFunc(slices.Collect(maps.Values(found)), func(d difference) bool { return !d.lasts() })
 		if !undecided || now.Add(lacksEvery).Sub(began) > lacksWithin {
@@ -58,19 +67,34 @@ func (w *Watch) OthersLack(ctx context.Context) (lacking map[string][]string, si
 		case <-time.After(lacksEvery):
 		}
 	}
-	lacks := map[string][]peerID{}
+	var lacks []pair
 	for p, d := range found {
 		if d.lasts() || seen[p] {
-			lacks[p.stream] = append(lacks[p.stream], p.member)
+			lacks = append(lacks, p)
+		}
+	}
+	var silent []peerID
+	for _, p := range quiet {
+		if !slices.Contains(silent, p.member) {
+			silent = append(silent, p.member)
 		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	lacking = map[string][]string{}
-	for stream, members := range lacks {
-		lacking[stream] = w.record.names.list(members)
+	return Others{Lacking: w.record.names.byStream(lacks), Stopped: w.record.names.byStream(still), Silent: w.record.names.list(silent)}, nil
+}
+
+// byStream is the members of pairs, by stream.
+func (n names) byStream(pairs []pair) map[string][]string {
+	members := map[string][]peerID{}
+	for _, p := range pairs {
+		members[p.stream] = append(members[p.stream], p.member)
 	}
-	return lacking, w.record.names.list(quiet), nil
+	out := map[string][]string{}
+	for stream, of := range members {
+		out[stream] = n.list(of)
+	}
+	return out
 }
 
 // lasts is whether looks lacksFor apart found it, which is enough to wait for a copy. To
@@ -95,29 +119,45 @@ func (r *record) seenLacking() map[pair]bool {
 }
 
 // lookAtOthers compares what the others said since asked with this member's copies, read
-// after that, and keeps in found what theirs lack. It answers who said nothing.
+// after that, and keeps in found what theirs lack. It answers whose copies nobody told of
+// (silent), and whose stand still (stopped). A stream that this member no longer writes is left
+// out: what its own copy holds more, the others may have dropped, and only a stop mends it.
 //
 // A COPY HERE THAT DOESN'T GO AS FAR AS THEIRS PROVES NOTHING: what it holds more can be
 // what the stream has dropped since. Nor does a member that shows no copy of the stream, or
 // has its streams off. Then WHAT WAS SEEN BEFORE STANDS, until a look finds the copy whole, as
 // it does for the alarm: of a stream that is always written no look may be able to tell.
-func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own map[string]streamCopy, asked, now time.Time) (silent []peerID) {
+func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own map[string]streamCopy, asked, now time.Time) (silent, stopped []pair) {
 	for stream, mine := range own {
+		if mine.writes == writingStopped {
+			maps.DeleteFunc(found, func(p pair, _ difference) bool { return p.stream == stream })
+			continue
+		}
 		for _, member := range mine.members {
 			said, p := r.said[member], pair{stream, member}
+			d, before := found[p]
 			switch v := judge(said.copies[stream], mine); {
 			case member == r.self:
 			case said.at.Before(asked):
-				silent = append(silent, member)
+				silent = append(silent, p)
+			case said.copies[stream].writes == writingStopped:
+				stopped = append(stopped, p)
+				delete(found, p)
+				delete(seen, p)
+			case v.unsure && v.missing == 0:
+				silent = append(silent, p)
+				found[p] = d // Not decided yet, so it is asked again.
 			case !v.compared || v.open || mine.last < said.copies[stream].last:
-				if _, before := found[p]; !before && seen[p] {
-					found[p] = difference{}
+				switch {
+				case seen[p]:
+					found[p] = d
+				case before && d.since.IsZero():
+					delete(found, p)
 				}
 			case v.missing == 0:
 				delete(found, p)
 				delete(seen, p)
 			default:
-				d := found[p]
 				if d.since.IsZero() {
 					d.since = now
 				}
@@ -126,6 +166,5 @@ func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own
 			}
 		}
 	}
-	slices.Sort(silent)
-	return slices.Compact(silent)
+	return silent, stopped
 }

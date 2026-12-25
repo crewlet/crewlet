@@ -131,7 +131,7 @@ func TestAConsumerWonBackIsGivenUpAtOnce(t *testing.T) {
 		"won by another":    {"b", "S", 0},
 		"on another stream": {"a", "OTHER", 0},
 	} {
-		w := &Watch{ns: ownCopy{}, wake: make(chan struct{}, 1), record: recordOf("a")}
+		w := &Watch{ns: ownCopy{}, stopped: writesAll, wake: make(chan struct{}, 1), record: recordOf("a")}
 		w.record.look(copies(held("a", 197, 70, 266), false), copies(held("b", 266, 1, 266), false), noon)
 		w.record.moves("S", []string{"one"}, noon)
 		adv, err := json.Marshal(server.JSConsumerLeaderElectedAdvisory{Stream: c.stream, Consumer: "one", Leader: c.leader,
@@ -149,9 +149,17 @@ func TestAConsumerWonBackIsGivenUpAtOnce(t *testing.T) {
 	}
 }
 
-// Only the replicated consumers this member leads can be led by another instead.
+// Only the replicated consumers this member leads can be led by another instead. Of those it
+// holds alone only one that keeps nothing may be removed: whoever reads through it opens
+// another, and no letter is dropped with it.
+//
+// Mutation: take one with a name to come back to for alone, or one that acknowledges.
 func TestConsumersLedReadsTheOnesAnotherCouldLead(t *testing.T) {
 	t.Parallel()
+	set := func(c *server.ConsumerInfo, cfg server.ConsumerConfig) *server.ConsumerInfo {
+		c.Config = &cfg
+		return c
+	}
 	led := func(name, by string, others ...string) *server.ConsumerInfo {
 		c := &server.ConsumerInfo{Name: name, Cluster: &server.ClusterInfo{Leader: by}}
 		for _, o := range others {
@@ -160,10 +168,14 @@ func TestConsumersLedReadsTheOnesAnotherCouldLead(t *testing.T) {
 		return c
 	}
 	streams := []server.StreamDetail{{Name: "S", Consumer: []*server.ConsumerInfo{led("mine", "a", "b", "c"),
-		led("theirs", "b", "a", "c"), led("alone", "a"), {Name: "nobody's"}, nil}}}
-	got := consumersLed(&server.JSInfo{AccountDetails: []*server.AccountDetail{nil,
+		led("theirs", "b", "a", "c"), led("not told", "a"), {Name: "nobody's"}, nil,
+		set(led("a watch", "a"), server.ConsumerConfig{AckPolicy: server.AckNone}),
+		set(led("another's watch", "b"), server.ConsumerConfig{AckPolicy: server.AckNone}),
+		set(led("one to come back to", "a"), server.ConsumerConfig{AckPolicy: server.AckNone, Durable: "one to come back to"}),
+		set(led("a mailbox's", "a"), server.ConsumerConfig{AckPolicy: server.AckExplicit})}}}
+	got, alone := consumersLed(&server.JSInfo{AccountDetails: []*server.AccountDetail{nil,
 		{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: streams}, {Id: "OTHER", Streams: streams}}}, "a")
-	if !maps.EqualFunc(got, map[string][]string{"S": {"mine"}}, slices.Equal) {
-		t.Errorf("reads %v, want S's consumer mine alone", got)
+	if !maps.EqualFunc(got, map[string][]string{"S": {"mine"}}, slices.Equal) || !maps.EqualFunc(alone, map[string][]string{"S": {"a watch"}}, slices.Equal) {
+		t.Errorf("reads %v and alone %v, want S's consumer mine, and its watch alone", got, alone)
 	}
 }

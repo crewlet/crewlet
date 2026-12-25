@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 // ownCopyNow is the server of member a, as one whose copy of stream S is asked for at each
@@ -43,7 +45,12 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 	w := &Watch{record: r, wake: make(chan struct{}, 1), ns: ownCopyNow(func() *streamCopy {
 		c := mine(time.Since(began))
 		return &c
-	})}
+	}), stopped: func() ([]stoppedwrites.Stop, error) {
+		if mine(time.Since(began)).writes == writingStopped {
+			return []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "S"}}, nil
+		}
+		return nil, nil
+	}}
 	go func() {
 		for {
 			select {
@@ -69,12 +76,13 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 // never the minute after which that member says it itself. Only what lasts counts: two
 // whole copies differ for a moment while a message is dropped. This member's own copy
 // proves nothing where it is the shorter one, or is behind and holds what the stream has
-// dropped since. One known by its peer id alone is called by that. Where no look can tell, a
-// copy seen lacking before still is, for as long as the alarm has this member left alone.
+// dropped since, or is no longer written; theirs is told of as that then. Where no look can
+// tell, a copy seen lacking before still is, for as long as the alarm has this member left
+// alone. One known by its peer id alone is called by that.
 //
-// Mutation: count the first look; count a copy here that is behind; forget what was seen
-// before; let an open count end what was found; look the other way round; or begin a look past
-// the three seconds.
+// Mutation: compare a copy that is no longer written, or take one that can't be told for whole;
+// count the first look, or a copy here that is behind; forget what was seen before; let an open
+// count end what was found; look the other way round; or begin a look past the three seconds.
 func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	t.Parallel()
 	whole := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -101,6 +109,7 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		before fullness
 		short  bool
 		lacks  []string
+		stops  []string
 		silent []string
 		// within is how long it takes at most.
 		within time.Duration
@@ -175,6 +184,48 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				}
 				return answers
 			}, silent: []string{"b"}, within: 4 * time.Second},
+		"one no longer written": {says: always(said(whole("b")), said(stopped(held("c", 200, 1, 200)))), stops: []string{"c"}},
+		"one no longer written that lacked some": {before: copyLacking,
+			says: always(said(whole("b")), said(stopped(held("c", 200, 1, 200)))), stops: []string{"c"}},
+		"one that stops being written while it is compared": {
+			says: func(after time.Duration) map[string]report {
+				c := short("c")
+				if after > 0 {
+					c = stopped(c)
+				}
+				return map[string]report{"b": said(whole("b")), "c": said(c)}
+			}, stops: []string{"c"}, within: lacksEvery + 2*askSpacing},
+		// It holds what the others have dropped since.
+		"this one no longer written": {mine: func(time.Duration) streamCopy { return stopped(whole("a")) },
+			says: always(said(short("b")), said(short("c")))},
+		"this one no longer written while they are compared": {
+			mine: func(after time.Duration) streamCopy {
+				if after > lacksFor/2 {
+					return stopped(whole("a"))
+				}
+				return whole("a")
+			},
+			says: always(said(short("b")), said(short("c"))), within: lacksFor + lacksEvery},
+		"one that can't say whether it is written": {says: always(said(whole("b")), said(untold(whole("c")))),
+			silent: []string{"c"}, within: 3 * time.Second},
+		"one that can say at last": {
+			says: func(after time.Duration) map[string]report {
+				c := whole("c")
+				if after < lacksFor {
+					c = untold(c)
+				}
+				return map[string]report{"b": said(whole("b")), "c": said(c)}
+			}, within: lacksFor + lacksEvery},
+		"one that says at last, and can't be told apart then": {
+			says: func(after time.Duration) map[string]report {
+				c := held("c", 200, 1, 200)
+				if after < lacksFor {
+					c = untold(whole("c"))
+				}
+				return map[string]report{"b": said(whole("b")), "c": said(c)}
+			}, within: lacksFor + lacksEvery},
+		"one that lacks some, and can't say whether it is written": {says: always(said(whole("b")), said(untold(short("c")))),
+			lacks: []string{"c"}, within: lacksFor + lacksEvery + askSpacing},
 		"one that gives no answer": {says: func(time.Duration) map[string]report {
 			return map[string]report{"b": said(whole("b"))}
 		}, silent: []string{"c"}, within: hearWait + askSpacing},
@@ -192,16 +243,19 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				if tc.short {
 					w.record.differs[pair{"S", idOf("b")}] = difference{missing: 1}
 				}
-				lacking, silent, err := w.OthersLack(t.Context())
+				got, err := w.OthersLack(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := map[string][]string{}
-				if len(tc.lacks) > 0 {
-					want["S"] = tc.lacks
+				of := func(members []string) map[string][]string {
+					if len(members) == 0 {
+						return nil
+					}
+					return map[string][]string{"S": members}
 				}
-				if !maps.EqualFunc(lacking, want, slices.Equal[[]string]) || !slices.Equal(silent, tc.silent) {
-					t.Errorf("lacking %v with %q silent, want %v and %q", lacking, silent, want, tc.silent)
+				if !maps.EqualFunc(got.Lacking, of(tc.lacks), slices.Equal[[]string]) || !maps.EqualFunc(got.Stopped, of(tc.stops), slices.Equal[[]string]) ||
+					!slices.Equal(got.Silent, tc.silent) {
+					t.Errorf("found %+v, want %q lacking, %q stopped and %q silent", got, tc.lacks, tc.stops, tc.silent)
 				}
 				if took := time.Since(began); took > max(tc.within, askSpacing) {
 					t.Errorf("told after %v, want it within %v", took, max(tc.within, askSpacing))
@@ -224,15 +278,15 @@ func TestAComparisonThatEndsEarlySaysSo(t *testing.T) {
 			})
 		ctx, cancel := context.WithTimeout(t.Context(), lacksFor/2)
 		defer cancel()
-		if lacking, _, err := w.OthersLack(ctx); !errors.Is(err, context.DeadlineExceeded) || lacking != nil {
-			t.Errorf("cut off: %v, %v", lacking, err)
+		if got, err := w.OthersLack(ctx); !errors.Is(err, context.DeadlineExceeded) || got.Lacking != nil {
+			t.Errorf("cut off: %+v, %v", got, err)
 		}
 		w.ns = ownCopyNow(func() *streamCopy { return nil })
-		if lacking, _, err := w.OthersLack(t.Context()); err == nil {
-			t.Errorf("with its own copies unread: %v", lacking)
+		if got, err := w.OthersLack(t.Context()); err == nil {
+			t.Errorf("with its own copies unread: %+v", got)
 		}
 	})
-	if lacking, silent, err := (*Watch)(nil).OthersLack(t.Context()); len(lacking) > 0 || len(silent) > 0 || err != nil {
-		t.Errorf("a member with no others: %v, %q, %v", lacking, silent, err)
+	if got, err := (*Watch)(nil).OthersLack(t.Context()); len(got.Lacking)+len(got.Stopped)+len(got.Silent) > 0 || err != nil {
+		t.Errorf("a member with no others: %+v, %v", got, err)
 	}
 }

@@ -394,7 +394,7 @@ func (e *embeddedServer) watchCopies(ctx context.Context) error {
 		system.Close()
 		return fmt.Errorf("jetstream: connect to hand a stream's lead over: %w", err)
 	}
-	if e.copies, err = shortcopy.Start(ctx, e.ns, e.storeDir, system, engine); err != nil {
+	if e.copies, err = shortcopy.Start(ctx, e.ns, e.storeDir, e.stopped.Look, system, engine); err != nil {
 		return fmt.Errorf("jetstream: compare this member's copies: %w", err)
 	}
 	return nil
@@ -416,12 +416,11 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 // waits until the member is routed to enough others.
 func (s *Server) ShortCopies() []shortcopy.Short { return s.embedded.copies.Short() }
 
-// OthersLack is the streams another member holds fewer messages of than this node's
-// embedded broker, now, each with the members that do, and the members that gave no
-// answer ([shortcopy.Watch.OthersLack]). None where [Queue.ShortCopies] has none.
-func (q *Queue) OthersLack(ctx context.Context) (lacking map[string][]string, silent []string, err error) {
+// OthersLack is what the other members' copies lack of this node's embedded broker's, now
+// ([shortcopy.Watch.OthersLack]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) OthersLack(ctx context.Context) (shortcopy.Others, error) {
 	if q.embedded == nil {
-		return nil, nil, nil
+		return shortcopy.Others{}, nil
 	}
 	return q.embedded.copies.OthersLack(ctx)
 }
@@ -430,7 +429,7 @@ func (q *Queue) OthersLack(ctx context.Context) (lacking map[string][]string, si
 // anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
 func (q *Queue) RefillShortCopies(ctx context.Context) {
 	if q.embedded != nil {
-		q.embedded.copies.Refill(ctx, q.embedded.stopped.Look, q.cfg.RefillSettled)
+		q.embedded.copies.Refill(ctx, q.cfg.RefillSettled)
 	}
 }
 

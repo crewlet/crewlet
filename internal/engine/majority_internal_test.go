@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
@@ -163,6 +164,8 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 type comparedQueue struct {
 	queue.EventQueue
 	lacking map[string][]string
+	// still is who no longer writes which stream.
+	still   map[string][]string
 	silent  []string
 	fail    error
 	stopped []stoppedwrites.Stop
@@ -171,12 +174,12 @@ type comparedQueue struct {
 	asked  int
 }
 
-func (q *comparedQueue) OthersLack(context.Context) (map[string][]string, []string, error) {
+func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 	q.asked++
 	if q.during != nil {
 		q.during()
 	}
-	return q.lacking, q.silent, q.fail
+	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Silent: q.silent}, q.fail
 }
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }
@@ -192,7 +195,11 @@ var (
 // gives no answer isn't taken for whole, and one that is down is nobody's to wait for here.
 // What this node no longer writes keeps it from nothing: only its own start mends that.
 //
-// Mutation: take a silent member for whole, or wait for one that is down; count a stream
+// ONE THAT ANOTHER NO LONGER WRITES IS NONE OF A MAJORITY, though its leader calls it level: that
+// node is restarted first. A node that has such a copy itself doesn't wait for it, or the two
+// would wait for each other.
+//
+// Mutation: count such a copy, or hold a node that has one itself for another's; take a silent member for whole, or wait for one that is down; count a stream
 // this node no longer writes, or a majority it is no part of; or let what stopped with a
 // consumer excuse its stream.
 func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
@@ -205,6 +212,19 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	atRisk := jsapi.Stream{Name: "C", Replicas: 3, Leader: "node-b", Peers: []jsapi.StreamPeer{
 		{Node: "node-a", ID: raftpeer.IDOf("node-a"), Current: true},
 		{Node: "node-e", ID: raftpeer.IDOf("node-e"), Offline: true}}}
+	// Each led here and level at every other, by the leader's word.
+	level := func(name string, others ...string) jsapi.Stream {
+		s := jsapi.Stream{Name: name, Replicas: len(others) + 1, Leader: "node-a"}
+		for _, node := range others {
+			s.Peers = append(s.Peers, jsapi.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: true})
+		}
+		return s
+	}
+	ofThree, ofFive := level("T", "node-b", "node-c"), level("F", "node-b", "node-c", "node-d", "node-e")
+	fifthDown := level("F", "node-b", "node-c", "node-d", "node-e")
+	fifthDown.Peers[3].Offline = true
+	elsewhere := level("U", "node-b", "node-c")
+	elsewhere.Leader = "node-d"
 	for name, tc := range map[string]struct {
 		queue   comparedQueue
 		streams []jsapi.Stream
@@ -233,6 +253,24 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `the copy of 1 stream on "node-b" lacks messages`},
 		"no comparison": {queue: comparedQueue{fail: unread}, fails: unread.Error()},
 
+		"one no longer written, of three": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}}}, streams: []jsapi.Stream{ofThree},
+			waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first`},
+		"one no longer written, and only its peer id is told": {queue: comparedQueue{still: map[string][]string{"T": {raftpeer.IDOf("node-b")}}},
+			streams: []jsapi.Stream{ofThree}, waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first`},
+		"two no longer written": {queue: comparedQueue{still: map[string][]string{"T": {"node-b", "node-c"}}}, streams: []jsapi.Stream{ofThree},
+			waits: `"node-b" and "node-c" no longer write their copies of 1 stream and have to be restarted first`},
+		"one no longer written, of five": {queue: comparedQueue{still: map[string][]string{"F": {"node-b"}}}, streams: []jsapi.Stream{ofFive}},
+		"one no longer written beside one that is down": {queue: comparedQueue{still: map[string][]string{"F": {"node-b"}}}, streams: []jsapi.Stream{fifthDown},
+			down: []string{"node-e"}, waits: `"node-e" isn't running and "node-b" no longer writes its copy of 1 stream and has to be restarted first`},
+		"one no longer written of a stream that isn't held here": {queue: comparedQueue{still: map[string][]string{"U": {"node-b"}}},
+			streams: []jsapi.Stream{elsewhere}},
+		"one no longer written there, and one here": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}},
+			stopped: stop(stoppedwrites.Stream, "OTHER")}, streams: []jsapi.Stream{ofThree}},
+		"one no longer written there, and the list of streams here": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}},
+			stopped: stop(stoppedwrites.Metadata, "")}, streams: []jsapi.Stream{ofThree}},
+		"one no longer written there, and a consumer here": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}},
+			stopped: stop(stoppedwrites.Consumer, "OTHER")}, streams: []jsapi.Stream{ofThree},
+			waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first`},
 		"of a stream no longer written here": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}},
 			stopped: stop(stoppedwrites.Stream, "A")}},
 		"of that one and another": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-b"}},

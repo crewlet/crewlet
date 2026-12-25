@@ -36,6 +36,10 @@ or two stops without any one of them, whenever it goes. And a copy that the
 node's own broker no longer writes counts for neither rule, since only its next
 start mends that.
 
+A copy that another node's broker no longer writes is none of the majority, though
+the stream's leader calls it level: that node goes first. A node that has such a
+copy itself doesn't wait for another's, or the two would wait for each other.
+
 ## Why the obvious alternatives are wrong
 
 **Leaving it to what runs the nodes** works until two things run them. A

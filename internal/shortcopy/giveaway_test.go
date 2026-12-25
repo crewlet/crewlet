@@ -101,7 +101,7 @@ func (g *groupOfThree) watch(t *testing.T) *Watch {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Watch{ns: ns, engine: engine, streams: js, record: recordOf("a")}
+	return &Watch{ns: ns, stopped: writesAll, engine: engine, streams: js, record: recordOf("a")}
 }
 
 func answer(t *testing.T, m *nats.Msg, v any) {

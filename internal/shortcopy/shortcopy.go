@@ -25,7 +25,8 @@
 //
 // From the servers, over no protocol of the engine's: each member answers
 // `$SYS.REQ.SERVER.PING.JSZ` on the system account, which only this fleet's
-// members share, and is read in process for its own half. An answer counts for
+// members share, and is read in process for its own half. Just before, each says whether
+// it still writes its copies (HEALTHZ), below. An answer counts for
 // a stream only where it speaks of the same raft group and comes from a server
 // the group counts ([judge]).
 //
@@ -46,7 +47,8 @@
 //     time, so there a difference must stand for a minute.
 //   - A PURGE or a delete adds no sequence, and no setting tells a stream that has
 //     them. A look between two members' purges can cost an election nobody
-//     needed, but no alarm, which takes a minute's looks in a row. Measured with
+//     needed, and so can the return of a member that missed them, but no alarm,
+//     which takes a minute's looks in a row. Measured with
 //     three whole copies under 28 puts and deletes a second: three such elections
 //     in 170 s, and one of 4,749 writes failed.
 //
@@ -55,6 +57,27 @@
 // copy missed is repaired by the server's next snapshot. But two copies can each
 // hold what the other lacks, which no count shows. So a copy that is refilled is
 // never deleted for it: its blocks are set aside first.
+//
+// # A copy that is no longer written
+//
+// After a failed write a server refuses the stream until it starts again, and answers on
+// (internal/stoppedwrites). Its copy stands still while the others add and drop, so it soon
+// holds more than they do and lacks what is new. IT IS COMPARED WITH NONE ([judge]): it gets no
+// lead, calls no other copy short or whole, and nothing is refilled from it. How full it is
+// is an answer of its own ([copyStopped]), beside whole, lacking and not known.
+//
+// Its server says so in its health check, which ends before the streams while the metadata
+// group has no leader ([writingUntold] has for how long). THEN A LOSS IS ACTED ON AND
+// NOTHING IS TAKEN FOR WHOLE: a short leader that waited for the word would lead for as long
+// as a whole fleet takes to start. What only such looks found goes again if the copy turns
+// out to stand still ([record.look]).
+//
+// ITS MEMBER GIVES UP WHAT IS READ THROUGH IT ([record.leaves]). The server moves the stream's
+// lead alone. Measured: a mailbox's consumer led there was handed none of 263 letters in 270 s,
+// and none of 28 watches kept there heard the next write. So a consumer goes to a member that
+// writes its copy, and one that this member alone holds, which keeps nothing, is removed: its
+// reader opens another. Not to a copy that was seen to lack messages: a consumer steps over
+// those for good, and what waits is lost to nobody.
 //
 // # Who acts, and what ends it
 //
@@ -227,7 +250,7 @@
 // after its start, and in a fleet restarted one member after the other the last one that
 // holds a message could be gone by then. ONE JUDGEMENT FOR BOTH: the same counts decide, and
 // where they can't, what the last look that could tell found stands for the stop as for the
-// alarm.
+// alarm. A copy that is no longer written is told of as that: its member goes first.
 //
 // # What it does not cover
 //
@@ -241,7 +264,9 @@
 // lost messages and comes back with others that were stopped before the last one can do
 // the same within milliseconds of its election: a race the hand-over can lose.
 // A consumer led by a short copy until the look, or of a single copy placed on it,
-// steps over what it lacks. docs/guides/deployment.md says each to an operator.
+// steps over what it lacks. And a loss that only a copy which is no longer written could
+// show is seen once its server has started again. docs/guides/deployment.md says each to an
+// operator.
 package shortcopy
 
 import (
@@ -337,6 +362,9 @@ type streamCopy struct {
 	bytes           uint64
 	copies          int
 	lowered, moving bool
+
+	// writes is whether its server still writes it.
+	writes writing
 }
 
 // counts is what c's server says of it, for a note.
@@ -417,14 +445,18 @@ type verdict struct {
 	// settles marks a loss that must stand for lookEvery to be one, since
 	// whole copies of such a stream differ for a moment too.
 	settles bool
+	// unsure is a comparison with a copy that may no longer be written.
+	unsure bool
 }
 
-// judge compares own with other (the package doc has the rule).
+// judge compares own with other (the package doc has the rule). ONE THAT IS NO LONGER WRITTEN IS
+// COMPARED WITH NONE, whichever of the two it is.
 func judge(own, other streamCopy) verdict {
-	if own.group == "" || own.group != other.group || !slices.Contains(own.members, other.member) {
+	if own.group == "" || own.group != other.group || !slices.Contains(own.members, other.member) ||
+		own.writes == writingStopped || other.writes == writingStopped {
 		return verdict{}
 	}
-	v := verdict{compared: true}
+	v := verdict{compared: true, unsure: own.writes == writingUntold || other.writes == writingUntold}
 	if other.msgs <= own.msgs {
 		return v
 	}
@@ -443,7 +475,8 @@ func judge(own, other streamCopy) verdict {
 		return v
 	}
 	if own.msgs > 0 && own.firstAt.Sub(other.firstAt) <= max(own.at.Sub(other.at), 0)+expiryMargin {
-		return verdict{compared: true}
+		v.missing, v.settles = 0, false
+		return v
 	}
 	v.settles = true
 	return v
@@ -486,6 +519,8 @@ type difference struct {
 	// where it wasn't. A person is told that; what is done goes by since, as for any other.
 	known   time.Time
 	missing uint64
+	// unsure is whether no look that found it could tell whether the other copy is written.
+	unsure bool
 }
 
 // stands is whether looks a lookEvery apart found it.
@@ -556,9 +591,11 @@ type record struct {
 	// moved is when a consumer was given up that this member hasn't won since.
 	moved map[consumer]time.Time
 	// said is each other member's latest report, for what takes the whole group or
-	// asks who is there; held why a short copy is not taken anew, and filling the ones
-	// that were and haven't been seen whole since.
+	// asks who is there, and healths which copies its server writes; held why a short
+	// copy is not taken anew, and filling the ones that were and haven't been seen whole
+	// since.
 	said    map[peerID]report
+	healths map[peerID]health
 	held    map[string]string
 	filling map[string]Short
 	// halted is the short streams that take no writes, with whom each lacks, and unled since
@@ -577,9 +614,9 @@ type record struct {
 	asked   time.Time
 }
 
-// lacks is the members that a stream without a leader does without: away ones, and ones
-// whose servers switched their streams off.
-type lacks struct{ away, off []peerID }
+// lacks is the members that a stream without a leader does without: away ones, ones whose
+// servers switched their streams off, and ones whose servers no longer write its copy.
+type lacks struct{ away, off, stopped []peerID }
 
 // report is one member's copies, by stream, as they came in.
 type report struct {
@@ -643,7 +680,7 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{self: idOf(self), names: names{idOf(self): self}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, moved: map[consumer]time.Time{}, said: map[peerID]report{}, held: map[string]string{},
+		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, moved: map[consumer]time.Time{}, said: map[peerID]report{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
 }
@@ -668,12 +705,16 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		v := judge(mine, theirs)
 		p := pair{stream, theirs.member}
 		if !v.compared {
-			// Not known is not whole: a difference already found stands.
+			// Not known is not whole: a difference already found stands. But not one that a
+			// copy which stands still now may have shown for that alone.
+			if d := r.differs[p]; theirs.writes == writingStopped && (d.unsure || !d.stands() && d.known.IsZero()) {
+				delete(r.differs, p)
+			}
 			continue
 		}
-		r.heard[p] = true
-		if !v.open {
-			r.judged[p] = true
+		if !v.unsure {
+			r.heard[p] = true
+			r.judged[p] = r.judged[p] || !v.open
 		}
 		switch {
 		case v.open:
@@ -681,6 +722,8 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 				r.asks[stream]--
 				again = true
 			}
+			continue
+		case v.missing == 0 && v.unsure:
 			continue
 		case v.missing == 0:
 			if r.mends(p, mine.dropsOnAcks, now) {
@@ -696,14 +739,18 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 			d.known = k.Since // The restart in between made nothing whole.
 		}
 		if !found || d.since.After(d.last) || (!d.stands() && now.Sub(d.last) > maxUnseen) {
-			d.since = now
+			d.since, d.unsure = now, true
 		}
-		d.last, d.missing = now, v.missing
+		// A LOSS UNTIL THE OTHER SAYS THAT ITS COPY STANDS STILL: waiting for its word would
+		// leave a short copy the lead for as long as a whole fleet takes to start.
+		d.last, d.missing, d.unsure = now, v.missing, d.unsure && v.unsure
 		r.differs[p] = d
 		if _, tell := d.told(); tell && !told {
 			r.weighAnew(stream)
 		}
-		r.compared(stream, p.member, mine.members)
+		if !v.unsure {
+			r.compared(stream, p.member, mine.members)
+		}
 		if !mine.leads || (v.settles && !d.stands()) {
 			continue
 		}
@@ -745,7 +792,8 @@ func (r *record) fullest(stream string) (member peerID, short bool) {
 }
 
 // weigh notes how full the copies are that one member just reported, against the fullest one
-// there is now: that of the member this one's is short of, or this one's.
+// there is now: that of the member this one's is short of, or this one's. Where that member is
+// away or no longer writes it, a copy no fuller than the short one here isn't whole any more.
 func (r *record) weigh(theirs map[string]streamCopy, now time.Time) {
 	for stream, c := range theirs {
 		member, short := r.fullest(stream)
@@ -756,15 +804,18 @@ func (r *record) weigh(theirs map[string]streamCopy, now time.Time) {
 			r.full[stream] = map[peerID]fullness{}
 		}
 		full, is := r.full[stream], r.full[stream][c.member]
+		fullest := r.said[member].copies[stream]
 		switch {
 		case !short:
-			full[c.member] = fullnessOf(judge(c, r.own[stream]), is)
+			full[c.member] = c.fullness(r.own[stream], is)
 		case c.member == member:
-			full[c.member] = copyWhole
-		case !r.away(member, now):
-			full[c.member] = fullnessOf(judge(c, r.said[member].copies[stream]), is)
+			full[c.member] = c.fullness(c, is)
+		case !r.away(member, now) && fullest.writes != writingStopped:
+			full[c.member] = c.fullness(fullest, is)
 		case is == copyWhole && judge(r.own[stream], c) == verdict{compared: true}:
-			full[c.member] = copyUnseen // No fuller than a short one now.
+			full[c.member] = copyUnseen
+		default:
+			full[c.member] = c.fullness(streamCopy{}, is)
 		}
 	}
 }
@@ -775,7 +826,7 @@ func (r *record) weighAnew(stream string) {
 	member, _ := r.fullest(stream)
 	for other, said := range r.said {
 		if c, holds := said.copies[stream]; holds && other != member && r.full[stream] != nil {
-			r.full[stream][other] = fullnessOf(judge(c, r.said[member].copies[stream]), copyUnseen)
+			r.full[stream][other] = c.fullness(r.said[member].copies[stream], copyUnseen)
 		}
 	}
 }
@@ -844,6 +895,20 @@ func (r *record) shortHere(stream string) bool {
 	return false
 }
 
+// leaves is the streams of own that this member no longer writes and member does, by the copies
+// it just reported: their consumers get nothing new here. NOT TO A COPY SEEN TO LACK MESSAGES,
+// which steps over them for good, where waiting here loses none.
+func (r *record) leaves(member peerID, own, theirs map[string]streamCopy) (streams []string) {
+	for stream, mine := range own {
+		c := theirs[stream]
+		if mine.writes == writingStopped && c.writes == writingOn && c.group == mine.group && r.full[stream][member] != copyLacking {
+			streams = append(streams, stream)
+		}
+	}
+	slices.Sort(streams)
+	return streams
+}
+
 // giveUp is the streams whose consumers this member may not lead: the look at now
 // found its copy short. One look does, on a mailbox too.
 func (r *record) giveUp(now time.Time) (streams []string) {
@@ -870,13 +935,13 @@ func (r *record) moves(stream string, led []string, now time.Time) (names []stri
 	return names
 }
 
-// suspect is whether this member's copy of stream is known to be short, or may be and
-// asking can tell: no look has held it yet, or a member that is there was never compared
-// with it. One that is away, or has its streams off, can't tell, its consumers are won by
-// the hundred just then, and everyone is asked when it is back ([Watch.announced]).
+// suspect is whether this member's copy of stream is known to be short or to stand still, or
+// may be short and asking can tell: no look has held it yet, or a member that is there was
+// never compared with it. One that is away, or has its streams off, can't tell, its consumers
+// are won by the hundred just then, and everyone is asked when it is back ([Watch.announced]).
 func (r *record) suspect(stream string, now time.Time) bool {
 	members, held := r.groups[stream]
-	return !held || slices.ContainsFunc(members, func(member peerID) bool {
+	return !held || r.own[stream].writes == writingStopped || slices.ContainsFunc(members, func(member peerID) bool {
 		p := pair{stream, member}
 		if _, short := r.differs[p]; short {
 			return true
@@ -1003,7 +1068,7 @@ func (r *record) halt(stream string, now time.Time) string {
 		}
 		return first
 	}
-	if len(without.away)+len(without.off) == 0 {
+	if len(without.away)+len(without.off)+len(without.stopped) == 0 {
 		says := ": restart the member that raises stream_writes_stopped, once its volume is well"
 		if first := toCopy(r.groups[stream]); len(first) > 0 {
 			says += " (if that is " + words.Or(first) + ", copy its stream.store_dir while it is stopped)"
@@ -1030,11 +1095,15 @@ func (r *record) halt(stream string, now time.Time) string {
 		}
 		next = "; "
 	}
-	for _, member := range without.off {
-		_, restart := again(r.copyFirst(stream, member, now))
-		says += next + "the broker of " + string(r.names.said(member)) + " switched its streams off: " + restart
-		next = "; "
+	restarts := func(members []peerID, why string) {
+		for _, member := range members {
+			_, restart := again(r.copyFirst(stream, member, now))
+			says += next + "the broker of " + string(r.names.said(member)) + why + restart
+			next = "; "
+		}
 	}
+	restarts(without.off, " switched its streams off: ")
+	restarts(without.stopped, " no longer writes its copy: ")
 	return says
 }
 

@@ -47,12 +47,18 @@ func TestHowFullACopyIsGoesByTheLastLookThatCouldTell(t *testing.T) {
 		is        verdict
 		was, want fullness
 	}{
-		"not compared":            {verdict{}, copyLacking, copyLacking},
-		"open":                    {verdict{compared: true, open: true}, copyLacking, copyLacking},
-		"open, never seen":        {verdict{compared: true, open: true}, copyUnseen, copyUnseen},
-		"nothing missing":         {verdict{compared: true}, copyLacking, copyWhole},
-		"some missing":            {verdict{compared: true, missing: 1}, copyWhole, copyLacking},
-		"some of a mailbox's not": {verdict{compared: true, missing: 1, settles: true}, copyWhole, copyUnseen},
+		"not compared":                              {verdict{}, copyLacking, copyLacking},
+		"open":                                      {verdict{compared: true, open: true}, copyLacking, copyLacking},
+		"open, never seen":                          {verdict{compared: true, open: true}, copyUnseen, copyUnseen},
+		"nothing missing":                           {verdict{compared: true}, copyLacking, copyWhole},
+		"some missing":                              {verdict{compared: true, missing: 1}, copyWhole, copyLacking},
+		"some of a mailbox's not":                   {verdict{compared: true, missing: 1, settles: true}, copyWhole, copyUnseen},
+		"nothing missing, one maybe not written":    {verdict{compared: true, unsure: true}, copyLacking, copyLacking},
+		"some missing, one maybe not written":       {verdict{compared: true, missing: 1, unsure: true}, copyWhole, copyLacking},
+		"written again, not compared":               {verdict{}, copyStopped, copyUnseen},
+		"written again, open":                       {verdict{compared: true, open: true}, copyStopped, copyUnseen},
+		"written again, whole":                      {verdict{compared: true}, copyStopped, copyWhole},
+		"written again, whole, maybe stopped again": {verdict{compared: true, unsure: true}, copyStopped, copyUnseen},
 	} {
 		if got := fullnessOf(c.is, c.was); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -60,8 +66,37 @@ func TestHowFullACopyIsGoesByTheLastLookThatCouldTell(t *testing.T) {
 	}
 }
 
+// A COPY ITS SERVER NO LONGER WRITES IS NEITHER WHOLE NOR LACKING, whatever it holds and was taken
+// for: it lacks what came since, and holds what the others may have dropped or lost. Nor does
+// it make another one either.
+//
+// Mutation: leave it what it was taken for, or judge it by its counts.
+func TestACopyThatStandsStillIsNeitherWholeNorLacking(t *testing.T) {
+	t.Parallel()
+	whole, short := held("b", 266, 1, 266), held("c", 197, 70, 266)
+	for _, was := range []fullness{copyUnseen, copyWhole, copyLacking, copyStopped} {
+		for name, c := range map[string]struct{ is, against streamCopy }{
+			"as full": {whole, held("a", 266, 1, 266)}, "short": {short, whole}, "against one that stands still too": {whole, stopped(short)}, "against none": {whole, streamCopy{}},
+		} {
+			if got := stopped(c.is).fullness(c.against, was); got != copyStopped {
+				t.Errorf("%s, taken for %q: %q, want it stopped", name, was, got)
+			}
+		}
+		want := was
+		if was == copyStopped {
+			want = copyUnseen
+		}
+		if got := short.fullness(stopped(whole), was); got != want {
+			t.Errorf("a short copy taken for %q, held against one that stands still: %q, want %q", was, got, want)
+		}
+	}
+}
+
 // A MEMBER'S STORE IS COPIED FIRST UNLESS SOMETHING RULES OUT THAT IT IS THE ONLY WHOLE ONE: it
-// was seen to lack messages, or another whole one holds all that it does.
+// was seen to lack messages, or another whole one holds all that it does. One that stood still may
+// be the last that holds what the others lost before that, and rules it out for nobody.
+//
+// Mutation: take one that stands still for lacking, or for whole.
 func TestAStoreIsCopiedFirstUnlessItIsKnownNotToBeTheOnlyWholeOne(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -76,6 +111,12 @@ func TestAStoreIsCopiedFirstUnlessItIsKnownNotToBeTheOnlyWholeOne(t *testing.T) 
 		"whole, as another is":        {copyWhole, copyWhole, "", false},
 		"whole, and another was":      {copyWhole, copyWhole, "c", true},
 		"lacking, another unseen":     {copyLacking, copyUnseen, "", false},
+		"stopped, another whole":      {copyStopped, copyWhole, "", false},
+		"stopped, and another was":    {copyStopped, copyWhole, "c", true},
+		"stopped, another lacking":    {copyStopped, copyLacking, "", true},
+		"stopped, as another is":      {copyStopped, copyStopped, "", true},
+		"whole, another stopped":      {copyWhole, copyStopped, "", true},
+		"never seen, another stopped": {copyUnseen, copyStopped, "", true},
 	} {
 		copies := map[peerID]fullness{idOf("b"): c.b, idOf("c"): c.c}
 		if got := copyFirst(idOf("b"), copies, func(other peerID) bool { return other != idOf(c.behind) }); got != c.want {

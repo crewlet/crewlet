@@ -701,16 +701,19 @@ members a restart is refused:
 
 - **while the metadata group, or a stream the node holds a copy of, would be left
   without a majority** of its copies, since another member is down, is still
-  catching up or is being given its copy. What is kept in one copy or two stops
-  without any one of them whenever it goes, so a fleet of one or two members is
-  never refused for that;
+  catching up, is being given its copy, or
+  [no longer writes it](deployment.md#a-stream-that-is-no-longer-written) and has
+  to be restarted first. What is kept in one copy or two stops without any one of
+  them whenever it goes, so a fleet of one or two members is never refused for
+  that;
 - **while another member's copy of a stream lacks messages** that the node's own
   copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
   The member with that copy fills it by itself, and its `stream_copy_short` alarm
   says how far that is.
 
 A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
-counts for neither, since only a restart mends that.
+counts for neither, since only a restart mends that. Nor does such a node wait for
+another one's: two of them would wait for each other.
 
 A drain can take as long as a turn, so the node asks all of it again once it has
 drained, and waits, still serving, until it may go.

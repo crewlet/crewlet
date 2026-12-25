@@ -82,10 +82,9 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 					want[name] = []string{c.Configs[short].ServerName}
 				}
 			}
-			got, silent, err := q.OthersLack(t.Context())
-			if err != nil || len(silent) > 0 || !maps.EqualFunc(got, want, slices.Equal) {
-				t.Errorf("%s member %d finds that the others lack %v (%v), with no answer from %v; want %v",
-					when, member, got, err, silent, want)
+			got, err := q.OthersLack(t.Context())
+			if err != nil || len(got.Silent)+len(got.Stopped) > 0 || !maps.EqualFunc(got.Lacking, want, slices.Equal) {
+				t.Errorf("%s member %d finds of the others %+v (%v); want them to lack %v", when, member, got, err, want)
 			}
 		}
 	}

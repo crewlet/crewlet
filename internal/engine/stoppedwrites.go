@@ -20,6 +20,9 @@ type unwritten struct {
 	streams       map[string]bool
 }
 
+// any is whether there is such a copy.
+func (u unwritten) any() bool { return u.all || u.metadata || len(u.streams) > 0 }
+
 func (e *Engine) unwritten() unwritten {
 	out := unwritten{streams: map[string]bool{}}
 	b, ok := e.backends.Queue.(brokerWrites)

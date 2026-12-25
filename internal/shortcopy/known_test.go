@@ -70,13 +70,13 @@ func TestAStopSaysWhatItCouldNotList(t *testing.T) {
 		t.Errorf("listed %+v (%v), and said %v; want S listed, and BLOCKED said", list, readErr, err)
 	}
 	for name, ns := range map[string]ownServer{"no answer": brokenServer{errors.New("no answer")}, "its streams off": brokenServer{}} {
-		w := &Watch{ns: ns, storeDir: storeDir, record: recordOf("a")}
+		w := &Watch{ns: ns, stopped: writesAll, storeDir: storeDir, record: recordOf("a")}
 		if err := w.LeaveList()(); err == nil || !strings.Contains(err.Error(), "read this member's copies") {
 			t.Errorf("%s: the stop says %v", name, err)
 		}
 	}
 	mine := with(held("a", 197, 70, 266), func(c *streamCopy) { c.copies, c.leader = 3, idOf("b") })
-	w := &Watch{ns: ownCopy{&mine}, storeDir: storeDir, record: recordOf("a")}
+	w := &Watch{ns: ownCopy{&mine}, stopped: writesAll, storeDir: storeDir, record: recordOf("a")}
 	w.record.full["S"] = map[peerID]fullness{idOf("b"): copyWhole, idOf("c"): copyLacking}
 	if err := w.LeaveList()(); err != nil {
 		t.Fatal(err)
@@ -261,7 +261,7 @@ func TestAMemberThatRefillsNothingForgetsWhatIsGone(t *testing.T) {
 		"let go":               {in(with(leader(held("b", 266, 1, 266)), func(c *streamCopy) { c.members = ids("b", "c", "d") })), nil, 0, 0},
 		"there":                {in(leader(held("b", 266, 1, 266))), nil, 0, 1},
 	} {
-		w := &Watch{ns: ownCopy{}, storeDir: t.TempDir(), record: recordOf("a"), streams: noStreams{err: c.err}}
+		w := &Watch{ns: ownCopy{}, stopped: writesAll, storeDir: t.TempDir(), record: recordOf("a"), streams: noStreams{err: c.err}}
 		w.record.known["S"] = known{Stream: "S", Group: "S-1", Since: noon}
 		w.remember()
 		w.record.said[idOf("b")] = report{at: noon.Add(-c.at), copies: c.theirs}

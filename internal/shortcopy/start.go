@@ -23,8 +23,10 @@ import (
 )
 
 const (
-	// everyLog asks every server how far its raft logs go.
-	everyLog = "$SYS.REQ.SERVER.PING.RAFTZ"
+	// logsAsked asks a server, or everyone, how far its raft logs go, and logsSaid ends the
+	// subject of the answer.
+	logsAsked = "$SYS.REQ.SERVER.%s.RAFTZ"
+	logsSaid  = ".logs"
 
 	// askFor bounds the asking server's start and both questions. Three members of one
 	// host answered within 0.1 s; past this the member starts with the copy it has, and its
@@ -323,16 +325,19 @@ func letLogGo(storeDir string, self peerID, olds []*aside, leader streamCopy) er
 }
 
 // answers is what every member that answered one look said, by member, off the ones whose
-// servers switched their streams off, and names those of all the looks and the notes.
+// servers switched their streams off, healths what they write, and names those of all the
+// looks and the notes.
 type answers struct {
-	copies map[peerID]map[string]streamCopy
-	logs   map[peerID]map[string]raftLog
-	off    map[peerID]bool
-	names  names
+	copies  map[peerID]map[string]streamCopy
+	logs    map[peerID]map[string]raftLog
+	off     map[peerID]bool
+	healths map[peerID]health
+	names   names
 }
 
 func noAnswers(known names) answers {
-	return answers{copies: map[peerID]map[string]streamCopy{}, logs: map[peerID]map[string]raftLog{}, off: map[peerID]bool{}, names: known}
+	return answers{copies: map[peerID]map[string]streamCopy{}, logs: map[peerID]map[string]raftLog{}, off: map[peerID]bool{},
+		healths: map[peerID]health{}, names: known}
 }
 
 // raftLog is how far a member's log of a raft group goes, as its server tells.
@@ -402,22 +407,20 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 		return got, err
 	}
 	defer func() { _ = sub.Unsubscribe() }()
-	body, err := json.Marshal(asked)
+	err = askWrites(system, everyServer, in)
 	if err == nil {
-		err = system.PublishRequest(everyServer, in+".copies", body)
+		err = askCounts(system, everyServer, in)
 	}
 	for _, k := range short {
 		if err == nil {
-			body, err = json.Marshal(server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: k.Group})
-		}
-		if err == nil {
-			err = system.PublishRequest(everyLog, in+".logs", body)
+			err = askServer(system, logsAsked, everyServer, in+logsSaid,
+				server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: k.Group})
 		}
 	}
 	for err == nil && !got.all(self, short) {
 		var m *nats.Msg
 		if m, err = sub.NextMsgWithContext(ctx); err == nil {
-			got.take(m, strings.HasSuffix(m.Subject, ".copies"))
+			got.take(m)
 		}
 	}
 	if ctx.Err() != nil {
@@ -426,10 +429,11 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 	return got, err
 }
 
-func (a answers) take(m *nats.Msg, copies bool) {
+func (a answers) take(m *nats.Msg) {
 	var from struct {
 		Server struct {
 			Name string `json:"name"`
+			ID   string `json:"id"`
 		} `json:"server"`
 		Data json.RawMessage `json:"data"`
 	}
@@ -437,13 +441,23 @@ func (a answers) take(m *nats.Msg, copies bool) {
 		return
 	}
 	member := idOf(from.Server.Name)
-	if copies {
+	switch {
+	case strings.HasSuffix(m.Subject, writesSaid):
+		var check server.HealthStatus
+		if json.Unmarshal(from.Data, &check) == nil {
+			a.healths[member] = healthOf(from.Server.ID, &check, a.healths[member])
+		}
+		return
+	case strings.HasSuffix(m.Subject, countsSaid):
 		var info server.JSInfo
 		if json.Unmarshal(from.Data, &info) != nil {
 			return
 		}
 		held, told := copiesIn(&info, from.Server.Name)
 		maps.Copy(a.names, told)
+		word := a.healths[member]
+		word.mark(held)
+		a.healths[member] = word
 		if a.off[member] = info.Disabled; !info.Disabled {
 			a.copies[member] = held
 		}
@@ -517,7 +531,7 @@ func (k known) judge(self peerID, before, now answers) found {
 		f.why = k.behind(self, leader, was.last, head, now)
 	}
 	for _, m := range leader.members {
-		f.members[m] = noted{Name: now.names[m], Copy: fullnessOf(judge(copies[m], leader), copyUnseen)}
+		f.members[m] = noted{Name: now.names[m], Copy: copies[m].fullness(leader, copyUnseen)}
 	}
 	f.members[leader.member] = noted{Name: f.from, Copy: copyWhole}
 	f.may = f.why == "" && !f.gone
@@ -531,8 +545,8 @@ func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog,
 	copies, full := now.of(k.Stream), map[peerID]fullness{}
 	for member, m := range k.Members {
 		full[member] = m.Copy
-		if v := judge(copies[member], k.mine(self)); v.missing > 0 {
-			full[member] = fullnessOf(v, m.Copy) // It lacks what even this copy held.
+		if c := copies[member]; c.writes == writingStopped || judge(c, k.mine(self)).missing > 0 {
+			full[member] = c.fullness(k.mine(self), m.Copy) // It lacks what even this copy held, or stands still.
 		}
 	}
 	others := slices.DeleteFunc(slices.Clone(leader.members), func(m peerID) bool { return m == self || m == leader.member })
@@ -545,6 +559,8 @@ func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog,
 			return now.names.member(member) + "'s broker switched its streams off: " + restart
 		case !answered || !logged:
 			return now.names.member(member) + " is stopped or can't be reached: " + start
+		case copies[member].writes == writingStopped:
+			return now.names.member(member) + "'s broker no longer writes its copy: " + restart
 		}
 	}
 	for _, member := range others {

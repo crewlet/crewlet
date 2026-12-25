@@ -58,7 +58,7 @@ func TestOnlyAWriteErrorIsAStop(t *testing.T) {
 			unread: true,
 		},
 	} {
-		got, err := judge(&c.health)
+		got, err := Judge(&c.health)
 		if errors.Is(err, ErrUnread) != c.unread {
 			t.Errorf("%s: the error is %v, want unread %t", name, err, c.unread)
 		}

@@ -7,6 +7,8 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 // nameOf is the name of one of the tests' members, none for no member.
@@ -59,7 +61,7 @@ func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 		"one without JetStream":              {&server.ServerInfo{Name: "x"}, off, false, false},
 	} {
 		own := held("a", 266, 1, 266)
-		w := &Watch{ns: ownCopy{&own}, record: recordOf("a")}
+		w := &Watch{ns: ownCopy{&own}, stopped: writesAll, record: recordOf("a")}
 		w.record.said[idOf("b")] = report{copies: copies(with(held("b", 9, 1, 9), func(c *streamCopy) { c.members = ids("b", "d") }), false)}
 		w.record.said[idOf("e")] = report{}
 		body, err := json.Marshal(server.ServerAPIJszResponse{Server: c.from, Data: c.data})
@@ -84,7 +86,7 @@ func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 // counts on.
 func TestAMemberWithItsOwnStreamsOffKeepsWhatItKnows(t *testing.T) {
 	t.Parallel()
-	w := &Watch{ns: brokenServer{}, storeDir: t.TempDir(), record: newRecord("a")}
+	w := &Watch{ns: brokenServer{}, stopped: writesAll, storeDir: t.TempDir(), record: newRecord("a")}
 	w.record.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
 	w.remember()
 	body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: "c"}, Data: &server.JSInfo{}})
@@ -131,14 +133,31 @@ func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 }
 
 // Everyone is asked again once a minute, and at each tick while a copy this leader waits for
-// hasn't been compared.
+// hasn't been compared, or while this member no longer writes one that it holds: the mail whose
+// reading it leads waits for the answer.
+//
+// Mutation: wait out the minute with a copy that stands still.
 func TestALeaderAsksOnWhileAMemberIsAway(t *testing.T) {
 	t.Parallel()
-	w := &Watch{record: recordOf("a")}
+	w := &Watch{stopped: writesAll, record: recordOf("a")}
 	now := time.Now()
 	if w.due(now) || !w.due(now.Add(-lookEvery)) {
 		t.Errorf("due right after an ask %t, a minute after %t; want false and true", w.due(now), w.due(now.Add(-lookEvery)))
 	}
+	r := w.record
+	r.groups["S"], r.heard = ids("a", "b", "c"), map[pair]bool{{"S", idOf("b")}: true, {"S", idOf("c")}: true}
+	if w.due(now) {
+		t.Error("everyone was compared, and is asked again at the next tick")
+	}
+	for stream, want := range map[string]bool{"S": true, "GONE": false} {
+		w.stopped = func() ([]stoppedwrites.Stop, error) {
+			return []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: stream}}, stoppedwrites.ErrUnread
+		}
+		if w.due(now) != want {
+			t.Errorf("with its copy of %s no longer written: due %t, want %t", stream, !want, want)
+		}
+	}
+	w.stopped, w.record = writesAll, recordOf("a")
 	w.record.look(copies(held("a", 266, 1, 266), true), copies(held("b", 266, 1, 266), false), now)
 	if !w.due(now) {
 		t.Error("c's copy was not compared, and nobody is asked at the next tick")

@@ -85,7 +85,16 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 			before: ptr(groupAnswers(whole, third, led, follows)), why: "only just been elected"},
 		"a stream made anew": {k: known{Stream: "S", Group: "S-0", Held: had}, b: whole, c: third, logB: led, logC: follows, why: "made anew or moved"},
 		"the count lowered":  {b: with(whole, func(c *streamCopy) { c.lowered = true }), c: third, logB: led, logC: follows, why: "leaving or joining"},
-		"a member moving":    {b: with(whole, func(c *streamCopy) { c.moving = true }), c: third, logB: led, logC: follows, why: "leaving or joining"},
+		"the third no longer written": {b: whole, c: stopped(third), logB: led, logC: follows,
+			why: "member c's broker no longer writes its copy: restart that member, once its volume is well"},
+		// Its log goes on, and its copy may be the last that holds what the leader lost.
+		"the third no longer written, taken for the only whole one": {k: noting(copyLacking, copyWhole), b: whole, c: stopped(third), logB: led, logC: follows,
+			why: "member c's broker no longer writes its copy: once its volume is well, stop that member, copy its stream.store_dir, then start it"},
+		"the third no longer written, taken for short": {k: noting(copyLacking, copyLacking), b: whole, c: stopped(short), logB: led, logC: follows,
+			why: "member c's broker no longer writes its copy: once its volume is well, stop that member, copy its stream.store_dir, then start it"},
+		"the third can't say whether it is written": {b: whole, c: untold(third), logB: led, logC: follows},
+		"the leader stands still":                   {b: stopped(whole), c: third, logB: led, logC: follows, why: "no member that answers leads the stream"},
+		"a member moving":                           {b: with(whole, func(c *streamCopy) { c.moving = true }), c: third, logB: led, logC: follows, why: "leaving or joining"},
 		"the group let this one go": {b: with(whole, func(c *streamCopy) { c.members = ids("b", "c") }), c: third, logB: led, logC: follows,
 			gone: true},
 		"this copy held more before it lost its files": {k: known{Stream: "S", Group: "S-1", Held: &counts{Messages: 280, First: 1, Last: 266}},
@@ -212,7 +221,7 @@ func TestAnAnswerWithoutStreamsIsNotSilence(t *testing.T) {
 	got := noAnswers(names{})
 	for _, body := range []string{`{"server":{"name":"b"},"data":{"disabled":true}}`, `{"server":{"name":"c"},"data":{}}`,
 		`{"data":{"disabled":true}}`, `{"server":{"name":"d"},"data":{"disabled":"no"}}`, `{"server":{"name":"e"},"data":"x"}`, `?`} {
-		got.take(&nats.Msg{Data: []byte(body)}, true)
+		got.take(&nats.Msg{Subject: "in" + countsSaid, Data: []byte(body)})
 	}
 	_, b := got.copies[idOf("b")]
 	_, c := got.copies[idOf("c")]
