@@ -29,6 +29,10 @@
 // out of budget or at capacity would arrive after the exchange it belonged to
 // had moved on, and be answered out of order.
 //
+// Nor is anything queued for a seat still called, whose start may never bring it
+// in: as it joins, the start tells it how far the meet had got
+// ([Participant.Since]), and it reads what was said meanwhile in the meet.
+//
 // # The whole company agrees on it now
 //
 // The record lives in the fleet's coordination store ([coord.Meets]), because

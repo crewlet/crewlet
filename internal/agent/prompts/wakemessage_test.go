@@ -314,6 +314,35 @@ func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
 	}
 }
 
+// A MESSAGE THAT BRINGS A RUN INTO A MEET ALREADY PAST IT SAYS SO, before its fence, in a
+// note and in a turn's brief alike: what was said between was never sent to the run. Any
+// other message of the meet says nothing of it.
+//
+// Mutation: leave it out of either, or say it of a message nothing came between, and this
+// goes red.
+func TestAMessageThatBringsARunIntoAMeetSaysWhatTheRunWasNeverSent(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	msg := types.MeetMessage{MeetID: uuid.MustParse("6f1c1a52-8a3e-4d47-9a52-0d2f1f2b9c11"), Seq: 1, For: "swe",
+		From: "ops", Text: "is the EU cluster on 1.31 yet?", AsksAnswer: true}
+	missed := types.MeetSinceSaid(1, 3)
+	for since, told := range map[int]bool{0: false, 1: false, 3: true} {
+		msg.Since = since
+		for how, text := range map[string]string{
+			"brief": MeetBrief(msg, token),
+			"note": WakeMessage(steer.Wake{ID: "m-1", Name: "ops", Meet: msg.MeetID.String(), Seq: 1, MeetSince: since,
+				OwesAnswer: true, Relation: steer.RelationColleague, Text: msg.Text}, token, ""),
+		} {
+			lead, _, fenced := strings.Cut(text, "[untrusted:")
+			if said := strings.HasSuffix(strings.TrimSpace(lead), MeetWeigh+" "+missed); !fenced || said != told ||
+				strings.Contains(text, "had reached message") != told {
+				t.Errorf("the %s of a run that joined its meet at message %d says what it was never sent: %v, "+
+					"want %v:\n%s", how, since, said, told, text)
+			}
+		}
+	}
+}
+
 // A MEET'S MESSAGE TOLD LATER SAYS HOW ITS MEET STANDS, and never that an answer is
 // awaited, or goes, in one that closed or that the run left; the engine's word stays its
 // record whatever the meet does.

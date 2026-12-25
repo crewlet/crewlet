@@ -564,7 +564,7 @@ func (e *Engine) meetStamp(ctx context.Context, handle string, ev *events.Event,
 	}
 	return func(run sandbox.PendingRun) steer.Wake {
 		w := e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
-		w.Meet, w.Seq = msg.MeetID.String(), msg.Seq
+		w.Meet, w.Seq, w.MeetSince = msg.MeetID.String(), msg.Seq, msg.Since
 		if _, turn, err := meet.ParseKey(msg.From); err == nil && turn != "" {
 			// A RUN'S OWN MESSAGE names its writer by its key, the name an
 			// answer addresses it by: its seat's name would be the reader's own.
@@ -762,16 +762,24 @@ func (e *Engine) settleMeet(ctx context.Context, handle string, ev *events.Event
 	}
 }
 
-// meetSent is what one message's send did: its seq, the joined participants it
-// went to, by key, which of them may not have been handed it ([Engine.deliverMeet]),
-// every addressed one not in the meet with why, and whether it spent the budget, so
-// the engine closed the meet behind it.
+// meetSent is what one message's send did: its seq, whom it addressed
+// ([meetAddressees]), which of the joined may not have been handed it
+// ([Engine.deliverMeet]), and whether it spent the budget, so the engine closed the
+// meet behind it.
 type meetSent struct {
+	meetAddressed
 	Seq     int
-	To      []string
 	Unheard []string
-	Absent  []meetAbsent
 	Closed  bool
+}
+
+// meetAddressed is every participant a message addressed, by key: the joined, it
+// goes to; the called, still to join, whose start tells them what they were not
+// sent ([types.MeetMessage.Since]); and those out of the meet, with why.
+type meetAddressed struct {
+	To     []string
+	Called []string
+	Absent []meetAbsent
 }
 
 // meetAbsent is an addressed participant a message did not go to, by key,
@@ -815,8 +823,7 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 	row := meet.MessageSent(final.ID, seq, msg.From, msg.To, msg.Text, msg.AsksAnswer, msg.Closing)
 	e.publishMeetRow(ctx, by, &row)
 	said := final.Message(seq, msg.From, msg.FromTurn, msg.To, msg.Text, msg.AsksAnswer, msg.Closing)
-	sent := meetSent{Seq: seq, Closed: !final.Open()}
-	sent.To, sent.Absent = meetAddressees(final, msg.From, msg.To)
+	sent := meetSent{meetAddressed: meetAddressees(final, msg.From, msg.To), Seq: seq, Closed: !final.Open()}
 	sent.Unheard, err = e.deliverMeet(ctx, final, said, by, sent.To)
 	return sent, err
 }
@@ -826,24 +833,25 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 const meetBudgetWord = "This meet's messages are spent, so the engine closed it. The caller writes the " +
 	"outcome where the work lives."
 
-// meetAddressees is the keys of the joined participants a message from from
-// to to reaches in m (an empty to is everyone in it but from), and every
-// addressed one not joined, with why.
-func meetAddressees(m meet.Meet, from string, to []string) ([]string, []meetAbsent) {
-	var joined []string
-	var absent []meetAbsent
+// meetAddressees is whom a message from from to to addresses in m, an empty to
+// being everyone but from.
+func meetAddressees(m meet.Meet, from string, to []string) meetAddressed {
+	var addressed meetAddressed
 	for _, p := range m.Participants {
 		key := p.Key()
-		addressed := slices.Contains(to, key) || (len(to) == 0 && key != from)
-		switch {
-		case !addressed:
-		case p.State == meet.StateJoined:
-			joined = append(joined, key)
+		if !slices.Contains(to, key) && (len(to) > 0 || key == from) {
+			continue
+		}
+		switch p.State {
+		case meet.StateJoined:
+			addressed.To = append(addressed.To, key)
+		case meet.StateCalled:
+			addressed.Called = append(addressed.Called, key)
 		default:
-			absent = append(absent, meetAbsent{Key: key, Reason: p.Reason})
+			addressed.Absent = append(addressed.Absent, meetAbsent{Key: key, Reason: p.Reason})
 		}
 	}
-	return joined, absent
+	return addressed
 }
 
 // deliverMeet publishes msg of m to each participant of to, by key, one wake
