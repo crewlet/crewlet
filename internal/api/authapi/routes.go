@@ -116,7 +116,8 @@ const tokenLifetime = time.Hour
 // value at once takes a new id. It is STEPPED UP BY CONSTRUCTION, as the
 // bearer is, or break-glass would reach no step-up surface. Only a presented
 // token is exchanged. As every fresh sign-in does ([Service.openSignIn]), it
-// closes the session the old cookie named; the header wins the request.
+// closes the session the old cookie named once its own is open; the header wins
+// the request.
 func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	principal, resolution := iam.From(r.Context())
 	switch resolution {
@@ -154,7 +155,6 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	signedIn := s.signer.Clock().Started()
 	expires := signedIn.Deadline(tokenLifetime)
 	opID := sessionOpID(lineage)
-	s.endEveryHeld(r, s.replacing)
 	opened, err := s.behalf(principal).OpenSession(r.Context(), iamdomain.SessionStart{
 		Lineage: lineage.String(), Person: subject,
 		AbsoluteExpiresAt: expires,
@@ -188,6 +188,7 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
+	s.endEveryHeld(r, s.replacing)
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_token_exchanged",
 		"token", entry.ID, "seat", principal.Seat, "expires_at", expires.Shown())

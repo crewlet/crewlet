@@ -387,6 +387,32 @@ func TestAnExchangeInABrowserSignedInAsSomebodyElseEndsThatSession(t *testing.T)
 	}
 }
 
+// AN EXCHANGE THAT OPENS NOTHING LEAVES THE BROWSER THE SESSION IT HOLDS.
+// Mutation: end the held session before the new one is open.
+func TestATokenExchangeThatFailsLeavesTheBrowserItsSession(t *testing.T) {
+	t.Parallel()
+	r := newExchangeRig(t)
+	held, _ := r.exchange(opsValue)
+	if held == nil {
+		t.Fatal("the first exchange set no cookie")
+	}
+	r.estate.openErr = &statelog.Unavailable{Reason: statelog.ReasonBehind}
+	req := httptest.NewRequest(http.MethodPost, "/auth/token", nil)
+	req.Header.Set("Authorization", "Bearer "+boundValue)
+	req.AddCookie(held)
+	rec := httptest.NewRecorder()
+	r.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("answered %d %s setting %v, want 503 and no cookie", rec.Code, rec.Body, rec.Result().Cookies())
+	}
+	if closes := r.estate.closes(); len(closes) != 0 {
+		t.Errorf("closed %v on an exchange that opened nothing", closes)
+	}
+	if _, after := r.probe(held); after.Code != http.StatusOK {
+		t.Errorf("the session it held answered %d, want 200", after.Code)
+	}
+}
+
 // SIGNING OUT EVERYWHERE FROM A TOKEN'S SESSION ENDS EVERY SESSION THAT TOKEN
 // OPENED — its subject is the token's login, so that is where the epoch moves.
 func TestSigningOutEverywhereEndsATokensSessions(t *testing.T) {
