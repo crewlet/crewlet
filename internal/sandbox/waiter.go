@@ -1153,6 +1153,16 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			// was away. What it did is not there to read, and its round
 			// is carried on ([JobLoss]).
 			return pollLostBox
+		case errors.Is(err, errRuntimeElsewhere):
+			// OUT OF THIS NODE'S REACH FOR GOOD, so its round is carried on as a
+			// gone box's is. The box stays, and its job may be at work in it.
+			if run.Lost == nil {
+				log.WarnContext(ctx, "sandbox_run_box_out_of_reach", "turn_id", run.TurnID,
+					"sandbox_id", run.SandboxID, "error", err.Error(),
+					"detail", "the run goes on in a new box, from its pushed branch and without what only "+
+						"this one holds")
+			}
+			return pollLostBox
 		}
 		return pollGone
 	}

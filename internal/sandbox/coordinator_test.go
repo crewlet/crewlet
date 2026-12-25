@@ -4733,6 +4733,31 @@ func TestRetiringASeatKeepsARunWhoseBoxCouldNotBeReclaimed(t *testing.T) {
 	}
 }
 
+// A BOX NO RETRY REACHES HOLDS UP NO RETIREMENT: its container is in a runtime this
+// node does not run now, so the run ends and gives its room back, and the box stays to
+// be said.
+//
+// Mutations, each red: keep the run for the next tick, as for a kill that failed; keep
+// its room.
+func TestRetiringASeatEndsARunWhoseBoxIsInAnotherRuntime(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	run := rig.launch("t1")
+	rig.coordinator.leftUnfit(run.SandboxID)
+	rig.provider.KillErr = fmt.Errorf("%w: box %s", errRuntimeElsewhere, run.SandboxID)
+
+	if _, err := rig.coordinator.RetireSeat(t.Context(), sweSeat(), "swe", "retirement:1", 12); err != nil {
+		t.Fatalf("RetireSeat: %v", err)
+	}
+	rig.finished("t1")
+	if failed := rig.failures(); len(failed) != 1 || failed[0].Reason != types.ExecutorFailureSeatRemoved {
+		t.Errorf("failures = %+v, want the run announced once as %q", failed, types.ExecutorFailureSeatRemoved)
+	}
+	if rig.coordinator.unfitBox(run.SandboxID) {
+		t.Error("the coordinator still holds the box and its room")
+	}
+}
+
 // THE BOX GOES BEFORE THE RECORD. A record that outlives its box is reaped by
 // the seat's next recovery, and a kill of a box that is gone costs nothing; a
 // box that outlives its record is named by nothing and held until its host's

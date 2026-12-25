@@ -50,7 +50,8 @@ const (
 	// systemd restart, or a host reboot. Its box is still there.
 	LossEngineRestarted LossCause = "engine_restarted"
 	// LossBoxGone is a running job whose box is gone from where it ran: a
-	// box root that did not outlive its node, or a container removed under it.
+	// box root that did not outlive its node, a container removed under it, or
+	// one in a container runtime its node does not run now.
 	LossBoxGone LossCause = "box_gone"
 	// LossLaunchNodeGone is a running job whose box was on the host of a node
 	// that left the fleet and did not come back within the host grace
