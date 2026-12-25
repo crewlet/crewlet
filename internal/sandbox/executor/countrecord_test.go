@@ -82,6 +82,12 @@ func (f recordFixture) of(name string) string {
 	return name
 }
 
+// codexCallOutput is the rollout line of what request i's call answered, which
+// shows its response to be a step.
+func codexCallOutput(i int) string {
+	return fmt.Sprintf(`{"timestamp":"t","ordinal":%d,"type":"response_item","payload":{"type":"function_call_output","call_id":"c%[1]d","output":"ok"}}`, i)
+}
+
 func codexUsageRecord(i int) string {
 	return fmt.Sprintf(`{"timestamp":"t","ordinal":%[1]d,"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_%[1]d","usage":{"input_tokens":%[1]d,"output_tokens":1}}}`, i)
 }
@@ -114,7 +120,7 @@ var recordFixtures = map[string]recordFixture{
 		earlier: []string{codexUsageRecord(91), codexUsageRecord(92)},
 		request: func(i int) []string {
 			return []string{fmt.Sprintf(`{"timestamp":"t","ordinal":%d,"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}"}}`, 1000+i),
-				codexUsageRecord(i)}
+				codexUsageRecord(i), codexCallOutput(i)}
 		},
 		stream: func(own []string) string {
 			kept := regexp.MustCompile(executor.CodexRolloutKinds)

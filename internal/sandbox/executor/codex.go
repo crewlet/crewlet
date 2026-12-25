@@ -306,8 +306,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`[ -e %s ] || settled`, q(paths.Finishing()))
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		// THE CAP ENDED THE RUN only where the helper marked it AND the turn
-		// was aborted by an interrupt: a turn whose Nth response was its final
-		// answer completed, marker or not, as Claude Code's --max-turns lets it.
+		// was aborted by an interrupt: a turn that completed before the
+		// interrupt reached it completed, marker or not.
 		line(`if [ -s %s ] && aborted; then printf '{"type":"%s","rounds":%d}\n'; code=1; fi`,
 			q(paths.CodexCapFired()), codexCappedEvent, limit)
 	}
@@ -360,8 +360,8 @@ func codexFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // codexCappedEvent is the line a run's script adds to its stream, exiting 1,
 // where the note helper marked the run's round cap ([Paths.CodexCapFired])
 // AND the rollout lines the run appended record its turn aborted as
-// interrupted (the script's `aborted`): the cap is the run's model responses,
-// and a turn whose last counted response was its final answer completed.
+// interrupted (the script's `aborted`): a turn may complete before the helper's
+// interrupt reaches it.
 // Read as [sandbox.Result.StoppedAtCap] only beside that turn_aborted line
 // too, so no other interrupt is taken for the cap.
 const codexCappedEvent = "crewlet.round_cap"
@@ -579,8 +579,9 @@ func codexFinish(paths Paths) string {
 	line(`found; rr=`)
 	b.WriteString(codexRequestsOpen())
 	line(`if [ -n "$sid" ] && crroot %[1]s; then cu=$(find -H %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
-if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`,
-		sessions, codexRolloutKinds, unreadRecordERE, wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '^%[5]s' -e '%[3]s' | %[6]s | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`,
+		sessions, codexRolloutKinds, unreadRecordERE, wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`),
+		codexCompactedOpens, codexCompactedNamed)
 	b.WriteString(codexSpawned(paths))
 	b.WriteString(codexRequestsRead(paths))
 	b.WriteString(codexShells(paths))
@@ -670,6 +671,17 @@ func codexLostRead(log string) string {
 const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|token_usage_record"|` +
 	`event_msg","payload":[{]"type":"(token_count"|turn_aborted"|task_complete".*,"error":[{]))`
 
+// codexCompactedOpens opens the rollout line a compaction ends with, naming the
+// response that made its summary (compaction_response_id, on 0.171.0 and
+// 0.180.0, inline and remote alike).
+const codexCompactedOpens = `[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"compacted"`
+
+// codexCompactedNamed is the sed that cuts a `compacted` line, which holds the
+// history it replaced, to the response it names, "" for one that names none.
+const codexCompactedNamed = `LC_ALL=C sed -e '/^` + codexCompactedOpens + `/{' ` +
+	`-e 's/^\(` + codexCompactedOpens + `\).*"compaction_response_id":"\([^"]*\)".*$/\1,"payload":{"compaction_response_id":"\2"}}/' -e t ` +
+	`-e 's/^\(` + codexCompactedOpens + `\).*$/\1,"payload":{}}/' -e '}'`
+
 // codexStep prints `step` and the turn for each line the core logs
 // ([codexRetryLog]) as a request of a turn is over and did not fail, its reply
 // dropped or not: the turn's id and a count, never a request's text. It has a
@@ -729,11 +741,11 @@ func codexRequestsRead(paths Paths) string {
 // run's own turns ([codexRollout.Usage]); so is a rollout's last line left
 // torn without it, for the result to mark ([codexTornUsage]). A rollout that is
 // another session's is passed over ([codexNamed]); one that cannot be read, or
-// told, is said ([unreadRecordShell]), found by name whatever stands there.
+// told, is said ([unreadRecordShell]). Its compactions go too ([codexCompactedNamed]).
 func codexSpawned(paths Paths) string {
-	return fmt.Sprintf(`%[1]s | while IFS= read -r sf; do crrecord "$sf" || continue; codexnamed "$sf" "$sid"; case $? in 1) continue ;; 2) crunread; continue ;; esac; { cat "$sf" || crunread; } | grep -E -e '^%[2]s.*"session_id":"'"$sid"'"' -e '%[3]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; done | %[4]s`+"\n",
+	return fmt.Sprintf(`%[1]s | while IFS= read -r sf; do crrecord "$sf" || continue; codexnamed "$sf" "$sid"; case $? in 1) continue ;; 2) crunread; continue ;; esac; { cat "$sf" || crunread; } | grep -E -e '^%[2]s.*"session_id":"'"$sid"'"' -e '^%[5]s' -e '%[3]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; done | %[6]s | %[4]s`+"\n",
 		codexOtherRollouts(paths), codexSpawnedRecord, unreadRecordERE,
-		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`), codexCompactedOpens, codexCompactedNamed)
 }
 
 // codexOtherRollouts lists the rollout of every other thread written since the
