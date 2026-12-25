@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -119,6 +120,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// [retention.measureRates] for why a report never searches a log.
 		d.BytesPerDay = r.rateOf(name)
 		d.FloorState = statelog.TrimFloorNoneAtGeneration
+		d.TrimStuck = r.trims.stuck(name)
 		floor, published, floorErr := read.row(name)
 		if floorErr != nil {
 			d.FloorState = statelog.TrimFloorUnreadable
@@ -139,6 +141,15 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			// report, except on a log each node re-anchors for itself.
 			d.TrimFloor = floor.Floor
 			d.BlockedSince = floor.BlockedSince
+			if !floor.UnpurgedSince.IsZero() {
+				// TO THE LAST TICK, never to now: nothing was tried since.
+				d.TrimStuck.Owed = floor.At.Sub(floor.UnpurgedSince)
+				d.TrimStuck.Last, d.TrimStuck.By = floor.At, floor.By
+				if floor.By != r.nodeID && d.TrimStuck.Idle <= statelog.TrimStuckAfter {
+					// It runs, so why this node does not run it is no reason.
+					d.TrimStuck.Why = fmt.Sprintf("node %s was refused, so its own alarm and log say why", floor.By)
+				}
+			}
 			d.Decision = decisionOf(floor)
 			d.FloorState = statelog.TrimFloorPublished
 		}

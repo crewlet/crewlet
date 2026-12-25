@@ -651,6 +651,10 @@ type DomainInputs struct {
 	// when it is not blocked.
 	BlockedSince time.Time
 
+	// TrimStuck is this domain's trim not running, or removing nothing of what
+	// it permits, as this node has seen it ([Reading.TrimStuck]).
+	TrimStuck TrimStuck
+
 	// EvictionsUnreadable is whether this node's read of the log's
 	// evictions failed — see [DomainReport.EvictionsUnreadable].
 	EvictionsUnreadable bool
@@ -1209,6 +1213,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 			HeadroomFraction: d.HeadroomFraction,
 			TrimBlockedBy:    string(d.BlockedBy),
 			TrimPastWindow:   pastWindow(d, held.OldestAge, in.ReplayWindow),
+			TrimStuck:        held.TrimStuck,
 			// The row's MaxBytes is set only where the stream answered
 			// with a ceiling: an unknown ceiling is not a small one.
 			LogBytesPerDay: d.BytesPerDay,
@@ -1240,7 +1245,9 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		// Folded only where both fire on this log: the trim_blocked raised
 		// on the backup term and the log's own backup_age.
 		trimAt := slices.IndexFunc(fired, func(a Alarm) bool { return a.Kind == KindTrimBlocked })
-		heldByBackup := d.BlockedBy == TermBackupFloor && trimAt >= 0 &&
+		// A trim that does not run is held by no term, whatever its last row said.
+		_, stuck := held.TrimStuck.said()
+		heldByBackup := !stuck && d.BlockedBy == TermBackupFloor && trimAt >= 0 &&
 			slices.ContainsFunc(fired, func(a Alarm) bool { return a.Kind == KindBackupAge })
 		for _, a := range fired {
 			entry := AlarmDomain{Domains: []string{d.Domain}, Detail: a.Detail}
@@ -1249,7 +1256,9 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 				if heldByBackup {
 					continue
 				}
-				entry.Term, entry.Since = d.BlockedBy, d.BlockedSince
+				if !stuck {
+					entry.Term, entry.Since = d.BlockedBy, d.BlockedSince
+				}
 			case KindBackupAge:
 				if heldByBackup {
 					// The unraised hold's measurement rides here:
@@ -1332,10 +1341,11 @@ func pastWindow(d DomainReport, oldest, window time.Duration) uint64 {
 // morePressing reports whether one log's reading of a per-domain alarm is more
 // urgent than current's, which decides whose measurement the alarm leads with:
 // the log with the least headroom left, the ceiling that holds the least of its
-// window, the trim held longest, the log with no backup at all or else the
-// oldest one, the log somebody outside the fleet wrote to, the log below the
-// fleet's rows longest, the record held longest, the floor unreadable longest,
-// the dead letter nearest its expiry and the read rate furthest past its census.
+// window, the trim that does not run or else is held longest, the log with no
+// backup at all or else the oldest one, the log somebody outside the fleet wrote
+// to, the log below the fleet's rows longest, the record held longest, the floor
+// unreadable longest, the dead letter nearest its expiry and the read rate
+// furthest past its census.
 // A tie keeps the log the report reached first, which is the report's own order.
 func morePressing(kind Kind, r, current Reading) bool {
 	switch kind {
@@ -1352,6 +1362,11 @@ func morePressing(kind Kind, r, current Reading) bool {
 		return float64(r.LogMaxBytes)/float64(*r.LogBytesPerDay) <
 			float64(current.LogMaxBytes)/float64(*current.LogBytesPerDay)
 	case KindTrimBlocked:
+		// One that does not run leads: no term of any log's can clear until it does.
+		_, stuck := r.TrimStuck.said()
+		if _, other := current.TrimStuck.said(); stuck || other {
+			return stuck && (!other || r.TrimStuck.longest() > current.TrimStuck.longest())
+		}
 		return r.TrimBlockedFor > current.TrimBlockedFor
 	case KindBackupAge:
 		// NO BACKUP AT ALL LEADS: a nil age is a log nothing covers, which

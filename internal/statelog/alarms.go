@@ -459,6 +459,9 @@ type Reading struct {
 	TrimBlockedFor time.Duration
 	TrimBlockedBy  string
 
+	// TrimStuck is the trim standing still for no term's sake. Per DOMAIN.
+	TrimStuck TrimStuck
+
 	// TrimPastWindow is how many of the log's sequences lie below the age term:
 	// records older than ReplayWindow that a blocked trim is keeping. Per
 	// DOMAIN. Exact on a strict log, at most that on a compacted one (hence the
@@ -1159,7 +1162,8 @@ type AlarmDomain struct {
 	// log raises no [KindTrimBlocked] to say it.
 	Detail string `json:"detail"`
 
-	// Term is the trim term holding this log, where the alarm is about its trim:
+	// Term is the trim term holding this log, where the alarm is about its trim
+	// and that runs ([TrimStuck]):
 	// under [KindTrimBlocked], and under [KindBackupAge] for a log the backup
 	// term holds, which raises no [KindTrimBlocked]. It is the term's own name,
 	// which `crewlet retention status` prints and the retention guide is
@@ -1456,13 +1460,17 @@ var table = []rule{
 		// tick the block's resolution (`blocked_since` moves only with the trim);
 		// and only while the log holds a record past the window. The term is a
 		// field ([AlarmDomain.Term]), not in the sentence: one alarm carries logs
-		// held by different terms.
+		// held by different terms. A trim that does not run, or removes nothing,
+		// is judged first and at once whatever the log holds: its row is old news.
 		kind:  KindTrimBlocked,
 		title: "Log cleanup is stuck",
 		person: "A data log's cleanup has stalled, so the log keeps growing toward its size limit. " +
 			"Fix what is holding it.",
 		perLog: true,
 		fires: func(r Reading) (string, bool) {
+			if detail, stuck := r.TrimStuck.said(); stuck {
+				return detail, true
+			}
 			if r.TrimBlockedBy == "" || r.ReplayWindow <= 0 || r.TrimPastWindow == 0 {
 				return "", false
 			}
@@ -1471,7 +1479,11 @@ var table = []rule{
 					spoken(r.TrimBlockedFor), r.TrimPastWindow, spoken(r.ReplayWindow)),
 				r.TrimBlockedFor > r.ReplayWindow+TrimInterval
 		},
-		remedy: "The term holding each log names what to fix, and `crewlet " +
+		remedy: "Where a line says that the trim has not run, or removed nothing, " +
+			"do what its reason asks for: bring the copy it names back into service, " +
+			"or look at the node it names. One data node whose copies all serve is " +
+			"enough to run the trim for every log. Otherwise the " +
+			"term holding each log names what to fix, and `crewlet " +
 			"retention status` prints it with what it has and what it wants. " +
 			"Until it is fixed the log grows toward its ceiling by a day of " +
 			"records every day.",
