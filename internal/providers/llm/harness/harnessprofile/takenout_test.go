@@ -55,7 +55,8 @@ func TestEachLineThatGoesSaysItsOwnReason(t *testing.T) {
 			t.Errorf("%s: the file holds\n%s\nwant why %s went", name, got, tc.setting)
 		}
 	}
-	for _, why := range []string{whyAddress, whyKey, whyLent, whyOpen, whyUnalike, whyUnset(""), whyUnset("MINE"), whyNoKey(""), whyNoKey("MINE")} {
+	for _, why := range []string{whyAddress, whyKey, whyLent, whyOpen, whyUnalike, whyUnset(""), whyUnset("MINE"), whyNoKey(""), whyNoKey("MINE"), whyUnread,
+		whyNone("", HoldsText), whyNone("MINE", HoldsText)} {
 		if mark := markOf(why); strings.ContainsAny(mark, "'\"`\\$\r\n") || !strings.HasPrefix(mark, commentMark) {
 			t.Errorf("%q may end the value it stands in, or change how it is read", mark)
 		}

@@ -2,6 +2,7 @@ package harnessprofile
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -17,17 +18,54 @@ import (
 // beside it, that provider is called at its own. One the environment sets has no line, and
 // still holds the key.
 func (r AddressRule) Knowing(by Launched, between *AddressNames) Launched {
+	// EACH PART OF A LAUNCH'S WORK ASKS IT, so its last answer is kept for as long as nothing
+	// it goes by has changed.
+	of := knownOf{path: r.Path, by: Launched{Keys: slices.Clone(by.Keys), Env: maps.Clone(by.Env), Login: maps.Clone(by.Login),
+		Values: maps.Clone(by.Values)}, own: maps.Clone(between.Own), ids: maps.Clone(between.IDs), homes: maps.Clone(between.Homes),
+		files: len(between.files) + len(between.dotenvs)}
+	if raw := by.also == nil && by.past == nil && by.astray == nil; !raw {
+		between.last = nil
+		return r.knowing(by, between)
+	}
+	if between.last == nil || !between.last.of.same(of) {
+		between.last = &lastKnown{of: of, known: r.knowing(by, between)}
+	}
+	return between.last.known
+}
+
+// knownOf is what [AddressRule.Knowing] goes by, and lastKnown its answer to that.
+type knownOf struct {
+	path       string
+	by         Launched
+	own        map[string]Holding
+	ids, homes map[string]string
+	files      int // They are only ever added to.
+}
+
+type lastKnown struct {
+	of    knownOf
+	known Launched
+}
+
+func (k knownOf) same(as knownOf) bool {
+	return k.path == as.path && k.files == as.files && reflect.DeepEqual(k.by, as.by) && maps.Equal(k.own, as.own) &&
+		maps.Equal(k.ids, as.ids) && maps.Equal(k.homes, as.homes)
+}
+
+func (r AddressRule) knowing(by Launched, between *AddressNames) Launched {
 	known := r.learnt(by, between)
 	between.place(known)
-	for _, name := range known.lent() {
-		if between.strays(r, name, known) {
-			by.astray = append(slices.Clone(by.astray), name)
+	if gone := between.strays(r, known); len(gone) > 0 {
+		by.astray = maps.Clone(by.astray)
+		if by.astray == nil {
+			by.astray = map[string]bool{}
 		}
-	}
-	if len(by.astray) > 0 {
 		// WHAT ANOTHER THAT GOES CARRIES IS GONE TOO, so a line that names one stays.
 		by.also = maps.Clone(known.also)
-		maps.DeleteFunc(by.also, func(name string, _ []string) bool { return slices.Contains(by.astray, name) })
+		for _, name := range gone {
+			by.astray[name] = true
+			delete(by.also, name)
+		}
 		known = r.learnt(by, between)
 		between.place(known)
 	}
@@ -57,35 +95,66 @@ func (r AddressRule) learnt(by Launched, between *AddressNames) Launched {
 			}
 		}
 		if len(by.past) == past {
-			return by
+			return by.withLending()
 		}
 	}
 }
 
 // learn has by know what each variable carries. A key a route is signed in by stands for
-// itself alone, two of one value too, until a login's file sets it to another.
+// itself alone, two of one value too, until a login's file sets it to another. EACH VALUE IS
+// READ ONCE, and a key goes on from a variable to each that refers to it.
 func (r AddressRule) learn(by *Launched, between *AddressNames) {
 	by.also = map[string][]string{}
-	learn := func(name, value string) bool {
-		held := by.keysIn(value)
-		if _, set := between.over[name]; slices.Contains(by.Keys, name) && len(r.routesOf(name)) > 0 &&
-			(!set || slices.Contains(held, name)) {
-			return false
-		}
-		keys := slices.DeleteFunc(held, func(key string) bool { return slices.Contains(by.also[name], key) })
-		by.also[name] = append(by.also[name], keys...)
-		return len(keys) > 0
+	type setting struct {
+		name  string
+		held  []string
+		alone bool // A route is signed in by it, and no file sets it.
+		is    bool // Or one does.
 	}
-	for name, value := range by.Env {
+	var all []setting
+	refer := map[string][]int{} // To a variable, by the place of each in all.
+	add := func(name, value string) {
+		one := setting{name: name, held: by.keysIn(value)}
+		if slices.Contains(by.Keys, name) && len(r.routesOf(name)) > 0 {
+			_, set := between.over[name]
+			one.alone, one.is = !set, set
+		}
+		for _, ref := range refsIn(value) {
+			refer[ref] = append(refer[ref], len(all))
+		}
+		all = append(all, one)
+	}
+	for _, name := range slices.Sorted(maps.Keys(by.Env)) {
 		if _, changed := between.Own[name]; !changed && !between.over[name].sure {
-			learn(name, value)
+			add(name, by.Env[name])
 		}
 	}
-	for more := true; more; {
-		more = false
-		for name, values := range between.sets {
-			for _, value := range values {
-				more = !by.isAstray(envSet{name: name, values: []string{value}}) && learn(name, value) || more
+	for _, name := range slices.Sorted(maps.Keys(between.sets)) {
+		if !by.astray[name] { // Of whose lines only those that carry a key would say more.
+			for _, value := range between.sets[name] {
+				add(name, value)
+			}
+		}
+	}
+	next := make([]int, len(all))
+	for i := range all {
+		next[i] = i
+	}
+	for len(next) > 0 {
+		one := &all[next[0]]
+		next = next[1:]
+		if one.alone || one.is && slices.Contains(one.held, one.name) {
+			continue
+		}
+		for _, key := range one.held {
+			if slices.Contains(by.also[one.name], key) {
+				continue
+			}
+			by.also[one.name] = append(by.also[one.name], key)
+			for _, i := range refer[one.name] {
+				if to := &all[i]; !slices.Contains(to.held, key) {
+					to.held, next = append(to.held, key), append(next, i)
+				}
 			}
 		}
 	}
@@ -94,7 +163,7 @@ func (r AddressRule) learn(by *Launched, between *AddressNames) {
 // isAstray reports whether set is a line that goes for the key it gives another provider
 // ([AddressRule.Knowing]).
 func (l Launched) isAstray(set envSet) bool {
-	return slices.Contains(l.astray, set.name) && slices.ContainsFunc(set.values, func(value string) bool { return len(l.keysIn(value)) > 0 })
+	return l.astray[set.name] && slices.ContainsFunc(set.values, func(value string) bool { return len(l.keysIn(value)) > 0 })
 }
 
 // Overridden is each variable that says where the calls of a route go that by brings a key
@@ -130,15 +199,91 @@ func (l Launched) lent() []string {
 	})
 }
 
-// strays reports whether the harness may call another provider that variable, which carries
-// a key of by's, signs in anywhere but at the address that key itself was configured with:
-// at an address the files or the environment name for it, or at its own where the settings
-// name it with none. A provider the key itself signs in too is held to it as it is. ONE
-// NOTHING NAMES IS NOT CALLED: the harness picks none by its key alone.
-func (n *AddressNames) strays(r AddressRule, variable string, by Launched) bool {
+// strays is each variable that carries a key of by's and that the harness may call another
+// provider with anywhere but at the address that key itself was configured with: at an
+// address the files or the environment name for it, or at its own where the settings name it
+// with none. A provider the key itself signs in too is held to it as it is. ONE NOTHING
+// NAMES IS NOT CALLED: the harness picks none by its key alone.
+func (n *AddressNames) strays(r AddressRule, by Launched) []string {
+	var gone []string
+	hosts := map[string]hostCalls{}
+	for _, name := range by.lent() {
+		if len(r.routesOf(name)) > 0 {
+			if n.straysAt(r, name, by) {
+				gone = append(gone, name)
+			}
+			continue
+		}
+		vendor := vendorOf(name)
+		if vendor == "" {
+			continue // Named for none, it signs nothing but where a setting says so.
+		}
+		// THOSE THAT CARRY THE SAME go by their vendors alone.
+		carried := slices.Sorted(slices.Values(by.carries(name)))
+		calls, known := hosts[strings.Join(carried, " ")]
+		if !known {
+			calls = n.hostCalls(r, name, by)
+			hosts[strings.Join(carried, " ")] = calls
+		}
+		if calls.any || calls.vendors[vendor] || calls.usual[vendor] {
+			gone = append(gone, name)
+		}
+	}
+	return gone
+}
+
+// hostCalls is whose calls go somewhere that a variable's keys were not configured for: each
+// vendor's that an address is named for or an entry calls, any's where an address may be any
+// host's, and usual those an entry calls at no address of its own.
+type hostCalls struct {
+	any            bool
+	vendors, usual map[string]bool
+}
+
+// hostCalls is that of variable, which signs no route in.
+func (n *AddressNames) hostCalls(r AddressRule, variable string, by Launched) hostCalls {
+	calls := hostCalls{vendors: map[string]bool{}, usual: map[string]bool{}}
+	for _, file := range n.files {
+		for _, p := range file.places {
+			byHost, at := p.byHost(file.rule) && !p.keepsKeyed(by, n), p.at()
+			if !byHost && p.entries != EntriesVendor {
+				continue
+			}
+			away := calls.vendors
+			if len(at) == 0 {
+				away = calls.usual
+			}
+			strays := len(at) == 0
+			for _, address := range at {
+				if r.carriedHome(address, variable, by, n) {
+					continue
+				}
+				strays = true
+				if vendors, plain := vendorsAt(address); byHost {
+					calls.any = calls.any || !plain
+					for _, vendor := range vendors {
+						calls.vendors[vendor] = true
+					}
+				}
+			}
+			for _, vendor := range p.calls {
+				away[vendor] = away[vendor] || strays
+			}
+		}
+	}
+	return calls
+}
+
+// byHost reports whether p's calls may be signed by the key their host is named for.
+func (p *addressPlace) byHost(rule AddressRule) bool {
+	return len(p.providers) == 0 || p.entries.byHost() || slices.ContainsFunc(p.providers, rule.goesByHost)
+}
+
+// straysAt is [AddressNames.strays] for variable, which signs routes in.
+func (n *AddressNames) straysAt(r AddressRule, variable string, by Launched) bool {
 	home := func(address string) bool { return r.carriedHome(address, variable, by, n) }
 	others := func(route SignInRoute) bool {
-		return route.takes([]string{variable}) && !route.takes(by.carries(variable))
+		return route.isKey(variable) && !route.takes(by.carries(variable))
 	}
 	placed := func(route SignInRoute) bool { // Every address of its variables is home by now.
 		return slices.ContainsFunc(route.addresses(), func(name string) bool { return n.isSet(name, by) })
@@ -154,20 +299,19 @@ func (n *AddressNames) strays(r AddressRule, variable string, by Launched) bool 
 			return true
 		}
 	}
+	calls, vendor := n.hostCalls(r, variable, by), vendorOf(variable)
+	if vendor != "" && (calls.any || calls.vendors[vendor] || calls.usual[vendor] &&
+		!slices.ContainsFunc(r.routesOf(variable), func(route SignInRoute) bool { return others(route) && placed(route) })) {
+		return true
+	}
+	type endpoint struct{ home, some bool }
+	named := map[string]endpoint{} // What each name of theirs says, once.
 	for _, file := range n.files {
 		for _, p := range file.places {
-			at := p.at()
-			if (len(p.providers) == 0 || p.entries.byHost() || slices.ContainsFunc(p.providers, file.rule.goesByHost)) &&
-				!p.ownKey && !every(at, func(address string) bool { return len(keysAt(address, []string{variable})) == 0 || home(address) }) {
-				return true
-			}
 			if p.entries == EntriesVendor {
-				if file.callsVendor(p, vendorOf(variable)) && !every(at, home) || file.callsVendor(p, vendorOf(variable)) && len(at) == 0 &&
-					!slices.ContainsFunc(r.routesOf(variable), func(route SignInRoute) bool { return others(route) && placed(route) }) {
-					return true
-				}
 				continue
 			}
+			at := p.at()
 			for _, name := range p.providers {
 				if id, known := n.id(name); known {
 					name = id
@@ -176,31 +320,20 @@ func (n *AddressNames) strays(r AddressRule, variable string, by Launched) bool 
 				if !others(route) {
 					continue
 				}
-				if len(at) == 0 {
-					at = n.addressesOf(name)
+				is := endpoint{home: every(at, home), some: len(at) > 0}
+				if !is.some {
+					var known bool
+					if is, known = named[name]; !known {
+						at := n.addressesOf(name)
+						is = endpoint{home: every(at, home), some: len(at) > 0}
+						named[name] = is
+					}
 				}
-				if !every(at, home) || len(at) == 0 && !p.ownKey && len(p.named) == 0 && !placed(route) {
+				if !is.home || !is.some && !p.keepsKeyed(by, n) && len(p.named) == 0 && !placed(route) {
 					return true
 				}
 			}
 		}
 	}
 	return false
-}
-
-// callsVendor reports whether p, a vendor's entry or the section of them, has the harness
-// call vendor: by the entry's name, or by the section's word for one that has no entry.
-func (f addressDoc) callsVendor(p *addressPlace, vendor string) bool {
-	is := func(name string) bool {
-		return vendor != "" && strings.ToUpper(strings.ReplaceAll(name, "-", "_")) == vendor
-	}
-	if own, _ := p.path[len(p.path)-1].(string); is(own) {
-		return true
-	}
-	return slices.ContainsFunc(p.refers, func(ref endpointRef) bool {
-		return is(ref.name) && !slices.ContainsFunc(f.places, func(other *addressPlace) bool {
-			return slices.EqualFunc(other.path[:max(0, len(other.path)-1)], p.path, func(a, b any) bool { return a == b }) &&
-				len(other.path) > 0 && is(textOf(other.path[len(other.path)-1]))
-		})
-	})
 }

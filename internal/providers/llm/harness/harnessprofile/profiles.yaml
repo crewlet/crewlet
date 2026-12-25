@@ -4331,7 +4331,8 @@ hermes:
   # plugins' env_vars, and the keys its OpenRouter and custom routes fall back to.
   # Never by the names, which don't pair: GLM_BASE_URL takes ZAI_API_KEY. A custom
   # endpoint with no address is called at CUSTOM_BASE_URL, then at OPENROUTER_BASE_URL, with
-  # the key its host is named for (by_host; 1.0.8 and 1.1.0 too).
+  # the key its host is named for (by_host; 1.0.8 and 1.1.0 too). EACH SIGNS IN THE ORDER
+  # HERMES TAKES THEM, the first that is a key.
   provider_named_by: HERMES_INFERENCE_PROVIDER
   sign_in_routes:
     - {id: openai-api, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY]}
@@ -4340,7 +4341,7 @@ hermes:
     - {id: custom, address: [CUSTOM_BASE_URL], may_sign: [OPENAI_API_KEY, OPENROUTER_API_KEY, OLLAMA_API_KEY],
        by_host: true}
     - {id: anthropic, address: [ANTHROPIC_BASE_URL],
-       signs: [ANTHROPIC_API_KEY, ANTHROPIC_TOKEN, CLAUDE_CODE_OAUTH_TOKEN]}
+       signs: [ANTHROPIC_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]}
     - {id: gemini, address: [GEMINI_BASE_URL], signs: [GOOGLE_API_KEY, GEMINI_API_KEY]}
     - {id: zai, address: [GLM_BASE_URL], signs: [GLM_API_KEY, ZAI_API_KEY, Z_AI_API_KEY]}
     - {id: kimi-coding, address: [KIMI_BASE_URL], signs: [KIMI_API_KEY, KIMI_CODING_API_KEY]}
@@ -4415,8 +4416,9 @@ hermes:
   # called with the key the address's host is named for alone, and so are an endpoint and an
   # alias at an address, whichever provider they name. Speech and images name their vendor by
   # their settings' own name. Its gateway takes a variable at the top where the run's
-  # environment sets none. All measured on both, but for speech to text (stt), held as the
-  # other two are. A mixture's slots (moa) are not here: their address is not read.
+  # environment sets none. All measured, speech to text (stt) on each of the three, where
+  # 0.23.3 reads an address only beside an api_key. A mixture's slots (moa) are not here:
+  # their address is not read.
   # The second is the copy a run keeps where its home is a link out of the box, and
   # everywhere else a link to the first (hermesOwnHome), so it is looked at after it.
   address_files:
@@ -4429,8 +4431,8 @@ hermes:
         - {address: [base_url, api_base]}
         - {part: model, address: [base_url, api_base], key: [api_key], as_top: true}
         - {part: model.aliases, address: [base_url], key: [api_key, key_env], entries: alias}
-        - {part: fallback_providers, address: [base_url], key: [api_key, key_env, api_key_env], write_address: [openrouter]}
-        - {part: fallback_model, address: [base_url], key: [api_key, key_env, api_key_env], write_address: [openrouter]}
+        - {part: fallback_providers, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, write_address: [openrouter]}
+        - {part: fallback_model, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, write_address: [openrouter]}
         - {part: auxiliary, address: [base_url], key: [api_key, key_env, api_key_env], write_address: [openrouter]}
         - {part: auxiliary.vision, address: [base_url], key: [api_key, key_env, api_key_env], write_address: [openrouter, zai],
            # Its own key is used only beside an address (measured on each of the three).
@@ -4439,9 +4441,9 @@ hermes:
         - {part: model_aliases, address: [base_url], key: [api_key, key_env], entries: alias}
         - {part: providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env, api_key_env, keyEnv, apiKeyEnv], entries: endpoint}
         - {part: custom_providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env, api_key_env, keyEnv, apiKeyEnv], entries: endpoint}
-        - {part: tts, address: [base_url], entries: vendor, write_address: [openai]}
+        - {part: tts, address: [base_url], key: [api_key], key_signs: true, entries: vendor, write_address: [openai]}
         - {part: image_gen, address: [base_url], entries: vendor}
-        - {part: stt, address: [base_url], entries: vendor}
+        - {part: stt, address: [base_url], key: [api_key], key_signs: true, entries: vendor, write_address: [openai]}
       by_host: &hermes_by_host [auto, custom, "custom:", local, ollama, vllm, llamacpp, llama.cpp, llama-cpp]
       variables: true
     - path: .crewlet/hermes-home/config.yaml

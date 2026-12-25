@@ -64,6 +64,11 @@ type AddressPart struct {
 	// that keeps an address: where its variable is unset, the host's key goes.
 	Key []string `yaml:"key,omitempty"`
 
+	// KeySigns says that such a key signs the calls of the part's entries whichever provider
+	// they name, so the address beside it is the key's own. ONLY WHERE EVERY RELEASE IS KNOWN
+	// TO SEND NO OTHER THERE.
+	KeySigns bool `yaml:"key_signs,omitempty"`
+
 	// WriteAddress is each provider, or each vendor for a part whose entries are, whose
 	// entries there get the launch's address written in where they have none
 	// ([AddressRule.Settle]). ONLY WHERE EVERY RELEASE IS KNOWN TO USE ONE WRITTEN THERE.
@@ -142,8 +147,12 @@ type Launched struct {
 	// also is each other variable whose value is or names one of Keys, with which, past each
 	// of Keys a login's file or the box's login shell sets to something else, and astray each variable of also whose
 	// line in the launch's files goes ([AddressRule.Knowing]).
-	also         map[string][]string
-	past, astray []string
+	also   map[string][]string
+	past   []string
+	astray map[string]bool
+
+	// lending is also by the vendors of its names, as [Launched.lentTo] made it.
+	lending *lending
 }
 
 // valueIn reports whether text holds what key is set to.
@@ -165,14 +174,26 @@ func (l Launched) loadedIn(value string) []string {
 // keysIn is each key text names, BY ITS VARIABLE OR BY ITS VALUE: a setup step may have
 // written either. Another variable that holds one counts where text refers to it.
 func (l Launched) keysIn(text string) []string {
+	refs := refsIn(text)
 	return slices.DeleteFunc(slices.Concat(l.Keys, l.past), func(key string) bool {
 		if slices.Contains(l.Keys, key) && containsWord(text, key) || l.valueIn(text, key) {
 			return false
 		}
-		return !slices.ContainsFunc(referred().FindAllStringSubmatch(text, -1), func(ref []string) bool {
-			return slices.Contains(l.also[ref[1]+ref[2]], key)
-		})
+		return !slices.ContainsFunc(refs, func(ref string) bool { return slices.Contains(l.also[ref], key) })
 	})
+}
+
+// refsIn is each variable text refers to ([referred]), once.
+func refsIn(text string) []string {
+	if !strings.Contains(text, "$") {
+		return nil
+	}
+	var names []string
+	for _, ref := range referred().FindAllStringSubmatch(text, -1) {
+		names = append(names, ref[1]+ref[2])
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // keysNamed is keysIn of a setting's text, with each key of a variable whose name is a word
@@ -190,6 +211,45 @@ func (l Launched) keysNamed(text string, words bool) []string {
 				keys = append(keys, key)
 			}
 		}
+	}
+	return keys
+}
+
+// lending is each key of the launch's that a variable named for a vendor carries, by that
+// vendor, and all of them, for an address that may be any host's.
+type lending struct {
+	to  map[string][]string
+	all []string
+}
+
+// lends reports whether variable, none of the launch's keys itself, carries one.
+func (l Launched) lends(variable string) bool {
+	return len(l.also[variable]) > 0 && !slices.Contains(l.Keys, variable)
+}
+
+// withLending is l with what [Launched.lentTo] answers by.
+func (l Launched) withLending() Launched {
+	l.lending = &lending{to: map[string][]string{}}
+	for _, name := range l.lent() {
+		if vendor := vendorOf(name); vendor != "" {
+			l.lending.to[vendor] = append(l.lending.to[vendor], l.also[name]...)
+			l.lending.all = append(l.lending.all, l.also[name]...)
+		}
+	}
+	slices.Sort(l.lending.all)
+	l.lending.all = slices.Compact(l.lending.all)
+	return l
+}
+
+// lentTo is each key that a variable carries which address's host is named for.
+func (l Launched) lentTo(address string) []string {
+	vendors, isPlain := vendorsAt(address)
+	if !isPlain {
+		return l.lending.all
+	}
+	var keys []string
+	for _, vendor := range vendors {
+		keys = append(keys, l.lending.to[vendor]...)
 	}
 	return keys
 }
@@ -220,7 +280,12 @@ func (r AddressRule) Concerns(by Launched) bool {
 
 // takes reports whether any of keys signs the route in, or may.
 func (r SignInRoute) takes(keys []string) bool {
-	return slices.ContainsFunc(slices.Concat(r.Signs, r.MaySign), func(key string) bool { return slices.Contains(keys, key) })
+	return slices.ContainsFunc(keys, r.isKey)
+}
+
+// isKey reports whether key signs the route in, or may.
+func (r SignInRoute) isKey(key string) bool {
+	return slices.Contains(r.Signs, key) || slices.Contains(r.MaySign, key)
 }
 
 // LessAddress is content, a copy of the file, with each address commented out where a key
@@ -240,26 +305,30 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 	if r.dotenv() {
 		return r.lessVariables(content, by, between)
 	}
-	doc, err := decodeYAML(content)
+	doc, err := between.parsed(content)
 	if err != nil {
-		if !r.mayName(content, by) {
+		if !isTooMuch(err) && !r.mayName(content, by) {
 			return content, nil, nil
 		}
 		return nil, nil, fmt.Errorf("reading it as YAML: %w", err)
 	}
 	places := r.places(doc, by)
-	var all []string
+	all := map[string]bool{}
 	for _, p := range places {
-		if !p.elsewhere {
-			all = append(all, p.providers...)
+		for _, name := range p.providers {
+			all[name] = all[name] || !p.elsewhere
 		}
 	}
+	named := r.allOf(all, between)
 	var out []goneSetting
-	goes := func(path []any, why string) { out = append(out, goneSetting{path: path, why: why}) }
+	gone := map[string]bool{}
+	goes := func(path []any, why string) {
+		out, gone[pathKey(path)] = append(out, goneSetting{path: path, why: why}), true
+	}
 	for _, p := range places {
-		signed, ownKey := r.signs(p, by, between)
+		signed, stays := r.signs(p, by, between)
 		for _, name := range slices.Sorted(maps.Keys(p.addresses)) {
-			if !r.keeps(p.addresses[name], p, signed, ownKey, all, by, between) {
+			if !r.keeps(p.addresses[name], p, signed, stays, named, by, between) {
 				goes(append(slices.Clone(p.path), name), whyAddress)
 				delete(p.addresses, name)
 			}
@@ -267,8 +336,7 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 	}
 	for _, p := range places { // BY THE ADDRESSES THAT STAY.
 		for _, named := range p.named {
-			gone := slices.ContainsFunc(out, func(one goneSetting) bool { return slices.Equal(one.path, named.path) })
-			if !gone && !r.goesHome(p, named.keys, by, between) {
+			if !gone[pathKey(named.path)] && !r.goesHome(p, named.keys, by, between) {
 				goes(named.path, whyKey)
 			}
 		}
@@ -295,18 +363,27 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 	}
 	taken = taken.sorted()
 	if rest, err = settingsOut(content, out); err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", strings.Join(taken.Settings(), ", "), err)
+		return nil, nil, fmt.Errorf("%s: %w", someOf(taken.Settings()), err)
 	}
 	return rest, taken, nil
 }
 
 // lessVariables is [AddressRule.LessAddress] of a file of variables.
 func (r AddressRule) lessVariables(content []byte, by Launched, between *AddressNames) (rest []byte, taken AllTakenOut, err error) {
+	if err = Fits(content); err != nil {
+		return nil, nil, err
+	}
 	read, err := readEnv(content)
+	if err == nil {
+		err = asWritten(read.lines)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	rest, taken = between.resolve(r, read, by).less(content, func(set envSet) string {
+	if read = between.resolve(r, read, by); read.past != nil {
+		return nil, nil, read.past
+	}
+	rest, taken = read.less(content, func(set envSet) string {
 		if between.unalike[lineSet{r.Path, set.from, set.name, set.raw}] {
 			return whyUnalike
 		}
@@ -323,7 +400,7 @@ func (r AddressRule) lessVariables(content []byte, by Launched, between *Address
 
 // whyMoves is why a line goes that sets the variable name ([AddressRule.moves]).
 func whyMoves(name string, by Launched) string {
-	if slices.Contains(by.astray, name) {
+	if by.astray[name] {
 		return whyLent
 	}
 	return whyAddress
@@ -338,7 +415,13 @@ func (r AddressRule) mayName(content []byte, by Launched) bool {
 		return true
 	}
 	names := r.addressNames()
-	held := slices.ContainsFunc(by.lent(), func(name string) bool { return containsWord(string(content), name) })
+	inContent := map[string]bool{}
+	for _, word := range eachName().FindAllString(string(content), -1) {
+		inContent[word] = true
+	}
+	held := slices.ContainsFunc(by.lent(), func(name string) bool {
+		return inContent[name] || !variableName().MatchString(name) // Which may be more words than one.
+	})
 	if held || len(by.keysIn(string(content))) > 0 {
 		names = append(names, r.keyNames()...)
 	}
@@ -355,20 +438,40 @@ func (r AddressRule) mayName(content []byte, by Launched) bool {
 }
 
 // signs is what may sign p's calls in at an address, by its own words and those of each
-// mapping that shares an endpoint with it, and whether p has a key of its own: a person's,
-// or one of the launch's that stays there.
-func (r AddressRule) signs(p *addressPlace, by Launched, between *AddressNames) (signed []string, ownKey bool) {
-	ownKey = p.ownKey
-	for _, with := range append(between.sharing(p), p) {
-		signed = append(signed, with.signed...)
-		for _, named := range with.named {
-			if r.goesHome(with, named.keys, by, between) {
-				signed = append(signed, named.keys...)
-				ownKey = ownKey || with == p && named.own
+// mapping that shares an endpoint with it, and whether p has one of the launch's as its own
+// that stays there.
+func (r AddressRule) signs(p *addressPlace, by Launched, between *AddressNames) (signed []string, stays bool) {
+	for _, name := range p.names() {
+		if !between.declares(name) {
+			continue
+		}
+		shared, known := between.signing[name]
+		if !known {
+			for _, with := range between.naming[name] {
+				one, _ := r.signsAlone(with, by, between)
+				shared = append(shared, one...)
 			}
+			slices.Sort(shared)
+			shared = slices.Compact(shared)
+			between.signing[name] = shared
+		}
+		signed = append(signed, shared...)
+	}
+	own, stays := r.signsAlone(p, by, between)
+	signed = append(signed, own...)
+	slices.Sort(signed)
+	return slices.Compact(signed), stays
+}
+
+// signsAlone is signs by p's own words.
+func (r AddressRule) signsAlone(p *addressPlace, by Launched, between *AddressNames) (signed []string, stays bool) {
+	signed = slices.Clone(p.signed)
+	for _, named := range p.named {
+		if r.goesHome(p, named.keys, by, between) {
+			signed, stays = append(signed, named.keys...), stays || named.own
 		}
 	}
-	return signed, ownKey
+	return signed, stays
 }
 
 // goesHome reports whether the calls of p, which names keys of the launch's, are KNOWN to
@@ -388,14 +491,14 @@ func (r AddressRule) goesHome(p *addressPlace, keys []string, by Launched, betwe
 			providers = p.endpoint
 		}
 		return len(providers) > 0 && every(providers, func(name string) bool {
-			if at := between.addressesOf(name); p.entries != EntriesEndpoint && len(at) > 0 {
-				return every(at, named)
+			if p.entries != EntriesEndpoint && between.addressed[endpointName(name)] {
+				return between.allHome(name, key, r, by)
 			}
 			if id, known := between.id(name); known {
 				name = id
 			}
 			route := r.Routes[name]
-			return !r.goesByHost(name) && (slices.Contains(route.Signs, key) || route.takes([]string{key}) && by.places(route))
+			return !r.goesByHost(name) && (slices.Contains(route.Signs, key) || route.isKey(key) && by.places(route))
 		})
 	})
 }
@@ -410,17 +513,10 @@ func (r AddressRule) isHome(address, key string, by Launched, between *AddressNa
 // variable nothing sets, at an address by doesn't name. ONLY THE REFERENCE GOES, since no
 // other setting that calls the endpoint is signed by that key. unset is that variable.
 func (r AddressRule) lendsKey(p *addressPlace, name string, by Launched, between *AddressNames) (unset string, lends bool) {
-	if every(between.addressesOf(name), func(address string) bool {
-		return every(p.signed, func(key string) bool { return r.isHome(address, key, by, between) })
-	}) {
+	if every(p.signed, func(key string) bool { return between.allHome(name, key, r, by) }) {
 		return "", false
 	}
-	for _, at := range between.declared[endpointName(name)] {
-		if !slices.ContainsFunc(at.own, func(variable string) bool { return variable == "" || between.isSet(variable, by) }) {
-			return strings.Join(at.own[:min(1, len(at.own))], ""), true
-		}
-	}
-	return "", false
+	return between.unkeyed(name, by)
 }
 
 func every(all []string, is func(string) bool) bool {
@@ -431,17 +527,21 @@ func every(all []string, is func(string) bool) bool {
 // key by brings goes there, or by names it for each that may. all is every provider the
 // file names. IN NO PART OF THE PROFILE'S an address is one of a model provider's only
 // beside a provider that is known.
-func (r AddressRule) keeps(address string, p *addressPlace, signed []string, ownKey bool,
-	all []string, by Launched, between *AddressNames) bool {
+func (r AddressRule) keeps(address string, p *addressPlace, signed []string, stays bool,
+	all allNamed, by Launched, between *AddressNames) bool {
 
+	if p.entries == EntriesVendor && p.usesOwnKey(by, between) {
+		return true // Its vendor's key signs nothing beside one of its own.
+	}
 	if !every(signed, func(key string) bool { return r.isHome(address, key, by, between) }) {
 		return false
 	}
 	if p.usesOwnKey(by, between) {
 		return true
 	}
-	// A KEY OF ITS OWN GOES WITH IT, set or not, and no other by the host alone.
-	atHost := ownKey || r.keepsAtHost(address, by, between)
+	// A KEY OF ITS OWN GOES WITH IT, and no other by the host alone.
+	stays = stays || p.keepsKeyed(by, between)
+	atHost := stays || r.keepsAtHost(address, by, between)
 	providers := p.providers
 	if p.elsewhere {
 		return every(providers, func(name string) bool {
@@ -458,8 +558,9 @@ func (r AddressRule) keeps(address string, p *addressPlace, signed []string, own
 		if !atHost {
 			return false
 		}
-		if !ownKey && p.entries == "" {
-			providers = all
+		if !stays && p.entries == "" && !p.signsItself(HoldsText, by, between) &&
+			(all.strange || slices.ContainsFunc(all.routes, func(route SignInRoute) bool { return !r.isHomeOf(address, route, by, between) })) {
+			return false
 		}
 	}
 	for _, name := range p.endpoint {
@@ -468,6 +569,40 @@ func (r AddressRule) keeps(address string, p *addressPlace, signed []string, own
 		}
 	}
 	return !slices.ContainsFunc(providers, func(name string) bool { return !r.keepsBeside(address, name, atHost, by, between) })
+}
+
+// allNamed is what every provider a file names says of an address that may stay beside one
+// that goes by the host ([AddressRule.keepsBeside]): each route among them is asked, and
+// STRANGE is one that neither the profile nor the harness knows, nor the files declare.
+type allNamed struct {
+	routes  []SignInRoute
+	strange bool
+}
+
+// allOf is names, those of them that are true.
+func (r AddressRule) allOf(names map[string]bool, between *AddressNames) allNamed {
+	var all allNamed
+	met := map[string]bool{}
+	for name, counts := range names {
+		if !counts || r.goesByHost(name) {
+			continue
+		}
+		id := name
+		if _, known := r.Routes[id]; !known {
+			if id, known = between.id(name); !known {
+				all.strange = all.strange || !between.declares(name)
+				continue
+			}
+			if r.goesByHost(id) {
+				continue
+			}
+		}
+		route, known := r.Routes[id]
+		if all.strange = all.strange || !known; known && !met[id] {
+			met[id], all.routes = true, append(all.routes, route)
+		}
+	}
+	return all
 }
 
 // keepsBeside is [AddressRule.keeps] for one provider's name. ONE NEITHER THE PROFILE NOR
@@ -502,8 +637,8 @@ func (r AddressRule) isHomeOf(address string, route SignInRoute, by Launched, be
 }
 
 func (r AddressRule) isHomeOfLent(address string, route SignInRoute, by Launched, between *AddressNames) bool {
-	return every(by.lent(), func(name string) bool {
-		return !route.takes([]string{name}) || r.carriedHome(address, name, by, between)
+	return every(slices.Concat(route.Signs, route.MaySign), func(name string) bool {
+		return !by.lends(name) || r.carriedHome(address, name, by, between)
 	})
 }
 
@@ -515,9 +650,15 @@ func (r AddressRule) carriedHome(address, variable string, by Launched, between 
 // keepsAtHost is [AddressRule.keeps] for a mapping whose calls are signed by the key the
 // address's host is named for.
 func (r AddressRule) keepsAtHost(address string, by Launched, between *AddressNames) bool {
-	return every(keysAt(address, append(by.lent(), by.Keys...)), func(name string) bool {
+	return r.lentHome(address, by, between) && every(keysAt(address, by.Keys), func(name string) bool {
 		return r.carriedHome(address, name, by, between)
 	})
+}
+
+// lentHome reports whether address is one of each key that a variable carries which its host
+// is named for.
+func (r AddressRule) lentHome(address string, by Launched, between *AddressNames) bool {
+	return every(by.lentTo(address), func(key string) bool { return r.isHome(address, key, by, between) })
 }
 
 // isProvider reports whether name, an endpoint's own, is a provider's too: a route's id,
@@ -540,7 +681,7 @@ func (r AddressRule) goesByHost(provider string) bool {
 func (r AddressRule) routesOf(key string) []SignInRoute {
 	var routes []SignInRoute
 	for _, route := range r.Routes {
-		if route.takes([]string{key}) {
+		if route.isKey(key) {
 			routes = append(routes, route)
 		}
 	}
@@ -551,7 +692,7 @@ func (r AddressRule) routesOf(key string) []SignInRoute {
 // address of a key by brings, or give one to a provider called elsewhere. A LOGIN'S FILE IS READ OVER THE ENVIRONMENT, so there the
 // launch's own is only the line the login came with.
 func (r AddressRule) moves(name, value string, by Launched, between *AddressNames) bool {
-	if slices.Contains(by.astray, name) {
+	if by.astray[name] {
 		return len(by.keysIn(value)) > 0
 	}
 	if r.Login && by.Login[name] == digestOf(value) || !r.Login && (by.Env[name] != "" || by.Login[name] != "") {
@@ -562,11 +703,11 @@ func (r AddressRule) moves(name, value string, by Launched, between *AddressName
 		keys = slices.DeleteFunc(slices.Clone(keys), func(key string) bool { _, set := between.over[key]; return !set })
 	}
 	for _, route := range r.Routes {
-		if !standsIn(route.addresses(), name) {
+		if !standsIn(route.Address, name) && !standsIn(route.Endpoint, name) {
 			continue
 		}
 		if !r.isHomeOfLent(value, route, by, between) ||
-			route.ByHost && !every(keysAt(value, by.lent()), func(lent string) bool { return r.carriedHome(value, lent, by, between) }) {
+			route.ByHost && !r.lentHome(value, by, between) {
 			return true
 		}
 		if !between.names(value, route, by) && (route.takes(keys) || route.ByHost && len(keysAt(value, keys)) > 0) {
@@ -653,6 +794,9 @@ func (l Launched) places(route SignInRoute) bool {
 // refs finds a text that is a reference to a variable, ${VAR} or ${env:VAR}, and no more.
 var refs = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s*\$\{\s*(?:env:)?\s*(\w+)\s*\}\s*$`) })
 
+// eachName finds each word of a text a variable may be named by.
+var eachName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\w+`) })
+
 // eachWord finds each word of a text.
 var eachWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[\w-]+`) })
 
@@ -672,17 +816,28 @@ var plain = sync.OnceValue(func() *regexp.Regexp {
 // PATH MAY BE ANY HOST, since two readers of it need not agree on one. A host of a
 // single part names a machine beside the box, never a vendor.
 func keysAt(address string, keys []string) []string {
-	var parts []string
-	found := plain().FindStringSubmatch(strings.TrimSpace(address))
-	if found != nil {
-		parts = strings.Split(strings.Trim(found[1], "."), ".")
-	}
+	vendors, plain := vendorsAt(address)
 	return slices.DeleteFunc(slices.Clone(keys), func(key string) bool {
 		vendor := vendorOf(key)
-		return vendor == "" || found != nil && (len(parts) < 2 || !slices.ContainsFunc(parts, func(part string) bool {
-			return strings.ToUpper(strings.ReplaceAll(part, "-", "_")) == vendor
-		}))
+		return vendor == "" || plain && !slices.Contains(vendors, vendor)
 	})
+}
+
+// vendorsAt is each vendor address's host may be named for ([vendorNamed]), false for an
+// address that may be any host.
+func vendorsAt(address string) (vendors []string, isPlain bool) {
+	found := plain().FindStringSubmatch(strings.TrimSpace(address))
+	if found == nil {
+		return nil, false
+	}
+	parts := strings.Split(strings.Trim(found[1], "."), ".")
+	if len(parts) < 2 {
+		return nil, true
+	}
+	for i, part := range parts {
+		parts[i] = vendorNamed(part)
+	}
+	return parts, true
 }
 
 // vendorOf is what key is named for, DEEPSEEK of DEEPSEEK_API_KEY, "" for another name.
@@ -722,6 +877,9 @@ func (p *Profile) addressFileFaults(add func(format string, args ...any)) {
 			if !part.Entries.Valid() || part.Entries != "" && (part.Part == "" || part.AsTop) {
 				add("address_files[%d] part %q has entries %q: set endpoint, vendor or alias, on a part of its own, or leave it out",
 					i, part.Part, part.Entries)
+			}
+			if part.KeySigns && len(part.Key) == 0 {
+				add("address_files[%d] part %q has key_signs and no key: name each setting that holds one there, or leave it out", i, part.Part)
 			}
 			if len(part.KeyNeedsAddress) > 0 && (part.Part == "" || part.Entries != "" || len(part.Key) == 0) {
 				add("address_files[%d] part %q has key_needs_address: set it on a part of its own that names its provider "+

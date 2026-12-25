@@ -140,7 +140,7 @@ func (r FileRule) Without(content []byte, by *Brought) (rest, taken []byte, drop
 	for _, path := range going {
 		moveKey(out, doc, path)
 	}
-	r.dropAddresses(doc, out, out)
+	r.dropAddresses(doc, out, out, r.leavesWith)
 	if len(out) == 0 && len(doc) > 0 {
 		return content, nil, nil, nil
 	}
@@ -187,7 +187,7 @@ func (r FileRule) Onto(home, shared []byte) (out []byte, dropped []string, err e
 		return out, nil, err
 	}
 	was := maps.Clone(doc)
-	r.dropAddresses(doc, from, nil)
+	r.dropAddresses(doc, from, nil, r.goesWith)
 	overlay(doc, from)
 	notes, dropped := commentedOut(home, func(line envLine) bool {
 		_, sets := from[line.name]
@@ -225,33 +225,52 @@ func (r FileRule) KeyValues(content []byte, keys []string) (map[string]string, e
 // LessAddresses is content, a copy of a `.env` file, with each address there of a
 // key of keys, which a launch hands its run beside the file, commented out
 // ([commentedOut]), and their names sorted; content itself for none. One that own
-// names is the launch's own and stays, as does one of a key the file holds a value
-// of: the two are one sign-in, and the file's. AS THE HARNESS READS IT ([readEnv]), never
+// names is the launch's own and stays, as does one of a key the file holds: the two are one
+// sign-in, and the file's. AS THE HARNESS READS IT ([readEnv]), never
 // decoded: the file is not the engine's, so one [envfile.ReadFile] refuses loses the
 // address too, and every other line stays as it is.
 func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte, names []string, err error) {
 	if len(r.Addresses) == 0 {
 		return content, nil, nil
 	}
+	if err = Fits(content); err != nil && r.Order != nil {
+		return nil, nil, err
+	}
 	read, err := readEnv(content)
+	if err == nil && r.Order != nil {
+		err = asWritten(read.lines)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	read = read.resolve(noEnv, true, noneGone)
+	if read = read.resolve(noEnv, true, noneGone); read.past != nil {
+		return nil, nil, read.past
+	}
 	// A bare name takes back no value above it: that line goes too ([AddressNames.findUnalike]).
 	ends, held := read.ends(func(set envSet) bool { return set.bare }), map[string]any{}
 	for name, end := range ends {
-		if end.sure && every(end.values, func(value string) bool { return strings.TrimSpace(value) != "" }) {
+		holds := least(end.values, func(value string) Holding { return holdingIn(value, func(string) Holding { return HoldsNothing }) })
+		if end.sure && (holds == HoldsKey || holds == HoldsText && (r.Order == nil || len(r.Addresses[name]) == 0)) {
 			held[name] = end.values[0]
 		}
 	}
 	brought := setOf(slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return held[key] != nil }))
+	goes := map[string]bool{} // Each address there, once.
+	for name, end := range ends {
+		if slices.Contains(own, name) || !r.names(name) && !standsIn(r.ByHost, name) {
+			continue
+		}
+		was, holds := held[name]
+		goes[name] = slices.ContainsFunc(end.values, func(value string) bool {
+			held[name] = value
+			return r.goesWith(name, brought, held)
+		})
+		if delete(held, name); holds {
+			held[name] = was
+		}
+	}
 	rest, taken := read.less(content, func(set envSet) string {
-		if !set.bare && !slices.Contains(own, set.name) && slices.ContainsFunc(ends[set.name].values, func(value string) bool {
-			beside := maps.Clone(held)
-			beside[set.name] = value
-			return r.goesWith(set.name, brought, beside)
-		}) {
+		if !set.bare && goes[set.name] {
 			return whyAddress
 		}
 		return ""
@@ -283,8 +302,20 @@ func (f readings) less(content []byte, why func(envSet) string) (rest []byte, ta
 	if taken == nil {
 		return content, nil
 	}
+	was, marks := plainEnds(content), map[string][]int{} // Where each line is that a launch commented out.
+	for at := 0; at < len(was); {
+		line, _, _ := strings.Cut(was[at:], "\n")
+		if strings.HasPrefix(line, commentMark) {
+			marks[line] = append(marks[line], at)
+		}
+		at += len(line) + 1
+	}
+	now := map[string]bool{}
 	said := func(notes string) bool {
-		return strings.Contains("\n"+plainEnds(content), "\n"+notes) || strings.Contains("\n"+plainEnds(rest), "\n"+notes)
+		first, _, _ := strings.Cut(notes, "\n")
+		before := now[notes] || slices.ContainsFunc(marks[first], func(at int) bool { return strings.HasPrefix(was[at:], notes) })
+		now[notes] = true
+		return before
 	}
 	for i := 0; i < len(f.lines); {
 		to := goes[i]
@@ -327,8 +358,22 @@ func (r FileRule) names(name string) bool {
 // goesWith reports whether name is an address of a key that keys holds, and no other
 // key's, which doc holds beside it: AN ADDRESS BELONGS TO THE KEY BESIDE IT that
 // signs its route in, before one that only may ([FileRule.MaySign]). One whose host may
-// name the key is the key's too, by its value in doc ([FileRule.ByHost]).
+// name the key is the key's too, by its value in doc ([FileRule.ByHost]). Of keys that sign
+// one route in, the address is the first's ([FileRule.Order]).
 func (r FileRule) goesWith(name string, keys, doc map[string]any) bool {
+	for _, key := range r.Order[name] {
+		if heldValue(keys[key]) {
+			return true
+		} else if r.holdsKey(doc, key) {
+			return false
+		}
+	}
+	return r.leavesWith(name, keys, doc)
+}
+
+// leavesWith is [FileRule.goesWith] for keys that sign nothing in any more: whichever other
+// of its route doc holds keeps the address, since that one is the first now.
+func (r FileRule) leavesWith(name string, keys, doc map[string]any) bool {
 	goes := false
 	for key, declared := range r.Addresses {
 		if !standsIn(declared, name) {
@@ -336,7 +381,7 @@ func (r FileRule) goesWith(name string, keys, doc map[string]any) bool {
 		}
 		if heldValue(keys[key]) {
 			goes = true
-		} else if heldValue(doc[key]) && !standsIn(r.MaySign[key], name) {
+		} else if r.holdsKey(doc, key) && !standsIn(r.MaySign[key], name) {
 			return false
 		}
 	}
@@ -352,13 +397,22 @@ func (r FileRule) goesWith(name string, keys, doc map[string]any) bool {
 	return len(keysAt(fmt.Sprint(doc[name]), held)) > 0
 }
 
-// dropAddresses moves each address in doc of a key that keys holds
-// ([FileRule.goesWith]) into out, nil to keep none.
-func (r FileRule) dropAddresses(doc, keys, out map[string]any) {
+// holdsKey reports whether doc sets key to what the harness takes for a key: anything, for
+// one whose reading isn't known ([FileRule.Order]).
+func (r FileRule) holdsKey(doc map[string]any, key string) bool {
+	if r.Order == nil || !heldValue(doc[key]) {
+		return heldValue(doc[key])
+	}
+	return holdingIn(fmt.Sprint(doc[key]), func(name string) Holding { return HoldingOf(textOf(doc[name])) }) == HoldsKey
+}
+
+// dropAddresses moves each address in doc that goes with a key that keys holds into out, nil
+// to keep none.
+func (r FileRule) dropAddresses(doc, keys, out map[string]any, goes func(name string, keys, doc map[string]any) bool) {
 	// THE KEYS AS THEY ARE NOW: out may be keys, and gains the addresses.
 	keys = maps.Clone(keys)
 	for _, name := range slices.Sorted(maps.Keys(doc)) {
-		if r.goesWith(name, keys, doc) {
+		if goes(name, keys, doc) {
 			moveKey(out, doc, []string{name})
 		}
 	}

@@ -16,43 +16,56 @@ import (
 // decodeYAML is the mapping content holds, one document and no more, each key as text:
 // a key that is no text beside them takes none of them out of sight.
 func decodeYAML(content []byte) (map[string]any, error) {
-	var root any
+	doc, _, err := parseYAML(content)
+	return doc, err
+}
+
+// parseYAML is [decodeYAML] with the nodes it was read from, nil for a file that holds
+// nothing. PARSED ONCE, and written out only within the bounds of such a file ([fits]).
+func parseYAML(content []byte) (map[string]any, *yaml.Node, error) {
+	if err := Fits(content); err != nil {
+		return nil, nil, err
+	}
+	var root yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(content))
 	switch err := dec.Decode(&root); {
 	case errors.Is(err, io.EOF):
-		return map[string]any{}, nil
+		return map[string]any{}, nil, nil
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	}
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
-		return nil, errors.Join(errors.New("it holds more than one document"), err)
+		return nil, nil, errors.Join(errors.New("it holds more than one document"), err)
 	}
-	if root == nil {
-		return map[string]any{}, nil
+	if err := fits(&root); err != nil {
+		return nil, nil, err
 	}
-	if err := readAlike(content); err != nil {
-		return nil, err
+	var value any
+	if err := root.Decode(&value); err != nil {
+		return nil, nil, err
 	}
-	doc, ok := textKeyed(root).(map[string]any)
+	if value == nil {
+		return map[string]any{}, &root, nil
+	}
+	if err := readAlike(content, &root); err != nil {
+		return nil, nil, err
+	}
+	doc, ok := textKeyed(value).(map[string]any)
 	if !ok {
-		return nil, errors.New("it holds no mapping")
+		return nil, nil, errors.New("it holds no mapping")
 	}
-	return doc, nil
+	return doc, &root, nil
 }
 
 // readAlike refuses what a harness's parser reads and this one reads as something else: a
 // byte order mark past the start, part of the name after it here and passed over there, and
 // a tag that makes a mapping there of what is a list here.
-func readAlike(content []byte) error {
+func readAlike(content []byte, root *yaml.Node) error {
 	mark := []byte("\ufeff")
 	if bytes.Contains(bytes.TrimPrefix(content, mark), mark) {
 		return errors.New("it holds a byte order mark past its start")
 	}
-	var root yaml.Node
-	if err := yaml.Unmarshal(content, &root); err != nil {
-		return err
-	}
-	return tagsAlike(&root)
+	return tagsAlike(root)
 }
 
 func tagsAlike(node *yaml.Node) error {
@@ -122,15 +135,46 @@ func settingsOut(content []byte, settings []goneSetting) ([]byte, error) {
 	if rest, err := linesCommented(content, settings); err == nil {
 		return rest, nil
 	}
-	var left []goneSetting
+	_, root, err := parseYAML(content)
+	if err != nil {
+		return nil, err
+	}
+	// THOSE THAT ARE LINES AMONG THEM FIRST, all at once: one by one is a reading for each.
+	lines := bytes.SplitAfter(content, []byte("\n"))
+	nodes, line := nodesOf{}, map[bool][]goneSetting{}
+	left := map[*yaml.Node]int{} // How many settings stay in each mapping.
 	for _, one := range settings {
-		if rest, err := linesCommented(content, []goneSetting{one}); err == nil {
-			content = rest
-		} else {
-			left = append(left, one)
+		in, shared := root, false // A line of a part others refer to is theirs too.
+		for _, step := range one.path[:len(one.path)-1] {
+			in = nodes.under(in, step)
+			shared = shared || in != nil && in.Anchor != ""
+		}
+		at := nodes.keyIndex(in, one.path[len(one.path)-1].(string))
+		alone := at >= 0 && !shared
+		if alone {
+			in = bodyOf(in)
+			if _, met := left[in]; !met {
+				left[in] = len(in.Content) / 2
+				for i := 0; i < len(in.Content); i += 2 {
+					if in.Content[i].ShortTag() == "!!merge" {
+						left[in] = 0 // A setting that goes may bring out the shared one it hid.
+					}
+				}
+			}
+			key, value := in.Content[at], in.Content[at+1]
+			alone = in.Style&yaml.FlowStyle == 0 && value.Kind == yaml.ScalarNode && value.Line == key.Line && left[in] > 1 &&
+				key.Line <= len(lines) && len(bytes.TrimLeft(lines[key.Line-1], " ")) == len(lines[key.Line-1])-key.Column+1
+		}
+		if line[alone] = append(line[alone], one); alone {
+			left[in]--
 		}
 	}
-	return settingsEmptied(content, left)
+	if len(line[true]) > 0 && len(line[false]) > 0 {
+		if rest, err := linesCommented(content, line[true]); err == nil {
+			return settingsEmptied(rest, line[false])
+		}
+	}
+	return settingsEmptied(content, settings)
 }
 
 // errNoLine is a setting that is no line of its own.
@@ -138,19 +182,22 @@ var errNoLine = errors.New("the setting is not a line of its own")
 
 // linesCommented is content with each line that sets one of settings commented out.
 func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
-	doc, err := decodeYAML(content)
+	doc, root, err := parseYAML(content)
 	if err != nil {
 		return nil, err
 	}
-	var root yaml.Node
-	if err = yaml.Unmarshal(content, &root); err != nil {
-		return nil, err
-	}
 	lines := bytes.SplitAfter(content, []byte("\n"))
+	said := map[string]bool{} // by the launch before
+	for _, line := range lines {
+		if text := bytes.TrimSpace(line); bytes.HasPrefix(text, []byte(commentMark)) {
+			said[string(text)] = true
+		}
+	}
 	out := map[int]string{} // the note each line leaves
+	nodes := nodesOf{}
 	for _, one := range settings {
 		dropValue(doc, one.path)
-		key := keyAt(&root, one.path)
+		key := nodes.keyAt(root, one.path)
 		if key == nil || key.Line > len(lines) {
 			return nil, errNoLine
 		}
@@ -163,8 +210,8 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 			rest = append(rest, line...)
 			continue
 		}
-		if slices.ContainsFunc(lines, func(other []byte) bool { return string(bytes.TrimSpace(other)) == note }) {
-			continue // said already, by the launch before
+		if said[note] {
+			continue
 		}
 		text := bytes.TrimRight(line, "\r\n")
 		rest = append(rest, text[:len(text)-len(bytes.TrimLeft(text, " "))]...)
@@ -184,22 +231,15 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 // it was in a comment above it. WHAT IS SHARED IS WRITTEN OUT at each place that refers to
 // it, since a setting of one may stay where another's goes.
 func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
-	doc, err := decodeYAML(content) // Which refuses a file whose shared parts grow without bound.
+	doc, root, err := parseYAML(content) // Which refuses a file whose shared parts grow past its bounds.
 	if err != nil {
 		return nil, err
 	}
-	var root yaml.Node
-	if err = yaml.Unmarshal(content, &root); err != nil {
-		return nil, err
-	}
-	whole := writtenOut(&root)
+	whole, nodes := writtenOut(root), nodesOf{}
 	for _, one := range settings {
 		path := one.path
-		in, name := whole, path[len(path)-1].(string)
-		for _, step := range path[:len(path)-1] {
-			in = under(in, step)
-		}
-		at := keyIndex(in, name)
+		in, name := nodes.at(whole, path[:len(path)-1]), path[len(path)-1].(string)
+		at := nodes.keyIndex(in, name)
 		if at < 0 {
 			return nil, fmt.Errorf("%s is set in a way that cannot be put right", pathText(path))
 		}
@@ -291,10 +331,14 @@ func writtenOut(node *yaml.Node) *yaml.Node {
 			merged = append(merged, value)
 		}
 	}
+	held := map[string]bool{}
+	for i := 0; len(merged) > 0 && i+1 < len(out.Content); i += 2 {
+		held[keyName(out.Content[i])] = true
+	}
 	for _, from := range merged {
 		for i := 0; i+1 < len(from.Content); i += 2 {
-			if keyIndex(&out, keyName(from.Content[i])) < 0 {
-				key := from.Content[i]
+			if key := from.Content[i]; !held[keyName(key)] {
+				held[keyName(key)] = true
 				key.HeadComment = commentsOf(append(beside, key.HeadComment)...)
 				out.Content, beside = append(out.Content, key, from.Content[i+1]), nil
 			}
@@ -309,25 +353,34 @@ func commentsOf(comments ...string) string {
 	return strings.Join(slices.DeleteFunc(comments, func(comment string) bool { return comment == "" }), "\n")
 }
 
+// nodesOf finds settings among nodes by their names, each mapping's looked through once: IT
+// HOLDS ONLY WHILE NO SETTING OF THEM CHANGES ITS PLACE.
+type nodesOf map[*yaml.Node]map[string]int
+
+// at is what path leads to in root, nil for nothing.
+func (n nodesOf) at(root *yaml.Node, path []any) *yaml.Node {
+	for _, step := range path {
+		root = n.under(root, step)
+	}
+	return root
+}
+
 // keyAt is the key node that sets path in root, nil where a reference is on the way or
 // none sets it.
-func keyAt(root *yaml.Node, path []any) *yaml.Node {
-	in := root
-	for _, step := range path[:len(path)-1] {
-		in = under(in, step)
-	}
-	if at := keyIndex(in, path[len(path)-1].(string)); at >= 0 {
+func (n nodesOf) keyAt(root *yaml.Node, path []any) *yaml.Node {
+	in := n.at(root, path[:len(path)-1])
+	if at := n.keyIndex(in, path[len(path)-1].(string)); at >= 0 {
 		return bodyOf(in).Content[at]
 	}
 	return nil
 }
 
 // under is what step leads to in node, nil for nothing.
-func under(node *yaml.Node, step any) *yaml.Node {
+func (n nodesOf) under(node *yaml.Node, step any) *yaml.Node {
 	in := bodyOf(node)
 	switch step := step.(type) {
 	case string:
-		if at := keyIndex(in, step); at >= 0 {
+		if at := n.keyIndex(in, step); at >= 0 {
 			return in.Content[at+1]
 		}
 	case int:
@@ -347,20 +400,29 @@ func bodyOf(node *yaml.Node) *yaml.Node {
 }
 
 // keyIndex is where the key name is in node's content, -1 for none and for no mapping.
-func keyIndex(node *yaml.Node, name string) int {
+func (n nodesOf) keyIndex(node *yaml.Node, name string) int {
 	if node = bodyOf(node); node == nil || node.Kind != yaml.MappingNode {
 		return -1
 	}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if keyName(node.Content[i]) == name {
-			return i
+	names, known := n[node]
+	if !known {
+		names = make(map[string]int, len(node.Content)/2)
+		for i := len(node.Content)/2 - 1; i >= 0; i-- { // The first of one name.
+			names[keyName(node.Content[2*i])] = 2 * i
 		}
+		n[node] = names
+	}
+	if at, held := names[name]; held {
+		return at
 	}
 	return -1
 }
 
 // keyName is a key as [textKeyed] names it.
 func keyName(node *yaml.Node) string {
+	if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!str" {
+		return node.Value
+	}
 	var key any
 	if err := node.Decode(&key); err != nil {
 		return node.Value

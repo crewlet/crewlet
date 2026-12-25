@@ -321,7 +321,7 @@ func TestAnAddressInTheBoxsFileIsNotTheEntrysKeys(t *testing.T) {
 		"a key no route is signed by, by the host": {[]string{"GROQ_API_KEY"}, "CUSTOM_BASE_URL=https://api.groq.example\n",
 			"# Commented out by Crewlet (a run signs in at the address of its entry: set it there and take this mark away): CUSTOM_BASE_URL=https://api.groq.example\n", false},
 		"the agent's key":      {nil, file + "OPENAI_BASE_URL=https://a.example.com\n", file + "OPENAI_BASE_URL=https://a.example.com\n", false},
-		"a key the file holds": {[]string{"OPENAI_API_KEY"}, "OPENAI_API_KEY=own\nOPENAI_BASE_URL=https://own.example.com\n", "OPENAI_API_KEY=own\nOPENAI_BASE_URL=https://own.example.com\n", false},
+		"a key the file holds": {[]string{"OPENAI_API_KEY"}, "OPENAI_API_KEY=own-1\nOPENAI_BASE_URL=https://own.example.com\n", "OPENAI_API_KEY=own-1\nOPENAI_BASE_URL=https://own.example.com\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -786,7 +786,9 @@ func TestTheLoginShellSaysWhatItSets(t *testing.T) {
 	names := []string{"OWN_KEY", "UNSET", "EMPTY", "BLANK", "KEPT", "LENT", "LENT_TOO", "LENT_ON", "OWN_TOO", "OPENROUTER_API_KEY", "GROQ_API_KEY"}
 	const sets = "export OWN_KEY='own key' EMPTY= BLANK=' \t\r\n ' LENT=\"$OPENROUTER_API_KEY\" LENT_TOO=sk-launch-2 LENT_ON=\" $GROQ_API_KEY\"\nKEPT=own\n" +
 		"export OPENROUTER_API_KEY=own-1\nexport OWN_TOO=\"$OPENROUTER_API_KEY\"\n"
-	want := map[string]bool{"OWN_KEY": true, "UNSET": false, "EMPTY": false, "BLANK": false, "KEPT": false, "OWN_TOO": true, "OPENROUTER_API_KEY": true}
+	want := map[string]harnessprofile.Holding{"OWN_KEY": harnessprofile.HoldsKey, "UNSET": harnessprofile.HoldsNothing,
+		"EMPTY": harnessprofile.HoldsBlank, "BLANK": harnessprofile.HoldsBlank, "KEPT": harnessprofile.HoldsNothing,
+		"OWN_TOO": harnessprofile.HoldsKey, "OPENROUTER_API_KEY": harnessprofile.HoldsKey}
 	profiles := maps.Clone(shellwordtest.PrintingProfiles)
 	profiles["nothing"], profiles["a name"] = "", "echo KEPT\n"
 	for prints, profile := range profiles {
@@ -918,55 +920,130 @@ func (r rewriting) ProviderIDs(ctx context.Context, box Sandbox, names []string)
 	return r.namedProviders.ProviderIDs(ctx, box, names)
 }
 
-// A LAUNCH'S PASSES OVER ITS FILES END: where each line that goes frees the next, there is one
-// for each and one that finds nothing, and a file that never comes to rest ends the launch
-// with its reason, never one it signs in by.
+// A LAUNCH'S PASSES OVER ITS FILES END. Where each line that goes frees the next, each pass
+// takes out one, as far as a person's own settings hang together. PAST THAT EVERY SETTING GOES
+// that may name a key or an address, a person's own too, each under its mark and named in the
+// log; what says neither stays, and the next launch finds nothing to do. A file that never
+// comes to rest ends the launch with its reason, never one it signs in by.
 //
-// Mutations, each red: stop at the second pass; go on for ever; start at the bound.
+// Not parallel: it captures the process-wide logger. Mutations, each red: every setting out a
+// pass early; never; no look at what that leaves; nothing said of it; go on past it; stop at
+// the first pass.
 func TestALaunchsPassesOverItsFilesEnd(t *testing.T) {
-	t.Parallel()
 	profile, _ := harnessprofile.Builtin("hermes")
-	const settings = "model: {provider: openrouter, default: m}\nfallback_model: {provider: somebody, model: m}\n"
+	const config = ".hermes/config.yaml"
+	const settings = "model: {provider: openrouter, default: m}\nfallback_model: {provider: somebody, model: m}\n" +
+		"custom_providers:\n  - name: mine\n    base_url: https://mine.example.com/v1\n    key_env: MY_KEY\nagent:\n  max_turns: 7\n"
 	// Each key's line refers to what the one before it hid, the launch's, and goes for that;
 	// its own quote hides what the next refers to.
-	names := []string{"OPENAI", "DEEPSEEK", "XAI"}
-	chain := "A0=sk-value-1\n"
-	for i, name := range names {
-		chain += fmt.Sprintf("%[1]s_BASE_URL=https://step.example.com/v1\n%[1]s_API_KEY='${A%[2]d}\n'A%[3]d'='sk-value-1'\n", name, i, i+1)
+	names := []string{"OPENAI", "DEEPSEEK", "XAI", "NVIDIA", "STEPFUN", "MINIMAX", "DEEPINFRA", "NOVITA"}
+	chainOf := func(names []string) string {
+		chain := "MY_KEY=own-key-1\nSTAYS=as-it-is\nA0=sk-value-1\n"
+		for i, name := range names {
+			chain += fmt.Sprintf("%[1]s_BASE_URL=https://step.example.com/v1\n%[1]s_API_KEY='${A%[2]d}\n'A%[3]d'='sk-value-1'\n", name, i, i+1)
+		}
+		return chain
 	}
-	launch := func(runner func(home string) Runner) (left string, err error) {
+	asIs := func(asked *namedProviders) func(string) Runner { return func(string) Runner { return asked } }
+	launch := func(chain string, launches int, runner func(home string) Runner) (env, conf string, err error) {
 		local := newDirect(t)
 		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
-		writeFile(t, filepath.Join(box.Home(), ".hermes/config.yaml"), settings)
+		writeFile(t, filepath.Join(box.Home(), config), settings)
 		writeFile(t, filepath.Join(box.Home(), envRel), chain)
 		req := launchReq("t1")
 		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"}
 		req.given.Env = map[string]string{"OPENROUTER_API_KEY": "sk-value-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}
-		_, err = newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, runner(box.Home()), true)
-		return readOr(t, filepath.Join(box.Home(), envRel)), err
+		for range launches {
+			_, err = newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, runner(box.Home()), true)
+		}
+		return readOr(t, filepath.Join(box.Home(), envRel)), readOr(t, filepath.Join(box.Home(), config)), err
 	}
-
-	asked := &namedProviders{}
-	left, err := launch(func(string) Runner { return asked })
-	if passes := passesOf(asked); err != nil || passes != len(names)+1 {
-		t.Errorf("%d passes, %v; want %d", passes, err, len(names)+1)
+	stay := func(text string, lines ...string) bool {
+		return !slices.ContainsFunc(lines, func(line string) bool { return !strings.Contains("\n"+text, "\n"+line+"\n") })
 	}
-	for _, name := range names {
-		if strings.Contains("\n"+left, "\n"+name+"_API_KEY=") {
-			t.Errorf("a line sets %s still:\n%s", name, left)
+	const past = "in more steps than a launch follows"
+	for _, tc := range []struct{ links, passes int }{{settlePasses - 1, settlePasses}, {settlePasses, settlePasses + 1}, {len(names), settlePasses + 1}} {
+		logs := captureLogs(t)
+		asked := &namedProviders{}
+		env, conf, err := launch(chainOf(names[:tc.links]), 1, asIs(asked))
+		if passes := passesOf(asked); err != nil || passes != tc.passes {
+			t.Errorf("%d links: %d passes, %v; want %d", tc.links, passes, err, tc.passes)
+		}
+		for _, name := range names[:tc.links] {
+			if strings.Contains("\n"+env, "\n"+name+"_API_KEY=") {
+				t.Errorf("%d links: a line sets %s still:\n%s", tc.links, name, env)
+			}
+		}
+		mine := stay(env, "MY_KEY=own-key-1") && stay(conf, "    base_url: https://mine.example.com/v1", "    key_env: MY_KEY")
+		if all := tc.links >= settlePasses; mine == all || strings.Contains(logs.String(), past) != all ||
+			strings.Contains(env, past) != all || strings.Contains(conf, past) != all {
+			t.Errorf("%d links: a person's own stay %v; the files\n%s\n%s\nthe log\n%s", tc.links, mine, env, conf, logs)
+		} else if all && (!strings.Contains(logs.String(), "custom_providers[0].key_env") || !strings.Contains(logs.String(), "MY_KEY") ||
+			!strings.Contains(env, "MY_KEY=own-key-1")) {
+			t.Errorf("%d links: what went isn't named, or is gone:\n%s\n%s", tc.links, env, logs)
+		}
+		if !stay(env, "STAYS=as-it-is") || !stay(conf, "  max_turns: 7", "  - name: mine") {
+			t.Errorf("%d links: a setting went that names neither a key nor an address:\n%s\n%s", tc.links, env, conf)
+		}
+		if strings.Contains(logs.String(), "own-key") || strings.Contains(logs.String(), "sk-value") {
+			t.Errorf("the log has a key: %s", logs)
+		}
+		again := &namedProviders{}
+		if twice, conf2, err := launch(chainOf(names[:tc.links]), 2, asIs(again)); err != nil || twice != env || conf2 != conf || passesOf(again) != tc.passes+1 {
+			t.Errorf("%d links: the next launch goes over them %d times (%v), and leaves\n%s\n%s", tc.links, passesOf(again)-tc.passes, err, twice, conf2)
 		}
 	}
 
-	restless := &namedProviders{}
-	_, err = launch(func(home string) Runner {
+	restless, chain := &namedProviders{}, chainOf(names[:1])
+	_, _, err := launch(chain, 1, func(home string) Runner {
 		return rewriting{restless, func() { writeFile(t, filepath.Join(home, envRel), chain) }}
 	})
 	if why, _ := WhyOf(err); err == nil || why != WhySignInAddress || !strings.Contains(err.Error(), envRel) {
 		t.Errorf("files that never come to rest: %v (%q), want the launch ended for them", err, why)
 	}
-	if most := strings.Count(chain+settings, "\n") + 2; passesOf(restless) > most {
-		t.Errorf("%d passes over them, want at most %d", passesOf(restless), most)
+	if passesOf(restless) != settlePasses+1 {
+		t.Errorf("%d passes over them, want %d", passesOf(restless), settlePasses+1)
+	}
+}
+
+// A FILE THE ENGINE HOLDS TO ITS LAUNCH'S ADDRESSES IS READ NO FURTHER THAN SUCH A FILE MAY GO,
+// and a larger one ends the launch, the file as it was: by its size, or by what it holds
+// beside its comments. One nearly all comments is read whole, and so is another harness's.
+//
+// Mutations, each red: judge by the part that was read; read the login's file without a bound;
+// bound every harness's.
+func TestALargeSettingsFileEndsTheLaunch(t *testing.T) {
+	t.Parallel()
+	const config, last = ".hermes/config.yaml", "\nfallback_model: {provider: deepseek, base_url: https://step.example.com/v1}\n"
+	comments := func(size int) string { return strings.Repeat("# "+strings.Repeat("c", 77)+"\n", size/80) }
+	set := "A=" + strings.Repeat("x", 40<<10) + "\n"
+	for name, tc := range map[string]struct {
+		harness, rel, content, says string
+	}{
+		"settings past the size":       {"hermes", config, comments(harnessprofile.MaxAddressFileBytes) + "a: 1" + last, "1 MiB"},
+		"settings past what they hold": {"hermes", config, "a: " + strings.Repeat("x", 40<<10) + last, "32 KiB beside its comments"},
+		"settings nearly all comments": {"hermes", config, comments(900<<10) + "a: 1\n", ""},
+		"a login's file past the size": {"hermes", envRel, comments(harnessprofile.MaxAddressFileBytes+100) + "A=1\n", "1 MiB"},
+		"a login's file, what it sets": {"hermes", envRel, set, "32 KiB beside its comments"},
+		"another harness's":            {"qwen-code", envRel, set, ""},
+	} {
+		profile, _ := harnessprofile.Builtin(tc.harness)
+		local := newDirect(t)
+		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+		writeFile(t, filepath.Join(box.Home(), tc.rel), tc.content)
+		req := launchReq("t1")
+		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"OPENAI_API_KEY", "OPENAI_BASE_URL"}
+		req.given.Env = map[string]string{"OPENAI_API_KEY": "sk-value-1", "OPENAI_BASE_URL": "https://entry.example.com/v1"}
+		_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+		why, _ := WhyOf(err)
+		if ends := tc.says != ""; ends != (err != nil) || ends && (why != WhySignInAddress || !strings.Contains(err.Error(), tc.says) || !strings.Contains(err.Error(), tc.rel)) {
+			t.Errorf("%s: %v (%q), want it ended for %q", name, err, why, tc.says)
+		}
+		if got := readOr(t, filepath.Join(box.Home(), tc.rel)); got != tc.content {
+			t.Errorf("%s: the file is %d bytes after, want its %d as they were", name, len(got), len(tc.content))
+		}
 	}
 }
 

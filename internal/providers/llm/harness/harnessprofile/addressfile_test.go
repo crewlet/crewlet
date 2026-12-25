@@ -272,13 +272,13 @@ func TestAnAddressWhoseHostIsNamedForAKeyIsThatKeys(t *testing.T) {
 	p, _ := Builtin("hermes")
 	rule := p.FileRule(".env")
 	const named, other = "CUSTOM_BASE_URL=https://llm.deepseek.example/v1\n", "CUSTOM_BASE_URL=https://llm.example.com/v1\n"
-	const own = "DEEPSEEK_API_KEY=own\n"
+	const own = "DEEPSEEK_API_KEY=own-1\n"
 	for _, tc := range []struct {
 		file string
 		out  bool
 	}{{named, true}, {other, false}, {own + named, false}, {"CUSTOM_BASE_URL=https://${X}/v1\n", true},
 		{"'CUSTOM_BASE_URL'=https://llm.example.com\n", false}, {"'CUSTOM_BASE_URL'=https://llm.deepseek.example\n", true},
-		{"NOTE=\"a\n" + own + "b\"\n" + named, true}, {"DEEPSEEK_API_KEY=\"own\" mine\n" + named, true},
+		{"NOTE=\"a\n" + own + "b\"\n" + named, true}, {"DEEPSEEK_API_KEY=\"own-1\" mine\n" + named, true},
 		{own + "NOTE='a\n" + named + "b'\n", false}, {"NOTE='a\n" + named + "b'\n", true}} {
 		_, names, err := rule.LessAddresses([]byte(tc.file), []string{"DEEPSEEK_API_KEY"}, nil)
 		if err != nil || (len(names) == 1) != tc.out {
@@ -349,8 +349,8 @@ func TestAFileWrittenAnewKeepsWhatAPersonWrote(t *testing.T) {
 			"base:\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  # as above\n  " + markOf(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
 		"beside an alias": {"x: &x {y: 1}\nz: *x # the same\nmodel: {provider: anthropic, base_url: \"" + url + "\"}\n",
 			"x: {y: 1}\nz: {y: 1} # the same\nmodel:\n  provider: anthropic\n  " + markOf(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
-		"a list": {"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own\n    keys:\n      - own-1 # mine\n      - ${ANTHROPIC_API_KEY}\n",
-			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own\n    " + markOf(whyKey) + "keys:\n    #   - own-1 # mine\n    #   - ${ANTHROPIC_API_KEY}\n    keys: \"\"\n"},
+		"a list": {"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    keys:\n      - own-1 # mine\n      - ${ANTHROPIC_API_KEY}\n",
+			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    " + markOf(whyKey) + "keys:\n    #   - own-1 # mine\n    #   - ${ANTHROPIC_API_KEY}\n    keys: \"\"\n"},
 	} {
 		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}}
 		rest, names, err := lessAlone(p.AddressRules()[0], []byte(tc.file), by)
@@ -429,12 +429,12 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		"none, in a file that names one":   {main + "delegation:\n  model: m\n  base_url: " + at + "\n", "delegation.base_url"},
 		"none, where a fallback names one": {"model:\n  default: m\n  base_url: " + at + "\nfallback_providers: [{provider: deepseek}]\n", "model.base_url"},
 		"an endpoint with no key":          {"providers:\n  mine:\n    base_url: " + named + "\n", "providers.mine.base_url"},
-		"another's key within it":          {"model:\n  base_url: " + named + "\n  x: {api_key: own}\n", "model.base_url"},
-		"a key at the top":                 {"api_key: own\nmodel:\n  base_url: " + named + "\n", "model.base_url"},
-		"both at the top":                  {"api_key: own\nbase_url: " + named + "\n", "base_url"},
-		"a spelling not read there":        {"model:\n  base_url: " + named + "\n  apiKey: own\n", "model.base_url"},
+		"another's key within it":          {"model:\n  base_url: " + named + "\n  x: {api_key: own-1}\n", "model.base_url"},
+		"a key at the top":                 {"api_key: own-1\nmodel:\n  base_url: " + named + "\n", "model.base_url"},
+		"both at the top":                  {"api_key: own-1\nbase_url: " + named + "\n", "base_url"},
+		"a spelling not read there":        {"model:\n  base_url: " + named + "\n  apiKey: own-1\n", "model.base_url"},
 		"a subagent's named key":           {main + "delegation:\n  base_url: " + at + "\n  key_env: OWN_KEY\n", "delegation.base_url"},
-		"its own and the launch's":         {"delegation:\n  base_url: " + at + "\n  api_key: own\n  headers: {k: \"${DEEPSEEK_API_KEY}\"}\n", "delegation.headers.k"},
+		"its own and the launch's":         {"delegation:\n  base_url: " + at + "\n  api_key: own-1\n  headers: {k: \"${DEEPSEEK_API_KEY}\"}\n", "delegation.headers.k"},
 		"an endpoint's key":                {"providers:\n  mine:\n    url: " + at + "\n    key_env: DEEPSEEK_API_KEY\n", "providers.mine.key_env"},
 		"a reference to it":                {"custom_providers:\n  - name: mine\n    api: " + at + "\n    api_key: ${env:DEEPSEEK_API_KEY}\n", "custom_providers[0].api_key"},
 		"a header's":                       {"providers: {mine: {baseUrl: " + at + ", extra_headers: {x-key: \"Bearer ${DEEPSEEK_API_KEY}\"}}}\n", "providers.mine.extra_headers.x-key"},
@@ -456,7 +456,7 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		"a key at two addresses":           {"model: {base_url: https://entry.example.com, api_base: " + at + ", provider: custom, api_key: sk-entry-1}\n", "model.api_key"},
 		"a key at the top's address":       {"base_url: " + at + "\nmodel: {provider: custom, api_key: sk-entry-1}\n", "model.api_key"},
 		"the top's key at the model's":     {"api_key: sk-entry-1\nmodel: {provider: custom, base_url: " + at + "}\n", "api_key"},
-		"a key at an endpoint of another":  {"providers: {mine: {base_url: " + at + ", api_key: own}}\nfallback_model: {provider: mine, key_env: DEEPSEEK_API_KEY}\n", "fallback_model.key_env"},
+		"a key at an endpoint of another":  {"providers: {mine: {base_url: " + at + ", api_key: own-1}}\nfallback_model: {provider: mine, key_env: DEEPSEEK_API_KEY}\n", "fallback_model.key_env"},
 		"a key in a list":                  {"providers: {mine: {base_url: " + at + ", keys: [x, sk-entry-1, sk-entry-1]}}\n", "providers.mine.keys"},
 		"a key in the address":             {"providers: {mine: {base_url: \"https://step.example.com/v1/sk-entry-1\", x: 1}}\n", "providers.mine.base_url"},
 		"a place the profile has not":      {main + "a.b: {c: {provider: xai, key_env: DEEPSEEK_API_KEY}}\n", `"a.b".c.key_env`},
@@ -489,8 +489,8 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		"a command of its own":             {"providers: {mine: {base_url: " + named + ", key_cmd: ./key}}\n", ""},
 		"such a place, of no known name":   {main + "later: {provider: nonesuch, base_url: " + at + "}\n", ""},
 		"such a place, of no provider":     {main + "later: {base_url: " + at + ", x: 1}\n", ""},
-		"a picture, at one of its own key": {"providers: {mine: {base_url: " + at + ", api_key: own}}\nimage_gen: {deepseek: {provider: mine}}\n", ""},
-		"at one whose variable is set":     {"OWN_KEY: x\nproviders: {mine: {base_url: " + at + ", key_env: OWN_KEY}}\nimage_gen: {deepseek: {provider: mine}}\n", ""},
+		"a picture, at one of its own key": {"providers: {mine: {base_url: " + at + ", api_key: own-1}}\nimage_gen: {deepseek: {provider: mine}}\n", ""},
+		"at one whose variable is set":     {"OWN_KEY: key-1\nproviders: {mine: {base_url: " + at + ", key_env: OWN_KEY}}\nimage_gen: {deepseek: {provider: mine}}\n", ""},
 		"at one at the entry's":            {"providers: {mine: {base_url: https://entry.example.com, x: 1}}\nimage_gen: {deepseek: {provider: mine}}\n", ""},
 		"at one, with the entry's address": {"providers: {mine: {base_url: " + at + ", x: 1}}\nimage_gen: {deepseek: {provider: mine, base_url: https://entry.example.com}}\n", ""},
 		"at one nobody declares":           {main + "image_gen: {deepseek: {provider: mine}}\n", ""},
@@ -507,13 +507,14 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		"a model beside its alias's key": {"model:\n  default: m\n  base_url: " + at + "\n  aliases:\n    x: {provider: deepseek, key_env: DEEPSEEK_API_KEY}\n", "model.base_url"},
 		"a model beside its alias":       {"model:\n  provider: xai\n  base_url: " + at + "\n  aliases:\n    x: {provider: deepseek, key_env: DEEPSEEK_API_KEY}\n", ""},
 		"an endpoint by its host alone":  {"providers:\n  mine: {provider: deepseek, base_url: " + at + "}\n", ""},
-		"an endpoint of its own key":     {main + "providers:\n  mine: {base_url: " + at + ", api_key: own}\n", ""},
+		"an endpoint of its own key":     {main + "providers:\n  mine: {base_url: " + at + ", api_key: own-1}\n", ""},
 		"an endpoint with none":          {main + "providers:\n  mine: {base_url: " + at + "}\nfallback_model: {provider: mine}\n", ""},
 		"an address of the entry's":      {main + "fallback_model: {provider: deepseek, base_url: https://entry.example.com/}\n", ""},
 		"a fallback's own, another's":    {main + "fallback_providers: [{provider: xai, base_url: https://api.xai.example/v1}]\n", ""},
-		"an endpoint's, by its host":     {"providers:\n  mine: {base_url: " + named + ", apiKey: own}\n  its: {base_url: " + named + ", key_env: OWN_KEY}\nfallback_model: {provider: custom, base_url: " + named + ", key_env: OWN_KEY}\n", ""},
-		"a model's, by its host":         {"model: {provider: custom, base_url: " + named + ", api_key: \"${OWN_KEY}\"}\n", ""},
-		"a mapping with its own key":     {main + "delegation: {base_url: " + at + ", api_key: own}\n", ""},
+		"an endpoint's, by its host":     {"OWN_KEY: own-1\nproviders:\n  mine: {base_url: " + named + ", apiKey: own-1}\n  its: {base_url: " + named + ", key_env: OWN_KEY}\nfallback_model: {provider: custom, base_url: " + named + ", key_env: OWN_KEY}\n", ""},
+		"a model's, by its host":         {"OWN_KEY: own-1\nmodel: {provider: custom, base_url: " + named + ", api_key: \"${OWN_KEY}\"}\n", ""},
+		"a fallback with its own key":    {main + "fallback_model: {provider: deepseek, base_url: " + at + ", api_key: own-1}\n", ""},
+		"a mapping with its own key":     {main + "delegation: {base_url: " + at + ", api_key: own-1}\n", ""},
 		"a key no provider is signed by": {"providers: {mine: {base_url: " + at + ", key_env: GROQ_API_KEY}}\n", ""},
 		"a key with more to its name":    {"providers: {mine: {base_url: " + at + ", key_env: MY_DEEPSEEK_API_KEY}}\n", ""},
 		"a model beside a voice":         {"model: {default: m, base_url: " + at + "}\ntts: {provider: deepseek}\n", ""},
@@ -637,23 +638,27 @@ func TestAnEndpointsVariableIsSetByAnyOfTheLaunchs(t *testing.T) {
 		env, beside, login string
 		stays              bool
 	}{
-		"by none":               {},
-		"by the environment":    {env: "k", stays: true},
-		"by another file":       {beside: "OWN_KEY=k\n", stays: true},
-		"by the login's":        {login: "OWN_KEY=k\n", stays: true},
-		"by a default":          {login: "OWN_KEY=${UNSET:-k}\n", stays: true},
-		"by what one refers to": {env: "k", login: "OWN_KEY=${OWN_KEY}\n", stays: true},
-		"to blanks":             {login: "OWN_KEY=\" \"\n"},
-		"to blanks, in the run": {env: " "},
-		"to one nothing sets":   {login: "OWN_KEY=${UNSET}\n"},
-		"over the environment":  {env: "k", login: "OWN_KEY=\n"},
-		"to nothing by one":     {login: "OWN_KEY=k\nOWN_KEY\n"},
-		"within another value":  {login: "NOTE=\"a\nOWN_KEY=k\nb\"\n"},
-		"to itself":             {beside: "OWN_KEY=${OWN_KEY}\n"},
-		"to nothing, by a file": {beside: "OWN_KEY=\n"},
-		"in a comment":          {login: "# OWN_KEY=k\n"},
+		"by none":                {},
+		"by the environment":     {env: "key-1", stays: true},
+		"by another file":        {beside: "OWN_KEY=key-1\n", stays: true},
+		"by the login's":         {login: "OWN_KEY=key-1\n", stays: true},
+		"by a default":           {login: "OWN_KEY=${UNSET:-key-1}\n", stays: true},
+		"by what one refers to":  {env: "key-1", login: "OWN_KEY=${OWN_KEY}\n", stays: true},
+		"to blanks":              {login: "OWN_KEY=\" \"\n"},
+		"to blanks, in the run":  {env: " "},
+		"to one nothing sets":    {login: "OWN_KEY=${UNSET}\n"},
+		"over the environment":   {env: "key-1", login: "OWN_KEY=\n"},
+		"to nothing by one":      {login: "OWN_KEY=key-1\nOWN_KEY\n"},
+		"within another value":   {login: "NOTE=\"a\nOWN_KEY=key-1\nb\"\n"},
+		"to itself":              {beside: "OWN_KEY=${OWN_KEY}\n"},
+		"to nothing, by a file":  {beside: "OWN_KEY=\n"},
+		"but by the run to none": {env: " ", beside: "OWN_KEY=key-1\n"},
+		"in a comment":           {login: "# OWN_KEY=key-1\n"},
 	} {
-		by := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OWN_KEY": tc.env}}
+		by := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{}}
+		if tc.env != "" {
+			by.Env["OWN_KEY"] = tc.env
+		}
 		var between AddressNames
 		contents := make([][]byte, len(rules))
 		for i, rule := range rules {
@@ -702,19 +707,19 @@ func TestAVariableThatHoldsAKeyOfTheLaunchsIsThatKey(t *testing.T) {
 		"named to a command":        {login: "MY_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_cmd: printenv MY_KEY"), out: "providers.mine.key_cmd"},
 		"such a one, by its value":  {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: sh -c 'printenv \"MY_KEY\"'"), out: "providers.mine.key_cmd"},
 		"cut by a command":          {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo ${MY_KEY%x}"), out: "providers.mine.key_cmd"},
-		"a command's own variable":  {login: "MY_KEY=sk-launch-1\nA_KEY=own\n", file: mine("key_cmd: printenv A_KEY")},
+		"a command's own variable":  {login: "MY_KEY=sk-launch-1\nA_KEY=own-1\n", file: mine("key_cmd: printenv A_KEY")},
 		"printed by a command":      {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo $MY_KEY"), out: "providers.mine.key_cmd"},
-		"set twice, last to it":     {login: "MY_KEY=own\nMY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
-		"set twice, last to own":    {login: "MY_KEY=sk-launch-1\nMY_KEY=own\n", file: mine("key_env: MY_KEY")},
+		"set twice, last to it":     {login: "MY_KEY=own-1\nMY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
+		"set twice, last to own":    {login: "MY_KEY=sk-launch-1\nMY_KEY=own-1\n", file: mine("key_env: MY_KEY")},
 		"by its name in quotes":     {login: "'MY_KEY'=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
 		"exported by a tab":         {login: "export\tMY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
-		"before the key is own":     {login: "MY_KEY=${ANTHROPIC_API_KEY}\nANTHROPIC_API_KEY=own\n", file: mine("key_env: MY_KEY"), out: taken},
-		"once the key is own":       {login: "ANTHROPIC_API_KEY=own\nMY_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY")},
-		"at the top, the key own":   {login: "ANTHROPIC_API_KEY=own\n", file: "MY_KEY: ${ANTHROPIC_API_KEY}\n" + mine("key_env: MY_KEY")},
+		"before the key is own":     {login: "MY_KEY=${ANTHROPIC_API_KEY}\nANTHROPIC_API_KEY=own-1\n", file: mine("key_env: MY_KEY"), out: taken},
+		"once the key is own":       {login: "ANTHROPIC_API_KEY=own-1\nMY_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY")},
+		"at the top, the key own":   {login: "ANTHROPIC_API_KEY=own-1\n", file: "MY_KEY: ${ANTHROPIC_API_KEY}\n" + mine("key_env: MY_KEY")},
 		"a word in no key setting":  {login: "gateway=${ANTHROPIC_API_KEY}\n", file: "fallback_model: {provider: deepseek, model: gateway}\n" + mine("key_env: OWN_KEY")},
 		"a fallback":                {login: "MY_KEY=sk-launch-1\n", file: "fallback_providers:\n  - provider: custom\n    base_url: " + at + "\n    key_env: MY_KEY\n", out: "fallback_providers[0].key_env"},
-		"a key of a person's own":   {login: "MY_KEY=own\n", file: mine("key_env: MY_KEY")},
-		"such a one, by reference":  {login: "MY_KEY=${A_KEY}\nA_KEY=own\n", file: mine("api_key: ${MY_KEY}")},
+		"a key of a person's own":   {login: "MY_KEY=own-1\n", file: mine("key_env: MY_KEY")},
+		"such a one, by reference":  {login: "MY_KEY=${A_KEY}\nA_KEY=own-1\n", file: mine("api_key: ${MY_KEY}")},
 		"a word like its name":      {login: "MINE=sk-launch-1\n", file: mine("api_key: NOT-MINE")},
 		"a variable nobody names":   {login: "MY_KEY=sk-launch-1\n", file: mine("key_env: OWN_KEY")},
 		"the key itself, beside it": {login: "MY_KEY=sk-launch-1\n", file: "fallback_model: {provider: anthropic, key_env: MY_KEY}\n"},
@@ -751,7 +756,7 @@ func TestAKeysVariableCountsUnderAnySetting(t *testing.T) {
 	p, _ := Builtin("hermes")
 	rule := p.AddressRules()[0]
 	const named = "https://llm.anthropic.example/v1"
-	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1", "HELD_KEY": "sk-launch-1", "OWN_KEY": "own"}}
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1", "HELD_KEY": "sk-launch-1", "OWN_KEY": "own-1"}}
 	fallback, endpoint := []string{"key_env", "api_key_env"}, []string{"key_env", "api_key_env", "keyEnv", "apiKeyEnv"}
 	for part, tc := range map[string]struct {
 		file, at string
@@ -832,7 +837,7 @@ func TestALineThatLendsTheLaunchsKeyGoesWhereItIsCalledElsewhere(t *testing.T) {
 		"no address in the settings":            {file: named, goes: true},
 		"no address of a vendor's":              {file: "tts:\n  provider: openai\n  x: 1\n", goes: true},
 		"no address of a vendor's entry":        {file: "tts:\n  openai:\n    x: 1\n", goes: true},
-		"a key of its own there, no address":    {file: named + "  api_key: own\n"},
+		"a key of its own there, no address":    {file: named + "  api_key: own-1\n"},
 		"another provider alone":                {file: "model:\n  provider: xai\n"},
 		"nothing that calls it":                 {},
 		"the usual one in the settings":         {file: beside(usual)},
@@ -850,7 +855,7 @@ func TestALineThatLendsTheLaunchsKeyGoesWhereItIsCalledElsewhere(t *testing.T) {
 		"the entry's by reference":              {login: variable("${OPENROUTER_BASE_URL}"), at: entry},
 	} {
 		for how, held := range map[string]string{"by reference": "${OPENROUTER_API_KEY}", "by its value": "sk-launch-1",
-			"by another": "${MY_KEY}", "a person's own": "own", "the environment's": ""} {
+			"by another": "${MY_KEY}", "a person's own": "own-1", "the environment's": ""} {
 			by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{
 				"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": tc.at, "OPENAI_BASE_URL": tc.env}}
 			login := "MY_KEY=${OPENROUTER_API_KEY}\nOPENAI_API_KEY=" + held + "\n" + tc.login
@@ -902,7 +907,7 @@ func TestALineThatLendsTheLaunchsKeyGoesWhereItIsCalledElsewhere(t *testing.T) {
 func TestWhatIsBesideALineThatGoesIsReadWithoutIt(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
-	const entry, own = "https://entry.example.com/v1", "OPENAI_API_KEY=own\n"
+	const entry, own = "https://entry.example.com/v1", "OPENAI_API_KEY=own-1\n"
 	router := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": entry}}
 	openai := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": entry}}
 	anthropic := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1"}}
@@ -918,7 +923,7 @@ func TestWhatIsBesideALineThatGoesIsReadWithoutIt(t *testing.T) {
 		"an entry that names it":             {by: router, login: lent, file: "model:\n  provider: openai-api\n" + fallback + "  some_key_env: OPENAI_API_KEY\n", written: 1},
 		"the key's own provider":             {by: anthropic, login: "ANTHROPIC_TOKEN=${ANTHROPIC_API_KEY}\n", file: "model:\n  provider: anthropic\n", left: "ANTHROPIC_TOKEN=${ANTHROPIC_API_KEY}\n"},
 		"a key that may sign":                {by: openai, file: fallback, written: 1},
-		"a person's that signs in before it": {by: openai, login: "OPENROUTER_API_KEY=own\n", file: fallback, left: "OPENROUTER_API_KEY=own\n"},
+		"a person's that signs in before it": {by: openai, login: "OPENROUTER_API_KEY=own-1\n", file: fallback, left: "OPENROUTER_API_KEY=own-1\n"},
 	} {
 		rules := []AddressRule{p.AddressRules()[0], p.AddressRules()[0].OfLogin(".hermes/.env")}
 		var between AddressNames
@@ -954,13 +959,13 @@ func TestAKeyTheLoginsFileSetsAnewIsAPersonsOwn(t *testing.T) {
 		file := []byte("fallback_model:\n  provider: " + tc.id + "\n  model: m\n")
 		named := []byte("fallback_model:\n  provider: " + tc.id + "\n  base_url: " + foreign + "\n  model: m\n")
 		for held, launchs := range map[string]bool{
-			"": true, tc.key + "=sk-launch-1\n": true, tc.key + "=${" + tc.key + "}\n": true, tc.key + "=\"${" + tc.key + "}\n": true, "'" + tc.key + "'=sk-launch-1\n": true, "MY_KEY=own\n": true,
-			tc.key + "=own\n": false, tc.key + "=\n": false, tc.key + "=''\n": false, tc.key + "=${MY_KEY}\nMY_KEY=own\n": false,
-			tc.key + "=sk-launch-1\n" + tc.key + "=own\n": false,
-			tc.key + "=\" \"\n":                           false, tc.key + "=${UNSET}\n": false,
+			"": true, tc.key + "=sk-launch-1\n": true, tc.key + "=${" + tc.key + "}\n": true, tc.key + "=\"${" + tc.key + "}\n": true, "'" + tc.key + "'=sk-launch-1\n": true, "MY_KEY=own-1\n": true,
+			tc.key + "=own-1\n": false, tc.key + "=\n": false, tc.key + "=''\n": false, tc.key + "=${MY_KEY}\nMY_KEY=own-1\n": false,
+			tc.key + "=sk-launch-1\n" + tc.key + "=own-1\n": false,
+			tc.key + "=\" \"\n":                             false, tc.key + "=${UNSET}\n": false,
 			// What the releases read differently goes ([AddressNames.findUnalike]).
-			"NOTE=\"first\n" + tc.key + "=own\nlast\"\n": true, tc.key + "=\"own\" mine\n": true, tc.key + "=\"own\n": true,
-			tc.key + "\n": true, tc.key + "=own\n" + tc.key + "\n": false, tc.key + "=own\nNOTE=\"\n" + tc.key + "=sk-launch-1\n\"\n": false,
+			"NOTE=\"first\n" + tc.key + "=own-1\nlast\"\n": true, tc.key + "=\"own-1\" mine\n": true, tc.key + "=\"own-1\n": true,
+			tc.key + "\n": true, tc.key + "=own-1\n" + tc.key + "\n": false, tc.key + "=own-1\nNOTE=\"\n" + tc.key + "=sk-launch-1\n\"\n": false,
 		} {
 			login := []byte(held + tc.address + "=" + foreign + "\n")
 			rules := []AddressRule{settings, settings.OfLogin(".hermes/.env")}
@@ -980,7 +985,8 @@ func TestAKeyTheLoginsFileSetsAnewIsAPersonsOwn(t *testing.T) {
 				t.Errorf("%q: %q taken out of the settings, %v", held, out, err)
 			}
 			// As a launch does it: each address of a key the file has no value of, then the rest.
-			none := held == tc.key+"=\n" || held == tc.key+"=''\n" || held == tc.key+"=\" \"\n"
+			none := held == tc.key+"=\n" || held == tc.key+"=''\n" || held == tc.key+"=\" \"\n" ||
+				strings.HasPrefix(held, tc.key+"=${") // Nor one it isn't sure of.
 			rest, _, err := p.FileRule(".env").LessAddresses(login, []string{tc.key}, nil)
 			if err != nil {
 				t.Fatal(err)

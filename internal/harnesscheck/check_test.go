@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notehelper/helpersource"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -93,6 +94,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("no request held the instructions of the repository checked out in the run's workspace")
 		}
 	})
+	if profile, ok := harnessprofile.Builtin(name); ok && len(profile.AddressFiles) > 0 {
+		c.fact(t, "keys", func(f *fact) { f.takesKeys(t, c.box(t)) })
+	}
 	c.fact(t, "clone", func(f *fact) {
 		if !run.held(cloneWord) {
 			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+

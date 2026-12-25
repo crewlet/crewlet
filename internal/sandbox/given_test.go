@@ -275,8 +275,8 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		"no key":                    {env: "OPENROUTER_API_KEY=\n", less: true},
 		"the entry's key":           {env: "OPENROUTER_API_KEY=key-1\n", want: "openrouter"},
 		"a reference to it":         {env: "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}\n", want: "openrouter"},
-		"a key the shell sets":      {shell: "OPENROUTER_API_KEY set\n", less: true},
-		"one the shell empties":     {shell: "OPENROUTER_API_KEY none\n", less: true},
+		"a key the shell sets":      {shell: "OPENROUTER_API_KEY key\n", less: true},
+		"one the shell empties":     {shell: "OPENROUTER_API_KEY blank\n", less: true},
 		"their own, and named":      {env: "OPENROUTER_API_KEY=own\n", file: "model:\n  provider: openrouter\n  default: m\n", less: true},
 	} {
 		rig := newCoordRig(t)
@@ -343,9 +343,9 @@ func TestTheEntrysAddressGoesWithTheEntrysKey(t *testing.T) {
 		entry      []string
 		stays      bool
 	}{
-		"a key the shell sets":   {shell: "DEEPSEEK_API_KEY set\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
-		"one the shell empties":  {shell: "DEEPSEEK_API_KEY none\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
-		"another by the shell":   {shell: "XAI_API_KEY set\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}, stays: true},
+		"a key the shell sets":   {shell: "DEEPSEEK_API_KEY key\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
+		"one the shell empties":  {shell: "DEEPSEEK_API_KEY blank\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
+		"another by the shell":   {shell: "XAI_API_KEY key\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}, stays: true},
 		"one with a version's":   {env: "DEEPSEEK_API_KEY=own-v1\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "TOOL_VERSION"}},
 		"a key of their own":     {env: "DEEPSEEK_API_KEY=own\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
 		"the seat's own address": {env: "DEEPSEEK_API_KEY=own\n", entry: []string{"DEEPSEEK_API_KEY"}, stays: true},

@@ -3,6 +3,7 @@ package harnessprofile
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -48,6 +49,43 @@ type setTo struct {
 type readings struct {
 	lines []envLine
 	sets  []envSet
+
+	// past is that its values come to more than a file's may ([readings.resolve]), which are
+	// then those of the first assignments alone.
+	past error
+}
+
+// asWritten refuses lines, all of a `.env` file's, that a release of Hermes doesn't read as
+// they are written: ONE THAT IS NOT UTF-8 it takes for Latin-1, where a byte that is part of
+// a name here may be a blank. AND 0.23.3 ENDS A LINE AT EACH CHARACTER PYTHON'S SPLITLINES
+// DOES, so what stands behind one may be an assignment of its own there, on a line commented
+// out too.
+func asWritten(lines []envLine) error {
+	for i, line := range lines {
+		if !utf8.Valid(line.text) {
+			return fmt.Errorf("line %d holds a byte that is not UTF-8: write the file as UTF-8", i+1)
+		}
+		_, rest, more := cutLine(string(line.text))
+		for more {
+			var piece string
+			if piece, rest, more = cutLine(rest); variableName().MatchString(lineName([]byte(piece))) {
+				return fmt.Errorf("line %d sets a variable behind a character that ends a line for one release of the harness and "+
+					"not for another: write that variable on a line of its own", i+1)
+			}
+		}
+	}
+	return nil
+}
+
+// cutLine is text before and behind the first of the characters that end a line for Python's
+// str.splitlines beside "\n" and "\r", all of them.
+func cutLine(text string) (before, behind string, found bool) {
+	at := strings.IndexAny(text, "\v\f\x1c\x1d\x1e\u0085\u2028\u2029")
+	if at < 0 {
+		return text, "", false
+	}
+	_, size := utf8.DecodeRuneInString(text[at:])
+	return text[:at], text[at+size:], true
 }
 
 // readEnv reads content, a copy of a `.env` file. ONE IN ANOTHER ENCODING IS REFUSED
@@ -116,7 +154,8 @@ func lineName(line []byte) string {
 // the file has set SO FAR, else to env's, which goes first where over is false, for a file
 // that only fills in; any other is left as it stands. A name the file sets FURTHER DOWN is
 // also left so in a second reading, since a program Hermes starts reads the file again over
-// what it was handed. gone picks an assignment that is to go: it sets nothing.
+// what it was handed. gone picks an assignment that is to go: it sets nothing. PAST
+// [maxValueBytes] FOR ONE, or [maxValuesBytes] for all, none is made.
 func (f readings) resolve(env func(name string) (string, bool), over bool, gone func(envSet) bool) readings {
 	f.sets = slices.Clone(f.sets)
 	names := map[string]bool{}
@@ -136,6 +175,7 @@ func (f readings) resolve(env func(name string) (string, bool), over bool, gone 
 			return env(name)
 		}, map[string]string{}},
 	}
+	left := maxValuesBytes
 	for i := range f.sets {
 		set := &f.sets[i]
 		if set.bare {
@@ -143,13 +183,18 @@ func (f readings) resolve(env func(name string) (string, bool), over bool, gone 
 		}
 		made := make([]string, len(passes))
 		for n, pass := range passes {
-			made[n] = followed(set.raw, func(name string) (string, bool) {
+			if made[n], f.past = followed(set.raw, left, func(name string) (string, bool) {
 				value, known := pass.set[name]
 				if at, given := pass.env(name); given && (!known || !over) {
 					return at, true
 				}
 				return value, known
-			})
+			}); f.past != nil {
+				return f
+			}
+			if n == 0 || made[n] != made[0] {
+				left -= len(made[n])
+			}
 		}
 		set.values = slices.Compact(slices.Clone(made))
 		if set.alone || gone(*set) {
@@ -165,31 +210,48 @@ func (f readings) resolve(env func(name string) (string, bool), over bool, gone 
 // ends is what each variable is set to at the file's end, by those of its assignments that
 // gone doesn't pick.
 func (f readings) ends(gone func(envSet) bool) map[string]setTo {
-	stated, lined := map[string]setTo{}, map[string]envSet{}
+	so := map[string]ending{}
 	for _, set := range f.sets {
-		switch {
-		case gone(set):
-			continue
-		case set.bare:
-			stated[set.name] = setTo{values: stated[set.name].values}
-		case !set.alone:
-			stated[set.name] = setTo{values: set.values, sure: true,
-				empty: every(set.values, func(value string) bool { return strings.TrimSpace(value) == "" })}
-		}
-		if !set.bare && !set.passed {
-			lined[set.name] = set
+		if !gone(set) {
+			so[set.name] = so[set.name].after(set)
 		}
 	}
-	for name, set := range lined { // What the line-by-line reading ends with.
-		end := stated[name]
-		for _, value := range set.values {
-			if !slices.Contains(end.values, value) {
-				end.values = append(slices.Clone(end.values), value)
-			}
-		}
-		stated[name] = end
+	ends := make(map[string]setTo, len(so))
+	for name, end := range so {
+		ends[name] = end.setTo()
 	}
-	return stated
+	return ends
+}
+
+// ending is what a variable is set to so far, down a file: as the loader has it, and by the
+// last line of the line-by-line reading.
+type ending struct {
+	stated setTo
+	lined  []string
+}
+
+func (e ending) after(set envSet) ending {
+	switch {
+	case set.bare:
+		e.stated = setTo{values: e.stated.values}
+	case !set.alone:
+		e.stated = setTo{values: set.values, sure: true,
+			empty: every(set.values, func(value string) bool { return strings.TrimSpace(value) == "" })}
+	}
+	if !set.bare && !set.passed {
+		e.lined = set.values
+	}
+	return e
+}
+
+func (e ending) setTo() setTo {
+	end := e.stated
+	for _, value := range e.lined {
+		if !slices.Contains(end.values, value) {
+			end.values = append(slices.Clone(end.values), value)
+		}
+	}
+	return end
 }
 
 // ReadsAnew reports whether after, which is before with lines commented out, has an
@@ -241,30 +303,28 @@ func lastSets(content []byte) map[string]setTo {
 // braced is a reference as python-dotenv follows it: ${NAME} or ${NAME:-default}.
 var braced = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$\{([^}:]*)(?::-([^}]*))?\}`) })
 
-// followed is text with each of its references that value answers for replaced by that.
-func followed(text string, value func(name string) (string, bool)) string {
-	if !strings.Contains(text, "${") {
-		return text
+// followed is text with each of its references that value answers for replaced by that,
+// refused before it is made where it comes to more than left bytes or [maxValueBytes].
+func followed(text string, left int, value func(name string) (string, bool)) (string, error) {
+	var parts []string
+	from, size := 0, len(text)
+	if strings.Contains(text, "${") {
+		for _, ref := range braced().FindAllStringSubmatchIndex(text, -1) {
+			if to, known := value(text[ref[2]:ref[3]]); known {
+				parts, from = append(parts, text[from:ref[0]], to), ref[1]
+				if size += len(to) - (ref[1] - ref[0]); size > max(maxValueBytes, len(text)) {
+					return "", errValueBytes
+				}
+			}
+		}
 	}
-	return braced().ReplaceAllStringFunc(text, func(ref string) string {
-		if to, known := value(braced().FindStringSubmatch(ref)[1]); known {
-			return to
-		}
-		return ref
-	})
-}
-
-// holdsValue reports whether text is a value to the harness, THE ONE ANSWER for a file, the
-// environment and the settings: blanks are none, and a reference is what set says its
-// variable has, else its default.
-func holdsValue(text string, set func(name string) bool) bool {
-	return strings.TrimSpace(braced().ReplaceAllStringFunc(text, func(ref string) string {
-		parts := braced().FindStringSubmatch(ref)
-		if set(parts[1]) {
-			return "set"
-		}
-		return parts[2]
-	})) != ""
+	if size > left {
+		return "", errValuesBytes
+	}
+	if parts == nil {
+		return text, nil
+	}
+	return strings.Join(append(parts, text[from:]), ""), nil
 }
 
 // envScan reads the statements of a `.env` file one after another.
@@ -359,9 +419,7 @@ func (s *envScan) value() (string, bool) {
 		case c == '\\' && i+1 < len(s.text):
 			i++
 			value.WriteString(unescaped(quote, s.text[i]))
-		case c == '\\':
-			return "", false
-		default:
+		case c != '\\':
 			value.WriteByte(c)
 		}
 	}

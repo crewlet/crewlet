@@ -52,7 +52,7 @@ func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) 
 	if out.Content, out.TakenOut, err = r.LessAddress(content, by, between); err != nil || r.dotenv() {
 		return out, err
 	}
-	doc, err := decodeYAML(out.Content)
+	doc, err := between.parsed(out.Content)
 	if err != nil {
 		//nolint:nilerr // It names no address and no key, or LessAddress had refused it.
 		return out, nil
@@ -63,8 +63,8 @@ func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) 
 	}
 	var unset []goneSetting
 	for _, add := range adds {
-		for name, variable := range add.less {
-			unset = append(unset, goneSetting{path: append(slices.Clone(add.in), name), why: whyUnset(variable)})
+		for name, why := range add.less {
+			unset = append(unset, goneSetting{path: append(slices.Clone(add.in), name), why: why})
 		}
 	}
 	var unknown []string
@@ -84,11 +84,11 @@ func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) 
 		}
 		out.TakenOut = out.TakenOut.sorted()
 		if out.Content, err = settingsOut(out.Content, unset); err != nil {
-			return out, fmt.Errorf("%s: %w", strings.Join(out.TakenOut.Settings(), ", "), err)
+			return out, fmt.Errorf("%s: %w", someOf(out.TakenOut.Settings()), err)
 		}
 	}
 	if out.Content, err = settingsAdded(out.Content, r.Provider, adds); err != nil {
-		return out, fmt.Errorf("%s: %w", strings.Join(out.Written, ", "), err)
+		return out, fmt.Errorf("%s: %w", someOf(out.Written), err)
 	}
 	return out, nil
 }
@@ -103,8 +103,8 @@ type addedSetting struct {
 	// value is empty where the harness did not say it.
 	usual string
 
-	// less is each setting beside it that names a key nothing sets, to be commented out,
-	// with the key's variable.
+	// less is each setting beside it whose key the harness takes for none, to be commented
+	// out, with why.
 	less map[string]string
 }
 
@@ -154,19 +154,20 @@ func (r AddressRule) addressable(doc map[string]any, by Launched, between *Addre
 					continue
 				}
 				signed := slices.DeleteFunc(slices.Clone(by.Keys), func(key string) bool {
-					return vendorOf(key) != strings.ToUpper(strings.ReplaceAll(vendor, "-", "_"))
+					return vendorOf(key) != vendorNamed(vendor)
 				})
 				visit(entry, append(slices.Clone(at), vendor), part, signed, "")
 			}
 			continue
 		}
-		walk := addressWalk{file: r.AddressFile, depth: len(at)}
+		walk := addressWalk{parts: r.partSteps(), depth: len(at)}
+		writes := slices.Concat(part.WriteAddress, part.KeyNeedsAddress)
 		var under func(value any, at []any)
 		under = func(value any, at []any) {
 			switch value := value.(type) {
 			case []any:
 				for i, item := range value {
-					under(item, append(slices.Clone(at), i))
+					under(item, append(at, i))
 				}
 			case map[string]any:
 				name := strings.ToLower(textOf(value[r.Provider]))
@@ -175,12 +176,15 @@ func (r AddressRule) addressable(doc map[string]any, by Launched, between *Addre
 					id = known
 				}
 				// AN ENDPOINT OF A PERSON'S OWN BY THAT NAME says its address itself.
-				if slices.Contains(slices.Concat(part.WriteAddress, part.KeyNeedsAddress), id) && !between.declares(name) {
-					visit(value, at, part, by.Keys, id)
+				if slices.Contains(writes, id) && !between.declares(name) {
+					visit(value, slices.Clone(at), part, by.Keys, id)
 				}
 				for _, name := range slices.Sorted(maps.Keys(value)) {
-					if to := append(slices.Clone(at), name); !walk.isPart(to) {
-						under(value[name], to)
+					switch value[name].(type) {
+					case []any, map[string]any:
+						if to := below(at, name); !walk.isPart(to) {
+							under(value[name], to)
+						}
 					}
 				}
 			}
@@ -197,7 +201,7 @@ func (r AddressRule) writesFor(by Launched) []string {
 		for _, name := range slices.Concat(part.WriteAddress, part.KeyNeedsAddress) {
 			for _, route := range r.Routes {
 				signs := route.ID == name && route.takes(by.Keys) || part.Entries == EntriesVendor && slices.ContainsFunc(route.Signs, func(key string) bool {
-					return slices.Contains(by.Keys, key) && vendorOf(key) == strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+					return slices.Contains(by.Keys, key) && vendorOf(key) == vendorNamed(name)
 				})
 				if signs && slices.ContainsFunc(route.Address, by.says) {
 					names = append(names, name)
@@ -211,28 +215,33 @@ func (r AddressRule) writesFor(by Launched) []string {
 // lacks is the address entry, the mapping at in, lacks where one of keys signs its calls in:
 // the launch's for the route id, or, for "", for the first of the key's own. ONE WITH A KEY
 // OF A PERSON'S OWN LACKS NONE of the launch's: that key is its provider's. So is a variable
-// of theirs named under any setting. A setting that names a variable nothing sets is no key,
-// and is to go ([AddressRule.AsksOwn]).
+// of theirs named under any setting. A setting whose key the harness takes for none is to go
+// ([AddressRule.AsksOwn]).
 func (r AddressRule) lacks(entry map[string]any, in []any, part AddressPart, keys []string, id string,
 	by Launched, between *AddressNames) []addedSetting {
 
 	if slices.ContainsFunc(part.Address, func(name string) bool { return textOf(entry[name]) != "" }) {
 		return nil
 	}
-	unset := map[string]string{}
+	unset, needs := map[string]string{}, HoldsKey
+	if id == "" {
+		needs = HoldsText // A vendor's entry sends its own as it is.
+	}
 	var own, held bool
 	for _, name := range slices.Sorted(maps.Keys(entry)) {
 		text := strings.TrimSpace(textOf(entry[name]))
 		isKey := slices.Contains(r.keyNames(), name)
-		if text == "" || name == r.Provider || !isKey && (!r.namesVariables(name) || !between.isSet(text, by)) {
+		if text == "" || name == r.Provider || !isKey && (!r.namesVariables(name) || between.holding(text, by) < HoldsKey) {
 			continue
 		}
-		variable := r.variable(name, text)
+		key := ownKey{variable: r.variable(name, text), text: text}
 		switch {
 		case len(by.keysNamed(text, r.namesVariables(name))) > 0:
 			held = true
-		case id != "" && isKey && variable != "" && !between.isSet(variable, by):
-			unset[name] = variable // It names no key.
+		case id == "" && !slices.Contains(part.Key, name):
+			unset[name] = whyUnread
+		case isKey && key.holding(by, between) < needs:
+			unset[name] = whyNone(key.variable, key.holding(by, between))
 		default:
 			own = true
 		}
@@ -278,29 +287,38 @@ func (r AddressRule) lacksUsual(entry map[string]any, in []any, part AddressPart
 	return []addedSetting{{in: in, name: part.Address[0], value: home, usual: id}}
 }
 
-// AsksOwn is each variable that a key setting of content names, in an entry the launch may
-// write an address into, and that neither the run's environment nor a file sets, or that one
-// sets to a reference to, sorted: the box's login shell may ([AddressNames.Own]). One of no
-// variable's name is none.
+// AsksOwn is each variable that a key setting of content names, or that one a file sets
+// refers to, sorted: the box's login shell may set it, or set it anew ([AddressNames.Own]).
+// None that the login's file sets, or that isn't written as a variable's name.
 func (r AddressRule) AsksOwn(content []byte, by Launched, between *AddressNames) []string {
 	if r.dotenv() {
 		return nil
 	}
-	doc, err := decodeYAML(content)
+	doc, err := between.parsed(content)
 	if err != nil {
 		return nil // Settle answers for it.
 	}
 	known, writes := r.Knowing(by, between), r.writesFor(by)
 	var names []string
+	asked := map[string]bool{}
+	ask := func(variable string) {
+		if !asked[variable] && len(known.carries(variable)) == 0 {
+			names = append(names, between.unsaid(variable)...)
+		}
+		asked[variable] = true
+	}
+	for _, p := range r.places(doc, known) {
+		for _, key := range p.own {
+			ask(key.variable)
+		}
+	}
+	keyNames := r.keyNames()
 	r.addressable(doc, known, between, func(entry map[string]any, _ []any, _ AddressPart, _ []string, id string) {
 		if !slices.Contains(writes, id) {
 			return
 		}
-		for _, name := range r.keyNames() {
-			variable := r.variable(name, textOf(entry[name]))
-			if len(known.carries(variable)) == 0 {
-				names = append(names, between.unsaid(variable, known)...)
-			}
+		for _, name := range keyNames {
+			ask(r.variable(name, textOf(entry[name])))
 		}
 	})
 	slices.Sort(names)
@@ -325,10 +343,12 @@ func (r AddressRule) AsksKeys(by Launched, between *AddressNames) []string {
 			}
 		}
 	}
-	slices.Sort(names)
-	return slices.DeleteFunc(slices.Compact(names), func(name string) bool {
-		return between.over[name].sure || !variableName().MatchString(name)
-	})
+	var asks []string
+	for _, name := range names {
+		asks = append(asks, between.unsaid(name)...)
+	}
+	slices.Sort(asks)
+	return slices.Compact(asks)
 }
 
 // BringsAddress reports whether by brings a route's key and says where its calls go.
@@ -341,12 +361,9 @@ func (r AddressRule) BringsAddress(by Launched) bool {
 	return false
 }
 
-// unsaid is each variable that the box's login shell would have to say for variable, which
-// is not set, to have a value: itself, or those that what a file sets it to refers to.
-func (n *AddressNames) unsaid(variable string, by Launched) []string {
-	if n.isSet(variable, by) {
-		return nil
-	}
+// unsaid is each variable that the box's login shell has to say what variable holds by:
+// itself, and those that what a file sets it to refers to.
+func (n *AddressNames) unsaid(variable string) []string {
 	end, names := n.over[variable], []string{variable}
 	if end.sure {
 		names = nil // Read over whatever the shell sets.
@@ -368,13 +385,17 @@ func (r AddressRule) AsksUsual(content []byte, by Launched, between *AddressName
 	if r.dotenv() {
 		return nil
 	}
-	doc, err := decodeYAML(content)
-	var root yaml.Node
-	if err != nil || yaml.Unmarshal(content, &root) != nil {
-		return nil // Settle answers for a file that does not read.
+	doc, err := between.parsed(content)
+	if hasWritten(content) {
+		var root *yaml.Node
+		if doc, root, err = parseYAML(content); err == nil {
+			for _, was := range writtenIn(root, nil) {
+				dropValue(doc, append(slices.Clone(was.in), was.name))
+			}
+		}
 	}
-	for _, was := range writtenIn(&root, nil) {
-		dropValue(doc, append(slices.Clone(was.in), was.name))
+	if err != nil {
+		return nil // Settle answers for a file that does not read.
 	}
 	var ids []string
 	for _, add := range r.unaddressed(doc, r.Knowing(by, between), between) {
@@ -389,22 +410,23 @@ func (r AddressRule) AsksUsual(content []byte, by Launched, between *AddressName
 // says reports whether the launch itself sets variable.
 func (l Launched) says(variable string) bool { return l.Env[variable] != "" || l.Login[variable] != "" }
 
+// hasWritten reports whether content may hold an address that an earlier launch wrote.
+func hasWritten(content []byte) bool {
+	return bytes.Contains(content, []byte(writtenMark)) || bytes.Contains(content, []byte(usualMark))
+}
+
 // LessWritten is content without each address an earlier launch wrote that by would not
 // write today: it brings no such address, which leaves a reference nothing sets, or the
 // entry has another provider since, or a key of a person's own.
 func (r AddressRule) LessWritten(content []byte, by Launched, between *AddressNames) ([]byte, error) {
-	if r.dotenv() || !bytes.Contains(content, []byte(writtenMark)) && !bytes.Contains(content, []byte(usualMark)) {
+	if r.dotenv() || !hasWritten(content) {
 		return content, nil
 	}
-	doc, err := decodeYAML(content)
+	doc, root, err := parseYAML(content)
 	if err != nil {
 		return nil, fmt.Errorf("reading it as YAML: %w", err)
 	}
-	var root yaml.Node
-	if err = yaml.Unmarshal(content, &root); err != nil {
-		return nil, err
-	}
-	written := writtenIn(&root, nil)
+	written := writtenIn(root, nil)
 	bare, err := decodeYAML(content)
 	if err != nil {
 		return nil, err
@@ -412,19 +434,22 @@ func (r AddressRule) LessWritten(content []byte, by Launched, between *AddressNa
 	for _, was := range written {
 		dropValue(bare, append(slices.Clone(was.in), was.name))
 	}
-	adds := r.unaddressed(bare, r.Knowing(by, between), between)
+	adds := map[string]addedSetting{} // One for each entry.
+	for _, add := range r.unaddressed(bare, r.Knowing(by, between), between) {
+		adds[pathKey(add.in)] = add
+	}
 	var stale [][]any
 	for _, was := range written {
-		if !slices.ContainsFunc(adds, func(add addedSetting) bool { return add.stands(was) }) {
+		if add, adds := adds[pathKey(was.in)]; !adds || !add.stands(was) {
 			stale = append(stale, append(slices.Clone(was.in), was.name))
 		}
 	}
 	if len(stale) == 0 {
 		return content, nil
 	}
-	lines := bytes.SplitAfter(content, []byte("\n"))
+	lines, nodes := bytes.SplitAfter(content, []byte("\n")), nodesOf{}
 	for _, path := range stale {
-		if key := keyAt(&root, path); key != nil && key.Line <= len(lines) {
+		if key := nodes.keyAt(root, path); key != nil && key.Line <= len(lines) {
 			lines[key.Line-1] = nil
 		}
 		dropValue(doc, path)
@@ -433,39 +458,46 @@ func (r AddressRule) LessWritten(content []byte, by Launched, between *AddressNa
 	if now, err := decodeYAML(rest); err == nil && reflect.DeepEqual(emptyAsNone(now), emptyAsNone(doc)) {
 		return rest, nil
 	}
-	whole := writtenOut(&root)
+	whole, nodes := writtenOut(root), nodesOf{}
+	drop := map[*yaml.Node]bool{}
 	for _, path := range stale {
-		in := whole
-		for _, step := range path[:len(path)-1] {
-			in = under(in, step)
+		if key := nodes.keyAt(whole, path); key != nil {
+			drop[key] = true
 		}
-		if at := keyIndex(in, path[len(path)-1].(string)); at >= 0 {
-			in = bodyOf(in)
-			in.Content = slices.Delete(in.Content, at, at+2)
+	}
+	for in := range nodes { // Each mapping that holds one was looked through.
+		var kept []*yaml.Node
+		for i := 0; i+1 < len(in.Content); i += 2 {
+			if !drop[in.Content[i]] {
+				kept = append(kept, in.Content[i], in.Content[i+1])
+			}
 		}
+		in.Content = kept
 	}
 	return encodedAs(whole, doc)
 }
 
-// writtenIn is each address in node an earlier launch wrote.
+// writtenIn is each address in node, which is at at, an earlier launch wrote.
 func writtenIn(node *yaml.Node, at []any) []addedSetting {
 	var found []addedSetting
 	switch node = bodyOf(node); {
 	case node == nil:
 	case node.Kind == yaml.SequenceNode:
 		for i, item := range node.Content {
-			found = append(found, writtenIn(item, append(slices.Clone(at), i))...)
+			found = append(found, writtenIn(item, append(at, i))...)
 		}
 	case node.Kind == yaml.MappingNode:
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key, value := node.Content[i], node.Content[i+1]
 			switch {
 			case value.LineComment == writtenMark && refs().MatchString(value.Value):
-				found = append(found, addedSetting{in: at, name: keyName(key), value: value.Value})
+				found = append(found, addedSetting{in: slices.Clone(at), name: keyName(key), value: value.Value})
 			case value.LineComment == usualMark && plain().MatchString(value.Value):
-				found = append(found, addedSetting{in: at, name: keyName(key), value: value.Value, usual: "one"})
+				found = append(found, addedSetting{in: slices.Clone(at), name: keyName(key), value: value.Value, usual: "one"})
 			}
-			found = append(found, writtenIn(value, append(slices.Clone(at), keyName(key)))...)
+			if len(value.Content) > 0 {
+				found = append(found, writtenIn(value, append(at, keyName(key)))...)
+			}
 		}
 	}
 	return found
@@ -474,30 +506,27 @@ func writtenIn(node *yaml.Node, at []any) []addedSetting {
 // settingsAdded is content with adds, held to mean what it did beside them: a line for
 // each, or the file written anew where one has no place for a line.
 func settingsAdded(content []byte, provider string, adds []addedSetting) ([]byte, error) {
-	doc, err := decodeYAML(content)
+	doc, root, err := parseYAML(content)
 	if err != nil {
-		return nil, err
-	}
-	var root yaml.Node
-	if err = yaml.Unmarshal(content, &root); err != nil {
 		return nil, err
 	}
 	for _, add := range adds {
 		setValue(doc, add)
 	}
-	if rest, ok := linesAdded(content, &root, provider, adds); ok {
+	if rest, ok := linesAdded(content, root, provider, adds); ok {
 		if now, err := decodeYAML(rest); err == nil && reflect.DeepEqual(now, doc) {
 			return rest, nil
 		}
 	}
-	whole := writtenOut(&root)
+	whole, nodes := writtenOut(root), nodesOf{}
 	for _, add := range adds {
 		in := bodyOf(whole)
 		for _, step := range add.in {
 			unflowed(in)
-			next := under(in, step)
+			next := nodes.under(in, step)
 			if name, isName := step.(string); isName && next == nil && in.Kind == yaml.MappingNode {
 				next = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+				nodes[in][name] = len(in.Content)
 				in.Content = append(in.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, next)
 			}
 			if next == nil {
@@ -510,7 +539,7 @@ func settingsAdded(content []byte, provider string, adds []addedSetting) ([]byte
 		}
 		unflowed(in)
 		value := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, Value: add.value, LineComment: add.mark()}
-		if at := keyIndex(in, add.name); at >= 0 { // Empty, a note of what it was above it.
+		if at := nodes.keyIndex(in, add.name); at >= 0 { // Empty, a note of what it was above it.
 			in.Content[at].HeadComment = commentsOf(in.Content[at].HeadComment, in.Content[at+1].LineComment)
 			in.Content[at+1] = value
 			continue
@@ -535,15 +564,12 @@ func linesAdded(content []byte, root *yaml.Node, provider string, adds []addedSe
 		return in.Content[0], false
 	}
 	lines := bytes.SplitAfter(content, []byte("\n"))
-	above, below := map[int][]string{}, map[int][]string{}
+	above, below, nodes := map[int][]string{}, map[int][]string{}, nodesOf{}
 	for _, add := range adds {
 		line := func(column int) string {
 			return strings.Repeat(" ", column-1) + add.name + `: "` + add.value + `" ` + add.mark()
 		}
-		in := root
-		for _, step := range add.in {
-			in = under(in, step)
-		}
+		in := nodes.at(root, add.in)
 		if key, named := setting(in, provider); key != nil {
 			if named {
 				below[key.Line] = append(below[key.Line], line(key.Column))
@@ -557,14 +583,10 @@ func linesAdded(content []byte, root *yaml.Node, provider string, adds []addedSe
 		case !isName || in != nil && in.ShortTag() != "!!null":
 			return nil, false
 		case in != nil:
-			key := keyAt(root, add.in)
+			key := nodes.keyAt(root, add.in)
 			below[key.Line] = append(below[key.Line], line(key.Column+2))
 		default:
-			section := root
-			for _, step := range add.in[:len(add.in)-1] {
-				section = under(section, step)
-			}
-			key, named := setting(section, provider)
+			key, named := setting(nodes.at(root, add.in[:len(add.in)-1]), provider)
 			if !named {
 				return nil, false
 			}

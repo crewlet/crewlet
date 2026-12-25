@@ -2,8 +2,10 @@ package harnessprofile
 
 import (
 	"cmp"
+	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/redact"
@@ -27,6 +29,15 @@ func (a AllTakenOut) Settings() []string {
 	return slices.Compact(names)
 }
 
+// someOf is names for an error a person reads: the first of them, and how many more.
+func someOf(names []string) string {
+	const most = 10
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+}
+
 // sorted is a by the settings' names, each said once.
 func (a AllTakenOut) sorted() AllTakenOut {
 	slices.SortFunc(a, func(x, y TakenOut) int { return cmp.Or(cmp.Compare(x.Setting, y.Setting), cmp.Compare(x.Why, y.Why)) })
@@ -41,6 +52,8 @@ const (
 	whyLent    = "a key of the entry is for its own provider: set one of your own here"
 	whyOpen    = "the launch names the provider: name one here"
 	whyUnalike = "releases of the harness read this line differently: write its name and value as one plain line"
+	whyUnread  = "the harness reads no key by this setting here: write it as api_key"
+	whyAll     = "settings here lead from one to another in more steps than a launch follows: write what you need of them with no reference"
 	setIt      = " in .env or role.sandbox.env"
 )
 
@@ -50,6 +63,18 @@ func whyUnset(variable string) string {
 		return "nothing sets the variable it names: set it" + setIt
 	}
 	return "nothing sets " + variable + ": set it" + setIt
+}
+
+// whyNone is why a setting goes whose key, by variable or, for "", written out, holds what
+// the harness takes for none.
+func whyNone(variable string, held Holding) string {
+	switch {
+	case held < HoldsText && variable != "":
+		return whyUnset(variable)
+	case sayable(variable):
+		return "the harness takes what " + variable + " holds for no key: set a real one" + setIt
+	}
+	return "the harness takes this value for no key: write a real one here"
 }
 
 // whyNoKey is why a reference to an endpoint goes that has no key of its own the launch

@@ -67,9 +67,10 @@ func TestAnEntryWithNoAddressIsGivenTheLaunchs(t *testing.T) {
 		"one entry of two that share": {by: router, file: "fallback_model: &f\n  provider: openrouter\nz: *f\n",
 			want: "fallback_model:\n  provider: openrouter\n  " + or + "z:\n  provider: openrouter\n"},
 		"the launch's address there":    {by: router, file: "fallback_model:\n  provider: openrouter\n  base_url: https://entry.example.com/v1\n"},
-		"a key of a person's own":       {by: router, file: "fallback_model:\n  provider: openrouter\n  api_key: own\n"},
-		"a variable of a person's own":  {by: router, file: "MY_KEY: own\nfallback_model:\n  provider: openrouter\n  key_env: MY_KEY\n"},
-		"speech by a person's own key":  {by: openai, file: "tts:\n  provider: openai\n  openai:\n    api_key: own\n"},
+		"a key of a person's own":       {by: router, file: "fallback_model:\n  provider: openrouter\n  api_key: own-1\n"},
+		"a variable of a person's own":  {by: router, file: "MY_KEY: own-1\nfallback_model:\n  provider: openrouter\n  key_env: MY_KEY\n"},
+		"speech by one it reads as is":  {by: openai, file: "tts:\n  provider: openai\n  openai:\n    api_key: abc\n"},
+		"speech by a person's own key":  {by: openai, file: "tts:\n  provider: openai\n  openai:\n    api_key: own-1\n"},
 		"speech by another":             {by: openai, file: "tts:\n  provider: edge\n"},
 		"another provider":              {by: router, file: "fallback_model:\n  provider: deepseek\n"},
 		"an endpoint by that name":      {by: router, file: "fallback_model:\n  provider: openrouter\nproviders:\n  openrouter:\n    base_url: https://entry.example.com/v1\n"},
@@ -146,7 +147,7 @@ func TestAWrittenAddressGoesOnceNoLaunchBringsIt(t *testing.T) {
 func TestNoAddressIsLeftBesideAPersonsOwnKey(t *testing.T) {
 	t.Parallel()
 	by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{
-		"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1", "OWN_KEY": "own", "MY_KEY": "sk-launch-1"}}
+		"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1", "OWN_KEY": "own-1", "MY_KEY": "sk-launch-1"}}
 	const model = "    model: m2\n"
 	for part, file := range map[string]string{
 		"a fallback":         "fallback_providers:\n  - provider: openrouter\n" + model,
@@ -200,7 +201,7 @@ func TestAFileTheEngineCannotReadEndsTheLaunchWhereItWouldWrite(t *testing.T) {
 	t.Parallel()
 	const at = "https://entry.example.com/v1"
 	router := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_BASE_URL": at,
-		"OPENROUTER_API_KEY": "sk-launch-1", "MY_KEY": "sk-launch-1", "OWN_KEY": "own"}}
+		"OPENROUTER_API_KEY": "sk-launch-1", "MY_KEY": "sk-launch-1", "OWN_KEY": "own-1"}}
 	openai := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_BASE_URL": at}}
 	const fallback, speech = "fallback_model: {provider: OpenRouter, model: m}\n", "tts: {provider: openai}\n"
 	for name, tc := range map[string]struct {
@@ -251,23 +252,23 @@ func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
 		has, lacks  string
 		out         string
 	}{
-		"set":                         {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, has: own},
-		"set, by its second name":     {file: helper + "    api_key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, has: own},
-		"set by the login's file":     {file: helper + "    key_env: OWN_KEY\n", login: "OWN_KEY=own\n", has: own},
+		"set":                         {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own-1"}, has: own},
+		"set, by its second name":     {file: helper + "    api_key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own-1"}, has: own},
+		"set by the login's file":     {file: helper + "    key_env: OWN_KEY\n", login: "OWN_KEY=own-1\n", has: own},
 		"set by the login shell":      {file: helper + "    key_env: OWN_KEY\n", shell: "OWN_KEY", has: own},
-		"written out":                 {file: helper + "    api_key: own\n", has: own},
-		"set since the launch wrote":  {file: helper + "    " + launchs + "\n    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, has: own, lacks: "${OPENROUTER"},
-		"beside an address":           {file: helper + "    key_env: OWN_KEY\n    base_url: https://step.example.com\n", sets: map[string]string{"OWN_KEY": "own"}, has: "    base_url: https://step.example.com\n", lacks: "Crewlet"},
-		"the launch's is the usual":   {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, at: usual, lacks: "Crewlet"},
-		"the launch says none":        {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, at: "-", lacks: "Crewlet"},
+		"written out":                 {file: helper + "    api_key: own-1\n", has: own},
+		"set since the launch wrote":  {file: helper + "    " + launchs + "\n    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own-1"}, has: own, lacks: "${OPENROUTER"},
+		"beside an address":           {file: helper + "    key_env: OWN_KEY\n    base_url: https://step.example.com\n", sets: map[string]string{"OWN_KEY": "own-1"}, has: "    base_url: https://step.example.com\n", lacks: "Crewlet"},
+		"the launch's is the usual":   {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own-1"}, at: usual, lacks: "Crewlet"},
+		"the launch says none":        {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own-1"}, at: "-", lacks: "Crewlet"},
 		"unset, beside an address":    {file: helper + "    key_env: OWN_KEY\n    base_url: https://step.example.com\n", has: launchs, lacks: "\n    base_url: https://step", out: "auxiliary.vision.base_url,auxiliary.vision.key_env"},
-		"a fallback's":                {file: fallback + "  key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, lacks: "Crewlet"},
-		"the helper's fallback's":     {file: "auxiliary:\n  vision:\n    fallback_chain:\n      - provider: openrouter\n        model: m2\n        key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, lacks: "Crewlet"},
-		"beside one of the launch's":  {file: helper + "    key_env: OWN_KEY\n    api_key: ${OPENROUTER_API_KEY}\n", sets: map[string]string{"OWN_KEY": "own"}, lacks: "Crewlet"},
+		"a fallback's":                {file: fallback + "  key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own-1"}, lacks: "Crewlet"},
+		"the helper's fallback's":     {file: "auxiliary:\n  vision:\n    fallback_chain:\n      - provider: openrouter\n        model: m2\n        key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own-1"}, lacks: "Crewlet"},
+		"beside one of the launch's":  {file: helper + "    key_env: OWN_KEY\n    api_key: ${OPENROUTER_API_KEY}\n", sets: map[string]string{"OWN_KEY": "own-1"}, lacks: "Crewlet"},
 		"unset":                       {file: helper + "    key_env: OWN_KEY\n", has: launchs, out: "auxiliary.vision.key_env"},
 		"unset, a reference":          {file: helper + "    api_key: ${OWN_KEY}\n", has: launchs, out: "auxiliary.vision.api_key"},
 		"no variable's name":          {file: helper + "    key_env: own-key\n", has: launchs, out: "auxiliary.vision.key_env"},
-		"emptied by the login's file": {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, login: "OWN_KEY=\n", has: launchs, out: "auxiliary.vision.key_env"},
+		"emptied by the login's file": {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own-1"}, login: "OWN_KEY=\n", has: launchs, out: "auxiliary.vision.key_env"},
 		"a fallback's, unset":         {file: fallback + "  api_key_env: OWN_KEY\n", has: launchs, out: "fallback_model.api_key_env"},
 		"in one line, unset":          {file: "fallback_model: {provider: openrouter, model: m2, key_env: OWN_KEY}\n", has: launchs, out: "fallback_model.key_env"},
 		"unset, the launch says none": {file: fallback + "  key_env: OWN_KEY\n", at: "-", lacks: "Crewlet"},
@@ -283,7 +284,7 @@ func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
 			var between AddressNames
 			between.Gather(rules, [][]byte{[]byte(content), []byte(tc.login)}, by)
 			asks := rules[0].AsksOwn([]byte(content), by, &between)
-			between.Own = map[string]bool{tc.shell: true}
+			between.Own = map[string]Holding{tc.shell: HoldsKey}
 			between.Homes = map[string]string{"openrouter": usual}
 			settled, err := rules[0].Settle([]byte(content), by, &between)
 			if err != nil {
@@ -295,7 +296,7 @@ func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
 		if got := string(first.Content); !strings.Contains(got, tc.has) || tc.lacks != "" && strings.Contains(got, tc.lacks) || strings.Join(first.TakenOut.Settings(), ",") != tc.out {
 			t.Errorf("%s: %q taken out, leaving\n%s\nwant %q in it and %q out", name, first.TakenOut, got, tc.has, tc.out)
 		}
-		asked := tc.at != "-" && (tc.shell != "" || strings.HasPrefix(name, "unset") || name == "a fallback's, unset" || name == "in one line, unset")
+		asked := tc.login == "" && strings.Contains(tc.file, "OWN_KEY") // A shell profile may set it anew.
 		if (strings.Join(asks, ",") == "OWN_KEY") != asked || !asked && len(asks) > 0 {
 			t.Errorf("%s: the login shell is asked for %q, want it %v", name, asks, asked)
 		}
@@ -306,7 +307,7 @@ func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
 
 	// An address the harness did not say ends the launch, and the error has the line; one an
 	// earlier launch wrote stands. It goes with the launch's key, and with the person's.
-	by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_BASE_URL": entry, "OWN_KEY": "own"}}
+	by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_BASE_URL": entry, "OWN_KEY": "own-1"}}
 	const file = helper + "    key_env: OWN_KEY\n"
 	if settled, err := settledAlone(t, file, by, nil); err == nil || !strings.Contains(strings.Join(settled.Written, ""), "auxiliary.vision.base_url") {
 		t.Errorf("an address nobody said: %q written, %v", settled.Written, err)
@@ -339,18 +340,18 @@ func TestAKeyTheLoginShellSetsAnewIsAPersonsOwn(t *testing.T) {
 	const mine = "providers: {mine: {base_url: https://step.example.com/v1, key_env: MY_KEY}}\n"
 	by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}}
 	for name, tc := range map[string]struct {
-		own         map[string]bool
+		own         map[string]Holding
 		login, file string
 		launchs     bool // Its address is written, and stays in the environment.
 		out         string
 	}{
 		"the launch's":            {file: file, launchs: true},
-		"set anew":                {own: map[string]bool{"OPENROUTER_API_KEY": true}, file: file},
-		"emptied":                 {own: map[string]bool{"OPENROUTER_API_KEY": false}, file: file},
-		"and the launch's again":  {own: map[string]bool{"OPENROUTER_API_KEY": true}, login: "OPENROUTER_API_KEY=sk-launch-1\n", file: file, launchs: true},
-		"another variable":        {own: map[string]bool{"OWN_KEY": true}, file: file, launchs: true},
-		"what refers to it":       {own: map[string]bool{"OPENROUTER_API_KEY": true}, login: "MY_KEY=${OPENROUTER_API_KEY}\n", file: mine},
-		"what has the launch's":   {own: map[string]bool{"OPENROUTER_API_KEY": true}, login: "MY_KEY=sk-launch-1\n", file: mine, out: "providers.mine.key_env"},
+		"set anew":                {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsKey}, file: file},
+		"emptied":                 {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsBlank}, file: file},
+		"and the launch's again":  {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsKey}, login: "OPENROUTER_API_KEY=sk-launch-1\n", file: file, launchs: true},
+		"another variable":        {own: map[string]Holding{"OWN_KEY": HoldsKey}, file: file, launchs: true},
+		"what refers to it":       {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsKey}, login: "MY_KEY=${OPENROUTER_API_KEY}\n", file: mine},
+		"what has the launch's":   {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsKey}, login: "MY_KEY=sk-launch-1\n", file: mine, out: "providers.mine.key_env"},
 		"what refers to launch's": {login: "MY_KEY=${OPENROUTER_API_KEY}\n", file: mine, launchs: true, out: "providers.mine.key_env"},
 	} {
 		between := AddressNames{Own: tc.own}
@@ -364,9 +365,9 @@ func TestAKeyTheLoginShellSetsAnewIsAPersonsOwn(t *testing.T) {
 		}
 	}
 	for login, want := range map[string]string{
-		"":                                 "ANTHROPIC_API_KEY,ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
-		"ANTHROPIC_API_KEY=own\n":          "ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
-		"NOTE='\nANTHROPIC_API_KEY=own'\n": "ANTHROPIC_API_KEY,ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
+		"":                                   "ANTHROPIC_API_KEY,ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
+		"ANTHROPIC_API_KEY=own-1\n":          "ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
+		"NOTE='\nANTHROPIC_API_KEY=own-1'\n": "ANTHROPIC_API_KEY,ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
 	} {
 		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1"}}
 		var between AddressNames
