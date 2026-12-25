@@ -54,9 +54,9 @@ const (
 	// `error_status.<node>`: a row of their own, since [MaxNodeErrors] of them take most
 	// of [MaxNodeStatusRowBytes] alone and one reader wants them.
 	NodeStatusErrors NodeStatusClass = "error_status"
-	// NodeStatusAlarms keys the alarms about the company's models and tool servers as a
-	// node judges them, `alarm_status.<node>`: a row of their own, since [MaxAlarmRuns] of
-	// them take most of [MaxNodeStatusRowBytes] alone.
+	// NodeStatusAlarms keys the company's alarms ([AlarmRuns]) as a node judges them,
+	// `alarm_status.<node>`: a row of their own, since [MaxAlarmRuns] of them take most of
+	// [MaxNodeStatusRowBytes] alone.
 	NodeStatusAlarms NodeStatusClass = "alarm_status"
 )
 

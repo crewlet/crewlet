@@ -105,7 +105,8 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	node := coord.NodePositions{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt,
 		EngineVersion: plain(coord.MaxEngineVersionBytes), Domains: map[string]coord.DomainPosition{},
-		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64}
+		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64,
+		KeptSince: coord.StoredOn[coord.InPositions](widestAt), KeptTo: coord.StoredOn[coord.InPositions](widestAt)}
 	for i := range coord.MaxLogDomains {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,

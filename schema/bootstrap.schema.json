@@ -2545,7 +2545,7 @@
           ]
         },
         "rejoin_window": {
-          "description": "Budget for a node to become a complete replica (default 30m, 5m..24h).",
+          "description": "Budget for a node to become a complete replica (default 30m, 5m..24h). The alarm node_failing names a node that takes longer to start.",
           "type": [
             "string",
             "number",

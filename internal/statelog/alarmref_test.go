@@ -49,8 +49,8 @@ func TestTheAlarmReferenceIsGenerated(t *testing.T) {
 	}
 }
 
-// THE GROUPS ARE THE TABLE'S OWN: every kind about a log, a model, an MCP server
-// or a node without `data`, every one that halts work, every one that leaves nothing to
+// THE GROUPS ARE THE TABLE'S OWN: every kind about a log, a model, an MCP server, another
+// node or a node without `data`, every one that halts work, every one that leaves nothing to
 // find out, and every one the errors beside it are put down to is named below the table,
 // in the sentence that says what it is about.
 //
@@ -64,6 +64,7 @@ func TestTheAlarmReferenceNamesEveryGroupsKinds(t *testing.T) {
 	for group, kinds := range map[string][]statelog.Kind{
 		"a log": statelog.PerLogKinds(), "a model": statelog.KindsAbout(statelog.AboutModel),
 		"an MCP server": statelog.KindsAbout(statelog.AboutToolServer), "a node without data": statelog.LocalKinds(),
+		"another node":           statelog.KindsAbout(statelog.AboutNode),
 		"work that stands still": halting, "what their own words say it all of": known,
 		"the machine or what the nodes share": statelog.EnvironmentKinds(),
 	} {

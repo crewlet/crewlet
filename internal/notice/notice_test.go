@@ -110,15 +110,15 @@ func TestAnAlarmAboutAModelOrAToolServerIsThatOnesNotice(t *testing.T) {
 	}
 }
 
-// EVERY KIND THAT NAMES A MODEL OR A TOOL SERVER HAS A SUBJECT TO NAME IT BY, so a new kind
-// of thing an alarm is about is not told as the alarm alone.
+// EVERY KIND ABOUT ONE THING OF THE COMPANY'S HAS A SUBJECT TO NAME IT BY, so a new kind of
+// thing an alarm is about is not told as the alarm alone.
 //
 // Mutation: leave one of [statelog.About]'s out of the subjects.
 func TestEveryAlarmsSubjectIsWhatItIsAbout(t *testing.T) {
 	t.Parallel()
 	kinds := statelog.PerEntryKinds()
 	if len(kinds) == 0 {
-		t.Fatal("premise: the table has no alarm about a model or a tool server")
+		t.Fatal("premise: the table has no alarm about one thing of the company's")
 	}
 	for _, kind := range kinds {
 		of := notice.SubjectOf(coord.AlarmRun{Kind: string(kind), Entry: "x"})

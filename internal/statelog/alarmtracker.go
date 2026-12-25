@@ -63,8 +63,8 @@ type Tracker struct {
 }
 
 // instance is what the tracker writes ONE PAIR OF LOG LINES for: a kind, plus
-// the log it stands on for a per-log kind ([PerLogKinds]) or the configured
-// entry (a model entry or MCP server) for a per-entry one ([PerEntryKinds]).
+// the log it stands on for a per-log kind ([PerLogKinds]) or the one it is
+// about for a per-entry one ([PerEntryKinds]).
 // Keyed on the kind alone, a second log or entry joining a kind already up, or
 // one clearing while another stood, said nothing, and the clear carried the
 // last log's detail against the first one's start. Everywhere else the kind is
@@ -94,7 +94,7 @@ type lapse struct {
 }
 
 // instancesOf is an alarm's instances, each with the detail its lines carry:
-// one per configured entry or log the alarm lists, with that one's own
+// one per model, MCP server, node or log the alarm lists, with that one's own
 // measurement, else one with no log carrying the alarm's. The lists decide,
 // with no second check of the kind: only a per-entry kind lists entries
 // ([Evaluate] alone fills [Alarm.Entries]) and only a per-log kind lists logs

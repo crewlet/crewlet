@@ -17,6 +17,8 @@ const (
 	AboutModel About = "model"
 	// AboutToolServer is an MCP server, by its name in `mcp_servers`.
 	AboutToolServer About = "tool_server"
+	// AboutNode is another node than the one the alarm stands on, by its id.
+	AboutNode About = "node"
 )
 
 // AboutOf is what each entry of kind is, "" for a kind about the node it stands
@@ -57,6 +59,9 @@ var (
 	toolServers = family[MCPServerCondition]{AboutToolServer,
 		func(r Reading) ([]MCPServerCondition, time.Time) { return r.MCPServers, r.MCPServersAt },
 		func(s MCPServerCondition) string { return s.Server }}
+	nodes = family[NodeCondition]{AboutNode,
+		func(r Reading) ([]NodeCondition, time.Time) { return r.Nodes, r.NodesAt },
+		func(n NodeCondition) string { return n.Node }}
 )
 
 // entryRule is a rule that is judged once for each of a family.
@@ -76,7 +81,7 @@ type eachOf[T any] struct {
 	// fires answers one's entry, its key left out, and whether the rule holds for it at
 	// the instant they were gathered.
 	fires func(one T, at time.Time) (AlarmEntry, bool)
-	// unread reports one that fires can't judge from what was read of it: its instance is
+	// unread reports one that fires can't judge from what is known of it: its instance is
 	// neither raised nor cleared ([Unjudged]). Nil for a rule that can judge each.
 	unread func(one T) bool
 }

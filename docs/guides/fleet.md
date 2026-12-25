@@ -765,13 +765,44 @@ now**. The command works at that address too.
 
 The node tells them itself, over the way to the fleet's broker that its own `stream`
 block gives. So they can't say it of a node whose machine is down, whose Tier A file
-can't be read, or that doesn't reach the broker. Ask [the node's own
+can't be read, or that doesn't reach the broker, only that [nothing comes from
+it](#a-node-that-should-run-and-doesnt). Ask [the node's own
 address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), or its log.
 
 Where something else starts the engine again (Kubernetes, systemd), each engine that
 fails says so as it ends. No time is given for the next, and nothing there takes an order:
 have what runs the node start it
 ([ADR-3487](https://github.com/crewlet/crewlet/blob/main/adr/3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
+
+### A node that should run and doesn't
+
+A node that is down can't raise an alarm itself, so every data node judges the others,
+by what the fleet's stores keep of each:
+
+- **`node_gone`** (*A server is gone*): nothing has come from it for ten minutes, though a
+  state log still counts it, or it went down to start again.
+- **`node_failing`** (*A server can't start*): its engine has failed to start six times in a
+  row, which takes a little over five minutes, or its starts together have taken longer than
+  a node may take to rejoin (`stream.tracker_retention.rejoin_window`, 30 minutes unless you
+  set it).
+
+**Settings › Nodes** lists each over the table, and the node's own page says what is known of
+it. A node is under one of them at a time: what failed and then says nothing more is gone.
+Both clear by themselves once the node's engine runs again.
+
+**A data node that its machine stops raises `node_gone`** until it is started again or
+[removed](#removing-a-data-node-for-good), since the state logs keep every change for it. A
+node without `data` raises it only where it went to start again, and for a day at most: one
+that goes down at its work, or that its machine stops, as an autoscaler does, is waited for by
+nothing.
+
+**After the whole fleet or its broker was down**, each node has the ten minutes again, from
+when the first is back: a node is gone only beside another that was heard all that time. An
+alarm that stood before goes on standing.
+
+**Neither is raised** for a node somebody drained, for one in a
+[maintenance mode](retention.md#the-three-modes), for one that starts for the first time, or
+for one evicted from every log.
 
 ### Removing a data node for good
 
@@ -787,8 +818,8 @@ that go on counting it:
 2. **The state logs**, which keep every change it has not applied until it is
    [evicted](retention.md#eviction).
 
-The [Advisor](advisor.md) lists a node gone for an hour or more with either left
-to do.
+The second ends the node's `node_gone` alarm. The [Advisor](advisor.md) then lists it for as
+long as the first is left to do.
 
 **Upgrade one node at a time, and let each one finish.** Leases carry a
 protocol version, and a node refuses to claim seats while any live presence or
@@ -1000,9 +1031,9 @@ nodes.
 - **What is firing on each node** rides its heartbeat: every
   [alarm](../reference/alarms.md) the node's own table has up, by kind and with
   when it was raised, longest-standing first. `GET /fleet` lists them on each
-  node's row (`alarms`). An alarm about a model or a tool server is on no row,
-  since every data node judges them all: `GET /fleet` lists each once beside the
-  rows, under the model's or the server's name. So one read says what is wrong
+  node's row (`alarms`). An alarm about one model, tool server or other node is on
+  no row, since every data node judges them all: `GET /fleet` lists each once
+  beside the rows, under its name. So one read says what is wrong
   anywhere, where `/health` counts only the alarms of the node that answered. A
   node that evaluated its table and found nothing lists none (`[]`); one whose
   first evaluation has not run yet carries no `alarms` at all, which reads as not
@@ -1098,7 +1129,7 @@ Every seat's registry holds both tools, but the authority table refuses a seat w
 - `code_status`'s repository reads are code reads made for that somebody ([Reads made for somebody else](../concepts/gitlet.md#reads-made-for-somebody-else)), so in a colleague seat's turn it also leaves out what the colleague may not read.
 - An alarm's wake is nobody's errand: in the turn it starts, both tools read on the seat's own grant.
 
-**A granted seat is also woken by the alarms.** Each time an alarm fires or clears on a node, or a node's first evaluation since start finds one firing, every agent seat whose role carries `health_tools` is notified once, with the alarm, the node it stands on or the model or tool server it is about, what was measured and the table's remedy, and is sent to `fleet_health` with `firing: true` before it acts (the notification is one change, as one node saw it; `fleet_health` says what is firing now). One alarm is one conversation, so copies pending when a seat's turn starts are one turn. With `notification_coalesce_window_seconds` at its default `0`, one fleet-wide condition raised by every data node costs each granted seat two turns (the first copy's, then one for copies that arrived during it); a window of ten seconds, the alarm interval, makes it one. Nothing holds a transition back, so an alarm that fires and clears more slowly than a turn runs wakes every granted seat once per fire and once per clear while it flaps. A seat may look and do nothing. See [Alarm wakes](../concepts/event-system.md#alarm-wakes) for how a transition reaches the seats, and why a node that dies mid-alarm loses at most a notification, never the state `fleet_health` reads.
+**A granted seat is also woken by the alarms.** Each time an alarm fires or clears on a node, or a node's first evaluation since start finds one firing, every agent seat whose role carries `health_tools` is notified once, with the alarm, the node it stands on or the model, tool server or node it is about, what was measured and the table's remedy, and is sent to `fleet_health` with `firing: true` before it acts (the notification is one change, as one node saw it; `fleet_health` says what is firing now). One alarm is one conversation, so copies pending when a seat's turn starts are one turn. With `notification_coalesce_window_seconds` at its default `0`, one fleet-wide condition raised by every data node costs each granted seat two turns (the first copy's, then one for copies that arrived during it); a window of ten seconds, the alarm interval, makes it one. Nothing holds a transition back, so an alarm that fires and clears more slowly than a turn runs wakes every granted seat once per fire and once per clear while it flaps. A seat may look and do nothing. See [Alarm wakes](../concepts/event-system.md#alarm-wakes) for how a transition reaches the seats, and why a node that dies mid-alarm loses at most a notification, never the state `fleet_health` reads.
 
 ## How a node that fell behind catches up
 

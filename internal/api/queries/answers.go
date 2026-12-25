@@ -695,10 +695,9 @@ type Sources struct {
 	// Nil reads the heartbeat, as a peer's.
 	AlarmMarks func() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
 
-	// AlarmRuns is the alarms about the company's models and tool servers as this
-	// node's table judges them ([statelog.Tracker.Runs]), nil before an evaluation:
-	// its word in what the fleet says of them ([Sources.companyRuns]). Nil says it
-	// has judged none.
+	// AlarmRuns is the company's alarms as this node's table judges them
+	// ([statelog.Tracker.Runs]), nil before an evaluation: its word in what the
+	// fleet says of them ([Sources.companyRuns]). Nil says it has judged none.
 	AlarmRuns func() *coord.AlarmRuns
 
 	// AgentAccess reads what each agent may do and where it runs, the

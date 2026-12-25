@@ -385,6 +385,10 @@ const (
 	KindMCPOAuthExpiring     Kind = "mcp_oauth_expiring"
 	KindMCPApprovalWaiting   Kind = "mcp_approval_waiting"
 	KindMCPToolsChanged      Kind = "mcp_tools_changed"
+
+	// The node kinds, each about ONE other node of the fleet ([PerEntryKinds]).
+	KindNodeGone    Kind = "node_gone"
+	KindNodeFailing Kind = "node_failing"
 )
 
 // Reading is everything an alarm evaluation looks at, gathered once per tick.
@@ -880,6 +884,13 @@ type Reading struct {
 	// node.
 	MCPServers   []MCPServerCondition
 	MCPServersAt time.Time
+
+	// Nodes is each other node that should run and whose engine doesn't, and NodesAt the
+	// instant they were gathered. A zero NodesAt could not tell of every one, and evaluates
+	// no node alarm. Read from what the fleet's stores keep, so that it reads the same on
+	// every data node.
+	Nodes   []NodeCondition
+	NodesAt time.Time
 }
 
 // FeedDeadLetter is one dead letter as the alarm reads it: a record a log's wake
@@ -1101,18 +1112,17 @@ type Alarm struct {
 	// writes its own `alarm_raised` or `alarm_cleared`.
 	Domains []AlarmDomain `json:"domains,omitempty"`
 
-	// Entries is every configured entry this alarm stands on, for a condition
-	// about one model entry or MCP server ([PerEntryKinds]), Domains' analogue:
-	// one alarm per kind, leading with the longest-standing entry's detail, and
-	// one pair of log lines per entry. Empty for every other kind.
+	// Entries is everything this alarm stands on, for a condition about one thing
+	// of the company's ([PerEntryKinds]), Domains' analogue: one alarm per kind,
+	// leading with the longest-standing entry's detail, and one pair of log lines
+	// per entry. Empty for every other kind.
 	Entries []AlarmEntry `json:"entries,omitempty"`
 }
 
-// AlarmEntry is one configured entry an alarm stands on: a model entry, or an
-// MCP server.
+// AlarmEntry is one thing an alarm stands on, by what its kind is about ([About]).
 type AlarmEntry struct {
-	// Key is the entry's key in `providers.llm`, or the server's name in
-	// `mcp_servers`.
+	// Key is what it is called: a model entry's key in `providers.llm`, an MCP
+	// server's name in `mcp_servers`, a node's id.
 	Key string `json:"key"`
 
 	// Detail is this entry's own measurement.
@@ -1120,14 +1130,15 @@ type AlarmEntry struct {
 
 	// Since is when the condition began for this entry: the report that opened
 	// a sit-out, the first park, the refusal, the instant an expiry came within
-	// the threshold, or an MCP instance went down or was held back. Zero where
-	// the condition has no instant of its own.
+	// the threshold, an MCP instance went down or was held back, or a node was
+	// last heard from or first failed to start. Zero where the condition has no
+	// instant of its own.
 	Since time.Time `json:"since,omitzero"`
 
 	// Seat is the agent seat, by handle, whose instance the measurement names:
 	// an agent's instance of an MCP server that is down or waiting. A shared
-	// server's instance and every model entry name none. A remedy aimed at one
-	// agent's instance acts on it.
+	// server's instance and an entry of any other kind name none. A remedy aimed
+	// at one agent's instance acts on it.
 	Seat string `json:"seat,omitempty"`
 }
 
@@ -2945,6 +2956,37 @@ var table = []rule{
 			"recent step-up). A change that claims less risk than before is the one to read " +
 			"first. Until then each changed tool asks before every call."),
 	},
+	{
+		kind:  KindNodeGone,
+		title: "A server is gone",
+		person: "The other servers carry on without it, with less room to spare. " +
+			"Start it again, or remove it for good if it won't return.",
+		each: nodes.each(func(n NodeCondition, _ time.Time) (AlarmEntry, bool) {
+			return AlarmEntry{Detail: n.goneSaid(), Since: n.Heard}, n.gone()
+		}).unless(NodeCondition.unheard),
+		remedy: "Look at the node's machine: whether it is on and reaches the others, whether what " +
+			"runs the engine there has given up on starting it, and what the engine's own log " +
+			"there says last. Once it runs again it catches up by itself. If it isn't coming " +
+			"back, remove it for good: " +
+			"`crewlet fleet broker remove` where the message broker counts it as a member, then " +
+			"`crewlet retention evict`, which lets every log go of what it keeps for the node.",
+	},
+	{
+		kind:  KindNodeFailing,
+		title: "A server can't start",
+		person: "The other servers carry on without it, with less room to spare. " +
+			"Read what keeps it from starting under Settings, and put that right.",
+		each: nodes.each(func(n NodeCondition, _ time.Time) (AlarmEntry, bool) {
+			said, since := n.failingSaid()
+			return AlarmEntry{Detail: said, Since: since}, n.failing()
+		}).unless(NodeCondition.unheard),
+		remedy: "Settings › Nodes (`GET /fleet` `away`) says what its engine failed at last, and " +
+			"the node's own log says the rest. A start that copies a large company's data from " +
+			"another node logs `statelog_join_progress`: let it finish, and raise " +
+			"`stream.tracker_retention.rejoin_window` if it takes that long. Once what is wrong " +
+			"is put right, `crewlet fleet start` has the engine started at once instead of at " +
+			"its next try.",
+	},
 }
 
 // feedOutageDetail is one down feed in the alarm's sentence.
@@ -3319,9 +3361,9 @@ type AlarmRef struct {
 
 // Unjudged is every per-entry instance r cannot judge, which [Tracker.Observe]
 // keeps as it stands rather than clearing: a kind whose rows r did not gather
-// at all, and a row a rule cannot read ([MCPServerCondition.ChangesUnread]). A
-// source unread at a boot or a stop is not a condition cleared, so a standing
-// alarm is not raised again after it.
+// at all, and a row a rule cannot read ([MCPServerCondition.ChangesUnread]) or
+// not judge yet ([NodeCondition.unheard]). A source unread at a boot or a stop
+// is not a condition cleared, so a standing alarm is not raised again after it.
 func Unjudged(r Reading) []AlarmRef {
 	var out []AlarmRef
 	for _, rule := range table {

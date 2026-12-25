@@ -69,15 +69,43 @@ func stillCounted(rows []coord.NodePositions, now coord.StoreNow[coord.InPositio
 	return out
 }
 
-// waitingLogs is how many state logs still count each node of rows, an eviction taken as
-// it lands: the trim lets go a fence window later ([statelog.EvictionFenceWindow]), and by
-// then there is nothing left for a person to do.
+// waitingLogs is how many state logs still count each node of rows
+// ([logEvictions.waitingFor]). An eviction this node can't read is an error.
+func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (map[string]int, error) {
+	evicted := logEvictions{}
+	for _, domain := range registeredDomains() {
+		if tombs, read := logTombstones(ctx, e.backends.Store, domain, e.runningOf(domain), 0); read {
+			evicted.landed(domain.Name(), tombs)
+		}
+	}
+	waiting, _, err := evicted.waitingFor(rows)
+	return waiting, err
+}
+
+// logEvictions is whom each state log has evicted, by the log's domain: each that this node
+// could read.
+type logEvictions map[string]map[string]bool
+
+// landed has domain's log have evicted whom tombs name.
+func (l logEvictions) landed(domain string, tombs []statelog.Tombstone) {
+	evicted := map[string]bool{}
+	for _, tomb := range tombs {
+		evicted[tomb.NodeID] = true
+	}
+	l[domain] = evicted
+}
+
+// waitingFor is how many state logs still count each node of rows, and which nodes every log
+// that carries evictions has let go of. AN EVICTION COUNTS AS IT LANDS: the trim lets go a
+// fence window later ([statelog.EvictionFenceWindow]), and by then there is nothing left for a
+// person to do.
 //
-// AN EVICTION THIS NODE CAN'T READ IS AN ERROR, where [Engine.countedOn] counts the node:
+// ONE THAT THIS NODE COULDN'T READ IS AN ERROR, where [Engine.countedOn] counts the node:
 // holding a deletion back costs nothing, but a node somebody already evicted must not be
 // put to them again.
-func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (map[string]int, error) {
-	waiting, evictedOn, carry := map[string]int{}, map[string]int{}, 0
+func (l logEvictions) waitingFor(rows []coord.NodePositions) (waiting map[string]int, removed map[string]bool, err error) {
+	waiting, removed = map[string]int{}, map[string]bool{}
+	evictedOn, carry := map[string]int{}, 0
 	var carriesNone []string
 	for _, domain := range registeredDomains() {
 		if !domain.ClaimsIdentity() {
@@ -85,13 +113,9 @@ func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (m
 			continue
 		}
 		carry++
-		tombs, read := logTombstones(ctx, e.backends.Store, domain, e.runningOf(domain), 0)
+		evicted, read := l[domain.Name()]
 		if !read {
-			return nil, fmt.Errorf("engine: this node can't read whom the %s log has evicted", domain.Name())
-		}
-		evicted := map[string]bool{}
-		for _, tomb := range tombs {
-			evicted[tomb.NodeID] = true
+			return nil, nil, fmt.Errorf("engine: this node can't read whom the %s log has evicted", domain.Name())
 		}
 		for id := range evicted {
 			evictedOn[id]++
@@ -100,14 +124,17 @@ func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (m
 			waiting[n.NodeID]++
 		}
 	}
+	for id, on := range evictedOn {
+		removed[id] = on == carry
+	}
 	// A LOG THAT CARRIES NO EVICTIONS lets go of a node once every log that does has
 	// ([statelog.EvictedFromAll]).
 	for _, name := range carriesNone {
 		for _, n := range reportedPositions(rows, name) {
-			if evictedOn[n.NodeID] < carry {
+			if !removed[n.NodeID] {
 				waiting[n.NodeID]++
 			}
 		}
 	}
-	return waiting, nil
+	return waiting, removed, nil
 }
