@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -65,13 +66,16 @@ func sealedNote(t *testing.T, wire *steerWire, req steer.Request) (steer.Request
 // ask scatters one note the way steer_turn does, signed on wire, and returns
 // every reply it believes.
 //
-// NO DEADLINE: the in-memory broker ends an ask for any number of replies once
-// every node serving the subject has answered or refused, so what comes back is
-// the whole fleet's answer. A deadline would only cut a slow node's off.
+// ONLY IN A BUBBLE: a node the turn is not on answers nothing, which no broker tells
+// the asker, so the ask waits its deadline out. The bubble's clock gets there only once
+// every node serving the subject has answered or refused, so what comes back is the
+// whole fleet's answer.
 func ask(t *testing.T, q *memory.Queue, wire *steerWire, turnID string) []steer.Reply {
 	t.Helper()
 	req, sealed := sealedNote(t, wire, founderNote(turnID))
-	replies, err := q.Ask(t.Context(), topics.SeatSteer, sealed, 0)
+	ctx, cancel := context.WithDeadline(t.Context(), req.Deadline)
+	defer cancel()
+	replies, err := q.Ask(ctx, topics.SeatSteer, sealed, 0)
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
@@ -118,31 +122,33 @@ func steerClients(t *testing.T, n int) []*memory.Queue {
 // claiming to have handed a note to a turn it cannot reach.
 func TestOnlyTheSeatHolderAnswersASteer(t *testing.T) {
 	t.Parallel()
-	clients := steerClients(t, 2)
-	holder, other := clients[0], clients[1]
-	running, idle := mustSteerDesk(t, steerRing), mustSteerDesk(t, steerRing)
-	steerServing(t, holder, running)
-	steerServing(t, other, idle)
-	box := steer.New()
-	running.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
+	synctest.Test(t, func(t *testing.T) {
+		clients := steerClients(t, 2)
+		holder, other := clients[0], clients[1]
+		running, idle := mustSteerDesk(t, steerRing), mustSteerDesk(t, steerRing)
+		steerServing(t, holder, running)
+		steerServing(t, other, idle)
+		box := steer.New()
+		running.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
 
-	got := ask(t, other, idle.wire, "run-1")
-	if len(got) != 1 {
-		t.Fatalf("%d nodes answered for one running turn: %+v", len(got), got)
-	}
-	if got[0].Status != steer.StatusAccepted || got[0].AgentHandle != "swe" ||
-		got[0].Agent != sweAgent {
-		t.Errorf("the holder answered %+v", got[0])
-	}
-	if notes := box.Drain(); len(notes) != 1 || notes[0].By != "founder" ||
-		notes[0].ByKind != iam.ActorHuman || notes[0].OperatorID != "pat:ops-token" {
-		t.Errorf("the turn holds %+v, want the one note from the founder", notes)
-	}
-	// NOBODY ANSWERS for a turn no node runs or remembers — which the tool
-	// reports as unknown, never as not running.
-	if got := ask(t, other, idle.wire, "run-unknown"); len(got) != 0 {
-		t.Errorf("a turn nobody runs was answered: %+v", got)
-	}
+		got := ask(t, other, idle.wire, "run-1")
+		if len(got) != 1 {
+			t.Fatalf("%d nodes answered for one running turn: %+v", len(got), got)
+		}
+		if got[0].Status != steer.StatusAccepted || got[0].AgentHandle != "swe" ||
+			got[0].Agent != sweAgent {
+			t.Errorf("the holder answered %+v", got[0])
+		}
+		if notes := box.Drain(); len(notes) != 1 || notes[0].By != "founder" ||
+			notes[0].ByKind != iam.ActorHuman || notes[0].OperatorID != "pat:ops-token" {
+			t.Errorf("the turn holds %+v, want the one note from the founder", notes)
+		}
+		// NOBODY ANSWERS for a turn no node runs or remembers — which the tool
+		// reports as unknown, never as not running.
+		if got := ask(t, other, idle.wire, "run-unknown"); len(got) != 0 {
+			t.Errorf("a turn nobody runs was answered: %+v", got)
+		}
+	})
 }
 
 // A TURN THAT JUST ENDED IS ANSWERED CLOSED, not by silence: a note races a
@@ -376,30 +382,32 @@ func TestANoteReplayedAfterARestartReachesNoTurn(t *testing.T) {
 // stays silent.
 func TestANoteUnderAnUnheldKeyIsAnsweredUnverified(t *testing.T) {
 	t.Parallel()
-	rotated := recordseal.Keyring{ActiveID: "k2", Keys: []recordseal.Key{
-		steerRing.Keys[0], {ID: "k2", Material: "the key the fleet is rotating to"},
-	}}
-	clients := steerClients(t, 3)
-	running, idle, asking := mustSteerDesk(t, steerRing), mustSteerDesk(t, steerRing),
-		mustSteerDesk(t, rotated)
-	steerServing(t, clients[0], running)
-	steerServing(t, clients[1], idle)
-	box := steer.New()
-	running.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
+	synctest.Test(t, func(t *testing.T) {
+		rotated := recordseal.Keyring{ActiveID: "k2", Keys: []recordseal.Key{
+			steerRing.Keys[0], {ID: "k2", Material: "the key the fleet is rotating to"},
+		}}
+		clients := steerClients(t, 3)
+		running, idle, asking := mustSteerDesk(t, steerRing), mustSteerDesk(t, steerRing),
+			mustSteerDesk(t, rotated)
+		steerServing(t, clients[0], running)
+		steerServing(t, clients[1], idle)
+		box := steer.New()
+		running.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
 
-	got := ask(t, clients[2], asking.wire, "run-1")
-	if len(got) != 1 || got[0].Unverified == nil || got[0].Status != "" || got[0].Agent != "" {
-		t.Fatalf("a note under an unheld key was answered %+v, want the running node "+
-			"alone saying it could not verify it", got)
-	}
-	// AND NAMING ITSELF AND THE KEYS IT HOLDS, which the asking node logs as
-	// the node to add the key on. Mutation: drop either field and this fails.
-	if u := got[0].Unverified; u.Node != "node-steer" || !slices.Equal(u.HeldKeys, []string{"k1"}) {
-		t.Errorf("the running node answered %+v, want itself and the one key it holds", u)
-	}
-	if notes := box.Drain(); len(notes) != 0 {
-		t.Fatalf("a note the running node could not verify reached the turn: %+v", notes)
-	}
+		got := ask(t, clients[2], asking.wire, "run-1")
+		if len(got) != 1 || got[0].Unverified == nil || got[0].Status != "" || got[0].Agent != "" {
+			t.Fatalf("a note under an unheld key was answered %+v, want the running node "+
+				"alone saying it could not verify it", got)
+		}
+		// AND NAMING ITSELF AND THE KEYS IT HOLDS, which the asking node logs as
+		// the node to add the key on. Mutation: drop either field and this fails.
+		if u := got[0].Unverified; u.Node != "node-steer" || !slices.Equal(u.HeldKeys, []string{"k1"}) {
+			t.Errorf("the running node answered %+v, want itself and the one key it holds", u)
+		}
+		if notes := box.Drain(); len(notes) != 0 {
+			t.Fatalf("a note the running node could not verify reached the turn: %+v", notes)
+		}
+	})
 }
 
 // handingDesk is a desk whose turns' boxes are handed to run records on a
