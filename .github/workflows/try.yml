@@ -14,11 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn/it_opened_the_generation,_a_copy_from_before_the_reanchor 12'
-          - 'say ./internal/engine TestANodeLeftBehindEvictsAPeerThatTrimmed|Readmi 2'
-          - 'seeds 0-200'
-          - 'hist 2000117'
-          - 'hist 3000026'
+          - 'brkset f-same-number f-died-is-replaced f-lacked-unsaid f-asks-over-the-newest'
+          - 'brkset f-next-always f-replaced-is-died f-off-stays-at-its-checkpoint f-more-off-unsaid'
+          - 'brkset f-asks-nothing f-knows-not-asked f-peers-cant-be-passed f-more-than-the-line-unsaid'
+          - 'brkset f-trim-unasked f-says-this-one-alone f-through-unsaid f-asks-again-what-was-given-up'
+          - 'brkset f-asks-always f-evictions-as-the-copy f-holders-unnamed f-evicted-from-its-old-number'
+          - 'brkset f-wrote-only f-old-gates-unread f-back-unsaid f-unnamed-holder'
+          - 'brkpkg f-same-number ./internal/chatlet TestAPeerThatComesBackAfterALoss'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 363e019d26d010e30404edb7bf0d8d1e040624ab
+          ref: 178887f3c354653b7e4d5a85d5e054ca1b5f5033
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
