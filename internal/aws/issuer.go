@@ -131,6 +131,9 @@ func (i *Issuer) session(ctx context.Context, client *Client, handle string, lif
 	ask := i.held.Ask(key)
 	defer ask.End()
 	creds, _, err := client.SeatSession(ctx, slug, role, SeatSeconds)
+	if err == nil && !creds.Expires.After(at) {
+		err = fmt.Errorf("aws: assume %s: answered a session with no expiry to come: %w", slug, ErrUnread)
+	}
 	if hasCode(err, "AccessDenied") {
 		err = fmt.Errorf("%w: %w", ErrSettling, err)
 	}

@@ -61,6 +61,10 @@ func TestTheIssuerKeepsASessionWhileItLasts(t *testing.T) {
 	if _, err := i.session(ctx, client, "sre", 50*time.Minute); err == nil {
 		t.Error("a life longer than a session was promised")
 	}
+	clock = clock.Add(time.Hour) // past the end AWS names, which counts from its own clock
+	if late, err := i.session(ctx, client, "sre", 5*time.Minute); late.AccessKeyID != "" || !errors.Is(err, ErrUnread) || !Passes(err) {
+		t.Errorf("a session already over was taken: %v, %v", late.AccessKeyID != "", err)
+	}
 }
 
 // A SESSION LACKING ANY OF ITS FOUR PARTS IS AN ANSWER NOT READ, whichever it lacks:
