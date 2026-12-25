@@ -38,7 +38,8 @@ subcommand below is served by it.
 | `crewlet gitlet credential [-token-env NAME] get` | git's credential helper for Gitlet: answers with the API token in `$CREWLET_API_TOKEN` as password, over HTTPS (or plain http to this machine) only, storing nothing |
 | `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one or it wouldn't start again, unless `-force`. Token takes `admin` |
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
-| `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start the engine of a node that can't run it now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
+| `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Token takes `admin` |
+| `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start a node that was stopped, or that can't run its engine now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
@@ -88,7 +89,7 @@ subcommand below is served by it.
 | `crewlet gitlab provision <company.yaml>` | Reconcile GitLab's company-level half: group check, the provisioning token's expiry warning, the webhook with its signing secret. Each agent's account, role and token are per-agent access, applied by the engine. `-dry-run` reports without touching anything. |
 | `crewlet github provision <company.yaml>` | Report a [GitHub](../integrations/github.md) deployment against the config (which account each seat's credential authenticates as) and register the inbound webhooks with a minted secret: one on the organization where the credential may, else one per named repository. GitHub issues no credentials for a provisioner, so it reports more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
-| `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run; see [When the engine fails](#when-the-engine-fails) |
+| `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run or was stopped; see [When the engine fails](#when-the-engine-fails) |
 | `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
 | `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
@@ -408,6 +409,11 @@ start`](#crewlet-fleet-start) starts the next one at once, and so does **Start n
 the page a browser gets at the node's address. `ps` shows what answers for the node as
 `crewlet caretaker`. The log has each engine's error, and `engine_retry_scheduled` with
 the time of the next try.
+
+It answers for [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again)
+too, for as long as `crewlet run` runs and nobody has the node started: the log says who
+stopped it (`node_stays_down`). It goes by the node's configuration file as it is by then,
+which it reads again every minute.
 
 **The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
 which does, so watch the node's [`/health`](api-endpoints.md#the-health-envelope)
@@ -1881,7 +1887,21 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 | `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
-With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
+With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where no word of the node has come for ten minutes because the node asked doesn't answer or can't reach the rest of the fleet. A shorter silence is said and waited out, since the node asked may be the one that restarts.
+
+## `crewlet fleet stop`
+
+```
+crewlet fleet stop <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
+```
+
+[Stop a node](../guides/fleet.md#stopping-a-node-and-starting-it-again): it goes down as one that restarts does, and stays down until somebody starts it. The flags are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, with this beside:
+
+| Flag | |
+|---|---|
+| `-now` | Ends what its agents run in boxes there as well, for the next holder of each seat to run again |
+| `-force` | Goes although no other node has its roles, or the broker keeps something in too few copies to do without it |
+| `-wait` | Goes on until the node is stopped |
 
 ## `crewlet fleet start`
 
@@ -1889,7 +1909,7 @@ With `-wait` the command fails where the node's engine can't run, saying why, wh
 crewlet fleet start <node> [-mode MODE] [-wait] [<config.yaml>] [-api URL]
 ```
 
-Start the engine of [a node that can't run it](../guides/fleet.md#a-node-whose-engine-cant-run) now, and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-mode` and `-wait` are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, and without `-mode` the node comes back in the mode it was last asked for.
+Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [one that can't run its engine](../guides/fleet.md#a-node-whose-engine-cant-run) now and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-mode` and `-wait` are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, and without `-mode` the node comes back in the mode it was last asked for, or after a stop as its command line says.
 
 **An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where you named a `-mode`, or where the node was told to drain: only a restart has it run in that mode, or take work again.
 
@@ -1910,7 +1930,7 @@ It answers **does the broker still count a member I have lost?** One row per liv
 
 Voters are counted by raft peer id, derived from the node id. A member hears another's name only from that server, so a voter whose survivors restarted since it died is listed as `(name unknown)` by peer id alone; a voter is matched to its node by peer id, never by a name the answering member heard.
 
-- **DEAD MEMBER**: a voter no live node is, or whose node came back as a leaf or a client. Every election and create goes on counting it; the line prints the `remove` command for once it is not coming back, by `-peer` for a voter nobody can name.
+- **DEAD MEMBER**: a voter no live node is, or whose node was [stopped](#crewlet-fleet-stop) or came back as a leaf or a client. Every election and create goes on counting it; the line prints the `remove` command for once it is not coming back, by `-peer` for a voter nobody can name.
 - **NOT COUNTED**: a live node advertising a member the group does not count: still joining, or removed while it ran.
 - **UNKNOWN**: a node whose presence does not say what its broker is, which a capacity seal counts as a member.
 - **AWAY**: a voter whose node is starting, or [restarts or is drained](../guides/fleet.md#restarting-or-draining-a-node): no disagreement, and nothing to remove.
@@ -1919,7 +1939,7 @@ A group no member could report is said to be unread, never shown empty. On a fle
 
 ### `crewlet fleet broker remove`
 
-Stops the metadata group counting a member once the group has committed the change, printing which member's system account carried it and the voters that remain. Name it by **node id** (reaches it by the peer id the id hashes to, whether or not any member remembers its name), or by **`-peer`** with the peer id `list` shows, for a voter nobody can name. **Refused while its node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member removed rejoins as a voter at its next restart, so stop it first. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive under the voter's name as a **leaf** or **client** is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
+Stops the metadata group counting a member once the group has committed the change, printing which member's system account carried it and the voters that remain. Name it by **node id** (reaches it by the peer id the id hashes to, whether or not any member remembers its name), or by **`-peer`** with the peer id `list` shows, for a voter nobody can name. **Refused while its node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member removed rejoins as a voter at its next restart, so [stop it](#crewlet-fleet-stop) first. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive under the voter's name as a **leaf** or **client** is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
 
 One wait bounds the removal: the carrying member's commit budget and a round trip. A carrying member that does not answer, an answer the node cannot believe, or a carrier that proposed the removal and then lost its own view of the group (its JetStream went off) ends it as an outcome nobody knows (it may have committed) rather than another member proposing again; `list` reads the group before asking again. Requests and answers are signed under the fleet keyring and bound to that one request, because the member carries a removal out through its system account and the broker's admission vouches for a connection, never a request. A member holding no key the request is signed under runs nothing and the next member is asked.
 
@@ -2357,9 +2377,10 @@ whole estate).
 The gesture is **judged once, before any log is written**. A node that still
 runs or comes back is refused with `409 eviction_refused`, since eviction would
 drop everything it writes and take its log copies out of service: one that holds
-a live presence lease, or is only
-[away](../guides/fleet.md#restarting-or-draining-a-node). Stop it and wait
-for its `LIVE` column in `crewlet retention status` to read `no` (it says what a
+a live presence lease, or is
+[away](../guides/fleet.md#restarting-or-draining-a-node) and wasn't stopped.
+[Stop it](#crewlet-fleet-stop) and wait for its `LIVE` column in `crewlet retention
+status` to read `stopped`, or `no` for one its machine stopped (it says what a
 node that is away does, and `?` where nobody could tell), or pass
 `-force` for one that won't stop or isn't coming back; the refusal
 prints both. A node
@@ -2596,8 +2617,8 @@ boot again (a node that boots again withdraws its last process's admission
 itself). Any node can be excluded, participant or not; `-node` names it. An
 excluded node is no longer one of the window's participants, and `status`
 prints it after them. A node that runs or comes back is refused (one holding a
-live presence lease, one that is only [away](../guides/fleet.md#restarting-or-draining-a-node),
-one whose broker the fleet's metadata group hears, or the node you ask),
+live presence lease, one that is [away](../guides/fleet.md#restarting-or-draining-a-node)
+and wasn't stopped, one whose broker the fleet's metadata group hears, or the node you ask),
 as is a window's last participant once it has sent a request, which only that
 node's restart or retirement seals, an exclusion past the 16 a window keeps,
 and one the window moved under. A node only the fleet's broker hears is told to

@@ -40,7 +40,8 @@ record says that the node restarts, and no longer what its last engine failed at
 An engine that runs, or is starting already, does nothing for that order, and says
 so. Whoever gives it has read that the node is down, on a screen or in a terminal
 that may be minutes old, and the engine is tried again by itself all the while. A
-failed node takes a restart too, since what it asks for ends in the same start.
+failed node takes a restart too, since what it asks for ends in the same start, and a
+stop, after which it is tried no more ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
 
 It reaches the record as a guest of the fleet's broker, with the node's own keys and
 over the way that the node's own file gives. For a member of the cluster that is a
