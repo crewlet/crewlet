@@ -2070,6 +2070,7 @@ subtree:
 | A **credential** set, cleared or changed (a credential field such as `mcp_env`, a sandbox's `env`, a setup file, a seat's own app tokens, compared whole, keys as well as values), and a `${VAR}` set, cleared or changed in **any** field | never: it takes `admin`, because a reference names any variable the engine can resolve, the company's secrets and the node's keyring and tokens alike. Pointing a seat's tools at one hands it to a process the lead configures, and a seat's `email` and contact ids resolve one too and are recited to anybody who looks the seat up. A key also decides something: an `mcp_env` block naming a per-seat tool server starts that server for the seat, whatever the block holds (`github: {}` included) |
 | A **grant** a seat's role carries (`health_tools`) set or cleared, on a seat edited or added | never: it takes `admin`. The grant hands a seat the administrator's view of the deployment ([The health tools](../guides/fleet.md#the-health-tools)); a lead who could give one to a seat in their team would read that view through the seat's trail |
 | An **MCP limit** (`mcp_limits`) lifted or loosened for any agent seat, as the seat is held to its own block and every enclosing unit's | never: it takes `admin`. A lead only narrows servers an administrator granted their teams ([Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team)): turning a server off for a team or holding a tool at `approve` or `blocked` is an ordinary field, while lifting an `enabled: false`, loosening a tool, or moving a seat out from under a unit's limits hands back what a limit held, which is a grant. Each such seat is named in the refusal (`why: widens`) |
+| An agent's **access at an integration** (`integrations.<name>`) turned on or raised | never: it takes `admin`, as on the integration's Agents tab. Raised is a higher level, a wider scope (another project, or the list emptied where an empty one means every project), another permission or grant, and any change that can't be shown to be lower, such as another Datadog or Jira role; a block raised while it is off counts too. Turning an integration off, removing its block and lowering it are the lead's. An agent added with an integration on is a raise, and so is one put under another handle, which is a new agent. Each is named in the refusal (`why: raises`) |
 | A **setting**, anything outside `roles:` and `units:` | never: it takes `admin` |
 | **Nothing**, a write whose document is the one it replaces | never: storing it still makes a new revision and re-activates it on every node, rebuilding every seat's tools, providers and MCP children, which is `POST /config/reload`'s gesture and takes `admin`. Its dry run is answered for one seat or unit of theirs sent back to its own address, since a check stores nothing |
 
@@ -2082,7 +2083,9 @@ project stays in the tracker with its tasks, or the space in the knowledge
 base with its pages, an orphan nobody leads until an administrator declares it
 again. It takes authority away and gives none. A seat edited within the lead's
 subtree may otherwise change anything (model chain, sandbox settings,
-schedules) among what the company's settings offer, which stay admin's: which
+schedules, `code.access`) among what the company's settings offer, which stay
+admin's. `code.access` is the lead's on purpose: it only caps what the chart
+grants on Gitlet, and the chart in their units is theirs. The settings say which
 `providers.llm` entries (each a harness on the engine host) exist, and which
 cell each runs its executors in (`run_in`, or the default). A lead who points
 a seat at an entry takes its cell with it.
