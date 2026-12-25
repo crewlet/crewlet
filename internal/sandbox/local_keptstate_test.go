@@ -125,6 +125,7 @@ func TestAKeptBoxIsTakenFromTheStateItIsIn(t *testing.T) {
 			}
 			local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
 				cli: containerCLI{path: runtime.path}}
+			madeBy(t, local, layout)
 			if c.homeGone {
 				if err := os.RemoveAll(layout.home()); err != nil {
 					t.Fatal(err)
@@ -189,6 +190,7 @@ func TestAContainerTakenAgainIsScrubbedOfItsUnfinishedLaunch(t *testing.T) {
 	runtime := newStateRuntime(t, layout.home(), "exited")
 	local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
 		cli: containerCLI{path: runtime.path}}
+	madeBy(t, local, layout)
 	removed, err := local.ScrubTaken(t.Context(), KeptBox{Box: "box1", ImageID: "sha256:kept"}, []string{deadLaunchs})
 	if err != nil || len(removed) != 1 || !strings.HasSuffix(removed[0], "conf/server.json") {
 		t.Fatalf("ScrubTaken = %q, %v; want the one path it removed", removed, err)

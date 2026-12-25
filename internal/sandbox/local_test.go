@@ -312,10 +312,8 @@ func TestAFollowUpInAKeptBoxCarriesItsOwnLaunchsEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("layout: %v", err)
 	}
-	if err := os.MkdirAll(layout.root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	box, err := container.reattach("box-1")
+	madeBy(t, container, layout)
+	box, err := container.reattach(t.Context(), "box-1")
 	if err != nil {
 		t.Fatalf("reattach: %v", err)
 	}
@@ -848,6 +846,7 @@ func TestAttachingToAPausedContainerRefusesItAndLeavesItPaused(t *testing.T) {
 	if err := os.MkdirAll(layout.meta(), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	madeBy(t, local, layout)
 	logged := func() string {
 		raw, _ := os.ReadFile(calls)
 		return string(raw)

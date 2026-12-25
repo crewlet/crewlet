@@ -5956,8 +5956,8 @@ var errStopGrace = errors.New("sandbox: the node stopped, and the write was held
 
 // reclaimBox kills a run's box under killCtx and closes the run's credentials,
 // logging under ctx. The error is a failed kill, the one outcome a retry can
-// change; a run with no box, or a box whose placement is no longer configured,
-// reports nil (nothing later could reach it).
+// change; a run with no box, or a box whose placement or container runtime this
+// node no longer has, reports nil (nothing later could reach it).
 func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) error {
 	// BEFORE THE BOX CHECK: a launch that failed at create still opened a bridge
 	// session nothing else closes.
@@ -5987,7 +5987,14 @@ func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) e
 			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
 		return nil
 	}
-	if err := EndBox(killCtx, provider, run.SandboxID); err != nil {
+	err = EndBox(killCtx, provider, run.SandboxID)
+	switch {
+	case errors.Is(err, errRuntimeElsewhere):
+		// AS FOR A CELL NO LONGER CONFIGURED: no retry here reaches it, and it is
+		// said until somebody does ([LeftBoxes]).
+		log.WarnContext(ctx, "sandbox_teardown_out_of_reach",
+			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
+	case err != nil:
 		log.WarnContext(ctx, "sandbox_teardown_failed",
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
 		return fmt.Errorf("sandbox: reclaiming box %s of run %s: %w", run.SandboxID, run.TurnID, err)

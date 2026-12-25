@@ -1218,7 +1218,7 @@ func TestAKeptContainerOutlivesItsEngine(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewLocal: %v", err)
 		}
-		files, err := sandbox.NewKeptFiles(root)
+		files, err := sandbox.NewKeptFiles(root, nil)
 		if err != nil {
 			t.Fatalf("NewKeptFiles: %v", err)
 		}

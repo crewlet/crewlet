@@ -260,7 +260,7 @@ func (k conversingLaunch) over(t *testing.T, homes clusterHomes) {
 	t.Helper()
 	// AS [buildSandbox] MAKES EVERY NODE'S: one with no records of its own looks
 	// for no kept box at all.
-	files, err := sandbox.NewKeptFiles(t.TempDir())
+	files, err := sandbox.NewKeptFiles(t.TempDir(), nil)
 	if err != nil {
 		t.Fatalf("NewKeptFiles: %v", err)
 	}

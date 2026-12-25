@@ -166,6 +166,8 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// the life of the deployment (a deleted one keeps them, since a
 		// restore brings back the same id).
 		"repo_config_trusts",
+		// Deletes nothing: it says which boxes on this host nothing here removes.
+		"sandbox_boxes_left",
 		// The logins kept past their box on this node's disk, whichever cells
 		// the company runs.
 		"sandbox_kept_logins",

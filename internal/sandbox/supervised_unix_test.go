@@ -578,7 +578,7 @@ func TestARunCannotNameAnotherBoxsMark(t *testing.T) {
 func TestADirectCellThatCanEndEverythingSaysNoMore(t *testing.T) {
 	t.Parallel()
 	state := t.TempDir()
-	if got, want := ProbeDirect(state).Detail, "box root "+BoxRoot(state)+" writable"; got != want {
+	if got, want := ProbeDirect(state, nil).Detail, "box root "+BoxRoot(state)+" writable"; got != want {
 		t.Fatalf("the probe says %q, want %q", got, want)
 	}
 }
