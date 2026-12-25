@@ -179,17 +179,31 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 }
 
 // A NODE THAT DRAINS IS ASKED FOR THE BOXES IT KEEPS: its seats move because it does, their next
-// turns want those boxes, and it serves them until it goes. One that is down isn't asked.
+// turns want those boxes, and it serves them until it goes. One that is down and started again
+// isn't asked and isn't taken for gone: the launch ends, for its message to wait, until the
+// node is back or its entry has lapsed. One whose engine can't run is gone.
 //
-// Mutation: ask a node only while it holds its presence, or whatever process the record names.
+// Mutation: ask a node only while it holds its presence, or whatever process the record names;
+// start a new box while the node starts, or wait for one that is overdue or failed.
 func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 	t.Parallel()
-	for state, want := range map[coord.AwayState]movedBox{
-		coord.AwayDraining: {object: "obj-1"},
-		coord.AwayDrained:  {object: "obj-1"},
-		coord.AwayGone:     {loss: executorkeep.BoxKeeperGone},
+	gone := movedBox{loss: executorkeep.BoxKeeperGone}
+	for name, tc := range map[string]struct {
+		state   coord.AwayState
+		overdue bool
+		want    movedBox
+		// waits says the launch ends, its message to wait.
+		waits bool
+	}{
+		"draining": {state: coord.AwayDraining, want: movedBox{object: "obj-1"}},
+		"drained":  {state: coord.AwayDrained, want: movedBox{object: "obj-1"}},
+		"joining":  {state: coord.AwayJoining, want: movedBox{object: "obj-1"}},
+		"down":     {state: coord.AwayGone, waits: true},
+		"starting": {state: coord.AwayStarting, waits: true},
+		"overdue":  {state: coord.AwayStarting, overdue: true, want: gone},
+		"failed":   {state: coord.AwayFailed, want: gone},
 	} {
-		t.Run(string(state), func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				q := startedQueue(t, memory.NewBroker())
@@ -197,9 +211,14 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 					reply:  sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"},
 					handed: make(chan sandbox.ArchiveAsk, 1)})
 				e := archiveAsker(t, q, "")
-				e.backends.Fleet = recordsAway(t, isAway("node-a", state))
-				if moved := e.moveKept(t.Context(), askedFor); moved != want {
-					t.Errorf("the ask ended %+v, want %+v", moved, want)
+				away := isAway("node-a", tc.state)
+				if tc.overdue {
+					away.Until = clockHere().DeadlineIn(-time.Second)
+				}
+				e.backends.Fleet = recordsAway(t, away)
+				moved := e.moveKept(t.Context(), askedFor)
+				if waits := moved.unread != nil; waits != tc.waits || !waits && moved != tc.want {
+					t.Errorf("the ask ended %+v, want %+v, or the launch to wait: %v", moved, tc.want, tc.waits)
 				}
 			})
 		})

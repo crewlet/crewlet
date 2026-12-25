@@ -44,6 +44,14 @@ func (w whereabouts) engine() (process string, runs bool) {
 	return "", false
 }
 
+// returns reports whether the node's next process has begun, or is owed: what the node keeps
+// comes back with it, or its entry lapses. One whose engine failed is back when somebody has
+// mended it, which nothing here says.
+func (w whereabouts) returns() bool {
+	n := w.entry()
+	return n != nil && (n.State == coord.AwayGone || n.State == coord.AwayStarting)
+}
+
 // whereIs reads both for node. One that can't be read is an error, never a node that is gone.
 //
 // THE RECORD IS READ FIRST: a node comes off it once it holds its lease, so one that does both

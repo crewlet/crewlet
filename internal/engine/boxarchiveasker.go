@@ -93,7 +93,9 @@ const (
 // moveKept asks the node keeping ask's box, as the process that runs its engine
 // ([Engine.whereIs]), to seal it to move here: nothing where it is kept here or
 // nowhere, or this node has no channel to ask on. A NODE THAT DRAINS IS ASKED
-// TOO: its seats move because of it, and their next turns want its boxes.
+// TOO: its seats move because of it, and their next turns want its boxes. ONE THAT IS DOWN AND
+// STARTED AGAIN IS WAITED FOR, for as long as the record of the nodes away holds it: its boxes
+// are on its disk, and a new one would leave their work there.
 func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 	if ask.keptOn == "" || ask.keptOn == e.id || e.archiveAsks == nil || e.backends == nil ||
 		e.backends.Queue == nil || e.backends.Coord == nil {
@@ -110,6 +112,11 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 			"node", ask.keptOn, "error", err.Error(), "detail", "the launch ends, and a later one asks")
 		return movedBox{unread: fmt.Errorf("whether an engine runs on node %s, which keeps the box, could not be read: %w",
 			ask.keptOn, err)}
+	case !runs && at.returns():
+		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
+			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box is starting again, so the "+
+				"launch ends, and a later one asks")
+		return movedBox{unread: fmt.Errorf("node %s, which keeps the box, is starting again", ask.keptOn)}
 	case !runs:
 		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
 			ask.baseTurn, "node", ask.keptOn, "detail", "no engine runs on the node keeping the box, so the "+
