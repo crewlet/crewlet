@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,4 +39,71 @@ func TestARunThatMakesTheLoginProfilePrintIsContinuedInItsBox(t *testing.T) {
 			t.Errorf("the turn after it reports %q, want %q", res.Text, ran.Text)
 		}
 	})
+}
+
+// NO READ OF A BOX TAKES WHAT ITS LOGIN PROFILE PRINTS FOR THE ANSWER: each answers with a
+// profile that prints ([executor.PrintingProfiles]) what it answers with a silent one, and
+// the silent one's is a whole answer. The other reads are the internal table's.
+//
+// Mutation, red a row each: read an answer from the output's start.
+func TestNoReadTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
+	t.Parallel()
+	type read struct {
+		box sandbox.Sandbox
+		ask func() (any, error)
+	}
+	point := func(runner *executor.Runner, box sandbox.Sandbox, ask sandbox.PointAsk) read {
+		return read{box, func() (any, error) { return runner.ReadBoxPoint(t.Context(), box, ask) }}
+	}
+	reads := map[string]struct {
+		of   func(t *testing.T) read
+		want func(any) bool
+	}{
+		"Claude Code's point": {func(t *testing.T) read {
+			runner, box := claudePointBox(t, `{"autoCompactThreshold":967000,"isAutoCompactEnabled":true}`, `{"effective":{}}`)
+			return point(runner, box, sandbox.PointAsk{Model: "m"})
+		}, func(got any) bool { return got.(sandbox.BoxPoint).Tokens == 967_000 }},
+		"Claude Code's point, a variable moving it": {func(t *testing.T) read {
+			runner, box := claudePointBox(t, `{"autoCompactThreshold":967000,"isAutoCompactEnabled":true}`, `{"effective":{}}`)
+			return point(runner, box, sandbox.PointAsk{Model: "m", Env: map[string]string{executor.ClaudePointMoves[0]: "5"}})
+		}, func(got any) bool { return got.(sandbox.BoxPoint).Mark == sandbox.PointSettings }},
+		"Qwen Code's point": {func(t *testing.T) read {
+			runner, box := qwenPointBox(t, "0.28.4", qwenUsage("850000"))
+			return point(runner, box, sandbox.PointAsk{Model: "m", Writer: "0.28.4",
+				Env: map[string]string{"OPENAI_API_KEY": "key-placeholder"}})
+		}, func(got any) bool { return got.(sandbox.BoxPoint).Tokens == 850_000 }},
+		"OpenCode's point": {func(t *testing.T) read {
+			runner, box := pointBox(t)
+			return point(runner, box, sandbox.PointAsk{Model: "stub/m", Writer: "2.3.2"})
+		}, func(got any) bool { return got.(sandbox.BoxPoint).Tokens == 210_000 }},
+		"a harness's release": {func(t *testing.T) read {
+			runner, box := releaseReadBox(t, executor.Codex{}, "codex", "codex-cli 1.0.0")
+			return read{box, func() (any, error) { return runner.CheckCarry(t.Context(), box, sandbox.SessionArchive{}) }}
+		}, func(got any) bool { return got.(sandbox.CarryCheck).Version == "1.0.0" }},
+	}
+	for name, r := range reads {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked := r.of(t)
+			answer := func() any {
+				t.Helper()
+				got, err := asked.ask()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			silent := answer()
+			if !r.want(silent) {
+				t.Fatalf("the premise: under a silent profile the answer is %+v", silent)
+			}
+			own := boxFile(t, asked.box, asked.box.Home()+"/.profile")
+			for prints, profile := range executor.PrintingProfiles {
+				plant(t, asked.box, map[string]string{".profile": own + profile})
+				if got := answer(); !reflect.DeepEqual(got, silent) {
+					t.Errorf("a profile printing %s: the answer is %+v, want %+v", prints, got, silent)
+				}
+			}
+		})
+	}
 }

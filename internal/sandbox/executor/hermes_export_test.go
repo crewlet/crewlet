@@ -170,10 +170,10 @@ func HermesConfirmsATake(t *testing.T) {
 	dump := hermesFixture(t, "0.23.3", "session-steered.jsonl")
 	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		if !strings.Contains(cmd, "hcarry dump ") || !strings.Contains(cmd, hermesFixtureTitle) {
-			return sandbox.ExecResult{Stdout: "crewlet-carry none\n"}, nil
+			return sandbox.ExecResult{Stdout: LoginShellAnswer("crewlet-carry none\n")}, nil
 		}
 		box.Put(PathsFor(box).HermesRecordRead(), string(dump))
-		return sandbox.ExecResult{Stdout: "crewlet-carry ok\n"}, nil
+		return sandbox.ExecResult{Stdout: LoginShellAnswer("crewlet-carry ok\n")}, nil
 	}
 	held := ItemDigest(hermesSteeredNote)
 	reading := NewHermes().ReadMainThread(t.Context(), box, sandbox.MainThreadAsk{Session: hermesFixtureTitle,
