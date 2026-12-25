@@ -234,6 +234,9 @@ type attachment struct {
 	// ([attachment.sendSpacedIfEmptied]).
 	spacedFrom   uint64
 	spacedMarked bool
+	// returned is what this attachment handed back and has not been given again,
+	// under spacedMu too (lostreturn.go).
+	returned []returnedMail
 
 	// aside is what this attachment holds aside ([queue.OutcomeAside]),
 	// readmitted what a Readmit handed back for the next drain, and readmits
@@ -445,6 +448,7 @@ func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, er
 	for _, msg := range msgs {
 		take(msg)
 	}
+	a.repeatLost(a.cons)
 	return answered, err
 }
 
@@ -981,6 +985,7 @@ func (a *attachment) readNow(read drainRead, box mailbox, n int, take func(mail)
 	for _, msg := range msgs {
 		take(msg)
 	}
+	a.repeatLost(box)
 	return err
 }
 
@@ -1356,6 +1361,9 @@ func (a *attachment) giveBack(ctx context.Context, msg mail, ev *events.Event,
 		if err := msg.Nak(); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
+		a.spacedMu.Lock()
+		a.awaitLocked(msg, 0)
+		a.spacedMu.Unlock()
 		return false
 	}
 	// IN PROGRESS WHILE OWED: its ack window restarts now, where the return
@@ -1422,9 +1430,11 @@ func (a *attachment) sendSpacedIfEmptied() {
 
 func (a *attachment) sendSpacedLocked() {
 	for _, r := range a.spaced {
-		if err := r.msg.NakWithDelay(a.delayOf(r, time.Now())); err != nil {
+		delay := a.delayOf(r, time.Now())
+		if err := r.msg.NakWithDelay(delay); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
+		a.awaitLocked(r.msg, delay)
 	}
 	a.spaced, a.spacedMarked = nil, false
 }
@@ -1595,9 +1605,13 @@ func (a *attachment) keepFailed(ctx context.Context, msg mail, md *jetstream.Msg
 	a.log.WarnContext(ctx, "dead_letter_failed", "subject", subject,
 		"deliveries", md.NumDelivered, "error", err.Error(),
 		"detail", "nothing was kept: the message goes back, and its next delivery keeps the copy")
-	if nakErr := msg.NakWithDelay(a.q.nakBackoff(md.NumDelivered)); nakErr != nil {
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	delay := a.q.nakBackoff(md.NumDelivered)
+	if nakErr := msg.NakWithDelay(delay); nakErr != nil {
 		a.log.Warn("nak_failed", "error", nakErr.Error())
 	}
+	a.awaitLocked(msg, delay)
 }
 
 // letterOf is the identity a subscription's dead letter of the delivery md

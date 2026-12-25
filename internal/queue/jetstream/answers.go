@@ -33,6 +33,14 @@ const (
 	// back within the first few, an election takes five seconds, eleven at most.
 	answerPauseFirst = 250 * time.Millisecond
 	answerPauseMost  = 2 * time.Second
+
+	// repeatRoom is how long before a hand-back's message is due it is last repeated.
+	// A repeat that a stall holds up longer than the first arrives with the message
+	// out again, and takes it from its turn. The latest a message came back past its
+	// due moment was 0.82 s, with eight busy loops on two cores; this is that, rounded
+	// up. It leaves a first failure, which waits about a second, no repeat: a seat's
+	// is found by lostreturn.go.
+	repeatRoom = time.Second
 )
 
 // answers is every answer this client sent a delivery's consumer ([inboxMail],
@@ -42,9 +50,11 @@ const (
 // on it but a stop and the fetch behind a hand-back.
 //
 // SENT AGAIN UNTIL CONFIRMED, if it settles the delivery: a second one changes
-// nothing. A HAND-BACK ONLY WHERE NOBODY WAS THERE TO TAKE IT: the broker knows one
-// by its message, not its delivery, so a second takes the message from whoever has
-// it by then. Unheard, it is left to the ack window.
+// nothing. A HAND-BACK ONLY WHILE NOBODY CAN HAVE THE MESSAGE, since the broker knows
+// one by its message, not its delivery, and a second takes it from whoever has it by
+// then: where nobody was there to take the first, and until [repeatRoom] before the
+// wait it asked for is over. Past that it is the attachment's to find missing
+// (lostreturn.go), or left to the ack window.
 type answers struct {
 	nc  *nats.Conn
 	log *slog.Logger
@@ -70,12 +80,18 @@ type openAnswer struct {
 	bodies [][]byte  // what it is told, in order
 	back   bool      // a hand-back
 	until  time.Time // when the broker gives the delivery to somebody else
-	timer  *time.Timer
+	// due is when a hand-back that waits lets the message go, zero for any other
+	// answer, and word how long the broker's is waited for before a repeat.
+	due   time.Time
+	word  time.Duration
+	timer *time.Timer
 
-	round   int  // how many times it was sent, less one
-	unheard int  // the messages of this round nobody replied to yet
-	taken   bool // the broker replied to one of them
-	pausing bool // nobody was there for this round, and timer ends the wait for the next
+	round   int       // how many times it was sent, less one
+	last    time.Time // when that was
+	silent  bool      // a round before this one was never replied to, so it may have been taken
+	unheard int       // the messages of this round nobody replied to yet
+	taken   bool      // the broker replied to one of them
+	pausing bool      // nobody was there for this round, and timer ends the wait for the next
 
 	// done is closed once it is confirmed or given up, and awaited is one a fetch
 	// has waited for ([answers.awaitReturned]).
@@ -149,12 +165,33 @@ func (q *Queue) hearAnswers() error {
 // settle tells the consumer key that the delivery reply names, this client's until
 // then, is dealt with.
 func (a *answers) settle(key pullKey, until time.Time, reply string, body []byte) error {
-	return a.send(&openAnswer{key: key, reply: reply, until: until, bodies: [][]byte{body}})
+	return a.send(&openAnswer{key: key, reply: reply, until: until, word: answerUnheard, bodies: [][]byte{body}})
 }
 
 // handBack returns the delivery reply names to the consumer key.
 func (a *answers) handBack(key pullKey, until time.Time, reply string, bodies ...[]byte) error {
-	return a.send(&openAnswer{key: key, reply: reply, until: until, bodies: bodies, back: true})
+	return a.send(&openAnswer{key: key, reply: reply, until: until, word: answerUnheard, bodies: bodies, back: true})
+}
+
+// handBackAfter is handBack for a message nobody is to have for delay from now. The
+// broker's word on it is waited for a quarter of that and never longer than on any
+// other answer, so that a wait of a few seconds has room for a repeat or two.
+func (a *answers) handBackAfter(key pullKey, until time.Time, reply string, delay time.Duration) error {
+	return a.send(&openAnswer{key: key, reply: reply, until: until, due: time.Now().Add(delay),
+		word: min(answerUnheard, delay/4), bodies: [][]byte{nakAfter(delay)}, back: true})
+}
+
+// superseded ends what is still open of the hand-backs of the delivery reply names: the
+// message came again, or is handed back anew, and one sent after that would take it
+// from the turn that has it.
+func (a *answers) superseded(reply string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, ans := range a.open {
+		if ans.back && ans.reply == reply {
+			a.closeLocked(id, ans)
+		}
+	}
 }
 
 func (a *answers) send(ans *openAnswer) error {
@@ -173,13 +210,18 @@ func (a *answers) send(ans *openAnswer) error {
 		a.settled = make(chan struct{})
 	}
 	a.open[id] = ans
-	a.armLocked(id, ans, answerUnheard)
+	a.armLocked(id, ans, ans.word)
 	return nil
 }
 
 // publishLocked sends ans once more.
 func (a *answers) publishLocked(id uint64, ans *openAnswer) error {
-	ans.unheard, ans.pausing = len(ans.bodies), false
+	ans.unheard, ans.pausing, ans.last = len(ans.bodies), false, time.Now()
+	if !ans.due.IsZero() && ans.round > 0 {
+		// WHAT IS LEFT OF THE WAIT, so the message is due when it was; never
+		// nothing, which is a return with no delay.
+		ans.bodies = [][]byte{nakAfter(max(time.Until(ans.due), time.Millisecond))}
+	}
 	for i, body := range ans.bodies {
 		if err := a.nc.PublishRequest(ans.reply, fmt.Sprintf("%s.%d-%d-%d", a.inbox, id, ans.round, i), body); err != nil {
 			return err
@@ -253,11 +295,18 @@ func (a *answers) due(id uint64, round int) {
 	switch {
 	case ans == nil || ans.round != round || a.stopped:
 		return
-	case ans.back && !ans.pausing:
+	case ans.back && (!ans.pausing || ans.silent) && time.Until(ans.due) <= repeatRoom:
+		// NOT ONE THAT WOULD ARRIVE AS THE WAIT ENDS: the message may be somebody's.
+		// The word on the last one sent is waited for as long as any other's.
+		if rest := answerUnheard - time.Since(ans.last); rest > 0 {
+			a.armLocked(id, ans, rest)
+			return
+		}
 		if !ans.taken {
 			a.log.Warn("return_unconfirmed", "stream", ans.key.stream, "consumer", ans.key.consumer,
 				"detail", "the broker did not say in time that it took mail this node handed back; if it did "+
-					"not, that mail is delivered again once its ack window passes, behind newer mail")
+					"not, a seat's node hands it back again once a read finds it missing, and any other mail "+
+					"is delivered again once its ack window passes, behind newer mail")
 		}
 		a.closeLocked(id, ans)
 		return
@@ -273,11 +322,12 @@ func (a *answers) due(id uint64, round int) {
 		a.armLocked(id, ans, answerPauseMost)
 		return
 	}
+	ans.silent = ans.silent || !ans.pausing
 	ans.round++
 	if err := a.publishLocked(id, ans); err != nil {
 		a.log.Warn("answer_not_sent_again", "stream", ans.key.stream, "consumer", ans.key.consumer, "error", err.Error())
 	}
-	a.armLocked(id, ans, answerUnheard)
+	a.armLocked(id, ans, ans.word)
 }
 
 func (a *answers) closeLocked(id uint64, ans *openAnswer) {
