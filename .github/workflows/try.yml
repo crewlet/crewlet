@@ -15,9 +15,8 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'seeds 9000000-9000300'
           - 'seeds 7000000-7000200'
-          - 'brk z-own-generation-again'
+          - 'seeds 8000000-8000200'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9f454c9a0cfdc8519db93477a7ce2fddc9cc35b5
+          ref: 90118317b0674fd02fd86e9e3464c8059ed056c2
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
