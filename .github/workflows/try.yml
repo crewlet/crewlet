@@ -14,9 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestTheMediaGatesReads|TestANodesRow 1'
-          - 'say ./internal/coord/... Widest|Positions 1'
-          - 'say ./internal/store/... Migration 1'
+          - 'cases'
+          - 'suite ./internal/statelog/... ./internal/store/... ./internal/coord/... ./internal/api/...'
+          - 'suite ./internal/engine ./cmd/crewlet'
+          - 'suite ./internal/chatlet ./internal/sandbox ./internal/executordomain ./internal/worklet ./internal/doclet'
+          - 'seeds 0-300 1000000-1000300'
+          - 'seeds 2000000-2000300'
+          - 'seeds 3000000-3000300'
+          - 'seeds 4000000-4000150 5000000-5000100'
+          - 'seeds 6000000-6000300'
+          - 'seeds 7000000-7000300 8000000-8000300'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 367285ac90a0c12084f1eb843f9cc43d06f65b53
+          ref: bec84b28522726a15388711c61d1cced5bba2c2d
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
