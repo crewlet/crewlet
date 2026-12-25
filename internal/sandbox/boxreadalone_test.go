@@ -242,7 +242,7 @@ func TestADrainingNodeWaitsForNoPeersRead(t *testing.T) {
 			!errors.Is(err, errLeavingReads) {
 			t.Errorf("a read asked of a peer while draining = %v, want one this node did not ask", err)
 		}
-		if waited := time.Since(began); waited != 0 { //fixedwait:measure the bubble's clock, exact
+		if waited := time.Since(began); waited != 0 {
 			t.Errorf("the drain waited %v for a peer's read, want none", waited)
 		}
 		synctest.Wait()

@@ -85,7 +85,7 @@ func TestAReadWaitsOnlyWhileItsHostHasItInHand(t *testing.T) {
 				if !errors.Is(err, sandbox.ErrBoxHostSilent) || errors.Is(err, sandbox.ErrBoxNotAsked) {
 					t.Errorf("ReadBox = %v; want a silent host, asked", err)
 				}
-				if waited := time.Since(asked); waited != tc.want { //fixedwait:measure the bubble's clock, exact
+				if waited := time.Since(asked); waited != tc.want {
 					t.Errorf("the asker waited %v, want %v", waited, tc.want)
 				}
 			})
