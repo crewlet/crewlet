@@ -64,7 +64,7 @@ func TestEverySecretALaunchHandsItsBoxIsKeptForTheScrubAndNothingElse(t *testing
 		otelBoxEndpointVar: "http://host.docker.internal:8080" + otelTokenPath + "the-runs-export-token",
 		"GITHUB_TOKEN":     "resolved-env-token",
 	}
-	handed := handedSecrets(req, env)
+	handed := handedSecrets(req.given, req.Spec.CredentialFiles, env)
 	for class, want := range map[string]string{
 		"a value the engine resolved from a reference": "resolved-env-token",
 		"a variable named for a credential":            "credential-named-token",
@@ -175,7 +175,7 @@ func TestAServiceAccountKeysPublishedConstantsStayInItsSessions(t *testing.T) {
 	}
 	key := document(constants, account)
 	for how, values := range map[string][]string{
-		"handed by the launch":      handedSecrets(LaunchRequest{given: Given{Secrets: []string{key}}}, nil).Values,
+		"handed by the launch":      handedSecrets(Given{Secrets: []string{key}}, nil, nil).Values,
 		"seeded as the box's login": loginValues([]byte(key)),
 	} {
 		for member, value := range account {
@@ -197,7 +197,7 @@ func TestAServiceAccountKeysPublishedConstantsStayInItsSessions(t *testing.T) {
 		"universe_domain": "vendor.example.com",
 		"client_email":    "agent-swe@vendor.example.com",
 	}
-	values := handedSecrets(LaunchRequest{given: Given{Secrets: []string{document(other)}}}, nil).Values
+	values := handedSecrets(Given{Secrets: []string{document(other)}}, nil, nil).Values
 	for member, value := range other {
 		if !slices.Contains(values, value) {
 			t.Errorf("a document of another format keeps its %s (%q) in its sessions: %q", member, value, values)
@@ -277,7 +277,7 @@ func TestAnIssuedDocumentIsScrubbedByEveryStringItHolds(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		launched := awsSessionDocument("ASIALAUNCHEDKEY00001", "the-launched-secret-key",
 			"the-launched-session-token", "2026-08-23T12:15:00Z")
-		handed := handedSecrets(LaunchRequest{given: Given{Secrets: []string{launched}}}, nil)
+		handed := handedSecrets(Given{Secrets: []string{launched}}, nil, nil)
 		for _, want := range []string{launched, "ASIALAUNCHEDKEY00001", "the-launched-secret-key",
 			"the-launched-session-token", "2026-08-23T12:15:00Z"} {
 			if !slices.Contains(handed.Values, want) {
@@ -880,7 +880,7 @@ func TestAServerNameALaunchDeclaresIsNeverTakenOutByValue(t *testing.T) {
 				Env: map[string]string{"CLOUD_PROFILE": "cloudhost", "CLOUD_KEY": "an-env-secret-value"}},
 		},
 	}}
-	handed := handedSecrets(req, nil)
+	handed := handedSecrets(req.given, req.Spec.CredentialFiles, nil)
 	if slices.Contains(handed.Values, "cloudhost") {
 		t.Errorf("the handed set %q holds the server's own name, which every tool name of it carries",
 			handed.Values)

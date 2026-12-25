@@ -1364,7 +1364,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
-	req.handed = &launchHanded{c: c, set: handedSecrets(req, req.Spec.Env)}
+	req.handed = &launchHanded{c: c, set: handedSecrets(req.given, req.Spec.CredentialFiles, req.Spec.Env)}
 	req.Spec.Secrets, req.Spec.Handing = req.handed.set.Values, req.handed.login
 	if req.renewal = renewalOf(req, added); req.renewal != nil {
 		req.Spec.Renewing = req.renewal.forSetup
@@ -1592,7 +1592,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	// WHAT CAME SINCE THE TAKE, the telemetry token among it, on the box's record
 	// before any of it is in the box.
-	if err = req.handed.add(ctx, handedSecrets(req, jobEnv)); err != nil {
+	if err = req.handed.add(ctx, handedSecrets(req.given, req.Spec.CredentialFiles, jobEnv)); err != nil {
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}

@@ -48,7 +48,7 @@ func (r *givenRenewal) again(ctx context.Context) error {
 	got := r.read(ctx)
 	env, err := r.added.over(got.Env)
 	if err == nil {
-		err = r.handed.add(ctx, handedSecrets(LaunchRequest{given: got}, nil))
+		err = r.handed.add(ctx, handedSecrets(got, nil, nil))
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", errNotRenewed, err)

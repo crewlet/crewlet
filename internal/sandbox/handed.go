@@ -133,15 +133,15 @@ const (
 	handedUnsealable = "the set could not be sealed again on the node that renewed a token in the box"
 )
 
-// handedSecrets is what req hands its box out of a credential position: what
+// handedSecrets is what a job hands its box out of a credential position: what
 // [Given.Secrets] names (every `${...}` it resolved, every variable whose
 // name says credential, the entry's sign-in, and the Gitlet credential the launch
 // writes into the box, [LaunchEnv.GitAccess]), every MCP server's env, headers and
-// resolved references, the strings of each seeded login, and the run's export
-// token in env's telemetry endpoint ([withTelemetry]), minted for this job after
-// the request was built. Each is kept whole and by its JSON strings
-// ([redact.HandedValue]).
-func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
+// resolved references, the strings of each seeded login of logins
+// ([Spec.CredentialFiles]), and the run's export token in env's telemetry endpoint
+// ([withTelemetry]), minted for this job after the request was built. Each is kept
+// whole and by its JSON strings ([redact.HandedValue]).
+func handedSecrets(given Given, logins, env map[string]string) HandedSecrets {
 	var values []string
 	add := func(vs ...string) {
 		for _, v := range vs {
@@ -152,12 +152,12 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 			}
 		}
 	}
-	add(req.given.Secrets...)
+	add(given.Secrets...)
 	if _, token, ok := strings.Cut(env[otelBoxEndpointVar], otelTokenPath); ok {
 		add(token)
 	}
-	for _, name := range slices.Sorted(maps.Keys(req.given.MCPServers)) {
-		server := req.given.MCPServers[name]
+	for _, name := range slices.Sorted(maps.Keys(given.MCPServers)) {
+		server := given.MCPServers[name]
 		for _, key := range slices.Sorted(maps.Keys(server.Env)) {
 			add(server.Env[key])
 		}
@@ -166,7 +166,7 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 		}
 		add(server.Secrets...)
 	}
-	handed := HandedSecrets{Logins: maps.Clone(req.Spec.CredentialFiles)}
+	handed := HandedSecrets{Logins: maps.Clone(logins)}
 	for _, rel := range slices.Sorted(maps.Keys(handed.Logins)) {
 		// THE LOGIN AS IT WAS SEEDED: read here, where the box's copy
 		// came from, since the host's may be refreshed before a capture
@@ -176,10 +176,10 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 			add(loginValues(raw)...)
 		}
 	}
-	handed.Values = dedupe(withoutServerNames(values, req.given.MCPServers))
-	holds := setupFiles(req.given.Setup)
-	for p := range req.given.IssuedFiles {
-		if content := strings.TrimSpace(holds[homeRel(p)]); slices.Contains(req.given.Minted, content) {
+	handed.Values = dedupe(withoutServerNames(values, given.MCPServers))
+	holds := setupFiles(given.Setup)
+	for p := range given.IssuedFiles {
+		if content := strings.TrimSpace(holds[homeRel(p)]); slices.Contains(given.Minted, content) {
 			handed.Files.wrote(p, content, time.Time{})
 		}
 	}
@@ -414,7 +414,7 @@ func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map
 	for _, value := range slices.Concat(dropped.values, dropped.copies) {
 		renewed.record(value, time.Time{})
 	}
-	handed := req.handed.union(handedSecrets(req, env).union(renewed))
+	handed := req.handed.union(handedSecrets(req.given, req.Spec.CredentialFiles, env).union(renewed))
 	files = handed.Files
 	files.Whole = true
 	if continues {
