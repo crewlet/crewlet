@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,7 +73,31 @@ func TestAKeeperNobodyAnswersForIsWaitedFor(t *testing.T) {
 			t.Errorf("the launch waited %v on a keeper that serves no ask, want no wait", waited)
 		}
 		if moved.unread == nil || moved.loss != "" {
-			t.Errorf("the ask ended %+v, want the launch to end and its message to wait", moved)
+			t.Fatalf("the ask ended %+v, want the launch to end and its message to wait", moved)
+		}
+		if why := moved.unread.Error(); !strings.Contains(why, "node-a") {
+			t.Errorf("the wait says %q, want the node it waits for named", why)
+		}
+	})
+}
+
+// NO KEEPER'S SILENCE HOLDS A MESSAGE FOR GOOD: once its conversation's last turn ended as
+// long ago as a box is continued in, its next launch asks nobody and starts in a new box,
+// told that the box is too old. Until then it waits.
+//
+// Mutations, each red: ask whatever the box's age; give the box up before it.
+func TestASilentKeeperIsWaitedForNoLongerThanItsBoxLasts(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := archiveAsker(t, startedQueue(t, memory.NewBroker()), "node-a:1")
+		ask := askedFor
+		ask.ended = time.Now().Add(-sandbox.KeptBoxMaxAge + time.Hour)
+		if moved := e.moveKept(t.Context(), ask); moved.unread == nil {
+			t.Errorf("an hour before the box's age the ask ended %+v, want its message to wait", moved)
+		}
+		ask.ended = time.Now().Add(-sandbox.KeptBoxMaxAge - time.Hour)
+		if moved := e.moveKept(t.Context(), ask); moved != (movedBox{loss: executorkeep.BoxAged}) {
+			t.Errorf("an hour past the box's age the ask ended %+v, want a new box", moved)
 		}
 	})
 }

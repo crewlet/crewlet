@@ -2282,7 +2282,9 @@ var table = []rule{
 			"without, and a box that cannot be sealed stays on the node's disk until less than 5 GiB is free, or " +
 			"past a kept_boxes_max_bytes you set, where the oldest are deleted. The detail says what did not answer: " +
 			"the object store holding the box (its endpoint, its credentials, the network between), the executor log or the coordination store, a registry a setup " +
-			"step downloads from, or a node a rolling upgrade has yet to reach. The node looks again every five " +
+			"step downloads from, a node a rolling upgrade has yet to reach, or the node keeping the box. Where that " +
+			"node runs and doesn't answer, check the network between the two and restart it; stopped for good, it " +
+			"is waited for no longer and the turn starts in a new box. The node looks again every five " +
 			"minutes at most, spending no delivery, and the turn runs once all of it answers. The " +
 			"wait ends once the box is almost seven days old. See docs/concepts/code-sandbox.md, A restore that fails " +
 			"keeps the sealed box.",

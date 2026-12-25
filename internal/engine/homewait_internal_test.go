@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/queue"
+	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -381,4 +383,72 @@ func TestTheCellALaunchTakesIsAskedForItsHomeFirst(t *testing.T) {
 	if err != nil || !found || !r.WaitsFor("t2") {
 		t.Errorf("the lead reads %+v, %v, %v; want the home that waits where the launch runs", r, found, err)
 	}
+}
+
+// A BOX WHOSE KEEPER STOPS OR CRASHES AS IT IS ASKED COSTS ITS CONVERSATION NOTHING, from the
+// lead to the inbox: the launch ends with no job started, and its message waits aside, with no
+// delivery spent and no failure of the seat counted, rather than start without the work left
+// in that box.
+//
+// Mutations, each red: start in a new box where the keeper withdraws, or where nobody serves
+// the ask; drop the unread keeper on its way to the launch; fail the delivery.
+func TestAMessageWaitsWhereItsBoxsKeeperStopsOrCrashes(t *testing.T) {
+	t.Parallel()
+	for name, serves := range map[string]bool{"it stops as it is asked": true, "it crashed, its lease standing": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var silent atomic.Value
+			silent.Store("")
+			k := newConversingLaunch(t, 0, 0, func(opts *sandbox.CoordinatorOptions) {
+				opts.BoxArchives = unsealedYet{silentArchives{silent: &silent}}
+			})
+			k.log.endedTurn("t1", "s-t1", "t1's", 1000)
+			k.log.mu.Lock()
+			k.log.rows["t1"].Ending.KeptOn = "node-a"
+			k.log.mu.Unlock()
+			k.over(t, clusterHomes{FakeProvider: sandbox.NewFakeProvider(), answers: func() bool { return true }})
+
+			q := startedQueue(t, queuememory.NewBroker())
+			asker := archiveAsker(t, q, "node-a:1")
+			k.e.id, k.e.incarnation, k.e.archiveAsks = asker.id, asker.incarnation, asker.archiveAsks
+			k.e.backends.Queue, k.e.backends.Coord = q, asker.backends.Coord
+			keeper := cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveWithdrawn},
+				handed: make(chan sandbox.ArchiveAsk, 2)}
+			if serves {
+				keeps(t, q, "node-a:1", keeper)
+			}
+
+			l := k.launcher("t2", k.read("t2"))
+			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
+			_, err := k.launch(t, l, l.ProbeSession(k.ctx), "")
+			if !errors.Is(err, sandbox.ErrSealedWaits) {
+				t.Fatalf("the launch = %v, want it to end for its message to wait", err)
+			}
+			if asked := len(keeper.handed) > 0; asked != serves {
+				t.Errorf("the keeper was asked: %v, want %v", asked, serves)
+			}
+			if jobs := k.jobs.Started(); len(jobs) != 0 {
+				t.Errorf("%d jobs started, want none", len(jobs))
+			}
+			t.Cleanup(k.e.stopSealedWaits)
+			d := &Dispatcher{SealedWaits: k.e.waitForSealed,
+				Turn: func(context.Context, Request) (turn.Result, error) { return turn.Result{}, err },
+				Failure: func(context.Context, string, error) (string, bool, error) {
+					t.Error("the seat was counted a failure")
+					return "", false, nil
+				}}
+			got := d.Dispatch(t.Context(), k.seat.Handle(), []*events.Event{
+				events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})})
+			if got.Outcome != queue.OutcomeAside {
+				t.Errorf("its message was answered %s, want it set aside", got.Outcome)
+			}
+		})
+	}
+}
+
+// unsealedYet is a log that names no box sealed yet.
+type unsealedYet struct{ silentArchives }
+
+func (unsealedYet) Read(context.Context, string, string) (executorkeep.BoxArchiveRow, error) {
+	return executorkeep.BoxArchiveRow{}, sandbox.ErrNoBoxArchive
 }

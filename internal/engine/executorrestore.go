@@ -630,7 +630,8 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 		if !named {
 			var moved movedBox
 			over := coordinator.WhileAsking(ctx, func(ctx context.Context, held *sandbox.HeldWait) {
-				moved = mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn, asker: asker, held: held})
+				moved = mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn,
+					ended: base.EndedAt, asker: asker, held: held})
 			})
 			if over != nil && moved.object == "" {
 				base.BoxLost = true

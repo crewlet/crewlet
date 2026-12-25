@@ -46,7 +46,9 @@ func (l *agentLauncher) boxAsker() boxAsker {
 // end names it.
 type keptAsk struct {
 	keptOn, baseTurn string
-	asker            boxAsker
+	// ended is when baseTurn did, zero where that isn't known: its box is no younger.
+	ended time.Time
+	asker boxAsker
 	// held is how long the asking turn has waited for boxes something else holds: what an
 	// ask waits for a box being given back is part of it.
 	held *sandbox.HeldWait
@@ -101,6 +103,14 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 		e.backends.Queue == nil || e.backends.Coord == nil {
 		return movedBox{}
 	}
+	// NO KEEPER'S SILENCE HOLDS A MESSAGE FOR GOOD: past the age a box is continued in there is
+	// nothing to ask for, as there is none to restore.
+	if !ask.ended.IsZero() && ask.ended.Add(sandbox.KeptBoxMaxAge).Before(e.FleetTime().StartsAgedAt()) {
+		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
+			ask.baseTurn, "node", ask.keptOn, "detail", "the box is past the age one is continued in, so the "+
+				"launch starts in a new box")
+		return movedBox{loss: executorkeep.BoxAged}
+	}
 	// THE KEEPER'S PROCESS, `{node}:{boot}`: its presence lease and its entry
 	// among the nodes away both name the incarnation New mints, the one its
 	// replies name and its serve admits asks to.
@@ -128,6 +138,9 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 	waited := time.Since(began)
 	e.metrics.Observe(metrics.ExecutorBoxArchiveWait, waited, metrics.Attrs{"answer": string(answer)})
 	moved := movedOf(reply, answer)
+	if moved.unread != nil {
+		moved.unread = fmt.Errorf("node %s, which keeps the box, %w", ask.keptOn, moved.unread)
+	}
 	log.InfoContext(ctx, "executor_box_archive_asked", "turn_id", ask.asker.turn, "base_turn", ask.baseTurn,
 		"keeper", keeper, "answer", string(answer), "waited", waited.String(), "object", moved.object,
 		"loss", string(moved.loss), "detail", reply.Detail)
@@ -254,13 +267,16 @@ func movedOf(reply sandbox.BoxArchiveReply, answer boxArchiveAnswer) movedBox {
 		return movedBox{loss: reply.Loss}
 	// THE BOX IS THERE, AND TIME BRINGS IT: a new one would leave its work to nobody.
 	case answerBusy, answerNone, answerReturning, answerLater:
-		return movedBox{unread: errors.New("the node keeping the box could not seal it yet: " + reply.Detail)}
-	// IT STOPPED, OR CRASHED WITH ITS LEASE STILL STANDING: every engine serves the ask from its
-	// start to its teardown, so the next ask finds it starting again, back, or gone ([Engine.whereIs]).
-	case answerWithdrawn, answerUnserved:
-		return movedBox{unread: errors.New("the node keeping the box stopped before it had sealed it: " + reply.Detail)}
+		return movedBox{unread: errors.New("could not seal it yet: " + reply.Detail)}
+	// IT STOPPED, OR IT CRASHED OR IS CUT OFF WITH ITS LEASE STILL STANDING. Every engine serves
+	// the ask from its start to its teardown, whatever its config, so a later ask finds it back,
+	// starting again or gone ([Engine.whereIs]).
+	case answerWithdrawn:
+		return movedBox{unread: errors.New("stopped before it had sealed it: " + reply.Detail)}
+	case answerUnserved:
+		return movedBox{unread: errors.New("holds its place in the fleet and doesn't answer: " + reply.Detail)}
 	case answerUnsent:
-		return movedBox{unread: errors.New("the node keeping the box could not be asked for it: " + reply.Detail)}
+		return movedBox{unread: errors.New("could not be asked for it: " + reply.Detail)}
 	}
 	return movedBox{loss: executorkeep.BoxKeeperRefused}
 }
