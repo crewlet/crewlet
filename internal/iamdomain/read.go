@@ -161,6 +161,9 @@ func (r *Reader) Resolve(ctx context.Context, lineage, person string) (
 // package's, the engine's for a token binding and a login's record); a
 // threshold here would second-guess [statelog.StallGrace]. One value, so no
 // caller asks about the lag and forgets the deferral.
+//
+// THE LAG IS READ BEFORE THE ROWS: read after, a copy that catches up in between
+// would vouch for rows it had not applied.
 type Vouch struct {
 	Lag      time.Duration
 	Deferred bool
@@ -178,10 +181,8 @@ type Vouch struct {
 func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 	Sighting, Vouch, error) {
 
-	var (
-		out   Sighting
-		vouch Vouch
-	)
+	var out Sighting
+	vouch := Vouch{Lag: r.lag()}
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		if login != "" {
 			if err := sightingIn(ctx, tx, sightingByLogin, login, &out); err != nil {
@@ -195,7 +196,6 @@ func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 	if err != nil {
 		return Sighting{}, Vouch{}, err
 	}
-	vouch.Lag = r.lag()
 	return out, vouch, nil
 }
 
@@ -341,7 +341,7 @@ func readEpoch(ctx context.Context, tx *sql.Tx, subject string, out *uint64) err
 // ALWAYS THE UNKNOWN ARM: answering a newer peer's row "no such token" would
 // break a pipeline's credential for the length of an upgrade.
 func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenRow, error) {
-	out := credential.TokenRow{Applied: uint64(r.reached().Packed())}
+	out := credential.TokenRow{Applied: uint64(r.reached().Packed()), Lag: r.lag()}
 	var owner string
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		var (
@@ -388,7 +388,6 @@ func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenR
 	if err != nil {
 		return credential.TokenRow{}, err
 	}
-	out.Lag = r.lag()
 	return out, nil
 }
 
@@ -1127,6 +1126,7 @@ func (r *Reader) SessionStanding(ctx context.Context, lineage string,
 		owner string
 		out   HeldSession
 	)
+	lag := r.lag()
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		var epoch, start, expires, ended int64
 		err := tx.QueryRowContext(ctx, `
@@ -1161,7 +1161,7 @@ func (r *Reader) SessionStanding(ctx context.Context, lineage string,
 	if err != nil {
 		return HeldSession{}, err
 	}
-	out.Vouch.Lag = r.lag()
+	out.Vouch.Lag = lag
 	return out, nil
 }
 
