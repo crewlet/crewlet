@@ -122,7 +122,10 @@ var alarmMeaning = map[Kind]string{
 		"log, leading with the one whose backup is missing or oldest, and a " +
 		"log it names whose trim the backup term is holding past its replay " +
 		"window raises no `trim_blocked` of its own.",
-	KindTrimBlocked: "A log's trim has been blocked for longer than its " +
+	KindTrimBlocked: "A log's trim has not run, or has run without removing " +
+		"what it may remove, for " + spoken(TrimStuckAfter) + " (five ticks) as far as this node has " +
+		"seen, and the line says why this node does not run it. Or the trim " +
+		"has been blocked for longer than its " +
 		"`min_age` replay window plus one trim tick, and the log is keeping " +
 		"records older than that window, so it is holding what a working trim " +
 		"would have removed and growing toward its ceiling. One alarm names " +

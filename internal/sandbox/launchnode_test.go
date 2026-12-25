@@ -73,7 +73,8 @@ func (r *hostRig) launchIn(turnID string, cell Placement, node string) PendingRu
 }
 
 // waiter is node's waiter. Given a roster, it holds the launch-node watch on
-// every pass, as the one node of the fleet that judges gone launch nodes.
+// every pass, as the one node of the fleet that judges gone launch nodes, and
+// every seat.
 func (r *hostRig) waiter(node string, roster NodeRoster) *Waiter {
 	r.t.Helper()
 	opts := WaiterOptions{
@@ -83,7 +84,8 @@ func (r *hostRig) waiter(node string, roster NodeRoster) *Waiter {
 		Readings: nodeReadings(r.t, r.managers),
 	}
 	if roster != nil {
-		opts.Roster, opts.ClaimDuty, opts.DutyTTL = roster, holding, time.Minute
+		opts.Roster, opts.SeatHolder = roster, seatsHeldBy(node+":1")
+		opts.ClaimDuty, opts.DutyTTL = holding, time.Minute
 	}
 	w, err := NewWaiter(opts)
 	if err != nil {
@@ -94,6 +96,11 @@ func (r *hostRig) waiter(node string, roster NodeRoster) *Waiter {
 
 // holding is a claim of the launch-node watch that this node always wins.
 func holding(context.Context) (bool, error) { return true, nil }
+
+// seatsHeldBy is a fleet in which process holds every agent's seat.
+func seatsHeldBy(process string) func(context.Context, string) (string, error) {
+	return func(context.Context, string) (string, error) { return process, nil }
+}
 
 // announced is every turn a completion was announced for, once each, in order.
 func (r *hostRig) announced() []string {
@@ -178,20 +185,26 @@ func TestAPauseIsReapedOnlyOnItsBoxsHost(t *testing.T) {
 
 // A WAITER TAKES THE ROSTER AND THE LAUNCH-NODE WATCH TOGETHER, or neither: a
 // roster with no claim would have every node judge, or none, and a claim with
-// no roster would hold the watch to judge nothing. A claim needs a TTL past the
+// no roster would hold the watch to judge nothing. With neither goes who holds a
+// seat, which every verdict is asked by. A claim needs a TTL past the
 // interval, which bounds the verdict a pass makes.
 //
-// Mutation: build either alone, or a claim whose TTL the interval reaches.
+// Mutation: build either alone, or without the seats' holders, or a claim whose
+// TTL the interval reaches.
 func TestAWaiterTakesTheRosterAndTheLaunchNodeWatchTogether(t *testing.T) {
 	t.Parallel()
 	rig := newHostRig(t)
 	base := WaiterOptions{Fleet: fleetOf(nil), Queue: rig.queue, Pending: rig.pending, Manager: rig.managers,
 		Readings: nodeReadings(t, rig.managers)}
 	for name, refused := range map[string]func(*WaiterOptions){
-		"a roster with no claim": func(o *WaiterOptions) { o.Roster = &roster{} },
+		"a roster with no claim": func(o *WaiterOptions) { o.Roster, o.SeatHolder = &roster{}, seatsHeldBy("") },
 		"a claim with no roster": func(o *WaiterOptions) { o.ClaimDuty, o.DutyTTL = holding, time.Minute },
+		"no word on who holds a seat": func(o *WaiterOptions) {
+			o.Roster, o.ClaimDuty, o.DutyTTL = &roster{}, holding, time.Minute
+		},
 		"a claim whose TTL the interval reaches": func(o *WaiterOptions) {
-			o.Roster, o.ClaimDuty, o.DutyTTL, o.Interval = &roster{}, holding, time.Minute, time.Minute
+			o.Roster, o.SeatHolder, o.ClaimDuty = &roster{}, seatsHeldBy(""), holding
+			o.DutyTTL, o.Interval = time.Minute, time.Minute
 		},
 	} {
 		opts := base
@@ -201,7 +214,7 @@ func TestAWaiterTakesTheRosterAndTheLaunchNodeWatchTogether(t *testing.T) {
 		}
 	}
 	both := base
-	both.Roster, both.ClaimDuty, both.DutyTTL = &roster{}, holding, time.Minute
+	both.Roster, both.SeatHolder, both.ClaimDuty, both.DutyTTL = &roster{}, seatsHeldBy(""), holding, time.Minute
 	if _, err := NewWaiter(both); err != nil {
 		t.Errorf("a waiter with the roster and the watch was refused: %v", err)
 	}
@@ -300,6 +313,68 @@ func TestALaunchNodeGoneForTheHostGraceHasItsJobLost(t *testing.T) {
 	}
 }
 
+// THE RUNS OF AN AGENT THAT NOBODY ELSE HOLDS STAY AS THEY ARE, however long their
+// node is gone: it may be the only one the agent is allowed on, and finds them once it is
+// back, a finished job's result in its box and a parked run's box among them. Ended, they'd
+// have nobody to go on with them until then, and nothing left to go on from. One read that
+// can't say who holds the seat decides nothing. Once another node does hold it, the pass
+// that finds it ends them, the absence counted all along.
+//
+// Mutation: judge a run without asking who holds its agent's seat, take a read that failed
+// for a holder, or take the gone node's own process for one.
+func TestTheRunsOfAnAgentNobodyElseHoldsWaitForTheirNode(t *testing.T) {
+	t.Parallel()
+	rig := newHostRig(t)
+	job := rig.launchIn("t-over", Direct, "node-a")
+	parked := rig.launchIn("t-parked", Direct, "node-a")
+	rig.park("t-parked")
+	fleet := &roster{}
+	fleet.set("node-a", false)
+	w := rig.waiter("node-b", fleet)
+	var asked []string
+	var holder string
+	var unread error
+	w.holderOf = func(_ context.Context, agent string) (string, error) {
+		asked = append(asked, agent)
+		return holder, unread
+	}
+
+	tickOnce(t, w)
+	rig.now = rig.now.Add(DefaultHostGrace)
+	for name, seat := range map[string]struct {
+		holder string
+		err    error
+	}{
+		"nobody holds the seat":              {},
+		"who holds it can't be read":         {holder: "node-c:1", err: errors.New("no store")},
+		"the node that is gone still has it": {holder: "node-a:1"},
+	} {
+		holder, unread, asked = seat.holder, seat.err, nil
+		tickOnce(t, w)
+		if !slices.Equal(asked, []string{"swe", "swe"}) {
+			t.Fatalf("%s: asked after the seats of %v, want each run's agent", name, asked)
+		}
+		if run := rig.get("t-over"); run.Lost != nil || len(rig.announced()) != 0 {
+			t.Errorf("%s: the job was given up at %v and announced for %v", name, lostAt(run), rig.announced())
+		}
+		if run := rig.get("t-parked"); run.Status != StatusAwaiting || run.SandboxID != parked.SandboxID {
+			t.Errorf("%s: the parked run is %q in box %q, want it as it was", name, run.Status, run.SandboxID)
+		}
+	}
+
+	holder, unread = "node-c:1", nil
+	tickOnce(t, w)
+	if lost := rig.get("t-over").Lost; lost == nil || lost.Cause != LossLaunchNodeGone {
+		t.Errorf("with the seat held elsewhere the job's loss is %+v, want its node gone", lost)
+	}
+	if got := rig.announced(); !slices.Equal(got, []string{job.TurnID}) {
+		t.Errorf("completions announced for %v, want the job's", got)
+	}
+	if run := rig.get("t-parked"); run.Status != StatusReseed {
+		t.Errorf("with the seat held elsewhere the parked run is %q, want its box released", run.Status)
+	}
+}
+
 // A NODE BACK WITHIN THE HOST GRACE KEEPS ITS RUNS, and its absence is
 // measured afresh the next time it goes: a restart is no departure.
 //
@@ -357,7 +432,7 @@ func TestAnAbsenceIsTimedWithinOneStintOfTheLaunchNodeWatch(t *testing.T) {
 			w, err := NewWaiter(WaiterOptions{
 				Fleet: fleetOf(func() time.Time { return rig.now }),
 				Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
-				Node: "node-b", Roster: fleet, ClaimDuty: watch.claim, DutyTTL: time.Minute,
+				Node: "node-b", Roster: fleet, SeatHolder: seatsHeldBy("node-b:1"), ClaimDuty: watch.claim, DutyTTL: time.Minute,
 				Now: func() time.Time { return rig.now },
 			})
 			if err != nil {
@@ -437,7 +512,7 @@ func TestANodeWithoutTheLaunchNodeWatchStillDrivesItsOwnBoxes(t *testing.T) {
 			w, err := NewWaiter(WaiterOptions{
 				Fleet: fleetOf(func() time.Time { return rig.now }),
 				Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
-				Node: "node-b", Roster: fleet, ClaimDuty: tc.claim, DutyTTL: time.Minute,
+				Node: "node-b", Roster: fleet, SeatHolder: seatsHeldBy("node-b:1"), ClaimDuty: tc.claim, DutyTTL: time.Minute,
 				Now: func() time.Time { return rig.now },
 			})
 			if err != nil {
@@ -507,7 +582,7 @@ func TestAVerdictEndsWithTheClaimThatAuthorisedIt(t *testing.T) {
 		w, err := NewWaiter(WaiterOptions{
 			Fleet: fleetOf(func() time.Time { return rig.now }),
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Node: "node-b",
-			Roster: held, ClaimDuty: holding, DutyTTL: ttl, Interval: interval,
+			Roster: held, SeatHolder: seatsHeldBy("node-b:1"), ClaimDuty: holding, DutyTTL: ttl, Interval: interval,
 			Now: func() time.Time { return rig.now },
 		})
 		if err != nil {
