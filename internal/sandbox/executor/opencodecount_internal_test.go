@@ -363,11 +363,12 @@ func ocLast(t *testing.T, name string) string {
 // A FORM THIS BUILD DOES NOT KNOW IS NO COUNT, whatever the release: a message of
 // a kind it does not know, which may be one the session restarts at, leaves the
 // whole session unread; a compaction of a status it does not know, and a reply
-// whose usage lacks a number, leave it unread until a later completed compaction
-// and reply, which count nothing before them.
+// whose usage lacks a number or holds one more, leave it unread until a later
+// completed compaction and reply, which count nothing before them.
 //
 // Mutation: pass over an unknown kind, take an unknown status for one that did
-// not complete, or read a missing number as zero, and a case goes red.
+// not complete, read a missing number as zero or pass over an unknown one, and a
+// case goes red.
 func TestAFormThisBuildDoesNotKnowIsNoCount(t *testing.T) {
 	t.Parallel()
 	reply := ocReply("msg_a", `"stub"`, `[]`, 1000, 0, 0, 30, 0)
@@ -388,6 +389,8 @@ func TestAFormThisBuildDoesNotKnowIsNoCount(t *testing.T) {
 		"a usage with no cache read":  {form: usage(`{"input":9,"output":3,"reasoning":0,"cache":{"write":0}}`)},
 		"a usage with no cache write": {form: usage(`{"input":9,"output":3,"reasoning":0,"cache":{"read":0}}`)},
 		"a usage with no cache":       {form: usage(`{"input":9,"output":3,"reasoning":0}`)},
+		"a usage with a sixth number": {form: usage(`{"input":9,"output":3,"reasoning":0,"audio":7,"cache":{"read":0,"write":0}}`)},
+		"a cache with a third number": {form: usage(`{"input":9,"output":3,"reasoning":0,"cache":{"read":0,"write":0,"hour":7}}`)},
 	} {
 		wantUnread := func(when string, msgs ...string) {
 			t.Helper()

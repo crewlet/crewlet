@@ -5537,8 +5537,9 @@ holds) and `release`.
 wrote (`openCodeReads`), by its form: a kind of message, a compaction's status
 or a usage this build does not know is `unread`. A rule moved in OpenCode's own
 code leaves no form (earlier OpenCode 2 releases moved the share of the window
-held back and how a model's limits combine); the daily check of its newest
-release holds the count and the point to what OpenCode does.
+held back and how a model's limits combine). The daily check of its newest
+release holds that a count and a point are read and that a session of a few
+lines counts as whole, never either figure against OpenCode's.
 
 **The identity, and the anchor beside the count.** Where an OpenCode session
 restarts is the id of its newest compaction message, whatever its status, the

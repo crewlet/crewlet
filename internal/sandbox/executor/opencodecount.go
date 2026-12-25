@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"slices"
@@ -117,7 +118,8 @@ type openCodeCountReading struct {
 // openCodeCountTokens is what one reply's request measured, as the count reads
 // it: the prompt's three parts, and the output and reasoning OpenCode counts
 // after them. EVERY OPENCODE 2 WRITES ALL FIVE, so one that is not there is a
-// usage of another form, and never a zero ([openCodeCountTokens.whole]).
+// usage of another form, and never a zero ([openCodeCountTokens.whole]); and so
+// is one with a number beside them, which would make the count too low.
 type openCodeCountTokens struct {
 	Input     *int64 `json:"input"`
 	Output    *int64 `json:"output"`
@@ -176,7 +178,8 @@ func (r *openCodeCountReading) message(m exportMessage, kind openCodeKind) {
 		r.after(m)
 	case kind == openCodeAssistant && absent(m.wire.Error) && !absent(m.wire.Tokens):
 		var t openCodeCountTokens
-		if err := wireDecode(m.wire.Tokens, &t); err != nil || !t.whole() {
+		err := jsonv2.Unmarshal(m.wire.Tokens, &t, threadDecoding, jsonv2.RejectUnknownMembers(true))
+		if err != nil || !t.whole() {
 			// A STEP THAT MAY BE THE ANCHOR, unread.
 			r.unsure = true
 			return
