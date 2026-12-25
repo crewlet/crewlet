@@ -22,7 +22,7 @@ An engine that ends with an error tells its parent
 ([ADR-3385](3385-a-nodes-engine-runs-below-a-small-parent-process.md)) why. On
 a node that has run before, the parent starts another after 10 seconds, then
 twice as long each time up to 5 minutes, for as long as it is left running. It
-starts one at once when somebody has the node restarted
+starts one at once when somebody says so
 ([ADR-3487](3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
 
 Until the next one, a caretaker answers at the node's addresses: a second small

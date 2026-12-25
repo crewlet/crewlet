@@ -741,19 +741,20 @@ An engine that failed [is started again by itself](../reference/cli.md#when-the-
 Until it runs, every other node says which node it is, why its engine can't run, how
 often it has failed and when it is tried again: on **Settings › Nodes**, on
 [`GET /fleet`](../reference/api-endpoints.md#get-fleet) (`away`, as `failed`), and to
-whoever waits for it with `crewlet fleet restart -wait`. It holds the other nodes up as
-one that restarts does.
+whoever waits for it with `-wait`. It holds the other nodes up as one that restarts does.
 
 **Once you have put right what it fails at, start it at once**: its next try can be five
-minutes away. Press **Start now** on the node's page, or restart it through any other node:
+minutes away. Press **Start now** on the node's page, or tell it through any other node:
 
 ```sh
-crewlet fleet restart node-b -wait
+crewlet fleet start node-b -wait
 ```
 
-The node is down already, so nothing holds this restart up or is checked first: the start
-itself says what is still wrong. Without `-mode` the node comes back in the mode it was
-last asked for. With no other node to ask, send the order to [the node's own
+The node is down already, so nothing holds the start up or is checked first: it says
+itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
+the node comes back in the mode it was last asked for.
+
+With no other node to ask, send the order to [the node's own
 address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), with a token from
 its own file.
 

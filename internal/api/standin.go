@@ -30,8 +30,8 @@ type EngineFailed struct {
 // administrator orders: see [engine.FailedNode].
 type FailedNode interface {
 	Order(ctx context.Context, order engine.NodeOrder) (engine.AwayNode, error)
-	// RestartAsked is closed once it was told to restart, whoever told it.
-	RestartAsked() <-chan struct{}
+	// StartAsked is closed once it was told to start its engine, whoever told it.
+	StartAsked() <-chan struct{}
 }
 
 // failedEngine is the engine a [Boot] stands in for.
@@ -59,14 +59,14 @@ func NewStandIn(bootstrap *config.Bootstrap, nodeID string, failed engineparent.
 	})
 }
 
-// failing is the engine this stands in for, nil on a node whose engine starts: one that was
-// told to restart is starting, and what the last engine failed at may be over.
+// failing is the engine this stands in for, nil on a node whose engine starts: what the last
+// one failed at may be over once somebody has the next started.
 func (b *Boot) failing() *failedEngine {
 	if b.failed == nil {
 		return nil
 	}
 	select {
-	case <-b.failed.node.RestartAsked():
+	case <-b.failed.node.StartAsked():
 		return nil
 	default:
 		return b.failed
@@ -117,7 +117,7 @@ func (e *failedEngine) refusal(node string, r *http.Request) httpjson.Detail {
 	return httpjson.Detail{
 		"detail": why,
 		"hint": fmt.Sprintf("the engine has failed %s since %s. It is started again at %s, or at once when an "+
-			"administrator restarts the node (`crewlet fleet restart %s`)", words.Count(e.Tries, "time", "times"),
+			"administrator has it started (`crewlet fleet start %s`)", words.Count(e.Tries, "time", "times"),
 			e.Since.Format(time.RFC3339), e.NextTry.Format(time.RFC3339), node),
 		"failed": e.EngineFailed,
 	}

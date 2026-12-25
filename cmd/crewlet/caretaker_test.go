@@ -48,11 +48,13 @@ func asks(t *testing.T, url, bearer string) (int, map[string]any) {
 
 // A NODE WHOSE ENGINE CAN'T START ANSWERS AT ITS OWN ADDRESS: that it is so to anybody, and
 // why to an admin and to whoever waits for the restart that led to it. A command that works
-// while the engine is down works beside it. Whoever has put right what it failed at has the node
-// restarted there, and waits for it as for any other.
+// while the engine is down works beside it. Whoever has put right what it failed at has it
+// started there, and waits for the node as after a restart. Told once more, the engine that runs
+// by then is left as it is.
 //
 // Mutation: let the node end with its engine, hold the store, start the caretaker under
-// another name, go on waiting for a node whose engine can't run, or take no order there.
+// another name, go on waiting for a node whose engine can't run, take no order there, or start
+// an engine that runs once more.
 func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 	// Not parallel, as every case that boots a whole node here.
 	var out lockedBuffer
@@ -99,13 +101,13 @@ func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 	}
 	const why = "not a directory"
 	// AGAIN WHERE ITS ENGINE STARTS JUST THEN, which takes no order yet.
-	restart := func() (said string, err error) {
+	tell := func(op string, flags ...string) (said string, err error) {
 		t.Helper()
 		eventually(t, "the node to take the order", alive, func() bool {
 			told := make(chan struct{})
 			go func() {
 				defer close(told)
-				said, _, err = cli(t, "fleet", "restart", "cli-test", cfg, "-wait")
+				said, _, err = cli(t, append([]string{"fleet", op, "cli-test", cfg}, flags...)...)
 			}()
 			select {
 			case <-told:
@@ -117,7 +119,7 @@ func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 		})
 		return said, err
 	}
-	_, refused := restart()
+	_, refused := tell("restart", "-wait")
 	if refused == nil || !strings.Contains(refused.Error(), "engine can't run") || !strings.Contains(refused.Error(), why) {
 		t.Fatalf("whoever waited for the restart was told %v, want that the engine can't run and why", refused)
 	}
@@ -142,8 +144,13 @@ func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 	if err := os.WriteFile(cfg, written, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if said, err := restart(); err != nil || !strings.Contains(said, "cli-test is back.") {
-		t.Errorf("a node that was put right, told to restart = %v, said %q", err, said)
+	const runs = "cli-test runs already.\n"
+	// Its own next try may be the one that brings it back.
+	if said, err := tell("start", "-wait"); err != nil || said != runs && !strings.Contains(said, "cli-test is back.") {
+		t.Errorf("a node that was put right, told to start = %v, said %q", err, said)
+	}
+	if said, err := tell("start"); err != nil || said != runs {
+		t.Errorf("a node that runs, told to start = %v, said %q, want %q", err, said, runs)
 	}
 	if err := node.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -167,13 +174,13 @@ func (p *fakeParent) Again(args ...string) error {
 	return nil
 }
 
-// A CARETAKER ENDS ONCE ITS NODE IS TOLD TO RESTART, and has its parent start the engine then:
+// A CARETAKER ENDS ONCE ITS NODE IS TOLD TO START, and has its parent start the engine then:
 // here nothing else would. Let go by its parent, it asks that one for nothing.
 //
 // Mutation: go on until it is let go, end without a word, or ask however it ends.
-func TestACaretakerHasTheEngineStartedOnceItsNodeIsToldToRestart(t *testing.T) {
+func TestACaretakerHasTheEngineStartedOnceItsNodeIsToldToStart(t *testing.T) {
 	t.Parallel()
-	for name, ordered := range map[string]bool{"told to restart": true, "let go": false} {
+	for name, ordered := range map[string]bool{"told to start": true, "let go": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cfg, parent := bootstrapForURL(t, "http://"+lastingAddr(t)), &fakeParent{stopped: make(chan struct{})}
@@ -202,7 +209,7 @@ func TestACaretakerHasTheEngineStartedOnceItsNodeIsToldToRestart(t *testing.T) {
 				var said string
 				eventually(t, "the node to take the order", stands, func() (taken bool) {
 					var err error
-					said, _, err = cli(t, "fleet", "restart", "cli-test", cfg)
+					said, _, err = cli(t, "fleet", "start", "cli-test", cfg)
 					return err == nil
 				})
 				if want := "cli-test is restarting (down now).\n"; said != want {
