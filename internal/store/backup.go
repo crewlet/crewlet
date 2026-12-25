@@ -250,6 +250,12 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 		_ = removeDatabaseFiles(part)
 		return BackupInfo{}, err
 	}
+	// BEFORE THE COPY HAS ITS NAME: from here on it can't pass for this file, and one left
+	// by a crash before here is no backup ([DB.startAfterCopy]).
+	if startErr := d.startAfterCopy(ctx); startErr != nil {
+		_ = removeDatabaseFiles(part)
+		return BackupInfo{}, startErr
+	}
 	if renameErr := os.Rename(part, dest); renameErr != nil {
 		_ = removeDatabaseFiles(part)
 		return BackupInfo{}, fmt.Errorf("store: backup: place %s: %w", dest, renameErr)

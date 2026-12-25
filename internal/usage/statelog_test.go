@@ -228,9 +228,13 @@ func (oneSeatDay) UsageOwed(context.Context, store.UsageOwed, int) ([]store.Usag
 func (oneSeatDay) SettleUsageOwed(context.Context, []store.UsageOwed) error { return nil }
 
 // UsageFile answers that the node's file is in its first life.
-func (oneSeatDay) UsageFile(context.Context) (store.UsageFile, error) { return store.UsageFile{}, nil }
+func (oneSeatDay) UsageFile(context.Context) (store.UsageFile, error) {
+	return store.UsageFile{Lives: []store.UsageLife{{Key: statelogtest.SuiteWriter}}}, nil
+}
 
 func (oneSeatDay) DecideUsageStarts(context.Context, string) error { return nil }
+
+func (oneSeatDay) LowerUsageSince(context.Context, time.Time) error { return nil }
 
 func (oneSeatDay) RaiseUsageEdition(context.Context, time.Time) (int64, error) { return 1, nil }
 

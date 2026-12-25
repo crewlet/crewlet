@@ -74,12 +74,12 @@
 // count its old rows a second time, since a reader sums the nodes.
 //
 // So the node a subject names is one LIFE of the node's file ([store.UsageLife]): the node's
-// id, and from the second life on the id and a random part. A row counts in the life that
-// wrote it, for good; a day with rows of two is derived and published once for each. The
-// older lives' days stay this node's to derive, since what they had not published yet is in
-// this file alone. Splitting by the row, not by the day or the instant, gets both ends right:
-// a day left whole to the old life hides what the node does in it since, and an instant can't
-// cut a charge, which counts by the day it names. life.go says when one begins.
+// id and a random part. A row counts in the life that wrote it, for good; a day with rows of
+// two is derived and published once for each. The older lives' days stay this node's to
+// derive, since what they had not published yet is in this file alone. Splitting by the row,
+// not by the day or the instant, gets both ends right: a day left whole to the old life hides
+// what the node does in it since, and an instant can't cut a charge, which counts by the day
+// it names. life.go says when one begins.
 //
 // # Why the node is part of the identity
 //

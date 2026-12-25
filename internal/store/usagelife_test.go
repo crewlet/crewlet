@@ -1,85 +1,264 @@
 package store_test
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
-// A LIFE BEGINS AT THE FIRST START NOBODY DECIDED, when that start began, and one goes once
-// no day still derived can hold a row of it.
-func TestALifeBeginsAtTheFirstStartNobodyDecided(t *testing.T) {
+// lifeFile is a node's file at path, whose starts and rows a case writes.
+type lifeFile struct {
+	*store.DB
+	t    *testing.T
+	path string
+}
+
+func openLifeFile(t *testing.T, path string) *lifeFile {
+	t.Helper()
+	db := storetest.OpenNode(t, path, store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	return &lifeFile{DB: db, t: t, path: path}
+}
+
+func (f *lifeFile) start(node string, at time.Time) {
+	f.t.Helper()
+	if err := f.TakeUsageStart(f.t.Context(), node, at); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *lifeFile) decide(life string) {
+	f.t.Helper()
+	if err := f.DecideUsageStarts(f.t.Context(), life); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *lifeFile) lives() []store.UsageLife {
+	f.t.Helper()
+	file, err := f.UsageFile(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return file.Lives
+}
+
+// from are the starts the file's lives begin at.
+func (f *lifeFile) from() []int64 {
+	f.t.Helper()
+	var from []int64
+	for _, l := range f.lives() {
+		from = append(from, l.From)
+	}
+	return from
+}
+
+func (f *lifeFile) wantFrom(when string, want ...int64) {
+	f.t.Helper()
+	if got := f.from(); !slices.Equal(got, want) {
+		f.t.Errorf("%s: the lives begin at starts %v, want %v", when, got, want)
+	}
+}
+
+// row writes one row of each table that names its start, both dated at.
+func (f *lifeFile) row(id string, at time.Time) {
+	f.t.Helper()
+	if err := f.Events().Append(f.t.Context(), readRecord(f.t, id, at, "seat-1", "p")); err != nil {
+		f.t.Fatal(err)
+	}
+	f.fire(id, at)
+}
+
+func (f *lifeFile) fire(label string, at time.Time) {
+	f.t.Helper()
+	if _, err := f.SQL().ExecContext(f.t.Context(), `INSERT INTO scheduled_runs (scope_type, scope_id,
+		schedule_name, fire_label, target_handle, scheduled_at, fired_at, outcome, trace_id, usage_id)
+		VALUES ('role', 'Dev', 'digest', ?, 'dev', ?, ?, 'fired', '', `+store.UsageStartNow+`)`,
+		label, store.EncodeTime(at), store.EncodeTime(at)); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// A LIFE GOES ON WHERE THE FILE RAN LAST, under one node id, and begins at the start itself
+// anywhere else. Whichever start the log's check decides last begins one where none did.
+func TestALifeGoesOnOnlyWhereTheFileRanLast(t *testing.T) {
 	t.Parallel()
-	d := open(t)
+	d := openLifeFile(t, filepath.Join(t.TempDir(), "node.db"))
 	at := time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)
-	lives := func() []store.UsageLife {
-		t.Helper()
-		file, err := d.UsageFile(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return file.Lives
-	}
-	start := func(node string, at time.Time) {
-		t.Helper()
-		if err := d.TakeUsageStart(t.Context(), node, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	decide := func(life string) {
-		t.Helper()
-		if err := d.DecideUsageStarts(t.Context(), life); err != nil {
-			t.Fatal(err)
-		}
-	}
+	proof := d.path + ".start"
+	d.row("before", at)
 
 	if err := d.DecideUsageStarts(t.Context(), "node-a~0"); err == nil {
 		t.Error("a life began in a file no start was taken in: no row would count in it")
 	}
-	start("node-a", at) // 1
-	decide("")
-	if got := lives(); len(got) != 1 || got[0] != (store.UsageLife{Key: "node-a"}) {
-		t.Fatalf("a file's first life is %+v, want node-a's, of every row", got)
+	d.start("node-a", at) // 1
+	got := d.lives()
+	if len(got) != 1 || got[0].From != 1 || got[0].Node() != "node-a" || got[0].Key == "node-a" || !got[0].Since.Equal(at) {
+		t.Fatalf("a new file's lives are %+v, want one from its first start on, under a name of its own", got)
 	}
-	start("node-a", at.Add(time.Hour)) // 2, which dies undecided
-	start("node-a", at.Add(2*time.Hour))
-	decide("node-a~1")
-	if got := lives(); len(got) != 2 || got[1] != (store.UsageLife{From: 2, Key: "node-a~1", Since: at.Add(time.Hour)}) {
+	d.decide("")
+	d.start("node-a", at.Add(time.Hour)) // 2, which dies undecided
+	d.start("node-a", at.Add(2*time.Hour))
+	d.wantFrom("started again", 1)
+	d.decide("node-a~1")
+	if got = d.lives(); len(got) != 2 || got[1] != (store.UsageLife{From: 2, Key: "node-a~1", Since: at.Add(time.Hour)}) {
 		t.Fatalf("the lives are %+v, want the second from start 2 on, when it began", got)
 	}
 
-	// UNDER ANOTHER ID at the start itself, and once, though that start dies undecided.
-	start("node-b", at.Add(3*time.Hour)) // 4
-	first := lives()
-	start("node-b", at.Add(4*time.Hour))
-	got := lives()
-	if len(got) != 3 || got[2] != first[2] || got[2].From != 4 || got[2].Node() != "node-b" || got[2].Key == "node-b" {
-		t.Fatalf("the lives are %+v, want one of node-b's from start 4, under a name of its own", got)
-	}
-	decide("")
+	d.start("node-b", at) // 4
+	d.start("node-b", at)
+	d.wantFrom("under another id, and again", 1, 2, 4)
 
-	// EACH GOES once the next one's start is past the history and its margin, and the one
-	// now stays however old.
-	gone := store.EventHistory + 2*store.UsageStray
-	for _, tc := range []struct {
-		at   time.Time
-		want []int64
-	}{
-		{at.Add(time.Hour + gone), []int64{0, 2, 4}},
-		{at.Add(time.Hour + gone + time.Second), []int64{2, 4}},
-		{at.Add(3*time.Hour + gone + time.Second), []int64{4}},
-		{at.Add(4 * gone), []int64{4}},
+	for i, spoil := range []func() error{
+		func() error { return os.Remove(proof) },
+		func() error { return os.Truncate(proof, 0) },
+		func() error { return os.WriteFile(proof, []byte("another start's"), 0o600) },
+		func() error { return errors.Join(os.Remove(proof), os.Mkdir(proof, 0o700)) },
 	} {
-		start("node-b", tc.at)
-		var from []int64
-		for _, l := range lives() {
-			from = append(from, l.From)
+		if err := spoil(); err != nil {
+			t.Fatal(err)
 		}
-		if !slices.Equal(from, tc.want) {
-			t.Errorf("at %s the lives begin at starts %v, want %v", tc.at, from, tc.want)
+		before := len(d.from())
+		if err := d.TakeUsageStart(t.Context(), "node-b", at); err != nil && i < 3 {
+			t.Fatal(err)
+		} else if i == 3 {
+			// WHAT CAN'T BE WRITTEN beside it stops the start: the file there could be an older proof.
+			if err == nil || !strings.Contains(err.Error(), proof) {
+				t.Errorf("a start whose proof can't be written answered %v, want one naming %s", err, proof)
+			}
+			continue
+		}
+		if got := len(d.from()); got != before+1 {
+			t.Errorf("spoiled %d: the file has %d lives after %d, want one more", i, got, before)
+		}
+		d.start("node-b", at)
+		if got := len(d.from()); got != before+1 {
+			t.Errorf("spoiled %d: another life began at the start after", i)
+		}
+	}
+}
+
+// NO COPY OF THE FILE PASSES FOR IT, though no start came between: the copy is made with the
+// proof of a start that ends with it. The file itself goes on in its life.
+//
+// Mutation: no new start after a copy, and the copy put back in the file's place goes on in
+// a life whose later days the fleet holds.
+func TestACopyNeverPassesForTheFileThatRanLast(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)
+	for name, decided := range map[string]bool{"its start was decided": true, "its start was not": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			d := openLifeFile(t, filepath.Join(dir, "node.db"))
+			d.start("node-a", at)
+			if decided {
+				d.decide("")
+			}
+			d.row("before the copy", at)
+			copied := filepath.Join(dir, "copy.db")
+			if _, err := d.Backup(t.Context(), copied); err != nil {
+				t.Fatal(err)
+			}
+			d.row("after the copy", at)
+			if !decided {
+				// THE COPY DECIDED ITS START: what the check finds counts from the next one on.
+				d.decide("node-a~1")
+				d.wantFrom("decided after the copy", 1, 2)
+			}
+			d.start("node-a", at)
+			if want := map[bool]int{true: 1, false: 2}[decided]; len(d.from()) != want {
+				t.Errorf("the file copied has %d lives at its next start, want %d", len(d.from()), want)
+			}
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.RemoveCopy(d.path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(copied, d.path); err != nil {
+				t.Fatal(err)
+			}
+			back := openLifeFile(t, d.path)
+			back.start("node-a", at)
+			back.wantFrom("the copy in its place", 1, 2)
+		})
+	}
+}
+
+// AN EARLIER LIFE GOES WITH THE LAST ROW OF ITS STARTS, in either table, whatever the rows'
+// dates or the clock of a start say, and in a copy of the file as in the file.
+//
+// Mutations: only the events are asked; the oldest by its date is taken for the oldest.
+func TestALifeGoesWithItsLastRow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	d := openLifeFile(t, filepath.Join(dir, "node.db"))
+	at := time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)
+	remove := func(f *lifeFile, table, where string) {
+		t.Helper()
+		if _, err := f.SQL().ExecContext(t.Context(), `DELETE FROM `+table+` WHERE `+where); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.start("node-a", at)
+	d.row("a-1", at.Add(48*time.Hour))
+	d.row("a-2", at)
+	d.start("node-b", at.Add(-time.Hour)) // 2
+	d.row("b", at.Add(-time.Hour))
+	d.start("node-c", at) // 3
+	d.row("c", at.Add(-2*time.Hour))
+	d.start("node-c", at.AddDate(1, 0, 0))
+	d.wantFrom("a year ahead, every row there", 1, 2, 3)
+
+	copied := filepath.Join(dir, "copy.db")
+	if _, err := d.Backup(t.Context(), copied); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*lifeFile{d, openLifeFile(t, copied)} {
+		remove(f, "crewlet_events", "usage_id = 1")
+		f.start("node-c", at)
+		if got := f.from(); len(got) < 3 || got[0] != 1 {
+			t.Errorf("a fire of the first life's is left, and the lives begin at %v", got)
+		}
+		remove(f, "scheduled_runs", "usage_id = 1")
+		f.start("node-c", at)
+		if got := f.from(); len(got) < 2 || got[0] != 2 {
+			t.Errorf("none of the first life's rows is left, and the lives begin at %v", got)
+		}
+		remove(f, "crewlet_events", "1 = 1")
+		remove(f, "scheduled_runs", "1 = 1")
+		f.start("node-c", at)
+		if got := f.from(); len(got) != 1 || got[0] < 3 {
+			t.Errorf("no row is left, and the lives begin at %v, want the current one alone", got)
+		}
+	}
+}
+
+// WHEN A LIFE BEGAN IS ONLY EVER SET BACK, and the current one's alone.
+func TestWhenALifeBeganIsOnlySetBack(t *testing.T) {
+	t.Parallel()
+	d := openLifeFile(t, filepath.Join(t.TempDir(), "node.db"))
+	at := time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)
+	d.start("node-a", at)
+	d.row("a", at)
+	d.start("node-b", at)
+	for _, tc := range []struct{ to, want time.Time }{
+		{at.Add(time.Hour), at}, {at.Add(-time.Hour), at.Add(-time.Hour)}, {at, at.Add(-time.Hour)},
+	} {
+		if err := d.LowerUsageSince(t.Context(), tc.to); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.lives(); len(got) != 2 || !got[0].Since.Equal(at) || !got[1].Since.Equal(tc.want) {
+			t.Errorf("set back to %s the lives are %+v, want the second since %s", tc.to, got, tc.want)
 		}
 	}
 }
@@ -89,6 +268,12 @@ func TestAFilesEditionOnlyRises(t *testing.T) {
 	t.Parallel()
 	d := open(t)
 	at := time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)
+	if _, err := d.RaiseUsageEdition(t.Context(), at); err == nil {
+		t.Error("a file no start was taken in gave an edition: nothing says whose days it is of")
+	}
+	if err := d.TakeUsageStart(t.Context(), "node-a", at); err != nil {
+		t.Fatal(err)
+	}
 	last := int64(0)
 	for _, now := range []time.Time{at, at, at.Add(-time.Hour), at.Add(time.Minute)} {
 		got, err := d.RaiseUsageEdition(t.Context(), now)
@@ -122,15 +307,7 @@ func TestADayIsSplitByTheLifeThatWroteItsRows(t *testing.T) {
 			}
 		}
 	}
-	fire := func(label string, at time.Time) {
-		t.Helper()
-		if _, err := d.SQL().ExecContext(t.Context(), `INSERT INTO scheduled_runs (scope_type, scope_id,
-			schedule_name, fire_label, target_handle, scheduled_at, fired_at, outcome, trace_id, usage_id)
-			VALUES ('role', 'Dev', 'digest', ?, 'dev', ?, ?, 'fired', '', `+store.UsageStartNow+`)`,
-			label, store.EncodeTime(at), store.EncodeTime(at)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	fire := (&lifeFile{DB: d, t: t}).fire
 	if err := d.TakeUsageStart(t.Context(), "node-a", at(0, 0)); err != nil {
 		t.Fatal(err)
 	}

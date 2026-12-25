@@ -292,8 +292,9 @@ anyway.
    converge; see [graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown).
 3. **Copy, per node:** `store.path` and, on a node with the `data` role,
    `store.replicated_path`, each **with its `-wal` sidecar** (`-shm` and
-   `.lock` are transient), and `stream.store_dir` for every embedded member,
-   all from one instant so local, replicated and shared state tell one story.
+   `.lock` are transient; leave [`<store.path>.start`](#restoring-by-hand) out),
+   and `stream.store_dir` for every embedded member, all from one instant so
+   local, replicated and shared state tell one story.
    On the default `nats` object store the files are a stream, so
    `stream.store_dir` carries them.
 4. **Copy the bucket, on `s3`:** the objects under the configured prefix's
@@ -597,7 +598,13 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   ([a node's usage days follow its
   file](replication.md#a-nodes-usage-days-follow-its-file)). What is lost is what the
   old store held and had not published yet: up to 15 seconds of a node that crashed,
-  nothing after an orderly stop.
+  nothing after an orderly stop. A node can tell a restored store from its own only by
+  `<store.path>.start`, which no `crewlet backup` holds. **A copy of the whole data
+  directory or volume takes that file along**, so after putting one back delete it before
+  the first start. Left there, the node still notices when the usage log holds newer days
+  of its own, but not when the broker's directory came back with it. If another node then
+  puts a later day back, what this node does on that day is hidden, up to what the day
+  held before.
 - **Config converges on its own.** The current revision's payload rides the
   coordination store beside the activation pointer, so a node restored with a
   stale store picks up the live revision; `crewlet config export` from any
@@ -753,6 +760,9 @@ An **atomic** volume or filesystem snapshot (LVM, ZFS, btrfs, EBS) capturing
 after a power loss (WAL replay on the store, unacked work redelivered from the
 mailboxes). A non-atomic copy of a live tree is **not** this and gets no such
 guarantee.
+
+Delete [`<store.path>.start`](#restoring-by-hand) from what you put back, before
+its first start.
 
 Treat snapshots as defense in depth: restoring one is crash recovery, the
 least-proven surface of a pre-1.0 database engine, and the store's vendor

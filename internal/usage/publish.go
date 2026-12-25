@@ -118,6 +118,9 @@ import (
 // process's memory: after a restart every subject is unpublished, and each
 // would reopen every skip and be refused, and said, again.
 
+// One whose record on the log only a newer build reads (`deferred`), as after a rollback,
+// is said once too, but its day stays owed: that build has to publish what this node did.
+
 // What this process remembers: each object's last published derivation, last
 // refusal and whether it was short, for every day the floor still lets it
 // derive. An unchanged object costs no read of the fleet's rows. A fresh
@@ -159,10 +162,11 @@ type Store interface {
 	UsageOwed(ctx context.Context, after store.UsageOwed, limit int) ([]store.UsageOwed, error)
 	SettleUsageOwed(ctx context.Context, records []store.UsageOwed) error
 
-	// UsageFile, DecideUsageStarts and RaiseUsageEdition are which usage days this
+	// UsageFile, DecideUsageStarts, LowerUsageSince and RaiseUsageEdition are which usage days this
 	// node's rows count in, and what says whether its file is an older copy (life.go).
 	UsageFile(ctx context.Context) (store.UsageFile, error)
 	DecideUsageStarts(ctx context.Context, life string) error
+	LowerUsageSince(ctx context.Context, at time.Time) error
 	RaiseUsageEdition(ctx context.Context, at time.Time) (int64, error)
 
 	// UsageDayWindow, UsageDayContaining and PinUsageDay are the cut each
@@ -304,7 +308,7 @@ type Publisher struct {
 	// marks is the fingerprint each of the two days a tick fingerprints had
 	// when it was last derived and every one of its objects was confirmed
 	// published.
-	marks map[string]store.UsageMark
+	marks map[string]dayMarks
 
 	// held is the live segments this tick's derivations found recorded.
 	held []store.RunningSegment
@@ -390,6 +394,14 @@ type Publisher struct {
 
 	// nudge wakes [Publisher.Run] before its next tick ([Publisher.Nudge]).
 	nudge chan struct{}
+}
+
+// dayMarks is what one of a tick's two days read as when it last settled.
+type dayMarks struct {
+	// day is the whole day's fingerprint, nil where it has not settled, and earlier that
+	// of each earlier life's part which has ([Publisher.deriveDay]).
+	day     *store.UsageMark
+	earlier map[string]store.UsageMark
 }
 
 // publishedObject is what this process last published for one object: the
@@ -495,7 +507,7 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 		// THE PACKAGE'S OWN LOGGER, never a discarding one — see [log].
 		d.Logger = log
 	}
-	return &Publisher{deps: d, marks: map[string]store.UsageMark{},
+	return &Publisher{deps: d, marks: map[string]dayMarks{},
 		published: map[string]publishedObject{}, refused: map[string]refusal{},
 		short: map[string]bool{}, reopened: map[string]bool{}, left: map[owedKey]statelog.Reason{},
 		nudge: make(chan struct{}, 1)}, nil
@@ -670,12 +682,18 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	// which lowers the bound below, or a node catching up across a midnight loses it.
 	// NOR BEFORE THIS NODE'S OWN NEWEST RECORD WAS LOOKED FOR ([Publisher.checkOwn]).
 	caught = caught && p.ownChecked
+	if caught {
+		if err := p.lowerSince(ctx, now); err != nil {
+			failed = append(failed, err)
+			caught = false
+		}
+	}
 	if len(older) > 0 && !caught {
 		older, olderSettled = nil, false
 	}
 	for _, day := range older {
 		// IN FULL, with no fingerprint: nothing in this process saw the day move.
-		settled, err := p.deriveDay(ctx, day, now, live)
+		settled, err := p.deriveDay(ctx, day, now, live, nil)
 		failed = append(failed, err)
 		olderSettled = olderSettled && settled
 	}
@@ -1102,15 +1120,21 @@ func (p *Publisher) flushDay(ctx context.Context, day period.Window, now time.Ti
 	if err != nil {
 		return false, fmt.Errorf("usage: fingerprint %s: %w", day.Label, err)
 	}
-	if last, seen := p.marks[day.Label]; seen && last == mark && !runsIn(live, day) {
+	seen := p.marks[day.Label]
+	if seen.day != nil && *seen.day == mark && !runsIn(live, day) {
 		return true, nil
 	}
-	settled, err := p.deriveDay(ctx, day, now, live)
+	if seen.earlier == nil {
+		seen.earlier = map[string]store.UsageMark{}
+	}
+	settled, err := p.deriveDay(ctx, day, now, live, seen.earlier)
+	seen.day = nil
 	if settled {
 		// EVERY OBJECT LANDED, OR WAS REFUSED FOR GOOD AND SAID SO: the
 		// mark is kept, so an unchanged day costs the next tick two counts.
-		p.marks[day.Label] = mark
+		seen.day = &mark
 	}
+	p.marks[day.Label] = seen
 	// OTHERWISE THE MARK IS NOT KEPT, so the next tick derives this day
 	// again and retries whatever did not land. An object that did land is
 	// remembered by its digest and is not sent twice.
@@ -1559,10 +1583,10 @@ func (p *Publisher) publishOnce(ctx context.Context, key, derivedSum string, der
 	// reanchor carries: collapsed onto the copy the peer skipped, an
 	// unchanged day would land nowhere. See republish.go.
 	opID := "usage-" + saltedDigest(body, p.salt())
-	if p.refused[key].opID == opID {
+	if last := p.refused[key]; last.opID == opID {
 		// REFUSED FOR GOOD AT THIS CONTENT, and logged when it was: see
 		// the file's header.
-		return true, countOf(rec, uncapped), nil
+		return last.reason != statelog.ReasonDeferred, countOf(rec, uncapped), nil
 	}
 	// WHETHER THE SUBJECT IS NEW TO THE LOG is the replicated rows' answer
 	// from before the append — see the file's header.
@@ -1572,6 +1596,16 @@ func (p *Publisher) publishOnce(ctx context.Context, key, derivedSum string, der
 		return false, Meters{}, err
 	}
 	if err != nil {
+		// THE LOG HOLDS ONE ONLY A NEWER BUILD READS: that build publishes the day, so it
+		// stays owed, and until then no try of this one can.
+		if refused := (*statelog.Unavailable)(nil); errors.As(err, &refused) && refused.Reason == statelog.ReasonDeferred {
+			p.deps.Logger.WarnContext(ctx, "usage_publish_refused",
+				"subject", rec.Subject.String(), "op_id", opID, "reason", string(refused.Reason),
+				"err", err, "detail", "a newer build published this object, and it is sent again "+
+					"once this node runs a build that reads it")
+			p.refused[key] = refusal{opID: opID, reason: refused.Reason}
+			return false, countOf(rec, uncapped), nil
+		}
 		if reason, permanent := permanentRefusal(err); permanent {
 			p.deps.Logger.WarnContext(ctx, "usage_publish_refused",
 				"subject", rec.Subject.String(), "op_id", opID, "reason", string(reason),

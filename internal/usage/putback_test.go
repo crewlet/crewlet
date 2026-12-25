@@ -277,6 +277,14 @@ func TestARowOfAnOlderGenerationIsNotTheLogsRecordAtItsNumber(t *testing.T) {
 // putRecord writes rec on the log by n's own write authority, over whatever is there.
 func putRecord(t *testing.T, n *fleetNode, rec usage.Record) {
 	t.Helper()
+	if res := sendRecord(t, n, rec); res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("write %s: %+v", rec.Subject, res)
+	}
+}
+
+// sendRecord is [putRecord] of a record n may not be able to read.
+func sendRecord(t *testing.T, n *fleetNode, rec usage.Record) statelog.Result {
+	t.Helper()
 	rec.OpID = fmt.Sprintf("usage-case-%s-%d-%d", rec.Subject, rec.Turns.Count, rec.Turns.Failed)
 	body, err := rec.Encode()
 	if err != nil {
@@ -294,9 +302,10 @@ func putRecord(t *testing.T, n *fleetNode, rec usage.Record) {
 			payload, err := stamped.Encode()
 			return statelog.Decision{Payload: payload}, err
 		}})
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("write %s: %+v, %v", rec.Subject, res, err)
+	if err != nil {
+		t.Fatalf("write %s: %v", rec.Subject, err)
 	}
+	return res
 }
 
 // THE OWNER BACK IN THE MIDDLE OF A PUT-BACK keeps its figures and the put-back's, whether

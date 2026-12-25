@@ -613,6 +613,7 @@ func TestTheTicksTodayIsTheBudgetsDay(t *testing.T) {
 			}
 			db := openStore(t)
 			(&events{t: t, db: db}).launch(before.Add(15*time.Second), "seat-1", "t1", 7, 3)
+			started(t, db, "node-a", tc.raw)
 			p, err := usage.NewPublisher(usage.PublisherDeps{
 				Fleet: tc.fleet,
 				Store: db, Log: &loopback{t: t, into: db, node: "node-a"}, Estate: db.Replicated(),

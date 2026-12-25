@@ -43,7 +43,7 @@ func TestEveryRowANodeWritesNamesItsStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Lives) != 1 || file.Lives[0].Key != e.core.Load().nodeID {
-		t.Errorf("the file's lives are %+v, want one under the node's own id", file.Lives)
+	if len(file.Lives) != 1 || file.Lives[0].Node() != e.core.Load().nodeID {
+		t.Errorf("the file's lives are %+v, want one of the node's own", file.Lives)
 	}
 }

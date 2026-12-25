@@ -82,7 +82,7 @@ type UsageWindow struct {
 	Label string
 
 	// Rows is the life of this node's file whose rows the day counts
-	// ([DB.UsageFile]), nil for every row. [DB.UsageMark] reads every row either way.
+	// ([DB.UsageFile]), nil for every row.
 	Rows *UsageRows
 
 	// Live is the turn segments this node runs as it reads the day, nil for
@@ -429,7 +429,7 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		}
 		branches = append(branches, `SELECT e.event_time FROM crewlet_events AS e
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?`+where+`
-		   AND `+keptRowSQL)
+		   AND `+w.counted())
 		args = append(args, r.kind, EncodeTime(w.Start), EncodeTime(w.End))
 	}
 	// A SHARE OF SPEND CHARGED IN THE DAY, whenever its record was written
@@ -438,7 +438,7 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		  FROM crewlet_spend_days AS d
 		 CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
 		 WHERE d.charge_day = ? AND e.event_time = d.event_time AND e.event_id = d.event_id
-		   AND `+keptRowSQL)
+		   AND `+w.counted())
 	args = append(args, w.Label)
 	// A SEGMENT RECORDED AFTER THE DAY changes its busy and working time too
 	// ([DB.usageBusy]).
@@ -464,7 +464,7 @@ func (d *DB) UsageMark(ctx context.Context, w UsageWindow) (UsageMark, error) {
 	if err := d.sql.QueryRowContext(ctx, `
 		SELECT COUNT(*), COALESCE(MAX(fired_at), 0)
 		  FROM scheduled_runs
-		 WHERE fired_at >= ? AND fired_at < ?`,
+		 WHERE fired_at >= ? AND fired_at < ?`+w.written("scheduled_runs"),
 		EncodeTime(w.Start), EncodeTime(w.End)).Scan(&m.Fires, &m.LastFire); err != nil {
 		return UsageMark{}, fmt.Errorf("store: fingerprint the usage day's fires: %w", err)
 	}

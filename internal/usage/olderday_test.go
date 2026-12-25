@@ -247,6 +247,7 @@ func TestAnEmptiedStoreDoesNotReplaceADayWithARedeliveredBatch(t *testing.T) {
 	}
 
 	emptied := openStore(t)
+	started(t, emptied, "node-a", noon)
 	keep(t.Context(), t, emptied, "batch-1", b1)
 	after, lines := publisherWith(t, fleet, emptied, &clock{t: noon.Add(time.Hour)}, log,
 		publisherOptions{})

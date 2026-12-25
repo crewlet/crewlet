@@ -126,6 +126,9 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 		"DecideUsageStarts": func(t *testing.T) {
 			wantErrNoEstate(t, d.DecideUsageStarts(ctx, ""))
 		},
+		"LowerUsageSince": func(t *testing.T) {
+			wantErrNoEstate(t, d.LowerUsageSince(ctx, time.Now()))
+		},
 		"RaiseUsageEdition": func(t *testing.T) {
 			_, err := d.RaiseUsageEdition(ctx, time.Now())
 			wantErrNoEstate(t, err)

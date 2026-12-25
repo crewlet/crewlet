@@ -131,8 +131,8 @@ func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
 type Subject struct {
 	Kind Kind `json:"kind"`
 
-	// Node is the life of a node's file the day is of (life.go): the node's id,
-	// or from its second life on the id and a random part.
+	// Node is the life of a node's file the day is of (life.go): the node's id
+	// and a random part.
 	Node string `json:"node"`
 
 	// Day is the company-local date label, `2026-09-23`.
