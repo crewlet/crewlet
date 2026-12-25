@@ -1174,6 +1174,7 @@ func TestAReleaseALaterJobsTakesThePlaceOfLeavesNothingOutOnItsRun(t *testing.T)
 
 			rig.fireRetries()
 			rig.resumer.failWith(nil)
+			rig.pastItsWait()
 			payload, ev = rig.completion("t1")
 			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 				t.Fatalf("OnCompleted: %v", err)

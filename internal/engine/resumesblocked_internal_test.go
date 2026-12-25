@@ -168,8 +168,8 @@ func TestANodeSaysInItsStatusRecordWhichRunsWaitForAnOperator(t *testing.T) {
 	}
 	completed := types.ExecutorFinished{Agent: run.AgentID, AgentHandle: "swe", RoleName: run.Role,
 		TurnID: "t1", LaunchID: run.LaunchID, SandboxID: run.SandboxID, Harness: run.Harness}
-	if err := coordinator.OnCompleted(ctx, completed, events.New(completed, events.TraceContext{})); err == nil {
-		t.Fatal("the premise: a resume on a full disk is handed back")
+	if err := coordinator.OnCompleted(ctx, completed, events.New(completed, events.TraceContext{})); err != nil {
+		t.Fatalf("the premise: a resume on a full disk = %v, want its run held for the next attempt", err)
 	}
 
 	// AS A PEER READS IT, off the wire the record is written as.

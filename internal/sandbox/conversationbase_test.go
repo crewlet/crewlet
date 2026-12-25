@@ -640,9 +640,7 @@ func TestARelaunchOnAnotherNodeAfterASiblingEndedContinuesTheFrozenBase(t *testi
 			Captured: &session.Archive})
 		resumer.failWith(errors.New("held for the case to read the row"))
 		payload, ev := rig.completion("t2")
-		if err := nodeB.OnCompleted(ctx, payload, ev); err == nil {
-			t.Fatal("the refused resume was acknowledged")
-		}
+		spentByAFailedResume(t, nodeB.OnCompleted(ctx, payload, ev))
 		nodeB.keeping.Wait()
 		captures := logbook.capturesOf("t2")
 		if len(captures) != 1 || captures[0].ReadThrough != read.ReadThrough ||
