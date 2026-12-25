@@ -115,6 +115,14 @@ func (n *fleetNode) goesOn(force bool) {
 	n.sync()
 }
 
+// goesOnUnread is n's re-anchor, after which its applier hasn't read a record yet.
+func (n *fleetNode) goesOnUnread() {
+	n.w.t.Helper()
+	if err := n.reanchors(false); err != nil {
+		n.w.fails("%s can't re-anchor: %v", n.id, err)
+	}
+}
+
 // staysOut is n's re-anchor, which has to be refused, saying says.
 func (n *fleetNode) staysOut(force bool, says ...string) {
 	n.w.t.Helper()
@@ -1983,6 +1991,44 @@ func TestANodeThatWentOnAloneOutlivesARestoreOfItsRecord(t *testing.T) {
 			d.sync()
 			d.runs()
 			d.reads()
+		})
+	}
+}
+
+// IN A FLEET THAT NEVER EVICTED ANYBODY TOO: a node that goes on alone over an eviction of it
+// that its applier reads only later is back by its record's word, whatever its rows list.
+func TestANodeThatGoesOnAloneAgainNeedsNoEvictionInItsRows(t *testing.T) {
+	t.Parallel()
+	for name, evicted := range map[string]bool{"nobody was ever evicted": false, "one was long ago": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "d")
+			a, b, d := w.nodes[0], w.nodes[1], w.nodes[2]
+			for z := range 3 {
+				a.opensRoom(z)
+			}
+			if evicted {
+				a.takes("z0", false)
+			}
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			w.trimmedTo(2)
+			copied := len(w.log.recs)
+			b.opensRoom(3)
+			b.sync()
+			w.restored(copied)
+			b.goesOn(false)
+			d.takes("b", false)
+			d.goesOnUnread()
+			w.restored(len(w.log.recs) - 1)
+			a.takes("d", false)
+			delete(w.register, "a")
+			d.staysOut(false, "a evicted this node", "force flag")
+			d.goesOn(true)
+			d.runs()
+			d.reads("b")
+			d.takes("z9", false)
 		})
 	}
 }

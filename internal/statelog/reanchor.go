@@ -1432,7 +1432,9 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	var evicted []EvictionRow
 	var takenOver []takenGate
 	var held []EvictionRow
-	if keeps && says.Back && plan.Case == ReanchorRepeated {
+	// BY THE RECORD, never by what the rows hold: most hold no eviction at all.
+	comesBack := keeps && says.Back && plan.Case == ReanchorRepeated
+	if comesBack {
 		// THESE ROWS STAY AS THEY ARE but for this node: they read the log on from below an
 		// eviction of it that its record says is over.
 		if held, err = d.evictions(post); err != nil {
@@ -1493,7 +1495,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// gate below. Any other's are what the rows went on from.
 	if err := d.DB.Tx(post, func(tx *sql.Tx) error {
 		if probe, gated := d.Domain.(EvictionProbe); gated && keeps &&
-			(plan.Case == ReanchorRecreated || plan.Case == ReanchorRestored || held != nil) {
+			(plan.Case == ReanchorRecreated || plan.Case == ReanchorRestored || comesBack) {
 			set := evicted
 			own := uint64(Position{Stream: spec.Name, Generation: gen, Seq: opened}.Packed())
 			switch plan.Case {

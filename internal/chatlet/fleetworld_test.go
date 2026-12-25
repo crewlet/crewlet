@@ -650,6 +650,26 @@ func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result
 	return res, err
 }
 
+// opensRoom is an ordinary write of n's, where it stands on the log: a record that evicts nobody.
+func (n *fleetNode) opensRoom(z int) {
+	w := n.w
+	if n.sync(); !n.up() || n.rows()[n.id] {
+		w.say("  %s opens no room: it isn't on the log", n.id)
+		return
+	}
+	at, name := n.stands(), "room-"+strconv.Itoa(z)
+	rec := applyCreateRoom(fmt.Sprintf("00000000-0000-7000-8000-%012d", z), name)
+	rec.OpID, rec.Gen, rec.Writer = w.op(), at.gen, n.id
+	body, err := chatlet.Encode(rec)
+	w.must(err)
+	env, err := chatlet.Domain{}.Envelope(body)
+	w.must(err)
+	subject := chatlet.Domain{}.Stream().SubjectPrefix + "." + env.Subject.Kind + "." + env.Subject.ID
+	seq, _, err := w.log.Append(w.t.Context(), subject, rec.OpID, nil, w.signer.Seal(body))
+	w.must(err)
+	w.say("  %s opens %s at %d", n.id, name, seq)
+}
+
 func (w *fleetWorld) op() string {
 	w.ops++
 	return statelog.NewOpID(w.log.clock, "gate-"+strconv.Itoa(w.ops))
