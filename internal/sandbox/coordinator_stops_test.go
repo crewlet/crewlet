@@ -752,6 +752,10 @@ var coordinatorEntries = map[string][]entryDrive{
 			rig.coordinator.RunKeptWatch(ctx)
 		},
 	}},
+	"SealsPutOff": {{
+		name: "the alarm reading which kept boxes wait for their seal",
+		call: func(t *testing.T, rig *coordRig) { t.Logf("SealsPutOff: %+v", rig.coordinator.SealsPutOff()) },
+	}},
 }
 
 // placements is how a run REACHES each status a record can hold, by the route
