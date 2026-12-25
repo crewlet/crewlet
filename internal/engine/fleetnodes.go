@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -460,14 +463,19 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 // answering is the process that answers for node now: the one its presence names, or for a
 // node that starts, drains or whose engine failed, the one on the record.
 func (f *FleetNodes) answering(ctx context.Context, node string) (string, error) {
-	at, err := f.e.whereIs(ctx, node)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
-	}
+	placed, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	at, err := f.e.whereIs(placed, node)
 	switch n := at.entry(); {
 	case n == nil && at.held != nil:
 		return at.held.Owner, nil
 	case n == nil:
+		if process, heard := f.e.brokerProcess(ctx, node); heard {
+			return process, nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
+		}
 		return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 	case n.State != coord.AwayGone:
 		return n.Boot, nil
@@ -476,6 +484,41 @@ func (f *FleetNodes) answering(ctx context.Context, node string) (string, error)
 			ErrNodeNotRunning, node)
 	default:
 		return "", &nodeRestarts{entry: *n}
+	}
+}
+
+// placeWait bounds what an order reads to find its node, the record and the lease, each asked again
+// once. Its broker is asked next, and the node has the rest of [NodeOrderWait] to judge the order.
+const placeWait = 4 * jsprovision.ReadTerm
+
+// brokerProcess is the process whose member of the embedded broker answers for node.
+//
+// A NODE WITHOUT A PRESENCE MAY RUN ALL THE SAME: while a member's list of streams is stopped, that
+// one before all, a claim of the lease can't be read back. A process whose engine runs no more
+// takes no order. A member that is up and answers late is asked again, one the broker lost isn't.
+func (e *Engine) brokerProcess(ctx context.Context, node string) (process string, heard bool) {
+	b, ok := e.backends.Queue.(copyComparer)
+	if !ok || e.backends.broker == nil {
+		return "", false
+	}
+	group, err := e.backends.broker.MetaGroup()
+	if err != nil || !slices.ContainsFunc(group.Peers, func(p jetstream.MetaPeer) bool {
+		return p.Peer == raftpeer.IDOf(node) && !p.Offline
+	}) {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	for {
+		// What keeps it from being told keeps the node from being found, and the caller says so.
+		if others, err := b.OthersLack(ctx); err == nil && others.Heard[raftpeer.IDOf(node)] != "" {
+			return others.Heard[raftpeer.IDOf(node)], true
+		}
+		select {
+		case <-ctx.Done():
+			return "", false
+		case <-time.After(jsprovision.ReAsk):
+		}
 	}
 }
 

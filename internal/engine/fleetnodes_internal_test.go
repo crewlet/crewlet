@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -135,6 +136,62 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 			t.Errorf("a start of a node that restarts is answered %+v (%v), want the restart it is down for", entry, err)
 		}
 	})
+}
+
+// AN ORDER FINDS A NODE THAT RUNS WITHOUT A PRESENCE, by the word of its own broker: while a member's
+// list of streams is stopped, that member can't keep the lease and nobody can read it, and it is
+// the one to be told. With neither, the answer says which it was: gone, or unread.
+//
+// Mutation: ask the leases alone, or wait for them until nothing is left to judge the order in; ask
+// its broker once, or go on asking for one that the broker has lost.
+func TestAnOrderFindsANodeThatLostItsPresence(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]bool{"lapsed": false, "unread": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				group := groupOf("node-a", "node-b")
+				a, b := f.started(t, "node-a", nil), f.started(t, "node-b", &fakeMember{group: group})
+				a.node.Stop(t.Context()) // Its presence goes, and it takes orders still.
+				if unread {
+					b.backends.Coord = slowLeases{b.backends.Coord}
+				}
+				broker := &comparedQueue{EventQueue: b.backends.Queue}
+				broker.during = func() {
+					if broker.asked == 2 {
+						broker.heard = map[string]string{raftpeer.IDOf("node-a"): a.incarnation}
+					}
+				}
+				b.backends.Queue = broker
+				group.Peers[0].Offline = true
+				want := ErrNodeNotRunning
+				if unread {
+					want = ErrNodeNotAsked
+				}
+				if _, err := b.FleetNodes().Order(t.Context(), "node-a", restart); !errors.Is(err, want) || broker.asked != 0 {
+					t.Errorf("with its broker lost as well, answered %v, having asked for it %d times; want %v, unasked", err, broker.asked, want)
+				}
+
+				group.Peers[0].Offline = false
+				from := time.Now()
+				if _, err := b.FleetNodes().Order(t.Context(), "node-a", restart); err != nil {
+					t.Errorf("answered %v, want it taken", err)
+				}
+				if took := time.Since(from); took > NodeOrderWait()/2 {
+					t.Errorf("taken after %v, which leaves the node too little to judge it", took)
+				}
+			})
+		})
+	}
+}
+
+// slowLeases answers no read before whoever asks gives up.
+type slowLeases struct{ coord.Backend }
+
+func (slowLeases) Get(ctx context.Context, _ string) (*coord.Lease, error) {
+	<-ctx.Done()
+	return nil, errStoreDown
 }
 
 // EVERY REFUSAL REACHES THE ONE WHO ASKED AS IT WAS MADE, whichever node made it: a
