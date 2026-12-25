@@ -104,11 +104,17 @@ func (r buildRuntime) hold(t *testing.T) (at <-chan string, on func()) {
 			t.Fatal(err)
 		}
 	}
-	// Open to write as well, so it neither waits for a step nor ends after one.
-	pipe, err := os.OpenFile(filepath.Join(r.dir, "at"), os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
+	// Each open both ways throughout, so neither waits for a step nor ends after one. A
+	// writer per step would let the next step on too, by its end, while it is not closed yet.
+	open := func(name string) *os.File {
+		pipe, err := os.OpenFile(filepath.Join(r.dir, name), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = pipe.Close() })
+		return pipe
 	}
+	pipe, letOn := open("at"), open("on")
 	steps := make(chan string)
 	go func() {
 		for lines := bufio.NewScanner(pipe); lines.Scan(); {
@@ -119,9 +125,8 @@ func (r buildRuntime) hold(t *testing.T) (at <-chan string, on func()) {
 			}
 		}
 	}()
-	t.Cleanup(func() { _ = pipe.Close() })
 	return steps, func() {
-		if err := os.WriteFile(filepath.Join(r.dir, "on"), []byte("\n"), 0o600); err != nil {
+		if _, err := letOn.WriteString("\n"); err != nil {
 			t.Error(err)
 		}
 	}
