@@ -6,8 +6,9 @@ model() { go test -c -vet=off -o /tmp/ch.test ./internal/chatlet || exit 4; }
 run() { (cd internal/chatlet && /tmp/ch.test -test.count=1 -test.v -test.timeout "${2:-5m}" -test.run "$1") > /tmp/m.log 2>&1; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
-stress) # REGEX COUNT TOGETHER [a line's pattern to leave out of the test]: the engine's test on one processor's time
-	[ -n "${4:-}" ] && sed -i "/$4/d" internal/engine/*_internal_test.go
+stress) # REGEX COUNT TOGETHER [no: main's test] [how long an eviction waits]: the engine's test on one processor's time
+	[ "${4:-}" = main ] && { git fetch -q --depth 1 origin main && git show FETCH_HEAD:internal/engine/rebuiltpeerlost_internal_test.go > internal/engine/rebuiltpeerlost_internal_test.go || exit 4; }
+	[ -n "${5:-}" ] && sed -i "s/^const DefaultResolveBudget = 5 \* time.Second/const DefaultResolveBudget = $5 * time.Millisecond/" internal/statelog/publish.go
 	go test -vet=off -c -o /tmp/e.test ./internal/engine || exit 4; git diff --stat | cat
 	(cd internal/engine && GOMAXPROCS=1 /tmp/e.test -test.count="$2" -test.parallel "$3" -test.timeout 20m -test.run "$1") > /tmp/m.log 2>&1; rc=$?
 	echo "== STRESS rc $rc pass $(grep -c '^--- PASS\|^PASS' /tmp/m.log)"; grep -oE '^--- FAIL.*|[A-Z_]+@[0-9]+:[0-9]+ on the log and this node has not applied it within [0-9]+s|^panic.*' /tmp/m.log | sort | uniq -c | head -20 ;;
