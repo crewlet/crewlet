@@ -402,16 +402,17 @@ func TestTheHorizonReachesTheRarestLegalFire(t *testing.T) {
 //
 // The evaluator iterates UTC and matches the LOCAL projection, which is what
 // makes DST unambiguous: every UTC instant has exactly one local time. A local
-// minute that never comes has no instant, and one that comes twice is a fire
-// time at the first.
+// minute that never comes has no instant, and one that comes twice is a time on
+// the clock at the first and an interval's at both.
 
-// OF TWO MINUTES A CLOCK READS ALIKE THE FIRST IS THE FIRE TIME, whichever way it is
-// searched for and wherever the search begins: at either end of daylight saving, where
-// it moves by half an hour, and where a zone moved its offset for good. Mutation: match
-// the reading alone, forwards or backwards, or take every clock to be turned by an hour.
-func TestOfTwoMinutesAClockReadsAlikeOnlyTheFirstFires(t *testing.T) {
+// OF TWO MINUTES A CLOCK READS ALIKE THE FIRST IS A TIME'S, AND BOTH ARE AN INTERVAL'S,
+// whichever way they are searched for and wherever the search begins: at either end of
+// daylight saving, where it moves by half an hour, and where a zone moved its offset for
+// good. Mutation: match the reading alone, forwards or backwards; take every clock to be
+// turned by an hour; or let an expression of every hour fire at the first alone.
+func TestATimeFiresOnceInARepeatedHourAndAnIntervalGoesOn(t *testing.T) {
 	t.Parallel()
-	every, minutes := mustParse(t, "* * * * *"), 2*24*60
+	named, each, minutes := mustParse(t, "* 0-22 * * *"), mustParse(t, "* 0-23 * * *"), 2*24*60
 	for zone, c := range map[string]struct {
 		day   time.Time
 		twice int // how many minutes of the two days the clock reads for the second time
@@ -425,24 +426,31 @@ func TestOfTwoMinutesAClockReadsAlikeOnlyTheFirstFires(t *testing.T) {
 		"Asia/Kolkata":        {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 0},
 		"UTC":                 {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 0},
 	} {
-		loc, read := mustLoad(t, zone), map[string]bool{}
-		var first []time.Time
+		loc, read, twice := mustLoad(t, zone), map[string]bool{}, 0
+		var first, all []time.Time
 		for m := range minutes {
 			at := c.day.Add(time.Duration(m) * time.Minute)
-			if reads := at.In(loc).Format(time.DateTime); !read[reads] {
-				read[reads], first = true, append(first, at)
+			all = append(all, at)
+			if reads := at.In(loc).Format(time.DateTime); read[reads] {
+				twice++
+			} else if read[reads] = true; at.In(loc).Hour() < 23 {
+				first = append(first, at)
 			}
-			if got, ok := every.Prev(at, loc); !ok || !got.Equal(first[len(first)-1]) {
-				t.Fatalf("%s: the last fire by %v is %v, want %v", zone, at, got, first[len(first)-1])
-			}
-			if got, ok := every.First(at.Add(-time.Minute), at, loc); ok != first[len(first)-1].Equal(at) {
-				t.Fatalf("%s: asked for %v alone, First = %v, %v", zone, at, got, ok)
+			for e, last := range map[cron.Expr]time.Time{named: first[len(first)-1], each: at} {
+				if got, ok := e.Prev(at, loc); !ok || !got.Equal(last) {
+					t.Fatalf("%s: the last fire by %v is %v, want %v", zone, at, got, last)
+				}
+				if got, ok := e.First(at.Add(-time.Minute), at, loc); ok != last.Equal(at) {
+					t.Fatalf("%s: asked for %v alone, First = %v, %v", zone, at, got, ok)
+				}
 			}
 		}
-		if twice := minutes - len(first); twice != c.twice {
+		if twice != c.twice {
 			t.Errorf("%s read %d minutes twice, want %d: the case is about them", zone, twice, c.twice)
 		}
-		requireTimes(t, every.FireTimes(c.day.Add(-time.Minute), c.day.Add(time.Duration(minutes-1)*time.Minute), loc), first...)
+		before, last := c.day.Add(-time.Minute), all[len(all)-1]
+		requireTimes(t, named.FireTimes(before, last, loc), first...)
+		requireTimes(t, each.FireTimes(before, last, loc), all...)
 	}
 }
 

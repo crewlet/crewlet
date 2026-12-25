@@ -228,12 +228,12 @@ group("the instants, in the schedule's own zone", () => {
     ]);
   });
 
-  // OF TWO MINUTES THAT READ ALIKE THE FIRST IS THE FIRE, as in the engine
-  // (`internal/cron`'s package doc), wherever the walk begins: Berlin lives through
-  // 02:00 to 03:00 twice on 25 October 2026, and Lord Howe through 01:30 to 02:00 on
-  // 5 April. Mutation: match the reading alone, and the list promises a fire that
-  // never comes.
-  it("fires at the first of two minutes the autumn change reads alike", () => {
+  // OF TWO MINUTES THAT READ ALIKE THE FIRST IS THE FIRE where the expression names
+  // hours, as in the engine (`internal/cron`'s package doc), wherever the walk begins:
+  // Berlin lives through 02:00 to 03:00 twice on 25 October 2026, and Lord Howe through
+  // 01:30 to 02:00 on 5 April. Mutation: match the reading alone, and the list promises
+  // a fire that never comes.
+  it("fires a time once in the hour the autumn change repeats", () => {
     expect(fires("0 2 * * *", "2026-10-24T12:00:00Z", 2, "Europe/Berlin")).toEqual([
       "2026-10-25T00:00:00.000Z",
       "2026-10-26T01:00:00.000Z",
@@ -241,15 +241,29 @@ group("the instants, in the schedule's own zone", () => {
     expect(fires("30 2 * * *", "2026-10-25T01:10:00Z", 1, "Europe/Berlin")).toEqual([
       "2026-10-26T01:30:00.000Z",
     ]);
-    expect(fires("*/30 * * * *", "2026-10-25T00:00:00Z", 3, "Europe/Berlin")).toEqual([
-      "2026-10-25T00:30:00.000Z",
-      "2026-10-25T02:00:00.000Z",
-      "2026-10-25T02:30:00.000Z",
-    ]);
-    expect(fires("*/15 * * * *", "2026-04-04T14:30:00Z", 3, "Australia/Lord_Howe")).toEqual([
+    expect(fires("45 1 * * *", "2026-04-04T12:00:00Z", 2, "Australia/Lord_Howe")).toEqual([
       "2026-04-04T14:45:00.000Z",
+      "2026-04-05T15:15:00.000Z",
+    ]);
+  });
+
+  // AN EXPRESSION OF EVERY HOUR IS AN INTERVAL, however its hours are written, and goes
+  // on through both. Mutation: hold it to the first, and the list has a gap the engine
+  // does not make.
+  it("keeps an interval going through the hour the autumn change repeats", () => {
+    for (const cron of ["*/30 * * * *", "*/30 0-23 * * *"]) {
+      expect(fires(cron, "2026-10-25T00:00:00Z", 4, "Europe/Berlin")).toEqual([
+        "2026-10-25T00:30:00.000Z",
+        "2026-10-25T01:00:00.000Z",
+        "2026-10-25T01:30:00.000Z",
+        "2026-10-25T02:00:00.000Z",
+      ]);
+    }
+    expect(fires("*/15 * * * *", "2026-04-04T14:30:00Z", 4, "Australia/Lord_Howe")).toEqual([
+      "2026-04-04T14:45:00.000Z",
+      "2026-04-04T15:00:00.000Z",
+      "2026-04-04T15:15:00.000Z",
       "2026-04-04T15:30:00.000Z",
-      "2026-04-04T15:45:00.000Z",
     ]);
   });
 

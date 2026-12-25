@@ -24,10 +24,15 @@
 // Asia/Kathmandu +05:45. So the scan is linear and bounded, and an hour the clock
 // skips holds no fire.
 //
-// OF TWO MINUTES A CLOCK READS ALIKE ONLY THE FIRST IS A FIRE TIME: `30 2 * * *` is
-// one run a day. It is decided here, not by whoever claims a fire: under one name for
-// both, the second would go out wherever the first had not, and again under its own
-// name once its schedule moved to another clock.
+// OF TWO MINUTES A CLOCK READS ALIKE ONLY THE FIRST IS A FIRE TIME, where the
+// expression names hours: `30 2 * * *` is a time on the clock, once a day. One whose
+// hour field is every hour is an interval and fires at both, so `*/5 * * * *` does not
+// stop for an hour. The hours decide, not how they are written: `0-23` is every hour,
+// `*/2` is not.
+//
+// It is decided here, not by whoever claims a fire: under one name for both minutes,
+// the second would go out wherever the first had not, and again under its own name
+// once its schedule moved to another clock.
 //
 // # A package of its own, because the grammar has two readers
 //
@@ -301,11 +306,14 @@ func (e Expr) Matches(local time.Time) bool {
 	}
 }
 
+// everyHour is the hours of an expression that names none.
+const everyHour = 1<<24 - 1
+
 // due reports whether the UTC minute m is a fire time on loc's clock: its reading
-// matches, and no minute before it read the same.
+// matches, and no minute before it read the same, or the expression names no hours.
 func (e Expr) due(m time.Time, loc *time.Location) bool {
 	local := m.In(loc)
-	return e.Matches(local) && !readBefore(local)
+	return e.Matches(local) && (e.hours == everyHour || !readBefore(local))
 }
 
 // readBefore reports whether local's clock had read local's minute once already when

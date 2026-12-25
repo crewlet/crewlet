@@ -329,9 +329,10 @@ function list(items: string[]): string {
  *
  * WALKED IN UTC AND MATCHED ON THE LOCAL PROJECTION, as the engine does
  * (`internal/cron`'s package doc): every UTC instant has exactly one local
- * reading, so an hour the clock skips holds no fire, and of two minutes it reads
- * alike only the first is one. Constructing local times instead — the obvious way
- * to skip whole days — has to invent an answer for the first case.
+ * reading, so an hour the clock skips holds no fire. Of two minutes it reads alike
+ * only the first is one where the expression names hours; one of every hour is an
+ * interval and goes on through both. Constructing local times instead — the obvious
+ * way to skip whole days — has to invent an answer for the skipped hour.
  *
  * Minute by minute, capped: cron's own resolution is a minute, and an
  * expression that fires once a year would otherwise walk half a million
@@ -357,7 +358,9 @@ export function nextFires(expression: string, from: Date, zone: string, count = 
   const local = new Date(0);
   for (let i = 0; i < limit && out.length < count; i++) {
     local.setTime(project(at));
-    if (matches(cron, local) && !readBefore(at, zone)) out.push(new Date(at));
+    if (matches(cron, local) && (cron.hour.length === 24 || !readBefore(at, zone))) {
+      out.push(new Date(at));
+    }
     at += 60_000;
   }
   return out;

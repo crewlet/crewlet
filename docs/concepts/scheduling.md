@@ -844,7 +844,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 ## DST & cron edge cases
 
-- **Fall-back (clocks repeat an hour):** a cron time in the repeated hour comes twice, and the run **fires at the first** only. So a schedule that runs every few minutes is silent while the clock repeats, and one made, or moved to that clock, between the two does not run that night. Use `timezone: UTC` for one that must not pause.
+- **Fall-back (clocks repeat an hour):** a cron that names hours is a time on the clock, which comes twice in the repeated hour: the run **fires at the first** only (`30 2 * * *`, and `0 */2 * * *` too). One made, or moved to that clock, between the two does not run that night. A cron for every hour is an interval and **goes on through both**: `*/5 * * * *` fires every five minutes, `30 * * * *` twice.
 - **Spring-forward (clocks skip an hour):** a cron time in the skipped hour has no instant that day, so it **does not run** and, nothing being "missed", leaves no `skipped_catchup` row. For a critical daily run use `timezone: UTC` or avoid the skipped hour, which **differs by zone**: 01:00–02:00 in `Europe/London`, 02:00–03:00 across most of the EU and the US, and other hours or dates in zones that shift differently. Check your zone; a `30 1 * * *` schedule on `Europe/London` is in the gap and silently skips one day a year.
 - **Day-of-week ranges don't wrap:** `sat-sun` is rejected as a descending range (Sunday is `0`). Write `6-7`, `sat,sun`, or `0,6` for weekends.
 - **Catchup window** is a bounded heuristic (half the period, clamped to `[catchup_min, catchup_max]`); for irregular cadences (e.g. `0 9 * * 1,5`) it approximates the inter-fire interval.
