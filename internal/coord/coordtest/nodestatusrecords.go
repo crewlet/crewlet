@@ -87,6 +87,9 @@ func PutNodeStatus(ctx context.Context, store coord.NodeStatusRecords, r coord.N
 		if was.Errors != nil {
 			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusErrors, Node: r.Node})
 		}
+		if was.Alarms != nil {
+			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusAlarms, Node: r.Node})
+		}
 		for _, key := range gone {
 			if kept[key] {
 				continue
@@ -101,12 +104,12 @@ func PutNodeStatus(ctx context.Context, store coord.NodeStatusRecords, r coord.N
 
 // everyRow reads every class of the node status bucket.
 var everyRow = coord.NodeStatusRead{MCP: true, Models: true, Growth: true, Machine: true, BoxPods: true,
-	Errors: true}
+	Errors: true, Alarms: true}
 
 // partsOf is the classes r carries a row of beside its node's own.
 func partsOf(r coord.NodeStatusRecord) coord.NodeStatusRead {
 	return coord.NodeStatusRead{MCP: r.MCP != nil, Models: r.Models != nil, Growth: r.Growth != nil,
-		Machine: r.Machine != nil, BoxPods: r.BoxPods != nil, Errors: r.Errors != nil}
+		Machine: r.Machine != nil, BoxPods: r.BoxPods != nil, Errors: r.Errors != nil, Alarms: r.Alarms != nil}
 }
 
 // everyKey is one key of node's of every class, the node's own LAST, as a
@@ -256,6 +259,8 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 			Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: 4, Hard: 10}}},
 		Errors: []coord.NodeError{{Name: "code_repos_not_applied", Component: "gitlet", Lines: 7,
 			Since: at.Add(-3 * time.Hour), Last: at, Recurring: true, Said: "no space left"}},
+		Alarms: &coord.AlarmRuns{Runs: []coord.AlarmRun{{Kind: "mcp_server_failing", Entry: "github", Since: at,
+			Stands: true, Settled: true}}, More: 2},
 	}
 }
 
@@ -306,7 +311,7 @@ var nodeStatusRecordCases = []recordCase{
 		// A READER OF ONE PART READS THAT PART ALONE: the node's own row
 		// always, every other class only where asked for.
 		for _, read := range []coord.NodeStatusRead{{}, {MCP: true}, {Models: true}, {Growth: true},
-			{Machine: true}, {BoxPods: true}, {Errors: true}} {
+			{Machine: true}, {BoxPods: true}, {Errors: true}, {Alarms: true}} {
 			if got := h.read(read); len(got) != 2 || partsOf(got[0]) != read || got[0].Runners == nil {
 				h.t.Errorf("a listing reading %+v answered %+v", read, got)
 			}
@@ -444,7 +449,7 @@ var nodeStatusRecordCases = []recordCase{
 			h.t.Fatalf("RemoveNodeStatusRow: %v", err)
 		}
 		if got := h.all(); len(got) != 1 || partsOf(got[0]) != (coord.NodeStatusRead{Models: true, Growth: true,
-			Machine: true, BoxPods: true, Errors: true}) {
+			Machine: true, BoxPods: true, Errors: true, Alarms: true}) {
 			h.t.Fatalf("after removing the MCP row, read back %+v", got)
 		}
 		if err := h.r.RemoveNodeStatusRow(h.ctx, key, 4); err != nil {

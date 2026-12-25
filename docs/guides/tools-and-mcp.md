@@ -839,9 +839,10 @@ relation to it, and writes the caller's own record alone.
 ### The deployment's health
 
 Two read-only tools, `fleet_health` and `code_status`, read the deployment as
-an administrator does: every live node with the alarms its own table has
-firing and [what its machine is doing](fleet.md#what-each-machine-is-doing), and
-the Gitlet nodes' caches and hottest repositories. One list on both
+an administrator does: every live node with the alarms firing on it and
+[what its machine is doing](fleet.md#what-each-machine-is-doing), the models and
+tool servers an alarm is about, and the Gitlet nodes' caches and hottest
+repositories. One list on both
 surfaces: a person's assistant holds them on the `admin` permission, and an
 agent seat is offered them only where its role carries the grant
 (`health_tools: true`); every other seat's surfaces leave them out. Neither
@@ -850,8 +851,9 @@ sets a threshold; the alarm table says what is wrong.
 - `fleet_health` answers a page of nodes at a time by id (`limit` 1 to 100, 25
   by default; `next` back as `cursor`). `firing` narrows it to nodes with an
   alarm firing, counting the nodes that cannot say as `unevaluated`; `node`
-  reads one node, with every figure of its machine. What the boxes on Kubernetes
-  use together is on every page of a listing.
+  reads one node, with every figure of its machine. The alarms about models and
+  tool servers (`alarms`), and what the boxes on Kubernetes use together, are on
+  every page of a listing.
 - `code_status` pages its Gitlet nodes the same way, the hot list on the first
   page alone; `node` reads one Gitlet node. A page asks only the Gitlet nodes it
   lists, so cost and wait do not grow with the fleet; the fleet's first page
@@ -2262,7 +2264,7 @@ Each kind raises one [alarm](../reference/alarms.md) listing every server it sta
 
 The outage is measured from the instance that went down first, across its retries, so a server whose last serving instance goes down moves from `mcp_server_partial` to `mcp_server_failing` at once; the wait is measured likewise across the passes that hold the instance back.
 
-Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), and the health count. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: [another try](#restarting-a-server-now) of what is down (`retry`), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
+Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), the health count, and [`GET /fleet`](../reference/api-endpoints.md#get-fleet), which lists it once for the fleet, under the server's name. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: [another try](#restarting-a-server-now) of what is down (`retry`), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
 
 ### Testing a server
 

@@ -1327,6 +1327,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 			run.Launch.ResumeFailingOn = run.Launch.resumeWait().recorded(release.Clock, at,
 				run.Launch.ResumeFailingSince)
 		}
+		if release.ResumeBackedOff {
+			run.Launch.ResumeBackoffs++
+		}
 		// THE RUN OF FAILURES ENDS AT A COLLECTION THAT READ THE BOX; the job is
 		// its turn's from then on ([LaunchRecord.Collected]).
 		if release.Collected {
