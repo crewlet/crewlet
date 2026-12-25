@@ -480,14 +480,14 @@ func hermesCarryAlone(paths Paths) string {
 // and under the run's own home ([hermesCarryAlone]). An exec's own PATH may hold
 // none, or another. [hermesCarryAnswer] reads it.
 func hermesCarryAsk(paths Paths, args string) string {
-	return inLoginShell("PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
+	return shellword.Login("PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
 		hermesCarryAlone(paths) + "hcarry " + args)
 }
 
 // hermesCarryAnswer is what [hermesCarryAsk] answered: the one line `hcarry` prints,
 // past what the login profile printed and before what it prints as the shell ends.
 func hermesCarryAnswer(res sandbox.ExecResult) string {
-	said, _ := loginShellSaid(res.Stdout)
+	said, _ := shellword.LoginSaid(res.Stdout)
 	answer, _, _ := strings.Cut(said, "\n")
 	return strings.TrimSpace(answer)
 }

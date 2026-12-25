@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A GROK RUN STARTS ONLY WHERE THE BOX'S GROK RUNS ITS SERVERS AS ITS SETTINGS
@@ -58,7 +59,7 @@ func TestAGrokRunStartsOnlyWhereItsServersAreItsOwn(t *testing.T) {
 					return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 				case strings.Contains(cmd, "grok inspect --json"):
 					asked = cmd
-					return sandbox.ExecResult{Stdout: LoginShellAnswer(tc.inspect), ExitCode: tc.exit}, nil
+					return sandbox.ExecResult{Stdout: shellword.LoginAnswer(tc.inspect), ExitCode: tc.exit}, nil
 				}
 				return sandbox.ExecResult{}, nil
 			}
@@ -96,9 +97,9 @@ func TestAGrokServerListThatDoesNotReadIsLogged(t *testing.T) {
 		answer sandbox.ExecResult
 		logged int
 	}{
-		"its list":        {answer: sandbox.ExecResult{Stdout: LoginShellAnswer(`{"mcpServers":[]}`)}},
-		"another release": {answer: sandbox.ExecResult{Stdout: LoginShellAnswer(`{"servers":[]}`)}, logged: 1},
-		"no answer":       {answer: sandbox.ExecResult{Stdout: LoginShellAnswer(""), ExitCode: 2}, logged: 1},
+		"its list":        {answer: sandbox.ExecResult{Stdout: shellword.LoginAnswer(`{"mcpServers":[]}`)}},
+		"another release": {answer: sandbox.ExecResult{Stdout: shellword.LoginAnswer(`{"servers":[]}`)}, logged: 1},
+		"no answer":       {answer: sandbox.ExecResult{Stdout: shellword.LoginAnswer(""), ExitCode: 2}, logged: 1},
 	} {
 		out.Reset()
 		box := sandbox.NewFakeSandbox("box-1")

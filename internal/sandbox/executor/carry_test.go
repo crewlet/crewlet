@@ -770,7 +770,7 @@ func versionBox(printed string, code int, errText string, asked *[]string) *sand
 	b := sandbox.NewFakeSandbox("box-1")
 	b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		*asked = append(*asked, cmd)
-		return sandbox.ExecResult{ExitCode: code, Stdout: executor.LoginShellAnswer(printed), Stderr: errText}, nil
+		return sandbox.ExecResult{ExitCode: code, Stdout: shellword.LoginAnswer(printed), Stderr: errText}, nil
 	}
 	return b
 }

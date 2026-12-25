@@ -76,7 +76,7 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 			return sandbox.BoxPoint{}, err
 		}
 	}
-	res, err := box.Exec(ctx, inLoginShell(openCodePointScript(paths, dir, version)),
+	res, err := box.Exec(ctx, shellword.Login(openCodePointScript(paths, dir, version)),
 		sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, dir)
 	if err != nil {
@@ -86,7 +86,7 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 		return pointMarked(sandbox.PointUnread, fmt.Sprintf("the read of the box's OpenCode point exited %d",
 			res.ExitCode)), nil
 	}
-	listing, _ := loginShellSaid(res.Stdout)
+	listing, _ := shellword.LoginSaid(res.Stdout)
 	answers := openCodeAnswers{release: ask.Release, listing: listing}
 	files := []struct {
 		name string
