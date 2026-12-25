@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -151,6 +152,11 @@ type Store interface {
 	// (republish.go).
 	UsageRepublished(ctx context.Context) (store.UsageAnswered, bool, error)
 	SetUsageRepublished(ctx context.Context, answered store.UsageAnswered) error
+
+	// UsageOwed and SettleUsageOwed are the records this node keeps until they
+	// are on the log again (putback.go).
+	UsageOwed(ctx context.Context, after store.UsageOwed, limit int) ([]store.UsageOwed, error)
+	SettleUsageOwed(ctx context.Context, records []store.UsageOwed) error
 
 	// UsageDayWindow, UsageDayContaining and PinUsageDay are the cut each
 	// of this node's days was first given, which every later derivation of
@@ -362,6 +368,14 @@ type Publisher struct {
 	republishing Generations
 	copied       string
 
+	// putBackAt is the kept record the last tick stopped after, and left those it does
+	// not try again: refused for good, by reason, or readable only by another build.
+	// returned and found count, since the last line that said so, the records sent and
+	// those the log already held. See putback.go.
+	putBackAt       store.UsageOwed
+	left            map[owedKey]statelog.Reason
+	returned, found int
+
 	// nudge wakes [Publisher.Run] before its next tick ([Publisher.Nudge]).
 	nudge chan struct{}
 }
@@ -436,7 +450,7 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 			"which is the one proof a full log has room again")
 	case strings.TrimSpace(d.NodeID) == "":
 		return nil, fmt.Errorf("usage: a publisher needs this node's id — it is " +
-			"half of every subject it writes and the only writer allowed on them")
+			"the node in every subject it derives a day for")
 	case d.Caught == nil:
 		return nil, fmt.Errorf("usage: a publisher needs to know whether this node's " +
 			"usage applier has caught up with the log — every day it publishes is " +
@@ -471,7 +485,7 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 	}
 	return &Publisher{deps: d, marks: map[string]store.UsageMark{},
 		published: map[string]publishedObject{}, refused: map[string]refusal{},
-		short: map[string]bool{}, reopened: map[string]bool{},
+		short: map[string]bool{}, reopened: map[string]bool{}, left: map[owedKey]statelog.Reason{},
 		nudge: make(chan struct{}, 1)}, nil
 }
 
@@ -728,6 +742,12 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	if marked && olderSettled && len(unsettled) == 0 && watermarked {
 		if _, err := p.deps.Store.ClearUsageRederive(ctx, mark.Seq); err != nil {
 			failed = append(failed, fmt.Errorf("usage: clear the re-derive marks: %w", err))
+		}
+	}
+	// LAST, on what the tick has left: what the log lost of any node's days.
+	if !final && caught {
+		if err := p.putBack(ctx); err != nil {
+			failed = append(failed, err)
 		}
 	}
 	return caught && len(unsettled) == 0, errors.Join(failed...)
@@ -1489,17 +1509,33 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record, uncappe
 	if held, ok := p.published[key]; ok && held.digest == derivedSum {
 		return true, held.counted, nil
 	}
+	// ROWS THAT MOVED UNDER THE JOIN are read and joined again: another node put a
+	// day back between the read and the append ([Publisher.append]).
+	for range appendTries {
+		settled, counted, err := p.publishOnce(ctx, key, derivedSum, derived, rec, uncapped)
+		if !errors.Is(err, errRowsMoved) {
+			return settled, counted, err
+		}
+	}
+	return false, Meters{}, fmt.Errorf("usage: publish %s: %w", rec.Subject, errRowsMoved)
+}
+
+// publishOnce is [Publisher.publish] over one reading of what the fleet holds,
+// [errRowsMoved] where the append found another.
+func (p *Publisher) publishOnce(ctx context.Context, key, derivedSum string, derived []byte,
+	rec Record, uncapped int64) (bool, Meters, error) {
+
 	// WHAT THE FLEET HOLDS OF IT, read before anything is sent: the join is
 	// taken against it, and whether it holds the subject at all is the one
 	// proof a full log has room again (below).
-	applied, held, err := Applied(ctx, p.deps.Estate, rec.Subject)
+	seen, err := appliedNow(ctx, p.deps.Estate, rec.Subject)
 	if err != nil {
 		return false, Meters{}, fmt.Errorf("usage: read what the fleet holds of %s before "+
 			"publishing it: %w", rec.Subject, err)
 	}
-	body := derived
+	held, body := seen.version != 0, derived
 	if held {
-		joined := Join(rec, applied)
+		joined := Join(rec, seen.rec)
 		if body, err = joined.Encode(); err != nil {
 			return false, Meters{}, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
 		}
@@ -1518,7 +1554,7 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record, uncappe
 		// A DAY'S METERS ARE SHORT EXACTLY WHEN ITS OBJECTS ARE, which say so
 		// themselves: said again, one lost row would be two lines.
 		if rec.Subject.Kind != KindMeters {
-			p.noteShort(ctx, key, rec, applied, joined, !bytes.Equal(body, plain))
+			p.noteShort(ctx, key, rec, seen.rec, joined, !bytes.Equal(body, plain))
 		}
 		rec = joined
 	} else {
@@ -1540,53 +1576,13 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record, uncappe
 		// the file's header.
 		return true, countOf(rec, uncapped), nil
 	}
-	rec.OpID = opID
-	// THE REQUEST IS FORMED FROM THE RECORD'S OWN ENVELOPE, encoded once
-	// here before the stamp exists, so the subject, the scope and the op id
-	// are the record's rather than a second spelling of them. The stamp
-	// moves none of the three.
-	if body, err = rec.Encode(); err != nil {
-		return false, Meters{}, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
-	}
-	env, err := Domain{}.Envelope(body)
-	if err != nil {
-		return false, Meters{}, fmt.Errorf("usage: the record this node just wrote for %s "+
-			"does not decode: %w", rec.Subject, err)
-	}
 	// WHETHER THE SUBJECT IS NEW TO THE LOG is the replicated rows' answer
 	// from before the append — see the file's header.
 	fresh := !held
-	// THE OP ID CARRIES NO MINT INSTANT, and needs none: the instant is what
-	// an operation LEDGER is vouched by ([statelog.OpMintedAt]), and this
-	// domain keeps none — so the digest stays a pure function of the
-	// content, which is what lets a republish of an unchanged object
-	// collapse in the broker's window.
-	res, err := p.deps.Log.Publish(ctx, statelog.Request{
-		Subject: env.Subject,
-		Scope:   env.Scope,
-		OpID:    opID,
-		// ADDITIVE: exactly one writer publishes on this subject — this
-		// node — so there is nothing to arbitrate, and the apply's
-		// position guard is what makes a redelivery harmless.
-		Pattern: statelog.PatternAdditive,
-		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
-			// THE FRAMEWORK'S STAMP, on this record as on every other
-			// domain's: the publisher refuses a record that does not
-			// carry the writer and generation it was decided under. The
-			// writer is this node either way — the subject's own — and
-			// the generation is the snapshot's, which the digest above
-			// deliberately does not cover: the same day re-published
-			// after a reanchor is the same content.
-			stamped := rec
-			stamped.Gen, stamped.Writer = stamp.Gen, stamp.Writer
-			payload, encodeErr := stamped.Encode()
-			if encodeErr != nil {
-				return statelog.Decision{}, fmt.Errorf("usage: encode %s: %w",
-					rec.Subject, encodeErr)
-			}
-			return statelog.Decision{Payload: payload}, nil
-		},
-	})
+	res, err := p.append(ctx, rec, opID, seen)
+	if errors.Is(err, errRowsMoved) {
+		return false, Meters{}, err
+	}
 	if err != nil {
 		if reason, permanent := permanentRefusal(err); permanent {
 			p.deps.Logger.WarnContext(ctx, "usage_publish_refused",
@@ -1632,7 +1628,71 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record, uncappe
 		delete(p.refused, skipped)
 		p.reopened[dayOf(skipped)] = true
 	}
+	maps.DeleteFunc(p.left, func(_ owedKey, r statelog.Reason) bool { return r == statelog.ReasonLogFull })
 	return true, counted, nil
+}
+
+// appendTries is how often one object is joined again within a tick because its rows
+// moved: each time another node's record of it landed, and a node puts a day back once.
+const appendTries = 3
+
+// errRowsMoved is an append whose decision found other rows of the object than the
+// record was joined with.
+var errRowsMoved = errors.New("the rows it was joined with were replaced meanwhile")
+
+// append sends rec under opID, provided the object's newest record on the log is the
+// one the rows in `seen` came from: [errRowsMoved] where this node holds another by now.
+//
+// CONDITIONAL, although a day has one node that derives it: any node may put back a day
+// the log lost (putback.go), and an apply REPLACES, so of two records that did not see
+// each other the later one would take the other's figures with it. The condition is the
+// log's own last record of the subject, never the version of the rows: this log keeps no
+// anchor, so the framework reads it there (statelog's Publisher), and a version is a
+// position in a number space a restored log counts through again.
+func (p *Publisher) append(ctx context.Context, rec Record, opID string, seen applied) (statelog.Result, error) {
+	rec.OpID = opID
+	// THE REQUEST IS FORMED FROM THE RECORD'S OWN ENVELOPE, so the subject, the
+	// scope and the op id are the record's rather than a second spelling of them.
+	// The stamp moves none of the three.
+	body, err := rec.Encode()
+	if err != nil {
+		return statelog.Result{}, fmt.Errorf("encode it: %w", err)
+	}
+	env, err := Domain{}.Envelope(body)
+	if err != nil {
+		return statelog.Result{}, fmt.Errorf("the record this node just wrote does not decode: %w", err)
+	}
+	// THE OP ID CARRIES NO MINT INSTANT, and needs none: the instant is what
+	// an operation LEDGER is vouched by ([statelog.OpMintedAt]), and this
+	// domain keeps none — so the digest stays a pure function of the
+	// content, which is what lets a republish of an unchanged object
+	// collapse in the broker's window.
+	return p.deps.Log.Publish(ctx, statelog.Request{
+		Subject: env.Subject,
+		Scope:   env.Scope,
+		OpID:    opID,
+		Pattern: statelog.PatternArbitrated,
+		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			now, err := appliedIn(ctx, tx, rec.Subject)
+			if err != nil {
+				return statelog.Decision{}, err
+			}
+			same, err := now.same(seen)
+			if err != nil {
+				return statelog.Decision{}, err
+			}
+			if !same {
+				return statelog.Decision{}, errRowsMoved
+			}
+			// THE FRAMEWORK'S STAMP: the publisher refuses a record that does not
+			// carry the writer and generation it was decided under. The digest
+			// covers neither: the same content after a reanchor is the same content.
+			stamped := rec
+			stamped.Gen, stamped.Writer = stamp.Gen, stamp.Writer
+			payload, err := stamped.Encode()
+			return statelog.Decision{Payload: payload}, err
+		},
+	})
 }
 
 // contentDigest is the digest a record's bytes are known by: what this process

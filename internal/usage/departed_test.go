@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,14 +25,54 @@ type fleetNode struct {
 	db        *store.DB
 	runner    *statelog.Runner
 	publisher *usage.Publisher
+	authority *statelog.Publisher
 	stop      func()
 }
+
+// fleetSeams is what a case puts in place of a node's own parts, each left out of use
+// where it is nil.
+type fleetSeams struct {
+	db          *store.DB
+	generations func() (usage.Generations, bool)
+	// records and log stand between the publisher and the real log.
+	records func(logRecords) usage.Records
+	log     func(usage.Log) usage.Log
+	store   func(*store.DB) usage.Store
+	// appender stands between the write authority and the broker.
+	appender func(statelog.Appender) statelog.Appender
+}
+
+// logRecords is the log read by position, as the engine hands it to a publisher.
+type logRecords struct {
+	statelog.VerifiedLog
+	log *js.DomainLog
+}
+
+func (r logRecords) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
+	return r.log.LastSeq(ctx, subject)
+}
+
+func (r logRecords) Open(framed []byte) ([]byte, error) {
+	return statelog.OpenRecord(r.Verifier, framed)
+}
+
+func (r logRecords) Bounds(ctx context.Context) (uint64, uint64, error) { return r.log.Bounds(ctx) }
 
 // joinFleet brings a node up on cluster member q, applying the whole log.
 func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 	t.Helper()
+	return joinFleetWith(t, q, id, now, fleetSeams{})
+}
+
+// joinFleetWith is [joinFleet] over what with puts in place. The node has applied all the
+// log held by the time it is answered.
+func joinFleetWith(t *testing.T, q *js.Queue, id string, now time.Time, with fleetSeams) *fleetNode {
+	t.Helper()
 	spec := usage.Domain{}.Stream()
-	db := openStore(t)
+	db := with.db
+	if db == nil {
+		db = openStore(t)
+	}
 
 	// RETRIED UNTIL THE STREAM HAS A LEADER: a node that joins just after a
 	// member was cut off asks a cluster that is still electing one, and the
@@ -53,10 +94,10 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 		if err == nil {
 			break
 		}
-		if time.Now().After(deadline) {
+		if time.Now().After(deadline) { //fixedwait:measure the retry's own deadline: the broker's answer decides
 			t.Fatalf("%s: open the log, its identity and a consumer: %v", id, err)
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond) //fixedwait:liveness
 	}
 	// AT THE CHECKPOINT THE ROWS HOLD, as the engine builds a node's runner
 	// — generation 1 on a node that never committed, which a fresh one is.
@@ -71,12 +112,15 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 	// SIGNED, as every state log's are (ADR-0031): the runner verifies each
 	// frame under the fleet's keyring before the applier sees it, and the
 	// write authority below signs under the same one.
+	drained := make(chan struct{})
 	runner, err := statelog.NewRunner(statelog.RunnerDeps{
 		Domain: usage.Domain{}, Spec: spec,
 		Applier: usage.NewApplier(), Fetch: consumer,
 		Verifier: testVerifier(t), Log: log, Node: db, DB: db.Replicated(),
 		Checkpoint: checkpoint.At, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
 		StreamCreatedAt: stats.CreatedAt.UTC(), NodeID: id,
+		OnDrained: sync.OnceFunc(func() { close(drained) }),
+		Before:    usage.Saver{Estate: db.Replicated().Reader(), Owed: db}.Lost,
 	})
 	if err != nil {
 		t.Fatalf("%s: build the applier: %v", id, err)
@@ -85,11 +129,21 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 	if err != nil {
 		t.Fatalf("%s: build the read seam: %v", id, err)
 	}
+	var appendTo statelog.Appender = log
+	if with.appender != nil {
+		appendTo = with.appender(log)
+	}
 	// ON THE SAME LOG, which the publisher writes and the runner applies.
 	authority, err := statelog.NewPublisher(statelog.Deps{
-		Domain: usage.Domain{}, Spec: spec, Log: log,
+		Domain: usage.Domain{}, Spec: spec, Log: appendTo,
 		Records: statelog.VerifiedLog{Log: log, Verifier: testVerifier(t)},
-		Signer:  testSigner(t), Rows: rows, Fence: usage.NewFence(),
+		Signer:  testSigner(t), Rows: rows, Fence: usage.Fence{
+			Ends: func(ctx context.Context) (statelog.LogEnds, error) {
+				at, err := log.Stats(ctx)
+				return statelog.LogEnds{First: at.FirstSeq, Last: at.LastSeq}, err
+			},
+			Committed: runner.Committed,
+		},
 		Gates: usage.NewGates(), Waiter: runner, Voids: runner, Identity: runner, NodeID: id,
 		Generation:    func() uint32 { return runner.Committed().Generation },
 		ResolveBudget: 5 * time.Second,
@@ -97,13 +151,32 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 	if err != nil {
 		t.Fatalf("%s: build the write authority: %v", id, err)
 	}
+	// WHAT A CASE STANDS BETWEEN, and the engine's own wiring where it names nothing.
+	reads := logRecords{log: log, VerifiedLog: statelog.VerifiedLog{Log: log, Verifier: testVerifier(t)}}
+	var (
+		records usage.Records = reads
+		appends usage.Log     = authority
+		own     usage.Store   = db
+	)
+	if with.records != nil {
+		records = with.records(reads)
+	}
+	if with.log != nil {
+		appends = with.log(authority)
+	}
+	if with.store != nil {
+		own = with.store(db)
+	}
+	if with.generations == nil {
+		with.generations = unseen
+	}
 	publisher, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(func() time.Time { return now }, nil),
-		Store: db, Log: authority, Estate: db.Replicated().Reader(), NodeID: id, Caught: caught,
-		Generations: unseen,
+		Store: own, Log: appends, Estate: db.Replicated().Reader(), NodeID: id, Caught: runner.Drained,
+		Generations: with.generations,
 		Zone:        func() *time.Location { return santiago },
 		Now:         func() time.Time { return now },
-		FireHistory: fireHistory, Records: intact(id),
+		FireHistory: fireHistory, Records: records,
 	})
 	if err != nil {
 		t.Fatalf("%s: build the publisher: %v", id, err)
@@ -112,7 +185,7 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	done := make(chan error, 1)
 	go func() { done <- runner.Run(ctx) }()
-	n := &fleetNode{id: id, db: db, runner: runner, publisher: publisher}
+	n := &fleetNode{id: id, db: db, runner: runner, publisher: publisher, authority: authority}
 	n.stop = func() {
 		cancel()
 		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
@@ -126,6 +199,11 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 			n.stop()
 		}
 	})
+	select {
+	case <-drained:
+	case <-time.After(45 * time.Second): //fixedwait:liveness
+		t.Fatalf("%s: the applier never reached the end of the log", id)
+	}
 	return n
 }
 

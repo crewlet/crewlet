@@ -1,6 +1,11 @@
 package queue
 
-import "context"
+import (
+	"context"
+	"slices"
+
+	"github.com/google/uuid"
+)
 
 // MaxAside is the most deliveries one attachment holds aside at once
 // ([OutcomeAside]). An aside that would take it past is handed back at the head
@@ -45,4 +50,29 @@ func AsideRoom(ctx context.Context) (int, bool) {
 		return 0, false
 	}
 	return max(room(), 0), true
+}
+
+// Readmits is the keys an attachment's Readmits named since its running handler
+// began, each with the events that EVERY one of them left waiting
+// ([EventQueue.Readmit]). The zero value holds none.
+type Readmits map[string][]uuid.UUID
+
+// With is r with a Readmit of key that left except waiting.
+func (r Readmits) With(key string, except []uuid.UUID) Readmits {
+	if r == nil {
+		r = Readmits{}
+	}
+	stays, again := r[key]
+	if !again {
+		r[key] = slices.Clone(except)
+		return r
+	}
+	r[key] = slices.DeleteFunc(stays, func(id uuid.UUID) bool { return !slices.Contains(except, id) })
+	return r
+}
+
+// Back reports whether event id, set aside under key now, goes straight back.
+func (r Readmits) Back(key string, id uuid.UUID) bool {
+	stays, again := r[key]
+	return again && !slices.Contains(stays, id)
 }

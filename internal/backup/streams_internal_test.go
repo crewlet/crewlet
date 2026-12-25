@@ -53,11 +53,7 @@ func embeddedBroker(t *testing.T) (*nats.Conn, jetstream.JetStream) {
 		t.Fatalf("connect to embedded server: %v", err)
 	}
 	t.Cleanup(nc.Close)
-	js, err := jsapi.Embedded().Client(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
-	return nc, js
+	return nc, SetupClient(t, nc)
 }
 
 // A CONSUMER THAT ENDS UNDER A SNAPSHOT IS A RACE THE BACKUP TAKES AGAIN, held

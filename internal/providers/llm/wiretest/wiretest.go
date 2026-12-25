@@ -292,8 +292,14 @@ func (s *Server) answer(r Request) Reply {
 	return reply
 }
 
-// refuse answers a request the server knows nothing of.
+// refuse answers a request the server knows nothing of. One for a WebSocket is
+// told the server speaks HTTP alone: Codex asks its own provider for one first,
+// and answered 404 it asks six times more, for 7 s, before it falls back.
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request) {
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		w.WriteHeader(http.StatusUpgradeRequired)
+		return
+	}
 	s.mu.Lock()
 	s.refused = append(s.refused, r.Method+" "+r.URL.Path)
 	s.mu.Unlock()

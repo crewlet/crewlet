@@ -864,9 +864,12 @@ A node without `data` keeps no event log of its own: what its seats did is
 handed to the data node that keeps its events, and counted in that node's day.
 Every data node applies every data node's days, so any data node answers for the
 fleet, a node that leaves takes nothing with it (its days stay in every peer's
-rows) and a node that joins later replays them from the stream. Because the node
-is part of the subject, no two nodes ever write one object and nothing is
-arbitrated; an apply replaces the object's rows.
+rows) and a node that joins later replays them from the stream. The node is part
+of the subject, so one node alone derives an object; another writes it only to
+put back what the log lost (below). An apply replaces the object's rows, so every
+write is refused where the log holds a record of the object its writer has not
+read. This log keeps no operation ledger: a write whose acknowledgement was lost,
+and which finds another write's record newest, is decided again on the rows.
 
 A day is cut on the company's clock (`timezone`). A node re-derives today and
 yesterday every tick, so the turn that ended a second before midnight reaches
@@ -960,6 +963,19 @@ otherwise collapse them onto a copy the log lost), and logs
 Re-anchoring](retention.md#re-anchoring-a-recreated-or-restored-log). A node that
 adopts a peer's snapshot does the same for its own days, which the donor's rows can
 lack where the log lost them.
+
+What a node cannot derive again it **puts back**: a day of a node that is gone, or
+one older than the event log's 30 days, that its rows hold and the log lost. Before
+those rows can be replaced, by the log's new records or by a peer's snapshot, the
+node copies them into its own file, and after its own days it publishes them on the
+log for every node. Each is joined with the log's last record of that day, the larger
+of every figure, and sent only where that says more, so three nodes that hold the same
+history write it about once. The node logs `usage_days_saved` when it keeps some, and
+`usage_days_put_back` once they are on the log. Limits: a day past the 181 days goes
+unsent, except for its usage totals; a record from a newer build waits for a build that
+reads it; a day whose rows can't be read isn't kept and is named in `usage_day_not_saved`,
+while the others are; and what only one node held is lost with that node's disk until it is on the
+log again.
 
 History older than 181 days leaves in the same transaction that applies the day
 that makes it old, on every data node alike; there is no sweep.

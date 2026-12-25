@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // A seat holds up to its cap of runs in [Holding] at once, at most one per
@@ -534,10 +536,15 @@ func (c *Coordinator) readmitFreed(ctx context.Context, handle string) {
 // list full may have waited by the choice now ended, though all the list holds
 // waits on a run. One that still waits takes the hold again.
 func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, error) {
+	return c.handBackBut(ctx, handle, key, nil)
+}
+
+// handBackBut is [Coordinator.HandBack] of what waits under key, but except.
+func (c *Coordinator) handBackBut(ctx context.Context, handle, key string, except []uuid.UUID) (int, error) {
 	if c.hold == nil {
 		return 0, nil
 	}
-	n, err := c.hold.Readmit(ctx, handle, key, "")
+	n, err := c.hold.Readmit(ctx, handle, key, "", except...)
 	c.mu.Lock()
 	delete(c.asideFull, handle)
 	c.mu.Unlock()
@@ -548,15 +555,20 @@ func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, er
 // HandBackFrom hands back on handle's inbox what waits aside on turn's run though the
 // run works on: under its [RunKey], and under each conversation its record no longer
 // says it serves, which a recount of the seat frees ([Coordinator.syncSeat]). For a
-// run that handed back a message only its seat's judgement had made its own
-// (internal/engine's intake). What still relates to the run waits on it again. On
+// run that handed a message back. What still relates to the run waits on it again.
+// WHAT THE RUN'S RECORD STILL HOLDS STAYS: one it read is dropped as joined by the
+// dispatch that meets it, after which the run could hand it back no more. On
 // the seat's holder alone, whose inbox it is.
 func (c *Coordinator) HandBackFrom(ctx context.Context, handle, turn string) (int, error) {
 	if _, held := c.leaseOf(handle); !held {
 		return 0, nil
 	}
+	run, _, err := c.pending.Get(ctx, turn)
+	if err != nil {
+		return 0, fmt.Errorf("sandbox: reading what run %s still holds of its seat's mail: %w", turn, err)
+	}
 	c.syncSeat(ctx, handle)
-	return c.HandBack(ctx, handle, RunKey(turn))
+	return c.handBackBut(ctx, handle, RunKey(turn), run.keptWakes())
 }
 
 // HoldForAside holds handle's inbox for a delivery that would wait aside

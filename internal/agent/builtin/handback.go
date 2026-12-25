@@ -55,7 +55,7 @@ func (t *HandBack) Name() string { return HandBackTool }
 // Description is what the run is told the tool is for and when to use it.
 func (t *HandBack) Description() string {
 	return "Hand a message you were given while you work back to its writer, so that a turn of its own answers it " +
-		"once this run leaves the seat. Use it for a message that asks for work your requester's ask does not " +
+		"as soon as the seat has room. Use it for a message that asks for work your requester's ask does not " +
 		"cover. There is no undo."
 }
 
@@ -132,8 +132,8 @@ func (t *HandBack) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 		return nodeFailure(ctx, HandBackTool, err, HandBackTool+" could not record the hand-back",
 			"Call it again with the same messages."), nil
 	}
-	return tools.Result{Output: "Handed back: a turn of its own answers each, which may start only once this run " +
-		"leaves the seat, or another of your runs whose work it is part of does. Do not answer it here, and " +
+	return tools.Result{Output: "Handed back: a turn of its own answers each, as soon as your seat has room for one. " +
+		"One about this run's work, or another of your runs', waits for that run. Do not answer it here, and " +
 		"carry on with your own task."}, nil
 }
 

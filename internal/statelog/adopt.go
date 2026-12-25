@@ -85,6 +85,11 @@ type AdoptDeps struct {
 	// (none for a node that never ran, the old one after a reanchor).
 	Hold func(ctx context.Context, at map[string]DomainPosition) (release func(), err error)
 
+	// Keep is handed the verified copy just before it replaces the live rows, for what
+	// only those hold: an error leaves them in place and ends the join, as this node's
+	// own fault. Nil keeps nothing.
+	Keep func(ctx context.Context, copied ReadEstate) error
+
 	// Close and Reopen bracket the install: both databases must be CLOSED for
 	// the rename, because this process's claim is on the path, not the inode.
 	// A failed close is unwound by a Reopen too, since a close may take the
@@ -576,6 +581,12 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 		return nil, stampErr
 	}
 
+	if a.deps.Keep != nil {
+		if err := a.keep(ctx, part); err != nil {
+			return nil, ownFault(err)
+		}
+	}
+
 	// 9. INSTALL, both databases closed ([AdoptDeps.Close]). A failed close
 	// or install is this node's and nothing was renamed, so each unwinds to
 	// the live file and ends the join: the next offer would meet the same.
@@ -638,6 +649,19 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 			phase, recordErr)
 	}
 	return release, nil
+}
+
+// keep hands the copy at path to [AdoptDeps.Keep], open for as long as that takes.
+func (a *Adopter) keep(ctx context.Context, path string) (err error) {
+	db, err := store.OpenEstate(ctx, store.EstateReplicated, path, store.Options{})
+	if err != nil {
+		return fmt.Errorf("statelog: open %s to keep what it lacks: %w", path, err)
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	if err := a.deps.Keep(ctx, db); err != nil {
+		return fmt.Errorf("statelog: keep what the snapshot lacks: %w", err)
+	}
+	return nil
 }
 
 // WeighBudget is how long a join holds every offer against the logs before the first

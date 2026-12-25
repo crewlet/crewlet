@@ -5,6 +5,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -45,15 +47,16 @@ func (b *Broker) setAsideLocked(sub *subscription, m *consumer, evs []*events.Ev
 	case len(m.aside)+len(evs) > queue.MaxAside:
 		return b.handBackLocked(sub, evs, m.client.maxRedeliveries, asidePast)
 	}
-	entries := make([]asideEntry, 0, len(evs))
+	var back []asideEntry
 	for _, ev := range evs {
-		entries = append(entries, asideEntry{ev: ev, key: key, arrival: sub.arrived[ev]})
+		entry := asideEntry{ev: ev, key: key, arrival: sub.arrived[ev]}
+		if m.readmits.Back(key, ev.ID) {
+			back = append(back, entry)
+			continue
+		}
+		m.aside = append(m.aside, entry)
 	}
-	if _, again := m.readmits[key]; again {
-		sub.mail = prepend(inArrival(entries), sub.mail)
-		return nil
-	}
-	m.aside = append(m.aside, entries...)
+	sub.mail = prepend(inArrival(back), sub.mail)
 	return nil
 }
 
@@ -69,9 +72,9 @@ func inArrival(entries []asideEntry) []*events.Event {
 }
 
 // Readmit puts every delivery this client's consumers of the pair hold aside
-// under key back at the front of the mailbox, in the order the subscription
+// under key, but except, back at the front of the mailbox, in the order the subscription
 // received them, and drains what it can reach ([queue.EventQueue.Readmit]).
-func (q *Queue) Readmit(ctx context.Context, topic, group, key string) (int, error) {
+func (q *Queue) Readmit(ctx context.Context, topic, group, key string, except ...uuid.UUID) (int, error) {
 	q.broker.mu.Lock()
 	if q.notStartedLocked() {
 		q.broker.mu.Unlock()
@@ -84,13 +87,10 @@ func (q *Queue) Readmit(ctx context.Context, topic, group, key string) (int, err
 	}
 	var back []asideEntry
 	for _, m := range sub.membersOf(q) {
-		if m.readmits == nil {
-			m.readmits = map[string]struct{}{}
-		}
-		m.readmits[key] = struct{}{}
+		m.readmits = m.readmits.With(key, except)
 		kept := m.aside[:0]
 		for _, e := range m.aside {
-			if e.key == key {
+			if e.key == key && !slices.Contains(except, e.ev.ID) {
 				back = append(back, e)
 				continue
 			}

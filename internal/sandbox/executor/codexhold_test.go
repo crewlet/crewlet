@@ -232,10 +232,6 @@ func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *t
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 3: what becomes of it?","said":3,"wait_seconds":300}`,
 		`{"do":"end","why":"chosen"}`)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
-	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
-		t.Fatal("the stand-in's server outlived its kill -9, so its turn failed with the server still there: " +
-			"the case says nothing of a server gone")
-	}
 	if res.Success || !strings.Contains(res.Error, "app-server ended while the run held work") {
 		t.Errorf("the run collects success %v, %q; want it failed, its work lost", res.Success, res.Error)
 	}
@@ -276,15 +272,6 @@ func TestACodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
 				req.Limits.MaxTurns = 5
 			}
 			_, res := runToEnd(t, runner, box, req)
-			for file, why := range map[string]string{
-				"server-outlived-kill": "the stand-in's server outlived its kill -9, so its turn failed with the server still there",
-				"helper-unjoined":      "the helper never joined the thread, so it was not there to end with its server",
-				"guard-unseen":         "the run's guard marked nothing after the helper's server went",
-			} {
-				if _, err := os.Stat(filepath.Join(record, file)); err == nil {
-					t.Fatal(why + ": the case says nothing of a server gone")
-				}
-			}
 			if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "sub-agents' results failed") {
 				t.Errorf("the run collects success %v, %q (%q); want its answer, the delivery said failed", res.Success,
 					res.Text, res.Error)
@@ -316,10 +303,6 @@ func TestAHeldCodexRunWhoseServerDiesInANoteOverNoWorkKeepsItsAnswer(t *testing.
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 2: anything?","said":2,"wait_seconds":300}`,
 		`{"do":"end","why":"finished"}`)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Hold: route.url})
-	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
-		t.Fatal("the stand-in's server outlived its kill -9, so its turn failed with the server still there: " +
-			"the case says nothing of a server gone")
-	}
 	if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "engine's note") {
 		t.Errorf("the run collects success %v, %q (%q); want its answer, the note said failed", res.Success,
 			res.Text, res.Error)

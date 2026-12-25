@@ -105,6 +105,11 @@ func (a Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opt
 	if err != nil {
 		return 0, err
 	}
+	// A REDELIVERY, or an older record than these rows hold, writes nothing.
+	held, err := versionOf(ctx, tx, r.Subject)
+	if err != nil || held >= rec.Position.Packed() {
+		return expired, err
+	}
 	var wrote int
 	switch r.Subject.Kind {
 	case KindSeat:
@@ -125,6 +130,39 @@ func (a Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opt
 			"has no apply for", r.Subject, rec.Position)
 	}
 	return expired + wrote, err
+}
+
+// versionOf is the version of the record the rows hold of one object, its packed
+// position, zero where they hold none: the newest among a schedule's or a person's
+// rows, the head row's for every other kind.
+func versionOf(ctx context.Context, tx *sql.Tx, s Subject) (int64, error) {
+	var guards []string
+	key := []any{s.Day, s.Node}
+	switch s.Kind {
+	case KindSeat:
+		guards, key = []string{applySeatHeadSQL}, append(key, s.Seat)
+	case KindSchedule:
+		guards = []string{applyScheduleNewestSQL, applySupersededNewestSQL}
+		key = append(key, s.ScopeType, s.ScopeID, s.Schedule)
+	case KindPerson:
+		guards, key = []string{applyPersonNewestSQL}, append(key, s.Person)
+	case KindRepoRead:
+		guards, key = []string{applyRepoReadHeadSQL}, append(key, s.Repo)
+	case KindMeters:
+		guards = []string{applyMetersHeadSQL}
+	default:
+		return 0, fmt.Errorf("usage: %s is a kind this build holds no rows of", s)
+	}
+	var newest int64
+	for _, guard := range guards {
+		var held sql.NullInt64
+		err := tx.QueryRowContext(ctx, guard, key...).Scan(&held)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, fmt.Errorf("usage: read the version of %s: %w", s, err)
+		}
+		newest = max(newest, held.Int64)
+	}
+	return newest, nil
 }
 
 // expire deletes every row older than the record's day minus the history, but
@@ -156,17 +194,6 @@ func (a Applier) expire(ctx context.Context, tx *sql.Tx, day string) (int, error
 func (a Applier) seat(ctx context.Context, tx *sql.Tx, r Record, at statelog.Position, maxVars int) (int, error) {
 	s := r.Subject
 	version := at.Packed()
-	var held int64
-	switch err := tx.QueryRowContext(ctx, applySeatHeadSQL,
-		s.Day, s.Node, s.Seat).Scan(&held); {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return 0, fmt.Errorf("usage: read the head of %s: %w", s, err)
-	case held >= version:
-		// A REDELIVERY, or an older message than this node already holds.
-		return 0, nil
-	}
-
 	for _, clear := range []struct{ table, query string }{
 		{"usage_tokens", applyClearSeatTokensSQL}, {"usage_reads", applyClearSeatReadsSQL},
 		{"usage_tool_calls", applyClearSeatToolsSQL}, {"usage_turn_ledger", applyClearSeatLedgerSQL},
@@ -319,15 +346,6 @@ func (a Applier) schedule(ctx context.Context, tx *sql.Tx, r Record, at statelog
 	s := r.Subject
 	version := at.Packed()
 	key := []any{s.Day, s.Node, s.ScopeType, s.ScopeID, s.Schedule}
-	for _, guard := range []string{applyScheduleNewestSQL, applySupersededNewestSQL} {
-		var held sql.NullInt64
-		if err := tx.QueryRowContext(ctx, guard, key...).Scan(&held); err != nil {
-			return 0, fmt.Errorf("usage: read the newest version of %s: %w", s, err)
-		}
-		if held.Valid && held.Int64 >= version {
-			return 0, nil
-		}
-	}
 	for _, clear := range []struct{ what, query string }{
 		{"fires", applyClearScheduleSQL}, {"superseded fires", applyClearSupersededSQL},
 	} {
@@ -368,14 +386,6 @@ func (a Applier) schedule(ctx context.Context, tx *sql.Tx, r Record, at statelog
 func (a Applier) person(ctx context.Context, tx *sql.Tx, r Record, at statelog.Position, maxVars int) (int, error) {
 	s := r.Subject
 	version := at.Packed()
-	var held sql.NullInt64
-	if err := tx.QueryRowContext(ctx, applyPersonNewestSQL,
-		s.Day, s.Node, s.Person).Scan(&held); err != nil {
-		return 0, fmt.Errorf("usage: read the newest version of %s: %w", s, err)
-	}
-	if held.Valid && held.Int64 >= version {
-		return 0, nil
-	}
 	if _, err := tx.ExecContext(ctx, applyClearPersonSQL,
 		s.Day, s.Node, s.Person); err != nil {
 		return 0, fmt.Errorf("usage: clear the spend of %s: %w", s, err)
@@ -406,14 +416,6 @@ func (a Applier) person(ctx context.Context, tx *sql.Tx, r Record, at statelog.P
 func (a Applier) repoRead(ctx context.Context, tx *sql.Tx, r Record, at statelog.Position, maxVars int) (int, error) {
 	s := r.Subject
 	version := at.Packed()
-	var held int64
-	switch err := tx.QueryRowContext(ctx, applyRepoReadHeadSQL, s.Day, s.Node, s.Repo).Scan(&held); {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return 0, fmt.Errorf("usage: read the head of %s: %w", s, err)
-	case held >= version:
-		return 0, nil
-	}
 	if _, err := tx.ExecContext(ctx, applyClearRepoReadsSQL, s.Day, s.Node, s.Repo); err != nil {
 		return 0, fmt.Errorf("usage: clear the readers of %s: %w", s, err)
 	}
@@ -451,14 +453,6 @@ func (a Applier) repoRead(ctx context.Context, tx *sql.Tx, r Record, at statelog
 func (a Applier) meters(ctx context.Context, tx *sql.Tx, r Record, at statelog.Position) (int, error) {
 	s := r.Subject
 	version := at.Packed()
-	var held int64
-	switch err := tx.QueryRowContext(ctx, applyMetersHeadSQL, s.Day, s.Node).Scan(&held); {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return 0, fmt.Errorf("usage: read the head of %s: %w", s, err)
-	case held >= version:
-		return 0, nil
-	}
 	m := r.Meters
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_meter_days

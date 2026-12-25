@@ -1,10 +1,10 @@
 package usage
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -119,114 +119,137 @@ const (
 		 WHERE day = ? AND node = ? AND repo_id = ?`
 )
 
-// Applied reads the record the rows `estate` holds for one subject — what the
-// fleet holds of the object, as this node's applier wrote it — and false when
-// it holds none.
-//
-// ONE SNAPSHOT for the head row and the cells, so the two are one state of the
-// estate. A seat-day always writes its head row, and a schedule-day and a
-// person-day a row per fire and per cell, which the publisher never derives
-// without one — so "no row" is "no record applied", which on the publishing
-// node, the subject's only writer, is "none on the log" but for a publish whose
-// answer was unresolved and that landed after all.
+// Applied reads the record the rows `estate` holds for one subject, which is what the
+// fleet holds of the object as this node's applier wrote it, and false when it holds
+// none. The head row and the cells are read in one transaction, so the two are one
+// state of the estate.
 func Applied(ctx context.Context, estate Estate, s Subject) (Record, bool, error) {
-	rec := Record{RecordEnvelope: RecordEnvelope{Subject: s}}
-	held := false
-	err := estate.Read(ctx, func(tx *sql.Tx) error {
-		switch s.Kind {
-		case KindSeat:
-			var (
-				turns   Turns
-				hist    string
-				lastEnd int64
-				code    CodeDay
-				busy    sql.NullInt64
-				working sql.NullInt64
-			)
-			switch err := tx.QueryRowContext(ctx, appliedSeatHeadSQL, s.Day, s.Node, s.Seat).Scan(
-				&rec.Handle, &rec.Role, &turns.Count, &turns.Failed, &turns.Reviewed,
-				&turns.FirstPass, &turns.SentBack, &hist, &lastEnd, &rec.ReadsElided,
-				&rec.ToolsElided, &code.ChangesOpened, &code.ReviewsGiven, &code.FindingsReceived,
-				&code.ChecksFailed, &code.Ejections, &rec.LedgerElided, &rec.RefusalsElided,
-				&rec.LedgerUntallied, &busy, &working); {
-			case errors.Is(err, sql.ErrNoRows):
-				return nil
-			case err != nil:
-				return err
-			}
-			held = true
-			rec.Code = codeDayOf(code)
-			if err := turns.Durations.UnmarshalJSON([]byte(hist)); err != nil {
-				return err
-			}
-			if lastEnd != 0 {
-				turns.LastEndedAt = store.DecodeTime(lastEnd)
-			}
-			if busy.Valid {
-				turns.BusyMS = &busy.Int64
-			}
-			if working.Valid {
-				turns.WorkingMS = &working.Int64
-			}
-			rec.Turns = &turns
-			var err error
-			if rec.Tokens, err = appliedCells(ctx, tx, appliedSeatTokensSQL, nil,
-				s.Day, s.Node, s.Seat); err != nil {
-				return err
-			}
-			if rec.Reads, err = appliedReads(ctx, tx, s); err != nil {
-				return err
-			}
-			if rec.Tools, err = appliedTools(ctx, tx, s); err != nil {
-				return err
-			}
-			if rec.Ledger, err = appliedLedger(ctx, tx, s); err != nil {
-				return err
-			}
-			rec.Refusals, err = appliedRefusals(ctx, tx, s)
-			return err
-		case KindPerson:
-			var err error
-			rec.Tokens, err = appliedCells(ctx, tx, appliedPersonSQL, &rec.Role,
-				s.Day, s.Node, s.Person)
-			held = len(rec.Tokens) > 0
-			return err
-		case KindSchedule:
-			var err error
-			if rec.Fires, err = appliedFires(ctx, tx, s); err != nil {
-				return err
-			}
-			rec.Superseded, err = appliedSuperseded(ctx, tx, s)
-			held = len(rec.Fires) > 0 || len(rec.Superseded) > 0
-			return err
-		case KindRepoRead:
-			switch err := tx.QueryRowContext(ctx, appliedRepoReadHeadSQL, s.Day, s.Node, s.Repo).Scan(
-				&rec.RepoName, &rec.RepoReadersElided); {
-			case errors.Is(err, sql.ErrNoRows):
-				return nil
-			case err != nil:
-				return err
-			}
-			held = true
-			var err error
-			rec.RepoReads, err = appliedRepoReads(ctx, tx, s)
-			return err
-		case KindMeters:
-			m, found, err := appliedMeters(ctx, tx, s)
-			if found {
-				rec.Meters, held = &m, true
-			}
-			return err
-		}
-		return fmt.Errorf("%s is a kind this build holds no rows of", s)
-	})
+	at, err := appliedNow(ctx, estate, s)
+	return at.rec, at.version != 0, err
+}
+
+// applied is what the rows hold of one object: its record and the version it was
+// applied at, zero where they hold none.
+type applied struct {
+	rec     Record
+	version int64
+}
+
+// same reports whether two readings of one object found the same rows. BOTH THE
+// VERSION AND THE CONTENT: a version names a record only within its generation, and a
+// snapshot installed between the readings may bring another record under it.
+func (a applied) same(b applied) (bool, error) {
+	if a.version != b.version || a.version == 0 {
+		return a.version == b.version, nil
+	}
+	one, err := a.rec.Encode()
 	if err != nil {
-		return Record{}, false, fmt.Errorf("usage: read what is applied of %s: %w", s, err)
+		return false, err
 	}
-	if !held {
-		return Record{}, false, nil
+	other, err := b.rec.Encode()
+	return bytes.Equal(one, other), err
+}
+
+// appliedNow is [appliedIn] in one transaction of its own.
+func appliedNow(ctx context.Context, estate Estate, s Subject) (applied, error) {
+	var at applied
+	err := estate.Read(ctx, func(tx *sql.Tx) (err error) {
+		at, err = appliedIn(ctx, tx, s)
+		return err
+	})
+	return at, err
+}
+
+// appliedIn reads what the rows hold of one object, in the caller's transaction.
+func appliedIn(ctx context.Context, tx *sql.Tx, s Subject) (applied, error) {
+	version, err := versionOf(ctx, tx, s)
+	if err != nil || version == 0 {
+		return applied{}, err
 	}
-	return rec, true, nil
+	rec, err := recordIn(ctx, tx, s)
+	if err != nil {
+		return applied{}, fmt.Errorf("usage: read what is applied of %s: %w", s, err)
+	}
+	return applied{rec: rec, version: version}, nil
+}
+
+// recordIn reads the rows of an object [versionOf] found.
+func recordIn(ctx context.Context, tx *sql.Tx, s Subject) (Record, error) {
+	rec := Record{RecordEnvelope: RecordEnvelope{Subject: s}}
+	switch s.Kind {
+	case KindSeat:
+		var (
+			turns   Turns
+			hist    string
+			lastEnd int64
+			code    CodeDay
+			busy    sql.NullInt64
+			working sql.NullInt64
+		)
+		if err := tx.QueryRowContext(ctx, appliedSeatHeadSQL, s.Day, s.Node, s.Seat).Scan(
+			&rec.Handle, &rec.Role, &turns.Count, &turns.Failed, &turns.Reviewed,
+			&turns.FirstPass, &turns.SentBack, &hist, &lastEnd, &rec.ReadsElided,
+			&rec.ToolsElided, &code.ChangesOpened, &code.ReviewsGiven, &code.FindingsReceived,
+			&code.ChecksFailed, &code.Ejections, &rec.LedgerElided, &rec.RefusalsElided,
+			&rec.LedgerUntallied, &busy, &working); err != nil {
+			return rec, err
+		}
+		rec.Code = codeDayOf(code)
+		if err := turns.Durations.UnmarshalJSON([]byte(hist)); err != nil {
+			return rec, err
+		}
+		if lastEnd != 0 {
+			turns.LastEndedAt = store.DecodeTime(lastEnd)
+		}
+		if busy.Valid {
+			turns.BusyMS = &busy.Int64
+		}
+		if working.Valid {
+			turns.WorkingMS = &working.Int64
+		}
+		rec.Turns = &turns
+		var err error
+		if rec.Tokens, err = appliedCells(ctx, tx, appliedSeatTokensSQL, nil,
+			s.Day, s.Node, s.Seat); err != nil {
+			return rec, err
+		}
+		if rec.Reads, err = appliedReads(ctx, tx, s); err != nil {
+			return rec, err
+		}
+		if rec.Tools, err = appliedTools(ctx, tx, s); err != nil {
+			return rec, err
+		}
+		if rec.Ledger, err = appliedLedger(ctx, tx, s); err != nil {
+			return rec, err
+		}
+		rec.Refusals, err = appliedRefusals(ctx, tx, s)
+		return rec, err
+	case KindPerson:
+		var err error
+		rec.Tokens, err = appliedCells(ctx, tx, appliedPersonSQL, &rec.Role,
+			s.Day, s.Node, s.Person)
+		return rec, err
+	case KindSchedule:
+		var err error
+		if rec.Fires, err = appliedFires(ctx, tx, s); err != nil {
+			return rec, err
+		}
+		rec.Superseded, err = appliedSuperseded(ctx, tx, s)
+		return rec, err
+	case KindRepoRead:
+		if err := tx.QueryRowContext(ctx, appliedRepoReadHeadSQL, s.Day, s.Node, s.Repo).Scan(
+			&rec.RepoName, &rec.RepoReadersElided); err != nil {
+			return rec, err
+		}
+		var err error
+		rec.RepoReads, err = appliedRepoReads(ctx, tx, s)
+		return rec, err
+	case KindMeters:
+		m, _, err := appliedMeters(ctx, tx, s)
+		rec.Meters = &m
+		return rec, err
+	}
+	return rec, fmt.Errorf("%s is a kind this build holds no rows of", s)
 }
 
 // appliedCells reads the spend cells one statement names, in cell order —

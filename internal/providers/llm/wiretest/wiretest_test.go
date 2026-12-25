@@ -302,6 +302,29 @@ func TestARequestItHasNoAnswerForIsNamed(t *testing.T) {
 	}
 }
 
+// A REQUEST FOR A WEBSOCKET IS TOLD TO SPEAK HTTP, which is no request left
+// unanswered.
+//
+// Mutation: answer it 404 as any other, and it goes red.
+func TestAWebSocketIsAnsweredThatTheServerSpeaksHTTP(t *testing.T) {
+	t.Parallel()
+	server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply { return wiretest.Reply{} })
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/v1/responses", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	res, err := httpxtest.Pool(t).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusUpgradeRequired || len(server.Refused()) > 0 {
+		t.Errorf("answered %d and named %q, want 426 and none", res.StatusCode, server.Refused())
+	}
+}
+
 // post asks and answers every JSON document of the reply, a stream's in order.
 func post(t *testing.T, url, body string) []any {
 	t.Helper()

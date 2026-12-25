@@ -216,7 +216,7 @@ func (s Subject) Validate() error {
 func (s Subject) validateShared() error {
 	if strings.TrimSpace(s.Node) == "" {
 		return fmt.Errorf("usage: a %s record names no node — the node is half "+
-			"of the object's identity, and the only writer allowed on it", s.Kind)
+			"of the object's identity", s.Kind)
 	}
 	if _, err := period.Parse(period.Day, s.Day, nil); err != nil {
 		return fmt.Errorf("usage: a %s record's day: %w", s.Kind, err)
@@ -326,7 +326,8 @@ type RecordEnvelope struct {
 	// Gen is the generation the writer published in.
 	Gen uint32 `json:"gen,omitempty"`
 
-	// Writer is the publishing node — always the subject's own node.
+	// Writer is the publishing node: the subject's own, or one that puts the day
+	// back after the log lost it (putback.go).
 	Writer string `json:"writer,omitempty"`
 
 	// Scope is the object's path, carried rather than derived so a newer

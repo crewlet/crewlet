@@ -151,8 +151,12 @@ func (Domain) Stream() statelog.StreamSpec {
 		MaxAge:     History,
 		Duplicates: LogDuplicates,
 		Replay:     statelog.ReplayCompacted,
-		// NO ARBITRATED KIND: one writer per subject, the node the day
-		// belongs to, so there is no race and no expectation to form.
+		// NO ARBITRATED KIND, so the applier keeps no anchor of a subject: a write
+		// here is conditional, and reads what it expects off the log itself
+		// ([Publisher.append]). Declared, a kind also promises its caller the
+		// position a write took, which only an operation ledger can answer for
+		// (statelogtest refuses it without one). This writer reports none, and
+		// decides a write whose answer was lost again on the rows.
 		ArbitratedKinds: nil,
 	}
 }
@@ -265,24 +269,37 @@ func NewRows(db store.ReplicatedReader, spec statelog.StreamSpec) (statelog.Rows
 		})
 }
 
-// Fence is this domain's eviction fence, OPEN BY DECLARATION.
+// Fence is this domain's write fence: OPEN to an evicted node, and the framework's own
+// at zero.
 //
 // An evicted node's usage is still what its seats did: its turns ran and its
 // tokens were spent, and a fence here would erase that history from every
 // peer. This domain installs no apply gate, so nothing would drop the record
-// anyway, and nothing waits on its acknowledgement.
-type Fence struct{}
-
-// NewFence builds it.
-func NewFence() Fence { return Fence{} }
+// anyway.
+type Fence struct {
+	// Ends and Committed are [statelog.ZeroFence]'s reads.
+	Ends      func(context.Context) (statelog.LogEnds, error)
+	Committed func() statelog.Position
+}
 
 // Evicted implements [statelog.Fence]. See the type doc for why it is open.
 func (Fence) Evicted(context.Context) (bool, error) { return false, nil }
 
-// ClearForZero implements [statelog.Fence], and is unreachable here: every
-// write is additive and carries no expectation, so nothing ever publishes at
-// an expectation of zero.
-func (Fence) ClearForZero(context.Context, statelog.Position) error { return nil }
+// ClearForZero implements [statelog.Fence]: an object the log holds nothing of is
+// written over whatever this node's rows hold, so they must hold every record the log
+// ever took of it ([statelog.ZeroFence]).
+//
+// NO PUBLISHED FLOOR IS ASKED: it is a sequence at the generation of the node that
+// trimmed, and each node opens its generations of this log alone, so a node at a lower
+// one would be refused every new day for as long as it stays there. The log's first
+// sequence says it all: it is read after the object was found gone, and only a trim or
+// its age, which take the front of a log, removes the last record of one.
+func (f Fence) ClearForZero(ctx context.Context, cursor statelog.Position) error {
+	return statelog.ZeroFence{
+		Evicted: f.Evicted, Ends: f.Ends, Committed: f.Committed,
+		Floor: func(context.Context, uint32) (uint64, error) { return 0, nil },
+	}.ClearForZero(ctx, cursor)
+}
 
 // Gates answers whether a durable record produced rows on no node. NOTHING
 // GATES A USAGE RECORD, which [Applier.Gated] states from the applier's side.

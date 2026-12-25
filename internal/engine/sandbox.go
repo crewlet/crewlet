@@ -3428,16 +3428,16 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 	return h.engine.backends.Queue.ResumeTopic(ctx, subject, group, at, string(inbox.HoldSandbox))
 }
 
-// Readmit hands back the seat's mail set aside under key, freed by turn's run
+// Readmit hands back the seat's mail set aside under key, but except, freed by turn's run
 // leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
 // no turn, whoever ended the wait says so ([Engine.handBackIntakes],
-// [Engine.handBackAsked]).
-func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
+// [Engine.readmitHandedBack], [Engine.handBackAsked]).
+func (h seatHold) Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {
 		return 0, err
 	}
-	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key)
+	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key, except...)
 	detail := "the run they waited on left the seat; they run at the head of its inbox"
 	if key == sandbox.AnyRunKey {
 		detail = "a run of the seat stopped working; what the seat put off is weighed again, ahead of its other mail"
@@ -3560,7 +3560,8 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // admitResume is the coordinator's [sandbox.TurnGate]: the node's own
 // admission ([node.Node.AdmitTurn]), with its refusal named as what an
 // answer's retry waits on, and then the seat's conditions the route's turn
-// would only fail on ([Engine.seatCannotRun]).
+// would only fail on ([Engine.seatCannotRun]), an answer's own among them
+// ([Engine.mayResumeAnswer]).
 //
 // The condition is what the control topic hands a refused completion back by
 // ([controlOutcome]). AN ENGINE WITH NO NODE ADMITS UNDER THE CALLER'S CONTEXT
@@ -3568,7 +3569,19 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // is built ([Engine.turnGate]): boot builds the coordinator before assigning
 // the node, so choosing then would leave every node ungated.
 func (e *Engine) admitResume(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
-	return e.admitHolding(ctx, handle, conversation, route, nil)
+	admitted, release, err := e.admitHolding(ctx, handle, conversation, route, nil)
+	if err != nil || route != sandbox.ResumeAnswer || e.node == nil {
+		return admitted, release, err
+	}
+	// AN ANSWER'S CONDITIONS AGAIN, now that it has its turn: a retry asked them
+	// before it waited for one of the node's, which has no bound, and a pause that
+	// landed meanwhile holds back what has not started. A meet's start asks its own
+	// there ([Engine.runMeetStart]).
+	if refusal, refused := e.mayResumeAnswer(admitted, handle); refused {
+		release()
+		return nil, nil, &sandbox.TurnRefused{Refusal: refusal}
+	}
+	return admitted, release, nil
 }
 
 // admitHolding is [Engine.admitResume] for a turn that comes holding what letGo gives
@@ -3659,7 +3672,7 @@ func (e *Engine) seatCannotRun(ctx context.Context, handle string, route sandbox
 	c := e.Company()
 	// A COMPLETION ON A SEAT THE ENGINE PAUSED FOR A FAILURE THAT WILL
 	// REPEAT waits for the pause to lift: see [Engine.failurePauseRefusal].
-	// An answer's is refused on any pause already ([Engine.mayResumeAnswer]).
+	// An answer's gate refuses it on any pause ([Engine.admitResume]).
 	if route == sandbox.ResumeCompletion {
 		if refusal, held := e.failurePauseRefusal(handle); held {
 			return refusal, true
