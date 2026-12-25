@@ -77,8 +77,11 @@ var alarmMeaning = map[Kind]string{
 		"behind does not take its copy out of service; a position that stops " +
 		"moving does. A log `log_stopped` judges is left out, raised or not.",
 	KindLogStopped: "This node stopped applying a log at a record or a stream it " +
-		"cannot go past, and only somebody can end that. It is raised within a " +
-		"heartbeat of the stop, one alarm naming every such log with why. A shutdown " +
+		"cannot go past, and only somebody can end that. Or its applier has kept " +
+		"failing for " + spoken(ApplyRetryBudget) + ", or the node could not open its " +
+		"replicated database again after replacing it: both are tried again, and the alarm ends " +
+		"with the try that succeeds. It is raised within a " +
+		"heartbeat, one alarm naming every such log with why. A shutdown " +
 		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
 		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
 		"where that needs somebody: the peer is gone, its own snapshots are held " +
