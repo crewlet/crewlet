@@ -1918,12 +1918,12 @@ func TestACopilotBoxHoldsItsOwnCopyToTheRule(t *testing.T) {
 	}
 }
 
-// A COPILOT COMPACTION IS A REQUEST OF THE RUN'S: its summary request records
-// no usage, so the run's count takes each compaction the stream started beside
-// the usage records ([Decoder.Requests]).
+// A COPILOT COMPACTION IS NO STEP OF THE RUN'S: its summary is spend, so the
+// run's count is its agents' usage records alone ([Decoder.Requests]).
 //
-// Mutation: count the usage records alone, and the run counts two of three.
-func TestACopilotCompactionIsARequestOfTheRuns(t *testing.T) {
+// Mutation: count each compaction the stream started, and the run counts three
+// of two.
+func TestACopilotCompactionIsNoStepOfTheRuns(t *testing.T) {
 	stream := strings.Join([]string{
 		`{"type":"session.start","data":{"sessionId":"0b5e0000-0000-4000-8000-000000000001"}}`,
 		`{"type":"session.compaction_start","data":{"compactionAttemptId":"a1","trigger":"threshold"}}`,
@@ -1935,22 +1935,22 @@ func TestACopilotCompactionIsARequestOfTheRuns(t *testing.T) {
 	}, "\n")
 	dec := &copilotEvents{}
 	_ = eachLine(strings.NewReader(stream), dec, maxLineBytes)
-	if dec.Requests() != 3 || dec.Result().Turns != 3 {
-		t.Fatalf("requests %d, turns %d; want the 2 recorded and the compaction's", dec.Requests(), dec.Result().Turns)
+	if dec.Requests() != 2 || dec.Result().Turns != 2 {
+		t.Fatalf("requests %d, turns %d; want the 2 recorded", dec.Requests(), dec.Result().Turns)
 	}
 }
 
 // Every request a Copilot run makes is charged once, a compaction's summary
-// too: it writes no usage record, only its `session.compaction_complete`,
+// too, which is no step: it writes no usage record, only its `session.compaction_complete`,
 // whose usage the script appends after its mark under every awk a box may
 // carry; the stream prints the same events, which are never charged again.
 // The fixture is a 1.0.129 run against a stand-in that answered each of its 10
 // requests (6 of the conversation, 4 summaries) with a usage of its own.
 //
 // Mutation: drop the compaction lines from the script, charge the stream's
-// own `session.compaction_complete`, or count a compaction twice — the case
-// fails.
-func TestEveryCopilotCompactionIsChargedAndCountedOnce(t *testing.T) {
+// own `session.compaction_complete`, or count a compaction's requests as steps —
+// the case fails.
+func TestEveryCopilotCompactionIsChargedOnceAndNoStep(t *testing.T) {
 	events := copilotFixture(t, "compacted-each-request.events.jsonl")
 	file := filepath.Join(t.TempDir(), "events.jsonl")
 	if err := os.WriteFile(file, events, 0o600); err != nil {
@@ -1977,19 +1977,19 @@ func TestEveryCopilotCompactionIsChargedAndCountedOnce(t *testing.T) {
 		if charged.InputTokens != 843045 || charged.OutputTokens != 115 || charged.CacheReadTokens != 0 {
 			t.Errorf("charged %+v, want input 843045 and output 115: the 10 requests, each once", charged)
 		}
-		if got := dec.Requests(); got != 10 {
-			t.Errorf("requests = %d, want the 6 records and the 4 compactions' summaries", got)
+		if got := dec.Requests(); got != 6 {
+			t.Errorf("requests = %d, want the conversation's 6 and none of the 4 compactions'", got)
 		}
 	})
 }
 
 // A compaction the stream started whose usage no line states, as a run killed
-// mid-compaction leaves, still counts one request; one whose usage is stated
-// counts the requests it states, never one more, and marks the run's spend cut.
+// mid-compaction leaves, marks the run's spend cut, and neither it nor one whose
+// usage is stated is a step.
 //
-// Mutation: count compactions by their starts alone, or by their stated
-// requests alone, or leave the unstated one unmarked — the case fails.
-func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) {
+// Mutation: count a compaction by its start or by the requests it states, or
+// leave the unstated one unmarked — the case fails.
+func TestACopilotCompactionWithNoStatedUsageMarksTheSpend(t *testing.T) {
 	lines := strings.Join([]string{
 		`{"type":"session.compaction_start","data":{}}`,
 		`{"type":"session.compaction_start","data":{}}`,
@@ -2000,8 +2000,8 @@ func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) 
 	if err := eachLine(strings.NewReader(lines), dec, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	if got := dec.Requests(); got != 3 {
-		t.Errorf("requests = %d, want the stated compaction's 2 and 1 for the one no line states", got)
+	if got := dec.Requests(); got != 0 {
+		t.Errorf("requests = %d, want neither compaction counted", got)
 	}
 	// ITS TOKENS ARE UNREAD, so the run's figure is a lower bound; with every
 	// compaction stated, it is whole.
@@ -2016,14 +2016,16 @@ func TestACopilotCompactionWithNoStatedUsageStillCountsOneRequest(t *testing.T) 
 	}
 }
 
-// A COMPACTION COPILOT CANCELLED IS ONE REQUEST, STATED: 1.0.129 records its
-// summary's usage as a usage record naming the attempt, and states none in
-// its `session.compaction_complete`. A recorded run cancelled mid-compaction
-// as it shut down: its 7 requests of the conversation and the summary's, each
-// counted once, by the stream and by the live count, its spend whole.
+// A COMPACTION COPILOT CANCELLED IS NO STEP, AND ITS SPEND STATED: 1.0.129
+// records its summary's usage as a usage record naming the attempt, and states
+// none in its `session.compaction_complete`. A recorded run cancelled
+// mid-compaction as it shut down: its 7 requests of the conversation are its
+// steps, by the stream and by the live count, that record too long to read or
+// not, and its spend is whole.
 //
-// Mutation: count the record and the attempt's start both, in either count.
-func TestACopilotCancelledCompactionCountsOnceAndIsStated(t *testing.T) {
+// Mutation: count the record that names an attempt, read or skipped, or the
+// attempt's start, in either count.
+func TestACopilotCancelledCompactionIsNoStepAndIsStated(t *testing.T) {
 	journal := copilotLines(t, "compaction-cancelled.events.jsonl")
 	stream := []string{}
 	tally := &copilotJournalCount{}
@@ -2043,14 +2045,36 @@ func TestACopilotCancelledCompactionCountsOnceAndIsStated(t *testing.T) {
 	if err := eachLine(strings.NewReader(strings.Join(stream, "\n")+"\n"), dec, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	if dec.compactions != 1 || dec.Requests() != 8 {
-		t.Fatalf("%d compactions started, %d requests; want the one cancelled and 8", dec.compactions, dec.Requests())
+	if dec.compactions != 1 || dec.Requests() != 7 {
+		t.Fatalf("%d compactions started, %d requests; want the one cancelled and 7", dec.compactions, dec.Requests())
 	}
 	if gap, why := dec.spendGap(); gap != "" {
 		t.Errorf("the cancelled compaction marks (%q, %q), want its spend stated", gap, why)
 	}
-	if got := tally.requests(); got != 8 {
-		t.Errorf("the live count read %d requests, want 8", got)
+	if got := tally.requests(); got != 7 {
+		t.Errorf("the live count read %d requests, want 7", got)
+	}
+	const bound = 1 << 20
+	long := `{"type":"session.usage_record","data":{"usage":{"model":"` + strings.Repeat("m", bound) + `"}`
+	for what, c := range map[string]struct {
+		end  string
+		want int
+	}{"a cancelled compaction's": {`,"compactionAttemptId":"a1"},"id":"r1"}`, 7}, "a step's": {`},"id":"r2"}`, 8}} {
+		dec, tally := &copilotEvents{}, &copilotJournalCount{}
+		record := long + c.end
+		lines := strings.Join(append(slices.Clone(stream), record), "\n") + "\n"
+		if err := eachLine(strings.NewReader(lines), dec, bound); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range journal[1:] {
+			tally.Line(l)
+		}
+		tally.Skipped(LongLine{Size: int64(len(record)), Bound: bound, Head: []byte(record[:skipHeadBytes]),
+			Tail: []byte(record[len(record)-skipTailBytes:])})
+		if dec.Requests() != c.want || tally.requests() != c.want {
+			t.Errorf("%s record too long to read: %d requests by the stream and %d live, want %d", what,
+				dec.Requests(), tally.requests(), c.want)
+		}
 	}
 }
 
