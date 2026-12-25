@@ -1309,7 +1309,7 @@ func TestARelaunchWritesNoOtherBoxsRecord(t *testing.T) {
 		again.Spec, again.Given = first.Spec, gives(Given{Secrets: []string{thisLaunchs, "sk-of-the-relaunch"}})
 		again.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox}
 		store.mu.Lock()
-		store.unread = kept.Box // NOT READ EITHER, which says nothing of its own box
+		store.unread = "box-of-another"
 		store.mu.Unlock()
 		if _, err := rig.coordinator.Launch(t.Context(), m, again); err != nil {
 			t.Fatalf("the relaunch: %v", err)
