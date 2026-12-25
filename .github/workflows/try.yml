@@ -14,14 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/statelog ./internal/engine'
-          - 'suite ./internal/chatlet'
-          - 'seeds 0-400'
-          - 'seeds 1000000-300'
-          - 'seeds 2000000-400'
-          - 'seeds 3000000-500'
-          - 'seeds 4000000-300'
-          - 'seeds 5000000-300'
+          - 'say ./internal/engine TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty 60'
+          - 'say ./internal/engine TestAPeerLost|TestAReanchorWaits|TestTheReportJudges|TestANodeEvicts 15'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: fb34871b327c33bdaefcc03daa225590eb6938f3
+          ref: 98767ca827e89102b7f7ecd54e4c0d6019238a9e
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
