@@ -305,8 +305,9 @@ const WORDED_FOR_A_PERSON: ReadonlySet<ActErrorCode> = new Set<ActErrorCode>([
  * opposite. Every other code whose sentence asks for a wait is one the
  * engine always answers with a `Retry-After`: `draining`
  * (internal/api/drain.go), `starting` (internal/api/boot.go) and
- * `no_active_revision` (httpjson's `NoActiveRevision`). `engine_failed`
- * (internal/api/standin.go) has one too, and its sentence asks for no wait.
+ * `no_active_revision` (httpjson's `NoActiveRevision`). `engine_failed` and
+ * `engine_stopped` (internal/api/standin.go) have one too, and their sentences
+ * ask for no wait.
  */
 const WAITLESS_WHERE_STUCK: ReadonlySet<ActErrorCode> = new Set<ActErrorCode>([
   "unavailable",

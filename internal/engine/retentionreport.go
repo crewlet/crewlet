@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sort"
 	"time"
@@ -118,6 +119,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// [retention.measureRates] for why a report never searches a log.
 		d.BytesPerDay = r.rateOf(name)
 		d.FloorState = statelog.TrimFloorNoneAtGeneration
+		d.TrimStuck = r.trims.stuck(name)
 		floor, published, floorErr := read.row(name)
 		if floorErr != nil {
 			d.FloorState = statelog.TrimFloorUnreadable
@@ -138,6 +140,15 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			// report, except on a log each node re-anchors for itself.
 			d.TrimFloor = floor.Floor
 			d.BlockedSince = floor.BlockedSince
+			if !floor.UnpurgedSince.IsZero() {
+				// TO THE LAST TICK, never to now: nothing was tried since.
+				d.TrimStuck.Owed = floor.At.Sub(floor.UnpurgedSince)
+				d.TrimStuck.Last, d.TrimStuck.By = floor.At, floor.By
+				if floor.By != r.nodeID && d.TrimStuck.Idle <= statelog.TrimStuckAfter {
+					// It runs, so why this node does not run it is no reason.
+					d.TrimStuck.Why = fmt.Sprintf("node %s was refused, so its own alarm and log say why", floor.By)
+				}
+			}
 			d.Decision = decisionOf(floor)
 			d.FloorState = statelog.TrimFloorPublished
 		}
@@ -184,14 +195,18 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
 		// ONE CAUSE, ONE ALARM: a log another alarm names is left out of `apply_lag`,
-		// a halted one, raised or held off, and one that ends below this node's rows,
-		// from its first reading. The worst of the rest, because the reading describes
-		// one NODE: averaging would hide the one log that is behind.
+		// a halted one, raised or held off, one that ends below this node's rows,
+		// from its first reading, and one whose applier keeps failing. The worst of
+		// the rest, because the reading describes one NODE: averaging would hide the
+		// one log that is behind.
 		refuses, judged := running.runner.Judged()
 		if halt, halted := running.runner.Halted(now); halted {
-			d.Stopped = &halt
+			d.Stopped, judged = &halt, true
 		} else if rewind, rewound := running.runner.Rewound(now); rewound {
 			d.Rewound, judged = &rewind, rewind.Ahead
+		}
+		if failing, retrying := running.runner.Retrying(now); retrying && !judged {
+			d.Stopped, judged = &failing, true
 		}
 		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,

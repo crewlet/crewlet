@@ -21,29 +21,39 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/version"
 )
 
 // engineError is what the engine of a [standInFor] failed at.
 const engineError = "config: /etc/crewlet/crewlet.yaml: store.path is not writable"
 
-// fakeFailedNode is the seam a node whose engine can't run is told through: the orders it was
-// given, the refusal it answers them with, and what the first it takes closes.
-type fakeFailedNode struct {
-	mu     sync.Mutex
-	orders []engine.NodeOrder
-	refuse error
-	asked  chan struct{}
+// fakeDownNode is the seam a node whose engine is down is told through: the orders it was
+// given, the refusal it answers them with, what the first it takes closes, and who has it stay
+// down, until it takes one.
+type fakeDownNode struct {
+	mu      sync.Mutex
+	orders  []engine.NodeOrder
+	refuse  error
+	asked   chan struct{}
+	stopped *engineparent.Stopped
 }
 
-func (n *fakeFailedNode) StartAsked() <-chan struct{} { return n.asked }
+func (n *fakeDownNode) Asked() <-chan struct{} { return n.asked }
 
-func (n *fakeFailedNode) Order(_ context.Context, order engine.NodeOrder) (engine.AwayNode, error) {
+func (n *fakeDownNode) Stays() *engineparent.Stopped {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.stopped
+}
+
+func (n *fakeDownNode) Order(_ context.Context, order engine.NodeOrder) (engine.AwayNode, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.orders = append(n.orders, order)
 	if n.refuse != nil {
 		return engine.AwayNode{}, n.refuse
 	}
+	n.stopped = nil
 	if n.asked != nil {
 		close(n.asked)
 	}
@@ -52,14 +62,14 @@ func (n *fakeFailedNode) Order(_ context.Context, order engine.NodeOrder) (engin
 }
 
 // takes has it take what it is told from here on.
-func (n *fakeFailedNode) takes() {
+func (n *fakeDownNode) takes() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.refuse = nil
 }
 
 // told is what it was told so far.
-func (n *fakeFailedNode) told() []engine.NodeOrder {
+func (n *fakeDownNode) told() []engine.NodeOrder {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return slices.Clone(n.orders)
@@ -69,22 +79,38 @@ func (n *fakeFailedNode) told() []engine.NodeOrder {
 // in ten minutes and which starts the next in five.
 func standInFor(t *testing.T, b config.Bootstrap) *api.Boot {
 	t.Helper()
-	return standInTold(t, b, &fakeFailedNode{})
+	return standInTold(t, b, &fakeDownNode{})
 }
 
 // standInTold is [standInFor] that has node do what somebody tells it.
-func standInTold(t *testing.T, b config.Bootstrap, node *fakeFailedNode) *api.Boot {
+func standInTold(t *testing.T, b config.Bootstrap, node *fakeDownNode) *api.Boot {
 	t.Helper()
 	return standInAfter(t, b, node, 3, engineError)
 }
 
 // standInAfter is [standInTold] once tries engines have failed, the last of them at why.
-func standInAfter(t *testing.T, b config.Bootstrap, node *fakeFailedNode, tries int, why string) *api.Boot {
+func standInAfter(t *testing.T, b config.Bootstrap, node *fakeDownNode, tries int, why string) *api.Boot {
 	t.Helper()
 	now := time.Now()
 	boot, err := api.NewStandIn(&b, "core-1", engineparent.Waiting{
 		Failure: engineparent.Failure{Error: why, Version: "v9.9.9"},
 		Tries:   tries, Since: now.Add(-10 * time.Minute), Next: now.Add(5 * time.Minute)}, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return boot
+}
+
+// stopper is who stopped the node of a [stoppedNode].
+const stopper = "ada@example.test"
+
+// stoppedNode answers for the node b describes, which somebody stopped three hours ago, and has node
+// do what somebody tells it.
+func stoppedNode(t *testing.T, b config.Bootstrap, node *fakeDownNode) *api.Boot {
+	t.Helper()
+	node.stopped = &engineparent.Stopped{By: stopper, ByKind: iam.ActorHuman, OperatorID: "op-1",
+		Since: time.Now().Add(-3 * time.Hour)}
+	boot, err := api.NewStandIn(&b, "core-1", engineparent.Waiting{Stopped: node.stopped}, node)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +126,36 @@ func threeListeners() config.Bootstrap {
 	return b
 }
 
+// saysSoEverywhere holds each of boot's listeners, its probes among them, to a node that is down as
+// word says, for whoever asks to come back in retry seconds. /health names version, and says of what
+// is down exactly what every refusal says under why.
+func saysSoEverywhere(t *testing.T, boot *api.Boot, word, version, why string, says map[string]any, retry string) {
+	t.Helper()
+	rec, body := askBoot(t, boot.Handler(), http.MethodGet, "/health")
+	if want := map[string]any{"status": word, "node": "core-1", "version": version, why: says}; rec.Code !=
+		http.StatusServiceUnavailable || !reflect.DeepEqual(body, want) {
+		t.Errorf("/health = %d %v, want 503 %v", rec.Code, body, want)
+	}
+	rec, body = askBoot(t, boot.Handler(), http.MethodGet, "/ready")
+	if rec.Code != http.StatusServiceUnavailable || body["ready"] != false || body["reason"] != word {
+		t.Errorf("/ready = %d %v, want 503 for %q", rec.Code, body, word)
+	}
+	routes := map[string]http.Handler{"/agents": boot.Handler(), "/webhooks/github": boot.Public()}
+	for path, listener := range routes {
+		rec, body := askBoot(t, listener, http.MethodPost, path)
+		if rec.Code != http.StatusServiceUnavailable || body["error"] != word || body["node"] != "core-1" ||
+			!reflect.DeepEqual(body[why], says) || rec.Header().Get("Retry-After") != retry {
+			t.Errorf("POST %s = %d %v (Retry-After %q), want 503 %q of core-1 for %s s", path, rec.Code, body,
+				rec.Header().Get("Retry-After"), word, retry)
+		}
+	}
+	if rec := sendTo(t, boot.Artifacts(), http.MethodGet, "/t/ticket/index.html"); rec.Code !=
+		http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != retry || rec.Body.Len() != 0 {
+		t.Errorf("the artifact origin = %d %q (Retry-After %q), want its own empty 503 for %s s",
+			rec.Code, rec.Body, rec.Header().Get("Retry-After"), retry)
+	}
+}
+
 // A NODE WHOSE ENGINE CAN'T RUN SAYS SO WHEREVER IT WOULD SERVE, and when to come back: its
 // probes, a route of each listener, and the artifact origin. /health names the release that
 // failed, which need not be the one that answers.
@@ -109,31 +165,8 @@ func TestANodeWhoseEngineCannotRunSaysSoWhereverItWouldServe(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		boot := standInFor(t, threeListeners())
-		failed := map[string]any{"tries": 3.0, "since": "1999-12-31T23:50:00Z", "next_try": "2000-01-01T00:05:00Z"}
-
-		rec, body := askBoot(t, boot.Handler(), http.MethodGet, "/health")
-		if want := map[string]any{"status": api.StatusEngineFailed, "node": "core-1", "version": "v9.9.9",
-			"failed": failed}; rec.Code != http.StatusServiceUnavailable || !reflect.DeepEqual(body, want) {
-			t.Errorf("/health = %d %v, want 503 %v", rec.Code, body, want)
-		}
-		rec, body = askBoot(t, boot.Handler(), http.MethodGet, "/ready")
-		if rec.Code != http.StatusServiceUnavailable || body["ready"] != false || body["reason"] != api.ReasonEngineFailed {
-			t.Errorf("/ready = %d %v, want 503 for %q", rec.Code, body, api.ReasonEngineFailed)
-		}
-		routes := map[string]http.Handler{"/agents": boot.Handler(), "/webhooks/github": boot.Public()}
-		for path, listener := range routes {
-			rec, body := askBoot(t, listener, http.MethodPost, path)
-			if rec.Code != http.StatusServiceUnavailable || body["error"] != string(httpjson.CodeEngineFailed) ||
-				!reflect.DeepEqual(body["failed"], failed) || rec.Header().Get("Retry-After") != "300" {
-				t.Errorf("POST %s = %d %v (Retry-After %q), want 503 %q until the next try", path, rec.Code, body,
-					rec.Header().Get("Retry-After"), httpjson.CodeEngineFailed)
-			}
-		}
-		if rec := sendTo(t, boot.Artifacts(), http.MethodGet, "/t/ticket/index.html"); rec.Code !=
-			http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "300" || rec.Body.Len() != 0 {
-			t.Errorf("the artifact origin = %d %q (Retry-After %q), want its own empty 503 until the next try",
-				rec.Code, rec.Body, rec.Header().Get("Retry-After"))
-		}
+		saysSoEverywhere(t, boot, api.StatusEngineFailed, "v9.9.9", "failed", map[string]any{"tries": 3.0,
+			"since": "1999-12-31T23:50:00Z", "next_try": "2000-01-01T00:05:00Z"}, "300")
 		// A NEXT TRY THAT IS LATE IS STILL WORTH WAITING FOR: with no Retry-After it would
 		// read as a node no wait brings back.
 		time.Sleep(6 * time.Minute)
@@ -143,16 +176,30 @@ func TestANodeWhoseEngineCannotRunSaysSoWhereverItWouldServe(t *testing.T) {
 	})
 }
 
-// WHY THE ENGINE FAILED IS TOLD TO THE NODE'S OWN ADMINS ALONE, on every listener, and
-// everybody else where to find it: an error names files, addresses and what a document holds.
+// SO DOES ONE THAT SOMEBODY STOPPED, however long ago that was: whoever watches it reads that it is
+// down on purpose, and when it comes back is somebody's word, which a caller may ask for once a minute.
 //
-// Mutation: tell whoever asks, or any token the node knows; or put it in /health.
-func TestWhyAnEngineFailedIsToldToTheNodesOwnAdminsAlone(t *testing.T) {
+// Mutation: answer any of them as a starting node or as one that failed, or with no Retry-After.
+func TestAStoppedNodeSaysSoWhereverItWouldServe(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		boot := stoppedNode(t, threeListeners(), &fakeDownNode{})
+		for range 2 {
+			saysSoEverywhere(t, boot, api.StatusEngineStopped, version.String(), "stopped",
+				map[string]any{"since": "1999-12-31T21:00:00Z"}, "60")
+			time.Sleep(20 * 24 * time.Hour)
+		}
+	})
+}
+
+// toldToAdminsAlone holds boot to telling secret to a token of the node's own with admin, and to
+// everybody else instead in its place. /health tells neither.
+func toldToAdminsAlone(t *testing.T, down func(t *testing.T, b config.Bootstrap) *api.Boot, secret, instead string) {
+	t.Helper()
 	b := threeListeners()
 	b.API.Auth.Tokens = append(b.API.Auth.Tokens,
 		config.APIToken{ID: "reader", Token: "reads-alone", Grants: []iam.Grant{iam.GrantWorklet}})
-	boot := standInFor(t, b)
+	boot := down(t, b)
 	for listener, at := range map[string]struct {
 		http.Handler
 		path string
@@ -165,14 +212,103 @@ func TestWhyAnEngineFailedIsToldToTheNodesOwnAdminsAlone(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			at.ServeHTTP(rec, r)
-			told := strings.Contains(rec.Body.String(), "store.path is not writable")
+			told := strings.Contains(rec.Body.String(), secret)
 			if want := admin && listener != "/health"; told != want {
-				t.Errorf("%s told bearer %q why: %t, want %t (%s)", listener, bearer, told, want, rec.Body)
+				t.Errorf("%s told bearer %q %q: %t, want %t (%s)", listener, bearer, secret, told, want, rec.Body)
 			}
-			if listener != "/health" && !admin && !strings.Contains(rec.Body.String(), "this node's log") {
-				t.Errorf("%s doesn't tell bearer %q where to find out why: %s", listener, bearer, rec.Body)
+			if listener != "/health" && !admin && !strings.Contains(rec.Body.String(), instead) {
+				t.Errorf("%s doesn't tell bearer %q %q: %s", listener, bearer, instead, rec.Body)
 			}
 		}
+	}
+}
+
+// WHY THE ENGINE FAILED IS TOLD TO THE NODE'S OWN ADMINS ALONE, on every listener, and
+// everybody else where to find it: an error names files, addresses and what a document holds.
+//
+// Mutation: tell whoever asks, or any token the node knows; or put it in /health.
+func TestWhyAnEngineFailedIsToldToTheNodesOwnAdminsAlone(t *testing.T) {
+	t.Parallel()
+	toldToAdminsAlone(t, standInFor, "store.path is not writable", "this node's log")
+}
+
+// SO IS WHO STOPPED A NODE, who may be a person: everybody else reads that somebody did.
+//
+// Mutation: tell whoever asks, or any token the node knows; or put it in /health.
+func TestWhoStoppedANodeIsToldToItsOwnAdminsAlone(t *testing.T) {
+	t.Parallel()
+	toldToAdminsAlone(t, func(t *testing.T, b config.Bootstrap) *api.Boot {
+		return stoppedNode(t, b, &fakeDownNode{})
+	}, stopper, "Somebody stopped this node")
+}
+
+// WHAT A STAND-IN SAYS IS WHAT ITS NODE WAS TOLD LAST, and with nothing told, how it came to be down.
+// The node may be told at any moment, over the fleet too, so between two answers no other is given:
+// not that an engine can't run which somebody has stopped, nor the other way round.
+//
+// Mutation: go by what it stands in for alone, or by what it was told only where that was a start; take
+// a stopped node that was just told to start for one whose engine failed.
+func TestAStandInSaysWhatItsNodeWasToldLast(t *testing.T) {
+	t.Parallel()
+	told := make(chan struct{})
+	close(told)
+	by := &engineparent.Stopped{By: stopper, ByKind: iam.ActorHuman, Since: time.Now()}
+	for name, tc := range map[string]struct {
+		// before is who had stopped it, nil for one whose engine failed, and stays who has it stay
+		// down by now. asked is closed once it was told anything.
+		before, stays *engineparent.Stopped
+		asked         chan struct{}
+		says          string
+	}{
+		"its engine failed":                {says: api.StatusEngineFailed},
+		"it failed, and is started":        {asked: told, says: api.StatusStarting},
+		"it failed, and is stopped":        {asked: told, stays: by, says: api.StatusEngineStopped},
+		"it failed, and is being stopped":  {stays: by, says: api.StatusEngineStopped},
+		"it was stopped":                   {before: by, stays: by, says: api.StatusEngineStopped},
+		"it was stopped, and is started":   {before: by, asked: told, says: api.StatusStarting},
+		"it was stopped, and just started": {before: by, says: api.StatusStarting},
+	} {
+		b := threeListeners()
+		boot, err := api.NewStandIn(&b, "core-1", engineparent.Waiting{Stopped: tc.before, Tries: 1},
+			&fakeDownNode{asked: tc.asked, stopped: tc.stays})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, body := askBoot(t, boot.Handler(), http.MethodGet, "/health"); body["status"] != tc.says {
+			t.Errorf("%s: /health says %v, want %q", name, body, tc.says)
+		}
+		if _, body := askBoot(t, boot.Handler(), http.MethodGet, "/ready"); body["reason"] != tc.says {
+			t.Errorf("%s: /ready says %v, want %q", name, body, tc.says)
+		}
+		if rec := opened(boot.Handler(), "/", "secret"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: a person gets %d %s, want a page that says so", name, rec.Code, rec.Body)
+		}
+	}
+}
+
+// A NODE THAT WAS STOPPED IS STARTED AT ITS OWN ADDRESS AS WELL, which on a company's only node is the
+// one place left to ask. Nothing else is done to it there, and why not is said as anywhere else.
+//
+// Mutation: take no order of a stopped node, or leave a refusal of its own unworded.
+func TestAnAdminHasAStoppedNodeStartedAtItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	node := &fakeDownNode{asked: make(chan struct{}), refuse: engine.ErrNodeStopped}
+	boot := stoppedNode(t, threeListeners(), node)
+	if _, body := askBoot(t, boot.Handler(), http.MethodGet, "/agents"); !strings.Contains(fmt.Sprint(body["hint"]),
+		"`crewlet fleet start core-1`") {
+		t.Errorf("a refusal doesn't say how to have the node started: %v", body)
+	}
+	rec, body := askBoot(t, boot.Handler(), http.MethodPost, "/fleet/drain/core-1?confirm=core-1")
+	if rec.Code != http.StatusConflict || body["error"] != string(httpjson.CodeNodeStopped) || body["hint"] == nil {
+		t.Errorf("a drain it refuses is answered %d %v, want the 409 of a node that is stopped", rec.Code, body)
+	}
+	node.takes()
+	if rec, body = askBoot(t, boot.Handler(), http.MethodPost, "/fleet/start/core-1?confirm=core-1"); rec.Code !=
+		http.StatusAccepted || body["state"] != "gone" {
+		t.Errorf("a start is answered %d %v, want 202 and what the node says of itself", rec.Code, body)
+	}
+	if rec, body = askBoot(t, boot.Handler(), http.MethodGet, "/health"); body["status"] != api.StatusStarting {
+		t.Errorf("/health = %d %v once it was told, want a node that is starting", rec.Code, body)
 	}
 }
 
@@ -183,7 +319,7 @@ func TestWhyAnEngineFailedIsToldToTheNodesOwnAdminsAlone(t *testing.T) {
 // Mutation: drop the mode, take an order that names the node once, or answer a refusal as taken.
 func TestAnAdminHasAFailedNodeStartedAtItsOwnAddress(t *testing.T) {
 	t.Parallel()
-	node := &fakeFailedNode{}
+	node := &fakeDownNode{}
 	boot := standInTold(t, threeListeners(), node)
 	if _, body := askBoot(t, boot.Handler(), http.MethodGet, "/agents"); !strings.Contains(fmt.Sprint(body["hint"]),
 		"`crewlet fleet start core-1`") {
@@ -224,7 +360,7 @@ func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 		config.APIToken{ID: "reader", Token: "reads-alone", Grants: []iam.Grant{iam.GrantWorklet}})
 	seats := threeListeners()
 	seats.Node.Roles = []string{"seats"}
-	node := &fakeFailedNode{}
+	node := &fakeDownNode{}
 	stopping := standInTold(t, b, node)
 	stopping.Stopping()
 	for name, tc := range map[string]struct {
@@ -267,7 +403,7 @@ func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 // Mutation: go on saying that the engine failed until the listeners close.
 func TestAFailedNodeToldToStartIsStarting(t *testing.T) {
 	t.Parallel()
-	node := &fakeFailedNode{asked: make(chan struct{})}
+	node := &fakeDownNode{asked: make(chan struct{})}
 	boot := standInTold(t, threeListeners(), node)
 	close(node.asked)
 	rec, body := askBoot(t, boot.Handler(), http.MethodGet, "/health")

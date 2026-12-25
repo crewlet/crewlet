@@ -156,6 +156,12 @@ const (
 	// one stays quiet.
 	BoxRoomHeldAlarm = 10 * time.Minute
 
+	// SealedBoxAlarm is how long a conversation's messages may wait for its box
+	// before a person is told. TEN MINUTES, for ObjectsRaiseGrace's reason: an
+	// election, a broker's restart and a provider's blip pass within it, and so do
+	// the first four tries, half a minute, one, two and four apart.
+	SealedBoxAlarm = 10 * time.Minute
+
 	// SpendUnreadWindow is how long a launch whose spend Crewlet could not
 	// read whole keeps `spend_unread` up: a seat's daily cap, the shortest
 	// window a budget counts, is a company day, so the alarm stands as long
@@ -350,6 +356,9 @@ const (
 	// KindRunHoldTurnedAway is the node's: runs it launched, held open for work
 	// still running, whose reports the fleet has not taken.
 	KindRunHoldTurnedAway Kind = "run_hold_turned_away"
+	// KindSealedBoxWaits is the node's: conversations of its agents whose box cannot
+	// be restored yet, their messages waiting for it, and boxes that cannot be sealed yet.
+	KindSealedBoxWaits Kind = "sealed_box_waits"
 	// KindReadingCountsOver is the node's: its capped runs' counts.
 	KindReadingCountsOver Kind = "reading_counts_over_budget"
 	// KindSpendUnread is the node's event log's: a launch whose spend Crewlet
@@ -459,6 +468,9 @@ type Reading struct {
 	// TrimBlockedBy names the term holding it. Per DOMAIN.
 	TrimBlockedFor time.Duration
 	TrimBlockedBy  string
+
+	// TrimStuck is the trim standing still for no term's sake. Per DOMAIN.
+	TrimStuck TrimStuck
 
 	// TrimPastWindow is how many of the log's sequences lie below the age term:
 	// records older than ReplayWindow that a blocked trim is keeping. Per
@@ -733,6 +745,24 @@ type Reading struct {
 	HoldsTurnedAway     int
 	HoldsTurnedAwaySeat string
 	HoldsTurnedAwayFor  time.Duration
+
+	// SealedBoxWaits is how many conversations of this node's agents have messages
+	// waiting for their box, sealed to move, to be restored, SealedBoxSeat and
+	// SealedBoxFor the one waiting longest and for how long, and SealedBoxWhy what
+	// its last try failed for. Zero where none waits.
+	SealedBoxWaits int
+	SealedBoxSeat  string
+	SealedBoxFor   time.Duration
+	SealedBoxWhy   string
+
+	// SealsPutOff is how many kept boxes past this node's budget wait to be sealed because
+	// what a seal needs does not answer, SealsPutOffSeat the seat of the one kept longest,
+	// SealsPutOffFor how long it has been so and SealsPutOffWhy what did not answer. Zero
+	// where none waits.
+	SealsPutOff     int
+	SealsPutOffSeat string
+	SealsPutOffFor  time.Duration
+	SealsPutOffWhy  string
 
 	// SpendUnread is how many launch records this node's event log keeps from
 	// the last [SpendUnreadWindow] whose spend Crewlet could not read whole
@@ -1160,7 +1190,8 @@ type AlarmDomain struct {
 	// log raises no [KindTrimBlocked] to say it.
 	Detail string `json:"detail"`
 
-	// Term is the trim term holding this log, where the alarm is about its trim:
+	// Term is the trim term holding this log, where the alarm is about its trim
+	// and that runs ([TrimStuck]):
 	// under [KindTrimBlocked], and under [KindBackupAge] for a log the backup
 	// term holds, which raises no [KindTrimBlocked]. It is the term's own name,
 	// which `crewlet retention status` prints and the retention guide is
@@ -1259,8 +1290,9 @@ var table = []rule{
 	},
 	{
 		// Per log, and at once: nothing the node does on its own ends a halt
-		// ([Runner.Halted]). It takes a halted log out of [KindApplyLag] and of
-		// [KindReadRefusals], so one stop is one alarm.
+		// ([Runner.Halted]), and a failure being retried ([Runner.Retrying]) has
+		// taken the copy out of service already. It takes such a log out of
+		// [KindApplyLag] and of [KindReadRefusals], so one stop is one alarm.
 		kind:        KindLogStopped,
 		halts:       true,
 		environment: true,
@@ -1458,13 +1490,17 @@ var table = []rule{
 		// tick the block's resolution (`blocked_since` moves only with the trim);
 		// and only while the log holds a record past the window. The term is a
 		// field ([AlarmDomain.Term]), not in the sentence: one alarm carries logs
-		// held by different terms.
+		// held by different terms. A trim that does not run, or removes nothing,
+		// is judged first and at once whatever the log holds: its row is old news.
 		kind:  KindTrimBlocked,
 		title: "Log cleanup is stuck",
 		person: "A data log's cleanup has stalled, so the log keeps growing toward its size limit. " +
 			"Fix what is holding it.",
 		perLog: true,
 		fires: func(r Reading) (string, bool) {
+			if detail, stuck := r.TrimStuck.said(); stuck {
+				return detail, true
+			}
 			if r.TrimBlockedBy == "" || r.ReplayWindow <= 0 || r.TrimPastWindow == 0 {
 				return "", false
 			}
@@ -1473,7 +1509,11 @@ var table = []rule{
 					spoken(r.TrimBlockedFor), r.TrimPastWindow, spoken(r.ReplayWindow)),
 				r.TrimBlockedFor > r.ReplayWindow+TrimInterval
 		},
-		remedy: "The term holding each log names what to fix, and `crewlet " +
+		remedy: "Where a line says that the trim has not run, or removed nothing, " +
+			"do what its reason asks for: bring the copy it names back into service, " +
+			"or look at the node it names. One data node whose copies all serve is " +
+			"enough to run the trim for every log. Otherwise the " +
+			"term holding each log names what to fix, and `crewlet " +
 			"retention status` prints it with what it has and what it wants. " +
 			"Until it is fixed the log grows toward its ceiling by a day of " +
 			"records every day.",
@@ -2248,6 +2288,38 @@ var table = []rule{
 			"run_hold_unanswered lines for the run, which say which, and see that a node holds the seat. After " +
 			"three check intervals the run is ended and its turn resumed with what it did. See " +
 			"docs/concepts/code-sandbox.md, Who decides when a run ends.",
+	},
+	{
+		kind:  KindSealedBoxWaits,
+		local: true,
+		title: "An agent's last work cannot be reached",
+		person: "An agent's last work cannot be stored or read back, so its messages may wait. " +
+			"Check that the file storage answers.",
+		fires: func(r Reading) (string, bool) {
+			var said []string
+			if r.SealedBoxWaits > 0 && r.SealedBoxFor > SealedBoxAlarm {
+				said = append(said, fmt.Sprintf("%d conversation(s) of this node's agents wait for their box to be "+
+					"restored, %s's for %s, past %s; what failed last: %s", r.SealedBoxWaits, r.SealedBoxSeat,
+					spoken(r.SealedBoxFor), spoken(SealedBoxAlarm), r.SealedBoxWhy))
+			}
+			if r.SealsPutOff > 0 && r.SealsPutOffFor > SealedBoxAlarm {
+				said = append(said, fmt.Sprintf("%d box(es) of this node wait to be sealed to make room, the "+
+					"oldest %s's, for %s, past %s; what failed last: %s", r.SealsPutOff, r.SealsPutOffSeat,
+					spoken(r.SealsPutOffFor), spoken(SealedBoxAlarm), r.SealsPutOffWhy))
+			}
+			return strings.Join(said, "; "), len(said) > 0
+		},
+		remedy: "The box holds what the agent left uncommitted, so its conversation waits for it rather than start " +
+			"without, and a box that cannot be sealed stays on the node's disk until less than 5 GiB is free, or " +
+			"past a kept_boxes_max_bytes you set, where the oldest are deleted. The detail says what did not answer: " +
+			"the object store holding the box (its endpoint, its credentials, the network between), the executor log or the coordination store, a registry a setup " +
+			"step downloads from, a node a rolling upgrade has yet to reach, or the node keeping the box. Where that " +
+			"node runs and doesn't answer, check the network between the two and restart it; where its engine doesn't " +
+			"start, its log says why. Stopped (`crewlet fleet stop`), or evicted (`crewlet retention evict`), it is " +
+			"waited for no longer and the turn starts in a new box. The node looks again every five " +
+			"minutes at most, spending no delivery, and the turn runs once all of it answers. The " +
+			"wait ends once the box is almost seven days old. See docs/concepts/code-sandbox.md, A restore that fails " +
+			"keeps the sealed box.",
 	},
 	{
 		// Either kind: a cut figure counts against the cap short too.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,11 +104,27 @@ func (w *wayIn) reach(ctx context.Context) (*fleetReached, error) {
 
 // failing is node-a, whose engine, process 1, failed the third time in a row, as the process called
 // boot answers for it, until the case ends.
-func (w *wayIn) failing(t *testing.T, boot string) *FailedNode {
+func (w *wayIn) failing(t *testing.T, boot string) *DownNode {
 	t.Helper()
 	at := time.Now().UTC()
-	n := newFailedNode("node-a", "node-a:"+boot, "node-a:1", coord.NodeFailure{Error: "no such key", Version: "v1", Tries: 3,
-		Since: at.Add(-time.Minute), NextTry: at.Add(time.Hour)}, awayTTL,
+	return w.down(t, boot, "node-a:1", coord.NodeFailure{Error: "no such key", Version: "v1", Tries: 3,
+		Since: at.Add(-time.Minute), NextTry: at.Add(time.Hour)})
+}
+
+// stopped is node-a, which ada had stopped a minute ago, as the process called boot answers for it,
+// until the case ends.
+func (w *wayIn) stopped(t *testing.T, boot string) *DownNode {
+	t.Helper()
+	by := whoStopped(ordered("node-a", "1", coord.AwayStop))
+	by.Since = by.Since.Add(-time.Minute)
+	return w.down(t, boot, "", coord.NodeFailure{}).stoppedBy(*by)
+}
+
+// down is node-a as the process called boot answers for it, until the case ends, once the engine
+// follows has failed.
+func (w *wayIn) down(t *testing.T, boot, follows string, failed coord.NodeFailure) *DownNode {
+	t.Helper()
+	n := newDownNode("node-a", "node-a:"+boot, follows, failed, awayTTL,
 		nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")), w.reach)
 	t.Cleanup(func() {
 		if n.end != nil {
@@ -122,15 +139,49 @@ func (w *wayIn) failing(t *testing.T, boot string) *FailedNode {
 
 // startsWhenAsked has n end once it was told to start, as what stands in for its engine
 // does.
-func startsWhenAsked(t *testing.T, n *FailedNode) {
+func startsWhenAsked(t *testing.T, n *DownNode) {
 	t.Helper()
 	go func() {
 		select {
-		case <-n.StartAsked():
+		case <-n.Asked():
 			n.Leave(t.Context(), true)
 		case <-t.Context().Done():
 		}
 	}()
+}
+
+// holdsTheStart keeps whatever says on the record that node-a's engine is started from it until let
+// is called. It is called before anything writes there.
+func (w *wayIn) holdsTheStart() (let func()) {
+	said := make(chan struct{})
+	w.writes = func(away coord.NodesAway) {
+		if entry, _ := away.Of("node-a"); entry.State == coord.AwayGone {
+			<-said
+		}
+	}
+	return func() { close(said) }
+}
+
+// answeredOnceSaid is what ask, which has a node's engine started, is answered: nothing before the
+// record says so, which let lets it.
+func answeredOnceSaid(t *testing.T, let func(), ask func() (AwayNode, error)) AwayNode {
+	t.Helper()
+	var says AwayNode
+	answered := make(chan error, 1)
+	go func() {
+		var err error
+		says, err = ask()
+		answered <- err
+	}()
+	synctest.Wait()
+	if len(answered) > 0 {
+		t.Error("it is answered before its last word is said")
+	}
+	let()
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+	return says
 }
 
 // leaves puts entry on the record as the last word of the process before.
@@ -556,14 +607,14 @@ func TestAFailedNodeGoesByTheFleetsClock(t *testing.T) {
 // one for maintenance failed, or take one of the two orders alone.
 func TestAFailedNodeIsStartedByWhoeverAsks(t *testing.T) {
 	t.Parallel()
-	for door, at := range map[string]func(*testing.T, *toldFleet, *FailedNode) func(context.Context, NodeOrder) (AwayNode, error){
-		"from another node": func(t *testing.T, f *toldFleet, _ *FailedNode) func(context.Context, NodeOrder) (AwayNode, error) {
+	for door, at := range map[string]func(*testing.T, *toldFleet, *DownNode) func(context.Context, NodeOrder) (AwayNode, error){
+		"from another node": func(t *testing.T, f *toldFleet, _ *DownNode) func(context.Context, NodeOrder) (AwayNode, error) {
 			b := f.started(t, "node-b", nil)
 			return func(ctx context.Context, order NodeOrder) (AwayNode, error) {
 				return b.FleetNodes().Order(ctx, "node-a", order)
 			}
 		},
-		"at its own address": func(_ *testing.T, _ *toldFleet, n *FailedNode) func(context.Context, NodeOrder) (AwayNode, error) {
+		"at its own address": func(_ *testing.T, _ *toldFleet, n *DownNode) func(context.Context, NodeOrder) (AwayNode, error) {
 			return n.Order
 		},
 	} {
@@ -586,33 +637,16 @@ func TestAFailedNodeIsStartedByWhoeverAsks(t *testing.T) {
 					if err := n.starts.AskMode(mode.asked); err != nil {
 						t.Fatal(err)
 					}
-					order, lastWord := at(t, f, n), make(chan struct{})
-					w.writes = func(away coord.NodesAway) {
-						if entry, _ := away.Of("node-a"); entry.State == coord.AwayGone {
-							<-lastWord
-						}
-					}
+					order, let := at(t, f, n), w.holdsTheStart()
 					n.Start(t.Context())
 					startsWhenAsked(t, n)
 					if entry, away := standsAs(t, w, "node-a"); !away || entry.State != coord.AwayFailed {
 						t.Fatalf("the premise: the record says %+v (standing: %v)", entry, away)
 					}
 					before := time.Now()
-					var says AwayNode
-					answered := make(chan error, 1)
-					go func() {
-						var err error
-						says, err = order(t.Context(), NodeOrder{Op: mode.op, Mode: mode.named, By: ada})
-						answered <- err
-					}()
-					synctest.Wait()
-					if len(answered) > 0 {
-						t.Error("it is answered before its last word is said")
-					}
-					close(lastWord)
-					if err := <-answered; err != nil {
-						t.Fatal(err)
-					}
+					says := answeredOnceSaid(t, let, func() (AwayNode, error) {
+						return order(t.Context(), NodeOrder{Op: mode.op, Mode: mode.named, By: ada})
+					})
 					entry, away := standsAs(t, w, "node-a")
 					if !away || entry.Reason != coord.AwayRestart || entry.State != coord.AwayGone || entry.Failed != nil ||
 						entry.By != "ada" || entry.OperatorID != "op-1" || entry.Mode != string(mode.want) {
@@ -633,14 +667,25 @@ func TestAFailedNodeIsStartedByWhoeverAsks(t *testing.T) {
 	}
 }
 
-// A NODE WHOSE ENGINE CAN'T RUN IS STARTED AND TOLD NOTHING ELSE, and that once: it runs nothing
-// to drain, and whoever has it started again is told what the first was, but in another mode. A
-// start that can't be made in the mode it names isn't taken either, or the engine would come up
-// at work where somebody asked for maintenance.
+// startsNowhere is the files of a node that can keep none: beside a folder that is a file, which
+// refuses root's write too.
+func startsNowhere(t *testing.T) nodestart.Files {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return nodestart.Beside(filepath.Join(file, "crewlet.db"))
+}
+
+// A NODE WHOSE ENGINE CAN'T RUN IS STARTED ONCE AND NEVER DRAINED: it runs nothing to drain, and
+// whoever has it started again is told what the first was, but in another mode. A start that can't
+// be made in the mode it names isn't taken either, or the engine would come up at work where
+// somebody asked for maintenance.
 //
 // Mutation: take a drain for a start, take a second one or refuse it, or start in whatever mode
 // there is.
-func TestAFailedNodeIsToldNothingButToStart(t *testing.T) {
+func TestAFailedNodeIsStartedOnceAndNeverDrained(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		n := into(newToldFleet()).failing(t, "stand-in")
@@ -659,16 +704,11 @@ func TestAFailedNodeIsToldNothingButToStart(t *testing.T) {
 				t.Errorf("%+v is answered %v, want %v", tc.order, err, tc.want)
 			}
 		}
-		// A FOLDER THAT IS A FILE, which refuses root's write too.
-		file := filepath.Join(t.TempDir(), "file")
-		if err := os.WriteFile(file, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		n.starts = nodestart.Beside(filepath.Join(file, "crewlet.db"))
+		n.starts = startsNowhere(t)
 		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}); err == nil {
 			t.Error("a start whose mode couldn't be kept was taken")
 		}
-		if n.startAsked.is() {
+		if n.asked.is() {
 			t.Fatal("the engine is started for an order that was refused")
 		}
 		// THAT SAME FOLDER may be what the engine fails at, and is no reason to refuse a start
@@ -705,7 +745,7 @@ func TestAFailedNodeThatIsStoppedIsNotStarted(t *testing.T) {
 			_, err := n.Order(t.Context(), start)
 			answered <- err
 		}()
-		<-n.StartAsked()
+		<-n.Asked()
 		n.Leave(t.Context(), false)
 		if err := <-answered; !errors.Is(err, ErrNodeStopping) {
 			t.Errorf("the start is answered %v, want that the node is stopping", err)
@@ -800,4 +840,209 @@ func TestARestartOfAFailedNodeIsJudgedByTheFleetsClock(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A NODE THAT WAS STOPPED SAYS SO FOR AS LONG AS SOMETHING ANSWERS FOR IT, with who has it so, and
+// since when, and holds nobody up. Once nothing does, it is on the record still, as one whose start
+// is up to its machine. The engine's last word is what is known of it before that.
+//
+// Mutation: say it once; hold another node up by it; take it off the record as its word lapses, or
+// say that it failed.
+func TestAStoppedNodeSaysSoForAsLongAsSomethingAnswersForIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		w := into(f)
+		b := f.started(t, "node-b", nil)
+		n := w.stopped(t, "stand-in")
+		w.leaves(t, isDown(n.told, clockHere().DeadlineIn(awayTTL)))
+		want := *n.Stays()
+		n.Start(t.Context())
+		for range 5 {
+			time.Sleep(awayTTL)
+			entry, stands := standsAs(t, w, "node-a")
+			if !stands || entry.State != coord.AwayStopped || entry.Reason != coord.AwayStop || entry.Boot != n.process ||
+				entry.Failed != nil || *whoStopped(entry) != want {
+				t.Fatalf("the record says %+v (standing: %v), want a node that %+v had stopped", entry, stands, want)
+			}
+			if others, err := b.away.others(t.Context()); err != nil || len(others) > 0 {
+				t.Fatalf("it holds another node up: %+v (%v)", others, err)
+			}
+		}
+		if stays := n.Stays(); n.asked.is() || stays == nil || *stays != want {
+			t.Errorf("nobody told it anything, and it says to stay down for %+v (told: %v), want for %+v", stays, n.asked.is(), want)
+		}
+		n.end()
+		<-n.ended
+		time.Sleep(awayTTL + time.Second)
+		away, err := b.FleetNodes().Away(t.Context())
+		if err != nil || len(away) != 1 || away[0].State != coord.AwayStopped || !away[0].Overdue {
+			t.Errorf("the fleet says %+v is away (%v), want a stopped node that nothing answers for", away, err)
+		}
+	})
+}
+
+// A STOPPED NODE IS STARTED BY WHOEVER ASKS, once, in the mode they name, from another node or at its
+// own address, and told nothing else: it has no work to give up, and to stop is what it does. What
+// it was stopped by is over with the start, which the record says is under way as it is answered.
+//
+// Mutation: answer before that is said; end for a stop it was told already, or make whoever says it
+// again the one who stopped it; take a drain; go on saying that it stays down.
+func TestAStoppedNodeIsStartedByWhoeverAsks(t *testing.T) {
+	t.Parallel()
+	for door, from := range map[string]bool{"from another node": true, "at its own address": false} {
+		for name, order := range map[string]NodeOrder{
+			"by a start": start, "by a restart": restart, "in a mode": {Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada},
+		} {
+			t.Run(door+" "+name, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					f := newToldFleet()
+					w := into(f)
+					n := w.stopped(t, "stand-in")
+					tell := n.Order
+					if from {
+						b := f.started(t, "node-b", nil)
+						tell = func(ctx context.Context, order NodeOrder) (AwayNode, error) {
+							return b.FleetNodes().Order(ctx, "node-a", order)
+						}
+					}
+					let := w.holdsTheStart()
+					n.Start(t.Context())
+					before, _ := standsAs(t, w, "node-a")
+					for told, want := range map[NodeOp]error{NodeStop: nil, NodeDrain: ErrNodeStopped} {
+						bo := NodeOrder{Op: told, By: ada}
+						bo.By.Name = "bo"
+						says, err := tell(t.Context(), bo)
+						if !errors.Is(err, want) || err == nil && (says.By != "ada" || !says.Since.Equal(before.Since)) {
+							t.Errorf("a %s is answered %+v (%v), want %v", told, says, err, want)
+						}
+					}
+					if synctest.Wait(); n.asked.is() {
+						t.Fatal("what stands in for the engine ends, though the node does already what it was told")
+					}
+
+					startsWhenAsked(t, n)
+					says := answeredOnceSaid(t, let, func() (AwayNode, error) { return tell(t.Context(), order) })
+					entry, away := standsAs(t, w, "node-a")
+					if !away || entry.State != coord.AwayGone || entry.Reason != coord.AwayRestart || entry.Mode != string(order.Mode) ||
+						entry.By != "ada" || !entry.Since.After(before.Since) || says != awayNode(entry, clockHere()) {
+						t.Errorf("whoever asked is told %+v and the record says %+v (standing: %v), want both a start under way",
+							says, entry, away)
+					}
+					if kept, err := n.starts.AskedMode(); err != nil || kept != order.Mode || n.Stays() != nil {
+						t.Errorf("its engine is started in the mode %q (%v), or stays down for %+v", kept, err, n.Stays())
+					}
+				})
+			})
+		}
+	}
+}
+
+// AN ENGINE THAT FAILS IS STARTED NO MORE ONCE SOMEBODY STOPS ITS NODE, which needs nobody's leave: the
+// node is down already. It is a stopped one from then on, whatever its engine failed at, and until
+// something stands in for it as one, nobody is asked. Once somebody has it started it runs as its
+// command line says: what asked for another mode ended with the stop.
+//
+// Mutation: judge it by who else is there, or take it for a start; keep why it failed; stand past
+// the process that said it; take a start before the next one is there; keep the mode, or refuse
+// the stop where it can't be forgotten.
+func TestAFailedNodeThatSomebodyStopsStaysDown(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		w := into(f)
+		w.leaves(t, goneFor(returnWithin))
+		n, b := w.failing(t, "stand-in"), f.started(t, "node-b", nil)
+		if err := n.starts.AskMode(statelog.ModeSeal); err != nil {
+			t.Fatal(err)
+		}
+		n.Start(t.Context())
+		startsWhenAsked(t, n)
+		synctest.Wait()
+		bo := stop
+		bo.By.Name = "bo"
+		says, err := b.FleetNodes().Order(t.Context(), "node-a", bo)
+		if err != nil || says.State != coord.AwayStopped || says.By != "bo" || says.Failed != nil {
+			t.Fatalf("the stop is answered %+v (%v), want a node that bo stopped", says, err)
+		}
+		if stays := n.Stays(); !n.asked.is() || stays == nil || stays.By != "bo" || !stays.Since.Equal(says.Since) {
+			t.Errorf("what stands in for its engine ends: %v, for a node that stays down for %+v", n.asked.is(), stays)
+		}
+		entry, stands := standsAs(t, w, "node-a")
+		if want := isDown(n.told, entry.Until); !stands || !reflect.DeepEqual(entry, want) {
+			t.Errorf("the record says %+v (standing: %v), want %+v until something stands in for the engine", entry, stands, want)
+		}
+		if _, err := n.Order(t.Context(), start); !errors.Is(err, ErrNodeStopping) {
+			t.Errorf("a start as it ends is answered %v, want that the node is stopping", err)
+		}
+		if again, err := n.Order(t.Context(), stop); err != nil || again.By != "bo" {
+			t.Errorf("a second stop is answered %+v (%v), want what the first was", again, err)
+		}
+		if mode, err := n.starts.AskedMode(); err != nil || mode != "" {
+			t.Errorf("the next start is asked to run in the mode %q (%v), want none", mode, err)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		n := into(newToldFleet()).failing(t, "stand-in")
+		n.starts = startsNowhere(t)
+		n.Start(t.Context())
+		startsWhenAsked(t, n)
+		if says, err := n.Order(t.Context(), stop); err != nil || says.State != coord.AwayStopped {
+			t.Errorf("a stop of a node whose folder can't be written is answered %+v (%v)", says, err)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		n := into(newToldFleet()).failing(t, "stand-in")
+		n.Start(t.Context())
+		answered := make(chan error, 1)
+		go func() {
+			_, err := n.Order(t.Context(), stop)
+			answered <- err
+		}()
+		<-n.Asked()
+		if _, err := n.Order(t.Context(), start); !errors.Is(err, ErrNodeStopping) {
+			t.Errorf("a start of a node that was just told to stop is answered %v, want that the node is stopping", err)
+		}
+		n.Leave(t.Context(), true)
+		if err := <-answered; err != nil || n.Stays() == nil {
+			t.Errorf("the stop is answered %v, and the node stays down for %+v", err, n.Stays())
+		}
+	})
+}
+
+// A STOPPED NODE WHOSE MACHINE STOPS TOO IS STOPPED STILL, and nothing answers for it. One that was
+// just told to start owes nobody that: whoever asked hears that it is stopping.
+//
+// Mutation: take the first off the record, or have it stand; leave the second on it, or say that it
+// started.
+func TestAStoppedNodeWhoseMachineStopsToo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := into(newToldFleet())
+		n := w.stopped(t, "stand-in")
+		n.Start(t.Context())
+		synctest.Wait()
+		n.Leave(t.Context(), false)
+		if entry, stands := standsAs(t, w, "node-a"); stands || entry.State != coord.AwayStopped || entry.By != "ada" {
+			t.Errorf("the record says %+v (standing: %v), want ada's stop, which nothing answers for", entry, stands)
+		}
+
+		n = w.stopped(t, "stand-in-2")
+		n.Start(t.Context())
+		synctest.Wait()
+		answered := make(chan error, 1)
+		go func() {
+			_, err := n.Order(t.Context(), start)
+			answered <- err
+		}()
+		<-n.Asked()
+		n.Leave(t.Context(), false)
+		if err := <-answered; !errors.Is(err, ErrNodeStopping) {
+			t.Errorf("the start is answered %v, want that the node is stopping", err)
+		}
+		if entry, _ := standsAs(t, w, "node-a"); entry.Node != "" {
+			t.Errorf("a node that somebody had started again is on the record: %+v", entry)
+		}
+	})
 }

@@ -2,6 +2,8 @@ package node_test
 
 import (
 	"context"
+	"iter"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -205,4 +207,63 @@ func TestADrainThatStopsWaitingEndsItsTurnsFirst(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A DRAIN GOES ON HOLDING THE SEATS IT IS TOLD OF, renewed, each until it is named no more, and says
+// for how much work: whoever holds a seat serves the tools of its runs, wherever those run. Every
+// other is given back as soon as the node's turns are over.
+//
+// Mutation: give every seat back at once, or go on holding one that is named no more; say nothing
+// of the work, or go on saying it once the drain is over; ask before the turns are.
+func TestADrainKeepsTheSeatsThatStillHaveWork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		keeps, asked := make(chan map[string]int), make(chan struct{})
+		g := gatedFleetWith(t, 2, nil, func(cfg *node.Config) {
+			cfg.Keeps = func(context.Context) iter.Seq[map[string]int] {
+				close(asked)
+				return func(yield func(map[string]int) bool) {
+					for kept := range keeps {
+						if !yield(kept) {
+							return
+						}
+					}
+				}
+			}
+		}, func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() }, "ceo", "cto", "eng")
+		_, finish := admit(t.Context(), t, g.n, "eng")
+
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			g.n.Drain(t.Context())
+		}()
+		synctest.Wait()
+		select {
+		case <-asked:
+			t.Fatal("the seats to keep are asked for while a turn still runs")
+		default:
+		}
+		finish()
+		for _, kept := range []map[string]int{{"ceo": 2, "cto": 1}, {"cto": 1}} {
+			keeps <- kept
+			time.Sleep(10 * fleetTTL)
+			want, work := []string{}, 0
+			for handle, pieces := range kept {
+				want, work = append(want, handle), work+pieces
+			}
+			slices.Sort(want)
+			if held := g.n.Host().Held(); !slices.Equal(held, want) {
+				t.Fatalf("told to keep %v the node holds %v", kept, held)
+			}
+			if got := g.n.Unfinished(); got != work {
+				t.Errorf("told to keep %v the node says that %d pieces of work run, want %d", kept, got, work)
+			}
+		}
+		close(keeps)
+		<-drained
+		if held, work := g.n.Host().Held(), g.n.Unfinished(); len(held) != 0 || work != 0 {
+			t.Errorf("after its drain the node holds %v for %d pieces of work, want nothing", held, work)
+		}
+	})
 }

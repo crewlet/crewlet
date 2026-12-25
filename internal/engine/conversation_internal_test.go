@@ -512,6 +512,12 @@ func (k conversingLaunch) launch(t *testing.T, l *agentLauncher, basis runner.Se
 	if basis.ContinuesBase() {
 		req.Session = &runner.SessionContinuation{Basis: basis,
 			Replaced: "## A new turn of this conversation begins here\n\n" + req.Brief}
+		if base := basis.Base; base.BoxLost || base.Sealed != nil {
+			req.Session.Unreachable = "## Its last box could not be reached\n\n" + req.Brief
+		}
+		if basis.Base.Sealed != nil {
+			req.Session.Restored = "## Its last box moved here\n\n" + req.Brief
+		}
 	}
 	var decided []runner.SessionDecision
 	req.Decided = func(d runner.SessionDecision) { decided = append(decided, d) }

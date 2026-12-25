@@ -439,6 +439,97 @@ func TestANodeToldToRestartWhileItWaitsDoesAtOnce(t *testing.T) {
 	p.startedOnce()
 }
 
+// down reads what the caretaker standing in for a node that was stopped was told: who said so.
+func (p *parent) down(part, by string) (pid int) {
+	p.t.Helper()
+	var ppid int
+	p.line("caretaker %d below %d", &pid, &ppid)
+	if ppid != p.cmd.Process.Pid {
+		p.t.Errorf("the caretaker is below %d, want the engine's parent, %d", ppid, p.cmd.Process.Pid)
+	}
+	p.line(part + ": stopped by " + by + ", a human with session:1, at 2026-12-25T16:00:00Z.")
+	return pid
+}
+
+// staysDown is a parent whose engine was told to stay down, and has ended, on an error: no more is
+// asked of it.
+func staysDown(t *testing.T, part ...string) *parent {
+	t.Helper()
+	var pid, ppid int
+	p := run(t, append([]string{"stopped", strconv.Itoa(failing)}, part...)...)
+	p.line("stays down %d below %d", &pid, &ppid)
+	p.goOn()
+	return p
+}
+
+// A NODE THAT WAS TOLD TO STAY DOWN DOES, for as long as nobody has its engine started, and a
+// caretaker answers for it meanwhile and is told who said so. The one that has it started is
+// that one, and the engine starts as the one before it asked. A node that is told to end while
+// it is down ends well, whatever its engine ended on: it was wanted down.
+//
+// Mutation: end with the engine, start the next one by itself, as this one was, or end the node
+// as its engine did.
+func TestANodeThatWasStoppedStaysDownUntilSomebodyHasItStarted(t *testing.T) {
+	t.Parallel()
+	p := staysDown(t, "once")
+	p.down("stopped,3", "ada")
+	p.signal(syscall.SIGTERM)
+	p.line("let go, and the engine starts: false")
+	p.endedWith(0)
+	p.startedOnce()
+
+	var up, below int
+	p = staysDown(t, "restarts", "once")
+	p.down("stopped,3,restarts", "ada")
+	p.line("up %d below %d", &up, &below)
+}
+
+// THERE IS ALWAYS SOMEBODY TO HAVE A STOPPED NODE STARTED: a caretaker that asks to be followed, as
+// one does whose node's file has changed, is so at once and by one that is told what it said,
+// and one that ends without a word is after a while. A node that ends between two of them ends
+// well as well, and starts no more.
+//
+// Mutation: wait before every one, start one that ended without a word again at once, or one more
+// as the node ends, start the engine then, or say of each what the engine said.
+func TestAStoppedNodeAlwaysHasACaretaker(t *testing.T) {
+	t.Parallel()
+	p := staysDown(t, "follow", "once")
+	p.down("stopped,3,follow", "ada")
+	p.down("stopped,3,follow", "bob") // Nothing here says that it is due.
+	p.signal(syscall.SIGTERM)
+	p.line("let go, and the engine starts: false")
+	p.endedWith(0)
+	p.startedOnce()
+
+	p = staysDown(t, "ends", "once")
+	p.down("stopped,3,ends", "ada")
+	p.line("waits")
+	p.due()
+	p.down("stopped,3,ends", "ada")
+	p.line("waits")
+	p.signal(syscall.SIGTERM)
+	p.endedWith(0)
+	p.startedOnce()
+	if more, _ := p.lines.ReadString('\n'); more != "" {
+		t.Errorf("another was started of a node told to end, and said %q", more)
+	}
+}
+
+// A NODE WHOSE ENGINE CAN'T START CAN BE STOPPED AS WELL: its caretaker is told to, and from then
+// on no engine is tried.
+//
+// Mutation: go on trying it.
+func TestANodeWhoseEngineFailedCanBeStopped(t *testing.T) {
+	t.Parallel()
+	p := run(t, "fails", "old", "stops", "once")
+	p.caretaker("fails,old,stops", "broker 1 is away [v1]", 1)
+	p.down("fails,old,stops", "bob")
+	p.signal(syscall.SIGTERM)
+	p.line("let go, and the engine starts: false")
+	p.endedWith(0)
+	p.startedOnce()
+}
+
 // A CARETAKER THAT DOESN'T LET GO IS ENDED, and the next engine starts only then: it would
 // hold the addresses that one answers at, and the node would wait for good on the one
 // process that is there only for while it waits.
@@ -497,21 +588,26 @@ func TestAnEngineWhoseProgramIsMissingIsFollowedByAnother(t *testing.T) {
 	p.line("up %d below %d", &pid, &ppid)
 }
 
-// A STOP OUTRANKS A RESTART: a node told to stop while its engine is on the way down
-// for a restart stays down.
+// WHAT RUNS A NODE OUTRANKS WHAT ITS ENGINE ASKED FOR: one told to end while its engine is on
+// the way down, for a restart or to stay there, ends with it.
 //
-// Mutation: start the engine again whenever it asked.
-func TestANodeToldToStopIsNotStartedAgain(t *testing.T) {
+// Mutation: start the engine again whenever it asked, or a caretaker whenever it is to stay down.
+func TestANodeToldToEndIsFollowedByNothing(t *testing.T) {
 	t.Parallel()
-	var pid, ppid int
-	p := run(t, "again", "0")
-	p.line("again %d below %d", &pid, &ppid)
-	p.signal(syscall.SIGTERM)
-	p.line("stopping") // so the parent has its signal before its engine ends
-	p.goOn()
-	p.endedWith(0)
-	if more, _ := p.lines.ReadString('\n'); more != "" {
-		t.Errorf("an engine was started again, and said %q", more)
+	for part, says := range map[string]string{"again": "again %d below %d", "stopped": "stays down %d below %d"} {
+		t.Run(part, func(t *testing.T) {
+			t.Parallel()
+			var pid, ppid int
+			p := run(t, part, "0", "once")
+			p.line(says, &pid, &ppid)
+			p.signal(syscall.SIGTERM)
+			p.line("stopping") // so the parent has its signal before its engine ends
+			p.goOn()
+			p.endedWith(0)
+			if more, _ := p.lines.ReadString('\n'); more != "" {
+				t.Errorf("something was started after it, and said %q", more)
+			}
+		})
 	}
 }
 
@@ -631,8 +727,8 @@ func TestAnEngineOnItsOwnHasNoParent(t *testing.T) {
 	if err != nil || alone.Beside() {
 		t.Fatalf("Of() = a parent %t, %v; want none", alone.Beside(), err)
 	}
-	if err := alone.Again(); err != nil {
-		t.Errorf("Again() = %v, want nothing to say", err)
+	if err := errors.Join(alone.Again(), alone.StayDown(stoppedBy("ada"))); err != nil {
+		t.Errorf("saying what is to follow it = %v, want nothing to say", err)
 	}
 	select {
 	case <-alone.Stopped():

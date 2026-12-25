@@ -23,6 +23,7 @@ func ownMeasuresAlarming() statelog.Reading {
 		BoxRoomHeld: 1, BoxRoomHeldSeat: "swe", BoxRoomHeldFor: time.Hour,
 		BoxQuotaHeld: 1, BoxQuotaHeldSeat: "qa", BoxQuotaHeldFor: time.Hour,
 		HoldsTurnedAway: 1, HoldsTurnedAwaySeat: "swe", HoldsTurnedAwayFor: 2 * time.Hour,
+		SealedBoxWaits: 1, SealedBoxSeat: "swe", SealedBoxFor: time.Hour, SealedBoxWhy: "no answer",
 		ReadingCounts: 3, ReadingCountsHeld: 180 << 20, ReadingBudget: 100 << 20,
 		SpendUnread: 1, SpendUnreadUnknown: 1, SpendUnreadSeat: "swe", SpendUnreadAgo: time.Hour,
 		ClockSkew: 2 * time.Hour, ClockSkewNodes: 3, ClockSkewApart: true, ClockSkewBound: time.Hour,
@@ -33,7 +34,7 @@ func ownMeasuresAlarming() statelog.Reading {
 
 // EVERY LOCAL RULE FIRES FROM THE NODE'S OWN MEASURES ALONE, both ways: what a
 // node running no state log raises from its own measures is exactly the local
-// kinds, the eleven a seat-only node can meet, and the whole table raises no
+// kinds, the twelve a seat-only node can meet, and the whole table raises no
 // other kind from them. A rule marked local that read a log's or the fleet's
 // inputs would never fire on such a node; a rule left unmarked would never be
 // judged there.
@@ -44,7 +45,7 @@ func TestEveryLocalRuleFiresFromTheNodesOwnMeasuresAlone(t *testing.T) {
 	t.Parallel()
 	want := []statelog.Kind{statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
 		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxRoomHeld,
-		statelog.KindBoxQuotaHeld, statelog.KindRunHoldTurnedAway,
+		statelog.KindBoxQuotaHeld, statelog.KindRunHoldTurnedAway, statelog.KindSealedBoxWaits,
 		statelog.KindSpendUnread, statelog.KindReadingCountsOver, statelog.KindClockSkew}
 	slices.Sort(want)
 	local := slices.Sorted(slices.Values(statelog.LocalKinds()))

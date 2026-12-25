@@ -30,8 +30,9 @@
  * ends, so the retry reaches a peer behind a load balancer, or this node once
  * it has restarted. So is a starting node's `503 starting`, for the same
  * reason the other way round: the node is about to serve, and the retry
- * reaches it once it does. So is a `503 engine_failed`: the server starts its
- * engine again by itself. And so is a `503 seat_holders_unavailable` that
+ * reaches it once it does. So is a `503 engine_failed`, since the server starts
+ * its engine again by itself, and a `503 engine_stopped`, since somebody may start
+ * it, or a load balancer finds a peer. And so is a `503 seat_holders_unavailable` that
  * names a wait: the node could not read just now who holds the seats the
  * draft removes, so it stored nothing, and the retry asks again once it can.
  * Each of those names its wait, and the retry waits exactly that.
@@ -178,6 +179,8 @@ export function uncheckedSentence(outcome: Extract<CheckOutcome, { status: "unch
       return "This node is still starting.";
     case "engine_failed":
       return "This node’s engine can’t run.";
+    case "engine_stopped":
+      return "This node was stopped.";
     case "unavailable":
       return outcome.detail;
     case "unanswered":
@@ -285,6 +288,7 @@ export function classifyCheck(
     case "draining":
     case "starting":
     case "engine_failed":
+    case "engine_stopped":
     case "unavailable":
       return {
         status: "unchecked",

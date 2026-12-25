@@ -33,6 +33,10 @@ func (l LaunchRecord) beingEnded() bool {
 	return l.EndedAtTurnCap || l.EndedPastHarness || l.EndedHeld != ""
 }
 
+// beingEnded is [LaunchRecord.beingEnded], or the job was lost: what a lost one
+// still does counts for nothing, as its round is carried on.
+func (r PendingRun) beingEnded() bool { return r.Launch.beingEnded() || r.Lost != nil }
+
 // endedToAsk reports whether the launching node ended the job for the person it
 // asked ([HeldAsked]): its question is kept, so it parks on it.
 func (l LaunchRecord) endedToAsk() bool { return l.EndedHeld == HeldAsked }

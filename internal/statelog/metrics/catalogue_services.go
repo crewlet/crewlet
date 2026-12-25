@@ -208,9 +208,10 @@ func serviceInstruments() []Instrument {
 				"because it came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
 				"decisions beside the same runs; `room` for a wake waiting for " +
-				"room on the node and `quota` for one waiting for room in the " +
-				"quota of its box's namespace, where the seat may have no run " +
-				"at all; or `none`. `wakes_spent` climbing " +
+				"room on the node, `quota` for one waiting for room in the " +
+				"quota of its box's namespace and `sealed` for one whose " +
+				"conversation's sealed box could not be restored yet, where the " +
+				"seat may have no run at all; or `none`. `wakes_spent` climbing " +
 				"is a seat whose runs are written to faster than they read, and " +
 				"`intake_failed` climbing one whose `intake` chain is failing. The " +
 				"`seat_wake_left_queued`, `seat_wake_aside` and `seat_intake_decided` " +
@@ -456,17 +457,15 @@ func serviceInstruments() []Instrument {
 				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
 				"not be read back whole), " +
 				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
-				"another node, and the object store is not s3), `restore_busy` " +
-				"(sealed, and the node's restores stayed busy past the launch's " +
-				"wait), or kept on another node, asked to seal it, and " +
-				"`archive_slow` (no answer within the launch's wait), " +
-				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
-				"`keeper_gone` (no process of that node took the ask), " +
+				"another node, and the object store is not s3), or kept on another node, asked to seal it, and " +
+				"`keeper_refused` or `keeper_gone` (no engine runs on that " +
+				"node and none is starting), " +
 				"`setup_unknown` (its last launch's listing of what its setup left " +
 				"in its harness's shared memory is unknown), " +
 				"`claim_unreachable` (a kubernetes home whose claim no pod could " +
-				"mount within the take's wait), or `unstartable` (three launches in " +
-				"a row failed in it). Mostly " +
+				"mount within the take's wait), `unstartable` (three launches in " +
+				"a row failed in it), or `unanswered` (what holds it did not answer for 15 minutes, for a turn " +
+				"whose messages cannot wait: a meet's start, or a turn that resumed). Mostly " +
 				"`evicted` is a node whose `kept_boxes_max_bytes`, or a namespace " +
 				"whose claim quota, is too small for its conversations.",
 		},
@@ -493,12 +492,14 @@ func serviceInstruments() []Instrument {
 		{
 			Name: ExecutorBoxArchiveWait, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"answer"},
-			Shows: "How long a conversation's next turn launched on this node " +
-				"waited for the node keeping its last turn's box to seal it to " +
-				"move here, by `answer`: `sealed` (restored next), `unsealed` (no " +
-				"box to move, its reason counted on `crewlet.executor.next_turn.box`), " +
+			Shows: "How long a conversation's next turn launched on this node, " +
+				"or the check before one while its message waits, waited for the " +
+				"node keeping its last turn's box to seal it to move here, by " +
+				"`answer`: `sealed` (restored next), `unsealed` (no box to move, " +
+				"its reason counted on `crewlet.executor.next_turn.box`), " +
 				"`busy`, `returning` (a failed launch was still giving the box back as " +
-				"the turn's wait ran out), `refused`, `withdrawn` (the keeper draining or restarting), " +
+				"the turn's wait ran out), `later` (the coordination store, the log or " +
+				"the object store did not answer the keeper, so the message waits), `refused`, `withdrawn` (the keeper draining or restarting), " +
 				"`none` (no answer within the six minutes a launch waits), " +
 				"`unserved` (no process of that node serves the ask: gone, or an " +
 				"older build) or `unsent`. Near six minutes is a keeper sealing at " +

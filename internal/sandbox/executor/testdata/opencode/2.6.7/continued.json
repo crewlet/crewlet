@@ -1,0 +1,1057 @@
+{
+  "info": {
+    "id": "ses_114cecae174e7e2c5cf880e9e019c0fd",
+    "projectID": "global",
+    "model": {
+      "id": "stand-in",
+      "providerID": "standin",
+      "variant": "default"
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 18171,
+      "output": 351,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    },
+    "outcome": "succeeded",
+    "time": {
+      "created": 1798220055186,
+      "updated": 1798220109696,
+      "busy": 1798220106269,
+      "idle": 1798220109708
+    },
+    "title": "crewlet",
+    "location": {
+      "directory": "/home/user/workspace"
+    }
+  },
+  "messages": [
+    {
+      "id": "msg_2ae4482b0001jH4xDnwNLjLn5r",
+      "time": {
+        "created": 1798220055269
+      },
+      "text": "measure-main: go step by step",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_2ae4482fd001SHXGmdPURkB4Dx",
+      "time": {
+        "created": 1798220055301,
+        "firstToken": 1798220055343,
+        "streamed": 1798220055374,
+        "completed": 1798220056113
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000001",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-1"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-1\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220055349,
+            "ran": 1798220055367,
+            "completed": 1798220056094
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1001,
+        "output": 11,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae448669001APPsx0NvCWn9qC",
+      "time": {
+        "created": 1798220056191,
+        "firstToken": 1798220056231,
+        "streamed": 1798220056257,
+        "completed": 1798220056658
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000003",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-2"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-2\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220056237,
+            "ran": 1798220056250,
+            "completed": 1798220056648
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1002,
+        "output": 12,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae4488770013nSBV9hmF6uC6q",
+      "time": {
+        "created": 1798220056709,
+        "firstToken": 1798220056766,
+        "streamed": 1798220056810,
+        "completed": 1798220057196
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000005",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-3"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-3\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220056773,
+            "ran": 1798220056791,
+            "completed": 1798220057185
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1003,
+        "output": 13,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae448aa6001MTeWgt8JUrP3th",
+      "time": {
+        "created": 1798220057275,
+        "firstToken": 1798220057316,
+        "streamed": 1798220057369,
+        "completed": 1798220057742
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000007",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-4"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-4\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220057332,
+            "ran": 1798220057356,
+            "completed": 1798220057736
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1004,
+        "output": 14,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae448cbc0015zveMrALO7HBGz",
+      "time": {
+        "created": 1798220057801,
+        "firstToken": 1798220057826,
+        "streamed": 1798220057850,
+        "completed": 1798220058209
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000009",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-5"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-5\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220057830,
+            "ran": 1798220057841,
+            "completed": 1798220058199
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1005,
+        "output": 15,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae448e81001d2Ix3xfUr0b4WI",
+      "time": {
+        "created": 1798220058255,
+        "firstToken": 1798220058313,
+        "streamed": 1798220058360,
+        "completed": 1798220058370
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "MAIN-DONE"
+        }
+      ],
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 1006,
+        "output": 16,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae448f200012B39RCpiVDr7zn",
+      "time": {
+        "created": 1798220058400
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "msg_2ae44e959001LVTGRevVZleq1v",
+      "time": {
+        "created": 1798220081583
+      },
+      "text": "measure-main: go step by step",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_2ae44e9db001bQ5gDfi3QAtxSA",
+      "time": {
+        "created": 1798220081641,
+        "firstToken": 1798220081675,
+        "streamed": 1798220081698,
+        "completed": 1798220082218
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000012",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-1"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-1\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220081678,
+            "ran": 1798220081692,
+            "completed": 1798220082206
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1007,
+        "output": 17,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae44ec4d001h9ZANGor92mMoR",
+      "time": {
+        "created": 1798220082266,
+        "firstToken": 1798220082303,
+        "streamed": 1798220082326,
+        "completed": 1798220082677
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000014",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-2"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-2\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220082307,
+            "ran": 1798220082319,
+            "completed": 1798220082670
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1008,
+        "output": 18,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae44ee1e001RDRyT8A8J62nax",
+      "time": {
+        "created": 1798220082732,
+        "firstToken": 1798220082754,
+        "streamed": 1798220082777,
+        "completed": 1798220083189
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000016",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-3"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-3\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220082758,
+            "ran": 1798220082770,
+            "completed": 1798220083182
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1009,
+        "output": 19,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae44f013001MH5AEZdELaQDn9",
+      "time": {
+        "created": 1798220083226,
+        "firstToken": 1798220083246,
+        "streamed": 1798220083274,
+        "completed": 1798220083623
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000018",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-4"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-4\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220083254,
+            "ran": 1798220083267,
+            "completed": 1798220083616
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1010,
+        "output": 20,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae44f1c60014pDym7MLFZ4aPf",
+      "time": {
+        "created": 1798220083665,
+        "firstToken": 1798220083686,
+        "streamed": 1798220083702,
+        "completed": 1798220084087
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000020",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-5"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-5\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220083689,
+            "ran": 1798220083699,
+            "completed": 1798220084080
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1011,
+        "output": 21,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae44f391001XYWBoBrxK41icu",
+      "time": {
+        "created": 1798220084121,
+        "firstToken": 1798220084143,
+        "streamed": 1798220084158,
+        "completed": 1798220084161
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "MAIN-DONE"
+        }
+      ],
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 1012,
+        "output": 22,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae44f3cb001yPwuUzgp6dJWxY",
+      "time": {
+        "created": 1798220084171
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "msg_2ae454976001z3OKVbM7FFogH2",
+      "time": {
+        "created": 1798220106414
+      },
+      "text": "measure-main: go step by step",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_2ae454ae6001jKTBVpWqUcXsjW",
+      "time": {
+        "created": 1798220106495,
+        "firstToken": 1798220106592,
+        "streamed": 1798220106647,
+        "completed": 1798220107357
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000023",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-1"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-1\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220106603,
+            "ran": 1798220106639,
+            "completed": 1798220107347
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1013,
+        "output": 23,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae454e8c0017t9JjAj3npPhiV",
+      "time": {
+        "created": 1798220107417,
+        "firstToken": 1798220107437,
+        "streamed": 1798220107455,
+        "completed": 1798220107927
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000025",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-2"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-2\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220107440,
+            "ran": 1798220107452,
+            "completed": 1798220107919
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1014,
+        "output": 24,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae4550c100132jupe4qB6oTP1",
+      "time": {
+        "created": 1798220107983,
+        "firstToken": 1798220108307,
+        "streamed": 1798220108334,
+        "completed": 1798220108696
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000027",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-3"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-3\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220108311,
+            "ran": 1798220108322,
+            "completed": 1798220108691
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1015,
+        "output": 25,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae4553b4001jNL4uY1Rku8HeT",
+      "time": {
+        "created": 1798220108733,
+        "firstToken": 1798220108749,
+        "streamed": 1798220108761,
+        "completed": 1798220109192
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000029",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-4"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-4\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220108751,
+            "ran": 1798220108758,
+            "completed": 1798220109183
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1016,
+        "output": 26,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae4555ae001M1JfpAnYy893BD",
+      "time": {
+        "created": 1798220109239,
+        "firstToken": 1798220109257,
+        "streamed": 1798220109268,
+        "completed": 1798220109613
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_000031",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "sleep 0.3; echo main-5"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "main-5\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1798220109259,
+            "ran": 1798220109265,
+            "completed": 1798220109605
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1017,
+        "output": 27,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae45574e001kqhjDX2HjjtFlF",
+      "time": {
+        "created": 1798220109656,
+        "firstToken": 1798220109677,
+        "streamed": 1798220109692,
+        "completed": 1798220109696
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "stand-in",
+        "providerID": "standin",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "MAIN-DONE"
+        }
+      ],
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 1018,
+        "output": 28,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2ae45578c00115kMPF1xqzwpgt",
+      "time": {
+        "created": 1798220109708
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    }
+  ]
+}

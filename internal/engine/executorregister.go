@@ -373,7 +373,7 @@ type executorDeletes interface {
 		cutoff time.Time) (statelog.Result, error)
 	EndLost(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
 		before time.Time) (statelog.Result, error)
-	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
+	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn, holder string,
 		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
 }
 
@@ -487,12 +487,12 @@ func (x executorTrash) PurgeTrashed(ctx context.Context, id string, cutoff time.
 		return reapAnswer(res, err, executordomain.ErrNotDue)
 	}
 	if rest, ok := strings.CutPrefix(id, boxItem); ok {
-		handle, turn, object, conversationKey, parsed := parseSealedItem(rest)
+		row, parsed := parseSealedItem(rest)
 		if !parsed {
 			return fmt.Errorf("%w: the reaper listed %q, which names no sealed box", trashreap.ErrNotEligible, id)
 		}
-		res, err := x.writer.ReleaseBoxArchive(ctx, call, handle, conversationKey, turn, object,
-			executorkeep.BoxReleaseAged)
+		res, err := x.writer.ReleaseBoxArchive(ctx, call, row.Handle, row.ConversationKey, row.Turn, row.TakenBy,
+			row.Object.Key, executorkeep.BoxReleaseAged)
 		return reapAnswer(res, err)
 	}
 	if rest, ok := strings.CutPrefix(id, lostItem); ok {
@@ -523,24 +523,26 @@ func expiryItem(e executordomain.Expiry) string {
 }
 
 // sealedItem is the reaper's id for one sealed box: [boxItem], then its seat,
-// its turn, its object and its conversation's key, a slash apart, the key last
-// and taken whole: the release takes the row off only while it names that
-// object.
+// its turn, its object, the turn holding it and its conversation's key, a slash
+// apart, the key last and taken whole: the release takes the row off only while
+// it names that object and is held so.
 func sealedItem(row executorkeep.BoxArchiveRow) string {
-	return boxItem + row.Handle + "/" + row.Turn + "/" + row.Object.Key.String() + "/" + row.ConversationKey
+	return boxItem + row.Handle + "/" + row.Turn + "/" + row.Object.Key.String() + "/" + row.TakenBy + "/" +
+		row.ConversationKey
 }
 
 // parseSealedItem is [sealedItem]'s inverse, past its prefix.
-func parseSealedItem(id string) (handle, turn string, object objstore.Key, conversationKey string, ok bool) {
-	parts := strings.SplitN(id, "/", 4)
-	if len(parts) != 4 || parts[0] == "" || parts[1] == "" {
-		return "", "", objstore.Key{}, "", false
+func parseSealedItem(id string) (row executorkeep.BoxArchiveRow, ok bool) {
+	parts := strings.SplitN(id, "/", 5)
+	if len(parts) != 5 || parts[0] == "" || parts[1] == "" {
+		return executorkeep.BoxArchiveRow{}, false
 	}
 	key, err := objstore.ParseKey(parts[2])
 	if err != nil {
-		return "", "", objstore.Key{}, "", false
+		return executorkeep.BoxArchiveRow{}, false
 	}
-	return parts[0], parts[1], key, parts[3], true
+	return executorkeep.BoxArchiveRow{Handle: parts[0], Turn: parts[1], Object: objstore.Object{Key: key},
+		TakenBy: parts[3], ConversationKey: parts[4]}, true
 }
 
 // parseExpiryItem is [expiryItem]'s inverse.

@@ -12,6 +12,58 @@ import (
 	"time"
 )
 
+// A FAILURE RETRIED PAST ITS BUDGET IS SAID AS THE ALARM SAYS A STOP, with the error and
+// since when, once its copy leaves service and until a retry succeeds; and the reads it
+// refuses are that alarm's, by the one code they refuse with.
+//
+// Mutations: say it from the first failure; keep it past the retry that succeeded; name
+// its refusals by no alarm.
+func TestAFailureRetriedPastItsBudgetIsSaidUntilItPasses(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)
+	now := start
+	runner, err := NewRunner(RunnerDeps{
+		Domain: loggerProbe{}, Spec: loggerProbeSpec(), Verifier: loggerProbeVerifier(t),
+		Applier: struct{ Applier }{},
+		Fetch:   struct{ Fetcher }{}, Log: struct{ CheckpointLog }{},
+		Node: nodeProbe{}, DB: struct{ Estate }{}, Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	quiet := func(when string) {
+		t.Helper()
+		if halt, retrying := runner.Retrying(now); retrying {
+			t.Errorf("%s the failure is said as %+v", when, halt)
+		}
+		if kind, named := runner.NamedBy(Health{}, RefuseStalled); named {
+			t.Errorf("%s a stalled read is named by %s", when, kind)
+		}
+	}
+	if err := runner.faulted(t.Context(), sideApply, errors.New("the disk is full")); err != nil {
+		t.Fatalf("a transient failure ended the loop: %v", err)
+	}
+	now = start.Add(ApplyRetryBudget - time.Second)
+	quiet("inside its budget")
+	now = start.Add(ApplyRetryBudget)
+	halt, retrying := runner.Retrying(now)
+	if !retrying || halt.Cause != StopRetrying || halt.At.Stream != loggerProbeSpec().Name {
+		t.Fatalf("at the end of its budget the failure reads %+v (%v), want %s on its stream", halt, retrying, StopRetrying)
+	}
+	if said := halt.said(); !strings.Contains(said, "the disk is full (retried since 2026-09-23T12:00:00Z)") ||
+		!strings.Contains(said, "ends with the first try that succeeds") {
+		t.Errorf("the alarm says %q, want the error, since when, and that it goes on trying", said)
+	}
+	if kind, named := runner.NamedBy(Health{}, RefuseStalled); !named || kind != KindLogStopped {
+		t.Errorf("a stalled read is named by %q (%v), want %s", kind, named, KindLogStopped)
+	}
+	if kind, named := runner.NamedBy(Health{}, RefuseBelowFloor); named {
+		t.Errorf("a read below the floor is named by %s, which says nothing of that", kind)
+	}
+	runner.recovered(t.Context())
+	quiet("after the retry that succeeded")
+}
+
 // A RUN OF FAILURES IS REPORTED ONCE, NOT ONCE PER RETRY: a fault outliving
 // the budget is the kind that lasts, and a line per retry reads one incident as
 // hundreds. A run is written as its transitions (it starts, it crosses the

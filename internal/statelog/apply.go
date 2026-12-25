@@ -343,6 +343,9 @@ type Runner struct {
 	stoppedStarting bool
 	runs            uint64
 
+	// lost is why the node has no replicated database open ([Runner.EstateLost]).
+	lost error
+
 	// fault is the transient error the loop is retrying, and faultSince when the
 	// run of failures began; nil between faults ([Runner.Fault]).
 	fault      error

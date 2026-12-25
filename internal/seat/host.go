@@ -1100,8 +1100,8 @@ func (h *Host) Stop(ctx context.Context) {
 	log.InfoContext(ctx, "seat_host_stopped", "node", h.nodeID)
 }
 
-// ReleaseAll hands every seat back, all at once, whatever is at work: a stop, whose
-// drain has waited for the node's turns.
+// ReleaseAll hands every seat back but those named, all at once, whatever is at work: a
+// stop, whose drain has waited for the node's turns.
 //
 // Concurrently: a teardown takes time (the MCP shutdown ladder), so
 // in sequence the last seat stays dark for the whole procession. Together the
@@ -1112,8 +1112,8 @@ func (h *Host) Stop(ctx context.Context) {
 // node, peers are throttled by their own, and a cap would only lengthen the
 // drain. Failures are per seat: an unproven teardown keeps THAT seat's lease
 // and strands no healthy one.
-func (h *Host) ReleaseAll(ctx context.Context, reason ReleaseReason) {
-	handles := h.Held()
+func (h *Host) ReleaseAll(ctx context.Context, reason ReleaseReason, but ...string) {
+	handles := slices.DeleteFunc(h.Held(), func(handle string) bool { return slices.Contains(but, handle) })
 	if len(handles) == 0 {
 		return
 	}

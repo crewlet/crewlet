@@ -292,14 +292,14 @@ func (r BoxRead) recordsTheCap(run PendingRun) bool {
 // collection's does where run's turn has a wall-clock cap ([PendingRun.Deadline]),
 // since it ends a job still working once that cap has passed
 // ([Coordinator.readBox]), every such collection, as the host judges the cap on
-// its own clock; or where its record says the launching node is ending it
-// ([LaunchRecord.beingEnded]).
+// its own clock; or where its record says the launching node is ending it, or
+// lost it ([PendingRun.beingEnded]).
 func (r BoxRead) mayEnd(run PendingRun) bool {
 	switch r {
 	case BoxReadStop, BoxReadLoss, BoxReadPasses:
 		return true
 	case BoxReadCollect:
-		return !run.Deadline.IsZero() || run.Launch.beingEnded() || run.JobPasses() != nil
+		return !run.Deadline.IsZero() || run.beingEnded() || run.JobPasses() != nil
 	}
 	return false
 }

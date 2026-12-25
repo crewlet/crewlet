@@ -89,7 +89,7 @@ import { BoxPodsCard } from "./BoxPods.tsx";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
-import { AwayNodes, AwayNote, NodeOrders, NodeStart } from "./NodeOrders.tsx";
+import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
@@ -900,7 +900,7 @@ export function NodeScreen({ id }: { id: string }) {
               id={id}
               answer={data}
               away={away}
-              actions={away && <NodeStart away={away} answer={data} onTold={told} />}
+              actions={away && <DownNodeOrders away={away} answer={data} onTold={told} />}
               now={now}
               none={<NoSuchNode id={id} />}
             />
@@ -962,7 +962,7 @@ export function NodePeek({ id }: { id: string }) {
                 icon="server"
                 title={id}
                 status={<AwayTag away={away} />}
-                actions={<NodeStart away={away} answer={data} onTold={told} />}
+                actions={<DownNodeOrders away={away} answer={data} onTold={told} />}
               />
               <AwayNote away={away} now={now} />
               <NodeAlarms answer={data} node={id} />

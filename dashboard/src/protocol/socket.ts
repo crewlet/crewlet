@@ -47,13 +47,18 @@
 // alone as `protocol.js`, where the `~` alias does not exist.
 import { CLOSE_FORBIDDEN, CLOSE_UNAUTHENTICATED } from "../contract/closecodes.ts";
 import type { QueryErrorCode } from "../contract/errors.ts";
-import type { EngineFailed } from "../contract/health.ts";
 import { IN_USE_EVERY_MS } from "../contract/presence.ts";
 import { UNAVAILABLE_RETRY_MS } from "../contract/retry.ts";
 import { MAX_ARTIFACT_ROOMS, QUERY_TIMEOUT_MS } from "../contract/wire.ts";
 import { api } from "./api.ts";
 import { auth } from "./auth.ts";
-import { engineWaitMs, readRefusal, RestError, whenRequestsSettle } from "./rest.ts";
+import {
+  type EngineDown,
+  engineWaitMs,
+  readRefusal,
+  RestError,
+  whenRequestsSettle,
+} from "./rest.ts";
 import { retryAfterMs } from "./retry.ts";
 import {
   needSession,
@@ -1157,7 +1162,7 @@ export class LiveSocket {
       session = await auth.session();
     } catch (err) {
       this.learning = false;
-      this.store.setEngineFailed(err instanceof RestError ? err.engineFailed : null);
+      this.store.setEngineDown(err instanceof RestError ? err.engineDown : null);
       if (err instanceof RestError && err.needsSignIn) this.authRejected();
       else this.scheduleReconnect(engineWaitMs(err) ?? undefined);
       return;
@@ -1184,13 +1189,13 @@ export class LiveSocket {
    * stopped it, a 403 is somebody refused this surface, and a `503` the engine
    * wrote is a node that could not decide the handshake yet, which says in its
    * `Retry-After` when to dial again (see `redialWhenSaid`), or one whose
-   * engine can't run, which says so (`RestError.engineFailed`) until an answer
+   * engine is down, which says why (`RestError.engineDown`) until an answer
    * here doesn't. A throw is the network, which is not an auth problem and must
    * not send anybody to sign in.
    */
   private async probeRefusal(): Promise<void> {
     if (this.isClosed) return;
-    let failed: EngineFailed | null = null;
+    let down: EngineDown | null = null;
     try {
       // NAMING THE TAB'S READER in the header a plain GET can carry. A dial
       // refused while the browser is somebody else's — for the reader its
@@ -1217,7 +1222,7 @@ export class LiveSocket {
         if (!refusal.unanswered && refusal.code === READER_CHANGED) readerMoved();
       } else if (res.status === 503) {
         const refusal = await readRefusal(res);
-        failed = refusal.engineFailed;
+        down = refusal.engineDown;
         this.redialWhenSaid(refusal);
       } else if (res.status === 403) {
         const refusal = await readRefusal(res);
@@ -1235,7 +1240,7 @@ export class LiveSocket {
       // Offline, or a proxy that refuses the request outright. The reconnect
       // loop already covers it.
     } finally {
-      this.store.setEngineFailed(failed);
+      this.store.setEngineDown(down);
     }
   }
 

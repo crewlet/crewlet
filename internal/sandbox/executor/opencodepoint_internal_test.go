@@ -2,9 +2,14 @@ package executor
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -48,7 +53,7 @@ func configAnswer(documents ...string) []byte {
 // listingOf is the script's lines of a read whose steps all ran, run in /w,
 // with more after them.
 func listingOf(more ...string) string {
-	lines := append([]string{"status models 0", "status config 0", "dir /box/.config/opencode",
+	lines := append([]string{"status plugins 0", "status models 0", "status config 0", "dir /box/.config/opencode",
 		"dir /w/.opencode", "dir /.opencode"}, more...)
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -313,21 +318,23 @@ func TestAPluginOtherThanTheEnginesIsNoPoint(t *testing.T) {
 	}
 }
 
-// A BOX OF ANOTHER RELEASE THAN THE WRITER'S IS NO POINT. No pair of differing
-// releases has been measured, so a box of one release judges no session
-// another wrote, and a writer nobody recorded is no pair either; a box
-// release outside the set is no point whoever wrote the session.
+// A BOX'S POINT IS READ WHERE IT CONTINUES THE WRITER'S SESSION: its own, or one
+// an older release wrote, the floor's and later. A box older than the writer, and
+// a writer below the floor or not recorded, are no pair; a box below the floor is
+// no point whoever wrote the session.
 //
-// Mutation: drop the pair's check, and a case goes red.
-func TestABoxOfAnotherReleaseThanTheWritersIsNoPoint(t *testing.T) {
+// Mutation: read a pair of one release alone, or drop the pair's check, and a
+// case goes red.
+func TestABoxsPointIsReadWhereItContinuesTheWritersSession(t *testing.T) {
 	t.Parallel()
 	models := modelsAnswer(pointModel{provider: "stub", model: "m", context: 200000})
 	for _, tc := range []struct {
 		box, writer string
 		want        sandbox.PointMark
 	}{
-		{"2.3.2", "2.3.2", ""}, {"2.3.2", "2.4.0", sandbox.PointPair}, {"2.3.2", "", sandbox.PointPair},
-		{"2.4.0", "2.4.0", sandbox.PointRelease},
+		{"2.3.2", "2.3.2", ""}, {"2.6.7", "2.6.7", ""}, {"2.6.7", "2.3.2", ""}, {"9.0.0", "2.6.7", ""},
+		{"2.3.2", "2.6.7", sandbox.PointPair}, {"2.6.7", "2.3.1", sandbox.PointPair}, {"2.6.7", "", sandbox.PointPair},
+		{"2.3.1", "2.3.1", sandbox.PointRelease}, {"", "2.3.2", sandbox.PointRelease},
 	} {
 		ask := sandbox.PointAsk{Model: "stub/m", Release: tc.box, Writer: tc.writer}
 		got := openCodePointOf(ask, openCodeAnswers{release: tc.box, models: models,
@@ -360,5 +367,90 @@ func TestTheReadKeepsNoValueItWasHanded(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprintf("%#v", got), secret) {
 		t.Errorf("the point keeps a value it was answered: %#v", got)
+	}
+}
+
+// PLUGINS THAT NEVER START ARE AN UNREAD POINT, never an absent model: the
+// read gives up inside its own wait, asks the catalog nothing, stops the server
+// it started, and says which step failed.
+//
+// Mutation: ask model.list whatever plugin.list answered, or drop "plugins"
+// from the steps a read fails by, and this goes red.
+func TestPluginsThatNeverStartLeaveThePointUnread(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.BinDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := programtest.WriteFile(p.BinDir()+"/opencode", []byte(`#!/bin/sh
+echo "$*" >> "$HOME/calls"
+case "$1" in
+serve) trap ': > "$HOME/stopped"; exit 0' TERM
+  echo 'server listening on http://127.0.0.1:4242'; echo 'server password pw'
+  i=0; while [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); done ;;
+*) echo '{"data":[]}' ;;
+esac
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	times := openCodePointTimes()
+	times.listen = time.Second
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	cmd := exec.Command(sh, "-c", openCodePointScript(p, p.OpenCodePoint(), "", times))
+	cmd.Dir, cmd.Env = p.Home, []string{"HOME=" + p.Home, "PATH=/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the read failed: %v", err)
+	}
+	point := openCodePointOf(sandbox.PointAsk{Model: "stub/m", Writer: "2.6.7"},
+		openCodeAnswers{release: "2.6.7", listing: string(out)})
+	if point.Mark != sandbox.PointUnread || !strings.Contains(point.Why, "plugins") {
+		t.Errorf("the point reads %+v, want it unread for its plugins", point)
+	}
+	calls, err := os.ReadFile(p.Home + "/calls")
+	if err != nil || !strings.Contains(string(calls), "plugin.list") || strings.Contains(string(calls), "model.list") {
+		t.Errorf("the server was asked %q (%v), want plugin.list and no model.list", calls, err)
+	}
+	if _, err = os.Stat(p.Home + "/stopped"); err != nil {
+		t.Errorf("the read's server was not stopped: %v", err)
+	}
+}
+
+// THE LAST LOOK AT THE PLUGINS ENDS WITH THE WAIT FOR THEM, however long a call
+// may take otherwise: past it, the answers and the server's stop would run past
+// the read's own bound. On a clock that moves a second a reading.
+//
+// Mutation: give plugin.list a call's whole bound, and this goes red.
+func TestTheLastLookAtThePluginsEndsWithTheWait(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.BinDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := programtest.WriteFile(p.BinDir()+"/opencode", []byte(`#!/bin/sh
+case "$1" in
+serve) echo 'server listening on http://127.0.0.1:4242'; echo 'server password pw' ;;
+esac
+exec sleep 1000
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ticks := p.Home + "/ticks"
+	times := openCodePointTimes()
+	times.listen, times.call = 6*time.Second, 40*time.Second
+	times.clock = "echo >> " + ticks + "; echo $((1000000 + $(wc -l < " + ticks + ")))"
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	cmd := exec.Command(sh, "-c", openCodePointScript(p, p.OpenCodePoint(), "", times))
+	cmd.Dir, cmd.Env = p.Home, []string{"HOME=" + p.Home, "PATH=/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil || !strings.Contains(string(out), "status plugins 1\n") {
+		t.Fatalf("the read said %q (%v), want its plugins never started", out, err)
+	}
+	read, err := os.ReadFile(ticks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(read), "\n"); n >= int(times.call/time.Second) {
+		t.Errorf("the wait of %s for the plugins ended after %d s of its clock", times.listen, n)
 	}
 }
