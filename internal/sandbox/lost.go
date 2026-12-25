@@ -115,6 +115,13 @@ func (c LossCause) Why() string {
 // it was, but nothing reads it.
 func (c LossCause) LeavesBox() bool { return c == LossEngineRestarted || c == LossNodeStopped }
 
+// boxWentSince reports whether a loss to cause takes the box that this one left: its node came to
+// be gone for good before anybody read it. Read as still there, a box that nothing can answer for
+// is asked after for as long as the turn has.
+func (l JobLoss) boxWentSince(cause LossCause) bool {
+	return cause == LossLaunchNodeGone && l.Cause.LeavesBox()
+}
+
 // JobLoss is the verdict that a running job was lost with its host — see
 // [PendingRun.Lost].
 type JobLoss struct {

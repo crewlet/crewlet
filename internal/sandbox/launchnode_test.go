@@ -375,6 +375,59 @@ func TestTheRunsOfAnAgentNobodyElseHoldsWaitForTheirNode(t *testing.T) {
 	}
 }
 
+// A JOB LOST BEFORE ITS NODE WENT HAS LOST ITS BOX TOO once the node is gone for good, and its row
+// comes to say so, still dated by when the job was lost: the box that the first verdict left can't be
+// read any more, and whoever claims the run would ask after it for ever. A verdict that left no box
+// stands as it is. So does the node's own once it is back and finds the job lost there: the round may
+// be on its way without the box.
+//
+// Mutations: keep the first verdict whatever it left; replace one that left no box; date the loss by
+// when the node was judged gone; or let the node that is back say that the box is there.
+func TestAJobLostBeforeItsNodeWentHasLostItsBoxWithIt(t *testing.T) {
+	t.Parallel()
+	for first, want := range map[LossCause]LossCause{
+		LossNodeStopped:           LossLaunchNodeGone,
+		LossEngineRestarted:       LossLaunchNodeGone,
+		LossBoxGone:               LossBoxGone,
+		LossBoxOutOfMemory:        LossBoxOutOfMemory,
+		LossLaunchNodeStoreSilent: LossLaunchNodeStoreSilent,
+	} {
+		t.Run(string(first), func(t *testing.T) {
+			t.Parallel()
+			rig := newHostRig(t)
+			run := rig.launchIn("t-lost", Direct, "node-a")
+			lost := rig.now
+			if marked, err := rig.pending.MarkLost(t.Context(), "t-lost", run.LaunchID,
+				JobLoss{Cause: first, Node: "node-a", At: lost}); err != nil || !marked {
+				t.Fatalf("MarkLost = %v, %v", marked, err)
+			}
+			fleet := &roster{}
+			fleet.set("node-a", false)
+			w := rig.waiter("node-b", fleet)
+
+			tickOnce(t, w)
+			if got := rig.get("t-lost").Lost; got == nil || got.Cause != first {
+				t.Fatalf("a node only just away has the job's loss as %+v, want %s", got, first)
+			}
+			rig.now = rig.now.Add(DefaultHostGrace)
+			tickOnce(t, w)
+			if got := rig.get("t-lost").Lost; got == nil || got.Cause != want || !got.At.Equal(lost) {
+				t.Errorf("with its node gone the job's loss is %+v, want %s at %v", got, want, lost)
+			}
+			if got := rig.announced(); !slices.Equal(got, []string{"t-lost"}) {
+				t.Errorf("completions announced for %v, want the job's", got)
+			}
+
+			fleet.set("node-a", true)
+			rig.runner.Lose(Result{Text: "half way through"})
+			tickOnce(t, rig.waiter("node-a", nil))
+			if got := rig.get("t-lost").Lost; got == nil || got.Cause != want || !got.At.Equal(lost) {
+				t.Errorf("with its node back the job's loss is %+v, want %s at %v still", got, want, lost)
+			}
+		})
+	}
+}
+
 // A NODE BACK WITHIN THE HOST GRACE KEEPS ITS RUNS, and its absence is
 // measured afresh the next time it goes: a restart is no departure.
 //

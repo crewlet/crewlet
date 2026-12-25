@@ -328,7 +328,7 @@ func (w *Waiter) endGone(ctx context.Context, run PendingRun, listed, since, now
 		// ending — and what it holds now was not judged.
 		return
 	}
-	if run.Lost == nil {
+	if run.Lost == nil || run.Lost.boxWentSince(LossLaunchNodeGone) {
 		log.WarnContext(ctx, "sandbox_launch_node_gone", "turn_id", run.TurnID,
 			"agent", run.AgentHandle, "node", run.LaunchNode, "sandbox_id", run.SandboxID,
 			"absent_for_s", now.Sub(since).Seconds(),
