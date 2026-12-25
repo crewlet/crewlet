@@ -258,6 +258,17 @@ func statelogInstruments() []Instrument {
 				"only place anyone would see that it happened.",
 		},
 		{
+			Name: StatelogRecordsMalformed, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"domain", "operation"},
+			Shows: "Records their domain's log refused as malformed, where the " +
+				"writer has nothing left to ask again: a turn's `end` " +
+				"(`executor`) naming no turn, or another conversation or work " +
+				"than its turn's row. What the record would have said is lost, and " +
+				"`records_malformed` fires on it. A part of an end outside its " +
+				"bounds is left out instead and not counted; its " +
+				"`executor_turn_end_shortened` log line names it.",
+		},
+		{
 			Name: StatelogRecordsTampered, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"domain"},
 			Shows: "Records whose signature failed under a key this node " +
