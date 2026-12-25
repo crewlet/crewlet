@@ -90,11 +90,11 @@ func gatedLine(t *testing.T, offer func(h *applyHarness)) map[string]any {
 }
 
 // malformedLine is [recordLine] of the one record its applier says is malformed,
-// in two parts.
-func malformedLine(t *testing.T) map[string]any {
+// for each of why.
+func malformedLine(t *testing.T, why ...string) map[string]any {
 	t.Helper()
 	return recordLine(t, "statelog_record_malformed", func(h *applyHarness) {
-		h.applier.malformed = map[uint64][]string{1: {"it names no seat", "it names no turn"}}
+		h.applier.malformed = map[uint64][]string{1: why}
 		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	})
 }
@@ -274,7 +274,7 @@ func TestTheRecordsGatedRemedyNamesWhatItsLineCarries(t *testing.T) {
 // and it goes red.
 func TestTheReplicationGuideSaysWhatTheMalformedLineCarries(t *testing.T) {
 	t.Parallel()
-	line := malformedLine(t)
+	line := malformedLine(t, "it names no seat", "it names no turn")
 	for key, want := range map[string]any{"level": "ERROR", "domain": probeDomain{}.Name(),
 		"operation": "probe_edit", "why": "it names no seat; it names no turn"} {
 		if line[key] != want {
@@ -299,5 +299,21 @@ func TestTheReplicationGuideSaysWhatTheMalformedLineCarries(t *testing.T) {
 	if !strings.Contains(row, "`"+metrics.StatelogRecordsMalformed+"`") {
 		t.Errorf("the guide's row never names `%s`, which counts the lines: %s",
 			metrics.StatelogRecordsMalformed, row)
+	}
+}
+
+// WHAT IS WRONG WITH A RECORD IS SAID IN AT MOST TWO KIB, whatever the record holds:
+// an applier quotes a path or a key as it stands, and one too long is just what may
+// be wrong with it. What comes first, naming the object, is kept and the cut marked.
+//
+// Mutation: write the words as they are given, or cut each instead of them all.
+func TestAMalformedLineIsBoundedWhateverTheRecordHolds(t *testing.T) {
+	t.Parallel()
+	const bound = 2 << 10
+	long := strings.Repeat("p", bound-100)
+	why, _ := malformedLine(t, `seat "ana": it is at `+long, `seat "ana": it is at `+long)["why"].(string)
+	if len(why) > bound || !strings.HasPrefix(why, `seat "ana": it is at ppp`) || !strings.HasSuffix(why, "…") {
+		t.Errorf("the line says %d bytes, from %.30q to %q; want at most %d, the seat first and the cut marked",
+			len(why), why, why[max(0, len(why)-6):], bound)
 	}
 }

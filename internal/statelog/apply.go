@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -3116,6 +3117,12 @@ func (r *Runner) gatedRecord(ctx context.Context, rec Record, reason Reason) {
 	})
 }
 
+// malformedWhyMaxBytes bounds what a malformed record's line says is wrong with it.
+// The words may quote what the record holds, a path or a key of any length, since
+// what is wrong with it can be just that. Two KiB hold a fault of every part one
+// record of this build names, at a line of prose each, and stay one line of a log.
+const malformedWhyMaxBytes = 2 << 10
+
 // malformedRecord says that a durable record breaks a rule of its own domain,
 // and what of it, so wrote no rows, or none of the parts named. ONCE A RECORD,
 // however many things are wrong with it, and only once its transaction has
@@ -3124,7 +3131,7 @@ func (r *Runner) malformedRecord(ctx context.Context, rec Record, found malforme
 	r.logger.ErrorContext(ctx, "statelog_record_malformed",
 		"domain", r.domain.Name(), "position", rec.Position.String(),
 		"operation", found.operation, "subject", rec.Subject.String(), "writer", rec.Writer,
-		"why", strings.Join(found.why, "; "))
+		"why", textcut.Within(strings.Join(found.why, "; "), malformedWhyMaxBytes))
 	r.countWith(metrics.StatelogRecordsMalformed, metrics.Attrs{
 		"domain": r.domain.Name(), "operation": found.operation,
 	})
