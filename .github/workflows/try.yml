@@ -15,11 +15,14 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog/... ./internal/worklet ./internal/doclet'
-          - 'suite ./internal/api ./cmd/crewlet ./internal/docsgate ./internal/commentgate ./internal/fixedwait'
-          - 'suite ./internal/engine -run Reanchor|Replaced|Restored|Evict|Readmi|Rebuilt|Repeated|Discard|LeftBehind|Snapshot'
-          - 'seeds 0-100'
-          - 'seeds 1000-1100'
+          - 'suite ./internal/statelog/... ./internal/worklet ./internal/usage'
+          - 'suite ./internal/api ./internal/docsgate ./internal/commentgate'
+          - 'brkset r-engine-row-whoever-opened r-engine-floor-whoever-opened r-engine-asks-nothing r-status-names-no-record r-gate-past-any-floor r-engine-gate-asks-the-floor'
+          - 'brkset r-abandon-whoever-opened r-own-left-out r-evicted-counted-with-the-others r-past-its-own-opener r-asks-in-the-restored-case-too r-from-the-deleted-logs-number r-a-stopped-count-is-whole r-steps-over-a-lost-record r-force-goes-past-it r-asks-before-the-peers r-old-rows-are-told-nothing-to-do r-old-rows-told-beside-a-peer r-plan-names-nothing-given-up'
+          - 'brkset r-counted-short-is-given-out r-plan-counts-no-evicted r-command-says-restored r-command-leaves-the-evicted-out r-api-leaves-the-evicted-out r-gate-asks-the-floor r-every-write-goes-past-it r-floor-ahead-names-no-way r-floor-ahead-before-the-log r-gate-cleared-without-the-log r-gate-expects-nothing r-blames-a-replaced-database r-record-leaves-the-reason-out'
+          - 'brkset r-counts-once-before r-reopens-uncounted r-meanwhile-goes-past-unasked r-meanwhile-everything-again r-meanwhile-leaves-one-out r-meanwhile-shorter-log r-meanwhile-past-its-own r-walk-faults-read-ahead r-walk-skips-one-a-window r-partial-count-says-whole r-empty-on-a-trimmed-log r-peer-blamed-for-own-opener r-key-not-named r-tampered-asked-again'
+          - 'brkset r-engine-out-of-time-is-none r-readmission-blames-a-read r-status-counts-for-ever r-status-hides-uncounted r-status-key-is-a-blip r-command-asks-for-part r-command-status-impatient'
+          - 'seeds 100-250'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 82fa821afd7fe84ace5ce66eab86ca308ff9d8c0
+          ref: baca41eab07444b4922b69d48b0b91b59c2ab38f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

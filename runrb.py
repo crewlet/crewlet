@@ -163,21 +163,42 @@ B('left-behind-without-the-opener','internal/engine/reanchorwhole.go','(max(stan
 B('left-behind-though-it-diverged','internal/engine/reanchorwhole.go','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq)','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
 ]
 # REPLACED-DATABASE: what a reanchor skips
-TL=ST+'tail.go'; EN='internal/engine/reanchor.go'; CR='TestAReplacedDatabaseLosesNothingUnsaid|TestAnEmptyDatabaseAfterTwoReanchorsIsAskedAbout|TestANodeLeftBehindIsAskedNothingAboutTheEvicted'
-UN='TestAReanchorCountsWhatItSkips|TestAReanchorDoesNotGuessWhatItSkips|TestAReanchorThatSkipsRecordsAsksForTheWord|TestRowsOlderThanTheNodesOwnReanchorAreToldSo|TestAGenerationSomebodyElseOpenedIsNotAbandoned|TestARepeatedReanchorStopsAtARecordTheBrokerLost'
+TL=ST+'tail.go'; EN='internal/engine/reanchor.go'; CR='TestARecordWrittenWhileANodeReanchorsIsAskedAbout|TestANodePastItsOwnReanchorIsAskedWhatThatHolds|TestAReplacedDatabaseLosesNothingUnsaid|TestAnEmptyDatabaseAfterTwoReanchorsIsAskedAbout|TestANodeLeftBehindIsAskedNothingAboutTheEvicted'
+UN='TestAReanchorCountsWhatLandedSince|TestAWalkThatFoundItsRecordAsksNothingOfThoseBelow|TestARecordThatCannotBeOpenedIsNamedWithItsKey|TestAReanchorCountsWhatItSkips|TestAReanchorDoesNotGuessWhatItSkips|TestAReanchorThatSkipsRecordsAsksForTheWord|TestRowsOlderThanTheNodesOwnReanchorAreToldSo|TestAGenerationSomebodyElseOpenedIsNotAbandoned|TestARepeatedReanchorStopsAtARecordTheBrokerLost'
 ENG='TestANodeThatLostItsDatabaseGivesUpNothingUnasked'
 BREAKS+=[
+B('r-counts-once-before',A,'		skipped, walkErr := SkippedMeanwhile(post, d.Domain, spec, d.Record, d.Stream, in, gen, opened, d.PeerGone)','		skipped, walkErr := SkippedRecords{}, error(nil)',SP+' '+CH,UN+'|'+CR),
+B('r-reopens-uncounted',A,'		if in.Skipped, err = SkippedBy(ctx, d.Domain, spec, d.Record, d.Stream, in, d.PeerGone); err != nil {','		if err != nil {',SP+' '+CH,UN+'|'+CR),
+B('r-meanwhile-goes-past-unasked',A,'		if skipped.Newest != nil && !guard.Discard {','		if false {',SP+' '+CH,UN+'|'+CR),
+B('r-meanwhile-everything-again',TL,'		v.After = max(v.After, in.Skipped.Through)','		v.After = max(v.After, 0)',SP,UN),
+B('r-meanwhile-leaves-one-out',TL,'		v.After = max(v.After, in.Skipped.Through)','		v.After = max(v.After, in.Skipped.Through+1)',SP,UN),
+B('r-meanwhile-shorter-log',TL,'	if in.Skipped.Through <= v.Last {','	if true {',SP,UN),
+B('r-meanwhile-past-its-own',TL,'	v.Last, v.Below, v.Gone = opened-1, opened, gone','	v.Last, v.Below, v.Gone = opened, opened, gone',SP,UN),
+B('r-walk-faults-read-ahead',TL,'		asked.Wait()\n','		asked.Wait()\n		for _, r := range read {\n			if r.err != nil || !r.held {\n				return errors.New("a fault ahead")\n			}\n		}\n',SP,UN),
+B('r-walk-skips-one-a-window',TL,'		last -= uint64(len(read))\n','		last -= uint64(len(read)) + 1\n',SP,UN),
+B('r-partial-count-says-whole',TL,'	out.AtLeast = out.AtLeast || err != nil\n','',SP,UN),
+B('r-empty-on-a-trimmed-log',A,'	if in.FirstSeq <= 1 {\n		return "Otherwise stop it','	if true {\n		return "Otherwise stop it',SP,UN),
+B('r-peer-blamed-for-own-opener',A,'		if in.OwnOpened > in.Generation {\n			onward','		if false {\n			onward',SP,UN),
+B('r-key-not-named',TL,'	case errors.As(fault, &unopened) && errors.Is(fault, ErrRecordUnverified):','	case false:',SP,UN),
+B('r-tampered-asked-again',TL,'	case unopened != nil:','	case false:',SP,UN),
+B('r-status-counts-for-ever',"internal/api/retention.go",'	within := reanchorCount\n','	within := time.Duration(0)\n','./internal/api','TestAReanchorStatusSaysWhatItCouldNotCount'),
+B('r-status-hides-uncounted',"internal/api/retention.go",'if view.Uncounted != "" {','if false {','./internal/api','TestAReanchorStatusSaysWhatItCouldNotCount'),
+B('r-status-key-is-a-blip',"internal/api/retention.go",'	case errors.As(err, new(*statelog.UnopenedRecord)):','	case false:','./internal/api','TestAReanchorStatusSaysWhatItCouldNotCount'),
+B('r-engine-out-of-time-is-none',EN,'		return in, true, nil\n','		return in, false, nil\n','./internal/engine',ENG),
+B('r-command-asks-for-part',"cmd/crewlet/capacity.go",'reanchor?whole=true&stream=','reanchor?stream=','./cmd/crewlet','TestAReanchorIsWaitedForPastTheOrdinaryTimeout'),
+B('r-command-status-impatient',"cmd/crewlet/capacity.go",'client.patiently(reanchorRequestTimeout).get(ctx,','client.get(ctx,','./cmd/crewlet','TestAReanchorIsWaitedForPastTheOrdinaryTimeout'),
+B('r-readmission-blames-a-read',"internal/engine/statelog.go",'		if errors.Is(err, statelog.ErrFloorAhead) {\n			return &ReadmissionUnjudged','		if false {\n			return &ReadmissionUnjudged','./internal/engine','TestANodeLeftBehindEvictsAPeerThatTrimmed'),
 B('r-abandon-whoever-opened',A,'opener == "" || evicted[opener] {','true || opener == "" {',SP+' '+CH,UN+'|'+CR),
 B('r-engine-row-whoever-opened',EN,'in.AbandonStood(at.Generation, openers, evicted)','in.Abandon(at.Generation)','./internal/engine',ENG),
 B('r-engine-floor-whoever-opened',EN,'in.AbandonStood(floor.Generation, openers, evicted)','in.Abandon(floor.Generation)','./internal/engine',ENG),
-B('r-engine-asks-nothing',EN,'		var err error\n		if in.Skipped, err =','		var err error\n		if true {\n			return nil\n		}\n		if in.Skipped, err =','./internal/engine',ENG),
-B('r-own-left-out',TL,'		case rec == nil:\n','		case rec == nil || rec.Writer == in.Node:\n',SP+' '+CH,UN+'|'+CR),
+B('r-engine-asks-nothing',EN,'		if in.Skipped, err = statelog.SkippedBy','		if true {\n			return nil\n		}\n		if in.Skipped, err = statelog.SkippedBy','./internal/engine',ENG),
+B('r-own-left-out',TL,'		case rec == nil:\n','		case rec == nil || rec.Writer == walk.v.Node:\n',SP+' '+CH,UN+'|'+CR),
 B('r-evicted-counted-with-the-others',TL,'		case evicted:\n','		case evicted && false:\n',SP+' '+CH,UN+'|'+CR),
 B('r-past-its-own-opener',TL,'v.Last, v.Below = opened-1, opened','v.Below = opened',SP,UN),
 B('r-asks-in-the-restored-case-too',TL,'!in.ClaimsIdentity || which != ReanchorRecreated && which != ReanchorAbandoned {','!in.ClaimsIdentity {',SP,UN),
 B('r-from-the-deleted-logs-number',TL,'		v.From = 0 // the rows','		v.From += 0 // the rows',SP,UN),
-B('r-a-stopped-count-is-whole',TL,'out.AtLeast = true','out.AtLeast = false',SP,UN),
-B('r-steps-over-a-lost-record',TL,'		case err != nil:\n			return SkippedRecords{}, err\n','		case err != nil:\n			continue\n',SP,UN),
+B('r-a-stopped-count-is-whole',TL,'			out.AtLeast = true\n','',SP,UN),
+B('r-steps-over-a-lost-record',TL,'		if err != nil {\n			return true, err\n		}\n		switch {\n		case rec == nil:','		if err != nil {\n			return false, nil\n		}\n		switch {\n		case rec == nil:',SP,UN),
 B('r-force-goes-past-it',A,'asks := discards != nil && !guard.Discard','asks := discards != nil && !guard.Discard && !guard.Force',SP,UN),
 B('r-asks-before-the-peers',A,'if asks && in.Skipped.Newest == nil {','if asks {',SP,UN),
 B('r-old-rows-are-told-nothing-to-do',A,'if in.OwnOpened > in.Generation && len(in.ReanchoredPeers) == 0 {','if false {',SP+' '+CH,UN+'|'+CR),
@@ -198,5 +219,5 @@ B('r-gate-cleared-without-the-log',G,'		err = p.clearForZero(ctx, req, snap.Chec
 B('r-gate-expects-nothing',G,'	return &expect, err\n}','	return nil, err\n}',CH,'TestTwoNodesLeftBehindDecideAboutAPeerInTurn'),
 B('r-engine-gate-asks-the-floor','internal/engine/statelog.go','func (e *floorAheadError) Unwrap() error { return statelog.ErrFloorAhead }','func (e *floorAheadError) Unwrap() error { return nil }','./internal/engine','TestANodeLeftBehindEvictsAPeerThatTrimmed|TestANodeThatLostItsDatabaseGivesUpNothingUnasked'),
 B('r-blames-a-replaced-database',A,'if slices.Contains(lost.Writers, in.Node) {','if true {',SP,UN),
-B('r-record-leaves-the-reason-out',"internal/worklet/reanchor.go",'"records are void" + skippedReason(f)','"records are void"','./internal/worklet','Test.*Reanchor.*'),
+B("r-record-leaves-the-reason-out","internal/worklet/reanchor.go","records are void\" + skippedReason(f)","records are void\"","./internal/worklet","Test.*Reanchor.*|TestAGenerationRecord.*"),
 ]
