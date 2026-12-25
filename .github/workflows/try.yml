@@ -14,10 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkpkg kept-names-cut-the-page ./internal/statelog TestTheSweep'
-          - 'brkpkg every-name-is-kept ./internal/statelog TestTheSweep'
-          - 'suite ./internal/worklet ./internal/gitlet ./internal/docsgate ./internal/wordsgate ./internal/commentgate -run Docs|Print|Gate|Page|Word|Comment'
-          - 'suite ./cmd/crewlet -run AStartingNode|ARunDrains|Signalled'
+          - 'cases'
+          - 'suite ./internal/statelog ./internal/statelog/statelogtest ./internal/worklet ./internal/api ./cmd/crewlet'
+          - 'suite ./internal/engine -run TestANodeThatLostItsDatabase'
+          - 'suite ./internal/engine -run Reanchor|Adopt|Evict|Abandoned|Peer|Restored'
+          - 'seeds 0-500'
+          - 'seeds 603000-603500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: cded4c81544de3f0953b5b837e2e0ec29ac66acd
+          ref: 44762af709fa7f9b713eb12ef991fb25ab711f51
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
