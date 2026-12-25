@@ -75,7 +75,7 @@ roles:
 	if err != nil {
 		t.Fatalf("buildProviders: %v", err)
 	}
-	manager, err := buildSandbox(cfg, config.EnvOnly(), nil, newFakeCell(nil), nil, "node-1", nil, time.Time{})
+	manager, err := buildSandbox(cfg, config.EnvOnly(), nil, newFakeCell(nil), nil, boxOwners{fleet: "node-1"}, nil, time.Time{})
 	if err != nil || manager == nil {
 		t.Fatalf("buildSandbox = %v, %v", manager, err)
 	}

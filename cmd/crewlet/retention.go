@@ -94,6 +94,10 @@ type retentionReport struct {
 	BackupOwner      string    `json:"backup_owner"`
 	RegisterReadable bool      `json:"register_readable"`
 
+	// PresenceReadable is that the node could tell which nodes are live or
+	// away.
+	PresenceReadable bool `json:"presence_readable"`
+
 	// ReadLevel is the level the node served this document at, and it is
 	// PRINTED rather than merely decoded: the whole point of the field is
 	// that a document which cannot claim an age looks identical to one
@@ -235,6 +239,9 @@ type retentionNode struct {
 	Live    bool      `json:"live"`
 	At      time.Time `json:"at"`
 
+	// Away is what it does where it takes no work and isn't gone.
+	Away *awayNodeView `json:"away"`
+
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
 
@@ -309,6 +316,14 @@ type retentionAlarm struct {
 	Detail  string                 `json:"detail"`
 	Remedy  string                 `json:"remedy"`
 	Domains []retentionAlarmDomain `json:"domains"`
+	Entries []retentionAlarmEntry  `json:"entries"`
+}
+
+// retentionAlarmEntry is one model, MCP server or node an alarm stands on
+// ([statelog.AlarmEntry]).
+type retentionAlarmEntry struct {
+	Key    string `json:"key"`
+	Detail string `json:"detail"`
 }
 
 // retentionAlarmDomain is one measurement an alarm stands on and the logs it
@@ -450,6 +465,10 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 	if !report.RegisterReadable {
 		fmt.Fprintln(stdout, "The fleet register could not be listed, so the node "+
 			"block below is what could be read rather than the fleet.")
+	}
+	if !report.PresenceReadable {
+		fmt.Fprintln(stdout, "This node could not read which nodes are live or away, "+
+			"so LIVE below says neither (?). Ask again once coordination answers.")
 	}
 	// AN EVICTION THIS NODE COULD NOT READ IS NOT A NODE THAT WAS NEVER
 	// EVICTED, and the node block alone prints the two identically.
@@ -597,6 +616,18 @@ func rowsStandingText(rows string) string {
 	return rows
 }
 
+// liveCell is n's LIVE cell: what it does where it takes no work and isn't gone, since an
+// eviction is refused then too, and "?" where the node asked couldn't tell.
+func (r retentionReport) liveCell(n retentionNode) string {
+	switch {
+	case !r.PresenceReadable:
+		return "?"
+	case n.Away != nil:
+		return strings.TrimPrefix(n.Away.doing(), "is ")
+	}
+	return yesNo(n.Live)
+}
+
 // retentionNodes prints the fleet's own rows.
 func retentionNodes(w io.Writer, report retentionReport) {
 	if len(report.Nodes) == 0 {
@@ -613,7 +644,7 @@ func retentionNodes(w io.Writer, report retentionReport) {
 			// boot is not one: it holds no presence lease yet, and
 			// what keeps its tail is its own pin, under min_hold.)
 			fmt.Fprintf(w, "%s\t-\t-\t-\t-\t-\t-\t%s\t%s\t%s\n",
-				n.NodeID, yesNo(n.Counted), yesNo(n.Live), noteOrStamp(n))
+				n.NodeID, yesNo(n.Counted), report.liveCell(n), noteOrStamp(n))
 			continue
 		}
 		// SORTED, because the writer keys the block by domain and a map's
@@ -639,7 +670,7 @@ func retentionNodes(w io.Writer, report retentionReport) {
 			}
 			fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\n",
 				name, domain, d.Generation, d.Seq, d.AppliedThrough, d.lagCell(),
-				d.Deferred, yesNo(n.Counted), yesNo(n.Live), note)
+				d.Deferred, yesNo(n.Counted), report.liveCell(n), note)
 		}
 	}
 }
@@ -679,8 +710,8 @@ func retentionAlarms(stderr io.Writer, report retentionReport) error {
 		len(report.Alarms), report.NodeID)
 }
 
-// printRetentionAlarm prints one alarm: its kind and measurement, the logs it
-// stands on, and its remedy.
+// printRetentionAlarm prints one alarm: its kind and measurement, the logs, models,
+// MCP servers or nodes it stands on, and its remedy.
 //
 // ONE MEASUREMENT IS FOLDED INTO THE HEADLINE. An alarm whose only entry's
 // measurement is the headline's printed that sentence twice, once as the
@@ -698,6 +729,11 @@ func printRetentionAlarm(w io.Writer, alarm retentionAlarm) {
 	fmt.Fprintf(w, "%s: %s\n", alarm.Kind, alarm.Detail)
 	for _, d := range alarm.Domains {
 		fmt.Fprintf(w, "  %s: %s\n", alarmLog(d), d.Detail)
+	}
+	if len(alarm.Entries) > 1 { // One alone is the headline, which names it.
+		for _, e := range alarm.Entries {
+			fmt.Fprintf(w, "  %s: %s\n", e.Key, e.Detail)
+		}
 	}
 	fmt.Fprintf(w, "  %s\n", alarm.Remedy)
 }
@@ -840,11 +876,10 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 				"finish it on the logs it did not reach; empty starts a new one")
 		if evict {
 			force = fs.Bool("force", false,
-				"evict past the live-lease judgement: a node that still holds a "+
-					"presence lease (one wedged in a way that still renews it), or "+
-					"one whose lease this node cannot read (503 eviction_unjudged); "+
-					"only when you know it is gone, or on the node itself, to "+
-					"give up its rows")
+				"evict a node that still shows as live or away (one that won't "+
+					"stop, or isn't coming back), or one this node cannot look for "+
+					"(503 eviction_unjudged); only when you know it is gone, or on "+
+					"the node itself, to give up its rows")
 		}
 	})
 	if err != nil {
@@ -1164,7 +1199,7 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 
 // waitAdvice is where to watch what a refusal's `wait` waits on — keyed on the
 // REFUSAL, never on the verb, because three refusals send it and each waits on
-// something else: an eviction's on the node's lease lapsing, a readmission's on
+// something else: an eviction's on the node being gone, a readmission's on
 // the node catching up, and either gesture's `not_publishing` on the fleet
 // leaving a capacity window. Keyed on the verb, a gesture refused
 // `not_publishing` was told to watch a lease or a position that had nothing to
@@ -1175,8 +1210,8 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 func waitAdvice(refusal string) string {
 	switch refusal {
 	case "eviction_refused":
-		return "its LIVE column in `crewlet retention status` reads no once the " +
-			"lease has lapsed; then run this again"
+		return "its LIVE column in `crewlet retention status` reads no once it is " +
+			"gone; then run this again"
 	case "readmission_refused":
 		return "its SEQ in `crewlet retention status`, at the domain's own GEN, " +
 			"says when it has caught up, and `crewlet retention snapshots` whether " +

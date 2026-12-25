@@ -721,7 +721,7 @@ function actionWords(
       // a lease nor a position says anything about.
       switch (code) {
         case "eviction_refused":
-          return "Wait until it stops showing live, then evict again.";
+          return "Wait until it shows as not live, then evict again.";
         case "readmission_refused":
           return "Wait for it to catch up, then readmit it.";
         case "not_publishing":

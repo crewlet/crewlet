@@ -63,7 +63,8 @@ var lookStates = []struct {
 	read string
 }{
 	{func(f advisor.Lookable) bool {
-		return f.Subject.Kind == advisor.SubjectAlarm || f.Class == advisor.ClassEngineError || f.Class == advisor.ClassNodeGone
+		return f.Subject.Kind == advisor.SubjectAlarm || f.Subject.Kind == advisor.SubjectNode ||
+			f.Class == advisor.ClassEngineError
 	}, "fleet"},
 	{func(f advisor.Lookable) bool { return f.Subject.Kind == advisor.SubjectToolServer }, "mcp_servers_status"},
 	{func(f advisor.Lookable) bool { return f.Subject.Kind == advisor.SubjectModel }, "llm_entries"},

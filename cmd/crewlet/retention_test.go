@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -212,6 +214,7 @@ func blockedReport() *statelog.Report {
 		ReadLevel:        statelog.ReadStale,
 		BackupOwner:      "platform-oncall",
 		RegisterReadable: true,
+		PresenceReadable: true,
 		Domains: []statelog.DomainReport{{
 			Domain: "tracker", Stream: "CREWLET_TRACKER_LOG",
 			Replay:   statelog.ReplayStrict,
@@ -477,6 +480,40 @@ func TestRetentionStatusPrintsTheLogsAnAlarmStandsOn(t *testing.T) {
 	}
 	if strings.Count(stderr, "3% of the log's byte ceiling") != 1 {
 		t.Errorf("the single log's measurement is printed twice:\n%s", stderr)
+	}
+}
+
+// AN ALARM NAMES EACH NODE IT IS ABOUT, and each model or MCP server alike: an operator told of
+// one that is gone doesn't look for the second. One alone is the headline, and is said once.
+//
+// Mutations, each red: print the headline alone; give one alone a line of its own as well.
+func TestRetentionStatusNamesEachThingAnAlarmIsAbout(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	silent := func(node string) statelog.NodeCondition {
+		return statelog.NodeCondition{Node: node, Silent: time.Hour, Listened: time.Hour, Heard: at.Add(-time.Hour)}
+	}
+	for name, down := range map[string][]statelog.NodeCondition{
+		"one":     {silent("node-b")},
+		"several": {silent("node-b"), silent("node-c")},
+	} {
+		node := newFakeRetentionNode(t)
+		report := blockedReport()
+		report.Alarms = statelog.Evaluate(statelog.Reading{Nodes: down, NodesAt: at})
+		node.report = report
+		_, stderr, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
+		if err == nil {
+			t.Fatalf("%s: an active alarm exited zero", name)
+		}
+		if want := "node_gone: nothing has come from node-b since 2026-12-25T11:00:00Z\n"; !strings.Contains(stderr, want) {
+			t.Errorf("%s: stderr never says %q:\n%s", name, want, stderr)
+		}
+		for _, n := range down {
+			want := "  " + n.Node + ": nothing has come from " + n.Node + " since 2026-12-25T11:00:00Z\n"
+			if strings.Contains(stderr, want) != (len(down) > 1) {
+				t.Errorf("%s: %q is on a line of its own: %v:\n%s", name, want, len(down) <= 1, stderr)
+			}
+		}
 	}
 }
 
@@ -1126,8 +1163,9 @@ func TestARefusedEvictionNamesTheFlagThatForcesIt(t *testing.T) {
 	base := bootstrapForURL(t, node.server.URL)
 	for name, refusal := range map[string]error{
 		"a live lease": fmt.Errorf("engine: evict node node-4: %w",
-			statelog.PermitEviction("node-4",
-				[]statelog.Presence{{NodeID: "node-4"}}, false)),
+			statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false)),
+		"a node that is away": fmt.Errorf("engine: evict node node-4: %w",
+			statelog.PermitEviction("node-4", statelog.NodeSeen{Away: "is drained"}, false)),
 		"an unreadable listing": &engine.GateUnjudged{Node: "node-4",
 			Err: fmt.Errorf("list the live nodes: coordination is unreachable")},
 	} {
@@ -1141,10 +1179,60 @@ func TestARefusedEvictionNamesTheFlagThatForcesIt(t *testing.T) {
 		}
 	}
 	node.gateErr = fmt.Errorf("engine: evict node node-4: %w",
-		statelog.PermitEviction("node-4", []statelog.Presence{{NodeID: "node-4"}}, false))
+		statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false))
 	_, _, err := cli(t, "retention", "evict", "node-4", base, "-confirm", "node-4")
 	if err == nil || !strings.Contains(err.Error(), "LIVE column") {
-		t.Errorf("a live node's refusal never says how to tell its lease lapsed: %v", err)
+		t.Errorf("a live node's refusal never says how to tell that it is gone: %v", err)
+	}
+}
+
+// THE LIVE COLUMN READS `no` ONLY OF A NODE THAT IS GONE, which is what a refused eviction has
+// somebody wait for: one that is only away says what it does, whatever the lease its killed
+// process left, and one the node asked couldn't look for says neither.
+//
+// Mutation: print the lease alone; print it where nobody could read who is there.
+func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
+	t.Parallel()
+	node := newFakeRetentionNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	report := blockedReport()
+	drained := report.Nodes[0]
+	drained.NodeID, drained.Live = "node-2", false
+	drained.Away = &statelog.NodeAwayReport{Reason: coord.AwayDrain, State: coord.AwayDrained}
+	starting := report.Nodes[2]
+	starting.NodeID = "node-8"
+	starting.Away = &statelog.NodeAwayReport{Reason: coord.AwayStart, State: coord.AwayStarting}
+	failing := report.Nodes[2]
+	failing.NodeID, failing.Live = "node-9", false
+	failing.Away = &statelog.NodeAwayReport{Reason: coord.AwayRestart, State: coord.AwayFailed,
+		Failed: &statelog.NodeFailedReport{Tries: 3, Since: report.At}}
+	report.Nodes = append(report.Nodes, drained, starting, failing)
+	node.report = report
+	const unread = "could not read which nodes are live or away"
+	for _, tc := range []struct {
+		unread bool
+		lives  map[string]string
+	}{
+		{false, map[string]string{"node-1": "yes", "node-4": "no", "node-7": "yes",
+			"node-2": "drained", "node-8": "starting", "node-9": "can't run its engine"}},
+		{true, map[string]string{"node-1": "?", "node-4": "?", "node-7": "?",
+			"node-2": "?", "node-8": "?", "node-9": "?"}},
+	} {
+		report.PresenceReadable = !tc.unread
+		stdout, _, err := cli(t, "retention", "status", base)
+		if err != nil {
+			t.Fatalf("retention status: %v", err)
+		}
+		if strings.Contains(stdout, unread) != tc.unread {
+			t.Errorf("unread %v, the status says:\n%s", tc.unread, stdout)
+		}
+		cells := regexp.MustCompile(` {2,}`)
+		live := slices.Index(cells.Split(lineStarting(stdout, "NODE "), -1), "LIVE")
+		for name, want := range tc.lives {
+			if row := cells.Split(lineStarting(stdout, name+" "), -1); live < 0 || len(row) <= live || row[live] != want {
+				t.Errorf("unread %v, the row of %s is %q, want %q under LIVE", tc.unread, name, row, want)
+			}
+		}
 	}
 }
 
@@ -1176,7 +1264,7 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 		err              error
 	}{
 		{"a live lease", "evict", "eviction_refused", fmt.Errorf("engine: evict node node-4: %w",
-			statelog.PermitEviction("node-4", []statelog.Presence{{NodeID: "node-4"}}, false))},
+			statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false))},
 		{"a node below a floor", "readmit", "readmission_refused",
 			fmt.Errorf("engine: readmit node node-4: %w", &statelog.ReadmissionRefusal{
 				NodeID: "node-4", Domain: "tracker", Published: true, Generation: 1, Seq: 1200,

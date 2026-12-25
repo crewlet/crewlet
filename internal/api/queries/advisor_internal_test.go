@@ -806,8 +806,8 @@ func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 }
 
 // EVERY ALARM HAS ONE WAY TO ITS OWNER: a finding of its own, about the servers it stands on
-// or about the model or the tool server it is of, a class that is raised off the same
-// condition, or its own words, which say all there is to know. An alarm added to the table is
+// or about the one thing it is of, a class that is raised off the same condition, or its own
+// words, which say all there is to know. An alarm added to the table is
 // found as one until somebody gives it another way. Those that halt work block the company.
 //
 // Mutations: leave a kind out of all three; find one twice; hand over which halt work wrong.

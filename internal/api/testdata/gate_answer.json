@@ -850,10 +850,25 @@
         ],
         "detail": "node-4 may not be evicted: it holds a live presence lease, so it's still reaching coordination and almost certainly running. An eviction drops every record it writes on every node and takes its copy of every log it is evicted from out of service, which is the gesture for a node that isn't coming back.",
         "error": "eviction_refused",
-        "hint": "Stop node-4 and wait for its presence lease to lapse (the retention report stops showing it live), then run the eviction again; or, if it's wedged in a way that still renews its lease, force the eviction past the lease.",
-        "message": "That node is still reaching the fleet, so it was not evicted and nothing was written. The hint says what to do.",
+        "hint": "Stop node-4 if it still runs, and wait until the retention report shows it neither live nor away before you run the eviction again; or, if it won't stop or isn't coming back, force the eviction.",
+        "message": "That node still runs or comes back, so it was not evicted and nothing was written. The hint says what to do.",
         "node": "node-4",
         "op_id": "01a0c450-6c00-749b-896e-5d411f840a8f.evict-node-4"
+      }
+    },
+    "eviction_refused_away": {
+      "status": 409,
+      "body": {
+        "actions": [
+          "wait",
+          "force"
+        ],
+        "detail": "node-4 may not be evicted: it is drained, and a node that is only away still runs or comes back. An eviction drops every record it writes on every node and takes its copy of every log it is evicted from out of service, which is the gesture for a node that isn't coming back.",
+        "error": "eviction_refused",
+        "hint": "Stop node-4 if it still runs, and wait until the retention report shows it neither live nor away before you run the eviction again; or, if it won't stop or isn't coming back, force the eviction.",
+        "message": "That node still runs or comes back, so it was not evicted and nothing was written. The hint says what to do.",
+        "node": "node-4",
+        "op_id": "01a0c450-6c00-7d83-a17c-dceeca858867.evict-node-4"
       }
     },
     "eviction_unjudged": {
@@ -863,10 +878,10 @@
           "retry_same_op",
           "force"
         ],
-        "detail": "Couldn't tell whether node-4 is still running, because this node couldn't read the presence leases, so nothing was written.",
+        "detail": "Couldn't tell whether node-4 still runs or comes back, because this node couldn't read which nodes are live or away, so nothing was written.",
         "error": "eviction_unjudged",
-        "hint": "Ask again once coordination answers, or, if you know node-4 is gone, force the eviction, which doesn't need the leases.",
-        "message": "This node could not tell whether that node is still running, so nothing was written. The hint says how to go on.",
+        "hint": "Ask again once coordination answers, or, if you know node-4 is gone, force the eviction.",
+        "message": "This node could not tell whether that node still runs or comes back, so nothing was written. The hint says how to go on.",
         "node": "node-4",
         "op_id": "01a0c450-6c00-7ba8-8d4a-0db8da6b0076.evict-node-4"
       }

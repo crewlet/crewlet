@@ -233,6 +233,9 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		// Each cached home no seat of this revision launches in a container.
 		sandboxManager.CollectHomes(homeOwners(cfg))
 	}
+	// AND WHAT A CELL IT DOES NOT RUN LEFT HERE before this process began, which
+	// only a node's first company has not looked for.
+	e.takeUpLeftBoxes(ctx, cfg)
 
 	// The party index is rebuilt BEFORE the publish: a removed seat stays
 	// addressable an instant (a recorded skip) rather than an added seat being
@@ -342,7 +345,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 // workspace registry): a later revision driving another harness from the same
 // directory is refused until a restart.
 func buildRevision(cfg *config.Company, env *config.Resolver, plans *harness.Plans, ledger *fleet.Ledger,
-	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner string,
+	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner boxOwners,
 	uses sandbox.KubeUses, activatedAt time.Time) (*Company, *sandbox.Manager, []string, error) {
 
 	next, err := newCompany(cfg, env, plans, ledger)

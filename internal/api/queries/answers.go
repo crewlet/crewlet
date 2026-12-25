@@ -645,8 +645,8 @@ type Sources struct {
 	// newest backup ([coord.NewestBackupOf]). A log not in it goes by time alone.
 	LogGenerations func(ctx context.Context) map[string]uint32
 
-	// GoneNodes is the data nodes the fleet still counts that are not there
-	// ([engine.Engine.GoneNodes]). Nil leaves the Advisor's source of them unread.
+	// GoneNodes is the data nodes that are not there ([engine.Engine.GoneNodes]). Nil leaves
+	// the Advisor's source of them unread.
 	GoneNodes func(ctx context.Context) ([]advisor.GoneNode, error)
 
 	// NodeID names this node in the fleet answer, so a reader can tell
@@ -695,10 +695,9 @@ type Sources struct {
 	// Nil reads the heartbeat, as a peer's.
 	AlarmMarks func() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
 
-	// AlarmRuns is the alarms about the company's models and tool servers as this
-	// node's table judges them ([statelog.Tracker.Runs]), nil before an evaluation:
-	// its word in what the fleet says of them ([Sources.companyRuns]). Nil says it
-	// has judged none.
+	// AlarmRuns is the company's alarms as this node's table judges them
+	// ([statelog.Tracker.Runs]), nil before an evaluation: its word in what the
+	// fleet says of them ([Sources.companyRuns]). Nil says it has judged none.
 	AlarmRuns func() *coord.AlarmRuns
 
 	// AgentAccess reads what each agent may do and where it runs, the

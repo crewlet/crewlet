@@ -180,7 +180,7 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 				}
 				e := &Engine{id: "node-a", backends: &Backends{Queue: others,
 					broker: &fakeMember{group: tc.group, groupOK: tc.groupErr}, streams: streams,
-					Coord: presentBut(t, tc.group, tc.idle...), Fleet: recordsAway(t, tc.away...)}}
+					Coord: presentBut(t, tc.group, tc.idle...), Fleet: recordsAway(t.Context(), t, tc.away...)}}
 				err := e.brokerSpares(t.Context())
 				needs, refused := errors.AsType[*BrokerNeedsNode](err)
 				switch {
@@ -329,7 +329,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			tc.queue.heard = heardFrom(group, tc.silent...)
 			streams := &listedStreams{readings: [][]jsapi.Stream{tc.streams}}
 			e := &Engine{id: "node-a", backends: &Backends{Queue: &tc.queue, broker: &fakeMember{group: group},
-				streams: streams, Coord: presentBut(t, group), Fleet: recordsAway(t)}}
+				streams: streams, Coord: presentBut(t, group), Fleet: recordsAway(t.Context(), t)}}
 			err := e.brokerSpares(t.Context())
 			needs, refused := errors.AsType[*BrokerNeedsNode](err)
 			switch {
@@ -379,7 +379,7 @@ func TestAMemberThatGoesDownMeanwhileCountsAsDown(t *testing.T) {
 	member := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
 	member.group.Peers[0].Self = true
 	e := &Engine{id: "node-a", backends: &Backends{broker: member, streams: &listedStreams{},
-		Coord: presentBut(t, member.group), Fleet: recordsAway(t),
+		Coord: presentBut(t, member.group), Fleet: recordsAway(t.Context(), t),
 		Queue: &comparedQueue{heard: heardFrom(member.group, "node-c"), during: func() { member.group.Peers[2].Offline = true }}}}
 	needs, refused := errors.AsType[*BrokerNeedsNode](e.brokerSpares(t.Context()))
 	if !refused || needs.Why() != `"node-c" isn't running` {
@@ -395,7 +395,7 @@ func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 	t.Parallel()
 	engineWith := func(member *fakeMember, streams *listedStreams) *Engine {
 		return &Engine{id: "node-a", backends: &Backends{broker: member, streams: streams,
-			Coord: presentBut(t, member.group), Fleet: recordsAway(t)}}
+			Coord: presentBut(t, member.group), Fleet: recordsAway(t.Context(), t)}}
 	}
 	unread := engineWith(&fakeMember{group: groupOf("node-a", "node-b", "node-c")}, &listedStreams{})
 	unread.backends.Coord = unlistedLeases{unread.backends.Coord}

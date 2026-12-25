@@ -1726,7 +1726,7 @@ opencode:
   # with its usage text, refuses the permissions format below ("V2
   # permissions are not supported by OpenCode V1"), cannot open a database
   # 2.0 created, and keeps its login in a file 2.0 ignores.
-  written_for: "OpenCode 2.3.2, the @opencode/cli package, the one release supported (`opencode --version` prints `opencode v2.3.2`); each guarantee below says whether it was measured on 2.3.2 or is untested on it"
+  written_for: "OpenCode 2.3.2, the @opencode/cli package (`opencode --version` prints `opencode v2.3.2`); each guarantee below says whether it was measured on 2.3.2 or is untested on it"
   version_args: ["--version"]
   # `--standalone` IS THE ISOLATION. Without it every `opencode` command
   # starts — or reuses — a background service, detached from the call, on a

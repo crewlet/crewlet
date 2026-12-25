@@ -31,6 +31,8 @@ type engineStart struct {
 	// ([checkStart]).
 	flags *nodeFlags
 	node  nodestart.Files
+	// process is what the fleet knows this engine by, empty until it is about to be started.
+	process string
 	// kept reports that this process has taken the node, imported that the company it
 	// was told to import is the company, and started that the engine was up.
 	kept, imported, started bool
@@ -53,7 +55,8 @@ func (s *engineStart) over(err error, log *slog.Logger) {
 					"since `crewlet run` was started, no other is started after this one")
 		}
 	}
-	failure := engineparent.Failure{Error: err.Error(), Version: version.String(), Started: s.started, Ran: ran}
+	failure := engineparent.Failure{Error: err.Error(), Version: version.String(), Process: s.process,
+		Started: s.started, Ran: ran}
 	if !s.parent.Beside() {
 		if ran {
 			s.tellFleet(failure, log)
@@ -82,8 +85,8 @@ func (s *engineStart) tellFleet(failure engineparent.Failure, log *slog.Logger) 
 		if err != nil {
 			return err
 		}
-		return engine.NewFailedNode(boot, nodeID, coord.NodeFailure{Error: failure.Error, Version: failure.Version,
-			Tries: 1, Since: time.Now().UTC()}).TellOnce(context.Background())
+		return engine.NewFailedNode(boot, nodeID, failure.Process, coord.NodeFailure{Error: failure.Error,
+			Version: failure.Version, Tries: 1, Since: time.Now().UTC()}).TellOnce(context.Background())
 	}
 	if err := tell(); err != nil {
 		log.Warn("node_failure_not_told", "error", err.Error(),

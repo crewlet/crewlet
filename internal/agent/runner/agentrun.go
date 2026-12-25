@@ -420,12 +420,11 @@ type SessionContinuation struct {
 	// it made again over its home; Restored for its home restored into a new
 	// box, "" where the log names no sealed box ([BaseBasis.Sealed]). A new
 	// box's, where another turn took it first, is Taken; its home gone, Gone;
-	// its seal unread, Unsealed; the restores busy past the wait, Unrestored;
-	// no longer fitting, Mismatch; its storage mounted by no node in time,
+	// its seal unread, Unsealed; no longer fitting, Mismatch; its storage mounted by no node in time,
 	// Unreachable; naming no setup record to bring its shared memory back to,
 	// SetupUnknown; given up after its launches failed, Unstartable; kept by
 	// another node, Elsewhere ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored, Mismatch,
+	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Mismatch,
 	Unreachable, SetupUnknown, Unstartable string
 
 	// Told is what Brief and Replaced told of the round the launch carries

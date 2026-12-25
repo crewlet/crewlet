@@ -375,11 +375,10 @@ func (a MaintenanceAck) Windowless() bool { return a.OperationID == "" && a.Atte
 //
 // NO TTL, EVER: a node whose admission expired while it went on publishing is
 // invisible to the coordinator's check. A crashed process's admission is
-// retired by its node booting again as another process: into a maintenance
-// mode, which withdraws it once the fleet's presence shows the process it
-// names is not running (its presence lease lapsed, or another process of the
-// node holds it), or in service as a data node, whose own admission replaces
-// it.
+// retired by the next process of its node, which alone can tell that it is the
+// later one: a data node in service replaces it with its own, and any other
+// withdraws it once neither the node's presence nor the record of the nodes
+// away says that the process it names runs.
 type Admission struct {
 	// NodeID is who admitted itself, and the key.
 	NodeID string `json:"node_id"`
@@ -420,10 +419,10 @@ type MaintenanceRegister interface {
 
 	// PutAdmission records that a node is about to publish, and
 	// ForgetAdmission withdraws it: by its own process on an orderly
-	// shutdown after publishers drain, by the node's NEXT process booting
-	// into a maintenance mode while the one named holds no presence lease,
-	// or with an operator's exclusion. Always conditional on the
-	// incarnation, so none of the three can remove a newer process's.
+	// shutdown after publishers drain, by the node's NEXT process once the
+	// one named has ended, or with an operator's exclusion. Always
+	// conditional on the incarnation, so none of the three can remove a
+	// newer process's.
 	PutAdmission(ctx context.Context, a Admission) error
 	Admissions(ctx context.Context) ([]Admission, error)
 	ForgetAdmission(ctx context.Context, nodeID, incarnation string) error

@@ -43,7 +43,7 @@ var ErrResumeUnavailable = errors.New("sandbox: this node cannot resume the run"
 // kind this build does not read, a seat or company not this node's. An error
 // wrapping it matches both. It is the node's failure on the seat's control
 // topic, neither the run's nor the message's, and counts toward the resume
-// give-up only once no live node may resume the run
+// give-up only once no other node may resume the run
 // ([CoordinatorOptions.ResumableElsewhere]). See the package doc, "Resume
 // routing".
 var ErrResumeElsewhere = fmt.Errorf("%w; another node or build may", ErrResumeUnavailable)
@@ -387,9 +387,9 @@ type CoordinatorOptions struct {
 	// nodesFailure); nil counts every failure as the run's.
 	NodesFailure func(context.Context, error) bool
 
-	// ResumableElsewhere reports whether a live node other than this one may
-	// resume run: one whose build reads the run's parked-state version, or, for
-	// a reply kind this build does not read, one on another build. A failure on
+	// ResumableElsewhere reports whether a node other than this one may resume
+	// run: one whose build reads the run's parked-state version, or, for a reply
+	// kind this build does not read, one on another build. A failure on
 	// [ErrResumeElsewhere] is not counted toward the give-up while one may, nor
 	// while the answer cannot be read; once none may, it is, so a rollback cannot
 	// hold the seat for ever ([Coordinator.runsOwnFailure]). Read above this
@@ -1541,6 +1541,15 @@ func (c *Coordinator) SetManager(m *Manager) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.manager = m.carrying(c.manager)
+}
+
+// Retire has the manager reach boxes an earlier process left in cells it does not
+// reach, through their backends ([LeftCells]), as it reaches those of a cell a reload
+// dropped. A cell reached by now keeps the backend it has.
+func (c *Coordinator) Retire(cells map[Placement]Provider) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.manager = c.manager.retiring(cells)
 }
 
 // Manager is the coordinator's current manager, for a caller that needs to
@@ -4174,13 +4183,15 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 	ctx := adm.ctx
 	// WHAT THIS ATTEMPT SAYS OF A WAIT FOR THE OPERATOR: a failure only an
 	// operator clears counts the run in [Coordinator.ResumesBlocked] once its
-	// hand-back lands; every other outcome takes it out as the attempt returns.
+	// hand-back lands; every other outcome takes it out, before the claim goes back
+	// or, where it doesn't, as the attempt returns ([Coordinator.unblock]).
 	blockedOn := ""
-	defer func() {
+	unblock := sync.OnceFunc(func() {
 		if blockedOn == "" {
-			c.unblock(run.TurnID)
+			c.unblock(run)
 		}
-	}()
+	})
+	defer unblock()
 	if len(run.ExecuteState) == 0 {
 		// No parked turn to resume, so the run cannot be judged. Unreachable
 		// through any live path ([StatusLaunching] until the parked state is
@@ -4385,6 +4396,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 		// uncharged.
 		var held *HeldError
 		if errors.As(err, &held) && !resumedFromWait(run) {
+			unblock()
 			return c.holdResume(ctx, run, trigger, held.Refusal, failure{}, seen)
 		}
 		// Un-claim so a retry can win the flip again, else the redelivered
@@ -4413,6 +4425,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 			blockedOn = c.blockedBy(run, err)
 			failed.blocked = blockedOn
 		}
+		unblock()
 		// A FAILURE IS COUNTED AND BOUNDED; a wait is not, nor a node's own
 		// failure or one another node can get past ([Coordinator.resumeGivenUp]).
 		// A completion's only, for the deadline's reason.
@@ -5956,8 +5969,8 @@ var errStopGrace = errors.New("sandbox: the node stopped, and the write was held
 
 // reclaimBox kills a run's box under killCtx and closes the run's credentials,
 // logging under ctx. The error is a failed kill, the one outcome a retry can
-// change; a run with no box, or a box whose placement is no longer configured,
-// reports nil (nothing later could reach it).
+// change; a run with no box, or a box whose placement or container runtime this
+// node no longer has, reports nil (nothing later could reach it).
 func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) error {
 	// BEFORE THE BOX CHECK: a launch that failed at create still opened a bridge
 	// session nothing else closes.
@@ -5987,7 +6000,14 @@ func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) e
 			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
 		return nil
 	}
-	if err := EndBox(killCtx, provider, run.SandboxID); err != nil {
+	err = EndBox(killCtx, provider, run.SandboxID)
+	switch {
+	case errors.Is(err, errRuntimeElsewhere):
+		// AS FOR A CELL NO LONGER CONFIGURED: no retry here reaches it, and it is
+		// said until somebody does ([LeftBoxes]).
+		log.WarnContext(ctx, "sandbox_teardown_out_of_reach",
+			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
+	case err != nil:
 		log.WarnContext(ctx, "sandbox_teardown_failed",
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
 		return fmt.Errorf("sandbox: reclaiming box %s of run %s: %w", run.SandboxID, run.TurnID, err)

@@ -1178,6 +1178,7 @@ func TestACodexRunsSubAgentsCountTowardItsTurnCapWhileItWorks(t *testing.T) {
 		rec("c1", "ct0", "SESSION", "t0"), rec("c1", "ct1", "SESSION", "t9"), rec("c1", "ct1", "SESSION", "t9"),
 		rec("c1", "ct1", "SESSION", "t9"), rec("g1", "gt1", "SESSION", "t9"), rec("g1", "gt1", "SESSION", "t9"),
 		rec("o1", "ot1", other, "t9"), rec("o1", "ot1", other, "t9"),
+		"c1|" + codexCallOutput(20), "g1|" + codexCallOutput(21), "o1|" + codexCallOutput(22),
 	}, "\n") + "\n"} {
 		plantFile(t, filepath.Join(record, name), body)
 	}
@@ -1198,7 +1199,7 @@ func TestACodexRunsSubAgentsCountTowardItsTurnCapWhileItWorks(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, second, _ := strings.Cut(rec("", "t9", codexStandInThread, "t9"), "|")
-	if _, err := own.WriteString(second + "\n"); err != nil {
+	if _, err := own.WriteString(second + "\n" + codexCallOutput(23) + "\n"); err != nil {
 		t.Fatal(err)
 	}
 	if err := own.Close(); err != nil {
@@ -1231,31 +1232,92 @@ func TestACodexRunsSubAgentsCountTowardItsTurnCapWhileItWorks(t *testing.T) {
 }
 
 // A CODEX RUN WHOSE NTH RESPONSE IS ITS FINAL ANSWER COMPLETES, as Claude
-// Code's --max-turns lets one: the cap counts model responses per turn, and
-// the helper marks it and interrupts at the Nth, but the turn had completed,
-// so Codex interrupted nothing and the rollout records no turn aborted. The
-// run succeeds, exits 0 and is no round cap.
+// Code's --max-turns lets one: a response that calls no tool may be the answer,
+// so the helper marks no cap and interrupts nothing at it. One that went on, its
+// turn completed before the interrupt a response past the cap asks for, had
+// nothing cut short either, though the helper marked its cap.
 //
-// Mutation: read the cap off the helper's marker alone in the script or the
-// result, and this goes red.
+// Mutation: interrupt at the Nth response whatever it did, or read the cap off
+// the helper's marker alone in the script or the result, and a case goes red.
 func TestACodexRunWhoseNthResponseIsItsFinalAnswerCompletes(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexBox(t, "0.171.0")
-	for name, body := range map[string]string{"final": "", "steps": "2"} {
-		if err := os.WriteFile(filepath.Join(record, name), []byte(body), 0o600); err != nil {
-			t.Fatalf("arm the stand-in: %v", err)
-		}
-	}
-	p := executor.PathsFor(box)
-	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Limits: sandbox.Limits{MaxTurns: 2}})
-	if len(recorded(t, record, "interrupt-refused")) != 1 || boxFile(t, box, p.CodexCapFired()) == "" {
-		t.Fatalf("the helper did not mark its cap and ask the ended turn's interrupt:\n%s", boxFile(t, box, p.Err()))
-	}
-	if !res.Success || res.RoundCapped || res.HarnessCutOff || res.Text != "done" {
-		t.Errorf("a run that answered at its Nth response collects success %v, capped %v, cut off %v, %q (%q)",
-			res.Success, res.RoundCapped, res.HarnessCutOff, res.Text, res.Error)
+	for name, c := range map[string]struct {
+		armed  map[string]string
+		marked bool
+	}{
+		"its answer":                {armed: map[string]string{"steps": "2"}},
+		"a turn over by the asking": {armed: map[string]string{"steps": "3", "final": ""}, marked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			for file, body := range c.armed {
+				plantFile(t, filepath.Join(record, file), body)
+			}
+			p := executor.PathsFor(box)
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Limits: sandbox.Limits{MaxTurns: 2}})
+			if marked := boxFile(t, box, p.CodexCapFired()) != ""; marked != c.marked {
+				t.Errorf("the helper marked its cap: %v, want %v:\n%s", marked, c.marked, boxFile(t, box, p.Err()))
+			}
+			if !res.Success || res.RoundCapped || res.HarnessCutOff || res.Text != "done" {
+				t.Errorf("a run that answered collects success %v, capped %v, cut off %v, %q (%q)", res.Success,
+					res.RoundCapped, res.HarnessCutOff, res.Text, res.Error)
+			}
+		})
 	}
 }
+
+// A COMPACTION OF CODEX'S IS NO STEP, the run's own or a sub-agent's: the script
+// hands the collection each `compacted` line cut to the response it names, and
+// one that names none, or was torn, takes back the newest of its thread. Two
+// steps of the run's and one of each sub-agent's hold a cap of exactly those, and
+// every response is still charged.
+//
+// Mutation: hand no `compacted` line of the run's or of a sub-agent's, hand one
+// whole, or take a torn one for none, and it goes red.
+func TestACompactionOfCodexsIsNoStep(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	rec := func(id, thread, turn string, in int) string {
+		return fmt.Sprintf(`{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":5,"type":"token_usage_record","payload":{`+
+			`"thread_id":%q,"turn_id":%q,"session_id":"SESSION","root_turn_id":"t9","response_id":%q,"usage":{"input_tokens":10,"output_tokens":1},`+
+			`"turn_token_usage":{"input_tokens":%d,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":1,`+
+			`"reasoning_output_tokens":0,"total_tokens":%d}}}`, thread, turn, id, in, in+1)
+	}
+	const opens = `{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":6,"type":"compacted","payload":{"message":"said \"compaction_response_id\":\"sub_1\"",` +
+		`"replacement_history":[{"text":"HISTORY"}]`
+	compacted := func(id string) string {
+		return opens + `,"compaction_response_id":"` + id + `","resume_metadata":null}}`
+	}
+	plantFile(t, filepath.Join(record, "turn-lines"), strings.Join([]string{
+		`{"timestamp":"2026-11-22T09:00:00.000Z","ordinal":90,"type":"turn_context","payload":{"turn_id":"t9","model":"gpt-test"}}`,
+		rec("own_1", "t", "t9", 100), rec("own_2", "t", "t9", 200), codexTokenCountLine, compacted("own_2"), rec("own_3", "t", "t9", 300),
+	}, "\n")+"\n")
+	plantFile(t, filepath.Join(record, "spawn"), strings.Join([]string{
+		"c1|" + rec("sub_1", "c1", "ct1", 1000), "c1|" + rec("sub_2", "c1", "ct1", 2000), "c1|" + compacted("sub_2"),
+		"c2|" + rec("sub_3", "c2", "ct2", 4000), "c2|" + rec("sub_4", "c2", "ct2", 8000), "c2!|" + opens,
+	}, "\n")+"\n")
+	handle, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if res.InputTokens != 300+2000+8000 {
+		t.Errorf("the run is charged %d in, want every response's, 10300", res.InputTokens)
+	}
+	if out := boxFile(t, box, executor.Codex{}.Output(executor.PathsFor(box)).Stdout); strings.Contains(out, "HISTORY") {
+		t.Error("the script handed a compaction's history on")
+	}
+	const steps = 2 + 1 + 1
+	for turnCap, past := range map[int]bool{steps: false, steps - 1: true} {
+		handle.TurnCap = turnCap
+		got, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+		if err != nil || got.TurnCapExceeded != past || got.Success == past {
+			t.Errorf("%d steps under a cap of %d: exceeded %v, a success %v (%v, %q); want exceeded %v", steps, turnCap,
+				got.TurnCapExceeded, got.Success, err, got.Error, past)
+		}
+	}
+}
+
+// codexTokenCountLine is the token_count Codex writes between a summary's record
+// and its `compacted`.
+const codexTokenCountLine = `{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":6,"type":"event_msg","payload":{"type":"token_count","info":null}}`
 
 // A CODEX RUN WHOSE HELPER ENDS BEFORE ITS TURN STARTS FAILS AT ONCE: with the
 // thread reported but no turn in flight, the guard's interrupt cuts nothing

@@ -496,8 +496,8 @@ type Wake struct {
 	Cut  int
 
 	// Relation is its writer's relation to the turn ([Relation]), and
-	// OtherPin says it was written for the turn's requester under
-	// permissions the run does not hold.
+	// OtherPin says it was written for the turn's requester under other
+	// permissions than the run's, more or fewer.
 	Relation Relation
 	OtherPin bool
 

@@ -78,10 +78,10 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// fake is the engine's double ([fakeCell]); owner names this node's off-host
-// boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
+// fake is the engine's double ([fakeCell]); owner names this node's boxes
+// ([boxOwners]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	fake fakeCell, homes sandbox.HomeMeter, owner boxOwners, uses sandbox.KubeUses,
 	activated time.Time) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
@@ -105,26 +105,23 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		runners = fakeRunners(fake.play)
 	}
 	// BESIDE THE BOXES, under the root this revision's local cells make them in.
-	var stateDir string
-	if spec.Local != nil {
-		stateDir = spec.Local.StateDir
-	}
-	kept, err := sandbox.NewKeptFiles(stateDir)
+	kept, err := sandbox.NewKeptFiles(boxStateDir(c), owner.host.id)
 	if err != nil {
 		return nil, err
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:         providers,
-		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
-		Runners:           runners,
-		HostGrace:         spec.HostGrace(),
-		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:   spec.MaxTurns(),
-		AttributeCommits:  spec.AttributesCommits(),
-		DefaultSetup:      setupSteps(spec.Setup),
-		Telemetry:         otel,
-		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
-		KeptBoxes:         kept,
+		Providers:               providers,
+		DefaultPlacement:        sandbox.Placement(spec.RunIn()),
+		Runners:                 runners,
+		HostGrace:               spec.HostGrace(),
+		DefaultPauseTTL:         secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:         spec.MaxTurns(),
+		AttributeCommits:        spec.AttributesCommits(),
+		DefaultSetup:            setupSteps(spec.Setup),
+		Telemetry:               otel,
+		KeptBoxesMaxBytes:       spec.Local.KeptBoxesBudget(),
+		KeptBoxesOutageMaxBytes: spec.Local.KeptBoxesOutageBudget(),
+		KeptBoxes:               kept,
 	})
 }
 
@@ -224,7 +221,7 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
-	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner string,
+	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner boxOwners,
 	uses sandbox.KubeUses, activated time.Time) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
@@ -246,7 +243,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 // activated is the instant the revision was activated ([Company.ActivatedAt]),
 // which a kubernetes home's claim records beside its setup key.
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner boxOwners, uses sandbox.KubeUses,
 	activated time.Time) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
@@ -261,9 +258,9 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	}
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
-		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
+		return sandbox.NewLocal(localOptions(spec, env, placement, homes, owner.host.id))
 	case config.PlacementKubernetes:
-		if owner == "" {
+		if owner.fleet == "" {
 			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
 				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
 				"active key, as every node's must have")
@@ -272,7 +269,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		if err != nil {
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
-		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
+		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
 		opts.API, opts.Uses, opts.Activated = api, uses, activated
 		boxes, err := sandbox.NewKubeBoxes(opts)
 		switch {
@@ -328,11 +325,12 @@ func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration)
 // environment, and the sandbox package must not be able to read the secret
 // store to do better.
 func localOptions(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	homes sandbox.HomeMeter) sandbox.LocalOptions {
+	homes sandbox.HomeMeter, engine sandbox.EngineID) sandbox.LocalOptions {
 	local := spec.Local
 	return sandbox.LocalOptions{
 		Placement:  sandbox.Placement(placement),
 		StateDir:   local.StateDir,
+		Engine:     engine,
 		Image:      local.Image,
 		Runtime:    string(local.Runtime),
 		Network:    local.Network,
@@ -1753,7 +1751,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// its job's record, so this segment's relaunch waits for its brief's
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, nil, nil,
-			nil, false, notes, &refusedIn),
+			nil, launchMessages{}, notes, &refusedIn),
 		Budget: tel.budget.budget(),
 
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
@@ -3135,7 +3133,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// box is wherever its seat runs, a seats-only node included, which
 		// holds no log of its own — with the engine's policy, secrets,
 		// minting and sealed upload beside them. See executorsession.go.
-		Sessions: executorRecordsOf(e.executorLog),
+		Sessions: executorRecordsOf(e.executorLog, e.metrics),
 		Keep:     executorKeep{engine: e},
 		// AND EVERY TURN'S TAKE OF ITS SEAT'S HARNESS MEMORY, applied through the
 		// same router. See harnessmemory.go.
@@ -3300,7 +3298,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 	if duty != nil {
 		opts.ClaimDuty = sandbox.DutyFunc(duty)
 		opts.DutyTTL = waiterDutyTTL(interval)
-		opts.Roster = nodeRoster{e}
+		opts.Roster, opts.SeatHolder = nodeRoster{e}, e.seatHolder
 	}
 	waiter, err := sandbox.NewWaiter(opts)
 	if err != nil {
@@ -3395,9 +3393,9 @@ func (e *Engine) startsBeside(handle string) bool {
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
 // coordinator current when the delivery arrives; with none no run holds the
 // seat, and the deferral alone stands.
-func (e *Engine) holdAside(ctx context.Context, handle string, full func() bool) bool {
+func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
 	rt := e.sandbox.Load()
-	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, full)
+	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, key, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the

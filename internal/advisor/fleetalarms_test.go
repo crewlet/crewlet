@@ -26,7 +26,7 @@ func stays(kind string, nodes ...string) advisor.FleetAlarm {
 		Halts: statelog.Halts(statelog.Kind(kind)), Nodes: nodes}
 }
 
-// staysFor is kind, staying for one model or tool server.
+// staysFor is kind, staying for the one thing of the company's that is of's name.
 func staysFor(kind string, of advisor.SubjectKind, name string) advisor.FleetAlarm {
 	a := stays(kind)
 	a.Of = advisor.Subject{Kind: of, Name: name}
@@ -152,20 +152,22 @@ func TestAnAlarmThatComesAndGoesKeepsItsFinding(t *testing.T) {
 	}
 }
 
-// EACH MODEL AND EACH TOOL SERVER IN TROUBLE IS A FINDING OF ITS OWN, about the thing itself,
+// EACH MODEL, TOOL SERVER AND SERVER IN TROUBLE IS A FINDING OF ITS OWN, about the thing itself,
 // in the alarm table's words and led by its name: each is mended on its own, and what a
 // person dismissed of one says nothing of the next. Two alarms of one server are two
 // findings about it.
 //
 // Mutations: find the kind once for all of them; key two alarms of one server alike; say it
-// of the servers it stands on; name a model a tool server.
-func TestAnAlarmOfAModelOrAToolServerIsFoundOfIt(t *testing.T) {
+// of the servers it stands on; name a model a tool server; file what is wrong with a server
+// under the setup, or offer to remove one that can't start.
+func TestAnAlarmOfOneThingIsFoundOfIt(t *testing.T) {
 	t.Parallel()
-	const down, slow, refused = string(statelog.KindMCPServerFailing), string(statelog.KindMCPServerWaitingLong),
-		string(statelog.KindLLMSignInRefused)
+	const down, slow, refused, failing = string(statelog.KindMCPServerFailing), string(statelog.KindMCPServerWaitingLong),
+		string(statelog.KindLLMSignInRefused), string(statelog.KindNodeFailing)
 	answer := readAlarms(t, advisor.FleetAlarms{Settled: []advisor.FleetAlarm{
 		staysFor(refused, advisor.SubjectModel, "claude"), staysFor(down, advisor.SubjectToolServer, "github"),
-		staysFor(down, advisor.SubjectToolServer, "linear"), staysFor(slow, advisor.SubjectToolServer, "linear")}})
+		staysFor(down, advisor.SubjectToolServer, "linear"), staysFor(slow, advisor.SubjectToolServer, "linear"),
+		staysFor(failing, advisor.SubjectNode, "data-2")}})
 	got, keys := []string{}, map[string]bool{}
 	for _, f := range answer.Findings {
 		if f.Class != advisor.ClassEngineAlarm {
@@ -179,15 +181,19 @@ func TestAnAlarmOfAModelOrAToolServerIsFoundOfIt(t *testing.T) {
 			t.Errorf("%s of %s is found as %q, %q (%q, %+v), led by %q", kind, f.Subject.Name, f.Title, f.Why, f.Item,
 				f.Evidence, f.Headline)
 		}
-		thing := map[advisor.SubjectKind]string{advisor.SubjectModel: "the model `", advisor.SubjectToolServer: "the tool server `"}
+		thing := map[advisor.SubjectKind]string{advisor.SubjectModel: "the model `", advisor.SubjectToolServer: "the tool server `",
+			advisor.SubjectNode: "the server `"}
 		if f.Fix.Kind != advisor.FixAskCrewlet || !strings.Contains(f.Fix.Prompt, "`"+kind+"`") ||
 			!strings.Contains(f.Fix.Prompt, thing[f.Subject.Kind]+f.Subject.Name+"`") {
 			t.Errorf("%s of %s asks %q, which does not name both", kind, f.Subject.Name, f.Fix.Prompt)
 		}
+		if durability := f.Subject.Kind == advisor.SubjectNode; (f.Area == advisor.AreaDurability) != durability {
+			t.Errorf("%s of %s is filed under %s", kind, f.Subject.Name, f.Area)
+		}
 	}
 	slices.Sort(got)
 	want := []string{refused + " model claude", down + " tool_server github", down + " tool_server linear",
-		slow + " tool_server linear"}
+		slow + " tool_server linear", failing + " node data-2"}
 	if slices.Sort(want); !slices.Equal(got, want) || len(keys) != len(want) {
 		t.Errorf("found %q under %d keys, want %q, each its own", got, len(keys), want)
 	}
@@ -317,26 +323,75 @@ func TestAnErrorAnAlarmExplainsIsTheAlarmsToFind(t *testing.T) {
 }
 
 // A SERVER AWAY FOR A MOMENT TAKES NOTHING BACK. One that has gone and may be restarting is
-// waited for like one that has not spoken, for as long as it is not yet called gone: then
-// what only it said is over, and its going is the finding.
+// waited for like one that has not spoken, for as long as its alarm doesn't call it gone: then
+// what only it said is over, and its going is the finding. One evicted meanwhile says nothing
+// more, whether the broker still counts it or not.
 //
-// Mutations: close on a restart; wait for a server that is gone.
+// Mutations: close on a restart; wait for a server that is gone, or was evicted; call one gone
+// at another time than its alarm does.
 func TestAServerAwayForAMomentTakesNothingBack(t *testing.T) {
 	t.Parallel()
 	in := advisor.Inputs{Company: company(t, stallShape), Revision: "r1", Integrations: []integration.State{}}
 	waits := []advisor.Class{advisor.ClassEngineAlarm, advisor.ClassEngineError, advisor.ClassBackupUnproven,
 		advisor.ClassBackupUncopied, advisor.ClassBackupNotOffsite}
-	for away, want := range map[time.Duration]bool{time.Minute: true, time.Hour - time.Second: true, time.Hour: false} {
-		a := advisor.ReadWithEvidence(in, advisor.Evidence{Until: monday,
-			Gone: []advisor.GoneNode{{Node: "data-1", Silent: away, Logs: 14}}})
+	for away, want := range map[advisor.GoneNode]bool{
+		{Silent: time.Minute, Logs: 14}:                         true,
+		{Silent: statelog.NodeGoneGrace - time.Second, Logs: 1}: true,
+		{Silent: statelog.NodeGoneGrace, Logs: 14}:              false,
+		{Silent: time.Minute, Member: true}:                     false,
+		{Silent: statelog.NodeGoneGrace - time.Second}:          false,
+	} {
+		away.Node = "data-1"
+		a := advisor.ReadWithEvidence(in, advisor.Evidence{Until: monday, Gone: []advisor.GoneNode{away}})
 		for _, class := range waits {
 			held := slices.ContainsFunc(a.Partial, func(c advisor.Cut) bool { return c.Class == class })
 			said := slices.ContainsFunc(a.Silent, func(s advisor.Silence) bool {
 				return s.Class == class && strings.Contains(s.Reason, "data-1")
 			})
 			if held != want || said != want {
-				t.Errorf("away for %s: %s is held %t and says so %t, want %t", away, class, held, said, want)
+				t.Errorf("%+v: %s is held %t and says so %t, want %t", away, class, held, said, want)
 			}
 		}
+	}
+}
+
+// WHAT CLEARED BECAUSE ITS SERVER WAS REMOVED IS OVER FOR GOOD. An alarm that cleared a moment
+// ago is waited for, since it may come back: a server's too, where the server is back, or a
+// log still counts it. One that every log has let go of can't, and its finding would tell
+// its owner to start the server they have just removed.
+//
+// Mutations: wait for every one; for one the broker still counts; for none.
+func TestTheFindingOfARemovedServerDoesNotOutliveIt(t *testing.T) {
+	t.Parallel()
+	of := func(name string) advisor.FleetAlarm {
+		return staysFor(string(statelog.KindNodeGone), advisor.SubjectNode, name)
+	}
+	is := []string{"back", "counted", "half-removed", "removed"}
+	var settled []advisor.FleetAlarm
+	var lapsed []advisor.AlarmID
+	for _, name := range is {
+		settled, lapsed = append(settled, of(name)), append(lapsed, of(name).AlarmID)
+	}
+	var stored []advisor.Stored
+	for _, f := range readAlarms(t, advisor.FleetAlarms{Settled: settled}).Findings {
+		if f.Class == advisor.ClassEngineAlarm {
+			stored = append(stored, storedAs(t, observed(f), advisor.StateOpen))
+		}
+	}
+	answer := advisor.ReadWithEvidence(advisor.Inputs{Company: company(t, stallShape), Revision: "r1",
+		Integrations: []integration.State{}}, advisor.Evidence{Until: monday, Alarms: advisor.FleetAlarms{Lapsed: lapsed},
+		Gone: []advisor.GoneNode{{Node: "counted", Silent: time.Hour, Logs: 1},
+			{Node: "half-removed", Silent: time.Hour, Member: true}, {Node: "removed", Silent: time.Hour}}})
+	r := evidenceRun()
+	r.Cuts = answer.Partial
+	var closed []string
+	for _, s := range advisor.Reconcile(stored, nil, r) {
+		if s.Step == advisor.StepClose && s.Reason == advisor.ReasonConditionCleared {
+			closed = append(closed, s.Stored.Observation.Finding.Subject.Name)
+		}
+	}
+	slices.Sort(closed)
+	if len(stored) != len(is) || !slices.Equal(closed, []string{"half-removed", "removed"}) {
+		t.Errorf("of %d findings the run closes those of %q, want the two servers' that were removed", len(stored), closed)
 	}
 }

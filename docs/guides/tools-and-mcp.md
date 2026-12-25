@@ -840,9 +840,9 @@ relation to it, and writes the caller's own record alone.
 
 Two read-only tools, `fleet_health` and `code_status`, read the deployment as
 an administrator does: every live node with the alarms firing on it and
-[what its machine is doing](fleet.md#what-each-machine-is-doing), the models and
-tool servers an alarm is about, and the Gitlet nodes' caches and hottest
-repositories. One list on both
+[what its machine is doing](fleet.md#what-each-machine-is-doing), the nodes that
+take no work and why, the models, tool servers and nodes an alarm is about, and the
+Gitlet nodes' caches and hottest repositories. One list on both
 surfaces: a person's assistant holds them on the `admin` permission, and an
 agent seat is offered them only where its role carries the grant
 (`health_tools: true`); every other seat's surfaces leave them out. Neither
@@ -851,9 +851,11 @@ sets a threshold; the alarm table says what is wrong.
 - `fleet_health` answers a page of nodes at a time by id (`limit` 1 to 100, 25
   by default; `next` back as `cursor`). `firing` narrows it to nodes with an
   alarm firing, counting the nodes that cannot say as `unevaluated`; `node`
-  reads one node, with every figure of its machine. The alarms about models and
-  tool servers (`alarms`), and what the boxes on Kubernetes use together, are on
-  every page of a listing.
+  reads one node, with every figure of its machine. The alarms about one model, tool
+  server or node (`alarms`), the nodes that take no work (`away`) and what the boxes
+  on Kubernetes use together are on every page of a listing. What a node's engine
+  failed at is that server's own output, and reaches a model
+  [fenced as somebody else's words](../concepts/agent-runtime.md#text-somebody-else-wrote).
 - `code_status` pages its Gitlet nodes the same way, the hot list on the first
   page alone; `node` reads one Gitlet node. A page asks only the Gitlet nodes it
   lists, so cost and wait do not grow with the fleet; the fleet's first page

@@ -168,6 +168,7 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"an unknown author":     func(n *coord.NodeAway) { n.ByKind = "ghost" },
 		"a long name":           func(n *coord.NodeAway) { n.By = strings.Repeat("n", coord.MaxActorBytes+1) },
 		"less than no work":     func(n *coord.NodeAway) { n.InFlight = -1 },
+		"less than no time":     func(n *coord.NodeAway) { n.Trying = -1 },
 		"a long wait":           func(n *coord.NodeAway) { n.Waits = strings.Repeat("w", coord.MaxAwayWaitsBytes+1) },
 		"nobody knows when":     func(n *coord.NodeAway) { n.Since = time.Time{} },
 		"nobody knows how long": func(n *coord.NodeAway) { n.Until = fleettime.Deadline{} },
@@ -186,6 +187,28 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		spoil(&bad)
 		if with, err := (coord.NodesAway{}).With(bad, clock); !errors.Is(err, coord.ErrInvalidNodesAway) || len(with.Nodes) != 0 {
 			t.Errorf("an entry with %s = %s (%v), want it refused", why, nodesOf(with.Nodes), err)
+		}
+	}
+}
+
+// A FAILURE FOLLOWS THE LAST OF ITS ROW, whoever saw that one: it is one more, unless whoever saw this
+// one has seen more, and the row is as old as the first that either knows of.
+//
+// Mutation: count from what one of them has seen alone, or take the later instant.
+func TestAFailureFollowsTheLastOfItsRow(t *testing.T) {
+	first := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
+	later := first.Add(time.Hour)
+	row := func(tries int, since time.Time) coord.NodeFailure {
+		return coord.NodeFailure{Error: "no such key", Version: "v2", Tries: tries, Since: since}
+	}
+	for name, tc := range map[string]struct{ before, sees, want coord.NodeFailure }{
+		"seen for the first time":        {row(5, first), row(1, later), row(6, first)},
+		"seen by one that saw them all":  {row(5, first), row(6, first), row(6, first)},
+		"seen by one that has seen more": {row(1, later), row(4, first), row(4, first)},
+	} {
+		tc.before.Error, tc.before.Version = "killed", "v1"
+		if got := tc.sees.Following(tc.before); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v follows %+v as %+v, want %+v", name, tc.sees, tc.before, got, tc.want)
 		}
 	}
 }

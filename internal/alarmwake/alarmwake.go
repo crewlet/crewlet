@@ -35,13 +35,14 @@
 // # Once each
 //
 // A transition carries its own id, derived by the tracker that made it from
-// the node, the alarm, the log or configured entry it stands on, the change and
-// the instant the instance was raised (statelog.TransitionID), and each wake's id, dated by the transition, is derived
-// from that id and the seat ([WakeID]). So a republish — the outbox retrying a
-// publish the broker took but whose answer was lost, or a delivery handed to
-// a second node — routes to the same ids, and the inbox's same-id dedupe and
-// the fleet completion ledger collapse it: each granted seat is woken once per
-// transition. A random id would make every copy a fresh wake.
+// the node, the alarm, the log, model, MCP server or other node it stands on, the
+// change and the instant the instance was raised (statelog.TransitionID), and each
+// wake's id, dated by the transition, is derived from that id and the seat
+// ([WakeID]). So a republish — the outbox retrying a publish the broker took but
+// whose answer was lost, or a delivery handed to a second node — routes to the
+// same ids, and the inbox's same-id dedupe and the fleet completion ledger
+// collapse it: each granted seat is woken once per transition. A random id would
+// make every copy a fresh wake.
 //
 // # What starts the turn
 //
@@ -52,8 +53,8 @@
 //
 // # A wake is a pointer
 //
-// The prompt carries the alarm, the node, the log or the model or tool server it
-// is about, the measurement and the table's own meaning and remedy
+// The prompt carries the alarm, the node, the log or the one thing of the
+// company's it is about, the measurement and the table's own meaning and remedy
 // (statelog.Describe). The delivery says what changed and when; what is firing NOW is
 // `fleet_health`'s to say, from what every node says of itself. So the prompt sends
 // its seat to look before it acts: a later transition may already have
@@ -102,8 +103,8 @@ const (
 	// DomainField is the log a per-log alarm stands on; absent for a
 	// node-wide one.
 	DomainField = "domain"
-	// EntryField is the configured entry a per-entry alarm stands on, a model
-	// entry or an MCP server; absent for every other kind.
+	// EntryField is what a per-entry alarm stands on, by its name: a model entry,
+	// an MCP server or another node; absent for every other kind.
 	EntryField = "entry"
 	// ChangeField is what the alarm did (statelog.TransitionChange).
 	ChangeField = "change"

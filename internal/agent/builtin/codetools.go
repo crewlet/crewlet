@@ -2264,7 +2264,7 @@ func (t *codeBlame) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 // goes out (same defusing, compact encoding), so the bound is the bytes the
 // caller receives. A binary search, since an answer only grows with its rows:
 // a fitting page costs one render, one that does not about log₂ n more. One
-// read labels every probe, so a page it cuts fences nothing ([fitLabelled]
+// read labels every probe, so the rows it cuts fence nothing ([fitLabelled]
 // gives each probe a read of its own where rows carry fenced text).
 func (r *foreignRead) fit(n int, answer func(k int) any) (int, json.RawMessage, error) {
 	return fitLabelled(n, func(k int) (*foreignRead, any) { return r, answer(k) })

@@ -452,7 +452,7 @@ func newConversingLaunch(t *testing.T, ceiling, spent int,
 		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Leads: testLeads(), Audience: noAudience{}, Pushes: noPushes{},
 		Queue: q, Pending: pending, Manager: manager, Resume: &resumer{engine: e},
-		Restore: headRestore{heads}, Sessions: executorRecordsOf(heads), Keep: conversingKeep{},
+		Restore: headRestore{heads}, Sessions: executorRecordsOf(heads, nil), Keep: conversingKeep{},
 	}
 	for _, set := range with {
 		set(&opts)
@@ -512,6 +512,12 @@ func (k conversingLaunch) launch(t *testing.T, l *agentLauncher, basis runner.Se
 	if basis.ContinuesBase() {
 		req.Session = &runner.SessionContinuation{Basis: basis,
 			Replaced: "## A new turn of this conversation begins here\n\n" + req.Brief}
+		if base := basis.Base; base.BoxLost || base.Sealed != nil {
+			req.Session.Unreachable = "## Its last box could not be reached\n\n" + req.Brief
+		}
+		if basis.Base.Sealed != nil {
+			req.Session.Restored = "## Its last box moved here\n\n" + req.Brief
+		}
 	}
 	var decided []runner.SessionDecision
 	req.Decided = func(d runner.SessionDecision) { decided = append(decided, d) }
@@ -634,8 +640,8 @@ func TestATurnWhoseEndNamedNoLossIsStillSaidToHaveLostOne(t *testing.T) {
 			}
 			end := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 				NotContinued: []executorkeep.NotContinued{*n}}
-			if err := end.Validate(); err != nil || !end.Within() {
-				t.Errorf("the next turn's end carrying it: validate %v, within %v", err, end.Within())
+			if _, left := end.Held(); len(left) != 0 {
+				t.Errorf("the next turn's end carrying it leaves out %v", left)
 			}
 		})
 	}

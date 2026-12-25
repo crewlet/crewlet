@@ -129,7 +129,7 @@ func TestAGestureRefusalIsToldWithoutWhatItStandsOn(t *testing.T) {
 	})
 	t.Run("an eviction nobody could judge", func(t *testing.T) {
 		clean(t, &GateUnjudged{Node: "node-4", Err: errors.New("nats: timeout")},
-			"node-4 is still running")
+			"node-4 still runs or comes back")
 	})
 	t.Run("a readmission nobody could judge", func(t *testing.T) {
 		clean(t, &ReadmissionUnjudged{Node: "node-4", Log: "tracker",

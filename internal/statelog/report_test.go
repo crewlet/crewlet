@@ -581,6 +581,62 @@ func TestALiveNodeWithNoPositionIsCountedAndRendered(t *testing.T) {
 	}
 }
 
+// A NODE THAT IS ONLY AWAY SAYS SO ON ITS ROW, whatever a lease its killed process left says
+// beside it: read as one that is gone, somebody would evict it. Its row says what it does and not
+// what its engine ended on, words of somebody else's; and one that no log counts and no row names
+// gets none for being away.
+//
+// Mutation: leave the entry off the row, or give a row to every node that is away.
+func TestANodeThatIsOnlyAwaySaysSoOnItsRow(t *testing.T) {
+	t.Parallel()
+	failed := reportAt.Add(-time.Hour)
+	rep := statelog.NewReport(statelog.ReportInputs{
+		NodeID: "node-1", At: reportAt, RegisterReadable: true,
+		Domains: []statelog.DomainInputs{healthyDomain("tracker", true)},
+		Register: []coord.NodePositions{
+			{NodeID: "node-1", At: reportAt}, {NodeID: "node-2", At: reportAt}, {NodeID: "node-3", At: reportAt}},
+		Live: []statelog.Presence{{NodeID: "node-1"}, {NodeID: "node-3"}},
+		Away: map[string]coord.NodeAway{
+			"node-2": {Node: "node-2", Reason: coord.AwayDrain, State: coord.AwayDrained},
+			"node-3": {Node: "node-3", Reason: coord.AwayStart, State: coord.AwayFailed,
+				Failed: &coord.NodeFailure{Error: "no such key", Tries: 3, Since: failed}},
+			"seats-only": {Node: "seats-only", Reason: coord.AwayDrain, State: coord.AwayDrained},
+		},
+	})
+	if len(rep.Nodes) != 3 {
+		t.Fatalf("the node block holds %+v, want node-1, node-2 and node-3", rep.Nodes)
+	}
+	for i, want := range []string{
+		`{"node_id":"node-1","counted":false,"live":true,"at":"2031-04-02T03:14:00Z"}`,
+		`{"node_id":"node-2","counted":false,"live":false,"away":{"reason":"drain","state":"drained"},"at":"2031-04-02T03:14:00Z"}`,
+		`{"node_id":"node-3","counted":false,"live":true,"away":{"reason":"start","state":"failed",` +
+			`"failed":{"tries":3,"since":"2031-04-02T02:14:00Z"}},"at":"2031-04-02T03:14:00Z"}`,
+	} {
+		rep.Nodes[i].Counted = false // Which log counts it is another case's.
+		if got, err := json.Marshal(rep.Nodes[i]); err != nil || string(got) != want {
+			t.Errorf("its row is %s (%v), want %s", got, err, want)
+		}
+	}
+}
+
+// NODES NOBODY COULD LOOK FOR AREN'T SAID TO BE GONE: every row then says neither live nor away,
+// as one of a node that is gone does, and only the report can say which it is.
+//
+// Mutation: drop the flag on its way.
+func TestAReportSaysWhetherItsNodeCouldTellWhichNodesAreThere(t *testing.T) {
+	t.Parallel()
+	for _, read := range []bool{true, false} {
+		body, err := json.Marshal(statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt,
+			RegisterReadable: true, PresenceReadable: read}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf(`"presence_readable":%t`, read); !strings.Contains(string(body), want) {
+			t.Errorf("the report of a node that could tell: %t, doesn't hold %s: %s", read, want, body)
+		}
+	}
+}
+
 // THE COUNTED MARK IS THE TRIM'S SET, LOG BY LOG.
 //
 // A node is counted where some log's counted set holds it, each over that
@@ -927,6 +983,9 @@ func TestTheAlarmsRaisedPerLogAreTheOnesTheTableFlags(t *testing.T) {
 	// HOLDING A RECORD PAST THE GRACE, and unable to read its floor.
 	d.DeferredAge = statelog.DeferralGrace + time.Minute
 	d.FloorUnknownFor = statelog.FloorCacheStale + time.Second
+	// ITS READS REFUSED, none served for longer than a heartbeat.
+	d.Refused = statelog.RefusedRun{Level: statelog.ReadStale, Code: statelog.RefuseEvicted, Count: 2,
+		First: reportAt.Add(-time.Minute), Last: reportAt}
 	// ITS WAKE FEED HOLDING A DEAD LETTER.
 	d.FeedDeadLetters = []statelog.FeedDeadLetter{{Age: 2 * time.Hour, ExpiresIn: 29 * 24 * time.Hour}}
 	// AND READ LINEARIZABLY PAST ITS CENSUS, by more than the drift factor.

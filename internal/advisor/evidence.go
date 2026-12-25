@@ -84,7 +84,7 @@ type Evidence struct {
 	Backup Backup
 	// Own is what the live nodes say of the backups each takes of itself.
 	Own OwnBackups
-	// Gone is every data node the fleet still counts that is not there.
+	// Gone is every data node that is not there.
 	Gone []GoneNode
 	// Defects is every defect the engine found in itself in the last week that the
 	// project has not been told of.
@@ -280,7 +280,7 @@ var detectors = []detector{
 	{ClassBackupUnproven, sourceOwn, backupUnproven},
 	{ClassBackupUncopied, sourceOwn, backupUncopied},
 	{ClassBackupNotOffsite, sourceOwn, backupNotOffsite},
-	{ClassNodeGone, sourceGone, nodeGone},
+	{ClassRemovalUnfinished, sourceGone, removalUnfinished},
 	{ClassEngineDefect, sourceDefects, engineDefect},
 	{ClassEngineError, sourceErrors, engineError},
 	{ClassEngineAlarm, sourceFleetAlarms, engineAlarm},
@@ -496,11 +496,12 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 // has said nothing yet ([Cut]): it has just started, cannot write, or has been away for less
 // than [goneSpan], as a restart is, and took back nothing as it left. What the others said
 // opens and refreshes the class's findings, and none closes on a silence. One node that
-// never speaks would otherwise leave the whole fleet unjudged.
+// never speaks would otherwise leave the whole fleet unjudged. One evicted meanwhile has
+// nothing more to say.
 func cutSilent(answer *Answer, ev Evidence) {
 	var away []string
 	for _, n := range ev.Gone {
-		if n.Silent < goneSpan {
+		if n.Silent < goneSpan && n.Logs > 0 {
 			away = append(away, n.Node)
 		}
 	}

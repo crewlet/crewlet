@@ -409,6 +409,8 @@ type Queue struct {
 	// may not have been handed back yet ([Queue.endPull]).
 	ending queue.Inflight
 
+	// looking counts the mailboxes asking what never arrived ([mostLooks]).
+	looking atomic.Int64
 	// answers is what this client answered and the broker has not confirmed yet.
 	answers answers
 

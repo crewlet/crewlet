@@ -139,8 +139,8 @@ func standIn(ctx context.Context, flags *nodeFlags, failed engineparent.Waiting,
 		log.Warn("node_unkept", "error", unkept.Error(),
 			"detail", "what stands in for this node's engine does so without the lock beside its store")
 	}
-	c.node = engine.NewFailedNode(boot, nodeID, coord.NodeFailure{Error: failed.Error, Version: failed.Version,
-		Tries: failed.Tries, Since: failed.Since.UTC(), NextTry: failed.Next.UTC()})
+	c.node = engine.NewFailedNode(boot, nodeID, failed.Process, coord.NodeFailure{Error: failed.Error,
+		Version: failed.Version, Tries: failed.Tries, Since: failed.Since.UTC(), NextTry: failed.Next.UTC()})
 	if boot.API.Port != 0 {
 		var surface *api.Boot
 		if surface, err = api.NewStandIn(boot, nodeID, failed, c.node); err == nil {

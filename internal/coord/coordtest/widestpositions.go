@@ -105,7 +105,8 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	node := coord.NodePositions{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt,
 		EngineVersion: plain(coord.MaxEngineVersionBytes), Domains: map[string]coord.DomainPosition{},
-		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64}
+		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64,
+		KeptSince: coord.StoredOn[coord.InPositions](widestAt), KeptTo: coord.StoredOn[coord.InPositions](widestAt)}
 	for i := range coord.MaxLogDomains {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
@@ -140,7 +141,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	floor := coord.TrimFloor{Domain: plain(coord.MaxDomainNameBytes), Generation: math.MaxUint32,
 		TrimTo: math.MaxUint64, Floor: math.MaxUint64, Removed: math.MaxUint64, RemovedFrom: widestAt,
 		RemovedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
-		BlockedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
+		BlockedSince: widestAt, UnpurgedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
 	for range coord.MaxTrimTerms {
 		floor.Terms = append(floor.Terms, coord.TrimTerm{Name: plain(coord.MaxTrimTermNameBytes),
 			Seq: math.MaxUint64, Known: true, Absent: true,
@@ -737,7 +738,7 @@ func WidestPositionsRecords() []PositionsWidest {
 		away.Nodes[i] = coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
 			Reason: coord.AwayRestart, State: coord.AwayStarting, Mode: plain(16), By: plain(coord.MaxActorBytes),
 			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, InFlight: math.MaxInt64,
-			Failed: failed, Until: until}
+			Failed: failed, Trying: math.MaxInt64, Until: until}
 	}
 	add(PositionsWidest{Class: coord.NodesAwayClass, Key: coord.NodesAwayKey(),
 		Bound: coord.MaxNodesAwayBytes, Record: away,

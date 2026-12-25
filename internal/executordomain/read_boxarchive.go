@@ -18,7 +18,8 @@ import (
 const (
 	// archiveColumns are an archive's columns as [scanArchive] reads them.
 	archiveColumns = `agent_handle, turn_id, conversation_key, object, object_hash, object_size, base_kind,
-		base_key, image_id, harness, cell, setup, box_since, made_at, left_out, left_out_more, memory_launch, taken_by`
+		base_key, image_id, harness, cell, setup, box_since, made_at, left_out, left_out_more, memory_launch, taken_by,
+		tries, version`
 
 	// boxArchiveStatement is one turn's archive.
 	boxArchiveStatement = `SELECT ` + archiveColumns + `
@@ -41,7 +42,7 @@ func scanArchive(rows interface{ Scan(...any) error }) (executorkeep.BoxArchiveR
 	)
 	if err := rows.Scan(&row.Handle, &row.Turn, &row.ConversationKey, &key, &hash, &size, &base,
 		&row.BaseKey, &row.ImageID, &row.Harness, &row.Cell, &row.Setup, &since, &madeAt, &leftOut,
-		&row.LeftOutMore, &row.MemoryLaunch, &row.TakenBy); err != nil {
+		&row.LeftOutMore, &row.MemoryLaunch, &row.TakenBy, &row.Tries, &row.Version); err != nil {
 		return executorkeep.BoxArchiveRow{}, err
 	}
 	if err := json.Unmarshal([]byte(leftOut), &row.LeftOut); err != nil {

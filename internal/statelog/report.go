@@ -60,6 +60,10 @@ type Report struct {
 	// not be listed" (the outage this command is run in).
 	RegisterReadable bool `json:"register_readable"`
 
+	// PresenceReadable says that the node could tell which nodes are live or
+	// away. Without it a row that says neither isn't one of a node that is gone.
+	PresenceReadable bool `json:"presence_readable"`
+
 	Snapshots []SnapshotReport `json:"snapshots"`
 	Replica   ReplicaReport    `json:"replica"`
 
@@ -438,6 +442,12 @@ type NodeReport struct {
 	Counted bool `json:"counted"`
 	Live    bool `json:"live"`
 
+	// Away is what it does where it takes no work and still runs or comes
+	// back, nil for a node at work and for one that is gone. It has the last
+	// word where Live is true beside it: the lease is then that of a process
+	// that was killed.
+	Away *NodeAwayReport `json:"away,omitempty"`
+
 	// At is when it last wrote its row, zero for a live node that has never
 	// reported: rendered as counted with no position yet, not position zero,
 	// since the two block the trim for very different times.
@@ -449,6 +459,32 @@ type NodeReport struct {
 
 	// Evicted is its tombstone, when it has one.
 	Evicted *EvictionReport `json:"evicted,omitempty"`
+}
+
+// NodeAwayReport is what a node that takes no work is doing, in the words of its
+// entry on the record of the nodes away ([coord.NodeAway]).
+type NodeAwayReport struct {
+	Reason coord.AwayReason `json:"reason"`
+	State  coord.AwayState  `json:"state"`
+
+	// Failed is what is known of an engine that couldn't start, or go on, but
+	// for its error's own words, which `GET /fleet` has.
+	Failed *NodeFailedReport `json:"failed,omitempty"`
+}
+
+// NodeFailedReport is how often in a row a node's engine has failed, and since when.
+type NodeFailedReport struct {
+	Tries int       `json:"tries"`
+	Since time.Time `json:"since"`
+}
+
+// awayReport is what n says its node does, as its row carries it.
+func awayReport(n coord.NodeAway) *NodeAwayReport {
+	out := &NodeAwayReport{Reason: n.Reason, State: n.State}
+	if f := n.Failed; f != nil {
+		out.Failed = &NodeFailedReport{Tries: f.Tries, Since: f.Since}
+	}
+	return out
 }
 
 // NodeDomainReport is one node's progress in one domain.
@@ -615,6 +651,10 @@ type DomainInputs struct {
 	// when it is not blocked.
 	BlockedSince time.Time
 
+	// TrimStuck is this domain's trim not running, or removing nothing of what
+	// it permits, as this node has seen it ([Reading.TrimStuck]).
+	TrimStuck TrimStuck
+
 	// EvictionsUnreadable is whether this node's read of the log's
 	// evictions failed — see [DomainReport.EvictionsUnreadable].
 	EvictionsUnreadable bool
@@ -664,6 +704,9 @@ type DomainInputs struct {
 	DeferredAge    time.Duration
 	DeferredRecord string
 
+	// Refused is this log's run of refused reads ([Reading.Refused]).
+	Refused RefusedRun
+
 	// FloorUnknownFor and FloorUnknownCause are how long this node has been
 	// unable to read this log's trim floor and what the latest read said,
 	// as [Reading] defines them — zero while it can.
@@ -711,7 +754,7 @@ type ReportInputs struct {
 
 	// Reading is this node's alarm reading, minus the per-domain
 	// conditions (headroom, ceiling against window, a blocked trim, backup
-	// age, a record past the deferral grace, an unreadable floor, feed dead
+	// age, a record past the deferral grace, refused reads, an unreadable floor, feed dead
 	// letters, a read rate past the census), which are evaluated here from
 	// the domain rows and [DomainInputs] so an alarm names its log.
 	Reading Reading
@@ -737,10 +780,14 @@ type ReportInputs struct {
 	RegisterReadable bool
 
 	// Live is every live data node, which the node block marks live and
-	// every log's counted set counts ([CountedSet]); nil where they could
-	// not be listed, when the mark counts the rows alone and each log's
-	// published floor says its counted set was unknown.
-	Live []Presence
+	// every log's counted set counts ([CountedSet]), and Away what each node
+	// does that takes no work and isn't gone, by its id. PresenceReadable is
+	// that they could be read. Where they couldn't, both are empty: the mark
+	// counts the rows alone then, and each log's published floor says its
+	// counted set was unknown.
+	Live             []Presence
+	Away             map[string]coord.NodeAway
+	PresenceReadable bool
 
 	// Tombstones is one per node evicted on EVERY identity log, the latest,
 	// which the node block renders as evicted; each log's own are its
@@ -764,6 +811,7 @@ func NewReport(in ReportInputs) Report {
 		BackupOwner:      in.BackupOwner,
 		Replica:          in.Replica,
 		RegisterReadable: in.RegisterReadable,
+		PresenceReadable: in.PresenceReadable,
 	}
 	for _, d := range in.Domains {
 		rep.Domains = append(rep.Domains, in.domain(d))
@@ -1045,6 +1093,9 @@ func (in ReportInputs) nodes() []NodeReport {
 	out := make([]NodeReport, 0, len(ids))
 	for _, id := range ids {
 		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id]}
+		if away, is := in.Away[id]; is {
+			row.Away = awayReport(away)
+		}
 		if r, ok := reported[id]; ok {
 			row.At = r.At.UTC()
 			for name, d := range r.Domains {
@@ -1165,6 +1216,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 			HeadroomFraction: d.HeadroomFraction,
 			TrimBlockedBy:    string(d.BlockedBy),
 			TrimPastWindow:   pastWindow(d, held.OldestAge, in.ReplayWindow),
+			TrimStuck:        held.TrimStuck,
 			// The row's MaxBytes is set only where the stream answered
 			// with a ceiling: an unknown ceiling is not a small one.
 			LogBytesPerDay: d.BytesPerDay,
@@ -1178,6 +1230,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 			Rewound:                   held.Rewound,
 			DeferredAge:               held.DeferredAge,
 			DeferredRecord:            held.DeferredRecord,
+			Refused:                   held.Refused,
 			FloorUnknownFor:           held.FloorUnknownFor,
 			FloorUnknownCause:         held.FloorUnknownCause,
 			FeedDeadLetters:           held.FeedDeadLetters,
@@ -1196,7 +1249,9 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		// Folded only where both fire on this log: the trim_blocked raised
 		// on the backup term and the log's own backup_age.
 		trimAt := slices.IndexFunc(fired, func(a Alarm) bool { return a.Kind == KindTrimBlocked })
-		heldByBackup := d.BlockedBy == TermBackupFloor && trimAt >= 0 &&
+		// A trim that does not run is held by no term, whatever its last row said.
+		_, stuck := held.TrimStuck.said()
+		heldByBackup := !stuck && d.BlockedBy == TermBackupFloor && trimAt >= 0 &&
 			slices.ContainsFunc(fired, func(a Alarm) bool { return a.Kind == KindBackupAge })
 		for _, a := range fired {
 			entry := AlarmDomain{Domains: []string{d.Domain}, Detail: a.Detail}
@@ -1205,7 +1260,9 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 				if heldByBackup {
 					continue
 				}
-				entry.Term, entry.Since = d.BlockedBy, d.BlockedSince
+				if !stuck {
+					entry.Term, entry.Since = d.BlockedBy, d.BlockedSince
+				}
 			case KindBackupAge:
 				if heldByBackup {
 					// The unraised hold's measurement rides here:
@@ -1288,11 +1345,12 @@ func pastWindow(d DomainReport, oldest, window time.Duration) uint64 {
 // morePressing reports whether one log's reading of a per-domain alarm is more
 // urgent than current's, which decides whose measurement the alarm leads with:
 // the log with the least headroom left, the ceiling that holds the least of its
-// window, the trim held longest, the log with no backup at all or else the
-// oldest one, the log somebody outside the fleet wrote to, the log below the
-// fleet's rows longest, the record held longest, the floor unreadable longest,
-// the dead letter nearest its expiry and the read rate furthest past its census.
-// A tie keeps the log the report reached first, which is the report's own order.
+// window, the trim that does not run or else is held longest, the log with no
+// backup at all or else the oldest one, the log somebody outside the fleet wrote
+// to, the log below the fleet's rows longest, the record held longest, the reads
+// refused furthest apart, the floor unreadable longest, the dead letter nearest
+// its expiry and the read rate furthest past its census. A tie keeps the log the
+// report reached first, which is the report's own order.
 func morePressing(kind Kind, r, current Reading) bool {
 	switch kind {
 	case KindLogHeadroom:
@@ -1308,6 +1366,11 @@ func morePressing(kind Kind, r, current Reading) bool {
 		return float64(r.LogMaxBytes)/float64(*r.LogBytesPerDay) <
 			float64(current.LogMaxBytes)/float64(*current.LogBytesPerDay)
 	case KindTrimBlocked:
+		// One that does not run leads: no term of any log's can clear until it does.
+		_, stuck := r.TrimStuck.said()
+		if _, other := current.TrimStuck.said(); stuck || other {
+			return stuck && (!other || r.TrimStuck.longest() > current.TrimStuck.longest())
+		}
 		return r.TrimBlockedFor > current.TrimBlockedFor
 	case KindBackupAge:
 		// NO BACKUP AT ALL LEADS: a nil age is a log nothing covers, which
@@ -1322,6 +1385,8 @@ func morePressing(kind Kind, r, current Reading) bool {
 		return r.Rewound.For > current.Rewound.For
 	case KindDeferredOld:
 		return r.DeferredAge > current.DeferredAge
+	case KindReadRefusals:
+		return r.Refused.Span() > current.Refused.Span()
 	case KindFloorUnknown:
 		return r.FloorUnknownFor > current.FloorUnknownFor
 	case KindFeedDeadLettered:

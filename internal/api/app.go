@@ -940,7 +940,7 @@ func New(opts Options) (*App, error) {
 	// And what the fleet's answers say of this node's alarms, whether or not its
 	// heartbeat still gets out.
 	sources.AlarmMarks = opts.Runtime.AlarmMarks
-	// And what it judges of the company's models and tool servers.
+	// And what it judges of the company.
 	sources.AlarmRuns = opts.Runtime.AlarmRuns
 	// And every seat's pause, which the advisor reads for a failure's.
 	sources.Pauses = opts.Runtime.SeatPauses()

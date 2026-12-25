@@ -393,6 +393,12 @@ type LaunchRequest struct {
 	// on through a drain.
 	Draining func() error
 
+	// MustStart says the turn's messages can wait for nothing, being settled before its launch
+	// (a relaunch, a meet's start). A box that cannot be reached yet ([ErrSealedWaits]) is then
+	// asked for as long as Held allows, and the turn goes on in a new one, told so
+	// ([executorkeep.BoxUnanswered]): ending it would lose the turn.
+	MustStart bool
+
 	// Held is how long the turn has waited for boxes something else holds, which its
 	// opening began ([HomeReader.Held]). Nil is a launch with no wait before it.
 	Held *HeldWait
@@ -1192,8 +1198,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// A RELAUNCH'S ROW STAYS THE CLAIM IT IS until its job starts: what the
 	// claim holds is given back where it gets none ([launchOpening]).
 	opening := &launchOpening{c: c, m: m, req: req, row: row, from: from, fence: fence}
-	defer func() { err = opening.waits.said(err) }()
-	opened, err := opening.begin(ctx)
+	var opened PendingRun
+	defer func() { err = waitingFor(opening.waits.said(err), opened) }()
+	opened, err = opening.begin(ctx)
 	if errors.Is(err, ErrPassesRunning) {
 		// THE TURN'S PREVIOUS JOB STILL RUNS ITS HARNESS'S PASSES in the box
 		// this job would take: its reservation settled, the frame waits for
@@ -1421,6 +1428,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// until the row names the box, and restores another.
 	opening.box, opening.reused, opening.kept = box, reused, reused || took.box != nil && took.sealed == nil
 	opening.taken, opening.holds, opening.beside = took.taken, req.holds, took.beside
+	opening.sealed, opening.besideSealed = took.sealed, took.besideSealed
 	opening.waits = took.waits
 	if err != nil {
 		opening.unfit = dropped.changed()
@@ -1799,6 +1807,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	req.handed.started(ctx)
 	c.dropBeside(ctx, m, took.beside)
+	if took.besideSealed != nil {
+		c.releaseSealed(ctx, *took.besideSealed, executorkeep.BoxReleaseUnstartable)
+	}
 
 	// WHICH JOB THIS IS, as the store opened it: the announcement is what a
 	// watcher pairs a start with its job's record by, and what a request for

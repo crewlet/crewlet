@@ -324,8 +324,8 @@ func (r *Runner) NamedBy(h Health, code ReadRefusal) (Kind, bool) {
 		return KindLogStopped, true
 	}
 	// BY THE READ'S OWN HEALTH, never the runner's finding, which a heartbeat
-	// brings seconds after the first read is refused: one counted under no alarm
-	// raises `read_refusals` for a day.
+	// brings seconds after the first read is refused: those counted under no alarm
+	// would raise `read_refusals` over the same thing.
 	if code == RefuseWrongStream && h.AheadOfLog() {
 		return KindLogTruncated, true
 	}

@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/codesearch"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -73,6 +74,7 @@ var handsOverWords = map[string]string{
 	builtin.CodeSearchTool:           "TestCodeSearchHitsAreFenced",
 	builtin.CommentOnPageTool:        "TestEveryUntrustedReadIsFenced/comment_on_page",
 	worklet.DescribeProjectTool:      "TestEveryUntrustedReadIsFenced/describe_project",
+	builtin.FleetHealthTool:          "TestEveryUntrustedReadIsFenced/fleet_health",
 	builtin.GetArtifactTool:          "TestEveryArtifactToolResultIsFenced/get_artifact",
 	builtin.GetPageTool:              "TestEveryUntrustedReadIsFenced/get_page",
 	builtin.GetWorkItemTool:          "TestEveryUntrustedReadIsFenced/get_work_item",
@@ -537,6 +539,10 @@ func newSweepRig(t *testing.T) *sweepRig {
 	op.Code = codeWire
 	op.Code.Actor = builtin.PrincipalActor
 	op.Health.Code = op.Code
+	// A NODE WHOSE ENGINE CAN'T START, its entry's every declared field the sweep's words.
+	failing := failedNode("node-c", "plain", fakeAt, op.Health.Clock)
+	poison(t, reflect.ValueOf(&failing).Elem(), words)
+	op.Health.Away = awayRecord{nodes: []coord.NodeAway{failing}}
 	op.Pauses.Org = op.Org
 	op.PlanResets.Org = op.Org
 	op.SeatMemory.Org = op.Org

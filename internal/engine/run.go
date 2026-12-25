@@ -248,13 +248,22 @@ type Engine struct {
 	mode        statelog.MaintenanceMode
 	incarnation string
 
+	// leftAdmission is whether this node's boot may have left the admission of a
+	// process before it, and superseding what looks for one again ([Engine.supersede]).
+	leftAdmission bool
+	superseding   *loop
+
 	// id is this node's stable identity, resolved once at construction. A
 	// placement, not a process: what registers under it survives a restart.
 	id string
 
-	// boxOwner is the name this node makes kubernetes boxes under
+	// boxesLeft says the boxes on this host that nothing removes (leftboxes.go).
+	boxesLeft sandbox.LeftBoxes
+
+	// boxOwner.fleet is the name this node makes kubernetes boxes under
 	// ([fleetBoxOwner]): its id, prefixed by the fleet's own.
-	boxOwner string
+	// boxOwner.host is this engine on its host ([boxOwners]).
+	boxOwner boxOwners
 
 	// duties names every fleet duty this engine claims, so a graceful stop
 	// can give each back. See [Engine.releaseDuties].
@@ -361,6 +370,10 @@ type Engine struct {
 	// floor, by seat and the ids of the delivery's events, with the window the
 	// park waited on, for the next launch to read. See budgetpark.go.
 	floorWaits floorWaits
+
+	// sealedWaits is every conversation whose messages wait for its sealed box
+	// (sealedwait.go).
+	sealedWaits sealedWaits
 
 	// providerParks is every seat inbox held because every model of the
 	// seat's chain is limited, each with the alarm that lifts it for a probe
@@ -1409,6 +1422,10 @@ type Options struct {
 	// too.
 	HasParent bool
 
+	// Process is this process as the fleet knows it ([incarnation.New]), given by a caller
+	// that says of an engine that couldn't start which one it was. Empty mints it.
+	Process string
+
 	// CheckStart says whether the node would start again, as the program its next start is
 	// from finds without starting it: nil where it would, an [*engineparent.WouldFail]
 	// where it wouldn't, and any other error where that couldn't be asked. A restart is
@@ -1817,7 +1834,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	process := incarnation.New(nodeID)
+	process := opts.Process
+	if process == "" {
+		process = incarnation.New(nodeID)
+	}
+	if node, _, ok := incarnation.Split(process); !ok || node != nodeID {
+		return nil, fmt.Errorf("engine: %q is no process of node %q, whose leases it would hold", process, nodeID)
+	}
 	steers, err := newSteerDesk(nodeID, records, idsHeld(opts.Metrics))
 	if err != nil {
 		return nil, err
@@ -1972,8 +1995,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		orders:              newNodeOrders(),
 		nodeWire:            nodeWire,
 		starts:              nodestart.Beside(opts.Bootstrap.Store.Path),
-		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
-		startedAt:           time.Now().UTC(),
+		boxOwner: boxOwners{fleet: fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
+			host: &hostEngine{node: nodestart.Beside(opts.Bootstrap.Store.Path)}},
+		startedAt: time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
 		// node.New, which hands the same value to every seat attachment.
 		batch: queue.DefaultBatchOptions(),
@@ -2258,6 +2282,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The lease TTL in force, before anything claims a lease on the seat
 	// heartbeat (presence, seats, the mailbox retirement).
 	e.leaseTTL = effectiveLeaseTTL(opts.Bootstrap, backends.Coord)
+	// Which is as long as the handshake's look for an earlier process's admission can
+	// have found that one still present.
+	e.goOnSuperseding(ctx)
 	// And this node's entry among the nodes away, before anything of the boot that
 	// takes long: from here this process answers for the return the one before it owed,
 	// and takes orders of its own, in every mode.
@@ -2354,6 +2381,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		if err := e.startSandboxFor(ctx, company); err != nil {
 			return nil, fmt.Errorf("engine: sandbox: %w", err)
 		}
+		// And the boxes a cell this company no longer runs left here before the
+		// restart, before the poll, which would settle a job still running in one.
+		e.takeUpLeftBoxes(ctx, company.Config)
 		// Before equip too, likewise: the Worklet, Doclet and Chatlet tools are
 		// registered only where their halves exist.
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
@@ -2781,6 +2811,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.Room == nil {
 		d.Room = e.takeRoom
+	}
+	if d.SealedWaits == nil {
+		d.SealedWaits, d.SealedBehind, d.SealedOver = e.waitForSealed, e.behindSealed, e.sealedOver
 	}
 	if d.Intake == nil {
 		d.Intake = e.intake
@@ -3437,6 +3470,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// client that is closing would log a release it could not make.
 	e.stopBudgetParks()
 	e.stopProviderParks()
+	e.stopSealedWaits()
 	// And the pause watch, for the same reason: a resume landing on a
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()
@@ -3502,6 +3536,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// the committer, routed writes) stops before it is withdrawn;
 	// withdrawing while a seat finished a turn or a duty published would tell a
 	// coordinator the opposite of the truth.
+	e.stopSuperseding()
 	if err := e.withdraw(ctx); err != nil {
 		log.WarnContext(ctx, "admission_not_withdrawn", "err", err,
 			"detail", "a capacity operation will see this node as a possible "+
@@ -3966,7 +4001,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// recorded the window an earlier try of this delivery's launch was refused
 	// below its floor in, so this launch alone is held after it ([floorWaits]).
 	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, conversation, told,
-		deliveryOf(req.Events), handsBack(ctx, req), nil, nil)
+		deliveryOf(req.Events), launchMessagesOf(ctx, req), nil, nil)
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
 		Task:    task,

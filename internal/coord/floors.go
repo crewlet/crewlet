@@ -103,6 +103,12 @@ type TrimFloor struct {
 	// block's duration, would never be reached.
 	BlockedSince time.Time `json:"blocked_since,omitzero"`
 
+	// UnpurgedSince is when a tick first permitted removing records the log has
+	// held at every tick since: a purge the broker keeps refusing, which no term
+	// says. Zero while the log follows what is permitted, and on the row for
+	// BlockedSince's reason.
+	UnpurgedSince time.Time `json:"unpurged_since,omitzero"`
+
 	// Terms is every term's answer, so a blocked trim can be read without
 	// running the tick again.
 	Terms []TrimTerm `json:"terms,omitempty"`

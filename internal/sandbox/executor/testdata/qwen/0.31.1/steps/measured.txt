@@ -1,0 +1,9 @@
+# qwen code 0.31.1 under the run's own script, its memory on, against a stand-in model that logs each request, the
+# round cap set to its agents' steps. A home's path is rewritten, the telemetry keeps its api_response lines
+# alone, and the streams leave out Qwen Code's command, usage and session info updates.
+#
+# steps are the requests an agent of the model's made; side calls the rest
+run	model	telemetry	usage file	stream	steps	side calls
+compacted	9	9	9	6	6	two compressions (timing_excluded), a memory extraction
+agents	26	25	26	17	22	each subagent's compression (timing_excluded), an extraction, a recall the usage file alone counts
+# agents: 12 main, 5 of a subagent the main agent waited for, 5 of one in the background, which the stream leaves out
