@@ -260,11 +260,11 @@ describe("classifySave", () => {
         false,
       ),
     ).toMatchObject({ kind: "refused" });
-    // AND SO IS A STARTING NODE'S, and one's whose engine can't run: its
+    // AND SO IS A STARTING NODE'S, and one's whose engine is down: its
     // listener refuses every route before the node serves, so the save was
     // never read. Settling it read the revision chain of a node that had not
     // started for a write that never happened.
-    for (const error of ["starting", "engine_failed"]) {
+    for (const error of ["starting", "engine_failed", "engine_stopped"]) {
       expect(
         classifySave({ status: 503, body: { error, detail: "" }, fromEngine: true }, EDIT, false),
       ).toMatchObject({ kind: "refused" });

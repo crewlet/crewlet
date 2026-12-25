@@ -49,6 +49,10 @@ const (
 	drainProbeEnv     = "CREWLET_RUN_DRAIN_PROBE"
 	drainProbeArgsEnv = "CREWLET_RUN_DRAIN_PROBE_ARGS"
 
+	// caretakerProbeEnv has the child stand in for the node's engine instead
+	// ([runCaretaker]), and is what a parent process tells it of that one.
+	caretakerProbeEnv = "CREWLET_RUN_DRAIN_PROBE_CARETAKER"
+
 	// Distinctive, and specifically not 0, 1 or 2: a test binary that ran
 	// its tests exits 0 or 1 and a panic exits 2, so an exit code that
 	// could be any of those would not say that run() itself returned.
@@ -146,6 +150,12 @@ func runDrainProbe() {
 			return socket, nil
 		}
 		return bindTCP(ctx, addr)
+	}
+	if told := os.Getenv(caretakerProbeEnv); told != "" {
+		parent := &fakeParent{stopped: make(chan struct{})}
+		err := runCaretaker(args, strings.NewReader(told), os.Stderr, bind, parent, time.Hour)
+		fmt.Fprintf(os.Stderr, caretakerProbeEnds+"\n", err, len(parent.again), len(parent.stays))
+		os.Exit(drainProbeExit)
 	}
 	if err := runEngine(args, os.Stderr, bind, engineparent.Parent{}); err != nil {
 		fmt.Fprintln(os.Stderr, "probe: run:", err)

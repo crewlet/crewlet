@@ -1694,7 +1694,7 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 		answered <- err
 	}()
 	select {
-	case <-failed.StartAsked():
+	case <-failed.Asked():
 		failed.Leave(t.Context(), true)
 		if err := <-answered; err != nil {
 			t.Errorf("a node whose engine can't run is told to start, and %v", err)

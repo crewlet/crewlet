@@ -44,7 +44,7 @@ func AlarmReference() string {
 	}
 	if perNode := KindsAbout(AboutNode); len(perNode) > 0 {
 		fmt.Fprintf(&b, perNodeNote, saidKinds(perNode),
-			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries)
+			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries, spokenDays(coord.StoppedKept))
 	}
 	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
 	fmt.Fprintf(&b, haltsNote, saidKinds(kindsWhere(func(r rule) bool { return r.halts })))
@@ -551,7 +551,8 @@ restart. ` + "`node_gone`" + ` stands once nothing has come from it for %s in wh
 another was heard, and ` + "`node_failing`" + ` where it goes on trying: once %d of its
 starts in a row have failed, or they have taken the rejoin window together. A
 drained node raises neither, nor does one in maintenance mode, one that starts for
-the first time, or one that every log has evicted. Nor does a node without ` + "`data`" + `
+the first time, or one that every log has evicted. Nor does one that somebody
+stopped, unless nothing there has answered for %s, or a node without ` + "`data`" + `
 that stops at work without a word: nothing waits for it.
 `
 

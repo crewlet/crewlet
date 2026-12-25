@@ -90,7 +90,8 @@ func boxArchiveSubject(node string) string {
 // seatHolder is the process holding handle's seat lease, "" where none holds
 // it or the company names no such seat: the archive ask's licence
 // ([sandbox.ArchiveAsk.Holds]), resolved from this node's own chart, never
-// from the request.
+// from the request, and who goes on with the runs of a node that is gone
+// ([sandbox.WaiterOptions.SeatHolder]).
 func (e *Engine) seatHolder(ctx context.Context, handle string) (string, error) {
 	company := e.Company()
 	if company == nil || company.Org == nil || e.backends == nil || e.backends.Coord == nil {

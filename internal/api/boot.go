@@ -51,9 +51,11 @@ type BootHealth struct {
 	Status  string `json:"status"`
 	Node    string `json:"node"`
 	Version string `json:"version"`
-	// Phase is a starting node's, and Failed one's whose engine can't run.
-	Phase  string        `json:"phase,omitempty"`
-	Failed *EngineFailed `json:"failed,omitempty"`
+	// Phase is a starting node's, Failed one's whose engine can't run, and Stopped one's that
+	// somebody stopped.
+	Phase   string         `json:"phase,omitempty"`
+	Failed  *EngineFailed  `json:"failed,omitempty"`
+	Stopped *EngineStopped `json:"stopped,omitempty"`
 }
 
 // Boot answers a node's listeners while the node starts: /ready answers 503
@@ -71,8 +73,9 @@ type Boot struct {
 	node      string
 	recovered atomic.Bool
 	stopping  atomic.Bool
-	// failed is the engine this stands in for, nil on a node whose engine starts ([Boot.failing]).
-	failed    *failedEngine
+	// standIn is what it knows of the engine it stands in for, nil on a node that starts one
+	// ([Boot.down]).
+	standIn   *standIn
 	api       http.Handler
 	public    http.Handler
 	artifacts http.Handler
@@ -85,14 +88,14 @@ func NewBoot(bootstrap *config.Bootstrap, nodeID string) (*Boot, error) {
 	return newBoot(bootstrap, nodeID, nil)
 }
 
-func newBoot(bootstrap *config.Bootstrap, nodeID string, failed *failedEngine) (*Boot, error) {
+func newBoot(bootstrap *config.Bootstrap, nodeID string, in *standIn) (*Boot, error) {
 	switch {
 	case bootstrap == nil:
 		return nil, errors.New("api: the boot surface needs the node's Tier A")
 	case strings.TrimSpace(nodeID) == "":
 		return nil, errors.New("api: the boot surface needs the node id its answers name")
 	}
-	b := &Boot{node: nodeID, failed: failed}
+	b := &Boot{node: nodeID, standIn: in}
 	profile := bootstrap.Profile(nodeID)
 	ingress, public := profile.RunsIngress(), bootstrap.API.Public.Enabled()
 	// THE BROWSER POSTURE the node will answer in: the full surface's CORS
@@ -115,8 +118,8 @@ func newBoot(bootstrap *config.Bootstrap, nodeID string, failed *failedEngine) (
 	mux.HandleFunc("GET /ready", b.serveReady)
 	switch {
 	case ingress:
-		mux.HandleFunc("/", refusing(failed != nil))
-		if failed != nil {
+		mux.HandleFunc("/", refusing(in != nil))
+		if in != nil {
 			b.mountOrders(mux)
 		}
 	case profile.RunsSeats():
@@ -172,14 +175,14 @@ func (b *Boot) Public() http.Handler { return b.public }
 // starts, or nil on a node that binds no listener for it ([ArtifactsListener]).
 func (b *Boot) Artifacts() http.Handler { return b.artifacts }
 
-// retryAfter is the Retry-After a refusal carries now: a drain's once a stop has begun,
-// what is left until the next engine starts, or a starting node's.
+// retryAfter is the Retry-After a refusal carries now: a drain's once a stop has begun, that of
+// an engine that is down ([whyDown]), or a starting node's.
 func (b *Boot) retryAfter() time.Duration {
 	if b.stopping.Load() {
 		return DrainRetryAfter
 	}
-	if failed := b.failing(); failed != nil {
-		return failed.retryAfter()
+	if down := b.down(); down != nil {
+		return down.retryAfter()
 	}
 	return BootRetryAfter
 }
@@ -197,9 +200,9 @@ func (b *Boot) Stopping() { b.stopping.Store(true) }
 func (b *Boot) Health() (BootHealth, int) {
 	body := BootHealth{Status: StatusStarting, Node: b.node, Version: version.String()}
 	status := http.StatusServiceUnavailable
-	switch failed := b.failing(); {
-	case failed != nil:
-		body.Status, body.Version, body.Failed = StatusEngineFailed, failed.version, &failed.EngineFailed
+	switch down := b.down(); {
+	case down != nil:
+		down.health(&body)
 	case b.recovered.Load():
 		body.Phase, status = PhasePreparing, http.StatusOK
 	default:
@@ -226,11 +229,11 @@ func (b *Boot) serveHealth(w http.ResponseWriter, _ *http.Request) {
 // reconciler's words, since no reconciler exists to have concluded one.
 func (b *Boot) serveReady(w http.ResponseWriter, _ *http.Request) {
 	body := Readiness{Node: b.node, Reason: ReasonStarting}
-	switch {
+	switch down := b.down(); {
 	case b.stopping.Load():
 		body.Draining, body.Reason = true, ReasonDraining
-	case b.failing() != nil:
-		body.Reason = ReasonEngineFailed
+	case down != nil:
+		body.Reason = string(down.code())
 	}
 	writeJSON(w, http.StatusServiceUnavailable, body)
 }
@@ -266,15 +269,16 @@ func (b *Boot) refuse(w http.ResponseWriter, r *http.Request, orders bool) {
 func (b *Boot) refusal(r *http.Request) (httpjson.Code, httpjson.Detail) {
 	detail := "this node is recovering what it holds (its store, its broker and " +
 		"its copy of the estate) and serves nothing until it has started"
-	switch failed := b.failing(); {
+	switch down := b.down(); {
 	case b.stopping.Load():
 		return httpjson.CodeDraining, httpjson.Detail{
 			"detail": "this node was told to stop before it finished starting, " +
 				"and serves nothing",
 			"hint": "retry against another node, or once this one has restarted",
 		}
-	case failed != nil:
-		return httpjson.CodeEngineFailed, failed.refusal(b.node, r)
+	case down != nil:
+		_, admin := b.standIn.admins.Caller(r)
+		return down.code(), down.refusal(b.node, admin)
 	case b.recovered.Load():
 		detail = "this node has recovered what it holds and is bringing up what " +
 			"its company configures; it serves nothing until it has started"

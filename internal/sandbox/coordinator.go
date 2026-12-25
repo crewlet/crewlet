@@ -2428,13 +2428,13 @@ type runOutcome struct {
 // resume reads it again; the pause reaper bounds it ([PendingRun.HeldSince]).
 // end is why the engine ended the job, if it did ([engineEndOf]): its turn's
 // wall-clock cap ([PendingRun.Deadline]) or the node that launched it
-// ([LaunchRecord.beingEnded]). The read ends the job first, its bridge session
+// ([PendingRun.beingEnded]). The read ends the job first, its bridge session
 // closed before ([CoordinatorOptions.Ended]), and the result says what cut it
 // off. DECIDED ONCE, here, and carried: the collection acts on this end, never
 // one judged again. The claim is marked the moment the box answered
 // ([PendingRun.BoxAnswered]). See the package doc, "Collecting a box".
 func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, engineEnd, error) {
-	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.Launch.beingEnded()) {
+	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.beingEnded()) {
 		c.ended(run.TurnID)
 	}
 	// THE BOX IS READ WHERE IT IS ([Coordinator.boxResult]); the rest is this
@@ -2618,6 +2618,10 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		// ([PendingRun.collectsWhole]): ASKED to end, never killed outright, so
 		// its script packs the session and memory the passes wrote.
 		over = c.endJob(ctx, run, box, runner, nil)
+	case run.Lost != nil:
+		// LOST, and at work yet where its node's stop cut it and the node went
+		// before it had ended it ([Coordinator.EndHosted]).
+		over = c.endJob(ctx, run, box, runner, nil)
 	case capped:
 		state, pollErr := runner.Poll(ctx, box, run.Handle())
 		if pollErr == nil && !state.Over() {
@@ -2669,16 +2673,16 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	}
 	// THE JOB'S OWN RECORD THAT A REQUEST ENDED IT ([Result.JobEnd]) is the same
 	// sight where the job's record did not take this read's: only a cap and the
-	// launching node's poll ask a collected job to end (stops and losses are
-	// endings no completion collects), so the script that heard it was still
-	// working, and with no cap the poll asked ([Result.AskedPastHarness]). It
-	// covers a request whose answer was lost and a repeat after a record that did
-	// not land; otherwise the run would be parked on a question asked on its way
-	// out ([Coordinator.collectClaimed]).
+	// launching node's poll ask a collected job to end (a stop is an ending no
+	// completion collects, and a lost job's row says who did), so the script that
+	// heard it was still working, and with no cap the poll asked
+	// ([Result.AskedPastHarness]). It covers a request whose answer was lost and a
+	// repeat after a record that did not land; otherwise the run would be parked on
+	// a question asked on its way out ([Coordinator.collectClaimed]).
 	// NEVER OF A JOB IN ITS PASSES ([PendingRun.JobPasses]): this very read asks
 	// it to end, and it had answered before, so the request cut nothing of the
 	// run's off. An end recorded before its passes stands (recorded, above).
-	if read == BoxReadCollect && result.JobEnd != "" && run.JobPasses() == nil {
+	if read == BoxReadCollect && result.JobEnd != "" && run.JobPasses() == nil && run.Lost == nil {
 		ended, result.AskedPastHarness = true, !capped
 	}
 	if run.Launch.finishedItself(result, working) {
@@ -2687,7 +2691,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// WHETHER THE DEADLINE ENDED IT, judged here once on the clock reading the
 	// cap was judged on ([Result.EndedAtDeadline]).
 	result.EndedAtDeadline = ended && read == BoxReadCollect && (run.Launch.EndedAtDeadline || past)
-	result = result.gapJudged(ended || working)
+	// A JOB ITS NODE'S STOP CUT was ended by the engine too, whoever reads it.
+	cut := run.Lost != nil && run.Lost.Cause == LossNodeStopped
+	result = result.gapJudged(ended || working || cut)
 	// WHAT THE RUN SAYS IT SPENT IS NEVER A REFUND — see [Result.usageFloored].
 	var floored bool
 	if result, floored = result.usageFloored(); floored {

@@ -60,9 +60,10 @@ names the one that is there. And a member of the broker counts toward a majority
 where the process that runs it runs its node's engine: each broker's answer names it.
 
 A majority refuses nothing where waiting wouldn't help: what is kept in one copy
-or two stops without any one of them, whenever it goes. And a copy that the
-node's own broker no longer writes counts for neither rule, since only its next
-start mends that.
+or two stops without any one of them, whenever it goes. A node that is to stay down
+doesn't go then ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
+And a copy that the node's own broker no longer writes counts for neither rule, since
+only its next start mends that.
 
 ## Why the obvious alternatives are wrong
 

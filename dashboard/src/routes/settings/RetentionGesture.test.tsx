@@ -363,7 +363,7 @@ const rowText = (nodeId: string): string =>
 
 // ONLY A NODE THAT IS GONE IS DRAWN AS GONE. One that is away says what it does instead, whatever
 // the lease its killed process left says, and that its eviction is refused unless forced: read as
-// gone, somebody would evict a node that is restarting.
+// gone, somebody would evict a node that is restarting. One that somebody stopped is evicted as it is.
 test("a node that is only away says what it does where one that is gone reads not live", () => {
   query.data = report(
     [
@@ -371,6 +371,7 @@ test("a node that is only away says what it does where one that is gone reads no
       node(),
       node({ node_id: "node-5", away: { reason: "drain", state: "drained" } }),
       node({ node_id: "node-6", live: true, away: { reason: "start", state: "starting" } }),
+      node({ node_id: "node-7", away: { reason: "stop", state: "stopped" } }),
     ],
     everyLog(),
   );
@@ -380,6 +381,9 @@ test("a node that is only away says what it does where one that is gone reads no
     </Router>,
   );
   expect(rowText("node-4")).toContain("counted · not live");
+  expect(rowText("node-7")).toContain("stopped");
+  expect(rowText("node-7")).not.toContain("live");
+  expect(screen.getByText("stopped").closest("[title]")).toBeNull();
   for (const [id, does] of [
     ["node-5", "drained"],
     ["node-6", "starting"],

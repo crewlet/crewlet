@@ -300,9 +300,9 @@ func (e *EvictionRefusal) Remedy() GateRemedy {
 	}
 	return GateRemedy{
 		Actions: []GateAction{GateWait, GateForce},
-		Detail: fmt.Sprintf("stop %s if it still runs, and wait until the retention "+
-			"report shows it neither live nor away before you run the eviction again; "+
-			"or, if it won't stop or isn't coming back, force the eviction", e.NodeID),
+		Detail: fmt.Sprintf("stop %s if it still runs, and run the eviction again once the "+
+			"retention report shows it stopped, or neither live nor away; or, if it won't "+
+			"stop or isn't coming back, force the eviction", e.NodeID),
 	}
 }
 

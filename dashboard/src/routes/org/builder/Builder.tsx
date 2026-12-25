@@ -490,7 +490,7 @@ function guardedLabel(code: string, signedIn: boolean): string {
  * What the toolbar says of a check left unchecked, by why: "could not reach"
  * only where the engine's answer never arrived, never of one that came back
  * under its mark and could not be read. A drain, a start and an engine that
- * failed each answered, and said so.
+ * failed or was stopped each answered, and said so.
  */
 const UNCHECKED_LABELS: Readonly<Record<UncheckedWhy, string>> = {
   unanswered: "Could not reach the engine to check",
@@ -499,6 +499,7 @@ const UNCHECKED_LABELS: Readonly<Record<UncheckedWhy, string>> = {
   draining: "Not checked: this node is draining",
   starting: "Not checked: this node is starting",
   engine_failed: "Not checked: this node’s engine can’t run",
+  engine_stopped: "Not checked: this node was stopped",
   unavailable: "Not checked: who holds the seats could not be read",
 };
 

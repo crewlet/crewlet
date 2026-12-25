@@ -40,6 +40,7 @@ import (
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
@@ -845,9 +846,11 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent], and checkStart [Options.CheckStart].
+	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], and goesDown
+	// [Options.GoesDown].
 	hasParent  bool
 	checkStart func(context.Context) error
+	goesDown   func(stays *engineparent.Stopped)
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -1432,6 +1435,12 @@ type Options struct {
 	// judged by it. Nil is a node nothing starts again, and holds no order up.
 	CheckStart func(context.Context) error
 
+	// GoesDown is told what is to become of the node each time it takes an order to go down:
+	// nil where it is to be started again, and who stopped it where it is to stay down until
+	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
+	// though it was long ago: however this process ends from there, that is what somebody asked.
+	GoesDown func(stays *engineparent.Stopped)
+
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
 	//
@@ -2006,6 +2015,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
+	e.goesDown = opts.GoesDown
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)
@@ -2482,6 +2492,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// here on, so it is no node away any more ([awayKept.joined]).
 		PresenceClaimed: e.presenceClaimed,
 		Turn:            e.mailboxTurn,
+		// The agents that work in boxes here and that nobody else would take.
+		Keeps: e.seatsKept,
 		// Before the mailbox opens and after it closes (node.Config). A seat
 		// mid-detached-run has its runs recovered and mail parked before anything
 		// can deliver to it, and a seat a person PAUSED is held before its inbox
@@ -3065,18 +3077,17 @@ func lifecycleContext(ctx context.Context) (context.Context, context.CancelFunc)
 	return context.WithTimeout(context.WithoutCancel(ctx), lifecyclePublishBudget)
 }
 
-// Drain is the first half of a graceful stop: this node stops taking work,
-// lets the turns already running finish, and hands its seats back. Every
-// backend stays open; [Engine.Stop] is the half that closes them.
+// Drain is the first half of a graceful stop: this node stops taking work, lets the turns
+// already running finish, and hands its seats back, some once a run in a box here is over
+// ([Engine.keepSeats]). Every backend stays open; [Engine.Stop] is the half that closes them.
 //
-// Split from Stop for the HTTP surface, which comes down between the halves:
-// /health and /ready are what an orchestrator reads while turns finish, and
-// both read the broker and coordination store the teardown closes. Once: later
-// calls wait for the first. Bounded by ctx ([node.Node.Drain]), whichever call's
-// ends first, and by a word not to wait ([NodeOrder.Now]), and past them by
-// [lifecyclePublishBudget] for the stop's announcement ([lifecycleContext]).
-// Its seats given back, it waits for the tool calls their executor runs still had
-// running ([mcpbridge.Bridge.AwaitCalls]), which write through what the teardown closes.
+// Split from Stop for the HTTP surface, which comes down between the halves: /health and
+// /ready are what an orchestrator reads while turns finish, and both read the broker and
+// coordination store the teardown closes. Once: later calls wait for the first. Bounded by
+// ctx ([node.Node.Drain]), whichever call's ends first, and by a word not to wait
+// ([NodeOrder.Now]), and past them by [lifecyclePublishBudget] for the stop's announcement
+// ([lifecycleContext]). Its seats given back, it waits for the tool calls their executor runs
+// still had running ([mcpbridge.Bridge.AwaitCalls]), which write through what the teardown closes.
 func (e *Engine) Drain(ctx context.Context) {
 	// One allowance for every lease the stop gives back, from its first
 	// ([Engine.stopping]).

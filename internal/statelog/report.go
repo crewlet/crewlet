@@ -442,10 +442,10 @@ type NodeReport struct {
 	Counted bool `json:"counted"`
 	Live    bool `json:"live"`
 
-	// Away is what it does where it takes no work and still runs or comes
-	// back, nil for a node at work and for one that is gone. It has the last
-	// word where Live is true beside it: the lease is then that of a process
-	// that was killed.
+	// Away is what it does where it takes no work and still runs, comes back
+	// or was stopped, nil for a node at work and for one that is gone. It has
+	// the last word where Live is true beside it: the lease is then that of a
+	// process that was killed.
 	Away *NodeAwayReport `json:"away,omitempty"`
 
 	// At is when it last wrote its row, zero for a live node that has never
@@ -781,7 +781,7 @@ type ReportInputs struct {
 
 	// Live is every live data node, which the node block marks live and
 	// every log's counted set counts ([CountedSet]), and Away what each node
-	// does that takes no work and isn't gone, by its id. PresenceReadable is
+	// that takes no work says of itself, by its id. PresenceReadable is
 	// that they could be read. Where they couldn't, both are empty: the mark
 	// counts the rows alone then, and each log's published floor says its
 	// counted set was unknown.

@@ -1637,7 +1637,9 @@ a caller on its own host), and every other path is the
 as `engine_failed`, and [starts the engine
 again](../reference/cli.md#when-the-engine-fails) by itself. What runs the node
 sees it running all the while, so alert on its `/health`. The other nodes of its
-fleet [say why](fleet.md#a-node-whose-engine-cant-run).
+fleet [say why](fleet.md#a-node-whose-engine-cant-run). One that somebody
+[stopped](fleet.md#stopping-a-node-and-starting-it-again) answers the same way, as
+`engine_stopped`, until it is started.
 
 On Kubernetes that is one probe block for every node, with `api.host: 0.0.0.0`
 so the kubelet can reach the pod's address, and `api.port: 8000` (the port the

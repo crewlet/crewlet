@@ -91,7 +91,7 @@ export interface FleetBrokerAnswer {
   external: boolean;
   nodes: BrokerNode[] | null;
   /** The nodes that take no work now: each advertises nothing, and its broker
-   *  still runs or comes back. */
+   *  still runs or comes back, unless somebody stopped it. */
   away: AwayNode[];
   group?: MetaGroup;
   group_from?: string;

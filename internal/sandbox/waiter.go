@@ -1210,7 +1210,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 					"polled; the run is ended and its turn resumed with what it did")
 			return pollDone
 		}
-		if run.Launch.beingEnded() {
+		if run.beingEnded() {
 			return pollDone
 		}
 		// A HELD RUN'S BOX THAT CANNOT BE POLLED is timed as one that can: its
@@ -1228,11 +1228,12 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// is not its result, and its round is carried on ([JobLoss]).
 		return pollLostJob
 	}
-	if run.Launch.beingEnded() {
+	if run.beingEnded() {
 		// ITS TURN CAP'S WATCH ENDED IT (capwatch.go), or this poll did once its
 		// script outlived its harness (closing.go) or its held box went silent
-		// (heldsilent.go), as a passed deadline does below, and said so when it did: announced again until a collection
-		// claims it, which ends the job.
+		// (heldsilent.go), as a passed deadline does below, or its node's stop cut
+		// it (hoststop.go), and said so when it did: announced again until a
+		// collection claims it, which ends the job.
 		return pollDone
 	}
 	if run.PastDeadline(w.fleet()) {

@@ -79,4 +79,4 @@ what it waited for is back.
 
 ## What this does not decide
 
-How a person stops such a node.
+How a person has such a node stay down ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).

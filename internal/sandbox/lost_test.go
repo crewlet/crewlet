@@ -407,7 +407,7 @@ func TestALossCauseThisBuildDoesNotKnowIsCarriedOnInGeneralTerms(t *testing.T) {
 	t.Parallel()
 	general := LossCause("").Why()
 	for _, cause := range []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone,
-		LossLaunchNodeStoreSilent, LossBoxOutOfMemory} {
+		LossLaunchNodeStoreSilent, LossBoxOutOfMemory, LossNodeStopped} {
 		if !cause.Valid() || cause.Why() == general {
 			t.Errorf("cause %q: Valid %v, why %q; want a cause this build knows, said in words of its own",
 				cause, cause.Valid(), cause.Why())

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/engineparent"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // A PARENT AND ITS ENGINE ARE PROCESSES, and what is said of them here (who a signal
@@ -41,8 +42,9 @@ func TestMain(m *testing.M) {
 }
 
 // playParent ends as `crewlet run` does, by the case's clock: what it waits for is due
-// once the case says so ([parent.due]), and a caretaker that stays has a second to end in,
-// where another has longer than its case lasts. It never returns.
+// once the case says so ([parent.due]), and it says when it waits after a caretaker that "ends",
+// which the case can't see by itself. A caretaker that stays has a second to end in, where another
+// has longer than its case lasts. It never returns.
 func playParent() {
 	due := make(chan os.Signal, 1)
 	signal.Notify(due, syscall.SIGUSR1)
@@ -51,6 +53,9 @@ func playParent() {
 		grace = time.Second
 	}
 	err := engineparent.RunBy(func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+		if slices.Contains(os.Args, "ends") {
+			say("waits")
+		}
 		ctx, end := context.WithCancelCause(ctx)
 		go func() {
 			select {
@@ -148,14 +153,14 @@ func playEngine(args []string) {
 		"status": (*engine).status, "die": (*engine).die, "drain": (*engine).drain,
 		"stuck": (*engine).stuck, "again": (*engine).again, "asks": (*engine).asks,
 		"leave": (*engine).leave, "look": (*engine).look, "fails": (*engine).fails,
-		"ran": (*engine).ran,
+		"ran": (*engine).ran, "stopped": (*engine).stopped,
 	}
 	play, ok := parts[args[0]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "no part is called %q\n", args[0])
 		os.Exit(noPart)
 	}
-	if e.nth > 1 && !slices.Contains([]string{"again", "asks", "fails", "ran"}, args[0]) {
+	if e.nth > 1 && !slices.Contains([]string{"again", "asks", "fails", "ran", "stopped"}, args[0]) {
 		fmt.Fprintln(os.Stderr, "an engine that hadn't asked for it was started again")
 		// Or a parent that starts every engine again would go on until the case's end.
 		_ = syscall.Kill(os.Getppid(), syscall.SIGTERM)
@@ -243,6 +248,32 @@ func (e *engine) again() int {
 	return e.status()
 }
 
+// stoppedBy is somebody who had the node stopped.
+func stoppedBy(who string) engineparent.Stopped {
+	return engineparent.Stopped{By: who, ByKind: iam.ActorHuman, OperatorID: "session:1",
+		Since: time.Date(2026, 12, 25, 16, 0, 0, 0, time.UTC)}
+}
+
+// stopped was told to stay down, and ends with the status it is given once the case lets it,
+// leaving out the last of its arguments for the next. Started again, it plays drain.
+func (e *engine) stopped() int {
+	if e.nth > 1 {
+		return e.drain()
+	}
+	next := append([]string{"stopped"}, e.args[:len(e.args)-1]...)
+	if err := e.parent.StayDown(stoppedBy("ada"), next...); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return noPart
+	}
+	say("stays down %d below %d", os.Getpid(), os.Getppid())
+	go func() {
+		<-e.parent.Stopped()
+		say("stopping")
+	}()
+	e.goOn()
+	return e.status()
+}
+
 // asks says what it was started with. The first asks for an engine started with less,
 // the second for one without a word of what with, and the third for none.
 func (e *engine) asks() int {
@@ -309,8 +340,10 @@ func (e *engine) failed(why engineparent.Failure, next ...string) int {
 }
 
 // playCaretaker says what it was told and stands in until it is let go, and for what. Its
-// engine's arguments name what else it does: stay for good, or have the engine started, as one
-// does that its node was told to restart, at once or once the node is stopped. It never returns.
+// engine's arguments name what else it does: stay for good; have the engine started, as one
+// does that its node was told to restart, at once or once the node is stopped; have it stopped,
+// as one does that its node was told that; end without a word; or, once, ask to be followed by
+// another. It never returns.
 func playCaretaker(args []string) {
 	parent, err := engineparent.Of()
 	if err != nil {
@@ -324,8 +357,24 @@ func playCaretaker(args []string) {
 		os.Exit(noPart)
 	}
 	say("caretaker %d below %d", os.Getpid(), os.Getppid())
-	say("%s: %s [%s], tried %d.", strings.Join(args, ","), w.Error, w.Version, w.Tries)
-	say("since %d next %d", w.Since.UnixNano(), w.Next.UnixNano())
+	if by := w.Stopped; by != nil {
+		say("%s: stopped by %s, a %s with %s, at %s.", strings.Join(args, ","), by.By, by.ByKind, by.OperatorID,
+			by.Since.Format(time.RFC3339))
+	} else {
+		say("%s: %s [%s], tried %d.", strings.Join(args, ","), w.Error, w.Version, w.Tries)
+		say("since %d next %d", w.Since.UnixNano(), w.Next.UnixNano())
+	}
+	if slices.Contains(args, "ends") {
+		os.Exit(failing)
+	}
+	if follow := slices.Contains(args, "follow") && w.Stopped.By == "ada"; follow ||
+		slices.Contains(args, "stops") && w.Stopped == nil {
+		if err := parent.StayDown(stoppedBy("bob")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(noPart)
+		}
+		os.Exit(0)
+	}
 	restarts := slices.Contains(args, "restarts")
 	if restarts || slices.Contains(args, "restarts-late") {
 		if err := parent.Again(); err != nil {

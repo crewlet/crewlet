@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -14,13 +15,20 @@ import (
 // work. One that takes none holds no lease, and its engine may run on for days: it stands on
 // the record of the nodes away ([coord.NodesAway]) instead. So what is decided from a node
 // being gone, or asked of the process that runs it, asks both here.
+//
+// ONE THAT WAS STOPPED IS GONE for all that is decided so (ADR-3625): its engine is down and stays
+// so. The record still says who stopped it and which process takes the word to start it, kept
+// apart here for whoever asks for that.
 
 // whereabouts is what the two say of one node.
 type whereabouts struct {
 	// held is its presence lease, nil where it holds none.
 	held *coord.Lease
-	// away is its entry among the nodes away, nil where none stands.
+	// away is its entry among the nodes away, nil where none stands or the node is stopped.
 	away *coord.NodeAway
+	// stopped is that entry of a node that is stopped, whether or not anybody answers for it
+	// still. Nil where the node has started since, and holds its presence.
+	stopped *coord.NodeAway
 }
 
 // entry is the node's entry where that has the last word, and nil where its lease has.
@@ -79,33 +87,43 @@ func (w whereabouts) liveData() bool {
 // meanwhile isn't found under the lease of the process before it. And it is read AGAIN where
 // neither says anything, since a node that goes is on it before it gives its lease up.
 func (e *Engine) whereIs(ctx context.Context, node string) (whereabouts, error) {
-	away, err := e.entryOf(ctx, node)
+	at, err := e.entryOf(ctx, node)
 	if err != nil {
 		return whereabouts{}, err
 	}
 	held, err := e.presenceOf(ctx, node)
-	if err == nil && held == nil && away == nil {
-		away, err = e.entryOf(ctx, node)
+	switch {
+	case err != nil:
+		return whereabouts{}, err
+	case held != nil:
+		return whereabouts{held: held, away: at.away}, nil
+	case at.away == nil && at.stopped == nil:
+		return e.entryOf(ctx, node)
 	}
-	return whereabouts{held: held, away: away}, err
+	return at, nil
 }
 
-// entryOf is node's entry among the nodes away, nil where none stands.
-func (e *Engine) entryOf(ctx context.Context, node string) (*coord.NodeAway, error) {
+// entryOf is what the record of the nodes away alone says of node.
+func (e *Engine) entryOf(ctx context.Context, node string) (whereabouts, error) {
 	away, err := e.nodesAway(ctx)
 	if err != nil {
-		return nil, err
+		return whereabouts{}, err
 	}
-	if n, on := away.Of(node); on && n.Standing(e.FleetTime()) {
-		return &n, nil
+	switch n, on := away.Of(node); {
+	case on && n.State == coord.AwayStopped:
+		return whereabouts{stopped: &n}, nil
+	case on && n.Standing(e.FleetTime()):
+		return whereabouts{away: &n}, nil
 	}
-	return nil, nil
+	return whereabouts{}, nil
 }
 
 // fleetWhere is where every node of the fleet is.
 type fleetWhere struct {
-	// nodes is each that holds its presence or stands among the nodes away, by id.
-	nodes map[string]whereabouts
+	// nodes is each that holds its presence or stands among the nodes away, by id. One that is
+	// stopped does neither, and is in stopped alone.
+	nodes   map[string]whereabouts
+	stopped map[string]coord.NodeAway
 	// away is that record as it was read last.
 	away coord.NodesAway
 }
@@ -127,7 +145,7 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 	if err != nil {
 		return fleetWhere{}, err
 	}
-	all := fleetWhere{nodes: map[string]whereabouts{}, away: after}
+	all := fleetWhere{nodes: map[string]whereabouts{}, stopped: map[string]coord.NodeAway{}, away: after}
 	for _, lease := range held {
 		if node, ok := coord.NodeID(lease.Resource); ok {
 			all.nodes[node] = whereabouts{held: &lease}
@@ -135,9 +153,17 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 	}
 	now := e.FleetTime()
 	for _, n := range slices.Concat(before.Others("", now), after.Others("", now)) {
+		if last, on := after.Of(n.Node); on && last.State == coord.AwayStopped {
+			continue // It was on its way down as the leases were read, and is down.
+		}
 		at := all.nodes[n.Node]
 		at.away = &n
 		all.nodes[n.Node] = at
+	}
+	for _, n := range after.Now(now) {
+		if _, on := all.nodes[n.Node]; !on && n.State == coord.AwayStopped {
+			all.stopped[n.Node] = n
+		}
 	}
 	return all, nil
 }
@@ -155,9 +181,10 @@ func (f fleetWhere) liveData() []statelog.Presence {
 	return presencesOf(ids)
 }
 
-// entries is each node's entry that has the last word on where it is, by the node's id.
+// entries is each node's entry that has the last word on where it is, by the node's id: a
+// stopped one's among them.
 func (f fleetWhere) entries() map[string]coord.NodeAway {
-	out := map[string]coord.NodeAway{}
+	out := maps.Clone(f.stopped)
 	for node, at := range f.nodes {
 		if n := at.entry(); n != nil {
 			out[node] = *n

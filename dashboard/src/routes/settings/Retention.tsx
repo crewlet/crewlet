@@ -82,6 +82,7 @@ import {
 } from "~/lib/alarms.ts";
 import { authorLabel } from "~/lib/attribution.ts";
 import { TAKE_BACKUP } from "~/lib/backups.ts";
+import { isStopped } from "~/lib/nodeAway.ts";
 import { bindingTerm, TERM_WORDS } from "~/lib/retention.ts";
 import { SNAPSHOT_DONORS_REQUIRED } from "~/contract/retention.ts";
 import { andList } from "~/lib/words.ts";
@@ -528,16 +529,16 @@ export function RetentionPanels({
                   {n.counted && !n.live && !n.away && data.presence_readable && (
                     <Tag variant="warning">counted · not live</Tag>
                   )}
-                  {/* THE EVICTION OF ONE THAT IS LIVE OR AWAY IS REFUSED unless
-                      forced, and the button alone read as though it would
-                      simply work. Said with the node's other states, under the
-                      Node head: in the action column it was a fact under no
-                      header. */}
+                  {/* THE EVICTION OF ONE THAT IS LIVE, OR AWAY AND NOT STOPPED, IS
+                      REFUSED unless forced, and the button alone read as though
+                      it would simply work. Said with the node's other states,
+                      under the Node head: in the action column it was a fact
+                      under no header. */}
                   {n.away ? (
                     <AwayTag
                       away={n.away}
                       title={
-                        gateAction(n, gestures).evict
+                        gateAction(n, gestures).evict && !isStopped(n.away)
                           ? "It still runs, or comes back. Eviction needs force."
                           : undefined
                       }
