@@ -3462,7 +3462,7 @@ token usage   : reported by harness
 system prompt : seats: added to the harness's own (append_system_prompt)
               : side passes: replaces the harness's own (system_prompt)
 smoke test    : ok — called crewlet_smoke through the crewlet server; its calls are joined to its record by the id it sends in _meta claudecode/toolUseId; its model was offered WebFetch, WebSearch, mcp__crewlet__crewlet_smoke; 812 in / 34 out
-local tools   : denied by profile; probe: refused
+local tools   : denied by profile, which leaves DeferredToolPlaceholder (a reserved name with no tool behind it, which keeps deferred tools loading); probe: refused
 web           : allowed; ok: fetched https://www.cloudflare.com/cdn-cgi/trace
 problems      : none
 ```
