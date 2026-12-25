@@ -306,6 +306,13 @@ B('z-ends-at-the-nearest','internal/statelog/reanchored.go',' && (until == 0 || 
 B('z-record-rows-never-end','internal/statelog/replaced.go','return rows.bounded()','return rows','./internal/chatlet ./internal/statelog','.'),
 B('z-done-again-over-a-trim','internal/statelog/replaced.go','unseen &&\n\t\t\tReplayable(place, in.FirstSeq) {','unseen {','./internal/chatlet ./internal/statelog','.'),
 B('z-opened-over-nothing','internal/statelog/replaced.go','f.More = f.More || in.FirstSeq > 1 && !mine.nothing()\n','','./internal/chatlet ./internal/statelog','.'),
-B('z-own-generation-again','internal/statelog/replaced.go','out || r.gen <= max(at, newest.rec.gen) {','out || r.gen < at || r.gen <= newest.rec.gen {','./internal/chatlet ./internal/statelog','.'),
+# What stops the same command first is the log's end: these rows stand at it and lack nothing.
+B('z-repeat-at-the-end','internal/statelog/reanchor.go','if pastEnd(in.reach(), in.LastSeq) || in.Diverged {','if in.reach() >= in.LastSeq || in.Diverged {','./internal/chatlet','TestARepeatedReanchorOverATrimmedLogOpensNothing'),
+B('z-out-unsaid','internal/statelog/standings.go','Out: s.out(gates.left(s.cp.At.Generation, math.MaxUint64), node)}, nil','Out: ""}, nil','./internal/chatlet','NodeLeft'),
+B('z-out-whole-log','internal/statelog/standings.go','s.out(gates.left(s.cp.At.Generation, math.MaxUint64), node)','s.out(gates.gateView, node)','./internal/chatlet','NodeLeft'),
+B('z-out-rebuilt-unsaid','internal/statelog/standings.go','Out: s.out(gates.gateView, node)}','Out: ""}','./internal/chatlet','NodeLeft'),
+B('z-out-came-back','internal/statelog/reanchor.go','len(in.CameBack) == 0 || in.Out != "" && !in.goesOn() ||','len(in.CameBack) == 0 ||','./internal/chatlet','NodeLeft'),
+B('z-out-gate-applies-nowhere','internal/statelog/rebuiltgate.go','if !log.standing[self].evicts {','if false {','./internal/chatlet','NodeLeft'),
+B('z-out-not-asked','internal/statelog/reanchor.go','	if in.Out != "" && !in.goesOn() {\n		return refuse','	if false {\n		return refuse','./internal/chatlet ./internal/statelog','NodeLeft|SecondReanchor|Refus'),
 B('z-given-for-good','internal/chatlet/fleetcopies_test.go','delete(p.given, name) // back','_ = name // back','./internal/chatlet','TestTheJudge'),
 ]
