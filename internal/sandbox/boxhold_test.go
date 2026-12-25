@@ -134,8 +134,7 @@ func (p *slowTakes) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandb
 // seat that left and came back while a launch was readying a kept box starts
 // the turn again, and the record lets the same turn take the box twice. The cut
 // launch, its lease passed on, runs nothing; the second starts only once that
-// has let the box go. The cut launch wrote its setup's credentials into the box,
-// which goes with it, so the second runs in a new one.
+// has let the box go, cleared of what it wrote there, and runs in it.
 //
 // Mutation: take the box without waiting for its holder, or keep a launch's
 // boxes held once it returned, and this goes red.
@@ -151,12 +150,13 @@ func TestATurnLaunchedAgainWaitsForItsCutLaunchToLeaveTheBox(t *testing.T) {
 		base := frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's"))
 		launch := func() <-chan error {
 			req := continuingBase("t3", base)
-			req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
 			done := make(chan error, 1)
 			// ON THE BUBBLE'S CLOCK, which moves only once every launch waits: one
 			// whose box is never let go ends there.
-			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 			go func() {
+				// ITS LEAD waits for the box too.
+				req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 				defer cancel()
 				_, err := rig.coordinator.Launch(ctx, m, req)
 				done <- err
@@ -189,19 +189,18 @@ func TestATurnLaunchedAgainWaitsForItsCutLaunchToLeaveTheBox(t *testing.T) {
 		if n := len(rig.runner.Started()); n != before+1 {
 			t.Errorf("%d jobs started, want the second launch's alone", n-before)
 		}
-		if got := rig.get("t3").SandboxID; rig.provider.Box(got) == nil || slices.Contains(rig.provider.KilledIDs(), got) {
-			t.Errorf("the second launch's job runs in %s, a box that is gone (the kept one was %s)", got, box)
+		if got := rig.get("t3").SandboxID; got != box || slices.Contains(rig.provider.KilledIDs(), box) {
+			t.Errorf("the second launch's job runs in %s, want the box %s its conversation's last turn left", got, box)
 		}
 	})
 }
 
-// A LAUNCH CUT AFTER IT TOOK A KEPT BOX COSTS ITS CONVERSATION THE BOX, NEVER THE
-// SESSION: the box holds the credentials the launch wrote and goes with it, and
-// the conversation's next turn, in a new box, continues the session the box's
-// own turn left.
+// A LAUNCH CUT AFTER IT TOOK A KEPT BOX COSTS ITS CONVERSATION NEITHER THE BOX NOR
+// THE SESSION: the conversation's next turn goes on in the box, cleared of what the
+// launch wrote, with the session the box's own turn left.
 //
-// Mutation: leave the taken box when its launch is refused its row, or hand the
-// next turn the record of a box that is gone, and this goes red.
+// Mutation: reclaim the taken box when its launch is refused its row, or leave it
+// the cut launch's, and this goes red.
 func TestALaunchCutAfterItsTakeLeavesItsConversationsSession(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -229,15 +228,15 @@ func TestALaunchCutAfterItsTakeLeavesItsConversationsSession(t *testing.T) {
 		if err := <-cut; err == nil {
 			t.Fatal("the launch started its job, though its seat's lease had passed on")
 		}
-		if !slices.Contains(rig.provider.KilledIDs(), box) {
-			t.Errorf("the box %s, holding what the cut launch wrote, is still there", box)
+		if slices.Contains(rig.provider.KilledIDs(), box) {
+			t.Errorf("the box %s went with the cut launch", box)
 		}
 		if head := logbook.head("chat:D1"); head != "t2" {
 			t.Fatalf("the conversation's next turn would continue %q, want t2", head)
 		}
 		next := launchBase(t, rig, m, logbook, "t4", base, nil)
-		if next.Continues != "s-t2" || next.SandboxID == box {
-			t.Errorf("the next turn continues session %q in %s, want s-t2 in a new box", next.Continues, next.SandboxID)
+		if next.Continues != "s-t2" || next.SandboxID != box {
+			t.Errorf("the next turn continues session %q in %s, want s-t2 in %s", next.Continues, next.SandboxID, box)
 		}
 	})
 }
@@ -472,11 +471,11 @@ func TestALaunchNeverWaitsForABoxItHolds(t *testing.T) {
 	if err := launch.wait(over, "box-1"); err != nil {
 		t.Fatalf("holding the box the launch holds: %v", err)
 	}
-	if _, ok := claims.try("box-1"); ok {
+	if _, ok := claims.try("box-1", "a case"); ok {
 		t.Error("the box is free while the launch holds it")
 	}
 	launch.end()
-	if _, ok := claims.try("box-1"); !ok {
+	if _, ok := claims.try("box-1", "a case"); !ok {
 		t.Error("the box is still held once its launch ended")
 	}
 }
@@ -510,7 +509,7 @@ func TestALaunchThatWaitsForABoxSaysSo(t *testing.T) {
 	var claims boxClaims
 	launch := launchHolds{of: &claims, turn: "t1"}
 	defer launch.end()
-	if _, ok := claims.try("held"); !ok {
+	if _, ok := claims.try("held", "a case"); !ok {
 		t.Fatal("a box nobody has is held")
 	}
 	if err := launch.wait(t.Context(), "free"); err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -307,7 +308,16 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	if beat() {
 		t.Fatal("what a trim removed of the deleted log counted against the live one")
 	}
-	row.RemovedFrom = stats.CreatedAt.UTC()
+	// NOR DOES A REANCHOR take a trim that has not said for one that removed nothing.
+	row.Removed, row.RemovedFrom = 0, time.Time{}
+	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+		t.Fatalf("publish a floor that names no stream: %v", err)
+	}
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !in.LacksUnread || in.Lacks {
+		t.Errorf("under a trim that has not said, a reanchor reads lacking %v, unread %v (%v), want unread alone",
+			in.Lacks, in.LacksUnread, err)
+	}
+	row.Removed, row.RemovedFrom = stats.FirstSeq, stats.CreatedAt.UTC()
 	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
 		t.Fatalf("publish the floor: %v", err)
 	}
@@ -337,12 +347,16 @@ func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 		at      uint64
 		first   uint64
 		removed uint64
+		unsaid  bool
 		want    bool
 	}{
-		"the live log, the next record there": {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 7},
-		"the live log, the next record gone":  {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 8, want: true},
-		"the live log, removed below it":      {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 7, removed: 7},
-		"a rebuilt log that starts past 1":    {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6, first: 4},
+		"the live log, the next record there":    {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 7},
+		"the live log, the next record replaced": {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 8, removed: 7},
+		"the live log, the next record removed":  {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 9, removed: 8, want: true},
+		"the live log, nobody says which":        {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 8, unsaid: true, want: true},
+		"the live log, removed below it":         {domain: usage.Domain{}, keyed: made, created: made, at: 6, first: 7, removed: 7},
+		"a log that claims identity":             {domain: worklet.Domain{}, keyed: made, created: made, at: 6, first: 8, want: true},
+		"a rebuilt log that starts past 1":       {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6, first: 4},
 		"a rebuilt log that starts past the old place": {domain: usage.Domain{}, keyed: made.Add(-time.Hour),
 			created: made, at: 6, first: 40},
 		"a rebuilt log the trim removed from": {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6,
@@ -357,8 +371,9 @@ func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stats := jetstream.LogStats{FirstSeq: tc.first, LastSeq: tc.first + 10, CreatedAt: tc.created}
-			at := statelog.Position{Stream: tc.domain.Stream().Name, Seq: tc.at}
-			if got := lacksRemoved(tc.domain, at, tc.keyed, stats, tc.removed, now); got != tc.want {
+			cp := statelog.Checkpoint{At: statelog.Position{Seq: tc.at}, KeyedTo: tc.keyed, StoredAt: now.Add(-time.Minute)}
+			gone := statelog.Removed{Below: tc.removed, Unstated: tc.unsaid}
+			if got := lacksRemoved(tc.domain, rowsOn(cp, stats), stats.FirstSeq, gone, now); got != tc.want {
 				t.Errorf("rows at %d of a log from %d, removed below %d: lacking %v, want %v", tc.at, tc.first, tc.removed, got, tc.want)
 			}
 		})
@@ -397,17 +412,18 @@ func TestALogWhoseRecordsAgedOutIsJudgedByWhereItStarts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stats := jetstream.LogStats{FirstSeq: tc.first, LastSeq: last, CreatedAt: made}
-			at := statelog.Position{Stream: domain.Stream().Name, Seq: tc.at}
-			if got := lacksRemoved(domain, at, made, stats, 0, now); got != tc.want {
+			// All these rows consumed is past the limit.
+			cp := statelog.Checkpoint{At: statelog.Position{Seq: tc.at}, KeyedTo: made, StoredAt: made.Add(time.Hour)}
+			if got := lacksRemoved(domain, rowsOn(cp, stats), stats.FirstSeq, statelog.Removed{}, now); got != tc.want {
 				t.Errorf("rows at %d of a log of %d to %d: lacking %v, want %v", tc.at, tc.first, last, got, tc.want)
 			}
 		})
 	}
 }
 
-// WHAT A TICK SAYS IT REMOVED is its own purge or an earlier one of the same stream:
-// never a rise of the first record by itself, and nothing of a stream since deleted or
-// brought back shorter.
+// WHAT A TICK SAYS IT REMOVED is its own purge or an earlier one of the same stream, and
+// nothing of a stream since deleted: never a rise of the first record by itself. All that
+// is gone where the earlier row doesn't say, or a node would read it as nothing.
 func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
@@ -415,6 +431,7 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 	earlier := coord.TrimFloor{Domain: "usage", Removed: 40, RemovedFrom: made, RemovedAt: then}
 	later := earlier
 	later.RemovedAt = purged.Add(time.Hour)
+	unsaid := coord.TrimFloor{Domain: "usage", Floor: 40}
 	blocked := statelog.TrimDecision{BlockedBy: statelog.TermApplied}
 	for name, tc := range map[string]struct {
 		previous coord.TrimFloor
@@ -427,19 +444,59 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 		"it purges":                          {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 30, newest: purged},
 		"the log already starts there":       {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
 		"it is blocked":                      {decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
+		"the earlier row doesn't say":        {previous: unsaid, decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made, want: 30},
+		"nor does it, of a whole log":        {previous: unsaid, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 90}, created: made},
 		"it is blocked after an earlier one": {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 40, newest: then},
 		"it purges further":                  {previous: earlier, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60, newest: purged},
 		"it purges nothing as new":           {previous: later, decision: statelog.TrimDecision{To: 60}, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 60, newest: later.RemovedAt},
 		"the log was rebuilt since":          {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 3, Last: 90}, created: made.Add(time.Hour)},
 		"the log came back shorter":          {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 20}, created: made},
+		"shorter, and not from its start":    {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 5, Last: 20}, created: made, want: 5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			removed, newest, from := nextRemoved(tc.previous, tc.decision, tc.ends, tc.created, purged)
+			removed, newest, from := nextRemoved(tc.previous, tc.previous.Domain != "", tc.decision, tc.ends, tc.created, purged)
 			if removed != tc.want || !newest.Equal(tc.newest) || !from.Equal(tc.created) {
 				t.Errorf("it names records removed below %d, the newest of %s, of the stream created at %s, want %d and %s",
 					removed, newest, from, tc.want, tc.newest)
 			}
 		})
+	}
+}
+
+// A BACKUP JUDGES THE USAGE LOG AS THE NODE RESTORING IT DOES, and every other log by
+// where it starts; a row about another stream than the copy's says nothing of either.
+//
+// Mutation: take that row for "nothing was removed".
+func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
+	t.Parallel()
+	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	now := made.Add(48 * time.Hour)
+	at := statelog.FileCursor{Position: statelog.Position{Seq: 6}, StreamCreatedAt: made, StoredAt: made.Add(time.Hour)}
+	row := func(removed uint64, from time.Time) *coord.TrimFloor {
+		return &coord.TrimFloor{Domain: usage.Domain{}.Name(), Removed: removed, RemovedFrom: from}
+	}
+	for name, tc := range map[string]struct {
+		domain statelog.Domain
+		row    *coord.TrimFloor
+		want   uint64
+	}{
+		"another log":             {domain: worklet.Domain{}, row: row(3, made), want: 9},
+		"no tick has run":         {domain: usage.Domain{}},
+		"a row that doesn't say":  {domain: usage.Domain{}, row: row(0, time.Time{}), want: 9},
+		"removed below it":        {domain: usage.Domain{}, row: row(3, made), want: 3},
+		"of a stream made since":  {domain: usage.Domain{}, row: row(3, made.Add(time.Hour)), want: 9},
+		"of a stream gone before": {domain: usage.Domain{}, row: row(3, made.Add(-time.Hour)), want: 9},
+	} {
+		fleet := coordmem.NewFleet()
+		if tc.row != nil {
+			if err := fleet.PutFloor(t.Context(), *tc.row); err != nil {
+				t.Fatalf("%s: publish the row: %v", name, err)
+			}
+		}
+		got, err := goneFromLog(t.Context(), fleet, tc.domain.Stream().Name, at, 9, 20, now)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: gone below %d (%v), want %d", name, got, err, tc.want)
+		}
 	}
 }

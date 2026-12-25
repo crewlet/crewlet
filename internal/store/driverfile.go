@@ -45,7 +45,7 @@ type heapDriver struct {
 }
 
 // registeredDriver is the ONE way this package reaches the driver; no other
-// does ([TestTheDriverIsReachedOneWay]).
+// does (internal/storegate's TestTheDriverIsReachedOneWay).
 func registeredDriver(features ...string) (driver.Driver, error) {
 	// Lazy: it validates the driver's name and nothing else, and database/sql
 	// has no other accessor for a registered driver.

@@ -47,6 +47,8 @@ type hookedHomes struct {
 
 func (h hookedHomes) KeptRecords() KeptBoxes { return hookedRecords{h.KubeHomes.KeptRecords(), h.node} }
 
+var _ SelfRecording = hookedHomes{}
+
 func (h hookedHomes) TakeRecords() KeptBoxes { return hookedRecords{h.KubeHomes.TakeRecords(), h.node} }
 
 type hookedRecords struct {
@@ -312,6 +314,14 @@ func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec S
 	took := n.rig.coordinator.takeKept(ctx, n.manager, req, opened)
 	return took.box != nil, took.reason, took.err
 }
+
+// OpensNoSet has the node open no box's set from here on, as one whose keyring went does.
+func (n *KeptHomesNode) OpensNoSet(why error) {
+	n.rig.coordinator.keep.(*sessionKeep).openBoxErr = why
+}
+
+// GivenBack waits for every home the node is giving back.
+func (n *KeptHomesNode) GivenBack() { n.rig.coordinator.keeping.Wait() }
 
 // Left is what a launch's lead reads of the home base left.
 func (n *KeptHomesNode) Left(t *testing.T, base string) (KeptBox, bool) {

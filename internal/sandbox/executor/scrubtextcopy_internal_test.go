@@ -43,7 +43,7 @@ var _ = holdsScrubTerm("payloads", "TestARunsCopyIsHeldWithinWhatTheStreamItself
 // was written stays, listed, the rest one [undecidedMarker]. A copy handed back
 // pins no chunk. Copies stay within their room at every write, and a class is
 // held in the room the JSON way held a string's in: one term, "payloads". The
-// two tests after it read more runs, which CI deals to shards apart.
+// tests after it read more runs, one each, which CI deals to shards apart.
 //
 // Mutation: keep no bound on the copy, cut a run past what the shape pass had
 // handed, list no part written, hold a class in a room of its own, or leave a
@@ -73,40 +73,50 @@ func TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds(t *testing.T) {
 }
 
 // TOKENS END TO END ARE ONE RUN'S COPY, HELD AS ONE
-// ([TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds]).
+// ([TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds]). Each shape is a test
+// of its own, here and below: together they are minutes of work on one core,
+// and CI deals tests, not cases, to shards.
 func TestACopyOfTokensEndToEndIsHeldWithinWhatTheStreamItselfHolds(t *testing.T) {
 	t.Parallel()
-	n := pastTheCopy()
-	tokens := func(head string) func() string {
-		return func() string {
-			return repeatTo(n, func(i int) string { return head + alnumRun(uint64(i), 1<<20) + "_" })
-		}
-	}
-	for _, tc := range []copiedRun{
-		{"GitHub tokens", tokens("gh" + "p_"), true},
-		{"Slack tokens", tokens("xo" + "xb-"), true},
-		{"DigitalOcean tokens", func() string {
-			return repeatTo(n, func(int) string { return "do" + "p_v1_" + strings.Repeat("ab12", 1<<18) + "_" })
-		}, true},
-		{"sk- keys", tokens("s" + "k-"), true},
-	} {
-		tc.heldInItsRoom(t)
-	}
+	tokensEndToEnd("GitHub tokens", "gh"+"p_").heldInItsRoom(t)
+}
+
+func TestACopyOfSlackTokensEndToEndIsHeldWithinWhatTheStreamItselfHolds(t *testing.T) {
+	t.Parallel()
+	tokensEndToEnd("Slack tokens", "xo"+"xb-").heldInItsRoom(t)
+}
+
+func TestACopyOfDigitalOceanTokensEndToEndIsHeldWithinWhatTheStreamItselfHolds(t *testing.T) {
+	t.Parallel()
+	copiedRun{"DigitalOcean tokens", func() string {
+		return repeatTo(pastTheCopy(), func(int) string { return "do" + "p_v1_" + strings.Repeat("ab12", 1<<18) + "_" })
+	}, true}.heldInItsRoom(t)
+}
+
+func TestACopyOfSKKeysEndToEndIsHeldWithinWhatTheStreamItselfHolds(t *testing.T) {
+	t.Parallel()
+	tokensEndToEnd("sk- keys", "s"+"k-").heldInItsRoom(t)
+}
+
+// tokensEndToEnd is a run of tokens of a mebibyte each, all begun by head.
+func tokensEndToEnd(name, head string) copiedRun {
+	return copiedRun{name, func() string {
+		return repeatTo(pastTheCopy(), func(i int) string { return head + alnumRun(uint64(i), 1<<20) + "_" })
+	}, true}
 }
 
 // A RUN NO STAGE STALLS ON IS KEPT WHOLE, HOWEVER LONG
 // ([TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds]).
 func TestARunNoStageStallsOnIsCopiedWhole(t *testing.T) {
 	t.Parallel()
-	n := pastTheCopy()
-	for _, tc := range []copiedRun{
-		{"standard base64", func() string { return mediaPayload(111, n) }, false},
-		{"AWS key ids every 20 bytes", func() string {
-			return repeatTo(n, func(i int) string { return "AK" + "IA" + strings.ToUpper(alnumRun(uint64(i), 16)) })
-		}, false},
-	} {
-		tc.heldInItsRoom(t)
-	}
+	copiedRun{"standard base64", func() string { return mediaPayload(111, pastTheCopy()) }, false}.heldInItsRoom(t)
+}
+
+func TestARunOfAWSKeyIDsIsCopiedWhole(t *testing.T) {
+	t.Parallel()
+	copiedRun{"AWS key ids every 20 bytes", func() string {
+		return repeatTo(pastTheCopy(), func(i int) string { return "AK" + "IA" + strings.ToUpper(alnumRun(uint64(i), 16)) })
+	}, false}.heldInItsRoom(t)
 }
 
 // pastTheCopy is a run's length 4 MiB past the most a copy holds.

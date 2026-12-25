@@ -809,10 +809,10 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 func TestAnArtifactsWriteIsRepeatableExactlyWhenKeyed(t *testing.T) {
 	t.Parallel()
 	keyed := artifactsdomain.Call{OpKey: statelog.NewOpID(time.Now(), "")}
-	if !opArtifactPublish.repeatable(artifactPublishArgs{Call: keyed}) {
+	if !opArtifactPublish.spec.repeatable(artifactPublishArgs{Call: keyed}) {
 		t.Error("a keyed publish is not repeatable")
 	}
-	if opArtifactPublish.repeatable(artifactPublishArgs{}) {
+	if opArtifactPublish.spec.repeatable(artifactPublishArgs{}) {
 		t.Error("an unkeyed publish is repeatable, so an unanswered one would publish twice")
 	}
 	if opArtifactReadElevated.spec.class != opIdempotentWrite {

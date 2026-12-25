@@ -712,6 +712,12 @@ members a restart is refused:
 A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
 counts for neither, since only a restart mends that.
 
+**A node that wouldn't start again doesn't go down either.** The program installed on
+its machine by now, a new release's where you have just put one there, first [checks
+the start](../reference/cli.md#checking-a-start), and a restart is refused with what it
+finds wrong: a line of the file half edited, a key that is gone from Vault, a setting
+the new release refuses.
+
 A drain can take as long as a turn, so the node asks all of it again once it has
 drained, and waits, still serving, until it may go.
 

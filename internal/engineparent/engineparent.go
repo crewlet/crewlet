@@ -78,6 +78,14 @@
 // goes on needing nothing and holding little, and it holds nothing the engine or a command
 // that works offline would have to wait for. IT IS THE PARENT'S OWN PROGRAM, not the one
 // installed now, which may be the very one that doesn't start.
+//
+// # Before an engine goes
+//
+// AN ENGINE THAT IS TO COME BACK ASKS FIRST ([Check]): it has the program installed now,
+// which another release may have replaced, say whether it would start as the next engine
+// will be ([CheckFlag]). That one is its child for as long as it takes, over the same two
+// pipes, and answers as an engine that failed does. `crewlet run` given the flag ends with
+// the answer, whatever has run before it.
 package engineparent
 
 import (
@@ -96,6 +104,10 @@ const Command = "engine"
 
 // Caretaker is the command that stands in for an engine that failed.
 const Caretaker = "caretaker"
+
+// CheckFlag has [Command] say whether it would start as the rest of its command line has
+// it, and end there.
+const CheckFlag = "check"
 
 // parentCommand is the command of a process that calls [Run].
 const parentCommand = "run"

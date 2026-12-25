@@ -79,6 +79,10 @@ func wrongCopyOf(t *testing.T, e *Engine, name string) {
 			t.Fatalf("append to the %s log: %v", name, err)
 		}
 	}
+	if !running.domain.ClaimsIdentity() {
+		// A purge no trim says is a replaced record, on a log that has them.
+		trimSays(t, e.backends.Fleet, name, running.runner.StreamCreatedAt(), at.Seq+2)
+	}
 	if err := running.log.Purge(t.Context(), at.Seq+2); err != nil {
 		t.Fatalf("purge the %s log: %v", name, err)
 	}

@@ -137,7 +137,8 @@ type RunnerDeps struct {
 	Log CheckpointLog
 
 	// Removed is what the trim removed of this log, asked where the log starts past the
-	// checkpoint and holds nothing to compare it with. NIL ON A LOG THAT CLAIMS AN IDENTITY: one that lost its
+	// checkpoint and holds nothing to compare it with, and where records are missing right
+	// after it ([Runner.holdsShort]). NIL ON A LOG THAT CLAIMS AN IDENTITY: one that lost its
 	// first records to the trim is replayed from a snapshot, whatever it held.
 	Removed RemovedOf
 
@@ -309,6 +310,11 @@ type Runner struct {
 	// back, not applied, reached or deduplicated ([Runner.Run]'s unwind). A
 	// verification settles only the doubt it was asked under. UNDER mu.
 	doubts uint64
+	// short is what this log lost right after these rows while the loop holds for a
+	// snapshot that has it, nil for nothing, and givenUp the sequence below which it
+	// stopped waiting ([Runner.holdsShort]). UNDER mu; both go with the rows.
+	short   *shortRows
+	givenUp uint64
 	// reanchors are the reanchors these rows stand after, read by
 	// [Runner.loadCursor]: a record one of them made void is consumed into no row
 	// ([reanchorRows.voids]).
@@ -750,8 +756,8 @@ func (r *Runner) Reanchored(cp Checkpoint) error {
 	if r.passed != nil && at.Generation >= r.passed.fleet {
 		r.passed = nil
 	}
-	// Whatever stopped the loop was about the checkpoint this left.
-	r.stopped = nil
+	// Whatever stopped the loop, or held it, was about the checkpoint this left.
+	r.stopped, r.short, r.givenUp = nil, nil, 0
 	return nil
 }
 
@@ -1473,6 +1479,7 @@ func (r *Runner) PassedUnread() {
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
+	r.shortAsked(waits == StopNoDonor)
 	r.updatePassed(func(p *passedGeneration) {
 		p.waits, p.kept, p.besides, p.unasked, p.coming = waits, "", "", failures{}, time.Time{}
 	})
@@ -1482,6 +1489,7 @@ func (r *Runner) SnapshotAsked(waits StopCause) {
 // every row and only an operator can give up kept ([RowsTheLogLost]). unread is the
 // streams that could not be asked, which may have lost more of them.
 func (r *Runner) SnapshotKeptOut(kept []LostRows, unread []string) {
+	r.shortAsked(false)
 	said, besides := LostRowsSaid(kept), UnreadSaid(unread)
 	r.updatePassed(func(p *passedGeneration) {
 		p.waits, p.kept, p.besides, p.unasked, p.coming = StopUndecided, said, besides, failures{}, time.Time{}
@@ -1507,6 +1515,7 @@ func (r *Runner) SnapshotComing() { r.snapshotDue(r.now()) }
 // this node could not install is not installed by another ask, so [StopNotInstalled]
 // stands: clearing it would raise the alarm afresh on every one.
 func (r *Runner) snapshotDue(at time.Time) {
+	r.shortAsked(false)
 	r.updatePassed(func(p *passedGeneration) {
 		if at.IsZero() || p.coming.IsZero() {
 			p.coming = at
@@ -1588,8 +1597,8 @@ func (r *Runner) Rejoined(at Position, keyed, live time.Time) error {
 		if r.diverged != nil && r.diverged.at != at {
 			r.diverged, r.divergedStored = nil, false
 		}
-		// So does whatever stopped the loop there.
-		r.stopped = nil
+		// So does whatever stopped the loop there, or held it.
+		r.stopped, r.short, r.givenUp = nil, nil, 0
 	}
 	if (r.foreign == nil && errors.Is(r.stopped, ErrStreamRecreated)) ||
 		(r.passed == nil && errors.Is(r.stopped, ErrGenerationPassed)) ||
@@ -1805,6 +1814,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	// that is not a STOP is retried in place, on a pause doubling to a ceiling,
 	// with the same run re-applied. [Runner.Fault] reports it past the budget.
 	var pause time.Duration
+	// waiting is the pause of a loop that holds for a snapshot ([Runner.holdsShort]).
+	var waiting time.Duration
 	// trusted is the doubt ([Runner.doubts]) everything held was delivered under.
 	// Each step that can wait compares it with the runner's count after; a doubt
 	// meanwhile drops what is held, in the unwind at the top.
@@ -1934,6 +1945,23 @@ func (r *Runner) Run(ctx context.Context) error {
 			// A doubt while verifying settled nothing: the run is dropped.
 			continue
 		}
+		holds, shortErr := r.holdsShort(ctx, run)
+		if shortErr != nil {
+			if stopped := r.faulted(ctx, sideGap, shortErr); stopped != nil {
+				return stopped
+			}
+			pause = r.backOff(ctx, pause)
+			continue
+		}
+		if r.recoveredOn(ctx, sideGap) {
+			pause = 0
+		}
+		if holds {
+			// No fault: the ask's answer ends it, which starts this loop again.
+			waiting = r.backOff(ctx, waiting)
+			continue
+		}
+		waiting = 0
 		// Reached as far as the run carries barriers, now that what follows the
 		// checkpoint is verified (the step [Runner.nextRun] skips while one is owed).
 		r.reach(run)
@@ -2088,6 +2116,9 @@ const (
 	// sideBeside is the checkpoint transaction beside the loop, ended by its
 	// next commit ([checkpoints]).
 	sideBeside
+	// sideGap is telling a gap the log lost records in from one of replaced
+	// ones, ended by the next that is told ([Runner.holdsShort]).
+	sideGap
 )
 
 // faulted classifies a failure of side: a STOP is returned to end the loop,
