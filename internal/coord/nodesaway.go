@@ -53,12 +53,13 @@ type NodeAway struct {
 	Mode string `json:"mode,omitempty"`
 
 	// By, ByKind and OperatorID are who asked, as [SeatPause.By]'s are, and
-	// empty where nobody did: the node was stopped by what runs it.
+	// empty where nobody did: the node was stopped by what runs it, or its
+	// engine failed.
 	By         string        `json:"by,omitempty"`
 	ByKind     iam.ActorKind `json:"by_kind,omitempty"`
 	OperatorID string        `json:"operator_id,omitempty"`
 
-	// Since is when the node was told.
+	// Since is when the node was told, or its engine first failed.
 	//
 	//fleettime:local it says when to a person, and nothing is judged by it
 	Since time.Time `json:"since"`
@@ -70,6 +71,10 @@ type NodeAway struct {
 	// Waits says, in a sentence, what a drained node waits for before it goes.
 	Waits string `json:"waits,omitempty"`
 
+	// Failed is what keeps its engine from running, from the first start that failed
+	// until one that didn't.
+	Failed *NodeFailure `json:"failed,omitempty"`
+
 	// Until is when the entry lapses unless its node writes it again.
 	Until fleettime.Deadline `json:"until"`
 
@@ -77,9 +82,33 @@ type NodeAway struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
+// NodeFailure is a node's engine that can't start, or couldn't go on: what the last start of
+// it came to.
+type NodeFailure struct {
+	// Error is what the engine ended on, in its own words, cut to [MaxAwayErrorBytes]:
+	// the whole of it is in the node's log.
+	Error string `json:"error" untrusted:"fence"`
+
+	// Version is the release that was started, empty where no process of one could be.
+	Version string `json:"version,omitempty"`
+
+	// Tries is how many have failed in a row, and Since when the first of them did.
+	Tries int `json:"tries"`
+	//fleettime:local both say when to a person, and nothing is judged by them
+	Since time.Time `json:"since"`
+
+	// NextTry is when the next is started, by the node itself: zero where that is up to
+	// what runs the node.
+	NextTry time.Time `json:"next_try,omitzero"`
+
+	// Extra is what a later build says of it that this one can't read.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
 var (
-	nodesAwayFields = jsoncarry.Names(NodesAway{})
-	nodeAwayFields  = jsoncarry.Names(NodeAway{})
+	nodesAwayFields   = jsoncarry.Names(NodesAway{})
+	nodeAwayFields    = jsoncarry.Names(NodeAway{})
+	nodeFailureFields = jsoncarry.Names(NodeFailure{})
 )
 
 // MarshalJSON writes the record with what a later build keeps on it.
@@ -120,12 +149,32 @@ func (n *NodeAway) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MarshalJSON writes the failure with what a later build says of it.
+func (f NodeFailure) MarshalJSON() ([]byte, error) {
+	type plain NodeFailure
+	return jsoncarry.Encode(plain(f), f.Extra)
+}
+
+// UnmarshalJSON reads the failure, and keeps what this build can't read.
+func (f *NodeFailure) UnmarshalJSON(data []byte) error {
+	type plain NodeFailure
+	var p plain
+	extra, err := jsoncarry.Decode(data, &p, nodeFailureFields)
+	if err != nil {
+		return err
+	}
+	*f = NodeFailure(p)
+	f.Extra = extra
+	return nil
+}
+
 // AwayReason is why a node takes no work.
 type AwayReason string
 
 // The reasons.
 const (
-	// AwayRestart is a node that was told to go down and be started again.
+	// AwayRestart is a node that goes down and is started again: it was told to, or its
+	// engine failed.
 	AwayRestart AwayReason = "restart"
 	// AwayDrain is a node that was told to take no work and go on serving.
 	AwayDrain AwayReason = "drain"
@@ -155,22 +204,35 @@ const (
 	AwayGone AwayState = "gone"
 	// AwayStarting is a node whose next process has begun and hasn't started.
 	AwayStarting AwayState = "starting"
+	// AwayFailed is a node whose engine couldn't start, or go on, and is tried again
+	// ([NodeAway.Failed]): meanwhile a process that stands in for it answers for the node.
+	AwayFailed AwayState = "failed"
 )
 
 // AwayStates is the closed set.
-var AwayStates = []AwayState{AwayDraining, AwayDrained, AwayWaiting, AwayGone, AwayStarting}
+var AwayStates = []AwayState{AwayDraining, AwayDrained, AwayWaiting, AwayGone, AwayStarting, AwayFailed}
 
 // Valid reports whether s is one of [AwayStates].
 func (s AwayState) Valid() bool { return slices.Contains(AwayStates, s) }
 
 const (
 	// MaxNodesAway is the most entries the record holds: as many as one capacity
-	// window has participants, and at their widest the record is a small value
-	// ([SmallValueBytes]).
+	// window has participants, and at their widest they fit [MaxNodesAwayBytes].
 	MaxNodesAway = MaxMaintenanceParticipants
+
+	// MaxNodesAwayBytes is the most the record takes as stored: every node away at its
+	// widest, and a tenth more for what a later build says beside it.
+	MaxNodesAwayBytes = 32 << 10
 
 	// MaxAwayWaitsBytes is the most [NodeAway.Waits] takes as stored.
 	MaxAwayWaitsBytes = 256
+
+	// MaxAwayErrorBytes is the most [NodeFailure.Error] takes as stored: the first of what
+	// an engine ends on says what to look at, and the node's own log has the rest.
+	MaxAwayErrorBytes = 1 << 10
+
+	// maxAwayVersionBytes is past the longest version a build of this engine has.
+	maxAwayVersionBytes = 64
 
 	// maxAwayModeBytes is past the longest start mode's name.
 	maxAwayModeBytes = 16
@@ -212,9 +274,32 @@ func (n NodeAway) Validate() error {
 			ErrInvalidNodesAway, TextBytes(n.Waits), MaxAwayWaitsBytes)
 	case n.Since.IsZero() || n.Until.IsZero():
 		return fmt.Errorf("%w: it needs when %s was told and when it lapses", ErrInvalidNodesAway, n.Node)
+	case n.State == AwayFailed && n.Failed == nil:
+		return fmt.Errorf("%w: it doesn't say what keeps %s's engine from running", ErrInvalidNodesAway, n.Node)
+	case n.Failed != nil && n.Waits != "":
+		return fmt.Errorf("%w: %s has nothing left to wait for once its engine failed", ErrInvalidNodesAway, n.Node)
+	}
+	if n.Failed != nil {
+		if err := n.Failed.validate(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidNodesAway, err)
+		}
 	}
 	if err := checkActor("a node's entry among the nodes away", n.By, n.OperatorID); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidNodesAway, err)
+	}
+	return nil
+}
+
+// validate refuses a failure that says too little or takes too much.
+func (f NodeFailure) validate() error {
+	switch {
+	case f.Error == "" || TextBytes(f.Error) > MaxAwayErrorBytes:
+		return fmt.Errorf("the engine's error takes %d bytes stored: it is needed, and takes at most %d",
+			TextBytes(f.Error), MaxAwayErrorBytes)
+	case !plainWithin(f.Version, maxAwayVersionBytes):
+		return fmt.Errorf("the engine's version takes more than %d plain bytes", maxAwayVersionBytes)
+	case f.Tries < 1 || f.Since.IsZero():
+		return errors.New("an engine that failed did so at least once, and at some time")
 	}
 	return nil
 }

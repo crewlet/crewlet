@@ -30,9 +30,17 @@ import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { href } from "~/app/router.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
 import { NODE_MODES, NODE_OPS, NODE_ORDER_TIMEOUT_MS, type AwayNode } from "~/contract/fleet.ts";
+import { ago } from "~/lib/ago.ts";
 import { authorLabel, calledAuthor } from "~/lib/attribution.ts";
 import { relTime } from "~/lib/format.ts";
-import { awaySentence, awayWord, drainEnded, notNow, type NodeOp } from "~/lib/nodeAway.ts";
+import {
+  awaySentence,
+  awayWord,
+  drainEnded,
+  engineFailure,
+  notNow,
+  type NodeOp,
+} from "~/lib/nodeAway.ts";
 import { engineWords, refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { FleetAnswer, FleetNode } from "~/protocol/index.ts";
@@ -326,11 +334,12 @@ export function NodeOrderDialog({
   );
 }
 
-/** Who sent a node away and when, or that what runs it did. */
+/** Who sent a node away and when, or that its engine failed, or what runs it stopped it. */
 function askedBy(a: AwayNode, now: number): string {
   const when = relTime(a.since, now);
-  return a.by
-    ? `Asked by ${authorLabel(a.by, a.operator_id, calledAuthor(a.by))}, ${when}.`
+  if (a.by) return `Asked by ${authorLabel(a.by, a.operator_id, calledAuthor(a.by))}, ${when}.`;
+  return a.failed
+    ? `Its engine first failed ${ago(a.failed.since, now)}.`
     : `By what runs it, ${when}.`;
 }
 
@@ -339,16 +348,27 @@ export function AwayTag({ away }: { away: AwayNode }) {
   return away.overdue ? (
     <Tag variant="danger">not back</Tag>
   ) : (
-    <Tag variant="warning">{awayWord(away)}</Tag>
+    <Tag variant={engineFailure(away) ? "danger" : "warning"}>{awayWord(away)}</Tag>
+  );
+}
+
+/** How far a node has got, and what its engine ended on where that is why it isn't back. */
+function HowFar({ away }: { away: AwayNode }) {
+  const failed = engineFailure(away);
+  return (
+    <span className="col" style={{ gap: 4 }}>
+      <span>{awaySentence(away)}</span>
+      {failed && <span className="t-caption">{failed.error}</span>}
+    </span>
   );
 }
 
 /** On a node's own page: how far it has got, and who sent it. */
 export function AwayNote({ away, now }: { away: AwayNode; now: number }) {
   return (
-    <Callout variant={away.overdue ? "warning" : "neutral"} role="status">
+    <Callout variant={away.overdue || engineFailure(away) ? "warning" : "neutral"} role="status">
       <span className="col" style={{ gap: 6 }}>
-        <span>{awaySentence(away)}</span>
+        <HowFar away={away} />
         <span className="t-caption">{askedBy(away, now)}</span>
       </span>
     </Callout>
@@ -390,7 +410,7 @@ export function AwayNodes({ away, now }: { away: AwayNode[]; now: number }) {
             key: "far",
             header: "How far",
             overflow: "wrap",
-            cell: (a) => <span>{awaySentence(a)}</span>,
+            cell: (a) => <HowFar away={a} />,
           },
           {
             key: "since",

@@ -64,6 +64,31 @@ var nodesAwayCases = []fleetCase{{
 		}
 	},
 }, {
+	// WHY A NODE'S ENGINE CAN'T START crosses to whoever reads the record on another node.
+	name: "a node whose engine failed is on the record with why, and when it is tried again",
+	fn: func(h *fleetHarness) {
+		entry := nodeAway(h, "node-a", time.Minute)
+		entry.State, entry.InFlight = coord.AwayFailed, 0
+		entry.Failed = &coord.NodeFailure{Error: "no key \"k2\" in <vault>", Version: "v1.2.3", Tries: 3,
+			Since: h.now(), NextTry: h.now().Add(time.Minute)}
+		if _, ok, err := h.f.SetNodesAway(h.ctx, coord.NodesAway{Nodes: []coord.NodeAway{entry}}); err != nil || !ok {
+			h.t.Fatalf("SetNodesAway = (%v, %v), want the failure on it", ok, err)
+		}
+		held, err := h.f.NodesAway(h.ctx)
+		if err != nil || len(held.Nodes) != 1 || held.Nodes[0].Failed == nil {
+			h.t.Fatalf("NodesAway = (%+v, %v), want node-a and what its engine failed at", held, err)
+		}
+		got, want := *held.Nodes[0].Failed, *entry.Failed
+		if !got.Since.Equal(want.Since) || !got.NextTry.Equal(want.NextTry) {
+			h.t.Errorf("read back as failing since %v, next tried at %v, want %v and %v", got.Since, got.NextTry,
+				want.Since, want.NextTry)
+		}
+		got.Since, got.NextTry = want.Since, want.NextTry
+		if held.Nodes[0].State != coord.AwayFailed || !reflect.DeepEqual(got, want) {
+			h.t.Errorf("read back as %s with %+v, want failed with %+v", held.Nodes[0].State, got, want)
+		}
+	},
+}, {
 	// THE NODES OF A FLEET CAN RUN TWO RELEASES, and each writes the whole record: what the
 	// later one's nodes say of themselves in words this one doesn't have stays there.
 	name: "a write keeps what a later release said of its node",

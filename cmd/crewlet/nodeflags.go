@@ -138,6 +138,14 @@ func (f *nodeFlags) fold(boot *config.Bootstrap) error {
 	return validateFolded(boot, f.set)
 }
 
+// nodeOf folds the flags over boot, and is the id of the node the two are.
+func (f *nodeFlags) nodeOf(boot *config.Bootstrap) (string, error) {
+	if err := f.fold(boot); err != nil {
+		return "", err
+	}
+	return config.ResolveNodeID(boot, nil)
+}
+
 // startPlan is what a start of the node comes to.
 type startPlan struct {
 	nodeID string

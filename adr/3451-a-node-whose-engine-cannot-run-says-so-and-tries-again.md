@@ -12,7 +12,7 @@
   - `cmd/crewlet.TestANodeWhoseEngineFailsAnswers`
   - `cmd/crewlet.TestANodeThatLosesItsBrokerForGoodSaysWhyAndComesBack`
   - `cmd/crewlet.TestWhatStandsInForAnEngineNeedsNoDisk`
-- **Measured:** a release build on linux/amd64. An engine that couldn't start was answered for 116 ms after its node was started. The caretaker holds 9.1 MiB of anonymous memory.
+- **Measured:** a release build on linux/amd64. An engine that couldn't start was answered for 116 ms after its node was started. The caretaker of a node on its own holds 9.3 MiB of anonymous memory.
 - **Tag-status:** unreleased
 
 ## The decision
@@ -24,9 +24,11 @@ twice as long each time up to 5 minutes, for as long as it is left running.
 
 Until the next one, a caretaker answers at the node's addresses: a second small
 process of the program the parent itself runs, which opens no store and no
-broker. It tells anybody that the engine can't run, how often it failed and when
-it is tried again. Why it failed it tells only a token of the node's own that
-holds `admin`, since no engine runs to say who anybody else is.
+broker of the node's. It tells anybody that the engine can't run, how often it
+failed and when it is tried again. Why it failed it tells only a token of the
+node's own that holds `admin`, since no engine runs to say who anybody else is.
+It tells the rest of the fleet as well, over the fleet's broker
+([ADR-3487](3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
 
 A node that has never run ends at its first error, where somebody is watching.
 An engine that dies without a word ends its node, as ADR-3385 has it.
@@ -37,8 +39,8 @@ that runs. A caretaker does without the lock, and without the log file, where th
 disk gives it neither: that may be what the engine fails at.
 
 It costs a node a second small process while its engine is down. And whatever
-runs the node sees it running all the while: only its `/health` says that it
-isn't.
+runs the node sees it running all the while: only its `/health` and the rest of
+its fleet say that it isn't.
 
 ## Why the obvious alternatives are wrong
 
@@ -66,5 +68,4 @@ what it waited for is back.
 
 ## What this does not decide
 
-How the rest of the fleet learns of it. How a person stops such a node, or has it
-tried at once.
+How a person stops such a node, or has it tried at once.

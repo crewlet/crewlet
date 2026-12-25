@@ -142,8 +142,21 @@ func TestANodeHasOneEntryAndTheRecordHasARoom(t *testing.T) {
 func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 	clock := awayAt(time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC))
 	whole := awayFor("node-a", coord.AwayRestart, clock.DeadlineIn(time.Minute))
-	if with, err := (coord.NodesAway{}).With(whole, clock); err != nil || len(with.Nodes) != 1 {
-		t.Fatalf("a whole entry = %s (%v), want it on the record", nodesOf(with.Nodes), err)
+	failure := func() *coord.NodeFailure {
+		return &coord.NodeFailure{Error: "no such key", Version: "v1.2.3", Tries: 1, Since: whole.Since}
+	}
+	failing := func(spoil func(*coord.NodeFailure)) func(*coord.NodeAway) {
+		return func(n *coord.NodeAway) {
+			n.State, n.Failed = coord.AwayFailed, failure()
+			spoil(n.Failed)
+		}
+	}
+	failed := whole
+	failing(func(*coord.NodeFailure) {})(&failed)
+	for _, good := range []coord.NodeAway{whole, failed} {
+		if with, err := (coord.NodesAway{}).With(good, clock); err != nil || len(with.Nodes) != 1 {
+			t.Fatalf("a whole entry = %s (%v), want it on the record", nodesOf(with.Nodes), err)
+		}
 	}
 	for why, spoil := range map[string]func(*coord.NodeAway){
 		"no node":               func(n *coord.NodeAway) { n.Node = "" },
@@ -157,6 +170,16 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"a long wait":           func(n *coord.NodeAway) { n.Waits = strings.Repeat("w", coord.MaxAwayWaitsBytes+1) },
 		"nobody knows when":     func(n *coord.NodeAway) { n.Since = time.Time{} },
 		"nobody knows how long": func(n *coord.NodeAway) { n.Until = fleettime.Deadline{} },
+
+		"an engine that failed at nothing": func(n *coord.NodeAway) { n.State = coord.AwayFailed },
+		"a failure and a wait": func(n *coord.NodeAway) {
+			n.State, n.Waits, n.Failed = coord.AwayFailed, "for node-b", failure()
+		},
+		"a failure without words":  failing(func(f *coord.NodeFailure) { f.Error = "" }),
+		"a failure told at length": failing(func(f *coord.NodeFailure) { f.Error = strings.Repeat("e", coord.MaxAwayErrorBytes+1) }),
+		"a long version":           failing(func(f *coord.NodeFailure) { f.Version = strings.Repeat("v", 65) }),
+		"a failure of no try":      failing(func(f *coord.NodeFailure) { f.Tries = 0 }),
+		"a failure at no time":     failing(func(f *coord.NodeFailure) { f.Since = time.Time{} }),
 	} {
 		bad := whole
 		spoil(&bad)
@@ -172,7 +195,8 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 // Mutation: drop what an entry, or the record, holds that this build can't read.
 func TestWhatALaterReleaseSaysOutlivesThisOnesWrite(t *testing.T) {
 	const theirs = `{"node":"later","boot":"later:first","reason":"nap","state":"asleep","by_kind":"ghost",` +
-		`"since":"2026-12-24T14:00:00Z","in_flight":0,"until":"2026-12-24T15:00:00Z","dreams":{"of":"sheep"}}`
+		`"since":"2026-12-24T14:00:00Z","in_flight":0,"until":"2026-12-24T15:00:00Z","dreams":{"of":"sheep"},` +
+		`"failed":{"error":"no such key","tries":2,"since":"2026-12-24T14:00:00Z","blames":["the moon"]}}`
 	var read coord.NodesAway
 	if err := json.Unmarshal([]byte(`{"nodes":[`+theirs+`],"weather":"mild"}`), &read); err != nil {
 		t.Fatal(err)

@@ -77,7 +77,9 @@
 // wrong and when the engine is started again. It is another process, so that the parent
 // goes on needing nothing and holding little, and it holds nothing the engine or a command
 // that works offline would have to wait for. IT IS THE PARENT'S OWN PROGRAM, not the one
-// installed now, which may be the very one that doesn't start.
+// installed now, which may be the very one that doesn't start. It hears on its standard input
+// what it stands in for and, as it is let go, whether the engine is started now or the node is
+// stopped ([Told]): the lifeline closes for either.
 //
 // # Before an engine goes
 //
@@ -150,14 +152,25 @@ type Waiting struct {
 	Next time.Time `json:"next"`
 }
 
-// Told is what the parent told this caretaker, on its standard input: an argument would
-// show the error to whoever lists the machine's processes.
-func Told(in io.Reader) (Waiting, error) {
-	var w Waiting
-	if err := json.NewDecoder(in).Decode(&w); err != nil {
-		return Waiting{}, fmt.Errorf("what the parent process says of the engine: %w", err)
+// lastWord is what it is told once it need not stand in any longer.
+type lastWord struct {
+	// Starts reports that the engine is started now, and not that the node is stopped.
+	Starts bool `json:"starts"`
+}
+
+// Told is what a caretaker's parent tells it, on its standard input: an argument would show
+// the error to whoever lists the machine's processes. At once that is what it stands in for.
+// starts waits for the last of it, whether the engine is started now: not where the node is
+// stopped, or where its parent is gone.
+func Told(in io.Reader) (w Waiting, starts func() bool, err error) {
+	told := json.NewDecoder(in)
+	if err := told.Decode(&w); err != nil {
+		return Waiting{}, nil, fmt.Errorf("what the parent process says of the engine: %w", err)
 	}
-	return w, nil
+	return w, func() bool {
+		var last lastWord
+		return told.Decode(&last) == nil && last.Starts
+	}, nil
 }
 
 // Parent is the engine's side of what ties it to its parent. The zero value is an

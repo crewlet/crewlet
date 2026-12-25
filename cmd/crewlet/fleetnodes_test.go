@@ -159,6 +159,12 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 		return fleetStands{runs: []string{"node-a"}, away: n}
 	}
 	running := func(n int) func(*engine.AwayNode) { return func(a *engine.AwayNode) { a.InFlight = n } }
+	failed := func(next time.Time) func(*engine.AwayNode) {
+		return func(a *engine.AwayNode) {
+			a.Failed = &engine.AwayFailure{Error: "no such key", Tries: 2, NextTry: next}
+		}
+	}
+	again := time.Date(2026, 4, 1, 11, 59, 14, 0, time.Local)
 	silent, back, neither := fleetStands{silent: true}, fleetStands{runs: []string{"node-a", "node-b"}},
 		fleetStands{runs: []string{"node-a"}}
 	restart, drain := coord.AwayRestart, coord.AwayDrain
@@ -193,6 +199,13 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 			is(restart, coord.AwayGone), silent, silent, {failed: standIn.Handler()}},
 			says: []string{"node-b is restarting (down now).",
 				"BASE doesn't answer now. It is asked again until it does."}, fails: "The broker didn't answer"},
+		"one the fleet says that of": {op: engine.NodeRestart, stands: []fleetStands{
+			is(restart, coord.AwayFailed, failed(again))},
+			fails: "node-b can't run its engine: no such key\n\nIt has failed 2 times. It is started again by itself, at 11:59:14."},
+		"one that what runs it starts again": {op: engine.NodeRestart, stands: []fleetStands{
+			is(restart, coord.AwayGone, failed(time.Time{}))}, fails: "What runs the node starts it again"},
+		"one that failed and starts again": {op: engine.NodeRestart, stands: []fleetStands{
+			is(restart, coord.AwayStarting, failed(again)), back}, says: []string{"node-b is starting.", "node-b is back."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
