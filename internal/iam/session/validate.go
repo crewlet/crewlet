@@ -60,6 +60,12 @@ type Identity struct {
 	// lag is zero and the answer is still unknown.
 	Deferred bool
 
+	// Unproven reports that these rows are a copy OUT OF SERVICE, read
+	// because no other node answered: what they hold is judged as ever, and
+	// an ABSENCE is unknown rather than somebody who is gone, since the
+	// position beside it may cover records the rows never took.
+	Unproven bool
+
 	// Session and Person are the rows, each three-valued in its own right
 	// through its Found field.
 	Session LineageRow
@@ -470,6 +476,9 @@ func Standing(b Bearer, identity Identity, err error) Validation {
 	// different subjects, so a node can hold one without the other.
 	if !identity.Person.Found {
 		if identity.Applied >= b.StartPosition {
+			if identity.Unproven {
+				return unprovenAbsence(b)
+			}
 			return Validation{Row: RowGone, Bearer: b,
 				Detail: "this node has no row for the person the bearer names"}
 		}
@@ -499,6 +508,8 @@ func Standing(b Bearer, identity Identity, err error) Validation {
 	case identity.Session.Found && identity.Session.Epoch != b.Epoch:
 		return Validation{Row: RowEnded, Bearer: b, Person: identity.Person,
 			Detail: "the session row was opened at a different epoch"}
+	case !identity.Session.Found && identity.Applied >= b.StartPosition && identity.Unproven:
+		return unprovenAbsence(b)
 	case !identity.Session.Found && identity.Applied >= b.StartPosition:
 		return Validation{Row: RowGone, Bearer: b, Person: identity.Person,
 			Detail: "this node covers the session's start and has no row for it"}
@@ -507,6 +518,14 @@ func Standing(b Bearer, identity Identity, err error) Validation {
 			Detail: "this node has not applied the session's start record yet"}
 	}
 	return Validation{Row: RowValid, Bearer: b}
+}
+
+// unprovenAbsence is a row missing from a copy that is out of service
+// ([Identity.Unproven]): 503, never a sign-out.
+func unprovenAbsence(b Bearer) Validation {
+	return Validation{Row: RowStalled, Bearer: b,
+		Detail: "this node's identity data is out of service and doesn't hold " +
+			"a row the session needs"}
 }
 
 // StandingByName is the row one read of the estate puts a session on for a

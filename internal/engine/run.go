@@ -789,6 +789,14 @@ type Engine struct {
 	router *estate.Router
 	local  *localEstate
 
+	// openRounds is what connections held open are decided on while this
+	// node's identity copy is out of service (openchecks.go).
+	openRounds openRounds
+
+	// endedThrough is what was ended here while this node's identity copy was
+	// out of service (callerends.go).
+	endedThrough endedThrough
+
 	// executorLog is the executor log's writes the sandbox runtime records
 	// every capture of a launch's session and every turn's end through: the
 	// router's (estate.ExecutorWrites), set in [New]; nil records neither. A

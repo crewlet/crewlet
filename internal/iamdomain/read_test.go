@@ -202,19 +202,19 @@ func TestANamedSessionTheseRowsDoNotHoldIsNobodysOnlyWhereTheyHoldTheLog(t *test
 	}
 
 	for _, at := range []uint64{end, behind} {
-		owner, live, err := reader.SessionStanding(t.Context(), held, fleetAt(wall), at)
+		owner, live, err := sessionStandingOf(t, reader, held, fleetAt(wall), at)
 		if err != nil || owner != person || !live {
 			t.Errorf("a held session against end %d answered (%q, %v, %v), "+
 				"want its owner, live", at, owner, live, err)
 		}
 	}
 	nobody := uuid.Must(uuid.NewV7()).String()
-	if owner, live, err := reader.SessionStanding(t.Context(), nobody, fleetAt(wall),
+	if owner, live, err := sessionStandingOf(t, reader, nobody, fleetAt(wall),
 		end); err != nil || owner != "" || live {
 		t.Errorf("a lineage nobody opened, on rows holding the whole log, "+
 			"answered (%q, %v, %v), want nobody's", owner, live, err)
 	}
-	owner, live, err := reader.SessionStanding(t.Context(), nobody, fleetAt(wall), behind)
+	owner, live, err := sessionStandingOf(t, reader, nobody, fleetAt(wall), behind)
 	if !errors.Is(err, iamdomain.ErrNotCurrent) ||
 		!errors.Is(err, statelog.ErrUnavailable) || owner != "" || live {
 		t.Errorf("a lineage these rows do not hold, on rows behind the log, "+
@@ -223,11 +223,19 @@ func TestANamedSessionTheseRowsDoNotHoldIsNobodysOnlyWhereTheyHoldTheLog(t *test
 	}
 
 	rig.closeSession(person, held, "logout")
-	if owner, live, err := reader.SessionStanding(t.Context(), held, fleetAt(wall),
+	if owner, live, err := sessionStandingOf(t, reader, held, fleetAt(wall),
 		end); err != nil || owner != person || live {
 		t.Errorf("an ended session answered (%q, %v, %v), want its owner, "+
 			"not live", owner, live, err)
 	}
+}
+
+// sessionStandingOf is who holds lineage and whether it is live on fleet.
+func sessionStandingOf(t *testing.T, reader *iamdomain.Reader, lineage string,
+	fleet fleettime.Clock, end uint64) (string, bool, error) {
+	t.Helper()
+	held, err := reader.SessionStanding(t.Context(), lineage, end)
+	return held.Owner, held.Live(fleet), err
 }
 
 // THE SESSION READ IS ONE SNAPSHOT, answering all six facts at a position this

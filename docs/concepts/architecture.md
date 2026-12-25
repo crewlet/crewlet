@@ -836,7 +836,8 @@ taking work early, hand the seat over late. See
 **`/health` and `/ready` answer different questions.** `/health` stays 200
 through a drain (killing a node for reporting unhealthy mid-drain would destroy
 the turns the drain exists to finish) and is where the posture is visible.
-`/ready` steers traffic and fails on `shed` and `stuck` **only**. `wait` and
+`/ready` steers traffic, and `shed` and `stuck` are the only postures that fail
+it ([what else does](control-plane.md#operator-surface)). `wait` and
 `isolated` stay ready: failing on ordinary rollout lag makes the fastest node
 the cause of a fleet-wide outage, and leaving rotation when *no* peer has the
 epoch is stopping, not shedding.

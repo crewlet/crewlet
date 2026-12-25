@@ -455,6 +455,17 @@ type Writer interface {
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 }
 
+// Ender is what a SIGN-OUT writes through, apart from [Writer] because it
+// reaches further: on a node whose own identity copy is out of service it ends
+// a session through another data node (internal/engine's SessionEnds). A step-up and a
+// sign-in close the session they replace through [Writer] all the same, since
+// the one they would open in its place can only be opened here.
+type Ender interface {
+	CloseSession(ctx context.Context, lineage, person, reason,
+		opID string) (statelog.Result, error)
+	Revoke(ctx context.Context, personID, opID, reason string) (statelog.Result, error)
+}
+
 // landed reports whether a write's record is durable: applied here, or
 // pending here and applied everywhere in time. The one outcome it refuses is
 // `unknown`, of which nothing can be said — so nothing is built on it and
@@ -702,6 +713,11 @@ type Options struct {
 	// [iamdomain.Writer.For].
 	Behalf func(person iam.Principal) Writer
 
+	// Ends is what a sign-out writes through as the node, and EndsFor the same
+	// on a person's behalf ([Ender]). REQUIRED.
+	Ends    Ender
+	EndsFor func(person iam.Principal) Ender
+
 	// Seats is the organisation this node runs, which an invitation's view
 	// names its seat from. Optional: with none, the view names the seat by
 	// the handle the invitation holds and nothing more.
@@ -788,6 +804,8 @@ type Service struct {
 	directory Directory
 	writer    Writer
 	behalf    func(person iam.Principal) Writer
+	ends      Ender
+	endsFor   func(person iam.Principal) Ender
 	seats     session.Chart
 	signer    *session.Signer
 	hasher    *credential.Hasher
@@ -848,6 +866,8 @@ func New(opts Options) (*Service, error) {
 		{"Directory", opts.Directory == nil},
 		{"Writer", opts.Writer == nil},
 		{"Behalf", opts.Behalf == nil},
+		{"Ends", opts.Ends == nil},
+		{"EndsFor", opts.EndsFor == nil},
 		{"Signer", opts.Signer == nil},
 		{"Hasher", opts.Hasher == nil},
 		{"Throttle", opts.Throttle == nil},
@@ -870,7 +890,7 @@ func New(opts Options) (*Service, error) {
 	}
 	s := &Service{
 		boot: opts.Bootstrap, policy: opts.SignIn, directory: opts.Directory, writer: opts.Writer,
-		behalf: opts.Behalf,
+		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor,
 		signer: opts.Signer, hasher: opts.Hasher, throttle: opts.Throttle,
 		blinder: opts.Blinder,
 		// THE GUARD'S READING OF A BEARER'S SUBJECT, built from the same

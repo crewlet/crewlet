@@ -31,21 +31,13 @@ func (e *Engine) HolderRecord(ctx context.Context, login string) (string, error)
 	if e == nil {
 		return "", errNoDirectory
 	}
-	// This node's rows on a data node, a data node's through the router
-	// otherwise; this node's chart and Tier A tokens apply to either.
-	dir, ok := e.identityDirectory()
+	// This node's rows or a data node's ([callerRows]); this node's chart and
+	// Tier A tokens apply to either.
+	rows, ok := e.callerRows(ctx)
 	if !ok {
 		return "", errNoDirectory
 	}
-	// Only the LOCAL read is bounded here: a routed one is bounded per data
-	// node by [estate.Router], and a two-second ceiling over a failover would
-	// answer unknown at the first silent node where the next would answer.
-	if _, routed := dir.(routedIdentity); !routed {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, requestReadBudget)
-		defer cancel()
-	}
-	return holderRecordOf(ctx, dir, SeatViewOf(e), e.declaresToken, login)
+	return holderRecordOf(ctx, rows, SeatViewOf(e), e.declaresToken, login)
 }
 
 // declaresToken reports whether this node's Tier A declares a token by id.
