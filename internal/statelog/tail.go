@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -175,40 +176,134 @@ type RepeatVoids struct {
 func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
 	v RepeatVoids) (*TailRecord, error) {
 
-	evicted := map[string]bool{}
+	walk := voidWalk{d: d, spec: spec, enc: enc, log: log, v: v, evicted: map[string]bool{}}
 	for seq := v.Last; seq > v.After; seq-- {
-		subject, payload, storedAt, ok, err := log.At(ctx, seq)
-		if err != nil {
-			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", spec.Name, seq, err)
+		if rec, gone, err := walk.at(ctx, seq); err != nil || rec != nil && !gone {
+			return rec, err
 		}
-		if !ok {
-			return nil, fmt.Errorf("statelog: which generation a record there was written in cannot be told: %w",
-				&MissingRecord{Stream: spec.Name, Seq: seq})
-		}
-		env, err := d.Envelope(payload)
-		if err != nil {
-			return nil, fmt.Errorf("statelog: %s's record at %d does not decode, so which "+
-				"generation it was written in cannot be told: %w", spec.Name, seq, err)
-		}
-		if frameworkRecord(env.Subject.Kind) || env.Gen <= v.From || env.Gen >= v.Opens {
-			continue
-		}
-		if opener, _ := enc.GenerationSubject(env.Gen); env.Writer == v.Node && subject == wireSubject(spec.SubjectPrefix, opener) {
-			continue
-		}
-		gone, asked := evicted[env.Writer]
-		if !asked && env.Writer != "" && v.Gone != nil {
-			if gone, err = v.Gone(ctx, env.Writer, v.Below); err != nil {
-				return nil, fmt.Errorf("statelog: read whether %s, which wrote %s's record at %d, is evicted: %w",
-					env.Writer, spec.Name, seq, err)
-			}
-			evicted[env.Writer] = gone
-		}
-		if gone {
-			continue
-		}
-		return &TailRecord{Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,
-			OpID: env.OpID, StoredAt: storedAt.UTC()}, nil
 	}
 	return nil, nil
+}
+
+// voidWalk reads the records of one [RepeatVoids], evicted who wrote them and is.
+type voidWalk struct {
+	d       Domain
+	spec    StreamSpec
+	enc     GenerationEncoder
+	log     VerifiedReader
+	v       RepeatVoids
+	evicted map[string]bool
+}
+
+// at is the record at seq where the reanchor makes it void, nil where it doesn't, and whether
+// an evicted node wrote it.
+func (w voidWalk) at(ctx context.Context, seq uint64) (rec *TailRecord, gone bool, err error) {
+	subject, payload, storedAt, ok, err := w.log.At(ctx, seq)
+	if err != nil {
+		return nil, false, fmt.Errorf("statelog: read %s's record at %d: %w", w.spec.Name, seq, err)
+	}
+	if !ok {
+		return nil, false, fmt.Errorf("statelog: which generation a record there was written in cannot be told: %w",
+			&MissingRecord{Stream: w.spec.Name, Seq: seq})
+	}
+	env, err := w.d.Envelope(payload)
+	if err != nil {
+		return nil, false, fmt.Errorf("statelog: %s's record at %d does not decode, so which "+
+			"generation it was written in cannot be told: %w", w.spec.Name, seq, err)
+	}
+	if frameworkRecord(env.Subject.Kind) || env.Gen <= w.v.From || env.Gen >= w.v.Opens {
+		return nil, false, nil
+	}
+	opener, _ := w.enc.GenerationSubject(env.Gen)
+	if env.Writer == w.v.Node && subject == wireSubject(w.spec.SubjectPrefix, opener) {
+		return nil, false, nil
+	}
+	gone, asked := w.evicted[env.Writer]
+	if !asked && env.Writer != "" && w.v.Gone != nil {
+		if gone, err = w.v.Gone(ctx, env.Writer, w.v.Below); err != nil {
+			return nil, false, fmt.Errorf("statelog: read whether %s, which wrote %s's record at %d, is evicted: %w",
+				env.Writer, w.spec.Name, seq, err)
+		}
+		w.evicted[env.Writer] = gone
+	}
+	return &TailRecord{Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,
+		OpID: env.OpID, StoredAt: storedAt.UTC()}, gone, nil
+}
+
+// SkippedRecords is what a reanchor of a log built again or continued by an evicted node makes void
+// in the generations it skips ([SkippedBy]).
+type SkippedRecords struct {
+	// Newest is the newest record there by a node that isn't evicted, nil for none, Records
+	// how many there are and Writers whose, sorted.
+	Newest  *TailRecord
+	Records int
+	Writers []string
+
+	// AtLeast is that the count stopped at [skippedCounted] records past Newest.
+	AtLeast bool
+
+	// Evicted is how many evicted nodes wrote there. Each eviction gave them up already.
+	Evicted int
+}
+
+// skippedCounted is how many records past the newest one lost a refusal counts. Each is a read
+// of the broker, a millisecond or so, and a status is answered within ten seconds.
+const skippedCounted = 2000
+
+// SkippedBy reads what a reanchor from these facts makes void of what was taken in the
+// generations it skips, nothing for a case that asks for itself ([UnheldTail], [VoidedTail]).
+//
+// THIS NODE'S OWN COUNT TOO: rows that never went through a generation this node wrote in are
+// not the ones it wrote from, so its database was replaced since, and following the log from
+// them loses what every node was told is applied.
+func SkippedBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
+	in ReanchorInputs, gone func(ctx context.Context, node string, below uint64) (bool, error)) (SkippedRecords, error) {
+
+	which, after, err := in.Case()
+	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated && which != ReanchorAbandoned {
+		return SkippedRecords{}, nil //nolint:nilerr // [PermitReanchor] reports Case's refusal
+	}
+	v := RepeatVoids{From: in.Generation, Opens: in.Next(), After: after, Last: in.LastSeq, Node: in.Node, Gone: gone}
+	if which == ReanchorRecreated {
+		v.From = 0 // the rows' own number is of the deleted log
+	}
+	if v.Opens <= v.From+1 {
+		return SkippedRecords{}, nil
+	}
+	if in.FirstSeq > 0 {
+		v.After = max(v.After, in.FirstSeq-1) // what a trim took, a snapshot holds
+	}
+	opened, own, err := OwnGeneration(ctx, d, spec, enc, log, v.Opens, in.Node)
+	if err != nil {
+		return SkippedRecords{}, err
+	}
+	if own {
+		v.Last, v.Below = opened-1, opened
+	}
+	var out SkippedRecords
+	walk := voidWalk{d: d, spec: spec, enc: enc, log: log, v: v, evicted: map[string]bool{}}
+	for seq := v.Last; seq > v.After; seq-- {
+		if out.Newest != nil && out.Newest.Seq-seq > skippedCounted {
+			out.AtLeast = true
+			break
+		}
+		rec, evicted, err := walk.at(ctx, seq)
+		switch {
+		case err != nil:
+			return SkippedRecords{}, err
+		case rec == nil:
+			continue
+		case evicted:
+			out.Evicted++
+			continue
+		case out.Newest == nil:
+			out.Newest = rec
+		}
+		out.Records++
+		if !slices.Contains(out.Writers, rec.Writer) {
+			out.Writers = append(out.Writers, rec.Writer)
+		}
+	}
+	slices.Sort(out.Writers)
+	return out, nil
 }

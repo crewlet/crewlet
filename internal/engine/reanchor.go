@@ -429,7 +429,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		}
 		for _, row := range rows {
 			if at, runs := row.Domains[domain]; runs && evicted[row.NodeID] && past.passed(at) {
-				in.Abandon(at.Generation)
+				in.AbandonStood(at.Generation, openers, evicted)
 			}
 		}
 	}
@@ -443,7 +443,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			"with no position row can hold, couldn't be read. Check the broker and re-run", stream)
 	}
 	if floorPast && evicted[floor.By] {
-		in.Abandon(floor.Generation)
+		in.AbandonStood(floor.Generation, openers, evicted)
 	}
 	for gen, writer := range openers {
 		if evicted[writer] {
@@ -549,10 +549,16 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	// ONLY THESE CASES have a tail to fill — and a case that cannot be
 	// decided names none, since the transition refuses it in its own words.
 	which, _, _ := in.Case()
+	stream := running.spec.Name
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
+		var err error
+		if in.Skipped, err = statelog.SkippedBy(ctx, running.domain, running.spec, enc, running.standing(), *in,
+			running.gonePeer(c.log)); err != nil {
+			return reanchorUnread(err, "what was written to %s in the generations this reanchor would skip "+
+				"couldn't be read, so what it would lose is unknown. %s", stream, statelog.WalkRemedy(err, false))
+		}
 		return nil
 	}
-	stream := running.spec.Name
 	next := in.Next()
 	opened, own, err := statelog.OwnGeneration(ctx, running.domain, running.spec, enc,
 		running.standing(), next, c.nodeID)
@@ -672,7 +678,8 @@ type ReanchorView struct {
 
 	// Discards is, for the restored case, the newest record on the log writing
 	// rows this node's do not hold (written after the restore, so applied on no
-	// node once the log is followed from its end), nil when none. Discarding it
+	// node once the log is followed from its end), and for any other the newest
+	// it makes void in a generation it skips, nil when none. Discarding it
 	// takes [ReanchorRequest.Discard]; Discarding says why, in the
 	// transition's own words.
 	Discards   *statelog.TailRecord
@@ -728,6 +735,9 @@ func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorVie
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Gone, view.Discarding = in.Unheld, in.Gone(), toldOrError(discarding)
+		if in.Skipped.Newest != nil {
+			view.Discards = in.Skipped.Newest
+		}
 	}
 	if lacking := in.Lacking(); lacking != nil {
 		view.Lacking = toldOrError(lacking)

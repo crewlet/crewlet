@@ -916,6 +916,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Discarded  *statelog.TailRecord  `json:"discarded"`
 		Gone       *statelog.GoneRecords `json:"gone"`
 		GivenUp    []statelog.GivenUp    `json:"given_up"`
+		Evicted    int                   `json:"void_of_evicted"`
 	}
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
@@ -942,13 +943,22 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		"%s. Every position below the generation is now comparable and safely "+
 		"stale, and its applier has resumed on this node; no other log moved.\n",
 		answer.Stream, answer.Generation, answer.Case, from)
-	if answer.Discarded != nil && answer.Case == statelog.ReanchorRepeated {
+	switch {
+	case answer.Discarded == nil:
+	case answer.Case == statelog.ReanchorRepeated:
 		fmt.Fprintf(stdout, "The records other nodes wrote in the generations it skips "+
 			"are applied on no node, as you accepted; the newest was %s.\n", *answer.Discarded)
-	} else if answer.Discarded != nil {
+	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned:
+		fmt.Fprintf(stdout, "The records in the generations it skips are applied on no node, as you "+
+			"accepted; the newest was %s.\n", *answer.Discarded)
+	default:
 		fmt.Fprintf(stdout, "The records written to it after the restore that this "+
 			"node's rows did not hold are applied on no node, as you accepted; the "+
 			"newest was %s.\n", *answer.Discarded)
+	}
+	if answer.Evicted > 0 {
+		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up.\n",
+			words.Count(answer.Evicted, "record", "records"))
 	}
 	if answer.Gone != nil {
 		fmt.Fprintf(stdout, "Its records from %d to %d were gone from it and never in this node's "+

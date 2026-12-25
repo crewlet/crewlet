@@ -46,7 +46,7 @@ func generationReason(f statelog.GenerationFacts) string {
 	case statelog.ReanchorAbandoned:
 		return "the log continued in a generation only an evicted node held; it " +
 			"is followed from these rows' checkpoint and that generation's " +
-			"records are void"
+			"records are void" + skippedReason(f)
 	case statelog.ReanchorRepeated:
 		reason := "the broker was restored from a copy older than this node's last reanchor " +
 			"of the log, before these rows had read its record; the log is followed from their " +
@@ -57,7 +57,17 @@ func generationReason(f statelog.GenerationFacts) string {
 		}
 		return reason
 	}
-	return "the stream was recreated and its sequences restarted"
+	return "the stream was recreated and its sequences restarted" + skippedReason(f)
+}
+
+// skippedReason says whose records it made void in the generations it skipped, where the
+// operator gave them up.
+func skippedReason(f statelog.GenerationFacts) string {
+	if f.Discarded == nil {
+		return ""
+	}
+	return fmt.Sprintf("; what nodes that still count wrote in the generations it skips is void on the "+
+		"operator's word, the newest being %s", *f.Discarded)
 }
 
 // generationActor is the author, the author kind and the credential a

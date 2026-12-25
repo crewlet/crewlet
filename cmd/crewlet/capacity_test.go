@@ -54,8 +54,11 @@ type fakeCapacityNode struct {
 	// restore that the node's rows do not hold, and reanchorDiscard is
 	// whether the transition was asked to discard it.
 	reanchorDiscards bool
-	reanchorGone     bool
-	reanchorDiscard  bool
+
+	// reanchorEvicted is how many records of evicted nodes the answer says it skipped.
+	reanchorEvicted int
+	reanchorGone    bool
+	reanchorDiscard bool
 
 	// reanchorSplitting is why the status says no reanchor is taken here, and
 	// report the retention report it is printed beside, unanswered when nil.
@@ -188,6 +191,9 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 			answer["gone"] = map[string]any{"from": 31, "to": 35}
 		case n.reanchorDiscard:
 			answer["discarded"] = discardedRecord()
+		}
+		if n.reanchorEvicted > 0 {
+			answer["void_of_evicted"] = n.reanchorEvicted
 		}
 		if r.URL.Query().Get("force") == "true" {
 			answer["given_up"] = []map[string]any{{"node": "node-b", "generation": 2}, {"node": "node-c", "generation": 3}}
@@ -1223,6 +1229,30 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 	if err != nil || !strings.Contains(stdout, "own checkpoint again, after sequence 30") ||
 		!strings.Contains(stdout, "op-b-1") || strings.Contains(stdout, "did not hold") {
 		t.Errorf("the reanchor answered %v:\n%s", err, stdout)
+	}
+}
+
+// A REANCHOR THAT SKIPS A GENERATION SAYS WHAT WENT WITH IT: what the operator gave up, in no
+// words of a restore, and how much the evicted nodes had written there.
+//
+// Mutations: call it written after the restore; leave the evicted ones' count out.
+func TestAReanchorSaysWhatItSkipped(t *testing.T) {
+	t.Parallel()
+	for _, which := range []string{"abandoned", "recreated"} {
+		node := newFakeCapacityNode(t)
+		base := bootstrapForURL(t, node.server.URL)
+		node.reanchorCase, node.reanchorCursor, node.reanchorDiscards, node.reanchorEvicted = which, 30, true, 3
+		stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+		if err == nil || !strings.Contains(stdout, "discard flag") || !strings.Contains(stdout, " -discard\n") {
+			t.Errorf("%s: the prompt answered %v and says:\n%s", which, err, stdout)
+		}
+		stdout, _, err = cli(t, "retention", "reanchor", base,
+			"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
+		if err != nil || !strings.Contains(stdout, "in the generations it skips are applied on no node, as you accepted") ||
+			!strings.Contains(stdout, "op-b-1") || !strings.Contains(stdout, "It also skips 3 records by evicted nodes") ||
+			strings.Contains(stdout, "after the restore") {
+			t.Errorf("%s: the reanchor answered %v:\n%s", which, err, stdout)
+		}
 	}
 }
 

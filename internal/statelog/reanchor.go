@@ -61,7 +61,8 @@ type ReanchorGuard struct {
 	// reanchor refuses, naming the newest, since following the log from its
 	// end silently loses acknowledged writes. Not Force: Force answers "I
 	// cannot ask the fleet who is most caught up", which says nothing about
-	// a log's tail, so forcing must not also discard.
+	// a log's tail, so forcing must not also discard. And that what a RECREATED or
+	// ABANDONED one skips is void ([ReanchorInputs.Skipped]).
 	Discard bool
 }
 
@@ -152,9 +153,13 @@ type ReanchorInputs struct {
 	//
 	// Nil for every other case: a recreated log is followed from its first
 	// record and an abandoned one from these rows' checkpoint, so each
-	// applies everything past its start, as does a restored log of a domain
-	// claiming no identity (Start).
+	// applies everything past its start but for Skipped, as does a restored
+	// log of a domain claiming no identity (Start).
 	Unheld *TailRecord
+
+	// Skipped is what those two make void in the generations they skip ([SkippedBy]). It
+	// takes [ReanchorGuard.Discard] where a node that isn't evicted wrote any.
+	Skipped SkippedRecords
 
 	// Opened is the sequence of THIS node's own record opening the
 	// generation this reanchor would open, left by an earlier attempt that
@@ -273,6 +278,15 @@ type ReanchorInputs struct {
 func (in *ReanchorInputs) Abandon(gen uint32) {
 	if gen > in.Generation {
 		in.Abandoned = max(in.Abandoned, gen)
+	}
+}
+
+// AbandonStood is [ReanchorInputs.Abandon] for a generation an evicted node stood in, unless
+// the log says that one which isn't evicted opened it, this node included: whoever took that
+// one's rows stood in it as well, so evicting one of them leaves it the fleet's.
+func (in *ReanchorInputs) AbandonStood(gen uint32, openers map[uint32]string, evicted map[string]bool) {
+	if opener := openers[gen]; opener == "" || evicted[opener] {
+		in.Abandon(gen)
 	}
 }
 
@@ -674,9 +688,14 @@ type ReanchorPlan struct {
 	From uint32
 
 	// Discarded is the newest record the operator accepted discarding (a
-	// restored log's record these rows did not hold, [ReanchorGuard.Discard]),
-	// applied on no node from here, and nil when nothing is discarded.
+	// restored log's record these rows did not hold, or one the plan skips,
+	// [ReanchorGuard.Discard]), applied on no node from here, and nil when
+	// nothing is discarded.
 	Discarded *TailRecord
+
+	// VoidOfEvicted is how many records of evicted nodes it makes void as well, where the
+	// facts counted them to the end ([SkippedRecords.Evicted]).
+	VoidOfEvicted int
 
 	// Gone is what the operator accepted going on without ([ReanchorInputs.Gone]), nil
 	// where nothing is.
@@ -742,6 +761,17 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 		// AT THE ROWS' OWN CHECKPOINT: the log holds everything past it,
 		// and what it holds in the abandoned generations is void.
 		return ReanchorAbandoned, in.Position, nil
+	}
+	if in.OwnOpened > in.Generation && len(in.ReanchoredPeers) == 0 {
+		// ROWS FROM BEFORE THIS NODE'S OWN REANCHOR, which left them past the log's end, on
+		// another stream or below a generation nobody holds: these are not the rows it ran on.
+		return "", 0, refuseReanchor("%s holds this node's own record that opened generation %d, and "+
+			"this node's rows are older than that: its database was replaced by an older copy. The "+
+			"applier stops at that record, and a reanchor can't bring rows that old on. If you still have "+
+			"the database it replaced, stop this node, put the replaced database back and start it again, "+
+			"which loses nothing. Otherwise stop it, "+MoveAside+" and start it empty. It then takes "+
+			"another data node's rows, or, where no other serves this log, you re-anchor it once more. "+
+			"That gives up what only the older copy holds", in.Stream, in.OwnOpened)
 	}
 	// NAME WHO MOVED IT ON, where somebody did: a node a peer re-anchored
 	// past acts on that peer.
@@ -817,6 +847,9 @@ func (in ReanchorInputs) Gone() *GoneRecords {
 // ([ReanchorInputs.Unheld]). A method of the facts, like
 // [ReanchorInputs.Case], so the status and the transition agree.
 func (in ReanchorInputs) Discarding() error {
+	if in.Skipped.Newest != nil {
+		return in.skipping()
+	}
 	// ONLY THESE TWO DISCARD; Case reports its own refusal.
 	which, _, caseErr := in.Case()
 	gone := in.Gone()
@@ -858,6 +891,29 @@ func (in ReanchorInputs) Discarding() error {
 		"discard flag. %s%s", in.Stream, *in.Unheld,
 		in.Unheld.StoredAt.UTC().Format(time.RFC3339Nano), in.LastSeq,
 		unheldCaveat(*in.Unheld), lost)
+}
+
+// skipping refuses a reanchor that makes void what a node that counts wrote, naming the way that
+// loses nothing first: this node's own records mean its database was replaced since, and
+// another's are in that one's rows.
+func (in ReanchorInputs) skipping() error {
+	lost, least := in.Skipped, ""
+	if lost.AtLeast {
+		least = "at least "
+	}
+	keeps := "None of them is evicted. If one can still come back with its rows, start it, and this node " +
+		"takes its snapshot, which keeps them. "
+	if slices.Contains(lost.Writers, in.Node) {
+		keeps = "This node wrote there, so its database was replaced since, by an older copy or an empty one. " +
+			"If you still have the replaced database, stop this node, put that one back and start it again, " +
+			"which keeps them. "
+	}
+	return refuseReanchor("%s holds %s%s by %s that this node's rows don't, in generations this reanchor "+
+		"skips. They'd be applied on no node, and what they wrote is lost to whoever it was acknowledged to. "+
+		"The newest is %s, stored at %s. %sOtherwise no way is left that keeps them: re-run with the discard flag, which gives "+
+		"them up for good",
+		in.Stream, least, words.Count(lost.Records, "record", "records"), words.And(lost.Writers), *lost.Newest,
+		lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), keeps)
 }
 
 // unheldCaveat is what a restored reanchor's refusal says about how sure its
@@ -916,11 +972,17 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	}
 	// THEN WHAT IT WOULD DISCARD, which only the operator may accept: before
 	// the fleet guards, as a fact about the log whichever node runs the verb.
-	if refusal := in.Discarding(); refusal != nil && !guard.Discard {
-		return ReanchorPlan{}, refusal
+	discards := in.Discarding()
+	asks := discards != nil && !guard.Discard
+	if asks && in.Skipped.Newest == nil {
+		return ReanchorPlan{}, discards
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
 		return ReanchorPlan{}, in.withCameBack(refusal)
+	}
+	if asks {
+		// WHAT IT SKIPS comes after the peers: a live one's rows hold that, and lose none of it.
+		return ReanchorPlan{}, discards
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
 		return ReanchorPlan{}, refusal
@@ -958,8 +1020,14 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	case which == ReanchorRecreated && in.ClaimsIdentity:
 		plan.From = 0
 	}
-	if in.Discarding() != nil {
+	if discards != nil {
 		plan.Discarded, plan.Gone = in.Unheld, in.Gone()
+	}
+	if in.Skipped.Newest != nil {
+		plan.Discarded = in.Skipped.Newest
+	}
+	if !in.Skipped.AtLeast {
+		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
 	if guard.Force {
 		plan.GivenUp = append(in.further(), in.Passed...)

@@ -397,6 +397,16 @@ func TestAReanchorDoneAgainSaysSoInItsRecord(t *testing.T) {
 		strings.Contains(said, "recreated") {
 		t.Errorf("the record says: %s", said)
 	}
+	for which, says := range map[statelog.ReanchorCase]string{
+		statelog.ReanchorAbandoned: "only an evicted node held", statelog.ReanchorRecreated: "the stream was recreated"} {
+		facts.Case = which
+		generation, _, err = worklet.GenerationRecord{}.GenerationRecord(facts)
+		said = string(generation.Payload)
+		if err != nil || !strings.Contains(said, says) || !strings.Contains(said, "op-lost") ||
+			!strings.Contains(said, "in the generations it skips") {
+			t.Errorf("%s: the record says %s (%v), want %q and what was given up", which, said, err, says)
+		}
+	}
 	facts.Case, facts.Discarded, facts.Gone = statelog.ReanchorRestored, nil, &statelog.GoneRecords{From: 31, To: 35}
 	if generation, _, err = (worklet.GenerationRecord{}).GenerationRecord(facts); err != nil ||
 		!strings.Contains(string(generation.Payload), "records from 31 to 35 were gone") {

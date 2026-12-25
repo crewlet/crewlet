@@ -719,7 +719,7 @@ The eviction is refused as `evicted` where the new log holds an eviction of this
 
 Between two nodes, the first record on the new log decides, whether both are left behind or one has re-anchored it. The one it evicts is told that its own record applies nowhere, or that its reanchor stops there with nothing committed.
 
-**The new log lost its first records too.** Once a trim removed them, nobody can tell whether the node that wrote an eviction was evicted itself before that. So the eviction releases nobody, the peer counts, and a new one from a node left behind is refused as `wrong_stream`. If a node at the new generation is left, start it, and this node takes its snapshot. If none is, stop the peer and re-anchor here with `-force`, which is asked for where nobody re-anchored that log yet too: an eviction of this node can be among the records the trim took. **It is safe once no other node counts on the new log.** `crewlet retention status` shows that, in the `LAG` column of that log: a node that reads `left gen N` holds rows of the deleted log alone, and any other value, a dash too, is a node to start or ask about rather than to go past. A node that has no row isn't listed, so ask as well whether one ever ran on the new log and is only stopped. The flag gives up everything only the peer's rows hold, including what it told its clients is applied. It goes past every peer that has re-anchored the log by the time it runs, also one that did after the refusal you read, so stop them all first. The answer names each one it went past. The peer takes this node's snapshot when it comes back. Where the refusal says that this node then applies an old eviction of the peer, readmit it first.
+**The new log lost its first records too.** Once a trim removed them, nobody can tell whether the node that wrote an eviction was evicted itself before that. So the eviction releases nobody, the peer counts, and a new one from a node left behind is refused as `wrong_stream`. If a node at the new generation is left, start it, and this node takes its snapshot. If none is, stop the peer and re-anchor here with `-force`, and with `-discard` too where the refusal then names records the peer wrote there. `-force` is asked for where nobody re-anchored that log yet too: an eviction of this node can be among the records the trim took. **It is safe once no other node counts on the new log.** `crewlet retention status` shows that, in the `LAG` column of that log: a node that reads `left gen N` holds rows of the deleted log alone, and any other value, a dash too, is a node to start or ask about rather than to go past. A node that has no row isn't listed, so ask as well whether one ever ran on the new log and is only stopped. The flag gives up everything only the peer's rows hold, including what it told its clients is applied. It goes past every peer that has re-anchored the log by the time it runs, also one that did after the refusal you read, so stop them all first. The answer names each one it went past. The peer takes this node's snapshot when it comes back. Where the refusal says that this node then applies an old eviction of the peer, readmit it first.
 
 The node you run it on counts afterwards, even if the new log or its own rows hold an eviction of it. The other evictions its rows brought from the deleted log go on, unless a generation record still on the new log says who is evicted. A node that was readmitted only in the records the trim took is evicted again: readmit it.
 
@@ -734,7 +734,7 @@ A log built again counts its generations from 1 again. A position from the delet
 A broker restored from an older copy can hold less than a node's rows do. If a peer re-anchored that log and is then gone for good, a node whose rows end past the log can neither adopt nor evict: it answers for records the log doesn't hold, so every write of its own is refused as `wrong_stream`. The refusal of its reanchor says what to do:
 
 1. **If another node that counts is up**, evict the peer there and re-run here. If the peer or another node of its generation is up, keep its rows instead: this node takes its snapshot.
-2. **If no other node is left**, stop the peer and run the reanchor here with `-force`. It goes past the peers that are missing when it runs, which may be more than the refusal named, and opens the generation after theirs.
+2. **If no other node is left**, stop the peer and run the reanchor here with `-force`, and with `-discard` too where the refusal then names records the peer wrote there. It goes past the peers that are missing when it runs, which may be more than the refusal named, and opens the generation after theirs.
 
 That gives up what only the peer's rows hold, and what was answered from them as `applied`. A peer that comes back later finds a newer generation than its own: it stops writing and takes this node's snapshot. It is never the other way round, and the two never both write. What this node's rows hold past the end of the restored log stays.
 
@@ -1235,6 +1235,8 @@ A reanchor says: *these rows are what they are; follow the live stream from here
 
 **An evicted peer's generation only ever raises the number.** In every case a reanchor opens the generation after every one this domain has used: this node's own, and any a peer the fleet has evicted opened (found from its position row, a floor it published, or its generation record on the log). Records of any generation it skips are void wherever its checkpoint is followed from. An `abandoned` or `repeated` reanchor leaves the checkpoint where it was, so what the reanchors before it made void stays void; a `restored` or `recreated` one starts past all of that.
 
+**A generation is the evicted peer's only if nobody else opened it.** Where this node opened it, or a node that isn't evicted did, evicting a peer that took those rows abandons nothing.
+
 The difference matters: a restored copy replayed from its first record would be applied in a generation that outranks every row, rolling each object back to its state when the copy was taken and overwriting what the rows gained since. A same-stream log that ends at or past the checkpoint, holding there the record the checkpoint names, is neither case (it holds every record the rows are missing), and the verb refuses it as having nothing to re-anchor.
 
 **It moves one log.** Each domain has its own stream and generation. A reanchor moves only the one you named: that domain's checkpoint goes to the next generation, where its case puts it, keyed to the live instant. Every other domain is untouched. If more than one log was rebuilt, re-anchor each. The new cursor, generation and reset are all computed from the one stream you named.
@@ -1258,6 +1260,22 @@ Otherwise only the most caught-up node on the stream its rows came from may re-a
 **It records who ran it.** On a log that keeps a generation record, the record every data node applies into its audit row names the operator and the credential they used; on the usage log, which keeps none, the serving node's `reanchored` line names them.
 
 **Every log can be re-anchored, by its own domain.** A log that claims identity appends its own generation record, which is the audit row above and the first-writer-wins between two operators; the usage log declares that it keeps none. A domain that cannot say is refused when the node boots, never when an operator first names its log.
+
+#### After this node's database was replaced
+
+If this node's replicated database was lost, or replaced by an older copy, its rows can lack records that the log still holds in its later generations. While another data node still serves the log, there is nothing to do here: this node takes that one's rows. The rest is for when no other is left, each of them gone for good and evicted:
+
+- **The reanchor would skip records.** Where this node wrote in a generation the reanchor skips, those records would be applied on no node. The same question comes up for another node that isn't evicted: start that one if it can still come back, and this node takes its rows. The verb refuses, says how many there are and who wrote them, and names the newest.
+- **The rows are from before this node's own reanchor of that log.** Its applier has stopped at that reanchor's record, and the verb says that a reanchor can't bring rows that old on, with every flag.
+
+In both, the way that loses nothing comes first: if you still have the database that was replaced, stop the node, put it back with its `-wal`, and start the node again. Without it:
+
+- For skipped records, re-run with `-discard`. It gives up every record in the generations it skips, for good.
+- For rows from before the reanchor, stop the node, move its replicated database and the `-wal` beside it aside, start it empty and run the verb again there. That gives up what only the older copy held.
+
+What an **evicted** node wrote in a skipped generation is void without a question, since the eviction gave it up. The answer says how many such records there were.
+
+If one of those records can't be read, the verb refuses with `-discard` as well: it doesn't give up what it can't name.
 
 ### A node that was away since before a restore
 

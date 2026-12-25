@@ -522,12 +522,14 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	}
 	if plan.Discarded != nil {
 		// WHAT THE OPERATOR'S WORD DISCARDED, in the answer as well as the
-		// audit row: the newest record written after the restore that is
-		// now applied on no node.
+		// audit row: the newest record it left applied on no node.
 		answer["discarded"] = plan.Discarded
 	}
 	if plan.Gone != nil {
 		answer["gone"] = plan.Gone
+	}
+	if plan.VoidOfEvicted > 0 {
+		answer["void_of_evicted"] = plan.VoidOfEvicted
 	}
 	if len(plan.GivenUp) > 0 {
 		// WHOM IT WENT PAST, as it stood when the reanchor ran: one can have come after the
