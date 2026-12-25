@@ -83,7 +83,7 @@
   - `internal/engine.TestAnArchiveAskReplayedAfterTheNodeRestartsSealsNothing`
   - `internal/engine.TestAnArchiveAskThisBuildCannotReadIsRefusedAtOnce`
   - `internal/engine.TestAnArchiveAskIsCarriedOutOnlyForTheSeatsHolder`
-  - `internal/engine.TestAKeeperWhoseBuildServesNoArchiveAskCostsTheLaunchNoWait`
+  - `internal/engine.TestAKeeperNobodyAnswersForIsWaitedFor`
   - `internal/engine.TestANextTurnStartsFromItsKeepersAnswer`
   - `internal/engine.TestANextTurnRestoresOnlyTheRowItsKeeperNamed`
   - `internal/sandbox.TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy`
