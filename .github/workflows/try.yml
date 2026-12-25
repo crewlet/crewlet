@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 4000026 4000123'
-          - 'hist 6000004 6000036 6000115'
-          - 'hist 6000123 6000126'
-          - 'hist 6000133 6000138'
+          - 'hist 6000004 6000036 6000115 6000123 6000126 6000133 6000138 4000026 4000123'
+          - 'cases'
+          - 'suite ./internal/statelog ./internal/statelog/statelogtest'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 3b6b5414a235a17f71ea816ae07dc8c2be1ebc07
+          ref: 41745846e8da4507d2acf0c2b224b37e8a73ba51
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

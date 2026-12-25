@@ -43,7 +43,7 @@ cases)
 	test ! -s /tmp/fails ;;
 hist)
 	model
-	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; clean | cut -c1-330 | tail -n 170; done ;;
+	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; clean | grep -vE '^[0-9]+$|opens no room|copy of|READS level|heartbeat stays|broker did not answer' | sed -E 's/ rows evict / ev /g; s/ up map.*//' | awk '{k=$0} /^log /{if(k==p)next; p=k} {print}' | cut -c1-260 | tail -n 90; done ;;
 brk)
 	python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$1" || exit 4
 	name=$1; shift; model; echo "BREAK $name"
