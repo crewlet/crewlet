@@ -813,3 +813,101 @@ func TestTheExitNoticeTellsAStallFromADeclaredDeath(t *testing.T) {
 		}
 	}
 }
+
+// A STOP IS ENDED ONLY PAST ITS LIMIT, counted from the last moment it still turned, and its
+// notice says that it is the stop that hangs, not a duty whose seats have gone to peers.
+func TestAStopIsEndedOnlyPastItsLimit(t *testing.T) {
+	t.Parallel()
+	began := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	const limit = 150 * time.Second
+	now := began
+	fired, onStall := caught()
+	w := NewStopWatchdog(limit)
+	w.clock, w.onStall = func() time.Time { return now }, onStall
+	stop := &fakePulse{last: began, live: true}
+	w.Watch("the node's stop", stop)
+
+	turned := began.Add(time.Hour)
+	stop.set(turned, true)
+	for _, at := range []time.Time{turned, turned.Add(limit)} {
+		if now = at; !w.check() || len(fired) != 0 {
+			t.Fatalf("a stop was ended %s after it last turned, inside the %s it may take", at.Sub(turned), limit)
+		}
+	}
+	now = turned.Add(limit + time.Second)
+	w.check()
+	select {
+	case got := <-fired:
+		want := "crewlet: the node's stop hangs: it isn't over 151s after it had nothing left to wait " +
+			"for, past the 150s it may take; ending the process (code 75)"
+		if notice := exitNotice(got); notice != want {
+			t.Errorf("a stop that hangs is ended with\n  %q\nwant\n  %q", notice, want)
+		}
+	default:
+		t.Fatal("a stop past its limit goes on")
+	}
+}
+
+// writerFunc is an [io.Writer].
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// hangsHere is what a goroutine of [TestAHangLeavesEveryStackBehind] hangs in.
+func hangsHere(until <-chan struct{}) { <-until }
+
+// A PROCESS ENDED FOR A HANG LEAVES EVERY GOROUTINE'S STACK BEHIND, the whole of them past the
+// first megabyte too, since nothing else outlives it to say where it hung. One whose duty
+// declared why it can't go on has said it.
+func TestAHangLeavesEveryStackBehind(t *testing.T) {
+	t.Parallel()
+	const hanging = 3000 // the race detector takes some eight thousand
+	until := make(chan struct{})
+	var there, gone sync.WaitGroup
+	there.Add(hanging)
+	for range hanging {
+		gone.Go(func() { there.Done(); hangsHere(until) })
+	}
+	there.Wait()
+	defer gone.Wait()
+	defer close(until)
+
+	for name, stall := range map[string]Stall{
+		"a duty": {Duty: "seat-heartbeat", Lag: time.Minute, Threshold: SeatLeaseTTL},
+		"a stop": {Duty: "the node's stop", Lag: time.Hour, Threshold: time.Minute, Stopping: true},
+	} {
+		var said strings.Builder
+		sayLast(&said, stall, time.Hour)
+		if !strings.HasPrefix(said.String(), exitNotice(stall)+"\n") {
+			t.Errorf("%s that hangs isn't named first: %.300q", name, said.String())
+		}
+		if said.Len() <= 1<<20 {
+			t.Fatalf("the stacks take %d bytes: the premise, that they are past the first megabyte", said.Len())
+		}
+		if got := strings.Count(said.String(), "seat.hangsHere("); got < hanging {
+			t.Errorf("%s that hangs leaves %d of %d stacks behind", name, got, hanging)
+		}
+	}
+
+	var said strings.Builder
+	declared := Stall{Duty: "embedded broker", Cause: errors.New("disk gone")}
+	sayLast(&said, declared, time.Hour)
+	if want := exitNotice(declared) + "\n"; said.String() != want {
+		t.Errorf("a declared death leaves %.300q, want its reason alone: %q", said.String(), want)
+	}
+}
+
+// ITS LAST WORDS DON'T KEEP A PROCESS: what reads its stderr may be what hangs.
+func TestAProcessEndsWithNobodyToHearWhy(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		deaf := make(chan struct{})
+		defer close(deaf)
+		began := time.Now()
+		sayLast(writerFunc(func(p []byte) (int, error) { <-deaf; return len(p), nil }),
+			Stall{Duty: "the node's stop", Stopping: true}, lastWordsTerm)
+		if took := time.Since(began); took != lastWordsTerm {
+			t.Errorf("a process whose stderr nobody reads took %s to end, want %s", took, lastWordsTerm)
+		}
+	})
+}
