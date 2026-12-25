@@ -36,6 +36,7 @@ var santiago = func() *time.Location {
 func newPublisher(t *testing.T, node string, own, into *store.DB, now time.Time) (*usage.Publisher, *loopback) {
 	t.Helper()
 	log := &loopback{t: t, into: into, node: node}
+	started(t, own, node, now)
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: own, Log: log, Estate: into.Replicated(), NodeID: node, Caught: caught,
@@ -276,10 +277,27 @@ func TestARepublishedDayWritesByteIdenticalRows(t *testing.T) {
 		t.Fatal("a restarted node republished nothing, so a day whose last flush " +
 			"was lost across the restart would never reach the fleet")
 	}
+	// But for the edition of the file each went out under, which only rises.
+	unstamped := func(body []byte) (string, int64) {
+		t.Helper()
+		rec, err := usage.Decode(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edition := rec.FileEdition
+		rec.FileEdition = 0
+		plain, err := rec.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(plain), edition
+	}
 	for i, body := range log2.payloads {
-		if string(body) != string(log.payloads[i]) {
-			t.Errorf("record %d republished as different bytes:\n%s\n%s",
-				i, log.payloads[i], body)
+		was, wasEdition := unstamped(log.payloads[i])
+		is, edition := unstamped(body)
+		if is != was || edition <= wasEdition {
+			t.Errorf("record %d republished as different bytes, or under no higher an edition than %d (%d):\n%s\n%s",
+				i, wasEdition, edition, was, is)
 		}
 	}
 	after := dump(t, peer)
@@ -426,6 +444,7 @@ func newLoggedPublisher(t *testing.T, node string, own, into *store.DB, now time
 	t.Helper()
 	lines := &refusalLines{}
 	log := &loopback{t: t, into: into, node: node}
+	started(t, own, node, now)
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: own, Log: log, Estate: into.Replicated(), NodeID: node, Caught: caught,
@@ -594,6 +613,7 @@ func TestTheTicksTodayIsTheBudgetsDay(t *testing.T) {
 			}
 			db := openStore(t)
 			(&events{t: t, db: db}).launch(before.Add(15*time.Second), "seat-1", "t1", 7, 3)
+			started(t, db, "node-a", tc.raw)
 			p, err := usage.NewPublisher(usage.PublisherDeps{
 				Fleet: tc.fleet,
 				Store: db, Log: &loopback{t: t, into: db, node: "node-a"}, Estate: db.Replicated(),
