@@ -920,8 +920,9 @@ const (
 	// lost.
 	CodeBrokerRemoveFailed Code = "broker_remove_failed"
 
-	// A NODE TOLD TO RESTART OR TO DRAIN (/fleet/restart, /fleet/drain). Each refusal
-	// carries `detail` and `hint`; `crewlet fleet restart` and `drain` read them.
+	// A NODE TOLD TO RESTART, TO DRAIN OR TO START (/fleet/restart, /fleet/drain,
+	// /fleet/start). Each refusal carries `detail` and `hint`; the three `crewlet fleet`
+	// commands read them.
 
 	// CodeNodeOrderInvalid is an order naming no node id, or a mode no node runs in. 400.
 	CodeNodeOrderInvalid Code = "node_order_invalid"
@@ -929,8 +930,13 @@ const (
 	CodeNodeNotRunning Code = "node_not_running"
 	// CodeNodeStarting is an order for a node that hasn't started yet. 409.
 	CodeNodeStarting Code = "node_starting"
-	// CodeNodeRestarting is a drain of a node that is restarting. 409.
+	// CodeNodeRestarting is a drain or a start of a node that is restarting. 409.
 	CodeNodeRestarting Code = "node_restarting"
+	// CodeNodeRunning is a start of a node whose engine runs. 409: nothing was done.
+	CodeNodeRunning Code = "node_running"
+	// CodeNodeDrained is a start of a node that was told to drain. 409: its engine runs, and
+	// only a restart has it take work again.
+	CodeNodeDrained Code = "node_drained"
 	// CodeNodeStopping is an order for a node that is being stopped by what runs it. 409.
 	CodeNodeStopping Code = "node_stopping"
 	// CodeNodeRestarted is an order for a node that restarted while it was asked, so
@@ -1605,8 +1611,11 @@ var codes = map[Code]string{
 		"to tell. Read who is live from the fleet view.",
 	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +
 		"yet. Ask again once it has.",
-	CodeNodeRestarting: "That node is already restarting, so it was not told to " +
-		"drain. Wait until it is back.",
+	CodeNodeRestarting: "That node is already restarting, so it was told nothing " +
+		"else. Wait until it is back.",
+	CodeNodeRunning: "That node's engine runs already, so nothing was done.",
+	CodeNodeDrained: "That node was told to drain, so it takes no work until it is " +
+		"restarted. Its engine runs, so there was nothing to start.",
 	CodeNodeStopping: "That node is being stopped by what runs it, so it takes no " +
 		"order.",
 	CodeNodeRestarted: "That node restarted while it was asked, so nothing was " +

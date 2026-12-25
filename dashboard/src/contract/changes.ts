@@ -11,7 +11,7 @@ import type { Coverage } from "./coverage.ts";
 /**
  * `company`: a revision of the configuration began to serve. `node`: a node's release, a
  * setting of its own file, or a harness's release on it. `start`: a node started. `order`:
- * a person told a node to restart or to drain.
+ * a person told a node to restart, to drain or to start.
  */
 type ChangeKind = "company" | "node" | "start" | "order";
 
