@@ -56,6 +56,9 @@ type TriedAlone struct {
 	mu     sync.Mutex
 	of     map[uuid.UUID]*triedMessage
 	trials map[string]*trial
+	// turns counts the turns alone that failed, the order [triedMessage.turn]
+	// keeps.
+	turns int
 }
 
 type triedMessage struct {
@@ -66,6 +69,10 @@ type triedMessage struct {
 	trying int
 	// alone is the delivery of its last turn alone, which failed; zero for none.
 	alone int
+	// turn is which of the consumer's turns alone that was. NOT TOLD BY alone: a
+	// newer message is on a lower delivery, so one that always fails would go
+	// ahead of an older one round after round.
+	turn int
 	// apart is whether its key had a turn that succeeded where it failed alone:
 	// it is to blame, and shares no turn with one that is not.
 	apart bool
@@ -126,7 +133,8 @@ func (t *TriedAlone) failed(id uuid.UUID, key string, nth int) (ends bool) {
 	defer t.mu.Unlock()
 	m := t.messageLocked(id, key)
 	tried := m.trying == nth
-	m.trying, m.alone = 0, nth
+	t.turns++
+	m.trying, m.alone, m.turn = 0, nth, t.turns
 	tr := t.trials[key]
 	if !tried || tr == nil {
 		return false
@@ -321,7 +329,7 @@ func (d *Dispatch[T]) longestUntriedFirst() {
 			places[p.Key] = append(places[p.Key], i)
 		}
 	}
-	lastAlone := func(p Partition[T]) int { return d.tried.get(d.id(p.Items[0])).alone }
+	lastAlone := func(p Partition[T]) int { return d.tried.get(d.id(p.Items[0])).turn }
 	for _, at := range places {
 		turns := make([]Partition[T], len(at))
 		for i, place := range at {

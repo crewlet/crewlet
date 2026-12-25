@@ -262,6 +262,39 @@ func TestHealthyMailIsDoneAsSoonAsAnOutageEnds(t *testing.T) {
 	}
 }
 
+// AN OLDER MESSAGE WAITS FOR NO NEWER ONE'S TURNS: one that always fails joins it
+// late in an outage, on a lower delivery, and costs it one round at most.
+//
+// Mutation: order a trial by the delivery each last failed alone on, and the newer
+// one is tried first for up to eight rounds.
+func TestANewerPoisonedMessageIsNotTriedAheadOfAnOlderOneForEver(t *testing.T) {
+	t.Parallel()
+	const old, poison = 0, 1
+	for lands := 1; lands <= 14; lands++ {
+		for lasts := 1; lasts <= 6; lasts++ {
+			down := true
+			m := &mailbox{budget: 25, mail: letters(1),
+				fails: func(turn []int) bool { return down || slices.Contains(turn, poison) }}
+			for range lands {
+				m.drain()
+			}
+			m.mail = append(m.mail, newLetter(poison))
+			for range lasts {
+				m.drain()
+			}
+			down = false
+			rounds := 0
+			for ; !slices.Contains(m.done, old) && rounds <= m.budget; rounds++ {
+				m.drain()
+			}
+			if rounds > 2 {
+				t.Errorf("the poisoned message landing after %d failures, %d before the outage ended: "+
+					"the older one was done %d rounds after it, want 2 at most", lands, lasts, rounds)
+			}
+		}
+	}
+}
+
 // NO MESSAGE IS DEAD-LETTERED FOR A STOP: a hold spends nothing however often the
 // seat is held, and five moves from the first late turn on still leave each a
 // turn. What is dead-lettered has failed a late turn of its own.
