@@ -43,8 +43,10 @@ type kubeFleet struct {
 
 // kubeMake is the box's `make`: it answers the first line written to
 // ~/.release as its exit status and the rest as its output, a FIFO it makes
-// and waits on, so a case ends a check's command when it chooses.
+// and waits on, so a case ends a check's command when it chooses. Its environment
+// is in ~/.env by then.
 const kubeMake = `#!/bin/sh
+env -0 > "$HOME/.env"
 f="$HOME/.release"
 [ -p "$f" ] || mkfifo "$f"
 { IFS= read -r status; cat; } < "$f"
@@ -150,14 +152,20 @@ func (k *kubeFleet) end(t *testing.T, pod string, status int, output string) {
 	}
 }
 
-// secretEnv is the environment pod's Secret sets in its box.
-func (k *kubeFleet) secretEnv(t *testing.T, pod string) map[string]string {
+// commandEnv is the environment of the check's command in pod, started already.
+func (k *kubeFleet) commandEnv(t *testing.T, pod string) map[string]string {
 	t.Helper()
-	secret, ok := k.cluster.Secret(pod)
-	if !ok {
-		t.Fatalf("pod %s has no Secret", pod)
+	said, err := os.ReadFile(filepath.Join(k.cluster.Home(pod), ".env"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return kubetest.Env(t, secret)
+	env := map[string]string{}
+	for _, variable := range strings.Split(string(said), "\x00") {
+		if name, value, ok := strings.Cut(variable, "="); ok {
+			env[name] = value
+		}
+	}
+	return env
 }
 
 // mintedTokens mints as every case's tokens do and keeps what it minted.
@@ -189,8 +197,8 @@ func (m *mintedTokens) last(t *testing.T) string {
 // A CHECK RUNS TO ITS VERDICT IN A KUBERNETES BOX: the node claims it, makes
 // it a pod of the company's kubernetes block through the API, runs its
 // command there over exec, hands the box its bases as written (a pod has no
-// name for the engine host), its environment riding the pod's Secret, never
-// its spec, its token in neither, and records the check passed, the pod gone
+// name for the engine host), its environment handed to its command, never
+// in the pod's spec, its token in neither, and records the check passed, the pod gone
 // with its box.
 //
 // Mutation: make a check's box in the container cell whatever its company
@@ -212,20 +220,14 @@ func TestACheckRunsToItsVerdictInAKubernetesBox(t *testing.T) {
 			pod.Labels, pod.Spec.Containers[0].Image)
 	}
 	if raw, _ := json.Marshal(pod.Spec); strings.Contains(string(raw), "CREWLET_GIT_URL") {
-		t.Error("the check's environment is in its pod's spec, want it in the pod's Secret alone")
+		t.Error("the check's environment is in its pod's spec, want it handed to its commands alone")
 	}
-	env := k.secretEnv(t, name)
+	env := k.commandEnv(t, name)
 	if env["CREWLET_GIT_URL"] != gitBase || env["CREWLET_CHECK_API"] != codeBase+"/web" {
 		t.Errorf("the box dials %q and reads its commit at %q, want the bases as written (%q, %q)",
 			env["CREWLET_GIT_URL"], env["CREWLET_CHECK_API"], gitBase, codeBase+"/web")
 	}
 	token := minted.last(t)
-	secret, _ := k.cluster.Secret(name)
-	for key, value := range secret.Data {
-		if strings.Contains(string(value), token) {
-			t.Errorf("the check's token is in its pod's Secret (%s), want it written to a file by setup alone", key)
-		}
-	}
 	for key, value := range env {
 		if strings.Contains(value, token) {
 			t.Errorf("the check's token is in its box's environment (%s), want it in a file alone", key)
@@ -242,9 +244,6 @@ func TestACheckRunsToItsVerdictInAKubernetesBox(t *testing.T) {
 			row.Summary, name)
 	}
 	eventually(t, "the check's pod was removed with its box", func() bool { return len(k.cluster.Pods()) == 0 })
-	if _, held := k.cluster.Secret(name); held {
-		t.Error("the check's Secret outlived its pod")
-	}
 }
 
 // A FULL CELL LEAVES ITS CHECKS QUEUED, AND ROOM FOR ONE RUNS ONE AT A TIME:
@@ -312,7 +311,7 @@ func TestACellThatCanRunOutOfRoomMakesOneCheckBoxAtATime(t *testing.T) {
 	open := func() { once.Do(func() { close(release) }) }
 	// Opened before the stand-in cluster stops, whatever the case did.
 	t.Cleanup(open)
-	k.cluster.OnSecret = func(pod corev1.Pod, _ corev1.Secret) {
+	k.cluster.OnPod = func(pod corev1.Pod) {
 		<-release
 		k.cluster.Ready(pod.Name)
 	}
@@ -340,8 +339,8 @@ func TestACellThatCanRunOutOfRoomMakesOneCheckBoxAtATime(t *testing.T) {
 
 // A KUBERNETES CHECK BOX ITS ATTEMPT LEFT IS RECLAIMED: a pod this node's
 // previous process made for an attempt the home's sweep has since ended is
-// found by the runner's start through the catalogue, judged, and deleted with
-// its Secret, through the backend its record names.
+// found by the runner's start through the catalogue, judged, and deleted
+// through the backend its record names.
 //
 // Mutation: list no check pods (KubeBoxes.CheckBoxes), or kill a box through
 // any backend but its record's, and this fails.
@@ -362,9 +361,6 @@ func TestAKubernetesCheckBoxItsAttemptLeftIsReclaimed(t *testing.T) {
 
 	k.runner(k.options("node-1", 1, &order{nodes: []string{"node-1"}}))
 	eventually(t, "the left box's pod was reclaimed", func() bool { return len(k.cluster.Pods()) == 0 })
-	if _, held := k.cluster.Secret(left.ID()); held {
-		t.Error("the reclaimed pod's Secret is still held")
-	}
 }
 
 // A NODE WHOSE GIT BASE NAMES ITS LOOPBACK CLAIMS NO CHECK FOR A POD: a pod

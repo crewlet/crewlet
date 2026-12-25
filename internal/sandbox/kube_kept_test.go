@@ -612,8 +612,6 @@ func TestAKeptHomeOutlastsAnAPIServerAwayForAMoment(t *testing.T) {
 		"reading or ending the earlier pod":       {"get", "pods", false, nil},
 		"ending the earlier pod":                  {"delete", "pods", false, nil},
 		"ending the earlier pod, its answer lost": {"delete", "pods", true, nil},
-		"making the Secret":                       {"create", "secrets", false, nil},
-		"making the Secret, its answer lost":      {"create", "secrets", true, nil},
 		"waiting for the earlier pod to go": {"watch", "pods", false, func(f *kubeFixture, earlier string) {
 			f.cluster.SetPod(earlier, func(p *corev1.Pod) { p.Finalizers = []string{"test/held"} })
 			onceWatchedAgain(f, f.cluster.Release)
@@ -621,7 +619,7 @@ func TestAKeptHomeOutlastsAnAPIServerAwayForAMoment(t *testing.T) {
 		"waiting for its own pod to be ready": {"watch", "pods", false, func(f *kubeFixture, _ string) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			f.start = func(corev1.Pod, corev1.Secret) {}
+			f.start = func(corev1.Pod) {}
 			onceWatchedAgain(f, f.cluster.Ready)
 		}},
 	} {
@@ -683,7 +681,6 @@ func TestATakeAsksAnAPIServerAgainOnlyWhileItMayAnswer(t *testing.T) {
 		"making the pod":               {"create", "pods"},
 		"giving it the claim":          {"update", "persistentvolumeclaims"},
 		"listing the pods on the home": {"list", "pods"},
-		"making the Secret":            {"create", "secrets"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1055,8 +1052,8 @@ func TestATakeWhoseStartFailsLeavesNoPodOnItsHome(t *testing.T) {
 			pvc, ok := update.GetObject().(*corev1.PersistentVolumeClaim)
 			return ok && len(pvc.OwnerReferences) > 0
 		},
-		"its Secret refused once it owns the claim": func(a k8stesting.Action) bool {
-			return a.GetVerb() == "create" && a.GetResource().Resource == "secrets"
+		"its look for others on the home refused once it owns the claim": func(a k8stesting.Action) bool {
+			return a.GetVerb() == "list" && a.GetResource().Resource == "pods"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

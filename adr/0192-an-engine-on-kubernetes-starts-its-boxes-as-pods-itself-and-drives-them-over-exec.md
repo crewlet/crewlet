@@ -29,8 +29,8 @@ runs in a Kubernetes cluster may serve the `kubernetes` cell
 (`providers.sandbox.kubernetes`): each box is a pod the engine starts in the
 namespace the block names, through the API server of the cluster it runs in,
 with client-go and the service account of the engine's own pod. The engine
-creates, reads, watches and deletes pods, execs into them, creates their
-Secrets and lists their metrics; it never patches or updates a pod.
+creates, reads, watches and deletes pods, execs into them and lists their
+metrics; it never patches or updates a pod.
 
 **A box pod runs the plain box image and the engine drives it over exec.**
 The pod's one container sleeps out the pod's deadline; nothing of Crewlet runs
@@ -52,11 +52,9 @@ orphaned. When a job started is recorded in the box's state directory, by
 which pause, a keep and the job's kill tell its processes from the box's
 others (`internal/sandbox`'s `sweep.go`).
 
-**The run's secrets ride the box's Secret, never the pod's spec or an exec.**
-The run's environment, less any credential an integration issues for a while,
-is the per-box Secret, owned by the pod so it goes with it, mounted as a file
-each exec's script sources. A command's own environment, those credentials
-among it, rides its script on stdin.
+**The run's environment rides each command's stdin, never the pod's spec, an
+exec's URL or a Secret.** Each exec's script exports it before the command, as
+in the `container` cell, so a box reached again brings none of its own.
 
 **A box ends at its hard limit, when its node ends it, or when its node has
 left the fleet.** The hard bounds are `activeDeadlineSeconds`, from the
