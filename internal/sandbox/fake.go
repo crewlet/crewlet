@@ -969,7 +969,7 @@ type FakeLogin struct {
 }
 
 // TellLogins implements [loginHolder]: a fake box is written no login.
-func (s *FakeSandbox) TellLogins(func(context.Context, []string) error) {}
+func (s *FakeSandbox) TellLogins(func(context.Context, []string, error) error) {}
 
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
 // credential goes with the login, as in a real box ([dropLogin]).
@@ -1277,6 +1277,9 @@ type FakeRunner struct {
 	// Prepare, when set, is every Start's preparation of its box, before anything
 	// of its job runs: an error of its fails the Start.
 	Prepare func(ctx context.Context) error
+	// Begun, when set, is called once every Start's job is begun ([RunRequest.Begin]),
+	// before its process starts.
+	Begun func(ctx context.Context)
 	// StartErr, when set, fails every Start before its job is begun
 	// ([RunRequest.Begin]), and ProcessErr once it is, its process refused.
 	StartErr, ProcessErr error
@@ -1641,9 +1644,19 @@ func (r *FakeRunner) Install(ctx context.Context, box Sandbox) error {
 func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (RunHandle, error) {
 	r.mu.Lock()
 	prepare, startErr, begins, processErr := r.Prepare, r.StartErr, !r.Unbegun, r.ProcessErr
+	begun, next := r.Begun, req.MemoryNext
+	if !r.MemoryRecords {
+		next = nil
+	}
+	command := fmt.Sprintf("cmd-%d", len(r.started)+1)
 	r.mu.Unlock()
 	if prepare != nil {
 		if err := prepare(ctx); err != nil {
+			return RunHandle{}, err
+		}
+	}
+	if next != nil {
+		if err := next(ctx, FakeMemoryLaunch(command)); err != nil {
 			return RunHandle{}, err
 		}
 	}
@@ -1655,6 +1668,9 @@ func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (Ru
 		if err := req.Begin(ctx); err != nil {
 			return RunHandle{}, err
 		}
+	}
+	if begun != nil {
+		begun(ctx)
 	}
 	if processErr != nil {
 		return RunHandle{}, processErr

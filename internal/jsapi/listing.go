@@ -2,6 +2,7 @@ package jsapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -623,7 +624,9 @@ func streamOf(info *server.StreamInfo) Stream {
 // the broker holds but cannot run — the reason it gave instead.
 type Consumer struct {
 	Name string
-	// Info is the consumer's info, nil for an Offline one.
+	// Info is the consumer's info, nil for an Offline one. With every server that holds
+	// the consumer away it is the metadata leader's own record of it: what the consumer
+	// was made with, and nothing of where it stands.
 	Info *jetstream.ConsumerInfo
 	// Offline is why the broker will not run the consumer — one a server
 	// newer than this one made with what this server does not support —
@@ -684,14 +687,21 @@ func (m *Meta) Consumers(ctx context.Context, stream string, visit func(Consumer
 		// Every name the page covered is answered with an info, named
 		// offline, or named missing — one that is missing and still
 		// listed is a consumer every peer of which is offline, its info
-		// built from the leader's own record of it. A consumer a solo
-		// server is closing is answered with none of them, so a page
-		// covers what it names and its size is never read: one that
-		// names fewer than it covered is asked on from earlier, which an
-		// overlap only repeats.
+		// built from the leader's own record of it, which names it in
+		// its configuration alone. A consumer a solo server is closing
+		// is answered with none of them, so a page covers what it names
+		// and its size is never read: one that names fewer than it
+		// covered is asked on from earlier, which an overlap only
+		// repeats.
 		entries := make(map[string]entry, len(resp.Consumers)+len(resp.Missing))
 		for _, info := range resp.Consumers {
-			if info != nil {
+			if info == nil {
+				continue
+			}
+			if info.Name == "" {
+				info.Stream, info.Name = stream, cmp.Or(info.Config.Name, info.Config.Durable)
+			}
+			if info.Name != "" {
 				entries[info.Name] = entry{Consumer: Consumer{Name: info.Name, Info: info}}
 			}
 		}

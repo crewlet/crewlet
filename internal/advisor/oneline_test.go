@@ -105,7 +105,7 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 	}
 	ev := Evidence{Until: now, Backup: Backup{Standing: true, Logs: 3}, Paused: paused,
 		Runs: []EndedRun{oom, oom}, Fires: fires,
-		Skips:    []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm"}, {Seat: "pm", Name: "standup", Target: "pm"}},
+		Skips:    []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm", Runs: 2}},
 		Unlinked: []OutsideUnlinked{{"github"}, {"github"}, {"github"}},
 		Alarms: FleetAlarms{Settled: []FleetAlarm{{AlarmID: AlarmID{Kind: "volume_low"}, Title: "Disk space is low",
 			Person: "A server's disk is nearly full.", Nodes: []string{"data-0"}}}},

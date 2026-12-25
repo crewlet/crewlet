@@ -107,6 +107,13 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		}
 	}
 
+	unstartable := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnstartable})
+	for _, want := range []string{"was given up", "could start no job in it", "went with its box", "is in a new box"} {
+		if !strings.Contains(unstartable, want) {
+			t.Errorf("the lead of a run whose last box was given up lacks %q:\n%s", want, unstartable)
+		}
+	}
+
 	taken := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxTaken})
 	for _, want := range []string{"The box your last turn left was taken by another run", "is in a new box",
 		"FRESH checkout"} {

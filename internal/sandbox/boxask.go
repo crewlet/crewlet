@@ -141,6 +141,10 @@ const (
 	// BoxArchiveBusy is an ask the keeper did not seal for: one asked seal
 	// waits already, or this one's wait ran out before its seal was named.
 	BoxArchiveBusy BoxArchiveCode = "busy"
+	// BoxArchiveReturning is an ask whose wait ran out while the box was given back
+	// ([Coordinator.settleAsked]) or, after that, sealed: the asker asks again while its
+	// turn may still wait for a held box ([HeldWait]).
+	BoxArchiveReturning BoxArchiveCode = "returning"
 	// BoxArchiveRefused is an ask the keeper may not carry out: the asker does
 	// not hold the seat, the base turn's row does not name this node's box,
 	// or the request is not one this build reads. Nothing was sealed.
@@ -155,7 +159,7 @@ const (
 
 // BoxArchiveCodes are the answers this build gives.
 var BoxArchiveCodes = []BoxArchiveCode{BoxArchiveSealed, BoxArchiveUnsealed, BoxArchiveBusy,
-	BoxArchiveRefused, BoxArchiveWithdrawn, BoxArchiveRestarted}
+	BoxArchiveReturning, BoxArchiveRefused, BoxArchiveWithdrawn, BoxArchiveRestarted}
 
 // Valid reports whether this build knows the answer.
 func (c BoxArchiveCode) Valid() bool { return slices.Contains(BoxArchiveCodes, c) }
@@ -223,7 +227,8 @@ const asksWaiting = 1
 // ask.Request.BaseTurn, answering by ask.AnswerBy or when ctx ends (the
 // keeper withdrawing). Only a waiting box the base turn's row says this node
 // keeps, for that conversation and seat, is sealed, and only while the asker
-// holds the seat.
+// holds the seat. A box a failed launch took is given back first, within the
+// same time ([Coordinator.settleAsked]).
 func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveReply {
 	req := ask.Request
 	reply := BoxArchiveReply{Version: BoxArchiveWireVersion, Request: req.ID}
@@ -241,6 +246,25 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 		return c.namedOr(ctx, reply, req, "this node keeps no box")
 	}
 	r, found, err := recordOf(ctx, store, req.BaseTurn)
+	overdue := BoxArchiveBusy
+	if err == nil && found && r.Handle == req.Handle && r.unsettled() {
+		if why := c.askLicensed(ctx, ask, r); why != "" {
+			return refused(why)
+		}
+		overdue = BoxArchiveReturning
+		within, stop := context.WithDeadline(ctx, ask.AnswerBy)
+		err = c.settleAsked(within, m, store, r, req.Turn)
+		stop()
+		switch {
+		case ctx.Err() != nil:
+			reply.Code, reply.Detail = BoxArchiveWithdrawn, "this node stopped answering asks while the box was given back"
+			return reply
+		case err != nil:
+			reply.Code, reply.Detail = overdue, "the ask's wait ran out before a failed launch had given the box back"
+			return reply
+		}
+		r, found, err = recordOf(ctx, store, req.BaseTurn)
+	}
 	switch {
 	case err != nil:
 		return unsealed(executorkeep.BoxFailed, "the node's kept boxes could not be read: "+err.Error())
@@ -282,7 +306,7 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 	case <-job.done:
 	case <-due.C:
 		c.leaveSeal(job, asker)
-		reply.Code, reply.Detail = BoxArchiveBusy, "the ask's wait ran out before its box was sealed"
+		reply.Code, reply.Detail = overdue, "the ask's wait ran out before its box was sealed"
 		return reply
 	case <-ctx.Done():
 		c.leaveSeal(job, asker)

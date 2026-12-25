@@ -135,7 +135,9 @@ const (
 	// run a second time. A separate constant rather than an alias: they are
 	// sized from one fact but they are not one number, and a future change
 	// to the redelivery horizon must not silently move the scheduler's
-	// floor with it.
+	// floor with it. NEVER THE LONGER OF THE TWO: a fire left open is sent
+	// again while it is younger than this, and what makes both sends one turn
+	// is the completion remembered ([Fires.FinishFire]).
 	FireRetention = 7 * 24 * time.Hour
 
 	// RebaseRetention is how long a recorded rebase is kept — see
@@ -900,42 +902,78 @@ type Plane interface {
 
 // Fires is the fleet's at-most-once guard for scheduled work.
 //
-// One claim per dispatch identity, a minute and the runner it was addressed
-// to, so the scheduler's at-most-once guarantee holds across the fleet: a
-// per-node ledger handed the `scheduler` duty's new holder an empty one, and
-// its catchup pass re-fired what the old holder had claimed.
+// One claim per minute and runner, the fleet's and not a node's: a ledger per node
+// handed the `scheduler` duty's new holder an empty one, and its catchup pass
+// re-fired what the old holder had claimed.
 //
-// The minute is the schedule's opaque key (scope, owner, schedule name and the
-// local minute, joined injectively). A store keeps a minute's claims together
-// because catchup asks about a minute as a whole ([Fires.FireMinuteClaimed]).
+// The minute is the schedule's opaque key (scope, owner, schedule name and local
+// minute, joined injectively). Its claims are kept together because catchup asks
+// about it as a whole ([Fires.FireMinuteClaims]).
 //
-// The node's scheduled_runs table stays as its audit record.
+// A claim is written OPEN and finished once its fire is dealt with, so the duty's
+// next holder takes over, under the claim's own id, a fire its claimer died on.
 type Fires interface {
-	// ClaimFire records one runner's claim on a minute and reports whether
-	// THIS CLAIM holds it: the record names claim, written by this call or
-	// by an earlier one that went unanswered. A caller asks again under one
-	// id while it gets an error, and never once it was answered. The runner
-	// is empty for a catchup skip: a claim of its own beside every named one.
+	// ClaimFire records one runner's claim on a minute (a catchup skip's names no
+	// runner) and reports whether THIS CLAIM holds it: the record names its id,
+	// written by this call or by one that went unanswered. A caller asks again under
+	// one id only while it gets an error. An open claim found finished is refused:
+	// another node took it over and dealt with its fire ([FireClaim.HeldBy]). One
+	// found open for something else is written over, or the next holder would do what
+	// its maker no longer does.
 	//
-	// FAILS CLOSED, which is the opposite polarity to [Ledger] and
-	// deliberately so. That one asks "has this work been done", whose safe
-	// answer is to re-run; this one asks "may I start", whose safe answer
-	// is to wait for the next tick. An error yields (false, err) and the
-	// caller must NOT dispatch. An empty minute is an error, and so is a
-	// claim with no id.
-	ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error)
+	// FAILS CLOSED, the opposite of [Ledger], which asks "has this work been done"
+	// and is safe with "do it again". This asks "may I do it", so an error yields
+	// (false, err) and the caller must NOT dispatch but wait for the next tick. An
+	// empty minute is an error, and so is a claim with no id.
+	ClaimFire(ctx context.Context, minute string, claim FireClaim) (bool, error)
 
-	// FireMinuteClaimed reports whether any claim on the minute is held,
-	// for any runner or for none.
+	// FinishFire takes Open off the runner's claim under this id: its fire is
+	// dealt with. A claim that is gone, finished or another's is left as it is,
+	// with no error, since nothing is left to finish.
+	FinishFire(ctx context.Context, minute, runner string, claim uuid.UUID) error
+
+	// FireMinuteClaims answers every claim on the minute, in no order, one of
+	// them of no runner where a catchup skip holds it. One this build cannot read
+	// names its runner alone, and holds the minute all the same.
 	//
-	// The scheduler's first tick after a restart asks it before recording
-	// the most recent fire as missed: a minute any runner was claimed for
-	// ran, or was deliberately held back, and was not missed. An error is
-	// UNKNOWN and never a false: a store that could not be read and a
-	// minute nobody claimed are different answers, and the second one
-	// writes a skip into the schedule's history. An empty minute is an
+	// The scheduler asks it before recording a fire as missed: a runner whose
+	// claim is finished ran it, or was deliberately held back, and did not miss
+	// it. An error is UNKNOWN and never an empty answer: a store that could not
+	// be read and a minute nobody claimed are different answers, and the second
+	// one writes a skip into the schedule's history. An empty minute is an
 	// error, because it names no minute at all.
-	FireMinuteClaimed(ctx context.Context, minute string) (bool, error)
+	FireMinuteClaims(ctx context.Context, minute string) ([]FireClaim, error)
+}
+
+// FireClaim is one runner's claim on a minute.
+type FireClaim struct {
+	// Runner is who the fire is addressed to, empty for a catchup skip.
+	Runner string
+	// ID names the claim, and every send of its fire.
+	ID uuid.UUID
+	// At is the instant the fire was due: for whoever reads the store, and no
+	// read answers it.
+	At time.Time
+	// Open is what the claim was made for, nil once that is done or where
+	// nobody is to take it over.
+	Open *OpenFire
+}
+
+// HeldBy reports whether the claim a store holds is still the asker's own.
+func (c FireClaim) HeldBy(asker FireClaim) bool {
+	return c.ID == asker.ID && (asker.Open == nil || c.Open != nil)
+}
+
+// OpenFire is what the maker of a claim was about to do, as the node that takes
+// it over has to know it.
+type OpenFire struct {
+	// Outcome is the scheduler's word for it: a fire to send, or a skip to
+	// record. This package gives it no meaning.
+	Outcome string `json:"outcome"`
+	// TraceID and SpanID are what every send of the fire runs under, empty for
+	// a skip.
+	TraceID string `json:"trace_id,omitempty"`
+	SpanID  string `json:"span_id,omitempty"`
 }
 
 // Custody decides which data node keeps each stateless event batch (ADR-0025).
@@ -1673,6 +1711,7 @@ type Fleet interface {
 	HomeBoards
 	AssistantInstructions
 	Fires
+	FireMarks
 	Rebases
 	SandboxRuns
 	HarnessPendings

@@ -233,6 +233,7 @@ one deciding none its arrival (the reply at the floor in brackets):
 | `llm_check` | `coord.MaxModelCheckBytes`, its answer and 4 KiB | deciding (2.7 s) |
 | `mcp_oauth`, `integration_grant` | `coord.MaxOAuthGrantBytes`, 208 KiB | deciding (8.2 s) |
 | `mcp_sign_in`, `integration_sign_in` | `coord.MaxOAuthSignInBytes`, its sealed half and 8 KiB | deciding (2.2 s) |
+| `nodes_away` | `coord.MaxNodesAwayBytes`, 32 KiB | deciding (1.3 s) |
 | `atlas_wake`, `llm_device_sign_in`, `grant_request` and every other family | `coord.SmallValueBytes` | the term |
 
 Every other family is a small value: a node's positions (`node`), a trim
@@ -533,7 +534,7 @@ refused naming its field, a report's lists and errors cut to fit.
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |
 | ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (128), or a seen-through mark of `coord.MaxSeenMarkBytes` (128) |
 | rate, counter and token windows | a count, or three slots each a label `period.At` cut, 356 bytes |
-| claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`) |
+| claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`); in fires also the mark, an instant and at most `coord.FireMarkSchedules` (4,096) schedules of 8 bytes, 43,770 bytes |
 | channels, follows, mailboxes | seat handles (`iam.MaxLogin`), a follow reason of `coord.MaxFollowReasonBytes` (64) |
 | objects | the agreed store, `store.objects.s3`'s endpoint, bucket and prefix held to 2,048, 255 and 1,024 characters, 13,292 bytes; the collector's report, naming its store by the identity's SHA-256, each sentence cut to 1 KiB and each file's name to 512 bytes as stored, its unreadable files the longest opening of their list that fits, every count whole; the trash reaper's, at most 16 sources each named in 64 bytes, each source's error cut to 512 |
 

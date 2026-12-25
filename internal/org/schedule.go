@@ -111,10 +111,12 @@ type Schedule struct {
 	// takes DefaultScheduleTimeout. Read it through [Schedule.Timeout].
 	TimeoutSeconds int `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
 
-	// Catchup defaults to true: when the engine starts after missing a
-	// tick, fire the single most recent missed run if it falls inside the
-	// catchup window. Older missed ticks are never backfilled — a company
-	// that was down for a day does not want yesterday's standups.
+	// Catchup defaults to true: of the fires nobody was up to send, the most
+	// recent still goes out if it falls inside the catchup window, and the
+	// older are recorded as missed: a company that was down for a day does
+	// not want yesterday's standups. Off, the most recent is recorded too. A
+	// fire late by no more than the scheduler takes to change nodes is sent
+	// either way.
 	Catchup Toggle `yaml:"catchup,omitempty" json:"catchup,omitzero"`
 }
 

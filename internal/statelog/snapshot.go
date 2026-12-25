@@ -98,9 +98,9 @@ const (
 	SkipDeferred SkipReason = "deferred"
 
 	// SkipRecent — the newest local snapshot is younger than the interval
-	// AND names every domain this node runs at the generation it stands
-	// at. One that does not is refused wholesale by every joiner, whatever
-	// its age, so the node takes a complete one and logs
+	// AND names every domain this node runs, and no other, at the generation
+	// it stands at. One that does not is refused wholesale by every joiner,
+	// whatever its age, so the node takes a complete one and logs
 	// `statelog_snapshot_recent_but_short`.
 	SkipRecent SkipReason = "recent"
 
@@ -621,8 +621,8 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 	}
 	// Recent means adoptable, not merely young ([Snapshotter.current]): once
 	// a reanchor or adoption moved a domain's generation, or the taking build
-	// ran a domain fewer, no joiner can use the artefact, and the interval
-	// would keep it the node's only one.
+	// ran a domain fewer or one since retired, no joiner can use the artefact,
+	// and the interval would keep it the node's only one.
 	if found && s.now().Sub(newest.TakenAt) < s.deps.Interval {
 		asked := s.deps.Asked != nil && s.deps.Asked(newest)
 		if s.current(newest) && !asked {
@@ -635,11 +635,12 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 		s.log.Info("statelog_snapshot_recent_but_short",
 			"taken_at", newest.TakenAt, "covers", covers, "asked_for", asked,
 			"missing", missingFrom(covers, s.domainNames()),
+			"not_run", missingFrom(s.domainNames(), covers),
 			"detail", "taking a complete one now rather than waiting out the "+
 				"interval: an artefact that names no position for a domain this "+
-				"node runs, or names one at a generation it has since left, is "+
-				"refused by every joiner, and one a peer asked for a newer than is "+
-				"refused by that peer")
+				"node runs, names one it does not run, or names one at a "+
+				"generation it has since left, is refused by every joiner, and "+
+				"one a peer asked for a newer than is refused by that peer")
 	}
 
 	room, err := s.space()
@@ -725,22 +726,27 @@ func (s *Snapshotter) domainNames() []string {
 	return out
 }
 
-// missingFrom is the domains this node runs that an artefact does not name,
-// which is exactly what makes it unadoptable.
-func missingFrom(covers []string, running []string) []string {
+// missingFrom is each of wanted that is not in held. Between the domains an
+// artefact names and the ones this node runs, either way round is what makes
+// the artefact unadoptable.
+func missingFrom(held []string, wanted []string) []string {
 	var missing []string
-	for _, name := range running {
-		if !slices.Contains(covers, name) {
+	for _, name := range wanted {
+		if !slices.Contains(held, name) {
 			missing = append(missing, name)
 		}
 	}
 	return missing
 }
 
-// current reports whether a manifest names every registered log at the
-// generation this node's own checkpoint stands at — which is the only
-// generation a joiner asking this node would accept it at.
+// current reports whether a manifest names the registered logs, all of them and
+// no other, each at the generation this node's own checkpoint stands at: what a
+// joiner of this build accepts of it ([Offer.Usable]). An artefact from before
+// this build retired a log names one more.
 func (s *Snapshotter) current(m Manifest) bool {
+	if len(m.Domains) != len(s.deps.Domains) {
+		return false
+	}
 	for _, reg := range s.deps.Domains {
 		at, named := m.Domains[reg.Domain.Name()]
 		if !named || at.Generation != reg.Health().Position.Generation {

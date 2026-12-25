@@ -5,7 +5,11 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/version"
@@ -33,10 +37,11 @@ type engineStart struct {
 	signals                 *interrupts
 }
 
-// over tells the parent process of an engine that ends with err because it failed: not
-// one that was told to stop, nor one whose node is another process's already.
+// over says of an engine that ends with err that it failed: to its parent process, or to the
+// rest of the fleet where it has none, since what starts the next engine then says nothing to
+// anybody. Not of one that was told to stop, nor of one whose node is another process's already.
 func (s *engineStart) over(err error, log *slog.Logger) {
-	if err == nil || !s.parent.Beside() || errors.Is(err, flag.ErrHelp) || s.signals.toldToStop() || s.anothers() {
+	if err == nil || errors.Is(err, flag.ErrHelp) || s.signals.toldToStop() || s.anothers() {
 		return
 	}
 	ran := s.started
@@ -48,15 +53,41 @@ func (s *engineStart) over(err error, log *slog.Logger) {
 					"since `crewlet run` was started, no other is started after this one")
 		}
 	}
+	failure := engineparent.Failure{Error: err.Error(), Version: version.String(), Started: s.started, Ran: ran}
+	if !s.parent.Beside() {
+		if ran {
+			s.tellFleet(failure, log)
+		}
+		return
+	}
 	var next []string
 	if s.flags != nil {
 		next = s.flags.startedAgain(s.imported)
 	}
-	failure := engineparent.Failure{Error: err.Error(), Version: version.String(), Started: s.started, Ran: ran}
 	if err := s.parent.Failed(failure, next...); err != nil {
 		log.Error("engine_failure_not_told", "error", err.Error(),
 			"detail", "the process that starts the engine again couldn't be told why this one failed, so "+
 				"this node stops and doesn't come back by itself")
+	}
+}
+
+// tellFleet has the rest of the fleet know that this node's engine failed, once.
+func (s *engineStart) tellFleet(failure engineparent.Failure, log *slog.Logger) {
+	tell := func() error {
+		boot, err := config.LoadBootstrap(*s.flags.cfg.bootstrap, config.EnvOnly())
+		if err != nil {
+			return err
+		}
+		nodeID, err := s.flags.nodeOf(boot)
+		if err != nil {
+			return err
+		}
+		return engine.NewFailedNode(boot, nodeID, coord.NodeFailure{Error: failure.Error, Version: failure.Version,
+			Tries: 1, Since: time.Now().UTC()}).TellOnce(context.Background())
+	}
+	if err := tell(); err != nil {
+		log.Warn("node_failure_not_told", "error", err.Error(),
+			"detail", "the rest of the fleet isn't told that this node's engine failed")
 	}
 }
 

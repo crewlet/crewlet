@@ -51,15 +51,15 @@ func playParent() {
 		grace = time.Second
 	}
 	err := engineparent.RunBy(func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
-		ctx, cancel := context.WithCancel(ctx)
+		ctx, end := context.WithCancelCause(ctx)
 		go func() {
 			select {
 			case <-due:
-				cancel()
+				end(context.DeadlineExceeded)
 			case <-ctx.Done():
 			}
 		}()
-		return ctx, cancel
+		return ctx, func() { end(nil) }
 	}, grace)
 	if ended, ok := errors.AsType[*engineparent.Ended](err); ok {
 		os.Exit(ended.Status)
@@ -308,8 +308,8 @@ func (e *engine) failed(why engineparent.Failure, next ...string) int {
 	return failing
 }
 
-// playCaretaker says what it was told and stands in until it is let go, unless the engine
-// it stands in for was told that it stays. It never returns.
+// playCaretaker says what it was told and stands in until it is let go, and for what, unless
+// the engine it stands in for was told that it stays. It never returns.
 func playCaretaker(args []string) {
 	parent, err := engineparent.Of()
 	if err != nil {
@@ -317,7 +317,7 @@ func playCaretaker(args []string) {
 		os.Exit(noEngine)
 	}
 	time.AfterFunc(2*within, func() { os.Exit(abandoned) }) //fixedwait:liveness
-	w, err := engineparent.Told(os.Stdin)
+	w, starts, err := engineparent.Told(os.Stdin)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(noPart)
@@ -329,7 +329,7 @@ func playCaretaker(args []string) {
 	if slices.Contains(args, "stays") {
 		select {}
 	}
-	say("let go")
+	say("let go, and the engine starts: %t", starts())
 	os.Exit(0)
 }
 

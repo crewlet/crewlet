@@ -84,16 +84,29 @@ func testBrokerIn(t *testing.T, name, dir, domain string) (*server.Server, *nats
 		srv.Shutdown()
 		t.Fatal("the broker did not become ready")
 	}
-	t.Cleanup(func() {
-		srv.Shutdown()
-		srv.WaitForShutdown()
-	})
+	t.Cleanup(func() { stopIdle(srv) })
 	nc, err := nats.Connect("", nats.InProcessServer(srv))
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(nc.Close)
 	return srv, nc
+}
+
+// stopIdle stops srv, whose connections are closed, once it has taken every request they
+// sent. One that is still in its queue as it stops may be taken by a worker that runs only
+// then, which finds no JetStream any longer and ends the whole test binary (nats-server
+// v2.15.4, server/jetstream_api.go:1074).
+func stopIdle(srv *server.Server) {
+	for {
+		js, err := srv.Jsz(&server.JSzOptions{})
+		if err != nil || js.API.Inflight == 0 {
+			break // one that a case has stopped already has none
+		}
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	srv.Shutdown()
+	srv.WaitForShutdown()
 }
 
 // A LEADER READ A MEMBER DROPS IS ASKED AGAIN.

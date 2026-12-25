@@ -207,10 +207,10 @@ func TestAWholeCopyLetGoTooIsSeen(t *testing.T) {
 		}
 	}
 	// One whose server switched its streams off meanwhile was let go by nobody.
-	r, later := newRecord("a"), time.Now().Add(time.Minute)
+	r, later, mine := newRecord("a"), time.Now().Add(time.Minute), held("a", 266, 1, 266)
 	r.hears("b", "B1", map[string]streamCopy{"S": b}, later)
-	r.hearsOff("c", "C1", map[string]streamCopy{"S": held("a", 266, 1, 266)}, later)
-	if got := letGo(was, (&Watch{record: r}).others(t.Context(), "S")); r.said["c"].at != later || len(got) > 0 {
+	r.hearsOff("c", "C1", map[string]streamCopy{"S": mine}, later)
+	if got := letGo(was, (&Watch{ns: ownCopy{&mine}, record: r}).others(t.Context(), "S")); r.said["c"].at != later || len(got) > 0 {
 		t.Errorf("%q were let go as c's streams went off, want nobody", got)
 	}
 }

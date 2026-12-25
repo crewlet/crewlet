@@ -1,4 +1,4 @@
-package brokertest_test
+package brokergate
 
 import (
 	"go/ast"

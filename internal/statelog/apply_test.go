@@ -40,6 +40,9 @@ type probeApplier struct {
 	failAt  uint64
 	rowsPer int
 
+	// failOnce is a sequence whose first apply alone fails. Zero fails nothing.
+	failOnce uint64
+
 	// lockedAt is a sequence whose FIRST apply fails as a write that lost
 	// the file's lock does, so the store re-runs the transaction's body: a
 	// re-run no healthy store produces. Zero fails nothing.
@@ -77,6 +80,9 @@ func (a *probeApplier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Recor
 	locked := a.lockedAt != 0 && rec.Position.Seq == a.lockedAt
 	if locked {
 		a.lockedAt = 0
+	}
+	if a.failOnce != 0 && rec.Position.Seq == a.failOnce {
+		fail, a.failOnce = a.failOnce, 0
 	}
 	a.mu.Unlock()
 	if fail != 0 && rec.Position.Seq == fail {
@@ -548,6 +554,11 @@ type applyHarness struct {
 	// epoch is the source [applyHarness.rebuild] hands the runner; nil
 	// declares none.
 	epoch func() map[string]any
+
+	// removed and now are what [applyHarness.rebuild] hands the runner of the trim and as
+	// its clock; nil for a log that claims an identity and for the time of day.
+	removed statelog.RemovedOf
+	now     func() time.Time
 }
 
 func newApplyHarness(t *testing.T, domain statelog.Domain) *applyHarness {
@@ -667,6 +678,8 @@ func (h *applyHarness) rebuildWith(domain statelog.Domain, created time.Time,
 		CheckpointOpener: checkpoint.Opener,
 		StreamCreatedAt:  created,
 		Epoch:            h.epoch,
+		Removed:          h.removed,
+		Now:              h.now,
 		Metrics:          recorder,
 		Logger:           h.logger,
 	})

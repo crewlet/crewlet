@@ -107,7 +107,8 @@ refuses any other naming it. A build that cannot start says so when the recipe
 asks it its version, naming that `deb.deps`.
 
 **The pinned Chromiums.** Every make target that runs the whole suite (`test`,
-`test-solo`, `test-norace`) depends on `make chromium`, names the two builds,
+`test-solo`, `test-norace`), and `test-gates` for the one gate that reads each
+build's protocol, depends on `make chromium`, names the two builds,
 `CREWLET_TEST_CHROMIUM` and `CREWLET_TEST_CHROMIUM_FLOOR`, each the path
 `scripts/chromium.sh newest` or `floor` prints (the Makefile's `CHROMIUM_ENV`),
 and requires them (`CREWLET_REQUIRE_PREREQUISITES=1`). Every case that drives a
@@ -257,7 +258,7 @@ go vet ./...
 golangci-lint run        # what CI's lint job runs
 go build ./...
 make git         # the pinned gits, built once a machine (both test targets need it)
-make chromium    # the pinned Chromiums, fetched once a machine (both test targets need them)
+make chromium    # the pinned Chromiums, fetched once a machine (both test targets and test-gates need them)
 make node        # the floor Node with its npm, fetched once a machine (both test targets need it)
 make playwright-tree  # the Playwright tree, installed with npm once per lock (both test targets need it)
 make dashboard   # the dashboard, with npm (both test targets rebuild it where dashboard/ changed)
@@ -954,7 +955,7 @@ volume every package shares, and a fresh node reserves several gibibytes of it
 at boot, so a case passes on a roomy runner and fails on a fuller one. So a
 test binary refuses to start an embedded broker with a store directory and no
 limit (`jetstream.ErrUndeclaredSize`), however the case reached it, and
-`brokertest`'s `TestEveryNATSServerATestBuildsDeclaresItsSize` fails a server
+`brokergate`'s `TestEveryNATSServerATestBuildsDeclaresItsSize` fails a server
 built from nats-server's options without one. A node on an external broker
 reads the account's limit, never the server's cap, and where the account states
 none it stands three quarters of its own volume's free space in for one, which
@@ -983,7 +984,7 @@ case on a file it never wrote. `brokertest.TempDir`'s removal retries while,
 and only while, the directory comes back not empty, a bounded number of times
 with no pause; the retry goes once a pinned nats-server joins the flush loop.
 So a test binary refuses to start an embedded broker whose store lies in no
-`brokertest.TempDir` (`jetstream.ErrStoreOutsideTempDir`), and `brokertest`'s
+`brokertest.TempDir` (`jetstream.ErrStoreOutsideTempDir`), and `brokergate`'s
 `TestEveryNATSServerATestBuildsKeepsItsStoreInATempDir` fails a server built
 from nats-server's options whose store is a test's own temporary directory (a
 `testing.TB`'s `TempDir`, or `os.MkdirTemp` in a test file). A store directory

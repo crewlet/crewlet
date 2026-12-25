@@ -97,14 +97,17 @@ const (
 	// BoxKeeperGone is when no process of the node keeping it took the ask:
 	// the node holds no presence, or its build seals no box on ask.
 	BoxKeeperGone BoxLoss = "keeper_gone"
-	// BoxSetupUnknown is when its last launch's listing of what its setup left
-	// in its harness's shared memory is unknown, so its take could not bring
-	// that memory back to the setup's.
+	// BoxSetupUnknown is when what its setup left at its harness's memory
+	// directories, files or links, can't be told from what a run did, so its
+	// take could not bring them back to the setup's.
 	BoxSetupUnknown BoxLoss = "setup_unknown"
 	// BoxClaimUnreachable is when its home is kept on a kubernetes claim and
 	// no pod mounting the claim started within the take's wait: its volume's
 	// node is gone or full, or its zone has no room. The claim is deleted.
 	BoxClaimUnreachable BoxLoss = "claim_unreachable"
+	// BoxUnstartable is when the launches that took it failed in it as often as a kept box
+	// is tried (internal/sandbox's maxKeptCuts), so it was deleted.
+	BoxUnstartable BoxLoss = "unstartable"
 )
 
 // BoxArchiveMaxBytes is the most one sealed box archive may hold: 1,280 MiB,
@@ -117,7 +120,8 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
 	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxRestoreBusy, BoxArchiveSlow, BoxKeeperBusy,
-	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable}
+	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable,
+	BoxUnstartable}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }

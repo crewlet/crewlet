@@ -411,6 +411,12 @@ A running node does the same where the log lost records from between two it stil
 holds and a peer applied them before they went (`statelog_records_lost`): no replay
 brings those back, and that peer's rows are where they still are.
 
+On the usage log, which keeps one record a subject, a gap is ordinary: a newer record
+replaced the older one. So before the applier reads past one, it asks whether
+[the trim removed](retention.md#the-trim-floor) what stood there, or age did. If so it applies nothing
+further (`statelog_records_awaited`) until a peer's snapshot brings the records, or
+[no peer has one](retention.md#the-join-runbook) (`statelog_records_given_up`).
+
 An adoption replaces the rows of every log, so **no node takes a copy that stops
 before a record its own rows applied and a log has lost since**: those rows may be
 the last that hold it. The node asks for a copy past every such record, and holds
@@ -429,9 +435,9 @@ flowchart TB
     F --> V --> I
 ```
 
-An artefact that names **no** position for a domain the recipient runs (a donor
-on an older build, mid-upgrade) is refused outright, from the manifest, before
-anything is transferred; see
+An artefact that names **no** position for a domain the recipient runs, or one
+for a domain it does not (a donor on another build, mid-upgrade), is refused
+outright, from the manifest, before anything is transferred; see
 [Running a fleet](fleet.md#who-can-donate-to-whom).
 
 ## A node resumes from its rows, never from its reader
@@ -993,9 +999,10 @@ The decision is [ADR-0020](https://github.com/crewlet/crewlet/blob/main/adr/0020
    [Retention](retention.md). An artefact's manifest names a position per
    domain, and a joiner refuses one that names no position for a domain **it
    runs**, because a checkpoint for a domain the file has no rows for is worse
-   than no artefact at all. That is why adding a domain is a coordinated
-   upgrade (see [Running a fleet](fleet.md#draining-and-rolling-upgrades), and
-   [above](#adopting-a-peers-copy) for the other direction).
+   than no artefact at all. That is why adding or retiring a domain is a
+   coordinated upgrade: see
+   [Running a fleet](fleet.md#draining-and-rolling-upgrades), and
+   [above](#adopting-a-peers-copy) for the other direction.
 
 ### How the byte ceilings are sized
 
@@ -1136,6 +1143,11 @@ Two are about records gone from inside a log, between two it still holds (a dama
 
 - `statelog_records_lost` (`WARN`): the heartbeat found the log holding a later record where the one after this node's checkpoint should be. It names the records lost (`from`, `through`) and a peer that applied them all (`applied_by`), whose snapshot this node then [adopts on its own](#adopting-a-peers-copy). With `applied_by` empty no node that reports its position has them: this node's rows for that log stand there until one does. Written again when that peer changes.
 - `statelog_records_lost_unread` (`WARN`): a beat could not read the log, or which nodes are evicted, to tell. The next one asks again.
+
+Two are about records gone from the start of the usage log that this node never applied, removed by the trim while it was evicted or aged out while it was away. Both name the records (`from`, `through`) and the instants they were written between (`written_after`, `written_before`):
+
+- `statelog_records_awaited` (`WARN`): the node applies nothing past them and [adopts a peer's snapshot](#adopting-a-peers-copy). Its reads of usage refuse `below_floor` meanwhile.
+- `statelog_records_given_up` (`WARN`): no peer had a snapshot that holds them, so the node goes on without them after waiting (`waited`). The usage days they held are missing from this node's rows for good, unless it later adopts a snapshot of a peer that has them.
 
 Three are the same restore seen from a node whose rows are the copy's age:
 

@@ -171,6 +171,76 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 	}
 }
 
+// returningKeeper answers as [cannedKeeper] once returning, which waits for the give-back
+// or the ask's end, says the box is back, and until then that it is still being given back.
+type returningKeeper struct {
+	cannedKeeper
+	returning func(answerBy time.Time) bool
+}
+
+func (k returningKeeper) SealAsked(ctx context.Context, ask sandbox.ArchiveAsk) sandbox.BoxArchiveReply {
+	if k.returning(ask.AnswerBy) {
+		return sandbox.BoxArchiveReply{Request: ask.Request.ID, Code: sandbox.BoxArchiveReturning}
+	}
+	return k.cannedKeeper.SealAsked(ctx, ask)
+}
+
+// A BOX STILL BEING GIVEN BACK IS ASKED FOR AGAIN, for as long as the turn may wait for a
+// held box, what it waited here before counted: then the launch starts in a new box.
+//
+// Mutations: ask once; ask without counting the wait.
+func TestABoxStillGivenBackIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	const bound = 15 * time.Minute
+	for name, tc := range map[string]struct {
+		back, before time.Duration
+		want         movedBox
+	}{
+		"given back within its time": {back: 10 * time.Minute, want: movedBox{object: "obj-1"}},
+		"given back too late":        {back: time.Hour, want: movedBox{loss: executorkeep.BoxArchiveSlow}},
+		"waited here before": {back: 10 * time.Minute, before: 8 * time.Minute,
+			want: movedBox{loss: executorkeep.BoxArchiveSlow}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				q := startedQueue(t, memory.NewBroker())
+				back := time.Now().Add(tc.back)
+				keeper := returningKeeper{cannedKeeper: cannedKeeper{
+					reply:  sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"},
+					handed: make(chan sandbox.ArchiveAsk, 1)}, returning: func(answerBy time.Time) bool {
+					if answerBy.Before(back) {
+						time.Sleep(time.Until(answerBy))
+						return true
+					}
+					time.Sleep(time.Until(back))
+					return false
+				}}
+				asks, err := newArchiveAsks(archiveRing, "node-a", "node-a:1",
+					func() askedSealer { return keeper },
+					func(context.Context, string) (string, error) { return "node-b:1", nil }, signedasktest.Uncounted)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := &Engine{id: "node-a", backends: &Backends{Queue: q}, archiveAsks: asks}
+				if err := a.armArchiveAsks(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				defer a.stopArchiveAsks(t.Context())
+				ask := askedFor
+				ask.held = &sandbox.HeldWait{}
+				ask.held.Waited(time.Now().Add(-tc.before))
+				began := time.Now()
+				moved := archiveAsker(t, q, "node-a:1").moveKept(t.Context(), ask)
+				if waited := time.Since(began); moved != tc.want || tc.before+waited > bound {
+					t.Errorf("the ask ended %+v after %s, %s waited before; want %+v within %s", moved, waited, tc.before,
+						tc.want, bound)
+				}
+			})
+		})
+	}
+}
+
 // THE LAUNCH IS HANDED WHY ITS BOX WAS NOT MOVED: the reason the probe's ask
 // ended with reaches the sandbox's take, which counts it and hands the lead
 // saying so ([sandbox.SessionContinuation.Unmoved]).

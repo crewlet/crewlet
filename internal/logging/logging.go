@@ -19,7 +19,7 @@
 // count, an id); the words go to debug, if anywhere. A request's lines name its
 // client as [RemoteKey] (written by [Remote]) and its id as [RequestIDKey]
 // (bound by [WithRequestID] on every listener), the same on every surface.
-// hygiene_test.go holds the tree to all three.
+// internal/loggate holds the tree to all three.
 //
 // It imports nothing of the engine but internal/redact, which every record
 // passes on its way to any destination ([redacting]), so a credential a call

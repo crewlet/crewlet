@@ -461,28 +461,25 @@ func TestABoxThatLeftFilesIsOverToEveryCaller(t *testing.T) {
 	}
 }
 
-// AN EVICTED BOX THAT LEFT FILES WAITS FOR NO TURN: its home is half deleted, so
-// its record says evicted, as its next turn is told, and no pass evicts it again.
-// One whose kill was refused is whole, and waits on.
+// AN EVICTED BOX WAITS FOR NO TURN, whatever its kill came to: its home may be half
+// deleted, so its record says evicted, as its next turn is told, and no pass evicts it
+// again. One whose kill was refused is the host's sweep's.
 //
 // Mutation: keep its record for another try, and this goes red.
-func TestAnEvictedBoxThatLeftFilesWaitsForNoTurn(t *testing.T) {
+func TestAnEvictedBoxWaitsForNoTurnWhateverItsKillCameTo(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		err   error
-		waits bool
-	}{"files left": {errFilesLeft, false}, "the kill refused": {errRefusedCall, true}} {
+	for name, refusal := range map[string]error{"files left": errFilesLeft, "the kill refused": errRefusedCall} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
-				provider.KillErr = tc.err
+				provider.KillErr = refusal
 				evict(t, rig)
 				evict(t, rig)
 				r, held := store.record(kept.Box)
-				if !held || r.waiting() != tc.waits || !tc.waits && r.Gone != executorkeep.BoxEvicted {
-					t.Errorf("the box's record = %+v, %v; want it waiting %v", r, held, tc.waits)
+				if !held || r.Gone != executorkeep.BoxEvicted {
+					t.Errorf("the box's record = %+v, %v; want it evicted", r, held)
 				}
 				tries := 0
 				for _, id := range provider.KilledIDs() {
@@ -490,8 +487,8 @@ func TestAnEvictedBoxThatLeftFilesWaitsForNoTurn(t *testing.T) {
 						tries++
 					}
 				}
-				if want := map[bool]int{false: 1, true: 2}[tc.waits]; tries != want {
-					t.Errorf("two evictions killed the box %d times, want %d", tries, want)
+				if tries != 1 {
+					t.Errorf("two evictions killed the box %d times, want once", tries)
 				}
 			})
 		})

@@ -1482,14 +1482,19 @@ func (p publishedFloors) floor(domain statelog.Domain, generation uint32, create
 // removed is what the trim removed of domain's stream created at created and ending at
 // last ([coord.TrimFloor.Removed]).
 //
-// ZERO, NOTHING, where no row is about this stream, or its number stands past the log's
-// end, which came back shorter since ([nextRemoved]): every tick names the stream, and
-// what it is about to remove, before it purges any.
+// NOTHING where there is no row, or it is about a deleted stream: every tick names the
+// stream, and what it is about to remove, before it purges any. UNSTATED where a row names
+// no stream, or its number stands past the log's end, which came back shorter since
+// ([nextRemoved]).
 func (p publishedFloors) removed(domain string, created time.Time, last uint64) (statelog.Removed, error) {
 	row, found, err := p.row(domain)
-	if err != nil || !found || row.Removed > last+1 ||
-		statelog.IdentityOf(row.RemovedFrom, created, true) != statelog.StreamSame {
-		return statelog.Removed{}, err
+	switch {
+	case err != nil:
+		return statelog.Removed{Unstated: true}, err
+	case !found, ofAnotherStream(row, created):
+		return statelog.Removed{}, nil
+	case row.RemovedFrom.IsZero(), row.Removed > last+1:
+		return statelog.Removed{Unstated: true}, nil
 	}
 	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt}, nil
 }
@@ -1497,8 +1502,8 @@ func (p publishedFloors) removed(domain string, created time.Time, last uint64) 
 // removedOf reads it for whoever compares rows with domain's log, nil where the domain
 // claims an identity.
 //
-// A ROW THAT DOES NOT DECODE SAYS NOTHING, and is no error: its remedy is somebody's
-// ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.
+// A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: its remedy is
+// somebody's ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.
 func (s *stateLog) removedOf(domain statelog.Domain) statelog.RemovedOf {
 	if domain.ClaimsIdentity() {
 		return nil
@@ -1507,7 +1512,7 @@ func (s *stateLog) removedOf(domain statelog.Domain) statelog.RemovedOf {
 	return func(ctx context.Context, created time.Time, last uint64) (statelog.Removed, error) {
 		gone, err := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, created, last)
 		if errors.Is(err, coord.ErrFloorUnreadable) {
-			return statelog.Removed{}, nil
+			return statelog.Removed{Unstated: true}, nil
 		}
 		return gone, err
 	}
@@ -1957,8 +1962,10 @@ func (s *stateLog) observe(ctx context.Context, running *runningLog) (statelog.H
 func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	endsOf func(context.Context, statelog.Position) (streamEnds, error)) (statelog.Health, error) {
 	now := time.Now()
+	// The checkpoint's record first, so it is never newer than the position's.
+	consumed := running.runner.Stance().StoredAt
 	at, keyed := running.runner.ReachedOn()
-	health := statelog.Health{Position: at, KeyedTo: keyed, AppliedThrough: at.Seq}
+	health := statelog.Health{Position: at, KeyedTo: keyed, ConsumedAt: consumed, AppliedThrough: at.Seq}
 	// The applier's own stop, first: a halted applier's rows are frozen, so
 	// no read over them can be certified ([statelog.Health.Refusal]'s
 	// `stalled` arm). A stop this process asked for is not a fault: every
@@ -2070,7 +2077,14 @@ func floored(health statelog.Health, domain statelog.Domain, floors publishedFlo
 	if health.FirstSeq != nil {
 		first = *health.FirstSeq
 	}
-	health.TrimFloor = &floor
+	// An unreadable row ended this above, so gone is what the trim says.
+	gone, err := floors.removed(domain.Name(), health.KeyedTo, last)
+	if err != nil {
+		return health, err
+	}
+	_, below := logRows{at: at.Seq, consumed: health.ConsumedAt, keyed: health.KeyedTo, created: health.KeyedTo}.
+		goneBelow(domain, first, gone, floors.at)
+	health.TrimFloor, health.GoneBelow = &floor, &below
 	// The four-valued floor, stamped with the instant it was read, since a
 	// state whose age nobody carries ages silently into an assertion
 	// ([statelog.Floor]). FirstSeq may only raise it: a stale member's answer
@@ -2078,14 +2092,14 @@ func floored(health statelog.Health, domain statelog.Domain, floors publishedFlo
 	health.Floor = statelog.Floor{State: statelog.FloorOK, ReadAt: floors.at}
 	// Below means the next record this node needs may be gone; the heartbeat
 	// asks the same of the committed checkpoint ([stateLog.publishPositions]).
-	// Below is asked of `first` alone, since a floor can be published and its
-	// purge fail: under a floor above the log's first record, a node whose
-	// next record survives is REPLAYING (`behind`, clearing on its own), and
-	// only one whose next record is gone is BELOW, adopting a snapshot. Every
-	// reader shares the predicate ([statelog.Replayable]) and chooses only its
-	// bound ([stateLog.trimFloor]).
+	// Below is asked of what is gone ([logRows.goneBelow]), since a floor can be
+	// published and its purge fail: under a floor above it, a node whose
+	// next record survives, or was replaced by a later one, is REPLAYING
+	// (`behind`, clearing on its own), and only one whose next record is gone is
+	// BELOW, adopting a snapshot. Every reader shares the predicate
+	// ([statelog.Replayable]) and chooses only its bound ([stateLog.trimFloor]).
 	switch {
-	case !statelog.Replayable(at.Seq, first):
+	case !statelog.Replayable(at.Seq, below):
 		health.Floor.State = statelog.FloorBelow
 	case !statelog.Replayable(at.Seq, max(reach, first)):
 		health.Floor.State = statelog.FloorReplaying
@@ -2335,7 +2349,8 @@ func (o joinOutcome) waits() statelog.StopCause {
 // believing ([statelog.SnapshotAwaited]).
 func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
 	switch {
-	case none.Busy || slices.ContainsFunc(none.Unready, n.donates) || slices.ContainsFunc(none.Short, n.covers):
+	case none.Busy || slices.ContainsFunc(none.Unready, n.donates) ||
+		len(n.passed) == 0 && slices.ContainsFunc(none.Unready, n.covers) || slices.ContainsFunc(none.Short, n.covers):
 		return joinDonorUnready
 	case none.Unfit:
 		return joinUnfit
@@ -2841,10 +2856,11 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			return joinNeed{}, err
 		}
 		first := stats.FirstSeq
-		at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
+		cp, found, err := statelog.CheckpointOf(ctx, s.estate(), domain.Stream().Name)
 		if err != nil {
 			return joinNeed{}, err
 		}
+		at := cp.At
 		// A node with no checkpoint is at no generation, not generation 0: in
 		// a re-anchored fleet, reading it as 0 would replay from sequence 1 at
 		// the wrong generation, report caught up over a partial database,
@@ -2877,6 +2893,15 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		}
 		want.StreamCreatedAt[name] = stats.CreatedAt
 		held[name] = stats
+		gone, err := floors.removed(name, stats.CreatedAt, stats.LastSeq)
+		if err != nil {
+			return joinNeed{}, err
+		}
+		if !domain.ClaimsIdentity() && !gone.Unstated {
+			// A replaced record raises the start too, and no artefact has to cover it. One
+			// so old that records after it aged out is weighed ([weighOnLog]).
+			first = 0
+		}
 		if usable := max(first, floor); usable > 0 {
 			want.Need[name] = usable - 1
 		}
@@ -2896,17 +2921,14 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		// checkpoint [statelog.Replayable] accepts, sent as a number since the
 		// donor has no view of this stream.
 
-		// Whether this node is behind is asked of `first` alone: the floor
-		// says what MAY be deleted, only the stream what IS, and a node
+		// Whether this node is behind is never asked of the floor, which says
+		// what MAY be deleted: only the stream says what IS, and a node
 		// between the two can replay what it lacks (judging it behind would
 		// ask the fleet for records it could read).
-		gone, err := floors.removed(name, stats.CreatedAt, stats.LastSeq)
-		if err != nil {
-			return joinNeed{}, err
-		}
+		//
 		// Found by the heartbeat, whose reads a boot has no time for.
 		running := s.Domain(name)
-		if lacksRemoved(domain, at, keyed, stats, gone.Below, time.Now()) ||
+		if lacksRemoved(domain, rowsOn(cp, stats), stats.FirstSeq, gone, time.Now()) ||
 			running != nil && running.lacksSince.Load() {
 			behind = append(behind, name)
 		} else if running != nil && running.gapThrough.Load() > at.Seq {
@@ -2933,25 +2955,39 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 
 // lacksRemoved reports rows that lack a record the log no longer holds, which only a
 // peer's snapshot brings back ([statelog.Replayable] spells the zero cases).
-//
-// ON A LOG EACH NODE RE-ANCHORS FOR ITSELF, rows on a deleted stream have applied nothing
-// of this one, so they lack what was removed of it ([publishedFloors.removed]) or may have
-// aged out. Never by where it starts: a replaced record raises that too, and a reanchor
-// misses nothing of it.
-//
-// AGE NEEDS NO RULE OF ITS OWN on the same stream: once the newest record these rows
-// consumed is past the limit, all they consumed is, so where the log starts says what they
-// lack. Unseen is only a restored log whose aged records end exactly at the next one here,
-// which nothing tells from a log these rows are whole on.
-func lacksRemoved(domain statelog.Domain, at statelog.Position, keyed time.Time, stats jetstream.LogStats,
-	removed uint64, now time.Time) bool {
+func lacksRemoved(domain statelog.Domain, rows logRows, first uint64, gone statelog.Removed, now time.Time) bool {
+	at, below := rows.goneBelow(domain, first, gone, now)
+	return !statelog.Replayable(at, below)
+}
 
-	if !domain.ClaimsIdentity() &&
-		statelog.IdentityOf(keyed, stats.CreatedAt, true) == statelog.StreamRecreated {
-		kept := domain.Stream().MaxAge
-		return removed > 1 || stats.FirstSeq > 1 && kept > 0 && now.Sub(stats.CreatedAt) > kept
+// logRows is what some rows consumed of one log: their checkpoint, the instant of the
+// record at it (zero where unknown), the stream they are keyed to, and the live one's
+// creation instant.
+type logRows struct {
+	at                       uint64
+	consumed, keyed, created time.Time
+}
+
+// rowsOn is the rows at checkpoint cp against the log stats reads.
+func rowsOn(cp statelog.Checkpoint, stats jetstream.LogStats) logRows {
+	return logRows{at: cp.At.Seq, consumed: cp.StoredAt, keyed: cp.KeyedTo, created: stats.CreatedAt}
+}
+
+// goneBelow is the sequence below which records these rows lack may be gone from a log
+// that starts at first, and the place on it they are judged from.
+//
+// ON A LOG EACH NODE RE-ANCHORS FOR ITSELF by what the trim removed and by age, never by
+// where it starts ([statelog.Removed.GoneBelow]): the rule the apply loop holds by, or
+// one of them would ask for a snapshot the other says nobody needs. Rows on a deleted
+// stream have applied nothing of this one. On any other log, where it starts.
+func (r logRows) goneBelow(domain statelog.Domain, first uint64, gone statelog.Removed, now time.Time) (at, below uint64) {
+	if domain.ClaimsIdentity() {
+		return r.at, first
 	}
-	return !statelog.Replayable(at.Seq, stats.FirstSeq)
+	if statelog.IdentityOf(r.keyed, r.created, true) == statelog.StreamRecreated {
+		r.at, r.consumed = 0, time.Time{}
+	}
+	return r.at, gone.GoneBelow(first, r.consumed, r.created, domain.Stream().MaxAge, now)
 }
 
 // restoredStart is where rows go on from on a restored log each node follows for itself.
@@ -3133,7 +3169,7 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 			stats.CreatedAt.UTC().Format(time.RFC3339Nano))}
 	}
 	var out logWeighed
-	from := at.Seq
+	from, consumed := at.Seq, at.CheckpointStoredAt
 	if domain.ClaimsIdentity() {
 		diverged, readErr := statelog.CopyDiverged(ctx, l, at,
 			statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq})
@@ -3155,7 +3191,7 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 		case err != nil:
 			return logWeighed{unread: fmt.Errorf("%s: %w", name, err)}
 		case out.place != nil:
-			from = out.place.At.Seq
+			from, consumed = out.place.At.Seq, out.place.Names
 		}
 	}
 	read := floors()
@@ -3172,10 +3208,16 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 			"opened that generation is evicted, re-anchor %s on the donor (`crewlet retention reanchor`), and the "+
 			"snapshot it takes next is one to adopt", name, at.Generation, published.Generation, at.Stream)}
 	}
+	gone, err := read.removed(name, stats.CreatedAt, stats.LastSeq)
+	if err != nil {
+		return logWeighed{unread: err}
+	}
+	_, below := logRows{at: from, consumed: consumed, keyed: stats.CreatedAt, created: stats.CreatedAt}.
+		goneBelow(domain, stats.FirstSeq, gone, time.Now())
 	// The floor is included here, unlike the behind test: a position
 	// the trim may delete will be gone by the time this node replays.
-	if usable := max(stats.FirstSeq, floor); !statelog.Replayable(from, usable) {
-		refused := fmt.Errorf("%s's log now starts at %d and the artefact is "+
+	if usable := max(below, floor); !statelog.Replayable(from, usable) {
+		refused := fmt.Errorf("%s's log no longer holds every record below %d and the artefact is "+
 			"followed from %d, so adopting it would leave a hole", name, usable, from)
 		if out.place != nil {
 			refused = fmt.Errorf("%w. The snapshot is from before the log was restored: re-anchor "+
@@ -3850,24 +3892,18 @@ func stampSnapshot(row *coord.NodePositions, held *snapshotHeld) {
 	if !held.Have {
 		return
 	}
-	// A short artefact stamps nothing: [statelog.Offer.Usable] refuses
-	// wholesale one that lacks a domain the recipient registers, so stamping
-	// the domains it covers would let the trim count a donor that can never
-	// hand over and trim past what no joiner could replay.
-	for name := range row.Domains {
-		if _, covered := held.Manifest.Domains[name]; !covered {
-			return
-		}
+	// An artefact naming other domains than this node runs stamps nothing:
+	// [statelog.Offer.Usable] refuses it wholesale, one short or one over (a
+	// log retired since, or a newer build's), so stamping the rest would let
+	// the trim count a donor that can never hand over and trim past what no
+	// joiner could replay.
+	if !maps.EqualFunc(row.Domains, held.Manifest.Domains,
+		func(coord.DomainPosition, statelog.DomainPosition) bool { return true }) {
+		return
 	}
 	row.SnapshotBytes = held.Manifest.Bytes
 	for name, at := range held.Manifest.Domains {
-		// Only a domain this node runs: an artefact from another build can
-		// name one this build does not register, which the trim would read
-		// as a node holding that log back at zero.
-		pos, runs := row.Domains[name]
-		if !runs {
-			continue
-		}
+		pos := row.Domains[name]
 		pos.SnapshotSeq = at.Seq
 		pos.SnapshotGeneration = at.Generation
 		pos.SnapshotAt = held.Manifest.TakenAt.UTC()
@@ -4174,11 +4210,12 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// How long behind, for the request path ([runningLog.lagNanos]).
 			running.observeLag(stats.LastSeq, at.Seq)
 			// Below: a record this node needs is gone, so it adopts as a boot
-			// would. Asked of the log alone, not the floor, as the join asks
-			// it, or the rejoin it requests adopts nothing, on every retry.
-			// An unread floor says nothing was removed, for this beat.
+			// would. Asked as the join asks it, or the rejoin it requests adopts
+			// nothing, on every retry. What a row that can't be read removed is
+			// not known, which is not nothing ([statelog.Removed.Unstated]).
 			gone, _ := floors.removed(name, stats.CreatedAt, stats.LastSeq)
-			if lacksRemoved(running.domain, at, stance.KeyedTo, stats, gone.Below, row.At) {
+			stood := logRows{at: at.Seq, consumed: record, keyed: stance.KeyedTo, created: stats.CreatedAt}
+			if lacksRemoved(running.domain, stood, stats.FirstSeq, gone, row.At) {
 				below = true
 			}
 			// Whether it is even the same log: a stream rebuilt under a

@@ -79,7 +79,8 @@
 //     makes the race not happen. Heartbeated, because a pin that outlived its
 //     owner would stop the trim for ever and the log would grow to its ceiling.
 //   - THE ASSERTION is `first_seq <= position + 1`, per domain, checked after
-//     the stream snapshots from the bounds those snapshots already captured. It
+//     the stream snapshots from the bounds those snapshots already captured (on the
+//     usage log, from what the trim removed: [Options.GoneBelow]). It
 //     is what makes "restorable" a CHECKABLE inequality rather than a hope, and
 //     it is why the hold failing is a refused backup instead of a corrupt one.
 //
@@ -163,9 +164,11 @@
 // the directory's [ObjectIndexName], which the manifest's digest covers) and
 // this build can restore it: a manifest decoded STRICTLY, since a field this
 // build does not know describes something it would leave behind, and no schema
-// version or state log the build does not carry. Every restore step is a method
-// of what it answers ([Verified]), so nothing restores an unverified backup.
-// Which node it goes onto, and in what order, is internal/engine's Restore.
+// version or state log of a newer build. A log this build has RETIRED since the
+// backup is left out: a migration drops its rows, and nothing reads its records.
+// Every restore step is a method of what it answers ([Verified]), so nothing
+// restores an unverified backup. Which node it goes onto, and in what order, is
+// internal/engine's Restore.
 //
 // A stream comes back by the server's own protocol, as its snapshot was taken:
 // a restore request naming the stream with the manifest's configuration and
@@ -481,6 +484,15 @@ type Options struct {
 	// something, and the rest were covered by no backup at all.
 	Logs []string
 
+	// GoneBelow is the sequence below which records a copy at the checkpoint at of
+	// stream lacks may be gone from it, first and last being what the snapshot of it
+	// holds. Asked only where first is past the copy's next record, and only of a log
+	// this build registers. Nil answers first.
+	//
+	// FIRST ITSELF ON EVERY LOG BUT ONE: the usage log keeps one record a subject, so a
+	// newer record raises it too, and what a restore replays has lost nothing by that.
+	GoneBelow func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error)
+
 	// StreamDir is the directory this node's own broker keeps its streams
 	// in, and empty where it runs none: a disk a backup must not fill, as a
 	// database's is.
@@ -558,9 +570,11 @@ type Service struct {
 	// ([Options.Keyring]).
 	ring recordseal.Keyring
 	// logs is every registered domain's stream ([Options.Logs]).
-	logs    []string
-	metrics *metrics.Recorder
-	now     func() time.Time
+	logs []string
+	// goneBelow is what a snapshotted log lost ([Options.GoneBelow]).
+	goneBelow func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error)
+	metrics   *metrics.Recorder
+	now       func() time.Time
 	// clock is the fleet's time the announced point is stamped on
 	// ([Options.Clock]).
 	clock fleettime.Clock
@@ -667,7 +681,7 @@ func New(opts Options) (*Service, error) {
 	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), closing: opts.Closing,
+		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
@@ -909,7 +923,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		// HOLDS the records — so a trim that ran inside the window is
 		// caught here, from bounds the snapshots already captured, and
 		// the manifest is refused rather than written over a hole.
-		if err := assertReplayable(manifest); err != nil {
+		if err := s.assertReplayable(ctx, manifest, cursors); err != nil {
 			return Manifest{}, err
 		}
 	}
@@ -1317,8 +1331,9 @@ func copyOf(m Manifest, estate store.Estate) string {
 // that afterwards, so this refuses before the manifest is written, from the
 // stream snapshot's first sequence, through [statelog.Replayable], the
 // predicate every reader of that boundary shares, so a backup and the node
-// restoring it cannot disagree by one.
-func assertReplayable(m Manifest) error {
+// restoring it cannot disagree by one; and on the usage log from what is gone below that
+// ([Options.GoneBelow]), as that node judges it.
+func (s *Service) assertReplayable(ctx context.Context, m Manifest, cursors map[string]statelog.FileCursor) error {
 	if len(m.Domains) == 0 {
 		return nil
 	}
@@ -1330,13 +1345,19 @@ func assertReplayable(m Manifest) error {
 			// position on it.
 			continue
 		}
-		first, _, err := capturedBounds(artifact)
+		first, last, err := capturedBounds(artifact)
 		if err != nil {
 			return err
 		}
+		if s.goneBelow != nil && !statelog.Replayable(at.Seq, first) {
+			if first, err = s.goneBelow(ctx, artifact.Name, cursors[artifact.Name], first, last); err != nil {
+				return fmt.Errorf("backup: tell whether %s lost a record a restore replays past the "+
+					"store copy; take the backup again: %w", artifact.Name, err)
+			}
+		}
 		if !statelog.Replayable(at.Seq, first) {
 			return fmt.Errorf("%w: the store copy stands at %s sequence %d "+
-				"and the captured log starts at %d: the records between them "+
+				"and the captured log lost what stood below %d: the records between them "+
 				"were trimmed while the copy ran, so a restore would apply a "+
 				"prefix with a hole in it and report nothing. The trim hold did "+
 				"not cover the copy; look for %s in this node's log (a hold "+

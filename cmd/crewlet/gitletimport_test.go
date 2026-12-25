@@ -11,6 +11,7 @@ import (
 	"math/bits"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -454,7 +455,7 @@ func TestAStepsMeasuredCopyIsThePackItsPushSends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the step's measurement: %v", err)
 	}
-	if out := imp.push(ctx, step); out.err != nil {
+	if out := imp.push(ctx, step, 1); out.err != nil {
 		t.Fatalf("the step's push: %v (%v)", out.err, out.rejected)
 	}
 
@@ -2075,5 +2076,46 @@ func TestImportRefusesTheFirstDivergedBranchInTheSourcesOrder(t *testing.T) {
 	}
 	if n := len(h.history(t)); n != 1 {
 		t.Errorf("web records %d pushes, want the one that was there before the import", n)
+	}
+}
+
+// AN IMPORT PRINTS NO PASSWORD OF AN ADDRESS IT IS GIVEN: a source's URL may
+// carry a token, as a CI job writes one, and the import names the source in what
+// it prints and in its refusals.
+//
+// Mutation: print the source as it was given, or where url.Parse refuses it.
+func TestAnImportPrintsNoPasswordOfItsSource(t *testing.T) {
+	t.Parallel()
+	for given, want := range map[string]string{
+		"https://x-access-token:t0ken@example.com/acme/web.git": "https://example.com/acme/web.git",
+		"https://t0ken@example.com/acme/web.git":                "https://example.com/acme/web.git",
+		"https://example.com/acme/web.git":                      "https://example.com/acme/web.git",
+		"https://ana:p^w@example.com/acme/web.git":              "https://example.com/acme/web.git",
+		"https://ana:p%zz@example.com/acme/web.git":             "https://example.com/acme/web.git",
+		"https://ana:p w\"@example.com/acme/web.git":            "https://example.com/acme/web.git",
+		"https://ana:p@w@example.com/acme/web.git":              "https://example.com/acme/web.git",
+		"https://t0ken@example.com":                             "https://example.com",
+		"https://t0ken@example.com?at=a@b":                      "https://example.com?at=a@b",
+		"https://example.com/@acme/web.git":                     "https://example.com/@acme/web.git",
+		"git@example.com:acme/web.git":                          "git@example.com:acme/web.git",
+		"/srv/git/web.git":                                      "/srv/git/web.git",
+	} {
+		if got := shownURL(given); got != want {
+			t.Errorf("%s is shown as %s, want %s", given, got, want)
+		}
+	}
+	h := importNode(t)
+	var hist sourceHistory
+	hist.commit("refs/heads/main", 0, map[string]string{"README.md": "# web\n"})
+	git, _, bare := hist.load(t)
+	forge := httptest.NewServer(git.HTTPBackend(filepath.Dir(bare)))
+	defer forge.Close()
+	source := strings.Replace(forge.URL, "http://", "http://ana:t0ken@", 1) + "/" + filepath.Base(bare)
+	out, errOut, err := h.importInto(t, source)
+	if err != nil {
+		t.Fatalf("gitlet import: %v\nstdout:\n%s\nstderr:\n%s", err, out, errOut)
+	}
+	if strings.Contains(out+errOut, "t0ken") || !strings.Contains(out, "cloning "+shownURL(source)+" into ") {
+		t.Errorf("the import prints its source's password, or not its source:\n%s%s", out, errOut)
 	}
 }

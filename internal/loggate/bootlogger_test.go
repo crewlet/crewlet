@@ -1,4 +1,4 @@
-package logging_test
+package loggate
 
 import (
 	"go/ast"

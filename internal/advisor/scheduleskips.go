@@ -18,13 +18,14 @@ const ClassScheduleOverdue Class = "schedule.overdue"
 // minSkips is two skipped runs a week: one is a restart, two is a pattern.
 const minSkips = 2
 
-// ScheduleSkip is one run of a schedule the dispatch ledger recorded as
-// skipped: the schedule by its seat's handle or its unit's id and its name,
+// ScheduleSkip is how many runs of a schedule the dispatch ledger recorded as
+// skipped for one reason: the schedule by its seat's handle or its unit's id and its name,
 // the seat it was addressed to, and whether that seat was paused (else it
 // fell outside the catch-up window, the engine not running when it came due).
 type ScheduleSkip struct {
 	Seat, Unit, Name, Target string
 	Paused                   bool
+	Runs                     int
 }
 
 // skipTally is one schedule's skipped runs: while paused, and missed.
@@ -41,9 +42,9 @@ func scheduleOverdue(c *config.Company, ev Evidence) []Finding {
 		k := scheduleKey{s.Seat, s.Unit, s.Name}
 		t := tallies[k]
 		if s.Paused {
-			t.paused++
+			t.paused += s.Runs
 		} else {
-			t.missed++
+			t.missed += s.Runs
 		}
 		if t.target == "" {
 			t.target = s.Target

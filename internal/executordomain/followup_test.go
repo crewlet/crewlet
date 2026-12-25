@@ -301,14 +301,14 @@ func TestARecurrenceAdvances(t *testing.T) {
 	if !f.Next.Equal(first) {
 		t.Fatalf("the recurrence's first fire is %s; want %s", f.Next, first)
 	}
-	n.fired(f, first, "20310408T0900")
-	n.fired(f, first, "20310408T0900")
+	n.fired(f, first, "20310408T0900Z")
+	n.fired(f, first, "20310408T0900Z")
 	got := n.followUps("ana")
-	if len(got) != 1 || !got[0].Next.Equal(first.Add(24*time.Hour)) || got[0].LastLabel != "20310408T0900" ||
+	if len(got) != 1 || !got[0].Next.Equal(first.Add(24*time.Hour)) || got[0].LastLabel != "20310408T0900Z" ||
 		!got[0].LastFire.Equal(first) {
 		t.Fatalf("after its first fire the recurrence reads %+v", got)
 	}
-	n.fired(got[0], first.Add(24*time.Hour), "20310409T0900")
+	n.fired(got[0], first.Add(24*time.Hour), "20310409T0900Z")
 	if got := n.followUps("ana"); len(got) != 0 {
 		t.Errorf("a recurrence with no fire left before its until is still pending: %+v", got)
 	}

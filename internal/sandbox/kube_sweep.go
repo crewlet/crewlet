@@ -91,7 +91,9 @@ func (k *KubeBoxes) abandoned(ctx context.Context, p *corev1.Pod, at time.Time) 
 			"detail", "the abandoned box is kept until its end is counted")
 		return
 	}
-	if err := k.retire(ctx, p, peak, executorkeep.BoxTaken); err != nil {
+	if err := k.givingHome(ctx, p, func(loss executorkeep.BoxLoss) error {
+		return k.retire(ctx, p, peak, loss)
+	}); err != nil {
 		log.WarnContext(ctx, "kubernetes_box_abandoned_not_removed", "sandbox_id", p.Name, "error", err.Error())
 		return
 	}

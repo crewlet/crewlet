@@ -10,6 +10,7 @@ import { ToastProvider } from "@crewlethq/ui";
 
 import { Router } from "~/app/router.tsx";
 import { AWAY_REASONS, AWAY_STATES, type AwayNode } from "~/contract/fleet.ts";
+import { fmtTime } from "~/lib/format.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
 import { awaySentence, awayWord, notNow, type NodeOp } from "~/lib/nodeAway.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
@@ -49,6 +50,15 @@ function away(over: Partial<AwayNode> = {}): AwayNode {
     ...over,
   };
 }
+
+/** An engine that failed for the third time in a row. */
+const FAILED = {
+  error: "stream.store_dir: no such directory",
+  version: "v1.2.3",
+  tries: 3,
+  since: SINCE,
+  next_try: "2026-12-24T12:05:10Z",
+};
 
 function fleet(nodes: FleetNode[], gone: AwayNode[] = []): FleetAnswer {
   return {
@@ -330,6 +340,7 @@ describe("a node that takes no work", () => {
     expect(can({ state: "gone" })).toEqual([]);
     expect(can({ state: "starting" })).toEqual([]);
     expect(can({ state: "gone", overdue: true })).toEqual(["restart", "drain"]);
+    expect(can({ state: "failed", failed: FAILED })).toEqual([]);
     expect(can({ reason: "drain", state: "draining" })).toEqual(["restart", "drain"]);
     expect(can({ reason: "drain", state: "drained" })).toEqual(["restart"]);
     expect(can({ reason: "stop", state: "draining" })).toEqual([]);
@@ -391,6 +402,38 @@ describe("a node that takes no work", () => {
     expect(awayWord(away({ reason: "moving" }))).toBe("moving");
   });
 
+  // ITS MACHINE IS UP AND ITS ENGINE ISN'T, so nothing else of it is on the screen: why, and
+  // whether anybody has to do something, is what this says.
+  //
+  // Mutations: leave the engine's own words out; say it restarts; go on saying why the last
+  // engine failed while the next one starts.
+  test("says why its engine can't run, and when it is started again", async () => {
+    const says = async (over: Partial<AwayNode>, ui = <Fleet node="core-1" />) => {
+      cleanup();
+      const gone = away({ by: undefined, in_flight: 0, ...over });
+      mount(ui, () => Promise.resolve(fleet([node("core-2")], [gone])));
+      await screen.findByText(awaySentence(gone));
+      return document.body.textContent;
+    };
+    const again = `Its engine can’t run. It has failed 3 times, and is started again at ${fmtTime(FAILED.next_try)}.`;
+    for (const ui of [<Fleet key="list" />, <Fleet key="page" node="core-1" />]) {
+      const failed = await says({ state: "failed", failed: FAILED }, ui);
+      for (const words of [again, "engine failed", "stream.store_dir: no such directory"]) {
+        expect(failed).toContain(words);
+      }
+      expect(failed).not.toContain("restarting");
+    }
+    expect(screen.getByText(/^Its engine first failed/)).toBeDefined();
+
+    const once = { ...FAILED, tries: 1, next_try: undefined };
+    expect(await says({ state: "gone", failed: once })).toContain(
+      "It has failed once, and what runs the node starts it again.",
+    );
+    const next = await says({ state: "starting", failed: FAILED });
+    expect(next).toContain("restarting");
+    expect(next).not.toContain("no such directory");
+  });
+
   // A RESTART IS OVER IN SECONDS, and a drain that has ended stays as it is for days.
   //
   // Mutation: read the fleet as often whatever its nodes do, or never more often.
@@ -413,6 +456,7 @@ describe("a node that takes no work", () => {
     expect(await readsIn([], 14_000)).toBe(0);
     expect(await readsIn([away({ reason: "drain", state: "drained" })], 14_000)).toBe(0);
     expect(await readsIn([away({ state: "gone", overdue: true })], 14_000)).toBe(0);
+    expect(await readsIn([away({ state: "failed", failed: FAILED })], 14_000)).toBe(0);
     expect(await readsIn([], 16_000)).toBe(1);
   });
 });

@@ -197,6 +197,7 @@ func (e *Engine) pauseForFailure(ctx context.Context, seat uuid.UUID, handle str
 	// by the engine"), so the reason must not say it again.
 	says := failureRules[failureKind(failure.Kind)]
 	reason := strings.ToUpper(says[:1]) + says[1:] + "."
+	answers := e.pauseAnswers()
 	p, created, err := e.backends.Fleet.CreateSeatPause(ctx, coord.SeatPause{
 		Seat: seat, By: engineActor, ByKind: iam.ActorSystem, Reason: reason, At: time.Now().UTC(),
 		Failure: &failure,
@@ -206,6 +207,9 @@ func (e *Engine) pauseForFailure(ctx context.Context, seat uuid.UUID, handle str
 	}
 	e.failures.forget(seat)
 	if created {
+		// IN THIS NODE'S COPY BEFORE THE WORK IS HANDED BACK, which the next
+		// attempt at it is refused on ([Engine.failurePauseRefusal]).
+		e.keepOwnPause(p, answers)
 		log.InfoContext(ctx, "seat_failure_paused", "seat", handle, "failure", failure.Kind,
 			"detail", "the seat takes no work until its settings change or a person resumes it")
 		e.announceSeatPause(ctx, events.New(types.SeatPaused{Agent: seat.String(), AgentHandle: handle,

@@ -1,4 +1,4 @@
-package clientsource_test
+package wiregate
 
 import (
 	"fmt"
