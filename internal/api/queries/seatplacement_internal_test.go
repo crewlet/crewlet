@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
@@ -28,7 +27,7 @@ func TestTheTimeNoNodeHeldASeatIsReadFromItsPlacements(t *testing.T) {
 	at := func(agent uuid.UUID, when time.Time) store.EventRecord {
 		return store.EventRecord{ID: uuid.NewString(), AgentID: agent.String(), Time: when}
 	}
-	backend := coordmemory.New()
+	backend := StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.SeatResource(live), coord.AcquireOptions{
 		Owner: "node-b:1", TTL: time.Hour}); err != nil {
 		t.Fatal(err)

@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
@@ -143,7 +142,7 @@ func TestAnErrorThatComesBackMovesTheAdvisorsSignature(t *testing.T) {
 		for _, name := range names {
 			errs = append(errs, coord.NodeError{Name: name, Lines: lines, Recurring: recurring})
 		}
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		logOn(t, backend, "node-a", quietAlarms, errs...)
 		return sign(backend)
 	}
@@ -157,12 +156,12 @@ func TestAnErrorThatComesBackMovesTheAdvisorsSignature(t *testing.T) {
 	if signed(7, true, "aa", "bb") != signed(7, true, "bb", "aa") {
 		t.Error("the same errors in another order are signed as others")
 	}
-	silent := coordmemory.New()
+	silent := queries.StillLeases()
 	presentWith(t, silent, "node-a", quietAlarms)
 	if sign(silent) == quiet {
 		t.Error("a node that has not said what it logged is signed as one that logged nothing")
 	}
-	s := errorSources(coordmemory.New())
+	s := errorSources(queries.StillLeases())
 	s.Config, s.NodeStatuses = surface, unreadableRecords{}
 	if sig, err := s.AdvisorSignature(t.Context()); err == nil {
 		t.Errorf("a fleet that could not be read signed %q", sig)
@@ -186,7 +185,7 @@ func TestAnAlarmThatStaysMovesTheAdvisorsSignature(t *testing.T) {
 	var runs coord.AlarmRuns
 	signed := func(status *coord.NodeStatus, logged ...string) duty.Signature {
 		t.Helper()
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		var meta map[string]any
 		if status != nil {
 			status.AlarmsEvaluated = true
