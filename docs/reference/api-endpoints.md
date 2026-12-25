@@ -6232,7 +6232,10 @@ a trim tick, while keeping records older than the window) is listed under
 `term` and `since`, and its `detail` is its backup's measurement followed by
 what the hold is keeping. A younger backup hold raises no `trim_blocked` to
 fold, and a backup hold on a log whose own backup is inside the policy stays
-under `trim_blocked`. So `alarms` has one entry per kind, and its length is the
+under `trim_blocked`. So does a log whose trim has not run, or has removed
+nothing it may remove, for 75 minutes: its entry carries no `term` or `since`,
+and its `detail` says when the trim last ran, on which node, and why this node
+does not run it. So `alarms` has one entry per kind, and its length is the
 health envelope's `alarms.count`. The `alarm_raised` and `alarm_cleared` log
 lines are the one place a log stands alone: a per-log condition writes a pair
 per log, carrying it as `domain`, so a log joining an alarm already up, and a
