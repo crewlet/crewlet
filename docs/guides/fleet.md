@@ -885,19 +885,19 @@ lease lapses or is released. A rolling deploy converges that way.
   See [Delivery semantics](../concepts/event-system.md#delivery-semantics) and
   [Dead letters](../concepts/event-system.md#dead-letters).
 
-**Adding a state-log domain is a coordinated upgrade**, for the same reason as
-the seat-protocol rule: the fleet briefly runs two builds that disagree about
-what a node must hold.
+**Adding or retiring a state-log domain is a coordinated upgrade**, for the same
+reason as the seat-protocol rule: the fleet briefly runs two builds that
+disagree about what a node must hold.
 
 A snapshot artefact's manifest names a position per domain, and a joiner
-refuses one that names no position for a domain **it runs**. So on the day a
-domain is added, every artefact already on disk is unadoptable by the new
-build. A node whose newest artefact is short of a domain it runs takes a
-complete one immediately instead of waiting for the interval
-(`statelog_snapshot_recent_but_short`), and until it has one it reports itself
-as holding **no** snapshot at all (not even for the domains the old artefact
-covers), so the trim stops counting it as a donor and keeps the records a
-joiner would still need.
+refuses one that names no position for a domain **it runs**, or one for a domain
+it does not. So on the day a domain is added or retired, every artefact already
+on disk is unadoptable by the new build. A node whose newest artefact names
+other domains than it runs takes a complete one immediately instead of waiting
+for the interval (`statelog_snapshot_recent_but_short`), and until it has one it
+reports itself as holding **no** snapshot at all (not even for the domains the
+old artefact covers), so the trim stops counting it as a donor and keeps the
+records a joiner would still need.
 
 So **upgrade every node before letting any node fall below the trim floor**:
 the ordinary rolling deploy plus one check. Watch **Settings › Nodes** until
@@ -1076,7 +1076,7 @@ Three things make that work, all per data node (a node without `data` holds no c
 
 **Any data node to any other.** Every data node runs every state-log domain whatever its other roles, so a node holding `data` alone is as good a donor as one running every role. A node without `data` neither donates nor adopts.
 
-A **donor that runs fewer domains than the recipient** is refused: with every data node running all of them, a donor on an older build during a rolling upgrade. It is refused from its manifest alone, before any byte moves, because an artefact naming no position for a domain the recipient runs would leave the recipient believing it was caught up, with a checkpoint and no rows. The joiner moves to the next offer, logging `statelog_adoption_refused` naming the donor, and only if **every** offer was unusable says so, with `statelog_no_snapshot_offered`.
+A **donor that runs other domains than the recipient** is refused: with every data node running all of them, a donor on another build during a rolling upgrade. It is refused from its manifest alone, before any byte moves: an artefact naming no position for a domain the recipient runs would leave the recipient believing it was caught up, with a checkpoint and no rows, and one naming a domain the recipient does not run holds rows nothing there keeps. The joiner moves to the next offer, logging `statelog_adoption_refused` naming the donor, and only if **every** offer was unusable says so, with `statelog_no_snapshot_offered`.
 
 So is a snapshot **from before a broker restore**, where a log that is one history for the fleet holds another record at the snapshot's checkpoint: also before the transfer, and once more after it. The donor's next snapshot is of the restored log. On the usage log, which each node follows from its own rows, such a snapshot is adopted and followed from the first record written since the restore (`statelog_copy_placed`). It is refused where records written since may be gone from the log: where a trim had removed records past the copy the broker came back from, or has removed some since. The refusal says so. [Re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) that log on the donor, and the next snapshot it takes is adopted.
 
