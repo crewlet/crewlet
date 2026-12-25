@@ -37,6 +37,7 @@ import (
 var (
 	alice = uuid.MustParse("018f3a9c-0000-7000-8000-0000000000a1")
 	bob   = uuid.MustParse("018f3a9c-0000-7000-8000-0000000000b2")
+	carol = uuid.MustParse("018f3a9c-0000-7000-8000-0000000000c3")
 	at    = time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
 
 	// ciRelease is a service account a case adds to the rig's directory.
@@ -684,6 +685,9 @@ func (fakeOpener) Open(_ string, field iamdomain.Field, sealed string) (string, 
 	return "opened@example.com", nil
 }
 
+// Holds is a ring of one key.
+func (fakeOpener) Holds(keyID string) bool { return keyID == "k1" }
+
 // OpenInvitation opens an invitation's address, and refuses one sealed under a
 // key this keyring does not hold — the fixture spells it `foreign`.
 func (fakeOpener) OpenInvitation(_ string, sealed string) (string, error) {
@@ -858,6 +862,8 @@ func (o failingOpener) Open(person string, field iamdomain.Field,
 func (failingOpener) OpenInvitation(id, sealed string) (string, error) {
 	return fakeOpener{}.OpenInvitation(id, sealed)
 }
+
+func (failingOpener) Holds(keyID string) bool { return fakeOpener{}.Holds(keyID) }
 
 // A READ THIS NODE COULD NOT PERFORM IS 503 AND NEVER AN EMPTY LIST.
 //
@@ -1857,6 +1863,11 @@ func TestTheReportIsInTheOrderItSaysItIs(t *testing.T) {
 			return row.Seat == "founder", "the seat founder is not in the org chart", nil
 		}
 	})
+	r.directory.people[carol.String()] = iamdomain.PersonRow{ID: carol.String(),
+		Kind: iam.KindPerson, Stage: iam.StageActive, Login: "carol.lee"}
+	r.directory.creds = map[string][]iamdomain.CredentialRow{carol.String(): {
+		{ID: "pw", PersonID: carol.String(), Method: iamdomain.MethodPassword,
+			SealedUnder: "k0"}}}
 	got := r.as(administrator(), http.MethodGet, "/iam/check", nil)
 	if got.status != http.StatusOK {
 		t.Fatalf("status %d (body %v)", got.status, got.body)
@@ -1872,6 +1883,7 @@ func TestTheReportIsInTheOrderItSaysItIs(t *testing.T) {
 		string(iamapi.KindNoAdminHolder) + " ",
 		string(iamapi.KindNoCredential) + " alice.admin",
 		string(iamapi.KindNoCredential) + " bob.sre",
+		string(iamapi.KindSignInKeyMissing) + " carol.lee",
 		string(iamapi.KindDanglingBinding) + " alice.admin",
 		string(iamapi.KindAdminClamped) + " alice.admin",
 	}
@@ -1959,6 +1971,78 @@ func TestALiveLinkIsAWayInAndNotAnEnrolment(t *testing.T) {
 		strings.Contains(machine, "password-reset") {
 		t.Errorf("a service account with no token reads %q, want the mint that "+
 			"repairs it", machine)
+	}
+}
+
+// WHOSE SIGN-IN THIS NODE CAN'T CHECK IS NAMED, WITH WHAT ENDS IT.
+//
+// Every password this node refuses waits for these people, so the list holds
+// everybody who could sign in and nobody else: a suspended person's, a revoked
+// one and one under a key this ring has are not there. The finding names the key
+// and the way out: the reset link and that credential's revocation, and first the
+// second factor's reset where its seed is under a lost key too.
+//
+// Mutations: report every password under a missing key and the suspended person
+// is named, whom no reset link can help; look at passwords alone and somebody
+// whose code nothing can check is not.
+func TestASignInUnderAMissingKeyIsNamedWithItsWaysOut(t *testing.T) {
+	t.Parallel()
+	under := func(method iamdomain.CredentialMethod, key string, revoked time.Time) iamdomain.CredentialRow {
+		return iamdomain.CredentialRow{ID: string(method) + "-" + key, PersonID: alice.String(),
+			Method: method, SealedUnder: key, RevokedAt: revoked}
+	}
+	const password, totp = iamdomain.MethodPassword, iamdomain.MethodTOTP
+	const link, factor = "/password-reset", "/mfa/reset"
+	revoke := "DELETE /iam/credentials/password-k0"
+	for name, tc := range map[string]struct {
+		creds []iamdomain.CredentialRow
+		stage iam.Stage
+		says  []string // in this order; none is no finding
+		not   string
+	}{
+		"a password under a key this node lacks": {
+			[]iamdomain.CredentialRow{under(password, "k0", time.Time{}), under(totp, "k1", time.Time{})},
+			iam.StageActive, []string{`"k0"`, link, revoke}, factor},
+		"a second factor alone": {
+			[]iamdomain.CredentialRow{under(password, "k1", time.Time{}), under(totp, "k0", time.Time{})},
+			iam.StageActive, []string{`"k0"`, factor}, link},
+		"both, under two keys": {
+			[]iamdomain.CredentialRow{under(totp, "k9", time.Time{}), under(password, "k0", time.Time{})},
+			iam.StageActive, []string{`"k0" and "k9"`, factor, link, revoke}, ""},
+		"under this node's key": {[]iamdomain.CredentialRow{under(password, "k1", time.Time{})},
+			iam.StageActive, nil, ""},
+		"revoked": {[]iamdomain.CredentialRow{under(password, "k0", at)}, iam.StageActive, nil, ""},
+		"suspended": {[]iamdomain.CredentialRow{under(password, "k0", time.Time{})},
+			iam.StageSuspended, nil, ""},
+	} {
+		r := newRig(t)
+		person := r.directory.people[alice.String()]
+		person.Stage = tc.stage
+		r.directory.people[alice.String()] = person
+		r.directory.creds = map[string][]iamdomain.CredentialRow{alice.String(): tc.creds}
+		got := r.as(administrator(), http.MethodGet, "/iam/check", nil)
+		finding := findingOf(got.body, string(iamapi.KindSignInKeyMissing))
+		if (finding != nil) != (tc.says != nil) {
+			t.Errorf("%s: reported %v, want named %v", name, finding, tc.says != nil)
+			continue
+		}
+		detail, _ := finding["detail"].(string)
+		rest := detail
+		for _, words := range tc.says {
+			_, after, found := strings.Cut(rest, words)
+			if !found {
+				t.Errorf("%s: the finding does not say %s in its place: %s", name, words, detail)
+				break
+			}
+			rest = after
+		}
+		if tc.not != "" && strings.Contains(detail, tc.not) {
+			t.Errorf("%s: the finding names %s, which ends nothing here: %s", name, tc.not, detail)
+		}
+		methods, _ := finding["methods"].([]any)
+		if tc.says != nil && len(methods) != strings.Count(detail, factor)+strings.Count(detail, link) {
+			t.Errorf("%s: the finding is about %v, and says %s", name, methods, detail)
+		}
 	}
 }
 

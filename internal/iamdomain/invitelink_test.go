@@ -50,7 +50,7 @@ func redeemAs(t *testing.T, rig *writeRig, issued iamdomain.InviteIssued,
 		result, err = nodeWriter(rig).Redeem(t.Context(), iamdomain.Redemption{
 			PersonID: person, Stage: iam.StageActive,
 			Name: "A joiner", Email: address, Login: iam.LoginFromAddress(address),
-			Password:   aPassword(),
+			Password:   aPassword(person),
 			Grants:     []iam.Grant{iam.GrantWorklet},
 			Invitation: issued.ID, InvitationSecret: secret, Seat: seat,
 			OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",
@@ -179,7 +179,7 @@ func TestARedemptionCarriesOnlyThePasswordItsInviteeChose(t *testing.T) {
 	}
 	for _, method := range []iamdomain.CredentialMethod{iamdomain.MethodToken,
 		iamdomain.MethodReset, iamdomain.MethodTOTP} {
-		carried := aPassword()
+		carried := aPassword(who)
 		carried.Method = method
 		err := rig.during(func() error {
 			_, err := nodeWriter(rig).Redeem(t.Context(), iamdomain.Redemption{
