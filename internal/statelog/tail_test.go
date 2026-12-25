@@ -289,18 +289,19 @@ func TestARecordThatCannotBeOpenedIsNamedWithItsKey(t *testing.T) {
 	for name, tc := range map[string]struct {
 		framed   []byte
 		is       error
+		names    bool // the key it was signed under
 		says     string
 		neverSay string
 	}{
 		"signed under a key it lacks": {framed: signer.Seal([]byte("{}")), is: statelog.ErrRecordUnverified,
-			says: "`secrets.keys`", neverSay: "Check the broker"},
+			names: true, says: "`secrets.keys`", neverSay: "Check the broker"},
 		"signed by nobody": {framed: []byte("{}"), is: statelog.ErrRecordTampered,
 			says: "isn't signed by this fleet", neverSay: "secrets.keys"},
 	} {
 		_, _, _, _, err := statelog.VerifiedLog{Log: oneRecord{tc.framed}, Verifier: testVerifier(t, probeDomain{})}.At(t.Context(), 7)
 		got := statelog.WalkRemedy(fmt.Errorf("walk: %w", err), false)
 		if !errors.Is(err, tc.is) || !strings.Contains(got, "record at 7") || !strings.Contains(got, tc.says) ||
-			strings.Contains(got, tc.neverSay) || strings.Contains(got, "k-new") != (tc.is == statelog.ErrRecordUnverified) {
+			strings.Contains(got, tc.neverSay) || strings.Contains(got, "k-new") != tc.names {
 			t.Errorf("%s: %v is answered %q, want the record at 7 and %q", name, err, got, tc.says)
 		}
 	}
