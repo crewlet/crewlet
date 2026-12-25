@@ -74,6 +74,9 @@ type fakeCapacityNode struct {
 	// rebuilding its consumer on a slow metadata group.
 	reanchorTakes time.Duration
 
+	// statusTakes is how long its status does: a node counting a long log.
+	statusTakes time.Duration
+
 	// statusUnread makes the status read answer that the node couldn't read
 	// the window, as a node does while coordination isn't answering.
 	statusUnread bool
@@ -142,6 +145,10 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		reply(w, n.report)
 	})
 	mux.HandleFunc("GET /worklet/retention/reanchor", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("whole") != "true" {
+			t.Errorf("the command asks for %s, want the whole count", r.URL)
+		}
+		time.Sleep(n.statusTakes) //fixedwait:simulated a node that counts for longer than an ordinary call waits
 		body := map[string]any{
 			"stream": r.URL.Query().Get("stream"), "generation": 0,
 			"created_at": "2031-04-02T03:00:00Z",
@@ -1346,7 +1353,7 @@ func TestAReanchorIsWaitedForPastTheOrdinaryTimeout(t *testing.T) {
 	const ordinary = 2 * time.Second
 	node := newFakeCapacityNode(t)
 	node.reanchorCase, node.reanchorCursor = "restored", 7000
-	node.reanchorTakes = 2 * ordinary
+	node.reanchorTakes, node.statusTakes = 2*ordinary, 2*ordinary
 	client := &nodeClient{base: node.server.URL, token: "t", http: httpx.Client(ordinary)}
 
 	var stdout bytes.Buffer

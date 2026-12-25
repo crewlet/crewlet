@@ -2443,7 +2443,8 @@ refused once more; run the command again.
 
 A readmission that cannot be **judged** is refused too, writing nothing:
 `503 readmission_unjudged`, when the positions register, a published
-floor or a log's first surviving sequence could not be read. The node
+floor or a log's first surviving sequence could not be read, or the fleet has
+re-anchored a log and this node hasn't applied that yet. The node
 is not told to catch up; ask
 again, on this node or through another (`-api <that node>`).
 Either gesture on a node in a
@@ -2656,7 +2657,9 @@ The four cases are where the log is followed **from**:
   generation after the evicted peer's, and every record of the generation it
   skips is void. If this node or another that isn't evicted wrote any of them,
   as before its database was replaced, the verb counts them, names the newest and
-  refuses unless you pass `-discard`. It does so in the *recreated* case too;
+  refuses unless you pass `-discard`. It does so in the *recreated* case too, and
+  counts once more after its own record is on the log. On a long log the count
+  can take a minute or more before the command answers;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.

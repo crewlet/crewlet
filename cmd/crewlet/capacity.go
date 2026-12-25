@@ -809,11 +809,13 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 					"records since). Otherwise that peer's rows are the fleet's history "+
 					"in the new generation, and this node adopts its snapshot instead")
 			discard = fs.Bool("discard", false,
-				"re-anchor a RESTORED log although it holds records this "+
-					"node's rows do not (written after the restore, by a node "+
-					"whose rows were the copy's age) or has lost some to the trim, "+
-					"accepting that they are applied on no node. Without it the verb "+
-					"refuses and names the newest of them, or which are gone")
+				"re-anchor although records are then applied on no node: "+
+					"those a RESTORED log holds that this node's rows do not (written "+
+					"after the restore, by a node whose rows were the copy's age), "+
+					"those the trim took from it, or those a node that isn't evicted, "+
+					"this one included, wrote in a generation the reanchor skips. "+
+					"Without it the verb refuses and names the newest of them, or "+
+					"which are gone")
 		})
 	if err != nil {
 		return err
@@ -853,8 +855,10 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Lacking    string                `json:"lacking"`
 		OwnCopy    bool                  `json:"own_copy"`
 	}
-	if err := client.get(ctx,
-		"/worklet/retention/reanchor?stream="+url.QueryEscape(ask.stream), &status); err != nil {
+	// WHOLE, AND AS PATIENTLY AS THE TRANSITION: it counts every record the reanchor would lose, and
+	// a peer that is gone can have left more of them than ten seconds read.
+	if err := client.patiently(reanchorRequestTimeout).get(ctx,
+		"/worklet/retention/reanchor?whole=true&stream="+url.QueryEscape(ask.stream), &status); err != nil {
 		return err
 	}
 	if strings.TrimSpace(ask.confirm) == "" {

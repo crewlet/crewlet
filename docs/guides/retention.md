@@ -435,8 +435,9 @@ for the slower of the two. The refusal names its reason, as reads do:
 - `floor_unknown` when this domain's floor or the log could not be read. An
   unknown bound refuses rather than guessing, and only for the domain whose
   bound it is. A floor that a peer published after it re-anchored the log past
-  this node refuses too, for everything but an eviction or a readmission: it
-  can't be compared with this node's rows.
+  this node refuses too, for everything but an eviction: it can't be compared
+  with this node's rows. A readmission can't be
+  [judged](#eviction) there before this node is past that reanchor.
 - `evicted` for a node the fleet has removed.
 - `wrong_stream` when the node's own checkpoint is past the log's end (judged on
   where the node's applier stands, not the state the write decided from, because
@@ -760,7 +761,7 @@ It also stops an absent node's position counting anywhere else: an evicted node'
 
 The trim counts nodes **per log**, so an eviction is a record on every log but one. The usage log, which claims no identity, carries none of its own: it counts a node until it is evicted on **every** other log, past the fence window on each. A node that one log still counts may come back, with usage days only it holds. A log a newer build adds holds no eviction from before it existed, so a node evicted earlier counts again on the usage log, and the trim can name it: evict it once more. Every node running the state log can make the gesture, whichever backends the company uses: every data node runs every one of those logs, even a company on an external tracker or a vendor's chat.
 
-**The node you run the gesture on writes every log itself**: every data node holds the whole estate, so one gesture on any data node reaches every log. A readmission is **judged** on every log before any is written, against the bound this node's own write fence holds a node to (the published floor and the log's first surviving sequence). An input it cannot read (the positions register, a floor, a log's first sequence) refuses the readmission rather than passing it unjudged: `readmission_unjudged`, with nothing written. The same gesture, once the read answers or through another node, finishes it.
+**The node you run the gesture on writes every log itself**: every data node holds the whole estate, so one gesture on any data node reaches every log. A readmission is **judged** on every log before any is written, against the bound this node's own write fence holds a node to (the published floor and the log's first surviving sequence). An input it cannot read (the positions register, a floor, a log's first sequence) refuses the readmission rather than passing it unjudged: `readmission_unjudged`, with nothing written. So does a log the fleet re-anchored and this node hasn't applied that of yet. The same gesture, once the read answers or through another node, finishes it.
 
 It is **judged once, before anything is written**: a node that still holds a live presence lease is refused, because it is still reaching the fleet and almost certainly running; an eviction would drop everything it writes and take its copies of the logs it is evicted from out of service. Stop it and wait for its `LIVE` column in `crewlet retention status` to read `no`; `-force` overrides the refusal for a node wedged in a way that still renews its lease. A refusal writes nothing to any log. If this node cannot read the presence leases at all (a coordination fault), the eviction is refused as one nobody could judge, and says so; `-force` takes it past that too, since the leases are all the judgement reads, and the node's log records that the eviction was forced unjudged. A node id no node could run under (the [`node.id`](../concepts/configuration.md#nodeid) rule: alphanumeric first, then letters, digits, `.`, `_` or `-`, at most 64 characters) is refused before anything is judged.
 
@@ -1271,11 +1272,14 @@ If this node's replicated database was lost, or replaced by an older copy, its r
 In both, the way that loses nothing comes first: if you still have the database that was replaced, stop the node, put it back with its `-wal`, and start the node again. Without it:
 
 - For skipped records, re-run with `-discard`. It gives up every record in the generations it skips, for good.
-- For rows from before the reanchor, stop the node, move its replicated database and the `-wal` beside it aside, start it empty and run the verb again there. That gives up what only the older copy held.
+- For rows from before the reanchor, on a log that still starts at its first record: stop the node, move its replicated database and the `-wal` beside it aside, start it empty and run the verb again there. That gives up what only the older copy held.
+- For rows from before the reanchor, on a log the trim has shortened: nothing brings this node on yet. **Keep the copy.** An empty database couldn't go on either, and would hold nothing. The verb says which of the two it is.
 
 What an **evicted** node wrote in a skipped generation is void without a question, since the eviction gave it up. The answer says how many such records there were.
 
-If one of those records can't be read, the verb refuses with `-discard` as well: it doesn't give up what it can't name.
+A record can also land while the verb runs, from a node that hadn't read of the reanchor yet. The verb counts again once its own record is on the log. If it finds one, it stops there, with nothing else committed, and names it.
+
+If one of those records can't be read, the verb refuses with `-discard` as well: it doesn't give up what it can't name. For a record signed under a key this node doesn't hold, it names the record and the key: add that key to the node's `secrets.keys`, restart it and re-run.
 
 ### A node that was away since before a restore
 

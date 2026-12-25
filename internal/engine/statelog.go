@@ -1665,6 +1665,9 @@ func (s *stateLog) Readmissible(ctx context.Context, nodeID string) error {
 			continue
 		}
 		bound, err := s.readmissionBound(ctx, running, floors)
+		if errors.Is(err, statelog.ErrFloorAhead) {
+			return &ReadmissionUnjudged{Node: nodeID, Log: running.domain.Name(), Behind: true, Err: err}
+		}
 		if err != nil {
 			return unjudged(running.domain.Name(), fmt.Errorf("read its readmission bound: %w", err))
 		}

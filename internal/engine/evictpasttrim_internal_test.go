@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -13,7 +14,11 @@ import (
 // within moments of its start, that this node's rows compare with nothing of. The reanchor then
 // opens the generation after it, and writes go on beside that floor.
 //
-// Mutation: ask the floor of that eviction too.
+// A READMISSION IS NOT LET PAST IT, and says why: A's position is judged against that floor, and
+// nothing failed to be read.
+//
+// Mutations: ask the floor of that eviction too; tell the readmission that the bound couldn't be
+// read.
 func TestANodeLeftBehindEvictsAPeerThatTrimmed(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
@@ -36,6 +41,12 @@ func TestANodeLeftBehindEvictsAPeerThatTrimmed(t *testing.T) {
 	if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: d.a.Node.ID,
 		OpID: statelog.NewOpID(time.Now(), "gone-for-good"), By: gateOperator, Force: true}); err != nil || !res.Complete() {
 		t.Fatalf("B's eviction of A = %+v, %v, want every log to hold it", res, err)
+	}
+	_, err := e.core.Load().gate.Readmit(t.Context(), GateRequest{Node: d.a.Node.ID,
+		OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator})
+	var unjudged *ReadmissionUnjudged
+	if !errors.As(err, &unjudged) || !unjudged.Behind || unjudged.Log != domain {
+		t.Fatalf("B's readmission of A = %v, want it unjudged because B is behind A's reanchor of %s", err, domain)
 	}
 	view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
 	if err != nil {

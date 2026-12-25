@@ -70,6 +70,13 @@ func TestANodeThatLostItsDatabaseGivesUpNothingUnasked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if !opened {
+				// A STATUS THAT HAS NO TIME TO COUNT SAYS SO, never that nothing is lost.
+				short, err := e.ReanchorStatusWithin(t.Context(), running.spec.Name, time.Nanosecond)
+				if err != nil || short.Uncounted == "" || short.Discards != nil || view.Uncounted != "" {
+					t.Fatalf("in no time the status answers %+v (%v), want it to say that it didn't count", short, err)
+				}
+			}
 			ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
 			plan, err := e.Reanchor(t.Context(), ask)
 			if !opened {
