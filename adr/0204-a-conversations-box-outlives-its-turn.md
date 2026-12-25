@@ -117,6 +117,11 @@
   - `internal/sandbox.TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster`
   - `internal/sandbox.TestABoxKeptOnANodesDiskIsNotAskedOfTheCell`
   - `internal/maintenance.TestWhyAKeptHomeWentIsSweptAtTheAgeItsBoxIsContinuedIn`
+  - `internal/sandbox.TestTheThirdFailedRestoreMakesANewBoxBesideTheSealedOne`
+  - `internal/sandbox.TestWhatSaysNothingOfTheSealedBoxCostsItNoTry`
+  - `internal/sandbox.TestAnEngineThatDiesInARestoreHasTriedIt`
+  - `internal/executordomain.TestOneTakeOfASealedBoxIsCountedOnce`
+  - `internal/engine.TestAMessageWaitsForItsConversationsBoxAsLongAsAnOutageLasts`
 - **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a Go build's box (1,047 MiB sealed) sealed cold in 62-66 s and a synthetic box at the 1,280 MiB bound in 66-71 s (unpaced, one cold seal 168 s under a disk spike), five runs each on two cores uploading at 22 MB/s, the slowest store pace the seal's codec still outruns; the bound box restored in a median 45 s. A kubernetes home's node-local floor, on kind (Kubernetes v1.37.0, one node, the `local-path` provisioner, no attach) over five rounds with a home of 46,900 files and 3,484 MiB: a new claim bound 2.1-3.4 s after it and its first pod were made, that pod ready at 3.7-4.7 s; a new pod on the kept claim ready in 0.6-0.9 s, every file and byte there; a deleted claim's volume gone in 5.2-10.1 s. A cloud volume's attach, and a force-detach from a lost node, come on top
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
@@ -293,6 +298,17 @@ shows that the box was at fault: then it goes and the turn is told
 (`unstartable`). Where the new box fails too, the kept one is tried again. A
 relaunch in the box its own turn worked in is not this: that box holds a half-made
 setup over the turn's own job, and goes.
+
+**A sealed box is tried by the same bound, counted on its row**, since each try
+may be another node's. The take counts, so an engine that dies in a restore has
+tried it, and a failure that says nothing of the box takes its try back as it
+gives the box back: the log, the object store or the cell did not answer, or the
+node's restores stayed busy. An object that gave no byte is a store that is out;
+one that began and broke off is counted, since it may never be whole. A launch
+that ends uncounted leaves its message waiting aside on the seat's inbox under a
+key of the conversation, tried again by a timer: a failed message's own backoff
+spends its deliveries within minutes, and a park would hold the seat's other
+conversations, which need nothing of this box. The box's age bounds the wait.
 
 **The record lies beside the boxes, never in the node's database.** Only the
 host whose disk holds a box has to agree that it is kept, and the record must
