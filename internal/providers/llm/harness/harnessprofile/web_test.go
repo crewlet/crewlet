@@ -352,7 +352,7 @@ func TestAWebDenialKeepsEverySeatArgumentButTheWeb(t *testing.T) {
 // setting the seats' file carries is in the denial's, byte for byte.
 func TestASeededWebDenialKeepsEverySeatSettingButTheWeb(t *testing.T) {
 	t.Parallel()
-	const allows = `,{"action":"webfetch","resource":"*","effect":"allow"},{"action":"websearch","resource":"*","effect":"allow"}`
+	const allows = `,{"action":"websearch","resource":"*","effect":"allow"}`
 	for _, name := range BuiltinNames() {
 		p, _ := Builtin(name)
 		if p.WebDenial == nil || p.WebDenial.SeedFiles == nil {

@@ -200,6 +200,9 @@ func TestTheHarnessesAProxyHolds(t *testing.T) {
 		if got := profile.FetchesThroughProxy(); got != want {
 			t.Errorf("%s runs behind the proxy: %t, want %t", name, got, want)
 		}
+		if got, want := profile.FetchesThroughEngine(), name == "opencode" || name == "kimi-code"; got != want {
+			t.Errorf("%s is offered the engine's fetch: %t, want %t", name, got, want)
+		}
 	}
 	denied, err := harnessprofile.Load("claude-code", map[string]any{"web_tools": "denied"})
 	if err != nil || denied.FetchesThroughProxy() {

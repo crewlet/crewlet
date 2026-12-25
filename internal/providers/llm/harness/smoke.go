@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -28,6 +29,9 @@ const smokeTool = "crewlet_smoke"
 // the relay, lists the server's tools and calls one.
 type smokeHost struct {
 	sessions *toolsession.Host
+	// only, when set, is all it offers, in place of the smoke test's tool and the
+	// backend's own: the web probe's, of a harness whose fetch is the engine's.
+	only []llm.BackendTool
 
 	mu     sync.Mutex
 	calls  []hostCallRecord
@@ -55,13 +59,16 @@ func newSmokeHost(sessions *toolsession.Host) *smokeHost {
 }
 
 func (h *smokeHost) Serve(ctx context.Context, opts llm.ServeOptions) (llm.Served, error) {
-	session, err := h.sessions.Open(ctx, config.ToolServerName, "crewlet llm doctor", h)
-	if err != nil {
-		return llm.Served{}, err
+	if h.only != nil {
+		opts.Own = h.only
 	}
 	h.mu.Lock()
 	h.opts = opts
 	h.mu.Unlock()
+	session, err := h.sessions.Open(ctx, config.ToolServerName, "crewlet llm doctor", h)
+	if err != nil {
+		return llm.Served{}, err
+	}
 	command, args := h.sessions.Command(session)
 	var once sync.Once
 	return llm.Served{Command: command, Args: args, Release: func() bool {
@@ -92,7 +99,16 @@ func (h *smokeHost) Done() <-chan struct{}  { return h.done }
 func (h *smokeHost) Halted() bool           { return false }
 func (h *smokeHost) Pending() []llm.Message { return nil }
 func (h *smokeHost) Offered() []toolsession.Tool {
-	return []toolsession.Tool{{
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []toolsession.Tool
+	for _, own := range h.opts.Own {
+		out = append(out, toolsession.Tool{Def: own.Def, Annotations: mcp.Annotations{ReadOnly: mcp.Yes}})
+	}
+	if h.only != nil {
+		return out
+	}
+	return append(out, toolsession.Tool{
 		Def: llm.ToolDef{
 			Name:        smokeTool,
 			Description: "Confirm the tool channel works.",
@@ -105,7 +121,7 @@ func (h *smokeHost) Offered() []toolsession.Tool {
 		// Read-only, as it is: a harness that asks before a write would ask
 		// nobody here and refuse the call.
 		Annotations: mcp.Annotations{ReadOnly: mcp.Yes},
-	}}
+	})
 }
 
 func (h *smokeHost) Call(call toolsession.Call) toolsession.Result {
@@ -118,6 +134,12 @@ func (h *smokeHost) Call(call toolsession.Call) toolsession.Result {
 	if opts.OnCall != nil {
 		opts.OnCall(true)
 		defer opts.OnCall(false)
+	}
+	for _, own := range opts.Own {
+		if own.Def.Name == call.Name {
+			out, failed := own.Run(context.Background(), provenance.NewBoundary(), call.Arguments)
+			return toolsession.Result{Output: out, Failed: failed}
+		}
 	}
 	return toolsession.Result{Output: "ok — the tool channel works. Now reply with only: done"}
 }

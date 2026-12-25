@@ -396,15 +396,24 @@ const (
 	FetchProxied HostFetch = "proxied"
 	// FetchRefused is a harness that refuses such an address itself.
 	FetchRefused HostFetch = "refused"
+	// FetchEngine is a harness whose own fetch neither holds, so it is off, and a
+	// run with tools is offered the engine's in its place.
+	FetchEngine HostFetch = "engine"
 )
 
 // Valid reports whether f is a value this package knows.
-func (f HostFetch) Valid() bool { return f == FetchProxied || f == FetchRefused }
+func (f HostFetch) Valid() bool { return f == FetchProxied || f == FetchRefused || f == FetchEngine }
 
 // FetchesThroughProxy reports whether a call of this profile runs behind the
 // engine's proxy: its web is on, and a proxy is what holds its fetch.
 func (p *Profile) FetchesThroughProxy() bool {
 	return p.HostTools != nil && p.HostTools.Fetch == FetchProxied && p.EffectiveWebTools() == WebToolsAllowed
+}
+
+// FetchesThroughEngine reports whether a call of this profile with tools is
+// offered the engine's own web fetch: its web is on, and its harness's is off.
+func (p *Profile) FetchesThroughEngine() bool {
+	return p.HostTools != nil && p.HostTools.Fetch == FetchEngine && p.EffectiveWebTools() == WebToolsAllowed
 }
 
 // Leftover is tools no switch removes, and why they may stay: what they reach.
@@ -2269,8 +2278,8 @@ func (p *Profile) validateHostTools(add func(string, ...any)) {
 	switch {
 	case h.Fetch == "":
 	case !h.Fetch.Valid():
-		add("host_tools.fetch is %q: use %q or %q", h.Fetch, FetchProxied, FetchRefused)
-	case len(h.Web) == 0:
+		add("host_tools.fetch is %q: use %q, %q or %q", h.Fetch, FetchProxied, FetchRefused, FetchEngine)
+	case len(h.Web) == 0 && h.Fetch != FetchEngine:
 		add("host_tools.fetch is set, but host_tools.web names no web tool")
 	}
 	for i, left := range h.Leftovers {

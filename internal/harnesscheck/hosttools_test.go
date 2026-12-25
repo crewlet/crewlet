@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -75,7 +76,11 @@ func (f *fact) offersOnlyItsStatedTools(t *testing.T) {
 				f.broke("%s: %v", what, err)
 				continue
 			}
-			f.offered(what, f.check.server.Asked()[before:], names, web, profile.HostTools.Web)
+			own := profile.HostTools.Web
+			if profile.FetchesThroughEngine() {
+				own = nil // the engine's fetch is its web, and a search of its own may need a service
+			}
+			f.offered(what, f.check.server.Asked()[before:], names, web, own)
 		}
 	}
 }
@@ -158,9 +163,11 @@ func pixel(t *testing.T) []byte {
 type phaseHost struct {
 	sessions *toolsession.Host
 	done     chan struct{}
+	own      []llm.BackendTool
 }
 
-func (h *phaseHost) Serve(ctx context.Context, _ llm.ServeOptions) (llm.Served, error) {
+func (h *phaseHost) Serve(ctx context.Context, opts llm.ServeOptions) (llm.Served, error) {
+	h.own = opts.Own
 	session, err := h.sessions.Open(ctx, config.ToolServerName, "the check's phase", h)
 	if err != nil {
 		return llm.Served{}, err
@@ -177,10 +184,20 @@ func (h *phaseHost) Done() <-chan struct{}  { return h.done }
 func (h *phaseHost) Halted() bool           { return false }
 func (h *phaseHost) Pending() []llm.Message { return nil }
 func (h *phaseHost) Offered() []toolsession.Tool {
-	return []toolsession.Tool{{Def: llm.ToolDef{Name: phaseTool, Description: "The phase's one tool.",
+	out := []toolsession.Tool{{Def: llm.ToolDef{Name: phaseTool, Description: "The phase's one tool.",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{"ok": map[string]any{"type": "boolean"}}}},
 		Annotations: mcp.Annotations{ReadOnly: mcp.Yes}}}
+	for _, own := range h.own {
+		out = append(out, toolsession.Tool{Def: own.Def, Annotations: mcp.Annotations{ReadOnly: mcp.Yes}})
+	}
+	return out
 }
-func (h *phaseHost) Call(toolsession.Call) toolsession.Result {
+func (h *phaseHost) Call(call toolsession.Call) toolsession.Result {
+	for _, own := range h.own {
+		if own.Def.Name == call.Name {
+			out, failed := own.Run(context.Background(), provenance.NewBoundary(), call.Arguments)
+			return toolsession.Result{Output: out, Failed: failed}
+		}
+	}
 	return toolsession.Result{Output: "ok"}
 }

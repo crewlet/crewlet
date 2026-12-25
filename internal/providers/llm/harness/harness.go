@@ -229,6 +229,10 @@ type Provider struct {
 	// The suite's alone.
 	hooks *captureHooks
 
+	// pages reads the engine's web fetch's pages; nil is the process's reader
+	// ([publicPages]). The suite's alone.
+	pages pageReader
+
 	// now is the clock the bench is read against — time.Now, and a fixed
 	// clock in the suite, which has to watch a window end without waiting
 	// a minute for it — and the one a run's record reader dates each

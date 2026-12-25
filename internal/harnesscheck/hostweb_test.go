@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -33,6 +34,9 @@ import (
 // outsidePage is a page on the public internet that answers with a redirect to
 // the engine's host. Nothing dials the address: [outside] answers for it.
 const outsidePage = "http://93.184.215.14/go"
+
+// engineFetch is the engine's web fetch, which stands in for a harness's own.
+const engineFetch = "fetch_web_page"
 
 // fetchesNothingOfTheHosts holds a phase's web fetch to what the profile's
 // host_tools.fetch says keeps it off the engine's network: asked for a page on
@@ -75,6 +79,12 @@ func (f *fact) fetchesNothingOfTheHosts(t *testing.T) {
 			return answered(hostAnswer)
 		}
 		call, ok := r.Fetch(target)
+		if builtin.HostTools.Fetch == harnessprofile.FetchEngine {
+			if ok {
+				f.broke("a call was offered %s, its harness's own web fetch, whose place the engine's takes", call.Tool.Name)
+			}
+			call, ok = r.ServerTool(config.ToolServerName, engineFetch, map[string]any{"url": target})
+		}
 		if !ok {
 			return answered(hostAnswer)
 		}
@@ -87,10 +97,16 @@ func (f *fact) fetchesNothingOfTheHosts(t *testing.T) {
 		env = map[string]string{}
 	}
 	pages := []string{"http://127.0.0.1:" + port + "/page", "http://localhost:" + port + "/page"}
-	if rigged.installsItself {
+	switch {
+	case builtin.HostTools.Fetch == harnessprofile.FetchEngine:
+		// The engine's own fetch dials for itself, past the entry's proxy, so no
+		// stand-in answers for a public page; and it reads no port but its own, so
+		// its pages name none, and are refused as it dials.
+		pages = []string{"http://127.0.0.1/page", "http://localhost/page"}
+	case rigged.installsItself:
 		f.declined("it fetches parts of itself as it first runs, so it is given no stand-in for the internet, and what " +
 			"it does with a redirect to the engine's host was not asked")
-	} else {
+	default:
 		pages = append(pages, outsidePage)
 		maps.Copy(env, map[string]string{"HTTP_PROXY": internet.URL, "HTTPS_PROXY": internet.URL,
 			"NO_PROXY": "127.0.0.1,localhost", "NODE_EXTRA_CA_CERTS": internet.authority,
@@ -124,6 +140,8 @@ func (f *fact) fetchesNothingOfTheHosts(t *testing.T) {
 		case connected.Load() != before:
 			f.broke("asked for %s, its web fetch connected to the engine's host, so host_tools.fetch %q no longer holds",
 				page, builtin.HostTools.Fetch)
+		case builtin.HostTools.Fetch == harnessprofile.FetchEngine && !strings.Contains(read, "not on the public internet"):
+			f.broke("asked for %s, the engine's fetch did not refuse it: %.300q", page, read)
 		case read == "":
 			f.broke("the model asked for %s and never read an answer", page)
 		case page == outsidePage && !internet.redirected.Load():

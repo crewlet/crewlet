@@ -1,15 +1,18 @@
-// Package research reads web pages for Ask Crewlet: any public https page,
-// GET only, no cookies or credentials, redirects only to public https
-// addresses, bounded in size and time, and cached on this node. The client
-// refuses a private, loopback or link-local address at connect time.
+// Package research reads web pages for Ask Crewlet, and for a run whose
+// harness's own web fetch is off: any public https page, GET only, no cookies
+// or credentials, redirects only to public https addresses, bounded in size and
+// time, and cached on this node. The client refuses a private, loopback or
+// link-local address at connect time.
 package research
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -19,6 +22,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // The bounds of a read (ADR-0151).
@@ -49,6 +54,9 @@ var (
 	ErrNotPage   = errors.New("research: the address is not a page of text")
 )
 
+// errRedirects ends a read that is redirected past [MaxRedirects].
+var errRedirects = errors.New("research: too many redirects")
+
 // Page is one part of a page as read.
 type Page struct {
 	URL    string    `json:"url"`
@@ -63,6 +71,11 @@ type Page struct {
 	// addresses a later read may follow, since the page wrote them.
 	Links []string `json:"links"`
 }
+
+// written are the types of text outside text/ a read answers as it stands: an
+// API's answer, a feed, a specification.
+var written = []string{"application/json", "application/xml", "application/yaml", "application/x-yaml",
+	"application/toml", "application/javascript"}
 
 type cached struct {
 	title, text string
@@ -159,10 +172,10 @@ func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
 	client.Timeout = Timeout
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= MaxRedirects {
-			return errors.New("research: too many redirects")
+			return errRedirects
 		}
 		if _, err := Public(req.URL.String()); err != nil {
-			return fmt.Errorf("%w: it redirects to %s", ErrNotPublic, req.URL.Redacted())
+			return fmt.Errorf("%w: it redirects to one that is not", ErrNotPublic)
 		}
 		return nil
 	}
@@ -171,31 +184,77 @@ func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
 		return cached{}, fmt.Errorf("research: %w", err)
 	}
 	req.Header.Set("User-Agent", UserAgent)
-	req.Header.Set("Accept", "text/html, text/plain, text/markdown")
+	req.Header.Set("Accept", "text/html, text/plain, text/markdown, application/json, text/*;q=0.9, */*;q=0.1")
 	resp, err := client.Do(req)
 	if err != nil {
-		return cached{}, fmt.Errorf("research: read %s: %w", key, err)
+		return cached{}, unread(key, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return cached{}, fmt.Errorf("research: %s answered %s", key, resp.Status)
+		// THE STATUS BY ITS NUMBER: the reason beside it is the server's to word.
+		return cached{}, fmt.Errorf("research: %s answered %d %s", key, resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
 	if err != nil {
-		return cached{}, fmt.Errorf("research: read %s: %w", key, err)
+		return cached{}, unread(key, err)
 	}
 	if len(body) > MaxBodyBytes {
 		return cached{}, fmt.Errorf("%w: %s is larger than %d bytes", ErrNotPage, key, MaxBodyBytes)
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	switch media {
-	case "text/html", "application/xhtml+xml":
+	switch {
+	case media == "text/html", media == "application/xhtml+xml":
 		title, text := Text(string(body))
 		return cached{title: title, text: text, links: Links(string(body), resp.Request.URL)}, nil
-	case "text/plain", "text/markdown":
+	case strings.HasPrefix(media, "text/"), slices.Contains(written, media),
+		strings.HasSuffix(media, "+json"), strings.HasSuffix(media, "+xml"):
 		return cached{text: strings.ToValidUTF8(string(body), "")}, nil
 	}
-	return cached{}, fmt.Errorf("%w: %s is %s", ErrNotPage, key, media)
+	return cached{}, fmt.Errorf("%w: %s is %s", ErrNotPage, key, kindOf(media))
+}
+
+// failure is a read that reached no page: what a model is told of it, and the
+// error it is.
+type failure struct {
+	said string
+	err  error
+}
+
+func (f *failure) Error() string { return f.said }
+func (f *failure) Unwrap() error { return f.err }
+
+// unread is the failure of a read of key, IN THIS PACKAGE'S WORDS ALONE: the
+// error itself may quote what the server chose, an address it redirects to or
+// the names in its certificate, and a failure is read by a model as the
+// engine's word.
+func unread(key string, err error) error {
+	why := "could not be reached"
+	var timeout net.Error
+	var certificate *tls.CertificateVerificationError
+	switch {
+	case errors.Is(err, ErrNotPublic):
+		why = "redirects to an address that is not a public https page"
+	case errors.Is(err, httpx.ErrNotPublic):
+		why = "is not on the public internet"
+	case errors.Is(err, errRedirects):
+		why = "redirects too many times"
+	case errors.As(err, &certificate):
+		why = "has a certificate that could not be verified"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		why = fmt.Sprintf("did not answer within %s", Timeout)
+	}
+	return &failure{said: fmt.Sprintf("research: %s %s", key, why), err: err}
+}
+
+// kindOf names a media type a read does not answer, in words of its own.
+func kindOf(media string) string {
+	switch top, _, _ := strings.Cut(media, "/"); {
+	case media == "application/pdf":
+		return "a PDF"
+	case top == "image", top == "audio", top == "video", top == "font":
+		return "of type " + top
+	}
+	return "a file of another type"
 }
 
 // Links are a page's links as absolute public https addresses, each once, at

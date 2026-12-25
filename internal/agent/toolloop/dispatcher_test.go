@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 )
@@ -869,5 +870,91 @@ func TestANoteWaitingAsTheHarnessRunsItsOwnToolsEndsTheRun(t *testing.T) {
 	}
 	if strings.Contains(res.Text, "never reached in this run") {
 		t.Errorf("the first run went on past the note: %q", res.Text)
+	}
+}
+
+// A BACKEND'S OWN TOOL IS A CALL LIKE THE PHASE'S. It is offered beside the
+// phase's, answers under the boundary the phase's messages carry, is on the
+// conversation, and is counted and fenced as every call is; the surface never
+// sees it. One named as the phase names a tool is refused, since a call of that
+// name would run either.
+//
+// Mutation: admit it through the surface, leave it out of what a run is offered,
+// or drop the clash check.
+func TestABackendsOwnToolIsHeldToThePhasesGates(t *testing.T) {
+	t.Parallel()
+	boundary := provenance.NewBoundary()
+	var under provenance.Boundary
+	own := llm.BackendTool{Def: llm.ToolDef{Name: "look", Description: "look",
+		Parameters: map[string]any{"type": "object"}},
+		Run: func(_ context.Context, b provenance.Boundary, _ map[string]any) (string, bool) {
+			under = b
+			return "seen", false
+		}}
+	surf := newSurface("post")
+	prov := script(runOf(calling("", "look"), calling("", "look"), calling("", "look")))
+	prov.Own = []llm.BackendTool{own}
+	res, err := run(t, toolloop.Config{Provider: prov, Surface: surf, MaxRounds: 2, Boundary: boundary})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := prov.Results(); len(got) == 0 || got[0].Output != "seen" || got[0].Failed || under != boundary {
+		t.Errorf("the backend's tool answered %+v under %q, want its own words under %q", got, under, boundary)
+	}
+	if got := surf.calls(); len(got) != 0 {
+		t.Errorf("the surface ran %v, want nothing", got)
+	}
+	if !res.ExhaustedRounds || res.RoundsUsed != 2 || len(toolResults(res.Messages)) != 2 {
+		t.Errorf("rounds %d, exhausted %v, %d results on the conversation: want the two rounds' two calls",
+			res.RoundsUsed, res.ExhaustedRounds, len(toolResults(res.Messages)))
+	}
+
+	clash := script(runOf(calling("", "look")))
+	clash.Own = []llm.BackendTool{own}
+	if _, err := run(t, toolloop.Config{Provider: clash, Surface: newSurface("look"), MaxRounds: 1}); err == nil ||
+		!strings.Contains(err.Error(), `"look"`) {
+		t.Errorf("a phase and its backend both offered look: %v", err)
+	}
+}
+
+// ownOnce is a script whose backend offers its own tools to its first run alone, as
+// a phase that moved to another provider of its chain is served.
+type ownOnce struct{ *llmtest.Script }
+
+func (o ownOnce) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	defer func() { o.Own = nil }()
+	return o.Script.Complete(ctx, req)
+}
+
+// A BACKEND'S OWN TOOL IS WAITED FOR ON THE RUN IT WAS OFFERED TO: the last round's
+// call of one runs before the run ends, and a later run's call of one that run was
+// never offered, which its harness refuses itself, is not waited for.
+//
+// Mutation: read what is offered off the surface alone, or off any run of the
+// phase.
+func TestABackendsOwnToolIsWaitedForOnItsRunAlone(t *testing.T) {
+	t.Parallel()
+	var looked atomic.Int32
+	own := []llm.BackendTool{{Def: llm.ToolDef{Name: "look", Description: "look", Parameters: map[string]any{"type": "object"}},
+		Run: func(context.Context, provenance.Boundary, map[string]any) (string, bool) {
+			looked.Add(1)
+			return "seen", false
+		}}}
+	both := llmtest.Response{Calls: []llmtest.Call{{ID: "p", Name: "post"}, {ID: "l", Name: "look"}}}
+	last := script(runOf(both, calling("", "post")))
+	last.Own = own
+	if _, err := run(t, toolloop.Config{Provider: last, Surface: newSurface("post"), MaxRounds: 1}); err != nil ||
+		looked.Load() != 1 || last.Late() != 0 {
+		t.Errorf("the last round's look ran %d time(s), %d request(s) after the end, %v", looked.Load(), last.Late(), err)
+	}
+
+	moved := script(runOf(says("no submission")),
+		runOf(llmtest.Response{Calls: []llmtest.Call{{ID: "l", Name: "look", Unknown: true}, {ID: "p", Name: "post"}}}, calling("", "post")))
+	moved.Own = own
+	surf := newSurface("post", "submit_work")
+	if _, err := run(t, toolloop.Config{Provider: ownOnce{moved}, Surface: surf, MaxRounds: 2,
+		TerminateAfter: []string{"submit_work"}}); err != nil || !slices.Equal(surf.calls(), []string{"post"}) || len(moved.Results()) != 1 {
+		t.Errorf("a run that was not offered look ran %v and asked its model again past the last round (%d calls sent), %v",
+			surf.calls(), len(moved.Results()), err)
 	}
 }

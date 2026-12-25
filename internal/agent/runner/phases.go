@@ -1347,6 +1347,7 @@ func (r *Runner) runPhase(ctx context.Context, in phaseRun) (_ context.Context, 
 	res, err := toolloop.Run(ctx, toolloop.Config{
 		Provider: provider, Messages: messages, Surface: surface,
 		Host: r.cfg.Sessions, ServerTitle: sessionTitle(r.cfg.Seat, ph),
+		Boundary: r.cfg.Turn.Context.FenceBoundary(),
 		// The chain's head, standing in until a completion names the serving member
 		// (toolloop.Config).
 		ProviderKey: members[0].Key,

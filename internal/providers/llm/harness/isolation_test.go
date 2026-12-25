@@ -301,7 +301,6 @@ func TestSeededSettingsFilesAreValidJSONThatKeepsTheWebOn(t *testing.T) {
 		"opencode": {".crewlet-config/opencode.json", harnessprofile.SeedWork,
 			[]string{
 				`"permissions":[{"action":"*","resource":"*","effect":"deny"},`,
-				`{"action":"webfetch","resource":"*","effect":"allow"}`,
 				`{"action":"websearch","resource":"*","effect":"allow"}`,
 			},
 			[]string{`"ask"`, `"permission":`}},

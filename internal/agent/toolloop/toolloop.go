@@ -1064,6 +1064,11 @@ type Config struct {
 	// which sees only what that round is handed.
 	Images []llm.Image
 
+	// Boundary is the token Messages' fences carry, which a tool of the
+	// backend's ([llm.BackendTool]) fences what it read under. Invalid, that
+	// tool's fences carry a token of their own.
+	Boundary provenance.Boundary
+
 	// MaxRounds bounds the model requests. Required and positive.
 	MaxRounds int
 
