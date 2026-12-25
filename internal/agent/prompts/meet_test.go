@@ -38,6 +38,12 @@ func TestTheMeetContractIsToldOnlyToARunOfferedTheCall(t *testing.T) {
 			strings.Contains(text, "open to a meet")) {
 			t.Errorf("%s: the section does not say when to call a meet, or asks for a mark:\n%s", name, text)
 		}
+		for _, reason := range []string{"written answer waits for your turn to end and theirs to run",
+			"comes back within your turn", "asking or answering"} {
+			if tc.told && !strings.Contains(text, reason) {
+				t.Errorf("%s: the section gives no reason to meet, without %q:\n%s", name, reason, text)
+			}
+		}
 	}
 }
 

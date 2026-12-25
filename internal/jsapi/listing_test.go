@@ -1,6 +1,7 @@
 package jsapi_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -653,8 +654,8 @@ func TestTheStreamNamesAreAskedAPageAtATime(t *testing.T) {
 // twice, the one it stood for not at all — and a mailbox sweep that read the
 // listing judged a live mailbox absent. So an unread consumer fails the
 // listing; one every peer of which is offline is listed from the leader's own
-// record, as the leader lists it; and one a newer server made with what this
-// one does not support is listed with the reason, and no info.
+// record, which names it in its configuration alone; and one a newer server made
+// with what this one does not support is listed with the reason, and no info.
 func TestAConsumerListingSaysWhatEveryConsumerIs(t *testing.T) {
 	t.Parallel()
 	subject := fmt.Sprintf(server.JSApiConsumerListT, "S")
@@ -662,10 +663,15 @@ func TestAConsumerListingSaysWhatEveryConsumerIs(t *testing.T) {
 		return &server.ConsumerInfo{Stream: "S", Name: name,
 			Config: &server.ConsumerConfig{Durable: name}}
 	}
+	// record is what the leader lists for a consumer nobody is left to answer for
+	// (server/jetstream_cluster.go, jsClusteredConsumerListRequest).
+	record := func(cfg server.ConsumerConfig) *server.ConsumerInfo {
+		return &server.ConsumerInfo{Config: &cfg}
+	}
 	page := func(consumers []*server.ConsumerInfo, missing []string, offline map[string]string) server.JSApiConsumerListResponse {
 		return server.JSApiConsumerListResponse{
 			ApiResponse: server.ApiResponse{Type: server.JSApiConsumerListResponseType},
-			ApiPaged:    server.ApiPaged{Total: 4, Offset: 0, Limit: 256},
+			ApiPaged:    server.ApiPaged{Total: 5, Offset: 0, Limit: 256},
 			Consumers:   consumers, Missing: missing, Offline: offline,
 		}
 	}
@@ -687,8 +693,9 @@ func TestAConsumerListingSaysWhatEveryConsumerIs(t *testing.T) {
 	t.Run("listed_offline_and_missing_with_info", func(t *testing.T) {
 		t.Parallel()
 		got, err := list(t, page(
-			[]*server.ConsumerInfo{info("a"), info("c"), info("d")},
-			[]string{"b", "d"}, map[string]string{"b": "unsupported feature"}))
+			[]*server.ConsumerInfo{info("a"), info("c"),
+				record(server.ConsumerConfig{Durable: "d"}), record(server.ConsumerConfig{Name: "e"})},
+			[]string{"b", "d", "e"}, map[string]string{"b": "unsupported feature"}))
 		if err != nil {
 			t.Fatalf("Consumers: %v", err)
 		}
@@ -698,22 +705,23 @@ func TestAConsumerListingSaysWhatEveryConsumerIs(t *testing.T) {
 			switch {
 			case c.Name == "b" && (c.Info != nil || c.Offline != "unsupported feature"):
 				t.Errorf("the offline consumer = %+v, want its reason and no info", c)
-			case c.Name != "b" && (c.Info == nil || c.Info.Config.Durable != c.Name):
+			case c.Name != "b" && (c.Info == nil || c.Info.Name != c.Name || c.Info.Stream != "S" ||
+				cmp.Or(c.Info.Config.Durable, c.Info.Config.Name) != c.Name):
 				t.Errorf("consumer %s = %+v, want its info", c.Name, c)
 			}
 		}
-		if want := []string{"a", "b", "c", "d"}; !slices.Equal(names, want) {
+		if want := []string{"a", "b", "c", "d", "e"}; !slices.Equal(names, want) {
 			t.Errorf("listed %v, want %v once each, in order", names, want)
 		}
 	})
 	t.Run("one_unread", func(t *testing.T) {
 		t.Parallel()
 		_, err := list(t, page(
-			[]*server.ConsumerInfo{info("a"), info("c"), info("d")},
-			[]string{"b"}, nil))
+			[]*server.ConsumerInfo{info("a"), info("c"), info("d"), record(server.ConsumerConfig{})},
+			[]string{"b", "e"}, nil))
 		var unread *jsapi.UnreadError
-		if !errors.As(err, &unread) || !slices.Equal(unread.Consumers, []string{"b"}) {
-			t.Fatalf("a page naming b missing = %v, want an UnreadError naming b", err)
+		if !errors.As(err, &unread) || !slices.Equal(unread.Consumers, []string{"b", "e"}) {
+			t.Fatalf("a page naming b missing, and e with a record that doesn't name it, = %v, want an UnreadError naming both", err)
 		}
 	})
 	t.Run("no_stream", func(t *testing.T) {
@@ -731,25 +739,38 @@ func TestAConsumerListingSaysWhatEveryConsumerIs(t *testing.T) {
 //
 // Whoever asks may be deciding whether a server can go, so a stream whose leader
 // did not answer in time is named as one that did not, rather than left out, and one
-// every copy of which is offline keeps the metadata leader's own record of it.
+// every copy of which is offline keeps the metadata leader's own record of it. One with a
+// copy on its way says so, and is to be kept in as many as it goes back to.
 //
-// Mutation: drop the missing names, or let a missing name stand over its info.
+// Mutation: drop the missing names, or let a missing name stand over its info, or give a
+// lowered stream the count it has meanwhile.
 func TestAStreamListingNamesTheStreamsThatCouldNotSayTheirCopies(t *testing.T) {
 	t.Parallel()
-	names := []string{"A", "B", "C", "D"}
+	names := []string{"A", "B", "C", "D", "E", "F"}
 	f := fakeBroker(t, server.JSApiStreamList, func(_ int, req []byte) any {
 		offset := offsetOf(req)
 		page := server.JSApiStreamListResponse{
 			ApiResponse: server.ApiResponse{Type: server.JSApiStreamListResponseType},
 			ApiPaged:    server.ApiPaged{Total: len(names), Offset: offset, Limit: 3},
-			Missing:     []string{"B", "C"},
 		}
 		for _, name := range names[min(offset, len(names)):min(offset+3, len(names))] {
+			if name == "B" || name == "C" {
+				page.Missing = append(page.Missing, name)
+			}
 			switch name {
 			case "B":
 			case "D":
 				page.Streams = append(page.Streams, &server.StreamInfo{
 					Config: server.StreamConfig{Name: name, Replicas: 1, Storage: server.FileStorage}})
+			case "E":
+				page.Streams = append(page.Streams, &server.StreamInfo{
+					Config: server.StreamConfig{Name: name, Replicas: 2, Storage: server.FileStorage,
+						Metadata: map[string]string{jsprovision.RefillCopies: "3"}},
+					Cluster: &server.ClusterInfo{Leader: "node-b"}})
+			case "F":
+				page.Streams = append(page.Streams, &server.StreamInfo{
+					Config:  server.StreamConfig{Name: name, Replicas: 3, Storage: server.FileStorage},
+					Cluster: &server.ClusterInfo{Leader: "node-a", Desired: &server.DesiredClusterInfo{}}})
 			default:
 				page.Streams = append(page.Streams, &server.StreamInfo{
 					Config: server.StreamConfig{Name: name, Replicas: 3, Storage: server.FileStorage},
@@ -780,6 +801,8 @@ func TestAStreamListingNamesTheStreamsThatCouldNotSayTheirCopies(t *testing.T) {
 		{Name: "B", Unanswered: true},
 		{Name: "C", Replicas: 3, Leader: "node-a", Peers: copies(true)},
 		{Name: "D", Replicas: 1},
+		{Name: "E", Replicas: 3, Moving: true, Leader: "node-b"},
+		{Name: "F", Replicas: 3, Moving: true, Leader: "node-a"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("listed\n%+v\nwant\n%+v", got, want)

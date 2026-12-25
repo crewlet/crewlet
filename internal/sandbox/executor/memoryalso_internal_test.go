@@ -215,7 +215,7 @@ func TestAStatedPlaceIsEmptiedWholeAndNeverForgotten(t *testing.T) {
 			if err := box.WriteFile(t.Context(), paths.Stream(), []byte(`{"type":"thread.started"}`+"\n")); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := writeMemoryLaunch(t.Context(), box, paths, memoryLaunch{Harness: CodexName}); err != nil {
+			if _, err := writeMemoryLaunch(t.Context(), box, paths, nil, memoryLaunch{Harness: CodexName}); err != nil {
 				t.Fatal(err)
 			}
 			if err := box.WriteFile(t.Context(), paths.memoryStated(CodexName), []byte("~/elsewhere/")); err != nil {
@@ -702,7 +702,7 @@ func TestATakeKeepsOnlyItsOwnHarnesssPlace(t *testing.T) {
 	t.Parallel()
 	r, box, _ := memoryBox(t)
 	paths := PathsFor(box)
-	if _, err := writeMemoryLaunch(t.Context(), box, paths, memoryLaunch{Harness: CodexName}); err != nil {
+	if _, err := writeMemoryLaunch(t.Context(), box, paths, nil, memoryLaunch{Harness: CodexName}); err != nil {
 		t.Fatal(err)
 	}
 	saidAt(t, box, "~/elsewhere/")
@@ -802,7 +802,7 @@ func TestAForgedRecordOfAStatedPlaceIsNeitherEmptiedNorRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, paths.Home, ".claude/keep/x.md", "the harness's own\n")
-	if _, err := writeMemoryLaunch(t.Context(), box, paths, memoryLaunch{Harness: ClaudeCodeName,
+	if _, err := writeMemoryLaunch(t.Context(), box, paths, nil, memoryLaunch{Harness: ClaudeCodeName,
 		Places: map[string]string{claudeAutoMemoryStored: rel}, Also: map[string]string{claudeAutoMemoryStored: ".claude/keep"},
 		AlsoFiles: map[string][]string{claudeAutoMemoryStored: {cm + "x.md"}}}); err != nil {
 		t.Fatal(err)
@@ -984,5 +984,45 @@ func TestAStatedPlaceCarriesWhatAKeyedScopesRowDeclares(t *testing.T) {
 	}
 	if row.alsoCarries(paths, keyed, "projects/there", keyed.stored()+"/state.sqlite", true, homeLoads{}) {
 		t.Error("an executable is carried at the stated place")
+	}
+}
+
+// A LAUNCH'S MEMORY RECORD IS TOLD BEFORE IT REPLACES THE LAST ONE, and is not written where
+// it could not be: a box whose launch then fails is known by whichever of the two it holds.
+//
+// Mutation: write the record first, or whatever the telling answers.
+func TestALaunchsMemoryRecordIsToldBeforeItReplacesTheLast(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	last, err := writeMemoryLaunch(t.Context(), box, paths, nil, memoryLaunch{Harness: CodexName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := func() string {
+		raw, readErr := box.ReadFile(t.Context(), paths.memoryLaunchRecord())
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return memoryLaunchDigest(raw)
+	}
+	refused := errors.New("the box's record could not be written")
+	var told string
+	var answer error
+	next := func(_ context.Context, digest string) error {
+		if told = digest; held() != last {
+			t.Error("the record was replaced before its digest was told")
+		}
+		return answer
+	}
+	answer = refused
+	if _, err = writeMemoryLaunch(t.Context(), box, paths, next, memoryLaunch{Harness: ClaudeCodeName}); !errors.Is(err,
+		refused) || held() != last {
+		t.Fatalf("a refused record = %v, the box holding the last one: %v", err, held() == last)
+	}
+	answer = nil
+	digest, err := writeMemoryLaunch(t.Context(), box, paths, next, memoryLaunch{Harness: ClaudeCodeName})
+	if err != nil || digest != told || held() != told {
+		t.Errorf("the record = %q, %v, told as %q, the box holding %q; want the one told", digest, err, told, held())
 	}
 }

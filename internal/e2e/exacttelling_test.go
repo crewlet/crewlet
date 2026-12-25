@@ -38,14 +38,9 @@ const (
 	exactOtherRelease = "2.1.322"
 )
 
-// Words of the two headers a cut-off session's calls after its save point are
-// told under (internal/agent/prompts): the one a list a reading thinned
-// heads, and the one heading every call since the point.
-const (
-	exactReadHeaderSays  = "less any it found the session holds"
-	exactSinceHeaderSays = "they are every call the run working in it made"
-	exactCallsHeading    = "## Calls this run made that the session above may not show"
-)
+// exactCallsHeading heads a cut-off session's calls after its save point
+// (internal/agent/prompts), a list a reading thinned and a whole one alike.
+const exactCallsHeading = "## Calls this run made that the session above may not show"
 
 // cutOffRelaunch is what a case here reads off one cut-off job's relaunch: the
 // brief it was handed, the run that parked, and the log lines of the turn's
@@ -181,9 +176,9 @@ func countsAre(t *testing.T, line map[string]any, asked, held, told int) {
 //
 // The job made four calls and its question; its session holds the first two,
 // each call and result. The relaunch, in a box of the release that wrote the
-// session, is told the last two calls and the question under the header a
-// reading's list takes, and neither of the first two; the reading's line says
-// asked five, held two, told three, for the job's release.
+// session, is told the last two calls and the question, and neither of the
+// first two; the reading's line says asked five, held two, told three, for the
+// job's release.
 //
 // Mutations: the stand-in's replies filed without their message's id, and the
 // reading holds none; every record filed as written by 2.1.305, under the
@@ -193,9 +188,6 @@ func TestACutOffSessionsRelaunchIsToldOnlyTheCallsItsSessionLacks(t *testing.T) 
 	t.Parallel()
 	r := relaunchCutOff(t, exactJobRelease)
 	calls := r.calls(t)
-	if !strings.Contains(calls, exactReadHeaderSays) {
-		t.Errorf("the relaunch's calls are not told under the header a reading's list takes:\n%s", calls)
-	}
 	for i := standintest.CutKept + 1; i <= standintest.CutCalls; i++ {
 		if !strings.Contains(calls, standintest.CutQuery(i)) {
 			t.Errorf("the relaunch is not told call %d, which its session lacks:\n%s", i, calls)
@@ -220,8 +212,8 @@ func TestACutOffSessionsRelaunchIsToldOnlyTheCallsItsSessionLacks(t *testing.T) 
 //
 // The same job, its session read as holding its first two calls; but the box
 // answers another release, whose resume may hand its model otherwise, so the
-// launch hands the brief told by the save point: every call and the question
-// under the header saying so, and the line saying why, naming both releases.
+// launch hands the brief told by the save point: every call and the question,
+// and the line saying why, naming both releases.
 //
 // Mutations: the launch hands the brief told by the reading whatever release
 // the box answers, and the first two calls go untold here; the stand-in's
@@ -231,10 +223,6 @@ func TestARelaunchInABoxOfAnotherReleaseIsToldEveryCallAfterTheSavePoint(t *test
 	t.Parallel()
 	r := relaunchCutOff(t, exactOtherRelease)
 	calls := r.calls(t)
-	if !strings.Contains(calls, exactSinceHeaderSays) {
-		t.Errorf("the relaunch's calls are not told under the header saying they are every call "+
-			"since the save point:\n%s", calls)
-	}
 	for i := 1; i <= standintest.CutCalls; i++ {
 		if !strings.Contains(calls, standintest.CutQuery(i)) {
 			t.Errorf("the relaunch is not told call %d:\n%s", i, calls)

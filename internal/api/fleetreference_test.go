@@ -161,7 +161,8 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 func wholeAwayNode(at time.Time) engine.AwayNode {
 	return engine.AwayNode{Node: "core-2", Peer: "k1Xq0RD8", Reason: coord.AwayRestart, State: coord.AwayWaiting,
 		Mode: "maintenance", By: "jane-founder", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: at,
-		InFlight: 1, Waits: "core-3 is still catching up on 2 streams", Overdue: true}
+		InFlight: 1, Waits: "core-3 is still catching up on 2 streams", Overdue: true,
+		Failed: &engine.AwayFailure{Error: "address already in use", Version: "v0.2.0", Tries: 3, Since: at, NextTry: at}}
 }
 
 // wholeBoxPods is a reading of the boxes on Kubernetes with every figure there is, none

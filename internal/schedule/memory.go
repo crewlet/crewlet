@@ -48,14 +48,17 @@ func (m *MemoryLedger) Record(ctx context.Context, run Run) error {
 	return err
 }
 
-// MinuteRunners answers the runners that hold the minute, one empty for a skip.
-func (m *MemoryLedger) MinuteRunners(_ context.Context, minute FireMinute) ([]string, error) {
+// Finish does nothing: the claim is the record.
+func (m *MemoryLedger) Finish(context.Context, Run) error { return nil }
+
+// MinuteClaims answers who holds the minute, one of no runner for a skip.
+func (m *MemoryLedger) MinuteClaims(_ context.Context, minute FireMinute) ([]Run, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var held []string
+	var held []Run
 	for key := range m.claim {
 		if key.FireMinute == minute {
-			held = append(held, key.TargetHandle)
+			held = append(held, Run{FireKey: key})
 		}
 	}
 	return held, nil

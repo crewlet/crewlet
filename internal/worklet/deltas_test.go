@@ -664,7 +664,7 @@ func TestACardTrimsToTheDisplayLimitAndCountsTheRest(t *testing.T) {
 	if err := (&Notify{Kind: ChangeFields, FieldsOmitted: -1}).Validate(); err == nil {
 		t.Error("a negative omitted count was accepted")
 	}
-	if got := changedText(shown, omitted); !strings.HasSuffix(got, "- and 3 more field(s) this card had no room for") {
+	if got := changedText(shown, omitted); !strings.HasSuffix(got, "- and 3 more field(s), not shown") {
 		t.Errorf("the wake prompt does not count what the card left off:\n%s", got)
 	}
 }

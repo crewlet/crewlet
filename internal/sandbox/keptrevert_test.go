@@ -2,8 +2,10 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -38,7 +40,7 @@ func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from strin
 	}
 	r.froms = append(r.froms, from)
 	if from == "" || from == r.unknown {
-		return SetupReverted{}, ErrSetupUnknown
+		return SetupReverted{}, fmt.Errorf("%w; rules: a link", ErrSetupUnknown)
 	}
 	return r.answers, nil
 }
@@ -253,6 +255,44 @@ func TestASealedBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
 					t.Errorf("the sealed box was released %v, want once, %s", got, c.release)
 				}
 			})
+		})
+	}
+}
+
+// A BOX NOT TAKEN FOR ITS UNKNOWN SETUP SAYS WHAT MADE IT SO, kept or sealed: a link the
+// setup makes in every box costs every turn's, and the log is where a person finds it.
+//
+// Mutations, each red: log either refusal without the revert's error.
+func TestABoxNotTakenForItsUnknownSetupSaysWhy(t *testing.T) {
+	logs := captureLogs(t)
+	for name, sealed := range map[string]bool{"kept": false, "sealed": true} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, _, _, _, seals := sealingNode(t, 32<<30)
+				reverter, m := reverting(t, rig, provider, true)
+				kept, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+				reverter.unknown = kept.MemoryLaunch
+				if sealed {
+					evict(t, rig)
+					row, named := seals.row("t2")
+					if !named {
+						t.Fatal("the kept box was not sealed")
+					}
+					restoringTurn(t, rig, m, logbook, "t3", ended, &row, nil)
+				} else {
+					launchBase(t, rig, m, logbook, "t3", ended, nil)
+				}
+				if box := rig.get("t3").SandboxID; box == kept.Box || provider.restoredFrom(box) != "" {
+					t.Errorf("t3 ran in %s, the last turn's box, want a new one", box)
+				}
+			})
+			said := false
+			for line := range strings.Lines(logs.String()) {
+				said = said || strings.Contains(line, "sandbox_"+name+"_setup_unknown") && strings.Contains(line, "rules: a link")
+			}
+			if !said {
+				t.Errorf("no sandbox_%s_setup_unknown names what made the setup unknown:\n%s", name, logs.String())
+			}
 		})
 	}
 }

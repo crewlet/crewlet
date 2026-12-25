@@ -45,10 +45,12 @@ func nodeOrderSubject(node string) string {
 
 const (
 	// nodeJudgeWait is how long a node may take to judge an order. A broker that is
-	// well answers at once; one with a stream that can't answer is read three times,
-	// each up to four seconds (jsapi's wait for the streams' leaders), two pauses of
-	// one second between them, and what is left writes the record.
-	nodeJudgeWait = 15 * time.Second
+	// well answers at once. At worst the copies are compared for four seconds
+	// ([jetstream.Queue.OthersLack]), then a stream that can't answer is read three
+	// times, each up to four seconds (jsapi's wait for the streams' leaders), two pauses
+	// of one second between them, and what is left writes the record. The node's next
+	// start is checked meanwhile ([startsAgainWait]).
+	nodeJudgeWait = 20 * time.Second
 
 	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.
 	nodeReplyMargin = 2 * time.Second
@@ -116,9 +118,10 @@ type nodeReply struct {
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
 
-	// Others and Needs are who and what a refusal names.
+	// Others, Needs and Fails are who and what a refusal names.
 	Others []coord.NodeAway `json:"others,omitempty"`
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
+	Fails  *WouldNotStart   `json:"fails,omitempty"`
 }
 
 // Answers is the id of the request this reply answers ([signedask.Reply]).
@@ -128,14 +131,15 @@ func (r nodeReply) Answers() string { return r.Request }
 type nodeOrderCode string
 
 const (
-	nodeCodeInvalid    nodeOrderCode = "invalid"
-	nodeCodeStarting   nodeOrderCode = "starting"
-	nodeCodeRestarting nodeOrderCode = "restarting"
-	nodeCodeStopping   nodeOrderCode = "stopping"
-	nodeCodeOthersAway nodeOrderCode = "others_away"
-	nodeCodeNeeded     nodeOrderCode = "needed"
-	nodeCodeUndecided  nodeOrderCode = "undecided"
-	nodeCodeFailed     nodeOrderCode = "failed"
+	nodeCodeInvalid       nodeOrderCode = "invalid"
+	nodeCodeStarting      nodeOrderCode = "starting"
+	nodeCodeRestarting    nodeOrderCode = "restarting"
+	nodeCodeStopping      nodeOrderCode = "stopping"
+	nodeCodeOthersAway    nodeOrderCode = "others_away"
+	nodeCodeNeeded        nodeOrderCode = "needed"
+	nodeCodeWouldNotStart nodeOrderCode = "would_not_start"
+	nodeCodeUndecided     nodeOrderCode = "undecided"
+	nodeCodeFailed        nodeOrderCode = "failed"
 
 	// nodeCodeAnotherProcess is an ask for a process that has gone since: the node
 	// restarted.
@@ -178,11 +182,14 @@ func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
+	var fails *WouldNotStart
 	switch {
 	case errors.As(err, &away):
 		reply.Code, reply.Others = nodeCodeOthersAway, away.Nodes
 	case errors.As(err, &needs):
 		reply.Code, reply.Needs = nodeCodeNeeded, needs
+	case errors.As(err, &fails):
+		reply.Code, reply.Fails = nodeCodeWouldNotStart, fails
 	default:
 		for code, refusal := range nodeOrderRefusals {
 			if errors.Is(err, refusal) {
@@ -204,6 +211,8 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 		return coord.NodeAway{}, &OthersAway{Nodes: r.Others}
 	case r.Code == nodeCodeNeeded && r.Needs != nil:
 		return coord.NodeAway{}, r.Needs
+	case r.Code == nodeCodeWouldNotStart && r.Fails != nil:
+		return coord.NodeAway{}, r.Fails
 	case known:
 		return coord.NodeAway{}, fmt.Errorf("%w (%s: %s)", refusal, r.Node, r.Detail)
 	}
@@ -317,14 +326,36 @@ type AwayNode struct {
 	InFlight int    `json:"in_flight"`
 	Waits    string `json:"waits,omitempty"`
 
+	// Failed is what keeps its engine from running, absent where nothing is known to.
+	Failed *AwayFailure `json:"failed,omitempty"`
+
 	// Overdue is a node that was to be back by now. It holds nobody up any longer.
 	Overdue bool `json:"overdue"`
 }
 
+// AwayFailure is an engine that couldn't start, or go on ([coord.NodeFailure]).
+type AwayFailure struct {
+	// Error is what it ended on, and Version its release, empty where no process of one
+	// could be started.
+	Error   string `json:"error" untrusted:"fence"`
+	Version string `json:"version,omitempty"`
+
+	// Tries is how many failed in a row, and Since when the first of them did.
+	Tries int       `json:"tries"`
+	Since time.Time `json:"since"`
+
+	// NextTry is when the node starts the next one, absent where what runs the node does.
+	NextTry time.Time `json:"next_try,omitzero"`
+}
+
 func awayNode(n coord.NodeAway, now fleettime.Clock) AwayNode {
-	return AwayNode{Node: n.Node, Peer: jetstream.PeerIDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
+	out := AwayNode{Node: n.Node, Peer: jetstream.PeerIDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
 		By: n.By, ByKind: n.ByKind, OperatorID: n.OperatorID, Since: n.Since, InFlight: n.InFlight, Waits: n.Waits,
 		Overdue: !n.Standing(now)}
+	if f := n.Failed; f != nil {
+		out.Failed = &AwayFailure{Error: f.Error, Version: f.Version, Tries: f.Tries, Since: f.Since, NextTry: f.NextTry}
+	}
+	return out
 }
 
 // Away is the nodes that take no work, in the order they were told.
@@ -382,7 +413,8 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 }
 
 // running is the process that runs node now: the one its presence names, and for a node
-// that drains, which gives its presence up, the one that answers for it on the record.
+// that drains, which gives its presence up, the one that answers for it on the record. What
+// stands in for an engine that failed runs nothing.
 func (f *FleetNodes) running(ctx context.Context, node string) (string, error) {
 	live, err := f.e.FleetBroker().livePresence(ctx)
 	if err != nil {
@@ -395,7 +427,8 @@ func (f *FleetNodes) running(ctx context.Context, node string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
 	}
-	if n, ok := away.Of(node); ok && n.State != coord.AwayGone && n.Standing(f.e.FleetTime()) {
+	n, ok := away.Of(node)
+	if ok && n.State != coord.AwayGone && n.State != coord.AwayFailed && n.Standing(f.e.FleetTime()) {
 		return n.Boot, nil
 	}
 	return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)

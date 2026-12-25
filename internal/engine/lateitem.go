@@ -18,17 +18,17 @@ import (
 
 // maxLateItemUnits is the most UTF-16 units the account of one late call may
 // take ([lateItemMessage]), and a wake item and a message from another run with
-// it ([maxWakeItemUnits]): THE ENGINE'S OWN BOUND, never a runner's. 4,505 is
-// what a 9,000-unit hook answer leaves beside a person's widest note
-// ([widestNoteUnits]) and its two-unit separator, so on Claude Code, the
-// tightest runner, the two always share one answer; every runner's ceiling is
-// held to it (TestEveryRunnersCeilingHoldsTheLargestItem), and a runner that
-// measures lower lowers it for all.
+// it ([maxWakeItemUnits]): THE ENGINE'S OWN BOUND, never a runner's. A 9,000-unit
+// hook answer holds 4,505 beside a person's widest note ([widestNoteUnits]) and
+// their two-unit separator, so on Claude Code, the tightest runner, the two
+// always share one answer; every runner's ceiling is held to it
+// (TestEveryRunnersCeilingHoldsTheLargestItem), and a runner that measures lower
+// lowers it for all.
 const maxLateItemUnits = 4505
 
 // widestNoteUnits is [widestNote]'s length in UTF-16 units, the engine's bound
 // on what a person's note takes of an answer.
-const widestNoteUnits = 4493
+const widestNoteUnits = 4417
 
 // widestNote is a person's note at its widest as a hook hands it over: from a
 // sender at the widest handle a note names ([iam.MaxLogin]), its text at

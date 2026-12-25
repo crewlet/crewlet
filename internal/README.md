@@ -191,9 +191,9 @@
 | `api/mcpbridge` | Serves a detached box run's tool surface (a seat's executor) to its harness over MCP on HTTP, dispatching through `tools.Surface`, fleet-addressed and relayed to the seat holder. |
 | `mcprelay` | `crewlet mcp-relay <socket>`: the stdio MCP server a harness starts for a seat's tool session, copying stdin to the engine's per-run unix socket and back; reads only its argv |
 | `jobsupervisor` | `crewlet job-supervisor <grace> <command...>`: what a `direct` box's job runs under, the process the kernel ties everything the job started to, which it ends when the job ends |
-| `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that and ends as it ended; and the engine's side of the two pipes between them |
+| `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that or failed, with a caretaker standing in meanwhile, and ends as it ended; and the engine's side of the two pipes between them |
 | `childpipe` | Hands a child process ends of pipes at descriptors past its standard three, named by what they are, and has the child find them and keep them from what it starts |
-| `startmode` | The mode a node's next start was asked to run in, for that start alone: a file beside the node's store that wins over `-mode` and is forgotten once an engine has started |
+| `nodestart` | What one start of a node leaves for the next, in files beside its store (the mode it was asked for, that an engine of it has ever started), and the lock of the one process that keeps the node |
 | `mcpreview` | Decides from the fleet's MCP listings and the accepted tool definitions which tools a server changed since their levels were decided and which ask a person first (ADR-0078); one pure reading shared by every caller |
 | `toolsession` | One phase's tools served to one harness run over MCP, on a unix socket per run: the engine's end of `crewlet mcp-relay`. Transport only; the tool loop decides every call. |
 | `toolsession/toolsessiontest` | The one contract suite every `toolsession.Dispatcher` (the tool loop's, the bridge's) runs, through a real MCP session, so the gates both hold are written once |
@@ -270,7 +270,7 @@
 | `runstep` | What went wrong in a run's own steps: its calls that failed or were made over and over, counted by `sandbox/executor` and told to the round's reviewer. |
 | `tabular` | CSV and XLSX downloads of a table, one implementation of each, escaping formula-like cells and refusing what a format cannot hold, shared by the datastore export and the assistant's table cards |
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
-| `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice, and gates the module against brackets, hand-joined lists and em dashes in person-facing text. |
+| `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice. |
 | `jsoncarry` | How a record round-trips through a build that only half understands it: a decode keeps the fields the struct has no home for and the next encode folds them back in; a carried field loses to a known one. A leaf over `encoding/json` and `reflect`. |
 | `jsonwhole` | The one rule a message that makes its reader act is read by: whole, or refused naming the first member its build does not declare, by its JSON pointer. A leaf over the standard library. |
 | `httprelay` | Carries one HTTP exchange from the node that received it to the process holding what answers it, over the broker's ephemeral request and reply, as signed, acknowledged frames. |
@@ -325,6 +325,8 @@
 | `metaterm` | The gate that refuses a JetStream metadata request in non-test code that no term's helper or marker covers, so none waits the client's five-second request term. |
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
+| `solo/treegate` | Declares a test package a gate over the source tree, which `make test-gates` runs without the race detector |
+| `wordsgate` | Test-only: refuses a set printed in brackets or joined by hand in the module's text, and an em dash in person-facing text |
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
 | `harnesscheck` | TEST-ONLY: the daily check of each harness's newest release: drives the one on `PATH` as the engine does, against a stand-in model, and says which facts this build no longer reads of it. |
 | `programtest` | Test support: writes a program a case then runs, under the fork lock, so no child forked meanwhile holds it open and has the kernel refuse it (`WriteFile`). |
@@ -334,7 +336,12 @@
 | `docsgate` | Test-only gates holding the tree's markdown links, anchors, docs index, coordination-bucket inventories and the always-loaded agent instructions to the files and code they name |
 | `commentgate` | Test-only: holds every comment block outside a package doc to 12 lines and every row of this file to one line, each against an inventory of older code that only shrinks (#1474) |
 | `publishgate` | Test-only: holds the workflows that publish the engine's image, and the scripts they ask the registry with, to a signature, a provenance and tags the registry really shows |
-| `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why it may be left out, and the dashboard's wire types declare each as it is sent, each against an inventory of older code that only shrinks |
+| `devtoolsgate` | Test-only: no Go text but the artifact render's client names a DevTools method either pinned Chromium describes (ADR-0165) |
+| `storegate` | Test-only: one writer and one reader of each database file, one door to the driver, and release targets that are the driver's |
+| `brokergate` | Test-only: every subject and seat mailbox comes from `queue/topics`, every answer counts against the node's budget, and every test's NATS server declares its size and store |
+| `loggate` | Test-only: no collected log line carries a company's content, and no logger is dropped or bound to the boot default |
+| `prefixgate` | Test-only: `api/httpjson`'s table of the module's package names is the tree's packages, both ways |
+| `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why not, the dashboard's wire types declare each as it is sent, and its contract directory is `clientsource`'s contract, both ways |
 | `docslinks` | Test-only guard that every docs-site link this repository carries names a page the site builds under its product and version segment. |
 | `clientsource` | Finds a declaration the dashboard makes, by name and syntax rather than path or layout, so a gate can hold it against the engine's own copy |
 | `sourcetree` | Where this repository's tree is for everything that reads its own files: the module root and a walk that skips VCS metadata, nested checkouts and `node_modules`; plus the module's one type-check loader for gates. |

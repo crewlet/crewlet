@@ -57,7 +57,10 @@ type puller struct {
 	// send publishes a request on subject, answered on reply: the queue's
 	// connection's PublishRequest, and a scripted broker's in this package's
 	// tests, so a read can be held unanswered on a bubble's clock.
-	send    func(subject, reply string, data []byte) error
+	send func(subject, reply string, data []byte) error
+	// loss answers, for the pull about to be sent, how to find out that the broker
+	// lost it ([Queue.pullLoss]); nil where there is no broker to ask.
+	loss    func() lossOf
 	log     *slog.Logger
 	subject string // the consumer's MSG.NEXT subject, in the connection's API
 	// inbox is the standing inbox's prefix: [puller.sub] holds every subject
@@ -158,6 +161,7 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 	}
 	p := &puller{send: q.nc.PublishRequest, log: q.log, subject: subject, inbox: q.nc.NewInbox(),
 		wake: make(chan struct{}, 1), key: pullKey{stream, consumer}}
+	p.loss = q.pullLoss(p.key)
 	// A CALLBACK SUBSCRIPTION: a channel one drops what finds it full, leaving
 	// a record in flight until the ack window, so it would have to be sized by
 	// the largest batch, the allocation this file removes. ONE WILDCARD, so
@@ -530,11 +534,11 @@ var errUnanswered = errors.New("jetstream: the broker did not answer a read of w
 // for one refused, never sent or presumed gone, which a stalled member had not
 // yet served, so mail waiting for it was not yet in hand (#2480).
 //
-// A WAIT OF ZERO IS A READ OF WHAT THE CONSUMER HOLDS NOW, ended by the
-// broker's answer alone (its 404 or 408, the batch filled, or a refusal):
-// presumed gone a [pullGrace] after it was sent, it read as empty a consumer a
-// stalled broker had not yet answered for, and a drain decided on that (lane.go
-// in internal/queue). unanswered bounds it, failing with [errUnanswered].
+// A WAIT OF ZERO IS A READ OF WHAT THE CONSUMER HOLDS NOW, ended by the broker's
+// answer alone: presumed gone, it read as empty a consumer a stalled broker had not
+// answered for, and a drain decided on that. unanswered bounds it, failing with
+// [errUnanswered], whatever is sent meanwhile in the place of a pull the broker LOST
+// ([Queue.pullLoss]), whose late answer waits in the buffer as any other.
 func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration) ([]*nats.Msg, bool, error) {
 	p.fetching.Lock()
 	defer p.fetching.Unlock()
@@ -548,14 +552,24 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	if err := ctx.Err(); err != nil {
 		return got, false, err
 	}
+	readNow := wait <= 0
+	judge := func() lossOf { return nil }
+	if readNow && p.loss != nil {
+		judge = p.loss
+	}
+	// A PULL AN ENDED READ LEFT IS COUNTED NO MORE: this one's mail would be counted
+	// against it, and this read stand on with its mail in hand.
+	p.requests = nil
+	lost := judge()
 	r, err := p.request(n-len(got), 0, wait)
 	if err != nil {
 		return got, false, err
 	}
-	readNow := wait <= 0
 	if readNow {
 		r.until = p.lastSent.Add(unanswered)
 	}
+	check, why := checkForLoss(ctx, lost), ""
+	defer check.end()
 	p.standing = n - len(got)
 	defer func() { p.standing = 0 }()
 	timer := time.NewTimer(time.Until(r.until))
@@ -576,10 +590,30 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 			}
 			return got, ended, nil
 		}
+		if why != "" {
+			before := p.lastSent
+			lost = judge()
+			p.requests = slices.DeleteFunc(p.requests, func(s *standingRequest) bool { return s == r })
+			again, err := p.request(r.batch, 0, wait)
+			if err != nil {
+				return append(got, p.take(n-len(got), 0)...), false, err
+			}
+			p.log.InfoContext(ctx, "pull_sent_again", "stream", p.key.stream, "consumer", p.key.consumer,
+				"after", p.lastSent.Sub(before).String(), "detail", "the broker lost a read of what the "+
+					"mailbox holds: "+why)
+			again.until, r, why = r.until, again, ""
+			check.again(lost)
+		}
 		p.mu.Unlock()
 		select {
 		case <-p.wake:
 		case <-timer.C:
+		case <-check.due():
+			check.ask()
+		case why = <-check.answers():
+			if why == "" {
+				check.again(lost)
+			}
 		case <-ctx.Done():
 			p.mu.Lock()
 			return got, false, ctx.Err()

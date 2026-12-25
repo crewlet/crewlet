@@ -3186,7 +3186,9 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 		Waits: "node-c isn't running"}
 	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
 		Since: pinned, InFlight: 3}
-	for _, nodes := range [][]engine.AwayNode{{}, {restarting, stopped}} {
+	failed := engine.AwayNode{Node: "node-d", Peer: "bkCGheKT", Reason: coord.AwayRestart, State: coord.AwayFailed, Since: pinned,
+		Failed: &engine.AwayFailure{Error: "no such key", Version: "v1.2.3", Tries: 2, Since: pinned, NextTry: pinned.Add(time.Minute)}}
+	for _, nodes := range [][]engine.AwayNode{{}, {restarting, stopped, failed}} {
 		said, err := ask(awayNodes{nodes: nodes})
 		if err != nil {
 			t.Fatal(err)
@@ -3199,6 +3201,7 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 			continue
 		}
 		holdShape(t, "AwayNode", rows, false)
+		holdShape(t, "AwayFailure", []map[string]any{asMap(t, rows[2]["failed"])}, true)
 		if rows[0]["node"] != "node-b" || rows[0]["waits"] != "node-c isn't running" || rows[1]["in_flight"] != 3.0 {
 			t.Errorf("the fleet says %v are away, want them as the engine says them, in its order", rows)
 		}

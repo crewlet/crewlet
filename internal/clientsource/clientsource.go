@@ -62,13 +62,15 @@
 // [Contract] is the table of every declaration a gate reads: its name, the
 // reader it is read with, and the one gate that owns it. A reader REFUSES a
 // name the table does not carry, so a gate cannot hold a declaration nobody
-// registered; and `contract_test.go` walks the table the other way — every row
-// resolves to exactly one declaration in the real tree, and names a gate that
-// exists and reads it. A declaration with two gates, or a gate reading a
-// declaration under the wrong reader, fails there rather than drifting.
-// [Interfaces] is the one reader outside the table: it reads the wire's module
+// registered; and `internal/wiregate`'s contract_test.go walks the table the
+// other way — every row resolves to exactly one declaration in the real tree,
+// and names a gate that exists and reads it. A declaration with two gates, or a
+// gate reading a declaration under the wrong reader, fails there rather than
+// drifting.
+// Two readers stand outside the table: [Interfaces] reads the wire's module
 // (protocol/ and the contract) whole, for a gate that pairs every declaration
-// there with the engine struct whose keys it names.
+// there with the engine struct whose keys it names, and [Exports] the names a
+// directory exports, for the walk above.
 //
 // # One home: `dashboard/src/contract/`
 //
@@ -77,10 +79,11 @@
 // that draws it is one a reader of that screen edits without knowing a Go gate
 // holds it, so the dashboard keeps them in PURE modules of their own — data
 // and types, importing nothing but each other, every export read, which the
-// dashboard's own suite enforces — and `contract_test.go` holds the directory both ways: every
-// row is declared there, and every name the directory exports is a row. A
-// reader still walks the WHOLE tree, so a second copy declared in a screen is
-// two declarations rather than one the gate cannot see.
+// dashboard's own suite enforces — and `internal/wiregate`'s contract_test.go
+// holds the directory both ways: every row is declared there, and every name
+// the directory exports is a row. A reader still walks the WHOLE tree, so a
+// second copy declared in a screen is two declarations rather than one the gate
+// cannot see.
 //
 // # One reader, for the same reason as everything else here
 //
@@ -1228,17 +1231,17 @@ func spreadIn(toks []token) int {
 	return -1
 }
 
-// exports is every name the source files under `tree` export, mapped to the
+// Exports is every name the source files under `tree` export, mapped to the
 // files (relative to the tree, slash-separated) that export it.
 //
 // A DECLARATION PER NAME, and everything else refused: a re-export
-// (`export { x } from …`, `export * from …`), a default export, and a
-// destructuring or multi-name `const` each export a name this walk would have
-// to resolve somewhere else to see — and a walk that returned the names it
-// could see would report a module as exporting less than it does, which is
-// the one failure the contract's "every export is a row" direction cannot
-// afford. `export` as an object key or a member name is not a statement.
-func exports(tree *Source) (map[string][]string, error) {
+// (`export { x } from …`, `export * from …`), a default export and a
+// destructuring or multi-name `const` each export a name only another file
+// resolves, and returning just the names seen would report a module as
+// exporting less than it does. Its one caller, internal/wiregate, holds the
+// contract directory to "every export is a row", which cannot afford that; a
+// gate over one declaration takes its row's own reader.
+func Exports(tree *Source) (map[string][]string, error) {
 	files, err := tree.files()
 	if err != nil {
 		return nil, err

@@ -126,6 +126,13 @@ type boxesLeftOf struct {
 	sealed     *executorkeep.BoxArchiveRow
 	sealedErr  error
 	sealedRead int
+	// over is why the launch is over as it asks another node, nil while it is not.
+	over error
+}
+
+func (b *boxesLeftOf) WhileAsking(ctx context.Context, ask func(context.Context, *sandbox.HeldWait)) error {
+	ask(ctx, nil)
+	return b.over
 }
 
 func (b *boxesLeftOf) KeptBoxOf(_ context.Context, turn, _ string) (sandbox.KeptBox, bool, error) {
@@ -205,6 +212,32 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 			}
 			if basis.Base.Box != nil || basis.Base.Sealed != nil {
 				t.Error("the caller's basis was written through")
+			}
+		})
+	}
+}
+
+// A LAUNCH THAT IS OVER AS IT ASKS FOR ITS BOX MAKES NO OTHER: it is handed that it is, and
+// ends, the box left where it is for the message's next turn; a box sealed by then is taken.
+//
+// Mutation: read the ask cut short as the keeper's answer, and the turn starts in a new box.
+func TestALaunchOverAsItAsksForItsBoxMakesNoOther(t *testing.T) {
+	t.Parallel()
+	named := &executorkeep.BoxArchiveRow{Handle: "swe", Turn: "turn-1"}
+	named.Object.Key = objstore.KeyAt(time.Now())
+	for name, sealed := range map[string]bool{"unanswered": false, "sealed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			left := boxesLeftOf{over: &sandbox.HomeUnread{Over: true, Err: errors.New("a person stopped it")}}
+			mover := &movingTo{moved: movedBox{loss: executorkeep.BoxFailed}, left: &left}
+			if sealed {
+				mover.moved, mover.then = movedBox{object: named.Object.Key.String()}, named
+			}
+			basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "turn-1", KeptOn: "node-a"}}
+			got := keptBoxBasis(t.Context(), &left, mover, boxAsker{handle: "swe", turn: "turn-2"}, basis).Base
+			if over := got.HomeUnread != nil && got.HomeUnread.Over; over == sealed || got.BoxLost == sealed ||
+				(got.Sealed != nil) != sealed || got.Unmoved != "" {
+				t.Errorf("the basis is %+v, want it over: %v", got, !sealed)
 			}
 		})
 	}

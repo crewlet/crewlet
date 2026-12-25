@@ -173,7 +173,13 @@ func TestALongOutageIsHeldAsOneStretchASchedule(t *testing.T) {
 	}
 	holds, h.opts.Ledger = true, h.ledger
 	h.restart() // the next holder goes on from the mark
-	h.tick(at.Add(20 * time.Second))
+	// AS MANY TICKS AS THEY TAKE: how many misses one records is the machine's to say.
+	for i := time.Duration(0); i == 0 || h.waiting() > 0; i++ {
+		if i == 90 {
+			t.Fatalf("%d stretches are left after %d ticks", h.waiting(), i)
+		}
+		h.tick(at.Add(20*time.Second + i*time.Second))
+	}
 	rows := map[string]int{}
 	for _, row := range h.ledger.rows(t) {
 		rows[row.ScheduleName+" "+string(row.Outcome)]++
@@ -259,9 +265,9 @@ type cutShort struct {
 	asked func()
 }
 
-func (c cutShort) MinuteRunners(ctx context.Context, minute FireMinute) ([]string, error) {
+func (c cutShort) MinuteClaims(ctx context.Context, minute FireMinute) ([]Run, error) {
 	c.asked()
-	return c.countingLedger.MinuteRunners(ctx, minute)
+	return c.countingLedger.MinuteClaims(ctx, minute)
 }
 
 // A HOLDER WHOSE CLOCK IS BEHIND THE MARK judges nothing and says why, whether it
@@ -560,6 +566,149 @@ func TestAChangeAppliedLateIsJudgedFromItsActivation(t *testing.T) {
 	}
 }
 
+// AN EDIT READ LATE SENDS NO FIRE TWICE AND LOSES NONE: the new schedule is judged
+// from its activation, and a minute the old one has fired since keeps its name, on
+// another clock too. Mutation: name a fire as its clock reads, and 09:00 goes out as
+// 14:30 too; or start an edit where the old one stopped, and the new cron's 09:00 is
+// lost.
+func TestAnEditReadLateSendsNoFireTwiceAndLosesNone(t *testing.T) {
+	t.Parallel()
+	often := hourlyFrom("s", "*/5 * * * *")
+	moved := often
+	moved.Timezone = "Asia/Kolkata"
+	for name, c := range map[string]struct {
+		was, now org.Schedule
+		want     string
+	}{
+		"its clock":                     {often, moved, "0900 fired, 0905 fired"},
+		"its cron, the clock as it was": {hourlyFrom("s", "30 * * * *"), often, "0900 fired, 0905 fired"},
+	} {
+		activated := tickAt(6, 0, 0)
+		h := build(t, roleOrg(c.was), func(o *Options) { o.Activated = func() time.Time { return activated } })
+		h.seed(tickAt(8, 59, 45))
+		h.tick(tickAt(8, 59, 55))
+		h.tick(tickAt(9, 0, 5))
+		activated = tickAt(8, 59, 58)
+		h.reload(roleOrg(c.now))
+		h.tick(tickAt(9, 0, 15))
+		h.tick(tickAt(9, 5, 5))
+		if got := h.history(); got != c.want {
+			t.Errorf("%s: the history holds %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// NOR DOES IT WHERE THE NODE THAT READ THE EDIT IS GONE, and only the mark says how
+// far it came. A clock changed after 09:00 went out: the next node judges the new one
+// from the edit and meets 09:00's claim. A cron changed while the old one's holder
+// moved the mark on, not having read the edit: 09:01 is due on the new cron alone, and
+// the mark is past it. So it is where a node read the edit and is gone with 09:01
+// unclaimed. Mutation: name a fire as its clock reads, and 09:00 goes out twice;
+// judge an edit from the mark, or name in the mark a schedule that owes a fire from
+// before it, and 09:01 is in no history.
+func TestAnEditWhoseReaderIsGoneSendsNoFireTwiceAndLosesNone(t *testing.T) {
+	t.Parallel()
+	often := hourlyFrom("s", "*/5 * * * *")
+	moved := often
+	moved.Timezone = "Asia/Kolkata"
+	moves := hourlyFrom("other", "* * * * *") // whose fires move the mark
+	for name, c := range map[string]struct {
+		now         org.Schedule
+		edited      time.Time
+		first, last time.Time
+		read        bool // whether the first node read the edit, and got no answer to its claim
+		sent, want  string
+	}{
+		"its clock": {moved, tickAt(8, 59, 58), tickAt(8, 59, 50), tickAt(9, 0, 5), false, "0900 fired, 0900 fired", ""},
+		"its cron": {hourlyFrom("s", "1 * * * *"), tickAt(9, 0, 55), tickAt(9, 0, 5), tickAt(9, 1, 5), false,
+			"0900 fired, 0900 fired, 0901 fired", "0901 fired"},
+		"its cron, its fire waiting": {hourlyFrom("s", "1 * * * *"), tickAt(9, 0, 55), tickAt(9, 0, 5), tickAt(9, 1, 5), true,
+			"0900 fired, 0900 fired, 0901 fired", "0901 fired"},
+	} {
+		fleet := &silentFleet{Fleet: memory.NewFleet()}
+		activated := tickAt(6, 0, 0)
+		gone, sent := onFleet(t, fleet, roleOrg(often, moves), func(o *Options) { o.Activated = func() time.Time { return activated } })
+		fleet.marks.put(coord.FireMark{Through: tickAt(8, 59, 45), Schedules: named(gone.s.judge(t.Context(), gone.org, time.UTC, Entries(gone.org)))})
+		gone.tick(c.first)
+		gone.tick(c.last)
+		if gone.ledger.inner = sent; gone.history() != c.sent || !fleet.marks.through().Equal(c.last) {
+			t.Fatalf("%s: the first node's history holds %q and the mark %v, want %q and its last tick",
+				name, gone.history(), fleet.marks.through(), c.sent)
+		}
+		if c.read {
+			activated, fleet.silent = c.edited, true
+			gone.reload(roleOrg(c.now, moves))
+			if gone.tick(c.last.Add(5 * time.Second)); gone.waiting() != 1 {
+				t.Fatalf("%s: %d fires wait on the first node, want the edit's own", name, gone.waiting())
+			}
+			fleet.silent = false
+		}
+		next, history := onFleet(t, fleet, roleOrg(c.now, moves), func(o *Options) { o.Activated = func() time.Time { return c.edited } })
+		next.tick(c.last.Add(15 * time.Second))
+		if next.ledger.inner = history; next.history() != c.want {
+			t.Errorf("%s: the next node's history holds %q, want %q", name, next.history(), c.want)
+		}
+	}
+}
+
+// A FIRE THAT WAITED ON A NODE THE DUTY LEFT AND CAME BACK TO, between two of its
+// ticks, is neither sent nor recorded once more where the peer recorded it missed.
+// A skip the peer left unfinished is finished. Mutation: claim it for its runner
+// without asking the minute, or though the minute could not be read, and it is both.
+func TestAFireAPeerRecordedMissedIsNotSentAsWell(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]time.Time{"in time to be sent": tickAt(9, 1, 0), "too late for it": tickAt(12, 0, 0)} {
+		for held, open := range map[string]*coord.OpenFire{"finished": nil, "left open": {Outcome: string(OutcomeSkippedCatchup)}} {
+			fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
+			o := roleOrg()
+			h, history := onFleet(t, fleet, o)
+			h.downSince(tickAt(8, 59, 30))
+			if h.tick(tickAt(9, 0, 10)); h.waiting() != 1 {
+				t.Fatalf("%s, %s: %d fires wait, want the unanswered one", name, held, h.waiting())
+			}
+			fleet.silent, fleet.unread = false, true
+			leftBy(t, fleet, o, "", open)
+			if got := h.tick(tickAt(9, 0, 20)); got != 0 || h.waiting() != 1 {
+				t.Errorf("%s, %s: sent %d fires and keeps %d, want it kept: nobody said who holds it", name, held, got, h.waiting())
+			}
+			fleet.unread = false
+			if got := h.tick(back); got != 0 || h.waiting() != 0 {
+				t.Errorf("%s, %s: sent %d fires and keeps %d, want none: it is missed", name, held, got, h.waiting())
+			}
+			h.ledger.inner = history
+			want := "" // the peer's row is in its own history
+			if open != nil {
+				want = "0900 missed"
+			}
+			if got := h.history(); got != want {
+				t.Errorf("%s, %s: the history holds %q, want %q", name, held, got, want)
+			}
+			if got := openOn(t, fleet, at0900(o)); got != "" {
+				t.Errorf("%s, %s: %q is still open", name, held, got)
+			}
+		}
+	}
+}
+
+// AND A MISS WHOSE CLAIM WAS NOT ANSWERED ASKS AGAIN WHO HOLDS THE MINUTE: a runner's
+// own claim made since is its fire. Mutation: keep what the first look found, and a
+// fire that ran is recorded as missed.
+func TestAMissNotAnsweredIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
+	o := roleOrg()
+	h, history := onFleet(t, fleet, o)
+	h.downSince(tickAt(8, 59, 30))
+	h.tick(tickAt(12, 0, 0))
+	fleet.silent = false
+	leftBy(t, fleet, o, "qa", nil)
+	h.tick(tickAt(12, 0, 10))
+	h.ledger.inner = history
+	if got := h.history(); got != "" {
+		t.Fatalf("the history holds %q, want nothing of a fire its runner had", got)
+	}
+}
+
 // A FIRE SOME OF ITS RUNNERS HANDLED IS MISSED BY THE OTHERS, each by name.
 // Mutation: ask only whether anybody holds the minute, and the member whose fire
 // was never sent is in no history.
@@ -595,8 +744,8 @@ func TestAHolderThatKnowsNoMarkLeavesNothingToRepeat(t *testing.T) {
 	for _, hour := range []int{10, 11, 12} {
 		at := tickAt(hour, 0, 0)
 		key := e.fireKey(FireLabel(at, time.UTC), "qa")
-		if won, err := fleet.Fleet.ClaimFire(t.Context(), FireMinuteKey(key.FireMinute), key.TargetHandle,
-			uuid.New(), at); err != nil || !won {
+		if won, err := fleet.Fleet.ClaimFire(t.Context(), FireMinuteKey(key.FireMinute),
+			coord.FireClaim{Runner: key.TargetHandle, ID: uuid.New(), At: at}); err != nil || !won {
 			t.Fatalf("the older build's claim of %s: %v, %v", key.FireLabel, won, err)
 		}
 	}

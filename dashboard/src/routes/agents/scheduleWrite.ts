@@ -36,7 +36,7 @@
  */
 
 import type { ConfigRefusal } from "~/protocol/configAnswer.ts";
-import { managedSentence, unsettledSentence } from "~/protocol/configAnswer.ts";
+import { managedSentence, notServingSentence, unsettledSentence } from "~/protocol/configAnswer.ts";
 import type { ConfigProblem, ScheduleRow } from "~/protocol/types.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
 import { handleLabel } from "~/lib/seats.ts";
@@ -420,15 +420,9 @@ export function scheduleRefusalWords(
         reload: true,
       };
     case "draining":
-      return {
-        message: `This engine is draining and saved nothing${refusal.detail ? `: ${refusal.detail}` : "."}`,
-        reload: false,
-      };
     case "starting":
-      return {
-        message: `This engine is still starting and saved nothing${refusal.detail ? `: ${refusal.detail}` : "."}`,
-        reload: false,
-      };
+    case "engine_failed":
+      return { message: notServingSentence(refusal), reload: false };
     case "unavailable":
       return { message: refusal.detail, reload: false };
     case "unsettled":

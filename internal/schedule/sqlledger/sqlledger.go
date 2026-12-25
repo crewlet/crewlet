@@ -111,9 +111,12 @@ const minuteRunnersSQL = `
 SELECT target_handle FROM scheduled_runs
  WHERE scope_type = ? AND scope_id = ? AND schedule_name = ? AND fire_label = ?`
 
-// MinuteRunners answers the runners that hold a row of the minute, one empty
-// for a skip.
-func (l *Ledger) MinuteRunners(ctx context.Context, minute schedule.FireMinute) ([]string, error) {
+// Finish does nothing: the claim is the row.
+func (l *Ledger) Finish(context.Context, schedule.Run) error { return nil }
+
+// MinuteClaims answers who holds a row of the minute, one of no runner for a
+// skip.
+func (l *Ledger) MinuteClaims(ctx context.Context, minute schedule.FireMinute) ([]schedule.Run, error) {
 	if l == nil || l.db == nil {
 		return nil, ErrNoDB
 	}
@@ -126,13 +129,13 @@ func (l *Ledger) MinuteRunners(ctx context.Context, minute schedule.FireMinute) 
 		return nil, unread(err)
 	}
 	defer func() { _ = rows.Close() }()
-	var held []string
+	var held []schedule.Run
 	for rows.Next() {
-		var runner string
-		if err := rows.Scan(&runner); err != nil {
+		run := schedule.Run{FireKey: schedule.FireKey{FireMinute: minute}}
+		if err := rows.Scan(&run.TargetHandle); err != nil {
 			return nil, unread(err)
 		}
-		held = append(held, runner)
+		held = append(held, run)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, unread(err)

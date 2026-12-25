@@ -3,12 +3,12 @@ package schedule_test
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -48,12 +48,12 @@ func TestTheDutyMovingDoesNotRefireWhatTheLastHolderClaimed(t *testing.T) {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
 
-	run := fire("cto", "standup", "20260314T0900", "cto")
+	run := fire("cto", "standup", "20260314T0900Z", "cto")
 	won, err := first.Claim(ctx, run)
 	if err != nil || !won {
 		t.Fatalf("the first claim: won=%v err=%v", won, err)
 	}
-	won, err = second.Claim(ctx, fire("cto", "standup", "20260314T0900", "cto"))
+	won, err = second.Claim(ctx, fire("cto", "standup", "20260314T0900Z", "cto"))
 	if err != nil {
 		t.Fatalf("the successor's claim: %v", err)
 	}
@@ -73,11 +73,11 @@ func TestADistinctFireIsNotSuppressed(t *testing.T) {
 	// mints one per member so a slow member cannot suppress its siblings,
 	// and the minute stamp is what lets the schedule run at all.
 	for _, run := range []schedule.Run{
-		fire("cto", "standup", "20260314T0900", "cto"),
-		fire("cto", "standup", "20260314T0900", "eng-1"),
-		fire("cto", "standup", "20260314T0901", "cto"),
-		fire("cto", "retro", "20260314T0900", "cto"),
-		fire("platform", "standup", "20260314T0900", "cto"),
+		fire("cto", "standup", "20260314T0900Z", "cto"),
+		fire("cto", "standup", "20260314T0900Z", "eng-1"),
+		fire("cto", "standup", "20260314T0901Z", "cto"),
+		fire("cto", "retro", "20260314T0900Z", "cto"),
+		fire("platform", "standup", "20260314T0900Z", "cto"),
 	} {
 		won, err := claimer.Claim(context.Background(), run)
 		if err != nil {
@@ -123,11 +123,13 @@ func TestADelimiterInANameDoesNotCollideWithItsNeighbour(t *testing.T) {
 
 type refusingFleet struct{ err error }
 
-func (r refusingFleet) ClaimFire(context.Context, string, string, uuid.UUID, time.Time) (bool, error) {
+func (r refusingFleet) ClaimFire(context.Context, string, coord.FireClaim) (bool, error) {
 	return false, r.err
 }
 
-func (r refusingFleet) FireMinuteRunners(context.Context, string) ([]string, error) {
+func (r refusingFleet) FinishFire(context.Context, string, string, uuid.UUID) error { return r.err }
+
+func (r refusingFleet) FireMinuteClaims(context.Context, string) ([]coord.FireClaim, error) {
 	return nil, r.err
 }
 
@@ -142,7 +144,7 @@ func TestAnUnreachableClaimStoreIsAnErrorNotALostRace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
-	won, err := claimer.Claim(context.Background(), fire("cto", "standup", "20260314T0900", "cto"))
+	won, err := claimer.Claim(context.Background(), fire("cto", "standup", "20260314T0900Z", "cto"))
 	if won {
 		t.Error("a fire was granted by a store that could not be read")
 	}
@@ -169,15 +171,15 @@ func TestTheDutyMovingDoesNotRecordTheLastHoldersFireAsMissed(t *testing.T) {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
 
-	run := fire("cto", "standup", "20260314T0900", "cto")
+	run := fire("cto", "standup", "20260314T0900Z", "cto")
 	if won, err := first.Claim(ctx, run); err != nil || !won {
 		t.Fatalf("the first claim: won=%v err=%v", won, err)
 	}
-	held, err := second.MinuteRunners(ctx, run.FireMinute)
+	held, err := second.MinuteClaims(ctx, run.FireMinute)
 	if err != nil {
 		t.Fatalf("the successor's read: %v", err)
 	}
-	if !slices.Equal(held, []string{"cto"}) {
+	if len(held) != 1 || held[0].TargetHandle != "cto" {
 		t.Error("the successor read the minute its predecessor fired as unclaimed, so its " +
 			"catchup pass records that fire as missed")
 	}
@@ -185,8 +187,8 @@ func TestTheDutyMovingDoesNotRecordTheLastHoldersFireAsMissed(t *testing.T) {
 		t.Errorf("the successor's own ledger holds %v, want nothing: the answer is the fleet's", rows)
 	}
 
-	other := fire("cto", "standup", "20260315T0900", "cto")
-	if held, err := second.MinuteRunners(ctx, other.FireMinute); err != nil || len(held) > 0 {
+	other := fire("cto", "standup", "20260315T0900Z", "cto")
+	if held, err := second.MinuteClaims(ctx, other.FireMinute); err != nil || len(held) > 0 {
 		t.Errorf("a minute nobody claimed reads held=%v err=%v, want false, nil", held, err)
 	}
 }
@@ -200,8 +202,8 @@ func TestAnUnreachableFleetIsAnUnknownMinuteNotAnUnclaimedOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
-	held, err := claimer.MinuteRunners(context.Background(),
-		fire("cto", "standup", "20260314T0900", "cto").FireMinute)
+	held, err := claimer.MinuteClaims(context.Background(),
+		fire("cto", "standup", "20260314T0900Z", "cto").FireMinute)
 	if len(held) > 0 {
 		t.Error("a minute was reported claimed by a store that could not be read")
 	}
@@ -220,7 +222,7 @@ func TestAClaimPutsNothingInTheHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
-	run := fire("cto", "standup", "20260314T0900", "cto")
+	run := fire("cto", "standup", "20260314T0900Z", "cto")
 	if won, err := claimer.Claim(t.Context(), run); err != nil || !won || len(history.Rows()) != 0 {
 		t.Fatalf("Claim = %v, %v with %v in the history, want it granted and none", won, err, history.Rows())
 	}

@@ -1152,17 +1152,23 @@ func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 
 // nextRemoved is what a tick publishes of the stream created at created
 // ([coord.TrimFloor.Removed]), newest being the newest record it purges: that, or what
-// an earlier tick did of the same stream, unless that stands past the log's end, which
-// came back shorter since ([nextFloor]). The stream is named also where nothing was
+// an earlier tick did of the same stream. The stream is named also where nothing was
 // removed.
-func nextRemoved(previous coord.TrimFloor, decision statelog.TrimDecision, ends statelog.LogEnds,
+//
+// ALL BELOW THE LOG'S START where previous, a row there is (had), does not say: one that
+// names no stream, or of a log that came back shorter since ([nextFloor]). With no row, or
+// one of a stream deleted since, no tick has removed any.
+func nextRemoved(previous coord.TrimFloor, had bool, decision statelog.TrimDecision, ends statelog.LogEnds,
 	created, newest time.Time) (uint64, time.Time, time.Time) {
 
 	var removed uint64
 	var at time.Time
-	if statelog.IdentityOf(previous.RemovedFrom, created, true) == statelog.StreamSame &&
-		previous.Removed <= ends.Last+1 {
+	switch {
+	case !had, ofAnotherStream(previous, created):
+	case !previous.RemovedFrom.IsZero() && previous.Removed <= ends.Last+1:
 		removed, at = previous.Removed, previous.RemovedAt
+	case ends.First > 1:
+		removed = ends.First
 	}
 	if removes(decision, ends) {
 		removed = max(removed, decision.To)
@@ -1187,6 +1193,7 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 
 	name := domain.Name()
 	previous, had := shared.previous[name]
+	removed, removedAt, removedFrom := nextRemoved(previous, had, decision, ends, created, newest)
 	if ofAnotherStream(previous, created) {
 		// NOTHING OF IT IS THIS LOG'S: neither its floor nor how long its trim was blocked.
 		previous, had = coord.TrimFloor{}, false
@@ -1203,8 +1210,8 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 		BlockedBy:  string(decision.BlockedBy),
 		At:         shared.at,
 		By:         r.nodeID,
+		Removed:    removed, RemovedAt: removedAt, RemovedFrom: removedFrom,
 	}
-	row.Removed, row.RemovedAt, row.RemovedFrom = nextRemoved(previous, decision, ends, created, newest)
 	for _, t := range decision.Terms {
 		row.Terms = append(row.Terms, coord.TrimTerm{
 			Name: string(t.Name), Seq: t.Seq, Known: t.Known,

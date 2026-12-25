@@ -360,7 +360,7 @@ type ChatWriter interface {
 // the viewer, and asks the index's readiness ([search.ChatIndexer.Ready]), on
 // the same node.
 type ChatSearcher interface {
-	SearchMessages(ctx context.Context, q search.ChatQuery) ([]search.ChatHit, error)
+	SearchMessages(ctx context.Context, q search.ChatQuery) (search.ChatFound, error)
 	Ready(ctx context.Context) (bool, error)
 }
 

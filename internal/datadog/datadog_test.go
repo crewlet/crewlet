@@ -347,10 +347,10 @@ func TestThePromptTailorsToTheRoutingReason(t *testing.T) {
 	if ownerText == fallbackText {
 		t.Fatal("an owner and a fallback seat were asked for the same thing")
 	}
-	if !strings.Contains(fallbackText, "belongs to you") {
+	if !strings.Contains(fallbackText, "If it isn't yours") {
 		t.Fatalf("the fallback prompt does not ask whether this is theirs:\n%s", fallbackText)
 	}
-	if strings.Contains(ownerText, "belongs to you") {
+	if strings.Contains(ownerText, "If it isn't yours") {
 		t.Fatalf("the owner prompt asks whether this is theirs:\n%s", ownerText)
 	}
 }

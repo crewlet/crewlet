@@ -269,8 +269,8 @@ browser stands at the wait's bound. The answers are `internal/browser/control`'s
 **An end a wait tells is queued as `told` to the box before the answer, and
 the box drops it** rather than refuse the agent's next browser call to tell it
 again. A call that reaches the box before the `told`, or a box of an older
-build, which skips the kind, tells it once more at that call; so the brief
-says such an end is usually not told again, never that it is not.
+build, which skips the kind, tells it once more at that call; so nothing a run
+is told promises that such an end is not told again.
 
 **Why not the box's word.** The box knows a hold only as its relay hands it
 over, and the end's words, a hand-back's note and the trace's report are the

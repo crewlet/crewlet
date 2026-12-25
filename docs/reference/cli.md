@@ -36,7 +36,7 @@ subcommand below is served by it.
 | `crewlet gitlet import <source-url> <name> -local [config] [-git PATH] [-dry-run]` | Push another host's repository (GitHub, GitLab, any URL your git clones) into an existing one, as you, in steps each within `code.limits.max_push_bytes`; your git clones and pushes, the engine dials nothing. Refuses up front what it sees in the source (a blob past the blob limit, a history already past the repository limit as one pack), stops before a step that would pass that limit, skips a forge's pull refs, and **resumes** a failed run when rerun |
 | `crewlet gitlet purge-unreachable <name> [config] [-op-id ID]` | Ask a repository's maintainer to drop every object no branch or tag reaches (a force-pushed secret, a deleted branch's leftovers), with no grace. **A person's alone**, through your token; answered once the request is recorded, with the serving node and what still holds the objects |
 | `crewlet gitlet credential [-token-env NAME] get` | git's credential helper for Gitlet: answers with the API token in `$CREWLET_API_TOKEN` as password, over HTTPS (or plain http to this machine) only, storing nothing |
-| `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away or the broker needs this one, unless `-force`. Token takes `admin` |
+| `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one or it wouldn't start again, unless `-force`. Token takes `admin` |
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
@@ -87,6 +87,7 @@ subcommand below is served by it.
 | `crewlet gitlab provision <company.yaml>` | Reconcile GitLab's company-level half: group check, the provisioning token's expiry warning, the webhook with its signing secret. Each agent's account, role and token are per-agent access, applied by the engine. `-dry-run` reports without touching anything. |
 | `crewlet github provision <company.yaml>` | Report a [GitHub](../integrations/github.md) deployment against the config (which account each seat's credential authenticates as) and register the inbound webhooks with a minted secret: one on the organization where the credential may, else one per named repository. GitHub issues no credentials for a provisioner, so it reports more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
+| `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run; see [When the engine fails](#when-the-engine-fails) |
 | `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
 | `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
@@ -95,7 +96,7 @@ subcommand below is served by it.
 
 ---
 
-> **Every command except `crewlet run`, `crewlet engine`, `crewlet mcp-relay` and `crewlet job-supervisor` logs at `warn`**: they open a store, whose
+> **Every command except `crewlet run`, `crewlet engine`, `crewlet caretaker`, `crewlet mcp-relay` and `crewlet job-supervisor` logs at `warn`**: they open a store, whose
 > migration and open lines are noise on a one-shot command whose stdout is piped or diffed.
 > Export `CREWLET_LOG_LEVEL=debug` (or `info` / `error`) to turn it up and
 > `CREWLET_LOG_FORMAT=json` for a collector. `CREWLET_LOG_FILE` appends what the
@@ -253,9 +254,9 @@ Reads Tier A bootstrap and starts the agent engine.
 [`crewlet engine`](#crewlet-engine), with the same flags and stays beside it for
 as long as the node runs. It reads no configuration, opens no port and logs
 nothing, so all a node says is its engine's, and the memory it holds is the
-node's [parent process](memory.md#every-line) line. It ends as its engine ended and
-starts none again that failed: whatever runs the node does. It starts the next where
-the engine was [told to restart](#crewlet-fleet-restart-and-crewlet-fleet-drain).
+node's [parent process](memory.md#every-line) line. It starts the next engine where one
+was [told to restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) or
+[failed](#when-the-engine-fails), and otherwise ends as its engine ended.
 
 **Tier B is not read from a file at runtime.** A running node serves the
 revision the fleet's [activation pointer](../concepts/control-plane.md) names,
@@ -356,6 +357,7 @@ publishes](../concepts/control-plane.md#what-a-booting-node-publishes).
 | `-api-port PORT` | Bind port, overriding `api.port`. With the `ingress` role it carries the whole HTTP surface (less the routes `api.public.port` moves to its own listener); without it, only the [probes](api-endpoints.md#probes-on-a-node-without-ingress) `/health` and `/ready`, since an executor run's tool calls reach a seat on such a node through an `ingress` node's bridge. `0` serves **no HTTP at all** (no dashboard, REST, webhook endpoint or probe), so every integration goes deaf and no orchestrator can probe the node; leaving the flag off is not the same as `0`. Any other port is bound as the node starts, before it opens its store, so a port somebody holds fails the run at once; until the node serves, it answers what a [starting node](api-endpoints.md#while-a-node-is-starting) answers. Either flag is refused when it contradicts the file's other listeners: `0` beneath an `api.public.port`, or a port another listener binds on the same address. Also refused: a port on an ingress node whose file has no `api:` block (a node serving the API must state `api.external_url`, `api.auth.admin` and a token). |
 | `-mode MODE` | `maintenance` or `seal`: boot for a [capacity window](../guides/retention.md#changing-a-logs-ceiling) rather than for service. Both start the broker and **no publisher**: no seats, duties, schedulers, writer on any surface, or barrier (a `linearizable` read is refused `maintenance`), no object collection or audit (each pins the estate with a barrier), and no eviction, readmission or reanchor. The node keeps its presence lease. `maintenance` may write stream configuration and `seal` may not, which is what makes a `seal`-mode acknowledgement evidence. Leave it off for a node in service; a node in either mode refuses to run a company. A [restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) ordered with a mode overrides it for that one start. |
 | `-roles ROLE[,ROLE...]` | What this node runs, overriding `node.roles`: `data` (hold the company's durable state), `gitlet` (serve the company's git repositories where it sets `code.backend: gitlet`; needs `ingress`), `ingress` (serve the HTTP API and its webhooks), `seats` (claim seat leases and run agents), `workers` (the company-wide singleton duties). Default: all five, one process running a whole company. An unknown name is **rejected rather than dropped** (a typo would give a node that runs nothing and reports itself healthy). The flag applies after the file validates, so what the roles require of the file is checked again: dropping `data` from a node whose store is not `store.scratch` is refused, naming the setting. Roles decide what a node serves and which duties it holds; `data` alone decides which state logs it applies: every data node applies every state log (identity directory, chat and code log included), and a node without `data` applies none and reaches the estate through one that does; see [what a satellite holds](../guides/satellite-nodes.md#what-a-satellite-holds). See [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data). |
+| `-check` | Start nothing, and say whether this start would be one: [Checking a start](#checking-a-start) |
 | `-dev-principal LOGIN` | **Development only.** Resolve every request that presents no credential to `dev:LOGIN`, carrying every app, and `admin` only where `api.auth.admin` is `serve`. It is what `api.auth.disabled` should have been, and it is **refused** unless *both* hold: `api.host` binds a loopback address, and the binary is a development build. See below. |
 
 The logging flags override the Tier A `logging:` block **only when actually
@@ -380,13 +382,63 @@ shape and rotation caps.
 | Status | Why |
 |---|---|
 | `0` | A signal (`SIGINT`, `SIGTERM`) stopped it, after the drain and the teardown |
-| `1` | It could not start: a refused config, a store or broker it could not open (a database or `stream.store_dir` another process holds, named by its pid: another engine, or a `crewlet` command run while this node was stopped, such as an offline `config` or `migrate` or one reaching the fleet's store, which holds them only until it finishes), or a broker connection closed for good while it booted, whose last stderr line names the cause and what to change as the next case's does. **Or it stopped itself** because a broker connection it cannot run without was [closed for good](../concepts/seat-ownership.md#the-node-whose-broker-is-gone-and-why-it-leaves-too): the last stderr line, `crewlet: the node stopped itself: …`, names the cause and what to change, after the drain and teardown in a signal's order; the drain cancels running turns rather than waiting for them when the lost connection was the stream's own, since none can be acknowledged |
+| `1` | It could not start: a refused config, a store or broker it could not open (a database or `stream.store_dir` another process holds, named by its pid: another engine, or a `crewlet` command run while this node was stopped, such as an offline `config` or `migrate` or one reaching the fleet's store, which holds them only until it finishes), or a broker connection closed for good while it booted, whose last stderr line names the cause and what to change as the next case's does. **Or it stopped itself** because a broker connection it cannot run without was [closed for good](../concepts/seat-ownership.md#the-node-whose-broker-is-gone-and-why-it-leaves-too): the last stderr line, `crewlet: the node stopped itself: …`, names the cause and what to change, after the drain and teardown in a signal's order; the drain cancels running turns rather than waiting for them when the lost connection was the stream's own, since none can be acknowledged. **On a node that has run before, `crewlet run` [starts the engine again](#when-the-engine-fails)** after either, and ends with this status only when it is told to stop meanwhile |
 | `69` | This node's [embedded broker declared itself dead](../concepts/seat-ownership.md#a-broker-that-declares-itself-dead) after the boot; the watchdog's exit leaves with no drain, after an `embedded_broker_died` log line and with the broker's reason on stderr. A broker declaring itself dead *during* the boot fails the start with status `1` |
 | `75` | The [watchdog](../concepts/seat-ownership.md#the-wedged-node-and-why-it-leaves) ended a wedged process, with no shutdown at all |
 
 A signal that ends the engine ends `crewlet run` too, so a node the kernel killed for its memory shows `137` in a container, as any program does.
 
 Every non-zero status is a node that wants restarting, so run it under something that restarts a process that exits non-zero (`Restart=on-failure`, a container restart policy).
+
+### When the engine fails
+
+An engine that can't start, or that stops itself over a broker it has lost for
+good, is started again by itself: after 10 seconds, then twice as long each time
+up to 5 minutes, for as long as `crewlet run` runs. So a node whose broker was
+away, whose disk was full or whose file somebody was still editing comes back
+with nobody on its machine.
+
+Until the next try, its addresses say that the engine can't run, how often it
+failed and when it is tried again, and tell why to a token of the node's own that
+holds `admin` ([While a node's engine can't
+run](api-endpoints.md#while-a-nodes-engine-cant-run)). [The other nodes of its fleet
+say it too](../guides/fleet.md#a-node-whose-engine-cant-run). `ps` shows what answers
+for the node as `crewlet caretaker`. The log has each engine's error, and
+`engine_retry_scheduled` with the time of the next try.
+
+**The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
+which does, so watch the node's [`/health`](api-endpoints.md#the-health-envelope)
+and not the state of its unit or container.
+
+These end `crewlet run`, for whatever runs the node to decide:
+
+- **The first start of a node that has never run.** Somebody is setting it up, and
+  gets the error and status `1` at once. A node has run once an engine of it has
+  started, which leaves a file beside its store (`<store.path>.started`).
+- **An engine that dies**: killed, crashed, or ended with `69` or `75`. What it left
+  running goes only with the unit or the container.
+- **A second copy of a node that runs already.**
+
+### Checking a start
+
+```sh
+crewlet run crewlet.yaml -check
+```
+
+With `-check`, `crewlet run` (or `crewlet engine`) starts nothing. It reads the node's
+files, its flags and its keyring (from Vault too, where it is kept there) as that very
+start would, and ends with status `0` where they let the node start, or with `1` and what
+is wrong. Ask it of a new release before you put it in service, or after you edited a file.
+
+**It can be asked while the node runs.** It opens neither the store nor the log file, takes
+no port, and leaves the node as it is. What those three would keep a start from is that
+start's to find. So are the rules of a company file whose credentials are masked, since what
+they stand for is in the store.
+
+A node that is [told to restart](#crewlet-fleet-restart-and-crewlet-fleet-drain) asks this
+of the program installed by then, by itself, in the environment it was started with. What
+only its next start would be given, as a variable from a Secret changed since, it doesn't
+know: force such a restart.
 
 ### Every start says what its Tier A is worth knowing
 
@@ -505,7 +557,8 @@ crewlet engine [<config.yaml>] [the flags of crewlet run]
 
 The engine by itself: what [`crewlet run`](#crewlet-run) starts and stays beside,
 and what `ps` shows below it. It takes the same flags, answers the same signals
-and ends with the same statuses.
+and ends with the same statuses. It never starts itself again: one that fails ends,
+whether the node has run before or not.
 
 **Run it yourself only where something else starts it again whenever it ends**,
 status `0` included: two processes that each decide when an engine runs would undo
@@ -1293,16 +1346,16 @@ bucket](../guides/backup.md#restoring-from-a-bucket).
 manifest must be present; every store copy, stream snapshot and (on `s3`)
 object must match the size and SHA-256 the backup recorded, read inside the
 backup directory only; the backup must be one this build can restore (a schema
-version, state log or manifest field it does not know is refused, naming the
-engine version that took it); the node's object store must be the backup's
-kind; its keyring must hold every key the backed-up node held, compared by id
-and a non-secret fingerprint; and its node id must be the backed-up node's,
-unless `-rename-node`. A refusal exits non-zero and says which file, field or
-setting.
+version, state log or manifest field only a newer build has is refused, naming
+the engine version that took it, and a state log this build has retired is left
+out); the node's object store must be the backup's kind; its keyring must hold
+every key the backed-up node held, compared by id and a non-secret fingerprint;
+and its node id must be the backed-up node's, unless `-rename-node`. A refusal
+exits non-zero and says which file, field or setting.
 
 **A node that already holds a company is refused**, naming its store files,
 the streams a forced restore would replace and an unfinished restore's marker,
-and listing every stream the backup does not name. `-force` replaces them: on
+and listing every stream it would not put back. `-force` replaces them: on
 the node's own broker every stream, on an external one the backup's streams
 and those named as this engine names its own, never others. On an external
 broker every node using those streams must be stopped first, and the restore
@@ -1428,7 +1481,7 @@ record the move ends with.
 - `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move: a regular file of at most 1 MiB, or a link to one. One that does not load is refused naming the settings at fault, never their values; `crewlet validate` on that host says what to change. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
 - Either pass is refused on a node whose memory could not keep its floors with both stores' buffers counted, and on a node running seats the seal and restores it keeps on the bucket, naming the shortfall and what to raise.
 - Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node) and one a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) names. Run it as often as you like; it copies only what is missing.
-- `-final` runs the pass that moves the fleet. Every node must be running with `-mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)): run it from a build that knows every log the fleet runs.
+- `-final` runs the pass that moves the fleet. Every node must be running with `-mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)), and says what settles that.
 
 It prints what the pass found: objects the files name, how many the bucket
 already held and how many were copied, the same for derived objects and for what
@@ -1742,7 +1795,7 @@ In order:
 
 1. **The repository.** It must exist and be active (declared in `code.repos` or made by a tool; read at `linearizable`, so one declared a moment ago is found); its `code.limits` bind the pushes. An archived or deleted repository is refused saying how to declare it, an undeclared name is refused naming `code.repos`, and a company without `code.backend: gitlet` is refused saying so. The import asks the node who the token is (`GET /viewer`): every push's record names that person, so it counts toward what one push may carry (step 6).
 2. **Before anything is downloaded**, your git (2.40 or newer, the client floor, as `export`; the first on `PATH`, or `-git PATH`) reads the source's refs, and the import refuses, naming them (rename them in the source): a ref Gitlet takes no push of (git's ref rules, at most 255 bytes of UTF-8), a branch Gitlet keeps for its seats (`refs/heads/seats`, or `refs/heads/seats/<name>` as a branch itself; [who may read and push](../concepts/gitlet.md#who-may-read-and-push)), and more refs than one repository holds (100 000). Where the source wants a password no credential helper holds, or ssh a host key or passphrase, your git **asks you on the terminal**, here and in the clone; with no terminal (CI) it fails and the import says so. It then dry-runs a push's first request, so a credential bound to nobody, a fetch-only one, or a node taking no push here is refused now, in git's words, not after the download.
-3. **The clone**: a bare clone of the source's branches and tags into the system temporary directory. Set `TMPDIR` to a volume with room for the source plus two steps' packs (step 6: up to three times `code.limits.max_push_bytes`). Refs outside `refs/heads/` and `refs/tags/` (`refs/pull/*`, `refs/merge-requests/*`, notes, remotes) are skipped and counted: Gitlet takes no push of them and history only they reach is never downloaded.
+3. **The clone**: a bare clone of the source's branches and tags into the system temporary directory. A user or password in the source's URL reaches your git and is left out wherever the import names the source. Set `TMPDIR` to a volume with room for the source plus two steps' packs (step 6: up to three times `code.limits.max_push_bytes`). Refs outside `refs/heads/` and `refs/tags/` (`refs/pull/*`, `refs/merge-requests/*`, notes, remotes) are skipped and counted: Gitlet takes no push of them and history only they reach is never downloaded.
 4. **Every refusal the source shows, before any push**, listed together: a shallow source (import from a full clone), a SHA-256 source (Gitlet keeps SHA-1), every blob past `code.limits.max_blob_bytes` (by id, path and size, anywhere in history; large binaries belong in Worklet's project files, and a history rewritten without them imports), and a source whose history is past `code.limits.repo_max_bytes` already as **one pack** (raise it, or import less): an import stores more than that (step 6).
 5. **What the repository already holds.** A ref at the source's value is done. A branch at an earlier commit of the source's branch is an import that stopped part way (or a source that moved on) and continues through the commits descending from it, so every step is a fast-forward even where that commit reached the branch through a merge. A ref at any other value is refused, naming the first such ref in the source's order, both values, and that this is not a resumed import of the same history. A ref the repository holds that the source lacks is left and named.
 6. **The steps.** The default branch first (the source's branch named by `default_branch` in `code.repos`, else the source's own default under its own name, said, so you can push the repository's default afterwards), advanced along its first-parent history, each step a fast-forward of the branch itself, so no temporary ref exists. Then every other branch and tag in name order, in batches of at most 1 000 refs (fewer where refs are long and spelled long in the code log: `&`, `<` and `>` take six bytes each there), each batch holding only what one push's record has room for, as the person the token acts as, which the node refuses past before anything runs ([Limits](../concepts/gitlet.md#limits)). Every step is **sent whole** (`--no-thin`) and **measured before it is pushed**: its pack is built once, against what the repository will hold and under your pack settings, in a repository of the step's own in the working directory, and pushed from there as a copy of that very pack (`pack.window=0`, no delta search of `git push`'s own), so what is measured is what is sent. A pack built twice differs (delta search splits work across threads differently each run; one range came to 895 KiB and 1 057 KiB). A step is held to `code.limits.max_push_bytes` for what it sends, to the 1.25 GiB one push may store with its indexes, and, added to what the repository holds and earlier steps stored, to `code.limits.repo_max_bytes`. A history stored as a forge stores it (newest version of each file whole, older ones as deltas) packs a step to far more than the source's pack holds of it, so a step past what it may carry is cut shorter before anything is sent, and the summary says how many were. A branch no batch can carry is stepped along its own history. A **merge** whose other side is more than one step (a long-lived branch merged back, a subtree, an unrelated history) has that side stepped first, to the merged-in commit and no further, on a branch of the source still to be pushed that reaches it (the branch whose history it is, else any that reaches it, such as one created after the merge). That branch is taken out of its turn, every step a fast-forward, and goes on to its own value in its turn; a branch the repository holds carries it only where held at an earlier commit of that history. The merge, measured once, then goes in a step of what is left. Where no other branch can carry it, the import is refused naming the merge, the merged-in commit and what its history weighs, with the remedy: a branch on that commit in a mirror of the source (`git clone --mirror`, then `git branch`), imported from the mirror. One commit, or one tag no branch reaches, that alone packs past the limit cannot be split and is refused naming it: raise `code.limits.max_push_bytes` (at most 1 GiB). The next step is built while one is pushed, so delta search overlaps upload and node work (at most two packs in the working directory); a failed push ends the next build at once.
@@ -1761,6 +1814,8 @@ In order:
    multi-pack-index, bitmap or whole-pack reuse of the clone's, so every object
    comes from the step's pack). `push.followTags` needs no pin: a step's
    repository holds no ref, so it has no tag to add.
+
+   **A node that refuses for now is waited for.** Where the node answers the push check (step 2), a reading of its refs or a step's push with its own `503` and a `Retry-After` (it is busy, starting or stopping, or cannot read its log for a moment), the import waits that long and asks again, for up to five minutes of waiting per request, and says each wait on stderr: `step 3: the node cannot take it right now (503) and asks for 10s: asking again then`. Asking again never lands a step twice: git reads the node's refs afresh and sends only what they lack. A push cut off with no answer, and every other failure, stops the import. Somebody else's push that landed meanwhile stays, and stops the import. The import reads the `Retry-After` from git's own trace of its requests, which it neither prints nor keeps; with `GIT_TRACE_CURL` or `GIT_CURL_VERBOSE` set the trace is yours and nothing is waited for.
 8. **The proof**: every branch and tag of the source, read back from the node as git lists it, at the source's value; any that differs exits 1 naming it.
 
 **A stepped history stores more than one pack of it**: every step keeps whole the files its deltas cannot reach in earlier steps. This project's history, 34.0 MB as one pack, came to 68.5 MB in eleven steps and 78.6 MB in forty-two. What the repository stores is what the object store holds and every serving node caches, so run a large import with `code.limits.max_push_bytes` at its 1 GiB ceiling (fewest, largest steps) and size `code.limits.repo_max_bytes` for the steps, not the source's pack. A step that would take the repository past it is refused **before it is sent**, saying what the repository would hold, what is left of the source, and to raise the limit and run again.
@@ -1819,10 +1874,10 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 |---|---|
 | `-mode MODE` | What the node's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Without it, what its command line says |
 | `-now` | Don't wait for the work it runs: each turn is ended, and run again by the next holder of its seat |
-| `-force` | Go although another node is away, or the broker needs this one |
+| `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
-With `-wait` the command fails where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
+With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
 
 ## `crewlet fleet broker`
 

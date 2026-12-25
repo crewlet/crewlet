@@ -167,7 +167,10 @@ func (w *Watch) Refill(ctx context.Context, stopped func() ([]stoppedwrites.Stop
 // what is set aside, and take one short copy anew.
 func (m *mender) mend(ctx context.Context, now time.Time) {
 	if m.asks(len(m.w.Short()) > 0, now) {
-		m.w.hear(ctx)
+		asked := m.w.hear(ctx)
+		m.w.mu.Lock()
+		m.w.record.asked = asked
+		m.w.mu.Unlock()
 		now = time.Now()
 		m.heard = now
 	}
@@ -290,39 +293,48 @@ func (m *mender) asks(short bool, now time.Time) bool {
 	return short || m.keeping && now.Sub(m.heard) >= lookEvery
 }
 
-// hear asks every member for its counts and waits for the answers, for a member
-// that has not answered since the last ask but one no longer than hearWait.
-func (w *Watch) hear(ctx context.Context) {
-	at := time.Now()
-	w.mu.Lock()
-	w.record.asked = at
-	w.mu.Unlock()
+// hear asks every member for its counts and waits for the answers ([record.awaits]), for
+// one that gives none no longer than hearWait. It answers when it asked.
+func (w *Watch) hear(ctx context.Context) (asked time.Time) {
+	own, _ := w.ownCopies()
+	asked = time.Now()
 	w.askEveryone()
-	for time.Since(at) < hearWait {
+	for time.Since(asked) < hearWait {
 		select {
 		case <-ctx.Done():
-			return
+			return asked
 		case <-time.After(askSpacing):
 		}
 		w.mu.Lock()
-		waiting := slices.ContainsFunc(slices.Collect(maps.Values(w.record.said)), func(r report) bool { return r.at.Before(at) })
+		waiting := w.record.awaits(own, asked)
 		w.mu.Unlock()
 		if !waiting {
-			return
+			return asked
 		}
 	}
+	return asked
+}
+
+// awaits is whether a member has yet to answer what was asked at asked: one that answered
+// before, or is in the group of a stream held here. A member that has just started has
+// heard nobody, and would take the others for silent at once.
+func (r *record) awaits(own map[string]streamCopy, asked time.Time) bool {
+	late := func(member string) bool { return member != r.self && r.said[member].at.Before(asked) }
+	return slices.ContainsFunc(slices.Collect(maps.Keys(r.said)), late) ||
+		slices.ContainsFunc(slices.Collect(maps.Values(own)), func(c streamCopy) bool { return slices.ContainsFunc(c.members, late) })
 }
 
 // others is the other members' copies of stream, asked for now, by member. One that
 // doesn't answer in time isn't among them, nor one that has its streams off, and one that
 // holds none has the zero copy.
 func (w *Watch) others(ctx context.Context, stream string) map[string]streamCopy {
-	w.hear(ctx)
+	asked := w.hear(ctx)
 	out := map[string]streamCopy{}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.record.asked = asked
 	for member, said := range w.record.said {
-		if !said.at.Before(w.record.asked) && !said.off {
+		if !said.at.Before(asked) && !said.off {
 			c := said.copies[stream]
 			c.server = said.server
 			out[member] = c

@@ -88,6 +88,7 @@ type fakeChat struct {
 	searched []estate.ChatQuery
 	viewers  []string
 	building bool
+	cut      *search.ChatCut
 	hits     []search.ChatHit
 
 	// listed is every listing query, so a case can see which cursors the
@@ -396,7 +397,7 @@ func (f *fakeChat) Search(_ context.Context, q estate.ChatQuery) (estate.ChatSea
 	if f.readErr != nil {
 		return estate.ChatSearchAnswer{}, f.readErr
 	}
-	return estate.ChatSearchAnswer{Hits: f.hits, Searched: 1, Building: f.building}, nil
+	return estate.ChatSearchAnswer{Hits: f.hits, Searched: 1, Building: f.building, Cut: f.cut}, nil
 }
 
 func (f *fakeChat) wrote(seq uint64) chatlet.Written {
@@ -2031,15 +2032,69 @@ func TestASearchOfAnIndexStillBeingBuiltSaysSo(t *testing.T) {
 	}
 }
 
+// A SEARCH THAT LEFT MESSAGES UNREAD SAYS SO, with hits and with none: which words,
+// back to when, and what reaches further. A search that read every match says
+// neither.
+//
+// Mutation: drop the note, or answer an empty search that left messages unread as
+// one nothing matched.
+func TestAChatSearchSaysWhatItLeftUnread(t *testing.T) {
+	t.Parallel()
+	turn := turnFor(t, "agent-cto")
+	args := map[string]any{"text": "deploy rollback"}
+	ask := func(f *fakeChat) string {
+		t.Helper()
+		got := callChat(t, chatRegistry(t, chatDeps(f)), builtin.SearchMessagesTool, turn, args)
+		if got.Failed {
+			t.Fatalf("search_messages failed: %s", got.Output)
+		}
+		return got.Output
+	}
+	cut := &search.ChatCut{Words: []string{"rollback", "deploy"}, Since: time.Unix(1_700_000_000, 0)}
+	unread := []string{`"rollback" or "deploy"`, "2023-11-14T22:13:20Z", "`channel`", "`author`", "rarer word"}
+
+	noted := func(f *fakeChat) string {
+		t.Helper()
+		var answer struct {
+			Count int    `json:"count"`
+			Note  string `json:"note"`
+		}
+		if err := json.Unmarshal([]byte(ask(f)), &answer); err != nil || answer.Count != 1 {
+			t.Fatalf("the hits are answered as %+v (%v)", answer, err)
+		}
+		return answer.Note
+	}
+
+	f := newFakeChat()
+	f.cut = cut
+	beside := noted(f)
+	f.hits = nil
+	none := ask(f)
+	for name, said := range map[string]string{"beside the hits": beside, "with no hit": none} {
+		for _, want := range unread {
+			if !strings.Contains(said, want) {
+				t.Errorf("%s the seat is told %q, want it to say %s", name, said, want)
+			}
+		}
+	}
+	if strings.Contains(none, "matches that") {
+		t.Errorf("a search that left messages unread is answered as one nothing matched: %q", none)
+	}
+
+	if said := noted(newFakeChat()); said != "" {
+		t.Errorf("a search that read every match says it left some unread: %q", said)
+	}
+}
+
 // A FULL PAGE OF CHAT HITS IS ONE TOOL ANSWER, of prose or of markup.
 //
 // [search.MaxChatSearchLimit] hits of [search.ChatSnippetBytes] must fit in
-// [builtin.ToolAnswerBytes], or the search refuses its own largest page. Held
-// at a heavy page: snippets cut at the bound with both marks, fenced, each by
-// a different longest handle, full of quotes JSON doubles. Markup travels as
-// its bytes, not an HTML-safe encoder's six-byte escapes. A page JSON still
-// widens (control characters, six bytes each) is refused naming `limit`, never
-// cut, holding the limit's doc true both ways.
+// [builtin.ToolAnswerBytes], or the search refuses its own largest page. Held at a
+// heavy page: snippets cut at the bound with both marks, fenced, each by a different
+// longest handle, full of quotes JSON doubles, beside a note of the longest query's
+// words. Markup travels as its bytes, not an HTML-safe encoder's six-byte escapes. A
+// page JSON still widens (control characters, six bytes each) is refused naming
+// `limit`, never cut, holding the limit's doc true both ways.
 //
 // Mutation: raise MaxChatSearchLimit to 45, restore HTML escaping, or drop the
 // narrowing advice, and the matching half goes red.
@@ -2047,6 +2102,8 @@ func TestAFullChatSearchPageIsOneToolAnswer(t *testing.T) {
 	t.Parallel()
 	page := func(body string) tools.Result {
 		f := newFakeChat()
+		f.cut = &search.ChatCut{Since: time.Now(),
+			Words: strings.Fields(strings.Repeat("ab ", knowledge.MaxQueryBytes/len("ab ")))}
 		f.hits = nil
 		for i := range search.MaxChatSearchLimit {
 			f.hits = append(f.hits, search.ChatHit{

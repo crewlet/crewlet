@@ -50,8 +50,8 @@ func TestEveryFormOfAnAnswerIsToldAgainInItsOwnWords(t *testing.T) {
 			asked: Asked{Question: "send me the log?",
 				Refused: &RefusedReply{Messages: 2, Bytes: 600 << 10, MaxBytes: 512 << 10}},
 			says: []string{"### A reply too large to reach this work", "A run of this work asked: send me the log?",
-				"The person it asked replied, but the reply", "2 messages, 600 KiB as the engine records an answer",
-				"so the engine did not take it as the answer, and the run was given none of it."},
+				"The person it asked replied with 2 messages, 600 KiB as recorded.",
+				"past the 512 KiB an answer can carry, so none of it was handed over."},
 			never: []string{"### An answer", "answered:"}},
 		"a call the seat withdrew": {
 			asked: Asked{Question: question, Answer: "the issue was closed by hand", Withdrawn: true,
@@ -62,8 +62,8 @@ func TestEveryFormOfAnAnswerIsToldAgainInItsOwnWords(t *testing.T) {
 			never: []string{"### A call a person answered", "denied it"}},
 		"a call denied": {asked: Asked{Question: question, By: "founder", Held: held(sandbox.HeldDeny, &ledgerCommit{})},
 			says: []string{"### A call a person answered", "founder denied it.",
-				"The call was not made: it was refused (forbidden)."},
-			never: []string{"may or may not have taken effect"}},
+				"The call was not made. Don't make it again for this"},
+			never: []string{"may have taken effect"}},
 		"a call allowed and not made": {
 			asked: Asked{Question: question, By: "founder", Held: func() *HeldCall {
 				h := held(sandbox.HeldOnce, &ledgerCommit{})
@@ -71,34 +71,34 @@ func TestEveryFormOfAnAnswerIsToldAgainInItsOwnWords(t *testing.T) {
 				return h
 			}()},
 			says:  []string{"founder allowed it this once.", "The call was not made: its arguments could not be opened."},
-			never: []string{"may or may not have taken effect", "ALREADY RAN"}},
+			never: []string{"may have taken effect", "ALREADY RAN"}},
 		"a call whose outcome is not known": {
 			asked: Asked{Question: question, By: "founder", Held: held(sandbox.HeldOnce, &ledgerCommit{marked: true})},
-			says:  []string{"founder allowed it this once.", "may or may not have taken effect"},
+			says:  []string{"founder allowed it this once.", "may have taken effect"},
 			never: []string{"ALREADY RAN", "was not made"}},
 		"a call made, its result opened again": {
 			asked:  Asked{Question: question, By: "founder", Held: held(sandbox.HeldAlways, &ledgerCommit{})},
 			result: &sandbox.HeldResult{Output: "closed #7"},
 			says: []string{"founder allowed it, and set the tool to run without asking from now on.",
 				"The call was made, and returned:", "closed #7"},
-			never: []string{"cannot be read", "may or may not have taken effect"}},
+			never: []string{"cannot be read", "may have taken effect"}},
 		"a call made, its result not opened again": {
 			asked: Asked{Question: question, By: "founder", Held: held(sandbox.HeldOnce, &ledgerCommit{})},
-			says: []string{"The call was made, and the tool reported success, so it ALREADY RAN",
-				"cannot be read on the node carrying this run on"},
-			never: []string{"may or may not have taken effect", "reported a failure"}},
+			says: []string{"The call was made and succeeded, so it ALREADY RAN",
+				"cannot be read on this node."},
+			never: []string{"may have taken effect", "reported a failure"}},
 		"a call made, its result unread where it was told": {
 			asked: Asked{Question: question, By: "founder", Held: held(sandbox.HeldOnce,
 				&ledgerCommit{marked: true, unread: true, result: &sandbox.HeldResult{Output: "closed #7"}})},
-			says: []string{"The call was made, and the tool reported success, so it ALREADY RAN",
-				"cannot be read on the node carrying this run on"},
-			never: []string{"may or may not have taken effect", "reported a failure"}},
+			says: []string{"The call was made and succeeded, so it ALREADY RAN",
+				"cannot be read on this node."},
+			never: []string{"may have taken effect", "reported a failure"}},
 		"a failed call made, its result unread where it was told": {
 			asked: Asked{Question: question, By: "founder", Held: held(sandbox.HeldOnce,
 				&ledgerCommit{marked: true, unread: true, result: &sandbox.HeldResult{Failed: true}})},
 			says: []string{"The call was made, and the tool reported a failure.",
-				"cannot be read on the node carrying this run on"},
-			never: []string{"ALREADY RAN", "may or may not have taken effect"}},
+				"cannot be read on this node."},
+			never: []string{"ALREADY RAN", "may have taken effect"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -200,7 +200,7 @@ func TestAnAnswerPointsOnlyToARoundItsBriefListsCallByCall(t *testing.T) {
 				strings.Contains(section, "posted to #eng"); told == tc.pointed {
 				t.Errorf("the answer tells what its call returned: %v, want %v:\n%s", told, !tc.pointed, section)
 			}
-			counted := strings.Contains(section, "may count rather than list")
+			counted := strings.Contains(section, "may only count")
 			if counted != (tc.counted != "") || (counted && !strings.Contains(section, tc.counted)) {
 				t.Errorf("the answer says its call is one of an entry's calls: %v, want %q:\n%s", counted,
 					tc.counted, section)

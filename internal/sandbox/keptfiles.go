@@ -153,11 +153,11 @@ func (k *KeptFiles) Take(ctx context.Context, kept KeptBox, by, handed string) (
 			return nil
 		case err != nil:
 			return err
-		case r.Turn != kept.Turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed:
+		case r.Turn != kept.Turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed || r.Cut != kept.Cut:
 			lost = cmp.Or(r.Gone, executorkeep.BoxTaken)
 			return nil
 		}
-		r.TakenBy, r.Handed = by, handed
+		r.TakenBy, r.Handed, r.Cut = by, handed, r.Cut+1
 		return k.write(ctx, dir, r)
 	})
 	switch {
@@ -169,23 +169,39 @@ func (k *KeptFiles) Take(ctx context.Context, kept KeptBox, by, handed string) (
 	return lost, nil
 }
 
-// Hand implements [KeptBoxes].
-func (k *KeptFiles) Hand(ctx context.Context, box, by, handed string) error {
-	if err := checkBoxID(box); err != nil {
+// Return writes back over read's record where it is still as read: see [KeptBoxes].
+func (k *KeptFiles) Return(ctx context.Context, read, back KeptBox) error {
+	if err := checkBoxID(read.Box); err != nil {
 		return err
 	}
 	return k.locked(ctx, func(dir *os.Root) error {
-		r, err := readKept(dir, box)
+		switch r, err := readKept(dir, read.Box); {
+		case err != nil:
+			return err
+		case !r.asRead(read):
+			return fmt.Errorf("%w: box %s", errNotTaken, read.Box)
+		}
+		return k.write(ctx, dir, back)
+	})
+}
+
+// Change rewrites the record of box, which by took: see [KeptBoxes].
+func (k *KeptFiles) Change(ctx context.Context, read KeptBox, change func(*KeptBox)) error {
+	if err := checkBoxID(read.Box); err != nil {
+		return err
+	}
+	return k.locked(ctx, func(dir *os.Root) error {
+		r, err := readKept(dir, read.Box)
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: box %s", errNotTaken, read.Box)
+		}
 		if err != nil {
 			return err
 		}
-		if r.TakenBy != by || r.Gone != "" {
-			return fmt.Errorf("%w: box %s", errNotTaken, box)
+		r, landed, err := r.changedFrom(read, change)
+		if err != nil || landed {
+			return err
 		}
-		if r.newer() {
-			return fmt.Errorf("%w: box %s", errLaterBuild, box)
-		}
-		r.Handed = handed
 		return k.write(ctx, dir, r)
 	})
 }

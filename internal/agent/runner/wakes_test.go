@@ -57,8 +57,8 @@ func TestAContinuationIsToldEveryWakeItsSessionMayLack(t *testing.T) {
 	}
 	brief := again.Session.Brief
 	header := strings.Index(brief, wakesAgainHeader)
-	if header < 0 || !strings.Contains(brief[header:], "the 2 messages below") {
-		t.Fatalf("the wakes its session may lack are not headed and counted:\n%s", brief)
+	if header < 0 || !strings.Contains(brief[header:], "is ONE message, sent once: act on it once.") {
+		t.Fatalf("the wakes its session may lack are not headed, each said to be one message:\n%s", brief)
 	}
 	for _, w := range []runner.HeldWake{past, served} {
 		if i := strings.Index(brief, w.Text); i < header || strings.Count(brief, w.Text) != 1 {
@@ -125,7 +125,7 @@ func TestEveryBriefTellsAMeetsMessageNoStepRead(t *testing.T) {
 			continue
 		}
 		header := strings.Index(brief, wakesAgainHeader)
-		if header < 0 || !strings.Contains(brief[header:], "the message below") ||
+		if header < 0 || !strings.Contains(brief[header:], "\nThe message below was handed") ||
 			strings.Index(brief, unread.Text) < strings.Index(brief, served.Text) {
 			t.Errorf("the %s brief does not tell the served message alone as one it may show:\n%s", name, brief)
 		}

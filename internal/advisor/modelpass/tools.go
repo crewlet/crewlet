@@ -58,11 +58,9 @@ var tools = map[string]tool{
 		"took the recommendation, answers that came too late, reviews idle a day, and merges a " +
 		"delegate allowed that went to a person for want of a required check.", decisionsOf},
 	"schedule_fires": {"Each schedule's fires in the last 7 days and how many moved any work.", firesOf},
-	"rule_findings":  {"What the advisor's own rules already list this week. Never repeat one.", rulesOf},
+	"rule_findings":  {"What the Advisor's own rules list already this week.", rulesOf},
 	"past_answers":   {"How people dismissed earlier findings of yours: wrong or already known.", answersOf},
-	unexplainedTool: {"The open findings, the rules' and yours, that have no explanation yet: " +
-		"each one's id, class, severity, title, why, item, facts and records. Explain them with " +
-		"submit_explanations.", unexplainedOf},
+	unexplainedTool:  {"The open findings, the rules' and yours, that have no explanation yet.", unexplainedOf},
 }
 
 // unexplainedTool is the read of [Data.Unexplained].

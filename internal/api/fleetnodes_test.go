@@ -121,6 +121,8 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			http.StatusConflict, "nodes_away", "node-c is restarting", types.AuditRefused, "nodes_away"},
 		{&engine.BrokerNeedsNode{Node: "node-b", Down: []string{"node-c"}},
 			http.StatusConflict, "node_needed", `"node-c" isn't running`, types.AuditRefused, "node_needed"},
+		{&engine.WouldNotStart{Node: "node-b", Reason: "no such key"}, http.StatusConflict, "node_would_not_start",
+			"node-b wouldn't start again: no such key", types.AuditRefused, "node_would_not_start"},
 		{wrapped(engine.ErrInvalidNodeOrder), http.StatusBadRequest, "node_order_invalid", "why",
 			types.AuditRefused, "node_order_invalid"},
 		{wrapped(engine.ErrNodeNotRunning), http.StatusNotFound, "node_not_running", "why",
@@ -152,7 +154,7 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			t.Errorf("%v answered %d %s, want %d %s", tc.err, rec.Code, rec.Body, tc.status, tc.code)
 		}
 		var past []statelog.GateAction
-		if slices.Contains([]string{"nodes_away", "node_needed", "node_undecided"}, tc.code) {
+		if slices.Contains([]string{"nodes_away", "node_needed", "node_would_not_start", "node_undecided"}, tc.code) {
 			past = []statelog.GateAction{statelog.GateWait, statelog.GateForce}
 		}
 		if !slices.Equal(body.Actions, past) {

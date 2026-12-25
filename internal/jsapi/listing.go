@@ -2,6 +2,7 @@ package jsapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -534,8 +535,12 @@ type Stream struct {
 	// its wait ([leadersWait]), or that the broker holds and cannot run: nothing
 	// below is known of it.
 	Unanswered bool
-	// Replicas is how many copies it is kept in.
+	// Replicas is how many copies it is to be kept in, and Moving whether one of them is
+	// on its way: one that was short is made anew, with one fewer meanwhile
+	// ([jsprovision.RefillCopies]), or the stream is to have more copies than it had, or
+	// fewer, or others are to hold them.
 	Replicas int
+	Moving   bool
 	// Leader is the member whose copy leads, empty while none does.
 	Leader string
 	// Peers are the copies beside the leader's.
@@ -601,11 +606,12 @@ func (m *Meta) Streams(ctx context.Context, visit func(Stream) error) error {
 // streamOf is a stream's info as a listing gives it out. One kept outside a
 // cluster names no leader and no peers.
 func streamOf(info *server.StreamInfo) Stream {
-	s := Stream{Name: info.Config.Name, Replicas: info.Config.Replicas}
+	s := Stream{Name: info.Config.Name, Replicas: jsprovision.Copies(info.Config.Replicas, info.Config.Metadata)}
+	s.Moving = s.Replicas > info.Config.Replicas
 	if info.Cluster == nil {
 		return s
 	}
-	s.Leader = info.Cluster.Leader
+	s.Leader, s.Moving = info.Cluster.Leader, s.Moving || info.Cluster.Desired != nil
 	for _, p := range info.Cluster.Replicas {
 		if p != nil {
 			s.Peers = append(s.Peers, StreamPeer{Node: p.Name, ID: p.Peer, Current: p.Current, Offline: p.Offline})
@@ -618,7 +624,9 @@ func streamOf(info *server.StreamInfo) Stream {
 // the broker holds but cannot run — the reason it gave instead.
 type Consumer struct {
 	Name string
-	// Info is the consumer's info, nil for an Offline one.
+	// Info is the consumer's info, nil for an Offline one. With every server that holds
+	// the consumer away it is the metadata leader's own record of it: what the consumer
+	// was made with, and nothing of where it stands.
 	Info *jetstream.ConsumerInfo
 	// Offline is why the broker will not run the consumer — one a server
 	// newer than this one made with what this server does not support —
@@ -679,14 +687,21 @@ func (m *Meta) Consumers(ctx context.Context, stream string, visit func(Consumer
 		// Every name the page covered is answered with an info, named
 		// offline, or named missing — one that is missing and still
 		// listed is a consumer every peer of which is offline, its info
-		// built from the leader's own record of it. A consumer a solo
-		// server is closing is answered with none of them, so a page
-		// covers what it names and its size is never read: one that
-		// names fewer than it covered is asked on from earlier, which an
-		// overlap only repeats.
+		// built from the leader's own record of it, which names it in
+		// its configuration alone. A consumer a solo server is closing
+		// is answered with none of them, so a page covers what it names
+		// and its size is never read: one that names fewer than it
+		// covered is asked on from earlier, which an overlap only
+		// repeats.
 		entries := make(map[string]entry, len(resp.Consumers)+len(resp.Missing))
 		for _, info := range resp.Consumers {
-			if info != nil {
+			if info == nil {
+				continue
+			}
+			if info.Name == "" {
+				info.Stream, info.Name = stream, cmp.Or(info.Config.Name, info.Config.Durable)
+			}
+			if info.Name != "" {
 				entries[info.Name] = entry{Consumer: Consumer{Name: info.Name, Info: info}}
 			}
 		}

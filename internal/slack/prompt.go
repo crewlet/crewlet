@@ -47,10 +47,8 @@ func selfReference(metadata map[string]string) string {
 // nobody, and the failure is silent: the message posts, it looks right in
 // the transcript, and the person it was for is never told.
 func mentionHint(map[string]string) string {
-	return "**Mentions:** write them as `<@USER_ID>`, never as `@name` —" +
-		" Slack resolves a mention to an id before delivery, so the plain" +
-		" text renders as itself and notifies nobody. Look the colleague up" +
-		" to get their Slack user id first. Channels are `<#CHANNEL_ID>`."
+	return "**Mentions:** write them as `<@USER_ID>`, looking the colleague's id up first: a plain `@name`" +
+		" notifies nobody. Channels are `<#CHANNEL_ID>`."
 }
 
 // identityNote names the agent's own user id.
@@ -63,7 +61,6 @@ func identityNote(metadata map[string]string) string {
 	if id == "" {
 		return ""
 	}
-	return "Your Slack user id is `" + id + "` — messages from it in a" +
-		" thread are your own, and `<@" + id + ">` in a message is somebody" +
+	return "Your Slack user id is `" + id + "`: messages from it are your own, and `<@" + id + ">` is somebody" +
 		" addressing you."
 }

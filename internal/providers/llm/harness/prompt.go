@@ -82,17 +82,15 @@ func SplitSystem(req llm.Request) (string, llm.Request) {
 // the engine's text, so part of the vendor-cached prefix, and whether it is needed is a
 // fact about this PROVIDER (a fallback chain can move a call to a harness that replaces
 // its prompt; auxiliary passes never touch a seat's prompt).
-const harnessNote = "You are running inside a command-line coding tool as one seat of a " +
-	"Crewlet company, and Crewlet — not a person at a terminal — reads everything you " +
-	"write. The tool's own instructions describe the program you run in, not your role: " +
-	"who you are and what you do are the instructions that follow, and they win wherever " +
-	"the two disagree."
+const harnessNote = "You run inside a command-line coding tool as one seat of a Crewlet company: " +
+	"Crewlet, not a person at a terminal, reads everything you write. The tool's own instructions " +
+	"describe the program. The ones that follow are your role, and win where the two disagree."
 
 // harnessToolsNote follows [harnessNote] on a call that offers tools, which a
 // vendor's prompt describes as its OWN: a model told to prefer its editor and
 // its shell reaches for tools this backend denies instead of the seat's.
-const harnessToolsNote = " Act through Crewlet's tools, the `crewlet` MCP server's — " +
-	"never through the coding tool's own file, shell or task tools."
+const harnessToolsNote = " Act only through the `crewlet` MCP server's tools, never the coding tool's own " +
+	"file, shell or task tools."
 
 // withHarnessNote opens the request's system prompt with [harnessNote], for a
 // call whose harness keeps its own system prompt in force; on a call with

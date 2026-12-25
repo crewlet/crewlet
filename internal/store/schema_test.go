@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -93,7 +94,7 @@ func TestAProjectCarriesItsActivationStamp(t *testing.T) {
 func TestEachDomainDeclaresExactlyTheTablesItShips(t *testing.T) {
 	t.Parallel()
 
-	shipped := tablesIn(t, store.EstateReplicated)
+	shipped := storetest.Tables(t, store.EstateReplicated)
 	for _, tc := range []struct {
 		prefix string
 		domain statelog.Domain

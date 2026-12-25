@@ -47,6 +47,9 @@ func (l *agentLauncher) boxAsker() boxAsker {
 type keptAsk struct {
 	keptOn, baseTurn string
 	asker            boxAsker
+	// held is how long the asking turn has waited for boxes something else holds: what an
+	// ask waits for a box being given back is part of it.
+	held *sandbox.HeldWait
 }
 
 // movedBox is how an ask ended: object, the sealed box's object as the keeper
@@ -68,9 +71,12 @@ type boxMover interface {
 type boxArchiveAnswer string
 
 const (
-	answerSealed    boxArchiveAnswer = "sealed"
-	answerUnsealed  boxArchiveAnswer = "unsealed"
-	answerBusy      boxArchiveAnswer = "busy"
+	answerSealed   boxArchiveAnswer = "sealed"
+	answerUnsealed boxArchiveAnswer = "unsealed"
+	answerBusy     boxArchiveAnswer = "busy"
+	// answerReturning is a box its keeper was still giving back as the ask's wait ran
+	// out: asked for again while the turn may wait for it ([Engine.askKeeper]).
+	answerReturning boxArchiveAnswer = "returning"
 	answerRefused   boxArchiveAnswer = "refused"
 	answerWithdrawn boxArchiveAnswer = "withdrawn"
 	// answerNone is no answer within the wait; answerUnserved an ask nobody
@@ -104,7 +110,7 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 		return movedBox{loss: executorkeep.BoxKeeperGone}
 	}
 	began := time.Now()
-	reply, answer := e.askKeeper(ctx, keeper, ask)
+	reply, answer := e.askUntilReturned(ctx, keeper, ask)
 	waited := time.Since(began)
 	e.metrics.Observe(metrics.ExecutorBoxArchiveWait, waited, metrics.Attrs{"answer": string(answer)})
 	moved := movedOf(reply, answer)
@@ -114,16 +120,39 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 	return moved
 }
 
+// askUntilReturned asks keeper, and again while it answers that the box is still being
+// given back and the turn may wait for one: that wait is the turn's one allowance for a
+// held box ([sandbox.HeldWait]), whichever node holds it.
+func (e *Engine) askUntilReturned(ctx context.Context, keeper string, ask keptAsk) (sandbox.BoxArchiveReply,
+	boxArchiveAnswer) {
+
+	held := ask.held
+	if held == nil {
+		held = &sandbox.HeldWait{}
+	}
+	for wait := boxArchiveWait; ; wait = min(boxArchiveWait, held.Left()) {
+		began := time.Now()
+		reply, answer := e.askKeeper(ctx, keeper, ask, wait)
+		if answer != answerReturning {
+			return reply, answer
+		}
+		held.Waited(began)
+		if held.Left() <= sandbox.BoxArchiveCrossings || time.Since(began) < sandbox.BoxArchiveCrossings {
+			return reply, answer // NOTHING LEFT TO WAIT BY, or a keeper that does not wait
+		}
+	}
+}
+
 // askKeeper puts the ask to process keeper and reads its answer within
-// [boxArchiveWait], asking ONCE more, at once, the boot a `restarted` answer
+// wait, [boxArchiveWait] at most, asking ONCE more, at once, the boot a `restarted` answer
 // names: after a crash the presence names the old boot until its lease lapses.
 // A second `restarted`, an answer from another node, or one this node cannot
 // open, is refused: two boots answering as one node, or not the fleet's.
-func (e *Engine) askKeeper(ctx context.Context, keeper string, ask keptAsk) (sandbox.BoxArchiveReply,
-	boxArchiveAnswer) {
+func (e *Engine) askKeeper(ctx context.Context, keeper string, ask keptAsk, wait time.Duration) (
+	sandbox.BoxArchiveReply, boxArchiveAnswer) {
 
 	wire := e.archiveAsks.wire
-	waiting, cancel := context.WithTimeout(ctx, boxArchiveWait)
+	waiting, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	deadline, _ := waiting.Deadline()
 	req := sandbox.BoxArchiveRequest{Version: sandbox.BoxArchiveWireVersion, Deadline: deadline,
@@ -151,7 +180,7 @@ func (e *Engine) askKeeper(ctx context.Context, keeper string, ask keptAsk) (san
 			return sandbox.BoxArchiveReply{Detail: "no process of " + ask.keptOn + " serves the ask"},
 				answerUnserved
 		case len(replies) == 0:
-			return sandbox.BoxArchiveReply{Detail: fmt.Sprintf("no answer within %s", boxArchiveWait)},
+			return sandbox.BoxArchiveReply{Detail: fmt.Sprintf("no answer within %s", wait)},
 				answerNone
 		}
 		reply, why, err := wire.OpenReply(replies[0], req.ID)
@@ -185,6 +214,8 @@ func answerOf(code sandbox.BoxArchiveCode) boxArchiveAnswer {
 		return answerUnsealed
 	case sandbox.BoxArchiveBusy:
 		return answerBusy
+	case sandbox.BoxArchiveReturning:
+		return answerReturning
 	case sandbox.BoxArchiveWithdrawn:
 		return answerWithdrawn
 	}
@@ -209,7 +240,7 @@ func movedOf(reply sandbox.BoxArchiveReply, answer boxArchiveAnswer) movedBox {
 		return movedBox{loss: executorkeep.BoxKeeperBusy}
 	case answerWithdrawn:
 		return movedBox{loss: executorkeep.BoxKeeperWithdrawn}
-	case answerNone:
+	case answerNone, answerReturning:
 		return movedBox{loss: executorkeep.BoxArchiveSlow}
 	case answerUnserved:
 		return movedBox{loss: executorkeep.BoxKeeperGone}

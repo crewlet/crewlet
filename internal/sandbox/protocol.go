@@ -176,11 +176,12 @@ type Spec struct {
 	// caller, and never written into a box.
 	Secrets []string
 
-	// Handing is told every value a login about to be written into the box holds, off
-	// the very read it is written from, before the box or its records name it: an error
-	// writes none of it. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
+	// Handing is told every value of a login about to be written into the box, off the
+	// very read it is written from, before the box or its records name it, and of one
+	// about to be taken out; unread is why one of those could not be read, which leaves
+	// what the box was handed unknown. On an error the box is left as it is. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
 	// launch makes.
-	Handing func(ctx context.Context, values []string) error
+	Handing func(ctx context.Context, values []string, unread error) error
 
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
@@ -416,8 +417,8 @@ type RunHandle struct {
 	FreshSessionID string
 
 	// MemoryLaunch is the digest of the box's record of what the job's launch
-	// restored of its harness's memory, or of its setup listing alone where
-	// the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
+	// restored of its harness's memory, or of what its box's setup left there alone
+	// where the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
 	// where it recorded neither.
 	MemoryLaunch string
 
@@ -1150,7 +1151,8 @@ type Sandbox interface {
 	Pause(ctx context.Context) error
 
 	// Close ends the box for good, a login its run refreshed written back. An
-	// error is a box still there, left whole for its reclaimer to try again.
+	// error is a box still there, left whole for its reclaimer to try again, or
+	// one that ended with files left ([ErrBoxFilesLeft]).
 	Close(ctx context.Context) error
 }
 
@@ -1372,7 +1374,9 @@ type Provider interface {
 	// processes run, and write, before the teardown reached them. A box
 	// already gone is not an error; one the backend could not reclaim (a
 	// container its runtime kept) is, left whole, so the caller's next
-	// reclaim finds it and tries again.
+	// reclaim finds it and tries again. So is one that ended with files left
+	// ([ErrBoxFilesLeft]), which a caller that settles a record of the box
+	// tells apart by killing it through [EndBox].
 	Kill(ctx context.Context, sandboxID string) error
 }
 
@@ -1482,7 +1486,8 @@ type ShellLimiter interface{ ShellLimit() string }
 type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
 // MemorySetup says where a job's listing of what its box's setup left in the
-// harness's shared memory comes from. Taken in the box after its last setup
+// harness's shared memory, and its note of the links the setup left at a memory
+// directory of any kind, come from. Taken in the box after its last setup
 // step and before anything of the seat's runs, it is never taken over a home
 // a job wrote in: a kept or sealed box is brought back to its last setup
 // first ([SetupReverter]), and a box the turn continues in carries the
@@ -1686,6 +1691,12 @@ type RunRequest struct {
 	// The launch refuses a job whose runner started it without ([Coordinator.Launch]).
 	// Nil for a run no row records.
 	Begin func(ctx context.Context) error
+
+	// MemoryNext is told the digest of the record of the launch's memory restore
+	// ([RunHandle.MemoryLaunch]) BEFORE that record replaces the last launch's in the box,
+	// and refuses the write where it cannot keep it: a box whose launch then fails is
+	// brought back by whichever of the two it holds. Nil keeps none.
+	MemoryNext func(ctx context.Context, digest string) error
 
 	// Hold is where the run's box asks what to do once its main agent rests
 	// with work of its own still running ([HoldAsker]): the URL of the job's

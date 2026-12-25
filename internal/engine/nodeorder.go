@@ -24,7 +24,8 @@ import (
 // ([Engine.RestartAsked]), and `crewlet engine` comes down as it does for a signal, with
 // the process above it starting the next one. A drain can take as long as an agent's
 // turn, so what was judged at the order is judged again as the node goes
-// ([Engine.AwaitSpared]).
+// ([Engine.AwaitSpared]): that the fleet can spare it, and that it would come back
+// (startsagain.go).
 
 // NodeOp is what a node is told.
 type NodeOp string
@@ -56,8 +57,8 @@ type NodeOrder struct {
 	// fleet. Given to a node that carries out the order already, it ends the waiting.
 	Now bool
 
-	// Force is to go although another node is away, or although the broker can't spare
-	// this one or can't say.
+	// Force is to go although another node is away, although the broker can't spare this
+	// one, or although it wouldn't start again; or though any of it couldn't be told.
 	Force bool
 
 	// By is who asked.
@@ -91,9 +92,9 @@ var (
 	// ErrNodeStopping is a node that is being stopped by what runs it.
 	ErrNodeStopping = errors.New("engine: the node is being stopped by what runs it")
 
-	// ErrNodeUndecided is an order nobody could judge: whether the rest of the fleet
-	// goes on without the node couldn't be read.
-	ErrNodeUndecided = errors.New("engine: whether the fleet can spare the node couldn't be read")
+	// ErrNodeUndecided is an order nobody could judge: whether the rest of the fleet goes
+	// on without the node, or whether it would start again, couldn't be told.
+	ErrNodeUndecided = errors.New("engine: whether the node can go couldn't be told")
 )
 
 // OthersAway is an order refused because other nodes are away: one goes at a time.
@@ -113,6 +114,8 @@ func (o *OthersAway) Why() string {
 // awayAs is what a node that is away is doing.
 func awayAs(n coord.NodeAway) string {
 	switch {
+	case n.Failed != nil && n.State != coord.AwayStarting:
+		return "can't run its engine"
 	case n.Reason == coord.AwayRestart:
 		return "is restarting"
 	case n.Reason == coord.AwayStop:
@@ -154,7 +157,7 @@ type nodeOrders struct {
 	// stopped by what runs it, which makes a restart a stop.
 	started, restart, hurry, stopped said
 
-	// forced is a restart that waits for neither another node nor the broker.
+	// forced is a restart that waits for nothing it is judged by.
 	forced atomic.Bool
 }
 
@@ -239,7 +242,7 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	if order.Op == NodeRestart {
 		// BEFORE THE NODE IS TOLD TO GO, or it comes back at work where somebody
 		// asked for maintenance.
-		if err := e.startMode.Ask(order.Mode); err != nil {
+		if err := e.starts.AskMode(order.Mode); err != nil {
 			e.away.set(func(*coord.NodeAway) *coord.NodeAway {
 				if !told {
 					return nil
@@ -295,11 +298,27 @@ func (e *Engine) DrainAtOnce(ctx context.Context, by iam.Actor) {
 	e.drainOrdered(ctx)
 }
 
-// claimAway puts entry on the record where the fleet can spare this node.
+// claimAway puts entry on the record where the fleet can spare this node and, for one that
+// goes down, where it would come back.
 func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 	everybody := func(coord.NodeAway) bool { return true }
-	if err := e.spared(ctx, entry.Reason == coord.AwayRestart, everybody); err != nil {
-		return err
+	down, starts := entry.Reason == coord.AwayRestart, make(chan error, 1)
+	// AT THE SAME TIME, so that whoever asked waits for the slower alone.
+	go func() {
+		var err error
+		if down {
+			err = e.startsAgain(ctx)
+		}
+		starts <- err
+	}()
+	spared, err := e.spared(ctx, down, everybody), <-starts
+	// WHAT SOMEBODY HAS TO PUT RIGHT is said before what has only to be waited for, and
+	// either before what couldn't be told.
+	if _, fails := errors.AsType[*WouldNotStart](err); !fails && spared != nil {
+		err = spared
+	}
+	if err != nil {
+		return undecided(err)
 	}
 	return undecided(e.away.claim(ctx, entry))
 }
@@ -321,25 +340,42 @@ func (e *Engine) spared(ctx context.Context, down bool, holds func(coord.NodeAwa
 	return undecided(e.brokerSpares(ctx))
 }
 
-// undecided is err as an order's answer: who or what holds the node, as it is, and
-// [ErrNodeUndecided] for anything that kept that from being read.
-func undecided(err error) error {
+// whyHeld is err, a refusal of [Engine.spared] or [Engine.startsAgain], in a sentence's
+// words, and false for one that couldn't tell.
+func whyHeld(err error) (string, bool) {
 	var away *OthersAway
 	var needs *BrokerNeedsNode
-	if err == nil || errors.As(err, &away) || errors.As(err, &needs) {
+	var fails *WouldNotStart
+	switch {
+	case errors.As(err, &away):
+		return away.Why(), true
+	case errors.As(err, &needs):
+		return needs.Why(), true
+	case errors.As(err, &fails):
+		return fails.Why(), true
+	}
+	return "", false
+}
+
+// undecided is err as an order's answer: who or what holds the node, as it is, and
+// [ErrNodeUndecided] for anything that kept that from being told.
+func undecided(err error) error {
+	if _, holds := whyHeld(err); err == nil || holds {
 		return err
 	}
 	return fmt.Errorf("%w: %w", ErrNodeUndecided, err)
 }
 
 // spareAgain is how often a drained node asks whether it can go: what it waits for is
-// another node's start or a copy catching up, both of which take many seconds, and one
-// asking costs the broker one listing.
+// another node's start, a copy being filled or somebody's edit, which all take many
+// seconds, and one asking costs the broker one listing and each member one question, and
+// once the fleet can spare the node, this one a process that reads its files.
 const spareAgain = 5 * time.Second
 
-// AwaitSpared waits, drained, until the fleet can spare a node that was told to restart.
-// It ends at once for any other stop, for a forced restart and for one told not to wait,
-// and for a node whose own broker connection is gone, which nothing here can cure.
+// AwaitSpared waits, drained, until the fleet can spare a node that was told to restart,
+// and until it would start again. It ends at once for any other stop, for a forced restart
+// and for one told not to wait, and for a node whose own broker connection is gone, which
+// nothing here can cure.
 //
 // A DRAINED NODE DOESN'T HOLD IT: it stays drained until somebody restarts it, and what
 // it takes from the broker is nothing.
@@ -352,6 +388,9 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 	goingToo := func(n coord.NodeAway) bool { return n.Reason != coord.AwayDrain }
 	for told := ""; !e.orders.forced.Load(); {
 		err := e.spared(ctx, true, goingToo)
+		if err == nil {
+			err = e.startsAgain(ctx)
+		}
 		if err == nil || ctx.Err() != nil {
 			return
 		}
@@ -359,7 +398,7 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 			told = why
 			e.away.at(coord.AwayWaiting, why)
 			log.WarnContext(ctx, "node_restart_waits", "node", e.id, "detail", why,
-				"hint", "it goes once the fleet can spare it, or at once when it is told not to wait")
+				"hint", "it goes once that is over, or at once when it is told not to wait")
 		}
 		select {
 		case <-ctx.Done():
@@ -369,16 +408,11 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 	}
 }
 
-// waitsFor is err, a refusal of [Engine.spared], as the record says it.
+// waitsFor is err, what holds a node, as the record says it.
 func waitsFor(err error) string {
-	why := err.Error()
-	var away *OthersAway
-	var needs *BrokerNeedsNode
-	switch {
-	case errors.As(err, &away):
-		why = away.Why()
-	case errors.As(err, &needs):
-		why = needs.Why()
+	why, told := whyHeld(err)
+	if !told {
+		why = err.Error()
 	}
 	return coord.FitText(why, coord.MaxAwayWaitsBytes)
 }

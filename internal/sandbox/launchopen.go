@@ -54,6 +54,15 @@ type launchOpening struct {
 	unfit bool
 	// priorGone says the box the claim names is gone.
 	priorGone bool
+	// taken is the record of the job's box, taken from its conversation's last turn, as the
+	// launch last read or wrote it, nil for another: never killed, but given back
+	// ([launchOpening.giveBack]), holds being the launch's hold of it. returned says it was.
+	taken    *KeptBox
+	holds    *launchHolds
+	returned bool
+	// fault says the launch failed on something in its box, and refused that the start did
+	// on the write that names the box ([launchOpening.begins]), which says nothing of it.
+	fault, refused bool
 }
 
 // begin opens the launch's row, or reserves its job on the turn's claim.
@@ -116,11 +125,12 @@ func (c *Coordinator) reportWakes(ctx context.Context, run PendingRun, wakes []R
 // process starts ([RunRequest.Begin]): the row names the job and box, and the job
 // holds its room. Refused where the launch is over, before the write or by the time
 // it was answered: no process starts.
-func (o *launchOpening) begins(ctx context.Context, opened *PendingRun, box BoxRef, admission *BoxAdmission) error {
+func (o *launchOpening) begins(ctx context.Context, opened *PendingRun, box BoxRef, admission *BoxAdmission) (err error) {
+	defer func() { o.refused = err != nil }()
 	if o.begun {
 		return errBegunTwice
 	}
-	if err := o.over(ctx, false); err != nil {
+	if err = o.over(ctx, false); err != nil {
 		return err
 	}
 	now, err := o.attach(ctx, *opened, box)
@@ -303,11 +313,12 @@ const (
 // fail closes the launch that cannot go on because of cause. Opened, its run is
 // ended ([Coordinator.abandon]), and announced where it was a claim's
 // ([launchOpening.lost]). Reserved, the claim is given back: this launch's own
-// box is killed, a box it only took is left, and the job goes off the row with
+// box is killed, its turn's own earlier one is left, and the job goes off the row with
 // what the claim took for it to tell unheard, for the resume that fails with it
 // to hand back whole.
 func (o *launchOpening) fail(ctx context.Context, cause error) {
 	c, req := o.c, o.req
+	o.giveBack(ctx, cause)
 	if o.reserved {
 		if unopened, ok := errors.AsType[*UnopenedLaunchError](cause); ok &&
 			c.endLaunch(ctx, o, unopened.LaunchID, false) {
@@ -325,6 +336,7 @@ func (o *launchOpening) fail(ctx context.Context, cause error) {
 		return
 	}
 	switch {
+	case o.returned:
 	case o.box != nil && (!o.kept || o.unfit):
 		// GONE ONLY WHERE ITS KILL WORKED ([Coordinator.reclaimPrior]): refused, the
 		// box the claim names stays named, unless this launch prepared it
@@ -368,6 +380,19 @@ func (o *launchOpening) fail(ctx context.Context, cause error) {
 			"was resumed with")
 }
 
+// giveBack has the box the launch took from its conversation's last turn wait for the next
+// one, with the work in it, the launch over for cause ([Coordinator.returnLater]). The box
+// is at fault where something in it failed, while the launch was to go on and its cell
+// answered.
+func (o *launchOpening) giveBack(ctx context.Context, cause error) {
+	if o.taken == nil || o.returned {
+		return
+	}
+	o.returned = true
+	counted := o.fault && !unasked(ctx, cause) && o.c.launchOver(ctx, o.req) == nil
+	o.c.returnLater(ctx, o.m, *o.taken, o.box.ID(), counted, o.holds.handOver(o.taken.Box))
+}
+
 // ending is how this launch's run ends, licensed to the job launch alone or to
 // [EveryLaunch]. THE RUN IS THE CLAIM IT WAS, by the job it named: an ending the
 // store does not confirm is retried, and where the opening never landed that
@@ -377,7 +402,7 @@ func (o *launchOpening) ending(launch string, counted bool) (PendingRun, ending)
 	if run.LaunchID == "" {
 		run = PendingRun{TurnID: o.req.Turn.TurnID, AgentHandle: o.req.Turn.AgentHandle}
 	}
-	e := ending{fence: o.fence, whileIn: Active, launch: launch, reclaim: true, note: o.lost(),
+	e := ending{fence: o.fence, whileIn: Active, launch: launch, reclaim: !o.returned, note: o.lost(),
 		giveBack: o.givesBack(), counted: counted}
 	if o.reserved { // Else reported as the job opened ([launchOpening.open]).
 		e.wakes = o.prior.Wakes
@@ -428,7 +453,7 @@ const (
 // continue in is remembered where its kill is refused, so the turn's next launch
 // does not ([Coordinator.unfitBox]).
 func (o *launchOpening) reclaimBox(ctx context.Context) bool {
-	if o.box == nil {
+	if o.box == nil || o.returned {
 		return false
 	}
 	gone := o.c.killLaunched(ctx, o.m, o.req, o.box.ID())
@@ -463,7 +488,7 @@ func (c *Coordinator) killLaunched(ctx context.Context, m *Manager, req LaunchRe
 			"sandbox_id", sandboxID, "placement", string(req.Spec.Placement), "error", err.Error())
 		return false
 	}
-	if err := provider.Kill(killCtx, sandboxID); err != nil {
+	if err := EndBox(killCtx, provider, sandboxID); err != nil {
 		log.WarnContext(ctx, "sandbox_launch_reclaim_failed", "sandbox_id", sandboxID, "error", err.Error())
 		return false
 	}

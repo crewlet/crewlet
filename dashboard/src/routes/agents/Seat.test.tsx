@@ -3116,7 +3116,7 @@ test("a seat's recurring work has the company grid's columns, ordered by its nex
             scope_id: "swe",
             scope_name: "swe",
             schedule_name: "daily-standup",
-            fire_label: "2026-01-05T09:00:00Z",
+            fire_label: "20260105T0900Z",
             target_handle: "swe",
             scheduled_at: "2026-01-05T09:00:00Z",
             fired_at: new Date(Date.now() - 3_600_000).toISOString(),

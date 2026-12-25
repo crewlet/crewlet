@@ -46,8 +46,9 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 	})
 }
 
-// A NODE NO PROCESS ANSWERS FOR IS SAID TO BE THAT, rather than asked and waited for:
-// one nobody has, and one that is gone and hasn't come back.
+// A NODE NO ENGINE RUNS ON IS SAID TO BE THAT, rather than asked and waited for: one nobody
+// has, one that is gone and hasn't come back, and one whose engine failed, for which only
+// what stands in for that one answers.
 //
 // Mutation: ask whatever process the record names.
 func TestANodeNothingRunsIsNotAsked(t *testing.T) {
@@ -57,10 +58,13 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 		b := f.started(t, "node-b", nil)
 		gone := ordered("node-a", "1", coord.AwayRestart)
 		gone.State, gone.Until = coord.AwayGone, clockHere().DeadlineIn(returnWithin)
-		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone}}); err != nil || !landed {
+		failed := ordered("node-c", "1", coord.AwayRestart)
+		failed.State, failed.Until = coord.AwayFailed, clockHere().DeadlineIn(awayTTL)
+		failed.Failed = &coord.NodeFailure{Error: "no such key", Tries: 1, Since: failed.Since}
+		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone, failed}}); err != nil || !landed {
 			t.Fatal(landed, err)
 		}
-		for _, node := range []string{"node-a", "node-z"} {
+		for _, node := range []string{"node-a", "node-c", "node-z"} {
 			if _, err := b.FleetNodes().Order(t.Context(), node, restart); !errors.Is(err, ErrNodeNotRunning) {
 				t.Errorf("%s: %v, want it said not to run", node, err)
 			}
@@ -99,9 +103,14 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 		got.Nodes[0].Node != "node-b" || got.Why() != "node-b is restarting" {
 		t.Errorf("the nodes away crossed as %v", got)
 	}
-	needs := &BrokerNeedsNode{Node: "node-a", Down: []string{"node-c"}, Behind: []string{"node-b"}, Streams: 2, Unanswered: 1}
+	needs := &BrokerNeedsNode{Node: "node-a", Down: []string{"node-c"}, Behind: []string{"node-b"}, Streams: 2,
+		Moving: 3, Short: []string{"node-d"}, ShortStreams: 4, Unanswered: 1}
 	if got, is := errors.AsType[*BrokerNeedsNode](crossed(needs)); !is || got.Error() != needs.Error() {
 		t.Errorf("what the broker needs crossed as %v, want %v", got, needs)
+	}
+	fails := &WouldNotStart{Node: "node-a", Reason: "no such key", Installed: "v9.9.9"}
+	if got, is := errors.AsType[*WouldNotStart](crossed(fails)); !is || *got != *fails {
+		t.Errorf("a start that would fail crossed as %+v, want %+v", got, fails)
 	}
 	if got := crossed(errStoreDown); got == nil || errors.Is(got, ErrNodeNotAsked) {
 		t.Errorf("a failure with no code of its own crossed as %v", got)

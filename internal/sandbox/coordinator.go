@@ -1424,6 +1424,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	// life (keptbox.go).
 	c.kept.heads, c.kept.meter = opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
+	c.kept.returning = map[string]string{}
 	c.kept.parked = map[restingBox]int64{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	c.kept.seals = make(chan struct{}, SealsAtOnce)
@@ -5489,8 +5490,9 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			// continue in it (keptbox.go). One whose kill failed keeps its own
 			// record, and its host's sweep tries again once the row is gone.
 			killCtx, cancel := detached(ctx)
+			c.recordStarted(killCtx, run)
 			kept := c.keepBox(killCtx, run)
-			if !kept {
+			if !kept && !c.returnsUnstarted(killCtx, run) {
 				_ = c.reclaimBox(ctx, killCtx, run)
 			}
 			cancel()
@@ -5997,7 +5999,7 @@ func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) e
 			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
 		return nil
 	}
-	if err := provider.Kill(killCtx, run.SandboxID); err != nil {
+	if err := EndBox(killCtx, provider, run.SandboxID); err != nil {
 		log.WarnContext(ctx, "sandbox_teardown_failed",
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
 		return fmt.Errorf("sandbox: reclaiming box %s of run %s: %w", run.SandboxID, run.TurnID, err)

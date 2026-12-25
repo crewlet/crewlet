@@ -20,6 +20,13 @@
 // as a line of its doc comment. A marker on a field the gate does not judge is
 // refused, so none outlives its field.
 //
+// # The contract
+//
+// The declarations a Go gate reads out of the dashboard's source are rows of
+// internal/clientsource's Contract. This gate holds that table both ways:
+// every row is declared once in the real tree and names a gate that reads it,
+// and the contract directory holds nothing that is no row.
+//
 // # What reaches a client
 //
 // The surfaces are internal/api (REST, the socket, the assistant's stream) and

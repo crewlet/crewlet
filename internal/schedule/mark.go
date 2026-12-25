@@ -160,7 +160,7 @@ func (s *Scheduler) open(ctx context.Context, schedules []judged, activated, at 
 				"detail", "what the coordination store holds of how far the schedules are settled cannot be read, "+
 					"so the schedules start now: a fire missed before this is neither sent nor in the history")
 		}
-		s.keepAsked()
+		s.dropPendingMisses()
 		s.mark, s.standings = mark, s.taken(mark, schedules, changed, activated, at)
 	}
 	// ONLY WHAT IS DECLARED NOW keeps its place: a schedule switched off and on
@@ -217,11 +217,12 @@ func (s *Scheduler) taken(mark coord.FireMark, schedules []judged, changed map[F
 	}
 	for _, j := range schedules {
 		// ADDED OR EDITED SINCE, it is judged from the activation that made it so,
-		// never at times it never had.
+		// never at times it never had. The mark may stand past that activation, moved
+		// by a node that had not read it yet, which is at most a handover behind.
 		if listed[j.id] {
 			out[j.id] = marked(j)
 		} else {
-			out[j.id] = startingAt(later(mark.Through, activated), j)
+			out[j.id] = startingAt(later(mark.Through.Add(-s.handover), activated), j)
 		}
 	}
 	for _, j := range changed {
@@ -276,12 +277,25 @@ func (s *Scheduler) moveMark(ctx context.Context, schedules []judged, at time.Ti
 	}
 }
 
-// listed is the schedules a mark at through stands for. One declared later than
-// that is left out, and so is one past the most a mark names: the next holder
-// judges both from an activation, never before it.
+// listed is the schedules a mark at through stands for. Left out is one declared
+// later than that, one past the most a mark names, and one that still owes a fire
+// from before it, as an edit read once the mark had passed it can: the next holder
+// judges each from an activation, never before it.
 func (s *Scheduler) listed(schedules []judged, through time.Time) []byte {
+	owes := map[FireMinute]bool{}
+	owed := func(f dueFire) {
+		if !f.at.After(through) {
+			owes[f.entry.fireKey("", "").FireMinute] = true
+		}
+	}
+	for _, f := range s.waiting {
+		owed(f)
+	}
+	for _, m := range s.missed {
+		owed(m.head)
+	}
 	return named(slices.DeleteFunc(slices.Clone(schedules), func(j judged) bool {
-		return s.standings[j.id].since.After(through)
+		return s.standings[j.id].since.After(through) || owes[j.entry.fireKey("", "").FireMinute]
 	}))
 }
 
