@@ -69,9 +69,9 @@ func newOpenRig(t *testing.T) *openRig {
 // rows is what a decision about the connection reads, as [Engine.callerRows]
 // chooses it.
 func (rig *openRig) rows() callerRows {
-	rows := callerRows{own: &ownRows{tokenDirectory: rig.own}}
+	rows := callerRows{own: &ownRows{tokenDirectory: rig.own}, over: &rig.engine.endedThrough}
 	if rig.out {
-		rows.peers, rows.over = rig.engine.router, &rig.engine.endedThrough
+		rows.peers = rig.engine.router
 		rows.round = rig.engine.openRounds.current()
 	}
 	return rows

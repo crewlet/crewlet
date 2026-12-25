@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -81,7 +82,7 @@ func (s SessionEnds) CloseSession(ctx context.Context, lineage, person, reason,
 			return iamdomain.Ended{Result: result}, err
 		})
 	if err == nil && durable(ended.Result) || errors.Is(err, iamdomain.ErrSessionEnded) {
-		e.endedThrough.close(lineage)
+		e.endedThrough.close(lineage, ended.Result.Position)
 		e.identityMoved(iamdomain.Moved{Sessions: []string{lineage}})
 	}
 	return ended.Result, err
@@ -103,7 +104,7 @@ func (s SessionEnds) Revoke(ctx context.Context, person, opID, reason string) (
 			return s.own.EndSessions(ctx, s.own.Author(), person, reason, opID)
 		})
 	if err == nil && durable(ended.Result) {
-		e.endedThrough.revoke(person, ended.Epoch)
+		e.endedThrough.revoke(person, ended.Epoch, ended.Result.Position)
 		moved := iamdomain.Moved{People: []string{person}}
 		if strings.HasPrefix(person, iam.TokenLoginPrefix) {
 			// A TIER A TOKEN'S SESSIONS are held under its login.
@@ -167,54 +168,88 @@ func endThrough(ctx context.Context, opID string,
 }
 
 // endedThrough is what was ended here while this node's own copy was out of
-// service: its rows may never take the record, and they answer again the moment
-// every other node is silent. Read only then, and emptied as the copy comes
-// back ([vouching]), whose rows say it from there.
+// service, each until the rows that answer hold it ([endedThrough.before]). A
+// copy out of service may never take the record, and one back IN service may
+// still be behind it, as a copy within the grace is.
 type endedThrough struct {
-	mu       sync.Mutex
-	sessions map[string]struct{}
-	// people is the revocation epoch each person was moved to.
-	people map[string]uint64
+	mu   sync.Mutex
+	held endedView
 }
 
-func (t *endedThrough) close(lineage string) {
+// endedView is what [endedThrough] holds, as one read of the rows is corrected
+// by it. Never written once it is handed out.
+type endedView struct {
+	// sessions is where each closed session's end stands on the identity log,
+	// zero for one that had already ended when it was asked for: nothing says
+	// where that end is, so it is kept, and stays true.
+	sessions map[string]statelog.Position
+	people   map[string]endedEpoch
+}
+
+// endedEpoch is the revocation epoch a person was moved to, and where.
+type endedEpoch struct {
+	epoch uint64
+	at    statelog.Position
+}
+
+func (t *endedThrough) close(lineage string, at statelog.Position) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.sessions == nil {
-		t.sessions = map[string]struct{}{}
+	next := maps.Clone(t.held.sessions)
+	if next == nil {
+		next = map[string]statelog.Position{}
 	}
-	t.sessions[lineage] = struct{}{}
+	next[lineage] = at
+	t.held.sessions = next
 }
 
-func (t *endedThrough) revoke(person string, epoch uint64) {
+func (t *endedThrough) revoke(person string, epoch uint64, at statelog.Position) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.people == nil {
-		t.people = map[string]uint64{}
+	if epoch < t.held.people[person].epoch {
+		return
 	}
-	t.people[person] = max(t.people[person], epoch)
+	next := maps.Clone(t.held.people)
+	if next == nil {
+		next = map[string]endedEpoch{}
+	}
+	next[person] = endedEpoch{epoch: epoch, at: at}
+	t.held.people = next
 }
 
-func (t *endedThrough) clear() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.sessions, t.people = nil, nil
-}
-
-// of is whether lineage was closed here, and the epoch person was moved to.
-func (t *endedThrough) of(lineage, person string) (closed bool, epoch uint64) {
+// before is what own's next read is corrected by, taken BEFORE that read, so
+// what is dropped here is in the rows read. Dropped is every end the rows of a
+// copy IN SERVICE are current through: out of service, the position a copy
+// names may be another log's, and proves nothing.
+func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	if t == nil {
-		return false, 0
+		return endedView{}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_, closed = t.sessions[lineage]
-	return closed, t.people[person]
+	if out || len(t.held.sessions) == 0 && len(t.held.people) == 0 {
+		return t.held
+	}
+	reached := own.Through()
+	holds := func(at statelog.Position) bool {
+		return reached.Known() && !at.IsZero() && reached.At.Packed() >= at.Packed()
+	}
+	sessions, people := maps.Clone(t.held.sessions), maps.Clone(t.held.people)
+	maps.DeleteFunc(sessions, func(_ string, at statelog.Position) bool { return holds(at) })
+	maps.DeleteFunc(people, func(_ string, e endedEpoch) bool { return holds(e.at) })
+	t.held = endedView{sessions: sessions, people: people}
+	return t.held
+}
+
+// of is whether lineage was closed, and the epoch person was moved to.
+func (v endedView) of(lineage, person string) (closed bool, epoch uint64) {
+	_, closed = v.sessions[lineage]
+	return closed, v.people[person].epoch
 }
 
 // session corrects one session's facts from this node's own rows.
-func (t *endedThrough) session(lineage, person string, facts *session.Identity) {
-	closed, epoch := t.of(lineage, person)
+func (v endedView) session(lineage, person string, facts *session.Identity) {
+	closed, epoch := v.of(lineage, person)
 	if closed {
 		// FOUND, whatever these rows hold: an absence there proves nothing.
 		facts.Session.Found, facts.Session.Ended = true, true
@@ -223,17 +258,17 @@ func (t *endedThrough) session(lineage, person string, facts *session.Identity) 
 }
 
 // token corrects one machine token's.
-func (t *endedThrough) token(row *credential.TokenRow) {
-	_, epoch := t.of("", row.Owner.ID)
+func (v endedView) token(row *credential.TokenRow) {
+	_, epoch := v.of("", row.Owner.ID)
 	row.Owner.Epoch = max(row.Owner.Epoch, epoch)
 }
 
 // standing corrects a named session's, whose own epoch the answer does not
 // carry and own is asked for.
-func (t *endedThrough) standing(ctx context.Context, own ownCallerRows, lineage string,
+func (v endedView) standing(ctx context.Context, own ownCallerRows, lineage string,
 	held *iamdomain.HeldSession) error {
 
-	closed, epoch := t.of(lineage, held.Owner)
+	closed, epoch := v.of(lineage, held.Owner)
 	if epoch > 0 && !closed {
 		facts, err := own.Resolve(ctx, lineage, held.Owner)
 		if err != nil {

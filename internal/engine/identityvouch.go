@@ -39,9 +39,6 @@ type vouching struct {
 	// [Engine.identityMoved].
 	moved func(iamdomain.Moved)
 
-	// back is told as the copy comes back, before that move: nil tells nobody.
-	back func()
-
 	// stalled is whether the last observation found the lag past the grace,
 	// wasOut whether it found the copy out, and round when the last round
 	// began. Read and written by [vouching.run]'s goroutine alone.
@@ -65,9 +62,6 @@ func (v *vouching) observe(ctx context.Context, now time.Time) {
 	switch {
 	case out != v.wasOut, out && (crossed || now.Sub(v.round) >= openCheckEvery):
 		v.round = now
-		if !out && v.back != nil {
-			v.back()
-		}
 		v.moved(iamdomain.Moved{Recheck: true})
 	case crossed:
 		v.moved(iamdomain.Moved{Everyone: true})
@@ -94,6 +88,5 @@ func (v *vouching) run(ctx context.Context) {
 // ([core.openIAM] builds the identity reader with it), so it crosses at the
 // instant every identity read here answers by.
 func identityVouching(e *Engine, running *runningLog) *vouching {
-	return &vouching{lag: running.lagAt, out: e.identityOut, moved: e.identityMoved,
-		back: e.endedThrough.clear}
+	return &vouching{lag: running.lagAt, out: e.identityOut, moved: e.identityMoved}
 }

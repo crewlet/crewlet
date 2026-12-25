@@ -166,12 +166,14 @@ func TestSilentPeersLeaveTheOwnEndItsTime(t *testing.T) {
 // A SIGN-OUT MADE THROUGH A DATA NODE HOLDS HERE AT ONCE: it names the person
 // who made it, the session's open connections are let go before it returns, and
 // this node's own rows, which may never take the record, stop serving the
-// session when every other node has gone silent. The copy back in service
-// answers from its rows again.
+// session when every other node has gone silent. A copy back in service and
+// still behind the end goes on refusing it, and answers from its rows alone
+// once they reach the end.
 //
 // Mutations: drop identityMoved, and the connection stays; drop the correction
-// from callerRows.session, and the session is served again; keep endedThrough
-// past the copy's return, and it is refused on sound rows.
+// from callerRows.session, and the session is served again; correct a copy out
+// of service alone, and the copy that is back serves it; keep what the rows
+// reached, and it is refused on rows that hold the end.
 func TestAnEndMadeThroughADataNodeHoldsHereAtOnce(t *testing.T) {
 	t.Parallel()
 	who := iamdomain.Author{Name: "platform-lead", Kind: iam.KindPerson,
@@ -219,13 +221,15 @@ func TestAnEndMadeThroughADataNodeHoldsHereAtOnce(t *testing.T) {
 			if held, err := rows.standing(t.Context(), callerLineage, 0); err != nil || !held.Superseded {
 				t.Errorf("the session reads %+v, %v by its name, want it over", held, err)
 			}
-			// Back in service, the rows say it from here.
-			rig.watch.back = rig.engine.endedThrough.clear
-			rig.watch.observe(t.Context(), time.Now())
-			rig.out = false
-			rig.watch.observe(t.Context(), time.Now().Add(vouchInterval))
-			if closed, epoch := rig.engine.endedThrough.of(callerLineage, callerPerson); closed || epoch != 0 {
-				t.Errorf("the copy is back and the node still remembers (%v, %d)", closed, epoch)
+			for _, back := range []struct {
+				through uint64
+				served  bool
+			}{{endAt.Seq - 1, false}, {endAt.Seq, true}} {
+				rig.out, rig.own = false, answering(liveCaller(back.through))
+				if got := rowOfBearer(t, rig.rows()); (got == session.RowValid) != back.served {
+					t.Errorf("a copy back in service with its rows through %d, the end at %d, puts the session on row %v; want them alone to answer = %v",
+						back.through, endAt.Seq, got, back.served)
+				}
 			}
 		})
 	}
@@ -257,7 +261,7 @@ func TestASoundCopyMakesItsOwnEnds(t *testing.T) {
 		if (err != nil) != out || len(own.ran) != 1 || (len(peer.ran) > 0) != out {
 			t.Errorf("out %v: the end = %v, run %d times here and %d there", out, err, len(own.ran), len(peer.ran))
 		}
-		if closed, _ := rig.engine.endedThrough.of(callerLineage, callerPerson); closed {
+		if closed, _ := rig.engine.endedThrough.held.of(callerLineage, callerPerson); closed {
 			t.Errorf("out %v: the node remembers a session it did not end through another as ended", out)
 		}
 	}
@@ -270,11 +274,11 @@ func TestASoundCopyMakesItsOwnEnds(t *testing.T) {
 func TestWhatWasEndedEverywhereIsHeldToItsEpoch(t *testing.T) {
 	t.Parallel()
 	var ended endedThrough
-	ended.revoke(callerPerson, 3)
+	ended.revoke(callerPerson, 3, endAt)
 	for epoch, want := range map[uint64]bool{2: false, 3: true} {
 		facts := liveCaller(50)
 		facts.Session.Epoch, facts.Person.Epoch = epoch, epoch
-		ended.session(callerLineage, callerPerson, &facts)
+		ended.held.session(callerLineage, callerPerson, &facts)
 		bearer := openBearer
 		bearer.Epoch, bearer.Lineage = epoch, uuid.MustParse(callerLineage)
 		if got := session.Standing(bearer, facts, nil).Row == session.RowValid; got != want {
@@ -282,8 +286,8 @@ func TestWhatWasEndedEverywhereIsHeldToItsEpoch(t *testing.T) {
 		}
 	}
 	row := routedToken()
-	ended.revoke(row.Owner.ID, 3)
-	ended.token(&row)
+	ended.revoke(row.Owner.ID, 3, endAt)
+	ended.held.token(&row)
 	if row.Owner.Epoch != 3 || row.Epoch != 2 {
 		t.Errorf("the token's owner is at epoch %d and it at %d, want 3 and 2", row.Owner.Epoch, row.Epoch)
 	}
