@@ -82,6 +82,8 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 		"the third no longer written, as far as the others": {short, whole, stopped(held("c", 266, 1, 266)), 0, "member c's broker no longer writes its copy"},
 		"the third can't say whether it is written": {short, whole, untold(held("c", 266, 1, 266)), 0,
 			"member c's broker can't say yet whether it writes its copy"},
+		"the third's list of streams stopped": {short, whole, hidden(held("c", 266, 1, 266)), 0, "member c's broker no longer writes its list of streams, " +
+			"so nobody can tell whether it writes its copy: restart that member, once its volume is well"},
 		"as short a one leads": {short, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, "no member that holds more"},
 		"the third holds more than the leader": {short, leader(held("b", 240, 1, 266)), held("c", 266, 1, 266), 0,
 			"member c holds messages the leader doesn't"},
@@ -103,6 +105,16 @@ func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
 	own["S"] = with(own["S"], func(c *streamCopy) { c.copies, c.members = 1, ids("a") })
 	if _, why := r.spare("S", own, before(250), noon); why == "" {
 		t.Error("the only copy goes")
+	}
+	// A member that holds no copy of the stream refuses the change too, once its list stopped.
+	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
+	r.said[idOf("d")], r.healths[idOf("d")] = report{at: noon, server: "D1"}, health{server: "D1", list: true}
+	if _, why := r.spare("S", own, before(250), noon); why != "member d's broker no longer writes its list of streams, so the cluster can't change who holds a copy: restart that member, once its volume is well" {
+		t.Errorf("beside a member whose list of streams stopped: %q", why)
+	}
+	r.said[idOf("d")] = report{at: noon, server: "D2"}
+	if _, why := r.spare("S", own, before(250), noon); why != "" {
+		t.Errorf("beside a member that has started since its list stopped: %q", why)
 	}
 	// One that has just started may be the first of a rolling restart.
 	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
@@ -265,12 +277,20 @@ func TestAStreamHaltedByACopyThatStandsStillNamesIt(t *testing.T) {
 	for name, c := range map[string]struct {
 		b    streamCopy
 		want string
+		// list is whether c's list of streams is what stopped.
+		list bool
 	}{
-		"another holds all that it does": {held("b", 266, 1, 266), `: the broker of "c" no longer writes its copy: restart that member, once its volume is well`},
+		"another holds all that it does, and its list stopped": {held("b", 266, 1, 266), `: the broker of "c" no longer writes its list of streams, ` +
+			"so nobody can tell whether it writes its copy: restart that member, once its volume is well", true},
+		"another holds all that it does": {held("b", 266, 1, 266), `: the broker of "c" no longer writes its copy: restart that member, once its volume is well`, false},
 		"nobody else is whole": {held("b", 197, 70, 266), `: the broker of "c" no longer writes its copy: once its volume is well, stop that member, ` +
-			"copy its stream.store_dir, then start it"},
+			"copy its stream.store_dir, then start it", false},
 	} {
-		r, own := threeCopies(held("a", 197, 70, 266), c.b, stopped(held("c", 266, 1, 266)), noon)
+		theirs := stopped(held("c", 266, 1, 266))
+		if c.list {
+			theirs = hidden(theirs)
+		}
+		r, own := threeCopies(held("a", 197, 70, 266), c.b, theirs, noon)
 		m := menderOf(r, t.TempDir())
 		r.differs[pair{"S", idOf("c")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
 		for _, now := range []time.Time{noon, noon.Add(unledFor)} {

@@ -63,15 +63,15 @@ const (
 	copyUnseen  fullness = ""
 	copyWhole   fullness = "whole"
 	copyLacking fullness = "lacking"
-	// copyStopped is one that its server no longer writes: it lacks what came since, and may
-	// hold what the others have lost.
+	// copyStopped is one that its server no longer writes, or that nobody can tell of
+	// ([writing.ended]): it lacks what came since, and may hold what the others have lost.
 	copyStopped fullness = "stopped"
 )
 
 // fullness is how full c is, held against the fullest copy there is, was being what the last
 // look said.
 func (c streamCopy) fullness(against streamCopy, was fullness) fullness {
-	if c.writes == writingStopped {
+	if c.writes.ended() {
 		return copyStopped
 	}
 	return fullnessOf(judge(c, against), was)

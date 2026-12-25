@@ -553,7 +553,7 @@ func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog,
 	copies, full := now.of(k.Stream), map[peerID]fullness{}
 	for member, m := range k.Members {
 		full[member] = m.Copy
-		if c := copies[member]; c.writes == writingStopped || judge(c, k.mine(self)).missing > 0 {
+		if c := copies[member]; c.writes.ended() || judge(c, k.mine(self)).missing > 0 {
 			full[member] = c.fullness(k.mine(self), m.Copy) // It lacks what even this copy held, or stands still.
 		}
 	}
@@ -567,8 +567,8 @@ func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog,
 			return now.names.member(member) + "'s broker switched its streams off: " + restart
 		case !answered || !logged:
 			return now.names.member(member) + " is stopped or can't be reached: " + start
-		case copies[member].writes == writingStopped:
-			return now.names.member(member) + "'s broker no longer writes its copy: " + restart
+		case copies[member].writes.ended():
+			return now.names.member(member) + "'s broker" + copies[member].writes.why() + restart
 		}
 	}
 	for _, member := range others {

@@ -56,10 +56,14 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 		c := mine(time.Since(began))
 		return &c
 	}), stopped: func() ([]stoppedwrites.Stop, error) {
-		if mine(time.Since(began)).writes == writingStopped {
+		switch mine(time.Since(began)).writes {
+		case writingStopped:
 			return []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "S"}}, nil
+		case writingHidden:
+			return []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}, stoppedwrites.ErrUnread
+		default:
+			return nil, nil
 		}
-		return nil, nil
 	}}
 	go func() {
 		for {
@@ -83,6 +87,7 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 					r.hearsOff(idOf(member), "", nil, time.Now())
 					continue
 				}
+				r.healths[idOf(member)] = health{list: said.copies["S"].writes == writingHidden}
 				r.hears(idOf(member), "", said.copies, time.Now())
 				r.look(own, said.copies, time.Now())
 			}
@@ -123,16 +128,22 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		mine func(after time.Duration) streamCopy
 		says func(after time.Duration) map[string]report
-		// before is how c's copy compared at the last look that could tell, and short that
-		// this member's own was short then.
+		// before is how c's copy compared at the last look that could tell, short whose copy this
+		// member's own was short of then, and compared that it was held against both.
 		// It lacked as many, and asked is this member's copy as the others were asked.
 		before fullness
 		lacked lack
 		asked  streamCopy
-		short  bool
-		lacks  []string
-		stops  []string
-		silent []string
+		short  string
+
+		compared bool
+		lacks    []string
+		stops    []string
+		silent   []string
+		// unlisted is who no longer writes its list of streams, and first who may hold the
+		// only whole copy.
+		unlisted []string
+		first    []string
 		// within is how long it takes at most.
 		within time.Duration
 	}{
@@ -186,7 +197,7 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 			says: always(said(held("b", 278, 1, 278)), said(held("c", 273, 6, 278))), lacks: []string{"c"}, within: 3 * time.Second},
 		"one that was whole, and no look can tell now": {before: copyWhole,
 			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
-		"one that lacked what this one lacked too": {before: copyLacking, short: true,
+		"one that lacked what this one lacked too": {before: copyLacking, short: "b",
 			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
 		"one that lacked some, its streams off now": {before: copyLacking,
 			says: always(said(whole("b")), report{off: true}), lacks: []string{"c"}, within: 3 * time.Second},
@@ -216,6 +227,16 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		"one no longer written": {says: always(said(whole("b")), said(stopped(held("c", 200, 1, 200)))), stops: []string{"c"}},
 		"one no longer written that lacked some": {before: copyLacking,
 			says: always(said(whole("b")), said(stopped(held("c", 200, 1, 200)))), stops: []string{"c"}},
+		// Told of as such, and as one to copy first where nobody else is known to be whole.
+		"one whose list of streams stopped": {says: always(said(whole("b")), said(hidden(whole("c")))),
+			stops: []string{"c"}, unlisted: []string{"c"}},
+		"both, one its list and one its copy": {says: always(said(stopped(whole("b"))), said(hidden(whole("c")))),
+			stops: []string{"b", "c"}, unlisted: []string{"c"}, first: []string{"b", "c"}},
+		"both, which held no more than this one before": {compared: true, says: always(said(stopped(whole("b"))), said(hidden(whole("c")))),
+			stops: []string{"b", "c"}, unlisted: []string{"c"}},
+		// Nobody that writes on is known to be whole.
+		"one no longer written, beside a short one here": {short: "c", compared: true, mine: func(time.Duration) streamCopy { return short("a") },
+			says: always(said(short("b")), said(stopped(whole("c")))), stops: []string{"c"}, first: []string{"c"}},
 		"one that lacked some, written again since it stood still": {before: copyStopped, lacked: lack{69, 266, 266},
 			says: always(said(whole("b")), said(held("c", 200, 1, 200))), lacks: []string{"c"}, within: 3 * time.Second},
 		"one that lacked some, written again while it is compared": {before: copyLacking, lacked: lack{69, 266, 266},
@@ -239,6 +260,8 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		// It holds what the others have dropped since.
 		"this one no longer written": {mine: func(time.Duration) streamCopy { return stopped(whole("a")) },
 			says: always(said(short("b")), said(short("c")))},
+		"this one's list of streams stopped, and another's copy": {mine: func(time.Duration) streamCopy { return hidden(whole("a")) },
+			compared: true, says: always(said(whole("b")), said(stopped(whole("c")))), stops: []string{"c"}},
 		"this one no longer written while they are compared": {
 			mine: func(after time.Duration) streamCopy {
 				if after > lacksFor/2 {
@@ -282,9 +305,10 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				w, began := answering(t, tc.mine, tc.says), time.Now()
 				w.record.weighed(pair{"S", idOf("c")}, tc.before, tc.lacked)
 				w.record.before = map[string]streamCopy{"S": tc.asked}
-				if tc.short {
-					w.record.differs[pair{"S", idOf("b")}] = difference{missing: 1}
+				if tc.short != "" {
+					w.record.differs[pair{"S", idOf(tc.short)}] = difference{missing: 1, since: time.Now().Add(-lookEvery), last: time.Now()}
 				}
+				w.record.judged[pair{"S", idOf("b")}], w.record.judged[pair{"S", idOf("c")}] = tc.compared, tc.compared
 				got, err := w.OthersLack(t.Context())
 				if err != nil {
 					t.Fatal(err)
@@ -298,6 +322,12 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				if !maps.EqualFunc(got.Lacking, of(tc.lacks), slices.Equal[[]string]) || !maps.EqualFunc(got.Stopped, of(tc.stops), slices.Equal[[]string]) ||
 					!slices.Equal(got.Silent, tc.silent) {
 					t.Errorf("found %+v, want %q lacking, %q stopped and %q silent", got, tc.lacks, tc.stops, tc.silent)
+				}
+				if !slices.Equal(got.Unlisted, tc.unlisted) || !slices.Equal(got.CopyFirst, tc.first) {
+					t.Errorf("found %+v, want %q without a list, and the stores of %q copied first", got, tc.unlisted, tc.first)
+				}
+				if got.Copies["S"] != 3 {
+					t.Errorf("found %+v, want the stream this member holds, of three copies", got)
 				}
 				if took := time.Since(began); took > max(tc.within, askSpacing) {
 					t.Errorf("told after %v, want it within %v", took, max(tc.within, askSpacing))

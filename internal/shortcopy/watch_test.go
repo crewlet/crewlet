@@ -200,6 +200,12 @@ func TestALeaderAsksOnWhileAMemberIsAway(t *testing.T) {
 			t.Errorf("with its copy of %s no longer written: due %t, want %t", stream, !want, want)
 		}
 	}
+	w.stopped = func() ([]stoppedwrites.Stop, error) {
+		return []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}, stoppedwrites.ErrUnread
+	}
+	if !w.due(now) {
+		t.Error("with its list of streams no longer written: not due, want it")
+	}
 	w.stopped, w.record = writesAll, recordOf("a")
 	w.record.look(copies(held("a", 266, 1, 266), true), copies(held("b", 266, 1, 266), false), now)
 	if !w.due(now) {

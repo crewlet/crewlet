@@ -20,16 +20,33 @@ const (
 	// writingStopped is a copy that stands still until its server starts again (the package
 	// doc has what follows from that).
 	writingStopped
+	// writingHidden is a copy whose server no longer writes its list of streams. The check ends
+	// there until that server starts again, so NOBODY CAN TELL WHETHER THE COPY IS WRITTEN, and
+	// it counts as one that stands still: waiting for its word, no letter led there was read
+	// (measured, 143 of 144), and no node could be restarted.
+	writingHidden
 )
+
+// ended is whether a copy counts as one that is no longer written.
+func (w writing) ended() bool { return w == writingStopped || w == writingHidden }
+
+// why goes on after the name of an ended copy's broker.
+func (w writing) why() string {
+	if w == writingHidden {
+		return " no longer writes its list of streams, so nobody can tell whether it writes its copy: "
+	}
+	return " no longer writes its copy: "
+}
 
 // health is what a member's server said last of the copies it writes.
 type health struct {
 	// server is the id of the start of it that said so.
 	server string
 	// told is whether its check got as far as the streams, and nothing was counted by it yet.
-	// stopped is the ones that it no longer writes.
+	// stopped is the ones that it no longer writes, and list whether its list of them is another.
 	told    bool
 	stopped map[string]bool
+	list    bool
 }
 
 // healthOf reads a server's check, was being what it said before. A STOP STANDS UNTIL THE
@@ -39,10 +56,12 @@ func healthOf(server string, check *server.HealthStatus, was health) health {
 	is := health{server: server, stopped: map[string]bool{}}
 	if check != nil {
 		stops, err := stoppedwrites.Judge(check)
-		is.stopped, is.told = stoppedStreams(stops), err == nil
+		is.stopped, is.list = stoppedOf(stops)
+		is.told = err == nil
 	}
 	if !is.told && was.server == server {
 		maps.Copy(is.stopped, was.stopped)
+		is.list = is.list || was.list
 	}
 	return is
 }
@@ -56,6 +75,8 @@ func (h *health) mark(copies map[string]streamCopy) {
 			c.writes = writingUntold
 		case h.stopped[stream]:
 			c.writes = writingStopped
+		case h.list:
+			c.writes = writingHidden
 		case h.told:
 			c.writes = writingOn
 		default:
@@ -66,16 +87,19 @@ func (h *health) mark(copies map[string]streamCopy) {
 	h.told = false
 }
 
-// stoppedStreams is the streams whose copies are no longer written, by stops.
-func stoppedStreams(stops []stoppedwrites.Stop) map[string]bool {
-	out := map[string]bool{}
+// stoppedOf is the streams whose copies are no longer written, by stops, and whether the list
+// of streams isn't either.
+func stoppedOf(stops []stoppedwrites.Stop) (streams map[string]bool, list bool) {
+	streams = map[string]bool{}
 	for _, stop := range stops {
 		switch stop.Scope {
 		case stoppedwrites.Stream:
-			out[stop.Stream] = true
+			streams[stop.Stream] = true
+		case stoppedwrites.Metadata:
+			list = true
 		case stoppedwrites.Broker: // It shows no copies at all ([record.hearsOff]).
-		case stoppedwrites.Metadata, stoppedwrites.Consumer: // The streams' copies are written.
+		case stoppedwrites.Consumer: // Its stream's copy is written.
 		}
 	}
-	return out
+	return streams, list
 }

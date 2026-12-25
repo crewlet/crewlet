@@ -26,8 +26,14 @@ const (
 // of the streams it writes, each member by its name, or by its peer id where nobody knows that.
 type Others struct {
 	// Lacking is the members whose copies hold fewer messages than this one's, by stream,
-	// and Stopped those that no longer write theirs.
+	// and Stopped those that no longer write theirs, or can't tell: only their servers' start
+	// ends that. Copies is every stream this member holds a copy of, and how many it has.
 	Lacking, Stopped map[string][]string
+	Copies           map[string]int
+	// Unlisted is the members that no longer write their list of streams, whatever streams
+	// they hold, and CopyFirst those in Stopped that may be the only ones to hold a stream
+	// whole, so their stores are to be copied before they start.
+	Unlisted, CopyFirst []string
 	// Silent is the members that didn't say what their copies hold, or whether they
 	// still write them.
 	Silent []string
@@ -40,6 +46,7 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	if w == nil {
 		return Others{}, nil
 	}
+	var own map[string]streamCopy
 	var quiet, still []pair
 	found := map[pair]difference{}
 	w.mu.Lock()
@@ -47,7 +54,8 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	w.mu.Unlock()
 	for began := time.Now(); ; {
 		asked := w.hear(ctx)
-		own, unread := w.ownCopies()
+		var unread error
+		own, unread = w.ownCopies()
 		if ctx.Err() != nil {
 			return Others{}, fmt.Errorf("shortcopy: compare the other members' copies with this one's: %w", ctx.Err())
 		}
@@ -81,7 +89,20 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return Others{Lacking: w.record.names.byStream(lacks), Stopped: w.record.names.byStream(still), Silent: w.record.names.list(silent)}, nil
+	r, now := w.record, time.Now()
+	out := Others{Lacking: r.names.byStream(lacks), Stopped: r.names.byStream(still), Copies: map[string]int{},
+		Unlisted: r.names.list(r.unlisted()), Silent: r.names.list(silent)}
+	for stream, mine := range own {
+		out.Copies[stream] = len(mine.members)
+	}
+	var first []peerID
+	for _, p := range still {
+		if !slices.Contains(first, p.member) && r.alone(p.stream, p.member, now) {
+			first = append(first, p.member)
+		}
+	}
+	out.CopyFirst = r.names.list(first)
+	return out, nil
 }
 
 // byStream is the members of pairs, by stream.
@@ -120,8 +141,9 @@ func (r *record) seenLacking() map[pair]bool {
 
 // lookAtOthers compares what the others said since asked with this member's copies, read
 // after that, and keeps in found what theirs lack. It answers whose copies nobody told of
-// (silent), and whose stand still (stopped). A stream that this member no longer writes is left
-// out: what its own copy holds more, the others may have dropped, and only a stop mends it.
+// (silent), and whose stand still (stopped). Of a stream that this member no longer writes it
+// answers the last alone: what its own copy holds more, the others may have dropped, and only a
+// stop mends it.
 //
 // A COPY HERE THAT DOESN'T GO AS FAR AS THEIRS PROVES NOTHING: what it holds more can be
 // what the stream has dropped since. Nor does a member that shows no copy of the stream, or
@@ -130,8 +152,13 @@ func (r *record) seenLacking() map[pair]bool {
 // that is always written no look may be able to tell.
 func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own map[string]streamCopy, asked, now time.Time) (silent, stopped []pair) {
 	for stream, mine := range own {
-		if mine.writes == writingStopped {
+		if mine.writes.ended() {
 			maps.DeleteFunc(found, func(p pair, _ difference) bool { return p.stream == stream })
+			for _, member := range mine.members {
+				if said := r.said[member]; member != r.self && !said.at.Before(asked) && said.copies[stream].writes.ended() {
+					stopped = append(stopped, pair{stream, member})
+				}
+			}
 			continue
 		}
 		for _, member := range mine.members {
@@ -141,7 +168,7 @@ func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own
 			case member == r.self:
 			case said.at.Before(asked):
 				silent = append(silent, p)
-			case said.copies[stream].writes == writingStopped:
+			case said.copies[stream].writes.ended():
 				stopped = append(stopped, p)
 				delete(found, p)
 			case v.unsure && v.missing == 0:

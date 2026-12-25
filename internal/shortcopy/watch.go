@@ -44,6 +44,12 @@ const (
 	// handOverWait bounds the answer to a hand-over, which the leader, this very
 	// process, gives.
 	handOverWait = 2 * time.Second
+
+	// leftWithin is how long a lead that was given up is waited for, and leftEvery the time
+	// between two looks. This member's server gives a lead up within a millisecond of being told, over a
+	// request inside this process; meanwhile no other member's answer is read.
+	leftWithin = 500 * time.Millisecond
+	leftEvery  = 5 * time.Millisecond
 )
 
 // ownServer is what the watch asks of this member's own server.
@@ -52,9 +58,18 @@ type ownServer interface {
 	Jsz(*server.JSzOptions) (*server.JSInfo, error)
 }
 
+// ownLeads is this member's own server where it is told to give up a consumer without a request,
+// and asked whether it leads a stream, or leads a consumer or holds its only copy.
+type ownLeads interface {
+	JetStreamStepdownConsumer(account, stream, consumer string) error
+	JetStreamIsConsumerLeader(account, stream, consumer string) bool
+	JetStreamIsStreamLeader(account, stream string) bool
+}
+
 // Watch compares this member's copies with the other members'.
 type Watch struct {
-	ns ownServer
+	ns    ownServer
+	leads ownLeads
 	// system asks the members, engine moves a lead and changes a group: a
 	// stream's API is its own account's. The watch owns both.
 	system, engine *nats.Conn
@@ -96,7 +111,7 @@ type Watch struct {
 // no longer writes, over a connection to its system account and one to the engine's, both
 // of which it closes: at [Watch.Close], or here where it fails.
 func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func() ([]stoppedwrites.Stop, error), system, engine *nats.Conn) (*Watch, error) {
-	w := &Watch{ns: ns, storeDir: storeDir, stopped: stopped, system: system, engine: engine, answers: system.NewInbox(),
+	w := &Watch{ns: ns, leads: ns, storeDir: storeDir, stopped: stopped, system: system, engine: engine, answers: system.NewInbox(),
 		wake: make(chan struct{}, 1), record: newRecord(ns.Name())}
 	if err := w.recall(); err != nil {
 		logging.Get("shortcopy").Warn("short_copies_unread", "error", err,
@@ -268,11 +283,12 @@ func (w *Watch) run(ctx context.Context) {
 // here is no longer written, since the mail whose reading this member leads waits for it.
 func (w *Watch) due(asked time.Time) bool {
 	stops, _ := w.stopped() // What was known stands where this look can't tell.
+	streams, list := stoppedOf(stops)
 	now := time.Now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for stream := range stoppedStreams(stops) {
-		if _, held := w.record.groups[stream]; held {
+	for stream := range w.record.groups {
+		if list || streams[stream] {
 			return true
 		}
 	}
@@ -413,6 +429,8 @@ func (w *Watch) answered(m *nats.Msg) {
 		return
 	}
 	own, unread := w.ownCopies()
+	stops, _ := w.stopped()
+	_, unlisted := stoppedOf(stops)
 	now, member := time.Now(), idOf(resp.Server.Name)
 	theirs, told := copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
@@ -431,14 +449,14 @@ func (w *Watch) answered(m *nats.Msg) {
 		return
 	}
 	hand, again := w.record.look(own, theirs, now)
-	giveUp, leave := w.record.giveUp(now), w.record.leaves(member, own, theirs)
+	giveUp, leave := w.record.giveUp(now), w.record.leaves(member, own, theirs, unlisted, now)
 	w.mu.Unlock()
 	w.remember()
 	for _, h := range hand {
 		w.handOver(h)
 	}
 	if len(giveUp)+len(leave) > 0 {
-		w.handOverConsumers(giveUp, leave, resp.Server.Name, now)
+		w.handOverConsumers(giveUp, leave, resp.Server.Name, unlisted, now)
 	}
 	if again {
 		w.ask(resp.Server.ID)
@@ -455,6 +473,10 @@ func (w *Watch) handOver(h handOver) {
 		var resp server.JSApiStreamLeaderStepDownResponse
 		if err = json.Unmarshal(reply.Data, &resp); err == nil && resp.Error != nil {
 			err = resp.Error
+			// A member whose list of streams stopped answers so before the one that was asked.
+			if server.IsNatsErr(err, server.JSClusterNotAvailErr) && soon(func() bool { return !w.leads.JetStreamIsStreamLeader(server.DEFAULT_GLOBAL_ACCOUNT, h.stream) }) {
+				err = nil
+			}
 		}
 	}
 	log := logging.Get("shortcopy").With("stream", h.stream, "to", h.to, "messages", h.own,
@@ -469,14 +491,18 @@ func (w *Watch) handOver(h handOver) {
 }
 
 // handOverConsumers gives the consumers this member leads to member: those on short, streams it
-// holds fewer messages of, and those on still, streams it no longer writes. No answer is waited
-// for: one it wins back is looked at again at once ([Watch.consumerElected]), and one it still
-// leads at the next look.
+// holds fewer messages of, and those on still, streams it no longer writes. ONLY WHAT IT LEADS NO
+// MORE IS SAID TO HAVE GONE, by its own server: a request answered is no lead given up. What
+// stayed is tried again at the next look, and one it wins back at once ([Watch.consumerElected]).
 //
 // A CONSUMER OF ONE COPY HAS NOBODY TO BE LED BY INSTEAD. On a stream that stands still it hears of
 // nothing any more, so one that keeps nothing is removed: a watch or a feed opens another, which
 // the server places on any member, and again until it isn't this one.
-func (w *Watch) handOverConsumers(short, still []string, member string, now time.Time) {
+//
+// A SERVER WHOSE LIST OF STREAMS STOPPED REFUSES BOTH REQUESTS, since it sees no leader of that
+// list (unlisted). So it is told in process to step down, and chooses itself who comes next. One of
+// a single copy stays, and hears nothing new once the stream isn't written either.
+func (w *Watch) handOverConsumers(short, still []string, member string, unlisted bool, now time.Time) {
 	opts := asked
 	opts.Consumer = true
 	info, err := w.ns.Jsz(&opts)
@@ -488,58 +514,101 @@ func (w *Watch) handOverConsumers(short, still []string, member string, now time
 		return
 	}
 	led, alone := consumersLed(info, w.ns.Name())
+	maps.DeleteFunc(led, func(stream string, _ []string) bool {
+		return !slices.Contains(still, stream) && !slices.Contains(short, stream)
+	})
+	maps.DeleteFunc(alone, func(stream string, _ []string) bool { return unlisted || !slices.Contains(still, stream) })
+	w.mu.Lock()
+	for _, of := range []map[string][]string{led, alone} {
+		for stream, names := range of {
+			of[stream] = w.record.moves(stream, names, now)
+		}
+	}
+	w.mu.Unlock()
 	for stream, names := range led {
-		stands := slices.Contains(still, stream)
-		if !stands && !slices.Contains(short, stream) {
-			continue
+		for _, name := range names {
+			if unlisted {
+				_ = w.leads.JetStreamStepdownConsumer(server.DEFAULT_GLOBAL_ACCOUNT, stream, name)
+				continue
+			}
+			w.tells(server.JSApiConsumerLeaderStepDownT, stream, name, body)
 		}
-		moved, err := w.moveConsumers(server.JSApiConsumerLeaderStepDownT, stream, names, body, now)
-		if moved == 0 {
-			continue
-		}
-		why := "holds fewer messages of than another: they step over what it lacks"
-		if stands {
-			why = "no longer writes: they get nothing new here"
-		}
-		log := logging.Get("shortcopy").With("stream", stream, "to", member, "consumers", moved)
-		if err != nil {
-			log.Warn("consumer_leads_kept", "error", err,
-				"detail", "this member leads consumers of a stream it "+why+". It could not hand them over; tried again in a few seconds")
-			continue
-		}
-		log.Warn("consumer_leads_handed_over", "detail", "this member led consumers of a stream it "+why)
 	}
 	for stream, names := range alone {
-		if !slices.Contains(still, stream) {
-			continue
+		for _, name := range names {
+			w.tells(server.JSApiConsumerDeleteT, stream, name, nil)
 		}
-		moved, err := w.moveConsumers(server.JSApiConsumerDeleteT, stream, names, nil, now)
-		if moved == 0 {
-			continue
+	}
+	soon(func() bool {
+		stay := 0
+		for _, of := range []map[string][]string{led, alone} {
+			for stream, names := range of {
+				stay += w.stay(stream, names)
+			}
 		}
-		log := logging.Get("shortcopy").With("stream", stream, "consumers", moved)
-		if err != nil {
-			log.Warn("consumers_kept", "error", err,
-				"detail", "consumers of one copy get nothing new on this member, which no longer writes the stream, and could not be removed; tried again in a few seconds")
-			continue
+		return stay == 0
+	})
+	for stream, names := range led {
+		why := "holds fewer messages of than another: they step over what it lacks"
+		if slices.Contains(still, stream) {
+			why = "no longer writes, or can't tell whether it does: they get nothing new here"
 		}
-		log.Warn("consumers_removed",
-			"detail", "consumers of one copy got nothing new on this member, which no longer writes the stream. Whoever reads through one opens another")
+		w.saysLeft(stream, names, "consumer_leads_handed_over", "this member led consumers of a stream it "+why,
+			"consumer_leads_kept", "this member leads consumers of a stream it "+why+". They are still led here; tried again every few seconds")
+	}
+	for stream, names := range alone {
+		w.saysLeft(stream, names, "consumers_removed",
+			"consumers of one copy got nothing new on this member, which no longer writes the stream. Whoever reads through one opens another",
+			"consumers_kept", "consumers of one copy get nothing new on this member, which no longer writes the stream, and are still there; tried again every few seconds")
 	}
 }
 
-// moveConsumers sends request, a subject of the stream's API, for each of the consumers names
-// that isn't on its way already, and answers how many that are.
-func (w *Watch) moveConsumers(request, stream string, names []string, body []byte, now time.Time) (moved int, err error) {
-	w.mu.Lock()
-	names = w.record.moves(stream, names, now)
-	w.mu.Unlock()
-	for _, name := range names {
-		if err = w.engine.PublishRequest(fmt.Sprintf(request, stream, name), w.engine.NewInbox(), body); err != nil {
-			break
+// tells puts one request about a consumer, whose answer says nothing that [Watch.stay] doesn't.
+func (w *Watch) tells(request, stream, name string, body []byte) {
+	if err := w.engine.PublishRequest(fmt.Sprintf(request, stream, name), w.engine.NewInbox(), body); err != nil && !w.engine.IsClosed() {
+		logging.Get("shortcopy").Warn("consumer_request_unsent", "stream", stream, "error", err,
+			"detail", "a consumer that gets nothing new on this member, or steps over messages, stays there until the next look")
+	}
+}
+
+// soon is whether it is so within leftWithin.
+func soon(is func() bool) bool {
+	for until := time.Now().Add(leftWithin); !is(); time.Sleep(leftEvery) {
+		if !time.Now().Before(until) {
+			return false
 		}
 	}
-	return len(names), err
+	return true
+}
+
+// stay is how many of the consumers names on stream this member leads, or alone holds, still.
+func (w *Watch) stay(stream string, names []string) (n int) {
+	for _, name := range names {
+		if w.leads.JetStreamIsConsumerLeader(server.DEFAULT_GLOBAL_ACCOUNT, stream, name) {
+			n++
+		}
+	}
+	return n
+}
+
+// saysLeft logs went for those of the consumers names that this member gave up, and stayed for
+// those it didn't, once for as long as they are as many: they are tried again every few seconds.
+func (w *Watch) saysLeft(stream string, names []string, went, wentWhy, stayed, stayedWhy string) {
+	if len(names) == 0 {
+		return
+	}
+	stay, on := w.stay(stream, names), consumer{stream, stayed}
+	w.mu.Lock()
+	before := w.record.kept[on]
+	w.record.kept[on] = stay
+	w.mu.Unlock()
+	log := logging.Get("shortcopy").With("stream", stream)
+	if gone := len(names) - stay; gone > 0 {
+		log.Warn(went, "consumers", gone, "detail", wentWhy)
+	}
+	if stay > 0 && stay != before {
+		log.Warn(stayed, "consumers", stay, "detail", stayedWhy)
+	}
 }
 
 // consumersLed is the consumers member leads, by stream: the replicated ones, and those of a

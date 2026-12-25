@@ -1,14 +1,21 @@
 package shortcopy
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"maps"
+	"os"
 	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // Each look that finds a copy short takes the stream's consumers off it, the first one too,
@@ -177,5 +184,171 @@ func TestConsumersLedReadsTheOnesAnotherCouldLead(t *testing.T) {
 		{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: streams}, {Id: "OTHER", Streams: streams}}}, "a")
 	if !maps.EqualFunc(got, map[string][]string{"S": {"mine"}}, slices.Equal) || !maps.EqualFunc(alone, map[string][]string{"S": {"a watch"}}, slices.Equal) {
 		t.Errorf("reads %v and alone %v, want S's consumer mine, and its watch alone", got, alone)
+	}
+}
+
+// leadsOf is the server of member a, which leads consumers of streams: stays are those that no
+// other member can take over, and leads what it is told to give up and still has.
+type leadsOf struct {
+	noCopies
+	consumers map[string][]*server.ConsumerInfo
+	stays     map[string]bool
+	told      []string
+	// stream is whether it leads the stream it is asked about.
+	stream bool
+}
+
+func (l *leadsOf) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
+	account := &server.AccountDetail{Id: server.DEFAULT_GLOBAL_ACCOUNT}
+	for stream, consumers := range l.consumers {
+		account.Streams = append(account.Streams, server.StreamDetail{Name: stream, Consumer: slices.Clone(consumers)})
+	}
+	return &server.JSInfo{AccountDetails: []*server.AccountDetail{account}}, nil
+}
+
+func (l *leadsOf) JetStreamStepdownConsumer(_, stream, consumer string) error {
+	l.told = append(l.told, consumer)
+	if !l.stays[consumer] {
+		l.consumers[stream] = slices.DeleteFunc(l.consumers[stream], func(c *server.ConsumerInfo) bool { return c.Name == consumer })
+	}
+	return nil // Where nobody else can lead it as well.
+}
+
+func (l *leadsOf) JetStreamIsConsumerLeader(_, stream, consumer string) bool {
+	return slices.ContainsFunc(l.consumers[stream], func(c *server.ConsumerInfo) bool { return c.Name == consumer })
+}
+
+func (l *leadsOf) JetStreamIsStreamLeader(string, string) bool { return l.stream }
+
+// logLines is what is logged meanwhile, for a test that runs beside no other.
+type logLines struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// taken is how many consumers each event was logged for since it was last asked.
+func (l *logLines) taken(t *testing.T) map[string]int {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[string]int{}
+	for line := range bytes.Lines(l.buf.Bytes()) {
+		var said struct {
+			Msg       string `json:"msg"`
+			Consumers int    `json:"consumers"`
+		}
+		if err := json.Unmarshal(line, &said); err != nil {
+			t.Fatal(err)
+		}
+		out[said.Msg] += said.Consumers
+	}
+	l.buf.Reset()
+	return out
+}
+
+// A SERVER WHOSE LIST OF STREAMS STOPPED REFUSES EVERY REQUEST, so its member gives up what it
+// leads without one, and says so of nothing that it still leads: one that nobody else can take
+// stays, which is said once, and is tried again. One of a single copy has nobody to go to.
+//
+// Mutation: count what was told to go for gone; say each time that some stay; take one of a
+// single copy for given up; or give up those of a stream that is well.
+//
+//nolint:paralleltest // It reads the log, which is one for the whole process.
+func TestAMemberWhoseListStoppedGivesUpItsConsumersItself(t *testing.T) {
+	lines := &logLines{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, lines)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	replicated := func(name string) *server.ConsumerInfo {
+		return &server.ConsumerInfo{Name: name, Config: &server.ConsumerConfig{Durable: name},
+			Cluster: &server.ClusterInfo{Leader: "a", Replicas: peers("b", "c")}}
+	}
+	alone := &server.ConsumerInfo{Name: "watch", Config: &server.ConsumerConfig{AckPolicy: server.AckNone}, Cluster: &server.ClusterInfo{Leader: "a"}}
+	synctest.Test(t, func(t *testing.T) {
+		ns := &leadsOf{stays: map[string]bool{"two": true}, consumers: map[string][]*server.ConsumerInfo{
+			"S": {replicated("one"), replicated("two"), replicated("three"), alone}, "WELL": {replicated("other")}}}
+		w := &Watch{ns: ns, leads: ns, stopped: writesAll, wake: make(chan struct{}, 1), record: recordOf("a")}
+		for _, c := range []struct {
+			name string
+			told []string
+			says map[string]int
+			// then happens before.
+			then func()
+		}{
+			{"at first", []string{"one", "two", "three"}, map[string]int{"consumer_leads_handed_over": 2, "consumer_leads_kept": 1}, func() {}},
+			{"again", []string{"two"}, map[string]int{}, func() {}},
+			{"once another can take it", []string{"two"}, map[string]int{"consumer_leads_handed_over": 1}, func() { clear(ns.stays) }},
+			{"with nothing left", nil, map[string]int{}, func() {}},
+		} {
+			c.then()
+			ns.told = nil
+			w.handOverConsumers(nil, []string{"S"}, "b", true, time.Now())
+			if says := lines.taken(t); !slices.Equal(ns.told, c.told) || !maps.Equal(says, c.says) {
+				t.Errorf("%s: %q were told to go, and it says %v; want %q and %v", c.name, ns.told, says, c.told, c.says)
+			}
+			time.Sleep(consumersEvery)
+		}
+		if left := len(ns.consumers["S"]) + len(ns.consumers["WELL"]); left != 2 {
+			t.Errorf("%d consumers are left, want the watch and the other stream's", left)
+		}
+	})
+}
+
+// ANOTHER MEMBER'S REFUSAL ISN'T THE LEADER'S ANSWER: one whose list of streams stopped refuses first
+// what this member is asked, and gives its lead up all the same. So its own server says whether
+// it did. Any other refusal is its own.
+//
+// Mutation: take that refusal for the answer, any other for somebody else's, or the lead for gone
+// unasked.
+//
+//nolint:paralleltest // It reads the log, which is one for the whole process.
+func TestALeadThatWentIsNotCalledKept(t *testing.T) {
+	lines := &logLines{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, lines)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, ServerName: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns.Start()
+	t.Cleanup(ns.Shutdown)
+	conn, err := nats.Connect("", nats.InProcessServer(ns))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Close)
+	refusal := make(chan *server.ApiError, 1)
+	if _, err := conn.Subscribe("$JS.API.STREAM.LEADER.STEPDOWN.S", func(m *nats.Msg) {
+		body, err := json.Marshal(server.JSApiStreamLeaderStepDownResponse{ApiResponse: server.ApiResponse{Error: <-refusal}})
+		if err != nil {
+			t.Error(err)
+		}
+		if err := m.Respond(body); err != nil {
+			t.Error(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		refusal *server.ApiError
+		leads   bool
+		want    string
+	}{
+		"no refusal":                 {nil, true, "stream_lead_handed_over"},
+		"another's, and it went":     {server.NewJSClusterNotAvailError(), false, "stream_lead_handed_over"},
+		"another's, and it stayed":   {server.NewJSClusterNotAvailError(), true, "stream_lead_kept_by_short_copy"},
+		"its own, and another leads": {server.NewJSClusterNotLeaderError(), false, "stream_lead_kept_by_short_copy"},
+	} {
+		w := &Watch{engine: conn, leads: &leadsOf{stream: c.leads}}
+		refusal <- c.refusal
+		w.handOver(handOver{pair: pair{"S", idOf("b")}, to: "b"})
+		if said := slices.Collect(maps.Keys(lines.taken(t))); !slices.Equal(said, []string{c.want}) {
+			t.Errorf("%s: the log says %q, want %s", name, said, c.want)
+		}
 	}
 }
