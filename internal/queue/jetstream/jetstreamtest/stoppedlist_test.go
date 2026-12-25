@@ -24,9 +24,8 @@ import (
 //
 // Here the letters get read, each other member is told which to restart first, and every one can
 // tell how the copies of its streams stand, though nobody can have them listed. A reader moved
-// there later, as the server's own placement may move one, is given up each time.
-//
-// NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead isn't.
+// there later, as the server's own placement may move one, is given up each time. Not parallel,
+// as TestAMemberWhoseCopyIsShortGivesUpTheLead isn't.
 //
 // Mutation: wait for the word of a server whose list stopped; ask it to hand its reader over, or
 // once only; or have the copies listed.

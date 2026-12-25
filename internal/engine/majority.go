@@ -16,18 +16,14 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// WHETHER THE FLEET'S BROKER CAN SPARE THIS NODE, which a restart is judged by when it is
-// asked for and again right before the node goes (nodeorder.go; ADR-3395). What the broker
-// keeps in three copies or more stops once a majority of them is down, so a node goes only
-// while the others are one without it. And only while none of them lacks what its own holds:
-// such a copy may lead once this node is gone, and makes its own as short (internal/shortcopy).
+// WHETHER THE FLEET'S BROKER CAN SPARE THIS NODE, asked as a restart is ordered and right before the
+// node goes (nodeorder.go; ADR-3395). What the broker keeps in three copies or more stops once a
+// majority of them is down, so a node goes only while the others are one, and none of them lacks what
+// its own holds: that one may lead then, and makes its own as short (internal/shortcopy).
 //
-// A MEMBER COUNTS ONLY WHERE THE PROCESS THAT RUNS IT RUNS ITS NODE'S ENGINE ([Engine.whereAll]):
-// the broker of a node that starts answers well before that is over, and goes where it fails.
-//
-// WHILE A MEMBER'S LIST OF STREAMS IS STOPPED THE LEASES DON'T SAY WHO RUNS. Its broker refuses what
-// a listing asks for and what a claim reads back, whoever asks, so a node that runs loses its
-// presence within the lease's time. Each member's own broker says then which process runs it.
+// A MEMBER COUNTS ONLY WHERE THE PROCESS THAT RUNS IT RUNS ITS NODE'S ENGINE ([Engine.whereAll], and
+// while a list of streams is stopped [Engine.whereHeard]): a node's broker answers well before its
+// start is over, and goes where that fails.
 //
 // A MAJORITY IS WAITED FOR ONLY WHERE WAITING HELPS: what is kept in one copy or two stops
 // whenever any of them goes, and a copy that this node no longer writes ([Engine.unwritten])

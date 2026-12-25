@@ -139,9 +139,10 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 	return all, nil
 }
 
-// whereHeard is whereAll for the members of group by their own brokers' word in place of the leases:
-// heard is the process that runs each that answered, by its peer id. One that is up and gave no
-// answer runs as an unnamed process, which nobody counts on ([others.sure]).
+// whereHeard is whereAll for the members of group by their own brokers' word in place of the leases,
+// which nodes that run lose while a list of streams is stopped: heard is the process that runs each
+// that answered, by its peer id. One that is up and gave no answer runs as an unnamed process, which
+// nobody counts on ([others.sure]).
 //
 // THE RECORD HAS THE LAST WORD even on that very process: a broker answers from before its engine
 // starts, where a lease is claimed after.

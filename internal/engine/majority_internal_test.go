@@ -260,22 +260,17 @@ var (
 	_ brokerWrites = (*jetstream.Queue)(nil)
 )
 
-// A NODE STAYS WHILE ANOTHER'S COPY LACKS WHAT ITS OWN HOLDS: with it gone, that one may
-// lead, and what only this node's copy held is lost once it is back. A member that runs and
-// gives no answer isn't taken for whole, and one that is down is nobody's to wait for here.
-// Nor is one that shares no stream with this node, unless the majority turns on it: whether it
-// is run by its node's engine is only its to say. What this node no longer writes keeps it from
-// nothing: only its own start mends that.
+// A NODE STAYS WHILE ANOTHER'S COPY LACKS WHAT ITS OWN HOLDS, which would be lost once it is back. A
+// member that runs and gives no answer isn't taken for whole. One that is down is nobody's to wait
+// for here, nor one that shares no stream with this node, unless the majority turns on it.
 //
-// ONE THAT ANOTHER NO LONGER WRITES IS NONE OF A MAJORITY, and that node is restarted first. A
-// node that has such a copy itself doesn't wait for it, or the two would wait for each other. So
-// it is whether the leader calls that copy level still or, from the next write on, behind.
+// ONE THAT ANOTHER NO LONGER WRITES IS NONE OF A MAJORITY, and that node is restarted first, except
+// by a node that has such a copy itself, or the two would wait for each other.
 //
 // Mutation: count such a copy, or hold a node that has one itself for another's; take a silent
 // member for whole, or wait for one that is down; ask an answer of every voter, or of none; go
-// past a copy whose node doesn't run; count a stream this node no longer writes, or a majority it
-// is no part of; or let what stopped with a consumer excuse its stream. With the list stopped here,
-// go past a copy that catches up, or wait for one that no leader can take in.
+// past a copy whose node doesn't run; count a stream this node no longer writes; let what stopped
+// with a consumer excuse its stream; or, with the list stopped here, go past a copy that catches up.
 func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	t.Parallel()
 	unread := errors.New("no answer")

@@ -24,8 +24,7 @@ import (
 // WHERE NO WORD IS TO COME, ITS RAFT GROUPS SAY IT: with its own list of streams stopped, or with
 // another member's, which can leave the list without a leader for good. A group that runs is
 // written; one that doesn't isn't, or has yet to be opened where the server's own list goes on.
-// Counts that came before that are asked for again. And only the groups of streams held here are
-// asked about.
+// Counts from before that are asked for again, and only the groups of streams held here.
 //
 // Mutation: let one word do for the counts of later questions; forget a stop where the check
 // can't tell; keep it past the server's start; take every copy for stopped whose server's list
