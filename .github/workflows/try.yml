@@ -14,9 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestAnEvictedPeersEvictionKeepsNobodyOutOfALogBuiltAgain'
-          - 'one TestANodeLeftOnADeletedLogThatAnEvictedPeerEvictedIsToldAWayOn'
-          - 'hist 6000007 6000015 6000023'
+          - 'one TestTheHistoriesReachANodeEvictedByAnEvictedPeer'
+          - 'cases'
+          - 'seeds 6000000-6000350'
+          - 'seeds 7000000-7000300'
+          - 'brkset z-out-unsaid z-out-whole-log z-out-rebuilt-unsaid z-out-rebuilt-left z-out-came-back z-out-gate-applies-nowhere'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 32c26f60af211f2c3f7070802cd98d81c439c9e8
+          ref: fc4640c56e9b3bfb687f56c8056c5007b309eac9
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
