@@ -14,7 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/engine ./internal/statelog ./internal/docsgate ./internal/api'
+          - 'seeds 0-500'
+          - 'seeds 1000000-1000300'
+          - 'seeds 2000000-2000500'
+          - 'seeds 3000000-3000400'
+          - 'seeds 3000400-3000800'
+          - 'seeds 4000000-4000350'
+          - 'seeds 5000000-5000350'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e6d6e604b568ceaeb2078bef19dd050d4deadc7c
+          ref: 15be715ea7ed997595f2f6fb4be98f0f6ee234a7
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
