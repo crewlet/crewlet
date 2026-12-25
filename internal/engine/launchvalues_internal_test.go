@@ -80,6 +80,11 @@ mcp_servers:
     url: "https://mcp.example.com/"
     headers: {Authorization: "Bearer ${TRACKER_TOKEN}"}
     tools: {default: allow}
+  - name: vendor
+    transport: http
+    url: "https://vendor.example.com/"
+    headers: {Authorization: "Bearer ${VENDOR}"}
+    tools: {default: allow}
 roles:
   - name: Builder
     handle: builder

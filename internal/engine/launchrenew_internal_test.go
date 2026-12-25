@@ -43,7 +43,7 @@ const renewedSandbox = `
       env: {VENDOR_TOKEN: "${VENDOR}", VENDOR_HEADER: "Bearer ${VENDOR}", TOOL_TOKEN: "${TOOL_SECRET}", MODE: strict}
       setup:
         - {name: login, files: {".vendor/token": "${VENDOR}"}, commands: ["true"]}
-      mcp: {servers: [tracker]}
+      mcp: {servers: [tracker, vendor]}
 `
 
 // WHAT A BOX IS GIVEN IS READ AGAIN FOR ITS ISSUED CREDENTIALS ALONE, and no answer
@@ -56,7 +56,7 @@ const renewedSandbox = `
 // Not parallel: it reads the process-wide logger. Mutations, each red: keep the old
 // value on a refusal, or for a seat that is off, or a name withdrawn; drop it on no
 // answer; read a sealed secret again; renew the environment, the file or the server
-// alone; say nothing.
+// alone; leave a server as first read; say nothing.
 func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 	refused := errors.New("the vendor said no")
 	for name, tc := range map[string]struct {
@@ -107,6 +107,12 @@ func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 			if got.Env["TOOL_TOKEN"] != "tool-value" || got.Env["MODE"] != "strict" ||
 				got.MCPServers["tracker"].Headers["Authorization"] != "Bearer tracker-value" {
 				t.Errorf("the box is given %v and the servers %v, want all else as first read", got.Env, got.MCPServers)
+			}
+			if server, had := got.MCPServers["vendor"]; had != (tc.want != "") || server.Headers["Authorization"] != header {
+				t.Errorf("the box's server of the credential is %+v, want it handed %q, or withheld for none", server, header)
+			}
+			if said := logs.records("sandbox_mcp_server_withheld", "builder"); (len(said) > 0) != (tc.want == "") {
+				t.Errorf("the server is said to be withheld as %v, with the credential %q", said, tc.want)
 			}
 			for _, line := range []string{"sandbox_credential_not_renewed", "sandbox_credential_gone_as_box_started"} {
 				if said := logs.records(line, "builder"); (len(said) > 0) != (line == tc.says) {
