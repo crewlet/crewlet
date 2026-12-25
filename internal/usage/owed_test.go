@@ -213,3 +213,45 @@ func TestASaveKeepsAnUnreadRecordWhole(t *testing.T) {
 		t.Errorf("the node keeps %+v, want the signed bytes under their object", kept)
 	}
 }
+
+// A DAY WHOSE ROWS CAN'T BE READ HOLDS NOTHING UP: the save goes on to the days after it,
+// before an adoption, which replaces the damaged row, as before the applier starts.
+//
+// Mutation: end the save at the first record it cannot read.
+func TestASaveGoesOnPastARowItCannotRead(t *testing.T) {
+	t.Parallel()
+	for name, save := range map[string]func(*testing.T, *store.DB) error{
+		"before the applier": func(t *testing.T, db *store.DB) error {
+			return saverOf(db).Lost(t.Context(), statelog.Position{Stream: usage.Domain{}.Stream().Name, Generation: 2})
+		},
+		"before an adoption": func(t *testing.T, db *store.DB) error {
+			return saverOf(db).Unheld(t.Context(), openStore(t).Replicated().Reader())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := openStore(t)
+			later := goneDay(5, 0)
+			later.Subject.Day = "2026-09-24"
+			sameDay := dayOn("node-other", 3, 0)
+			for i, rec := range []usage.Record{goneDay(9, 0), sameDay, later} {
+				applyAt(t, db, rec, 1, uint64(1000+i))
+			}
+			if err := db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `UPDATE usage_turns SET duration_hist = 'damaged'
+					WHERE node = 'node-gone' AND day = '2026-09-23'`)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := save(t, db); err != nil {
+				t.Fatalf("one damaged day ended the save: %v", err)
+			}
+			want := []string{sameDay.Subject.String(), later.Subject.String()}
+			slices.Sort(want)
+			if got := owedOf(t, db); !slices.Equal(got, want) {
+				t.Errorf("the node keeps %v, want every readable day: %v", got, want)
+			}
+		})
+	}
+}

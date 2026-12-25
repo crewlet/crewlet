@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -24,7 +25,7 @@ import (
 // swelessQueue answers an error to each member's message for swe while refusing, after
 // taking it where lands, and keeps each one's id that it took.
 type swelessQueue struct {
-	queue.EventQueue
+	*jetstream.Queue
 	mu              sync.Mutex
 	refusing, lands bool
 	took            []string
@@ -46,7 +47,7 @@ func (q *swelessQueue) Publish(ctx context.Context, topic string, ev *events.Eve
 	if refused && !lands {
 		return errors.New("the broker refused it")
 	}
-	if err := q.EventQueue.Publish(ctx, topic, ev); err != nil {
+	if err := q.Queue.Publish(ctx, topic, ev); err != nil {
 		return err
 	}
 	if refused {
@@ -75,8 +76,8 @@ func (q *swelessQueue) seen() ([]string, int) {
 func newSwelessRig(t *testing.T, lands bool) (*meetRig, *swelessQueue) {
 	t.Helper()
 	d, q := newDrainRig(t), &swelessQueue{refusing: true, lands: lands}
-	d.broker = func(under queue.EventQueue) queue.EventQueue {
-		q.EventQueue = under
+	d.broker = func(under *jetstream.Queue) queue.EventQueue {
+		q.Queue = under
 		return q
 	}
 	r := meetRigOn(t, d, meetCompanyDoc, func(*Engine) int { return 0 })
@@ -319,9 +320,9 @@ func TestAJoinWhoseAnswerWasLostStillStartsItsTurn(t *testing.T) {
 	r.meets.mu.Lock()
 	r.meets.unsure = true
 	r.meets.mu.Unlock()
-	joined, err := r.e.joinMeetSeat(t.Context(), r.m.ID, "qa", meet.HowStarted, "", "qa-started")
-	if err != nil || !joined {
-		t.Errorf("the join was answered %v, %v, want joined", joined, err)
+	place, joined, err := r.e.joinMeetSeat(t.Context(), r.m.ID, "qa", meet.HowStarted, "", "qa-started")
+	if err != nil || !joined || place.TurnID != "qa-started" {
+		t.Errorf("the join was answered %+v, %v, %v, want joined in its started turn", place, joined, err)
 	}
 	if p, _ := r.stored(t).Participant("qa"); p.State != meet.StateJoined || p.TurnID != "qa-started" {
 		t.Errorf("qa is %+v, want joined in its started turn", p)

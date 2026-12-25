@@ -435,9 +435,9 @@ flowchart TB
     F --> V --> I
 ```
 
-An artefact that names **no** position for a domain the recipient runs (a donor
-on an older build, mid-upgrade) is refused outright, from the manifest, before
-anything is transferred; see
+An artefact that names **no** position for a domain the recipient runs, or one
+for a domain it does not (a donor on another build, mid-upgrade), is refused
+outright, from the manifest, before anything is transferred; see
 [Running a fleet](fleet.md#who-can-donate-to-whom).
 
 ## A node resumes from its rows, never from its reader
@@ -975,7 +975,8 @@ of every figure, and sent only where that says more, so three nodes that hold th
 history write it about once. The node logs `usage_days_saved` when it keeps some, and
 `usage_days_put_back` once they are on the log. Limits: a day past the 181 days goes
 unsent, except for its usage totals; a record from a newer build waits for a build that
-reads it; and what only one node held is lost with that node's disk until it is on the
+reads it; a day whose rows can't be read isn't kept and is named in `usage_day_not_saved`,
+while the others are; and what only one node held is lost with that node's disk until it is on the
 log again.
 
 ### A node's usage days follow its file
@@ -1044,9 +1045,10 @@ The decision is [ADR-0020](https://github.com/crewlet/crewlet/blob/main/adr/0020
    [Retention](retention.md). An artefact's manifest names a position per
    domain, and a joiner refuses one that names no position for a domain **it
    runs**, because a checkpoint for a domain the file has no rows for is worse
-   than no artefact at all. That is why adding a domain is a coordinated
-   upgrade (see [Running a fleet](fleet.md#draining-and-rolling-upgrades), and
-   [above](#adopting-a-peers-copy) for the other direction).
+   than no artefact at all. That is why adding or retiring a domain is a
+   coordinated upgrade: see
+   [Running a fleet](fleet.md#draining-and-rolling-upgrades), and
+   [above](#adopting-a-peers-copy) for the other direction.
 
 ### How the byte ceilings are sized
 

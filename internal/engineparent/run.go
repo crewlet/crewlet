@@ -2,9 +2,9 @@ package engineparent
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -174,18 +174,30 @@ func (n *node) wait(w Waiting) {
 
 // standIn runs a caretaker until due, or its end.
 func (n *node) standIn(due context.Context, letGo func(), w Waiting) error {
-	told, err := json.Marshal(w)
+	cmd := exec.CommandContext(due, n.own, append([]string{Caretaker}, n.args...)...) //nolint:gosec // this program
+	cmd.Args[0], cmd.WaitDelay = n.program, n.grace
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	told, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("a pipe to it: %w", err)
+	}
+	c, err := start(cmd)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(due, n.own, append([]string{Caretaker}, n.args...)...) //nolint:gosec // this program
-	cmd.Args[0], cmd.WaitDelay = n.program, n.grace
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(told), os.Stdout, os.Stderr
-	c, err := start(cmd)
-	if err == nil {
-		n.beside(c, letGo)
-	}
-	return err
+	// Ends with due, however the wait does.
+	go tell(due, told, w)
+	n.beside(c, letGo)
+	return nil
+}
+
+// tell tells a caretaker what it stands in for and, once due is over, what it is let go for.
+// ONE THAT CAN'T BE TOLD HAS ENDED, which is seen by its end.
+func tell(due context.Context, in io.Writer, w Waiting) {
+	say := json.NewEncoder(in)
+	_ = say.Encode(w)
+	<-due.Done()
+	_ = say.Encode(lastWord{Starts: errors.Is(context.Cause(due), context.DeadlineExceeded)})
 }
 
 // child is a process this one started, which lives for as long as its lifeline is held:

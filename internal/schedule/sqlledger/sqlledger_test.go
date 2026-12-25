@@ -101,8 +101,8 @@ func TestALedgerWithNoDatabaseSaysSo(t *testing.T) {
 			if _, err := tc.l.Purge(ctx, time.Now()); !errors.Is(err, sqlledger.ErrNoDB) {
 				t.Errorf("Purge = %v, want ErrNoDB", err)
 			}
-			if _, err := tc.l.MinuteClaimed(ctx, schedule.FireMinute{}); !errors.Is(err, sqlledger.ErrNoDB) {
-				t.Errorf("MinuteClaimed = %v, want ErrNoDB", err)
+			if _, err := tc.l.MinuteClaims(ctx, schedule.FireMinute{}); !errors.Is(err, sqlledger.ErrNoDB) {
+				t.Errorf("MinuteClaims = %v, want ErrNoDB", err)
 			}
 		})
 	}
@@ -151,7 +151,7 @@ func TestAClaimAgainstNoTableIsUnknownNotARefusal(t *testing.T) {
 		t.Fatalf("drop scheduled_runs: %v", err)
 	}
 
-	minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: "20260608T0900"}
+	minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: "20260608T0900Z"}
 	ledger := sqlledger.New(db.SQL())
 	ok, err := ledger.Claim(t.Context(), schedule.Run{FireKey: schedule.FireKey{FireMinute: minute},
 		FiredAt: fleettime.New(nil, nil).Started()})
@@ -163,12 +163,12 @@ func TestAClaimAgainstNoTableIsUnknownNotARefusal(t *testing.T) {
 	}
 	// The read's own wrong answer is the other false: "nobody holds this
 	// minute" has the catchup pass record a skip it cannot know is due.
-	held, err := ledger.MinuteClaimed(t.Context(), minute)
+	held, err := ledger.MinuteClaims(t.Context(), minute)
 	if err == nil {
-		t.Fatal("MinuteClaimed against a schemaless database succeeded, want an error")
+		t.Fatal("MinuteClaims against a schemaless database succeeded, want an error")
 	}
-	if held {
-		t.Fatal("MinuteClaimed reported a minute held that it could not have read")
+	if len(held) > 0 {
+		t.Fatal("MinuteClaims reported a minute held that it could not have read")
 	}
 }
 

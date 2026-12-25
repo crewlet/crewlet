@@ -28,17 +28,23 @@ import (
 // never reaches [Engine.startScheduler], but it does run applies, and this
 // predicate is all that stands between one and an armed loop.
 func (e *Engine) schedulerRuns(c *Company) bool {
-	if c == nil || !c.Config.Scheduling.Runs() || !e.mode.Publishes() {
+	if e.backends == nil || e.backends.Fleet == nil || e.backends.Queue == nil {
 		return false
 	}
-	if e.backends == nil || e.backends.Fleet == nil || e.backends.Queue == nil {
+	return e.mode.Publishes() && e.firesSchedules(c)
+}
+
+// firesSchedules is the company's half of [Engine.schedulerRuns]: whether it
+// means anything to fire, whatever this node can do about it.
+func (e *Engine) firesSchedules(c *Company) bool {
+	if c == nil || !c.Config.Scheduling.Runs() {
 		return false
 	}
 	// No model, no loop: each inbox holds its work until a provider
 	// exists (nomodels.go), so an armed loop would stack every fire behind
 	// the hold and replay the backlog when one arrived, the stale replay
 	// the catchup clamp refuses. The apply adding the provider arms a
-	// fresh loop that catches up only the latest missed fire.
+	// fresh loop that judges nothing from before it.
 	if c.Models == nil {
 		return false
 	}
@@ -55,8 +61,7 @@ func (e *Engine) noteSchedulesWaiting(ctx context.Context, c *Company) {
 		"schedules", schedule.CountSchedules(c.Org),
 		"detail", "the company configures no model provider, so its schedules "+
 			"do not fire; the apply that adds one under providers.llm arms them, "+
-			"and a fire missed in the meantime is caught up only within the "+
-			"catchup window, as after a restart")
+			"from its activation on: a fire due before it is neither run nor recorded")
 }
 
 // scheduleClaimer joins the fleet's at-most-once claim to this node's ledger.
@@ -77,11 +82,12 @@ func (e *Engine) startScheduler(ctx context.Context) {
 	defer e.scheduler.mu.Unlock()
 	company := e.Company()
 	e.noteSchedulesWaiting(ctx, company)
-	e.armSchedulerLocked(ctx, company)
+	e.armSchedulerLocked(ctx, company, time.Time{})
 }
 
-// armSchedulerLocked starts the loop, or logs why it did not.
-func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company) {
+// armSchedulerLocked starts the loop, or logs why it did not. applied is when the
+// apply that armed it was activated, zero for a starting node.
+func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company, applied time.Time) {
 	if e.scheduler.cancel != nil || !e.schedulerRuns(c) {
 		return
 	}
@@ -107,6 +113,17 @@ func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company) {
 		// captured pointer would fire deleted seats' schedules forever.
 		Org:    e.Chart,
 		Ledger: claimer,
+		// How far the schedules are settled, which a duty that moves carries to
+		// its next holder.
+		Marks: e.backends.Fleet,
+		// Read per tick, after the org.
+		Activated: func() time.Time {
+			if live := e.Company(); live != nil {
+				return live.ActivatedAt
+			}
+			return time.Time{}
+		},
+		Armed: applied,
 		// How long the fleet keeps fire claims: a restart judges no fire
 		// older than that missed.
 		ClaimRetention: coord.FireRetention,
@@ -165,10 +182,32 @@ func (e *Engine) reconcileScheduler(ctx context.Context, next *Company) {
 	if e.schedulerRuns(next) {
 		// armSchedulerLocked strips the cancellation but keeps the
 		// apply's trace and values.
-		e.armSchedulerLocked(ctx, next)
+		e.armSchedulerLocked(ctx, next, next.ActivatedAt)
 		return
 	}
 	e.disarmSchedulerLocked()
+	if !e.firesSchedules(next) {
+		e.dropFireMark(ctx)
+	}
+}
+
+// fireMarkDropBudget is how long an apply waits to drop the mark.
+const fireMarkDropBudget = 3 * time.Second
+
+// dropFireMark forgets how far the schedules are settled, for a company that
+// stopped firing them ON PURPOSE: kept, a node that starts after they were
+// switched on again would record every fire of the time between as missed.
+func (e *Engine) dropFireMark(ctx context.Context) {
+	if e.backends == nil || e.backends.Fleet == nil || !e.mode.Publishes() {
+		return
+	}
+	dropping, cancel := context.WithTimeout(context.WithoutCancel(ctx), fireMarkDropBudget)
+	defer cancel()
+	if err := e.backends.Fleet.DropFireMark(dropping); err != nil {
+		log.WarnContext(ctx, "scheduler_mark_not_dropped", "error", err,
+			"detail", "the company's schedules are off, and how far they were settled is still on record; "+
+				"a node started after they are on again may record fires of the time between as missed")
+	}
 }
 
 // disarmSchedulerLocked stops the loop and waits for the in-flight tick.

@@ -352,9 +352,10 @@ const MeetEngineSaid = "It is the engine's record of the meet."
 // meetMessage is [WakeMessage] for a message said in a meet: under a wake's
 // heading naming the member that said it, the engine's statements on that member
 // ([wakeStanding]), the meet and the message's place in its one order, whether
-// it asks for an answer, and what to make of it ([MeetWeigh]); then its words
-// inside their fence. The line before the fence ends on a whole sentence, so
-// the meet's tools add how to answer after it.
+// it asks for an answer, and what to make of it ([MeetWeigh]), with what the
+// run was never sent of the meet; then its words inside their fence. The line
+// before the fence ends on a whole sentence, so the meet's tools add how to
+// answer after it.
 func meetMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 	said := wakeStanding(w, b, writer)
 	engine := w.Relation == steer.RelationEngine
@@ -367,7 +368,7 @@ func meetMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 		head += strings.Join(said, " ") + "\n"
 	}
 	fenced := provenance.Fence(b, w.Label.Source, w.Label.Trust, w.Label.Authors, w.Text)
-	return carried(head + line + " " + meetWeighFor(engine) + "\n\n" + fenced)
+	return carried(head + line + " " + meetWeighFor(engine, w.Seq, w.MeetSince) + "\n\n" + fenced)
 }
 
 // MeetBrief is the brief of a turn a meet's message starts: the line and the
@@ -386,7 +387,8 @@ func MeetBrief(msg types.MeetMessage, b provenance.Boundary) string {
 	}
 	_, words, label := msg.Quoted()
 	return meetSaid(b, writer, msg.MeetID.String(), msg.Seq, engine, msg.AsksAnswer, steer.MeetOpen) + " " +
-		meetWeighFor(engine) + "\n\n" + provenance.Fence(b, label.Source, label.Trust, label.Authors, words)
+		meetWeighFor(engine, msg.Seq, msg.Since) + "\n\n" +
+		provenance.Fence(b, label.Source, label.Trust, label.Authors, words)
 }
 
 // meetSaid is the line a meet's message is told under: who said it, in which
@@ -433,13 +435,19 @@ func meetOver(now steer.MeetNow, asks bool) string {
 		"is, anything you say back goes there, with `" + toolname.SpeakInMeet + "`."
 }
 
-// meetWeighFor is what to make of a meet's message: a member's may ask
-// something ([MeetWeigh]), the engine's is its record ([MeetEngineSaid]).
-func meetWeighFor(engine bool) string {
+// meetWeighFor is what to make of message seq of a meet: a member's may ask
+// something ([MeetWeigh]), the engine's is its record ([MeetEngineSaid]). Then
+// what its reader, who joined at message since, was never sent
+// ([types.MeetSinceSaid]).
+func meetWeighFor(engine bool, seq, since int) string {
+	weigh := MeetWeigh
 	if engine {
-		return MeetEngineSaid
+		weigh = MeetEngineSaid
 	}
-	return MeetWeigh
+	if missed := types.MeetSinceSaid(seq, since); missed != "" {
+		weigh += " " + missed
+	}
+	return weigh
 }
 
 // wakeName is name as a wake's heading or line shows it: on one line, at most

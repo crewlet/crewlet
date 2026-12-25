@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -3641,9 +3642,9 @@ func TestAnExclusionOfARunningNodeIsRefused(t *testing.T) {
 	e.backends.Coord = backend
 	e.profile.Broker = placement.BrokerMember
 	e.backends.broker = &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{
-		{Name: "node-1", Peer: jetstream.PeerIDOf("node-1"), Self: true, Current: true},
-		{Name: "node-4", Peer: jetstream.PeerIDOf("node-4"), Current: true},
-		{Name: "node-5", Peer: jetstream.PeerIDOf("node-5"), Offline: true},
+		{Name: "node-1", Peer: raftpeer.IDOf("node-1"), Self: true, Current: true},
+		{Name: "node-4", Peer: raftpeer.IDOf("node-4"), Current: true},
+		{Name: "node-5", Peer: raftpeer.IDOf("node-5"), Offline: true},
 	}}}
 	if _, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-2"), coord.AcquireOptions{
 		Owner: "node-2:boot-1", TTL: time.Minute, Preferred: "node-2"}); err != nil {
@@ -3711,8 +3712,8 @@ func TestANodeOnlyItsBrokerIsHeardForIsNeverToldToRestart(t *testing.T) {
 	e := nodeOn(fleet, "node-00", "boot-1", statelog.ModeMaintenance, dataNode)
 	e.profile.Broker = placement.BrokerMember
 	e.backends.broker = &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{
-		{Name: "node-00", Peer: jetstream.PeerIDOf("node-00"), Self: true, Current: true},
-		{Name: "dead-k", Peer: jetstream.PeerIDOf("dead-k"), Current: true},
+		{Name: "node-00", Peer: raftpeer.IDOf("node-00"), Self: true, Current: true},
+		{Name: "dead-k", Peer: raftpeer.IDOf("dead-k"), Current: true},
 	}}}
 	op := openWindow(t, e)
 	_, excludeErr := e.ExcludeParticipant(ctx, stream, "dead-k", signingJane)
@@ -3770,8 +3771,8 @@ func TestARequestNamesEveryParticipantMissingAnAcknowledgement(t *testing.T) {
 	e.backends.Coord = backend
 	e.profile.Broker = placement.BrokerMember
 	e.backends.broker = &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{
-		{Name: "node-00", Peer: jetstream.PeerIDOf("node-00"), Self: true, Current: true},
-		{Name: "dead-k", Peer: jetstream.PeerIDOf("dead-k"), Current: true},
+		{Name: "node-00", Peer: raftpeer.IDOf("node-00"), Self: true, Current: true},
+		{Name: "dead-k", Peer: raftpeer.IDOf("dead-k"), Current: true},
 	}}}
 	if _, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-7"), coord.AcquireOptions{
 		Owner: "node-7:boot-1", TTL: time.Minute, Preferred: "node-7"}); err != nil {
@@ -3833,8 +3834,8 @@ func TestAnExcludedNodeWhoseBrokerRejoinedIsRecordedAndWaitedFor(t *testing.T) {
 	coordinator := nodeOn(fleet, "node-00", "boot-1", statelog.ModeMaintenance, dataNode)
 	coordinator.profile.Broker = placement.BrokerMember
 	member := &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{
-		{Name: "node-00", Peer: jetstream.PeerIDOf("node-00"), Self: true, Current: true},
-		{Name: "node-x", Peer: jetstream.PeerIDOf("node-x"), Offline: true},
+		{Name: "node-00", Peer: raftpeer.IDOf("node-00"), Self: true, Current: true},
+		{Name: "node-x", Peer: raftpeer.IDOf("node-x"), Offline: true},
 	}}}
 	coordinator.backends.broker = member
 	openWindow(t, coordinator)
@@ -3853,7 +3854,7 @@ func TestAnExcludedNodeWhoseBrokerRejoinedIsRecordedAndWaitedFor(t *testing.T) {
 	member.groupOK = nil
 
 	// ITS BROKER REJOINS, before it acknowledges or claims presence.
-	member.group.Peers[1] = jetstream.MetaPeer{Name: "node-x", Peer: jetstream.PeerIDOf("node-x"), Current: true}
+	member.group.Peers[1] = jetstream.MetaPeer{Name: "node-x", Peer: raftpeer.IDOf("node-x"), Current: true}
 	_, err = coordinator.advanceCapacity(ctx, resized, op)
 	if said := toldRefusal(t, err).Error(); !strings.Contains(said, `"node-x" holds no presence`) ||
 		resized.sets != 0 {

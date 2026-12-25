@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
 // A PROBE THAT COULD NOT ANSWER IS NOT AN ANSWER: a cancelled start, an
@@ -411,7 +412,7 @@ func TestAMemberWhoseClusterIsOnlyNamedHasNoMetadataGroup(t *testing.T) {
 	if _, err := srv.MetaGroup(); !errors.Is(err, ErrNoMetaGroup) {
 		t.Errorf("a member whose cluster is only named answered %v, want ErrNoMetaGroup", err)
 	}
-	if err := srv.RemovePeer(t.Context(), PeerIDOf("b")); !errors.Is(err, ErrNoMetaGroup) {
+	if err := srv.RemovePeer(t.Context(), raftpeer.IDOf("b")); !errors.Is(err, ErrNoMetaGroup) {
 		t.Errorf("its removal answered %v, want ErrNoMetaGroup", err)
 	}
 }

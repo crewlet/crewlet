@@ -148,7 +148,7 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 			wantErrNoEstate(t, err)
 		},
 		"SettleUsageOwed": func(t *testing.T) {
-			wantErrNoEstate(t, d.SettleUsageOwed(ctx, store.UsageOwed{Object: "seat.x"}))
+			wantErrNoEstate(t, d.SettleUsageOwed(ctx, []store.UsageOwed{{Object: "seat.x"}}))
 		},
 		"UsageDayWindow": func(t *testing.T) {
 			_, ok, err := d.UsageDayWindow(ctx, "2026-09-23")

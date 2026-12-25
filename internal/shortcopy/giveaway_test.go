@@ -101,7 +101,7 @@ func (g *groupOfThree) watch(t *testing.T) *Watch {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Watch{ns: ns, engine: engine, streams: js, record: newRecord("a")}
+	return &Watch{ns: ns, engine: engine, streams: js, record: recordOf("a")}
 }
 
 func answer(t *testing.T, m *nats.Msg, v any) {
@@ -193,7 +193,7 @@ func TestTheRemovalIsAskedForAgainWhereNobodyAnswered(t *testing.T) {
 func TestAStopWaitsUntilTheCopyIsDropped(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon)
+	a, err := setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon)
 	if err != nil {
 		t.Fatal(err)
 	}

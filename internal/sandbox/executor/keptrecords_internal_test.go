@@ -27,6 +27,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"claudeMemoryLooks":      Paths.claudeMemoryLooks,
 	"grokMemoryDir":          Paths.grokMemoryDir,
 	"memoryLaunchRecord":     Paths.memoryLaunchRecord,
+	"memoryLaunchLast":       Paths.memoryLaunchLast,
 	"memoryAnnounced":        Paths.memoryAnnounced,
 	"memoryListing":          Paths.memoryListing,
 	"memoryOwnerRead":        Paths.memoryOwnerRead,
@@ -37,6 +38,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memoryCheckouts":        func(p Paths) string { return p.memoryCheckouts("x") },
 	"claudeMemoryDir":        Paths.claudeMemoryDir,
 	"memorySaves":            Paths.memorySaves,
+	"memorySavesDir":         Paths.memorySavesDir,
 	"memorySavesState":       Paths.memorySavesState,
 	"memoryMerge":            Paths.memoryMerge,
 	"memorySavesURL":         Paths.memorySavesURL,
@@ -484,7 +486,6 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 // [readSetupFiles]). A held copy is read by the hold that has just made it:
 // [holdHomeBytes], and [codexHomeConfig] past its own.
 var keptReaders = map[string]string{
-	"memorySetup":           "setupRecordRefused",
 	"Runner.checkoutScopes": "setupRecordRefused",
 	"Runner.priorPlaces":    "setupRecordRefused",
 	"Runner.SaveMemory":     "setupRecordRefused",
@@ -498,6 +499,7 @@ var keptReaders = map[string]string{
 	"qwenStatedProjects":    "setupRecordRefused",
 	"readIfAny":             "clearLaunchFiles",
 	"readSetupFiles":        "clearLaunchFiles",
+	"setupRecord":           "setupRecordRefused",
 }
 
 // EVERY READ OF A KEPT RECORD GOES THROUGH A GUARD: a function that hands a
@@ -507,7 +509,7 @@ var keptReaders = map[string]string{
 // a new function makes plainly fails here, named.
 //
 // Mutation: read a held copy plainly in Kimi.WriteConfig, drop the hold from
-// codexHomeConfig, or setupRecordRefused from memorySetup: this goes red.
+// codexHomeConfig, or setupRecordRefused from setupRecord: this goes red.
 func TestEveryReadOfAKeptRecordGoesThroughAGuard(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/h"}

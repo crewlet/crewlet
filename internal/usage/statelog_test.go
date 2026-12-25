@@ -145,7 +145,7 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 	case "Fire.ScheduledAt":
 		rec.Fires[0].ScheduledAt = rec.Fires[0].At.Shown()
 	case "Fire.FireLabel":
-		rec.Fires[0].FireLabel = "20260923T0900"
+		rec.Fires[0].FireLabel = "20260923T0900Z"
 	case "Record.Superseded":
 		rec.Superseded = []usage.Superseded{{TraceID: "trace-superseded",
 			At: time.Date(2026, 9, 23, 10, 0, 0, 0, time.UTC)}}
@@ -225,7 +225,7 @@ func (oneSeatDay) UsageOwed(context.Context, store.UsageOwed, int) ([]store.Usag
 	return nil, nil
 }
 
-func (oneSeatDay) SettleUsageOwed(context.Context, store.UsageOwed) error { return nil }
+func (oneSeatDay) SettleUsageOwed(context.Context, []store.UsageOwed) error { return nil }
 
 // UsageFile answers that the node's file is in its first life.
 func (oneSeatDay) UsageFile(context.Context) (store.UsageFile, error) { return store.UsageFile{}, nil }

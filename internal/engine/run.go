@@ -1593,6 +1593,12 @@ type Options struct {
 	// handler returning, never on the queue's whole in-flight count, which
 	// every other attachment's handlers move too.
 	controlHandler func(queue.Handler) queue.Handler
+	// wrapQueue stands between the engine and the queue it opened, nil for none,
+	// so a case can refuse or hold a publish. Before anything reads the queue:
+	// put in place of a running engine's, it races with the engine's loops. What
+	// it answers must keep every method of the queue it is handed, since the
+	// engine asks for more than [queue.EventQueue] holds ([domainHost]).
+	wrapQueue func(queue.EventQueue) queue.EventQueue
 
 	// mirrorSeams stands between a Gitlet node's mirrors and the options they
 	// are built with ([mirror.Options]), nil for none, so a case about the
@@ -1853,6 +1859,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 			return nil, err
 		}
 		ownsBackends = true
+		if opts.wrapQueue != nil {
+			backends.Queue = opts.wrapQueue(backends.Queue)
+		}
 	}
 	// The replicated estate this node holds, opened before anything can read or
 	// copy it, lent backends included: holding is a fact about the node, not

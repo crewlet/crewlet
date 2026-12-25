@@ -88,7 +88,7 @@ func TestANodesDayIsDerivedFromItsOwnRecords(t *testing.T) {
 	// And a fire, dispatched to dev at 08:00.
 	if _, err := sqlledger.New(db.SQL()).Claim(t.Context(), schedule.Run{
 		FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev",
-			ScheduleName: "standup", FireLabel: "20260923T0800", TargetHandle: "dev"},
+			ScheduleName: "standup", FireLabel: "20260923T0800Z", TargetHandle: "dev"},
 		ScheduledAt: local(8, 0), FiredAt: fleettime.StoredStarted(local(8, 0)),
 		Outcome: schedule.OutcomeFired, TraceID: "trace-standup",
 	}); err != nil {

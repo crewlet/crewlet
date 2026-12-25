@@ -656,8 +656,7 @@ type Fire struct {
 	At fleettime.Started `json:"at"`
 
 	// ScheduledAt is the instant the fire was due, and FireLabel that tick
-	// as the dispatch ledger keys it: the schedule's local wall-clock
-	// minute. On a catch-up both name the tick being made up rather than
+	// as the dispatch ledger keys it: its minute, in UTC. On a catch-up both name the tick being made up rather than
 	// the moment it ran.
 	ScheduledAt time.Time `json:"scheduled_at,omitzero"`
 	FireLabel   string    `json:"fire_label,omitempty"`

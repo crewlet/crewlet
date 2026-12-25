@@ -3,7 +3,9 @@ package shortcopy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -60,8 +62,15 @@ type Watch struct {
 	mu     sync.Mutex
 	record *record
 
-	stop context.CancelFunc
-	done chan struct{}
+	// noting orders the writes of what the next start is told of ([known]), noted is what
+	// it was told last, notedAt when, and unnoted whether the last write failed.
+	noting  sync.Mutex
+	noted   map[string]known
+	notedAt time.Time
+	unnoted bool
+
+	stop    context.CancelFunc
+	looking sync.WaitGroup
 
 	// refill starts the mending once ([Watch.Refill]), and stopMending ends it; stopped
 	// is what this member's broker no longer writes.
@@ -69,6 +78,10 @@ type Watch struct {
 	stopped     func() ([]stoppedwrites.Stop, error)
 	stopMending context.CancelFunc
 	mending     sync.WaitGroup
+	// judging is held for a judgement of what is set aside on a member that refills nothing,
+	// and mends whether this one does ([mender.tidies]).
+	judging sync.Mutex
+	mends   bool
 }
 
 // Start begins comparing the copies ns keeps under storeDir, over a connection to
@@ -76,7 +89,11 @@ type Watch struct {
 // [Watch.Close], or here where it fails.
 func Start(ctx context.Context, ns *server.Server, storeDir string, system, engine *nats.Conn) (*Watch, error) {
 	w := &Watch{ns: ns, storeDir: storeDir, system: system, engine: engine, answers: system.NewInbox(),
-		wake: make(chan struct{}, 1), record: newRecord(ns.Name()), done: make(chan struct{})}
+		wake: make(chan struct{}, 1), record: newRecord(ns.Name())}
+	if err := w.recall(); err != nil {
+		logging.Get("shortcopy").Warn("short_copies_unread", "error", err,
+			"detail", "what this member knew of its short copies can't be read; they are found again within a minute")
+	}
 	var err error
 	if w.streams, err = jetstream.New(engine); err == nil {
 		for subject, handle := range map[string]nats.MsgHandler{w.answers: w.answered, announcements: w.announced,
@@ -96,7 +113,8 @@ func Start(ctx context.Context, ns *server.Server, storeDir string, system, engi
 	}
 	running, stop := context.WithCancel(context.WithoutCancel(ctx))
 	w.stop = stop
-	go w.run(running)
+	w.looking.Go(func() { w.run(running) })
+	w.looking.Go(func() { w.tidy(running) })
 	return w, nil
 }
 
@@ -106,7 +124,7 @@ func (w *Watch) Close() {
 		return
 	}
 	w.stop()
-	<-w.done
+	w.looking.Wait()
 	w.refill.Do(func() {}) // No mending begins from here on.
 	if w.stopMending != nil {
 		w.stopMending()
@@ -128,11 +146,90 @@ func (w *Watch) Short() []Short {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.record.short()
+	return w.record.short(time.Now())
+}
+
+// recall takes over what the last run and the start before this one left, so that the
+// alarm stands from the first second.
+func (w *Watch) recall() error {
+	if w.storeDir == "" {
+		return nil
+	}
+	short, err := readKnown(w.storeDir)
+	kept, keptErr := setAsideIn(w.storeDir, func(string) bool { return true }, time.Now())
+	w.noted = maps.Clone(short)
+	w.record.recall(short, kept)
+	return errors.Join(err, keptErr)
+}
+
+// remember tells the next start of the copies known to be short, where that changed. What
+// they hold changes with every write, so for that alone it does no sooner than relookEvery
+// after the last time: a start after a crash goes by counts that old.
+func (w *Watch) remember() {
+	if w.storeDir == "" {
+		return
+	}
+	w.noting.Lock()
+	defer w.noting.Unlock()
+	w.mu.Lock()
+	short := w.record.remembers()
+	w.mu.Unlock()
+	if maps.EqualFunc(short, w.noted, known.tells) &&
+		(maps.EqualFunc(short, w.noted, known.counted) || time.Since(w.notedAt) < relookEvery) {
+		return
+	}
+	err := writeKnown(w.storeDir, short)
+	if err == nil {
+		w.noted, w.notedAt = short, time.Now()
+	} else if !w.unnoted {
+		logging.Get("shortcopy").Warn("short_copies_unnoted", "error", err,
+			"detail", "a restart of this member won't know which of its copies are short; tried again at each look")
+	}
+	w.unnoted = err != nil
+}
+
+// tidy judges what is set aside where nothing else does ([mender.tidies]). And it drops what was
+// known of a copy that there is no more of, on every member, whether it refills its copies or
+// not: one that the group let go, or whose stream was deleted.
+func (w *Watch) tidy(ctx context.Context) {
+	tick, m := time.NewTicker(relookEvery), newMender(w)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			m.tidies(ctx, time.Now())
+			w.forgetGone(ctx, time.Now())
+		}
+	}
+}
+
+func (w *Watch) forgetGone(ctx context.Context, now time.Time) {
+	w.mu.Lock()
+	streams := slices.Collect(maps.Keys(w.record.known))
+	w.mu.Unlock()
+	if len(streams) == 0 {
+		return
+	}
+	own, err := w.ownCopies()
+	if err != nil {
+		return
+	}
+	w.mu.Lock()
+	w.record.settle(own, now)
+	w.mu.Unlock()
+	for _, stream := range streams {
+		if w.deleted(ctx, stream, own, now) {
+			w.mu.Lock()
+			delete(w.record.known, stream)
+			w.mu.Unlock()
+		}
+	}
+	w.remember()
 }
 
 func (w *Watch) run(ctx context.Context) {
-	defer close(w.done)
 	tick := time.NewTicker(relookEvery)
 	defer tick.Stop()
 	for {
@@ -140,7 +237,7 @@ func (w *Watch) run(ctx context.Context) {
 		w.mu.Lock()
 		clear(w.record.heard)
 		w.mu.Unlock()
-		w.ask(everyServer)
+		w.askAll()
 		select {
 		case <-ctx.Done():
 			return
@@ -174,6 +271,16 @@ func (w *Watch) askEveryone() {
 	}
 }
 
+// askAll asks every member, once this one's own copies were read ([record.madeUp]).
+func (w *Watch) askAll() {
+	if before, err := w.ownCopies(); err == nil {
+		w.mu.Lock()
+		w.record.before = before
+		w.mu.Unlock()
+	}
+	w.ask(everyServer)
+}
+
 func (w *Watch) ask(subject string) {
 	body, err := json.Marshal(asked)
 	if err == nil {
@@ -193,7 +300,7 @@ func (w *Watch) elected(m *nats.Msg) {
 		return
 	}
 	w.mu.Lock()
-	w.record.elected(adv.Stream, adv.Leader, time.Now())
+	w.record.elected(adv.Stream, idOf(adv.Leader), time.Now())
 	w.mu.Unlock()
 	if adv.Leader == w.ns.Name() {
 		w.askEveryone()
@@ -205,7 +312,7 @@ func (w *Watch) elected(m *nats.Msg) {
 // and what all consumers stepped over leaves the whole copies too.
 func (w *Watch) consumerElected(m *nats.Msg) {
 	var adv server.JSConsumerLeaderElectedAdvisory
-	if json.Unmarshal(m.Data, &adv) != nil || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT || adv.Leader != w.record.self {
+	if json.Unmarshal(m.Data, &adv) != nil || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT || adv.Leader != w.ns.Name() {
 		return
 	}
 	w.mu.Lock()
@@ -230,7 +337,7 @@ func (w *Watch) announced(m *nats.Msg) {
 		return
 	}
 	w.mu.Lock()
-	unheard := w.record.unheard(msg.Server.Name, time.Now())
+	unheard := w.record.unheard(idOf(msg.Server.Name), time.Now())
 	w.mu.Unlock()
 	if unheard {
 		w.askEveryone()
@@ -249,22 +356,25 @@ func (w *Watch) answered(m *nats.Msg) {
 	if json.Unmarshal(m.Data, &resp) != nil || !fromAnother(resp, w.ns.Name()) {
 		return
 	}
-	opts := asked
-	info, err := w.ns.Jsz(&opts)
-	if err != nil {
-		return
-	}
-	now, own, theirs := time.Now(), copiesIn(info, w.ns.Name()), copiesIn(resp.Data, resp.Server.Name)
+	own, unread := w.ownCopies()
+	now, member := time.Now(), idOf(resp.Server.Name)
+	theirs, told := copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
+	maps.Copy(w.record.names, told)
 	if resp.Data.Disabled {
-		w.record.hearsOff(resp.Server.Name, resp.Server.ID, own, now)
+		w.record.hearsOff(member, resp.Server.ID, own, now)
 		w.mu.Unlock()
 		return
 	}
-	w.record.hears(resp.Server.Name, resp.Server.ID, theirs, now)
+	w.record.hears(member, resp.Server.ID, theirs, now)
+	if unread != nil {
+		w.mu.Unlock()
+		return
+	}
 	hand, again := w.record.look(own, theirs, now)
 	giveUp := w.record.giveUp(now)
 	w.mu.Unlock()
+	w.remember()
 	for _, h := range hand {
 		w.handOver(h)
 	}
@@ -277,7 +387,7 @@ func (w *Watch) answered(m *nats.Msg) {
 }
 
 func (w *Watch) handOver(h handOver) {
-	body, err := json.Marshal(server.JSApiLeaderStepdownRequest{Placement: &server.Placement{Preferred: h.member}})
+	body, err := json.Marshal(server.JSApiLeaderStepdownRequest{Placement: &server.Placement{Preferred: h.to}})
 	var reply *nats.Msg
 	if err == nil {
 		reply, err = w.engine.Request(fmt.Sprintf(server.JSApiStreamLeaderStepDownT, h.stream), body, handOverWait)
@@ -288,7 +398,7 @@ func (w *Watch) handOver(h handOver) {
 			err = resp.Error
 		}
 	}
-	log := logging.Get("shortcopy").With("stream", h.stream, "to", h.member, "messages", h.own,
+	log := logging.Get("shortcopy").With("stream", h.stream, "to", h.to, "messages", h.own,
 		"its_messages", h.other, "missing", h.missing)
 	if err != nil {
 		log.Warn("stream_lead_kept_by_short_copy", "error", err,

@@ -106,10 +106,44 @@ func TestAnEngineThatDidNotFailTellsItsParentNothing(t *testing.T) {
 			t.Errorf("%s: it told its parent %+v", name, parent.failed)
 		}
 	}
-	alone := &hearsFailure{}
-	start := engineStart{parent: alone, node: node, kept: true}
-	if start.over(broke, slog.New(slog.DiscardHandler)); len(alone.failed) != 0 {
-		t.Errorf("an engine on its own told %+v", alone.failed)
+}
+
+// AN ENGINE WITH NO PROCESS BESIDE IT TELLS THE REST OF THE FLEET, on a node that has run
+// before: whatever starts the next one says nothing to anybody. Seen here by what it can't
+// tell, over a file that isn't there.
+//
+// Mutation: leave it to a parent that isn't there, or tell of a node that somebody is setting up.
+func TestAnEngineOnItsOwnTellsTheFleet(t *testing.T) {
+	t.Parallel()
+	flags, err := parseNodeFlags("engine", []string{filepath.Join(t.TempDir(), "gone.yaml")}, t.Output())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, ran := nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")), nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db"))
+	if err := ran.Started(); err != nil {
+		t.Fatal(err)
+	}
+	told := &interrupts{}
+	told.asked.Store(true)
+	for name, tc := range map[string]struct {
+		start engineStart
+		tells bool
+	}{
+		"its node ran before":     {engineStart{node: ran, kept: true}, true},
+		"it had started":          {engineStart{node: fresh, kept: true, started: true}, true},
+		"its node has never run":  {engineStart{node: fresh, kept: true}, false},
+		"it was told to stop":     {engineStart{node: ran, kept: true, signals: told}, false},
+		"it has a parent process": {engineStart{node: ran, kept: true, parent: &hearsFailure{beside: true}}, false},
+	} {
+		if tc.start.parent == nil {
+			tc.start.parent = &hearsFailure{}
+		}
+		tc.start.flags = flags
+		var log lockedBuffer
+		tc.start.over(errors.New("address already in use"), slog.New(slog.NewTextHandler(&log, nil)))
+		if tried := strings.Contains(log.String(), "node_failure_not_told"); tried != tc.tells {
+			t.Errorf("%s: it tried to tell the fleet: %t, want %t; its log says %q", name, tried, tc.tells, log.String())
+		}
 	}
 }
 

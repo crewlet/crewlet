@@ -313,23 +313,29 @@ func (a *awayKept) takeOver(ctx context.Context) error {
 	return nil
 }
 
-// write puts what change makes of the record on it, again from what is there now for as
-// long as another node's write comes first. Under writing.
+// write is [writeAway] on this node's record and clock. Under writing.
 func (a *awayKept) write(ctx context.Context,
 	change func(coord.NodesAway, fleettime.Clock) (coord.NodesAway, error)) error {
+	return writeAway(ctx, a.records, a.clock, change)
+}
+
+// writeAway puts what change makes of the record on it, again from what is there now for as
+// long as another node's write comes first.
+func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func() fleettime.Clock,
+	change func(coord.NodesAway, fleettime.Clock) (coord.NodesAway, error)) error {
 	for {
-		away, err := a.records.NodesAway(ctx)
+		away, err := records.NodesAway(ctx)
 		if err != nil {
 			return fmt.Errorf("engine: read the nodes away: %w", err)
 		}
-		next, err := change(away, a.clock())
+		next, err := change(away, clock())
 		if err != nil {
 			return err
 		}
 		if len(away.Nodes) == 0 && len(next.Nodes) == 0 {
 			return nil
 		}
-		_, landed, err := a.records.SetNodesAway(ctx, next)
+		_, landed, err := records.SetNodesAway(ctx, next)
 		if err != nil {
 			return fmt.Errorf("engine: write the nodes away: %w", err)
 		}

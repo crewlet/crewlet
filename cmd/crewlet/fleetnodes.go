@@ -41,6 +41,29 @@ type awayNodeView struct {
 	InFlight int              `json:"in_flight"`
 	Waits    string           `json:"waits"`
 	Overdue  bool             `json:"overdue"`
+	Failed   *struct {
+		Error   string    `json:"error"`
+		Tries   int       `json:"tries"`
+		NextTry time.Time `json:"next_try"`
+	} `json:"failed"`
+}
+
+// cantRun reports whether what is known of the node's engine is that it failed.
+func (a awayNodeView) cantRun() bool { return a.Failed != nil && a.State != coord.AwayStarting }
+
+// why is what keeps a node from being back, as far as anybody knows, and whether it is still
+// started again.
+func (a awayNodeView) why() string {
+	next := "What runs the node starts it again."
+	switch {
+	case !a.cantRun():
+		return "look at its machine and at its log"
+	case a.Overdue:
+		next = "Nothing answers for the node any longer: look at its machine."
+	case !a.Failed.NextTry.IsZero():
+		next = "It is started again by itself, at " + a.Failed.NextTry.Local().Format(time.TimeOnly) + "."
+	}
+	return fmt.Sprintf("%s\n\nIt has failed %s. %s", a.Failed.Error, words.Count(a.Failed.Tries, "time", "times"), next)
 }
 
 // doing is what the node is doing, after its name.
@@ -53,6 +76,8 @@ func (a awayNodeView) doing() string {
 	switch {
 	case a.Overdue:
 		return "was to be back by now and isn't"
+	case a.cantRun():
+		return "can't run its engine"
 	case a.State == coord.AwayDraining && a.InFlight > 0:
 		return fmt.Sprintf("%s (%d still running)", reason, a.InFlight)
 	case a.State == coord.AwayDrained && a.Reason == coord.AwayDrain:
@@ -137,8 +162,9 @@ const followEvery = 2 * time.Second
 // fails where it won't.
 //
 // NO ANSWER ISN'T THE END OF IT, since the node asked may be the one that restarts. It is
-// once nothing has answered for as long as a restart may take, and at once where what
-// answers says that its engine can't run: it is tried again, but whoever waits has to know.
+// once nothing has answered for as long as a restart may take, and at once where the node is
+// said to be one whose engine can't run, by what answers for it or by the rest of the fleet:
+// it is tried again, but whoever waits has to know.
 func followOrder(ctx context.Context, client *nodeClient, op engine.NodeOp, said awayNodeView,
 	every time.Duration, stdout io.Writer) error {
 
@@ -170,8 +196,8 @@ func followOrder(ctx context.Context, client *nodeClient, op engine.NodeOp, said
 		at := slices.IndexFunc(fleet.Away, func(a awayNodeView) bool { return a.Node == node })
 		runs := slices.Contains(fleet.Nodes, fleetNodeView{ID: node})
 		switch {
-		case at >= 0 && fleet.Away[at].Overdue:
-			return fmt.Errorf("%s %s: look at its machine and at its log", node, fleet.Away[at].doing())
+		case at >= 0 && (fleet.Away[at].Overdue || fleet.Away[at].cantRun()):
+			return fmt.Errorf("%s %s: %s", node, fleet.Away[at].doing(), fleet.Away[at].why())
 		case at >= 0:
 			says := fleet.Away[at]
 			if says.doing() != said.doing() {

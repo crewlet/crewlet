@@ -17,6 +17,9 @@ type UsageOwed struct {
 	// readable one is its plain body.
 	Framed bool
 
+	// Copy tells apart the records of one object that could not be merged into one.
+	Copy int
+
 	Body []byte
 }
 
@@ -62,30 +65,32 @@ func (d *DB) SetUsageSaved(ctx context.Context, saved UsageSaved) error {
 	return nil
 }
 
-// KeepUsageOwed keeps records in one transaction, each merged with the one already
-// kept for its object.
+// KeepUsageOwed keeps records in one transaction, each merged into the first one already
+// kept for its object that merge can join it with, else beside them all.
 func (d *DB) KeepUsageOwed(ctx context.Context, records []UsageOwed,
-	merge func(kept, more UsageOwed) ([]byte, error)) error {
+	merge func(kept, more UsageOwed) ([]byte, bool)) error {
 
 	if d == nil || d.sql == nil {
 		return ErrNoEstate
 	}
 	if err := d.Tx(ctx, func(tx *sql.Tx) error {
 		for _, rec := range records {
-			kept, body := UsageOwed{Object: rec.Object, Framed: rec.Framed}, rec.Body
-			err := tx.QueryRowContext(ctx,
-				`SELECT body FROM usage_owed WHERE object = ? AND framed = ?`,
-				rec.Object, rec.Framed).Scan(&kept.Body)
-			if err == nil {
-				body, err = merge(kept, rec)
-			}
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			kept, err := usageOwedOf(ctx, tx, rec)
+			if err != nil {
 				return err
 			}
+			rec.Copy = 0
+			for _, was := range kept {
+				if body, ok := merge(was, rec); ok {
+					rec.Copy, rec.Body = was.Copy, body
+					break
+				}
+				rec.Copy = was.Copy + 1
+			}
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO usage_owed (object, framed, body) VALUES (?, ?, ?)
-				ON CONFLICT (object, framed) DO UPDATE SET body = excluded.body`,
-				rec.Object, rec.Framed, body); err != nil {
+				INSERT INTO usage_owed (object, framed, copy, body) VALUES (?, ?, ?, ?)
+				ON CONFLICT (object, framed, copy) DO UPDATE SET body = excluded.body`,
+				rec.Object, rec.Framed, rec.Copy, rec.Body); err != nil {
 				return err
 			}
 		}
@@ -96,6 +101,26 @@ func (d *DB) KeepUsageOwed(ctx context.Context, records []UsageOwed,
 	return nil
 }
 
+// usageOwedOf reads every record kept of rec's object, framed as rec is, in copy order.
+func usageOwedOf(ctx context.Context, tx *sql.Tx, rec UsageOwed) ([]UsageOwed, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT copy, body FROM usage_owed WHERE object = ? AND framed = ? ORDER BY copy`,
+		rec.Object, rec.Framed)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []UsageOwed
+	for rows.Next() {
+		was := UsageOwed{Object: rec.Object, Framed: rec.Framed}
+		if err := rows.Scan(&was.Copy, &was.Body); err != nil {
+			return nil, err
+		}
+		out = append(out, was)
+	}
+	return out, rows.Err()
+}
+
 // UsageOwed reads up to limit kept records past after, in key order; the zero
 // UsageOwed is before every one.
 func (d *DB) UsageOwed(ctx context.Context, after UsageOwed, limit int) ([]UsageOwed, error) {
@@ -103,9 +128,9 @@ func (d *DB) UsageOwed(ctx context.Context, after UsageOwed, limit int) ([]Usage
 		return nil, ErrNoEstate
 	}
 	rows, err := d.sql.QueryContext(ctx, `
-		SELECT object, framed, body FROM usage_owed
-		 WHERE (object, framed) > (?, ?) ORDER BY object, framed LIMIT ?`,
-		after.Object, after.Framed, limit)
+		SELECT object, framed, copy, body FROM usage_owed
+		 WHERE (object, framed, copy) > (?, ?, ?) ORDER BY object, framed, copy LIMIT ?`,
+		after.Object, after.Framed, after.Copy, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the usage records owed to the log: %w", err)
 	}
@@ -113,7 +138,7 @@ func (d *DB) UsageOwed(ctx context.Context, after UsageOwed, limit int) ([]Usage
 	var out []UsageOwed
 	for rows.Next() {
 		var rec UsageOwed
-		if err := rows.Scan(&rec.Object, &rec.Framed, &rec.Body); err != nil {
+		if err := rows.Scan(&rec.Object, &rec.Framed, &rec.Copy, &rec.Body); err != nil {
 			return nil, fmt.Errorf("store: scan a usage record owed to the log: %w", err)
 		}
 		out = append(out, rec)
@@ -124,16 +149,26 @@ func (d *DB) UsageOwed(ctx context.Context, after UsageOwed, limit int) ([]Usage
 	return out, nil
 }
 
-// SettleUsageOwed forgets one kept record, unless its object is owed more by now than
-// rec: a save merges into the row a pass is still putting back.
-func (d *DB) SettleUsageOwed(ctx context.Context, rec UsageOwed) error {
+// SettleUsageOwed forgets kept records in one transaction, but for one whose object is
+// owed more by now: a save merges into the row a pass is still putting back.
+func (d *DB) SettleUsageOwed(ctx context.Context, records []UsageOwed) error {
 	if d == nil || d.sql == nil {
 		return ErrNoEstate
 	}
-	if _, err := d.sql.ExecContext(ctx,
-		`DELETE FROM usage_owed WHERE object = ? AND framed = ? AND body = ?`,
-		rec.Object, rec.Framed, rec.Body); err != nil {
-		return fmt.Errorf("store: settle a usage record owed to the log: %w", err)
+	if len(records) == 0 {
+		return nil
+	}
+	if err := d.Tx(ctx, func(tx *sql.Tx) error {
+		for _, rec := range records {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM usage_owed WHERE object = ? AND framed = ? AND copy = ? AND body = ?`,
+				rec.Object, rec.Framed, rec.Copy, rec.Body); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("store: settle the usage records owed to the log: %w", err)
 	}
 	return nil
 }

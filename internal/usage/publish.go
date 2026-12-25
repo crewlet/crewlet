@@ -157,7 +157,7 @@ type Store interface {
 	// UsageOwed and SettleUsageOwed are the records this node keeps until they
 	// are on the log again (putback.go).
 	UsageOwed(ctx context.Context, after store.UsageOwed, limit int) ([]store.UsageOwed, error)
-	SettleUsageOwed(ctx context.Context, rec store.UsageOwed) error
+	SettleUsageOwed(ctx context.Context, records []store.UsageOwed) error
 
 	// UsageFile, DecideUsageStarts and RaiseUsageEdition are which usage days this
 	// node's rows count in, and what says whether its file is an older copy (life.go).
@@ -385,7 +385,7 @@ type Publisher struct {
 	// returned and found count, since the last line that said so, the records sent and
 	// those the log already held. See putback.go.
 	putBackAt       store.UsageOwed
-	left            map[string]statelog.Reason
+	left            map[owedKey]statelog.Reason
 	returned, found int
 
 	// nudge wakes [Publisher.Run] before its next tick ([Publisher.Nudge]).
@@ -497,7 +497,7 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 	}
 	return &Publisher{deps: d, marks: map[string]store.UsageMark{},
 		published: map[string]publishedObject{}, refused: map[string]refusal{},
-		short: map[string]bool{}, reopened: map[string]bool{}, left: map[string]statelog.Reason{},
+		short: map[string]bool{}, reopened: map[string]bool{}, left: map[owedKey]statelog.Reason{},
 		nudge: make(chan struct{}, 1)}, nil
 }
 
@@ -1616,7 +1616,7 @@ func (p *Publisher) publishOnce(ctx context.Context, key, derivedSum string, der
 		delete(p.refused, skipped)
 		p.reopened[dayOf(skipped)] = true
 	}
-	maps.DeleteFunc(p.left, func(_ string, r statelog.Reason) bool { return r == statelog.ReasonLogFull })
+	maps.DeleteFunc(p.left, func(_ owedKey, r statelog.Reason) bool { return r == statelog.ReasonLogFull })
 	return true, counted, nil
 }
 

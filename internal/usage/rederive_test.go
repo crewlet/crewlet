@@ -293,7 +293,7 @@ func TestADayPastTheFloorIsNeverDerivedAgain(t *testing.T) {
 	tenBack := daysBack(noon, 10, 9)
 	if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 		FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
-			FireLabel: tenBack.Format("20060102T1504"), TargetHandle: "dev"},
+			FireLabel: tenBack.Format("20060102T1504Z"), TargetHandle: "dev"},
 		ScheduledAt: tenBack, FiredAt: fleettime.StoredStarted(tenBack), Outcome: schedule.OutcomeFired,
 	}); err != nil {
 		t.Fatalf("record a fire: %v", err)
@@ -462,7 +462,7 @@ func TestAStartDerivesEveryDayTheNodeStillOwed(t *testing.T) {
 		keep(t.Context(), t, own, "boot-batch", custodyPhase(t, "boot", noon.Add(-time.Minute), santiago, "seat-9", 9))
 		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
-				FireLabel: noon.Format("20060102T1504"), TargetHandle: "dev"},
+				FireLabel: noon.Format("20060102T1504Z"), TargetHandle: "dev"},
 			ScheduledAt: noon.Add(-time.Minute), FiredAt: fleettime.StoredStarted(noon.Add(-time.Minute)),
 			Outcome: schedule.OutcomeFired,
 		}); err != nil {

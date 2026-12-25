@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -438,7 +439,7 @@ func (b *releaseBox) Home() string { return b.home }
 func (b *releaseBox) Exec(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	if strings.Contains(cmd, ClaudeCode{}.VersionCommand()) {
 		b.asks++
-		return sandbox.ExecResult{Stdout: b.release}, b.unasked
+		return sandbox.ExecResult{Stdout: LoginShellAnswer(b.release)}, b.unasked
 	}
 	out, err := exec.CommandContext(ctx, "sh", "-c", cmd).Output()
 	return sandbox.ExecResult{Stdout: string(out)}, err
@@ -531,20 +532,25 @@ func TestAClaudeRunSaysWhereItsReleaseKeptNoSignInInTheLinkedDirectory(t *testin
 
 // THE SELECTOR'S MARK IS JUDGED IN THE DIRECTORY THE RUN'S MEMORY IS IN: the box's
 // own where its launch named none, as Claude Code names it there, and the one its
-// launch named otherwise.
+// launch named otherwise, a link there followed.
 //
-// Mutations, each red: take the linked directory's path; pass over the one named.
+// Mutations, each red: take the linked directory's path; pass over the one named; look
+// at the link alone.
 func TestAClaudeRunsSelectorMarkFollowsTheBoxsOwnDirectory(t *testing.T) {
 	t.Parallel()
 	inEveryBoxShell(t, func(t *testing.T, argv []string) {
 		paths, _ := linkedClaudeHome(t, map[string]string{"projects/" + claudeProjectDir + "/memory/MEMORY.md": "- [a](a.md)\n",
 			"projects/" + claudeProjectDir + "/memory/a.md": "a note\n"})
 		before, _ := recordParts(t, ClaudeCode{}, paths, "x")
-		for _, named := range []string{"", paths.Home + "/notes"} {
-			want := paths.ClaudeRunConfig() + "/projects/" + claudeProjectDir + "/memory|1"
+		linked := paths.Home + "/linked"
+		link(t, paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir+"/memory", linked)
+		for named, notes := range map[string]string{"": "1", paths.Home + "/notes": "", linked: "1"} {
+			want := cmp.Or(named, paths.ClaudeRunConfig()+"/projects/"+claudeProjectDir+"/memory") + "|" + notes
+			if err := os.RemoveAll(paths.memoryAnnounced()); err != nil {
+				t.Fatal(err)
+			}
 			if named != "" {
 				putAt(t, paths.memoryAnnounced(), named+"\n")
-				want = named + "|"
 			}
 			out, said, err := runClaudeHome(t, argv, paths, true, before+"\nprintf '%s|%s' \"$cmdir\" \"$cm\"")
 			if err != nil || out != want {

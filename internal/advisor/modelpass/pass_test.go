@@ -188,3 +188,21 @@ func TestARunThatDeclinesOrRunsOutSaysSo(t *testing.T) {
 		t.Errorf("a run past its ceiling = %+v, want the ceiling said", got)
 	}
 }
+
+// THE MODEL READS EACH SCHEDULE'S COUNTS AS THE RULES DO, one line a schedule.
+// Mutation: hand it the runs as those that moved work, and it advises keeping a
+// schedule that did nothing.
+func TestTheModelReadsWhatEachScheduleDid(t *testing.T) {
+	t.Parallel()
+	answer, _ := tools["schedule_fires"].answer(Data{Evidence: advisor.Evidence{Fires: []advisor.ScheduleFire{
+		{Unit: "night", Name: "poll", Runs: 1728, Moved: 1}, {Seat: "sre", Name: "triage", Runs: 7}}}})
+	got, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"schedules":[{"Seat":"","Unit":"night","Name":"poll","Fires":1728,"Moved":1},` +
+		`{"Seat":"sre","Unit":"","Name":"triage","Fires":7,"Moved":0}]}`
+	if string(got) != want {
+		t.Errorf("the model reads %s, want %s", got, want)
+	}
+}

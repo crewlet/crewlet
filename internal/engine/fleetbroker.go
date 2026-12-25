@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -35,7 +36,7 @@ import (
 // removal, since only a member reaches the system account nats-server answers
 // one on. Every request and reply is signed ([fleetBrokerChannel]), and each
 // request names its member as it runs now ([brokerRequest.Member]). Voters are
-// held against nodes by raft peer id ([jetstream.PeerIDOf]): a voter's name is
+// held against nodes by raft peer id ([raftpeer.IDOf]): a voter's name is
 // only what the answering member happened to hear. An EXTERNAL cluster's
 // membership is its operator's, and both gestures say so.
 
@@ -169,7 +170,7 @@ type BrokerFinding struct {
 type BrokerNode struct {
 	Node string `json:"node"`
 	// Peer is the raft peer id the metadata group counts this node by when
-	// it is a voter ([jetstream.PeerIDOf] of its node id), which a client
+	// it is a voter ([raftpeer.IDOf] of its node id), which a client
 	// matches voters to nodes by. Carried rather than derived by each
 	// client: the derivation is nats-server's, and a browser has no
 	// synchronous hash to repeat it with.
@@ -226,7 +227,7 @@ type BrokerView struct {
 // named by EXACTLY ONE of Node and Peer.
 type BrokerRemoval struct {
 	// Node is the member to remove, by node id — the server name, whose
-	// peer id the group counts it by ([jetstream.PeerIDOf]).
+	// peer id the group counts it by ([raftpeer.IDOf]).
 	Node string
 	// Peer is the voter to remove, by the raft peer id the listing shows —
 	// for a voter whose name no member has heard, which has no node id to
@@ -253,9 +254,9 @@ func (r BrokerRemoval) target() (peer, node string, err error) {
 		if !config.ValidNodeID(r.Node) {
 			return "", "", fmt.Errorf("engine: %q is not a node id", r.Node)
 		}
-		return jetstream.PeerIDOf(r.Node), r.Node, nil
+		return raftpeer.IDOf(r.Node), r.Node, nil
 	case r.Peer != "":
-		if !jetstream.ValidPeerID(r.Peer) {
+		if !raftpeer.Valid(r.Peer) {
 			return "", "", fmt.Errorf("engine: %q is not a raft peer id", r.Peer)
 		}
 		return r.Peer, "", nil
@@ -688,9 +689,9 @@ func (f *FleetBroker) livePresence(ctx context.Context) (map[string]presentNode,
 // ([jetstream.ErrRemovingSelf]).
 func (f *FleetBroker) askOrder(live map[string]presentNode, skip string) (local bool, remote []askedMember) {
 	local = f.e.profile.Broker == placement.BrokerMember && f.e.backends != nil &&
-		f.e.backends.broker != nil && jetstream.PeerIDOf(f.e.id) != skip
+		f.e.backends.broker != nil && raftpeer.IDOf(f.e.id) != skip
 	for id, n := range live {
-		if id == f.e.id || jetstream.PeerIDOf(id) == skip || n.profile.Broker != placement.BrokerMember {
+		if id == f.e.id || raftpeer.IDOf(id) == skip || n.profile.Broker != placement.BrokerMember {
 			continue
 		}
 		remote = append(remote, askedMember{node: id, owner: n.owner})
@@ -861,7 +862,7 @@ func (f *FleetBroker) List(ctx context.Context) (BrokerView, error) {
 	for _, id := range sortedLiveIDs(live) {
 		profile := live[id].profile
 		view.Nodes = append(view.Nodes, BrokerNode{
-			Node: id, Peer: jetstream.PeerIDOf(id), Kind: profile.Broker.String(),
+			Node: id, Peer: raftpeer.IDOf(id), Kind: profile.Broker.String(),
 			Roles: profile.Roles.Names(),
 		})
 	}
@@ -899,7 +900,7 @@ func (f *FleetBroker) presentAndAway(ctx context.Context) (map[string]presentNod
 	}
 	now, peers := f.e.FleetTime(), map[string]coord.NodeAway{}
 	for _, n := range slices.Concat(before.Others("", now), after.Others("", now)) {
-		peers[jetstream.PeerIDOf(n.Node)] = n
+		peers[raftpeer.IDOf(n.Node)] = n
 	}
 	return live, after, peers, nil
 }
@@ -980,7 +981,7 @@ func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
 	out := []BrokerFinding{}
 	nodeOf := map[string]string{}
 	for id := range live {
-		nodeOf[jetstream.PeerIDOf(id)] = id
+		nodeOf[raftpeer.IDOf(id)] = id
 	}
 	if group != nil {
 		for _, peer := range group.Peers {
@@ -1020,7 +1021,7 @@ func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
 					"a kind a newer build added — so it is counted as a member wherever " +
 					"that is the safe reading, a capacity seal included"})
 		case group != nil && profile.Broker == placement.BrokerMember &&
-			!group.Counts(jetstream.PeerIDOf(id)):
+			!group.Counts(raftpeer.IDOf(id)):
 			out = append(out, BrokerFinding{Kind: BrokerNotInGroup, Node: id,
 				Detail: "it advertises a member and the metadata group does not " +
 					"count it: it is still joining, or it was removed while it ran " +
@@ -1057,7 +1058,7 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 		return BrokerRemoved{}, err
 	}
 	for id, n := range live {
-		if jetstream.PeerIDOf(id) != peer {
+		if raftpeer.IDOf(id) != peer {
 			continue
 		}
 		node = id

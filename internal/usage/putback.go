@@ -20,8 +20,8 @@ import (
 // sent, so of the nodes that keep one history the first to send a day writes it.
 //
 // AFTER THIS NODE'S OWN PASS over its days (republish.go), which sends most of what is owed
-// of its own. A record goes from the file once its append is acknowledged; a node killed
-// before then finds the log holding all of it.
+// of its own. Records go from the file a page at a time, once their appends are
+// acknowledged; a node killed before then finds the log holding all of them.
 
 // errUnreadable is a record this build cannot judge: it needs a field, or a key, this
 // node does not have.
@@ -31,6 +31,16 @@ var errUnreadable = errors.New("usage: a record this build cannot read")
 // [LogMaxRecordBytes] and a busy seat's day some 10 KiB.
 const putBackPage = 32
 
+// owedKey names one kept record: an object can have one this build reads beside others it
+// doesn't.
+type owedKey struct {
+	object string
+	framed bool
+	copy   int
+}
+
+func keyOf(rec store.UsageOwed) owedKey { return owedKey{rec.Object, rec.Framed, rec.Copy} }
+
 // putBack puts back what this node keeps for the log, for at most half a tick, so that a
 // long backlog never holds back the days that are moving. The caller holds mu.
 func (p *Publisher) putBack(ctx context.Context) error {
@@ -38,27 +48,18 @@ func (p *Publisher) putBack(ctx context.Context) error {
 		return nil
 	}
 	until := time.Now().Add(p.deps.Every / 2) //fleettime:local this pass's own budget
-	after := p.putBackAt
 	for {
-		page, err := p.deps.Store.UsageOwed(ctx, after, putBackPage)
+		page, err := p.deps.Store.UsageOwed(ctx, p.putBackAt, putBackPage)
 		if err != nil {
 			return err
 		}
 		if len(page) == 0 {
 			break
 		}
-		for _, owed := range page {
-			if time.Now().After(until) { //fleettime:local this pass's own budget
-				p.putBackAt = after
-				return nil
-			}
-			// THE NEXT TICK GOES ON PAST THIS ONE, whatever came of it: a record that
-			// fails each time comes round again after all the others.
-			after = owed
-			if err := p.putBackOne(ctx, owed); err != nil {
-				p.putBackAt = after
-				return fmt.Errorf("usage: put back %s: %w", owed.Object, err)
-			}
+		settled, spent, err := p.putBackThese(ctx, page, until)
+		// ONE WRITE FOR ALL OF THEM, where one each is a sync of the disk each.
+		if err = errors.Join(err, p.deps.Store.SettleUsageOwed(ctx, settled)); err != nil || spent {
+			return err
 		}
 	}
 	p.putBackAt = store.UsageOwed{}
@@ -73,23 +74,48 @@ func (p *Publisher) putBack(ctx context.Context) error {
 	return nil
 }
 
-// putBackOne puts one kept record back, or leaves it where nothing this node does can.
-func (p *Publisher) putBackOne(ctx context.Context, owed store.UsageOwed) error {
-	if _, left := p.left[owed.Object]; left {
-		return nil
+// putBackThese puts kept records back in turn, reporting those the file can forget, and
+// whether until came before it was through.
+func (p *Publisher) putBackThese(ctx context.Context, page []store.UsageOwed,
+	until time.Time) (settled []store.UsageOwed, spent bool, err error) {
+
+	for _, owed := range page {
+		if time.Now().After(until) { //fleettime:local this pass's own budget
+			return settled, true, nil
+		}
+		// THE NEXT TICK GOES ON PAST THIS ONE, whatever came of it: a record that
+		// fails each time comes round again after all the others.
+		p.putBackAt = owed
+		done, err := p.putBackOne(ctx, owed)
+		if err != nil {
+			return settled, false, fmt.Errorf("usage: put back %s: %w", owed.Object, err)
+		}
+		if done {
+			settled = append(settled, owed)
+		}
+	}
+	return settled, false, nil
+}
+
+// putBackOne puts one kept record back, reporting whether the file can forget it, or
+// leaves it where nothing this node does can.
+func (p *Publisher) putBackOne(ctx context.Context, owed store.UsageOwed) (bool, error) {
+	key := keyOf(owed)
+	if _, left := p.left[key]; left {
+		return false, nil
 	}
 	rec, err := p.readOwed(owed)
 	switch {
 	case errors.Is(err, errUnreadable):
-		p.left[owed.Object] = statelog.ReasonDeferred
-		return nil
+		p.left[key] = statelog.ReasonDeferred
+		return false, nil
 	case err != nil:
-		return err
+		return false, err
 	}
 	// PAST THE HISTORY every node's next record of the day would remove it again, but a
 	// node-day's meters, which are kept for ever.
 	if rec.Subject.Kind != KindMeters && rec.Subject.Day < p.oldestDay() {
-		return p.deps.Store.SettleUsageOwed(ctx, owed)
+		return true, nil
 	}
 	for range appendTries {
 		sent, err := p.returnToLog(ctx, rec)
@@ -97,28 +123,28 @@ func (p *Publisher) putBackOne(ctx context.Context, owed store.UsageOwed) error 
 		case errors.Is(err, errRowsMoved):
 			continue
 		case errors.Is(err, errUnreadable):
-			p.left[owed.Object] = statelog.ReasonDeferred
-			return nil
+			p.left[key] = statelog.ReasonDeferred
+			return false, nil
 		case err != nil:
 			if reason, permanent := permanentRefusal(err); permanent {
-				p.left[owed.Object] = reason
+				p.left[key] = reason
 				p.deps.Logger.WarnContext(ctx, "usage_publish_refused",
 					"subject", rec.Subject.String(), "reason", string(reason), "err", err,
 					"detail", "this day stays in this node's own file and is tried again when "+
 						"it next starts, and after a full log once that has taken a new day"+
 						refusalRemedy(reason))
-				return nil
+				return false, nil
 			}
-			return err
+			return false, err
 		}
 		if sent {
 			p.returned++
 		} else {
 			p.found++
 		}
-		return p.deps.Store.SettleUsageOwed(ctx, owed)
+		return true, nil
 	}
-	return errRowsMoved
+	return false, errRowsMoved
 }
 
 // oldestDay is the first day the rows keep, by the company's clock.

@@ -12,7 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -326,14 +326,36 @@ type AwayNode struct {
 	InFlight int    `json:"in_flight"`
 	Waits    string `json:"waits,omitempty"`
 
+	// Failed is what keeps its engine from running, absent where nothing is known to.
+	Failed *AwayFailure `json:"failed,omitempty"`
+
 	// Overdue is a node that was to be back by now. It holds nobody up any longer.
 	Overdue bool `json:"overdue"`
 }
 
+// AwayFailure is an engine that couldn't start, or go on ([coord.NodeFailure]).
+type AwayFailure struct {
+	// Error is what it ended on, and Version its release, empty where no process of one
+	// could be started.
+	Error   string `json:"error" untrusted:"fence"`
+	Version string `json:"version,omitempty"`
+
+	// Tries is how many failed in a row, and Since when the first of them did.
+	Tries int       `json:"tries"`
+	Since time.Time `json:"since"`
+
+	// NextTry is when the node starts the next one, absent where what runs the node does.
+	NextTry time.Time `json:"next_try,omitzero"`
+}
+
 func awayNode(n coord.NodeAway, now fleettime.Clock) AwayNode {
-	return AwayNode{Node: n.Node, Peer: jetstream.PeerIDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
+	out := AwayNode{Node: n.Node, Peer: raftpeer.IDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
 		By: n.By, ByKind: n.ByKind, OperatorID: n.OperatorID, Since: n.Since, InFlight: n.InFlight, Waits: n.Waits,
 		Overdue: !n.Standing(now)}
+	if f := n.Failed; f != nil {
+		out.Failed = &AwayFailure{Error: f.Error, Version: f.Version, Tries: f.Tries, Since: f.Since, NextTry: f.NextTry}
+	}
+	return out
 }
 
 // Away is the nodes that take no work, in the order they were told.
@@ -391,7 +413,8 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 }
 
 // running is the process that runs node now: the one its presence names, and for a node
-// that drains, which gives its presence up, the one that answers for it on the record.
+// that drains, which gives its presence up, the one that answers for it on the record. What
+// stands in for an engine that failed runs nothing.
 func (f *FleetNodes) running(ctx context.Context, node string) (string, error) {
 	live, err := f.e.FleetBroker().livePresence(ctx)
 	if err != nil {
@@ -404,7 +427,8 @@ func (f *FleetNodes) running(ctx context.Context, node string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
 	}
-	if n, ok := away.Of(node); ok && n.State != coord.AwayGone && n.Standing(f.e.FleetTime()) {
+	n, ok := away.Of(node)
+	if ok && n.State != coord.AwayGone && n.State != coord.AwayFailed && n.Standing(f.e.FleetTime()) {
 		return n.Boot, nil
 	}
 	return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)

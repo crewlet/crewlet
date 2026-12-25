@@ -152,7 +152,7 @@ func TestMailOfAPullSentAgainIsTheNextReads(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p := newLossyPull(t, func(context.Context, int) bool { return true })
-		p.owner = func(*nats.Msg) { t.Error("the late message was handed back, which spends a delivery") }
+		p.owner = func(*record) { t.Error("the late message was handed back, which spends a delivery") }
 		p.lent = true
 		done := readingNow(t.Context(), p.puller, 1, time.Hour)
 		first := <-p.sent

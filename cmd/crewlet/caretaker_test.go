@@ -167,7 +167,7 @@ func TestWhatStandsInForAnEngineAnswersWhereverItCan(t *testing.T) {
 	files, path := nodestart.Beside(filepath.Join(filepath.Dir(cfg), "index.db")), filepath.Join(filepath.Dir(cfg), "index.db")
 
 	taken := errors.New("address already in use")
-	l, end, err := standIn(flags, failed, func(ctx context.Context, addr string) (net.Listener, error) {
+	c, err := standIn(t.Context(), flags, failed, func(ctx context.Context, addr string) (net.Listener, error) {
 		if strings.HasSuffix(addr, ":1") {
 			return bindTCP(ctx, "127.0.0.1:0")
 		}
@@ -176,10 +176,10 @@ func TestWhatStandsInForAnEngineAnswersWhereverItCan(t *testing.T) {
 	if !errors.Is(err, taken) || !strings.Contains(err.Error(), ":2:") || !strings.Contains(err.Error(), ":3:") {
 		t.Errorf("it says %v, want both addresses it can't answer at", err)
 	}
-	if l.api == nil {
+	if c.listeners.api == nil {
 		t.Fatal("it answers nowhere, want it to answer at the one address it can")
 	}
-	at := "http://" + l.api.addr()
+	at := "http://" + c.listeners.api.addr()
 	if status, body := asks(t, at+"/health", ""); status != http.StatusServiceUnavailable || body["status"] != api.StatusEngineFailed {
 		t.Errorf("/health = %d %v at the one it can, want 503 %q", status, body, api.StatusEngineFailed)
 	}
@@ -192,8 +192,8 @@ func TestWhatStandsInForAnEngineAnswersWhereverItCan(t *testing.T) {
 	} else {
 		release()
 	}
-	socket := l.api.socket
-	end()
+	socket := c.listeners.api.socket
+	c.leave(true)
 	if listening(t, socket) {
 		t.Errorf("it still listens at %s", at)
 	}
@@ -204,34 +204,84 @@ func TestWhatStandsInForAnEngineAnswersWhereverItCan(t *testing.T) {
 	}
 }
 
-// WHERE THERE IS NOTHING TO ANSWER AT, NOTHING IS OPENED: a node that serves no HTTP says no
-// more, and one whose file can't be read says why it is silent.
+// THE NODE'S DISK MAY BE WHAT ITS ENGINE FAILS AT, and what stands in for that one says so all
+// the same: without the log file, and without a folder to keep the node in.
 //
-// Mutation: bind for either.
+// Mutation: answer nowhere for want of either.
+func TestWhatStandsInForAnEngineNeedsNoDisk(t *testing.T) {
+	t.Parallel()
+	cfg := bootstrapForURL(t, "http://127.0.0.1:1")
+	written, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Below a file, where nothing can be made.
+	gone := strings.ReplaceAll(string(written), filepath.Dir(cfg), filepath.Join(cfg, "disk"))
+	gone += "logging:\n  file:\n    path: " + filepath.Join(cfg, "disk", "crewlet.log") + "\n"
+	broken := cfg + ".gone"
+	if err := os.WriteFile(broken, []byte(gone), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flags, err := parseNodeFlags("run", []string{broken}, t.Output())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log lockedBuffer
+	c, err := standIn(t.Context(), flags, engineparent.Waiting{Tries: 1}, func(ctx context.Context, _ string) (net.Listener, error) {
+		return bindTCP(ctx, "127.0.0.1:0")
+	}, slog.New(slog.NewTextHandler(&log, nil)))
+	defer c.leave(true)
+	if err != nil || c.listeners.api == nil {
+		t.Fatalf("it answers nowhere (%v), and said:\n%s", err, log.String())
+	}
+	if status, body := asks(t, "http://"+c.listeners.api.addr()+"/health", ""); body["status"] != api.StatusEngineFailed {
+		t.Errorf("/health = %d %v, want %q", status, body, api.StatusEngineFailed)
+	}
+	for _, said := range []string{"log_file_unopened", "node_unkept"} {
+		if !strings.Contains(log.String(), said) {
+			t.Errorf("its log says nothing of what it goes without, want %q:\n%s", said, log.String())
+		}
+	}
+}
+
+// WHERE THERE IS NOTHING TO ANSWER AT, NOTHING IS OPENED: a node that serves no HTTP says no
+// more, and one whose file can't be read says why it is silent. So does one that another
+// process is, which answers for it here and to the fleet.
+//
+// Mutation: bind for any of them, or go without the claim whoever has it.
 func TestWhatStandsInForAnEngineOpensNothingItDoesNotServe(t *testing.T) {
 	t.Parallel()
 	bind := func(_ context.Context, addr string) (net.Listener, error) {
 		t.Errorf("it binds %s", addr)
 		return nil, errors.New("not here")
 	}
-	cfg := bootstrapForURL(t, "http://127.0.0.1:1")
+	cfg, kept := bootstrapForURL(t, "http://127.0.0.1:1"), bootstrapForURL(t, "http://127.0.0.1:1")
+	release, err := nodestart.Beside(filepath.Join(filepath.Dir(kept), "index.db")).Keep()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
 	for name, tc := range map[string]struct {
 		args  []string
 		fails bool
 	}{
-		"no port":        {[]string{cfg, "-api-port", strconv.Itoa(0)}, false},
-		"no such file":   {[]string{cfg + ".gone"}, true},
-		"a role unknown": {[]string{cfg, "-roles", "nonsense"}, true},
+		"no port":                     {[]string{cfg, "-api-port", strconv.Itoa(0)}, false},
+		"no such file":                {[]string{cfg + ".gone"}, true},
+		"a role unknown":              {[]string{cfg, "-roles", "nonsense"}, true},
+		"another process is the node": {[]string{kept}, true},
 	} {
 		flags, err := parseNodeFlags("run", tc.args, t.Output())
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, end, err := standIn(flags, engineparent.Waiting{Tries: 1}, bind, slog.New(slog.DiscardHandler))
-		if (err != nil) != tc.fails || l.api != nil || l.public != nil || l.artifacts != nil {
+		c, err := standIn(t.Context(), flags, engineparent.Waiting{Tries: 1}, bind, slog.New(slog.DiscardHandler))
+		if l := c.listeners; (err != nil) != tc.fails || l.api != nil || l.public != nil || l.artifacts != nil {
 			t.Errorf("%s: it answers at %+v and says %v, want it to answer nowhere and to say why: %t", name, l, err, tc.fails)
 		}
-		end()
+		if (c.node == nil) != tc.fails {
+			t.Errorf("%s: it tells the fleet: %t, want what answers for the node to", name, c.node != nil)
+		}
+		c.leave(true)
 	}
 }
 

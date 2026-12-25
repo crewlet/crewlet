@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -109,8 +110,14 @@ type KeptBox struct {
 	// each take's own write, since an engine that dies in the launch writes nothing after
 	// it, one less where the launch failed for no fault of the box
 	// ([Coordinator.returnTaken]), and none once a job starts. At
-	// [maxKeptCuts] the box is given up.
+	// [maxKeptCuts] a new box is made beside it ([Coordinator.besideKept]).
 	Cut int `json:",omitempty"`
+
+	// TriedAt is when a launch last gave a home on a claim back, or went on beside it, on
+	// the API server's clock ([kubeClaims.Return]): once it is tried as often as a box is,
+	// a full claim quota evicts by it ([evictedHome]). Zero in a host's own record.
+	//fleettime:local stamped and judged on the one clock every node reads alike.
+	TriedAt time.Time `json:",omitzero"`
 
 	// MemoryNext is the digest of the memory record a launch in the taken box is about to
 	// put in place of MemoryLaunch's, written here before the box's: a launch that failed
@@ -156,7 +163,8 @@ type KeptBox struct {
 // go, so a runtime that is away costs the room of one round of evictions in that time.
 const refusedOwedFor = 10 * time.Minute
 
-// maxKeptCuts is how many launches in a row may fail in a kept box before it is given up.
+// maxKeptCuts is how many launches in a row may fail in a kept box before the next one makes
+// a new box beside it ([Coordinator.besideKept]).
 // THREE: one or two are what a passing fault takes, while a fault in the box itself (a
 // full home, a file no launch can write) would fail every turn of its conversation until
 // the box ages out ([KeptBoxMaxAge]).
@@ -201,10 +209,10 @@ func (k KeptBox) WaitsFor(turn string) bool {
 	return k.waiting() || k.Gone == "" && k.TakenBy == turn
 }
 
-// asRead reports whether k is still the taken record read was ([KeptBoxes.Return]), and of
-// a build this one may write over.
+// asRead reports whether k is still the record read was, taken by the same launch or waiting
+// as it did ([KeptBoxes.Return]), and of a build this one may write over.
 func (k KeptBox) asRead(read KeptBox) bool {
-	return !k.newer() && k.Gone == "" && k.TakenBy != "" && k.Turn == read.Turn && k.TakenBy == read.TakenBy &&
+	return !k.newer() && k.Gone == "" && k.Turn == read.Turn && k.TakenBy == read.TakenBy &&
 		k.Handed == read.Handed && k.Cut == read.Cut
 }
 
@@ -216,6 +224,7 @@ func (k KeptBox) changedFrom(read KeptBox, change func(*KeptBox)) (now KeptBox, 
 	switch {
 	case k.newer():
 		return k, false, fmt.Errorf("%w: box %s", errLaterBuild, read.Box)
+	case read.TakenBy == "": // NOBODY'S LAUNCH, so nothing is handed to a box that waits
 	case k.Box == read.Box && k.asRead(read):
 		change(&k)
 		return k, false, nil
@@ -263,11 +272,13 @@ type KeptBoxes interface {
 	// [errNotTaken]: ANOTHER LAUNCH OF THE SAME TURN, on a node its seat moved to, may have
 	// taken the box since, and what that one wrote stands.
 	Change(ctx context.Context, read KeptBox, change func(*KeptBox)) error
-	// Return writes back over the record read of a box its taker gives back, in one write,
-	// only where it is still as read: its turn, taker, set and count. Else [errNotTaken],
-	// a relaunch's take having won.
+	// Return writes back over the record read of a box its taker gives back, or of one that
+	// waits, in one write, only where it is still as read: its turn, taker, set and count.
+	// Else [errNotTaken], another take having won. A cell's own record is dated by it
+	// ([KeptBox.TriedAt]).
 	Return(ctx context.Context, read, back KeptBox) error
-	// List is every record.
+	// List is every record. With an error it is those that were read: enough for who asks
+	// for one of them ([recordOf]), never for a sweep, whose box the missing one may name.
 	List(ctx context.Context) ([]KeptBox, error)
 	// Forget removes box's record; one already gone is no error. A store
 	// every node writes removes it only as box gives it: a record a take wrote
@@ -1105,6 +1116,11 @@ type keptTake struct {
 	// taken is the record of the box this launch took, as it last read or wrote it
 	// ([launchHanded]), nil for none.
 	taken *KeptBox
+	// beside is the kept box this launch makes a new one beside, nil for none
+	// ([Coordinator.besideKept]).
+	beside *KeptBox
+	// waits is what err says of the box, left waiting, nil where nothing is known of it.
+	waits *keptWait
 	// homeOnly says the take kept the box's home alone ([homeKeeper]).
 	homeOnly bool
 	// since is the taken box's date ([KeptBox.BoxSince]), which its new
@@ -1198,14 +1214,21 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	defer end()
 	records, err := store.List(asking)
+	if _, found := recordFor(records, base); found {
+		err = nil // ITS OWN IS READ: another conversation's that is not ends no launch of this one
+	}
 	if own != nil && unasked(asking, err) {
 		// NOT KNOWN IS NOT NONE: a launch that went on would end its turn past the
 		// home, which no later turn then continues in.
 		return c.homeUnread(ctx, req, waitedUntil(asking, err))
 	}
+	// A HOME'S REFUSED LIST IS AN ANSWER, and would be the next launch's too.
+	if on := opened.Base.Session.KeptOn; err != nil && own == nil && (on == c.node || on == "" && !c.keptOnRead(ctx)) {
+		return c.boxUnread(ctx, req, "", fmt.Errorf("reading this node's kept boxes: %w", err))
+	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
-			"detail", "the launch starts in a new box")
+			"detail", "no box of the conversation is kept here, so the launch starts in a new box")
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	r, recorded := recordFor(records, base)
@@ -1281,30 +1304,28 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"detail", "a later build wrote the kept box's record, so the launch starts in a new box")
 		return keptTake{reason: executorkeep.BoxFailed}
-	case own != nil && runsErr != nil:
-		// AS THE LIST UNREAD ABOVE: nothing is known of the home, which waits.
-		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
-			"error", runsErr.Error(), "detail", "the launch ends, and a later one looks for the home again")
-		return keptTake{err: fmt.Errorf("sandbox: reading the age of the home the conversation's last turn left: %w", runsErr)}
-	case runsErr != nil:
-		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
-			"error", runsErr.Error(), "detail", "the kept box's age holds to no bound, so the launch starts in a new box")
-		return keptTake{reason: executorkeep.BoxFailed}
-	case r.Cut >= maxKeptCuts: // ITS OWN LAUNCHES DIED IN IT, with nobody to give it up
-		c.dropKept(ctx, m, r, executorkeep.BoxUnstartable)
-		return keptTake{reason: executorkeep.BoxUnstartable}
+	case runsErr != nil: // AS THE LIST UNREAD ABOVE: nothing is known of the box, which waits
+		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("reading its age: %w", runsErr))
 	case r.BoxSince.IsZero() || r.BoxSince.StoodFor(runsNow, KeptBoxMaxAge):
 		c.dropKept(ctx, m, r, executorkeep.BoxAged)
 		return keptTake{reason: executorkeep.BoxAged}
-	case keyErr != nil:
-		log.WarnContext(ctx, "sandbox_kept_unkeyed", "turn_id", req.Turn.TurnID, "error", keyErr.Error())
-		return keptTake{reason: executorkeep.BoxFailed}
+	case keyErr != nil: // A NEW BOX WOULD NEED THE SAME IMAGE
+		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("reading what a box is set up with now: %w", keyErr))
 	case c.unfitBox(r.Box): // An earlier launch of this turn took it.
 		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
 		return keptTake{reason: executorkeep.BoxFailed}
 	case r.Harness != req.Spec.Harness || r.Placement != req.Spec.Placement || r.SetupKey != key:
 		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}
+	case r.Cut >= maxKeptCuts && r.waiting(): // TRIED AS OFTEN AS IT IS: a new box says whose fault it is
+		if own != nil {
+			// DATED BEFORE THE NEW BOX ASKS FOR A HOME: tried last days ago, this one would
+			// go for that room ([KubeBoxes.evictOldest]).
+			if err = store.Return(asking, r, r); err != nil {
+				return c.boxUnread(ctx, req, r.Box, fmt.Errorf("dating it for the new box beside it: %w", err))
+			}
+		}
+		return keptTake{reason: executorkeep.BoxUnstartable, beside: &r}
 	}
 	// NOTHING ELSE OF THIS NODE STILL WRITES IN IT (boxhold.go), known before the
 	// take: what held it may drop it, which the take then reads.
@@ -1320,6 +1341,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	// the take goes by what it reads here. A record gone, or not read, is the take's to say.
 	if left, found, readErr := recordOf(ctx, store, base); readErr == nil && found {
 		r = left
+	}
+	if r.Cut >= maxKeptCuts && r.WaitsFor(req.Turn.TurnID) {
+		return c.besideDead(ctx, m, req, store, base, r)
 	}
 	// GIVEN BACK ONLY UNTIL A SETUP BEGINS IN IT: from then on it may hold a
 	// credential the setup wrote. An earlier launch of the turn, which took it
@@ -1351,6 +1375,10 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return giveBack(ctx, own, r, found, "", err) // ITS WRITE MAY HAVE LANDED
 	case own != nil && unasked(ctx, err): // ITS TURN'S STILL, for the turn's next launch or the sweep
 		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left again: %w", err)}
+	case err != nil && own == nil && (ctx.Err() != nil || !errors.Is(err, flock.ErrHeld)):
+		// NOTHING WAS TAKEN, and a new box would need the same disk. Not where the records'
+		// lock is stuck, which would end the conversation's launches for as long as it is.
+		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("recording that this turn takes it: %w", err))
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error())
@@ -1400,17 +1428,16 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 			made = box.ID()
 		}
 		if uncleared != nil && !unasked(ctx, err) && !errors.Is(err, errUnrecorded) {
-			// THE HOME ANSWERED, and would the next launch as well: counted, up to the bound.
-			if r.Cut >= maxKeptCuts {
-				log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
-					"error", err.Error(), "detail", "the home could not be cleared for as many launches as it is tried, "+
-						"so it is deleted and the launch starts in a new box")
-				c.dropKept(ctx, m, r.runningAs(cmp.Or(made, r.runs())), executorkeep.BoxUnstartable)
-				return keptTake{reason: executorkeep.BoxUnstartable}
-			}
-			found.Cut = r.Cut
+			found.Cut = r.Cut // THE HOME ANSWERED, and would the next launch as well: counted
 		}
-		return giveBack(ctx, own, req.handed.read, found, made, err)
+		back := giveBack(ctx, own, req.handed.read, found, made, err)
+		if found.Cut == r.Cut {
+			back.waits = &keptWait{failed: r.Cut}
+		}
+		if found.Cut >= maxKeptCuts {
+			return c.besideKept(ctx, req, store, base, back.err)
+		}
+		return back
 	}
 	var runner Runner
 	var reverted SetupReverted
@@ -1434,7 +1461,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	if errors.Is(err, ErrSetupUnknown) {
 		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
-			"detail", "the launch starts in a new box")
+			"error", err.Error(), "detail", "the launch starts in a new box")
 		c.dropKept(ctx, m, r, executorkeep.BoxSetupUnknown)
 		return keptTake{reason: executorkeep.BoxSetupUnknown}
 	}
@@ -1443,13 +1470,26 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
 			"error", err.Error(), "detail", "the launch ends, and the kept box waits for a later one")
 		c.returnLater(ctx, m, req.handed.read, r.runs(), false, req.holds.handOver(found.Box))
-		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
+		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err),
+			waits: &keptWait{}}
 	}
 	if err != nil {
+		// THE BOX MAY BE WHAT FAILED IT, so counted; not where the recipe says that the far
+		// side is down, or what the box is handed could not be recorded.
+		why, _ := WhyOf(err)
+		counted := why != WhySetupUnavailable && !errors.Is(err, errUnrecorded)
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
-			"error", err.Error(), "detail", "the kept box is reclaimed and the launch starts in a new one")
-		c.dropKept(ctx, m, r, "")
-		return keptTake{reason: executorkeep.BoxFailed}
+			"error", err.Error(), "counted", counted, "detail", "the launch ends, and the kept box waits for a later one")
+		c.returnLater(ctx, m, req.handed.read, r.runs(), counted, req.holds.handOver(found.Box))
+		err = fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)
+		if counted && r.Cut >= maxKeptCuts {
+			return c.besideKept(ctx, req, store, base, err)
+		}
+		waits := &keptWait{}
+		if counted {
+			waits.failed = r.Cut
+		}
+		return keptTake{err: err, waits: waits}
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
@@ -1470,7 +1510,8 @@ func homeWaits(ctx context.Context, store KeptBoxes, r KeptBox) bool {
 func homeOutlived(ctx context.Context, r KeptBox, err error) keptTake {
 	log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", r.TakenBy, "sandbox_id", r.Box, "error", err.Error(),
 		"detail", "the box ended in the take, and its home waits for a later launch")
-	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
+	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err),
+		waits: &keptWait{}}
 }
 
 // giveBack ends a launch whose take of taken, a box its cell records itself,
@@ -1486,7 +1527,8 @@ func giveBack(ctx context.Context, own SelfRecording, taken, found KeptBox, box 
 			"kept_turn", taken.Turn, "error", backErr.Error(), "detail", "the kept box stays the turn's that took "+
 				"it, until its pod ends or the cell's sweep finds it")
 	}
-	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
+	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err),
+		waits: &keptWait{}}
 }
 
 // homeUnread ends a launch that could not learn whether its conversation's home
@@ -1495,6 +1537,15 @@ func (c *Coordinator) homeUnread(ctx context.Context, req LaunchRequest, err err
 	log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
 		"detail", "the launch ends, and a later one looks for the home again")
 	return keptTake{err: fmt.Errorf("sandbox: looking for the home the conversation's last turn left: %w", err)}
+}
+
+// boxUnread ends a launch that could not learn what it has to know of the box its
+// conversation's last turn left: NOT KNOWN IS NOT LOST, and a launch that went on in a new
+// box would leave the work in this one behind for good. Nothing was taken.
+func (c *Coordinator) boxUnread(ctx context.Context, req LaunchRequest, box string, err error) keptTake {
+	log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "sandbox_id", box,
+		"error", err.Error(), "detail", "the launch ends, and a later one looks for the kept box again")
+	return keptTake{err: fmt.Errorf("sandbox: looking for the box the conversation's last turn left: %w", err)}
 }
 
 // unasked reports whether err, of a step of a take, is no answer: its cell did
@@ -1551,30 +1602,69 @@ func revertTaken(ctx context.Context, m *Manager, harness string, box Sandbox, f
 	return runner, from, reverted, nil
 }
 
+// takenStepRest is how long a failed setup step of a taken box rests before its second
+// try: past a dropped connection or a name server's own retry, small beside a step's limit.
+const takenStepRest = 5 * time.Second
+
 // setUpTaken runs a next turn's setup steps in box, the launch's credentials
-// among them, once [revertTaken] has it back at its last setup.
+// among them, once [revertTaken] has it back at its last setup. A STEP THAT FAILED RUNS
+// ONCE MORE, from its first file ([triesAgain]): every take runs each of them again, so a
+// step bears that already, and a failure that passes costs the box nothing.
 func setUpTaken(ctx context.Context, box Sandbox, steps []SetupStep, env map[string]string) error {
 	stop := keepProvisioning(ctx, box)
 	defer stop()
-	return ApplySetup(ctx, box, steps, env)
+	for i, step := range steps {
+		one := steps[i : i+1]
+		err := ApplySetup(ctx, box, one, env)
+		if triesAgain(ctx, err) {
+			log.WarnContext(ctx, "sandbox_kept_step_again", "sandbox_id", box.ID(), "step", step.Name,
+				"error", err.Error(), "detail", "the setup step failed in the kept box and is run there once more")
+			rest := time.NewTimer(takenStepRest)
+			select {
+			case <-ctx.Done():
+				rest.Stop()
+				return err
+			case <-rest.C:
+			}
+			err = ApplySetup(ctx, box, one, env)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// triesAgain reports whether a setup step that ended in err is run a second time: not
+// where no box answered or it is gone, not past the recipe's own tries ([exitTempFail]),
+// and not once it used its whole time limit, which twice would double a turn's wait.
+func triesAgain(ctx context.Context, err error) bool {
+	if err == nil || unasked(ctx, err) || errors.Is(err, ErrBoxGone) {
+		return false
+	}
+	failed, ok := errors.AsType[*SetupError](err)
+	return ok && (!failed.Exited || failed.Exit != exitTempFail && failed.Exit != exitTimedOut)
 }
 
 // SetupReverter is a runner that brings a box a next turn takes, kept or
 // restored from its seal, back to the box's last setup before its steps run
 // again: each shared scope of its harness's memory to what the listing of the
 // launch whose record digest from names holds, judged by content and put back
-// from that launch's copy. It answers each scope it could not;
-// [ErrSetupUnknown] is a last listing not had, whose box is not taken.
-// RevertsSetup says whether the harness has such a scope, so a box naming no
-// record is refused before it is taken.
+// from that launch's copy. A link a run made at any memory directory goes too, so none
+// is taken for the setup's. It answers each scope it could not;
+// [ErrSetupUnknown] is a box it can't vouch for, which is not taken: a last listing not
+// had, of one shared scope in the home or of all, whose files a run left would load into
+// the next; a record not the engine's; or a run's link it can't remove, which would pass
+// for the setup's. RevertsSetup says whether the harness has a memory directory in the
+// box, so a box naming no record is refused before it is taken.
 type SetupReverter interface {
 	RevertSetup(ctx context.Context, box Sandbox, from string) (SetupReverted, error)
 	RevertsSetup() bool
 }
 
-// ErrSetupUnknown is a box whose last launch's setup listing is unknown: what
-// of its harness's shared memory is the setup's cannot be told.
-var ErrSetupUnknown = errors.New("sandbox: the box's last setup listing is unknown")
+// ErrSetupUnknown is a box of which what its setup left at its harness's memory
+// directories, files or links, cannot be told from what a run did.
+var ErrSetupUnknown = errors.New("sandbox: what the box's setup left at its memory directories is unknown")
 
 // keptOf is the record of the box turn left on this node's disk, false for
 // none: the host's record alone, never a cell's own ([SelfRecording]).
@@ -1586,14 +1676,14 @@ func (c *Coordinator) keptOf(ctx context.Context, turn string) (KeptBox, bool, e
 	return recordOf(ctx, store, turn)
 }
 
-// recordOf is store's record of the box turn left, false for none.
+// recordOf is store's record of the box turn left, false for none. An error says that it
+// may be one that was not read.
 func recordOf(ctx context.Context, store KeptBoxes, turn string) (KeptBox, bool, error) {
 	records, err := store.List(ctx)
-	if err != nil {
-		return KeptBox{}, false, err
+	if r, found := recordFor(records, turn); found {
+		return r, true, nil
 	}
-	r, found := recordFor(records, turn)
-	return r, found, nil
+	return KeptBox{}, false, err
 }
 
 // KeepsBox reports whether box is kept for its turn's conversation's next turn,
@@ -1784,8 +1874,8 @@ func (c *Coordinator) takerLeft(ctx context.Context, store KeptBoxes, r KeptBox)
 	}
 	// THE RECORD AGAIN, after the row: the taker's own keep writes over the take
 	// before its row goes, so r as read earlier may be a box kept since.
-	records, err := store.List(ctx)
-	return err == nil && slices.ContainsFunc(records, func(k KeptBox) bool {
+	records, _ := store.List(ctx) // NOT READ, it is not among them
+	return slices.ContainsFunc(records, func(k KeptBox) bool {
 		return k.Box == r.Box && k.Turn == r.Turn && k.TakenBy == r.TakenBy && k.Gone == ""
 	})
 }

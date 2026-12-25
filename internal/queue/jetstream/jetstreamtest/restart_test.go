@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
 // A MEMBER BROUGHT BACK IS THE SAME MEMBER: on its own route port and under its
@@ -80,7 +81,7 @@ func TestARestartedMemberRejoinsAsItself(t *testing.T) {
 	group := awaitGroup(t, c.Servers[member], func(g js.MetaGroup) bool {
 		return g.Leader != "" && len(g.Peers) == 3
 	})
-	if !group.Counts(js.PeerIDOf(c.Configs[member].ServerName)) {
+	if !group.Counts(raftpeer.IDOf(c.Configs[member].ServerName)) {
 		t.Errorf("the metadata group no longer counts the restarted member: %+v", group.Peers)
 	}
 

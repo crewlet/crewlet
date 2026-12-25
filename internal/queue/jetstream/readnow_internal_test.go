@@ -98,7 +98,7 @@ func scriptedPuller() (*puller, chan string) {
 
 // readResult is what one [puller.ask] returned.
 type readResult struct {
-	got      []*nats.Msg
+	got      []*record
 	answered bool
 	err      error
 }

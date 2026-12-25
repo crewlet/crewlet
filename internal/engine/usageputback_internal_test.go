@@ -66,10 +66,8 @@ func TestTheDaysOneNodeStillHeldOutliveItsAdoption(t *testing.T) {
 				t.Fatalf("node A keeps %d days for the log after its re-anchor, want the %d of the tail among them", kept, lost)
 			}
 			if atTheInstall {
-				for _, rec := range owedDays(t, a.backends.Store) {
-					if err := a.backends.Store.SettleUsageOwed(t.Context(), rec); err != nil {
-						t.Fatal(err)
-					}
+				if err := a.backends.Store.SettleUsageOwed(t.Context(), owedDays(t, a.backends.Store)); err != nil {
+					t.Fatal(err)
 				}
 			}
 			was := estateInstance(t, a)

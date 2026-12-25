@@ -225,7 +225,10 @@ executorkeep.LeftOutReason place_untimed
 executorkeep.LeftOutReason place_unusable
 executorkeep.LeftOutReason rebuilt
 executorkeep.LeftOutReason removal_held
+executorkeep.LeftOutReason setup_link
+executorkeep.LeftOutReason setup_too_large
 executorkeep.LeftOutReason setup_unknown
+executorkeep.LeftOutReason setup_unread
 executorkeep.LeftOutReason state_file
 executorkeep.LeftOutReason still_running
 executorkeep.LeftOutReason store_refused

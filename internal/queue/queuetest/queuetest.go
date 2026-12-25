@@ -601,6 +601,9 @@ func (s *suite) start(ctx context.Context, t *testing.T, opts ...queue.Option) q
 // the queues the case t started, which staysAt settles before it reads.
 func (s *suite) startQueue(ctx context.Context, t *testing.T, q queue.EventQueue) queue.EventQueue {
 	t.Helper()
+	// BEFORE ANYTHING THE BACKEND STARTS, so a wait that fails can say where
+	// this case's goroutines stand ([standing]).
+	labelCase(ctx, t)
 	if err := q.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -1218,26 +1221,40 @@ const answerNote = "stallFor is a constant this suite advertises, not a promise 
 // has called diverged, which no later delivery could mend, clears the bound.
 func timedOut(t *testing.T, what string, ended waitEnd, v deliveryVerdict, observed any) {
 	t.Helper()
+	t.Fatal(timeoutReport(t, what, ended, v, observed))
+}
+
+// timeoutReport is what [timedOut] fails with: what the evidence supports, and,
+// unless what was delivered was wrong, where the case's goroutines stand.
+func timeoutReport(t *testing.T, what string, ended waitEnd, v deliveryVerdict, observed any) string {
+	t.Helper()
+	if v == verdictDiverged {
+		return fmt.Sprintf("waiting for %s: %s; handlers saw %v, which CONTRADICTS what was "+
+			"expected rather than lagging it\n"+
+			"\tDelivery happened and was wrong, so no bound is the suspect.",
+			what, ended.how(false), observed)
+	}
+	return timeoutEvidence(what, ended, v, observed) +
+		"\n\tWhere this case's goroutines stand:\n\t" + standing(t)
+}
+
+// timeoutEvidence is [timeoutReport]'s account of the wait itself.
+func timeoutEvidence(what string, ended waitEnd, v deliveryVerdict, observed any) string {
 	how := ended.how(v == verdictUnmet)
 	switch v {
 	case verdictPartial:
-		t.Fatalf("timed out waiting for %s: %s; delivery is INCOMPLETE, not wrong: "+
+		return fmt.Sprintf("timed out waiting for %s: %s; delivery is INCOMPLETE, not wrong: "+
 			"handlers saw %v, which is still on its way to what was expected\n"+
 			"\tThat is what a backend slower than this bound produces as much as a wrong "+
 			"one, so timing and behaviour are both live. This helper cannot tell them apart "+
 			"and does not guess. %s", what, how, observed, pauseNote)
-	case verdictDiverged:
-		t.Fatalf("waiting for %s: %s; handlers saw %v, which CONTRADICTS what was "+
-			"expected rather than lagging it\n"+
-			"\tDelivery happened and was wrong, so no bound is the suspect.",
-			what, how, observed)
 	case verdictUnknown:
-		t.Fatalf("timed out waiting for %s: %s; handlers saw %v under a condition this "+
+		return fmt.Sprintf("timed out waiting for %s: %s; handlers saw %v under a condition this "+
 			"helper cannot decompose\n"+
 			"\tWhether more was still in flight is unknown, so treat timing and behaviour "+
 			"as both live. %s", what, how, observed, pauseNote)
 	case verdictUnmet:
-		t.Fatalf("timed out waiting for %s: %s\n"+
+		return fmt.Sprintf("timed out waiting for %s: %s\n"+
 			"\tThis wait records no deliveries, so it has none to report and cannot tell "+
 			"a backend slower than this bound from a wrong one: treat timing and "+
 			"behaviour as both live. %s", what, how, answerNote)
@@ -1249,7 +1266,7 @@ func timedOut(t *testing.T, what string, ended waitEnd, v deliveryVerdict, obser
 			evidence = "This backend has delivered NOTHING anywhere in this run, so suspect " +
 				"its setup or this bound before this case."
 		}
-		t.Fatalf("timed out waiting for %s: %s, from the wait's start\n\t%s %s",
+		return fmt.Sprintf("timed out waiting for %s: %s, from the wait's start\n\t%s %s",
 			what, how, evidence, pauseNote)
 	}
 }

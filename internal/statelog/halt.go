@@ -139,8 +139,12 @@ const evictFromEmpty = "stop this node, " + MoveAside + " and start it. Evict th
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
 	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up{besides}"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
-	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then evict it, start " +
-	"it, wait until it has taken the snapshot, and readmit it; or " + MoveAside + " and start it. "
+	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then " + EvictOrMoveAside + ". "
+
+// EvictOrMoveAside is how a stopped node comes to adopt over rows it keeps. ONLY AN
+// ADOPTION saves the usage days that no other node holds; a file moved aside takes them along.
+const EvictOrMoveAside = "evict it, start it, wait until it has taken the snapshot, and readmit it, which keeps " +
+	"the usage days that only its rows hold; or " + MoveAside + " and start it, which gives those days up"
 
 // MoveAside is how every message says to give a stopped node's rows up. THE `-wal` GOES
 // WITH THE FILE: one left beside the new database is another database's and corrupts it.

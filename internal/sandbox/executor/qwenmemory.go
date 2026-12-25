@@ -239,6 +239,13 @@ func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, r
 	projects := row.Scopes[at].at()
 	places, _ := row.recordedPlaces(rec.Places, rec.Left)
 	own, placed := places[qwenProjects]
+	links, err := rec.setupLinksNow(ctx, box, paths)
+	if err != nil {
+		return "", "", err
+	}
+	if row.behindLinks(paths, places, links)[row.Scopes[at].stored()] {
+		return "", statedSilent, nil // the setup left a link here: what it leads to is a person's
+	}
 	q := shellword.Quote
 	res, err := box.Exec(ctx, `w=$(cd -P -- `+q(path.Join(paths.Home, sandbox.WorkspaceSubdir))+
 		` 2>/dev/null && pwd -P) && printf 'W%s\0' "$w"
@@ -252,7 +259,7 @@ for d in * .[!.]* ..?*; do if [ -d "$d" ] || [ -L "$d" ]; then if [ -L "$d" ]; t
 		return "", "", fmt.Errorf("executor: reading where Qwen kept the seat's project notes: %w", err)
 	}
 	var realpath string
-	var made, links []string
+	var made, linkedKeys []string
 	for w := range strings.SplitSeq(res.Stdout, "\x00") {
 		d, linked := strings.CutPrefix(w, "L")
 		switch {
@@ -261,7 +268,7 @@ for d in * .[!.]* ..?*; do if [ -d "$d" ] || [ -L "$d" ]; then if [ -L "$d" ]; t
 		case strings.HasPrefix(d, "D") && path.Join(projects, d[1:]) != own:
 			made = append(made, d[1:])
 			if linked {
-				links = append(links, d[1:])
+				linkedKeys = append(linkedKeys, d[1:])
 			}
 		}
 	}
@@ -279,7 +286,7 @@ for d in * .[!.]* ..?*; do if [ -d "$d" ] || [ -L "$d" ]; then if [ -L "$d" ]; t
 		return "", statedSilent, err
 	}
 	if len(made) > 1 || ruled {
-		dirs := slices.DeleteFunc(slices.Clone(made), func(d string) bool { return slices.Contains(links, d) })
+		dirs := slices.DeleteFunc(slices.Clone(made), func(d string) bool { return slices.Contains(linkedKeys, d) })
 		made = slices.DeleteFunc(made, func(d string) bool { return !qwenMeasuredKey(realpath, d) })
 		if len(made) == 0 && len(dirs) == 1 && !ruled {
 			made = dirs

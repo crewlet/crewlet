@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -206,13 +207,32 @@ func (k *KeptFiles) Change(ctx context.Context, read KeptBox, change func(*KeptB
 	})
 }
 
+// unreadRecords is a list short of the records of boxes, which are there and did not read.
+type unreadRecords struct {
+	boxes []string
+	err   error
+}
+
+func (u *unreadRecords) Error() string { return u.err.Error() }
+func (u *unreadRecords) Unwrap() error { return u.err }
+
+// unreadOf is err, of a list, where the record it is short of may be box's.
+func unreadOf(err error, box string) error {
+	if short, ok := errors.AsType[*unreadRecords](err); ok && !slices.Contains(short.boxes, box) {
+		return nil
+	}
+	return err
+}
+
 // List implements [KeptBoxes]. A record that cannot be read fails it, since its
-// box may be kept: no sweep reclaims on an answer short of one. A file that
+// box may be kept: no sweep reclaims on an answer short of one. The others are answered
+// with the error, or one bad file would end every launch of the node. A file that
 // holds no record names no kept box, and is left out for [KeptFiles.Tidy]:
 // failing on it would stop every eviction of this host for as long as it lay
 // there.
 func (k *KeptFiles) List(context.Context) ([]KeptBox, error) {
 	var out []KeptBox
+	var short unreadRecords
 	err := k.each(func(dir *os.Root, name string) error {
 		id, ok := strings.CutSuffix(name, keptExt)
 		if !ok {
@@ -222,14 +242,17 @@ func (k *KeptFiles) List(context.Context) ([]KeptBox, error) {
 		switch {
 		case absent(err), errors.Is(err, errNotKeptRecord): // forgotten since the listing, or none
 		case err != nil:
-			return err
+			short.boxes, short.err = append(short.boxes, id), errors.Join(short.err, err)
 		default:
 			out = append(out, r)
 		}
 		return nil
 	})
+	if err == nil && short.err != nil {
+		err = &short
+	}
 	if err != nil {
-		return nil, fmt.Errorf("sandbox: reading this host's kept boxes under %s: %w", k.dir, err)
+		return out, fmt.Errorf("sandbox: reading this host's kept boxes under %s: %w", k.dir, err)
 	}
 	return out, nil
 }

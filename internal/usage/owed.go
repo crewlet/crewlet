@@ -34,7 +34,7 @@ type Owed interface {
 	UsageSaved(ctx context.Context) (store.UsageSaved, bool, error)
 	SetUsageSaved(ctx context.Context, saved store.UsageSaved) error
 	KeepUsageOwed(ctx context.Context, records []store.UsageOwed,
-		merge func(kept, more store.UsageOwed) ([]byte, error)) error
+		merge func(kept, more store.UsageOwed) ([]byte, bool)) error
 }
 
 // Saver copies usage records out of replicated rows. One day at a time: a day of forty
@@ -138,17 +138,17 @@ func (s Saver) save(ctx context.Context, why string,
 				if !owed(o) {
 					continue
 				}
-				held, err := appliedIn(ctx, tx, o.subject)
+				body, err := recordHeld(ctx, tx, o.subject)
 				if err != nil {
-					return err
-				}
-				body, err := held.rec.Encode()
-				if err != nil {
-					// NO REASON TO STOP THE APPLIER or the adoption: the log would
-					// refuse it as well.
+					// ONE RECORD IS NO REASON TO STOP THE APPLIER or the adoption, which
+					// would replace a damaged row with a good one. A file that answers
+					// nothing any more is: the next try may save them all.
+					if _, gone := versionOf(ctx, tx, o.subject); gone != nil {
+						return err
+					}
 					log.ErrorContext(ctx, "usage_day_not_saved", "subject", o.subject.String(), "err", err,
-						"detail", "the rows of this usage day don't make a valid record, so it can't "+
-							"be put back on the usage log, and "+why)
+						"detail", "the rows of this usage day can't be read or don't make a valid record, "+
+							"so it can't be put back on the usage log, and "+why)
 					continue
 				}
 				batch = append(batch, store.UsageOwed{Object: o.subject.String(), Body: body})
@@ -175,6 +175,15 @@ func (s Saver) save(ctx context.Context, why string,
 		"detail", "these usage days are in this node's rows and "+why+", so they're kept in "+
 			"its own file until they're on the log again")
 	return nil
+}
+
+// recordHeld is the record an object's rows make, encoded.
+func recordHeld(ctx context.Context, tx *sql.Tx, s Subject) ([]byte, error) {
+	held, err := appliedIn(ctx, tx, s)
+	if err != nil {
+		return nil, err
+	}
+	return held.rec.Encode()
 }
 
 // unread keeps the records these rows hold unread, whole as the log held them.
@@ -208,20 +217,22 @@ func (s Saver) unread(ctx context.Context) (int, error) {
 }
 
 // mergeOwed is what is owed of an object saved twice: both, joined, or of records
-// nothing here can read the later.
-func mergeOwed(kept, more store.UsageOwed) ([]byte, error) {
+// nothing here can read the later. False where the two make no one record, as over one a
+// newer build kept before a rollback, and both stay.
+func mergeOwed(kept, more store.UsageOwed) ([]byte, bool) {
 	if more.Framed || bytes.Equal(kept.Body, more.Body) {
-		return more.Body, nil
+		return more.Body, true
 	}
 	was, err := Decode(kept.Body)
 	if err != nil {
-		return nil, fmt.Errorf("usage: read what is already owed of %s: %w", more.Object, err)
+		return nil, false
 	}
 	is, err := Decode(more.Body)
 	if err != nil {
-		return nil, fmt.Errorf("usage: read what is owed of %s: %w", more.Object, err)
+		return nil, false
 	}
-	return Join(is, was).Encode()
+	body, err := Join(is, was).Encode()
+	return body, err == nil
 }
 
 // heldObject is one object the rows hold, at the version they hold it in.
