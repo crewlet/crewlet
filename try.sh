@@ -20,7 +20,7 @@ brkset)
 	exit $bad ;;
 mainpkg)
 	R=$PWD/../rig; git fetch -q --depth 1 origin "$1" && mkdir /tmp/main && git archive FETCH_HEAD | tar x -C /tmp/main || exit 4
-	cp "$2" "/tmp/main/$2" && cd /tmp/main || exit 4
+	{ cp "$2" "/tmp/main/$2" 2>/dev/null || cp "$R/$2" "/tmp/main/$2"; } && cd /tmp/main || exit 4
 	echo "== MAIN $1"; go test -vet=off -count=1 -timeout 10m -run "$4" "$3" > /tmp/m.log 2>&1; rc=$?
 	grep -E '^(ok|FAIL|#)|^\s*--- FAIL|\.go:[0-9]+:' /tmp/m.log | cut -c1-700 | head -20; exit $rc ;;
 onmain | onpr)

@@ -14,15 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset r-engine-row-whoever-opened r-engine-floor-whoever-opened r-engine-asks-nothing r-status-names-no-record r-engine-gate-asks-the-floor'
-          - 'brkset r-abandon-whoever-opened r-own-left-out r-evicted-counted-with-the-others r-past-its-own-opener r-asks-in-the-restored-case-too r-from-the-deleted-logs-number r-a-stopped-count-is-whole r-steps-over-a-lost-record'
-          - 'brkset r-force-goes-past-it r-asks-before-the-peers r-old-rows-are-told-nothing-to-do r-old-rows-told-beside-a-peer r-plan-names-nothing-given-up r-counted-short-is-given-out r-plan-counts-no-evicted r-command-says-restored'
-          - 'brkset r-command-leaves-the-evicted-out r-api-leaves-the-evicted-out r-gate-asks-the-floor r-gate-cleared-without-the-log r-gate-expects-nothing r-blames-a-replaced-database r-record-leaves-the-reason-out'
+          - 'cases'
+          - 'suite ./internal/statelog'
+          - 'suite ./internal/engine -run Reanchor|Adopt|Evict|Abandoned|Peer|Restored|Rebuilt|Floor|Trim|Gate|Database'
+          - 'brkset r-gate-asks-the-floor r-every-write-goes-past-it r-gate-past-any-floor r-floor-ahead-before-the-log r-engine-gate-asks-the-floor'
+          - 'brkset r-gate-cleared-without-the-log r-gate-expects-nothing r-asks-in-the-restored-case-too'
           - 'mainpkg 6ea30b0ffe9fb74202070722c8f38ab193261ab8 internal/engine/zzfloor_internal_test.go ./internal/engine TestZZFloor'
-          - 'suite ./internal/engine -run Reanchor|Adopt|Evict|Abandoned|Peer|Restored|Rebuilt|Floor|Trim|Gate'
-          - 'seeds 100000-100700'
-          - 'seeds 910000-910700'
-          - 'seeds 40000-40600'
+          - 'hist 910080'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e81cefb765821fb87e2b466381dd38713c8a946c
+          ref: 7bd7d623e749a45b1435ee5021f08614a809ec6f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
