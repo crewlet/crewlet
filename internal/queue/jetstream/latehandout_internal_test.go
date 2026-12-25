@@ -196,6 +196,9 @@ func TestEveryStandingPullHasOneOwnerAndOneEnd(t *testing.T) {
 	ctx := t.Context()
 	q := newQueue(t)
 	topic, group := seatInbox("ends"), seatGroup("ends")
+	if err := q.hearAnswers(); err != nil { // the connection's own, whatever it reads
+		t.Fatalf("hearAnswers: %v", err)
+	}
 	before := q.nc.NumSubscriptions()
 	inHandler, release := make(chan struct{}, 1), make(chan struct{})
 	attach := func() *attachment {

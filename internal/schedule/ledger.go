@@ -57,11 +57,11 @@ const (
 	OutcomeFiredManually Outcome = "fired_manually"
 )
 
-// FireMinute is one schedule's fire at one local minute, whoever it was
+// FireMinute is one schedule's fire at one minute, whoever it was
 // addressed to: a [FireKey] without its runner.
 //
-// It is what the first tick after a restart asks about before it records a
-// missed fire ([Claimer.MinuteClaimed]), because a minute is missed only when
+// It is what a tick asks about before it records a missed fire
+// ([Claimer.MinuteClaims]), because a minute is missed only when
 // NOBODY holds it. One a runner was fired for, or recorded paused, or that an
 // earlier catchup pass already recorded, was not missed, and a skip written
 // for it puts the same tick in the schedule's history twice: once as what
@@ -78,12 +78,8 @@ type FireMinute struct {
 	// schedule therefore lets a fire at the same minute run once more,
 	// which is the documented behaviour.
 	ScheduleName string
-	// FireLabel is the schedule's LOCAL wall-clock stamp (YYYYmmddTHHMM in
-	// its own timezone), never the UTC instant.
-	//
-	// That is what makes the dedupe DST-correct: on a fall-back day one
-	// local cron minute maps to two UTC instants, and both share a label,
-	// so the run fires once rather than twice. See [FireLabel].
+	// FireLabel names the minute the fire is of, in UTC ([FireLabel]), or the
+	// ask it was made on ([ManualFireLabel]).
 	FireLabel string
 }
 
@@ -116,6 +112,12 @@ type Run struct {
 	// ([Claimer.Claim]). It is the fleet's alone; no history row keeps it.
 	ClaimID uuid.UUID
 
+	// Open is a claim made for something still to be done, which a node that
+	// finds it so takes over ([Claimer.Finish]). False for a fire no tick comes
+	// back to: a person's ask, and a follow-up, whose own row stays due. The
+	// fleet's alone, as SpanID is.
+	Open bool
+
 	// ScheduledAt is the UTC instant the fire was due — for a catchup run,
 	// the tick being made up rather than the moment it ran.
 	ScheduledAt time.Time
@@ -142,6 +144,10 @@ type Run struct {
 	// that turn's calls, and find a fire its seat did not run. A skip has one
 	// only where a publish of the fire got no answer, so it may have run.
 	TraceID string
+
+	// SpanID is the span under TraceID every send of the fire hangs from, which
+	// a node that takes its claim over sends it under too.
+	SpanID string
 }
 
 // Claimer is the ledger surface the [Scheduler] itself needs: the claim made
@@ -171,19 +177,25 @@ type Claimer interface {
 	// has already stays as it is.
 	Record(ctx context.Context, run Run) error
 
-	// MinuteClaimed reports whether ANY identity of this minute is claimed:
-	// a fire or a paused record for any runner, or a catchup skip.
+	// Finish ends a claim made [Run.Open], once its fire is recorded. In that
+	// order: a node that dies between the two leaves a fire recorded twice under
+	// one trace, and in the other one it would be in no history. A [Ledger],
+	// whose claim is its record, has nothing to end.
+	Finish(ctx context.Context, run Run) error
+
+	// MinuteClaims answers every claim on this minute, in no order: a fire or a
+	// paused record each, and one of no runner for a catchup skip. An open one
+	// says what it was made for; of the others only the [FireKey] is stated.
 	//
 	// The skip's own identity names no runner, so that it never collides
-	// with a runner's fire for the same minute ([Scheduler.recordSkip]).
-	// That is exactly why claiming the skip cannot also answer whether the
-	// minute ran: a claim on it succeeds beside a fire row, so only a read
+	// with a runner's fire for the same minute ([Scheduler.recordMissed]).
+	// So claiming the skip cannot say whether the minute ran: only a read
 	// across every runner tells a missed minute from one that was handled.
 	//
 	// An error is UNKNOWN, and the caller records nothing: a skip row
 	// missing for a minute that really was missed is a gap in the history,
 	// while one written on a guess is a miss that never happened.
-	MinuteClaimed(ctx context.Context, minute FireMinute) (bool, error)
+	MinuteClaims(ctx context.Context, minute FireMinute) ([]Run, error)
 }
 
 // Ledger is the full contract a scheduled-run store must satisfy, and the one
@@ -211,22 +223,27 @@ type Ledger interface {
 	//
 	// Dropping a row MUST drop its claim key with it, or the purge keeps
 	// silently refusing a fire the store has no evidence of. Likewise a minute
-	// whose every row went reads unclaimed in [Claimer.MinuteClaimed].
+	// whose every row went reads unclaimed in [Claimer.MinuteClaims].
 	Purge(ctx context.Context, before time.Time) (int, error)
 }
 
-// FireLabel renders the identity stamp for a fire: the local wall-clock
-// minute, in the schedule's own timezone.
+// FireLabel names a fire's minute: in UTC (YYYYmmddTHHMMZ), and in an hour loc's
+// clock repeats, the FIRST of the two minutes that read alike. The evaluator
+// reports both (internal/cron's Expr.FireTimes); under one name the second loses
+// its claim, so a schedule at 02:30 fires once on a fall-back day.
 //
-// Local, not UTC, and that is the whole of the DST story on the ledger side.
-// A fall-back day repeats a local hour, so a 02:30 schedule has two UTC
-// instants that day; both render to one label, so the second one loses the
-// claim and the schedule fires once. The evaluator deliberately reports both
-// instants (see internal/cron's Expr.FireTimes) — collapsing them is this
-// function's job, and splitting the responsibility that way is what keeps each
-// half testable.
+// Never as the clock reads: a schedule moved to another clock would give a minute
+// it has fired a second name, and come back to names it has used.
 func FireLabel(fireUTC time.Time, loc *time.Location) string {
-	return fireUTC.In(loc).Format("20060102T1504")
+	local := fireUTC.In(loc)
+	if turned, _ := local.ZoneBounds(); !turned.IsZero() {
+		_, before := turned.Add(-time.Second).In(loc).Zone()
+		_, since := local.Zone()
+		if back := time.Duration(before-since) * time.Second; fireUTC.Sub(turned) < back {
+			fireUTC = fireUTC.Add(-back)
+		}
+	}
+	return fireUTC.UTC().Format("20060102T1504Z")
 }
 
 // ErrUnstamped is a [Run] handed to a ledger with no FiredAt.

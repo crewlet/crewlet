@@ -172,7 +172,7 @@ func (d *meetDesk) Speak(ctx context.Context, t *turnctx.Turn, job string, id uu
 		return builtin.MeetSpoken{}, d.fail(ctx, tool, t, id.String(), fmt.Errorf(
 			"engine: message %d is in meet %s, and not every run it went to was handed it: %w", sent.Seq, id, err))
 	}
-	out := builtin.MeetSpoken{Seq: sent.Seq, To: sent.To, Closed: sent.Closed}
+	out := builtin.MeetSpoken{Seq: sent.Seq, To: sent.To, Called: sent.Called, Closed: sent.Closed}
 	for _, a := range sent.Absent {
 		out.Absent = append(out.Absent, builtin.MeetAbsent{Seat: a.Key, Reason: a.Reason})
 	}

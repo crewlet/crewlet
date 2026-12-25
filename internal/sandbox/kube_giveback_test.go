@@ -531,11 +531,11 @@ func nodeLeft(t *testing.T, f *kubeFixture, _ *sandbox.KubeHomes, _ string) {
 }
 
 // A HOME WHOSE TAKER'S ENGINE DIED BEFORE ITS JOB STARTED WAITS AGAIN, whoever ends its pod
-// or finds its claim with none: with its set and the launch counted, until the third such
-// launch, whose home goes as one no job starts in. One a job started in goes with its pod.
+// or finds its claim with none: with its set and the launch counted, the third such launch
+// as well. One a job started in goes with its pod.
 //
 // Mutation: delete the claim with the pod or in the sweep, take the set or the count off,
-// or go on past the bound, and a row goes red.
+// or delete it by the count, and a row goes red.
 func TestAHomeNoJobStartedInWaitsAgainHoweverItsPodEnds(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -547,11 +547,11 @@ func TestAHomeNoJobStartedInWaitsAgainHoweverItsPodEnds(t *testing.T) {
 	}{
 		"its pod ended by itself, met by the meter": {end: endedAlone},
 		"its node left the fleet":                   {end: nodeLeft},
-		"its node left the fleet, the third":        {end: nodeLeft, before: 2, loss: executorkeep.BoxUnstartable},
+		"its node left the fleet, the third":        {end: nodeLeft, before: 2},
 		"its pod ended":                             {},
 		"no pod made":                               {podless: true},
-		"its pod ended, the third":                  {before: 2, loss: executorkeep.BoxUnstartable},
-		"no pod made, the third":                    {before: 2, podless: true, loss: executorkeep.BoxUnstartable},
+		"its pod ended, the third":                  {before: 2},
+		"no pod made, the third":                    {before: 2, podless: true},
 		"its pod ended, a job started":              {started: true, loss: executorkeep.BoxTaken},
 	} {
 		t.Run(name, func(t *testing.T) {

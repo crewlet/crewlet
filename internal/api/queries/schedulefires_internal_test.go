@@ -148,40 +148,49 @@ func TestTheAdvisorReadsTheWeeksFiresAndWhatTheirTurnsWrote(t *testing.T) {
 	}
 }
 
-// skipsUsage answers the week's runs of each outcome in one page.
+// skipsUsage answers what the schedules skipped, by why, and keeps the windows
+// asked.
 type skipsUsage struct {
 	UsageReads
-	runs map[string][]usage.ScheduleRun
+	skips map[string][]usage.ScheduleSkips
+	asked *[]usage.ScheduleSkipsQuery
 }
 
-func (s skipsUsage) ScheduleRuns(_ context.Context, q usage.ScheduleRunsQuery) ([]usage.ScheduleRun, bool, error) {
-	return s.runs[q.Outcome], false, nil
+func (s skipsUsage) ScheduleSkips(_ context.Context, q usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error) {
+	*s.asked = append(*s.asked, q)
+	return s.skips[q.Outcome], nil
 }
 
-// A SCHEDULE'S SKIPPED RUNS ARE READ FROM THE DISPATCH LEDGER by why each was
-// skipped, a unit's schedule by its unit and a seat's by its handle; one whose
-// seat the chart no longer holds is left out, and a skip of a held company is
-// never read. Mutation: read one outcome alone, and the paused or the missed
-// run is lost; read skipped_held, and the hold counts as a pause.
-func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
+// A SCHEDULE'S SKIPPED RUNS ARE COUNTED BY WHY, a unit's schedule by its unit and
+// a seat's by its handle, however many a week held; one whose seat the chart no
+// longer holds is left out, and a skip of a held company is never read. Mutation:
+// read one outcome alone, and the paused or the missed runs are lost; read
+// skipped_held, and the hold counts as a pause.
+func TestASchedulesSkippedRunsAreCountedByWhy(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
-	run := func(scope, id, name string, at time.Duration) usage.ScheduleRun {
-		return usage.ScheduleRun{ScopeType: scope, ScopeID: id, Name: name, FiredAt: fleettime.StoredStarted(now.Add(-at))}
+	skips := func(scope, id, name string, n int) usage.ScheduleSkips {
+		return usage.ScheduleSkips{ScopeType: scope, ScopeID: id, Name: name, Count: n}
 	}
-	s := Sources{FleetTime: fleettime.New(nil, nil), Usage: skipsUsage{runs: map[string][]usage.ScheduleRun{
-		"skipped_paused":  {run("unit", "eng", "standup", time.Hour), run("role", "gone-seat", "poll", 2*time.Hour)},
-		"skipped_catchup": {run("unit", "eng", "standup", 3*time.Hour), run("unit", "eng", "standup", 9*24*time.Hour)},
+	var asked []usage.ScheduleSkipsQuery
+	s := Sources{FleetTime: fleettime.New(nil, nil), Usage: skipsUsage{asked: &asked, skips: map[string][]usage.ScheduleSkips{
+		"skipped_paused":  {skips("unit", "eng", "standup", 1), skips("role", "gone-seat", "poll", 4)},
+		"skipped_catchup": {skips("unit", "eng", "standup", 2500)},
 		// A HELD COMPANY'S SKIPS are no seat's pause and nobody's to act on.
-		"skipped_held": {run("unit", "eng", "standup", 2*time.Hour), run("role", "gone-seat", "poll", time.Hour)},
+		"skipped_held": {skips("unit", "eng", "standup", 7)},
 	}}}
 	got, err := s.scheduleSkips(t.Context(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []advisor.ScheduleSkip{{Unit: "eng", Name: "standup", Paused: true}, {Unit: "eng", Name: "standup"}}
+	want := []advisor.ScheduleSkip{{Unit: "eng", Name: "standup", Paused: true, Runs: 1}, {Unit: "eng", Name: "standup", Runs: 2500}}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("skips %+v, want the unit's paused and missed runs in the week", got)
+		t.Errorf("skips %+v, want %+v", got, want)
+	}
+	for _, q := range asked {
+		if !q.From.Equal(now.Add(-advisor.Window)) || !q.To.Equal(now) {
+			t.Errorf("asked for %v to %v, want the week", q.From, q.To)
+		}
 	}
 	if _, err := (Sources{FleetTime: fleettime.New(nil, nil)}).scheduleSkips(t.Context(), now); err == nil {
 		t.Error("a node with no usage half read the skipped runs")

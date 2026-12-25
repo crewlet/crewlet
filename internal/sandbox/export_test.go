@@ -124,10 +124,6 @@ func ReadLimit(box Sandbox) int {
 	panic(fmt.Sprintf("ReadLimit: %T reads by no cap this package holds", box))
 }
 
-// StartKubeBoxesWithin bounds a pod's start by budget, for a case whose pod
-// never becomes ready.
-func StartKubeBoxesWithin(k *KubeBoxes, budget time.Duration) { k.startBudget = budget }
-
 // KeyActivated is the activation stamp of the revision k's setup key was made
 // under, as its cell recorded it.
 func (k KeptBox) KeyActivated() int64 { return k.activated }

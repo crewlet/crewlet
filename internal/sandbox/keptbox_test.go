@@ -26,6 +26,10 @@ type keptStore struct {
 	// record landed, and the keep's error.
 	failKeep func() (landed bool, err error)
 	listErr  error
+	// unread, where set, is a box whose record is there and does not read, the others doing.
+	unread string
+	// takeErr, where set, fails each take, which writes nothing.
+	takeErr error
 	// forgetErr, where set, fails each forget, which removes nothing.
 	forgetErr error
 	// onHand, where set, answers each write of what a taken box is handed before it lands.
@@ -69,6 +73,8 @@ func (s *keptStore) Take(_ context.Context, kept KeptBox, by, handed string) (ex
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch r, ok := s.boxes[kept.Box]; {
+	case s.takeErr != nil:
+		return "", s.takeErr
 	case !ok:
 		return executorkeep.BoxUnkept, nil
 	case r.Turn != kept.Turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed || r.Cut != kept.Cut:
@@ -129,7 +135,13 @@ func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 			}
 		}
 	}) {
+		if id == s.unread {
+			continue
+		}
 		out = append(out, s.boxes[id])
+	}
+	if s.unread != "" {
+		return out, &unreadRecords{boxes: []string{s.unread}, err: errors.New("input/output error")}
 	}
 	return out, nil
 }
@@ -224,6 +236,8 @@ type keepingProvider struct {
 	scrubErr error
 	// onKeep runs in each keep, which ends with its error; nil for nothing.
 	onKeep func() error
+	// takeErr fails a take, keyErr the reading of the setup key.
+	takeErr, keyErr error
 }
 
 func newKeepingProvider(p *FakeProvider) *keepingProvider {
@@ -267,6 +281,9 @@ func (p *keepingProvider) TakeBox(_ context.Context, kept KeptBox, spec Spec) (S
 	p.hosts(kept.Box, spec.TurnID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.takeErr != nil {
+		return nil, "", p.takeErr
+	}
 	return box, p.found, nil
 }
 
@@ -281,7 +298,7 @@ func (p *keepingProvider) ScrubTaken(_ context.Context, _ KeptBox, secrets []str
 }
 
 func (p *keepingProvider) SetupKey(context.Context, Spec, []SetupStep) (string, int, error) {
-	return p.key, 0, nil
+	return p.key, 0, p.keyErr
 }
 
 func (p *keepingProvider) HoldsBox(id string) bool {
@@ -592,7 +609,7 @@ func TestABoxTakenByANextTurnKeepsItsFirstLaunchsDate(t *testing.T) {
 
 // AN UNREAD RUNS CLOCK NEVER READS A BOX AS YOUNG: a box's age is judged only
 // on the runs bucket's clock, so where it cannot be read the box is not kept,
-// not continued in and not taken by the next turn, which starts in a new box.
+// not continued in and not taken by the next turn, whose launch ends with the box waiting.
 //
 // Mutation: drop the unread check from keepable, from ContinuesIn or from the
 // kept take, and a missing stamp, which has stood for nothing, reads as young.
@@ -632,9 +649,12 @@ func TestAnUnreadRunsClockNeverReadsABoxAsYoung(t *testing.T) {
 			t.Fatal("the first turn's box was not kept")
 		}
 		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
-		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
-		if got := rig.get("t3").SandboxID; got == run.SandboxID {
-			t.Errorf("the next turn took the kept box %s on an unread runs clock", got)
+		if _, err := rig.coordinator.Launch(t.Context(), m,
+			nextTurn(t, rig, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"))); err == nil {
+			t.Error("the next turn's launch went on with an unread runs clock")
+		}
+		if r, _ := store.record(run.SandboxID); !r.waiting() {
+			t.Errorf("the next turn took the kept box on an unread runs clock: %+v", r)
 		}
 	})
 }
