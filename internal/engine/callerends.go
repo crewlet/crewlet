@@ -123,8 +123,9 @@ func durable(r statelog.Result) bool {
 // none made it, under one operation id: a second ask of an end that landed finds
 // it landed.
 //
-// AN END ASKED FOR AND NEVER ANSWERED IS UNKNOWN, whatever this node's own
-// attempt was refused with, which says nothing of the other's.
+// AN END EITHER ATTEMPT LEAVES IN DOUBT IS UNKNOWN ([iamdomain.EndInDoubt]),
+// whatever the other was refused with: one refusal says nothing of the other's
+// record.
 //
 // ONE BOUND FOR ALL OF IT, the caller's deadline, of which this node's own
 // attempt keeps [ownEndBudget] however long the others stay silent.
@@ -142,8 +143,12 @@ func endThrough(ctx context.Context, opID string,
 		return ended, err
 	}
 	var unserved *estate.ErrUnserved
-	lost := err == nil || errors.Is(err, estate.ErrOutcomeUnknown) ||
-		errors.As(err, &unserved) && unserved.Silent()
+	lost := err == nil || errors.Is(err, estate.ErrOutcomeUnknown)
+	if errors.As(err, &unserved) {
+		lost = lost || unserved.Silent()
+	} else {
+		lost = lost || iamdomain.EndInDoubt(err)
+	}
 
 	making, cancelOwn := context.WithTimeout(
 		statelog.WithResolveBudget(ctx, ownEndResolve), ownEndBudget)
@@ -152,7 +157,7 @@ func endThrough(ctx context.Context, opID string,
 	switch {
 	case ownErr == nil && durable(mine.Result), errors.Is(ownErr, iamdomain.ErrSessionEnded):
 		return mine, ownErr
-	case ownErr == nil, lost:
+	case ownErr == nil, lost, iamdomain.EndInDoubt(ownErr):
 		log.WarnContext(ctx, "identity_end_unknown", "op_id", opID, "asked", err, "own", ownErr)
 		return iamdomain.Ended{Result: statelog.Result{Outcome: statelog.OutcomeUnknown,
 			OpID: opID}}, nil

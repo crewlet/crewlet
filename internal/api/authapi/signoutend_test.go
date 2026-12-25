@@ -143,6 +143,7 @@ func TestASignOutSaysWhatBecameOfTheSession(t *testing.T) {
 		"behind":             {err: &statelog.Unavailable{Reason: statelog.ReasonBehind, Position: at}, want: authapi.SessionNotEnded},
 		"evicted":            {err: &statelog.Unavailable{Reason: statelog.ReasonEvicted}, want: authapi.SessionNotEnded},
 		"dropped at a gate":  {err: &statelog.Unavailable{Reason: statelog.ReasonEvicted, Position: at}, want: authapi.SessionEndUnknown},
+		"its record dropped": {err: &statelog.Unavailable{Reason: statelog.ReasonEvicted, Position: at, Dropped: true}, want: authapi.SessionNotEnded},
 		"lost the race":      {err: statelog.ErrConflict, want: authapi.SessionNotEnded},
 		"refused for good":   {err: iamdomain.ErrRefused, want: authapi.SessionNotEnded},
 		"out of time":        {err: context.DeadlineExceeded, want: authapi.SessionEndUnknown},

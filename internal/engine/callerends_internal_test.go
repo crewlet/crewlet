@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -51,21 +52,28 @@ func (w *endingWriter) EndSessions(_ context.Context, by iamdomain.Author, _, _,
 }
 
 func endOutcome(outcome statelog.Outcome) iamdomain.Ended {
-	return iamdomain.Ended{Epoch: 3, Result: statelog.Result{Outcome: outcome, OpID: "op-1"}}
+	return iamdomain.Ended{Epoch: 3, Result: statelog.Result{Outcome: outcome, OpID: "op-1", Position: endAt}}
 }
+
+// endAt is where the end these cases make stands, past every row they begin with.
+var endAt = statelog.Position{Stream: iamdomain.Domain{}.Stream().Name, Seq: 60}
 
 func unavailableFor(reason statelog.Reason) error { return &statelog.Unavailable{Reason: reason} }
 
 // A SIGN-OUT ON A COPY OUT OF SERVICE HAS THREE ANSWERS: ended, not ended, and
-// not known, where another node was asked and its answer never came. This node's
-// own refusal settles nothing about that other ask, and its own success settles
-// the end whatever became of it.
+// not known, where an ask was never answered or either refusal may have a record
+// behind it. One node's refusal settles nothing about the other's record, and
+// this node's own success settles the end whatever became of the ask.
 //
-// Mutations: read a lost answer as a refusal, and the two unknown rows say "not
-// ended"; try no own end, and a stalled copy ends nothing.
+// Mutations: read a lost answer as a refusal, or ask of either refusal alone
+// whether it leaves a doubt, and an unknown row says "not ended"; try no own
+// end, and a stalled copy ends nothing.
 func TestAnEndOnACopyOutOfServiceSaysWhatIsKnown(t *testing.T) {
 	t.Parallel()
 	const none statelog.Outcome = ""
+	gated := func(dropped bool) error {
+		return &statelog.Unavailable{Reason: statelog.ReasonEvicted, Position: endAt, Dropped: dropped}
+	}
 	served := func(o statelog.Outcome) func(context.Context) (iamdomain.Ended, error) {
 		return func(context.Context) (iamdomain.Ended, error) { return endOutcome(o), nil }
 	}
@@ -88,8 +96,17 @@ func TestAnEndOnACopyOutOfServiceSaysWhatIsKnown(t *testing.T) {
 			want: statelog.OutcomePending, ownRan: true},
 		"an answer lost, not this one": {peers: refused(estate.ErrOutcomeUnknown),
 			own: refused(unavailableFor(statelog.ReasonEvicted)), want: statelog.OutcomeUnknown, ownRan: true},
+		"an answer lost and a node that refused, not this one": {
+			peers: refused(fmt.Errorf("%w: %w", estate.ErrOutcomeUnknown, unavailableFor(statelog.ReasonBehind))),
+			own:   refused(unavailableFor(statelog.ReasonEvicted)), want: statelog.OutcomeUnknown, ownRan: true},
 		"an answer unknown, not this one": {peers: served(statelog.OutcomeUnknown),
 			own: refused(unavailableFor(statelog.ReasonEvicted)), want: statelog.OutcomeUnknown, ownRan: true},
+		"no node, this one's in doubt": {peers: refused(&estate.ErrUnserved{}), own: refused(gated(false)),
+			want: statelog.OutcomeUnknown, ownRan: true},
+		"a data node's in doubt, not this one": {peers: refused(gated(false)),
+			own: refused(unavailableFor(statelog.ReasonBehind)), want: statelog.OutcomeUnknown, ownRan: true},
+		"a data node's dropped, nor this one": {peers: refused(gated(true)),
+			own: refused(unavailableFor(statelog.ReasonBehind)), err: statelog.ErrUnavailable, ownRan: true},
 		"no node, this one's lost": {peers: refused(&estate.ErrUnserved{}), own: served(statelog.OutcomeUnknown),
 			want: statelog.OutcomeUnknown, ownRan: true},
 	} {

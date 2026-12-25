@@ -258,22 +258,16 @@ func (e SessionEnd) Valid() bool {
 	return e == SessionOver || e == SessionNotEnded || e == SessionEndUnknown
 }
 
-// endOf is what an end's own answer says of the session. NOT ENDED is said only
-// of a refusal that names itself: a lost race, or the state log's own, made
-// before any append or of a record known to apply nowhere. Any other failure may
-// have a record behind it.
+// endOf is what an end's own answer says of the session: NOT ENDED only of a
+// failure that leaves no doubt ([iamdomain.EndInDoubt]).
 func endOf(result statelog.Result, err error) SessionEnd {
-	var refused *statelog.Unavailable
 	switch {
 	case err == nil && landed(result), removed(err), errors.Is(err, iamdomain.ErrSessionEnded):
 		return SessionOver
-	case errors.Is(err, statelog.ErrConflict), errors.Is(err, iamdomain.ErrRefused):
-		return SessionNotEnded
-	case errors.As(err, &refused) &&
-		(!refused.Reason.FromGate() || refused.Position.IsZero() || refused.Landed()):
-		return SessionNotEnded
+	case err == nil, iamdomain.EndInDoubt(err):
+		return SessionEndUnknown
 	}
-	return SessionEndUnknown
+	return SessionNotEnded
 }
 
 // worse is what two sessions' ends come to: the one the person has to act on.

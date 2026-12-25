@@ -92,12 +92,13 @@ func authored(by iamdomain.Author) error {
 // endedHere is one node's answer to an end. A refusal made BEFORE ANY APPEND
 // for that node's own reason (its rows lack the session, it holds a record it
 // can't read, it is evicted) ran nothing, so the router asks the next node.
-// One about the write itself is every node's, and one that carries a gate's
-// position may have a record behind it: both are the answer.
+// One about the write itself is every node's, one in doubt may have a record
+// behind it ([iamdomain.EndInDoubt]), and one whose record a gate dropped holds
+// the operation's id for the log's duplicate window: all three are the answer.
 func endedHere(ended iamdomain.Ended, err error) (iamdomain.Ended, error) {
 	var refused *statelog.Unavailable
-	if errors.As(err, &refused) && !refused.Reason.RefusesTheWrite() &&
-		(!refused.Reason.FromGate() || refused.Position.IsZero()) {
+	if errors.As(err, &refused) && !iamdomain.EndRefused(err) &&
+		!iamdomain.EndInDoubt(err) && !refused.Landed() {
 		return iamdomain.Ended{}, declined{cause: err}
 	}
 	return ended, err

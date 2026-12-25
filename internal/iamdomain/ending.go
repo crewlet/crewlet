@@ -70,3 +70,19 @@ func EndRefused(err error) bool {
 	return errors.Is(err, ErrSessionEnded) || errors.Is(err, ErrRefused) ||
 		errors.As(err, &refused) && refused.Reason.RefusesTheWrite()
 }
+
+// EndInDoubt reports that an end which failed with err may stand on the log all
+// the same: any failure but a lost race, one [EndRefused] names, and the state
+// log's own refusal made before any append or of a record known to apply
+// nowhere. ONE QUESTION for the node asked, the node asking and the answer a
+// person reads: only an end not in doubt is "not ended".
+func EndInDoubt(err error) bool {
+	if err == nil || errors.Is(err, statelog.ErrConflict) || EndRefused(err) {
+		return false
+	}
+	var refused *statelog.Unavailable
+	if !errors.As(err, &refused) {
+		return true
+	}
+	return refused.Reason.FromGate() && !refused.Position.IsZero() && !refused.Landed()
+}

@@ -140,7 +140,10 @@ func TestAnEndMovesOnFromANodeThatCannotMakeIt(t *testing.T) {
 		"its person removed": {first: &ender{err: &statelog.Unavailable{Reason: statelog.ReasonDeleted}},
 			want: iamdomain.EndRefused},
 		"dropped at a gate": {first: &ender{err: &statelog.Unavailable{Reason: statelog.ReasonEvicted, Position: at}},
-			want: func(err error) bool { return errors.Is(err, statelog.ErrUnavailable) }},
+			want: iamdomain.EndInDoubt},
+		"its own record dropped": {first: &ender{err: &statelog.Unavailable{Reason: statelog.ReasonEvicted,
+			Position: at, Dropped: true}},
+			want: func(err error) bool { return errors.Is(err, statelog.ErrUnavailable) && !iamdomain.EndInDoubt(err) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

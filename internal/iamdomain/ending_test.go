@@ -101,9 +101,8 @@ func (r *writeRig) stopped(prepare func(*sql.Tx) error) *stoppedNode {
 // published nothing, and the same end under the same operation id then lands
 // through the other node, naming whom the first named.
 //
-// Mutations: give EndSession's record its own writer's author, and the trail
-// names node-a; hand back CloseSession's refusal of a missing row as nil in
-// neither state and the last case records a close of nobody's session.
+// Mutation: give EndSession's record its own writer's author, and the trail
+// names node-a.
 func TestASessionAStoppedCopyCannotEndIsEndedByADataNode(t *testing.T) {
 	t.Parallel()
 	author := iamdomain.Author{Name: "sarah-chen", Kind: iam.KindPerson,
