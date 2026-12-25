@@ -19,9 +19,9 @@ jobs:
           - 'seeds 2000000-2000300'
           - 'seeds 6000000-6000350'
           - 'seeds 6000350-6000700'
-          - 'seeds 8000000-8000300'
+          - 'seeds 0-300'
           - 'suite ./internal/statelog/... ./internal/engine'
-          - 'brkset z-repeat-at-the-end z-out-unsaid z-out-whole-log z-out-rebuilt-unsaid z-out-came-back z-out-gate-applies-nowhere z-out-not-asked'
+          - 'brkset z-repeat-at-the-end z-out-unsaid z-out-whole-log z-out-rebuilt-unsaid z-out-rebuilt-gate z-out-came-back z-out-gate-applies-nowhere z-out-not-asked'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 186bca224a5a8693f06cd7ed12027668f925acec
+          ref: e507e0f4283c4c92595cf6cbd6c2c8cadaed394a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
