@@ -206,7 +206,7 @@ func (h *KubeHomes) Meter(ctx context.Context, roster NodeRoster) (*coord.BoxPod
 // sweepClaims deletes each of the fleet's claims seen unchanged for
 // [kubeClaimOrphanAge], on this node's clock, with no owner and no waiting
 // record: its box's node died between the claim's writes. One whose taker started no
-// job in it waits again instead, up to [maxKeptCuts]. A claim written
+// job in it waits again instead. A claim written
 // since it was seen so starts over, and the delete holds the version seen. One
 // a turn took before its node died is written taken first, for a sibling turn
 // ([kubeClaims.noteLoss]); one with no record names no turn to tell.
@@ -230,7 +230,7 @@ func (h *KubeHomes) sweepClaims(ctx context.Context, claims []corev1.PersistentV
 			seen[c.UID] = was
 			continue
 		}
-		if ok && r.unstarted() && r.Cut < maxKeptCuts {
+		if ok && r.unstarted() {
 			// ITS TAKER'S LAUNCH DIED BEFORE A POD OWNED IT: the next turn's again.
 			back := r
 			back.TakenBy = ""
@@ -242,11 +242,7 @@ func (h *KubeHomes) sweepClaims(ctx context.Context, claims []corev1.PersistentV
 			continue
 		}
 		if ok && r.TakenBy != "" {
-			loss := executorkeep.BoxTaken
-			if r.unstarted() {
-				loss = executorkeep.BoxUnstartable
-			}
-			(&kubeClaims{boxes: h.KubeBoxes}).noteLoss(ctx, r.Turn, loss, true)
+			(&kubeClaims{boxes: h.KubeBoxes}).noteLoss(ctx, r.Turn, executorkeep.BoxTaken, true)
 		}
 		switch err := h.deleteClaim(ctx, c.Name, c.ResourceVersion); {
 		case err == nil:
@@ -705,7 +701,8 @@ func (k *KubeBoxes) unclaim(ctx context.Context, home *kubeHome, claim *corev1.P
 // evictOldest deletes the fleet's waiting home kept longest ago, as read, and
 // reports whether it did: dated on the API server's clock, which every node
 // reads alike ([kubeClaims.Keep]). A home being taken, or one whose box runs,
-// is never evicted.
+// is never evicted, nor is one tried as often as it is ([maxKeptCuts]): the new box asking for
+// the room may be the one made beside it, or beside another conversation's.
 func (k *KubeBoxes) evictOldest(ctx context.Context) bool {
 	records, err := (&kubeClaims{boxes: k}).List(ctx)
 	if err != nil {
@@ -714,7 +711,7 @@ func (k *KubeBoxes) evictOldest(ctx context.Context) bool {
 	}
 	var oldest *KeptBox
 	for i, r := range records {
-		if r.waiting() && (oldest == nil || r.KeptAt.Before(oldest.KeptAt)) {
+		if r.waiting() && r.Cut < maxKeptCuts && (oldest == nil || r.KeptAt.Before(oldest.KeptAt)) {
 			oldest = &records[i]
 		}
 	}

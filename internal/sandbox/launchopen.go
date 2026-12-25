@@ -60,6 +60,9 @@ type launchOpening struct {
 	taken    *KeptBox
 	holds    *launchHolds
 	returned bool
+	// beside is the kept box this launch made its own beside, nil for none
+	// ([launchOpening.retryBeside]).
+	beside *KeptBox
 	// fault says the launch failed on something in its box, and refused that the start did
 	// on the write that names the box ([launchOpening.begins]), which says nothing of it.
 	fault, refused bool
@@ -319,6 +322,7 @@ const (
 func (o *launchOpening) fail(ctx context.Context, cause error) {
 	c, req := o.c, o.req
 	o.giveBack(ctx, cause)
+	o.retryBeside(ctx, cause)
 	if o.reserved {
 		if unopened, ok := errors.AsType[*UnopenedLaunchError](cause); ok &&
 			c.endLaunch(ctx, o, unopened.LaunchID, false) {

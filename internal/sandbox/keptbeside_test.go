@@ -1,0 +1,154 @@
+package sandbox
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// stepFails has the setup step of [besideRig]'s launches answer code in box.
+func stepFails(box *FakeSandbox, code int) {
+	box.ExecFunc = func(_ context.Context, cmd string, _ ExecOptions) (ExecResult, error) {
+		if cmd == "fetch-tools" {
+			return ExecResult{ExitCode: code}, nil
+		}
+		return ExecResult{}, nil
+	}
+}
+
+// besideRig is a node with a box kept for t2's conversation, whose setup step fails there,
+// and a launch of the turn after t2 with that step, which may still wait held.
+func besideRig(t *testing.T) (rig *coordRig, provider *keepingProvider, store *keptStore, kept KeptBox,
+	launch func(turn string, held *HeldWait) error) {
+
+	t.Helper()
+	rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+	kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+	stepFails(provider.Box(kept.Box), 1)
+	return rig, provider, store, kept, func(turn string, held *HeldWait) error {
+		req := nextTurn(t, rig, logbook, turn, base)
+		req.Held = held
+		req.Given = gives(Given{Secrets: []string{thisLaunchs},
+			Setup: []SetupStep{{Name: "tools", Commands: []string{"fetch-tools"}}}})
+		_, err := rig.coordinator.Launch(t.Context(), m, req)
+		return err
+	}
+}
+
+// THE COUNT ALONE NEVER DELETES A BOX. The third launch whose setup step fails in it goes on
+// in a new box beside it: the kept one goes only once a job runs in that. Where the new one
+// fails as well, the fault is not the kept one's, which is tried again next; a launch cut
+// short, or out of its turn's time to wait, says nothing of either.
+//
+// Mutations: delete the kept box as the third launch fails; end that launch; leave the count
+// where the new box failed; take it back where the launch was cut or its time ran out; give
+// the new box time of its own.
+func TestTheThirdFailedLaunchMakesANewBoxBesideTheKeptOne(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		made func(rig *coordRig, box *FakeSandbox)
+		runs bool // the third launch starts its job
+		cut  int
+	}{
+		"the new box works": {runs: true},
+		"the new box fails as well": {cut: maxKeptCuts - 1, made: func(_ *coordRig, box *FakeSandbox) {
+			stepFails(box, 1)
+		}},
+		"the far side is down": {cut: maxKeptCuts - 1, made: func(_ *coordRig, box *FakeSandbox) {
+			stepFails(box, exitTempFail)
+		}},
+		"its harness would not start": {cut: maxKeptCuts - 1, made: func(rig *coordRig, _ *FakeSandbox) {
+			rig.runner.StartErr = errJobNotStarted
+		}},
+		"the turn's time to wait ran out": {cut: maxKeptCuts, made: func(_ *coordRig, box *FakeSandbox) {
+			box.ExecFunc = func(ctx context.Context, cmd string, _ ExecOptions) (ExecResult, error) {
+				if cmd != "fetch-tools" {
+					return ExecResult{}, nil
+				}
+				<-ctx.Done()
+				return ExecResult{}, ctx.Err()
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, provider, store, kept, launch := besideRig(t)
+				for i, turn := range []string{"t3", "t4"} {
+					if err := launch(turn, nil); err == nil {
+						t.Fatalf("%s's launch did not fail", turn)
+					}
+					if r := returned(t, provider, store, kept); r.Cut != i+1 {
+						t.Fatalf("after %s the box counts %d failed launches, want %d", turn, r.Cut, i+1)
+					}
+				}
+				var waited bool // the kept box, as the new one is made
+				provider.Made = func(box *FakeSandbox) {
+					r, ok := store.record(kept.Box)
+					waited = ok && r.waiting() && r.Cut == maxKeptCuts
+					if tc.made != nil {
+						tc.made(rig, box)
+					}
+				}
+				began := time.Now()
+				held := &HeldWait{}
+				held.Waited(began.Add(time.Minute - heldBound)) // A MINUTE LEFT
+				err := launch("t5", held)
+				if took := time.Since(began); took > time.Minute+takenStepRest {
+					t.Errorf("the launch took %s, want it over in the minute its turn may wait yet", took)
+				}
+				if (err == nil) != tc.runs || !waited {
+					t.Fatalf("the third launch = %v, the kept box waiting beside the new one: %v; want a job: %v", err,
+						waited, tc.runs)
+				}
+				synctest.Wait()
+				if tc.runs {
+					r, _ := store.record(kept.Box)
+					if r.Gone != executorkeep.BoxUnstartable || !slices.Contains(provider.KilledIDs(), kept.Box) {
+						t.Errorf("a job runs beside the kept box, recorded as %+v; want it gone as unstartable", r)
+					}
+					return
+				}
+				if r := returned(t, provider, store, kept); r.Cut != tc.cut {
+					t.Errorf("the kept box counts %d failed launches, want %d", r.Cut, tc.cut)
+				}
+			})
+		})
+	}
+}
+
+// AN ENGINE THAT DIES BETWEEN THE NEW BOX'S JOB AND THE KEPT ONE'S DELETE leaves that one
+// waiting, and no later turn goes on in it: tried as often as it is, it is passed over.
+//
+// Mutation: take a box tried three times.
+func TestABoxLeftBesideANewOneIsTakenByNoTurn(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, provider, store, kept, launch := besideRig(t)
+		_, _ = launch("t3", nil), launch("t4", nil)
+		synctest.Wait()
+		var release func()
+		provider.Made = func(*FakeSandbox) { release, _ = rig.coordinator.boxClaims.try(kept.Box, "a stand-in") }
+		if err := launch("t5", nil); err != nil {
+			t.Fatalf("the third launch: %v", err)
+		}
+		if release == nil {
+			t.Fatal("the kept box was held as the new one was made, so nothing stood in for the dead engine")
+		}
+		release()
+		if r := returned(t, provider, store, kept); r.Cut != maxKeptCuts {
+			t.Fatalf("the kept box counts %d failed launches, want %d", r.Cut, maxKeptCuts)
+		}
+		provider.Made = nil
+		if err := launch("t6", nil); err != nil {
+			t.Fatalf("the launch after: %v", err)
+		}
+		if got := rig.get("t6").SandboxID; got == kept.Box || got == rig.get("t5").SandboxID {
+			t.Errorf("a later turn went on in %s, want a new box", got)
+		}
+	})
+}

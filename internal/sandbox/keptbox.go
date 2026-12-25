@@ -156,7 +156,8 @@ type KeptBox struct {
 // go, so a runtime that is away costs the room of one round of evictions in that time.
 const refusedOwedFor = 10 * time.Minute
 
-// maxKeptCuts is how many launches in a row may fail in a kept box before it is given up.
+// maxKeptCuts is how many launches in a row may fail in a kept box before the next one makes
+// a new box beside it ([Coordinator.besideKept]).
 // THREE: one or two are what a passing fault takes, while a fault in the box itself (a
 // full home, a file no launch can write) would fail every turn of its conversation until
 // the box ages out ([KeptBoxMaxAge]).
@@ -1105,6 +1106,9 @@ type keptTake struct {
 	// taken is the record of the box this launch took, as it last read or wrote it
 	// ([launchHanded]), nil for none.
 	taken *KeptBox
+	// beside is the kept box this launch makes a new one beside, nil for none
+	// ([Coordinator.besideKept]).
+	beside *KeptBox
 	// homeOnly says the take kept the box's home alone ([homeKeeper]).
 	homeOnly bool
 	// since is the taken box's date ([KeptBox.BoxSince]), which its new
@@ -1286,9 +1290,6 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxFailed}
 	case runsErr != nil: // AS THE LIST UNREAD ABOVE: nothing is known of the box, which waits
 		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("reading its age: %w", runsErr))
-	case r.Cut >= maxKeptCuts: // ITS OWN LAUNCHES DIED IN IT, with nobody to give it up
-		c.dropKept(ctx, m, r, executorkeep.BoxUnstartable)
-		return keptTake{reason: executorkeep.BoxUnstartable}
 	case r.BoxSince.IsZero() || r.BoxSince.StoodFor(runsNow, KeptBoxMaxAge):
 		c.dropKept(ctx, m, r, executorkeep.BoxAged)
 		return keptTake{reason: executorkeep.BoxAged}
@@ -1300,6 +1301,8 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case r.Harness != req.Spec.Harness || r.Placement != req.Spec.Placement || r.SetupKey != key:
 		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}
+	case r.Cut >= maxKeptCuts: // TRIED AS OFTEN AS IT IS: a new box says whose fault it is
+		return keptTake{reason: executorkeep.BoxUnstartable, beside: &r}
 	}
 	// NOTHING ELSE OF THIS NODE STILL WRITES IN IT (boxhold.go), known before the
 	// take: what held it may drop it, which the take then reads.
@@ -1395,17 +1398,13 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 			made = box.ID()
 		}
 		if uncleared != nil && !unasked(ctx, err) && !errors.Is(err, errUnrecorded) {
-			// THE HOME ANSWERED, and would the next launch as well: counted, up to the bound.
-			if r.Cut >= maxKeptCuts {
-				log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
-					"error", err.Error(), "detail", "the home could not be cleared for as many launches as it is tried, "+
-						"so it is deleted and the launch starts in a new box")
-				c.dropKept(ctx, m, r.runningAs(cmp.Or(made, r.runs())), executorkeep.BoxUnstartable)
-				return keptTake{reason: executorkeep.BoxUnstartable}
-			}
-			found.Cut = r.Cut
+			found.Cut = r.Cut // THE HOME ANSWERED, and would the next launch as well: counted
 		}
-		return giveBack(ctx, own, req.handed.read, found, made, err)
+		back := giveBack(ctx, own, req.handed.read, found, made, err)
+		if found.Cut >= maxKeptCuts {
+			return c.besideKept(ctx, req, store, base, back.err)
+		}
+		return back
 	}
 	var runner Runner
 	var reverted SetupReverted
@@ -1448,7 +1447,11 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
 			"error", err.Error(), "counted", counted, "detail", "the launch ends, and the kept box waits for a later one")
 		c.returnLater(ctx, m, req.handed.read, r.runs(), counted, req.holds.handOver(found.Box))
-		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
+		err = fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)
+		if counted && r.Cut >= maxKeptCuts {
+			return c.besideKept(ctx, req, store, base, err)
+		}
+		return keptTake{err: err}
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))

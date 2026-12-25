@@ -89,10 +89,11 @@ func TestAFailedLaunchGivesItsConversationsBoxBack(t *testing.T) {
 	}
 }
 
-// A BOX NO LAUNCH STARTS A JOB IN IS GIVEN UP AFTER THREE, and the next turn starts in a new
-// one, told so.
+// A BOX NO LAUNCH STARTS A JOB IN IS TRIED THREE TIMES, then waits: the next turn starts in a
+// new one, told so, and the kept one goes only once a job runs in that.
 //
-// Mutation: give the box back without the bound, or drop it with another reason.
+// Mutations: try it a fourth time; delete it by the count; leave it once the job runs; drop
+// it with another reason.
 func TestABoxIsGivenUpAfterThreeFailedLaunches(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -103,17 +104,12 @@ func TestABoxIsGivenUpAfterThreeFailedLaunches(t *testing.T) {
 			if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, turn, base)); err == nil {
 				t.Fatalf("%s's launch did not fail", turn)
 			}
-			if i < maxKeptCuts-1 {
-				if r := returned(t, provider, store, kept); r.Cut != i+1 {
-					t.Fatalf("after %s the box counts %d failed launches, want %d", turn, r.Cut, i+1)
-				}
+			if r := returned(t, provider, store, kept); r.Cut != i+1 {
+				t.Fatalf("after %s the box counts %d failed launches, want %d", turn, r.Cut, i+1)
 			}
 		}
-		synctest.Wait()
-		if !slices.Contains(provider.KilledIDs(), kept.Box) {
-			t.Fatal("three launches failed in the box, and it is still tried")
-		}
 		rig.runner.StartErr = nil
+		rig.runner.Prepare = func(context.Context) error { returned(t, provider, store, kept); return nil }
 		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t6", base)); err != nil {
 			t.Fatalf("the launch after: %v", err)
 		}
@@ -123,6 +119,11 @@ func TestABoxIsGivenUpAfterThreeFailedLaunches(t *testing.T) {
 		}
 		if got := said[len(said)-1]; got != "fresh/"+string(executorkeep.BoxUnstartable) {
 			t.Errorf("the next turn's box was counted %q", got)
+		}
+		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxUnstartable ||
+			!slices.Contains(provider.KilledIDs(), kept.Box) || rig.get("t6").SandboxID == kept.Box {
+			t.Errorf("a job runs in %s, and the kept box is recorded as %+v, killed %v; want it gone as %q",
+				rig.get("t6").SandboxID, r, provider.KilledIDs(), executorkeep.BoxUnstartable)
 		}
 	})
 }

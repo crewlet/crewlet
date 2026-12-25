@@ -1316,6 +1316,52 @@ func TestAFullClaimQuotaEvictsTheHomeKeptLongestAgo(t *testing.T) {
 	}
 }
 
+// A FULL CLAIM QUOTA EVICTS NO HOME A NEW BOX MAY STAND BESIDE, this conversation's or
+// another's: one tried as often as it is is passed over for one kept later, and with none
+// other left the new box runs without a claim.
+//
+// Mutation: evict by the keep's age alone.
+func TestAFullClaimQuotaPassesOverAHomeTriedThreeTimes(t *testing.T) {
+	t.Parallel()
+	for name, others := range map[string]int{"a home kept later goes": 1, "no other home is left": 0} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			f.cluster.Advance(0) // FROZEN, as above
+			var tried []string
+			for _, handle := range []string{"swe", "ops"} {
+				id, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: handle, Harness: "claude-code", Cut: 3,
+					BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+				tried = append(tried, id)
+			}
+			f.cluster.Advance(time.Hour)
+			for range others {
+				keepOneOf(t, homes, sandbox.KeptBox{Handle: "qa", Harness: "claude-code",
+					BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+			}
+			f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 2 + others})
+			box, _, err := homes.CreateProvisioned(t.Context(), conversing("t3"), nil)
+			if err != nil {
+				t.Fatalf("CreateProvisioned: %v", err)
+			}
+			if claimed := claimOfPod(t, f, box.ID()) != ""; claimed != (others == 1) {
+				t.Errorf("the new box has a claim: %v, want %v", claimed, others == 1)
+			}
+			records, _ := homes.KeptRecords().List(t.Context())
+			var left []string
+			for _, r := range records {
+				left = append(left, r.Box)
+			}
+			slices.Sort(left)
+			slices.Sort(tried)
+			if !slices.Equal(left, tried) {
+				t.Errorf("the homes %v wait, want %v, each tried as often as it is", left, tried)
+			}
+		})
+	}
+}
+
 // A HOME'S CLAIM RECORDS THE REVISION ITS SETUP KEY WAS MADE UNDER, which a
 // node's watch compares its own launch's revision with before it drops the
 // home for a changed setup; any node reading the record reads it alike.

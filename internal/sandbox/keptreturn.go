@@ -24,7 +24,7 @@ const returnRest = 5 * time.Minute
 // conversation's next turn again, cleared as a turn's end clears one it keeps and scrubbed
 // of all its record says it was handed. box is the box as taken, a new pod's where the
 // cell moved the home. counted says the box itself may be what failed the launch
-// ([KeptBox.Cut]): at [maxKeptCuts] such launches it is given up.
+// ([KeptBox.Cut]).
 //
 // CLEARED ONLY IN PART, it waits with its set, which the next take scrubs first, and with
 // the launch counted, so that no fault is tried for ever. Where its record cannot be
@@ -58,10 +58,6 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 		if _, gone := c.dropKept(ctx, m, r, why); gone {
 			c.boxGone(box)
 		}
-	}
-	if counted && r.Cut >= maxKeptCuts {
-		drop(executorkeep.BoxUnstartable)
-		return
 	}
 	set, err := c.openBoxHanded(r)
 	if err != nil {
@@ -298,10 +294,6 @@ func (c *Coordinator) settleAsked(ctx context.Context, m *Manager, store KeptBox
 	case r.unstarted() && r.TakenBy != turn && !c.takerLeft(ctx, store, r):
 		// STILL ITS TAKER'S. The asking turn holds its seat, so a launch of its own that
 		// holds the box no more is over.
-		release()
-		return ctx.Err()
-	case r.waiting() && r.Cut >= maxKeptCuts:
-		c.dropKept(ctx, m, r, executorkeep.BoxUnstartable)
 		release()
 		return ctx.Err()
 	case r.waiting():

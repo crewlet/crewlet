@@ -100,8 +100,8 @@ func (k *KubeBoxes) waitsAgain(ctx context.Context, name string, back func(*Kept
 }
 
 // givingHome has end end pod, told why the home pod took goes. One no job started in, its
-// engine having died in the launch, goes back to waiting instead ([KubeBoxes.unstartedHome]),
-// up to the bound on such launches. EVERY END OF A BOX THAT IS NOT ITS TAKER'S OWN GOES
+// engine having died in the launch, goes back to waiting instead ([KubeBoxes.unstartedHome]).
+// EVERY END OF A BOX THAT IS NOT ITS TAKER'S OWN GOES
 // THROUGH HERE. An error before end is a home not known to be either: the pod stays, for a
 // later end to judge.
 func (k *KubeBoxes) givingHome(ctx context.Context, pod *corev1.Pod, end func(executorkeep.BoxLoss) error) error {
@@ -110,8 +110,6 @@ func (k *KubeBoxes) givingHome(ctx context.Context, pod *corev1.Pod, end func(ex
 	switch {
 	case err != nil:
 		return err
-	case back && home.Cut >= maxKeptCuts:
-		loss, back = executorkeep.BoxUnstartable, false
 	case back:
 		_, err = k.disown(ctx, home.claim, pod.Name)
 		if back = err == nil; err != nil && !errors.Is(err, errClaimMoved) {
