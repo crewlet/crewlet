@@ -793,16 +793,6 @@ func replicatedFigure(t *testing.T, own *store.DB, query string) int64 {
 func TestEveryFigureOfADayIsHeldAgainstTheFleet(t *testing.T) {
 	t.Parallel()
 	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
-	fire := func(t *testing.T, own *store.DB, at time.Time) {
-		t.Helper()
-		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
-			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
-				FireLabel: at.Format("20060102T1504Z"), TargetHandle: "dev"},
-			ScheduledAt: at, FiredAt: fleettime.StoredStarted(at), Outcome: schedule.OutcomeFired,
-		}); err != nil {
-			t.Fatalf("record a fire: %v", err)
-		}
-	}
 	const seat = ` FROM usage_turns WHERE day = ? AND node = 'node-a' AND agent_id = 'seat-1'`
 	cases := []struct {
 		name   string
@@ -1295,5 +1285,17 @@ func TestADayCutBeforeAnOutageKeepsItsOwnEnd(t *testing.T) {
 	}
 	if got := spendOnLabel(t, own, "2026-09-10")["seat-7"]; got != 0 {
 		t.Errorf("the 10th holds %d of the 11th's row", got)
+	}
+}
+
+// fire is a schedule's fire at an instant, as own's ledger claims one.
+func fire(t *testing.T, own *store.DB, at time.Time) {
+	t.Helper()
+	if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
+		FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
+			FireLabel: at.Format("20060102T1504Z"), TargetHandle: "dev"},
+		ScheduledAt: at, FiredAt: fleettime.StoredStarted(at), Outcome: schedule.OutcomeFired,
+	}); err != nil {
+		t.Fatalf("record a fire: %v", err)
 	}
 }

@@ -52,7 +52,12 @@ type nodeFile struct {
 
 func (f *lifeFleet) open(path string) *nodeFile {
 	f.t.Helper()
-	db := storetest.OpenNode(f.t, path, store.Options{})
+	return f.openWith(path, store.Options{})
+}
+
+func (f *lifeFleet) openWith(path string, opts store.Options) *nodeFile {
+	f.t.Helper()
+	db := storetest.OpenNode(f.t, path, opts)
 	f.t.Cleanup(func() { _ = db.Close() })
 	return &nodeFile{DB: db, path: path}
 }
@@ -403,6 +408,117 @@ func TestANodeAndItsBackupCountTheRowsTheyShareOnce(t *testing.T) {
 			f.flush(tc.node, restored, 19)
 			f.want(want, tc.lives, "after both published again")
 		})
+	}
+}
+
+// A LIFE THAT BEGINS WHILE A BACKUP RUNS COUNTS THE START'S WORK ONCE: the backup counts it in
+// that life too, not in the one its first copy still knew.
+//
+// Mutation: keep the first copy, and the start's work counts in both lives.
+func TestALifeThatBeginsWhileABackupRunsCountsOnce(t *testing.T) {
+	t.Parallel()
+	for _, restoredAs := range []string{"node-a", "node-b"} {
+		t.Run("restored as "+restoredAs, func(t *testing.T) {
+			t.Parallel()
+			f := newLifeFleet(t)
+			var during func()
+			hold := storetest.DuringCopies(func() {
+				if run := during; run != nil {
+					during = nil
+					run()
+				}
+			})
+			own := f.openWith(filepath.Join(t.TempDir(), "node.db"), store.Options{WrapDriver: hold.Wrap})
+			f.start("node-a", own, onLifeDay(0))
+			f.spend(own, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+			f.flush("node-a", own, 14)
+			// ANOTHER NODE PUT ITS DAY BACK, so the start's check begins a life.
+			for seq, rec := range f.log.at {
+				rec.body = []byte(strings.Replace(string(rec.body), `"writer":"node-a"`, `"writer":"node-c"`, 1))
+				f.log.at[seq] = rec
+			}
+			f.start("node-a", own, onLifeDay(14))
+			f.spend(own, 14)
+			during = func() { f.flush("node-a", own, 15) }
+			copied := f.backup(own)
+			f.want(150, 2, "the check ran while the backup did")
+			f.run(restoredAs, f.restored(copied), 16, true)
+			f.want(160, 3, "after the backup came back")
+		})
+	}
+}
+
+// A BACKUP REOPENS NO START THAT WAS DECIDED: a whole volume of a later moment put back begins
+// its life where it came back, not where the backup was taken. One publisher, as a process
+// has: a second would decide its start again.
+//
+// Mutation: have every start after a copy be undecided.
+func TestABackupLeavesADecidedStartDecided(t *testing.T) {
+	t.Parallel()
+	f := newLifeFleet(t)
+	own := f.newFile()
+	c := &clock{t: onLifeDay(3)}
+	f.start("node-a", own, onLifeDay(0))
+	f.spend(own, 0, 1, 2)
+	p := f.overBy("node-a", own.DB, c.now)
+	flush := func(hour int) {
+		c.set(onLifeDay(hour))
+		if err := p.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	flush(3)
+	f.backup(own)
+	f.spend(own, 3, 4, 5)
+	flush(6)
+	copied, own := f.volume(own)
+	f.run("node-a", own, 6, true)
+	f.run("node-a", copied, 8, true)
+	f.want(80, 2, "after the volume came back")
+}
+
+// AN EARLIER LIFE'S DAY COUNTS WHERE ALL IT HOLDS IS A SCHEDULE'S FIRE, never published before
+// the file was restored.
+//
+// Mutation: take a day with no event for one with no row.
+func TestAnEarlierLifesFireAloneIsPublished(t *testing.T) {
+	t.Parallel()
+	f := newLifeFleet(t)
+	own := f.newFile()
+	f.start("node-a", own, onLifeDay(0))
+	fire(t, own.DB, onLifeDay(1))
+	f.run("node-a", f.restored(f.backup(own)), 3, true)
+	var fires int
+	if err := f.log.own.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_schedule_runs WHERE day = ?`, lifeDay).Scan(&fires)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fires != 1 {
+		t.Errorf("the fleet holds %d fires of the day, want the one before the restore", fires)
+	}
+	f.want(10, 2, "beside it")
+}
+
+// A TURN THAT RAN ACROSS A RESTORE COUNTS THE TIME IT RAN, where the backup held a start nobody
+// had decided: the life the restored file begins has a beginning of its own.
+//
+// Mutation: keep the beginning the backup's start had, and the turn's first hours count twice.
+func TestATurnAcrossARestoreCountsOnce(t *testing.T) {
+	t.Parallel()
+	f := newLifeFleet(t)
+	own := f.newFile()
+	f.start("node-a", own, onLifeDay(0))
+	copied := f.backup(own)
+	f.running = segmentsRunning{{TurnID: "t-1", AgentID: "seat-1", Handle: "dev", StartedAt: onLifeDay(9)}}
+	f.flush("node-a", own, 14)
+	f.running = nil
+	restored := f.restored(copied)
+	f.start("node-a", restored, onLifeDay(15))
+	(&events{t: t, db: restored.DB}).turn(onLifeDay(16), "seat-1", "dev", "t-1", false, 7*time.Hour)
+	f.flush("node-a", restored, 17)
+	if got, want := f.busy(), 6*time.Hour; got != want {
+		t.Errorf("the turn counts for %s, want %s: 9 to 14 and 15 to 16", got, want)
 	}
 }
 
