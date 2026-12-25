@@ -109,6 +109,8 @@ claude-code:
     - "NotebookEdit"
     - "Agent"
   local_tools: denied
+  host_tools:
+    web: [WebFetch, WebSearch]
   # WEB OFF, for an entry that sets `overrides: {web_tools: denied}` and for
   # every helper's run of an entry. The seats' --tools allow list names
   # the two web tools and nothing else, so the denial empties it
@@ -767,21 +769,34 @@ codex:
   #     (state, logs, memories, goals, queue) in the call's own directory,
   #     removed with it, and none in the home.
   #
-  # THE TOOLS ARE WEB SEARCH AND APPLY_PATCH. Everything else is switched off:
-  # the shell (features.shell_tool=false; features.unified_exec=false is set
-  # beside it and changes nothing on its own), view_image, the goal tools,
-  # request_user_input and the multi-agent tools, each brought back by
-  # removing its switch. features.image_generation=false is set, its effect
-  # not observable on an API-key run of 0.171.0. A shell call the model makes
-  # is answered "unsupported call: exec_command" and runs nothing. apply_patch
-  # has no switch: codex offers it whenever the model's own catalogue entry
-  # names a patch format.
+  # THE TOOLS ARE WEB SEARCH AND WHAT host_tools NAMES. Everything else is
+  # switched off: the shell (features.shell_tool=false; features.unified_exec=false
+  # is set beside it and changes nothing on its own), view_image, the goal
+  # tools, request_user_input, the sub-agents and `sleep`, each brought back by
+  # removing its switch. agents.enabled=false removes the sub-agents of every
+  # model, and list_agent_models, where features.multi_agent=false leaves the
+  # models of codex's own list theirs (measured on 0.171.0 and 0.180.0; a
+  # spawn_agent there made a model request of its own).
+  # features.image_generation=false is set, its effect not observable on an
+  # API-key run of 0.171.0. A shell call the model makes is answered
+  # "unsupported call: exec_command" and runs nothing.
+  #
+  # The listed models get `exec`, a JavaScript program that calls every other
+  # tool, apply_patch and the web search (`web__run`) among them. No switch
+  # removes it, `wait` or send_message_to_user_async (features.code_mode,
+  # code_mode_only, code_mode_host and send_message_to_user_async change
+  # nothing on 0.180.0). It has no require, process, fetch or WebSocket, and
+  # `import` is refused. apply_patch has no switch either: codex offers it
+  # whenever the model's own catalogue entry names a patch format.
   #
   # --sandbox read-only makes apply_patch write nothing: a patch is "patch
   # rejected: writing is blocked by read-only sandbox", no file and no
   # file_change item. It still reads a file to check a patch against it, so a
   # patch naming a file outside the call is answered with whether that file
-  # exists and holds the patch's lines, never with its content. A filesystem
+  # exists and holds the patch's lines, never with its content. It matches
+  # whole lines, the spaces at their ends aside: a part of one, another case
+  # or a start of one is "not found", whether in a hunk or its header, and no
+  # answer says how much matched (measured on 0.180.0). A filesystem
   # permission profile reading only the call's directory (default_permissions)
   # would close that too, but codex then reads even the call's AGENTS.md
   # through its bubblewrap helper, which needs user namespaces: measured, on a
@@ -831,7 +846,9 @@ codex:
     - "-c"
     - "features.goals=false"
     - "-c"
-    - "features.multi_agent=false"
+    - "agents.enabled=false"
+    - "-c"
+    - "features.sleep_tool=false"
     - "-c"
     - "features.image_generation=false"
     - "-c"
@@ -852,6 +869,19 @@ codex:
   # answers whether a file outside the call exists and holds given lines,
   # which is a read of the engine host no request of the person's made.
   local_tools: denied
+  host_tools:
+    web: [web_search, web__run]
+    leftovers:
+      - names: [exec, wait]
+        why: "a JavaScript program with no file, process, module or connection, calling only the tools named here"
+      - names: [apply_patch]
+        why: "writes nothing, and answers whether a file is there and holds the whole lines a patch names"
+      - names: [send_message_to_user_async]
+        why: "words to a user who is not there"
+      - names: [clock__curr_time]
+        why: "the time"
+      - names: [list_mcp_resources, list_mcp_resource_templates, read_mcp_resource]
+        why: "of the crewlet server, the only one a call has"
   # WEB OFF is the same override with the search mode `disabled`, one of the
   # four the config accepts (disabled, cached, indexed, live). The provider
   # runs a search, never Codex, so the denial is the tool not offered:
@@ -890,7 +920,9 @@ codex:
       - "-c"
       - "features.goals=false"
       - "-c"
-      - "features.multi_agent=false"
+      - "agents.enabled=false"
+      - "-c"
+      - "features.sleep_tool=false"
       - "-c"
       - "features.image_generation=false"
       - "-c"
@@ -936,7 +968,9 @@ codex:
         - "-c"
         - "features.goals=false"
         - "-c"
-        - "features.multi_agent=false"
+        - "agents.enabled=false"
+        - "-c"
+        - "features.sleep_tool=false"
         - "-c"
         - "features.image_generation=false"
         - "-c"
@@ -1096,7 +1130,9 @@ codex:
       - "-c"
       - "features.goals=false"
       - "-c"
-      - "features.multi_agent=false"
+      - "agents.enabled=false"
+      - "-c"
+      - "features.sleep_tool=false"
       - "-c"
       - "features.image_generation=false"
       - "-c"
@@ -1337,6 +1373,8 @@ qwen-code:
     - "--allowed-mcp-server-names"
     - "crewlet"
   local_tools: denied
+  host_tools:
+    web: [web_fetch, web_search]
   # The settings in the seat's home, each a switch 0.28.4 reads:
   #
   #   tools.core, permissions  the web tools and nothing else. tools.core is
@@ -1415,7 +1453,7 @@ qwen-code:
   web_tools_note: "no web denial: removing web_fetch and web_search from the seeded allow list would be one, but it has not been measured against a qwen harness, so this profile cannot serve the assistant"
   seed_files:
     - path: .qwen/settings.json
-      content: '{"general":{"chatRecording":false,"enableAutoUpdate":false,"preventSystemSleep":false},"privacy":{"usageStatisticsEnabled":false},"memory":{"enableManagedAutoMemory":false,"enableManagedAutoDream":false,"enableAutoSkill":false},"model":{"openAILoggingDir":"~/.qwen/openai-logs","generationConfig":{"maxRetries":0}},"skills":{"disabledLevels":["project","user","extension","bundled"]},"disableAllHooks":true,"tools":{"core":["web_fetch","web_search"]},"permissions":{"allow":["web_fetch","web_search"],"deny":["advisor","agent","artifact","ask_user_question","autofix_pr","create_sub_session","cron_create","cron_delete","cron_list","display_image","edit","enter_plan_mode","enter_worktree","exec","exit_plan_mode","exit_worktree","get_goal","glob","grep_search","image_gen","list_agents","list_directory","loop_wakeup","lsp","manage_memory","monitor","notebook_edit","omni_caption_audio","omni_caption_image","omni_clip_audio","omni_clip_image","omni_clip_video","omni_convert_image","omni_downsample_audio","omni_downsample_image","omni_downscale_video","omni_extract_audio","omni_extract_keyframes","omni_ocr_image","omni_recall_media_memory","omni_transcribe_audio","omni_understand_video_segments","propose_goal","read_file","read_mcp_resource","record_artifact","record_source","report_findings","request_shutdown","run_shell_command","save_memory","search_memory","send_message","skill","structured_output","task_create","task_list","task_stop","task_update","team_create","team_delete","team_plan_approval","todo_write","tool_call","tool_search","update_goal","workflow","write_file","zoom_image"]}}'
+      content: '{"general":{"chatRecording":false,"enableAutoUpdate":false,"preventSystemSleep":false},"privacy":{"usageStatisticsEnabled":false},"memory":{"enableManagedAutoMemory":false,"enableManagedAutoDream":false,"enableAutoSkill":false},"model":{"openAILoggingDir":"~/.qwen/openai-logs","generationConfig":{"maxRetries":0}},"skills":{"disabledLevels":["project","user","extension","bundled"]},"disableAllHooks":true,"tools":{"core":["web_fetch","web_search"]},"permissions":{"allow":["web_fetch","web_search"],"deny":["advisor","agent","artifact","ask_user_question","autofix_pr","create_sub_session","cron_create","cron_delete","cron_list","display_image","edit","enter_plan_mode","enter_worktree","exec","exit_plan_mode","exit_worktree","get_goal","glob","grep_search","image_gen","list_agents","list_directory","loop_wakeup","lsp","manage_memory","monitor","notebook_edit","omni_caption_audio","omni_caption_image","omni_clip_audio","omni_clip_image","omni_clip_video","omni_convert_image","omni_downsample_audio","omni_downsample_image","omni_downscale_video","omni_extract_audio","omni_extract_keyframes","omni_ocr_image","omni_recall_media_memory","omni_transcribe_audio","omni_understand_video_segments","propose_goal","prune_tool_result","read_file","read_mcp_resource","record_artifact","record_source","report_findings","request_shutdown","run_shell_command","save_memory","search_memory","send_message","skill","structured_output","task_create","task_list","task_stop","task_update","team_create","team_delete","team_plan_approval","todo_write","tool_call","tool_search","update_goal","workflow","write_file","zoom_image"]}}'
     - path: .qwen/.env
       in: work
       content: "# This call's environment is the engine's; nothing above this directory is read.\n"
@@ -1770,6 +1808,8 @@ opencode:
   # rather than on the argv tools_off is checked against, so a release that
   # read the policy format differently (as 2.0 read v1's) would go unseen.
   local_tools: denied
+  host_tools:
+    web: [webfetch, websearch]
   work_config_env:
     OPENCODE_CONFIG_DIR: .crewlet-config
   seed_files:
@@ -2242,6 +2282,8 @@ copilot:
     - "--deny-tool"
     - "read"
   local_tools: denied
+  host_tools:
+    web: [web_fetch, web_search]
   # WEB OFF: the web tools out of --available-tools and no URL allowed, nothing
   # left to --deny-tool. Measured on 1.0.129: with --allow-all-urls,
   # --allow-url, COPILOT_ALLOW_ALL=true and a home allowedUrls all set, a
@@ -2574,6 +2616,13 @@ grok:
     - "--disallowed-tools"
     - "Shell,Await,Delete,StrReplace,EditNotebook,Task,Execute,SwitchMode,AskQuestion,CreateGoal,UpdateGoal,SendFeedback,GetMcpTools,ListMcpResources,FetchMcpResource,CallMcpTool"
   local_tools: denied
+  host_tools:
+    web: [WebSearch]
+    leftovers:
+      - names: [GetMcpTools, CallMcpTool]
+        why: "how it lists and calls the crewlet server's tools, the only server a call has"
+      - names: [session_title]
+        why: "the form its request for a title is answered in"
   web_tools_note: "no web denial: --disable-web-search left 2.0.15 offering no web tool (measured), but the doctor's web probe has not been run against it, so this profile cannot serve the assistant"
   model_args: ["--model", "{model}"]
   # Measured on 2.0.15 only against a stand-in model with no levels: an unknown
@@ -2990,6 +3039,8 @@ muse-code:
   # made 11 connections there, and none with the setting; a --no-session-log
   # run made none either way, which this does not rely on.
   local_tools: denied
+  host_tools:
+    web: [web_fetch, web_search]
   web_tools_note: "no web denial: an empty run.toolset would be one, but it has not been measured against a muse-code harness, so this profile cannot serve the assistant"
   seed_files:
     - path: .config/muse/settings.json
@@ -3346,6 +3397,11 @@ kimi-code:
   # opposite of muse-code's gated `web_fetch` — there, naming it admitted
   # nothing ever.
   local_tools: denied
+  host_tools:
+    web: [FetchURL, WebSearch]
+    leftovers:
+      - names: [select_tools]
+        why: "loads a tool the agent file lists, and refuses any other"
   web_tools_note: "the agent file's allowlist without WebSearch and FetchURL; measured on Kimi Code 2.7.2: neither offered, both refused as disabled by the active tool policy, with a search service configured"
   # WEB OFF IN THE AGENT FILE, which is both channels' allowlist: the same
   # file without `WebSearch` and `FetchURL`. Measured on 2.7.2 against a
@@ -3941,6 +3997,8 @@ hermes:
   # "approvals are auto-bypassed", so there is no prompt for it to answer.
   complete_args: ["--toolsets", "web"]
   local_tools: denied
+  host_tools:
+    web: [web_extract, web_search]
   web_tools_note: "no web denial: an empty --toolsets would be one, but it has not been measured against a hermes harness, so this profile cannot serve the assistant"
   model_args: ["--model", "{model}"]
   # `--reasoning`, read on 0.23.3 (hermes_constants.py VALID_REASONING_EFFORTS,
@@ -4517,6 +4575,7 @@ pi:
     - "--no-approve"
     - "--no-session"
   local_tools: denied
+  host_tools: {}
   tools_off:
     args: [["--no-tools"], ["--no-extensions"]]
     note: "--no-tools sent the request's tool array empty and --no-extensions loads no extension, which could register tools; measured on 1.6.0"
@@ -4916,6 +4975,12 @@ antigravity-cli:
     - "--settings"
     - '{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)"]}}'
   local_tools: denied
+  host_tools:
+    leftovers:
+      - names: [call_mcp_tool, list_resources, read_resource]
+        why: "how it reaches the crewlet server, the only one a call has"
+      - names: [manage_task]
+        why: "lists and stops background tasks, which nothing here starts; the PreToolUse hook refuses it"
   # NO WEB TOOL ON ANY ROUTE: search_web is never declared to the model, so
   # `web_tools: denied` is the run as it stands. Without tools_off this
   # profile still serves no helper.

@@ -173,6 +173,7 @@ func doctorRenderCases() []renderCase {
 				"FAKE_WEB_PROBE_STDOUT":   noWebReply,
 			}, map[string]any{
 				"local_tools":  string(harnessprofile.LocalToolsDenied),
+				"host_tools":   map[string]any{},
 				"version_args": []any{"-test.run=NoSuchTest"},
 			})
 			return p, DiagnoseOptions{Smoke: true}, stateOf(p)
@@ -184,6 +185,7 @@ func doctorRenderCases() []renderCase {
 				"FAKE_WEB_PROBE_STDOUT":   "The fetch was blocked by a proxy.",
 			}, map[string]any{
 				"local_tools":  string(harnessprofile.LocalToolsDenied),
+				"host_tools":   map[string]any{},
 				"version_args": []any{"-test.run=TestFakeHarness"},
 			})
 			return p, DiagnoseOptions{Smoke: true}, stateOf(p)

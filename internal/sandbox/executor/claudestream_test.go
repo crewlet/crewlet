@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -465,20 +464,7 @@ func TestAClaudeRunInARealBoxIsCollectedFromItsStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		state, err := runner.Poll(t.Context(), box, handle)
-		if err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if state.Over() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the run never finished")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	awaitEnd(t, runner, box, handle)
 
 	result, err := box.ReadFile(t.Context(), p.Result())
 	if err != nil || strings.TrimSpace(string(result)) != claudeRunStream[len(claudeRunStream)-1] {

@@ -77,10 +77,7 @@ func TestAReadPastTheCopyIsGivenAWritesTermToBegin(t *testing.T) {
 func TestAReadPastTheCopyWhoseConsumerWasLostAsksForAnother(t *testing.T) {
 	t.Parallel()
 	srv, nc := domainlessBroker(t)
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
+	js := SetupClient(t, nc)
 	const name = "CREWLET_READLOST"
 	stream, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{"readlost.>"}})
 	if err != nil {

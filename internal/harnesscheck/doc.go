@@ -16,7 +16,9 @@
 // transcript what a colleague said to it in a meet, is charged what it spent and is
 // held to its cap; its session, kept with every field its harness
 // wrote and carried into another box, remembered there; an account its provider
-// says is spent, read as one; and the doctor's own probes on the engine's host.
+// says is spent, read as one; and, on the engine's host, the doctor's own probes
+// and every kind of call a phase makes, offered only the tools of its harness's
+// own that its profile states (harnessprofile.HostTools).
 // What one harness alone does is its runner's suite's. What a runner reads of its
 // harness's own code is held by a run that says it went without nothing: each
 // says what it did without on its error stream, a name gone from that code among

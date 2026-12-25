@@ -92,11 +92,18 @@ func awaitOver(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, handl
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the job was not over %s on, and %s:\n%s", limit, why,
+			t.Fatalf("the job was not over %s on but %s, and %s; its error stream:\n%s", limit, state, why,
 				boxFile(t, box, executor.PathsFor(box).Err()))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// awaitEnd is [awaitOver] for a run that ends by itself in seconds: its two
+// minutes only end a hang, on a machine however loaded.
+func awaitEnd(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, handle sandbox.RunHandle) {
+	t.Helper()
+	awaitOver(t, runner, box, handle, 2*time.Minute, "nothing here takes a run more than seconds")
 }
 
 // startedRecord is what a stand-in harness recorded at path, in a direct box,
