@@ -420,7 +420,7 @@ func TestARepositorysNotesStayItsOwnOnceItsGitIsGone(t *testing.T) {
 				launch, req := fmt.Sprintf("launch %d, %s,", i+1, kind), req
 				if kind == another {
 					// Its launch cleared this one's record and left its own.
-					if _, err := writeMemoryLaunch(ctx, box, paths, memoryLaunch{Harness: ClaudeCodeName}); err != nil {
+					if _, err := writeMemoryLaunch(ctx, box, paths, nil, memoryLaunch{Harness: ClaudeCodeName}); err != nil {
 						t.Fatal(err)
 					}
 					continue
@@ -1037,7 +1037,7 @@ func TestAQwenRunsOtherDirectoryIsItsOwnOnlyWhereItsKeyMayHaveChanged(t *testing
 			t.Errorf("%s: the launch recorded the release %q, want %q", tc.name, rec.Release, releaseOf(tc.launch))
 		}
 		if rec.Release = ""; tc.old {
-			if _, err := writeMemoryLaunch(ctx, box, paths, rec); err != nil {
+			if _, err := writeMemoryLaunch(ctx, box, paths, nil, rec); err != nil {
 				t.Fatal(err)
 			}
 		}

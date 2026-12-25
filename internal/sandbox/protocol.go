@@ -176,11 +176,12 @@ type Spec struct {
 	// caller, and never written into a box.
 	Secrets []string
 
-	// Handing is told every value a login about to be written into the box holds, off
-	// the very read it is written from, before the box or its records name it: an error
-	// writes none of it. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
+	// Handing is told every value of a login about to be written into the box, off the
+	// very read it is written from, before the box or its records name it, and of one
+	// about to be taken out; unread is why one of those could not be read, which leaves
+	// what the box was handed unknown. On an error the box is left as it is. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
 	// launch makes.
-	Handing func(ctx context.Context, values []string) error
+	Handing func(ctx context.Context, values []string, unread error) error
 
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
@@ -1689,6 +1690,12 @@ type RunRequest struct {
 	// The launch refuses a job whose runner started it without ([Coordinator.Launch]).
 	// Nil for a run no row records.
 	Begin func(ctx context.Context) error
+
+	// MemoryNext is told the digest of the record of the launch's memory restore
+	// ([RunHandle.MemoryLaunch]) BEFORE that record replaces the last launch's in the box,
+	// and refuses the write where it cannot keep it: a box whose launch then fails is
+	// brought back by whichever of the two it holds. Nil keeps none.
+	MemoryNext func(ctx context.Context, digest string) error
 
 	// Hold is where the run's box asks what to do once its main agent rests
 	// with work of its own still running ([HoldAsker]): the URL of the job's

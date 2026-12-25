@@ -103,6 +103,10 @@ type agentLauncher struct {
 	// the probe, which is handed none, asks while it waits for a cluster.
 	fence func() error
 
+	// held is how long the turn has waited for boxes something else holds, its opening and
+	// its launch together ([sandbox.HeldWait]).
+	held *sandbox.HeldWait
+
 	// run is the launch past the turn's fence, nil for [agentLauncher.launch]:
 	// a case's stand-in for the sandbox.
 	run func(context.Context, runner.AgentRunRequest) (runner.Launched, error)
@@ -554,6 +558,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// launch is being built either finds the row or is refused here.
 		Fence:    req.Fence,
 		Draining: l.draining(),
+		Held:     l.held,
 	}))
 	holds.settle(err)
 	if err != nil {
@@ -1504,7 +1509,7 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	}
 	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
 		conversation: conversation, told: told, delivery: delivery, handsBack: handsBack, notes: notes,
-		relaunchRefusedIn: relaunchRefusedIn, fence: e.seatFence(handle)}
+		relaunchRefusedIn: relaunchRefusedIn, fence: e.seatFence(handle), held: &sandbox.HeldWait{}}
 }
 
 // agentPlacement is the cell an executor entry runs in: its own `run_in`, then

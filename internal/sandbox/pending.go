@@ -3932,8 +3932,8 @@ type BoxRef struct {
 	FreshSessionID string
 
 	// Handed is the secrets the launch handed the box, sealed
-	// ([PendingStore.Handed]): written beside the record by the attach naming the
-	// command, the one write saying the job exists.
+	// ([PendingStore.Handed]): written beside the record once the write naming the box
+	// lands, before the job starts, and again by the attach naming its command.
 	Handed string
 
 	// HandedShort is why Handed is "" where the box was handed more than a set may
