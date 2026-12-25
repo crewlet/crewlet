@@ -326,7 +326,8 @@ type RecordEnvelope struct {
 	// Gen is the generation the writer published in.
 	Gen uint32 `json:"gen,omitempty"`
 
-	// Writer is the publishing node — always the subject's own node.
+	// Writer is the publishing node: the subject's own, or one that puts the day
+	// back after the log lost it (putback.go).
 	Writer string `json:"writer,omitempty"`
 
 	// Scope is the object's path, carried rather than derived so a newer

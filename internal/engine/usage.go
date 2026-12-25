@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -49,7 +50,8 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 		Store: e.backends.Store,
 		Log:   running.publisher,
 		// The same log, which may have lost what this node published.
-		Records: running.log,
+		Records: usageRecords{log: running.log,
+			VerifiedLog: statelog.VerifiedLog{Log: running.log, Verifier: running.verifier}},
 		// Resolved on every read ([Engine.usageEstate]), and THIS NODE'S
 		// OWN COPY, never the router's: a day is joined with the rows this
 		// node's applier wrote, whose readiness is [stateLog.usageCaught].
@@ -93,6 +95,18 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 		defer close(u.done)
 		publisher.Run(loop)
 	}()
+}
+
+// usageRecords is the usage log read by position, each record's frame opened: the
+// publisher reads who wrote one.
+type usageRecords struct {
+	statelog.VerifiedLog
+	log *jetstream.DomainLog
+}
+
+// Bounds implements [usage.Records].
+func (r usageRecords) Bounds(ctx context.Context) (first, last uint64, err error) {
+	return r.log.Bounds(ctx)
 }
 
 // onDrained is what one domain's applier tells on its first drain after it

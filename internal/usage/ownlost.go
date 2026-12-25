@@ -36,10 +36,11 @@ const newestOwnSQL = `
 // ownLost reports whether the log lost records this node published.
 //
 // BY ITS NEWEST RECORD ALONE: a restore takes the END of a log, so it took this one if
-// it took any, and only this node writes its days, so nothing else replaces it. Gone
-// from below the log's first record it was trimmed, which happens only to what the
-// fleet's snapshots hold, or aged out. The broker removes a record no other way short
-// of a hand purge, which counts as lost and costs one pass.
+// it took any. In its place can stand a day of this node's that a peer put back
+// (putback.go), so a record another node wrote counts as lost, which costs one pass at
+// a start where nothing was. Gone from below the log's first record it was trimmed, which
+// happens only to what the fleet's snapshots hold, or aged out. The broker removes a
+// record no other way short of a hand purge, which counts as lost and costs one pass.
 func (p *Publisher) ownLost(ctx context.Context) (bool, error) {
 	var packed int64
 	if err := p.deps.Estate.Read(ctx, func(tx *sql.Tx) error {
@@ -51,12 +52,19 @@ func (p *Publisher) ownLost(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	seq := statelog.Unpack(topics.UsageLogStream, packed).Seq
-	subject, _, _, held, err := p.deps.Records.At(ctx, seq)
+	subject, body, _, held, err := p.deps.Records.At(ctx, seq)
 	if err != nil {
 		return false, fmt.Errorf("usage: read this node's newest record, at %d: %w", seq, err)
 	}
 	if held {
-		return !ownSubject(subject, p.deps.NodeID), nil
+		if !ownSubject(subject, p.deps.NodeID) {
+			return true, nil
+		}
+		env, envErr := DecodeEnvelope(body)
+		if envErr != nil {
+			return false, fmt.Errorf("usage: read who wrote this node's newest record, at %d: %w", seq, envErr)
+		}
+		return env.Writer != p.deps.NodeID, nil
 	}
 	first, _, err := p.deps.Records.Bounds(ctx)
 	if err != nil {
@@ -66,7 +74,7 @@ func (p *Publisher) ownLost(ctx context.Context) (bool, error) {
 	return seq >= first, nil
 }
 
-// ownSubject reports whether subject is one only node writes.
+// ownSubject reports whether subject is a day of node's.
 func ownSubject(subject, node string) bool {
 	_, id, ok := topics.LogPath(topics.UsageLogPrefix, subject)
 	return ok && strings.HasPrefix(id, coord.DocumentKey(node)+coord.KeySeparator)

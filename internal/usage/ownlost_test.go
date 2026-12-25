@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -103,11 +104,11 @@ func TestANodeAwayDuringARestorePublishesEveryDayAgainThroughACrash(t *testing.T
 }
 
 // ONLY A RECORD THE LOG LOST OWES A PASS, never an ordinary restart: this node's newest
-// record is never replaced by another's, so it is there, or trimmed from the front, or
-// lost.
+// record is there, or trimmed from the front, or lost.
 //
-// Mutations: any record at the sequence counts as this node's; one trimmed counts as
-// lost, and every node long away publishes its whole history.
+// Mutations: any record at the sequence counts as this node's, or any of its day's
+// whoever wrote it; one trimmed counts as lost, and every node long away publishes its
+// whole history.
 func TestOnlyALostRecordOwesEveryDayAgain(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -119,7 +120,13 @@ func TestOnlyALostRecordOwesEveryDayAgain(t *testing.T) {
 		"nothing is there":      {change: func(l *fleetLog) { delete(l.at, l.seq); l.seq += 10 }, owes: true},
 		"the log ends below it": {change: func(l *fleetLog) { delete(l.at, l.seq); l.seq-- }, owes: true},
 		"another node's is there": {change: func(l *fleetLog) {
-			l.at[l.seq] = usage.Domain{}.Stream().SubjectPrefix + ".seat.node-ab.2026-09-23.seat-1"
+			l.at[l.seq] = heldRecord{subject: usage.Domain{}.Stream().SubjectPrefix + ".seat.node-ab.2026-09-23.seat-1"}
+		}, owes: true},
+		// A DAY OF THIS NODE'S A PEER PUT BACK, at the sequence its own was lost from.
+		"its day is there, written by another node": {change: func(l *fleetLog) {
+			held := l.at[l.seq]
+			held.body = bytes.Replace(held.body, []byte(`"writer":"node-a"`), []byte(`"writer":"node-b"`), 1)
+			l.at[l.seq] = held
 		}, owes: true},
 	} {
 		t.Run(name, func(t *testing.T) {

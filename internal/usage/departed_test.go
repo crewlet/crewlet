@@ -89,7 +89,13 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 	authority, err := statelog.NewPublisher(statelog.Deps{
 		Domain: usage.Domain{}, Spec: spec, Log: log,
 		Records: statelog.VerifiedLog{Log: log, Verifier: testVerifier(t)},
-		Signer:  testSigner(t), Rows: rows, Fence: usage.NewFence(),
+		Signer:  testSigner(t), Rows: rows, Fence: usage.Fence{
+			Ends: func(ctx context.Context) (statelog.LogEnds, error) {
+				at, err := log.Stats(ctx)
+				return statelog.LogEnds{First: at.FirstSeq, Last: at.LastSeq}, err
+			},
+			Committed: runner.Committed,
+		},
 		Gates: usage.NewGates(), Waiter: runner, Voids: runner, Identity: runner, NodeID: id,
 		Generation:    func() uint32 { return runner.Committed().Generation },
 		ResolveBudget: 5 * time.Second,

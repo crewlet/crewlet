@@ -1631,7 +1631,7 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 // because this object holds all three inputs (positions register, published
 // floors, every log), and each bound is read as this node's write fence reads
 // it ([stateLog.readmissionBound]), since this node writes the readmission.
-// Every identity-claiming domain (only they form an expectation of zero); each
+// Every identity-claiming domain (only they drop an evicted node's writes); each
 // input read once and judged together. Every failed read refuses
 // ([ReadmissionUnjudged]): an unlisted register is not one without the node.
 func (s *stateLog) Readmissible(ctx context.Context, nodeID string) error {
