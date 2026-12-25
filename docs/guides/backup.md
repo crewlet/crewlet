@@ -290,11 +290,13 @@ anyway.
    company's values](../reference/cli.md#where-a-command-reads-the-companys-values)).
 2. **Drain and stop every node**: SIGTERM or Ctrl+C once, and let the drain
    converge; see [graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown).
-3. **Copy, per node:** `store.path` and, on a node with the `data` role,
-   `store.replicated_path`, each **with its `-wal` sidecar** (`-shm` and
-   `.lock` are transient; leave [`<store.path>.start`](#restoring-by-hand) out),
-   and `stream.store_dir` for every embedded member, all from one instant so
-   local, replicated and shared state tell one story.
+3. **Copy, per node:** `store.path` with `<store.path>.engine-id`, by which the
+   node [knows its own boxes](deployment.md#where-a-box-writes), and, on a node
+   with the `data` role, `store.replicated_path`, each store **with its `-wal`
+   sidecar** (`-shm` and `.lock` are transient; leave
+   [`<store.path>.start`](#restoring-by-hand) out), and `stream.store_dir` for
+   every embedded member, all from one instant so local, replicated and shared
+   state tell one story.
    On the default `nats` object store the files are a stream, so
    `stream.store_dir` carries them.
 4. **Copy the bucket, on `s3`:** the objects under the configured prefix's
@@ -752,14 +754,15 @@ removal reaches](../concepts/identity-and-access.md#removing-somebody-erases-wha
 ## Filesystem snapshots — the other online option
 
 An **atomic** volume or filesystem snapshot (LVM, ZFS, btrfs, EBS) capturing
-`store.path`, `store.replicated_path` (each with its `-wal`) and
-`stream.store_dir` at one instant is a crash image: restoring it recovers as
-after a power loss (WAL replay on the store, unacked work redelivered from the
-mailboxes). A non-atomic copy of a live tree is **not** this and gets no such
-guarantee.
+`store.path`, `store.replicated_path` (each with its `-wal`),
+`<store.path>.engine-id` and `stream.store_dir` at one instant is a crash image:
+restoring it recovers as after a power loss (WAL replay on the store, unacked
+work redelivered from the mailboxes). A non-atomic copy of a live tree is **not**
+this and gets no such guarantee.
 
 Delete [`<store.path>.start`](#restoring-by-hand) from what you put back, before
-its first start.
+its first start, and `<store.path>.engine-id` too where the copy will run
+[beside the original](deployment.md#where-a-box-writes).
 
 Treat snapshots as defense in depth: restoring one is crash recovery, the
 least-proven surface of a pre-1.0 database engine, and the store's vendor

@@ -371,9 +371,9 @@ func (e *Engine) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
 	return tracker.Marks()
 }
 
-// AlarmRuns is the alarms about the company's models and tool servers as this node's
-// table judges them ([statelog.Tracker.Runs]), nil before an evaluation has run, and on a
-// node without `data`, whose table judges none ([statelog.LocalKinds]).
+// AlarmRuns is the company's alarms as this node's table judges them
+// ([statelog.Tracker.Runs]), nil before an evaluation has run, and on a node without
+// `data`, whose table judges none ([statelog.LocalKinds]).
 func (e *Engine) AlarmRuns() *coord.AlarmRuns {
 	tracker := e.alarms.Load()
 	if tracker == nil || !HoldsEstate(e.boot) {

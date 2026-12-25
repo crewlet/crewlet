@@ -134,9 +134,9 @@ func qwenCharged(t *testing.T, runner *executor.Runner, b *sandbox.FakeSandbox) 
 
 // A QWEN CODE RUN IS CHARGED EVERY REQUEST ITS CHAT FILE RECORDS, ONCE: the
 // stream's usage shows none of a compression's requests, so the run's spend
-// is the chat file's api_response lines, the record its cap is counted off,
+// is the chat file's api_response lines, its steps and its side calls alike,
 // in place of the stream's, never beside it. The compacted run made 19
-// requests the stream showed 9 of; the killed run (kill -9 of the process
+// requests, 9 of them the steps its stream shows; the killed run (kill -9 of the process
 // group mid-request, which leaves no usage record) its 5 answered requests.
 //
 // Mutations, each red: charge the stream alone (the old code); add the
@@ -250,18 +250,18 @@ func TestAQwenRunIsChargedEachLineWhateverModelItNames(t *testing.T) {
 // qwenContinued is the runs of testdata/qwen/0.28.4/continued: each a session's
 // second run, a real launch against a stand-in (the home's path rewritten and
 // the stream's listing of commands left out), with the lines its chat file held
-// as it began. in and out are what the stand-in charged the second run, over
-// answer requests answered.
+// as it began. in and out are what the stand-in charged the second run, whose
+// agent took steps of the requests it answered.
 var qwenContinued = []struct {
-	name                   string
-	began, in, out, answer int
+	name                  string
+	began, in, out, steps int
 }{
-	{name: "finished", began: 23, in: 10009, out: 200, answer: 2},
-	{name: "stopped-in-a-tool", began: 14, in: 5002, out: 100, answer: 1},
-	{name: "unanswered", began: 18, in: 10007, out: 200, answer: 2},
-	{name: "failed-request", began: 26, in: 10011, out: 200, answer: 2},
+	{name: "finished", began: 23, in: 10009, out: 200, steps: 1},
+	{name: "stopped-in-a-tool", began: 14, in: 5002, out: 100, steps: 1},
+	{name: "unanswered", began: 18, in: 10007, out: 200, steps: 1},
+	{name: "failed-request", began: 26, in: 10011, out: 200, steps: 1},
 	// Its earlier run was compacted and recalled a memory, as it was and did.
-	{name: "compacted", began: 31, in: 1366084, out: 315, answer: 8},
+	{name: "compacted", began: 31, in: 1366084, out: 315, steps: 2},
 }
 
 // qwenContinuedBox is a box as continued run c left it, and its usage file's
@@ -286,7 +286,7 @@ func qwenContinuedBox(t *testing.T, runner *executor.Runner, name string, began 
 }
 
 // A CONTINUED RUN IS CHARGED ONLY THE REQUESTS IT MADE, AND HELD TO ITS CAP BY
-// THEM: as it resumes a session Qwen Code replays the chat file's requests,
+// ITS OWN STEPS: as it resumes a session Qwen Code replays the chat file's requests,
 // answered and failed, into the counters its usage line states, so the line
 // holds the session's earlier runs' beside the run's own.
 //
@@ -304,7 +304,7 @@ func TestAContinuedQwenCodeRunIsChargedOnlyItsOwnRequests(t *testing.T) {
 				t.Errorf("charged %d in, %d out, marked %q (%q); want its own %d and %d, unmarked", res.InputTokens,
 					res.OutputTokens, res.SpendGap, res.SpendGapWhy, c.in, c.out)
 			}
-			for turnCap, over := range map[int]bool{c.answer: false, c.answer - 1: c.answer > 1} {
+			for turnCap, over := range map[int]bool{c.steps: false, c.steps - 1: true} {
 				if turnCap == 0 {
 					continue
 				}
@@ -313,7 +313,7 @@ func TestAContinuedQwenCodeRunIsChargedOnlyItsOwnRequests(t *testing.T) {
 					t.Fatal(err)
 				}
 				if strings.Contains(got.Error, "was exceeded") != over {
-					t.Errorf("a run of %d requests under a cap of %d says %q; want it over its cap = %v", c.answer, turnCap,
+					t.Errorf("a run of %d steps under a cap of %d says %q; want it over its cap = %v", c.steps, turnCap,
 						got.Error, over)
 				}
 			}

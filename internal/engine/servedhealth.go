@@ -253,10 +253,10 @@ func (s *stateLog) servedFloor(ctx context.Context, domain string) (publishedFlo
 // A floor nobody could refresh is not an error: the health carries
 // [statelog.FloorUnknown] stamped with when the floor was last read (zero if
 // never), so the read refuses `floor_unknown` naming how long ago, as the
-// alarm does, with every other term still read. Anything else unread (ends
-// past [endsStale], the eviction row) is an error, refused
-// `broker_unreachable` ([statelog.ReaderDeps.Health]): folded into a zero
-// floor, a silent stream leader would read as a floor never read.
+// alarm does, with every other term still read. Anything else unread is an
+// error: ends past [endsStale] refused `broker_unreachable`, the eviction row
+// `store_unreadable` ([statelog.UnreadRefusal]). Folded into a zero floor, a
+// silent stream leader would read as a floor never read.
 func (s *stateLog) servedHealth(ctx context.Context, running *runningLog) (statelog.Health, error) {
 	name := running.domain.Name()
 	floors, unread := s.servedFloor(ctx, name)

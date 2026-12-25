@@ -306,13 +306,13 @@
 //
 // Freed and opened as one move: between two, the answer runs as another turn.
 //
-// # A box left on its host
+// # A left box's reclaimer
 //
-// Each box has one reclaimer, by its record, which a kill deletes only with the
-// box ([Provider.Kill]), so a failed kill is retried. One recording its run
-// is its host's sweep's ([Waiter.sweep]), off its row, so a parked box lives
-// to its pause TTL; a check's, its check runner's ([CheckBox]); any other,
-// the orphan reaper's ([Local.reapOrphans]) once it is idle.
+// Each has one, in its engine ([EngineID]), by its record, which a kill
+// deletes only with the box ([Provider.Kill]), to try a failed one again. A
+// run's is its host's sweep ([Waiter.sweep]), off its row, so a parked box lives
+// to its pause TTL; a check's, its check runner ([CheckBox]); any other's, the
+// orphan reaper ([Local.reapOrphans]). What none ends is said ([LeftBoxes]).
 //
 // # Releasing a claim
 //

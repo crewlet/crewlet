@@ -1673,7 +1673,7 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 	c.stops[down] = teardown{}
 
 	at := time.Now().UTC()
-	failed := engine.NewFailedNode(&c.boots[down], c.nodes[down].id, coord.NodeFailure{
+	failed := engine.NewFailedNode(&c.boots[down], c.nodes[down].id, "", coord.NodeFailure{
 		Error: "stream.store_dir: no such directory", Tries: 2, Since: at, NextTry: at.Add(5 * time.Minute)})
 	failed.Start(t.Context())
 	defer failed.Leave(t.Context(), false)

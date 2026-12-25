@@ -1315,7 +1315,7 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		// [endsStale] ([stateLog.servedHealth]), or every read would queue
 		// on a broker round trip. Under [stateLog.run], since the closure
 		// outlives the boot context. An error is a readiness nobody could
-		// read (`broker_unreachable`); an unrefreshed floor is an aged one
+		// read ([statelog.UnreadRefusal]); an unrefreshed floor is an aged one
 		// (`floor_unknown`).
 		Health: func() (statelog.Health, error) {
 			return s.servedHealth(s.run, running)
@@ -1831,7 +1831,7 @@ func (s *stateLog) Established(ctx context.Context, strict bool) (bool, statelog
 	})
 	for _, read := range s.readHealths(ctx, gating) {
 		if read.err != nil {
-			return false, statelog.RefuseBrokerUnreachable
+			return false, statelog.UnreadRefusal(read.err)
 		}
 		if ok, refusal := read.health.Established(strict); !ok {
 			return false, refusal
@@ -2007,7 +2007,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	if running.evicted != nil {
 		evicted, err := running.evicted(ctx)
 		if err != nil {
-			return health, err
+			return health, fmt.Errorf("%w: %w", statelog.ErrStoreUnreadable, err)
 		}
 		health.Evicted = evicted
 	}
@@ -4119,6 +4119,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	floors := s.readFloors(ctx)
 	generations, given, unreadGen := map[string]uint32(nil), map[string]uint32(nil), map[string]error{}
 	var own *clockRow
+	var before coord.NodePositions
 	var peers []clockRow
 	if rowsErr == nil {
 		s.observeUsageGenerations(rows)
@@ -4127,7 +4128,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			if c := positionsClock(row); row.NodeID != s.nodeID {
 				peers = append(peers, c)
 			} else {
-				own = &c
+				own, before = &c, row
 			}
 		}
 	}
@@ -4320,6 +4321,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// the stamp-to-ack it carries bounds (fleetclock.go).
 	at, ack := s.clock.stamp()
 	row.At, row.AckWithin = at.UTC(), ack
+	// The run of rows this one goes on with, a process before this one's included. Off a
+	// register that couldn't be read it begins another.
+	row.KeptSince, row.KeptTo = before.Kept(keptRowGap), before.StoredAt
 	unpublished := s.fleet.PutPositions(ctx, row)
 	switch {
 	case unpublished == nil:

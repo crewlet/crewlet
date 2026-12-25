@@ -249,17 +249,19 @@ type qwenEvents struct {
 	cut         string
 	engineEnded bool
 
-	session  string
-	window   int64
-	spend    runSpend
-	requests int
-	end      []byte
-	endSaid  bool
-	stop     string
-	briefed  string
-	errText  string
-	limit    []byte
-	sawLine  bool
+	// requests is the steps the stream shows, spawned those of them a subagent made.
+	requests, spawned int
+
+	session string
+	window  int64
+	spend   runSpend
+	end     []byte
+	endSaid bool
+	stop    string
+	briefed string
+	errText string
+	limit   []byte
+	sawLine bool
 
 	following bool
 }
@@ -380,7 +382,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	// a subagent's update is its own thread, never the run's answer.
 	chunk := looseString(u.SessionUpdate) == "agent_message_chunk"
 	if chunk && wireObject(meta.Usage) {
-		d.countRequest(meta.Usage)
+		d.countRequest(meta.Usage, looseString(meta.ParentToolCallID) != "")
 	}
 	d.request(meta.Lifecycle)
 	if looseString(meta.ParentToolCallID) != "" {
@@ -617,7 +619,7 @@ func (d *qwenEvents) commandEnded(id, status string) {
 // outputTokens is the reply's whole count, reasoning included (OpenAI's
 // completion_tokens; every request's totalTokens is its input and output
 // alone), so thoughtTokens is never added to it.
-func (d *qwenEvents) countRequest(raw json.RawMessage) {
+func (d *qwenEvents) countRequest(raw json.RawMessage, spawned bool) {
 	var u qwenUsageWire
 	if wireAlias(raw, &u) != nil {
 		return
@@ -627,6 +629,9 @@ func (d *qwenEvents) countRequest(raw json.RawMessage) {
 	d.spend.cacheRead += max(0, cached)
 	d.spend.output += max(0, int(looseInt(u.OutputTokens)))
 	d.requests++
+	if spawned {
+		d.spawned++
+	}
 }
 
 func (d *qwenEvents) resetAnswer() {
@@ -686,12 +691,17 @@ func (d *qwenEvents) reportedWindow() int64 { return d.window }
 // Ended implements [Decoder]: the stream's end line.
 func (d *qwenEvents) Ended() bool { return d.endSaid }
 
-// Requests implements [Decoder]: the usage the driver writes for each request,
-// a subagent's included. Measured on 0.28.4 against a stand-in: 31 for 31, and
-// a 429 and a 500 it retried wrote none of their own; a compression's side
-// requests 1 of 2. THE TURN CAP'S COUNT is the larger of it and the run's chat
-// file's, which records both ([QwenCode.countedRecords]).
+// Requests implements [Decoder]: the usage the driver writes for each step, one
+// of a subagent the main agent waits for included. Measured against a stand-in:
+// 31 for 31 on 0.28.4, where a 429 and a 500 it retried wrote none of their own;
+// 17 of 22 on 0.31.1, the 5 of a subagent in the background left out, and none
+// for a compression, a recall or an extraction. The run's record shows those 5
+// ([QwenCode.agentRecord]).
 func (d *qwenEvents) Requests() int { return d.requests }
+
+// mainRequests implements [mainRequester]: a subagent's usage names the call
+// that started it.
+func (d *qwenEvents) mainRequests() int { return d.requests - d.spawned }
 
 // InFlight implements [Decoder]: none, as Qwen Code's own maxSessionTurns
 // stops before the next request (measured on 0.28.4: a cap of 3, 3 requests).

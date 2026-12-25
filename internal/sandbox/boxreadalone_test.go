@@ -582,7 +582,7 @@ func TestASilentHostsCompletionIsAskedOnTheSchedule(t *testing.T) {
 				w, err := NewWaiter(WaiterOptions{Fleet: fleetOf(func() time.Time { return rig.now }),
 					Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Node: node,
 					Readings: nodeReadings(t, rig.managers), Now: func() time.Time { return rig.now },
-					Roster: fleet, ClaimDuty: holding, DutyTTL: time.Minute})
+					Roster: fleet, SeatHolder: seatsHeldBy("node-b:1"), ClaimDuty: holding, DutyTTL: time.Minute})
 				if err != nil {
 					t.Fatalf("NewWaiter: %v", err)
 				}

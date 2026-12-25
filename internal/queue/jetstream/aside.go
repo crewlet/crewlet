@@ -70,6 +70,14 @@ func (a *attachment) supersede(d delivery) {
 	a.spacedMu.Lock()
 	defer a.spacedMu.Unlock()
 	a.spaced = slices.DeleteFunc(a.spaced, func(r spacedReturn) bool { return d.sameMessage(delivery{seq: r.seq}) })
+	a.returned = slices.DeleteFunc(a.returned, func(r returnedMail) bool {
+		again := d.sameMessage(delivery{seq: r.seq})
+		if again {
+			r.msg.CameAgain()
+			a.cameLate(r, d.msg)
+		}
+		return again
+	})
 }
 
 // setAside keeps items aside under key ([queue.OutcomeAside]). A Readmit of

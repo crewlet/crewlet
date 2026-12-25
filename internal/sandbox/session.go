@@ -4636,7 +4636,7 @@ func (c *Coordinator) turnEndOf(ctx context.Context, run PendingRun, ending exec
 func (c *Coordinator) OweEnd(ctx context.Context, turnID string, ending executorkeep.Ending,
 	facts EndFacts) (bool, error) {
 
-	raw, err := owedEnd(turnID, ending)
+	raw, err := owedEnd(ctx, turnID, ending)
 	if err != nil {
 		return false, err
 	}
@@ -4650,16 +4650,16 @@ func (c *Coordinator) OweEnd(ctx context.Context, turnID string, ending executor
 }
 
 // owedEnd is ending as the run's row owes it ([PendingRun.OwedEnd]): fitted to
-// the executor log's bounds, and refused where even fitted it is outside them
-// ([executorkeep.Ending.Within]) — an engine word past its bound, which the
-// log refuses rather than cuts, an outcome it does not know, an unkept capture
-// placed nowhere — so the row never carries an end the log cannot record, nor
-// one past what its budget measured.
-func owedEnd(turnID string, ending executorkeep.Ending) (json.RawMessage, error) {
-	fitted := ending.Fit()
-	if !fitted.Within() {
-		return nil, fmt.Errorf("sandbox: the end of turn %s is not one the executor log records: %w", turnID,
-			fitted.Validate())
+// the executor log's bounds, a part no cut makes fit left out and said
+// ([executorkeep.Ending.Fitted]), so the row never carries more than its budget
+// measured. NEVER REFUSED FOR A PART: the run's own ending would ask again what
+// no retry changes, with the seat's messages waiting behind its row.
+func owedEnd(ctx context.Context, turnID string, ending executorkeep.Ending) (json.RawMessage, error) {
+	fitted, left := ending.Fitted()
+	if len(left) > 0 {
+		log.WarnContext(ctx, "executor_turn_end_shortened", "turn_id", turnID, "left_out", left,
+			"detail", "the turn's end is kept without the parts named, each outside what a record of the "+
+				"executor log holds")
 	}
 	raw, err := json.Marshal(fitted)
 	if err != nil {
@@ -4672,7 +4672,7 @@ func owedEnd(turnID string, ending executorkeep.Ending) (json.RawMessage, error)
 // after the write, owing the end it decided or one decided before it, or
 // having recorded one already.
 func (c *Coordinator) oweEnd(ctx context.Context, run PendingRun, ending executorkeep.Ending) (PendingRun, error) {
-	raw, err := owedEnd(run.TurnID, ending)
+	raw, err := owedEnd(ctx, run.TurnID, ending)
 	if err != nil {
 		return PendingRun{}, err
 	}
@@ -4787,18 +4787,11 @@ func (c *Coordinator) EndTurn(ctx context.Context, end TurnEnd) error {
 //
 // THE RUN'S ENDING CALLS IT for every turn that has a row
 // ([Coordinator.publishEnd]), after the turn's captures settle; a frame whose
-// turn has no row left reaches it through [Coordinator.EndTurn]. Its failure
-// is fit as the log keeps it ([executorkeep.Excerpt]).
+// turn has no row left reaches it through [Coordinator.EndTurn]. The log fits
+// the end to its own bounds (internal/executordomain's Writer.End).
 func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 	if !c.keepsSessions() {
 		return nil
-	}
-	end.Ending.Failure = executorkeep.Excerpt(end.Ending.Failure, executorkeep.FailureMaxBytes)
-	var left int
-	if end.Ending, left = end.Ending.NameableSessions(); left > 0 {
-		log.WarnContext(ctx, "executor_turn_end_sessions_unnamed", "turn_id", end.TurnID, "sessions", left,
-			"detail", "the end leaves out each session whose id is not letters, digits, - and _ within its bound, "+
-				"since the executor log would refuse the whole end")
 	}
 	minted, err := c.keep.MintedAt(ctx, end.TurnID, end.WorkKey, end.WorkSince)
 	if err != nil {
@@ -4822,8 +4815,9 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 			ended = true
 			return true, nil
 		case LogRefused:
-			log.ErrorContext(ctx, "executor_turn_end_refused", "turn_id", end.TurnID, "error", fmt.Sprint(err),
-				"detail", "the executor log refused the turn's end as malformed, which no retry changes")
+			log.ErrorContext(ctx, "executor_turn_end_refused", "agent", end.Handle, "turn_id", end.TurnID,
+				"error", fmt.Sprint(err), "detail", "the executor log refused the turn's end as malformed, which no "+
+					"retry changes: a turn the log holds a row of is ended as lost a day after its last record")
 			ended = true
 			return true, nil
 		}

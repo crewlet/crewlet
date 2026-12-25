@@ -119,14 +119,15 @@ type SandboxProvider struct {
 
 	// HostGraceSeconds is how long the node that launched a run's box may be
 	// absent from the fleet, or its store silent, before the run is recorded
-	// lost or its parked box released; and the stamp cutoff of the orphan
-	// reaper on a node's box root. NOT a run limit: an executor is never
-	// stopped on a timer. The manager's, whichever cell a box is in.
+	// lost or its parked box released, once another node holds its agent's
+	// seat; and the stamp cutoff of the orphan reaper on a node's box root.
+	// NOT a run limit: an executor is never stopped on a timer. The
+	// manager's, whichever cell a box is in.
 	//
 	// 900s by default: a restart or rolling deploy of a node comes back well
 	// inside it and keeps its runs, and it is the longest a seat's round waits
 	// on a node that left for good.
-	HostGraceSeconds float64 `yaml:"host_grace_seconds,omitempty" json:"host_grace_seconds,omitempty" js:"min=0" desc:"How long a node that launched boxes may be absent or silent before its runs are recorded lost or released; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s."`
+	HostGraceSeconds float64 `yaml:"host_grace_seconds,omitempty" json:"host_grace_seconds,omitempty" js:"min=0" desc:"How long a node that launched boxes may be absent or silent before its runs, once another node holds their agents, are recorded lost or released; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s."`
 
 	// DefaultPauseTTLSeconds is how long a sandbox blocked on a human's answer
 	// stays paused before it is reaped and the work re-seeds from the pushed

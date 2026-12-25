@@ -121,10 +121,10 @@ type NodeStatusRecord struct {
 	// judged over the fleet's (internal/advisor).
 	Errors []NodeError
 
-	// Alarms is the alarms about the company's models and tool servers as this node's
-	// table judges them, at most [MaxAlarmRuns] of them. Nil is a node that has judged
-	// none: one without `data`, or one whose table has not run yet. ON THE RECORD, each by
-	// name, since the list grows with the configuration.
+	// Alarms is the company's alarms as this node's table judges them, at most
+	// [MaxAlarmRuns] of them. Nil is a node that has judged none: one without `data`, or one
+	// whose table has not run yet. ON THE RECORD, each by name, since the list grows with
+	// the configuration.
 	Alarms *AlarmRuns
 }
 

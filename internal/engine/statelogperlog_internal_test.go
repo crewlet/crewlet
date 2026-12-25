@@ -145,7 +145,7 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 	if mine == nil {
 		t.Fatalf("the heartbeat published no row for %s: %+v", e.id, rows)
 	}
-	rowFields := []string{"ack_within", "at", "domains", "engine_version", "node_id",
+	rowFields := []string{"ack_within", "at", "domains", "engine_version", "kept_since", "kept_to", "node_id",
 		"snapshot_bytes", "snapshot_skip"}
 	for _, key := range jsonKeys(t, *mine) {
 		if !slices.Contains(rowFields, key) {

@@ -21,8 +21,9 @@ const recordReadBytes = 8 << 20
 // own record of the session ([recordCounted]), each of its agents' summed
 // ([threadsCounted], beside its stream for a [threadsBesideStream]); one whose
 // stream misses some of its sub-agents' alone, off the stream and theirs
-// ([childrenBesideStream]); and one counted several ways, the largest of its records and counters beside its stream ([recordsCounted],
-// [countersKept]), or its session store ([storeCounted]); one whose capped
+// ([childrenBesideStream], [agentsRecorded]); one that keeps counters beside its
+// stream, the largest of them ([countersKept]); one with a session store, off
+// that ([storeCounted]); one whose capped
 // run records each request as it is sent, off that beside its stream
 // ([agyFiredCount]).
 func (r *Runner) Count(handle sandbox.RunHandle) sandbox.Counter {
@@ -43,18 +44,14 @@ func (r *Runner) Count(handle sandbox.RunHandle) sandbox.Counter {
 	if rc, ok := r.harness.(recordCounted); ok {
 		return boxOnly{r.recordCounter(rc)}
 	}
-	if countedBeside(r.harness) {
+	if ar, ok := r.harness.(agentsRecorded); ok {
+		return agentsBeside{r.recordCounter(ar.agentRecord())}
+	}
+	if ck, ok := r.harness.(countersKept); ok {
 		// ITS STREAM AMONG THEM, as its collection reads it too ([Runner.collectedRecords]).
 		m := &maxCount{}
-		if rs, ok := r.harness.(recordsCounted); ok {
-			for _, rc := range rs.countedRecords() {
-				m.parts = append(m.parts, r.recordCounter(rc))
-			}
-		}
-		if ck, ok := r.harness.(countersKept); ok {
-			for _, k := range ck.keptCounters() {
-				m.parts = append(m.parts, r.keptCount(k))
-			}
+		for _, k := range ck.keptCounters() {
+			m.parts = append(m.parts, r.keptCount(k))
 		}
 		return m
 	}

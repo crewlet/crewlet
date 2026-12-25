@@ -82,11 +82,18 @@ func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bo
 	return append(c.late(), answer.delivered...), answered, answer.refusal
 }
 
-func (c *scriptedConsumer) asked() uint64                  { return uint64(len(c.fetches)) }
-func (c *scriptedConsumer) emptiedAfter(asked uint64) bool { return c.emptied > asked }
-func (*scriptedConsumer) lend(func(mail))                  {}
-func (*scriptedConsumer) release(func(mail))               {}
-func (*scriptedConsumer) end(func(mail))                   {}
+func (c *scriptedConsumer) asked() uint64                   { return uint64(len(c.fetches)) }
+func (c *scriptedConsumer) emptiedAfter(asked uint64) bool  { return c.emptied > asked }
+func (*scriptedConsumer) emptySince() time.Time             { return time.Time{} }
+func (*scriptedConsumer) consumer() string                  { return "" }
+func (*scriptedConsumer) countFrom(*jetstream.ConsumerInfo) {}
+func (*scriptedConsumer) neverArrived(context.Context, uint64) ([]returnedMail, error) {
+	return nil, nil
+}
+func (*scriptedConsumer) accounted(uint64)   {}
+func (*scriptedConsumer) lend(func(mail))    {}
+func (*scriptedConsumer) release(func(mail)) {}
+func (*scriptedConsumer) end(func(mail))     {}
 
 // leave puts left in the mailbox, in place of what waited there.
 func (c *scriptedConsumer) leave(left []mail) {

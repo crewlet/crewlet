@@ -182,6 +182,14 @@ var endedStreams = map[string]endedRow{
 // stream, where its run wrote each of written over what before left there.
 func recordsAdded(t *testing.T, h executor.Harness, before, written func(p executor.Paths) map[string]string) string {
 	t.Helper()
+	return recordsAddedClosed(t, h, before, written, false)
+}
+
+// recordsAddedClosed is [recordsAdded], where closed has the records before left
+// unreadable while the launch's part reads them: links, which no reader follows
+// and which hold for a test run as root too.
+func recordsAddedClosed(t *testing.T, h executor.Harness, before, written func(p executor.Paths) map[string]string, closed bool) string {
+	t.Helper()
 	p := executor.Paths{Home: t.TempDir()}
 	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
 		t.Fatal(err)
@@ -205,6 +213,15 @@ func recordsAdded(t *testing.T, h executor.Harness, before, written func(p execu
 	earlier := "k=no\n"
 	if before != nil {
 		earlier = "k=yes\n" + puts(before)
+	}
+	if closed {
+		var opened strings.Builder
+		for path := range before(p) {
+			at := shellword.Quote(path)
+			earlier += "mv " + at + " " + at + ".kept; ln -s " + at + ".kept " + at + "\n"
+			opened.WriteString("rm " + at + "; mv " + at + ".kept " + at + "\n")
+		}
+		launch += opened.String()
 	}
 	// The record a launch writes is what a subagent's is newer than.
 	script := "cd " + shellword.Quote(p.Home) + "\n" + earlier + launch +
@@ -737,7 +754,7 @@ func claudeTotals(in, out int) string {
 // in a request. With none saved, as a kill leaves it, what it spent is unknown.
 //
 // Mutation: charge the stream's lines, leave the earlier totals in, or charge a
-// run with a result its totals too, and a row goes red.
+// result that states no figures of its run's own its totals, and a row goes red.
 func TestAStoppedClaudeCodeRunIsChargedItsSessionsTotals(t *testing.T) {
 	t.Parallel()
 	h := harnessOf(t, executor.ClaudeCodeName)
@@ -773,6 +790,68 @@ func TestAStoppedClaudeCodeRunIsChargedItsSessionsTotals(t *testing.T) {
 		if res.InputTokens != c.in || res.OutputTokens != c.out || res.SpendGap != c.gap || res.SpendGapWhy != c.why {
 			t.Errorf("%s: charged %d in, %d out, marked %q (%q); want %d, %d, %q (%q)\nadded %s", how, res.InputTokens, res.OutputTokens,
 				res.SpendGap, res.SpendGapWhy, c.in, c.out, c.gap, c.why, added)
+		}
+	}
+}
+
+// A FINISHED CLAUDE CODE RUN IS CHARGED THE LARGER of what its results state and
+// what its session's saved totals gained: what it asked once its answer was
+// printed is in the totals alone. AN EARLIER RUN OF THE SESSION IS NEVER CHARGED
+// AGAIN: only what the totals gained counts, and totals that cannot say what they
+// began at count nothing. Totals missing, unread or lower in any kind of token
+// leave the results' sum, and unread ones mark it as one that may fall short.
+//
+// Mutation: charge the totals whole, both figures' sum, the totals whatever they
+// say, or a record that could not be read at the start as one holding none; or
+// leave unread totals unsaid, and a row goes red.
+func TestAFinishedClaudeCodeRunIsChargedTheLargerOfItsResultsAndItsTotals(t *testing.T) {
+	t.Parallel()
+	h := harnessOf(t, executor.ClaudeCodeName)
+	whole := strings.Split(statedStream(executor.ClaudeCodeName), "\n")
+	last := len(whole) - 1
+	// The run's own figures, beside `usage`, which is the session's.
+	stated := strings.TrimSuffix(whole[last], "}") + `,"model_usage_since_last_result":{"claude-sonnet-4-5":` +
+		`{"inputTokens":3000,"outputTokens":60,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.25}}}`
+	whole[last] = stated
+	asked := claudeAsks + claudeAnswered
+	torn := func(line string) string { return line[:len(line)/2] + "\n" }
+	for how, c := range map[string]struct {
+		before, lines string
+		// closed is whether the record could not be read as the run began.
+		closed  bool
+		in, out int
+		// short is whether its spend is marked as one that may fall short.
+		short bool
+	}{
+		"asked more after its answer":  {"", asked + claudeTotals(5001, 100), false, 5001, 100, false},
+		"asked nothing more":           {"", asked + claudeTotals(3000, 60), false, 3000, 60, false},
+		"continued":                    {claudeTotals(7000, 300), asked + claudeTotals(12001, 400), false, 5001, 100, false},
+		"continued twice":              {claudeTotals(7000, 300) + claudeTotals(9000, 340), asked + claudeTotals(14001, 440), false, 5001, 100, false},
+		"no totals saved":              {"", asked, false, 3000, 60, false},
+		"continued, none saved":        {claudeTotals(7000, 300), asked, false, 3000, 60, false},
+		"totals torn":                  {"", asked + torn(claudeTotals(5001, 100)), false, 3000, 60, true},
+		"the earlier totals torn":      {torn(claudeTotals(7000, 300)), asked + claudeTotals(12001, 400), false, 3000, 60, true},
+		"the earlier record closed":    {claudeTotals(7000, 300), asked + claudeTotals(12001, 400), true, 3000, 60, true},
+		"totals lower":                 {"", asked + claudeTotals(2000, 50), false, 3000, 60, false},
+		"totals lower in output alone": {"", asked + claudeTotals(5001, 50), false, 3000, 60, false},
+		"totals gone down":             {claudeTotals(7000, 300), asked + claudeTotals(5001, 100), false, 3000, 60, true},
+	} {
+		in := func(lines string) func(p executor.Paths) map[string]string {
+			return func(p executor.Paths) map[string]string {
+				return map[string]string{endedRows[executor.ClaudeCodeName].in(p)[0]: lines}
+			}
+		}
+		added := recordsAddedClosed(t, h, in(c.before), in(c.lines), c.closed)
+		runner, b := reportedRun(t, h, strings.Join(whole, "\n")+"\n"+added)
+		b.Put(h.Output(executor.PathsFor(b)).Result, stated)
+		res, _ := collectedFrom(t, runner, b, nil)
+		gap, why := types.SpendGap(""), types.SpendGapWhy("")
+		if c.short {
+			gap, why = types.SpendCut, types.SpendWhyUsageTotalUnread
+		}
+		if !res.Success || res.InputTokens != c.in || res.OutputTokens != c.out || res.SpendGap != gap || res.SpendGapWhy != why {
+			t.Errorf("%s: success %v, charged %d in, %d out, marked %q (%q); want %d, %d, %q (%q)\nadded %s", how, res.Success,
+				res.InputTokens, res.OutputTokens, res.SpendGap, res.SpendGapWhy, c.in, c.out, gap, why, added)
 		}
 	}
 }

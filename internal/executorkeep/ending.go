@@ -8,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE ENDING: the engine's account of how a turn ended, which a harness's
@@ -19,10 +18,10 @@ import (
 // the reply went out.
 //
 // EVERY FIELD IS OPTIONAL AND BOUNDED: the engine fills what the way a turn
-// ended establishes, and the executor log's writer refuses an engine word past
-// its bound ([Ending.Validate]) and cuts model-written prose to its own
-// ([Ending.Fit]), so an ending never makes its record larger than the log's
-// declared bound.
+// ended establishes, model-written prose is cut to its bound ([Ending.Fit]) and
+// any other part past its own is left out ([Ending.Held]), so an ending never
+// makes its record larger than the log's declared bound, nor loses its turn its
+// end.
 
 // Outcome is how a turn ended, in the engine's four words.
 type Outcome string
@@ -51,6 +50,17 @@ var Outcomes = []Outcome{OutcomeCompleted, OutcomeFailed, OutcomeStopped, Outcom
 
 // Valid reports whether an outcome off the wire is one this build knows.
 func (o Outcome) Valid() bool { return slices.Contains(Outcomes, o) }
+
+// ReadOutcome is the outcome a row's word reads as: a word this build does not
+// know, a newer build's, reads as [OutcomeLost], since nothing here can say the
+// session holds the last of what the turn did. ONLY WHERE A ROW IS READ: the
+// row keeps the word as its record holds it, the same on every node.
+func ReadOutcome(word string) Outcome {
+	if o := Outcome(word); o.Valid() {
+		return o
+	}
+	return OutcomeLost
+}
 
 // Ending is how one turn ended.
 type Ending struct {
@@ -257,133 +267,11 @@ func (p CapturePlace) After(o CapturePlace) bool {
 	return p.LaunchSeq > o.LaunchSeq || (p.LaunchSeq == o.LaunchSeq && p.CaptureSeq > o.CaptureSeq)
 }
 
-// Validate refuses an ending the engine could not mean: an unknown outcome,
-// an engine word or a surface that is not a [plainWord] of UTF-8
-// ([checkWord]), an unkept capture or a last
-// word placed before the first capture, a spent session outside its bounds.
-// Prose is not refused here; [Ending.Fit] cuts it. The error names the field
-// and what is wrong with it; the executor log's writer answers it as its own
-// refusal of an invalid write.
-func (e Ending) Validate() error {
-	if !e.Outcome.Valid() {
-		return fmt.Errorf("the ending's outcome %q is not one of %s", e.Outcome, words.Or(Outcomes))
-	}
-	if e.Decision != "" {
-		if err := checkWord("decision", e.Decision); err != nil {
-			return err
-		}
-	}
-	for _, word := range []struct {
-		field, value string
-		max          int
-	}{
-		{"handed_to", e.HandedTo, TurnIDMaxBytes},
-		{"stopped_by", e.StoppedBy, ActorMaxBytes},
-		{"kept_on", e.KeptOn, NodeIDMaxBytes},
-	} {
-		switch {
-		case !utf8.ValidString(word.value):
-			return fmt.Errorf("the ending's %s is not valid UTF-8", word.field)
-		case len(word.value) > word.max:
-			return fmt.Errorf("the ending's %s is %d bytes and the maximum is %d",
-				word.field, len(word.value), word.max)
-		}
-	}
-	if len(e.DeliveredAlso) >= DeliveredMaxSurfaces {
-		return fmt.Errorf("the ending names %d further surfaces a reply was owed on, and it holds at most %d",
-			len(e.DeliveredAlso), DeliveredMaxSurfaces-1)
-	}
-	if e.DeliveredTo != "" {
-		if err := checkWord("delivered_to", e.DeliveredTo); err != nil {
-			return err
-		}
-	}
-	for _, surface := range e.DeliveredAlso {
-		if err := checkWord("delivered_also", surface); err != nil {
-			return err
-		}
-	}
-	prose := []struct{ field, value string }{
-		{"completed_work", e.CompletedWork}, {"blocked_on", e.BlockedOn},
-		{"stop_reason", e.StopReason}, {"failure", e.Failure},
-	}
-	if u := e.Unkept; u != nil {
-		if u.LaunchSeq <= 0 || u.CaptureSeq <= 0 {
-			return fmt.Errorf("the ending's unkept capture is placed at (%d, %d), and every capture "+
-				"is placed from (1, 1)", u.LaunchSeq, u.CaptureSeq)
-		}
-		if !u.Loss.Within() {
-			return fmt.Errorf("the ending's unkept capture's loss %q is not a word of 1 to %d bytes of UTF-8 "+
-				"that JSON writes as itself", u.Loss, WordMaxBytes)
-		}
-		prose = append(prose, struct{ field, value string }{"unkept reason", u.Reason})
-	}
-	if len(e.NotContinued) > NotContinuedMaxEntries {
-		return fmt.Errorf("the ending names %d sessions not continued, and it holds at most %d",
-			len(e.NotContinued), NotContinuedMaxEntries)
-	}
-	for _, n := range e.NotContinued {
-		if err := n.Validate(); err != nil {
-			return fmt.Errorf("the ending's session not continued: %w", err)
-		}
-	}
-	if w := e.LastWord; w != nil && (w.LaunchSeq <= 0 || w.CaptureSeq <= 0) {
-		return fmt.Errorf("the ending's last word is placed at (%d, %d), and every capture is placed "+
-			"from (1, 1)", w.LaunchSeq, w.CaptureSeq)
-	}
-	if s := e.Summary; s != nil {
-		if err := s.Validate(); err != nil {
-			return fmt.Errorf("the ending's summary: %w", err)
-		}
-	}
-	for _, p := range prose {
-		if !utf8.ValidString(p.value) {
-			return fmt.Errorf("the ending's %s is not valid UTF-8", p.field)
-		}
-	}
-	if !e.spentWithin() {
-		return fmt.Errorf("the ending names %d spent sessions, and it holds at most %d, each a valid "+
-			"UTF-8 id of 1 to %d bytes spent by a loss word of 1 to %d that JSON writes as itself",
-			len(e.SpentSessions), SpentMaxSessions, SessionIDMaxBytes, WordMaxBytes)
-	}
-	if u := e.Unstarted; u != nil && !u.Within() {
-		return fmt.Errorf("the ending counts %d runs that did not start in a session, and it holds 0 to %d of a "+
-			"valid UTF-8 id of 1 to %d bytes", u.Times, UnstartedLimit, SessionIDMaxBytes)
-	}
-	// THE WRITER'S ALONE: an apply takes any id inside its bound ([Ending.Within]),
-	// so two builds side by side apply one record alike.
-	if _, odd := e.NameableSessions(); odd > 0 {
-		return fmt.Errorf("the ending names %d sessions by an id that is not letters, digits, - and _, at most %d "+
-			"of them", odd, SessionIDMaxBytes)
-	}
-	return nil
-}
-
-// spentWithin reports whether the ending's spent sessions are inside their
-// bounds, each naming its loss. Refused rather than cut: a shortened id names
-// another session.
-func (e Ending) spentWithin() bool {
-	if len(e.SpentSessions) > SpentMaxSessions {
-		return false
-	}
-	for _, spent := range e.SpentSessions {
-		if spent.Session == "" || len(spent.Session) > SessionIDMaxBytes || !utf8.ValidString(spent.Session) ||
-			!spent.Loss.Within() {
-			return false
-		}
-	}
-	return true
-}
-
 // Fit is the ending with every prose field cut to its bound as a record keeps
 // it ([Excerpt]): redacted, and then cut on a rune boundary, marked where it was
 // cut inside the bound the record is held to.
 //
-// AND WHERE IT IS OWED, before the log records it: a turn's end rides its run's
-// row until the run's ending records it here (internal/sandbox's OweEnd), and
-// that row is held to a byte budget that counts an owed end with every field
-// at its bound, so the sandbox fits it, and refuses one still outside
-// [Ending.Within], before the row carries it.
+// PART OF [Ending.Fitted], which also leaves out what no cut makes fit.
 func (e Ending) Fit() Ending {
 	e.CompletedWork = Excerpt(e.CompletedWork, CompletedWorkMaxBytes)
 	e.BlockedOn = Excerpt(e.BlockedOn, BlockedOnMaxBytes)
@@ -417,6 +305,9 @@ func (e Ending) Fit() Ending {
 // in is whole. A reader still redacts a row's words (internal/executordomain's
 // Session.Redacted), reaching rules added since the record was written.
 func Excerpt(text string, bound int) string {
+	// Replaced before it is measured: the record's encoder would write three
+	// bytes for a bad one, past the bound.
+	text = strings.ToValidUTF8(text, "\uFFFD")
 	shown, whole := redact.Prefix(text, bound+redact.LongestMarker())
 	if whole <= bound {
 		return shown
@@ -426,31 +317,6 @@ func Excerpt(text string, bound int) string {
 		kept = kept[:begin]
 	}
 	return textcut.Opening(kept, bound)
-}
-
-// surfacesWithin reports whether [Ending.DeliveredTo] and
-// [Ending.DeliveredAlso] are inside their bounds, as [Ending.Validate] holds
-// them: one rule for both ([plainWord]), DeliveredTo empty where nobody waited.
-func (e Ending) surfacesWithin() bool {
-	if (e.DeliveredTo != "" && !plainWord(e.DeliveredTo)) || len(e.DeliveredAlso) >= DeliveredMaxSurfaces {
-		return false
-	}
-	for _, surface := range e.DeliveredAlso {
-		if !plainWord(surface) {
-			return false
-		}
-	}
-	return true
-}
-
-// checkWord is [Ending.Validate]'s refusal of an engine word or a surface the
-// reply was owed on, the one rule they share ([wordWithin]).
-func checkWord(field, word string) error {
-	if !wordWithin(word) {
-		return fmt.Errorf("the ending's %s names %q, which is not a word of 1 to %d bytes of UTF-8 that "+
-			"JSON writes as itself", field, word, WordMaxBytes)
-	}
-	return nil
 }
 
 // plainWord reports whether s is 1 to [WordMaxBytes] bytes, none of which JSON
@@ -470,40 +336,6 @@ func jsonPlain(s string) bool {
 	}
 	for i := range len(s) {
 		if s[i] < 0x20 {
-			return false
-		}
-	}
-	return true
-}
-
-// Within reports whether every field of the ending is inside its bound: what
-// the executor log's applier holds a record to before it writes one through,
-// so a writer that skipped [Ending.Fit] writes nothing rather than an
-// unbounded row. AN UNKEPT CAPTURE NAMING NO LOSS IS WITHIN: an end refused
-// here is passed over and leaves its turn open, so the end is applied and the
-// row read as [LossUnstated].
-func (e Ending) Within() bool {
-	return e.Outcome.Valid() &&
-		(e.Decision == "" || wordWithin(e.Decision)) && e.surfacesWithin() &&
-		len(e.HandedTo) <= TurnIDMaxBytes && len(e.StoppedBy) <= ActorMaxBytes &&
-		len(e.KeptOn) <= NodeIDMaxBytes && len(e.CompletedWork) <= CompletedWorkMaxBytes &&
-		len(e.BlockedOn) <= BlockedOnMaxBytes &&
-		len(e.StopReason) <= StopReasonMaxBytes && len(e.Failure) <= FailureMaxBytes &&
-		(e.Unkept == nil || (e.Unkept.LaunchSeq > 0 && e.Unkept.CaptureSeq > 0 &&
-			e.Unkept.Loss.Stated().Within() && len(e.Unkept.Reason) <= UnkeptReasonMaxBytes)) &&
-		e.notContinuedWithin() &&
-		(e.LastWord == nil || (e.LastWord.LaunchSeq > 0 && e.LastWord.CaptureSeq > 0)) &&
-		e.spentWithin()
-}
-
-// notContinuedWithin reports whether the ending's verdicts are inside their
-// bounds ([NotContinued.Within]).
-func (e Ending) notContinuedWithin() bool {
-	if len(e.NotContinued) > NotContinuedMaxEntries {
-		return false
-	}
-	for _, n := range e.NotContinued {
-		if !n.Within() {
 			return false
 		}
 	}

@@ -57,7 +57,7 @@ roles:
 	boot := func() (*store.DB, *sandbox.Manager, *sandbox.Local) {
 		db := storetest.OpenNode(t, filepath.Join(database, "node.db"), store.Options{Scratch: true})
 		t.Cleanup(func() { _ = db.Close() })
-		manager, err := buildSandbox(company, config.EnvOnly(), nil, newFakeCell(nil), nil, "node-1", nil, time.Time{})
+		manager, err := buildSandbox(company, config.EnvOnly(), nil, newFakeCell(nil), nil, boxOwners{fleet: "node-1"}, nil, time.Time{})
 		if err != nil || manager == nil {
 			t.Fatalf("buildSandbox = %v, %v", manager, err)
 		}

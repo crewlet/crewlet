@@ -41,9 +41,9 @@ func (s Sources) alarmsOf(leases []coord.Lease) []nodeAlarms {
 	return out
 }
 
-// companyRuns is what is wrong with the company's models and tool servers, by this node's
-// own table and the other live nodes' records ([coord.CompanyAlarmRuns]); nil where nobody
-// has judged them.
+// companyRuns is the company's alarms, each about a model, a tool server or a node that isn't
+// there, by this node's own table and the other live nodes' records ([coord.CompanyAlarmRuns]);
+// nil where nobody has judged them.
 func (s Sources) companyRuns(records map[string]coord.NodeStatusRecord) *coord.AlarmRuns {
 	var own *coord.AlarmRuns
 	if s.AlarmRuns != nil {
@@ -53,9 +53,9 @@ func (s Sources) companyRuns(records map[string]coord.NodeStatusRecord) *coord.A
 }
 
 // fleetAlarms is every alarm that stands: what each live node says of itself
-// ([Sources.alarmsOf]), and what is wrong with the models and the tool servers
-// ([Sources.companyRuns]). The latter is answered beside an error too, and by this node's
-// table alone where the records cannot be read: that one judges them all.
+// ([Sources.alarmsOf]), and the company's ([Sources.companyRuns]). The latter are answered
+// beside an error too, and by this node's table alone where the records cannot be read: that
+// one judges them all.
 func (s Sources) fleetAlarms(ctx context.Context) ([]nodeAlarms, *coord.AlarmRuns, error) {
 	if s.Coord == nil {
 		return nil, s.companyRuns(nil),
@@ -69,8 +69,7 @@ func (s Sources) fleetAlarms(ctx context.Context) ([]nodeAlarms, *coord.AlarmRun
 }
 
 // noticedAlarms is what stands, as a notice reads it. It is false where the fleet cannot be
-// read, a live node has not said which alarms it has, or nobody has judged the models and the
-// tool servers.
+// read, a live node has not said which alarms it has, or nobody has judged the company's.
 func (s Sources) noticedAlarms(ctx context.Context) (notice.Alarms, bool) {
 	fleet, runs, err := s.fleetAlarms(ctx)
 	complete := err == nil && runs != nil
@@ -92,7 +91,7 @@ func (s Sources) noticedAlarms(ctx context.Context) (notice.Alarms, bool) {
 }
 
 // standingAlarms is which alarms stay, for the Advisor's finding of each: on the live nodes,
-// and for each model and tool server.
+// and the company's.
 func (s Sources) standingAlarms(ctx context.Context) (advisor.FleetAlarms, error) {
 	fleet, runs, err := s.fleetAlarms(ctx)
 	if err != nil {
@@ -102,8 +101,8 @@ func (s Sources) standingAlarms(ctx context.Context) (advisor.FleetAlarms, error
 }
 
 // companyAlarms is each run that stands, as the fleet question lists it: which alarm, about
-// which model or tool server, since when, and in this build's words for the kind, absent for
-// one that only a newer build raises.
+// what and what that is called, since when, and in this build's words for the kind, absent
+// for one that only a newer build raises.
 func companyAlarms(runs []coord.AlarmRun) []map[string]any {
 	out := make([]map[string]any, 0, len(runs))
 	for _, r := range runs {
@@ -120,9 +119,9 @@ func companyAlarms(runs []coord.AlarmRun) []map[string]any {
 }
 
 // standing is the alarms that stay, in the alarm table's own terms: fleet's by kind, and
-// runs by the model or the tool server each is about, but for those that leave nothing to
-// find out ([statelog.Known]). One that has just cleared on a node and stays on another has
-// not lapsed: it is the other's still. A nil runs is a fleet nobody has judged yet, each of
+// runs by what each is about, but for those that leave nothing to find out
+// ([statelog.Known]). One that has just cleared on a node and stays on another has not
+// lapsed: it is the other's still. A nil runs is a fleet nobody has judged yet, each of
 // whose nodes is silent.
 func standing(fleet []nodeAlarms, runs *coord.AlarmRuns) advisor.FleetAlarms {
 	var out advisor.FleetAlarms

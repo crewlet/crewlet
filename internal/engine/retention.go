@@ -68,8 +68,9 @@ type retention struct {
 	holders liveData
 
 	// where is where every node is ([Engine.whereAll]), as the report says it.
-	// Nil knows of none.
-	where func(context.Context) (fleetWhere, error)
+	// Nil knows of none. leaseTTL is how long what a node says there stands.
+	where    func(context.Context) (fleetWhere, error)
+	leaseTTL time.Duration
 
 	db  *store.DB
 	cfg config.TrackerRetention
@@ -310,6 +311,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		fleet:         e.backends.Fleet,
 		holders:       e.holdersOf(),
 		where:         e.whereAll,
+		leaseTTL:      e.LeaseTTL(),
 		state:         s,
 		db:            e.backends.Store,
 		estate:        func() statelog.ReadEstate { return s.estate().Reader() },

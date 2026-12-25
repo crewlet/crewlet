@@ -86,4 +86,5 @@ somebody has half written, and never where a disk or a key was what was wrong.
 
 ## What this does not decide
 
-How a person stops such a node. Who is told of it without asking.
+How a person stops such a node. When it raises an alarm:
+[ADR-3582](3582-a-node-that-should-run-is-judged-by-what-the-stores-keep-of-it.md).

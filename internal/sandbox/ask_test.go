@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -195,7 +196,7 @@ func TestAnAskIsRedactedInEveryTextItCarries(t *testing.T) {
 	}
 
 	plain := Ask{Question: "which branch?", To: AskToRequester, Branch: "wip/t1"}
-	if got := plain.Redacted(); got != plain {
+	if got := plain.Redacted(); !reflect.DeepEqual(got, plain) {
 		t.Errorf("an ask with nothing to redact came back as %+v", got)
 	}
 }

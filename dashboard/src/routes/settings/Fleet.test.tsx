@@ -13,7 +13,7 @@
  * is where page and rail agree: `ObjectHeader` takes this list on both.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { BrokerCell, Fleet, HeldSince, NodePeek, homelessWords, nodeFacts } from "./Fleet.tsx";
@@ -949,6 +949,90 @@ describe("the Nodes table", () => {
     const none = { machine_history: new QueryError("not_found") };
     mount(<Fleet node="harness-99" />, "#/settings/nodes/harness-99", answer, none);
     expect(await screen.findByText(/No node called “harness-99” holds a lease/)).toBeDefined();
+  });
+
+  // A NODE THAT SHOULD RUN AND DOESN'T HOLDS NO LEASE, so its alarm is what names it: over the
+  // table with the way to each, and on that one's own page and rail alone, whatever else is known
+  // of it: nothing, that it is away, or that it is back before the alarm has cleared. How one
+  // is removed is said of the one that may never come back, and only then.
+  //
+  // Mutations, each red: leave the alarms off the list, or off a page or a rail of any of the
+  // three; draw a model's among them, or another node's on a node's page; say of one that can't
+  // start how to remove it.
+  test("an alarm about a node is over the table, and alone on that node's own page", async () => {
+    const since = new Date(Date.now() - 12.5 * 60_000).toISOString();
+    const alarm = (kind: string, about: string, name: string, title: string) => ({
+      kind,
+      about,
+      name,
+      title,
+      person: `See to ${name}.`,
+      since,
+    });
+    const says = {
+      ...answer,
+      nodes: [...answer.nodes, { ...answer.nodes[0]!, id: "harness-1" }],
+      away: [
+        {
+          node: "harness-8",
+          peer: "",
+          reason: "restart",
+          state: "failed",
+          since,
+          in_flight: 0,
+          failed: { error: "no such key", version: "v1", tries: 7, since },
+          overdue: false,
+        },
+      ],
+      alarms: [
+        alarm("node_gone", "node", "harness-7", "A server is gone"),
+        alarm("llm_limit", "model", "claude", "A model is at its limit"),
+        alarm("node_failing", "node", "harness-8", "A server can't start"),
+        alarm("node_failing", "node", "harness-1", "A server can't start"),
+      ],
+    } as unknown as typeof answer;
+    const finding = {
+      id: "f-7",
+      alarm: "node_gone",
+      subject: { kind: "node", id: "harness-7" },
+      look: null,
+    };
+    const more = {
+      advisor_findings: { findings: [finding] },
+      machine_history: new QueryError("not_found"),
+    };
+    const drawn = (view: { container: HTMLElement }) =>
+      [...view.container.querySelectorAll(".alarm-row")].map((r) => r.textContent);
+    const gone =
+      "See to harness-7.Raised 12 minutes ago. If it keeps the company’s data and won’t return, " +
+      "evict it under Backups & retention. Open the Advisor's finding.";
+    const failing = (name: string) => `See to ${name}.Raised 12 minutes ago.`;
+    const list = mount(<Fleet />, "#/settings/nodes", says, more);
+    await waitFor(() =>
+      expect(drawn(list)).toEqual([
+        `A server is gone: harness-7${gone}`,
+        `A server can't start: harness-8${failing("harness-8")}`,
+        `A server can't start: harness-1${failing("harness-1")}`,
+      ]),
+    );
+    const alarms = within(list.container.querySelector<HTMLElement>(".alarm-rows")!);
+    const to = (name: string) => alarms.getByRole("link", { name }).getAttribute("href");
+    expect(to("harness-8")).toBe("#/settings/nodes/harness-8");
+    expect(to("Backups & retention")).toBe("#/settings/backups");
+    const own: [id: string, known: string | RegExp, alarms: string[]][] = [
+      ["harness-7", /No node called “harness-7”/, [`A server is gone${gone}`]],
+      ["harness-8", /no such key/, [`A server can't start${failing("harness-8")}`]],
+      ["harness-1", "Machine", [`A server can't start${failing("harness-1")}`]],
+      ["harness-0", "Machine", []],
+    ];
+    for (const [id, known, alarms] of own) {
+      for (const page of [<Fleet key="page" node={id} />, <NodePeek key="rail" id={id} />]) {
+        cleanup();
+        const view = mount(page, `#/settings/nodes/${id}`, says, more);
+        expect((await screen.findAllByText(known)).length, id).toBeGreaterThan(0);
+        await waitFor(() => expect(drawn(view), `${id}, the ${page.key}`).toEqual(alarms));
+      }
+    }
   });
 
   // THE ROW THE RAIL IS OPEN ON IS MARKED, as the work list marks its peeked

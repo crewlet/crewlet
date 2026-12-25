@@ -136,7 +136,7 @@ func statelogInstruments() []Instrument {
 				"rejection rate for any of them. `alarm` is the alarm that judges " +
 				"what the read was refused over (`log_stopped` or `log_truncated`), raised " +
 				"or holding off, or `none`; " +
-				"`read_refusals` counts the `none` ones.",
+				"`read_refusals` judges the `none` ones, but for ordinary lag.",
 		},
 		{
 			Name: StatelogReadServed, Kind: KindCounter, Unit: UnitCount,
@@ -256,6 +256,17 @@ func statelogInstruments() []Instrument {
 				"`crewlet.statelog.publish.refusals`, and not a second drop. " +
 				"A dropped commit is recoverable by nothing, and this is the " +
 				"only place anyone would see that it happened.",
+		},
+		{
+			Name: StatelogRecordsMalformed, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"domain", "operation"},
+			Shows: "Records their domain's log refused as malformed, where the " +
+				"writer has nothing left to ask again: a turn's `end` " +
+				"(`executor`) naming no turn, or another conversation or work " +
+				"than its turn's row. What the record would have said is lost, and " +
+				"`records_malformed` fires on it. A part of an end outside its " +
+				"bounds is left out instead and not counted; its " +
+				"`executor_turn_end_shortened` log line names it.",
 		},
 		{
 			Name: StatelogRecordsTampered, Kind: KindCounter, Unit: UnitCount,

@@ -356,9 +356,10 @@ func (h meetHolder) joined(ctx context.Context, seat, given string) (answer meet
 			continue
 		}
 		onWork = append(onWork, run)
-		// NO REQUESTER GATE: the meet is the consent, and its header names
-		// whom each run works for. Two pins of one requester stay apart.
-		if !sandbox.PinApart(h.caller, run) && desk.takesMessages(run) {
+		// WHOMEVER IT WORKS FOR, AND UNDER WHICH PERMISSIONS, as a comment on
+		// that work joins it (ADR-3065): the message's header says both, and
+		// the run keeps its own.
+		if desk.takesMessages(run) {
 			takes = append(takes, run)
 		}
 	}

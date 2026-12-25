@@ -426,6 +426,10 @@ func (d *codexEvents) keepRollout(line json.RawMessage) {
 		aborted.Payload.Type == "turn_aborted" && aborted.Payload.Reason == "interrupted" {
 		d.interrupted = true
 	}
+	if id, ok := codexCompactionOf(line, line); ok {
+		d.responses.compacted(id)
+		return
+	}
 	d.responses.add(line)
 	d.asked.record(line)
 	if d.rolloutDropped > 0 || d.rollout.Len()+len(line)+1 > d.bound() {
@@ -686,8 +690,9 @@ func codexLimitsLine(limits codexLimits) string {
 // `turn.failed`.
 func (d *codexEvents) Ended() bool { return d.completed || d.failure != "" }
 
-// Requests implements [Decoder]: the model responses the rollout lines the
-// script appends after Codex exits record ([codexResponses]). exec --json's
+// Requests implements [Decoder]: the agents' steps, the model responses the
+// rollout lines the script appends after Codex exits record less each that made
+// a compaction's summary ([codexResponses]). exec --json's
 // own stdout marks no response, so a stream cut before those lines counts none,
 // and a run with no rollout lines never ended as a success anyway.
 func (d *codexEvents) Requests() int { return d.responses.count() + d.skippedResponses }
@@ -700,8 +705,8 @@ func (d *codexEvents) lostResponses() int {
 }
 
 // InFlight implements [Decoder]: one. The note helper interrupts the turn
-// once it hears the cap-th response, and Codex may have run that response's
-// call and made the next request by then: measured on 0.171.0 with the per-run
+// once it goes on past the cap-th response, and Codex may have made the next
+// request by then: measured on 0.171.0 with the per-run
 // helper, a cap of 3 stopped after 3 requests in 14 runs of 20 and after 4 in 6.
 func (d *codexEvents) InFlight() int { return 1 }
 
@@ -721,7 +726,7 @@ func codexResponseLine(line []byte) bool {
 // codexResponseOf is the response line records ([codexResponseLine]): the
 // turn it was made in, and the root thread's turn it ran under where a
 // sub-agent made it, by the rule [codexRollout.take] reads the same record by.
-func codexResponseOf(line []byte) (codexResponseTurn, bool) {
+func codexResponseOf(line []byte) (codexResponse, bool) {
 	var ev struct {
 		Type    string `json:"type"`
 		Payload struct {
@@ -733,37 +738,83 @@ func codexResponseOf(line []byte) (codexResponseTurn, bool) {
 	}
 	if json.Unmarshal(line, &ev) != nil || ev.Type != "token_usage_record" || ev.Payload.ResponseID == "" ||
 		!wireObject(ev.Payload.Usage) {
-		return codexResponseTurn{}, false
+		return codexResponse{}, false
 	}
-	turn := codexResponseTurn{turn: ev.Payload.TurnID}
+	at := codexResponse{id: ev.Payload.ResponseID, turn: ev.Payload.TurnID}
 	if root := ev.Payload.RootTurnID; root != "" && root != ev.Payload.TurnID {
-		turn.root = root
+		at.root = root
 	}
-	return turn, true
+	return at, true
 }
 
-// codexResponseTurn is where a response was made: its turn, and root, the
+// codexResponse is a response and where it was made: its turn, and root, the
 // root thread's turn a sub-agent's ran under ("" for the root thread's own).
-type codexResponseTurn struct{ turn, root string }
+type codexResponse struct{ id, turn, root string }
 
-// codexResponses counts a run's model responses as its charge counts their
-// spend ([codexRollout.Usage]): every one its own thread made, and a
-// sub-agent's only under one of the own thread's turns. A sub-agent's thread
-// an earlier run spawned keeps that run's records in its rollout, which the
-// script appends once the thread writes again, and they are that run's.
+// codexCompactedID matches the response a `compacted` line names; a text that
+// quotes the key has its quotes escaped.
+var codexCompactedID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`"compaction_response_id":"([^"]*)"`)
+})
+
+// codexCompactionOf is whether the rollout line opening with head and ending with
+// tail ends a compaction ([codexCompactedOpens]), and the response that made its
+// summary, "" where it names none.
+func codexCompactionOf(head, tail []byte) (string, bool) {
+	if kind := codexLineKind().FindSubmatch(head); kind == nil || string(kind[1]) != "compacted" {
+		return "", false
+	}
+	id := codexCompactedID().FindSubmatch(tail)
+	if id == nil {
+		return "", true
+	}
+	return string(id[1]), true
+}
+
+// codexResponses counts the steps among a run's model responses, each under the
+// turn its charge counts it under ([codexRollout.Usage]): every one its own
+// thread made, and a sub-agent's only under one of the own thread's turns. A
+// sub-agent's thread an earlier run spawned keeps that run's records in its
+// rollout, which the script appends once the thread writes again, and they are
+// that run's. A COMPACTION'S SUMMARY IS A RESPONSE AND NO STEP
+// ([codexResponses.compacted]).
 type codexResponses struct {
 	own   int
 	turns map[string]bool
 	// under is each sub-agent response by the root turn it ran under.
 	under map[string]int
+	// newest is the response last counted, nil once a compaction took it.
+	newest *codexResponse
 }
 
-// add counts line where it records a response, the order of the lines aside:
+// add counts line where it records a response, the order of the turns aside:
 // a sub-agent's is held under its root turn until that turn is the run's.
 func (c *codexResponses) add(line []byte) {
-	at, ok := codexResponseOf(line)
+	if at, ok := codexResponseOf(line); ok {
+		c.step(at)
+	}
+}
+
+// compacted takes back the response a compaction's line names, or, where it
+// names none, the thread's newest, which made the summary: a step the count is
+// not sure of is never one too many.
+func (c *codexResponses) compacted(id string) {
+	at := c.newest
+	if at == nil || id != "" && id != at.id {
+		return
+	}
+	c.newest = nil
+	if at.root == "" {
+		c.own--
+	} else {
+		c.under[at.root]--
+	}
+}
+
+// step counts one response.
+func (c *codexResponses) step(at codexResponse) {
+	c.newest = &at
 	switch {
-	case !ok:
 	case at.root == "":
 		c.own++
 		if c.turns == nil {

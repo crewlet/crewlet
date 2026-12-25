@@ -44,6 +44,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
@@ -1141,10 +1142,11 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// it opens the store. It holds the store until the engine has opened it,
 	// so no offline command can replace what the engine is about to boot on;
 	// the claim goes back on every way out ([bootEngine]).
+	start.process = incarnation.New(nodeID)
 	e, plan, err := bootEngine(ctx, boot, seed, stored,
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
-			opts.HasParent = parent.Beside()
+			opts.Process, opts.HasParent = start.process, parent.Beside()
 			// By the program that would make it, as whatever starts the node again would.
 			opts.CheckStart = func(ctx context.Context) error {
 				return engineparent.Check(ctx, installed, flags.startedAgain(true)...)

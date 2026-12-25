@@ -43,7 +43,9 @@ const (
 // engine with nothing beside it as it ends ([FailedNode.TellOnce]).
 type FailedNode struct {
 	id, process string
-	failed      coord.NodeFailure
+	// follows is the engine that failed, empty where that one was nothing to the fleet yet.
+	follows string
+	failed  coord.NodeFailure
 	// ttl is how long a word stands unless it is said again, which each third of it is.
 	ttl   time.Duration
 	reach func(context.Context) (*fleetReached, error)
@@ -83,18 +85,19 @@ type fleetReached struct {
 	close    func()
 }
 
-// NewFailedNode is the node called id, configured as b, whose engine failed as failed says.
-func NewFailedNode(b *config.Bootstrap, id string, failed coord.NodeFailure) *FailedNode {
+// NewFailedNode is the node called id, configured as b, whose engine failed as failed says. The
+// fleet knew that one as follows, empty where it failed before it had a name there.
+func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure) *FailedNode {
 	failed.Error = coord.FitText(failed.Error, coord.MaxAwayErrorBytes)
 	own := *b // a keyring kept in Vault is opened into it, which others read b beside
-	return newFailedNode(id, incarnation.New(id), failed, leaseTTL(b), nodestart.Beside(b.Store.Path),
+	return newFailedNode(id, incarnation.New(id), follows, failed, leaseTTL(b), nodestart.Beside(b.Store.Path),
 		func(ctx context.Context) (*fleetReached, error) { return reachFleet(ctx, &own) })
 }
 
-func newFailedNode(id, process string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
+func newFailedNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
 	reach func(context.Context) (*fleetReached, error)) *FailedNode {
-	return &FailedNode{id: id, process: process, failed: failed, ttl: ttl, starts: starts, reach: reach,
-		startAsked: newSaid(), left: newSaid()}
+	return &FailedNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, starts: starts,
+		reach: reach, startAsked: newSaid(), left: newSaid()}
 }
 
 // reachFleet reaches the fleet of a node configured as b.
@@ -191,11 +194,30 @@ func storeTime(ctx context.Context, clocks coord.StoreClocks) (fleettime.Clock, 
 	return fleettime.New(nil, func() (time.Duration, time.Duration, bool) { return ahead, within, true }), nil
 }
 
+// counted is what this node failed at, as the record has it: one more than the last of its row,
+// which another parent process may have seen, or nobody. An engine that failed before it had said
+// that it starts is told of here alone, and so is one before it that was killed as it started
+// ([awayKept.takeOver]).
+func (n *FailedNode) counted(before coord.NodeAway) coord.NodeFailure {
+	failed, last := n.failed, before.Failed
+	switch {
+	case before.Boot == n.process && last != nil: // It has counted this one already.
+		failed.Tries, failed.Since = last.Tries, last.Since
+		return failed
+	case before.Boot != n.follows:
+		last = failedBefore(before, n.ttl)
+	}
+	if last != nil {
+		failed = failed.Following(*last)
+	}
+	return failed
+}
+
 // entry is what the record says of this node from before on, in state. A return the node owes
 // already keeps who asked for it, and since when.
 func (n *FailedNode) entry(before coord.NodeAway, state coord.AwayState, failed coord.NodeFailure,
 	until fleettime.Deadline) *coord.NodeAway {
-	entry := coord.NodeAway{Node: n.id, Reason: coord.AwayRestart, Since: failed.Since}
+	entry := coord.NodeAway{Node: n.id, Reason: coord.AwayRestart, Since: failed.Since, Trying: before.Trying}
 	if before.Reason == coord.AwayRestart {
 		entry = before
 	}
@@ -206,12 +228,12 @@ func (n *FailedNode) entry(before coord.NodeAway, state coord.AwayState, failed 
 
 // waits is this node while its engine's next start is waited for.
 func (n *FailedNode) waits(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
-	return n.entry(before, coord.AwayFailed, n.failed, now.DeadlineIn(n.ttl))
+	return n.entry(before, coord.AwayFailed, n.counted(before), now.DeadlineIn(n.ttl))
 }
 
 // startsAgain is this node once its engine is started again. When that was to be is over.
 func (n *FailedNode) startsAgain(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
-	failed := n.failed
+	failed := n.counted(before)
 	failed.NextTry = time.Time{}
 	return n.entry(before, coord.AwayGone, failed, now.DeadlineIn(returnWithin))
 }
@@ -439,18 +461,10 @@ func (n *FailedNode) lastWord(starts bool) func(coord.NodeAway, fleettime.Clock)
 }
 
 // TellOnce has the record say that this node's engine failed and is started again by what runs
-// the node. That one counts nothing here, so the record does: a failure follows the one before
-// it for as long as the node hasn't started since.
+// the node.
 func (n *FailedNode) TellOnce(ctx context.Context) error {
 	defer n.letGo(ctx)
-	word := func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
-		failed := n.failed
-		if before.Reason == coord.AwayRestart && before.Failed != nil {
-			failed.Tries, failed.Since = before.Failed.Tries+failed.Tries, before.Failed.Since
-		}
-		return n.entry(before, coord.AwayGone, failed, now.DeadlineIn(returnWithin))
-	}
-	err := n.tell(ctx, tellOnceWait, func(ctx context.Context) error { return n.say(ctx, word) })
+	err := n.tell(ctx, tellOnceWait, func(ctx context.Context) error { return n.say(ctx, n.startsAgain) })
 	if errors.Is(err, jetstream.ErrNoFleet) {
 		return nil
 	}

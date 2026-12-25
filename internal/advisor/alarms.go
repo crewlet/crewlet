@@ -27,11 +27,13 @@ const (
 	ClassFalseAlarm   Class = "objective.false_alarm"
 )
 
-// The alarm kinds these classes read, and the backups' ([ClassNoVerifiedBackup]), as
-// the published alarm table names them (internal/statelog's kinds, which this package
-// does not import: a test holds them equal).
+// The alarm kinds these classes read, the backups' ([ClassNoVerifiedBackup]) and the
+// gone server's ([bringBack]), as the published alarm table names them
+// (internal/statelog's kinds, which this package does not import: a test holds them
+// equal).
 const (
 	AlarmBackupAge     = "backup_age"
+	AlarmNodeGone      = "node_gone"
 	AlarmPoolStarved   = "pool_starved"
 	AlarmBoxRoomHeld   = "box_room_held"
 	AlarmBoxQuotaHeld  = "box_quota_held"

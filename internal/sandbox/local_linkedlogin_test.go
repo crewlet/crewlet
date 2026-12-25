@@ -94,6 +94,7 @@ func TestNoLoginIsWrittenThroughALinkedHermesHome(t *testing.T) {
 				if cell == Container {
 					local.cli = containerCLI{path: newStateRuntime(t, layout.home(), "running").path}
 				}
+				madeBy(t, local, layout)
 				person := filepath.Join(t.TempDir(), "hermes")
 				for rel, body := range map[string]string{".env": "PERSON=1\n", "auth.json": `{"person":true}`, "config.yaml": "model: m\n"} {
 					if err := os.MkdirAll(person, 0o700); err != nil {

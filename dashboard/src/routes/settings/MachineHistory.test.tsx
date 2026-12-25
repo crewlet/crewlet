@@ -13,7 +13,7 @@ import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { fmtAt } from "~/lib/format.ts";
 import { LiveSocket, QueryError, Store } from "~/protocol/index.ts";
-import type { MachineHistoryAnswer, MachineLine } from "~/protocol/types.ts";
+import type { FleetAnswer, MachineHistoryAnswer, MachineLine } from "~/protocol/types.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { MachineHistoryCard, machineCharts, stretches } from "./MachineHistory.tsx";
@@ -220,8 +220,14 @@ describe("a node's history", () => {
   // answer it as a node that never was; or answer a history that couldn't be read as
   // one there is none of.
   test("is all there is of a node that is gone, opened on its last hour", async () => {
-    const none = <p>no such node</p>;
-    const gone = mount(<GoneNode id="gone-1" away={undefined} now={now} none={none} />, {
+    /** What the page is given of a node that no list and no alarm names. */
+    const nothing = {
+      answer: { nodes: [] } as unknown as FleetAnswer,
+      away: undefined,
+      now,
+      none: <p>no such node</p>,
+    };
+    const gone = mount(<GoneNode id="gone-1" {...nothing} />, {
       machine_history: () => Promise.resolve({ ...history, node: "gone-1" }),
     });
     expect(await screen.findByText("Up to 4 of 8 cores")).toBeDefined();
@@ -231,13 +237,13 @@ describe("a node's history", () => {
     expect(screen.getByText("gone")).toBeDefined();
     expect(screen.queryByText("no such node")).toBeNull();
     cleanup();
-    const never = mount(<GoneNode id="never-1" away={undefined} now={now} none={none} />, {
+    const never = mount(<GoneNode id="never-1" {...nothing} />, {
       machine_history: refuse("not_found"),
     });
     expect(await screen.findByText("no such node")).toBeDefined();
     expect(never.container.textContent).toBe("no such node");
     cleanup();
-    const unread = mount(<GoneNode id="gone-1" away={undefined} now={now} none={none} />, {
+    const unread = mount(<GoneNode id="gone-1" {...nothing} />, {
       machine_history: refuse("unavailable"),
     });
     expect(await screen.findByText("no such node")).toBeDefined();

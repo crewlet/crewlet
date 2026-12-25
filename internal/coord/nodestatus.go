@@ -134,7 +134,7 @@ type NodeStatus struct {
 	// Alarms are the alarms this node's own table has firing on it as of the
 	// beat: ONE MARK PER KIND, longest-standing first. Meaningful only where
 	// AlarmsEvaluated is true. On the heartbeat because only the node such an
-	// alarm describes evaluates it (one about a model or a tool server is every
+	// alarm describes evaluates it (one about a thing of the company's is every
 	// data node's to judge, and on [NodeStatusRecord.Alarms]), and as the
 	// CURRENT set, which a stream of transitions cannot be (a clear lost with
 	// its process). KIND AND SINCE, NEVER THE MEASUREMENT: a detail moves every

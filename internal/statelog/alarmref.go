@@ -4,16 +4,18 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // AlarmReference renders the part of docs/reference/alarms.md that changes when
 // an alarm does: the table, then which alarms are about a log, a model, an MCP
-// server or a node without `data`, which halt work, which say all there is to
-// know, and which explain errors. The page commits the rest as prose around a
-// marker (internal/reference), so adding an alarm touches no file two changes
-// share; TestTheCommittedAlarmProseStatesTheConstants holds its cadences.
+// server or another node, which a node without `data` judges, which halt work,
+// which say all there is to know, and which explain errors. The page commits the
+// rest as prose around a marker (internal/reference), so adding an alarm touches
+// no file two changes share; TestTheCommittedAlarmProseStatesTheConstants holds
+// its cadences.
 //
 // THE TABLE COMES FIRST, under the page's own "Every alarm" heading, which is
 // where the links into the page land.
@@ -32,13 +34,17 @@ func AlarmReference() string {
 	if perLog := PerLogKinds(); len(perLog) > 0 {
 		fmt.Fprintf(&b, perLogNote, saidKinds(perLog))
 	}
-	if perModel := PerModelKinds(); len(perModel) > 0 {
+	if perModel := KindsAbout(AboutModel); len(perModel) > 0 {
 		fmt.Fprintf(&b, perModelNote, saidKinds(perModel),
 			CredentialNoticeDays, CredentialWarningDays, spoken(LimitWaitingGrace))
 	}
-	if perServer := PerServerKinds(); len(perServer) > 0 {
+	if perServer := KindsAbout(AboutToolServer); len(perServer) > 0 {
 		fmt.Fprintf(&b, perServerNote, saidKinds(perServer),
 			spoken(MCPOutageGrace), spoken(MCPWaitingGrace), spoken(MCPApprovalGrace))
+	}
+	if perNode := KindsAbout(AboutNode); len(perNode) > 0 {
+		fmt.Fprintf(&b, perNodeNote, saidKinds(perNode),
+			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries)
 	}
 	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
 	fmt.Fprintf(&b, haltsNote, saidKinds(kindsWhere(func(r rule) bool { return r.halts })))
@@ -87,8 +93,13 @@ var alarmMeaning = map[Kind]string{
 		"days' log, where each node keeps its own copy, only a node with such rows " +
 		"does. A node that also stopped " +
 		"applying the log raises `log_stopped` instead.",
-	KindReadRefusals: "Reads are being refused for something other than " +
-		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
+	KindReadRefusals: "Reads of a log at one level have been refused for something " +
+		"other than ordinary lag, the first and the last more than a heartbeat apart, " +
+		"and none was served in between. The detail says since when, how many and with " +
+		"which code. It clears at the next such read served, or an hour after the last " +
+		"refused one, when nobody reads any more: that is not a repair. A read of " +
+		"something else does not clear reads refused over a record the node cannot " +
+		"decode. A read refused " +
 		"over what `log_stopped` or `log_truncated` judges is not counted, whether " +
 		"that alarm is raised or holds off.",
 	KindBarrierSlow: "The read barrier (the append every linearizable read " +
@@ -144,6 +155,9 @@ var alarmMeaning = map[Kind]string{
 		"answer inside the fleet read budget.",
 	KindRecordsGated: "An apply gate dropped a record. A gated record is " +
 		"recoverable by nothing.",
+	KindRecordsMalformed: "A log refused a record as malformed, so what it would " +
+		"have said is lost: how a turn ended. A malformed record is recoverable " +
+		"by nothing.",
 	KindFeedUnreadable: "A change record no build on this node can read. It is " +
 		"handed back for a node that can, with a backoff, and dead-lettered once " +
 		"it is an hour old, so its wake waits until a build that reads it runs.",
@@ -270,7 +284,7 @@ var alarmMeaning = map[Kind]string{
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
 		" It names how many of each kind and the newest one's seat, harness release and reason, and clears " +
 		spoken(SpendUnreadWindow) + " after the newest.",
-	KindReadingCountsOver: "The step or request counts of this node's capped runs, each kept while its run " +
+	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
 	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +
@@ -425,6 +439,16 @@ var alarmMeaning = map[Kind]string{
 		"approval, and the call has waited for a person's answer for longer than a third " +
 		"of the default pause TTL. The run is parked and its seat free; its work waits on " +
 		"the answer.",
+	KindNodeGone: "A node that should run is silent: nothing has come from it since the time " +
+		"the detail names. It is off, its machine is, or it reaches neither the broker nor " +
+		"the coordination store. Whatever of the company's data it holds, the others hold " +
+		"too, but a log that still counts it keeps every change it hasn't applied until it " +
+		"comes back or is evicted.",
+	KindNodeFailing: "A node is started again and again, or has been starting for longer than " +
+		"a start may take, and its engine doesn't get to run. The detail says which: its " +
+		"failed starts in a row since the first of them, or how long its starts have taken " +
+		"together against the rejoin window. The node takes no work meanwhile, and its copy " +
+		"of the company's data falls behind.",
 }
 
 // perLogNote says which alarms are evaluated once per log, rendered from the
@@ -497,6 +521,28 @@ The MCP servers answer (` + "`GET /mcp-servers`" + `) carries each of them with 
 gesture that fixes it.
 `
 
+// perNodeNote says which alarms are about another node, rendered from the table's own
+// rows, with how long such a node is given.
+const perNodeNote = `
+These are about another node rather than the one that raises them:
+
+%s.
+
+Each lists the nodes it stands on in ` + "`entries`" + `, a node's id as ` + "`key`" + ` and
+as each log line's ` + "`entry`" + `. A node that is down can't say so, so every other
+data node judges it, from what the company's stores keep of it: its row in the
+positions register, its presence, and what it last said of itself among the nodes
+away (` + "`GET /fleet`" + `'s ` + "`away`" + `). None goes by what it saw itself, so the two
+read the same on every data node, one that has just started included. A node
+should run while a log still counts it, and for %s after it was to be back from a
+restart. ` + "`node_gone`" + ` stands once nothing has come from it for %s in which
+another was heard, and ` + "`node_failing`" + ` where it goes on trying: once %d of its
+starts in a row have failed, or they have taken the rejoin window together. A
+drained node raises neither, nor does one in maintenance mode, one that starts for
+the first time, or one that every log has evicted. Nor does a node without ` + "`data`" + `
+that stops at work without a word: nothing waits for it.
+`
+
 // localNote says which alarms a node without `data` judges, from the table's own
 // rows.
 const localNote = `
@@ -504,7 +550,7 @@ const localNote = `
 
 %s.
 
-The data nodes judge every other alarm, and the model, MCP server and
+The data nodes judge every other alarm, and the model, MCP server, node and
 ` + "`executor_resume_blocked`" + ` alarms for every node of the fleet.
 `
 

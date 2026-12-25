@@ -47,6 +47,7 @@
   - `internal/engine.TestADrainGivesBackAClaimThatWaitsOnAnotherNodesHost`
   - `internal/sandbox.TestAJobsBoxIsReadByOneReadAtATime`
   - `internal/sandbox.TestALostRunsSilentHostIsAskedAgainUntilItsGrace`
+  - `internal/sandbox.TestTheRunsOfAnAgentNobodyElseHoldsWaitForTheirNode`
 - **Cost-when-tried:** the fleet's one waiter polled every running job from whichever node held its duty. A box on another node's host is not there to reconnect to, so the duty's node failed every tick, gave the box up after `ConnectGiveUp` (60 s), and settled a job that was still working as lost; its keepalive never reached the box either. An ending or a relaunch on a node the seat had moved to reached for the box the same way, and found nothing.
 - **Tag-status:** unreleased
 
@@ -73,7 +74,8 @@ lease and drives its boxes all the same, so the lease alone doesn't say
 `launch-node-watch` duty, which one `workers` node's waiter claims, records on a running job's row that it was lost with the node (`launch_node_gone`), and the seat's
 holder carries the job's round on in a box of its own; a parked run loses only
 its box, and waits for its answer. A node that comes back inside that time
-keeps its runs.
+keeps its runs. So does one whose agents no other node holds, however long it is
+gone: nobody could go on with them, and what they left is in its boxes.
 
 **A job lost with its host is carried on, never collected.** A `direct` job is
 a process tree of its node's host, and the restart that replaces the engine —
