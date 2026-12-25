@@ -64,7 +64,7 @@ func qwenRecallStart(paths Paths) string {
 qrmark() { ` + home + ` || printf '%s\n' "$s" >> ` + at + `; }
 qrgone() { qd=; if ! ` + home + `; then qrown "$s"; qrkept; elif [ -L ` + dir + ` ]; then rm -f ` + dir + `; else rm -f ` + dir + `/*.txt ` + dir + `/latest; rmdir ` + dir + ` 2> /dev/null || :; fi; }
 qb=${` + qwenMemoryBase + `:-}; [ -n "$qb" ] || qb=` + q(paths.QwenMemoryDir()) + `
-qd= qp=0 ql=` + dir + `/"$s".txt qm=$(find "$qb" -type f -name '*.md' ! -name MEMORY.md 2> /dev/null | head -n 1)
+qd= qp=0 ql=` + dir + `/"$s".txt qm=$(find "$qb"/ "$qb"/memories/ "$qb"/projects/ "$qb"/projects/*/memory/ -type f -name '*.md' ! -name MEMORY.md 2> /dev/null | head -n 1)
 case "$(printf %s "${QWEN_DEBUG_LOG_FILE-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
 ''|0|false|off|no) qrgone; [ -z "$qr" ] || ! qrmark || { qd=1; export QWEN_DEBUG_LOG_FILE=1; };;
 *) [ ! -f "$ql" ] || qp=$(wc -l < "$ql" | tr -d ' ');; esac

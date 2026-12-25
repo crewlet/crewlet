@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -135,7 +136,8 @@ func TestATakeIsOfWhatChangedSinceTheLastSave(t *testing.T) {
 // runs the hook: anywhere else it starts as it did, and its end keeps every note.
 //
 // Mutations, each red: start the plugin where the helper could not look; where hooks
-// are off; on an older release; where the notes lie outside the box's home.
+// are off; on an older release; where the notes lie outside the box's home; where the
+// launch left the directory its harness reads alone.
 func TestARunSavesItsNotesOnlyWhereItsBoxCan(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -149,22 +151,25 @@ func TestARunSavesItsNotesOnlyWhereItsBoxCan(t *testing.T) {
 		"no memory":        {edit: func(_ *testing.T, _ Paths, req *sandbox.RunRequest) { req.Memory = nil }},
 		"hooks are off":    {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { put(t, "/", p.ClaudeHooksOffBy(), "settings") }},
 		"no helper":        {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { remove(t, p.ClaudeNoteHelper()) }},
-		"no directory":     {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { remove(t, p.memoryAnnounced()) }},
+		"no directory of the seat's": {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) {
+			remove(t, p.memorySavesDir())
+			put(t, "/", p.memoryAnnounced(), p.Home+"/notes\n")
+		}},
 		"notes outside the home": {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) {
 			link(t, t.TempDir(), p.Home+"/theirs")
-			put(t, "/", p.memoryAnnounced(), p.Home+"/theirs/memory\n")
+			put(t, "/", p.memorySavesDir(), p.Home+"/theirs/memory\n")
 		}},
 		"notes behind a link in the home": {starts: true, edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) {
 			put(t, p.Home, "dot/a.md", "a")
 			link(t, p.Home+"/dot", p.Home+"/linked")
-			put(t, "/", p.memoryAnnounced(), p.Home+"/linked/memory\n")
+			put(t, "/", p.memorySavesDir(), p.Home+"/linked/memory\n")
 		}},
 		"it could not look": {edit: func(t *testing.T, p Paths, _ *sandbox.RunRequest) { helperStub(t, p, "exit 1") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := Paths{Home: t.TempDir()}
-			put(t, "/", p.memoryAnnounced(), p.Home+"/notes\n")
+			put(t, "/", p.memorySavesDir(), p.Home+"/notes\n")
 			helperStub(t, p, "exit 0")
 			req := sandbox.RunRequest{Brief: "x", MemorySaves: "https://engine.example.com/memory",
 				Memory: &sandbox.HarnessMemory{}}
@@ -558,5 +563,54 @@ func TestATakeHoldsTheIndexBesideANoteItsJobWrote(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("the take of a run that wrote a note: %t holds %v, want %v", writes, got, want)
 		}
+	}
+}
+
+// NO TEXT IS SAID TO BE MERGED WHERE THE SEAT KEEPS NO NOTE: in a repository's directory a
+// setting names, or where the harness said it keeps its notes and the launch restored
+// none, whose changed ones stay there. A save is then declined and the take says nothing of
+// the text, so it waits for the seat's next run.
+//
+// Mutations, each red: take a save of a directory the launch left alone; of one the
+// harness keeps no notes in; say what was merged at a place first found.
+func TestNoTextIsSaidMergedWhereTheSeatKeepsNoNote(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		settings, said string // where the harness keeps them, under the home
+		keeps          bool
+	}{
+		"where the launch restored them": {said: ".claude/projects/" + claudeProjectDir + "/memory", keeps: true},
+		"in a repository's directory":    {settings: "workspace/repo/notes", said: "workspace/repo/notes"},
+		"elsewhere than the launch":      {said: "moved"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, _ := memoryBox(t)
+			p := PathsFor(box)
+			put(t, p.Home, "workspace/repo/.git/HEAD", "ref: refs/heads/main\n")
+			if tc.settings != "" {
+				put(t, p.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"~/`+tc.settings+`"}`)
+			}
+			launchMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "deploy.md", Content: "the set's\n"}),
+				sandbox.MemorySetup{Made: true})
+			saidAt(t, box, p.Home+"/"+tc.said)
+			put(t, p.Home, tc.said+"/deploy.md", "the set's\nand the text\n")
+			put(t, p.memoryMerge(), "2-other.md", "another text, not merged yet\n")
+			put(t, "/", p.memorySavesState(), `{"texts":[{"path":"deploy.md","digest":"d1","file":"`+p.memoryMerge()+
+				`/1-deploy.md","kept":true,"told":true}]}`)
+			text := sandbox.MemoryText{Path: cm + "deploy.md", Digest: "d1"}
+			saved, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{Past: []sandbox.MemoryText{text},
+				Files: []sandbox.MemorySent{{Path: cm + "deploy.md", Content: "the set's\nand the text\n"}}})
+			if declined := errors.Is(err, sandbox.ErrMemoryNotSaved); declined == tc.keeps || (len(saved.Changes) == 1) != tc.keeps {
+				t.Errorf("the save changes %v (%v), want it kept: %t", takenPaths(saved), err, tc.keeps)
+			}
+			take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(take.Past, text) != tc.keeps || slices.Contains(takenPaths(take), text.Path) != tc.keeps {
+				t.Errorf("the take changes %v and says merged %v, want both of the note: %t", takenPaths(take), take.Past, tc.keeps)
+			}
+		})
 	}
 }

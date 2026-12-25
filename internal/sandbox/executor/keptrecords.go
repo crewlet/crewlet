@@ -44,6 +44,7 @@ func keptRecords(p Paths) []keptRecord {
 		p.SessionDigests(), p.OpenCodeDatabase(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
 		p.HermesLastWord(), // what a save dropped
 		p.CredentialDocument(), p.memoryStated("*"), p.memoryCheckouts("*"),
+		p.memoryLaunchLast(), // for the revert of a box whose launch failed ([setAsideRecord])
 		// The debug logs the clear could not reach ([qwenDebuggedGone]).
 		p.QwenDebugged(),
 	}
