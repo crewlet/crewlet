@@ -386,7 +386,7 @@ func (e *Engine) holdsRestart(ctx context.Context) awayHolds {
 		stands, told := n.Standing(now), n.Reason == coord.AwayRestart
 		switch {
 		case !own.metadata:
-			return stands && !(told && n.State == coord.AwayWaiting && own.any())
+			return stands && (!told || n.State != coord.AwayWaiting || !own.any())
 		case told && n.State != coord.AwayFailed:
 			return !brokerBack(n, heard[raftpeer.IDOf(n.Node)], now)
 		}

@@ -370,11 +370,12 @@ func askServer(system *nats.Conn, subject, whom, inbox string, question any) err
 
 // said takes one server's answer to any question.
 func (w *Watch) said(m *nats.Msg) {
-	if strings.HasSuffix(m.Subject, writesSaid) {
+	switch {
+	case strings.HasSuffix(m.Subject, writesSaid):
 		w.writes(m)
-	} else if strings.Contains(m.Subject, logSaid) {
+	case strings.Contains(m.Subject, logSaid):
 		w.logged(m)
-	} else {
+	default:
 		w.answered(m)
 	}
 }
