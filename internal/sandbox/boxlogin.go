@@ -264,6 +264,8 @@ const (
 	loginRecordRemoved = "record removed"
 	loginRecorded      = "recorded"
 	loginSeeded        = "seeded"
+	loginKeptApart     = "kept apart"  // its box ended, and it waits ([boxLayout.keepApart])
+	loginMovedApart    = "moved apart" // its files are beside its record
 )
 
 func (l boxLayout) loginStepped(step string) {
@@ -485,6 +487,9 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 		if err = layout.unmarked(); err != nil {
 			return seeded, droppedLogin{}, err
 		}
+	}
+	if len(files) > 0 {
+		retryLogins(ctx, layout) // what waits may be the login this launch is to sign in by
 	}
 	if !another && loginCurrent(ctx, layout, seeded, files) {
 		copies, stillErr := layout.stillAt(ctx, seeded, stepped)

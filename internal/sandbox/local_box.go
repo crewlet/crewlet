@@ -721,14 +721,14 @@ func (b *directBox) resume() {
 
 // Close kills the job ([killJobGroup], which continues a stopped tree first so
 // it can handle SIGTERM) and whatever else was started in the box and is still
-// running ([endMarked]), syncs credentials and removes the box ([removeBox]).
+// running ([endMarked]), syncs credentials and removes the box ([boxLayout.removeEnded]).
 func (b *directBox) Close(ctx context.Context) error {
 	killJobGroup(ctx, b.layout)
 	endMarked(ctx, b.layout, JobStopGrace)
-	collectCredentials(ctx, b.layout, b.credentials)
+	unwritten := b.layout.collectCredentials(ctx, b.credentials)
 	sweepPlaced(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
-	return removeBox(b.layout)
+	return b.layout.removeEnded(ctx, unwritten)
 }
 
 // ---------------------------------------------------------------------
@@ -1528,15 +1528,15 @@ func (b *containerBox) paused(ctx context.Context) bool {
 }
 
 // Close removes the container, then writes back a login the run refreshed and
-// removes the box ([removeBox]); a container its runtime keeps is an error, and
+// removes the box ([boxLayout.removeEnded]); a container its runtime keeps is an error, and
 // the box is left whole ([containerBox.remove]).
 func (b *containerBox) Close(ctx context.Context) error {
 	if err := b.remove(ctx); err != nil {
 		return err
 	}
-	collectCredentials(ctx, b.layout, b.credentials)
+	unwritten := b.layout.collectCredentials(ctx, b.credentials)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
-	return removeBox(b.layout)
+	return b.layout.removeEnded(ctx, unwritten)
 }
 
 // remove removes the box's container: nil once its runtime lists it no more,

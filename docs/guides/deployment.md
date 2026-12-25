@@ -1218,6 +1218,9 @@ when its run ends ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes
 unless it is kept for its conversation's next turn ([A conversation's next turn
 continues in the box its last turn
 left](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
+Beside `boxes/`, `<box root>/logins` holds the login of a box that ended before
+its refresh could be written back, for 7 days at most: keep the box root out of
+backups, as it holds sign-ins.
 
 Size the box root's volume for every box at once: one per
 seat whose executor is at work (one at a time per seat), one per
