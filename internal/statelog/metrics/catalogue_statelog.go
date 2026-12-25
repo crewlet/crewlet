@@ -136,7 +136,7 @@ func statelogInstruments() []Instrument {
 				"rejection rate for any of them. `alarm` is the alarm that judges " +
 				"what the read was refused over (`log_stopped` or `log_truncated`), raised " +
 				"or holding off, or `none`; " +
-				"`read_refusals` counts the `none` ones.",
+				"`read_refusals` judges the `none` ones, but for ordinary lag.",
 		},
 		{
 			Name: StatelogReadServed, Kind: KindCounter, Unit: UnitCount,

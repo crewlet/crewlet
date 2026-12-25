@@ -421,9 +421,10 @@ type Reading struct {
 	// nil while it does not or Stopped names it. Per DOMAIN, as Stopped is.
 	Rewound *Rewind
 
-	// RefusalsSince is how long reads have been refused for a reason other
-	// than ordinary lag. Zero when nothing is being refused.
-	RefusalsSince time.Duration
+	// Refused is one log's reads refused with none served between
+	// ([Reader.RefusedRun]), zero where none stands. Per DOMAIN: one node-wide
+	// run would end at another log's served read.
+	Refused RefusedRun
 
 	// BarrierP95 is the read barrier's 95th percentile.
 	//
@@ -1322,15 +1323,16 @@ var table = []rule{
 		kind:  KindReadRefusals,
 		title: "A server is refusing reads",
 		person: "A server refuses reads for a reason other than catching up, so some pages fail to load. " +
-			"Check its log for the refusal reason.",
+			"Its details say the reason.",
+		perLog: true,
 		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("reads have been refused for %s for a reason other "+
-					"than ordinary lag", spoken(r.RefusalsSince)),
-				r.RefusalsSince > coord.ReconcileInterval
+			return r.Refused.said(), r.Refused.Span() > coord.ReconcileInterval
 		},
-		remedy: "Read the refusal code in the logs. Anything other than `" +
-			string(RefuseBehind) + "` or `" + string(RefuseTooStale) +
-			"` is a fault rather than a wait.",
+		remedy: "Look up the code the last read was refused with in " +
+			"docs/guides/consistency.md, \"The refusals\", which says what each needs. " +
+			"This clears when a read of that log at that level is served again, or an " +
+			"hour after the last refused one: then nobody reads it any more, and " +
+			"nothing says that the cause is gone.",
 	},
 	{
 		kind:  KindBarrierSlow,
@@ -3613,14 +3615,6 @@ func bytesHuman(n int64) string {
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
-
-// RefusalAlarmFloor is what a surface reports when it can see that reads are
-// being refused for a fault but cannot say for how long. The condition is time
-// (longer than one reconcile interval; one refusal in an election is no fault),
-// and a recorder holds a count, not an age, so such a surface reports one
-// interval past the threshold. Zero for an unknown age is the three-valued
-// mistake and silences the alarm on the fault it exists for.
-const RefusalAlarmFloor = 2 * coord.ReconcileInterval
 
 // prefixed is text after before, or nothing where text is empty.
 func prefixed(before, text string) string {

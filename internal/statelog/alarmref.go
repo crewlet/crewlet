@@ -93,8 +93,13 @@ var alarmMeaning = map[Kind]string{
 		"days' log, where each node keeps its own copy, only a node with such rows " +
 		"does. A node that also stopped " +
 		"applying the log raises `log_stopped` instead.",
-	KindReadRefusals: "Reads are being refused for something other than " +
-		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
+	KindReadRefusals: "Reads of a log at one level have been refused for something " +
+		"other than ordinary lag, the first and the last more than a heartbeat apart, " +
+		"and none was served in between. The detail says since when, how many and with " +
+		"which code. It clears at the next such read served, or an hour after the last " +
+		"refused one, when nobody reads any more: that is not a repair. A read of " +
+		"something else does not clear reads refused over a record the node cannot " +
+		"decode. A read refused " +
 		"over what `log_stopped` or `log_truncated` judges is not counted, whether " +
 		"that alarm is raised or holds off.",
 	KindBarrierSlow: "The read barrier (the append every linearizable read " +
