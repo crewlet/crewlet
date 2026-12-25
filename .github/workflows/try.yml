@@ -14,9 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step 6439d6223d0993e86ab9ee0e0ade7c057087c36f'
-          - 'suiteof 6439d6223d0993e86ab9ee0e0ade7c057087c36f ./internal/engine -run Reanchor|Retention|Report|Rebuilt|Restored|Lost|Evict|Join|Usage|Removed|Lack|Trim|Tick'
-          - 'suiteof 6439d6223d0993e86ab9ee0e0ade7c057087c36f ./internal/usage/... ./internal/backup/... ./internal/statelog -run Short|Gone|Reanchor|Removed|Health|Standing|Usage|Backup|Hold'
+          - 'suite ./internal/statelog ./internal/statelog/statelogtest'
+          - 'cases'
+          - 'suite ./internal/engine -run Swept|Reanchor|Adopt|Names'
+          - 'suite ./internal/worklet ./internal/gitlet ./internal/store ./internal/iamdomain'
+          - 'seeds 0-250'
+          - 'seeds 700000-700250'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f49ccc50b185423cb59a4d18f38a78a886e95b72
+          ref: 34e8b08f9804b27bcdeba4b4eed39447fb1a09b7
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
